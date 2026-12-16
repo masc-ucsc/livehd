@@ -620,56 +620,158 @@ struct Cover_recipe {
   unsigned round = 0;   // cones: which selection of failing regions this is
   std::string cache{};  // the region cache a later round shares with the one it extends; empty: its own
 };
-// Which recipe each generated block gets (ware::Plan). Operators start at their smallest one, and only those a failing
-// path crosses move to the next faster one, at the end to the mapper's own logic. Register files start in the mapper's
-// hands and get one trial on the best plan: their smallest circuit when the design meets its constraints, else their
-// fastest.
+// Time complete plans. Each block starts small, or at its last winning
+// recipe, then only a path with negative slack requests a faster circuit.
+// The generic incumbent remains available if the estimate was optimistic.
 class Ware_search {
-  std::map<std::string, std::string> chosen;
-  std::string kept;  // the best plan so far, without its register files
-  bool registers, final_trial = false;
-  std::string memory;  // "memory=<recipe>" of the register file trial
+public:
+  using Blocks = std::map<std::string, livehd::bsyn::Cover_search::Block>;
 
-  static constexpr std::array<std::string_view, 4> ladder{"ripple", "carry4", "carry1", "logic"};
-  [[nodiscard]] std::string operators() const {
-    std::string plan;
+private:
+  std::map<std::string, std::string> chosen;
+  std::map<std::string, double> budgets;
+  std::string path, identity;
+  double target;
+  bool has_memory, memory_only = false, warm = false;
+  static constexpr std::array<std::string_view, 4> ladder{"smallest", "auto", "fastest", "logic"};
+
+  std::string plan() const {
+    std::string result = memory_only ? "*=logic,memory=smallest" : "*=smallest";
     for (const auto& [key, recipe] : chosen) {
       if (recipe != ladder.front()) {
-        plan += std::format(",{}={}", key, recipe);
+        result += std::format(",{}={}", key, recipe);
+        if (recipe == "auto" && budgets.contains(key)) {
+          result += std::format("@{}", budgets.at(key));
+        }
       }
     }
-    return plan;
+    return result;
   }
 
 public:
-  using Blocks = std::map<std::string, livehd::bsyn::Cover_search::Block>;
-  Ware_search(bool has_registers, bool met) : kept(",*=logic"), registers(has_registers), memory(met ? "memory=smallest" : "memory=fastest") {}
-  std::string first(bool has_operators) {
-    final_trial = !has_operators;
-    return final_trial ? memory + ",*=logic" : "memory=logic";
+  Ware_search(bool registers, std::string file, std::string key, double budget)
+      : path(std::move(file)), identity(std::move(key)), target(budget), has_memory(registers) {
+    if (path.empty()) {
+      return;
+    }
+    auto text = livehd::file_utils::read_file(path);
+    if (!text) {
+      return;
+    }
+    rapidjson::Document doc;
+    doc.Parse(text->c_str());
+    if (!doc.IsObject() || !doc.HasMember("key") || !doc["key"].IsString() || identity != doc["key"].GetString() || !doc.HasMember("blocks")
+        || !doc["blocks"].IsArray()) {
+      return;
+    }
+    for (const auto& block : doc["blocks"].GetArray()) {
+      if (!block.IsObject() || !block.HasMember("name") || !block["name"].IsString() || !block.HasMember("recipe") || !block["recipe"].IsString()) {
+        continue;
+      }
+      std::string name = block["name"].GetString(), recipe = block["recipe"].GetString();
+      if ((name.starts_with("_g_") || name.starts_with("@")) && name.find_first_of(",=") == std::string::npos && std::ranges::contains(ladder, recipe)) {
+        chosen[name] = recipe;
+        if (block.HasMember("target_ps") && block["target_ps"].IsNumber()) {
+          const auto budget_ps = block["target_ps"].GetDouble();
+          if (budget_ps > 0 && budget_ps <= target) {
+            budgets[name] = budget_ps;
+          }
+        }
+      }
+    }
+    warm = !chosen.empty();
+    memory_only = warm && doc.HasMember("memory_only") && doc["memory_only"].IsBool() && doc["memory_only"].GetBool();
   }
-  // The plan to time after the last one, whose blocks these are. Nothing: the search is over.
-  std::optional<std::string> next(const Blocks& blocks, bool last_is_best) {
-    if (final_trial) {
-      return {};
+  std::string first(bool has_operators) {
+    memory_only |= !has_operators;
+    if (warm) {
+      livehd::diag::stat("synth", "ware-replay", "progress").msg("starting {} blocks from the previous plan", chosen.size()).emit();
     }
-    if (last_is_best) {
-      kept = operators();
+    return plan();
+  }
+  void save(const Blocks& blocks) const {
+    if (path.empty() || blocks.empty()) {
+      return;
     }
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    writer.StartObject();
+    writer.Key("key");
+    writer.String(identity.c_str());
+    writer.Key("target_ps");
+    writer.Double(target);
+    writer.Key("memory_only");
+    writer.Bool(memory_only);
+    writer.Key("blocks");
+    writer.StartArray();
+    for (const auto& [key, block] : blocks) {
+      writer.StartObject();
+      writer.Key("name");
+      writer.String(key.c_str());
+      writer.Key("recipe");
+      writer.String(chosen.contains(key) ? chosen.at(key).c_str() : "smallest");
+      writer.Key("target_ps");
+      writer.Double(budgets.contains(key) ? budgets.at(key) : target);
+      writer.Key("slack_ps");
+      if (std::isfinite(block.slack)) {
+        writer.Double(block.slack);
+      } else {
+        writer.Null();
+      }
+      writer.EndObject();
+    }
+    // Logic blocks no longer appear in the generated-cell timing walk.
+    for (const auto& [key, value] : chosen) {
+      if (value == "logic" && !blocks.contains(key)) {
+        writer.StartObject();
+        writer.Key("name");
+        writer.String(key.c_str());
+        writer.Key("recipe");
+        writer.String("logic");
+        writer.EndObject();
+      }
+    }
+    writer.EndArray();
+    writer.EndObject();
+    if (auto error = livehd::file_utils::write_file_atomic(path, buffer.GetString())) {
+      livehd::diag::warn("synth", "ware-replay", "io").msg("could not store {}", path).emit();
+    }
+  }
+  std::optional<std::string> next(const Blocks& blocks) {
     bool moved = false, generated = false;
     for (const auto& [key, block] : blocks) {
       auto& recipe = chosen.try_emplace(key, ladder.front()).first->second;
-      if (!block.storage && block.slack < 0 && recipe != ladder.back()) {
-        recipe = *std::next(std::ranges::find(ladder, recipe));
+      auto at = std::ranges::find(ladder, recipe);
+      if (block.slack < 0 && recipe != ladder.back()) {
+        recipe = *std::next(at);
+        // Charge the observed setup deficit to this block alone. The
+        // next assembled trial verifies the estimate on shared paths.
+        if (recipe == "auto" && target > 0) {
+          budgets[key] = std::max(std::min(1., target), target + block.slack);
+        }
+        moved = true;
+      } else if (warm && block.slack > 0 && std::isfinite(block.slack) && at != ladder.begin()) {
+        recipe = *std::prev(at);
+        if (recipe == "smallest") {
+          budgets.erase(key);
+        } else if (budgets.contains(key)) {
+          budgets[key] = std::min(target, budgets.at(key) + block.slack);
+        }
         moved = true;
       }
       generated |= recipe != ladder.back();
     }
-    if (moved && generated) {  // without a generated block the plan is the cover it started from
-      return "memory=logic" + operators();
+    warm = false;
+    if (moved && generated) {
+      return plan();
     }
-    final_trial = true;
-    return registers ? std::optional{memory + kept} : std::nullopt;
+    if (has_memory && !memory_only) {
+      memory_only = true;
+      chosen.clear();
+      budgets.clear();
+      return plan();
+    }
+    return {};
   }
 };
 // Does any operation or memory of the compiled design pin ::[synth.ware.direct=smallest|fastest|false]?
@@ -686,8 +788,8 @@ bool source_ware_pins(const std::string& lg_dir) {
         continue;
       }
       if (const auto a = node.attr(livehd::attrs::synth_policy); a.has()) {
-        const auto pin = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "ware.direct", "auto");
-        if (pin != "auto") {
+        const auto pin = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "ware.direct");
+        if (!pin.empty()) {
           return true;
         }
       }
@@ -938,8 +1040,8 @@ Wire_rc_setting wire_rc_setting(const Options& opts) {
 // every per-technology input needs no derivation. Without a derivable signal
 // pair, distances stay in microns with the synthesis wire R and C. The fit is
 // written to <workdir>/synth/wire_fit.json for reuse as an external fit.
-livehd::bsyn::Wire_fit backsynth_wire_fit(const Options& opts, const livehd::physical::Technology& tech, const std::string& liberty,
-                                          const livehd::physical::Unplaced_wire& wire) {
+livehd::bsyn::Wire_profile backsynth_wire_fit(const Options& opts, const livehd::physical::Technology& tech, const std::string& liberty,
+                                              const livehd::physical::Unplaced_wire& wire) {
   const auto file = synth_set(opts, "wire_fit", "");
   livehd::bsyn::Wire_profile profile;
   profile.fit.r = std::max(0., wire.res_ohm_um);
@@ -948,7 +1050,7 @@ livehd::bsyn::Wire_fit backsynth_wire_fit(const Options& opts, const livehd::phy
   bool complete = false;
   const auto read = [&](const livehd::bsyn::Wire_fit& base) {
     try {
-      return livehd::bsyn::read_wire_fit(file, base, &complete);
+      return livehd::bsyn::read_wire_fit(file, base, &complete, &profile.ware_stretch);
     } catch (const std::runtime_error& error) {
       throw Lhd_error{"config", error.what(), "see synth/bsyn/rcpred.md for the members of synth.wire_fit"};
     }
@@ -992,7 +1094,7 @@ livehd::bsyn::Wire_fit backsynth_wire_fit(const Options& opts, const livehd::phy
     fs::create_directories(dir, ec);
     std::ofstream(dir / "wire_fit.json") << livehd::bsyn::wire_fit_json(profile);
   }
-  return profile.fit;
+  return profile;
 }
 
 // Native stage timing of the final placed netlist: the same timer for every
@@ -1738,6 +1840,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.convergence_tolerance = number("place.convergence_tolerance", "0.01");
   out.detailed_iterations = integer("place.detailed_iterations", "2");
   out.macro_detailed_place = truthy(synth_set(opts, "place.macro.detailed", "true"));
+  out.ware_rf_macro = truthy(synth_set(opts, "place.macro.ware_rf", "false"));
   out.macro_legalize_cells = truthy(synth_set(opts, "place.macro.legalize_cells", "false"));
   for (const auto item : absl::StrSplit(synth_set(opts, "place.row_patterns", ""), ',', absl::SkipEmpty())) {
     const auto eq = item.find('=');
@@ -6491,11 +6594,23 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           labels["backsynth_seed"] = backseed;
           labels["backsynth_prove"] = backsearch == "check" || truthy(synth_set(opts, "backsynth.prove", "false")) ? "true" : "false";
         }
-        // smallest|fastest bind every eligible block with that circuit. Under auto|false only the blocks whose source
-        // pins ::[synth.ware.direct=smallest|fastest] are generated in the run's own map (auto's trials add the rest).
+        // When there is no whole-design cover search, auto prices the
+        // individual blocks in the initial mapping. Source pins always win.
         const auto ware_mode = synth_set(opts, "ware.direct", kDefaultWareDirect);
-        const bool ware_all = ware_mode == "smallest" || ware_mode == "fastest";
+        const bool ware_all = ware_mode == "smallest" || ware_mode == "fastest"
+                              || (ware_mode == "auto" && (run_place || synth_set(opts, "covers", "auto") == "false" || !synth_set(opts, "delay", "").empty()));
         const bool ware_pins = !ware_all && source_ware_pins(lg_dir);
+        if (ware_mode != "false" || ware_pins) {
+          const auto& wire = wire_estimate();
+          labels["ware_cap"] = std::format("{}", wire.cap_ff_um);
+          labels["ware_res"] = std::format("{}", wire.res_ohm_um);
+          if (wire.reference_liberty_area > 0) {
+            labels["ware_scale"] = std::format("{}", wire.reference_area_um2 / wire.reference_liberty_area);
+          }
+          if (auto lef = synth_set(opts, "lef", ""); !lef.empty()) {
+            labels["lef"] = lef;
+          }
+        }
         labels.try_emplace("ware_direct", ware_all || ware_pins ? "true" : "false");
         if (ware_all || ware_pins) {
           labels.try_emplace("ware_plan", ware_all ? std::format("*={}", ware_mode) : std::string("*=logic"));
@@ -7166,7 +7281,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // A product cover can also change multiple multiplies in one color,
       // where the one-product critical-region retry is inapplicable.
       const bool try_product = native_tmap && mapper_method == "pass.usyn" && automatic("multiplier");
-      const bool try_ware = native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", kDefaultWareDirect) == "auto";
+      const bool try_ware
+          = native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", kDefaultWareDirect) == "auto" && synth_set(opts, "delay", "").empty();
       if (try_ware || try_product || (direct && (automatic("adder") || automatic("barrel")))) {
         auto& source = livehd::Hhds_graph_library::instance(lg_dir);
         bool carry = false, shift = false, product = false, preadd = false, accumulate = false;
@@ -7328,7 +7444,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto trials = search->cone_trials(available, backseed == "balanced");
           if (trials.critical) {
             localized = true;
-            std::erase_if(recipes, [&](const Cover_recipe& recipe) { return !recipe.ware || !has_memory || !available.register_file; });
+            std::erase_if(recipes, [&](const Cover_recipe& recipe) { return !recipe.ware || (!has_operators && (!has_memory || !available.register_file)); });
             if (!trials.critical->regions.empty()) {
               recipes.insert(recipes.begin(), Cover_recipe{"cones", {}, false, trials.critical});
               if (trials.alternate) {
@@ -7365,7 +7481,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const std::string name = recipe.ware ? "ware" : recipe.cache.empty() ? recipe.name : recipe.cache;
             return own_cache ? root + "/cover_cache/" + name : labels.at("cache_dir") + "/cover_" + name;
           };
-          Ware_search blocks(has_memory, met);
+          const double ware_budget = labels.contains("delay") ? livehd::synth::ware_delay_target(labels.at("delay")) : 0;
+          Ware_search blocks(has_memory, user_workdir && opts.incremental ? root + "/ware_plan.json" : "",
+                             std::format("{}|{}|{}|{}|{}", top, liberty, ware_budget, synth_set(opts, "lef", ""), synth_set(opts, "wire_rc", "auto")),
+                             ware_budget);
           unsigned ware_rounds = 1;
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
           std::vector<std::pair<std::string, std::string>> ware_base;
@@ -7439,9 +7558,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
               ware_base.emplace_back("ware_direct", "true");
               recipes[i].labels = ware_base;
-              if (search) {
-                recipes[i].labels.emplace_back("ware_plan", blocks.first(has_operators));
-              }
+              recipes[i].labels.emplace_back("ware_plan", search ? blocks.first(has_operators) : std::string("*=auto"));
             }
             // Reserve for each earlier candidate, its possible virtual-tree
             // correction and stretched control. Refill from actual use after scoring.
@@ -7543,8 +7660,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             // Other synthesis modes keep the sizer's one-percent noise threshold.
             const bool better = priced ? priced->keep : tried.back().wns > tried[best].wns + 0.01F * std::abs(tried[best].wns);
             bool more_ware = false;
+            if (priced && recipes[i].ware && better) {
+              blocks.save(priced->blocks);
+            }
             if (priced && recipes[i].ware && ware_rounds < kWareRounds) {
-              if (auto plan = blocks.next(priced->blocks, better)) {
+              if (auto plan = blocks.next(priced->blocks)) {
                 more_ware = true;
                 auto with_plan = ware_base;
                 with_plan.emplace_back("ware_plan", std::move(*plan));
@@ -7808,7 +7928,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           for (const auto& c : frame.components) {
             placed->masters.emplace(std::string(c.name), std::string(c.macro));
           }
-          placed->fit = backsynth_wire_fit(opts, tech, usyn_liberty, in.wire);
+          placed->fit = backsynth_wire_fit(opts, tech, usyn_liberty, in.wire).fit;
           if (!config.cache_directory.empty()) {
             auto record = livehd::synth::Physical_record::load((fs::path(opts.workdir) / mapper->cache_dir).string());
             for (const auto& [module, region] : record.regions) {
@@ -8674,6 +8794,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (clock_plan) {
           place_options.cache_dir += "/" + plan_key;
         }
+        // Finalization drops the ordinary placement cache. Only the matching tile history follows it.
+        if (truthy(synth_set(opts, "place.legroute.plan.history", "false"))) {
+          place_options.legroute_plan.history_file = place_options.cache_dir + "/plan_tile_fit";
+        }
       }
       Eprp_var timing_options;
       timing_options.dict = {
@@ -8825,7 +8949,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto& b = *fast.ranking();
         std::vector<double> diffs;
         std::vector<std::tuple<double, std::string, double, double>> worst_labels;
-        size_t shown_only = 0;
+        // Keep source paths visible even when generated names sort first.
+        // Sample both classes without changing the comparison population.
+        std::array<unsigned, 2> shown_only{};
         std::vector<std::pair<double, double>> pairs;  // (reference, fast) slack of the labels both time
         size_t only_reference = 0, only_fast = 0, clock_mismatch = 0;
         for (size_t i = 0; i < a.layout->labels.size(); ++i) {
@@ -8844,7 +8970,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           } else {
             only_reference += ra;
             only_fast += fb;
-            if (ra && !fb && shown_only++ < 4) {
+            if (ra && !fb && shown_only[std::string_view(a.layout->labels[i]).starts_with("__")]++ < 4) {
               std::print("compare only_reference: {} {:.1f} ps\n", a.layout->labels[i], a.values[i].slack * reference.time_unit_ps);
             }
           }
@@ -8985,7 +9111,33 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       };
       const auto evaluate = [&](const livehd::placement::Result& state) { return evaluate_frame(state, nullptr); };
       if (measure_macro) {
-        place_options.macro_handoff_evaluate = evaluate;
+        place_options.macro_handoff_evaluate = [&](const livehd::placement::Result& state) {
+          const auto timing = evaluate(state);
+          rapidjson::Document report;
+          auto& a = report.GetAllocator();
+          // Reuse the timer's endpoint coverage and full-cycle checks. The minimum SDC period alone cannot
+          // convert WNS into a frequency for a mixed-clock design or an absolute delay constraint.
+          if (timing_engine == "fast") {
+            report.Parse(livehd::timing::fast::setup_summary_json(*fast_ranker->engine(), *fast_ranker->bound(), true).c_str());
+          } else {
+            report.SetObject();
+            report.AddMember("frequency_mhz", rapidjson::Value{}, a);
+            report.AddMember("frequency_status", "unverified_period_dependence", a);
+          }
+          const auto ps = [&](std::optional<double> value) {
+            return value && std::isfinite(*value * timing.time_unit_ps) ? rapidjson::Value(*value * timing.time_unit_ps) : rapidjson::Value{};
+          };
+          report.AddMember("wns_ps", ps(timing.wns), a);
+          report.AddMember("tns_ps", ps(timing.tns), a);
+          report.AddMember("rc_identity", rapidjson::Value(state.parasitics->identity.c_str(), a), a);
+          const auto& fp = state.floorplan;
+          const auto& d = fp.die;
+          report.AddMember("die_area_um2", (double(d.xh - d.xl) / fp.dbu) * (double(d.yh - d.yl) / fp.dbu), a);
+          rapidjson::StringBuffer buffer;
+          rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+          report.Accept(writer);
+          return std::string(buffer.GetString());
+        };
       }
       if (place_options.arrangement_search != "false" && !sdc.empty()) {
         place_options.arrangement_search_evaluate = evaluate;
@@ -13446,10 +13598,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             size_t declared = 0;  // port bits the measured regions declare
             for (const auto& graph : mapped_top->definitions().graphs()) {
               const auto module = std::string(graph->get_name());
-              if (!graph->get_input_node().attr(livehd::attrs::synth_region).has() || !record.regions.contains(module)) {
+              const auto entry = record.regions.find(module);
+              if (entry == record.regions.end()) {
+                continue;
+              }
+              const bool generated = entry->second.structure.starts_with("ware/");
+              if (!generated && !graph->get_input_node().attr(livehd::attrs::synth_region).has()) {
                 continue;
               }
               sample.ports[module] = livehd::synth::region_ports(*graph);
+              if (generated) {
+                livehd::diag::info("pass.tmap", "ware-record", "progress").msg("{} has {} boundary pins", module, sample.ports[module].size()).emit();
+              }
               for (const auto* decls : {&graph->get_io()->get_input_pin_decls(), &graph->get_io()->get_output_pin_decls()}) {
                 for (const auto& decl : *decls) {
                   declared += std::max<size_t>(1, static_cast<size_t>(decl.bits));
@@ -13486,6 +13646,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             size_t state_cells = 0;  // registers in the bodies of the measured regions, per occurrence
             absl::flat_hash_map<std::string, Region_cell> owner;
+            absl::flat_hash_set<std::string_view> reported;
             for (const auto& occurrence : hierarchy.nodes()) {
               const auto node = occurrence.base_node();
               if (!node.get_subnode_io() || node.get_name().empty()) {
@@ -13510,6 +13671,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
               const bool state = !cover_gates.empty() && !cover_gates.contains(node.get_subnode_io()->get_name());
               state_cells += state ? 1 : 0;
+              if (livehd::diag::enabled("pass.tmap", "ware-record") && node.attr(livehd::attrs::ware_slot).has() && reported.insert(module->first).second) {
+                livehd::diag::info("pass.tmap", "ware-record", "progress")
+                    .msg("{} sample {} placed={}", module->first, name, placed_names.contains(name))
+                    .emit();
+              }
               if (placed_names.contains(name)) {
                 owner.emplace(std::move(name), Region_cell{module->first, std::string(node.get_name()), std::move(region_path), state});
               }

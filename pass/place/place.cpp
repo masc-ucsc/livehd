@@ -830,6 +830,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (o.pg_channel_max_ir_drop_v) {
     h = hash_text(std::format("pg-channel-max-ir-drop-v:{}", *o.pg_channel_max_ir_drop_v), h);
   }
+  if (o.ware_rf_macro) {
+    h = hash_text("macro-ware-rf-legal-v1", h);
+  }
   if (!o.macro_legalize_cells) {
     h = hash_text("macro-legalize-cells:false", h);
   }
@@ -10728,6 +10731,13 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     // plan.inflate=tile: OpenROAD's routability loop (gpl routeBase.cpp): congested tiles inflate their cells,
     // accumulating, round after round until the route fits (see Legroute_plan in place.hpp)
     const bool tile_inflate = options.legroute_plan.inflate == "tile";
+    // A conservative tile route can keep inflating cells even when the real tracks already suffice. Learn
+    // where to stop on an identical retry. Never reuse a capacity verdict, or stop at a rejected pose.
+    const auto& gate_file = options.legroute_plan.history_file;
+    const bool learn_gate = tile_inflate && options.legroute_verdict_real && !gate_file.empty();
+    const auto previous_fit = learn_gate ? file_utils::read_file(gate_file) : std::nullopt;
+    std::string selected_fit;
+    bool fit_hit = false;
     const unsigned feedback_rounds = tile_inflate ? options.legroute_plan.tile_rounds : options.legroute_plan.rounds;
     std::vector<double> tile_ratio;  // accumulated area ratio per movable cell
     double tile_added = 0;           // accumulated inflation area
@@ -11013,10 +11023,38 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         const auto& decision = plan_selection->last();
         std::fprintf(stderr, "legroute plan %u: candidate %s (%s), estimated worst data-pin slack %s ps\n", round, accepted ? "accepted" : "rejected",
                      decision.reason.c_str(), decision.worst_data_slack_ps ? std::format("{:.3f}", *decision.worst_data_slack_ps).c_str() : "unavailable");
+        if (learn_gate && accepted) {
+          auto key = hash_text(std::format("tile-v1:{}:{}:{}:{}:{}:{}", env, round, tile_map.cols, tile_map.rows, plan.unrouted, plan.overflow_tracks));
+          const auto bind = [&](const auto& values) {
+            key = hash_text(std::to_string(values.size()), key);
+            if (!values.empty()) {
+              key = hash_text(std::string_view(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(values.front())), key);
+            }
+          };
+          bind(design.node_x);
+          bind(design.node_y);
+          bind(design.node_size_x);
+          bind(design.node_size_y);
+          bind(design.pin2node);
+          bind(design.flat_net2pin);
+          bind(design.flat_net2pin_start);
+          bind(design.net_weights);
+          bind(tile_map.demand_h);
+          bind(tile_map.demand_v);
+          bind(tile_map.limit_h);
+          bind(tile_map.limit_v);
+          bind(tile_map.hard_pin_use);
+          selected_fit = std::format("{:016x}\n", key);
+          fit_hit = previous_fit == selected_fit;
+        }
         measured_plan_pass = plan_residual == 0 && !full;
         if (round == 0) {
           gate_first_residual = plan_residual;
           gate_first_overflow = plan.overflow_tracks;
+        }
+        if (fit_hit) {
+          gate_stop = "matched previous real-capacity fit";
+          return true;
         }
         if (tile_inflate) {
           // OpenROAD keeps inflating through rounds that are worse than the best one, and stops after tile_patience
@@ -11887,6 +11925,16 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // realization takes it too when every net has a global route; the failure stays reported.
       result.stable_global_route
           = verdict_report.has_value() && !growth_pending && (!failure.failed || (options.legroute_continue_on_failure && verdict_report->unrouted == 0));
+      if (learn_gate && verdict_report && !growth_pending && !selected_fit.empty()) {
+        std::error_code ec;
+        fs::create_directories(fs::path(gate_file).parent_path(), ec);
+        if (!ec) {
+          ec = file_utils::write_file_atomic(gate_file, failure.failed ? std::string_view{} : std::string_view{selected_fit});
+        }
+        if (ec) {
+          diag::warn("pass.place", "plan-history", "io").msg("Could not save routing history {}: {}", gate_file, ec.message()).emit();
+        }
+      }
       const bool failure_stops = failure.failed && !options.legroute_continue_on_failure;
       if (verdict_report) {
         std::fprintf(stderr, "legroute gate: comfort plan (reported, not judged): %s\n", comfort_failure.line().c_str());
@@ -11923,6 +11971,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
             : may_grow     ? "area_restart"
                            : "continued_with_overflow",
             selected_local_scope, gate_json)
+               << (learn_gate ? std::format(R"("history_hit":{},)", fit_hit) : "")
                << std::format(R"("pre_growth":{{"tried":{},"avoided":{},"requested_utilization":{},"seconds":{},"initial":{},"remap_reason":"{}","pressure_cells":{}}},)",
                               probe, probe && !growth_pending, options.utilization * options.area_step, probe ? verdict_seconds : 0., probe_report,
                               remap_reason, pressure_cells.size())
@@ -12079,6 +12128,42 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           groups[name.substr(0, pos == std::string_view::npos ? 0 : pos)].push_back(
               {i, slot.get(), d.node_x[i], d.node_y[i], d.node_size_x[i], d.node_size_y[i]});
         }
+        // Use the same starting pose for every occurrence. Accumulate
+        // boundary nets before moving any cell. Each sink contributes
+        // one share of the net weight, including on a broadcast bus.
+        if (!groups.empty()) {
+          std::vector<ware::Site*> by_node(d.node_x.size(), nullptr);
+          std::vector<const std::vector<ware::Site>*> owner(d.node_x.size(), nullptr);
+          for (auto& [name, sites] : groups) {
+            for (auto& ware_site : sites) {
+              by_node[ware_site.index] = &ware_site;
+              owner[ware_site.index] = &sites;
+            }
+          }
+          for (size_t net = 0; net + 1 < d.flat_net2pin_start.size(); ++net) {
+            const auto start = d.flat_net2pin_start[net], end = d.flat_net2pin_start[net + 1];
+            if (end <= start + 1 || d.net_weights[net] <= 0) {
+              continue;
+            }
+            const double weight = double(d.net_weights[net]) / (end - start - 1);
+            auto attract = [&](int node, int pin) {
+              if (auto* ware_site = by_node[node]) {
+                auto other = d.pin2node[pin];
+                ware_site->external_x += weight * (d.node_x[other] + d.pin_offset_x[pin]);
+                ware_site->external_y += weight * (d.node_y[other] + d.pin_offset_y[pin]);
+                ware_site->weight += weight;
+              }
+            };
+            const auto source_pin = d.flat_net2pin[start], driver = d.pin2node[source_pin];
+            for (auto j = start + 1; j < end; ++j) {
+              const auto sink_pin = d.flat_net2pin[j], sink = d.pin2node[sink_pin];
+              if (owner[driver] != owner[sink]) {
+                attract(driver, sink_pin);
+                attract(sink, source_pin);
+              }
+            }
+          }
+        }
         for (auto& [name, sites] : groups) {
           ware::arrange(sites, d.layout.xl, d.layout.yl, d.layout.xh, d.layout.yh);
           for (const auto& ware_pos : sites) {
@@ -12122,6 +12207,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           frame.terminals[i].y = std::llround(v.design.node_y[v.terminal_begin + i]);
         }
         ph::write_def(frame, options.output_dir + "/start.def");
+      }
+      if (options.ware_rf_macro && seed_macro_stage && defer_macro_cells && !options.gui && !live_session && !macro_active && !options.macro_untangle_rounds) {
+        if (auto grouped = place_ware_macros(v, control, options)) {
+          return std::move(*grouped);
+        }
       }
       if (!live_session) {
         return gui_native_place(v.design, control, options, [&] { return standalone_hints && placement_hints && !placement_hints->has_pull_hints(); });
@@ -12426,7 +12516,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       const auto saved_dead = v.dead_space_collapse;
       dp::Result again;
       try {
-        again = dreamplace(v.design, burst);
+        if (!v.ware_macros.empty()) {
+          again = place_ware_macros(v, burst, options).value();
+        } else {
+          again = dreamplace(v.design, burst);
+        }
       } catch (const std::runtime_error& error) {
         v.design = std::move(saved);
         std::tie(v.edge_snap_moved, v.edge_snap_moves, v.edge_snap_distance) = saved_snap;
@@ -14170,6 +14264,35 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     json.Key("snap_mode");
     json.String(options.macro_snap_mode.c_str());
     const auto& a = metrics.alignment;
+    const auto macro_name = [&](int i) {
+      const auto found = v.ware_macros.find(i);
+      return found == v.ware_macros.end() ? v.cells.at(i).name.c_str() : found->second.name.c_str();
+    };
+    if (!v.ware_macros.empty()) {
+      json.Key("temporary_rf_macros");
+      json.StartArray();
+      for (const auto& [i, rf] : v.ware_macros) {
+        json.StartObject();
+        json.Key("name");
+        json.String(rf.name.c_str());
+        json.Key("class");
+        json.Int(rf.align_class);
+        json.Key("snap_class");
+        json.Int(rf.snap_class);
+        json.Key("x");
+        json.Double(v.design.node_x[i] / tech.dbu);
+        json.Key("y");
+        json.Double(v.design.node_y[i] / tech.dbu);
+        json.Key("width");
+        json.Double(rf.width / tech.dbu);
+        json.Key("height");
+        json.Double(rf.height / tech.dbu);
+        json.Key("halo");
+        json.Double(0);
+        json.EndObject();
+      }
+      json.EndArray();
+    }
     json.Key("regularity_attempted");
     json.Int(a.regularity.attempted);
     json.Key("regularity_rejected");
@@ -14208,7 +14331,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       json.StartArray();
       for (int c : relation.nodes) {
         int n = std::stoi(a.regularity.circles.at(c).name);
-        json.String(v.cells.at(n).name.c_str());
+        json.String(macro_name(n));
       }
       json.EndArray();
       json.EndObject();
@@ -14218,8 +14341,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     json.StartArray();
     for (const auto& constraint : a.constraints) {
       json.StartArray();
-      json.String(v.cells.at(constraint.a).name.c_str());
-      json.String(v.cells.at(constraint.b).name.c_str());
+      json.String(macro_name(constraint.a));
+      json.String(macro_name(constraint.b));
       json.Int(constraint.axis);
       json.Double(constraint.offset / tech.dbu);
       json.EndArray();
@@ -14264,7 +14387,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       json.Key("members");
       json.StartArray();
       for (int i : group.nodes) {
-        json.String(v.cells.at(i).name.c_str());
+        json.String(macro_name(i));
       }
       json.EndArray();
       json.EndObject();

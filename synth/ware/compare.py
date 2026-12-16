@@ -2,6 +2,7 @@
 """Compare small mapped blocks under one Liberty, one RC model and one SDC."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -33,9 +34,11 @@ def run(args):
 
 
 def prove(lhd, root, lib, rtl, work):
-    cells = root / "cells"
+    # A sweep may switch libraries, including variants with the same cell names.
+    models = root / "models" / hashlib.sha256(Path(lib).read_bytes()).hexdigest()
+    cells = models / "cells"
     if not cells.exists():
-        run([lhd, "pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{cells}", "--workdir", root / "models"])
+        run([lhd, "pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{cells}", "--workdir", models])
     report = work / "proof.json"
     run([lhd, "lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{cells}",
          "--top", "m", "--set", "formal.effort=proof", "--workdir", work / "proof", "--result-json", report])
@@ -44,14 +47,14 @@ def prove(lhd, root, lib, rtl, work):
         raise RuntimeError(result)
 
 
-def measure(lhd, root, lib, mapper, kind, width, direct, node="auto", verify=False, extra=(), text=None):
+def measure(lhd, root, lib, mapper, kind, width, direct, node="auto", verify=False, extra=(), text=None, period=1):
     stem = f"{mapper}_{kind}{width}_{int(direct)}"
     work = root / stem
     rtl = root / (stem + ".v")
     rtl.write_text(text or source(kind, width))
     sdc = root / (stem + ".sdc")
     ports = "a* b* c* d* we" if kind == "rf" else "a* b*"
-    sdc.write_text(f"""create_clock -name clk -period 1 [get_ports clk]
+    sdc.write_text(f"""create_clock -name clk -period {period} [get_ports clk]
 set_input_delay -clock clk 0 [get_ports {{{ports}}}]
 set_output_delay -clock clk 0 [all_outputs]
 """)
@@ -84,11 +87,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("liberty", type=Path)
     parser.add_argument("--lhd", default="bazel-bin/lhd/lhd")
+    parser.add_argument("--period", type=float, default=1, help="clock period in the Liberty time unit")
     parser.add_argument("--node", default="auto", help="process node in nm")
     parser.add_argument("--mapper", choices=["bsyn", "usyn"], default="bsyn")
     parser.add_argument("--blocks", nargs="+", choices=["add", "mul", "rf"], default=["add", "mul", "rf"])
     parser.add_argument("--widths", type=int, nargs="+", default=[4, 8])
-    parser.add_argument("--recipes", nargs="+", default=[""], help="direct recipes to compare: ripple, carryN (N bits per group)")
+    parser.add_argument("--recipes", nargs="+", default=[""], help="direct recipes, e.g. smallest auto fastest or explicit prefix families")
     parser.add_argument("--set", action="append", default=[], help="extra option for every run, as key=value")
     parser.add_argument("--prove", action="store_true", help="require full RTL equivalence on the direct arm")
     args = parser.parse_args()
@@ -96,14 +100,13 @@ def main():
         print("block,bits,recipe,cells,area,period_ps,wall_s,delta_period_pct")
         for kind in args.blocks:
             for width in args.widths:
-                recipes = args.recipes[:1] if kind == "rf" else args.recipes
-                for index, choice in enumerate((None, *recipes)):
+                for index, choice in enumerate((None, *args.recipes)):
                     # Each arm owns its compile, mapping, timing and proof caches.
                     root = Path(tmp) / f"{kind}_{width}_{index}"
                     root.mkdir()
                     plan = [f"pass.usyn.ware_plan=*={choice}"] if choice else []
                     recipe, cells, area, period, elapsed, _ = measure(args.lhd, root, args.liberty, args.mapper, kind, width,
-                                                                     choice is not None, args.node, args.prove, [*plan, *args.set])
+                                                                     choice is not None, args.node, args.prove, [*plan, *args.set], period=args.period)
                     if choice is None:
                         base = period
                     print(f"{kind},{width},{recipe},{cells},{area:.3f},{period:.2f},{elapsed:.3f},{100*(period/base-1):+.1f}", flush=True)

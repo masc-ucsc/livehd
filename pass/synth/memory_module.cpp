@@ -500,7 +500,6 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   hhds::Port_id next_pid = 1;
   // Whole-array reset of a LOWERED memory: kept as a module input and
   // re-applied on the storage flops after yosys `memory_map` (see below).
-  hhds::Pin_class reset_input;
   std::string reset_input_name;
   std::optional<Dlop> init_const;
   int64_t mem_bits = 0;
@@ -596,7 +595,6 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // flops: an async one as reset_pin + initial + async (the flop a scalar
       // async-reset `reg` lowers to), a sync one as each entry's
       // highest-priority write in its next-state logic.
-      reset_input = driver;
       reset_input_name = pname;
       continue;
     }
@@ -627,7 +625,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     outputs.push_back({pname, pin});
   }
 
-  const bool generated = lower && direct && reset_input.is_invalid() && observed.empty() && direct(name, inner, mem);
+  const bool generated = lower && direct && observed.empty() && direct(name, inner, mem);
   if (lower && !generated) {
     // Use the SAME emitter as native generation, including shipped wrappers,
     // INIT, byte enables and collision policies. Only this one memory's body

@@ -179,6 +179,25 @@ struct Placed {
 };
 }  // namespace
 
+TEST(PhysicalRecord, PairedOutputsKeepSeparateDeadlinesWithoutACutCover) {
+  Placed placed;
+  Physical_record record;
+  record.mapped("top__c1", "ware/paired-add", {});
+  placed.net("u1.g1_NAND2:CO", {"carry:D"}, 12);
+  placed.pin("u1.g1_NAND2:CO", -0.3, 0.2, 0.1);
+  placed.fb.pin("u1.g1_NAND2:CO").required = 1.25;
+  placed.sample.ports["top__c1"] = {
+      {  "sum", true, "g1_NAND2",  "Y"},
+      {"carry", true, "g1_NAND2", "CO"}
+  };
+  const auto harvest = record.measure(placed.sample);
+  EXPECT_EQ(harvest.roots, 0u);
+  ASSERT_EQ(harvest.ports, 2u);
+  const auto& region = record.regions.at("top__c1");
+  EXPECT_FLOAT_EQ(region.ports.at("sum").time_ps, 1500);
+  EXPECT_FLOAT_EQ(region.ports.at("carry").time_ps, 1250);
+}
+
 TEST(PhysicalRecord, APlacementIsMeasuredAtTheRootsOfTheCover) {
   Placed placed;
   Physical_record record;

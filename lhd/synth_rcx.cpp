@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "synth_rcx.hpp"
 
+#include <algorithm>
 #include <format>
 #include <map>
 
@@ -10,6 +11,7 @@
 #include "pass/liberty/timing_model.hpp"
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/report.hpp"
+#include "synth/ware/identity.hpp"
 
 namespace livehd::rcx {
 namespace {
@@ -51,7 +53,7 @@ public:
 };
 }  // namespace
 
-Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physical::Unplaced_wire& estimate, const bsyn::Wire_fit& fit) {
+Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physical::Unplaced_wire& estimate, const bsyn::Wire_profile& profile) {
   using namespace timing::fast;
   Snapshot snapshot;
   Names names;
@@ -142,7 +144,27 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
     for (const auto sink : nl.sinks_of(index)) {
       sinks.push_back(label(sink));
     }
-    snapshot.nets.push_back({std::move(name), predict(fit, length, source, sinks)});
+    // Only the generator owns both ends of a local wire. A wrapper net,
+    // inserted buffer, or another occurrence of the same definition breaks locality.
+    const auto& node = bound.cell_node[cell];
+    if (!profile.ware_stretch.empty() && node.is_valid() && node.attr(attrs::ware_slot).has() && std::ranges::all_of(nl.sinks_of(index), [&](auto sink) {
+          const auto dest = nl.cell_of(sink);
+          return bound.cell_context[dest] == bound.cell_context[cell] && bound.cell_node[dest].is_valid() && bound.cell_node[dest].attr(attrs::ware_slot).has();
+        })) {
+      const auto instance = graph_util::default_instance_name(node);
+      const auto id = ware::identify(instance);
+      std::string role = id ? std::string(id->role) : instance.starts_with("_mem[") ? "storage" : "";
+      if (role.starts_with("rd")) {
+        role = "rd";
+      }
+      if (sinks.size() > 1) {
+        role += "_multi";
+      }
+      if (auto it = profile.ware_stretch.find(role); it != profile.ware_stretch.end()) {
+        length *= it->second;
+      }
+    }
+    snapshot.nets.push_back({std::move(name), predict(profile.fit, length, source, sinks)});
   });
   return snapshot;
 }

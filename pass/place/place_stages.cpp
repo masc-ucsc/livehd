@@ -22,12 +22,9 @@ static Result place_single(hhds::Graph& source, hhds::GraphLibrary& library, con
     if (!result.parasitics) {
       throw std::runtime_error("macro handoff timing needs placement RC");
     }
-    const auto timing = options.macro_handoff_evaluate(result);
-    const auto ps = [&](std::optional<double> value) {
-      return value && std::isfinite(*value * timing.time_unit_ps) ? std::format("{}", *value * timing.time_unit_ps) : std::string{"null"};
-    };
+    const auto summary = options.macro_handoff_evaluate(result);
     std::ofstream report(options.output_dir + "/macro_handoff.json");
-    if (!(report << std::format(R"({{"wns_ps":{},"tns_ps":{},"rc_identity":"{}"}})", ps(timing.wns), ps(timing.tns), result.parasitics->identity) << '\n')) {
+    if (!(report << summary << '\n')) {
       throw std::runtime_error("cannot write macro handoff timing");
     }
   }

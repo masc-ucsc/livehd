@@ -1,5 +1,149 @@
 # Direct mapping experiments
 
+## December 2026 frequency sweep
+
+The three processor experiments use the ASAP7 RVT FF Liberty file from
+lhdsuite, the suite's SDC for each core with only `clk_period` changed, and
+fresh workdirs. They use BSYN with `synth.covers=false`,
+`synth.backsynth.rounds=0`, `synth.fanout.audit=true` and otherwise the
+normal memory and wire settings. This isolates local generation. The
+generic arm uses `synth.ware.direct=false`. The generated arm uses `auto`.
+These are synthesis-only estimates with no LEF or extracted RC. Time is
+the reported synthesis invocation wall time on a shared Linux host with
+concurrent runs. It is a single observation per arm.
+
+| Core | Period ps | MHz | Generic WNS ps | Auto WNS ps | Generic area µm² | Auto area µm² | Generic s | Auto s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PicoRV32 | 580 | 1,724.1 | +2.18 | +5.40 | 1,804.58 | 1,759.54 | 8.0 | 7.9 |
+| PicoRV32 | 400 | 2,500.0 | -2.60 | -1.72 | 2,014.97 | 1,965.65 | 8.9 | 8.4 |
+| Minion | 2,350 | 425.5 | +29.27 | +30.05 | 97,122.98 | 99,002.37 | 114.9 | 114.6 |
+| Minion | 2,100 | 476.2 | -7.49 | -9.21 | 97,158.01 | 99,038.06 | 148.6 | 155.9 |
+| BOOM4 | 1,600 | 625.0 | -330.75 | +88.09 | 69,826.56 | 73,880.91 | 471.3 | 264.8 |
+| BOOM4 | 1,400 | 714.3 | -535.00 | -57.92 | 69,898.27 | 73,843.30 | 471.2 | 274.0 |
+
+A positive WNS means the timed setup paths met the clock. All six
+generated runs had complete constraints. Only PicoRV32 had complete cell
+timing. Native latches and retained initial state appear in the larger
+runs, so BOOM4 and Minion are provisional. The generator reported one
+load per used non-clock input bit at emission for all six PicoRV32
+definitions, 54 Minion definitions and 194 BOOM4 definitions. This is
+distinct from the assembled design's fanout audit. BOOM4 had one crossing
+logic net with 18 loads against a limit of 16. Both generic BOOM4 runs had three nets over the limit, with 18 excess loads in total.
+
+At 1,800 ps BOOM4 improved from −133.73 ps to +171.41 ps while area
+grew 5.9%. The generic run took 500 s and the generated run 244 s. The
+critical multiplier used grouped final carries. Minion was about 1.9%
+larger with local generation. Neither core has a full equivalence verdict.
+
+PicoRV32 passed full LEC at both tabulated periods and at 410, 420 and
+450 ps. The extra periods produced WNS of −85.16, −103.11 and −79.43 ps,
+respectively. Resynthesis at each period changed the critical path, so
+these individual measurements do not establish a monotonic Fmax curve.
+In particular, generic BSYN passed at 410 ps with +1.55 ps while the
+generated arm missed. With normal cover search and backward rounds
+enabled, PicoRV32 kept a memory-only generated plan at 580 ps (+2.18 ps)
+and a generic cover at 400 ps (+6.95 ps) and 350 ps (−6.70 ps). All
+three resulting netlists passed full LEC.
+
+Full-core LEC ran for up to 300 seconds per design and period. The large
+cores reached hierarchical state matching with unmatched memory state.
+An unfinished proof establishes neither equivalence nor a counterexample.
+
+### Small circuits
+
+With `compare.py`, the ASAP7 library above, zero IO delays and a 1 ps
+clock, full unsigned additions at 4, 8, 16, 32 and 64 bits passed unbounded
+LEC for smallest, auto and fastest. At 32 bits the fastest generated
+circuit had a 194.35 ps period versus 179.33 ps generic. At 64 bits it
+reached 210.08 ps versus 225.50 ps generic. The fast circuits used more
+area than generic in both cases. Four- and eight-bit products passed
+full LEC at a 400 ps clock with both automatic and fastest selection.
+The eight-bit generated product used 28.21 µm² versus 59.63 µm² generic
+and measured 331.58 ps versus 300.36 ps generic.
+
+The 32-bit automatic selection sweep gave the following results. Each
+point passed full LEC. The local deadline was 40% of the SDC period.
+
+| Clock ps | Selected circuit | Area µm² | Measured period ps |
+| ---: | --- | ---: | ---: |
+| 100 | Kogge–Stone | 37.864 | 194.35 |
+| 300 | Kogge–Stone | 37.835 | 199.43 |
+| 500 | Kogge–Stone | 37.835 | 199.43 |
+| 700 | Brent–Kung | 23.138 | 240.40 |
+| 1,000 | Grouped carry, 8 bits | 17.744 | 363.69 |
+| 1,600 | Grouped carry, 8 bits | 17.744 | 363.69 |
+| 3,000 | Ripple | 9.331 | 919.04 |
+
+```sh
+python3 synth/ware/compare.py "$ASAP" --blocks add --widths 32 --recipes auto --period 700 --prove
+```
+
+Standalone ASAP7 register files passed full LEC at 8×4, 8×8, 16×32,
+24×32, 32×64 and 64×64. These had two reads and one write. The 64×64
+design registered one read. A second 32×64 design had three reads and
+two writes.
+
+The four Sky130 cases of `memory_smoke` passed full LEC on the repository
+fixture and ASAP7. They exercise old and program ordering, byte writes and
+reset restoration. Its four reset cases passed on both lhdfake2n and ASAP7,
+including active-low asynchronous clear and mixed per-row reset values.
+
+### Placement
+
+On the two-bank Sky130 fixture, five pairs of seeded and unseeded placements
+used the same 80-iteration budget, resizing enabled and `synth.place.gp_seed`
+values 21, 63, 1000, 2001 and 4001. Seeding lowered overflow for all five
+pairs, with means of 0.7761 unseeded and 0.7514 seeded. Mean WNS changed
+from −0.5452 ns to −0.5446 ns and mean HPWL rose from 6,438 to 6,498 µm.
+All ten runs legalized and passed LEC. None reached the global-placement
+convergence criterion. After an edit to one output expression, the next
+run read six measured bank port locations from the workdir. The record carries arrival and required
+times where available. This is feedback across invocations. The current
+placer does not rebuild a bank inside a placement iteration.
+
+### Cross-library check with the default setting
+
+The 32-bit unsigned sum and 8×16 two-read, one-write bank come from
+[compare.py](compare.py). PicoRV32 uses the suite's Verilog and SDC.
+BSYN used the full GT2N SVT TT 0.7 V 25 °C and SKY130 HD TT 1.8 V
+25 °C libraries with the corresponding technology and cell LEFs and
+setRC.tcl files. The adder and bank used zero I/O delays. The clock
+periods below are in ps. The two arms differ only in `synth.ware.direct`.
+The first sets it to false, the second leaves it unset. The default
+search times whole covers and can keep the generic incumbent.
+
+| Platform | Circuit | Period | Cell area µm², off → default | Setup MHz, off → default |
+|---|---|---:|---:|---:|
+| GT2N | Sum | 180 | 9.27 → 9.27 | 7,849 → 7,849 |
+| GT2N | RF | 180 | 46.09 → 38.14 | 6,614 → 8,387 |
+| GT2N | PicoRV32 | 350 | 719.51 → 674.78 | 2,279 → 2,279 |
+| SKY130 HD | Sum | 5,000 | 1,332.53 → 1,332.53 | 431.3 → 431.3 |
+| SKY130 HD | RF | 5,000 | 6,713.94 → 6,713.94 | 762.1 → 762.1 |
+| SKY130 HD | PicoRV32 | 14,000 | 110,793.76 → 110,793.76 | 93.56 → 93.56 |
+
+These are pre-placement STA estimates. Timing cell and constraint
+coverage were complete. Both standalone default results passed full LEC
+on each library. PicoRV32 was checked for timing and area only in this
+comparison. In a separate local-only check with covers off and zero
+backward rounds, both generated sums and both generated banks also
+passed full LEC. GT2N used separate gates for sum and carry and a
+one-hot bank. SKY130 HD used paired adder cells and a clock-gated
+binary bank. A generation diagnostic during search means that a
+candidate was evaluated. It does not establish that it won.
+
+### Remaining acceptance work
+
+The results do not establish a universal timing, area or runtime win.
+The storage search still lacks integrated enable-flop and multi-bit
+flop candidates. Clock-gate admission checks the characterized setup
+and hold constraints locally. That estimate needs independent placed
+clock validation. The current wire estimate uses master dimensions and
+cell slots. Exact pin geometry, joint sizing and routed tree costs remain
+outside the local model. Further work includes detailed routing and extracted timing across
+ASAP7, SKY130 and GT2N on the same large designs.
+
+## Earlier experiments
+
 The best first use was a register file with two asynchronous reads.
 On SKY130 HD the generated 8 × 4 bank met a 1 ns target that generic BSYN
 missed. The HA/FA ripple chain is the smallest adder and the slowest on both
@@ -140,3 +284,147 @@ this iteration budget and these runs did not route. The data give no
 reliable advantage to either pose. Keep `synth.ware.seed=false` as a control
 and evaluate a wider range of bank shapes and placement budgets before
 changing general placement policy.
+
+## Local RC calibration on PicoRV32
+
+The training run used the ASAP7 RVT FF corner at 580 ps with the
+[ORFS ASAP7](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts/tree/master/flow/platforms/asap7)
+technology and cell LEFs and setRC.tcl, 30% utilization, 300 initial
+iterations and the global router checkpoint. The
+[calibration script](../bsyn/fit_ware.py) fit the same local roles
+for all technologies. It wrote only dimensionless length multipliers.
+
+The comparison runs used 24% utilization, 35% density, timing-driven
+placement and legroute feedback disabled, legalization and a global
+routing SPEF. ASAP7 used 650 iterations and a one-hot memory. The
+repository SKY130 HD fixture used 350 iterations, a 4 ns period and a
+binary memory. All runs used BSYN, direct auto, covers off and zero
+backward rounds. These are different placements of the same core.
+The reference is the global routing grid, with no detailed routing
+or signoff extraction. Each comparison used byte-identical routed SPEFs
+with and without the partial fit. Only nets matched by their driver and
+all sinks are included.
+
+| Library and nets | Matches | C MAE fF, base → fit | Max path R MAE Ω, base → fit |
+|---|---:|---:|---:|
+| ASAP7, memory | 3,767 | 0.760 → 0.690 | 123.82 → 119.82 |
+| ASAP7, all generated | 5,910 | 0.589 → 0.528 | 100.01 → 95.97 |
+| SKY130, memory (all generated) | 9,987 | 0.787 → 0.725 | 16.54 → 16.34 |
+
+A capacitance-only fit raised SKY130 resistance MAE to 18.75 Ω. That
+observation motivated the joint correction, so SKY130 is a development
+comparison. The joint fit still increased SKY130 p90 absolute errors
+from 1.243 to 1.256 fF and 23.15 to 23.32 Ω. The 10 multi-sink read
+nets account for much of the SKY130 mean improvement. Check local
+errors before reusing factors across different memory architectures.
+
+## Temporary RF macros during macro planning
+
+Compare `synth.place.macro.ware_rf=false` and `true`. The first arm
+retains individual cells. The second uses a zero-halo macro for each
+generated register file during macro GP, alignment and legalization. At the end of the stage,
+every movable cell gets its own coordinate and the original connectivity
+returns. In both arms only SRAM instances remain fixed. See the
+[placement options](README.md) and [map generator](memory_map.py).
+
+For each core the two December 2026 runs use independent copies of
+the same mapped checkpoint at `fp_plan.boundary_resynth`. Both used
+the ASAP7 setup above, with a 1,600 ps target on BOOM4 and 2,350 ps on
+Minion. The runs stopped at `--until global_router`. These measure
+placement and global routability before terminal legalization. Timing
+feedback was disabled and the clock targets are not timing verdicts.
+
+| Setting under `synth.` | Value |
+|---|---|
+| `mapper`, `ware.direct`, `covers`, `backsynth.rounds` | bsyn, auto, false, 0 |
+| `drop_init`, `clock.gate`, `place`, `place.legalize`, `route` | true, false, true, true, true |
+| `memory` | auto on BOOM4, sram on Minion |
+| `place.policy.fast`, `place.macro.arrangement_search` | true, false |
+| `place.utilization`, `place.density` | 0.26, 0.40 |
+| `place.io_iterations`, `place.iterations`, `place.fp.iterations`, `place.final.iterations` | 60, 250, 250, 1000 |
+| `place.cell_repulsion.weight`, `place.macro.timing_interval`, `place.timing_driven` | 0, 0, false |
+| `place.legroute.plan.rounds`, `place.legroute.plan.tile_rounds` | 1, 1 |
+| `place.legroute.plan.iterations`, `place.legroute.plan.timing_interval` | 100, 100 |
+
+Minion with `memory=auto` produced no SRAM macro. A control pair through
+`final_plan.virtual_buffers` produced byte-identical DEF files for
+807,847 components. With the standard `sram` threshold, four definitions
+produced 18 hard instances. Another 48 generated banks comprising 43,427
+cells could participate in macro grouping. BOOM4 had six hard instances,
+183 generated banks and 191,068 generated memory cells. The macro solver
+could omit 41,811 and 189,674 internal nets respectively.
+
+### Placement and route results
+
+Each row compares independent RF cells with temporary RF macros, in that
+order. Both runs include the macro and final cell stages. The longer
+runs used 1,500 macro iterations with the same 1,000 final iterations.
+The smaller BOOM4 die uses a separate build restored from the mapper.
+Compare the two arms within each row first. Changing the density target
+alone leaves die area unchanged.
+
+| Core | Macro steps | Util / target % | Die mm² | Macro estimate MHz | Cell estimate MHz | GR verdict | GR checkpoint MHz | Post-GR HPWL m |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| boom4 | 250 | 26 / 40 | 1.2114 | — | 51.43 → 56.23 | passed | 51.37 → 56.17 | 15.08 → 15.83 |
+| boom4 | 1500 | 26 / 40 | 1.2114 | — → 99.10 | 91.69 → 88.33 | passed → — | 91.59 → — | 12.56 → — |
+| boom4 | 1500 | 26 / 30 | 1.2114 | 86.69 → 88.91 | 94.26 → 93.15 | passed | 94.68 → 93.12 | 13.33 → 13.28 |
+| boom4 | 1500 | 36 / 40 | 0.8755 | 101.50 → 121.49 | 111.76 → 131.84 | — | — | — |
+| minion | 250 | 26 / 40 | 0.4393 | — | 28.61 → 53.85 | passed | 28.62 → 53.87 | 11.02 → 9.30 |
+| minion | 1500 | 26 / 40 | 0.4393 | 6.81 → 28.38 | 29.73 → 47.31 | passed | 30.13 → 47.44 | 9.70 → 9.87 |
+
+The smaller die is shown with its pre-route estimates only.
+A passing real-capacity global route has zero unrouted nets and zero
+track overflow. The conservative feedback pass reserves capacity and
+can still show unresolved nets. Frequencies use the single-clock period
+minus setup WNS, holding I/O delays fixed. GR checkpoint timing uses
+placement parasitics before terminal legalization. No detailed-route
+timing or timing closure is implied. The macro estimates are independent
+macro-only reruns whose RC identities differ from the routed runs.
+The cell estimates use the same run as GR. They were much closer to
+GR timing on Minion. Macro estimates even reversed the order of the
+two 30% target BOOM4 results.
+
+On BOOM4, 168 of 183 temporary banks touched another macro at 250
+iterations. At 1,500 iterations, 19 touched at a 40% target and none
+at 30% on the same die. The fraction of ordinary cell area intersecting
+the RF rectangles dropped from 75.58% to 0.36% and 0.05%, respectively.
+Only macros require legalization at this stage. At the handoff the
+banks occupy disjoint rectangles and carry no halo. Their cells can
+separate during final placement. The hard SRAMs retain their poses.
+### Placement and route results
+
+Each row compares independent RF cells with temporary RF macros, in that
+order. Both runs include the macro and final cell stages. The longer
+runs used 1,500 macro iterations with the same 1,000 final iterations.
+The smaller BOOM4 die uses a separate build restored from the mapper.
+Compare the two arms within each row first. Changing the density target
+alone leaves die area unchanged.
+
+| Core | Macro steps | Util / target % | Die mm² | Macro estimate MHz | Cell estimate MHz | GR verdict | GR checkpoint MHz | Post-GR HPWL m |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| boom4 | 250 | 26 / 40 | 1.2114 | — | 51.43 → 56.23 | passed | 51.37 → 56.17 | 15.08 → 15.83 |
+| boom4 | 1500 | 26 / 40 | 1.2114 | 92.84 → 99.10 | 91.69 → 88.33 | passed | 91.59 → 88.31 | 12.56 → 12.46 |
+| boom4 | 1500 | 26 / 30 | 1.2114 | 86.69 → 88.91 | 94.26 → 93.15 | passed | 94.68 → 93.12 | 13.33 → 13.28 |
+| boom4 | 1500 | 36 / 40 | 0.8755 | 101.50 → 121.49 | 111.76 → 131.84 | — | — | — |
+| minion | 250 | 26 / 40 | 0.4393 | — | 28.61 → 53.85 | passed | 28.62 → 53.87 | 11.02 → 9.30 |
+| minion | 1500 | 26 / 40 | 0.4393 | 6.81 → 28.38 | 29.73 → 47.31 | passed | 30.13 → 47.44 | 9.70 → 9.87 |
+
+The smaller die is shown with its pre-route estimates only.
+A passing real-capacity global route has zero unrouted nets and zero
+track overflow. The conservative feedback pass reserves capacity and
+can still show unresolved nets. Frequencies use the single-clock period
+minus setup WNS, holding I/O delays fixed. GR checkpoint timing uses
+placement parasitics before terminal legalization. No detailed-route
+timing or timing closure is implied. The macro estimates are independent
+macro-only reruns whose RC identities differ from the routed runs.
+The cell estimates use the same run as GR. They were much closer to
+GR timing on Minion. Macro estimates even reversed the order of the
+two 30% target BOOM4 results.
+
+On BOOM4, 168 of 183 temporary banks touched another macro at 250
+iterations. At 1,500 iterations, 19 touched at a 40% target and none
+at 30% on the same die. The fraction of ordinary cell area intersecting
+the RF rectangles dropped from 75.58% to 0.36% and 0.05%, respectively.
+Only macros require legalization at this stage. At the handoff the
+banks occupy disjoint rectangles and carry no halo. Their cells can
+separate during final placement. The hard SRAMs retain their poses.

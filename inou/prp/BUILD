@@ -11,6 +11,14 @@ _EQUIV_HDL = hdl_sources()
 exports_files(["tests/yvr_test.py"], visibility = ["//inou/yosys:__pkg__"])
 
 exports_files([
+    "tests/equiv/async_mem_reset_demoted.prp",
+    "tests/equiv/generic_mem_byte_lanes.prp",
+    "tests/equiv/mem_init_tuple.prp",
+    "tests/equiv/mem_ordering_old.prp",
+    "tests/equiv/mem_ordering_program.prp",
+    "tests/equiv/mem_pending_reset_restore.prp",
+    "tests/equiv/mem_write_during_reset.prp",
+    "tests/equiv/spec_memory_negreset.prp",
     "tests/equiv/loop_lru_bit_update.prp",
     "tests/equiv/ready_signal_chain.v",
     "tests/equiv/ready_signal_chain_1.v",

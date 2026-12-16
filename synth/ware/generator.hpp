@@ -9,6 +9,7 @@
 #include "match_library.hpp"
 #include "pass_partition.hpp"
 #include "region_qor.hpp"
+#include "tmap.hpp"
 
 namespace livehd::ware {
 
@@ -18,16 +19,22 @@ struct Stage {
   const tmap::Paired_cell* cell = nullptr;
   unsigned sum = 0;
   bool invert_sum = false, invert_carry = false;
+  bool discrete = false;  // XOR, AND and AO21 in a library without a paired stage
 };
 Stage find_stage(std::span<const tmap::Paired_cell> cells, unsigned inputs);
 
 struct Register_file {
-  int rows, bits, reads;
-  bool fast = false;  // the fastest circuit (`fastest`), else the smallest
+  int rows = 0, bits = 0, reads = 0, writes = 0, address = 0, lanes = 0;
+  bool reset = false, async = false;
+  std::vector<bool> initial, sync, read_enable, forward;
+  std::vector<std::vector<int>> enable;
+  std::string recipe;
+  double budget = 0;
+  bool fast = false, binary = false, gated = false, hybrid = false;
 };
 
-// The source attribute ::[synth.ware.direct=...] on one operation or memory: "false", "smallest", "fastest", or empty
-// when absent or auto. The attribute wins over the run-wide option and the plan.
+// The source attribute ::[synth.ware.direct=...] on one operation or memory: "auto", "false", "smallest", "fastest",
+// or empty when absent. The attribute wins over the run-wide option and the plan.
 std::string direct_pin(const hhds::Node_class& node);
 
 // Which implementation each operation gets, as "key=recipe,...". The key of an operation is the name its instance has
@@ -36,9 +43,12 @@ std::string direct_pin(const hhds::Node_class& node);
 //   smallest  the smallest generated circuit (an operator: ripple; the default)
 //   ripple    paired cells with a ripple carry
 //   carryN    paired cells in groups of N bits (1 to 16), each group's carry from a lookahead tree
-//   fastest   the fastest generated circuit (an operator: carry1)
+//   cska, cska_variable, csla   carry skip and carry select
+//   brent, han_carlson, ladner_fischer, sklansky, kogge_stone   prefix schedules
+//   auto      minimize area within the delay budget
+//   fastest   minimize estimated delay across generated candidates
 //   logic     no generator: the mapper covers the operation with the logic around it
-// A register file is generated unless its recipe is logic: fastest builds its fastest circuit, any other its smallest.
+// Register files compete on the same objectives with their own read and storage templates.
 class Plan {
   std::map<std::string, std::string, std::less<>> choice;
 
@@ -58,6 +68,9 @@ public:
 class Generator {
   std::shared_ptr<const tmap::Match_library> tech;
   std::optional<liberty::Dff_cell> flop;
+  std::array<std::optional<liberty::Dff_cell>, 2> reset_flops;
+  std::optional<liberty::Icg_cell> icg;
+  const synth::Tmap_options* options = nullptr;
   Stage half, full;
   bool products;
   Plan plan;
@@ -66,13 +79,16 @@ class Generator {
   std::string recipe_of(const partition::Region_body& region) const;
 
 public:
-  Generator(std::shared_ptr<const tmap::Match_library> library, std::optional<liberty::Dff_cell> dff, bool allow_add, bool allow_mult, Plan choices = {});
+  Generator(std::shared_ptr<const tmap::Match_library> library, std::optional<liberty::Dff_cell> dff, bool allow_add, bool allow_mult, Plan choices = {},
+            const liberty::Dff_selection* cells = nullptr, const synth::Tmap_options* mapping = nullptr);
   void extract(synth::Prepared_design& design) const;
   // Keep an eligible operation intact on the USYN logical round trip.
   bool defer(const partition::Region_body& region) const;
   // `memory` is the specialized node the module holds; `source` the original one, which carries the source attributes.
   bool claim(std::string_view name, const hhds::Node_class& memory, const hhds::Node_class& source);
   bool build(const partition::Region_body& region, std::vector<synth::Region_qor>& report);
-  bool pending() const { return !memories.empty(); }
+  // Specialization may leave unused source definitions outside the
+  // partitioner's reachable order. Only live modules need implementations.
+  std::string unbound(hhds::GraphLibrary& output) const;
 };
 }  // namespace livehd::ware

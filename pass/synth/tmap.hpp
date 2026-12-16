@@ -2,6 +2,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,7 +27,15 @@ struct Cone_plan;
 class Preparation_memo;
 struct Physical_record;  // physical_record.hpp
 
+struct Ware_environment {
+  double budget_ps = 0, cap_ff_um = 0, res_ohm_um = 0, area_scale = 1;
+  unsigned fanout = 0;
+  std::shared_ptr<const Physical_record> placement;  // measured boundary times of generated regions
+  std::map<std::string, std::pair<double, double>, std::less<>> masters;  // width and height in microns
+};
+
 struct Tmap_options {
+  Ware_environment ware_env;
   std::string library;
   uint32_t sharing_fanout = 0;  // experimental; zero keeps unrestricted mapping
   double delay_ps = 0;          // zero: no timing target

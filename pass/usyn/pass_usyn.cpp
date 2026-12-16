@@ -351,6 +351,33 @@ bool read_options(const Eprp_var& var, Options& options) {
     return invalid_option("ware_direct", "true|false");
   }
   mapping.ware_plan = std::string(var.get_stage("ware_plan", ""));
+  auto& env = mapping.ware_env;
+  env.budget_ps = mapping.delay_ps;
+  env.fanout = mapping.max_fanout;
+  if (!read("ware_cap", "0", env.cap_ff_um) || !read("ware_res", "0", env.res_ohm_um) || !read("ware_scale", "1", env.area_scale)
+      || !std::isfinite(env.cap_ff_um) || !std::isfinite(env.res_ohm_um) || !std::isfinite(env.area_scale) || env.cap_ff_um < 0 || env.res_ohm_um < 0
+      || env.area_scale <= 0) {
+    return invalid_option("ware_cap, ware_res, ware_scale", "finite nonnegative RC and positive area scale");
+  }
+  if (mapping.ware_direct) {
+    std::vector<std::string> lefs;
+    for (std::string_view rest = var.get_stage("lef", ""); !rest.empty();) {
+      const auto comma = rest.find(',');
+      lefs.emplace_back(rest.substr(0, comma));
+      if (comma == std::string_view::npos) {
+        break;
+      }
+      rest.remove_prefix(comma + 1);
+    }
+    if (!lefs.empty()) {
+      const auto geometry = livehd::physical::read_lef(lefs);
+      for (const auto& [name, cell] : geometry.macros) {
+        if (cell.width > 0 && cell.height > 0) {
+          env.masters.emplace(name, std::pair{cell.width, cell.height});
+        }
+      }
+    }
+  }
   if (!flag("ware_over_adder", mapping.ware_over_adder, "false") || !flag("ware_over_multiplier", mapping.ware_over_multiplier, "false")) {
     return invalid_option("ware_over_adder, ware_over_multiplier", "true|false");
   }
@@ -912,10 +939,16 @@ void Pass_usyn::setup() {
                        "false");
   m.add_label_optional("icg_fanout", "maximum loads per derived clock stage (0 defers to CTS, synth.clock.icg_fanout)", "8");
   m.add_label_optional("icg_input_min", "primary clock tree threshold in register bits (off defers to CTS, 0 always)", "off");
+  m.add_label_optional("ware_cap", "INTERNAL local wire capacitance (fF/um)", "0");
+  m.add_label_optional("ware_res", "INTERNAL local wire resistance (ohm/um)", "0");
+  m.add_label_optional("ware_scale", "INTERNAL Liberty area to square microns", "1");
   m.add_label_optional("ware_direct", "use the native physical ware generators", "false");
   m.add_label_optional("ware_over_adder", "generate adders although an adder kind is set (direct seeds)", "false");
   m.add_label_optional("ware_over_multiplier", "generate multipliers although a multiplier kind is set (direct seeds)", "false");
-  m.add_label_optional("ware_plan", "recipe of each generated operation: key=smallest|fastest|ripple|carryN|logic, comma separated, * for all others", "");
+  m.add_label_optional(
+      "ware_plan",
+      "recipe of each generated operation: key=auto|smallest|fastest|ripple|carryN|cska|cska_variable|csla|brent|han_carlson|ladner_fischer|sklansky|kogge_stone|logic, comma separated, * for all others",
+      "");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
                        "lowers it to registers and decode and maps those (synth.memory=flops); auto lowers only storage within "
@@ -1325,6 +1358,9 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       }
     }
   };
+  if (options.mapping.ware_direct) {
+    options.mapping.ware_env.placement = options.record;
+  }
   options.mapping.feedback = var.depth_feedback;
   if (options.mapping.backsynth_seed != "off") {
     options.mapping.peephole &= options.mapping.backsynth_seed == "native";

@@ -385,6 +385,9 @@ struct Input_row_frame {
   std::vector<ph::Placement_blockage> blockages;
   std::vector<ph::Rect> routing_gaps;
 };
+struct View;
+std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control, const Options& options);
+
 struct View {
   // Physical hyperedges with no unique source. The first endpoint is an
   // array key only. Directed timing is unavailable on these input designs.
@@ -479,6 +482,13 @@ struct View {
   std::vector<std::string> io_buses;
   std::vector<int> io_bits;
   std::vector<Cell> cells;
+  // A representative cell indexes macro-stage reports after expansion.
+  struct Ware_macro {
+    std::string name;
+    int snap_class, align_class;
+    double width, height;
+  };
+  std::map<int, Ware_macro> ware_macros;
   size_t terminal_begin = 0;  // after cells and placement-only mask geometry
   std::set<std::string> constant_masters;
   // synth.place.ignore_tie: top output ports left driven by a logical constant (no tie

@@ -109,7 +109,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       generator.emplace(
           std::move(technology), cells.base,
           (!request.seed_arithmetic.adder || request.ware_over_adder) && !request.seed_arithmetic.block_size.value_or(0) && request.seed_regions.empty(),
-          !request.seed_arithmetic.multiplier || request.ware_over_multiplier, ware::Plan(request.ware_plan));
+          !request.seed_arithmetic.multiplier || request.ware_over_multiplier, ware::Plan(request.ware_plan), &cells, &request);
       if (request.seed_state) {
         generator->extract(*prepared);
       }
@@ -340,8 +340,10 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   if (!output->top) {
     return {Tmap_status::invalid, {}, "technology mapping produced no top definition"};
   }
-  if (generator && generator->pending()) {
-    return {Tmap_status::refused, {}, "unbound generated memory region"};
+  if (generator) {
+    if (auto missing = generator->unbound(output->library); !missing.empty()) {
+      return {Tmap_status::refused, {}, "unbound generated memory region " + missing};
+    }
   }
   output->regions = mapper.qor();
   output->regions.insert(output->regions.end(), generated.begin(), generated.end());

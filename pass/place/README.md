@@ -168,7 +168,13 @@ Use a repeated `--candidate FILE` before `--` to measure additional macro placem
 
 Each candidate gets a fresh work directory and stops after the macro stage. With
 `--set synth.place.macro.measure=true`, `macro_handoff.json` records setup WNS and TNS in ps
-and the placement RC identity. It lives in `W/synth/place/` for a macro-only run or
+and the placement RC identity, plus `die_area_um2` and the fast timer's
+`frequency_mhz`. A verified single-clock setup estimate uses
+`1e6 / (period_ps - worst_setup_slack_ps)` with fixed IO delays. Unsupported
+cases have a null frequency and a `frequency_status` reason. The estimate
+uses provisional cell positions and has no route-capacity guarantee.
+Use `--set synth.place.final=false` and leave routing off for this screen.
+The report lives in `W/synth/place/` for a macro-only run or
 `W/synth/place/macro/` for a staged full run. The trainer takes the fixed candidate with
 the best WNS and the one with the best TNS among the built-in generators. If additional
 states are supplied, it also confirms their WNS and TNS leaders. This keeps a measured

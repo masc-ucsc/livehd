@@ -154,3 +154,18 @@ py_test(
     data = ["//inou/lefdef:test_data", "//lhd"],
     legacy_create_init = 0,
 )
+
+py_test(
+    name = "fit_ware_smoke",
+    srcs = [
+        "compare_spef.py",
+        "fit_ware.py",
+        "fit_ware_smoke.py",
+    ],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+)

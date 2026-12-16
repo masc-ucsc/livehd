@@ -129,6 +129,26 @@ TEST(WireProfile, ExternalFileOverridesAndRoundTrips) {
   EXPECT_THROW(livehd::bsyn::read_wire_fit(write("neg.json", R"({"c_ff_per_track": -1})"), fit, nullptr), std::runtime_error);
 }
 
+TEST(WireProfile, WareFactorsAreLocalOverrides) {
+  auto profile = *livehd::bsyn::derive_wire_profile(stack(), table(), nullptr);
+  livehd::bsyn::Ware_stretch factors;
+  bool complete = true;
+  const auto file = write("local.json", R"({"ware_stretch":{"rd":1.4,"storage_multi":2}})");
+  auto fit = livehd::bsyn::read_wire_fit(file, profile.fit, &complete, &factors);
+  EXPECT_FALSE(complete);
+  EXPECT_DOUBLE_EQ(fit.stretch, profile.fit.stretch);
+  EXPECT_DOUBLE_EQ(factors.at("rd"), 1.4);
+  EXPECT_DOUBLE_EQ(factors.at("storage_multi"), 2);
+  profile.ware_stretch = factors;
+  livehd::bsyn::read_wire_fit(write("again.json", livehd::bsyn::wire_fit_json(profile)), {}, &complete, &factors);
+  EXPECT_TRUE(complete);
+  EXPECT_EQ(factors, profile.ware_stretch);
+  for (const auto* bad : {R"({"rd":0})", R"({"rd":-0.4})", R"({"fake":2})", R"({"rd":1,"rd":2})", "3"}) {
+    auto path = write("bad_role.json", std::string(R"({"ware_stretch":)") + bad + "}");
+    EXPECT_THROW(livehd::bsyn::read_wire_fit(path, fit, nullptr), std::runtime_error);
+  }
+}
+
 TEST(WireProfile, DelayIsElmoreWithOtherSinks) {
   Wire_fit fit;
   fit.r = 2;

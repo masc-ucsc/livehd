@@ -147,7 +147,7 @@ std::optional<Wire_profile> derive_wire_profile(const physical::Technology& tech
   return out;
 }
 
-Wire_fit read_wire_fit(const std::string& path, const Wire_fit& base, bool* complete) {
+Wire_fit read_wire_fit(const std::string& path, const Wire_fit& base, bool* complete, Ware_stretch* ware) {
   std::ifstream in(path);
   if (!in) {
     throw std::runtime_error(std::format("cannot read wire fit {}", path));
@@ -158,10 +158,29 @@ Wire_fit read_wire_fit(const std::string& path, const Wire_fit& base, bool* comp
     throw std::runtime_error(std::format("wire fit {} is not a JSON object", path));
   }
   auto fit = base;
+  Ware_stretch factors;
   size_t technology = 0;
   for (auto it = doc.MemberBegin(); it != doc.MemberEnd(); ++it) {
     const std::string_view name(it->name.GetString(), it->name.GetStringLength());
     if (name.starts_with("_")) {  // comments and provenance
+      continue;
+    }
+    if (name == "ware_stretch") {
+      if (!it->value.IsObject()) {
+        throw std::runtime_error(std::format("wire fit {}: ware_stretch must be an object", path));
+      }
+      constexpr std::array<std::string_view, 9> roles{"storage", "dec", "hold", "rd", "input", "cpa", "cla", "pp", "csa"};
+      for (auto& entry : it->value.GetObject()) {
+        const std::string key(entry.name.GetString(), entry.name.GetStringLength());
+        std::string_view role(key);
+        if (role.ends_with("_multi")) {
+          role.remove_suffix(6);
+        }
+        if (std::ranges::find(roles, role) == roles.end() || !entry.value.IsNumber() || !(entry.value.GetDouble() > 0)
+            || !std::isfinite(entry.value.GetDouble()) || !factors.emplace(key, entry.value.GetDouble()).second) {
+          throw std::runtime_error(std::format("wire fit {}: expected a unique generated role and positive ware_stretch, got {}", path, key));
+        }
+      }
       continue;
     }
     const auto m = std::ranges::find(kMembers, name, &Member::name);
@@ -180,6 +199,9 @@ Wire_fit read_wire_fit(const std::string& path, const Wire_fit& base, bool* comp
   if (complete) {
     *complete = technology == size_t(std::ranges::count_if(kMembers, &Member::technology));
   }
+  if (ware) {
+    *ware = std::move(factors);
+  }
   return fit;
 }
 
@@ -188,6 +210,13 @@ std::string wire_fit_json(const Wire_profile& profile) {
                                 profile.lower, profile.upper);
   for (const auto& m : kMembers) {
     out += std::format(",\n  \"{}\": {:.6g}", m.name, profile.fit.*(m.field));
+  }
+  if (!profile.ware_stretch.empty()) {
+    out += ",\n  \"ware_stretch\": {";
+    for (const auto& [role, factor] : profile.ware_stretch) {
+      out += std::format("{}\n    \"{}\": {:.6g}", out.back() == '{' ? "" : ",", role, factor);
+    }
+    out += "\n  }";
   }
   return out + "\n}\n";
 }

@@ -1537,6 +1537,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the regular terminal legalizer. Remaining routing overflow is reported (qor.json, legroute_plan_selection.json); "
      "on a fixed die/core it never stops the run. On by default with placement (a two-layer stack routes on both "
      "layers); false turns it off"},
+    {"place.legroute.plan.history", "false", Synth_set_option::Kind::boolean,
+     "stop tile inflation at a previously successful matching placement and congestion map, then recheck real capacity"},
     {"place.legroute.plan.rounds", "2", Synth_set_option::Kind::integer,
      "with legroute: maximum routing-feedback placement rounds; each candidate is rerouted before acceptance"},
     {"place.legroute.plan.iterations", "400", Synth_set_option::Kind::integer, "with legroute: GP iteration budget per feedback round (at least 50 are run)"},
@@ -1804,6 +1806,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "extra routing/local spreading protection from incident timing weights, [0,1]; 0 off, 1 inverse-weight response"},
     {"place.macro.detailed", "true", Synth_set_option::Kind::boolean,
      "run detailed cell placement in the movable-macro stage when cell legalization is enabled"},
+    {"place.macro.ware_rf", "false", Synth_set_option::Kind::boolean,
+     "during an existing macro plan, group each generated register file as a zero-halo macro for alignment and legalization. Release its cells for final placement"},
     {"place.macro.legalize_cells", "false", Synth_set_option::Kind::boolean,
      "opt in to native cell legalization (including Abacus) in the whole-design macro stage; default legalizes hard macros only"},
     {"place.final.timing_start", "200", Synth_set_option::Kind::integer,
@@ -1816,7 +1820,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the Liberty fanout curve, or node-scaled inverter footprints in that order"},
     {"wire_fit", "", Synth_set_option::Kind::file,
      "BSYN wire delay model with synth.backsynth.def (synth/bsyn/rcpred.md): a JSON fit whose members override the model derived from "
-     "synth.lef and synth.wire_rc. A fit with every per-technology input skips the derivation. Each run writes the fit it used to "
+     "synth.lef and synth.wire_rc. For synth.rcx, ware_stretch scales local generated wire lengths by role and fanout. "
+     "A fit with every per-technology input skips the derivation. Each run writes the fit it used to "
      "<workdir>/synth/wire_fit.json"},
     {"wire_spread", "false", Synth_set_option::Kind::boolean,
      "unplaced estimate of a net with several sinks: grow the region its endpoints occupy with its fanout, up to the area of all "
@@ -1874,7 +1879,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.macro.seed_method", "", Synth_set_option::Kind::file,
      "macro arrangement: free, color-quadratic, or hierarchy-spread (default: trained workdir state if present, otherwise free)"},
     {"place.macro.seed_state", "", Synth_set_option::Kind::file, "replay a measured memory arrangement at the macro stage from a placement state JSON file"},
-    {"place.macro.measure", "false", Synth_set_option::Kind::boolean, "measure WNS and TNS on the macro handoff and write macro_handoff.json"},
+    {"place.macro.measure", "false", Synth_set_option::Kind::boolean, "report macro handoff area, WNS, TNS and estimated single-clock MHz in macro_handoff.json"},
     {"place.macro.arrangement_search", "auto", Synth_set_option::Kind::file,
      "macro plan tries the generator arrangements beside its own and keeps the best timed one: auto (two or more hard macros, constrained timing), true, false"},
     {"place.macro.arrangement_search.candidates", "color-quadratic,hierarchy-spread", Synth_set_option::Kind::file,

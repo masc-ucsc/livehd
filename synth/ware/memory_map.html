@@ -1,0 +1,194 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory placement</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a1120;color:#eef4ff;font:14px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;height:100vh;max-width:calc(100vh + 360px);margin:auto}
+article{display:flex;flex-direction:column;padding:24px;min-height:0}
+aside{padding:28px 24px;background:#111c2e;border-left:1px solid #25334a;display:flex;flex-direction:column;min-height:0}
+header,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:24px;letter-spacing:-.6px;margin:3px 0 0}h2{font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:#a4b9d6;margin:0 0 10px}
+small,footer{color:#9eb1ca;font-size:12px}header small{letter-spacing:1.5px;text-transform:uppercase;color:#59dbca}
+button,input{font:inherit;color:inherit;border-radius:6px;border:1px solid #334563;background:#16233a;padding:7px 10px}
+button{cursor:pointer}button:hover,button.on{background:#263d58;border-color:#61cecf}button.on{color:#73edda}
+#map{flex:1;min-height:0;margin:16px 0}canvas{width:100%;height:100%;cursor:grab;touch-action:none}canvas:active{cursor:grabbing}
+#total{font-size:32px;letter-spacing:-1px;font-weight:600}.rule{border-top:1px solid #293852;margin:18px 0}
+#legend .row{padding:6px 0}.row i{width:11px;height:11px;border-radius:3px;flex-shrink:0}.row span{flex:1}
+#banks{overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#394b61 transparent}
+#banks button{width:100%;border:0;text-align:left;background:transparent;font-size:12px;padding:8px 4px}
+#banks span{direction:rtl;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left}
+#banks button:hover,#banks button.on{background:#203452}input{width:100%;margin-bottom:8px}
+#detail{overflow-wrap:anywhere;margin-top:10px;color:#b6cbdf;font-size:12px}#scale{border-bottom:2px solid #9cb1cd;text-align:center;white-space:nowrap}
+@media(max-width:800px){main{display:block}article{height:90vw;padding:10px}aside{height:700px}h1{font-size:17px}footer{font-size:10px}}
+</style>
+<main>
+<article>
+<header><div><small id="stage"></small><h1 id="title"></h1></div><button id="reset">Fit die</button></header>
+<div id="map"><canvas></canvas></div>
+<footer><span id="size"></span><span id="scale"></span><span>Drag to pan · Scroll to zoom</span></footer>
+</article>
+<aside>
+<h2>Generated memory cells</h2><div id="total">Loading…</div><small id="share"></small>
+<div class="rule"></div>
+<div class="row"><button id="function" class="on">By function</button><button id="bank">By bank</button></div>
+<div id="legend"></div><div class="rule"></div>
+<h2 id="heading"></h2><input id="query" type="search" placeholder="Filter by instance path" aria-label="Filter by instance path">
+<div id="banks"></div><div id="detail">Click a colored cell or bank to isolate it. Esc restores the die.</div>
+</aside>
+</main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id), canvas=document.querySelector("canvas"), ctx=canvas.getContext("2d");
+const {units,groups,die,roles}=data, [left,bottom,right,topEdge]=die;
+const palette=["#455676","#ffbc53","#2fdfcb","#ff7199","#b296ff","#4c83c4"];
+const format=x=>x.toLocaleString("en-US",{maximumFractionDigits:1});
+const sum=(a,key)=>a.reduce((s,g)=>s+g[key],0);
+const isBank=g=>g.role>0&&g.role<5, memory=groups.filter(isBank);
+const banks=Array.from(new Set(memory.map(g=>g.name))).map(name=>{
+  const items=memory.filter(g=>g.name===name);
+  return {name,items,count:sum(items,"count"),area:sum(items,"area")};
+}).sort((a,b)=>b.area-a.area);
+const colors=new Map(banks.map((b,i)=>[b.name,"hsl("+(i*137.508+35)%360+" 92% 66%)"]));
+const num=sum(memory,"count"), area=sum(memory,"area"), macroArea=sum(groups.filter(g=>g.role===5),"area");
+document.title=$("title").textContent=data.title;
+$("stage").textContent=data.stage;
+$("total").textContent=format(num);
+$("share").textContent=format(area)+" µm²  ·  "+format(100*area/(sum(groups,"area")-macroArea))+"% of non-SRAM cell area";
+$("size").textContent=format((right-left)/units)+" × "+format((topEdge-bottom)/units)+" µm";
+$("heading").textContent=banks.length+(banks.length===1?" bank":" banks")+" by cell area";
+let cells,selected=null,byBank=false,zoom=1,cx,cy,drag,pending=false;
+function swatch(color){
+  const dot=document.createElement("i");
+  dot.style.background=color;
+  return dot;
+}
+function row(tag,label,color,value){
+  const el=document.createElement(tag), name=document.createElement("span");
+  el.className="row";
+  name.textContent=label;
+  if(color) el.append(swatch(color));
+  el.append(name,document.createTextNode(value));
+  return el;
+}
+function controls(){
+  $("function").classList.toggle("on",!byBank);
+  $("bank").classList.toggle("on",byBank);
+  $("legend").replaceChildren();
+  const entries=byBank?[5,0]:[1,2,3,4,5,0];
+  for(const i of entries){
+    const count=sum(groups.filter(g=>g.role===i),"count");
+    if(count) $("legend").append(row("div",roles[i],palette[i],format(count)));
+  }
+  $("banks").replaceChildren();
+  const query=$("query").value.toLowerCase();
+  for(const b of banks){
+    if(!b.name.toLowerCase().includes(query)) continue;
+    const btn=row("button",b.name||"(top)",byBank?colors.get(b.name):null,format(b.count));
+    btn.title=b.name+" · "+format(b.area)+" µm²";
+    btn.classList.toggle("on",selected===b);
+    btn.onclick=()=>focusBank(selected===b?null:b);
+    $("banks").append(btn);
+  }
+}
+function focusBank(b){
+  selected=b;
+  let [x0,y0,x1,y1]=die;
+  if(b){
+    x0=right; y0=topEdge; x1=left; y1=bottom;
+    for(const g of b.items) for(let i=g.start;i<g.start+4*g.count;i+=4){
+      x0=Math.min(x0,cells[i]); y0=Math.min(y0,cells[i+1]);
+      x1=Math.max(x1,cells[i]+cells[i+2]); y1=Math.max(y1,cells[i+1]+cells[i+3]);
+    }
+  }
+  cx=(x0+x1)/2; cy=(y0+y1)/2;
+  zoom=b?Math.max(1,.85*Math.min((right-left)/(x1-x0),(topEdge-bottom)/(y1-y0))):1;
+  $("detail").textContent=b?b.name+" · "+format(b.area)+" µm² · "+format(b.count)+" cells":"Click a colored cell or bank to isolate it. Esc restores the die.";
+  controls(); request();
+}
+function scale(){
+  return zoom*Math.min((canvas.width-4)/(right-left),(canvas.height-4)/(topEdge-bottom));
+}
+function request(){
+  if(!pending){pending=true;requestAnimationFrame(draw)}
+}
+function draw(){
+  pending=false;
+  const ratio=devicePixelRatio, W=canvas.width=Math.round(canvas.clientWidth*ratio), H=canvas.height=Math.round(canvas.clientHeight*ratio);
+  const s=scale(), ox=W/2-cx*s, oy=H/2+cy*s;
+  ctx.fillStyle="#060d18";
+  ctx.fillRect(ox+left*s,oy-topEdge*s,(right-left)*s,(topEdge-bottom)*s);
+  ctx.strokeStyle="#62799b";
+  ctx.strokeRect(ox+left*s,oy-topEdge*s,(right-left)*s,(topEdge-bottom)*s);
+  for(const g of groups){
+    if(selected&&isBank(g)&&g.name!==selected.name) continue;
+    ctx.fillStyle=byBank&&isBank(g)?colors.get(g.name):palette[g.role];
+    ctx.globalAlpha=g.role===0?(selected ? .25 : .72):g.role===5 ? .5 : 1;
+    for(let i=g.start;i<g.start+4*g.count;i+=4){
+      const x=ox+cells[i]*s,y=oy-cells[i+1]*s,w=cells[i+2]*s,h=cells[i+3]*s;
+      if(x>W||x+w<0||y<0||y-h>H)continue;
+      ctx.fillRect(x,y,Math.max(w,.65),-Math.max(h,.65));
+      if(g.role===5){
+        ctx.strokeStyle="#75acfa";ctx.lineWidth=ratio;
+        ctx.strokeRect(x,y,w,-h);
+        if(w>50*ratio&&h>25*ratio){
+          ctx.fillStyle="#d9edff";ctx.textAlign="center";ctx.font="bold "+11*ratio+"px sans-serif";
+          ctx.fillText("SRAM",x+w/2,y-h/2);
+        }
+      }
+    }
+  }
+  ctx.globalAlpha=1;
+  const max=100*ratio/(units*s), base=Math.pow(10,Math.floor(Math.log10(max))), length=base*(max/base>=5?5:max/base>=2?2:1);
+  $("scale").textContent=format(length)+" µm";
+  $("scale").style.width=length*units*s/ratio+"px";
+  canvas.dataset.ready="true";
+}
+async function start(){
+  const bytes=Uint8Array.from(atob(data.packed),x=>x.charCodeAt(0));
+  const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+  cells=new Int32Array(await new Response(stream).arrayBuffer());
+  $("query").oninput=controls;
+  $("function").onclick=()=>{byBank=false;controls();request()};
+  $("bank").onclick=()=>{byBank=true;controls();request()};
+  $("reset").onclick=()=>focusBank(null);
+  canvas.onwheel=e=>{
+    e.preventDefault();
+    const before=scale();
+    zoom=Math.max(1,Math.min(1000,zoom*Math.exp(-e.deltaY*.0015)));
+    const d=(1/before-1/scale())*devicePixelRatio;
+    cx+=(e.offsetX-canvas.clientWidth/2)*d;cy-=(e.offsetY-canvas.clientHeight/2)*d;
+    request();
+  };
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,cx,cy]};
+  canvas.onpointermove=e=>{
+    if(!drag)return;
+    cx=drag[2]-(e.clientX-drag[0])*devicePixelRatio/scale();
+    cy=drag[3]+(e.clientY-drag[1])*devicePixelRatio/scale();
+    request();
+  };
+  canvas.onpointerup=e=>{
+    if(!drag||Math.hypot(e.clientX-drag[0],e.clientY-drag[1])>3)return;
+    // Search only generated cells on click. The closest rectangle within
+    // four screen pixels wins, even at the full-die scale.
+    const step=devicePixelRatio/scale();
+    const x=cx+(e.offsetX-canvas.clientWidth/2)*step, y=cy-(e.offsetY-canvas.clientHeight/2)*step;
+    let nearest=(4*step)**2, hit=null;
+    for(const b of banks){
+      if(selected&&selected!==b)continue;
+      for(const g of b.items)for(let i=g.start;i<g.start+4*g.count;i+=4){
+        const dx=Math.max(cells[i]-x,0,x-cells[i]-cells[i+2]);
+        const dy=Math.max(cells[i+1]-y,0,y-cells[i+1]-cells[i+3]);
+        const d=dx*dx+dy*dy;
+        if(d<nearest){nearest=d;hit=b}
+      }
+    }
+    if(hit)focusBank(hit);
+  };
+  canvas.onlostpointercapture=()=>drag=null;
+  window.onkeydown=e=>{if(e.key==="Escape")focusBank(null)};
+  window.onresize=request;
+  focusBank(null);
+}
+start().catch(e=>{$("total").textContent=e.message});
+</script>

@@ -30,6 +30,24 @@ TEST(WareLayout, ReflectEachOccurrenceAndAlignColumns) {
   }
 }
 
+TEST(WareLayout, FoldColumnsAndFollowBoundaryPins) {
+  constexpr auto row = uint64_t{1} << 32;
+  std::vector<Site> bank{
+      {0, 0, 0, 2, 3, 1, 20, 18, 2},
+      {1, 1, 3, 2, 3, 1},
+      {2, 2, 6, 2, 3, 1},
+      {3, row, 0, 3, 3, 1},
+      {4, row + 1, 3, 3, 3, 1},
+      {5, row + 2, 6, 3, 3, 1}
+  };
+  arrange(bank, 0, 0, 7, 10);
+  EXPECT_GT(bank[0].x, bank[1].x);
+  EXPECT_GT(bank[0].y, bank[3].y);
+  EXPECT_EQ(bank[0].x, bank[2].x);
+  EXPECT_EQ(bank[0].y - 2, bank[2].y);
+  EXPECT_EQ(bank[2].x, bank[5].x);
+}
+
 TEST(WareLayout, SpreadOverwideRowsInsteadOfPilingAtTheEdge) {
   std::vector<Site> row{
       {0, 0, 12, 1, 5, 1},

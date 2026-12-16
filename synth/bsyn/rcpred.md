@@ -112,6 +112,8 @@ it needs to be in LiveHD.
 * Technology members: `pitch_x_um`, `pitch_y_um`, `r_ohm_per_track`,
   `c_ff_per_track` and `via_ohm`.
 * Model members: `stretch`, `k_via`, `k_other` and `k_branch`.
+* Optional `ware_stretch` contains positive length multipliers for
+  generated local nets in `synth.rcx`, as described below.
 * Members whose names start with `_` are comments and are ignored.
 * Any other member, a negative or non-finite value, or a pitch that is not
   positive is an error.
@@ -120,6 +122,41 @@ Every run writes the fit it used to `<workdir>/synth/wire_fit.json`. That
 file is a starting point for a custom fit and records where each value came
 from (`_source`, `_pin_layer`, `_pair`). The `backsynth-wire-fit` outcome
 record reports the source, the pair and the technology values.
+
+## Local wires in generated blocks
+
+The optional `ware_stretch` object scales the total predicted length
+before constructing the synthesis SPEF tree. Only nets with a generated
+driver and all sinks generated in that same occurrence qualify. A port,
+inserted fanout buffer or a different instance at the other end keeps the
+ordinary estimate. This affects the synthesis snapshot and timing that
+uses it. Placement, routing, the technology RC table and the fixed via
+term are unchanged.
+
+Keys are driver roles. Use `storage`, `hold`, `dec`, `rd` (all read ports),
+`input`, `pp`, `csa`, `cpa` or `cla` for single-sink nets. Append `_multi`
+for multiple sinks. Each missing key means 1. For example,
+`{"ware_stretch":{"rd":1.1,"storage_multi":1.2}}` scales single-sink read nets
+and multiple-sink storage outputs independently.
+
+Generate a partial fit from an **untuned** synthesis snapshot and the
+same design's global or detailed route.
+
+```sh
+python3 synth/bsyn/fit_ware.py synth.spef gr.spef --out ware.json
+```
+
+Supply `--set synth.wire_fit=ware.json --set synth.rcx=predicted.spef`
+on a separate run. Keep the same unplaced length model when comparing.
+The script matches a unique driver and complete sink set on both sides,
+using the hierarchy normalization in `compare_spef.py`. It skips changed
+or ambiguous nets. For each role with at least 32 positive measured and
+predicted RC pairs, it takes the median routed/predicted ratios of net
+capacitance and maximum path resistance. The multiplier is the median
+of those two ratios and 1, clipped to [0.5, 3]. This chooses the smaller
+correction when both agree on direction and leaves a disagreement alone.
+Only dimensionless factors travel to a new library. Check errors again on
+a different placement or design before adopting a fit.
 
 ## How the model was fit
 

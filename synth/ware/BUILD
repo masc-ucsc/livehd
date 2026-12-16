@@ -50,7 +50,11 @@ cc_library(
 
 cc_library(
     name = "generator",
-    srcs = ["generator.cpp"],
+    srcs = [
+        "generator.cpp",
+        "pricing.cpp",
+        "pricing.hpp",
+    ],
     hdrs = ["generator.hpp"],
     copts = COPTS,
     deps = [
@@ -80,19 +84,31 @@ exports_files([
     "match_library_test.cpp",
 ])
 
-py_test(
-    name = "generator_smoke",
-    srcs = [
-        "compare.py",
-        "generator_smoke.py",
-    ],
-    data = [
-        "//inou/lefdef:test_data",
-        "//lhd",
-    ],
-    imports = ["."],
-    legacy_create_init = 0,
-)
+# Keep the independent equivalence sweeps schedulable on their own.
+[
+    py_test(
+        name = name,
+        srcs = [
+            "compare.py",
+            "generator_fixture.py",
+            name + ".py",
+        ],
+        data = [
+            "//inou/lefdef:test_data",
+            "//lhd",
+        ],
+        imports = ["."],
+        legacy_create_init = 0,
+    )
+    for name in [
+        "adder_smoke",
+        "cover_smoke",
+        "generator_smoke",
+        "override_smoke",
+        "prefix_smoke",
+        "recipe_smoke",
+    ]
+]
 
 cc_test(
     name = "identity_smoke",
@@ -115,14 +131,56 @@ cc_test(
 )
 
 py_test(
+    name = "macro_smoke",
+    srcs = [
+        "memory_map.py",
+        "macro_smoke.py",
+        "wire_fit.py",
+    ],
+    data = [
+        "memory_map.html",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+)
+
+py_test(
     name = "placement_smoke",
     srcs = [
         "compare.py",
+        "memory_map.py",
         "placement_smoke.py",
+        "wire_fit.py",
+    ],
+    data = [
+        "memory_map.html",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "memory_smoke",
+    srcs = [
+        "compare.py",
+        "memory_smoke.py",
     ],
     data = [
         "//inou/lefdef:test_data",
+        "//inou/prp:tests/equiv/async_mem_reset_demoted.prp",
+        "//inou/prp:tests/equiv/generic_mem_byte_lanes.prp",
+        "//inou/prp:tests/equiv/mem_init_tuple.prp",
+        "//inou/prp:tests/equiv/mem_ordering_old.prp",
+        "//inou/prp:tests/equiv/mem_ordering_program.prp",
+        "//inou/prp:tests/equiv/mem_pending_reset_restore.prp",
+        "//inou/prp:tests/equiv/mem_write_during_reset.prp",
+        "//inou/prp:tests/equiv/spec_memory_negreset.prp",
         "//lhd",
+        "//tech/lhdfake2n:base",
     ],
     imports = ["."],
     legacy_create_init = 0,

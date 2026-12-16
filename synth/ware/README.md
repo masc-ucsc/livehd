@@ -1,8 +1,8 @@
 # Physical ware generators
 
 Use a native mapper and a Liberty file. The default `synth.ware.direct=auto` lets
-timing select the circuit in a synthesis-only run. `synth.ware.direct=false` keeps
-the generic flow. BSYN searches per block:
+timing select the circuit. `synth.ware.direct=false` keeps
+the generic flow. Use the following command to inspect BSYN selection.
 
 ```sh
 bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
@@ -13,28 +13,33 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
 For native USYN use `--set synth.mapper=usyn --set pass.usyn.tmap=native`.
 The ABC adapter does not dispatch these generators.
 
-* **auto** chooses a recipe per block with the whole-design cover timer (BSYN).
-  The generic design and the ordinary covers run first. The search then starts
-  with every adder and product at its smallest recipe. Each round moves only the
-  blocks with negative slack one step up: `ripple`, `carry4`, `carry1`, and
-  finally `logic`, which returns the operation to the mapper. Register files get
-  one trial on the best plan: their smallest circuit when the design meets its
-  constraints, else their fastest. At most six rounds run, within the cover budget.
-  Every plan is timed as a whole design, so a fast block whose area or load
-  hurts other paths does not win by itself. When the generic design already
-  meets its constraints, the smallest plan that still meets them wins.
-  This requires synthesis without placement and enabled covers. USYN without
-  the cover timer tries one whole-design cover with the smallest recipes.
-* **smallest** and **fastest** bind every eligible block with that circuit,
-  including during placement. For an operator `smallest` is `ripple` and
-  `fastest` is `carry1`. A register file has one circuit today, so both build
-  it (see [2w-ware](../../todo/livehd/2w-ware.html)). `pass.usyn.ware_plan` still
-  overrides single blocks. Use `--set synth.covers=false` to isolate this
-  binding. For a direct BSYN comparison also use
-  `--set synth.backsynth.rounds=0`. Explicit arithmetic choices take
-  precedence. A request for a BSYN seed proof uses the normal proof-producing
-  path. Use LEC to verify the emitted direct netlist. The old value `true` is
-  refused: use `smallest`.
+* **auto** lets BSYN time complete covers when a whole-design search is
+  available. The generic incumbent competes with a generated plan starting
+  at `smallest`. Blocks on failing paths progress through local budget
+  selection, `fastest` and finally `logic`. The search subtracts the observed
+  setup deficit from the local target for the next automatic trial. A memory-only trial can retain a
+  good bank while returning arithmetic to the mapper. The cover budget limits
+  the search to at most six generated rounds. A winning generated trial saves
+  its block keys, objectives, period-derived target and measured slack in
+  `W/synth/ware_plan.json`. A compatible incremental search tries that plan
+  first and can step down a block with spare slack. An unchanged invocation
+  may reuse the whole result before reaching this search.
+* With placement, an explicit `synth.delay`, or `synth.covers=false`, automatic
+  selection runs inside the mapper. [Local pricing](pricing.cpp) builds trial
+  graphs in private libraries, evaluates pin-specific Liberty delay and slew
+  at the downstream load, and adds wire load and delay from relative slot
+  spans. The physical estimate uses `synth.lef` dimensions when available and
+  scaled Liberty area otherwise. It charges estimated tree stages for excessive
+  fanout or capacitance. The smallest feasible candidate wins. When all
+  candidates miss, the least late one wins. An explicit source delay takes
+  precedence over the default budget. Measured port times from a prior
+  placement can refine local timing on a remap.
+* **smallest** binds the ripple circuit for arithmetic and minimizes estimated
+  bank area. **fastest** minimizes local delay. These options force direct
+  generation on supported shapes. They do not compare against generic logic.
+  To measure the local choices alone, also set `synth.covers=false` and
+  `synth.backsynth.rounds=0`. Explicit arithmetic choices and BSYN seed
+  proofs keep their existing mapping paths. Use LEC to verify a direct result.
 * **false** keeps the generic mapping for every block without its own attribute.
 * **::[synth.ware.direct=auto|false|smallest|fastest]** sets the same choice
   for one block: an addition, a product or a memory (in Verilog,
@@ -47,10 +52,48 @@ The ABC adapter does not dispatch these generators.
   the placer can apply relative positions after the quadratic seed. A supplied
   start map, restart, previous placement or fixed cell takes precedence.
   `-d ware-seed` reports how many occurrence groups it initialized.
+* **synth.place.macro.ware_rf** defaults to false. Set it to true to pack
+  each generated register file into a temporary macro during an
+  existing whole-design macro placement. It leaves macro selection and
+  the SRAM threshold alone. The rectangle uses actual LEF dimensions,
+  preserves external pin offsets and omits internal nets from the solver
+  objective. The native macro alignment and snap stages see equal-sized
+  RFs. Macro legalization keeps their rectangles disjoint from one
+  another and from SRAMs. The RFs have zero halo. SRAMs keep their
+  normal halo and routing-track constraints. After track alignment, a
+  conflict triggers a second legalization with SRAMs held in place.
+  At handoff each cell inherits its translated position and can move
+  independently. No RF fence or fixed RF survives. The option applies to
+  batch macro placement with deferred cell legalization. Interactive,
+  H2D, bus untangling and constrained solves that need individual nodes keep the full
+  model. Check `-d ware-macro` for the number of collapsed cells and
+  `W/synth/place/flow.json` for macro and final-stage costs. With snap or
+  alignment on, `macro/alignment.json` records the temporary rectangles
+  in `temporary_rf_macros`. Only actual macros appear in `macro/fixed.def`.
+* **synth.place.macro.measure** writes the area and placement-RC setup
+  estimate after the RF cells have their own pin positions. To screen a
+  floorplan without final placement or routing, add
+  `--set synth.place.final=false --set synth.place.macro.measure=true`
+  to a full placement command with a Liberty file, LEFs, RC and SDC, and
+  leave routing off. Read `W/synth/place/macro_handoff.json`, or
+  `W/synth/place/macro/macro_handoff.json` in a two-stage run. Compare
+  `die_area_um2` and `frequency_mhz`. The fast timer reports frequency
+  only for a verified single full cycle and shows the critical endpoint.
+  Provisional cells can overlap and a good estimate still needs GR.
+* **synth.place.legroute.plan.history** lets a repeated tile-based solve
+  stop inflating cells at an accepted placement whose congestion pattern
+  previously passed the real-capacity check. A workdir with incremental
+  reuse enabled holds the fingerprint in `place_cache/plan_tile_fit`.
+  The gate reroutes and checks real capacity afresh. The optional
+  `history_hit` in `final/legroute_plan_selection.json` identifies a
+  match. Changed coordinates or local demand require new feedback.
+  To search utilization on a generated core, `synth.place.utilization=0`
+  uses the existing area search and its workdir history.
 * **pass.usyn.ware_plan** sets recipes by hand, as `key=recipe,...`, with recipes
-  `smallest`, `fastest`, `ripple`, `carryN` and `logic`. The key is
+  `auto`, `smallest`, `fastest`, `logic` and the adder recipes below. The key is
   an instance name such as `_g_mult_0`, `@module` for an operation that is a
   whole module, `memory` for all register files, or `*` for the rest.
+  `auto@200` prices an individual block against a 200 ps budget.
   `*=carry4` measures one recipe everywhere.
 * **synth.wire_spread** defaults to false. It changes the length estimate of
   every unplaced net with several sinks, generated or not. See
@@ -90,35 +133,56 @@ The sizer does not read them yet.
    per instance. Sizing, fanout handling, virtual trees and STA see the nets.
    New direct bodies have no generic cut evidence and are rebuilt on an
    actual mapping invocation. The mapped cache and BSYN recipe distinguish
-   direct and generic runs. Per-occurrence measurement replay remains open.
+   direct and generic runs. The placement record stores boundary times for
+   the critical occurrence of a shared definition.
 3. Each cell carries a logical row and column in `attrs::ware_slot`.
    [Layout](layout.hpp) packs co-located cells, aligns columns across rows
-   using actual master dimensions and reflects each occurrence to agree
-   with its starting coordinates. This creates no fence or fixed cell.
-4. Add an end-to-end case to [generator_smoke.py](generator_smoke.py) and
-   compare timing on the same RTL. The [RTL directory](rtl/) also contains
+   using actual master dimensions, folds wide arrays by whole columns and
+   orients each occurrence toward connected external pins. Its center follows
+   the initial placement. All cells remain movable.
+4. Add an end-to-end case to [generator_smoke.py](generator_smoke.py),
+   [adder_smoke.py](adder_smoke.py) or [memory_smoke.py](memory_smoke.py)
+   and compare timing on the same RTL. The [RTL directory](rtl/) also contains
    the original Verilog models. The old `ware/rtl` path is a compatibility
    symlink for runfiles and existing consumers.
 
 ### Supported circuits
 
-* Two equal-width unsigned operands with a full sum including carry. An HA
-  starts the chain. Subsequent FAs share their sum and carry logic. `carryN`
-  cuts the chain into groups of N bits and takes each group's carry from a
-  prefix tree of NAND, NOR, AOI21 and OAI21 cells in alternating phases. A
-  library without one of the four falls back to `ripple`.
-* Two unsigned operands with a full product. Partial products feed stages that
-  reduce the columns to 6, 4, 3 and 2 bits, followed by the same carry chain
-  and its recipes.
-  Both arithmetic paths require widths of at least two and both paired
-  functions. Signed, truncated and fused arithmetic stay with generic mapping.
-* Power-of-two depth, one rising-edge whole-word write and one or more
-  always-enabled asynchronous reads of committed state. No forwarding,
-  initialization, reset, partial lanes or undefined collision policy. Each
-  storage bit has a stable `_mem[row][bit]` identity. A shared write decoder
-  drives feedback muxes. Four-way local reads use a two-bit predecode and
-  NAND reduction where available. A binary mux tree handles the remaining
-  levels. Without a mux cell the binder builds it from NANDs.
+* Sums may truncate or retain carry, extend unequal signed or unsigned
+  operands, subtract one operand or accept an unsigned one-bit carry-in.
+  `ripple` (`rca`) uses a chain of paired stages. `carryN` gets a prefix
+  carry every N bits. The one-bit prefix schedules are `brent`,
+  `han_carlson`, `ladner_fischer`, `sklansky` (also `carry1`) and
+  `kogge_stone`. `cska` and `cska_variable` skip groups with a common
+  propagate. `csla` computes later groups for both carry inputs.
+  A grounded FA input supplies the HA function if no legal HA exists.
+  Without a legal FA, an adder can use single-output XOR, AND and
+  AND-OR gates or their complemented forms. The generator shares the
+  propagate signal across sum and carry. Missing prefix gates leave
+  the ripple chain available.
+* Full unsigned products reduce columns to two rows and use the same
+  ripple and grouped carry choices for the final addition. Constants,
+  repeated operands, unsupported signed products and libraries without
+  a usable paired FA stay with the generic mapper.
+* A register file can have multiple rising-edge writes, masked lanes,
+  synchronous and asynchronous reads and a non-power-of-two depth.
+  Writes resolve per lane in program order. Pairwise bypass comparators
+  implement forwarding before the read register. Old-data reads use
+  committed state. A constant reset image can be implemented by synchronous
+  selection or per-bit asynchronous clear and preset masters. A library
+  with only asynchronously resettable flops can hold unused clear and
+  preset pins inactive on storage and read registers. A repeated
+  reset word is shared at the column inputs for one writer.
+* Storage uses phase-matched muxes and flops. Eligible single-writer banks
+  can also try row or lane clock gates with characterized enable checks
+  when clock gating is requested. Read choices include binary mux trees,
+  one-hot product reductions and eight-word local groups with a mux above.
+  The generator declines independent clocks, bulk updates, runtime initial
+  buses and unsupported reset images before RTL lowering.
+* A boundary bit with more than one internal load gets a buffer or two
+  inverters. Clocks remain with CTS. `-d ware-direct` reports the measured
+  maximum input fanout, cell count, area, target, estimated delay, number of
+  choices and recorded ports. `-d ware-decline` shows rejected memory pins.
 
 ## Fast comparison
 
@@ -128,10 +192,37 @@ python3 synth/ware/compare.py "$LIB" --node 130 --blocks add --widths 4 8 --prov
 python3 synth/ware/compare.py "$LIB" --node 130 --mapper usyn --blocks mul rf --prove
 ```
 
-Supply the process node of the selected library. The script prints paired
+Supply the process node of the selected library. Use `--period` in the
+Liberty time unit to sweep a timing objective with `--recipes auto`. The script prints paired
 generic and direct results. A fallback has its own label. Positive period
 change means slower. `--prove` requires a full, unbounded LEC verdict for
 each direct arm. Tests use repository fixtures, including synthetic cells
 with unfamiliar names, negative phases and a forbidden master.
 
 See [measurements](measurements.md) and the [longer-term proposal](../ware.md).
+
+## Inspect a routed placement
+
+Use the DEF written by LiveHD at the end of the global router
+(`--until global_router`). Pass the cell LEF and, for generated macros,
+the SRAM LEF. Omit the SRAM argument on a design without macros.
+
+```sh
+python3 synth/ware/memory_map.py W/synth/place/out.def \
+  --lef cells.lef W/synth/sram.lef --stage 'After global routing' \
+  --title 'Register files' --out memories.html
+```
+
+Open the self-contained HTML in a browser with DecompressionStream support.
+Choose **By function** or **By bank**. Selecting a bank isolates its
+cells and fits their bounding box. **Fit die** restores the full design.
+The companion CSV reports cell counts by role, summed LEF area and the
+bounding box in microns for each bank.
+Each row is a physical occurrence. A memory-specific decoder, hold gate
+or read gate distinguishes generated banks from unrelated state or
+arithmetic input buffers. Modeled SRAMs have their own color. The map
+uses the component origins, orientations and dimensions, with a minimum
+screen size for visibility. It does not display wires or certify legality.
+
+For technology-independent calibration of internal generated nets against
+SPEF, see [Local wires in generated blocks](../bsyn/rcpred.md#local-wires-in-generated-blocks).

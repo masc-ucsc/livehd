@@ -200,6 +200,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
       physical_cells[{owner.module, *owner.occurrence}].emplace(owner.cell, name);
     }
   }
+  std::map<std::pair<std::string_view, std::string_view>, uint32_t> generated_drivers;
   for (const auto& net : rc.nets) {
     if (net.driver.empty() || net.driver.bare()) {
       continue;
@@ -212,6 +213,15 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
       continue;
     }
     const auto path = owner.occurrence ? *owner.occurrence : instance.substr(0, instance.size() - owner.cell.size());  // of the instance of the region
+    // A direct cell can drive two ports with different required times.
+    // Keep the pin identity even though these cells have no cut literals.
+    if (region->second.structure.starts_with("ware/")) {
+      generated_drivers.emplace(std::pair{instance, net.driver.pin().view()}, static_cast<uint32_t>(&net - rc.nets.data()));
+      auto& occurrence = seen[region->first][path];
+      if (const auto* pin = fb.find_label(net.driver); pin && pin->slack && !pin->clock) {
+        occurrence.slack = std::min(occurrence.slack, static_cast<float>(*pin->slack * ps));
+      }
+    }
     float wire = 0;
     for (const auto& node : net.nodes) {
       wire += static_cast<float>(node.capacitance_ff);
@@ -309,7 +319,9 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
         } else if (const auto at = cell_at.find(cell); at != cell_at.end()) {
           auto& bit = region.ports[port.name];
           bit = {um(rc.cells[at->second].x), um(rc.cells[at->second].y)};
-          if (const auto net = driven_net.find(cell); net != driven_net.end()) {
+          if (const auto exact = generated_drivers.find({cell, port.pin}); exact != generated_drivers.end()) {
+            timed(bit, fb.find_label(rc.nets[exact->second].driver), true);
+          } else if (const auto net = driven_net.find(cell); net != driven_net.end()) {
             timed(bit, fb.find_label(rc.nets[net->second].driver), true);
           }
         }
@@ -623,7 +635,9 @@ std::vector<Physical_sample::Port> region_ports(hhds::Graph& body) {
   std::vector<Physical_sample::Port> ports;
   const auto driven = [&](const hhds::Pin_class& driver, std::string name) {
     if (!driver.is_invalid() && !driver.is_const() && is_cell(driver.get_master_node())) {
-      ports.push_back({std::move(name), true, std::string(driver.get_master_node().get_name()), {}});
+      const auto cell = driver.get_master_node();
+      const bool paired = cell.attr(attrs::ware_slot).has();
+      ports.push_back({std::move(name), true, std::string(cell.get_name()), paired ? std::string(driver.get_pin_name()) : std::string{}});
     }
   };
   for (const auto& decl : body.get_io()->get_output_pin_decls()) {

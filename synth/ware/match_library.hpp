@@ -70,6 +70,7 @@ public:
   // when the cells cannot map an AND/XOR graph at all (no inverter, or no cell for a two-input AND in either phase).
   static std::optional<Match_library> build(std::span<const liberty::Comb_cell> cells, const liberty::timing::Library* timing, std::string& why);
 
+  [[nodiscard]] const liberty::timing::Library* timing() const { return timing_.get(); }
   [[nodiscard]] std::span<const Paired_cell> pairs() const { return pairs_; }
   [[nodiscard]] size_t size() const { return gates_.size(); }
   [[nodiscard]] const Gate& gate(uint32_t id) const { return gates_[id]; }
@@ -115,6 +116,7 @@ private:
     uint32_t begin = 0, count = 0;
   };
   friend std::shared_ptr<const Match_library> shared_match_library(const std::string&, std::string&, bool);
+  std::shared_ptr<const liberty::timing::Library> timing_;
   std::vector<Paired_cell> pairs_;
   std::vector<Gate> gates_;
   std::vector<std::vector<uint32_t>> size_lists_;

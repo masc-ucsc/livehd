@@ -18,7 +18,7 @@ code { overflow-wrap: anywhere; }
 <a href="#rf">RF compiler</a><a href="#adder">Adder compiler</a><a href="#seed">Placement seeds</a><a href="#checks">Acceptance</a></nav>
 <main>
 <h1><strong class="item-id">2w-ware</strong> Physical flop-memory and arithmetic compilers with frequency targets and placement seeds</h1>
-<p><span class="status">Draft</span> <a href="../../synth/ware/README.md"><code>synth/ware</code></a> is an independent,
+<p><span class="status">In progress</span> <a href="../../synth/ware/README.md"><code>synth/ware</code></a> is an independent,
 technology-agnostic physical compiler for register files (flop memories) and structured arithmetic (adders, products).
 It reads <strong>Liberty, LEF and wire-RC files</strong> to build cell-level blocks with a single-gate input load
 (input fan-in&nbsp;≈&nbsp;1), relative 2D placement seeds (<code>attrs::ware_slot</code>) for fast global-placement
@@ -137,7 +137,7 @@ compiled, cached, seeded and retimed independently without remapping the rest of
   </ul></li>
 </ol>
 
-<h2 id="landed">Landed baseline plumbing</h2>
+<h2 id="landed">Implementation status</h2>
 <ul class="subtasks">
 <li><strong>CLI and source policy.</strong> <span class="status landed">landed</span>
   <code>synth.ware.direct</code> accepts <code>auto|false|smallest|fastest</code> and refuses <code>true</code> with a
@@ -145,13 +145,18 @@ compiled, cached, seeded and retimed independently without remapping the rest of
   attribute <code>ware.direct</code> (<code>core/synth_policy.hpp</code>) applies to <code>Sum</code>,
   <code>Mult</code> and <code>Memory</code>, overriding the run-wide option and extracting pinned operations even when
   other source attributes exist.</li>
-<li><strong>Initial recipes and smoke checks.</strong> <span class="status landed">landed</span>
-  <code>ware::Plan</code> routes <code>smallest</code> (<code>ripple</code>) and <code>fastest</code>
-  (<code>carry1</code>), <code>Register_file::fast</code> threads the objective to the builder, and
-  <code>//synth/ware:generator_smoke</code> exercises pin overrides and diagnostics.</li>
+<li><strong>Generated circuits.</strong> Native USYN and BSYN can generate truncated and extended sums,
+  subtraction, carry-in, grouped and prefix adders, products and shared-clock flop memories.
+  The bank handles masks, multi-write priority, forwarding and constant reset images.
+  Local candidates use pin-specific timing and estimated wire load. The placer folds wide banks and
+  reflects movable groups toward their connections.</li>
+<li><strong>Evaluation.</strong> See the <a href="../../synth/ware/measurements.md">measurements</a>
+  for equivalence checks, passing and failing clock targets and the remaining QoR gaps.
+  Full-library enable and multi-bit flop binding, same-run placed retiming and the cross-PDK
+  acceptance comparison remain open.</li>
 </ul>
 
-<h2 id="baseline">Measured gap: PicoRV32 on ASAP7</h2>
+<h2 id="baseline">Historical baseline on ASAP7</h2>
 <p>RTL <code>lhdsuite/picorv32/verilog/picorv32.v</code>; register file 32&nbsp;×&nbsp;32, two asynchronous reads, one
 whole-word write (1024 bits, folded to flops by <code>synth.memory=auto</code>). BSYN mapper,
 <code>lhdsuite/tech/asap7/asap7-rvt-ff.lib.gz</code>.</p>
@@ -159,15 +164,15 @@ whole-word write (1024 bits, folded to flops by <code>synth.memory=auto</code>).
 <thead><tr><th>Clock</th><th>Arm</th><th>WNS ps</th><th>Design area µm²</th><th>Register file cells</th></tr></thead>
 <tbody>
 <tr><td>1000 ps</td><td>generic BSYN (kept)</td><td>+392.8</td><td>1783.1</td><td>1600 OAI22, 768 AO221, 256 AO3x, 1024 DFF, …</td></tr>
-<tr><td>1000 ps</td><td>current generated RF</td><td>+392.8</td><td>2224.9</td><td>9024 NAND2, 1071 INV, 1024 DFF</td></tr>
+<tr><td>1000 ps</td><td>original generated RF</td><td>+392.8</td><td>2224.9</td><td>9024 NAND2, 1071 INV, 1024 DFF</td></tr>
 <tr><td>250 ps</td><td>generic BSYN + cone rounds (kept)</td><td>−89.8</td><td>1856.5</td><td>upsized AO221x2, INVx2/x4</td></tr>
-<tr><td>250 ps</td><td>current generated RF</td><td>−130.2</td><td>2453.4</td><td>NAND2 x1/x2, AND2x4, INVx8</td></tr>
+<tr><td>250 ps</td><td>original generated RF</td><td>−130.2</td><td>2453.4</td><td>NAND2 x1/x2, AND2x4, INVx8</td></tr>
 </tbody>
 </table>
-<p>The current prototype RF is ~440&nbsp;µm² larger and 40&nbsp;ps slower because it hardcodes a NAND-NAND topology
+<p>The original prototype RF was ~440&nbsp;µm² larger and 40&nbsp;ps slower because it hardcoded a NAND-NAND topology
 (three <code>NAND2</code> per bit for hold and ~93 <code>NAND2</code> per read bit/port versus ~25 wide
 <code>AOI</code>/<code>OAI</code> cells in BSYN) with no LEF/RC physical model, no frequency-driven template selection,
-and narrow eligibility that rejects resets, masks, forwarding and PicoRV32's truncated 32-bit adders.</p>
+and narrow eligibility that rejected resets, masks, forwarding and PicoRV32's truncated 32-bit adders.</p>
 
 <h2 id="rf">Register file compiler (flop/register memory compiler)</h2>
 <p>Treat the register-file generator as a parameterized <strong>flop/register memory compiler</strong> over the options

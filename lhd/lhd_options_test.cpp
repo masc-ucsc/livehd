@@ -1159,6 +1159,7 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {       "synth.place.legroute.pg_partial_tracks",           "auto"},
       {      "synth.place.legroute.share_from_profile",          "false"},
       {            "synth.place.legroute.plan.inflate",           "tile"},
+      {            "synth.place.legroute.plan.history",          "false"},
       {"synth.place.legroute.plan.tile_min_congestion",           "0.95"},
       {      "synth.place.legroute.plan.tile_exponent",              "2"},
       {     "synth.place.legroute.plan.tile_max_ratio",              "3"},

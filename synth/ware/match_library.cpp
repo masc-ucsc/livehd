@@ -599,6 +599,9 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
   }
   if (need_pairs) {
     library->pairs_ = paired_cells(*text, timing ? &*timing : nullptr, true);
+    if (timing) {
+      library->timing_ = std::make_shared<const liberty::timing::Library>(std::move(*timing));
+    }
   }
   auto shared = std::make_shared<const Match_library>(std::move(*library));
   libraries.insert_or_assign(path, Cached_library{modified, size, need_pairs, shared});

@@ -65,4 +65,27 @@ assert json.loads((work / 'route/unroutable.json').read_text())['failed']
 assert not (work / 'route/routed.def').exists(), 'nothing is routed'
 place_qor = json.loads((work / 'place/qor.json').read_text())
 assert place_qor['route']['stopped'] == 'unroutable' and place_qor['route']['verdict_frame'] == 'legal', place_qor['route']
+
+# Force pressure in the conservative plan. A previous fit can save rounds, but
+# the router must always check the real capacity, even on a hit.
+history = root / 'history'
+history_base = [arg.replace('plan.tile_rounds=1', 'plan.tile_rounds=8') for arg in base]
+for attempt, share in enumerate(['0.8', '0.8', '0.9']):
+    command = history_base + ['--workdir', str(history), '--until', 'global_router',
+                              '--set', 'synth.place.legroute.capacity_share=0.05',
+                              '--set', 'synth.place.legroute.plan.history=true',
+                              '--set', f'synth.place.legroute.real_share={share}']
+    if attempt == 1:
+        # Restart at the same placement. Repeating GP may change the seed.
+        command.extend(['--from', 'global_router'])
+    p = subprocess.run(command, capture_output=True, text=True, timeout=180)
+    assert p.returncode == 0, p.stderr[-1500:]
+    plan = json.loads((history / 'synth/place/final/legroute_plan_selection.json').read_text())
+    assert plan['history_hit'] == (attempt == 1), plan['gate']
+    assert plan['failure']['model'] == 'real' and not plan['failure']['failed'], plan['failure']
+    if attempt == 0:
+        cold = plan
+    elif attempt == 1:
+        assert plan['rounds_run'] < cold['rounds_run'], plan['gate']
+        assert plan['selected_round'] == cold['selected_round'], plan['gate']
 print('ok')
