@@ -327,7 +327,8 @@ Repeated settings replayed two edits in 19 calls versus 61 cold. Removing hold b
 All 13 comparisons proved fully. An equivalent balanced source reduced the measured path from
 34 to four cells. With prediction off, selected setup improved from −1775.9 to −289.1 ps
 and mapped area rose from 2254.7 to 2311.0. Both timed 100 of 100 endpoints. Both balanced
-variants proved fully against the serial source. BSYN did not discover the balanced form.
+variants proved fully against the serial source. That search did not find the balanced form. See the
+<a href="#control-balance">mapped control trial</a> below.
 See <code>repros/2c-cgate/ctrl4/</code>, <code>cache4/</code> and <code>tree4/</code>.</li>
 <li><strong>E, existing integrated gates.</strong>
 <a href="../../pass/place/pcrs/README.md"><code>synth.clock.tree.gated_leaves=N</code></a>
@@ -851,6 +852,52 @@ changed predicates before routing remain open.</p>
 The new test took 14.6 s. The 23 focused targets all passed from cache
 after the full run. See <code>repros/2c-cgate/all26.log</code> and
 <code>feedback2/focused.log</code>.</p>
+
+<h3 id="control-balance">D — Balancing a mapped priority chain</h3>
+<p><code>synth.backsynth.clock_balance=true</code> gives a failing clock
+control one grouped trial per round within the existing search budget.
+It defaults to false. The <a href="../../synth/bsyn/README.md#clock-control-balancing">rewrite</a>
+moves the latest input past pairs of NAND or NOR gates and checks every
+truth table row. The <a href="../../lhd/tests/clock_gate_priority.py">priority test</a>
+covers both polarities, replay and an area limit. The
+<a href="../../lhd/tests/clock_gate_competition.py">competing paths test</a>
+checks rejection when another endpoint limits the design or hold coverage is missing.</p>
+<p>On the serial priority source, the existing seed and cover variants
+kept all 34 stages. With insertion prediction off, balancing reduced the
+late path to two stages. Gate setup went from −1775.88 to −171.27 ps and
+whole-design WNS reached −237.55 ps. Both arms timed 100 of 100 endpoints.
+BSYN used 61 and 77 calls of 80. Area rose from 2254.66 to 2371.02.
+With prediction on, gate setup improved from −2143.65 to −540.41 ps.
+The 132-endpoint design with competing data paths kept the incumbent.
+All 28 mapped comparisons and 18 replay and area checks proved fully.
+In the NOR-only case the first warm run added one edit and improved setup
+by 12.8 ps. The next replay was stable.</p>
+<p>All 32 routed designs passed full sequential proof, independent DEF
+verification and 133 pulse checks each. Only the 2.9 ns early tree without
+feedback had no RC cuts on either side in both sweeps. At the default
+repair target the balanced design had 6.35 ps hold slack, below the 10 ps
+reserve. With a 25 ps repair target on both sides, independent placement
+and identical constraints gave the following results at one Sky130HD corner.</p>
+<table>
+<tr><th>Balance</th><th>Routed setup ps</th><th>Hold ps</th><th>Area µm²</th><th>Wire µm</th><th>Estimated fF per cycle</th></tr>
+<tr><td>Off</td><td>−252.94</td><td>21.96</td><td>3429.54</td><td>5323.80</td><td>765.84</td></tr>
+<tr><td>On</td><td>1095.01</td><td>18.62</td><td>3557.16</td><td>5718.39</td><td>769.68</td></tr>
+</table>
+<p>Maximum clock displacement was 30.09 ps against a 145 ps limit.
+All 32 routed traces matched the clock paths, observer and payload over
+64 cycles. Each suppressed 1,184 of 4,224 possible flop edges. The estimate
+counts settled rises weighted by routed load. The timing gain cost area,
+wire and switched capacitance. Late trees and feedback still need comparisons
+free of RC cuts.</p>
+<p>Both warm repeats reused placement and proof with identical DEFs and
+audits. Changing the option or inverting the permit invalidated both caches.
+The inverted case had three RC cuts and serves only to check invalidation.
+Cold wall time rose from 1.96 to 2.16 s, child CPU fell from 1.66 to 1.59 s
+and peak RSS rose from 201.5 to 203.2 MiB during regression. Second warm
+runs took 0.19 and 0.20 s. See <code>repros/2c-cgate/chain_cb4/README.md</code>
+for commands and evidence. All 26 focused targets passed.
+<code>bazel test -c opt --config=all //...</code> passed all 4,543 tests
+(4,168 executed and 375 cached) in 240 s. See <code>repros/2c-cgate/all27.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

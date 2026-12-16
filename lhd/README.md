@@ -170,6 +170,9 @@ exit status and input hashes. Search directories retain rejected candidates,
 separate per-mode caches and snapshots of the input files.
 
 Set `synth.clock.tree.after_gr=true` to build clocks after global routing.
+To try balancing mapped priority chains on failing controls in every
+candidate, add `--set synth.backsynth.clock_balance=true`. See the
+[BSYN search](../synth/bsyn/README.md#clock-control-balancing).
 Other accepted settings are `synth.clock.tree.gated_leaves` (four here),
 `synth.clock.tree.leaf_pull`, `synth.covers`, `synth.place.iterations`,
 `synth.place.grid.density`, `synth.place.pcrs.reset_pipeline`,

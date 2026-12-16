@@ -3,13 +3,13 @@
 """Exercise a timed, editable gate cone with a competing ordinary data sink."""
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import seq_library  # noqa: E402
+from sky130_fixture import lib_cell, seq_library
 
 root = Path(os.environ["TEST_TMPDIR"])
 lib, _ = seq_library(root)
@@ -20,7 +20,7 @@ lhd = Path("lhd/lhd")
 def run(tag, *args, work=None):
     report = root / (tag + ".json")
     cmd = [lhd, *args, "--workdir", root / (work or tag), "--result-json", report]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, (cmd, proc.stderr[-1200:], proc.stdout[-1200:])
     return json.loads(report.read_text()), proc.stderr
 
@@ -82,13 +82,20 @@ for tag, rounds in (("seed", 0), ("search", 4)):
 
 # The default and gate-first orders coincide for this design. Identical
 # mapping is intentional here. A cache hit must depend on the recipe.
-def reuse(tag, priority, predict):
+def reuse(tag, priority, predict, balance=False, library=lib, cap=0):
     result, _ = run(tag, "synth", source, "--reader", "slang", "--top", source.stem,
-                    "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}", "--set", "synth.mapper=bsyn",
+                    "--set", f"synth.liberty={library}", "--set", f"synth.sdc={sdc}", "--set", "synth.mapper=bsyn",
                     "--set", "synth.covers=false", "--set", "synth.clock.gate=true", "--set", "synth.clock.gate_min_bits=8",
                     "--set", "synth.clock.report=true", "--set", "lhd.incremental=true",
                     "--set", "synth.backsynth.clock_priority=" + str(priority).lower(),
-                    "--set", "synth.backsynth.predict_clock=" + str(predict).lower(), "--stats", work="shared")
+                    "--set", "synth.backsynth.clock_balance=" + str(balance).lower(),
+                    "--set", f"synth.backsynth.max_area={cap}",
+                    "--set", "synth.backsynth.predict_clock=" + str(predict).lower(), "--stats",
+                    "--emit-dir", lg(tag + "_lg"), work="shared")
+    if balance:
+        proof, _ = run("proof_" + tag, "lec", "--ref", lg("ref"), "--impl", lg(tag + "_lg"), "--lib", lg("cells"),
+                       "--top", source.stem, "--set", "formal.effort=proof")
+        assert proof["lec"]["verdict"] == "proven-full" and not proof["lec"]["bounded"], proof
     stats = result["qor"]["bsyn"]
     check, = stats["clock_controls"]
     assert bool(check["selected"]["insertion_reserve_ps"]) == predict, check
@@ -103,3 +110,35 @@ for name, priority, predict in (("normal", False, False), ("first", True, False)
         assert warm["replayed"] == cold["stored"] and warm["calls"] < cold["calls"], warm
         assert warm["clock_controls"][0]["selected"] == cold["clock_controls"][0]["selected"], warm
 assert reuse("restore", False, False)["replayed"]
+
+# A clock-directed priority rewrite must leave the shared observation,
+# register transitions and all endpoint checks intact, including on replay.
+unbalanced = json.loads((root / "first.json").read_text())["qor"]["bsyn"]
+balanced = reuse("balanced", True, False, balance=True)
+assert balanced["clock_balance_commits"] and balanced["stored"] and not balanced["replayed"]
+assert balanced["calls"] <= balanced["call_limit"] == unbalanced["call_limit"]
+assert balanced["seed"] == unbalanced["seed"]
+assert balanced["selected"]["timed_endpoints"] == unbalanced["selected"]["endpoints"]
+assert balanced["selected"]["wns_ps"] > unbalanced["selected"]["wns_ps"]
+control, = balanced["clock_controls"]
+assert control["selected"]["path"]["depth"] < control["seed"]["path"]["depth"] // 2
+assert control["selected"]["setup_ps"] > control["seed"]["setup_ps"] + 1000
+assert control["selected"]["hold_ps"] > 0 and control["selected"]["checks_complete"]
+for repeat in ("repeat", "warm"):
+    cached = reuse("balanced_" + repeat, True, False, balance=True)
+    assert cached["replayed"] == balanced["stored"] and cached["selected"] == balanced["selected"]
+    assert cached["calls"] < balanced["calls"] and not cached["clock_balance_trials"]
+assert reuse("prior_again", True, False)["selected"] == unbalanced["selected"]
+limit = unbalanced["selected"]["cell_area"] + 1
+capped = reuse("capped", True, False, balance=True, cap=limit)
+assert not capped["clock_balance_commits"] and capped["selected"]["cell_area"] <= limit
+
+# Prove the Boolean dual and the single-gate-family fallback independently.
+for family, drop in (("only_nand", "nor2_1"), ("only_nor", "nand2_1")):
+    restricted = root / (family + ".lib")
+    text = lib.read_text()
+    restricted.write_text(text.replace(lib_cell(text, "sky130_fd_sc_hd__" + drop), ""))
+    result = reuse(family, False, False, balance=True, library=restricted)
+    assert result["clock_balance_commits"] and result["calls"] <= result["call_limit"]
+    check, = result["clock_controls"]
+    assert check["selected"]["path"]["depth"] < check["seed"]["path"]["depth"] // 2

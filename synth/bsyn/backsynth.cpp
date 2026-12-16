@@ -31,6 +31,7 @@ struct Split {
   std::optional<Timer::Rank> rank{};
 };
 struct Requests {
+  Batch balance;
   Batch lanes;
   Batch sharing;
   std::vector<Batch> tied;  // per sharing proposal: the same plan on the roots of tied endpoints
@@ -676,6 +677,119 @@ class Scheduler {
     }
   }
 
+  // A chain of NAND pairs applies y = (x & p) | ~b at each stage.
+  // Compute the response to x=0 and the product of the propagates in
+  // parallel. The late input now crosses just two gates per window.
+  // Exchanging NAND and NOR throughout gives the Boolean dual.
+  void clock_prefix(std::span<const uint32_t> path, unsigned transition, unsigned group) {
+    if (out.balance.size() >= 16 || timer.stats.windows >= 512 || !work.spend(24u << (path.size() + 1))) {
+      return;
+    }
+    Cut cut;
+    auto edit = window(path, transition, group, false, &cut);
+    if (!edit || edit->request.variables != path.size() + 1 || !edit->request.speculate || edit->request.late >= 2) {
+      return;
+    }
+    ++timer.stats.windows;
+    const auto& r = edit->request;
+    std::vector<unsigned> side;
+    for (unsigned i = 0; i < path.size(); ++i) {
+      const auto prev = i ? r.variables + i - 1 : r.late;
+      const auto& pins = cut.inputs[i];
+      if (pins[0] != prev && pins[1] != prev) {
+        return;
+      }
+      side.push_back(pins[pins[0] == prev ? 1 : 0]);
+    }
+    auto& plan = edit->plan;
+    const auto append = [&](uint32_t master, std::vector<unsigned> pins) {
+      unsigned index = r.available.size() + plan.steps.size();
+      plan.steps.push_back({master, std::move(pins)});
+      return index;
+    };
+    const auto inv = [&](unsigned input) { return append(cells.inverter(), {input}); };
+    const auto combine = [&](unsigned a, unsigned d) { return append(gate(path.front()), {a, d}); };
+    auto generated = inv(side[1]);
+    std::vector<unsigned> prop{side[0]};
+    for (size_t i = 2; i < path.size(); i += 2) {
+      prop.push_back(side[i]);
+      generated = combine(combine(generated, side[i]), side[i + 1]);
+    }
+    // Prefer one actual gate for the product/sum or a De Morgan
+    // implementation with the opposite gate on the second level.
+    const auto propagate = [&]() {
+      constexpr auto a = tmap::kVar[0], d = tmap::kVar[1];
+      const bool product = cells.gate(gate(path.front())).truth == ~(a & d);
+      uint64_t truth = a;
+      for (unsigned i = 1; i < prop.size(); ++i) {
+        truth = product ? truth & tmap::kVar[i] : truth | tmap::kVar[i];
+      }
+      for (const auto& m : cells.matches(truth, prop.size())) {
+        if (!m.neg) {
+          return append(m.gate, prop);
+        }
+      }
+      if (prop.size() == 4) {
+        for (const auto& m : cells.matches(product ? ~(a | d) : ~(a & d), 2)) {
+          if (!m.neg) {
+            return append(m.gate, {combine(prop[0], prop[1]), combine(prop[2], prop[3])});
+          }
+        }
+      }
+      const auto left = inv(combine(prop[0], prop[1]));
+      if (prop.size() == 2) {
+        return left;
+      }
+      const auto right = prop.size() == 3 ? prop[2] : inv(combine(prop[2], prop[3]));
+      return inv(combine(left, right));
+    };
+    const auto pass = combine(r.late, propagate());
+    plan.output = append(gate(path.back()), {pass, inv(generated)});
+    if (verify(r, cells, plan)) {
+      out.balance.push_back(std::move(*edit));
+    }
+  }
+
+  void balance_control(std::span<const fast::Path_point> trace, unsigned group) {
+    constexpr auto a = tmap::kVar[0], d = tmap::kVar[1];
+    std::vector<uint32_t> run;
+    unsigned transition = 0;
+    const auto flush = [&] {
+      if (run.size() >= 4) {
+        clock_prefix(std::span(run).first(run.size() & ~size_t{1}), transition, group);
+      }
+      run.clear();
+    };
+    for (const auto& point : trace) {
+      if (!nl.is_driver(point.pin)) {
+        continue;
+      }
+      const auto c = nl.cell_of(point.pin);
+      if (!eligible(c) || cells.gate(gate(c)).pins != 2
+          || (!seeds.regions.empty() && !seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name())))) {
+        flush();
+        continue;
+      }
+      const auto truth = cells.gate(gate(c)).truth;
+      if (!run.empty() && (b.cell_context[run.front()] != b.cell_context[c] || cells.gate(gate(run.front())).truth != truth)) {
+        flush();
+      }
+      if (truth == ~(a & d) || truth == ~(a | d)) {
+        run.push_back(c);
+        if (run.size() % 2 == 0) {
+          transition = point.transition;
+        }
+        if (run.size() == 8) {
+          flush();
+        }
+      }
+    }
+    flush();
+    // Install consumer windows first so every recorded support still
+    // refers to the original producer when the journal is replayed.
+    std::ranges::reverse(out.balance);
+  }
+
   // Four three-input stages form a nine-leaf cut. For
   // y[i] = (y[i-1] | a[i]) & b[i], compute y(0) and AND(b) in
   // parallel and request y(0) | (late & AND(b)) at the endpoint.
@@ -948,7 +1062,7 @@ public:
     // Preserve the original order for tied lanes and their slack cutoffs.
     // Only the bounded path walk gets a different first endpoint.
     auto promoted = none;
-    if (!restrict_to && timer.options.clock_priority) {
+    if (!restrict_to && (timer.options.clock_priority || timer.options.clock_balance)) {
       auto first = std::ranges::find_if(endpoints, [&](auto pin) {
         return engine.endpoint_setup_slack(pin) < 0 && clock_control(nl, pin) && std::isfinite(engine.hold_slack(pin));
       });
@@ -988,6 +1102,9 @@ public:
       // run out. These traces must not enqueue more requests.
       bool searching = work.available() && timer.stats.windows < 512;
       if (searching && paths == 1 && engine.endpoint_setup_slack(ep) < 0) {
+        if (!restrict_to && timer.options.clock_balance && clock_control(nl, ep)) {
+          balance_control(trace, group);
+        }
         for (const auto& point : trace) {
           if (!nl.is_driver(point.pin)) {
             continue;
@@ -1274,7 +1391,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   controls.capture(timer, true);
   // A new clock-directed trial cannot be judged by setup alone. A shared
   // load change can move a gate even when the edited root is on a data path.
-  if ((options.clock_priority || inputs.predict_gate_insertion || inputs.clock_plan) && !clock_checks_complete(timer)) {
+  if ((options.clock_balance || options.clock_priority || inputs.predict_gate_insertion || inputs.clock_plan) && !clock_checks_complete(timer)) {
     options.replay = Replay::off;
     options.rounds = 0;
     stats.budget_reason = "incomplete_clock_checks";
@@ -1534,6 +1651,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     Score best = incumbent;
     std::unique_ptr<Library> winner;
     Batch chosen;
+    bool balanced = false;
     const auto trial = [&](const Edit& edit, std::span<const Edit> others = {}) -> std::optional<Score> {
       // Always reserve one retrace and the final publication check.
       if (stats.calls + 3 * rebind_calls > options.calls) {
@@ -1557,6 +1675,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
       }
       ++stats.trials;
+      const bool balancing = !batch.balance.empty() && &edit == &batch.balance.front();
+      stats.balance_trials += balancing;
       controls.edits(edit, others, Control_audit::Event::trial);
       stats.boundary.timed += edit.cross.has_value();
       auto result = timer.measure(*root(*scratch, top), 0, Timer::Loads::defer);
@@ -1597,6 +1717,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
       best = result;
       winner = std::move(scratch);
+      balanced = balancing;
       chosen = {edit};
       chosen.insert(chosen.end(), others.begin(), others.end());
       return result;
@@ -1607,7 +1728,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     // Interleave late-function requests and reader splits. The upstream
     // allowance never displaces a root from the 24-root shortlist.
     for (unsigned n = 0; n < 24 && !stats.exhausted; ++n) {
-      if (n == 0 && batch.lanes.size() > 1) {
+      if (n == 0 && !batch.balance.empty()) {
+        trial(batch.balance.front(), std::span(batch.balance).subspan(1));
+      } else if (n == unsigned(!batch.balance.empty()) && batch.lanes.size() > 1) {
         trial(batch.lanes.front(), std::span(batch.lanes).subspan(1));
       } else if (k < batch.sharing.size() && (n % 2 == 0 || j >= batch.splits.size())) {
         const auto& lead = batch.sharing[k];
@@ -1650,6 +1773,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
                chosen.front().cone.back().name, x.ports, check.worst - incumbent.worst, check.wire_cap_ff - incumbent.wire_cap_ff)
           .emit();
     }
+    stats.balance_commits += balanced;
     incumbent = std::move(check);
     controls.edits(chosen.front(), std::span(chosen).subspan(1), Control_audit::Event::accepted);
     controls.capture(timer, false);
@@ -1746,6 +1870,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid,
       stats.anchors, stats.journaled, stats.call_limit, stats.budget_reason, stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted,
       stats.retries, stats.stored);
+  if (options.clock_balance) {
+    stats.report_json.pop_back();
+    stats.report_json += std::format(R"(,"clock_balance_trials":{},"clock_balance_commits":{}}})", stats.balance_trials, stats.balance_commits);
+  }
   if (options.clock_report) {
     stats.report_json.pop_back();
     stats.report_json += R"(,"clock_controls":)" + controls.json() + "}";

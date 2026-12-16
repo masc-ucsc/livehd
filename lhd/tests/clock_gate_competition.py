@@ -4,12 +4,12 @@
 import json
 import math
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import lib_cell, seq_library  # noqa: E402
+from sky130_fixture import lib_cell, seq_library
 
 root = Path(os.environ["TEST_TMPDIR"])
 lib, _ = seq_library(root)
@@ -30,7 +30,7 @@ sdc.write_text("create_clock -period 2 -name clk [get_ports clk]\n"
 def run(tag, *args):
     report = root / (tag + ".json")
     cmd = ["lhd/lhd", *args, "--workdir", root / tag, "--result-json", report]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, (cmd, proc.stderr[-1200:], proc.stdout[-1200:])
     return json.loads(report.read_text())
 
@@ -39,12 +39,13 @@ def lg(name):
     return "lg:" + str(root / name)
 
 
-def synth(tag, priority=False, predict=False, library=lib):
+def synth(tag, priority=False, predict=False, library=lib, balance=False):
     mapped = lg(tag + "_lg")
     result = run(tag, "synth", source, "--reader", "slang", "--top", top,
                  "--set", f"synth.liberty={library}", "--set", f"synth.sdc={sdc}",
                  "--set", "synth.mapper=bsyn", "--set", "synth.covers=false", "--set", "synth.clock.gate=true",
                  "--set", "synth.clock.gate_min_bits=8", "--set", "synth.clock.report=true",
+                 "--set", "synth.backsynth.clock_balance=" + str(balance).lower(),
                  "--set", "synth.backsynth.clock_priority=" + str(priority).lower(),
                  "--set", "synth.backsynth.predict_clock=" + str(predict).lower(),
                  "--set", "lhd.incremental=false", "--stats", "--emit-dir", mapped)
@@ -73,6 +74,13 @@ for check in (reached["seed"], reached["selected"]):
     assert math.isclose(check["path"]["required_ps"] - check["path"]["arrival_ps"], check["setup_ps"], abs_tol=0.01)
     assert math.isclose(check["minimum"]["arrival_ps"] - check["minimum"]["required_ps"], check["hold_ps"], abs_tol=0.01)
 
+# The precomputed response improves the gate but its area increases wire
+# delays on the sixteen worse endpoints. Retain the original implementation.
+balanced, guarded = synth("balanced", balance=True)
+assert guarded["promoted"] and balanced["clock_balance_trials"] > 0
+assert not balanced["clock_balance_commits"] and balanced["selected"] == first["selected"]
+assert balanced["call_limit"] == first["call_limit"]
+
 _, predicted = synth("predicted", priority=True, predict=True)
 seed = predicted["seed"]
 reserve = seed["insertion_reserve_ps"]
@@ -92,6 +100,9 @@ blocked, missing = synth("missing", priority=True, library=incomplete)
 assert missing["seed"]["setup"] == "timed" and missing["seed"]["hold"] == "missing_arc", missing
 assert missing["seed"]["hold_ps"] is None and missing["seed"]["minimum"] is None
 assert blocked["budget_reason"] == "incomplete_clock_checks" and not blocked["trials"] and not blocked["commits"]
+
+blocked, _ = synth("missing_balance", balance=True, library=incomplete)
+assert blocked["budget_reason"] == "incomplete_clock_checks" and not blocked["clock_balance_trials"]
 
 # A finite hold slack on the opposite edge does not cover the closing edge.
 opposite = root / "opposite.lib"

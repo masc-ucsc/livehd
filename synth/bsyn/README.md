@@ -535,6 +535,32 @@ ports. A read-only source remains eligible for independent replay.
 Rebuilding a neighbor never requires undoing a patch in the saved
 mapped body. The default search runs again on the assembled seed.
 
+## Clock control balancing
+
+`synth.backsynth.clock_balance=true` gives the worst failing checked gate
+the first path slot, as `synth.backsynth.clock_priority=true` does. It also
+tries one grouped rewrite in an existing trial slot each round. Both options
+default to false. Missing setup or hold coverage blocks this search and replay.
+
+A priority mux on a mapped control path can contain consecutive two-input
+NAND stages. A pair maps a late input `x` to `(x & p) | ~b`, with `p` and
+`b` the other inputs. A run of pairs can compute the response to zero
+and the product of its propagate terms before `x` arrives. Only two gates
+then depend directly on the late value. A NOR chain uses the Boolean dual.
+
+BSYN takes up to sixteen disjoint windows along that path, within editable
+combinational definitions. Each contains two to four pairs and up to nine
+independent leaf inputs. The path must enter through the latest leaf.
+The replacement must match every truth table row, including simultaneous
+requests. Later rounds can combine adjacent rewritten segments. Consumers
+are edited before producers so the journal can check the original input
+bindings in the same order. Other readers keep their drivers if needed.
+The usual whole-design timing, endpoint, load, area and publication checks
+apply. The search may reject a faster gate when unrelated data paths lose
+slack. The `clock_balance_trials` and `clock_balance_commits` fields in
+`qor.bsyn` count grouped trials and wins in fresh search. Replayed windows
+use the existing `replayed` counter.
+
 ## Replay and reporting
 
 A named incremental workdir stores dependency-ordered Boolean transactions under

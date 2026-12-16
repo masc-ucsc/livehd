@@ -28,6 +28,7 @@ struct Options {
   // Offer a proposal in front of every endpoint as late as its own, in one transaction.
   bool tie = true;
   bool clock_report = false;    // capture seed and selected clock-control checks
+  bool clock_balance = false;   // balance mapped two-input chains on a failing clock control
   bool clock_priority = false;  // give the worst failing, fully checked control the first path slot
   std::string cache_directory;
   std::shared_ptr<const Placement> placement;
@@ -40,6 +41,7 @@ struct Options {
 };
 struct Stats {
   unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;
+  unsigned balance_trials = 0, balance_commits = 0;
   unsigned call_limit = 0;  // effective cap including covers, replay and publication
   std::string budget_reason = "configured";
   unsigned priced_out = 0;  // splits dropped: their expected gain is below the price of their area

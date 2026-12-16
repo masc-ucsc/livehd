@@ -477,6 +477,7 @@ class Search:
             "synth.liberty",
             "synth.lef",
             "synth.sdc",
+            "synth.backsynth.clock_balance",
             "synth.clock.tree.after_gr",
             "synth.clock.tree.gated_leaves",
             "synth.clock.tree.gate_copies",

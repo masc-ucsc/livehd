@@ -2358,6 +2358,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "let an endpoint that meets its requirement trade slack by the same band when WNS and TNS both improve"},
     {"backsynth.tie", "true", Synth_set_option::Kind::boolean,
      "offer a plan in front of every endpoint as late as the one it was found for, in the same transaction (a bus of equal bits)"},
+    {"backsynth.clock_balance", "false", Synth_set_option::Kind::boolean,
+     "try balanced two-input priority chains on the worst failing clock control within the BSYN call budget"},
     {"backsynth.clock_priority", "false", Synth_set_option::Kind::boolean,
      "give the worst failing clock gate with setup and hold coverage the first of the existing backward path slots"},
     {"backsynth.clock_feedback", "false", Synth_set_option::Kind::boolean,

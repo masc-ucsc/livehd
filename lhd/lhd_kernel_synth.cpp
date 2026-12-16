@@ -6914,6 +6914,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       config.strict = truthy(synth_set(opts, "backsynth.strict", "false"));
       config.tie = truthy(synth_set(opts, "backsynth.tie", "true"));
       config.clock_report = truthy(synth_set(opts, "clock.report", "false"));
+      config.clock_balance = truthy(synth_set(opts, "backsynth.clock_balance", "false"));
       config.clock_priority = truthy(synth_set(opts, "backsynth.clock_priority", "false"));
       config.repair = truthy(synth_set(opts, "backsynth.repair", "false"));
       config.price_copies = truthy(synth_set(opts, "backsynth.price_copies", "true"));
