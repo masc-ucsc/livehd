@@ -369,6 +369,17 @@ to `valid0`. The banks can share an earlier clock predicate and keep both
 required holds on D. The fallback report lists the routed loads in
 `late_loads` and rejects a move if the input still reaches a gate.
 
+For a bus, name a single bit, for example
+`--set 'synth.clock.data_input=valid[1]'`. Quote the argument so
+the shell passes the brackets through. The index is zero-based.
+The option accepts an exact scalar port or one in-range bus bit.
+It rejects an entire bus, a range, or a padded index like `valid[01]`.
+Inference follows the selected bit through fixed slices and equal-width
+bitwise logic. When a cell mixes lanes, inference conservatively keeps
+the dependent term on D. In `clock-fallback`, a gate path starting at
+an indexed input can trigger the same trial. Both the forecast and the
+routed result record the affected D pins in `late_loads`.
+
 For `parent_bits`, other registers may have independent enables. The split supports up
 to 1024 bits and requires a known constant initialization when present.
 The direct option builds the candidate. The `clock_sources` array in the

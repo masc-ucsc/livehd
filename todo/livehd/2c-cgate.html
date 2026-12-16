@@ -63,6 +63,8 @@ Explicitly setting the <a href="#endpoint-hold">PCRS hold margin</a>
 now protects individual pins through fallback as well.
 The direct search follows a <a href="#capture-recovery">failed data
 check</a> to its capture gate even when another bank limits setup.
+It can also move a <a href="#indexed-input">late bus bit</a> to
+the data path of one call while preserving the other call’s gate.
 The <a href="#route-recovery">planned search</a> can now recover a
 bank whose hold violation appeared only after routing.</p>
 <p>Large-design validation now focuses on <code>mixed_soc</code>.
@@ -2373,6 +2375,61 @@ margin before accepting an edit that requires that reserve. The
 A comment reused all 65 mappings and STA. The local output edit
 reused 64 mappings and built two, up from one. Delay stayed at 390.85 ps.</p>
 
+<h3 id="indexed-input">F–G — Restore one late bus bit to the data path</h3>
+<p>The old search skipped a gate path starting at <code>valid[1]</code>
+and compared only the original and ungated circuits. The
+<a href="../../lhd/tests/clock_bus_input.py">two-bank regression</a>
+connects the two bits of a valid bus to separate calls of the same
+eight-bit bank. Clock inference can now keep the late conjunct on D
+with <code>synth.clock.data_input=valid[1]</code>. The other call
+keeps its validity check on the clock. Each bank retains its own
+advance and reset. The forecast and final route both identify the
+eight restored D pins, including with the default hold margin.</p>
+<p>At 2.5 ns, either bus bit arrived at 2.45 ns and the other at
+0.55 ns. The eight direct comparisons used early and late trees,
+free and fixed placement, the default 5% arrival bound and a 10 ps
+hold reserve. The shorter control won all eight. Each activity trace
+checks 64 cycles of writes, resets and required holds on both banks.
+The switched-load estimate uses routed capacitances and settled
+transitions, excluding glitches and leakage.</p>
+<table><thead><tr><th>Control</th><th>Qualified</th><th>Setup, ps</th>
+<th>Hold, ps</th><th>Edges skipped / 1,024</th><th>Estimated fF/cycle</th>
+<th>Area, µm²</th></tr></thead><tbody>
+<tr><td>Keep both</td><td>2 / 8</td><td>−12.02 to 5.32</td><td>169.28–189.78</td><td>736</td><td>116.30–122.35</td><td>501.73</td></tr>
+<tr><td>Late bit on D</td><td>8 / 8</td><td>148.41–187.38</td><td>171.61–193.28</td><td>608</td><td>130.40–149.64</td><td>621.85</td></tr>
+<tr><td>Ungated</td><td>4 / 8</td><td>27.20–81.42</td><td>354.40–396.83</td><td>0</td><td>165.05–186.02</td><td>718.19</td></tr>
+</tbody></table>
+<p>The ungated ranges cover seven routes. Three exceeded the arrival
+limit. One fixed late-tree attempt reached 150% of pin capacity
+and stopped before detailed routing. It remained ineligible on both
+warm repeats. Including the buffered controls, previews and repeat
+searches, all 111 completed routes passed full sequential proof,
+connectivity and routing checks. Changing only the selected bit
+invalidated physical and proof reuse. With bit 1 still late, choosing
+bit 0 instead reduced setup slack from 174.41 to −5.64 ps.</p>
+<p>A separate eight-bit test uses both lanes on one register.
+<code>advance and valid[1]</code> permits an update. Within that
+update, <code>valid[0]</code> chooses data or <code>0b?</code>.
+Bypassing only the optional bit left setup slack at −62.84 ps with
+the early tree and −59.75 ps with the late tree. Moving the required
+bit to D raised setup slack to 116.30 and 125.48 ps respectively.
+Only this choice met timing. It skipped 240 of 512 register clock
+edges, compared with 432 for the original gate.</p>
+<p>All 24 routed trials and six independent checks of the optional
+choice passed unbounded sequential proof. The eight cold traces
+covered both resets and every combination of the three controls.
+Removing the required bit or replacing it with the optional bit
+produced a counterexample in each case. See
+<code>repros/2c-cgate/late_bus/README.md</code>.</p>
+<p>On <code>3bb6d1b5f</code>, all ten focused tests passed.
+<code>bazel test -c opt --config=all //...</code> passed all 4,569
+tests, with 126 executed and 4,443 cached. The preceding concurrent
+run reported an 11.57× time increase in <code>loop_roll_linear_fin</code>
+for four times as many names. The unchanged test passed in the full
+run and measured 3.99–4.01× in three further runs. See
+<code>repros/2c-cgate/all91.log</code> and
+<code>repros/2c-cgate/late_bus/merge/loop_repeats.log</code>.</p>
+
 <h3 id="priority-fallback">F–G — Routed priority control and renamed output state</h3>
 <p><a href="../../lhd/clock_fallback.py">Clock fallback</a> now accepts
 a self-contained Verilog or SystemVerilog source through Slang.
@@ -2420,6 +2477,15 @@ counts rising transitions and excludes glitches and leakage. See
 and <code>repros/2c-cgate/priority_fallback/README.md</code>.</p>
 
 <h3 id="priority-batches">D–G — Priority enable after batched backward timing</h3>
+<p>The upstream arrival test from <code>793ad7b3c</code> generated a
+new placement and expected a 170–180 ps shift. Replaying it on
+<code>3bb6d1b5f</code> measured 163.18 ps, below its rejection limit.
+The merged <a href="../../lhd/tests/clock_fixed_flops.py">test</a>
+reuses a <a href="../../lhd/tests/clock_fixed_arrival.def">fixed DEF</a>
+and measured 161.94 ps at both periods. The default 5% bound rejected
+the copy at 3.2 ns and admitted it at 3.4 ns. Both implementations
+passed full proof in each comparison. See
+<code>repros/2c-cgate/late_bus/merge/compare.log</code>.</p>
 <p>Rechecked the comparison below on <code>d348e7d70</code> after
 the additional color and ware changes through <code>793ad7b3c</code>.
 All 64 placements, routed DEFs, final clock audits and activity
