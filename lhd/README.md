@@ -207,6 +207,13 @@ To compare planning alone with the usual routed timer, use
 `--set synth.clock.tree.rcx=true`. This keeps physical result reuse
 available. See the [PCRS timing model](../pass/place/pcrs/README.md#clock-trial-timing).
 
+Without timed RCX, clock audits and PCRS gate trials can reuse an
+unchanged physical result. After a source edit, `pass.place.seed` marks
+a verified DEF used as a movable starting point. A change to the timing
+libraries or constraints invalidates both forms of reuse. These trials
+ignore the standalone placement cache so it cannot skip global placement
+after the timing inputs change.
+
 Use `lhd synth clock-fallback ... --plan-first` to rank alternatives on
 provisional PCRS trees. This mode sets `synth.backsynth.replay=off` and
 rejects other replay policies. It considers optional bypass even when a

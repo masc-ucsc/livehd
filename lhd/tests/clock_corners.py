@@ -54,7 +54,7 @@ settings = [
 ]
 
 
-def run(scale, warm, damage=None, late_data=False):
+def write_fast(scale):
     def delays(match):
         return match[1] + re.sub(
             r"[-+]?\d+\.\d+(?:[eE][-+]?\d+)?",
@@ -72,6 +72,10 @@ def run(scale, warm, damage=None, late_data=False):
             other,
         )
     )
+
+
+def run(scale, warm, damage=None, late_data=False):
+    write_fast(scale)
     link = root / group / "clock_fallback/selected"
     if damage:
         previous = link.resolve(strict=True)
@@ -301,7 +305,51 @@ def check_late_data():
         raise AssertionError(f"accepted stale timing for {fault}")
 
 
-checks = {"timing": check_timing, "models": check_models, "data": check_late_data}
+def check_placement_cache():
+    # Isolate the ungated fallback arm. Change the file in place, so the
+    # command and source are identical and only the fast library differs.
+    for late in ("false", "true"):
+        options = settings + [
+            "compile.clock.optional_gates=bypass", "synth.mapper=bsyn", "synth.backsynth.replay=off",
+            "synth.backsynth.clock_priority=true", "synth.backsynth.predict_clock=true",
+            "synth.clock.gate=false", "synth.clock.source_names=true", "synth.clock.report=true",
+            "synth.clock.audit=true", "synth.clock.tree=true", "synth.clock.tree.balance=verified",
+            "synth.clock.tree.gated_leaves=4", f"synth.clock.tree.after_gr={late}",
+            "synth.place=true", "synth.place.legalize=true", "synth.place.virtual_buffers.after_gr=true", "synth.route=true",
+        ]
+
+        def synthesize(scale, fresh=False, warm=False):
+            write_fast(scale)
+            work = root / group / late / ("fresh" if fresh else "shared")
+            result = root / "synth.json"
+            cmd = [
+                compiler, "synth", source, "--top", "top", "--workdir", work, "--stats", "--result-json", result,
+                *[arg for value in options for arg in ("--set", value)],
+            ]
+            subprocess.run(cmd, cwd=root, check=True)
+            data = json.loads(result.read_text())
+            place = data["qor"]["place"]
+            assert place["incremental"]["hit"] == warm and "pass.place.seed" not in data["recipe"]
+            assert place["route"]["complete"]
+            route = work / "synth/route"
+            audit = json.loads((route / "clock_audit.json").read_text())
+            return (
+                place["gp_iterations"], place["initial_hpwl_um"], audit["setup_wns_ps"],
+                audit["domains"][0]["hold_wns_ps"], (route / "routed.def").read_bytes(),
+            )
+
+        cold = synthesize(0.95)
+        changed = synthesize(0.90)
+        assert changed[3] != cold[3]
+        fresh = synthesize(0.90, fresh=True)
+        assert changed == fresh, (late, changed[:4], fresh[:4])
+        restored = synthesize(0.95)
+        assert cold == restored, (late, cold[:4], restored[:4])
+        warm = synthesize(0.95, warm=True)
+        assert cold == warm, (late, cold[:4], warm[:4])
+
+
+checks = {"timing": check_timing, "models": check_models, "data": check_late_data, "cache": check_placement_cache}
 for group in sys.argv[1:] or checks:
     selected = root / group / "clock_fallback/selected"
     checks[group]()

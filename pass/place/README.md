@@ -608,6 +608,14 @@ legality are recomputed. IO hints require an unchanged die. Macro planning can
 refine the hints before its ordinary macro/IO freeze and final-stage handoff.
 Incompatible settings, changed technology and damaged DEFs skip the hint.
 Artifact digests are checked before restoring any files.
+
+Clock audits and PCRS gate trials restrict automatic placement reuse to
+the verified physical result and its DEF hint. This applies to gated
+leaf construction and the merge, clone, raise and leaf trial budgets.
+The standalone `place_cache/` does not validate all timing inputs and
+can skip the global solve. Timed RCX rebuilds placement and routing on
+every invocation to regenerate the SPEF.
+
 The IO timing snapshot records the timing-engine source identity. A timer
 change discards its old measured arrivals/required times before the pre-placement
 trigger check, while preserving the constraints used to map the body and the

@@ -8637,7 +8637,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // A prior provisional placement can perturb the next forecast even
       // on identical inputs. Timed SPEF export also rebuilds the route. Reusing only
       // the previous placement as its seed can change the delivered metal on a repeat.
-      if (!planning && !rcx_timing && user_workdir && opts.incremental && !gui_session) {
+      // The standalone placement cache can skip global placement without
+      // checking the active timing libraries. For audited routes and gate
+      // trials use only the physical cache and its validated DEF hint above.
+      const bool gate_trials = place_options.clock_gated_leaves || place_options.clock_gate_raise_trials || place_options.clock_gate_merge_trials
+                               || place_options.clock_gate_clone_trials || place_options.clock_gate_leaf_trials;
+      if (!planning && !rcx_timing && !clock_audit && !gate_trials && user_workdir && opts.incremental && !gui_session) {
         place_options.cache_dir = opts.workdir + "/place_cache";
         if (clock_plan) {
           place_options.cache_dir += "/" + plan_key;

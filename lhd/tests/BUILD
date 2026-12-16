@@ -1995,7 +1995,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-) for suffix, group in [("", "timing"), ("_models", "models"), ("_data", "data")]]
+) for suffix, group in [("", "timing"), ("_models", "models"), ("_data", "data"), ("_cache", "cache")]]
 
 sh_test(
     name = "clock_merged",

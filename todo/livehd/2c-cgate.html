@@ -22,6 +22,11 @@ and translate it once into a second, optional enable on LGraph’s <code>Clock_c
 on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="current">Status on 2026-12-16</h2>
+<p><a href="#clock-cache">Clock audits and PCRS gate trials</a> now
+discard stale placement when a timing library changes. The rejected
+ungated alternative again matches a fresh route after restoring the
+library. Unchanged runs still reuse their verified result when timed
+RCX is off.</p>
 <p><a href="#corner-models">Clock qualification</a> now checks that
 the cells used for timing agree with the mapping library. A fast view
 with an inverted next-state equation used to pass the nominal proof.
@@ -2068,6 +2073,38 @@ test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
 
+<h3 id="clock-cache">E–G — Reproducing placement after a timing edit</h3>
+<p>On the eight-bit bank, changing the fast library invalidated the
+physical result and its DEF hint. A separate placement cache still
+restored coordinates and skipped all 60 global iterations. Copying
+only that cache reproduced the change with early and late PCRS.
+<a href="../../lhd/lhd_kernel_synth.cpp">Synthesis</a> now restricts
+clock audits and gate trials to verified physical reuse. Compatible
+source edits still get a movable DEF hint. Timed RCX still rebuilds
+the route and extracts its SPEF on every run.</p>
+<p>The <a href="../../lhd/tests/clock_corners.py">cache regression</a>
+changes the fast delay scale in place from 95% to 90%, checks the new
+hold result against a fresh run and restores the original file.
+Both routes matched the fresh DEF byte for byte. Separately, all
+seven successful direct searches per tree without RCX reproduced the
+ungated arrival shift of 118.76 ps early and 110.33 ps late. With
+detailed RCX the six per tree reproduced 119.03 and 114.76 ps.
+All exceeded the 100 ps limit. Bypass still won.</p>
+<p>Across direct and planned searches, the 70 valid routed alternatives
+without RCX reused 30 physical results and 60 proofs. With RCX, the
+60 alternatives reused 50 proofs and rebuilt every route. All 130
+had full sequential proofs. All 48 conflicting library edits left
+the last verified selection intact.</p>
+<p>The 16-bit comparison matched the earlier <a href="#repair-matrix">24
+routed rows</a> and both sets of 28 search alternatives, including
+timing, activity and placement. With two corners, changing one enable
+missed all 11 affected proofs. Both unchanged repeats reused all 11.
+The independent check covered 246 routed trials and 84 previews.
+All 4,575 optimized tests passed in 445.89 s. The new cache test took
+4.9 s optimized and 21.2 s in fastbuild. See
+<code>repros/2c-cgate/clock_cache/README.md</code> and
+<code>repros/2c-cgate/all102.log</code>.</p>
+
 <h3 id="corner-models">A, B and D–G — Matching the timing libraries to the proof</h3>
 <p>The proof uses the mapping library. Previously, a modified fast
 corner could retain all delay and constraint arcs while describing
@@ -2098,8 +2135,9 @@ transition slacks for both alternatives on valid inputs.</p>
 restoring the library left a different placement for the rejected
 ungated trial. Its early arrival shift changed from 118.76 to 119.38 ps
 and its late shift from 110.33 to 107.63 ps. All exceed the 100 ps
-limit. The selected bypass placement was unchanged. The cause of the
-placement difference remains open. The fast view uses synthetic delay
+limit. The selected bypass placement was unchanged. The subsequent
+<a href="#clock-cache">cache check</a> isolated and fixed the difference.
+The fast view uses synthetic delay
 scaling. Unsupported equations and state tables require matching
 parsed descriptions.</p>
 <p>The 16-bit matrix reproduced all 24 rows and both sets of 28 search
