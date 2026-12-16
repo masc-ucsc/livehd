@@ -1976,6 +1976,29 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_merged",
+    size = "small",
+    srcs = ["clock_merged.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "clock_merged_early",
+    args = ["--early"],
+    size = "small",
+    srcs = ["clock_merged.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_parent_bits",
     size = "small",
     srcs = ["clock_parent_bits.py"],

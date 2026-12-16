@@ -244,6 +244,47 @@ TEST(ClockGate, LateInputStopsAtStateAndHonorsPreparationBudget) {
   EXPECT_EQ(stats->data_bits, 0u);
 }
 
+TEST(ClockGate, RestoreMergedPipelineFromOriginalTransition) {
+  Fixture ref;
+  const auto lo = ref.reg(ref.in("a"), ref.in("clk"), true);
+  const auto hi = ref.reg(ref.in("a"), ref.in("clk"), true);
+  ref.out("q0", lo);
+  ref.out("q1", hi);
+  // Deliberately put the deleted first-stage Q on the surviving second
+  // stage. These next two words become twins only after the first merge.
+  ref.out("q2", ref.reg(ref.in("b"), ref.in("clk"), true, 8, hi.get_driver_pin(0)));
+  ref.out("q3", ref.reg(ref.in("b"), ref.in("clk"), true, 8, lo.get_driver_pin(0)));
+  const auto original = synth::Clock_source::capture(*ref.graph);
+  ASSERT_TRUE(original);
+  const auto odd = [](const auto&, const auto&, uint32_t bit) { return bit % 2 != 0; };
+  EXPECT_FALSE(original->build(4, odd, [](auto stage, auto) { return stage != "register-merge"; }, {}, true));
+  const auto mixed = original->build(4, odd, {}, {}, true);
+  ASSERT_TRUE(mixed);
+  ASSERT_EQ(mixed->bits.size(), 16U);
+  std::set<std::pair<uint32_t, uint32_t>> origins;
+  for (const auto& bit : mixed->bits) {
+    const auto& control = mixed->controls.at(bit.control);
+    ASSERT_EQ(control.aliases.size(), 1U);
+    EXPECT_EQ(control.restored, bit.bit % 2 != 0);
+    EXPECT_TRUE(origins.emplace(control.source, bit.bit).second);
+    EXPECT_TRUE(origins.emplace(control.aliases.front(), bit.bit).second);
+  }
+  EXPECT_EQ(origins.size(), 32U);
+  lec::Lec_options opts;
+  opts.engine = "ind";
+  opts.cones = "false";
+  opts.work_budget = 20;
+  const auto result = lec::prove_equal(ref.graph.get(), mixed->root.get(), opts);
+  EXPECT_EQ(result.verdict, lec::Verdict::Proven) << result.detail;
+  EXPECT_FALSE(result.bounded);
+  const auto separate = original->build(4, odd);
+  ASSERT_TRUE(separate);
+  EXPECT_EQ(separate->bits.size(), 32U);
+  for (const auto& control : separate->controls) {
+    EXPECT_TRUE(control.aliases.empty());
+  }
+}
+
 TEST(ClockGate, RestoreHalfBankFromOriginalTransition) {
   Fixture ref;
   auto ab = ref.bit(Ntype_op::And, {ref.in("a"), ref.in("b")});

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -24,8 +25,10 @@ struct Register_merge_stats {
 // one merges, so the sweep repeats to a fixpoint. This is Yosys's `opt_merge` on flops; LiveHD
 // kept NVDLA's twin read-data registers of every SRAM wrapper (528 of partition_a's flops).
 //
-// Runs on the mapper's private copy. A name the source gave the deleted register is not kept
-// (the survivor keeps its own). Returns no value when the budget refused.
-std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::shared_ptr<hhds::Graph>> definitions, Preparation_budget* budget);
+// The survivor keeps its own name. Observe each move immediately before deletion
+// to retain provenance. A survivor can itself merge in a later round.
+using Register_merge_observer = std::function<void(const hhds::Node_class& duplicate, const hhds::Node_class& survivor)>;
+std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::shared_ptr<hhds::Graph>> definitions, Preparation_budget* budget,
+                                                          const Register_merge_observer& observe = {});
 
 }  // namespace livehd::synth

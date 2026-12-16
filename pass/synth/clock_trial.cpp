@@ -10,6 +10,7 @@
 #include "graph_library_singleton.hpp"
 #include "node_util.hpp"
 #include "register_lanes.hpp"
+#include "register_merge.hpp"
 
 namespace livehd::synth {
 namespace gu = graph_util;
@@ -162,15 +163,12 @@ std::shared_ptr<hhds::Graph> Clock_source::bypass_bits(hhds::GraphLibrary& libra
   return root;
 }
 
-std::unique_ptr<Clock_trial> Clock_source::build(uint32_t min_bits, const Restore& restore, const clock_gate::Admit& admit, std::string_view data_input) const {
+std::unique_ptr<Clock_trial> Clock_source::build(uint32_t min_bits, const Restore& restore, const clock_gate::Admit& admit, std::string_view data_input,
+                                                 bool merge_registers) const {
   auto trial = std::make_unique<Clock_trial>();
   trial->origin = shared_from_this();
   trial->root = copy_with_callees(trial->library, *root);
   if (!trial->root) {
-    return {};
-  }
-  auto moves = clock_gate::factor_input_clocks(trial->root, min_bits, admit, data_input);
-  if (!moves) {
     return {};
   }
   std::map<uint64_t, uint32_t> rows;
@@ -178,6 +176,33 @@ std::unique_ptr<Clock_trial> Clock_source::build(uint32_t min_bits, const Restor
     if (!rows.emplace(table.sources[i].node, i).second) {
       return {};
     }
+  }
+  // A lane split would make otherwise equal words look different to the
+  // mapper. Merge on the unsplit private copy, retaining the original table.
+  // Resolve old IDs only: later gates or lanes can reuse a deleted node ID.
+  absl::flat_hash_map<uint64_t, uint64_t> merged;
+  if (merge_registers) {
+    Preparation_budget budget{.admission = admit};
+    const auto observe = [&](const auto& duplicate, const auto& survivor) { merged.emplace(duplicate.get_debug_nid(), survivor.get_debug_nid()); };
+    if (!merge_equal_registers({&trial->root, 1}, &budget, observe)) {
+      return {};
+    }
+  }
+  const auto survivor = [&](uint64_t node) {
+    for (auto it = merged.find(node); it != merged.end(); it = merged.find(node)) {
+      node = it->second;
+    }
+    return node;
+  };
+  std::map<uint64_t, std::vector<uint32_t>> aliases;
+  for (const auto& [node, index] : rows) {
+    if (merged.contains(node)) {
+      aliases[survivor(node)].push_back(index);
+    }
+  }
+  auto moves = clock_gate::factor_input_clocks(trial->root, min_bits, admit, data_input);
+  if (!moves) {
+    return {};
   }
   // Verify all source identities before splitting any Q. Splitting one
   // register can replace the data edge into a later register.
@@ -187,11 +212,11 @@ std::unique_ptr<Clock_trial> Clock_source::build(uint32_t min_bits, const Restor
       return {};
     }
     const auto& source = table.sources[row->second];
-    const auto matches = [](const Source_signal& old, const hhds::Pin_class& pin) {
+    const auto matches = [&](const Source_signal& old, const hhds::Pin_class& pin) {
       if (pin.is_invalid()) {
         return !old.present;
       }
-      return old.present && old.node == pin.get_master_node().get_debug_nid() && old.port == pin.get_port_id();
+      return old.present && survivor(old.node) == pin.get_master_node().get_debug_nid() && old.port == pin.get_port_id();
     };
     // The untouched source closure and its fresh body copy have corresponding
     // node/port indices. Never carry that assumption into a mapped graph.
@@ -208,6 +233,9 @@ std::unique_ptr<Clock_trial> Clock_source::build(uint32_t min_bits, const Restor
     const auto index = static_cast<uint32_t>(trial->controls.size());
     auto& control = trial->controls.emplace_back();
     control.source = row->second;
+    if (auto it = aliases.find(source.node); it != aliases.end()) {
+      control.aliases = std::move(it->second);
+    }
     for (auto pin : move.common) {
       control.common.push_back(source_signal(pin));
     }

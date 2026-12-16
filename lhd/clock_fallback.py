@@ -615,13 +615,27 @@ def bind_source_bits(qor, trial):
             branches[bit] = pin
     if restored:
         require(branches.keys() == drivers.keys() - restored, "wrong restored gate membership")
-    sources, identities = {}, set()
+    sources, identities, names, words = {}, set(), {}, {}
     for row in qor["clock_sources"]:
-        identity = (row["definition"], row["scope"], row["node"], row["stage"], row["bit"])
-        require(identity not in identities, "duplicate source bit")
-        identities.add(identity)
         name = row["register"]
-        require(name.startswith(row["scope"]) and row["stage"] == 0, "unresolved source occurrence")
+        # Each merged word contributes one physical sink per lane. Keep all
+        # original occurrences, including the ones whose Q was deleted.
+        aliases = row.get("aliases", [])
+        group = []
+        for origin in (row, *aliases):
+            register = origin["register"]
+            require(register.startswith(origin["scope"]) and row["stage"] == 0, "unresolved source occurrence")
+            key = (origin["definition"], origin["scope"], origin["node"])
+            identity = (key, row["stage"], row["bit"])
+            require(identity not in identities, "duplicate source bit")
+            identities.add(identity)
+            require(names.setdefault(register, key) == key, f"ambiguous source register {register}")
+            group.append((key, register))
+        width = row.get("width")
+        require(bool(aliases) == (width is not None), f"incomplete merge at {name}")
+        members, expected, lanes = words.setdefault(name, (group, width, set()))
+        require(members == group and width == expected, f"inconsistent source group at {name}")
+        lanes.add(row["bit"])
         bit = f"{name}[{row['bit']}]"
         if row["bit"] == 0 and name in drivers:
             require(bit not in drivers, f"ambiguous scalar bit {name}")
@@ -630,6 +644,9 @@ def bind_source_bits(qor, trial):
         require(row["restored"] == (bit in restored), f"stale clock choice at {bit}")
         pin = branches.get(bit)
         sources[bit] = {**row, "physical_control": pin, "mapped_control": trial["control_origin"][pin] if pin else None}
+    for name, (_, width, lanes) in words.items():
+        if width is not None:
+            require(len(lanes) == width and min(lanes) == 0 and max(lanes) == width - 1, f"incomplete merged word {name}")
     require(sources.keys() == branches.keys() | restored, "incomplete source bit coverage")
     trial["source_bits"] = sources
 

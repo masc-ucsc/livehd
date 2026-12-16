@@ -278,8 +278,10 @@ Use the fallback search for the independent-choice and mapped proofs.
 
 For a separate parent-clock trial, pass
 `--set 'synth.clock.parent_bits=payload[0],payload[3]'` to `lhd synth`.
-Select bits of one named positive-edge register in an unmapped
-design with input clocks, a library ICG and one level of inference. In a
+Select distinct physical bits from named positive-edge registers served
+by one inferred gate. Leave at least `synth.clock.gate_min_bits` sinks
+on that gate. Selecting the same sink through two aliases is an error.
+Use an unmapped design with input clocks, a library ICG and one level of inference. In a
 hierarchy of named flop banks use the full occurrence name, for example
 `--set 'synth.clock.parent_bits=left.payload[0],left.payload[3]'`.
 The trial flattens a private copy before factoring, so repeated instances
@@ -305,6 +307,14 @@ and timing qualification. In a partial restoration its `source_bits` table
 joins these records to the mapped control and physical gate for each sink.
 Restored bits have null controls. The search rejects missing, duplicated
 or inconsistent assignments.
+
+With `synth.merge_registers=true`, identical source words can share one
+physical bank. Either source name selects the same bits of that bank.
+Each such `clock_sources` row gives the surviving register, the word
+width and the other source identities in `aliases`. Each alias shares
+the row's stage, bit and clock choice. The fallback checks that the
+same group covers every lane and counts the physical sink once.
+Use `synth.merge_registers=false` for a direct trial with separate words.
 
 The search requires one D pin per clocked flop, at most one non-inverting
 gate on each clock path, one variable enable per gate and matched register

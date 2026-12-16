@@ -42,6 +42,14 @@ handles into the caller's graph. It requires unique named flop occurrences.
 The source identity survives splitting a register and sharing an inferred gate
 across occurrences. The fallback driver joins the bit names to independently
 checked gate sinks and PCRS copies, rejecting ambiguous assignments.
+When `synth.merge_registers` is enabled, these trials merge equivalent
+registers on the private copy before clock factoring. A split would
+otherwise hide equal words from the mapper. The merge observer records
+each move before the duplicate is deleted. The trial follows the moves
+through successive rounds, including a downstream register whose data
+driver merged. Each surviving word keeps all corresponding source rows
+in `Factored_enable::aliases` alongside its own source. A bit decision
+applies to the common storage and its readers.
 Ordinary synthesis and the simulator's clock inference stay unchanged. See
 [`clock_gate_smoke`](clock_gate_smoke.cpp) for the two-word bank and the
 lost-hold counterexample.

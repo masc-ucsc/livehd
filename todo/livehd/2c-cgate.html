@@ -37,10 +37,11 @@ adds a synthetic faster timing view to the nominal library.</p>
 <p>Four of 1,088 generated XiangShan Backend files retain
 <a href="#decode-migration">older fill patterns</a>. Three regenerated
 files passed the <a href="#control-generation">previous Pyrope comparison</a>
-and await independent RTL proof. The signed literal diagnostic stays
-permissive until migration finishes. Other open work includes source identity through
-<a href="#mapped-state">merged or retimed state</a>, and qualification
-outside the measured control forms and library corner. The results below
+and await independent RTL proof. Mini16 DecodeStage passed separately.
+The signed literal diagnostic stays permissive until migration finishes.
+<a href="#merged-state">Equivalent named registers</a> now share a
+physical bit decision. Retimed or unnamed state and qualification
+outside the measured control forms and corners remain open. The results below
 describe individual experiments. Later reruns identify which earlier
 limitations they address.</p>
 
@@ -1977,6 +1978,13 @@ Mini16 package reached 76 of 78
 definitions against RTL before exhausting its budget on DecodeStage
 and CtrlBlock. See <code>repros/2c-cgate/fill/hoist/xs/README.md</code>,
 <code>xs/ctrl7.review</code> and <code>mini_pkg1.proof2</code>.</p>
+<p>The independent Mini16 DecodeStage rerun on the same RTL and
+generated package proved all 14 definitions in 2,279.52 s with
+<code>eager-kissat</code>, no decomposition, trust or cache hits.
+The enclosing CtrlBlock still needs a full verdict. The previous
+Pyrope comparison for Mini16 passed all 85 definitions. See
+<code>repros/2c-cgate/fill/hoist/mini_pkg1/CtrlBlock/lec_decode.json</code>
+and <code>cross_suite.json</code>.</p>
 
 <h3 id="source-alternatives">C — Alternative producers and replay, 2026-12-16</h3>
 <p>The <a href="../../scripts/clock_suggest.py">source analysis</a>
@@ -1996,6 +2004,44 @@ three affected tests and reused the other available results. The new
 test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
+
+<h3 id="merged-state">A, F and G — Preserving source names when equal registers merge</h3>
+<p>Splitting one of two identical 16-bit registers before mapping doubled
+the physical state from 16 to 32 flops. Both designs passed LEC.
+The <a href="../../pass/synth/clock_trial.cpp">private trial</a> now
+merges whole words first when register merging is enabled. It keeps the
+original definition, scope and node of each alias through successive
+merges. Either name selects the common sink. A request that counts one
+sink twice, spans gates or leaves too few gated sinks fails.
+The <a href="../../lhd/tests/clock_merged.py">regression</a> changes
+validity, then changes the second data input to <code>d ^ 1</code>.
+That edit requires 32 flops. The far leaf now spans five bits of the
+first word and three of the second.</p>
+<p>At a 2.5 ns period and 2.425 ns validity arrival, the original
+pair selected the parent trial at both stages. For the changed data,
+only the tree built after global routing qualified. Shortening the
+enable left 3.75 ps hold, below the 10 ps reserve. Inverting validity
+failed setup for every candidate at both stages.</p>
+<table>
+<thead><tr><th>Changed data, after global routing</th><th>Setup, ps</th><th>Hold, ps</th>
+<th>Area, µm²</th><th>Skipped edges of 2,048</th><th>Estimated fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Keep</td><td>−38.76</td><td>43.68</td><td>1,003.46</td><td>1,216</td><td>298.39</td></tr>
+<tr><td>Shorten</td><td>4.61</td><td>3.75</td><td>1,450.14</td><td>448</td><td>466.69</td></tr>
+<tr><td>Return eight bits to parent</td><td>42.19</td><td>17.67</td><td>1,035.99</td><td>912</td><td>341.47</td></tr>
+<tr><td>Ungated</td><td>−490.75</td><td>249.53</td><td>1,305.00</td><td>0</td><td>462.28</td></tr>
+</tbody></table>
+<p>Both outputs matched the expected updates, holds and resets over
+64 cycles on all 72 flat routes. The activity estimate counts settled
+rises times extracted load. Nine more trials checked aliases across two
+instances of one definition. A placement restart had moved automatic
+ports off track, leaving 43 nets open. The
+<a href="../../pass/place/place.cpp">restart</a> now snaps those ports
+back to routing tracks. All 81 final trials passed unbounded sequential
+proof with zero trust and independent route verification. Each of the
+27 cold trials had two matching physical and proof hits. See
+<code>repros/2c-cgate/merged_state/README.md</code> for commands,
+timing, costs and failed controls.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

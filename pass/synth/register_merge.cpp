@@ -65,7 +65,8 @@ std::optional<Register_key> register_key(const hhds::Node_class& node, Constant_
 
 }  // namespace
 
-std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::shared_ptr<hhds::Graph>> definitions, Preparation_budget* budget) {
+std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::shared_ptr<hhds::Graph>> definitions, Preparation_budget* budget,
+                                                          const Register_merge_observer& observe) {
   Register_merge_stats stats;
   constexpr uint64_t kMaxRounds = 16;
   // New twins appear only where a register just merged (its readers moved), so a definition is rescanned only after it merged.
@@ -114,6 +115,9 @@ std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::s
         }
         ++stats.registers;
         stats.bits += static_cast<uint64_t>(gu::bits_of(dup_q));
+        if (observe) {
+          observe(duplicate, survivor);
+        }
         gu::drop_drivers(duplicate);
         duplicate.del_node();
         dirty[index] = true;

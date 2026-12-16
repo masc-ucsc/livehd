@@ -4467,6 +4467,7 @@ std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opt
     throw Lhd_error{"usage", std::format("synth.clock.data_input needs one scalar input on the selected top, got '{}'", input), ""};
   }
   const auto original = hierarchical ? livehd::synth::Clock_source::capture_hierarchy(graph) : livehd::synth::Clock_source::capture(graph);
+  const bool merge_registers = synth_set(opts, "merge_registers", "true") == "true";
   if (bits.empty()) {
     // A definition can be called with different bindings. Factor the private
     // occurrence copy so the late top pin cannot affect an unrelated call.
@@ -4474,41 +4475,49 @@ std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opt
     if (!original || !original->states().clocks.empty()) {
       return {};
     }
-    return original->build(minimum, {}, {}, input);
+    return original->build(minimum, {}, {}, input, merge_registers);
   }
-  const auto first = livehd::bus_name::parse_bus_piece(bits.substr(0, bits.find(',')));
-  if (!original || !first || !original->states().clocks.empty()
-      || std::ranges::count(original->states().sources, first->base, &livehd::synth::Source_state::name) != 1) {
-    throw Lhd_error{"unsupported", "synth.clock.parent_bits needs a unique source register on an input clock", ""};
+  if (!original || !original->states().clocks.empty()) {
+    throw Lhd_error{"unsupported", "synth.clock.parent_bits needs source registers on input clocks", ""};
   }
-  const auto& source = *std::ranges::find(original->states().sources, first->base, &livehd::synth::Source_state::name);
-  if (source.role != livehd::synth::State_role::register_candidate || source.name.empty() || source.bits > 1024 || source.bits <= minimum) {
-    throw Lhd_error{"unsupported", "synth.clock.parent_bits needs a named register wider than synth.clock.gate_min_bits", ""};
+  // A physical leaf can span words. Resolve the request in source space,
+  // then count distinct sinks on the proposed gate after register merging.
+  const auto& sources = original->states().sources;
+  std::map<std::string_view, const livehd::synth::Source_state*> names;
+  for (const auto& source : sources) {
+    if (auto [it, inserted] = names.emplace(source.name, &source); !inserted) {
+      it->second = nullptr;
+    }
   }
-  std::vector<bool> selected(source.bits);
-  uint32_t count = 0;
-  for (;;) {
-    const auto comma = bits.find(',');
-    const auto name = bits.substr(0, comma);
+  std::set<std::pair<uint64_t, uint32_t>> selected;
+  for (const auto name : absl::StrSplit(bits, ',')) {
     const auto piece = livehd::bus_name::parse_bus_piece(name);
-    if (!piece || piece->base != source.name || piece->index < 0 || piece->index >= source.bits || selected[piece->index]
-        || livehd::bus_name::bit(source.name, piece->index) != name) {
-      throw Lhd_error{"usage", std::format("unknown or repeated source bit '{}' in synth.clock.parent_bits", name), "select distinct bits of " + source.name};
+    const auto found = piece ? names.find(piece->base) : names.end();
+    const auto* source = found == names.end() ? nullptr : found->second;
+    if (!source || source->role != livehd::synth::State_role::register_candidate || source->name.empty() || source->bits > 1024 || piece->index < 0
+        || piece->index >= source->bits || livehd::bus_name::bit(source->name, piece->index) != name
+        || !selected.emplace(source->node, static_cast<uint32_t>(piece->index)).second) {
+      throw Lhd_error{"usage", std::format("invalid or repeated source bit '{}' in synth.clock.parent_bits", name), "select distinct bits of named registers"};
     }
-    selected[piece->index] = true;
-    ++count;
-    if (comma == std::string_view::npos) {
-      break;
+  }
+  std::map<uint64_t, size_t> kept;
+  std::set<uint64_t> donors;
+  const auto restore = [&](const auto& reg, const auto& control, uint32_t bit) {
+    const auto requested = [&](uint32_t alias) { return selected.contains({sources.at(alias).node, bit}); };
+    if (selected.contains({reg.node, bit}) || std::ranges::any_of(control.aliases, requested)) {
+      donors.insert(control.selected_clock.node);
+      return true;
     }
-    bits.remove_prefix(comma + 1);
+    ++kept[control.selected_clock.node];
+    return false;
+  };
+  auto trial = original->build(minimum, restore, {}, input, merge_registers);
+  if (!trial
+      || static_cast<size_t>(std::ranges::count_if(trial->bits, [&](const auto& bit) { return trial->controls[bit.control].restored; })) != selected.size()) {
+    throw Lhd_error{"unsupported", "synth.clock.parent_bits could not restore distinct physical bits and preserve their transitions", ""};
   }
-  if (count > source.bits - minimum) {
-    throw Lhd_error{"usage", "synth.clock.parent_bits leaves fewer gated bits than synth.clock.gate_min_bits", ""};
-  }
-  const auto restore = [&](const auto& reg, const auto&, uint32_t bit) { return reg.node == source.node && selected.at(bit); };
-  auto trial = original->build(minimum, restore, {}, input);
-  if (!trial || std::ranges::count_if(trial->bits, [&](const auto& bit) { return trial->controls[bit.control].restored; }) != count) {
-    throw Lhd_error{"unsupported", "synth.clock.parent_bits could not split this register and preserve its transition", ""};
+  if (donors.size() != 1 || kept[*donors.begin()] < minimum) {
+    throw Lhd_error{"usage", "synth.clock.parent_bits needs one gate with at least synth.clock.gate_min_bits remaining", ""};
   }
   return trial;
 }
@@ -4517,13 +4526,23 @@ std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opt
 // eventually selected by the mapper. Several banks may share one gate.
 std::string clock_sources_json(const livehd::synth::Clock_trial& trial) {
   std::string rows;
+  const auto identity = [&](uint32_t index) {
+    const auto& source = trial.origin->states().sources.at(index);
+    const auto& origin = trial.origin->occurrence(index);
+    return std::format(R"("definition":"{}","scope":"{}","node":{},"register":"{}")", json_escape_min(origin.definition), json_escape_min(origin.scope),
+                       origin.node, json_escape_min(source.name));
+  };
   for (const auto& bit : trial.bits) {
     const auto& control = trial.controls.at(bit.control);
-    const auto& source = trial.origin->states().sources.at(control.source);
-    const auto& origin = trial.origin->occurrence(control.source);
-    rows += std::format(R"({}{{"definition":"{}","scope":"{}","node":{},"register":"{}","stage":{},"bit":{},"restored":{}}})", rows.empty() ? "" : ",",
-                        json_escape_min(origin.definition), json_escape_min(origin.scope), origin.node, json_escape_min(source.name), bit.stage, bit.bit,
-                        control.restored);
+    rows += std::format(R"({}{{{},"stage":{},"bit":{},"restored":{})", rows.empty() ? "" : ",", identity(control.source), bit.stage, bit.bit, control.restored);
+    if (!control.aliases.empty()) {
+      rows += std::format(R"(,"width":{},"aliases":[)", trial.origin->states().sources.at(control.source).bits);
+      for (const auto alias : control.aliases) {
+        rows += std::format("{}{{{}}}", rows.back() == '[' ? "" : ",", identity(alias));
+      }
+      rows += ']';
+    }
+    rows += '}';
   }
   return "[" + rows + "]";
 }

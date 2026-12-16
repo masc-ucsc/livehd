@@ -10,6 +10,7 @@ namespace livehd::synth {
 // enable includes any reset qualifiers stripped during factoring.
 struct Factored_enable {
   uint32_t source = 0;
+  std::vector<uint32_t> aliases;  // equivalent source rows sharing this physical word
   std::vector<Source_signal> common, residual;
   Source_signal selected_clock, selected_enable;
   bool restored = false;
@@ -65,8 +66,9 @@ public:
   // Select bits after factoring. A mixed word splits only when the entire
   // transition can be preserved. The callback sees
   // original source data, clock, reset and enable, plus the proposed split.
+  // When merging is enabled it decides once per surviving bit, for all aliases.
   [[nodiscard]] std::unique_ptr<Clock_trial> build(uint32_t min_bits, const Restore& restore = {}, const clock_gate::Admit& admit = {},
-                                                   std::string_view data_input = {}) const;
+                                                   std::string_view data_input = {}, bool merge_registers = false) const;
 };
 
 }  // namespace livehd::synth
