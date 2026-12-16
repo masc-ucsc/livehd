@@ -1,0 +1,12 @@
+/*
+:name: literal_signed_store
+:type: error
+:error: signed literal .* can be negative and does not fit an unsigned destination
+:help: use `0b\?` to fill
+*/
+
+pub comb check(en:Bool) -> (o:Bool) {
+  mut x:U137 = 0
+  x = 0sb? // locate_error_here
+  o = en
+}

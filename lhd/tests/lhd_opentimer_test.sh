@@ -78,7 +78,7 @@ fi
 LPRP="$W/latch.prp"
 cat > "$LPRP" <<'EOF'
 pub mod ot_latch(en:Bool, a:U8, b:U8) -> (q:U8@[0]) {
-  reg held:U8:[latch=true, reset_pin=false] = 0sb?
+  reg held:U8:[latch=true, reset_pin=false] = 0b?
   if en {
     held = a & b
   }
@@ -200,9 +200,9 @@ grep -q '"kind":"sta"' "$W/dw/synth/timing.json" || fail "divider-boundary timin
 CPRP="$W/concat_lane_fit.prp"
 cat >"$CPRP" <<'EOF'
 pub mod ot_concat_lane(clk:Clock, addr:U1, a:U64) -> (y:U64@[0]) {
-  reg mem:[2]U64:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg mem:[2]U64:[clock_pin=clk, reset_pin=false] = 0b?
   mem[addr] = a
-  mut read:U64 = 0sb?
+  mut read:U64 = 0b?
   read#[0..=63] = mem[addr]#[0..=63]
   mut lane:[1]U64 = 0
   lane[0] = read

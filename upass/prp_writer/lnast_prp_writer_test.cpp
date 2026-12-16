@@ -502,6 +502,20 @@ pub mod rt_hold(clk:Clock, rst:Reset, advance:Bool, valid:Bool, d:S8, a:U8) -> (
   EXPECT_NE(output.find("0ub????"), std::string::npos) << output;
 }
 
+TEST(LnastPrpWriter, UnknownSignOnlyOnSignedDestination) {
+  const auto output = round_trip("rt_sign", R"prp(
+pub comb rt_sign(x:U8) -> (a:S8, b:U8) {
+  a = 0sb?
+  mut t = 0sb?
+  b = (x & t)#[0..=7]
+}
+)prp");
+  EXPECT_NE(output.find("a = 0sb?"), std::string::npos) << output;
+  EXPECT_NE(output.find("0ub?#sext[0..=0]"), std::string::npos) << output;
+  EXPECT_EQ(output.find("0sb?"), output.rfind("0sb?")) << output;
+  EXPECT_FALSE(round_trip("rt_sign", output).empty());
+}
+
 TEST(LnastPrpWriter, FillUsesSelectedWidth) {
   const auto output = round_trip("rt_lane", R"prp(
 pub comb rt_lane(d:U32) -> (q:U32) {

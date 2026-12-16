@@ -285,7 +285,7 @@ EOF
 cat >"$W/regress/array_partial.prp" <<'EOF'
 pub comb top()->(out:U2) {
   mut lanes:[1]U2=0
-  lanes=0sb?
+  lanes=0b?
   lanes[0]#[0]=1
   lanes[0]#[1]=1
   out=lanes[0]

@@ -8,6 +8,6 @@ pub comb wrap_bit_pattern_index(i2:S8) -> (o0:U1, o1:U1, o2:U8) {
   mut t1:U2 = 0
   sat t1 = 7
   o1 = i2#[t1]
-  mut t2:U8 = 0sb1111
+  mut t2:U8 = 0ub1111_1111
   o2 = t2
 }

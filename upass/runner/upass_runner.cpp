@@ -2062,22 +2062,13 @@ static std::string_view ssa_version_base(std::string_view name) {
   return {};
 }
 
-// `x:u48 = 0sb?` — an UNKNOWN sign extension is the WIDTH-TAKING wildcard: the
-// `?` replicates into the destination's DECLARED width and stops there, so the
-// store is exactly `x = 0ub` + 48 `?` (and `v:u8 = 0sb?1` is `0ub??????_?1`).
-// Returns that literal's text, or "" to leave the store as written.
-//
-// Resolved HERE, at emission, for the same reason the concat widths above are:
-// everything downstream (tolg, the Pyrope writer, sim, LEC) reads the LITERAL,
-// and a sign-unknown literal carries no width to read — Dlop can only bound one
-// conservatively (get_signed_bits() -> 65 for ANY sign-unknown value). Left alone, every
-// net driven by an x-poison came out 65 bits wide, and a destination wider than
-// that read a known 0 above bit 64 instead of `?`.
-//
-// A destination with no declared width (`mut z = 0sb?`) has no envelope to fill
-// and keeps the 1-bit signed unknown it is written as. A SIGNED destination is
-// also left alone: masking would make the value non-negative, and Dlop has no
-// bounded-width signed all-unknown to narrow it to (the sign bit is the unknown).
+// Resolve a neutral fill once imported and generic widths are known.
+// A source `0sb?` has the range [-1, 0] and is rejected for unsigned
+// stores before emission. Folded internal values and Verilog can still
+// have an unknown sign extension. Bound those by the unsigned envelope
+// so that tolg, simulation and LEC all see exactly the declared bits.
+// A signed fill needs its explicit digits because the Dlop value alone
+// does not retain the width of its leading unknowns.
 std::string uPass_runner::resolve_x_fill() {
   if (!lm->has_child()) {
     return {};
@@ -2208,7 +2199,7 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
   if (Lnast_ntype::is_concat(op_ntype)) {
     concat_widths = resolve_concat_widths(concat_dst);
   }
-  // ── `0sb?`: the width-taking wildcard, bound to the destination, HERE ─────
+  // ── `0b?`: bind the fill to the declared destination width here ─────
   const std::string x_fill = Lnast_ntype::is_store(op_ntype) ? resolve_x_fill() : std::string{};
 
   emit_push(op_ntype);      // carries the SourceId (general carry)
@@ -2284,7 +2275,7 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
         }
         emit_pop();
       } else if (!x_fill.empty() && idx == 1) {
-        emit_leaf(Lnast_node::create_const(x_fill));  // `0sb?` filled to the dst's declared width
+        emit_leaf(Lnast_node::create_const(x_fill));  // Fill bound to the declared width
       } else if (!concat_widths.empty() && idx >= 2 && (idx % 2) == 0 && !concat_widths[idx / 2 - 1].empty()) {
         // A concat WIDTH operand (children 2, 4, 6, … pair with lanes 1, 3, 5, …)
         // that we just resolved: emit the bound width in place of the `nil`.
@@ -15681,12 +15672,17 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
     // A wide carry does not fit the i64 analysis side table. Its pre-loop
     // seed still must be invalidated in both representations. Preserve the
     // arbitrary-width declaration when available.
-    if (auto b = symbol_table_.get_bundle_for_write(name); b && (b->is_empty() || b->has_trivial(bundle_path::of_string("0")))) {
-      Bundle::Entry e = b->get_entry(bundle_path::of_string("0"));
+    // An inlined loop's result can be a field. Unshare the owning bundle
+    // and update the same field invalidated by set(name, ...) below.
+    const auto root = Bundle::get_first_level(name);
+    const auto tail = Bundle::get_all_but_first_level(name);
+    const auto field = bundle_path::of_string(tail.empty() ? std::string_view{"0"} : tail);
+    if (auto b = symbol_table_.get_bundle_for_write(root); b && (b->is_empty() || b->has_trivial(field))) {
+      Bundle::Entry e = b->get_entry(field);
       e.immutable = false;
       e.bw_min = lo.value_or(Bundle::invalid_lconst);
       e.bw_max = hi.value_or(Bundle::invalid_lconst);
-      b->set(bundle_path::of_string("0"), std::move(e));
+      b->set(field, std::move(e));
     }
     auto& ranges = lm->get_lnast()->bw_meta().ranges;
     if (lo && hi && lo->is_integer() && hi->is_integer() && lo->get_signed_bits() <= 62 && hi->get_signed_bits() <= 62) {
@@ -22518,7 +22514,7 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
         if (vt.find('?') != std::string_view::npos) {
           if (auto v = Dlop::from_pyrope(vt); v && v->has_unknowns() && v->get_signed_bits() > 1) {
             const bool sgn = vt.size() > 1 && vt[1] == 's';
-            // A SIGN-UNKNOWN signed pattern (`0sb?`, the width-taking wildcard) states no width:
+            // An unknown sign bit cannot supply a declaration width:
             // Dlop bounds every such value at 65 bits (see resolve_x_fill), so stamping that as the
             // declared envelope would make an untyped signed accumulator a fake 65-bit signed
             // variable, which upass.bitwidth then judges as a too-WIDE value at every merge.

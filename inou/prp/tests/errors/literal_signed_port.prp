@@ -1,0 +1,12 @@
+/*
+:name: literal_signed_port
+:type: error
+:error: signed literal .* can be negative and does not fit an unsigned destination
+:help: use `0b\?` to fill
+*/
+
+comb low_nibble(b:U7) -> (res:S4) {
+  res = b#sext[0..<4]
+}
+
+const v = low_nibble(b=0sb?) // locate_error_here

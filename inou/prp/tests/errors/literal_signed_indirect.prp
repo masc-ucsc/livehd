@@ -1,0 +1,9 @@
+/*
+:name: literal_signed_indirect
+:type: error
+:error: may not fit its declared range
+*/
+pub comb check(en:Bool) -> (o:U8) {
+  mut t = 0sb?
+  o = t // locate_error_here
+}

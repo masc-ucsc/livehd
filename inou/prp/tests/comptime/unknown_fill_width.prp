@@ -13,7 +13,7 @@ mut b:U8 = 0
 b = 0b?                             // ... and a plain reassignment
 cassert("{b:b}" == "????????")
 
-mut c:U8 = 0sb?1                     // a PARTIALLY unknown pattern fills the same way
+mut c:U8 = 0ub????_???1              // a partial pattern specifies each unknown bit
 cassert("{c:b}" == "???????1")
 
 // No declared width means no envelope to fill: the literal keeps the 1-bit

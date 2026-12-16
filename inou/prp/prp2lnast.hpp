@@ -145,17 +145,28 @@ protected:
   void attach_loc(const Lnast_nid& idx, const TSNode& node);
 
   // Resolve the destination before lowering expression arms to untyped temporaries.
-  bool has_fill_ = false;
+  bool has_contextual_literals_ = false;
+  TSNode narrowed_rhs_{};
+  struct Literal_target {
+    TSNode type{};
+    TSNode lane{};
+    bool raw_reg = false;
+    bool inferred = false;
+  };
+  Literal_target literal_target(TSNode literal, bool check_range);
+  Lnast_node typed_literal(TSNode type, TSNode literal, std::string_view text);
+  Lnast_node signed_literal(std::string_view text, TSNode literal);
   TSNode retain_fill_type(TSNode type);
   TSNode resolve_fill_type(TSNode type, TSNode literal);
   TSNode fill_target_type(TSNode lhs, TSNode literal);
+  std::optional<int> literal_lane_width(TSNode lhs);
   Lnast_node destination_fill(TSNode literal);
   Lnast_node fill_value(TSNode type, TSNode literal, unsigned depth);
 
   // Except for the exact fill, reject a bare-`0b…` binary literal: Pyrope requires an explicit sign on
   // binary constants (`0ub…` unsigned / `0sb…` signed). `text` is the literal
   // source text; `node` anchors the diagnostic span. No-op for any other text.
-  void check_binary_literal_sign(std::string_view text, const TSNode& node) const;
+  Lnast_node checked_literal(std::string_view text, const TSNode& node);
 
   // Reject a typed scalar declaration whose literal initializer's kind
   // contradicts the declared type (bool/int/string are distinct — no implicit

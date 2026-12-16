@@ -21,5 +21,7 @@ cassert(x1b == 2)
 const x2 = fcall1(a=3,b=7,true)
 cassert(x2 == 4)
 
-const x3 = fcall1(a=1,b=0sb11011110,false)
+// The U7 input carries the low seven bits. The callee interprets its
+// low nibble as a signed value.
+const x3 = fcall1(a=1,b=0ub101_1110,false)
 cassert(x3 == 0sb1110 == -2)

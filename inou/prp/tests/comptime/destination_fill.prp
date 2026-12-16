@@ -1,7 +1,7 @@
 /*
 :name: destination_fill
 :type: parsing lnast comptime
-:verifier_pass: 12
+:verifier_pass: 15
 :verifier_fail: 0
 */
 
@@ -35,3 +35,10 @@ mut elems:[2]U12 = 0
 elems[1] = 0b?
 cassert("{elems[1]:b}" == "????????????")
 cassert(elems[0] == 0)
+
+mut grouped:U5 = (if true { 0b? } else { 0 })
+cassert("{grouped:b}" == "?????")
+mut packed:[2]U6 = (0b?, 0)
+cassert("{packed[0]:b}" == "??????")
+mut record:(flag:Bool, data:U10) = (data=0b?, flag=false)
+cassert("{record.data:b}" == "??????????")

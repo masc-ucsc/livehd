@@ -1,0 +1,26 @@
+/*
+:name: signed_literal_bounds
+:type: parsing lnast comptime
+:verifier_pass: 8
+:verifier_fail: 0
+*/
+
+// A leading zero keeps both possible integers inside the unsigned range.
+mut small:U8 = 0sb0101
+cassert(small == 5)
+small = 0sb0?0
+cassert((small & 5) == 0)
+cassert("{small#[1]:b}" == "?")
+
+// With no destination, the sign bit still has weight -1.
+const bit = 0sb?
+cassert((bit | -1) == -1)
+mut low:S4 = 0sb1000
+cassert(low == -8)
+
+mut explicit:U8 = (0sb1111)#[0..=7]
+cassert(explicit == 255)
+wrap explicit = 0sb1
+cassert(explicit == 255)
+sat explicit = 0sb1
+cassert(explicit == 0)

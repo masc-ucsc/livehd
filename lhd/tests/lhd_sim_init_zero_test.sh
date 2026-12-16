@@ -25,10 +25,10 @@ cat > "$W/init_zero.prp" <<'EOF'
 mod initial_state(idx:U2, data:U9, we:Bool, rst:Reset)
     -> (plain_flop_o:U8@[0], init_flop_o:U8@[0], reset_flop_o:U8@[0],
         plain_mem_o:U8@[0], init_mem_o:U8@[0]) {
-  reg plain_flop:U8:[reset_pin=false] = 0sb?
+  reg plain_flop:U8:[reset_pin=false] = 0b?
   reg init_flop:U8 = 9
   reg reset_flop:U8:[reset_pin=rst] = 7
-  reg plain_mem:[4]U8:[ordering="old", reset_pin=false] = 0sb?
+  reg plain_mem:[4]U8:[ordering="old", reset_pin=false] = 0b?
   reg init_mem:[4]U8:[ordering="old"] = 3
 
   plain_flop_o = plain_flop

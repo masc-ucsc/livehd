@@ -1,0 +1,11 @@
+/*
+:name: import_signed_literal
+:type: error
+:error: signed literal .* can be negative and does not fit an unsigned destination
+:help: use `0b\?` to fill
+*/
+const pack = import("lib_fill_types")
+
+pub comb import_signed_literal(en:Bool, d:U137) -> (o:pack.Wide) {
+  o = if en { d } else { 0sb? } // locate_error_here
+}

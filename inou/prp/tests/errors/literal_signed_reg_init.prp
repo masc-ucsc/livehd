@@ -1,0 +1,12 @@
+/*
+:name: literal_signed_reg_init
+:type: error
+:error: signed literal .* can be negative and does not fit an unsigned destination
+:help: use `0b\?` to fill
+*/
+
+pub mod check(en:Bool) -> (o:Bool@[0]) {
+  reg x:U8:[reset_pin=false] = 0sb? // locate_error_here
+  x = 0
+  o = en
+}

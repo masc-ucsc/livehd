@@ -1,0 +1,10 @@
+/*
+:name: literal_signed_maybe_negative
+:type: error
+:error: signed literal .* can be negative and does not fit an unsigned destination
+*/
+
+pub comb check(en:Bool) -> (o:Bool) {
+  mut x:U8 = 0sb?1 // locate_error_here
+  o = en
+}

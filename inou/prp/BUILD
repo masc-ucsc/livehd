@@ -193,6 +193,29 @@ cc_test(
 # per-file glob below. To add a fixture to a group, list its stem here; run one by
 # hand with `tests/pyrope_test.py -i inou/prp/tests/errors/<stem>.prp`.
 _ERR_MERGED = {
+    "signed-literal-range": [
+        "literal_signed_alias",
+        "literal_signed_array_init",
+        "literal_signed_grouped",
+        "literal_signed_tuple_init",
+        "literal_signed_element",
+        "literal_signed_field",
+        "literal_signed_fill",
+        "literal_signed_if_arm",
+        "literal_signed_indirect",
+        "literal_signed_lane",
+        "literal_signed_lane_width",
+        "literal_signed_reg_init",
+        "literal_signed_reg_write",
+        "literal_signed_low_unknown",
+        "literal_signed_match_arm",
+        "literal_signed_maybe_negative",
+        "literal_signed_negative",
+        "literal_signed_port",
+        "literal_signed_range_high",
+        "literal_signed_range_low",
+        "literal_signed_store",
+    ],
     # array lane types, array don't-care inits, unsized generic binds.
     "cl2-array-elem": [
         "array_init_bool_partial_dontcare",

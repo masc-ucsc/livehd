@@ -1,0 +1,12 @@
+/*
+:name: literal_signed_field
+:type: error
+:error: signed literal .* can be negative and does not fit an unsigned destination
+:help: use `0b\?` to fill
+*/
+
+pub comb check(en:Bool) -> (o:Bool) {
+  mut pair:(value:U8, valid:Bool) = 0b?
+  pair.value = 0sb? // locate_error_here
+  o = en
+}

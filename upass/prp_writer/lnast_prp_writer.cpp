@@ -4946,7 +4946,7 @@ void Lnast_prp_writer::write_declare() {
   if (wire_as_const || (kw == "wire" && !has_value)) {
     print(" = nil");  // a forward declaration: the body store is its one bind
   } else if (raw_reg) {
-    print(has_initial ? " = nil" : rp_named ? " = 0" : type_suffix.empty() ? " = 0sb?" : " = 0b?");  // see raw_reg: never the bare (error) form
+    print(has_initial ? " = nil" : rp_named ? " = 0" : type_suffix.empty() ? " = 0ub?" : " = 0b?");  // see raw_reg: never the bare (error) form
   } else if (nil_empty_reg) {
     print(" = nil");  // an empty register (see nil_value): not the bare raw form
   } else if (has_value && !nil_value) {
@@ -5217,6 +5217,12 @@ std::string Lnast_prp_writer::canonical_const_text(std::string_view txt) {
   }
   try {
     const Dlop& d = Dlop::from_pyrope_cached(txt);
+    // A standalone signed unknown is one sign bit (0 or -1). In an
+    // expression there is no destination for a fill, and the reader must
+    // not infer signedness from an unknown binding.
+    if (txt == "0sb?" || txt == "0SB?" || txt == "0sB?" || txt == "0Sb?") {
+      return "0ub?#sext[0..=0]";
+    }
     // An all-`?` pattern drops to_pyrope's leading sign digit (`0ub0???` ->
     // `0ub???`): an unsigned literal zero-extends, so the two are the same
     // value (checked by a cassert), and the shorter one is what the width
@@ -5451,6 +5457,12 @@ std::string Lnast_prp_writer::x_poison_shorthand(Lnast_nid val_nid, std::string_
   if (it == emitted_fill_bits_.end() || val_nid.is_invalid()) {
     return {};
   }
+  // A signed scalar can take a single unknown sign bit without turning
+  // every bit of a wider payload into a separate unknown.
+  if (it->second > 1 && !lnast->is_verilog_origin() && emitted_signed_.contains(lhs) && Lnast_ntype::is_const(lnast->get_type(val_nid))
+      && lnast->get_name(val_nid) == "0sb?") {
+    return "0sb?";
+  }
   // Slang seeds partial writes and arrays with an unsized X. Only the
   // Verilog importer owns that convention. A Pyrope signed digit has a sign.
   if (lnast->is_verilog_origin() && Lnast_ntype::is_const(lnast->get_type(val_nid)) && lnast->get_name(val_nid) == "0sb?") {
@@ -5579,6 +5591,11 @@ int Lnast_prp_writer::note_fill_type(std::string_view name, std::string_view typ
   if (type_txt.size() >= 2 && (type_txt.front() == 'U' || type_txt.front() == 'S') && type_txt.size() <= 7
       && std::all_of(type_txt.begin() + 1, type_txt.end(), [](unsigned char c) { return c >= '0' && c <= '9'; })) {
     w = std::stoi(std::string(type_txt.substr(1)));
+  }
+  if (w > 0 && alias_ubits == 0 && type_txt.starts_with("S")) {
+    emitted_signed_.insert(std::string(name));
+  } else {
+    emitted_signed_.erase(std::string(name));
   }
   // A signed destination also supplies a fill width. Keep unsigned-only
   // bitwise rewrites separate from this table.
@@ -8260,7 +8277,7 @@ std::string Lnast_prp_writer::render_def_rhs(Lnast_nid def, bool operand_ctx) {
     for (auto d = c0.is_invalid() ? c0 : lnast->get_sibling_next(lnast->get_sibling_next(c0)); !d.is_invalid(); d = lnast->get_sibling_next(d)) {
       if (N::is_const(lnast->get_type(d))) {
         if (const auto v = Dlop::from_pyrope(lnast->get_name(d)); v && v->is_integer() && !v->has_unknowns() && v->is_known_zero()) {
-          return "0sb?";
+          return "0ub?#sext[0..=0]";
         }
       }
     }

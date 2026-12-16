@@ -1,0 +1,10 @@
+/*
+:name: literal_signed_range_low
+:type: error
+:error: signed literal .* does not fit its declared range
+*/
+
+pub comb check(en:Bool) -> (o:Bool) {
+  mut x:S3 = 0sb1?00 // locate_error_here
+  o = en
+}

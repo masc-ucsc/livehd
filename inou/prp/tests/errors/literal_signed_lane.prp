@@ -1,0 +1,12 @@
+/*
+:name: literal_signed_lane
+:type: error
+:error: signed literal .* can be negative and does not fit an unsigned destination
+:help: use `0b\?` to fill
+*/
+
+pub comb check(en:Bool) -> (o:Bool) {
+  mut x:S8 = 0
+  x#[1..+3] = 0sb? // locate_error_here
+  o = en
+}

@@ -408,6 +408,23 @@ upass::Vote uPass_typecheck::process_store(std::string_view dst_name, Bundle& ds
   if (dst_name.empty() || src.size() != 1 || !bundle_key::is_single_level(dst_name)) {  // backtick-aware
     return Vote::keep;
   }
+  // An imported alias or a generic may have acquired its signedness only
+  // after parsing. Inspect the literal before constant folding turns a
+  // negative pattern into a masked value. Verilog uses its own sizing rules.
+  if (src.front().name.empty() && runner_st && lm) {
+    const auto ln = lm->get_lnast();
+    const auto value = ln->get_last_child(lm->get_current_nid());
+    const auto text = ln->get_name(value);
+    if (text.size() > 3 && text[0] == '0' && (text[1] == 's' || text[1] == 'S') && (text[2] == 'b' || text[2] == 'B') && text[3] != '0'
+        && !ln->is_verilog_origin()) {
+      const auto facts = upass::decl_facts::lookup(*runner_st, ln.get(), ssa_base_name(dst_name));
+      if (facts && facts->has_type_spec && facts->kind == upass::decl_facts::Num::unsigned_int) {
+        emit_type_error("signed-literal-range", std::format("signed literal `{}` can be negative and does not fit an unsigned destination", text),
+                        text.substr(3) == "?" ? "use `0b?` to fill the destination with unknown bits"
+                                              : "use `0ub` for an unsigned pattern or select the desired bits explicitly");
+      }
+    }
+  }
   const Kind rhs = kind_of_operand(src.front());
   if (rhs == Kind::nil) {
     return Vote::keep;  // `= nil` neither establishes nor changes the kind

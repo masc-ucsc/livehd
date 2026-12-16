@@ -1,0 +1,25 @@
+/*
+:name: signed_unknown_scalar
+:type: simulation
+*/
+
+// The signed literal has one unknown sign bit even in a wider destination.
+// The neutral fill on the other arm supplies 137 independent unknown bits.
+pub mod signed_unknown_scalar(select:Bool) -> (single:S137@[0], choice:S137@[0]) {
+  single = 0sb?
+  choice = if select { 0sb? } else { 0b? }
+}
+
+test signed_unknown_scalar.draw {
+  mut dut = signed_unknown_scalar
+  tick 4 {
+    dut.select = (clock & 1) == 0
+    step
+    assert(dut.single == 0 or dut.single == -1)
+    if (clock & 1) == 0 {
+      assert(dut.choice == 0 or dut.choice == -1)
+    } else {
+      assert(dut.choice#[65..=136] != 0 and dut.choice#[65..=136] != 0xffffffffffffffffff)
+    }
+  }
+}

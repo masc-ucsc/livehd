@@ -2,7 +2,7 @@
 // not an error: the Verilog carries `x % 0`, LEC treats the ref's x/0 as X
 // (it used to compare cvc5's x % 0 == x against the reader's folded X), the
 // Verilog reader keeps Verilog's meaning, and the Pyrope writer spells the
-// value as `0sb?` (a literal `% 0` does not recompile).
+// value as an explicitly sign-extended unknown bit (a literal `% 0` does not recompile).
 pub comb mod_folded_zero_divisor(i0:S7, b:U8) -> (o:U8, p:U8) {
   mut a:U8 = 0
   wrap a = (i0 - i0)

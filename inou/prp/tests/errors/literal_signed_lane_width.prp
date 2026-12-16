@@ -1,0 +1,11 @@
+/*
+:name: literal_signed_lane_width
+:type: error
+:error: signed literal .* does not fit its declared range
+*/
+
+pub comb check(en:Bool) -> (o:Bool) {
+  mut x:U8 = 0
+  x#[1..+3] = 0sb0?000 // locate_error_here
+  o = en
+}

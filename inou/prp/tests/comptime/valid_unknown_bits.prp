@@ -13,10 +13,10 @@
 //   - clearing unknowns when a known value is reassigned
 //   - unknown bits do NOT poison validity (value is still valid)
 
-mut v:U8 = 0sb1?01_?000
+mut v:U8 = 0ub1?01_?000
 
 // Partial unknown: known bits compare against masked extraction.
-// v = 0sb1?01_?000 → bit3=?, bit4=1, bit5=0, bit6=? (LSB-first). The slice
+// v = 0ub1?01_?000 → bit3=?, bit4=1, bit5=0, bit6=? (LSB-first). The slice
 // packs bit3..bit6 with bit3 at position 0, so v#[3..=6] == ?,1,0,? == 0sb?01?.
 cassert("{v#[3..=6]:b}" == "?01?")
 cassert(v#[7]    == 1)       // top bit is known 1; `#[N]` is a default zext, so a set bit reads as the unsigned 1 (NEVER -1)
