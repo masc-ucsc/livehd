@@ -16,7 +16,7 @@ bool clock_control(const fast::Netlist& nl, uint32_t pin) {
     const auto& input = nl.pin_type(pin);
     return input.direction == fast::Direction::input && !input.clock;
   }
-  return nl.gating_latch(cell) && type.clock_shape.inputs.size() > 1 && nl.local_of(pin) == type.clock_shape.inputs[1];
+  return nl.gating_storage(cell) && type.clock_shape.inputs.size() > 1 && nl.local_of(pin) == type.clock_shape.inputs[1];
 }
 
 bool clock_checks_complete(Timer& timer) {
@@ -30,7 +30,7 @@ bool clock_checks_complete(Timer& timer) {
     if (type.clock_gate && !type.characterized_gate) {
       return false;
     }
-    if (!type.clock_gate && !nl.gating_latch(cell)) {
+    if (!type.clock_gate && !nl.gating_storage(cell)) {
       continue;
     }
     for (uint32_t local = 0; local < type.pin_count; ++local) {
@@ -72,7 +72,7 @@ void Control_audit::capture(Timer& timer, bool seed) {
   for (uint32_t c = 0; c < nl.cells(); ++c) {
     const auto type = nl.type_of(c);
     const auto& master = types.type(type);
-    if (!master.clock_gate && !nl.gating_latch(c)) {
+    if (!master.clock_gate && !nl.gating_storage(c)) {
       continue;
     }
     for (uint32_t i = 0; i < master.pin_count; ++i) {
@@ -124,9 +124,11 @@ void Control_audit::capture(Timer& timer, bool seed) {
       record.selected = std::format(
           R"({{"kind":"{}","cell":"{}","clock":"{}","fanout":{},"rank":{},"setup":"{}","setup_corner":"{}","setup_edge":"{}","setup_ps":{},"path":{},)"
           R"("hold":"{}","hold_corner":"{}","hold_ps":{},"minimum":{},"insertion_reserve_ps":{},"checks_complete":{}}})",
-          master.clock_gate ? "icg" : "latch", escape(master.name), escape(engine.endpoint_clock(pin)), fanout, rank, check(setup_edges, timed),
-          escape(types.corner_name(0)), capture, ps(slack), path, check(hold_edges, held), escape(types.corner_name(types.corners() - 1)), ps(hold.slack_ps),
-          minimum, ps(insertion), complete);
+          master.clock_gate ? "icg"
+          : master.latch    ? "latch"
+                            : "sampled",
+          escape(master.name), escape(engine.endpoint_clock(pin)), fanout, rank, check(setup_edges, timed), escape(types.corner_name(0)), capture, ps(slack),
+          path, check(hold_edges, held), escape(types.corner_name(types.corners() - 1)), ps(hold.slack_ps), minimum, ps(insertion), complete);
       if (seed) {
         record.seed = record.selected;
       }

@@ -2460,8 +2460,101 @@ TEST(FastEngine, DiscreteGateChecksLatchDataOnlyWhenClockPathsMatch) {
       ideal.evaluate();
       EXPECT_NEAR(ideal.gate_insertion_ps(b.pin(latch, "G"), 0, 0), 12, .001);
       EXPECT_NEAR(ideal.required(b.pin(latch, "D"), 0, 0), 178, .001);
+      EXPECT_NEAR(ideal.required(b.pin(second, "D"), 0, 0), 178, .001);
     } else {
       EXPECT_TRUE(std::ranges::any_of(timer.report().unsupported, [](const auto& why) { return why.find("closing-edge") != std::string::npos; }));
+    }
+  }
+}
+
+TEST(FastEngine, SampledGateUsesTheInactiveEdgeAndItsBranchDelay) {
+  const std::string gates = R"lib(
+  cell(SAMPLE) {
+    ff(IQ, IQN) { clocked_on : "!CLK"; next_state : "D"; }
+    pin(CLK) { direction : input; clock : true; }
+    pin(D) { direction : input;
+      timing() { related_pin : CLK; timing_type : setup_falling;
+        rise_constraint(scalar) { values("10"); } fall_constraint(scalar) { values("12"); } }
+      timing() { related_pin : CLK; timing_type : hold_falling;
+        rise_constraint(scalar) { values("4"); } fall_constraint(scalar) { values("6"); } }
+    }
+    pin(Q) { direction : output; function : "IQ";
+      timing() { related_pin : CLK; timing_type : falling_edge;
+        cell_rise(scalar) { values("30"); } cell_fall(scalar) { values("40"); } }
+    }
+  }
+  cell(AND_GATE) {
+    pin(C) { direction : input; } pin(E) { direction : input; }
+    pin(Y) { direction : output; function : "C & E";
+      timing() { related_pin : C; timing_sense : positive_unate; timing_type : combinational;
+        cell_rise(scalar) { values("12"); } cell_fall(scalar) { values("15"); }
+        rise_transition(scalar) { values("5"); } fall_transition(scalar) { values("6"); } }
+    }
+  })lib";
+  for (bool invert : {false, true}) {
+    for (bool wrong_edge : {false, true}) {
+      if (invert && wrong_edge) {
+        continue;
+      }
+      auto lib = gates;
+      if (wrong_edge) {
+        // A mutually consistent pair can still be on the wrong edge for the storage.
+        lib.replace(lib.find("setup_falling"), 13, "setup_rising");
+        lib.replace(lib.find("hold_falling"), 12, "hold_rising");
+      }
+      Bench b({1}, lib);
+      const auto clk = b.netlist->add_input_port("clk"), enable = b.netlist->add_input_port("enable");
+      const auto sample = b.cell(invert ? "FF" : "SAMPLE"), gate = b.cell("AND_GATE"), capture = b.cell("FF");
+      const auto ck = b.pin(sample, "CLK"), d = b.pin(sample, "D");
+      if (invert) {
+        const auto inv = b.cell("INV");
+        b.netlist->connect(b.port_pin(clk), b.pin(inv, "A"));
+        b.netlist->connect(b.pin(inv, "Y"), ck);
+      } else {
+        b.netlist->connect(b.port_pin(clk), ck);
+      }
+      b.netlist->connect(b.port_pin(enable), d);
+      b.netlist->connect(b.port_pin(clk), b.pin(gate, "C"));
+      b.link(sample, "Q", gate, "E");
+      b.link(gate, "Y", capture, "CLK");
+      b.netlist->finalize();
+      ASSERT_EQ(b.netlist->discrete_clock_gates().size(), 1u);
+      EXPECT_TRUE(b.netlist->gating_storage(sample));
+      EXPECT_FALSE(b.netlist->gating_latch(sample));
+      EXPECT_FALSE(b.netlist->gating_storage(capture));
+      EXPECT_EQ(b.netlist->has_unchecked_clock_gate(), wrong_edge);
+      auto c = single_clock(200);
+      c.clocks.front().high_ps = 73;
+      c.inputs.push_back({"enable", "clk", 60, 0});
+      fast::Engine ideal(*b.netlist, c);
+      ideal.evaluate();
+      EXPECT_EQ(ideal.gate_checks(d).complete, !wrong_edge);
+      EXPECT_FALSE(ideal.report().unsupported_clock_phase);
+      if (wrong_edge) {
+        EXPECT_TRUE(std::isfinite(ideal.endpoint_setup_slack(d)));
+        EXPECT_TRUE(std::isfinite(ideal.hold_slack(d)));
+        continue;
+      }
+      EXPECT_EQ(ideal.endpoint_clock(d), "clk/fall");
+      EXPECT_EQ(ideal.gate_checks(d).setup_edges, invert ? 1u : 2u);
+      EXPECT_FLOAT_EQ(ideal.endpoint_setup_slack(d), 73 - 12 - 60);
+      EXPECT_FLOAT_EQ(ideal.hold_slack(d), 60 + (200 - 73) - 6);
+      fast::Options options;
+      options.predict_gate_insertion = true;
+      fast::Engine predicted(*b.netlist, c, options);
+      predicted.evaluate();
+      EXPECT_FLOAT_EQ(predicted.gate_checks(d).reserve_ps, 15);
+      EXPECT_FLOAT_EQ(predicted.endpoint_setup_slack(d), ideal.endpoint_setup_slack(d) - 15);
+      EXPECT_FLOAT_EQ(predicted.hold_slack(d), ideal.hold_slack(d));
+      c.clocks.front().propagated = true;
+      fast::Engine propagated(*b.netlist, c, options);
+      propagated.evaluate();
+      EXPECT_TRUE(propagated.gate_checks(d).complete);
+      EXPECT_FLOAT_EQ(propagated.gate_checks(d).reserve_ps, 0);
+      const auto insertion = propagated.clock_edge(ck, 0, !invert, false).arrival;
+      EXPECT_FLOAT_EQ(insertion, invert ? 12 : 0);
+      EXPECT_FLOAT_EQ(propagated.endpoint_setup_slack(d), ideal.endpoint_setup_slack(d) + insertion);
+      EXPECT_FLOAT_EQ(propagated.hold_slack(d), ideal.hold_slack(d) - insertion);
     }
   }
 }

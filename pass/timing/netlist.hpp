@@ -92,7 +92,11 @@ public:
   [[nodiscard]] bool published_clock_driver(uint32_t pin) const { return published_clock_drivers_.contains(pin); }
   [[nodiscard]] const auto& discrete_clock_gates() const { return discrete_gates_; }
   [[nodiscard]] bool has_unchecked_clock_gate() const { return unchecked_clock_gate_; }
-  [[nodiscard]] bool gating_latch(uint32_t cell) const { return types_->type(type_of(cell)).latch && gate_enable_storage_.contains(cell); }
+  // One sampling cell can serve several gates. Each gate can also have several
+  // independent controls. Keep every clock fork for deadline prediction.
+  [[nodiscard]] const auto& gate_enable_storage() const { return gate_enable_storage_; }
+  [[nodiscard]] bool gating_storage(uint32_t cell) const { return gate_enable_storage_.contains(cell); }
+  [[nodiscard]] bool gating_latch(uint32_t cell) const { return types_->type(type_of(cell)).latch && gating_storage(cell); }
 
   // After finalize.
   [[nodiscard]] uint32_t net_of(uint32_t pin) const { return pin_net_[pin]; }
@@ -120,7 +124,8 @@ private:
   void find_discrete_clock_gates();
   std::unordered_map<uint32_t, Discrete_clock_gate> discrete_gates_;  // output pin to gate
   bool unchecked_clock_gate_ = false;
-  std::unordered_set<uint32_t> gate_enable_storage_, published_clock_drivers_;
+  std::unordered_map<uint32_t, std::vector<uint32_t>> gate_enable_storage_;  // enable storage cell to gate clock inputs
+  std::unordered_set<uint32_t> published_clock_drivers_;
   std::map<uint32_t, bool> constants_;
   const Cell_types* types_;
   std::vector<uint32_t> cell_type_, first_pin_, pin_cell_;

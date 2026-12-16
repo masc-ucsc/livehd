@@ -1854,6 +1854,17 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_sampled",
+    size = "small",
+    srcs = ["clock_sampled.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_gate_competition",
     size = "small",
     srcs = ["clock_gate_competition.py"],
@@ -1977,6 +1988,18 @@ sh_test(
 
 sh_test(
     name = "clock_merged",
+    size = "small",
+    srcs = ["clock_merged.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "clock_merged_hold",
+    args = ["--late-reset"],
     size = "small",
     srcs = ["clock_merged.py"],
     data = [

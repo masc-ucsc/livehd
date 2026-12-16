@@ -2442,9 +2442,10 @@ void Engine::predict_gate_insertion() {
     for (size_t k = 0; k < corners_; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
         if (!scheduled_latency(capture, t, true)) {
-          auto &delay =
-              gate_insertion_[(size_t(capture) * corners_ + k) * 2 + t];
-          delay = std::max(delay, estimate(start, k, t));
+          auto& delay = gate_insertion_[(size_t(capture) * corners_ + k) * 2 + t];
+          // The storage clock and gate input may have opposite polarities.
+          const auto branch_edge = t ^ clock_inverted_[capture] ^ clock_inverted_[start];
+          delay = std::max(delay, estimate(start, k, branch_edge));
         }
       }
     }
@@ -2460,9 +2461,11 @@ void Engine::predict_gate_insertion() {
       }
     }
   }
-  for (const auto &[out, gate] : netlist_.discrete_clock_gates()) {
-    if (!gate.inverted) {
-      reserve(gate.latch_clock, gate.clock);
+  for (const auto& [cell, clocks] : netlist_.gate_enable_storage()) {
+    const auto& shape = types_.type(netlist_.type_of(cell)).clock_shape;
+    const auto capture = netlist_.pin(cell, shape.inputs[0]);
+    for (auto start : clocks) {
+      reserve(capture, start);
     }
   }
 }
@@ -3616,6 +3619,19 @@ Engine::Gate_checks Engine::gate_checks(uint32_t pin) const {
     }
   }
   const auto active = options_.setup_corners & (~0u >> (32 - corners_));
+  // A matching pair of checks on the wrong edge still cannot time the
+  // storage that feeds a discrete gate. Inversion changes the source
+  // domain, but the checks themselves must use the local capture edge.
+  if (netlist_.gating_storage(cell)) {
+    const auto& storage = types_.type(type);
+    const auto& shape = storage.clock_shape;
+    if (netlist_.local_of(pin) == shape.inputs[1]) {
+      const auto ck = netlist_.pin(cell, shape.inputs[0]);
+      const bool falling = storage.latch ? !shape.polarity : shape.polarity;
+      consistent &= capture == ck && clock_pin_[ck] == 2 && result.setup_edges == (1u << falling)
+                    && (!clock_inverted_[ck] || pin_clock_[ck] < constraints_.falling_clocks.size());
+    }
+  }
   result.complete = consistent && std::has_single_bit(result.setup_edges) &&
                     result.setup_edges == result.hold_edges && hold == 3 &&
                     (setup[0] & setup[1]) == active &&

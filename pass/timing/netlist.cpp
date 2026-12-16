@@ -8,6 +8,13 @@
 namespace livehd::timing::fast {
 
 bool Netlist::has_falling_clock() const {
+  // A falling-edge enable can map to a rising-edge flop behind an inverter.
+  // Its Liberty arcs alone do not request the companion clock domain.
+  for (const auto& [cell, clocks] : gate_enable_storage_) {
+    if (types().type(type_of(cell)).clock_shape.kind == liberty::Clock_cell_kind::flip_flop) {
+      return true;
+    }
+  }
   for (uint32_t cell = 0; cell < cells(); ++cell) {
     if (types().type(type_of(cell)).falling_clock) {
       return true;
@@ -236,7 +243,7 @@ void Netlist::find_discrete_clock_gates() {
         discrete_gates_.try_emplace(driver_of(n), pin(c, gate.inputs[ck]), pin(c, gate.inputs[ctl]), pin(en.driver, latch.inputs[0]),
                                     pin(en.driver, latch.inputs[1]), gate.polarity != gate.levels[ck],
                                     gate.levels[ctl] != (en.steps.back().inverted != latch.inverted_data));
-        gate_enable_storage_.insert(en.driver);
+        gate_enable_storage_[en.driver].push_back(pin(c, gate.inputs[ck]));
       });
 }
 
@@ -292,12 +299,14 @@ void Netlist::finalize() {
   unchecked_clock_gate_ = false;
   // One gate can have multiple independently sampled enables. Check each storage
   // element even when the output-to-clock association is already known.
-  for (const auto cell : gate_enable_storage_) {
-    const auto& inputs = types_->type(type_of(cell)).clock_shape.inputs;
-    const auto clock = inputs[0], data = inputs[1];
+  for (const auto& [cell, clocks] : gate_enable_storage_) {
+    const auto& type = types_->type(type_of(cell));
+    const auto& shape = type.clock_shape;
+    const auto clock = shape.inputs[0], data = shape.inputs[1];
+    const bool falling = type.latch ? !shape.polarity : shape.polarity;
     bool setup = false, hold = false;
     for (const auto& arc : types_->arcs_into(type_of(cell), data)) {
-      if (arc.from != clock || (types_->type(type_of(cell)).latch && arc.falling == types_->type(type_of(cell)).clock_shape.polarity)) {
+      if (arc.from != clock || arc.falling != falling) {
         continue;
       }
       setup |= arc.kind == Arc_kind::setup;

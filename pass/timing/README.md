@@ -38,8 +38,10 @@ opposite-phase latches using the declared clock waveform. A constant gate select
 An odd number of inverting cells between the clock source and a gate or clock pin swaps its edges: an
 active-high latch behind a clock inverter opens on the source fall, and a rising-edge register there
 launches and captures on the source fall (a half-cycle path to and from the registers on the true clock).
-This needs the falling-edge phase tables, which exist when the design holds a latch or a falling-edge
-cell; without them an inverted register clock is reported as an unsupported clock phase.
+This needs the falling-edge phase tables. The timer builds them for falling-edge
+arcs, characterized data latches and recognized edge-sampled clock gates,
+including gates built entirely with rising-edge flops and inverters.
+Without phase tables an inverted register clock is reported as unsupported.
 
 `Report::unsupported` lists missing device models, unresolved clocks, unsupported clock phases and
 combinational-loop cuts. Timing downstream of a cut is approximate.
@@ -52,6 +54,15 @@ Characterized asynchronous memory reads follow their Liberty address-to-output a
 closing edge and capture pin. A finite minimum slack by itself can hide a
 missing transition or a hold check on a different edge. `hold_check` reads
 the evaluated minimum check without rebuilding launch origins.
+
+For a discrete gate, the timing check belongs to the data pin of each
+enable latch or sampling flop. The local edge must match the Liberty
+storage function. Clock inversion selects the corresponding source
+phase. Insertion prediction follows that phase through the gate and
+downstream clock logic and uses the maximum delay over all branches
+served by the same enable. Propagated clocks use actual insertion.
+The routed audit marks the D input of an enable flop with
+`sampled_enable` and retains its physical flop identity.
 
 For a routed fast-timer run with `synth.clock.tree=true`, add
 `--set synth.clock.audit=true`. The default is off. The driver rebinds

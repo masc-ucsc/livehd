@@ -30,9 +30,16 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U16, rst:Reset, vali
 }
 """)
 sdc = root / "signals.sdc"
+late_reset = "--late-reset" in sys.argv
+reset_delay = (
+    "set_input_delay -clock clk 0.55 [get_ports {advance d}]\n"
+    "set_input_delay -clock clk 0.75 [get_ports rst]\n"
+    if late_reset
+    else "set_input_delay -clock clk 0.55 [get_ports {advance d rst}]\n"
+)
 sdc.write_text(
     "create_clock -name clk -period 2.5 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.55 [get_ports {advance d rst}]\n"
+    f"{reset_delay}"
     "set_input_delay -clock clk 2.425 [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
 )
@@ -101,6 +108,8 @@ def run(warm):
 
 cold, _ = run(False)
 warm, folder = run(True)
+published = root / "clock_fallback" / "selected"
+assert published.resolve(strict=True) == folder
 assert cold["source_bits"] == warm["source_bits"]
 assert cold["sha256"]["route/routed.def"] == warm["sha256"]["route/routed.def"]
 qor = json.loads((folder / "synth.json").read_text())["qor"]
@@ -175,6 +184,7 @@ original = source.read_text()
 source.write_text(original.replace("and valid_in", "and !valid_in"))
 _, rejected, inverted = search()
 assert rejected["selected"] is None
+assert published.resolve(strict=True) == folder
 assert "setup" in inverted["parent"]["reject"]
 assert all(
     t["proof"] == "proven-full" and not t["physical_hit"] for t in inverted.values()
@@ -187,9 +197,34 @@ for warm_hit in (False, True):
     if early:
         assert changed["selected"] is None and "hold" in parent["reject"]
         assert parent["hold_ps"] < changed["hold_ps"]
+    elif not late_reset and parent["hold_ps"] < changed["hold_ps"]:
+        # The shared reset repair can cost more setup than the router permits.
+        # Reject that layout and keep the last published result. The separate
+        # late-reset case must close both checks on the same mixed-word leaf.
+        assert parent["setup_ps"] > 0 and parent["reject"] == ["hold"], parent
+        assert (
+            trials["short"]["reject"] == ["hold"]
+            and "setup" in trials["ungated"]["reject"]
+        )
+        assert changed["selected"] is None
     else:
         assert changed["selected"] == "parent" and not parent["reject"]
         assert parent["setup_ps"] > 0 and parent["hold_ps"] >= changed["hold_ps"]
+    assert published.resolve(strict=True) == (
+        path.parent / "parent" if changed["selected"] else folder
+    )
+    if not warm_hit:
+        cold_choice = (
+            changed["selected"],
+            parent["reject"],
+            parent["sha256"]["route/routed.def"],
+        )
+    else:
+        assert cold_choice == (
+            changed["selected"],
+            parent["reject"],
+            parent["sha256"]["route/routed.def"],
+        )
     assert len(parent["source_bits"]) == 32
     assert all("aliases" not in row for row in parent["source_bits"].values())
     assert {bit.split("[")[0] for bit in parent["parent_bits"]} == {"first", "second"}

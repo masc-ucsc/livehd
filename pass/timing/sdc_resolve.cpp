@@ -1124,8 +1124,8 @@ Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* 
 }
 
 void complete_clock_phases(Constraints& constraints, const Netlist& netlist) {
-  // Programmatic constraints without SDC describe an ideal 50% waveform.
-  // Form the same edge groups as the file reader for this commonly used input.
+  // Use the same phases as the file reader, including a programmatic
+  // waveform when supplied. The default high time is half a period.
   if (constraints.falling_clocks.empty() && !constraints.clocks.empty() && netlist.has_falling_clock()) {
     if (constraints.groups == 1 && constraints.setup_relation_ps.empty() && constraints.hold_relation_ps.empty()) {
       Sdc source;
@@ -1133,7 +1133,7 @@ void complete_clock_phases(Constraints& constraints, const Netlist& netlist) {
         Sdc::Clock c;
         c.name = clock.name;
         c.period_ps = clock.period_ps;
-        c.fall_ps = c.period_ps / 2;
+        c.fall_ps = clock.high_ps.value_or(clock.period_ps / 2);
         if (!clock.port.empty()) {
           c.sources.push_back({Sdc_object::Kind::port, clock.port});
         }

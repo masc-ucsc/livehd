@@ -33,7 +33,9 @@ Direct BSYN search beat feedback under equal budgets.
 The <a href="#gate-arrival">arrival limits</a> and
 <a href="#tree-audit">clock-tree checks</a> also apply when the search
 leaves only one gate. The <a href="#two-corners">two-corner check</a>
-adds a synthetic faster timing view to the nominal library.</p>
+adds a synthetic faster timing view to the nominal library.
+The <a href="#sampled">sampled enable check</a> now uses the falling
+source edge even when the mapped flop uses an inverted clock.</p>
 <p>Four of 1,088 generated XiangShan Backend files retain
 <a href="#decode-migration">older fill patterns</a>. Three regenerated
 files passed the <a href="#control-generation">previous Pyrope comparison</a>
@@ -1984,7 +1986,10 @@ generated package proved all 14 definitions in 2,279.52 s with
 The enclosing CtrlBlock still needs a full verdict. The previous
 Pyrope comparison for Mini16 passed all 85 definitions. See
 <code>repros/2c-cgate/fill/hoist/mini_pkg1/CtrlBlock/lec_decode.json</code>
-and <code>cross_suite.json</code>.</p>
+and <code>cross_suite.json</code>. The enclosing eager run proved 66 of
+78 definitions in 2,056.58 s. Its solver profile could not handle the
+CtrlBlock query, including a flat retry. This result is inconclusive.
+See <code>mini_pkg1.lec_eager</code>.</p>
 
 <h3 id="source-alternatives">C — Alternative producers and replay, 2026-12-16</h3>
 <p>The <a href="../../scripts/clock_suggest.py">source analysis</a>
@@ -2042,6 +2047,45 @@ proof with zero trust and independent route verification. Each of the
 27 cold trials had two matching physical and proof hits. See
 <code>repros/2c-cgate/merged_state/README.md</code> for commands,
 timing, costs and failed controls.</p>
+
+<p>The table above uses the optimized build. With the same 550 ps
+reset arrival, fastbuild chose the same eight bits but rolled back a
+hold repair that cost 5.77 ps of setup. The parent then had −138.70 ps
+hold. The search rejected all trials and kept the previous publication.
+At 750 ps reset arrival, both builds qualified the parent after global
+routing. Setup and hold were +36.40 and +17.69 ps in fastbuild and
++42.47 and +15.51 ps in opt. The regression checks both reset arrivals
+and repeats the selection and DEF comparison on a warm run.</p>
+
+<h3 id="sampled">B, D and G — Opposite-edge sampled enables</h3>
+<p>A library without a falling-edge flop mapped the sample to a
+rising-edge flop behind an inverter. With a 2 ns period and a 970 ps
+input arrival the old timing report flagged an unsupported phase and
+showed +925.55 ps setup. The corrected check gives −74.45 ps.
+The <a href="../../lhd/tests/clock_sampled.py">BSYN regression</a>
+adds competing traffic. The sample ranked 17th among 49 endpoints.
+Priority accepted one of 22 trials and improved setup from −164.23
+to −157.62 ps with positive hold. A 120.10 ps insertion reserve
+tightened the predicted deadline. A missing hold check or two checks
+on the wrong local edge blocked the search. All seven variants passed
+unbounded sequential proof with zero trust.</p>
+<p>The routed experiment uses 300 ps input delay and eight payload bits.
+The sample drives a NAND control. The tree was built before and after
+global routing. Each change to the high time invalidated physical reuse.
+Two warm runs per case reproduced the DEF and timing exactly.</p>
+<table><thead><tr><th>Tree stage</th><th>High time, ps</th>
+<th>Sample setup, ps</th><th>Sample hold, ps</th><th>Cold wall, s</th></tr></thead>
+<tbody>
+<tr><td>Before</td><td>1,000</td><td>727.26</td><td>1,193.17</td><td>3.62</td></tr>
+<tr><td>Before</td><td>800</td><td>526.19</td><td>1,394.76</td><td>3.17</td></tr>
+<tr><td>After</td><td>1,000</td><td>726.19</td><td>1,194.76</td><td>2.17</td></tr>
+<tr><td>After</td><td>800</td><td>526.19</td><td>1,394.76</td><td>3.30</td></tr>
+</tbody></table>
+<p>All 12 runs passed independent DEF verification, all 18 pulse
+checks and full unbounded equivalence with zero trust. The proof
+cache was shared. The table measures the sample data pin. Bounding
+the arrival of its output at the NAND control remains separate.
+See <code>repros/2c-cgate/sampled_enable/README.md</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

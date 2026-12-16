@@ -632,6 +632,10 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
       w.String(type.name.c_str());
       w.Key("gate");
       w.Bool(gate);
+      if (!gate && net.gating_storage(cell) && local == type.clock_shape.inputs[1]) {
+        w.Key("sampled_enable");
+        w.Bool(true);
+      }
       w.Key("clock_pin");
       w.Bool(port.clock);
       if (const auto* row = feedback.find_label(label)) {

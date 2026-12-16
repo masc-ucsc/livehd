@@ -163,7 +163,11 @@ search alone selects the direct balanced seed.
 
 With `--set synth.clock.report=true`, read `qor.bsyn.clock_controls` in
 `--result-json`. Each integrated clock gate (ICG) control or recognized gating
-latch data pin has a seed and selected snapshot. Missing checks stay visible.
+storage data pin has a seed and selected snapshot. The reported kind is
+`icg`, `latch` or `sampled` for an edge-triggered enable. The clock name
+identifies the source phase and the edge describes the local Liberty check.
+For example, a rising-edge flop behind an inverter can have clock
+`clk/fall` and setup edge `rise`. Missing checks stay visible.
 Rank is one plus the number of strictly worse finite setup endpoints. Depth
 counts combinational drivers on the measured path. Crossings count changes
 of hierarchy context. Fanout counts sinks of the control net. The minimum
@@ -178,7 +182,8 @@ installed winning transactions. Cached edits appear under `replayed`.
 
 Either clock option requires a consistent closing edge and clock pin, setup
 and hold tables for both transitions, and finite setup and hold slack on
-every variable gate control. An incomplete check disables backward window
+every variable gate control. Both checks must match the closing edge of
+a gating latch or the sampling edge of a gating flop. An incomplete check disables backward window
 search and replay with `budget_reason=incomplete_clock_checks`. This check
 runs on the mapped seed after cover selection. Changing either option
 selects a separate edit cache. The ordinary standalone timing report
