@@ -88,7 +88,9 @@ T memo_files(std::string_view tag, const std::string& files, Compute&& compute) 
     key += '\0';
     key += std::to_string(size);
     key += ':';
-    key += std::to_string(modified.time_since_epoch().count());
+    // libc++ uses a 128-bit file clock. Keep the native ticks for this in-process key.
+    const auto ticks = modified.time_since_epoch().count();
+    key.append(reinterpret_cast<const char*>(&ticks), sizeof(ticks));
     key += '\0';
   }
   return memo_detail::remember(mutex, entries, std::move(key), std::forward<Compute>(compute));
