@@ -7514,7 +7514,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
         const auto& terminal = v.fp.terminals[i];
         for (const auto& old : options.restart_seed->terminals) {
-          if (terminal.name == old.name && terminal.status != Status::FIXED && terminal.status != Status::LOCKED) {
+          if (terminal.name == old.name && terminal.status != Status::FIXED && terminal.status != Status::LOCKED && !imported_pos.contains(terminal.name)) {
             projected[i] = project(old);
             break;
           }
@@ -7550,7 +7550,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     }
   }
   make_arrays(v, tech);
-  if (chunk_stage && options.io_spread && !options.previous && !options.restart_seed && !cache.reused) {
+  // A resized seed preserves edge order, but scaling an old pin coordinate
+  // does not preserve its track or layer. Use the new perimeter slots before
+  // timing, clock planning and routing consume the frame. A macro solve has
+  // already assigned its own pins.
+  const bool resized_seed = options.restart_seed && !macro_solved && !options.restart_seed->die.empty() && v.fp.die != options.restart_seed->die;
+  if (resized_seed || (chunk_stage && options.io_spread && !options.previous && !options.restart_seed && !cache.reused)) {
     std::vector<Status> original;
     for (auto& terminal : v.fp.terminals) {
       original.push_back(terminal.status);

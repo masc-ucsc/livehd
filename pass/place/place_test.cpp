@@ -1778,6 +1778,34 @@ TEST(Placement, ResynthesisRestartSeedsCoordinatesWithoutLockingCellsOrMacros) {
         << terminal.name << " at " << terminal.x << "," << terminal.y;
   }
 
+  // Project two distinct positions. Scaling an old track center to a
+  // larger edge without snapping can leave a pin with no routing access.
+  ASSERT_EQ(resized_seed->terminals.size(), 2U);
+  auto& bottom = resized_seed->terminals.front();
+  bottom.x = (resized_seed->die.xl + resized_seed->die.xh) / 2;
+  bottom.y = resized_seed->die.yl;
+  auto routed = options;
+  routed.route_handoff = true;
+  routed.output_dir = (root / "resized_tracks").string();
+  hhds::GraphLibrary track_library;
+  const auto snapped = place(*graph, track_library, routed);
+  ASSERT_EQ(snapped.floorplan.terminals.size(), 2U);
+  for (const auto& terminal : snapped.floorplan.terminals) {
+    const bool vertical = terminal.name == bottom.name;
+    EXPECT_EQ(vertical ? terminal.y : terminal.x, vertical ? snapped.floorplan.die.yl : snapped.floorplan.die.xh);
+    ASSERT_EQ(terminal.shapes.size(), 1U);
+    const auto& layer = terminal.shapes.front().layer;
+    EXPECT_EQ(layer, vertical ? "met2" : "met1");
+    const auto coordinate = vertical ? terminal.x : terminal.y;
+    EXPECT_TRUE(std::ranges::any_of(snapped.floorplan.tracks,
+                                    [&](const auto& track) {
+                                      const auto delta = coordinate - track.start;
+                                      return track.layer == layer && track.axis == (vertical ? "X" : "Y") && track.step > 0 && delta >= 0
+                                             && delta % track.step == 0 && delta / track.step < track.count;
+                                    }))
+        << terminal.name << " at " << coordinate;
+  }
+
   // A macro solve supersedes the seed's cells but keeps its IOs (taken before
   // planning): the report counts them.
   options.restart_seed = std::make_shared<physical::Floorplan>(frame);
