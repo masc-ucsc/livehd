@@ -5,6 +5,8 @@
 # and drives it via argv; the legacy lgshell REPL was removed 2026-06-04.
 
 load("//tools:regression.bzl", "cc_test")
+load("@bazel_skylib//lib:selects.bzl", "selects")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
@@ -345,10 +347,27 @@ config_setting(
     define_values = {"dreamplace_openmp": "true"},
 )
 
+bool_flag(
+    name = "macos_test_link",
+    build_setting_default = False,
+)
+
 config_setting(
-    name = "dbg_macos",
+    name = "test_fastbuild_macos",
+    constraint_values = ["@platforms//os:macos"],
+    flag_values = {":macos_test_link": "true"},
+    values = {"compilation_mode": "fastbuild"},
+)
+
+config_setting(
+    name = "debug_macos",
     constraint_values = ["@platforms//os:macos"],
     values = {"compilation_mode": "dbg"},
+)
+
+selects.config_setting_group(
+    name = "dbg_macos",
+    match_any = [":debug_macos", ":test_fastbuild_macos"],
 )
 
 # The run-time half of the LLVM testbench flow loads the DUT kernel objects
@@ -405,9 +424,9 @@ cc_binary(
         "//conditions:default": [],
     }),
     # Export Yosys symbols for optional user plugins; read_slang is built in.
-    # A -c dbg macOS build exports nothing instead: dyld otherwise spends ~1 s
-    # binding its weak C++ exports at every start, which dominated every debug
-    # CLI test. Yosys user plugins need an optimized build there.
+    # Debug builds and fastbuild tests on macOS omit exports. Binding weak
+    # C++ definitions in dyld can cost over 2 s per process. Regular fastbuild
+    # and optimized binaries still export the plugin API.
     linkopts = select({
         "@platforms//os:macos": [],
         "//conditions:default": [

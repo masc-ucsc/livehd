@@ -39,6 +39,10 @@ build:macos --cxxopt="-mmacosx-version-min=26.0"
 build:macos --host_linkopt="-mmacosx-version-min=26.0"
 build:macos --host_copt="-mmacosx-version-min=26.0"
 
+# Avoid binding the unoptimized CLI's weak C++ exports on every test launch.
+# Ordinary builds keep their plugin exports.
+test:macos --//lhd:macos_test_link
+
 # Auto-detect and apply macOS config when building on Darwin
 build --enable_platform_specific_config
 build:darwin --config=macos
