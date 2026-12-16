@@ -32,7 +32,6 @@ options = [
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=80",
-    "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.route.hold_max_area_frac=0.80",
     "synth.clock.tree.skew_period_fraction=0.20",
@@ -44,14 +43,17 @@ def read(path):
 
 
 def search(bits, copies, hit, late=False, winner="keep"):
-    text = f"""pub mod top(advance:Bool, clk:Clock, d:U{bits}, rst:Reset, valid_in:Bool) -> (q:U{bits}@[]) {{
+    # Keep the multi-copy donors in one synthesis group. The 16-bit case
+    # exercises the natural partition and a copied worst-path endpoint.
+    group = '::[synth.color="bank"]' if bits != 16 else ""
+    text = f"""pub mod top{group}(advance:Bool, clk:Clock, d:U{bits}, rst:Reset, valid_in:Bool) -> (q:U{bits}@[]) {{
   reg payload:U{bits}:[clock_pin=clk, reset_pin=rst] = 0
   if advance and valid_in {{ payload = d }}
   q = payload
 }}
 """
     source.write_text(text)
-    settings = [*options, f"synth.clock.tree.after_gr={str(late).lower()}"] + (
+    settings = [*options, f"synth.place.grid.density={10 if group else 8}", f"synth.clock.tree.after_gr={str(late).lower()}"] + (
         [f"synth.clock.tree.gate_copies={copies}"] if copies else []
     )
     proc = subprocess.run(

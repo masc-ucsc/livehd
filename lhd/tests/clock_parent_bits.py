@@ -19,7 +19,8 @@ compiler = Path("lhd/lhd").resolve()
 lib, lef = seq_library(root)
 tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 source = root / "fill_payload.prp"
-source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U17, rst:Reset, valid_in:Bool) -> (q:U17@[]) {
+# Keep the restored muxes in the bank so BSYN sees the whole hold path.
+source.write_text("""pub mod top::[synth.color="bank"](advance:Bool, clk:Clock, d:U17, rst:Reset, valid_in:Bool) -> (q:U17@[]) {
   reg payload:U17:[clock_pin=clk, reset_pin=rst] = 0
   if advance and valid_in { payload = d }
   q = payload

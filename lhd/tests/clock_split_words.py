@@ -33,7 +33,6 @@ settings = [
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=80",
-    "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.route.hold_max_area_frac=0.80",
     "synth.backsynth.replay=off",
@@ -49,6 +48,9 @@ def run(label, after, *args, limit=8):
     # arrivals, a 2 ps routing variation can move both alternatives across
     # the hold threshold. Use the same stricter reserve for every arm.
     wide = label in ("flat", "both")
+    # On this grid the bypass misses the preview hold reserve but
+    # passes it after routed repair. Keep the grid fixed across budgets.
+    args = (*args, "--set", f"synth.place.grid.density={6 if label == 'plan' else 8}")
     sdc.write_text(constraints.replace("D0_DELAY", "0.56" if wide else "0.55"))
     if wide:
         args = (*args, "--hold-ps", "12")

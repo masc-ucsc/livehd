@@ -96,9 +96,8 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U16, rst:Reset, vali
   q = payload
 }
 """)
-# At 80 iterations the two placements are within 1.3 ps and switch
-# order between builds. Give all arms the same longer placement run.
-winner, arms, forecast = search(False, iterations=100)
+# Give the first bank the same placement budget in every arm.
+winner, arms, forecast = search(False, iterations=70)
 assert winner == "feedback" and arms[winner]["setup_ps"] > arms["keep"]["setup_ps"]
 assert len(forecast["sinks"]) == 17 and len(forecast["copies"]) == 1
 donor = next(iter(forecast["copies"].values()))

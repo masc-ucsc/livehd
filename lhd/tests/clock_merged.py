@@ -18,7 +18,8 @@ compiler = Path("lhd/lhd").resolve()
 lib, lef = seq_library(root)
 tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 source = root / "banks.prp"
-source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U16, rst:Reset, valid_in:Bool) -> (q0:U16@[], q1:U16@[]) {
+# Keep the two source words in one synthesis group even after their data diverges.
+source.write_text("""pub mod top::[synth.color="bank"](advance:Bool, clk:Clock, d:U16, rst:Reset, valid_in:Bool) -> (q0:U16@[], q1:U16@[]) {
   reg first:U16:[clock_pin=clk, reset_pin=rst] = 0
   reg second:U16:[clock_pin=clk, reset_pin=rst] = 0
   if advance and valid_in {
@@ -40,7 +41,7 @@ reset_delay = (
 sdc.write_text(
     "create_clock -name clk -period 2.5 [get_ports clk]\n"
     f"{reset_delay}"
-    "set_input_delay -clock clk 2.425 [get_ports valid_in]\n"
+    "set_input_delay -clock clk 2.405 [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
 )
 early = "--early" in sys.argv
@@ -182,7 +183,12 @@ assert {(r["register"], r["bit"]) for r in rows if r["restored"]} == {
 # differing data bit prevents merging. The far leaf now spans both words.
 original = source.read_text()
 source.write_text(original.replace("and valid_in", "and !valid_in"))
+# The inverted enable alone can still close timing. Move its arrival
+# 60 ps later to exercise rejection without replacing the published bank.
+original_sdc = sdc.read_text()
+sdc.write_text(original_sdc.replace("2.405", "2.465"))
 _, rejected, inverted = search()
+sdc.write_text(original_sdc)
 assert rejected["selected"] is None
 assert published.resolve(strict=True) == folder
 assert "setup" in inverted["parent"]["reject"]

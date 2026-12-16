@@ -36,11 +36,14 @@ leaves only one gate. The <a href="#two-corners">two-corner check</a>
 adds a synthetic faster timing view to the nominal library.
 The <a href="#sampled">sampled enable check</a> now uses the falling
 source edge even when the mapped flop uses an inverted clock.</p>
-<p>Four of 1,088 generated XiangShan Backend files retain
-<a href="#decode-migration">older fill patterns</a>. Three regenerated
-files passed the <a href="#control-generation">previous Pyrope comparison</a>
-and await independent RTL proof. Mini16 DecodeStage passed separately.
-The signed literal diagnostic stays permissive until migration finishes.
+<p>Large-design validation now focuses on <code>mixed_soc</code>.
+XiangShan, including Mini16, is outside the remaining scope.
+The <a href="#control-generation">earlier results</a> document which
+files passed and which stayed in scratch. The
+<a href="#mixed-soc">in-scope migration</a> passed full sequential
+equivalence for all 2,169 definitions in MixedSocTop. Unsigned
+destinations now reject <code>0sb?</code>, including resetless
+registers. Use <code>0b?</code> for a fill.
 <a href="#merged-state">Equivalent named registers</a> now share a
 physical bit decision. Retimed or unnamed state and qualification
 outside the measured control forms and corners remain open. The results below
@@ -2086,6 +2089,74 @@ checks and full unbounded equivalence with zero trust. The proof
 cache was shared. The table measures the sample data pin. Bounding
 the arrival of its output at the NAND control remains separate.
 See <code>repros/2c-cgate/sampled_enable/README.md</code>.</p>
+
+<h3 id="mixed-soc">Destination fills and the Mixed SoC workload</h3>
+<p>The <code>lhdsuite</code> commit <code>6ef914c</code> changes
+1,840 fills across 70 files. The 32 before-and-after comparisons cover
+all 70 inputs. Both sides used the same compiler before enforcement.
+Full sequential LEC proved 20 of 20 mixed accelerator definitions,
+490 of 490 BoomTile definitions and 2,169 of 2,169 MixedSocTop
+definitions with zero trust. The last proof took 105.55 seconds wall,
+203.57 seconds CPU and 967 MiB peak RSS.</p>
+<p>With signed range checks enabled, a second run compared the
+installed sources with the original graphs. All three proofs again
+passed unbounded with zero trusted definitions. MixedSocTop took
+344.96 seconds wall, 306.32 seconds CPU and 959 MiB peak RSS during
+the regression. After merging upstream, the optimized compiler at
+<code>3c89f08dd</code> proved all three hierarchies again with no
+trusted definitions. MixedSocTop took 100.26 seconds wall, 212.29 seconds
+CPU and 966 MiB peak RSS. See <code>repros/2c-cgate/mixed_soc/proof4.log</code>
+and <code>proof5.log</code>. The runs overlapped different workloads.</p>
+<p>The 36,000-cycle packet workload matched the same five signature
+fields before and after migration. The reference used the old graph.
+The new build compiled the migrated Pyrope source. Elaboration now
+bounds a saved shift count by all writes when its declared type alone
+is too wide. A runtime argument or an unrestricted write still needs
+a safe bound. The workload checks aggregate signatures. It does not
+compare full cycle traces.</p>
+<p>The <a href="../../inou/prp/tests/comptime/signed_literal_bounds.prp">range
+tests</a> distinguish signed values from fills. The parser checks
+declarations, stores, fixed-width lanes, fields and expression arms.
+uPass checks the sign after <a href="../../inou/prp/tests/imports/import_signed_literal.prp">imported
+types</a> resolve. The <a href="../../upass/prp_writer/lnast_prp_writer_test.cpp">writer</a>
+keeps a single signed unknown only for a known signed destination.
+A shorter unsigned pattern retains its known upper zeros.</p>
+
+<h3 id="tracker-physical">Gemmini DMA tracker through detailed routing</h3>
+<p>Independent RTL PDR proved the guarded Pyrope tracker against the
+Chisel reference. The deliberately broken design failed at frame five.
+ABC mapped 26 bits behind one integrated gate in each version. USYN
+kept the authored latch native, which the suite's cell-count check
+cannot read. For BSYN, the small library omitted a hold arc. Both
+versions were remapped with the Sky130 HD sequential fixture, a 6 ns
+period and a 3 ns high time.</p>
+<table><thead><tr><th>Version</th><th>Gate setup / hold, ps</th>
+<th>Worst setup / hold, ps</th><th>Repair cells</th>
+<th>Wall / CPU, s</th><th>Peak MiB</th></tr></thead><tbody>
+<tr><td>Chisel before merge</td><td>5,454.58 / 490.44</td><td>3,230.21 / 113.93</td><td>105</td><td>1.86 / 1.75</td><td>181</td></tr>
+<tr><td>Guarded before merge</td><td>5,036.74 / 604.86</td><td>2,942.40 / 97.56</td><td>98</td><td>2.41 / 1.92</td><td>178</td></tr>
+<tr><td>Chisel at 3c89f08dd</td><td>5,458.17 / 487.84</td><td>3,227.34 / 101.58</td><td>81</td><td>2.23 / 1.60</td><td>179</td></tr>
+<tr><td>Guarded at 3c89f08dd</td><td>5,105.23 / 736.57</td><td>3,342.84 / 102.77</td><td>74</td><td>2.20 / 1.69</td><td>176</td></tr>
+</tbody></table>
+<p>Both initial routes were clean but missed hold on data pins.
+The table uses post-route repair with permission to spend positive setup
+slack. Before and after integrating the new synthesis partitioning,
+both repaired netlists passed full unbounded proof against their
+own inputs, independent DEF verification and all 55 characterized pulse
+checks. The ICG has no specified minimum high time. See
+<code>repros/2c-cgate/mixed_soc/README.md</code> for the settings, repair
+costs and remaining limits.</p>
+<p>After the synthesis partitioning change, ten clock tests no longer
+reached their intended placement or timing cases. The revised fixtures
+use explicit bank grouping where needed and apply the same placement
+budget to competing candidates. The merged-bank rejection case delays
+the inverted enable by another 60 ps. Its earlier timing can close.
+All 13 affected tests passed without test-cache reuse. The optimized
+suite passed 4,561 of 4,561 with Bazel reuse across reruns.
+See <code>repros/2c-cgate/all69.log</code> through <code>all71.log</code>
+and <code>merged/fresh.log</code>. A matched-filter comment edit reused
+67 of 67 ABC regions and the STA result. A local output edit remapped
+one region and reused 66.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

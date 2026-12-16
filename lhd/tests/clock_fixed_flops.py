@@ -19,12 +19,12 @@ compiler = Path("lhd/lhd").resolve()
 lib, lef = seq_library(root)
 tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 source = root / "fill_payload.prp"
-source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U26, rst:Reset, valid_in:Bool) -> (q:U26@[]) {
+source_text = """pub mod top(advance:Bool, clk:Clock, d:U26, rst:Reset, valid_in:Bool) -> (q:U26@[]) {
   reg payload:U26:[clock_pin=clk, reset_pin=rst] = 0
   if advance and valid_in { payload = d }
   q = payload
 }
-""")
+"""
 sdc = root / "signals.sdc"
 sdc.write_text(
     "create_clock -name clk -period 3 [get_ports clk]\n"
@@ -39,7 +39,6 @@ options = [
     "synth.covers=false",
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.iterations=80",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.route.hold_max_area_frac=0.80",
@@ -47,7 +46,7 @@ options = [
 ]
 
 
-def run(*args, failure=False):
+def run(*args, failure=False, iterations=80):
     cmd = [
         compiler,
         "synth",
@@ -58,6 +57,8 @@ def run(*args, failure=False):
         "--workdir",
         root,
         "--far-leaf",
+        "--set",
+        f"synth.place.iterations={iterations}",
         *[item for setting in options for item in ("--set", setting)],
         *args,
     ]
@@ -84,6 +85,7 @@ selected = root / "clock_fallback/selected"
 
 
 def check_placement():
+    source.write_text(source_text.replace("pub mod top(", 'pub mod top::[synth.color="bank"]('))
     free, report = run("--set", "synth.backsynth.replay=off")
     assert "fixed_flops" not in report
     seed = free / "keep"
@@ -168,14 +170,15 @@ def check_placement():
 def check_arrival():
     # An acceptable predicted shift can exceed the routed bound. The
     # unpartitioned clock must remain available for this first copy too.
-    source.write_text(source.read_text().replace("U26", "U16"))
+    source.write_text(source_text.replace("U26", "U16"))
+    # One fixed frame with a measured 162 ps shift straddles the two limits.
     options.append("synth.clock.tree.gate_copies=2")
     original = sdc.read_text()
-    small, _ = run("--set", "synth.backsynth.replay=off")
+    small, _ = run("--set", "synth.backsynth.replay=off", iterations=70)
     options.remove("synth.clock.tree.skew_period_fraction=0.20")
     for period, winner in ((3.2, "buffered"), (3.4, "keep")):
         sdc.write_text(original.replace("period 3 ", f"period {period} "))
-        folder, result = run("--fixed-flops", small / "parent")
+        folder, result = run("--fixed-flops", small / "parent", iterations=70)
         trials = {t["mode"]: t for t in result["trials"]}
         incumbent, candidate = trials["buffered"], trials["keep"]
         assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2

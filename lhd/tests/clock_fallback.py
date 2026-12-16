@@ -32,7 +32,6 @@ options = [
     "synth.covers=false",
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.iterations=100",  # at 80 the router leaves a metal loop on one net, which the RC check rejects
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.route.hold_max_area_frac=0.8",
@@ -52,7 +51,7 @@ def write(condition):
 """)
 
 
-def compare(expect, *args, bits=8):
+def compare(expect, *args, bits=8, iterations=100):
     proc = subprocess.run(
         [
             compiler,
@@ -63,6 +62,8 @@ def compare(expect, *args, bits=8):
             "top",
             "--workdir",
             work,
+            "--set",
+            f"synth.place.iterations={iterations}",
             *[item for option in options for item in ("--set", option)],
             *args,
         ],
@@ -212,7 +213,8 @@ sdc.write_text(
     "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
 )
-mixed = compare("short", "--set", "synth.backsynth.replay=off", bits=16)
+# Give both donor groups enough placement iterations to separate the two leaves.
+mixed = compare("short", "--set", "synth.backsynth.replay=off", bits=16, iterations=120)
 members = mixed["keep"]["gate_members"]
 assert len(members) == 2 and mixed["keep"]["donor_groups"] == 2
 assert mixed["short"]["late_loads"] == mixed["short"]["data"]
