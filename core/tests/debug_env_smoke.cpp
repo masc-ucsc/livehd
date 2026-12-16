@@ -1,8 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <gtest/gtest.h>
 
+#include <array>
+#include <barrier>
 #include <cstdlib>
+#include <optional>
 #include <string>
+#include <thread>
 
 #include "debug_env.hpp"
 
@@ -52,4 +56,26 @@ TEST(DebugEnv, PreservesEmptyValue) {
   Env_guard guard("LHD_ENV_SMOKE_EMPTY");
   ASSERT_EQ(::setenv(guard.name, "", 1), 0);
   EXPECT_STREQ(livehd::debug::env<"LHD_ENV_SMOKE_EMPTY">(), "");
+}
+
+TEST(DebugEnv, ConcurrentFirstReadersShareOneCopy) {
+  Env_guard guard("LHD_ENV_SMOKE_CONCURRENT");
+  const std::string text(1024, 'a');
+  ASSERT_EQ(::setenv(guard.name, text.c_str(), 1), 0);
+  std::array<const char*, 8> results{};
+  std::barrier ready(results.size());
+  {
+    std::array<std::jthread, 8> threads;
+    for (size_t i = 0; i < threads.size(); ++i) {
+      threads[i] = std::jthread([&, i] {
+        ready.arrive_and_wait();
+        results[i] = livehd::debug::env<"LHD_ENV_SMOKE_CONCURRENT">();
+      });
+    }
+  }
+  ASSERT_EQ(::unsetenv(guard.name), 0);
+  for (const char* value : results) {
+    EXPECT_EQ(value, results.front());
+    EXPECT_STREQ(value, text.c_str());
+  }
 }

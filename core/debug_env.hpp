@@ -1,10 +1,10 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdlib>
-#include <optional>
-#include <string>
+#include <cstring>
 
 namespace livehd::debug {
 
@@ -26,13 +26,29 @@ template <Env_name Name>
 [[nodiscard]] const char* env() {
   static_assert(sizeof(Name.text) > 4 && Name.text[0] == 'L' && Name.text[1] == 'H' && Name.text[2] == 'D' && Name.text[3] == '_',
                 "LiveHD debug environment controls must use the LHD_ prefix");
-  static const std::optional<std::string> value = []() -> std::optional<std::string> {
+  // A forked proof worker can inherit libc++'s static initialization lock
+  // from another thread. Publish a complete snapshot without a guard or
+  // an in-progress state that would require that thread to finish.
+  static_assert(std::atomic<const char*>::is_always_lock_free);
+  static constinit std::atomic<const char*> snapshot{nullptr};
+  static constexpr char absent = '\0';
+  const char* value = snapshot.load(std::memory_order_acquire);
+  if (!value) {
+    char* copy = nullptr;
     if (const char* text = std::getenv(Name.text)) {
-      return std::string{text};
+      const size_t bytes = std::strlen(text) + 1;
+      copy = new char[bytes];
+      std::memcpy(copy, text, bytes);
     }
-    return std::nullopt;
-  }();
-  return value ? value->c_str() : nullptr;
+    // The winner owns the copy for the process lifetime, including shutdown.
+    const char* candidate = copy ? copy : &absent;
+    if (snapshot.compare_exchange_strong(value, candidate, std::memory_order_acq_rel, std::memory_order_acquire)) {
+      value = candidate;
+    } else {
+      delete[] copy;
+    }
+  }
+  return value == &absent ? nullptr : value;
 }
 
 }  // namespace livehd::debug
