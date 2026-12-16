@@ -141,7 +141,8 @@ The sizer does not read them yet.
    orients each occurrence toward connected external pins. Its center follows
    the initial placement. All cells remain movable.
 4. Add an end-to-end case to [generator_smoke.py](generator_smoke.py),
-   [adder_smoke.py](adder_smoke.py) or [memory_smoke.py](memory_smoke.py)
+   [adder_smoke.py](adder_smoke.py), [product_smoke.py](product_smoke.py)
+   or [memory_smoke.py](memory_smoke.py)
    and compare timing on the same RTL. The [RTL directory](rtl/) also contains
    the original Verilog models. The old `ware/rtl` path is a compatibility
    symlink for runfiles and existing consumers.
@@ -160,10 +161,15 @@ The sizer does not read them yet.
   AND-OR gates or their complemented forms. The generator shares the
   propagate signal across sum and carry. Missing prefix gates leave
   the ripple chain available.
-* Full unsigned products reduce columns to two rows and use the same
-  ripple and grouped carry choices for the final addition. Constants,
-  repeated operands, unsupported signed products and libraries without
-  a usable paired FA stay with the generic mapper.
+* Two-input products accept signed or unsigned operands of at least
+  two bits, including unequal widths and truncated low results. Only
+  partial products that can affect the result are generated. A negative
+  partial product uses the complemented gate and a Baugh-Wooley bias.
+  Dadda compression reduces the columns to two rows with paired cells
+  or separate gates. Automatic timing compares ripple, grouped and
+  prefix final adders. The result keeps its sign for wider consumers.
+  Constants, repeated operands and explicit multiplier selections stay
+  with the generic mapper unless a source attribute takes precedence.
 * A register file can have multiple rising-edge writes, masked lanes,
   synchronous and asynchronous reads and a non-power-of-two depth.
   Writes resolve per lane in program order. Pairwise bypass comparators
