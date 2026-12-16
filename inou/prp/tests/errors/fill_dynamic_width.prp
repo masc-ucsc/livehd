@@ -1,0 +1,10 @@
+/*
+:name: fill_dynamic_width
+:type: error
+:error: needs a known bit selection width
+*/
+pub comb top(d:U16, n:U4) -> (q:U16) {
+  mut temp:U16 = d
+  temp#[0..<n] = 0b? // locate_error_here
+  q = temp
+}

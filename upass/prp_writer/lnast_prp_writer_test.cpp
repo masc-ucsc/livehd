@@ -485,6 +485,19 @@ pub comb rt_fill() -> (full:U9, part:U9, neg:S8, flag:Bool) {
   EXPECT_NE(output.find("flag = 0b?"), std::string::npos) << output;
 }
 
+TEST(LnastPrpWriter, FillUsesSelectedWidth) {
+  const auto output = round_trip("rt_lane", R"prp(
+pub comb rt_lane(d:U32) -> (q:U32) {
+  mut x:U32 = d
+  x#[3..<15] = 0ub????????????
+  x#[16..<28] = 0ub????
+  q = x
+}
+)prp");
+  EXPECT_NE(output.find("#[3..<15] = 0b?"), std::string::npos) << output;
+  EXPECT_NE(output.find("#[16..<28] = 0ub????"), std::string::npos) << output;
+}
+
 TEST(LnastPrpWriter, HoistedFillUsesDeclaredWidth) {
   const auto output = round_trip("rt_nested", R"prp(
 pub comb rt_nested(en:Bool) -> (a:U9, b:U9, c:S9) {

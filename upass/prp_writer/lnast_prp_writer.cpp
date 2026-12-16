@@ -5447,8 +5447,11 @@ std::string Lnast_prp_writer::x_poison_shorthand(Lnast_nid val_nid, std::string_
   if (lnast->is_verilog_origin() && Lnast_ntype::is_const(lnast->get_type(val_nid)) && lnast->get_name(val_nid) == "0sb?") {
     return "0b?";
   }
-  const int bits = it->second;
-  if (bits <= 0) {
+  return x_poison_shorthand(val_nid, it->second);
+}
+
+std::string Lnast_prp_writer::x_poison_shorthand(Lnast_nid val_nid, int bits) const {
+  if (bits <= 0 || val_nid.is_invalid()) {
     return {};
   }
   // Follow only the temporary that render_value itself would substitute.
@@ -6612,7 +6615,9 @@ void Lnast_prp_writer::write_set_mask() {
   I(!lo.is_invalid());
   std::string dst(strip_prefix(lnast->get_name(result)));
   const auto val = render_value(base, true);
-  const auto ins = render_value(value, false);
+  const auto window = selection_window(*lnast, lo);
+  const auto fill = window ? x_poison_shorthand(value, window->second - window->first + 1) : std::string{};
+  const auto ins = fill.empty() ? render_value(value, false) : fill;
   const auto selection = [&](const std::string& target) {
     return hi.is_invalid() ? std::format("{}#[{}]", target, render_range_bound(lo))
                            : std::format("{}#[{}..<{}]", target, render_range_bound(lo), render_range_bound(hi));

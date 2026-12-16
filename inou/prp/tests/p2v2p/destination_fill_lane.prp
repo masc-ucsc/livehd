@@ -1,0 +1,10 @@
+// A selected lane supplies the width even inside an expression arm.
+// Preserve the untouched bits and the upper zeros of the short pattern.
+pub comb destination_fill_lane(d:U96, en:Bool) -> (q:U96) {
+  mut temp:U96 = d
+  temp#[4..<77] = if en { 0b? } else { d#[0..<73] }
+  temp#[78..=89] = 0b?
+  temp#[90..+4] = 0ub??
+  temp#[95] = 0b?
+  q = temp
+}

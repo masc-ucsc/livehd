@@ -9664,6 +9664,23 @@ Lnast_node Prp2lnast::destination_fill(TSNode literal) {
       }
       auto type = child_by_field(tc, "type");
       const auto decl = child_by_field(parent, "decl");
+      if (std::string_view(ts_node_type(lhs)) == "bit_selection") {
+        // The destination is the selected unsigned lane, even on a signed
+        // base. Leave index evaluation to the actual read-modify-write.
+        for (auto item : ts_node_named_children(lhs)) {
+          if (std::string_view(ts_node_type(item)) != "select") {
+            continue;
+          }
+          if (auto width = bit_range_lane_width(item, /*fold_only=*/true); width && width->is_const()) {
+            const auto bits = Dlop::from_pyrope(width->get_name());
+            if (bits->is_just_i64() && !bits->has_unknowns() && bits->to_just_i64() > 0 && bits->to_just_i64() <= upass::kMaxIntTypeWidth) {
+              return Lnast_node::create_const("0ub" + std::string(bits->to_just_i64(), '?'));
+            }
+          }
+        }
+        report_error(literal, "fill-needs-lane-width", "type", "`0b?` needs a known bit selection width",
+                     "use a fixed-width destination, e.g. `x#[i..+8] = 0b?`");
+      }
       if (ts_node_is_null(type) && ts_node_is_null(decl)) {
         type = fill_target_type(lhs, literal);
       }
@@ -13107,7 +13124,7 @@ std::vector<std::pair<Lnast_node, Lnast_node>> Prp2lnast::bit_selection_ranges(T
   return result;
 }
 
-std::optional<Lnast_node> Prp2lnast::bit_range_lane_width(TSNode sel_node) {
+std::optional<Lnast_node> Prp2lnast::bit_range_lane_width(TSNode sel_node, bool fold_only) {
   // A width that reads a runtime binding (a port, a `mut`, a runtime `const`
   // whose value this front end does not know) is not a compile-time width.
   // Every other name -- a comptime const, a generic, a loop index -- is left to
@@ -13145,7 +13162,7 @@ std::optional<Lnast_node> Prp2lnast::bit_range_lane_width(TSNode sel_node) {
     if (const auto v = resolve_type_int_value(e)) {
       return Lnast_node::create_const(std::string(v->to_pyrope()));
     }
-    if (reads_runtime(e)) {
+    if (fold_only || reads_runtime(e)) {
       return std::nullopt;
     }
     return expr_to_node(e);
@@ -13159,10 +13176,13 @@ std::optional<Lnast_node> Prp2lnast::bit_range_lane_width(TSNode sel_node) {
   TSNode hi_n = {};
   bool count = false;
   bool inclusive = false;
-  if (!ts_node_is_null(index_n) && std::string_view(ts_node_type(index_n)) == "expression_item") {
+  if (!ts_node_is_null(index_n)) {
+    if (ts_node_named_child_count(index_n) == 3 && std::string_view(ts_node_type(ts_node_named_child(index_n, 1))) == "binary_step_op") {
+      return std::nullopt;
+    }
     const std::string_view kind = range_op_kind(index_n);
     if (kind.empty()) {
-      return std::nullopt;
+      return Lnast_node::create_const("1");
     }
     lo_n = ts_node_named_child(index_n, 0);
     hi_n = ts_node_named_child(index_n, 2);

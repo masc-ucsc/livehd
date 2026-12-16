@@ -92,6 +92,29 @@ grep -Fq 'else { 0ub????#[0..<8] }' "$W/arm/arm.prp" || fail "partial mux arm lo
   --workdir "$W/armlec" --result-json "$W/arm.json" || fail "mux arm round trip failed"
 grep -q '"verdict":"proven-full"' "$W/arm.json" || fail "mux arm round trip was not proved"
 
+# A selected lane has its own width. Slang sizes each RHS with a get_mask.
+# The second slice has eight known upper zeros that must stay known.
+cat >"$W/lane.sv" <<'SV'
+module lane(input logic [31:0] d, input logic en, output logic [31:0] q);
+  logic [31:0] t;
+  always_comb begin
+    t = d;
+    if (en) begin
+      t[14:3] = 12'bxxxxxxxxxxxx;
+      t[27:16] = 12'b00000000xxxx;
+    end
+    q = t;
+  end
+endmodule
+SV
+"$LHD" compile verilog --top lane --emit-dir "pyrope:$W/lane" --workdir "$W/lanework" -q -- "$W/lane.sv" \
+  || fail "selected writes did not compile"
+grep -Fq 't#[3..<15] = 0b?' "$W/lane/lane.prp" || fail "full lane fill was not compacted"
+grep -Fq 't#[16..<28] = 0ub????#[0..<12]' "$W/lane/lane.prp" || fail "short lane fill lost its high zeros"
+"$LHD" lec --ref "verilog:$W/lane.sv" --impl "pyrope:$W/lane/lane.prp" --top lane --set formal.effort=proof \
+  --workdir "$W/lanelec" --result-json "$W/lane.json" || fail "selected writes failed LEC"
+grep -q '"verdict":"proven-full"' "$W/lane.json" || fail "selected writes were not proved"
+
 # A declaration initializer and an initial-block assignment are power-on
 # contents, with no invented reset. Both the Pyrope round trip and Verilog
 # output must retain that distinction from reset_q below.

@@ -828,6 +828,7 @@ private:
   // `0b?` when this store's value is an all-`?` literal exactly as wide as the
   // target's DECLARED width, else "" (print the literal). See the definition.
   std::string x_poison_shorthand(Lnast_nid val_nid, std::string_view lhs) const;
+  std::string x_poison_shorthand(Lnast_nid val_nid, int bits) const;
   // True when `val_nid` is an all-`?` literal exactly `bits` wide.
   bool is_x_poison_of_width(Lnast_nid val_nid, int bits) const;
   // Width of an all-`?` literal (0 for any known payload bit).

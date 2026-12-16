@@ -684,7 +684,7 @@ protected:
   // fold through visible compile-time names, else a ref to the statements
   // computing it, for the runner to fold. nullopt for an open range or a width
   // that reads a runtime value.
-  std::optional<Lnast_node> bit_range_lane_width(TSNode sel_node);
+  std::optional<Lnast_node> bit_range_lane_width(TSNode sel_node, bool fold_only = false);
 
   Lnast_node attribute_read_to_node(TSNode n);
   Lnast_node dot_expression_to_node(TSNode n);

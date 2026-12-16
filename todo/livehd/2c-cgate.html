@@ -1429,6 +1429,62 @@ graph generation proved 67 of 70 definitions against RTL with no trusted modules
 exhausted the work budget. The generated files remain uninstalled.
 See <code>repros/2c-cgate/fill/hoist/trial4/CtrlBlock/ind1.log</code>.</p>
 
+<h3 id="lane-fill">Selected widths and generated suites, 2026-12-16</h3>
+<p>A fixed-width bit selection now supplies its own unsigned width to
+<code>0b?</code>. The frontend resolves the width without evaluating a moving
+index twice. A dynamic width produces a diagnostic. The writer shortens a full
+unknown slice while preserving the known high zeros of a shorter pattern.
+The <a href="../../inou/prp/tests/p2v2p/destination_fill_lane.prp">round trip</a>
+covers a 73-bit conditional write, an inclusive range and a single bit.
+The <a href="../../inou/slang/tests/scalar_initial_no_reset_test.sh">Slang regression</a>
+checks the two 12-bit writes and the RTL proof. All 11 focused tests passed.
+Open-ended and stepped selections still need explicit values.
+The optimized <code>--config=all</code> regression passed all 4,548 tests
+in 289 s, 4,168 executed and 380 cached (<code>repros/2c-cgate/all45.log</code>).</p>
+
+<p><strong>Full CVA6.</strong> The external RTL checkout matched both revisions and
+both patches in the suite. The first RTL proof hit its memory cap at 31 of 53
+definitions. Disabling module specialization on both proof inputs reduced inlined
+instances from 140 and 101 to 36 and zero. Induction proved 112 of 112 definitions
+with zero trust in 451.1 s. Default-specialization Pyrope comparisons proved
+119 of 119. Three independent generations were byte-identical. At 50,000 cycles,
+LiveHD on RTL, LiveHD on regenerated Pyrope and Verilator agreed on 43,443
+retirements and completion at cycle 738. A warm compile missed zero units.
+An ALU edit missed one, failed the program identically to a fresh build and
+passed again on restoration. The separate tag comparison proved the original
+and comment variant and refuted the intentional way-zero mutation.</p>
+<p>Local <code>lhdsuite</code> commit <code>acb7bab</code> removes 998 short
+signed fills. The selected-width fix then shortened 27 divider table writes
+in <code>b032100</code>. This last change matched all 139 nodes in the
+table RTL and proved against the previous full core across 119 definitions.
+Nine explicit long patterns remain on an untyped decoder temporary.
+See <code>repros/2c-cgate/fill/hoist/cva6/README.md</code>.</p>
+
+<p><strong>XiangShan Backend.</strong> Whole-top generation reached the memory
+guard. The following standalone regenerations passed unbounded RTL and
+previous-source comparisons with no trusted definitions. Each installation
+checked the generated dependencies and updated the matching manifest entries.
+Counts overlap across hierarchies.</p>
+<table>
+<thead><tr><th>Local suite commit</th><th>Tops</th><th>Files changed excluding index</th>
+<th>New typed fills</th></tr></thead>
+<tbody>
+<tr><td>38a2831</td><td>BusyTable, TraceBuffer, DivUnit, EnqEntry_4, EnqEntryVecMem</td><td>6</td><td>2,965</td></tr>
+<tr><td>5a2b745</td><td>SSIT</td><td>5</td><td>9,645</td></tr>
+<tr><td>3dda315</td><td>ExuBlock</td><td>366</td><td>1,831</td></tr>
+<tr><td>31c3474</td><td>Region_1</td><td>63</td><td>836</td></tr>
+</tbody></table>
+<p>ExuBlock passed both with and without specialization. The default run reached
+465 of 466 definitions before induction with more work proved all 466.
+Region_1 proved all 146 RTL comparisons. At <code>31c3474</code>, 205 of the
+1,088 generated files still contained all-unknown patterns, including shorter
+values that may have known high bits. Rob reached the 12 GiB guard in the writer.
+See <code>repros/2c-cgate/fill/hoist/xs/README.md</code>.</p>
+<p>The package-preserving Mini16 RTL proof reached 75 of 78 definitions.
+Both Mini16 runs exhausted the budget on DecodeUnitComp, DecodeStage and
+CtrlBlock. The generated Mini16 files remain in scratch. The stricter signed
+literal check stays deferred.</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,
