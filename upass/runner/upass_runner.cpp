@@ -2533,7 +2533,7 @@ bool uPass_runner::resolve_node_operands(Resolved_node& out) {
           v = *Dlop::from_string(txt);
         }
         const auto k = upass::literal_kind(txt, v);
-        const bool pattern = txt.size() >= 3 && txt[0] == '0' && (txt[1] == 's' || txt[1] == 'u') && txt[2] == 'b';
+        const bool pattern = txt == "0b?" || (txt.size() >= 3 && txt[0] == '0' && (txt[1] == 's' || txt[1] == 'u') && txt[2] == 'b');
         cit = const_parse_cache_.emplace(std::string(txt), Parsed_const{std::move(v), k, pattern}).first;
       }
       const auto& pc = cit->second;
@@ -7332,6 +7332,9 @@ std::optional<uPass_runner::Array_prefill> uPass_runner::array_init_prefill() co
     return std::nullopt;
   }
   // A known value only (the front end's pre-fill skips `nil` the same way).
+  if (ln->get_name(val) == "0b?") {
+    return std::nullopt;  // the destination fill: no known value
+  }
   if (const auto& v = Dlop::from_pyrope_cached(ln->get_name(val)); v.is_invalid() || !(v.is_integer() || v.is_bool()) || v.has_unknowns()) {
     return std::nullopt;
   }
@@ -7456,6 +7459,9 @@ void uPass_runner::track_open_fill_array() {
     if (dim.is_invalid() || ln->get_name(dim) != "[]") {
       return;  // a sized dimension: array_init_prefill fills every lane up front
     }
+  }
+  if (ln->get_name(val) == "0b?") {
+    return;  // the destination fill: no known fill
   }
   if (const auto& v = Dlop::from_pyrope_cached(ln->get_name(val)); v.is_invalid() || !(v.is_integer() || v.is_bool()) || v.has_unknowns()) {
     return;  // `nil` / `0sb?`: no known fill

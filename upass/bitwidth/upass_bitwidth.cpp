@@ -2101,6 +2101,9 @@ void uPass_bitwidth::check_reg_init_fit(std::string_view var) {
   }
   std::vector<Dlop> values;
   if (Lnast_ntype::is_const(ln->get_type(init))) {
+    if (ln->get_name(init) == "0b?") {
+      return;  // a raw register (destination fill): no reset value to fit
+    }
     values.push_back(*Dlop::from_pyrope(ln->get_name(init)));
   } else if (Lnast_ntype::is_ref(ln->get_type(init))) {
     const auto name = ln->get_name(init);
