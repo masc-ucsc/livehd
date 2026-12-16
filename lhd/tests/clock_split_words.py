@@ -43,7 +43,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def run(label, after, *args, limit=8):
+def run(label, after, *args, limit=8, rtl=source):
     # The two 16-bit banks need distinct data arrivals. With identical
     # arrivals, a 2 ps routing variation can move both alternatives across
     # the hold threshold. Use the same stricter reserve for every arm.
@@ -58,7 +58,7 @@ def run(label, after, *args, limit=8):
         compiler,
         "synth",
         "clock-fallback",
-        source,
+        rtl,
         "--top",
         "top",
         "--workdir",
@@ -73,7 +73,9 @@ def run(label, after, *args, limit=8):
     assert proc.returncode == 0, proc.stderr
     folder = Path(proc.stdout.strip()).parent
     report = read(folder / "selection.json")
-    for graph in ("models", "ref_off", "ref_keep"):
+    optional = rtl.suffix == ".prp" or any(flag in args for flag in ("--optional-gates", "--split-optional", "--split-bits"))
+    assert report["try_optional"] == optional
+    for graph in (("models", "ref_off", "ref_keep") if optional else ("models", "ref_off")):
         assert report["proof_graphs"][graph] == driver["artifact_hashes"](folder / graph)
     for name, sha in report["choice_proofs"].items():
         assert driver["digest"](folder / name) == sha
@@ -111,6 +113,69 @@ def check_loads(folder, trial, *, single=True):
     if single:
         assert len(guarded) == 1
     assert {bit for pin in guarded for bit in gates[pin]} == clocks.keys() - set(trial["bypass_bits"])
+
+
+sv = """module top(input advance, clk, input [15:0] d0, d1, input rst, valid_in,
+           output logic [15:0] q0, q1);
+  logic [15:0] payload0, payload1;
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      payload0 <= '0;
+      payload1 <= '0;
+    end else if (advance) begin
+      payload0 <= valid_in ? d0 : 'x;
+      payload1 <= valid_in ? d1 : 'x;
+    end
+  end
+  assign q0 = payload0;
+  assign q1 = payload1;
+endmodule
+"""
+
+
+def check_slang():
+    rtl = root / "banks.sv"
+    rtl.write_text(sv)
+    folder, report, trials = run("flat", "false", "--rcx", "--split-optional", "--split-bits", rtl=rtl)
+    assert report["reader"] == "slang" and report["optional"]
+    assert set(trials) == {"keep", "word", "bits", "bypass", "ungated"}
+    for mode, label, count in (("keep", "choices", 1), ("split", "split_choices", 2), ("bits", "bits_choices", 32)):
+        proof = read(folder / (label + ".json"))
+        driver["full_proof"](proof)
+        assert any(f"free_bypass:{count} " in step for step in proof["recipe"])
+        assert report["proof_graphs"]["ref_" + mode] == driver["artifact_hashes"](folder / ("ref_" + mode))
+        argv = read(folder / (mode + ".argv.json"))
+        assert argv[argv.index("--reader") + 1] == "slang" and report["source"] in argv
+    for mode, trial in trials.items():
+        assert trial["rcx_identity"].startswith("rcx:detailed_route_rcx:")
+        assert "lg:../ref_off" in read(folder / mode / "proof.argv.json")
+    # Even the bypassed lanes must keep advance. Trace valid_in separately.
+    for mode, count in (("word", 16), ("bits", 8)):
+        assert len(trials[mode]["bypass_bits"]) == count
+        check_loads(folder / mode, trials[mode], single=False)
+
+
+def check_verilog():
+    rtl = root / "banks.v"
+    rtl.write_text(sv.replace("always_ff", "always").replace("output logic", "output wire")
+                   .replace("logic", "reg").replace("'x", "16'hxxxx").replace("'0", "16'h0"))
+    # Switch the search on and off in one workdir. A proof against a
+    # coupled gate cannot leak into the required-only default.
+    for enabled in (False, True, False):
+        options = ["--optional-gates"] if enabled else []
+        folder, report, trials = run("flat", "false", "--rcx", *options, rtl=rtl)
+        assert report["reader"] == "slang" and report["try_optional"] == report["optional"] == enabled
+        if enabled:
+            assert set(trials) == {"keep", "bypass", "ungated"}
+            proof = read(folder / "choices.json")
+            driver["full_proof"](proof)
+            assert any("free_bypass:1 " in step for step in proof["recipe"])
+            assert set(report["choice_proofs"]) == {"choices.json"}
+            assert trials["bypass"]["gate_members"] and not trials["ungated"]["gate_members"]
+        else:
+            assert not report["choice_proofs"] and set(report["proof_graphs"]) == {"models", "ref_off"}
+            assert "bypass" not in trials
+            assert not any("optional_gates=" in arg for arg in read(folder / "keep/synth.argv.json"))
 
 
 flat = """pub mod top(advance:Bool, clk:Clock, d0:U16, d1:U16, rst:Reset, valid_in:Bool) -> (q0:U16@[], q1:U16@[]) {
@@ -235,6 +300,7 @@ def check_bits():
 
 
 if __name__ == "__main__":
-    checks = {"words": check_words, "preview": check_preview, "banks": check_banks, "bits": check_bits}
+    checks = {"words": check_words, "preview": check_preview, "banks": check_banks, "bits": check_bits,
+              "slang": check_slang, "verilog": check_verilog}
     for case in sys.argv[1:] or checks:
         checks[case]()

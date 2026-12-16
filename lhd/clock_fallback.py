@@ -1195,7 +1195,10 @@ class Search:
         suffix = self.args.source.suffix
         require(suffix in {".prp", ".v", ".sv"}, "expected one Pyrope, Verilog or SystemVerilog source")
         pyrope = suffix == ".prp"
-        require(pyrope or not (self.args.split_optional or self.args.split_bits), "optional gate splitting requires Pyrope")
+        # Slang banks historically used required gates only. Opt in to
+        # the shared choice explicitly or as part of proving a split.
+        self.try_optional = pyrope or self.args.optional_gates or self.args.split_optional or self.args.split_bits
+        self.report["try_optional"] = self.try_optional
         self.source = self.snapshot(self.args.source)
         self.report["source"] = self.source
         self.rtl = [self.source] if pyrope else [self.source, "--reader", "slang"]
@@ -1307,29 +1310,25 @@ class Search:
         self.record_graph("models")
         (model,) = models["inputs"]
         self.report["model_corner"] = corner_id(model)
-        # Slang has no optional fill choices. Keep a single immutable RTL
-        # reference for every mapped proof, including the ungated trial.
-        for mode in (("off", "keep") if pyrope else ("off",)):
-            options = ["--set", f"compile.clock.optional_gates={mode}"] if pyrope else []
-            self.call(
-                self.run,
-                mode,
-                "compile",
-                *self.rtl,
-                "--top",
-                self.args.top,
-                *options,
-                "--emit-dir",
-                "lg:ref_" + mode,
-            )
-            self.record_graph("ref_" + mode)
-        result = self.prove_choices("keep", "choices") if pyrope else None
+        # Every proof uses the unmodified source transition as its reference.
+        self.compile_reference("off")
+        result = None
+        if self.try_optional:
+            self.compile_reference("keep")
+            result = self.prove_choices("keep", "choices")
         self.optional = result is not None
         if self.optional:
             full_proof(result)
         self.report["optional"] = self.optional
         self.report["split_optional"] = self.args.split_optional
         self.report["split_bits"] = self.args.split_bits
+
+    def compile_reference(self, mode):
+        # The source snapshot and reader must agree with the routed trials,
+        # including when a shared choice is replaced by independent ones.
+        options = ["--set", f"compile.clock.optional_gates={mode}"] if self.try_optional else []
+        self.call(self.run, mode, "compile", *self.rtl, "--top", self.args.top, *options, "--emit-dir", "lg:ref_" + mode)
+        self.record_graph("ref_" + mode)
 
     def record_graph(self, name):
         files = artifact_hashes(self.run / name)
@@ -1374,19 +1373,7 @@ class Search:
             self.report["far_" + mode] = candidate
             if not candidate:
                 return
-            self.call(
-                self.run,
-                grouping,
-                "compile",
-                self.source,
-                "--top",
-                self.args.top,
-                "--set",
-                "compile.clock.optional_gates=" + grouping,
-                "--emit-dir",
-                "lg:ref_" + grouping,
-            )
-            self.record_graph("ref_" + grouping)
+            self.compile_reference(grouping)
             proof = self.prove_choices(grouping, grouping + "_choices")
             full_proof(proof)
             candidate["proof"] = proof["lec"]["verdict"]
@@ -1497,7 +1484,7 @@ class Search:
         folder = self.run / ("preview_" + label if self.planning else label)
         folder.mkdir()
         settings = {**self.settings, "synth.clock.gate": "false" if mode == "ungated" else "true"}
-        if self.report["reader"] == "pyrope":
+        if self.try_optional:
             policy = "keep" if mode in {"buffered", "keep", "local", "feedback"} else "bypass"
             settings["compile.clock.optional_gates"] = policy if self.optional else "off"
         if mode == "buffered":
@@ -1808,6 +1795,9 @@ def main():
         "--plan-first", action="store_true", help="rank predicted controls before routing the reference and alternatives"
     )
     parser.add_argument("--fixed-flops", type=Path, help="hold flop and port locations from a previous routed trial directory")
+    parser.add_argument(
+        "--optional-gates", action="store_true", help="try optional gates for Verilog and SystemVerilog fills (already enabled for Pyrope)"
+    )
     parser.add_argument(
         "--split-optional",
         action="store_true",

@@ -59,11 +59,26 @@ produces optional gates, LEC must first prove that bypassing them on arbitrary
 cycles is safe. Every mapped candidate needs a full, unbounded sequential proof
 against that reference with models generated from the same Liberty.
 
-For a single `.v` or `.sv` file the command uses Slang for both the
-reference and every synthesis trial. Include files outside the snapshot
-are rejected. The search compares inferred gates, changes to the
-required enable with the residual logic on D, and the ungated design.
-The `--split-optional` and `--split-bits` options require Pyrope.
+For a single `.v` or `.sv` file the command uses Slang for every
+reference graph and synthesis trial. Include files outside the snapshot
+are rejected. By default these files use only required enables. Add
+`--optional-gates` to compare keeping and bypassing optional gates
+from full-width unknown arms such as `payload <= valid_in ? d : 'x;`.
+An enclosing `if (advance)` still controls every load. Pyrope already
+tries this comparison for `0b?` fills.
+
+`--split-optional` and `--split-bits` each enable that comparison and
+request independent word or bit choices respectively. Each grouping
+needs its own free-bypass proof against the original source. In
+`selection.json`, `try_optional` records the requested search and
+`optional` indicates whether it found and proved optional gates.
+
+```sh
+lhd synth clock-fallback bank.sv --top bank --workdir W \
+  --split-optional --split-bits --rcx \
+  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.sdc=bank.sdc
+```
 
 If an enable limits both setup and hold, preserving all setup slack
 can prevent hold repair. For a design with positive setup slack, try

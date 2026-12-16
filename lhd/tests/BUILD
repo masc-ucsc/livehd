@@ -2135,7 +2135,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-) for case in ["words", "preview", "banks", "bits"]]
+) for case in ["words", "preview", "banks", "bits", "slang", "verilog"]]
 
 sh_test(
     name = "clock_preview",

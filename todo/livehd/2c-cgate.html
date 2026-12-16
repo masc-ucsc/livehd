@@ -22,6 +22,10 @@ and translate it once into a second, optional enable on LGraph’s <code>Clock_c
 on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="current">Status on 2026-12-16</h2>
+<p><a href="#slang-fallback">Verilog and SystemVerilog clock fallback</a>
+can now prove and compare a shared optional gate, independent words
+and independent bits. Use <code>--optional-gates</code> for a shared
+choice or request a split. The existing defaults are unchanged.</p>
 <p><a href="#fill-sinks">Optional fills on partial writes, latches
 and persistent memory writes</a> now select the known data without
 adding a clock gate. The original write controls still decide when
@@ -2078,6 +2082,52 @@ test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
 
+<h3 id="slang-fallback">A, F and G — Verified optional gates on Slang input</h3>
+<p>Slang recognized the <code>'x</code> arms, but the fallback driver
+skipped the choice proof and refused split requests. The
+<a href="../../lhd/clock_fallback.py">driver</a> now uses the same
+source snapshot and reader for every proof and synthesis candidate.
+On a self-contained <code>.v</code> or <code>.sv</code> file,
+<code>--optional-gates</code> tries a shared decision.
+<code>--split-optional</code> and <code>--split-bits</code> also
+request independent decisions. The <a href="../../lhd/tests/clock_split_words.py">tests</a>
+check switching back to the default in the same workdir, prove one,
+two and 32 free choices, and trace both controls through the routed DEF.</p>
+<p>Two 16-bit words load on <code>advance</code> and allow an unknown
+payload when <code>valid_in</code> is false. With a 3 ns clock,
+the experimental 12 ps hold reserve and a 150 ps clock shift limit,
+early PCRS produced the following detailed RCX results with free
+placement. Switched load uses 64 settled cycles and excludes glitches
+and internal cell power.</p>
+<table><thead><tr><th>SystemVerilog</th><th>Setup, ps</th><th>Hold, ps</th>
+<th>Shift, ps</th><th>Edges suppressed / 2,048</th><th>fF/cycle</th><th>Decision</th></tr></thead>
+<tbody>
+<tr><td>Keep</td><td>397.01</td><td>11.34</td><td>0</td><td>1,216</td><td>268.84</td><td>Below hold reserve</td></tr>
+<tr><td>Bypass a word</td><td>445.27</td><td>39.71</td><td>42.94</td><td>832</td><td>341.90</td><td>Eligible</td></tr>
+<tr><td>Bypass eight bits</td><td>490.94</td><td>135.92</td><td>133.42</td><td>1,024</td><td>310.97</td><td>Eligible</td></tr>
+<tr><td>Bypass both words</td><td>1,719.87</td><td>30.47</td><td>21.60</td><td>448</td><td>397.21</td><td>Selected</td></tr>
+<tr><td>Ungated</td><td>1,852.54</td><td>302.60</td><td>235.72</td><td>0</td><td>525.14</td><td>Arrival shift</td></tr>
+</tbody></table>
+<p>On fixed flops with early PCRS, bypass improved setup from 397.01
+to 1,703.67 ps and reduced hold from 13.79 to 12.12 ps. Estimated
+switched load rose from 273.26 to 402.84 fF/cycle. Across all four
+frames, BSYN priority and direct leaf construction reproduced the
+current inference DEF. The earlier PCRS trials raised the gate,
+improving hold at the expense of setup.</p>
+<p>All 194 routed search trials and 28 separate comparison routes
+passed full proof and route checks. The 40 searches also ran 120
+grouping proofs and 30 placement previews. The Verilog and SystemVerilog
+direct trials matched in DEF, SPEF and timing. Pyrope selected the
+same bypass with different placement. Inverting <code>advance</code>
+selected a word split with both clock orders. All ten affected proofs
+missed, then both repeats hit all ten. Restoring the source reproduced
+the original routes. All 15 deliberately incorrect implementations
+gave counterexamples. See <code>repros/2c-cgate/slang_fallback/README.md</code>
+for replay commands, comparisons and resource costs. All 11 focused
+tests and all 4,578 optimized tests passed. The full run executed
+4,195 tests and reused 383 in 549.77 s including the wait for focused
+tests. See <code>repros/2c-cgate/all107.log</code>.</p>
+
 <h3 id="fill-sinks">A — Resolve a fill without gating the storage</h3>
 <p>The original X-valued specification allowed the compiler to leave
 an unknown on the data input. A second proof against an explicit load
@@ -2796,7 +2846,9 @@ run and measured 3.99–4.01× in three further runs. See
 a self-contained Verilog or SystemVerilog source through Slang.
 All trials use the same snapshotted input and Liberty models. A required
 enable can be shortened only with its residual condition restored on D.
-The optional-fill split modes still require Pyrope.</p>
+At this stage only Pyrope supported optional splits. The
+<a href="#slang-fallback">later Slang comparison</a> covers both
+Verilog and SystemVerilog.</p>
 <p>The observed output register of
 <a href="../../lhd/tests/clock_gate_priority.v">the priority fixture</a>
 moves between a synthesis region and the top. The mapped clock census
