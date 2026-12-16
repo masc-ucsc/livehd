@@ -72,8 +72,12 @@ uint32_t cell_pin_of_bit(const Cell_types& types, uint32_t type, const std::stri
 struct Terminal {
   enum class Kind : uint8_t { unknown, constant, driver, undriven };
   Kind kind = Kind::unknown;
-  uint32_t pin = no_index;  // the netlist pin that drives
   bool value = false;       // of a constant
+  uint32_t pin = no_index;  // the netlist pin that drives
+  uint32_t output = no_index;
+
+  Terminal() = default;
+  Terminal(Kind k, uint32_t p, bool v) : kind(k), value(v), pin(p) {}
 };
 
 // The binder. Flat: one context, the graph body, where an instance of a module is not a cell. Hierarchical: the
@@ -85,8 +89,8 @@ struct Terminal {
 class Binder {
 public:
   Binder(hhds::Graph& top, const Cell_types& types, Bound_graph& out, bool hier, absl::flat_hash_map<uint32_t, bool>* constants = nullptr,
-         Fanout_binding* fanout = nullptr)
-      : top_(top), types_(types), out_(out), hier_(hier), constants_(constants), fanout_(fanout) {}
+         Fanout_binding* fanout = nullptr, Region_binding* regions = nullptr)
+      : top_(top), types_(types), out_(out), hier_(hier), constants_(constants), fanout_(fanout), regions_(regions) {}
 
   void run() {
     auto& netlist = *out_.netlist;
@@ -177,8 +181,7 @@ public:
             const auto source = resolve(ctx, drivers.front(), 0, 0);
             if (source.kind == Terminal::Kind::driver && memory_clocks.insert(source.pin).second) {
               fanout_->roles[source.pin] |= attrs::signal_clock;
-              fanout_->memory_clocks[source.pin].push_back(
-                  {std::format("{}:clock_{}", name_of(ctx, node), sink.get_port_id()), gu::node_color_of(node), ctx});
+              fanout_->memory_clocks[source.pin].push_back({std::format("{}:clock_{}", name_of(ctx, node), sink.get_port_id()), gu::node_color_of(node), ctx});
             }
           }
           continue;
@@ -230,7 +233,7 @@ private:
     uint32_t prefix = 0;                                // out_.prefixes
     std::string physical;                               // the same path with the scope of every unnamed wrapper
     std::vector<hhds::Hier_attr_step> steps;            // the instance path, as hierarchical attributes key it
-    int32_t mapped_color = 0;  // a mapped region stamps its input node once for all its leaf cells
+    int32_t mapped_color = 0;                           // a mapped region stamps its input node once for all its leaf cells
     absl::flat_hash_map<hhds::Nid, uint32_t> children;  // Sub (nid) in this graph -> its context
   };
   // The declared ports of a definition, for the boundary hops.
@@ -248,6 +251,9 @@ private:
   void walk(uint32_t ctx) {
     auto& context = contexts_[ctx];
     const auto input = context.graph->get_input_node();
+    if (regions_ && input.attr(attrs::synth_region).has()) {
+      regions_->regions.emplace(ctx, Region_binding::Region{input.attr(attrs::synth_region).get(), context.physical});
+    }
     if (input.attr(attrs::synth_region_id).has()) {
       context.mapped_color = gu::node_color_of(input);
     }
@@ -439,6 +445,9 @@ private:
       ++out_.unresolved_sinks;
       return;
     }
+    if (regions_ && terminal.output != no_index) {
+      regions_->first.emplace(sink, terminal.output);
+    }
     switch (terminal.kind) {
       case Terminal::Kind::driver:
         out_.netlist->connect(terminal.pin, sink);
@@ -528,6 +537,10 @@ private:
           if (!drivers.empty()) {
             const auto bit = port_bit(decl->second, b);
             out = bit ? resolve(child->second, drivers.front(), *bit, depth + 1) : Terminal{Terminal::Kind::constant, no_index, false};
+            if (regions_ && bit && regions_->regions.contains(child->second)) {
+              regions_->outputs.push_back({child->second, decl->second.name, *bit, out.output});
+              out.output = static_cast<uint32_t>(regions_->outputs.size() - 1);
+            }
           }
         }
       }
@@ -613,6 +626,8 @@ private:
               seen = true;
             } else if (out.kind != operand.kind || out.pin != operand.pin) {
               throw std::runtime_error("unmapped Boolean operation");
+            } else if (out.output != operand.output) {
+              out.output = Region_binding::ambiguous;
             }
           }
           if (out.kind == Terminal::Kind::constant && out.value == dominant) {
@@ -670,6 +685,7 @@ private:
   const bool hier_;
   absl::flat_hash_map<uint32_t, bool>* constants_;
   Fanout_binding* fanout_;
+  Region_binding* regions_;
   std::vector<Context> contexts_;
   std::vector<std::pair<uint32_t, hhds::Node_class>> cells_, memories_;
   absl::flat_hash_map<hhds::Graph*, Ports> ports_;
@@ -695,7 +711,8 @@ Bound_graph bind_graph(const hhds::Graph& flat, const Cell_types& types) {
 
 Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types) { return bind_hier(top, types, nullptr); }
 
-Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants, Fanout_binding* fanout) {
+Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants, Fanout_binding* fanout,
+                      Region_binding* regions) {
   if (constants) {
     constants->clear();
   }
@@ -706,7 +723,10 @@ Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash
     fanout->sources.clear();
     fanout->roles.clear();
   }
-  Binder(top, types, out, true, constants, fanout).run();
+  if (regions) {
+    *regions = {};
+  }
+  Binder(top, types, out, true, constants, fanout, regions).run();
   return out;
 }
 

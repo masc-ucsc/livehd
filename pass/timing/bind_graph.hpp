@@ -86,7 +86,26 @@ struct Fanout_binding {
   absl::flat_hash_map<uint32_t, uint8_t> roles;   // same key, attrs::signal_roles
 };
 // Optionally retain the bound values of literal sink pins for structural analysis.
-Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants, Fanout_binding* fanout = nullptr);
+// Optional per-sink provenance, collected while resolving wiring. Two outputs
+// of a region may alias the same driver but feed different consumers. Index
+// the path at the consumer and share its suffix through the binding memo.
+struct Region_binding {
+  struct Region {
+    std::string module, occurrence;
+  };
+  struct Output {
+    uint32_t context;
+    std::string port;
+    int bit;
+    uint32_t next;
+  };
+  static constexpr uint32_t ambiguous = no_index - 1;
+  absl::flat_hash_map<uint32_t, Region> regions;  // Bound_graph::cell_context
+  std::vector<Output> outputs;
+  absl::flat_hash_map<uint32_t, uint32_t> first;  // netlist sink pin -> outputs, nearest first
+};
+Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash_map<uint32_t, bool>* constants, Fanout_binding* fanout = nullptr,
+                      Region_binding* regions = nullptr);
 
 // The names of a bound graph for the constraint reader: instances by their name in the graph, nets by the name
 // of the pin that drives them (the name the Verilog writer gives the wire: the pin's own name, or the name of

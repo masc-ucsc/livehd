@@ -66,6 +66,19 @@ def run(label, after, *args, limit=8):
     assert report["pass_budget"]["charged"] == len(report.get("previews", [])) + len(report["trials"]) <= limit
     assert (root / label / "clock_fallback/selected").resolve() == folder / report["selected"]
     trials = {t["mode"]: t for t in report["trials"]}
+    for trial in report.get("previews", []) + report["trials"]:
+        state = trial["mapped_state"]
+        for bit in trial["clock_drivers"]:
+            cell = state[bit]
+            assert cell["kind"] == "flop" and cell["inputs"][bit + ":D"]["driver"]
+            assert cell["clock_pin"] == bit + ":CLK"
+            donor = cell["mapped_control"]
+            if donor:
+                gate = state[donor.rpartition(":")[0]]
+                assert gate["kind"] == "gate" and gate["inputs"][donor]["driver"]
+                assert any(bit in trial["gate_members"][pin] for pin, origin in trial["control_origin"].items() if origin == donor)
+            else:
+                assert trial["mode"] == "ungated"
     for mode, trial in trials.items():
         proof = read(folder / mode / "proof.json")
         driver["full_proof"](proof)

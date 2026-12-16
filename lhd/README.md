@@ -190,6 +190,17 @@ trigger a new trial. The report maps physical enable pins back to the
 BSYN control in `control_origin` and lists their flops in `gate_members`.
 The candidate directory also includes `pcrs_clock.json`.
 
+For a preview or route, look up a flop in the trial's `mapped_state`
+by the same name as in `clock_drivers`. Its `clock_pin` and D pin
+index `inputs`, which records the driver and any `region_outputs`
+crossed from that sink back to the driver. Each crossing identifies a
+mapped module, occurrence, output port and bit. Use `mapped_control`
+to find the original gate and its enable input even if PCRS moved the
+flop to a copy. A restored flop has a null control and retains its D
+record. The same flop key joins to `source_bits` on occurrence trials.
+Treat a region occurrence as local to that mapping. An edit can change
+the module, the boundary or both.
+
 For a copy budget greater than one, the search keeps the one-copy
 comparison intact. For each gated candidate with at least three leaf
 groups, it also routes and proves a separate `_copies` candidate using

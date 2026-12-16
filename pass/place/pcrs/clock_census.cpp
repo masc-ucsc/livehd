@@ -190,6 +190,7 @@ struct Gate_group {
 class Census {
   const fast::Bound_graph& bound;
   const fast::Netlist& net;
+  const fast::Region_binding& binding;
   const std::vector<Master>& masters;
   const absl::flat_hash_map<uint32_t, bool>& constants;
   std::map<uint32_t, Path> paths;
@@ -349,6 +350,84 @@ class Census {
     }
     return std::format("{}:{}", bound.name(cell), net.pin_type(pin).name);
   }
+
+  void write_region(Writer& w, uint32_t context) const {
+    const auto& region = binding.regions.at(context);
+    w.Key("region");
+    w.String(region.module.c_str());
+    w.Key("occurrence");
+    w.String(region.occurrence.c_str());
+  }
+
+  // Snapshot the mapped side before the tree adds or moves gates. Record
+  // ungated state too, so restoring a clock never loses its D obligation.
+  void write_state(Writer& w) const {
+    w.Key("mapped_state");
+    w.StartArray();
+    for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+      const auto type = net.type_of(cell);
+      const auto kind = masters[type].kind;
+      if (kind != Master::Kind::gate && kind != Master::Kind::flop && kind != Master::Kind::latch) {
+        continue;
+      }
+      const auto& master = net.types().type(type);
+      w.StartObject();
+      w.Key("instance");
+      const auto name = bound.name(cell);
+      w.String(name.data(), name.size());
+      w.Key("cell");
+      w.String(master.name.c_str());
+      w.Key("kind");
+      w.String(kind == Master::Kind::gate ? "gate" : kind == Master::Kind::flop ? "flop" : "latch");
+      const auto context = bound.cell_context[cell];
+      if (binding.regions.contains(context)) {
+        write_region(w, context);
+      }
+      w.Key("inputs");
+      w.StartArray();
+      for (uint32_t local = 0; local < master.pin_count; ++local) {
+        const auto pin = net.pin(cell, local);
+        if (net.pin_type(pin).direction != fast::Direction::input) {
+          continue;
+        }
+        w.StartObject();
+        w.Key("pin");
+        w.String(label(pin).c_str());
+        if (const auto d = driver(pin); d != no_index) {
+          w.Key("driver");
+          w.String(label(d).c_str());
+        } else if (const auto literal = constants.find(pin); literal != constants.end()) {
+          w.Key("constant");
+          w.Bool(literal->second);
+        }
+        if (const auto first = binding.first.find(pin); first != binding.first.end()) {
+          auto id = first->second;
+          w.Key("region_outputs");
+          w.StartArray();
+          while (id != no_index && id != fast::Region_binding::ambiguous) {
+            const auto& output = binding.outputs.at(id);
+            w.StartObject();
+            write_region(w, output.context);
+            w.Key("port");
+            w.String(output.port.c_str());
+            w.Key("bit");
+            w.Int(output.bit);
+            w.EndObject();
+            id = output.next;
+          }
+          w.EndArray();
+          if (id == fast::Region_binding::ambiguous) {
+            w.Key("ambiguous");
+            w.Bool(true);
+          }
+        }
+        w.EndObject();
+      }
+      w.EndArray();
+      w.EndObject();
+    }
+    w.EndArray();
+  }
   std::string source(uint32_t pin) const {
     const auto& node = bound.cell_node[net.cell_of(pin)];
     if (node.is_invalid()) {
@@ -409,8 +488,9 @@ class Census {
   }
 
 public:
-  Census(const fast::Bound_graph& graph, const std::vector<Master>& roles, const absl::flat_hash_map<uint32_t, bool>& literals)
-      : bound(graph), net(*bound.netlist), masters(roles), constants(literals) {
+  Census(const fast::Bound_graph& graph, const std::vector<Master>& roles, const absl::flat_hash_map<uint32_t, bool>& literals,
+         const fast::Region_binding& regions)
+      : bound(graph), net(*bound.netlist), binding(regions), masters(roles), constants(literals) {
     for (const auto& port : net.ports()) {
       ports.emplace(port.cell, port.name);
     }
@@ -479,6 +559,7 @@ public:
     w.EndObject();
     w.Key("flop_clock_pins");
     w.Uint(flops);
+    write_state(w);
     w.Key("unresolved_clock_pins");
     w.Uint(unresolved);
     uint32_t constant = 0;
@@ -708,7 +789,8 @@ std::string clock_census(hhds::Graph& top, const std::string& text) {
   const auto types = fast::Cell_types::build(libs, names);
   const auto roles = classify(types, lib, clocks);
   absl::flat_hash_map<uint32_t, bool> constants;
-  const auto graph = fast::bind_hier(top, types, &constants);
+  fast::Region_binding regions;
+  const auto graph = fast::bind_hier(top, types, &constants, nullptr, &regions);
   size_t gate_masters = 0, dont_use = 0;
   for (const auto& [name, structure] : clocks) {
     if (!structure.gate_style.empty()) {
@@ -717,6 +799,6 @@ std::string clock_census(hhds::Graph& top, const std::string& text) {
     }
   }
   const auto usable = gate_masters > dont_use ? liberty::scan_icg_cells_text(text) : std::vector<liberty::Icg_cell>{};
-  return Census(graph, roles, constants).json(top.get_name(), gate_masters, dont_use, usable);
+  return Census(graph, roles, constants, regions).json(top.get_name(), gate_masters, dont_use, usable);
 }
 }  // namespace livehd::pcrs

@@ -105,7 +105,7 @@ for repeat in range(3):
     for mode, trial in trials.items():
         assert trial["physical_hit"] == bool(repeat)
         if repeat:
-            for key in ("gate_members", "control_origin", "replacement_controls", "setup_ps", "hold_ps", "reject"):
+            for key in ("gate_members", "control_origin", "mapped_state", "replacement_controls", "setup_ps", "hold_ps", "reject"):
                 assert cold[mode][key] == trial[key]
             assert cold[mode]["sha256"]["route/routed.def"] == trial["sha256"]["route/routed.def"]
     if not repeat:
@@ -133,6 +133,26 @@ except ValueError as error:
     assert "wrong clock branch" in str(error), error
 else:
     raise AssertionError("accepted swapped clock sinks")
+
+# Keep every sink name and physical connection intact but attach a
+# different producer occurrence to one clock crossing.
+structure = read(folder / "keep/pcrs_clock_structure.json")
+crossings = [
+    item
+    for row in structure["mapped_state"]
+    if row["kind"] == "flop"
+    for item in row["inputs"]
+    if item["pin"].endswith(":CLK") and item.get("region_outputs")
+]
+assert crossings
+crossings[0]["region_outputs"][-1]["occurrence"] += "other."
+(bad / "pcrs_clock_structure.json").write_text(json.dumps(structure))
+try:
+    driver["audit_bank"](bad, qor, {}, True)
+except ValueError as error:
+    assert "wrong mapped region" in str(error), error
+else:
+    raise AssertionError("accepted a clock from a different mapped region occurrence")
 for entry in qor["bsyn"]["clock_controls"]:
     if entry["pin"] != trials["keep"]["control"]:
         entry["selected"]["checks_complete"] = False

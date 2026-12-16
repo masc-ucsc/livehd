@@ -402,6 +402,66 @@ def audit_checks(audit, trial):
     return arrivals, gates, pins
 
 
+def bind_mapped_state(structure, trial, pins):
+    """Join placed sinks to mapped clock and data pins, retaining the port bit at every region crossing."""
+    cells, outputs = {}, {}
+    for row in structure["mapped_state"]:
+        name = row["instance"]
+        require(name and name not in cells, f"duplicate mapped state {name}")
+        inputs = {}
+        for item in row["inputs"]:
+            pin = item["pin"]
+            require(pin.rpartition(":")[0] == name and pin not in inputs, f"invalid mapped pin {pin}")
+            require(not item.get("ambiguous"), f"ambiguous mapped region output at {pin}")
+            for port in item.get("region_outputs", []):
+                key = (port["region"], port["occurrence"], port["port"], port["bit"])
+                require(key[0] and key[2] and key[3] >= 0, f"invalid mapped region output at {pin}")
+                driver = item.get("driver", item.get("constant"))
+                require(driver is not None and outputs.setdefault(key, driver) == driver, f"conflicting mapped drivers at {pin}")
+            inputs[pin] = item
+        cells[name] = {**row, "inputs": inputs}
+
+    donors = {control.rpartition(":")[0] for control in trial["control_origin"].values()}
+    require(cells.keys() == pins.keys() | donors, "incomplete mapped state coverage")
+    branches = {bit: trial["control_origin"][pin] for pin, bits in trial["gate_members"].items() for bit in bits}
+    expected, sinks_seen = {}, set(pins.values())
+    for function in structure["gating_functions"]:
+        for output, sinks in function["flop_pins_by_gate"].items():
+            for sink in sinks:
+                require(sink in sinks_seen and sink not in expected, f"invalid mapped sink {sink}")
+                expected[sink] = output
+    for bit, clock in pins.items():
+        row = cells[bit]
+        inputs = row["inputs"]
+        require(row["kind"] == "flop" and clock in inputs and bit + ":D" in inputs, f"missing mapped clock or data at {bit}")
+        data = inputs[bit + ":D"]
+        require(data.get("driver") or "constant" in data, f"missing mapped data driver at {bit}")
+        source = inputs[clock].get("driver")
+        require(source, f"missing mapped clock driver at {bit}")
+        donor = branches.get(bit)
+        output = expected.get(clock)
+        require(bool(output) == bool(donor), f"wrong mapped clock at {bit}")
+        if donor:
+            name = donor.rpartition(":")[0]
+            gate = cells[name]
+            require(gate["kind"] == "gate" and donor in gate["inputs"], f"missing mapped control {donor}")
+            require(gate["inputs"][donor].get("driver"), f"missing mapped enable driver at {donor}")
+            require(output.rpartition(":")[0] == name, f"wrong mapped donor at {bit}")
+            # With a direct ICG connection the innermost output must
+            # belong to that exact occurrence. A buffer can be in a
+            # different region, in which case the census traces through it.
+            if source == output and "region" in gate:
+                producer = (gate["region"], gate["occurrence"])
+                consumer = (row.get("region"), row.get("occurrence"))
+                ports = inputs[clock].get("region_outputs", [])
+                if producer != consumer or ports:
+                    require(ports and (ports[-1]["region"], ports[-1]["occurrence"]) == producer, f"wrong mapped region at {bit}")
+        if source.rpartition(":")[0] in donors:
+            require(source == output, f"wrong mapped gate output at {bit}")
+        row.update(clock_pin=clock, mapped_control=donor)
+    trial["mapped_state"] = cells
+
+
 def audit_bank(folder, qor, trial, allow_copies=False):
     """Match a single D per CLK. Never compare extrema of different endpoint sets."""
     route = folder / "route"
@@ -462,6 +522,7 @@ def audit_bank(folder, qor, trial, allow_copies=False):
         require(loads and gates.isdisjoint(loads), "late input did not move to data")
     trial["gate_members"] = members
     trial["control_origin"] = origins
+    bind_mapped_state(structure, trial, pins)
     path = (route / "worst_path.txt").read_text().strip().split(" -> ")
     require(len(path) >= 2 and path[0] and path[-1], "missing limiting path")
     require(worst["endpoint"] == path[-1], "inconsistent limiting endpoint")
@@ -516,10 +577,10 @@ def bind_controls(qor, trial, path):
         require(mapped["selected"]["checks_complete"], "incomplete BSYN control checks")
 
 
-def preview_bank(qor, trial):
+def preview_bank(qor, trial, structure):
     """Resolve projected gate pins to BSYN donors through the physical clock chains."""
     require(qor["kind"] == "clock_preview", "expected provisional PCRS timing")
-    arrivals, gates, _ = audit_checks(qor["clock_audit"], trial)
+    arrivals, gates, pins = audit_checks(qor["clock_audit"], trial)
     worst = qor["setup_summary"]["worst_setup"]
     path = [point["pin"] for point in worst["path"]]
     require(len(path) >= 2 and path[-1] == worst["endpoint"] and worst["slack_ps"] == trial["setup_ps"], "missing preview path")
@@ -536,6 +597,7 @@ def preview_bank(qor, trial):
             members[branch[0]].append(bit)
     require(all(members.values()), "empty predicted branch")
     trial.update(control_origin=origins, gate_members={pin: sorted(bits) for pin, bits in members.items()})
+    bind_mapped_state(structure, trial, pins)
     bind_controls(qor, trial, path)
     return arrivals
 
@@ -863,8 +925,9 @@ class Search:
             if self.planning:
                 settings["synth.clock.preview"] = "true"
                 result = self.call(folder, "synth", "synth", self.source, "--top", self.args.top, *flags(settings), "--stats")
-                arrivals = preview_bank(result["qor"], trial)
                 work = self.root / "work" / folder.name / "synth/clock_preview/synth/place"
+                shutil.copy2(work.parent / "pcrs_clock_structure.json", folder)
+                arrivals = preview_bank(result["qor"], trial, read(folder / "pcrs_clock_structure.json"))
                 for name in ("preview.def", "pcrs_clock.json"):
                     shutil.copy2(work / name, folder)
                 trial["frame_sha256"] = digest(folder / "preview.def")

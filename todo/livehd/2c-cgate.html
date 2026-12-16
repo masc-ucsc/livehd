@@ -1567,6 +1567,53 @@ six independently proved descendants of Rob. Of 1,088 Backend files,
 <code>dt_352x1</code> proof passed, but generation changed read ports
 from Clock to U1. Regenerate it in the parent context before installing.</p>
 
+<h3 id="bit-frames">F and G — Bit choices at fixed locations, 2026-12-16</h3>
+<p>Reusing the ports and flop locations of each 7% keep trial gave 23 complete
+routes from 24 attempts. The ungated 16-bit pair after global clock planning
+exceeded pin capacity in one global routing cell at 150%. The other three
+ungated designs exceeded the arrival limit. All 23 completed routes passed
+unbounded sequential proof, independent DEF checks and the activity test.
+All four searches selected full optional bypass with the mandatory advance
+still in effect. The early 12-bit pair changed two members of its six-bit
+subset when placement was free. The other seven word and bit subsets
+retained their members. Both warm runs repeated the decisions and hashes.</p>
+<p>At 3 ns with two 16-bit words and early clocks, setup rose from 393.13 ps
+to 470.08 ps with eight bits bypassed. Hold was 11.66 ps and the clock shift
+was 195.24 ps of 210 ps allowed. Full optional bypass reached 1,638.90 ps
+setup with 28.42 ps hold. With free placement, that alternative missed the
+10 ps hold reserve at 9.10 ps and the eight-bit alternative won. See
+<code>repros/2c-cgate/split_bits/fixed1/</code> for the measurements.</p>
+
+<h3 id="mapped-state">A and G — From a mapped output to the physical sink, 2026-12-16</h3>
+<p>The <a href="../../pass/timing/bind_graph.cpp">timing binder</a> now
+records the actual region occurrence, output port and bit traversed from
+each input on request. The <a href="../../pass/place/pcrs/clock_census.cpp">mapped
+clock report</a> includes ungated state and the clock, data and enable drivers.
+The <a href="../../lhd/clock_fallback.py">fallback</a> joins each predicted
+and routed branch to its mapped control. A conflicting driver, ambiguous
+alias or wrong producer occurrence rejects the trial. A shared-driver test
+distinguishes two outputs on each of two instances. A negative routed test
+changes only the producing occurrence.</p>
+<p>Across 20 full routes the trace covered 560 flops and 28 mapped gates.
+All 448 gated clock sinks crossed a region output. The 112 ungated sinks
+and all D drivers were local or primary inputs. The routed DEF hashes,
+timing and activity matched the previous build. Five previews led to three
+routes with unchanged mappings. In a separate two-instance design the same
+local source node fed both banks. Restoring bits 0 and 3 of either occurrence
+left 14 sinks on one mapped gate, split over two physical gates. Changing
+occurrence or inverting the validity predicate invalidated both proof and
+physical reuse. Two warm repeats retained each mapping. See
+<code>repros/2c-cgate/region_binding/README.md</code>. This checks named
+single-stage banks. It does not establish source identity after arbitrary
+retiming or merging of unnamed state.</p>
+<p>All seven focused tests passed. The optimized
+<code>bazel test -c opt --config=all //...</code> run passed all 4,548 tests
+in 307.8 s, 4,196 executed and 352 cached. Six tests exceeded 30 s
+with concurrent solver work. The fixed-flop comparison took 32.4 s
+in the suite and 16.1 s on an uncached focused repeat. See
+<code>repros/2c-cgate/all47.log</code> and
+<code>repros/2c-cgate/region_binding/fixed_runtime.log</code>.</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,

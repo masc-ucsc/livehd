@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "clock_census.hpp"
 
+#include "attrs.hpp"
 #include "gtest/gtest.h"
 #include "hhds/attrs/name.hpp"
 #include "hhds/attrs/srcid.hpp"
@@ -69,6 +70,54 @@ struct Fixture {
   }
   std::string analyze() { return livehd::pcrs::clock_census(*top, cells); }
 };
+
+TEST(ClockCensus, SharedDriverKeepsEachRegionOccurrenceAndOutput) {
+  Fixture f;
+  auto io = f.lib.create_io("predicate");
+  io->add_input("x", 1);
+  io->add_output("power", 2);
+  io->add_output("hold", 3);
+  for (auto port : {"x", "power", "hold"}) {
+    io->set_bits(port, 1);
+  }
+  auto graph = io->create_graph();
+  graph->get_input_node().attr(livehd::attrs::synth_region).set("logic");
+  auto x = graph->get_input_pin("x");
+  gu::set_bits(x, 1);
+  x.connect_sink(graph->get_output_pin("power"));
+  x.connect_sink(graph->get_output_pin("hold"));
+  graph->commit();
+  for (auto side : {"left", "right"}) {
+    auto region = f.cell("predicate", side);
+    f.top->get_input_pin("en").connect_sink(region.create_sink_pin("x"));
+    auto clk = f.gate(side == std::string_view("left") ? "a" : "b", f.top->get_input_pin("clk"), region.create_driver_pin("power"));
+    auto ff = f.cell("FF", std::string(side) + "_q");
+    clk.connect_sink(ff.create_sink_pin("C"));
+    region.create_driver_pin("hold").connect_sink(ff.create_sink_pin("D"));
+  }
+  rapidjson::Document report;
+  report.Parse(f.analyze().c_str());
+  ASSERT_FALSE(report.HasParseError());
+  std::map<std::string, std::string> aliases;
+  for (const auto& cell : report["mapped_state"].GetArray()) {
+    for (const auto& pin : cell["inputs"].GetArray()) {
+      if (!pin.HasMember("region_outputs")) {
+        continue;
+      }
+      ASSERT_EQ(pin["region_outputs"].Size(), 1u);
+      const auto& output = pin["region_outputs"][0];
+      EXPECT_STREQ(pin["driver"].GetString(), "en");
+      EXPECT_STREQ(output["region"].GetString(), "logic");
+      EXPECT_EQ(output["bit"].GetInt(), 0);
+      aliases.emplace(pin["pin"].GetString(), std::string(output["occurrence"].GetString()) + output["port"].GetString());
+    }
+  }
+  EXPECT_EQ(aliases.size(), 4u);
+  EXPECT_EQ(aliases["a:E"], "left.power");
+  EXPECT_EQ(aliases["b:E"], "right.power");
+  EXPECT_EQ(aliases["left_q:D"], "left.hold");
+  EXPECT_EQ(aliases["right_q:D"], "right.hold");
+}
 
 TEST(ClockCensus, DiscreteGateTracesThroughSharedClockForkToLatchedEnable) {
   Fixture f;
