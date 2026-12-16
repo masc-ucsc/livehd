@@ -461,7 +461,11 @@ TEST(ColorSynth, AWordWithAResetBitIsData) {
     n.input("b", 8);
     n.outputs(3);
     const auto word = n.chain(n.in("a"), n.in("b"), 12);
-    const auto bit = n.op2(Ntype_op::SRA, 1, word, n.konst(2));
+    const auto bit = n.node(Ntype_op::SRA, 1,
+                            {
+                                {"a",       word},
+                                {"b", n.konst(2)}
+    });
     const auto q0 = n.node(Ntype_op::Flop, 8,
                            {
                                {"din", n.xor2(word, n.in("a"))}
