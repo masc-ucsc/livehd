@@ -59,6 +59,19 @@ produces optional gates, LEC must first prove that bypassing them on arbitrary
 cycles is safe. Every mapped candidate needs a full, unbounded sequential proof
 against that reference with models generated from the same Liberty.
 
+For separate setup and hold views, pass a comma-separated list with
+`--set synth.liberty=fast.lib,logic.lib,gate.lib`. The normal synthesis
+resolver combines files for one operating condition and chooses the
+mapping library for the proof models. In the PCRS preview and routed
+audit, setup needs rise and fall slacks at every active corner. Hold
+needs both transitions at the fastest corner. Both checks use the same
+capture edge. A missing transition or a change in the ordered corners
+disqualifies the comparison. In `selection.json`, `timing_corners` lists
+the active views in timer order, with the mapping view first and hold
+last. The same file serves both roles for a single corner. The trial's
+`corner_files` records the paths. Merged and slimmed files are compared
+by SHA-256 across workdirs.
+
 The first design keeps all enables. When a BSYN gate control ends the worst
 routed setup path, the search tries bypassing the optional condition if present.
 With independent controls, the `local` trial first tries bypassing only the

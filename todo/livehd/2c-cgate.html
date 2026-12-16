@@ -29,7 +29,8 @@ The <a href="#control-recheck">priority comparison</a> closed setup
 on all 16 balanced routes. Direct BSYN search beat feedback under equal
 budgets. The <a href="#gate-arrival">arrival limits</a> and
 <a href="#tree-audit">clock-tree checks</a> also apply when the search
-leaves only one gate.</p>
+leaves only one gate. The <a href="#two-corners">two-corner check</a>
+adds a synthetic faster timing view to the nominal library.</p>
 <p>Open work includes <a href="#decode-migration">generated Pyrope and RTL proofs</a>
 before tightening the signed literal diagnostic, source identity through
 <a href="#mapped-state">merged or retimed state</a>, and qualification
@@ -1917,6 +1918,50 @@ The 85-definition comparison against previous Pyrope used the candidate
 package. It does not establish equivalence to RTL. See
 <code>repros/2c-cgate/fill/hoist/ind_whole2.log</code> and
 <code>mini_pkg1.verify1</code>.</p>
+
+<h3 id="two-corners">B, F and G — Separate setup and hold corners, 2026-12-16</h3>
+<p>The <a href="../../lhd/clock_fallback.py">fallback driver</a> originally
+passed a library list to model generation as one filename. Resolving
+that list exposed another failure. The driver required hold slack at
+a corner where the timer evaluates only setup. It now checks both
+transitions of setup at each active corner and hold at the fastest
+one. The BSYN report and physical audit must agree on the libraries.
+The proof uses the mapping library even when the fastest file comes
+first. Merged views are compared by content across workdirs.</p>
+<p>The <a href="../../lhd/tests/clock_corners.py">eight-bit bank</a>
+used a split nominal Sky130 HD view and a synthetic fast view.
+Scaling only the cell delay tables exercises the interface. It does
+not qualify a second characterized process corner. All 30 routes
+following 60 previews proved fully without trust, passed route checks
+and had no RC cuts or estimates. Fifteen physical hits reproduced
+the original DEF and timing. A fast-view change forced physical misses.
+Unchanged functional proofs could still be reused.</p>
+<p>At 95% of nominal cell delay the kept gate failed setup at
+−95.31 ps. Bypassing validity preserved the advance hold and gave
+987.39 ps setup and 18.79 ps hold. The 10 ps reserve accepted it.
+With a 22 ps reserve, 90% delay passed at 33.91 ps hold. Changing
+back to 95% rejected both bypass candidates. The ungated clock moved
+114.23 ps against a 100 ps limit. Both failed searches kept the previous
+selection for its original library. See
+<code>repros/2c-cgate/multi_corner/README.md</code> and <code>comparison.csv</code>.</p>
+<p>The new test passed in 14.4 s in fastbuild and 5.4 s optimized.
+All 20 focused optimized tests passed. An audit replay covered
+3,641 routes and 704 previews with unchanged slacks. See
+<code>multi_corner/fast1.log</code>, <code>focused1.log</code> and <code>replay1.log</code>.</p>
+
+<h3 id="control-generation">Regenerating the Backend CtrlBlock subtree, 2026-12-16</h3>
+<p>All 90 units regenerated in 117.34 s with peak sampled memory of
+16,513 MiB. Three files changed. CtrlBlock adds 312 typed fills and
+flattens one trace output expression. RenameBuffer and Rob add 30
+and 98,818 fills respectively. They match their earlier standalone
+generations byte for byte. The old-source compile exceeded 18 GiB with
+both four and two workers. It finished at 18,669 MiB with a 19.5 GiB
+process guard. All 80 definitions matched the previous Pyrope with
+zero trust and no cache hits in 30.75 s. These files stay in scratch
+pending RTL proof. The separate Mini16 package reached 76 of 78
+definitions against RTL before exhausting its budget on DecodeStage
+and CtrlBlock. See <code>repros/2c-cgate/fill/hoist/xs/README.md</code>,
+<code>xs/ctrl7.review</code> and <code>mini_pkg1.proof2</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

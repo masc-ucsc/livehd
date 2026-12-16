@@ -248,6 +248,12 @@ def verify_clock_tree(tree, audit, nets):
             buffers.append(name)
         paths.setdefault(source, {})[pin["pin"]] = buffers
 
+    def connect(parents, parent, children, allowed):
+        for child in children:
+            require(child in allowed, f"unexpected PCRS child {child} at {parent}")
+            require(child not in parents, f"duplicate PCRS child {child}")
+            parents[child] = parent
+
     for net in tree["networks"]:
         source = net["source_instance"] + ":" + net["source_pin"]
         # PCRS source_net is a pre-route label. DEF can renumber the net,
@@ -259,20 +265,14 @@ def verify_clock_tree(tree, audit, nets):
         require(len(branches) == len(net["branches"]), f"duplicate PCRS branch at {source}")
         parents = {}
 
-        def connect(parent, children, leaves):
-            for child in children:
-                require(child in (sinks if leaves else branches), f"unexpected PCRS child {child} at {parent}")
-                require(child not in parents, f"duplicate PCRS child {child}")
-                parents[child] = parent
-
         require(("root_buffer" in net) != ("root_buffers" in net), f"ambiguous PCRS roots at {source}")
         roots = [net["root_buffer"]] if net.get("root_buffer") else net.get("root_buffers", [])
-        connect(source, roots, False)
-        connect(source, net["retained_sinks"], True)
-        connect(source, net.get("gate_leaf_sinks", []), True)
+        connect(parents, source, roots, branches)
+        connect(parents, source, net["retained_sinks"], sinks)
+        connect(parents, source, net.get("gate_leaf_sinks", []), sinks)
         for branch in net["branches"]:
-            connect(branch["instance"], branch["children"], branch["leaf"])
-            connect(branch["instance"], branch.get("direct_sinks", []), True)
+            connect(parents, branch["instance"], branch["children"], sinks if branch["leaf"] else branches)
+            connect(parents, branch["instance"], branch.get("direct_sinks", []), sinks)
         used = set()
         for sink, buffers in sinks.items():
             child = sink
@@ -366,6 +366,13 @@ def group_bits(trial, control):
     return sorted(bit for pin, bits in trial["gate_members"].items() if trial["control_origin"][pin] == control for bit in bits)
 
 
+def corner_id(name):
+    # Each command has a private workdir. Match merged and slimmed
+    # Liberty artifacts there by content, independent of the trial path.
+    path = Path(name)
+    return "sha256:" + digest(path) if path.parent.name == "liberty" else name
+
+
 def audit_checks(audit, trial):
     """Use the same propagated clock and endpoint coverage checks before and after routing."""
     require(audit["schema_version"] == 1 and audit["hold_computed"], "incomplete hold analysis")
@@ -400,10 +407,11 @@ def audit_checks(audit, trial):
         name = pin["pin"]
         instance, _sep, port = name.rpartition(":")
         require(instance and not pin["violations"], f"invalid pin {name}")
-        names = {c["name"] for c in pin["corners"]}
+        names = [c["name"] for c in pin["corners"]]
         if corners is None:
-            corners = names
-        require(names and names == corners and len(names) == len(pin["corners"]), f"incomplete corners at {name}")
+            corners = {name: corner_id(name) for name in names}
+            require(len(set(corners.values())) == len(names), f"duplicate timing corner at {name}")
+        require(names and names == list(corners), f"incomplete corners at {name}")
         if pin["clock_pin"]:
             require(pin["propagated"] and pin["clock"] == domain["clock"], f"unpropagated clock {name}")
             if pin["gate"]:
@@ -427,9 +435,9 @@ def audit_checks(audit, trial):
                     for edge in ("early_ps", "late_ps"):
                         value = finite(wave[edge])
                         if pin["gate"]:
-                            gate_clocks[instance].setdefault(c["name"], {})[phase + "_" + edge] = value
+                            gate_clocks[instance].setdefault(corners[c["name"]], {})[phase + "_" + edge] = value
                         else:
-                            arrivals[name, c["name"], phase, edge] = value
+                            arrivals[name, corners[c["name"]], phase, edge] = value
                 require(checked, f"missing pulse check {name}")
         elif not pin["fixed"]:
             require(pin["complete"], f"incomplete input {name}")
@@ -438,13 +446,19 @@ def audit_checks(audit, trial):
             else:
                 require(port == "D" and instance not in data, f"expected one D input at {name}")
                 data.add(instance)
+            # The PCRS ranker evaluates setup in every corner and hold in
+            # the last one. Never infer the active set from surviving fields.
+            require(pin["setup_edges"] == pin["hold_edges"] and pin["setup_edges"] in (1, 2), f"changed capture edge at {name}")
             for check in ("setup", "hold"):
-                slacks = [finite(c[f"{check}_{edge}_ps"]) for c in pin["corners"] for edge in ("rise", "fall")]
+                active = pin["corners"] if check == "setup" else pin["corners"][-1:]
+                slacks = [finite(c.get(f"{check}_{edge}_ps")) for c in active for edge in ("rise", "fall")]
                 require(math.isclose(min(slacks), finite(pin[check + "_ps"]), rel_tol=1e-12), f"inconsistent {check} at {name}")
                 require(min(slacks) >= (setup if check == "setup" else hold) - 1e-9, f"unaccounted {check} at {name}")
     require(pulse_checks == audit["pulse_checks"] and clocks and clocks == data, "incomplete register coverage")
     require({name.rpartition(":")[0] for name in gates} == gate_clocks.keys(), "unmatched gate clock")
     trial.update(
+        corner_files=list(corners),
+        timing_corners=list(corners.values()),
         gate_arrivals=gate_clocks,
         clock_drivers=drivers,
         setup_ps=setup,
@@ -633,7 +647,11 @@ def bind_controls(qor, trial, path):
     )
     for donor in controls:
         (mapped,) = [entry for entry in qor["bsyn"]["clock_controls"] if entry["pin"] == donor]
-        require(mapped["selected"]["checks_complete"], "incomplete BSYN control checks")
+        selected = mapped["selected"]
+        require(selected["checks_complete"], "incomplete BSYN control checks")
+        corners = trial["corner_files"]
+        require(selected["setup_corner"] == corners[0], f"changed BSYN setup corner at {donor}")
+        require(selected["hold_corner"] == corners[-1], f"changed BSYN hold corner at {donor}")
 
 
 def preview_bank(qor, trial, structure):
@@ -828,7 +846,12 @@ class Search:
         self.fraction = finite(float(self.settings["synth.clock.tree.skew_period_fraction"]))
         require(0 <= self.fraction <= 1 and finite(self.args.hold_ps) >= 0, "invalid clock bound")
         self.report.update(settings=self.settings, common=self.common, try_far_leaf=self.args.far_leaf, feedback=self.args.feedback)
-        self.call(self.run, "models", "pass", "liberty", "gensim", self.settings["synth.liberty"], "--emit-dir", "lg:models")
+        # Resolve the same mapping corner as synthesis, including lists in
+        # which the fastest view comes first.
+        library = "synth.liberty=" + self.settings["synth.liberty"]
+        models = self.call(self.run, "models", "pass", "liberty", "gensim", "--set", library, "--emit-dir", "lg:models")
+        (model,) = models["inputs"]
+        self.report["model_corner"] = corner_id(model)
         for mode in ("off", "keep"):
             self.call(
                 self.run,
@@ -930,6 +953,11 @@ class Search:
         require(proc.returncode == 0 and data["status"] == "pass", f"{label} failed, see {result}")
         return data
 
+    def check_corners(self, trial):
+        names = trial["timing_corners"]
+        require(names[0] == self.report["model_corner"], "timing and proof libraries disagree")
+        require(names == self.report.setdefault("timing_corners", names), "changed timing corners")
+
     def attempt(self, mode, late=None, leaf=None, extra_copies=False, reprice=False):
         label = mode + "_copies" if extra_copies else mode
         if reprice:
@@ -987,6 +1015,7 @@ class Search:
                 work = self.root / "work" / folder.name / "synth/clock_preview/synth/place"
                 shutil.copy2(work.parent / "pcrs_clock_structure.json", folder)
                 arrivals = preview_bank(result["qor"], trial, read(folder / "pcrs_clock_structure.json"))
+                self.check_corners(trial)
                 for name in ("preview.def", "pcrs_clock.json"):
                     shutil.copy2(work / name, folder)
                 trial["frame_sha256"] = digest(folder / "preview.def")
@@ -1042,6 +1071,7 @@ class Search:
             partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
             trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
             arrivals = audit_bank(folder, result["qor"], trial, allow_copies=True)
+            self.check_corners(trial)
             if self.fixed:
                 require(trial["clock_drivers"].keys() == self.fixed, "changed fixed flop membership")
                 shutil.copy2(work / "place/out.def", folder / "placed.def")

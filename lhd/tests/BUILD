@@ -1955,6 +1955,17 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_corners",
+    size = "small",
+    srcs = ["clock_corners.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_parent_bits",
     size = "small",
     srcs = ["clock_parent_bits.py"],
