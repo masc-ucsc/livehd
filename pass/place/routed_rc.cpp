@@ -29,6 +29,18 @@ bool on(const Point& p, const Segment& s) {
   return layer == s.layer && (s.horizontal ? y : x) == s.cross && (s.horizontal ? x : y) >= s.lo && (s.horizontal ? x : y) <= s.hi;
 }
 Point at(const Segment& s, int64_t along) { return {s.layer, s.horizontal ? along : s.cross, s.horizontal ? s.cross : along}; }
+// An integer DBU landing strictly inside the pin, even if both wire ends are outside it.
+std::optional<int64_t> landing(bool horizontal, int64_t cross, int64_t lo, int64_t hi, const ph::Rect& r) {
+  if (cross <= (horizontal ? r.yl : r.xl) || cross >= (horizontal ? r.yh : r.xh)) {
+    return std::nullopt;
+  }
+  lo = std::max(lo, static_cast<int64_t>(std::floor(horizontal ? r.xl : r.yl)) + 1);
+  hi = std::min(hi, static_cast<int64_t>(std::ceil(horizontal ? r.xh : r.yh)) - 1);
+  if (lo > hi) {
+    return std::nullopt;
+  }
+  return (lo + hi) / 2;
+}
 ph::Rect metal(const Segment& s) {
   return s.horizontal ? ph::Rect{double(s.lo), s.cross - s.width / 2, double(s.hi), s.cross + s.width / 2}
                       : ph::Rect{s.cross - s.width / 2, double(s.lo), s.cross + s.width / 2, double(s.hi)};
@@ -247,6 +259,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     }
   }
   std::set<std::string> labels;
+  std::vector<std::pair<Point, ph::Rect>> terminals;
   for (const auto& p : pins) {
     const auto e = endpoints.find(p.pin);
     if (e == endpoints.end() || !labels.insert(p.pin).second) {
@@ -254,7 +267,12 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     }
     bool contains = false;
     for (const auto& r : endpoint_rects(tech, fp, *components, *e->second, p.layer)) {
-      contains |= p.x > r.xl && p.x < r.xh && p.y > r.yl && p.y < r.yh;
+      if (p.x > r.xl && p.x < r.xh && p.y > r.yl && p.y < r.yh) {
+        contains = true;
+        if (e->second->instance == "PIN") {
+          terminals.emplace_back(Point{p.layer, p.x, p.y}, r);
+        }
+      }
     }
     if (!contains) {
       throw std::invalid_argument("routed RC access is outside its physical pin");
@@ -424,6 +442,36 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   }
   for (const auto& p : pins) {
     points.emplace(Point{p.layer, p.x, p.y}, 0);
+  }
+  // A DEF terminal can span several tracks. Split a crossing wire at
+  // its contact with the same rectangle as the router's access. This
+  // preserves the resistance on both sides of an interior contact.
+  std::vector<std::pair<Point, Point>> terminal_contacts;
+  for (const auto& [access, rect] : terminals) {
+    bool landed = false;
+    for (const auto& s : merged) {
+      if (on(access, s)) {
+        landed = true;
+      } else if (s.layer == std::get<0>(access)) {
+        if (auto tap = landing(s.horizontal, s.cross, s.lo, s.hi, rect)) {
+          terminal_contacts.emplace_back(access, at(s, *tap));
+          points.emplace(terminal_contacts.back().second, 0);
+        }
+      }
+    }
+    for (const auto& via : vias) {
+      for (const auto* tap : {&via.a, &via.b}) {
+        const auto& [layer, x, y] = *tap;
+        if (*tap == access) {
+          landed = true;
+        } else if (layer == std::get<0>(access) && x > rect.xl && x < rect.xh && y > rect.yl && y < rect.yh) {
+          terminal_contacts.emplace_back(access, *tap);
+        }
+      }
+    }
+    if (!landed) {
+      throw std::invalid_argument("routed RC terminal access is off the routed metal");
+    }
   }
   for (size_t i = 0; i < merged.size(); ++i) {
     for (size_t j = 0; j < i; ++j) {
@@ -607,6 +655,15 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   for (const auto& e : out.edges) {
     parts -= forest.merge(e.from, e.to) ? 1 : 0;
   }
+  // Treat a single terminal shape as one electrical node. Only bridge
+  // distinct trees on that layer, never a gap between terminal shapes.
+  for (const auto& [access, tap] : terminal_contacts) {
+    const auto id = points.at(access), other = points.at(tap);
+    if (forest.merge(id, other)) {
+      out.edges.push_back({id, other, 0});
+      --parts;
+    }
+  }
   if (parts > 1) {
     for (const auto& pin : pins) {
       const auto& endpoint = *endpoints.at(pin.pin);
@@ -761,16 +818,8 @@ std::vector<Route_rc_pin> derive_route_pins(const ph::Technology& tech, const ph
           const bool h = s.y0 == s.y1;
           const auto lo = h ? std::min(s.x0, s.x1) : std::min(s.y0, s.y1);
           const auto hi = h ? std::max(s.x0, s.x1) : std::max(s.y0, s.y1);
-          const auto rlo = static_cast<int64_t>(std::floor(h ? r.xl : r.yl)) + 1;
-          const auto rhi = static_cast<int64_t>(std::ceil(h ? r.xh : r.yh)) - 1;
-          const auto from = std::max(lo, rlo), to = std::min(hi, rhi);
-          if (from > to) {
-            continue;
-          }
-          const auto along = (from + to) / 2;
-          const auto x = h ? along : s.x0, y = h ? s.y0 : along;
-          if (inside(x, y)) {
-            found = Route_rc_pin{label, layer, x, y};
+          if (auto along = landing(h, h ? s.y0 : s.x0, lo, hi, r)) {
+            found = Route_rc_pin{label, layer, h ? *along : s.x0, h ? s.y0 : *along};
           }
         }
       }

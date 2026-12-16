@@ -181,6 +181,23 @@ assert inverted["keep"]["control"].endswith(":GATE")
 assert inverted["short"]["late_loads"] == inverted["short"]["data"]
 assert inverted["short"]["worst_path"][-1].endswith(":D")
 
+# Reuse placement across a polarity edit. Two output terminals now span
+# separate wire tracks. Their stubs must survive final RC extraction.
+write(required)
+edited = compare("short", "--set", "synth.backsynth.replay=off")
+generation = selected.resolve().parent
+for mode, trial in edited.items():
+    result = json.loads((generation / mode / "synth.json").read_text())
+    assert "pass.place.seed" in result["recipe"] and not trial["physical_hit"]
+    assert not trial["estimated_nets"] and trial["sha256"]["route/routed.def"] != inverted[mode]["sha256"]["route/routed.def"]
+    proof = json.loads((generation / mode / "proof.json").read_text())
+    assert "cache:0" in proof["recipe"][-1]
+repeated = compare("short", "--set", "synth.backsynth.replay=off")
+for mode, trial in repeated.items():
+    assert trial["physical_hit"] and trial["sha256"]["route/routed.def"] == edited[mode]["sha256"]["route/routed.def"]
+    proof = json.loads((selected.resolve().parent / mode / "proof.json").read_text())
+    assert "cache:1" in proof["recipe"][-1]
+
 work = root / "mixed"
 selected = work / "clock_fallback/selected"
 source.write_text("""pub mod top(advance:Bool, clk:Clock, force_in:Bool, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[]) {

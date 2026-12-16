@@ -237,6 +237,62 @@ TEST(RoutedRc, MissingCharacterizationAndMisboundPinsReject) {
   access[0].x = 1100;
   EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", access, model()), std::invalid_argument);
 }
+TEST(RoutedRc, RotatedTerminalJoinsAStubToTheInteriorOfACrossingWire) {
+  Fixture f;
+  f.fp.terminals.push_back({.name = "q", .x = 1100, .y = 100, .orientation = Orientation::E, .status = Status::FIXED, .shapes = {{"M2", {-110, -10, 10, 10}}}});
+  f.net.connections[1] = {"PIN", "q"};
+  auto& paths = f.net.wires[0].paths;
+  paths.erase(paths.begin() + 1);
+  paths.back().steps.back() = Route_point{1200, 100, 0};
+  paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{1090, 200, 0}, Route_point{1110, 200, 0}}
+  });
+  auto access = pins();
+  access[1] = {"q", "M2", 1100, 200};
+  for (const auto& taps : {access, derive_route_pins(f.tech, f.fp, f.net)}) {
+    size_t dropped = 0;
+    const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", taps, model(), nullptr, &dropped);
+    EXPECT_NO_THROW(validate_rc_tree(rc));
+    EXPECT_EQ(dropped, 0u);
+    EXPECT_NEAR(rc.wire_length_um, 1.12, 1e-9);
+    EXPECT_NEAR(capacitance(rc), 1.12 * 3, 1e-9);
+    EXPECT_NEAR(resistance(rc), 7 + 1.12 * 2, 1e-9);
+  }
+  auto off_wire = access;
+  off_wire[1].y = 150;
+  EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", off_wire, model()), std::invalid_argument);
+  // A common terminal name alone cannot bridge a gap in the metal.
+  auto& shapes = f.fp.terminals[0].shapes;
+  shapes = {
+      {"M2", {-110, -10, -90, 10}},
+      {"M2",   {-10, -10, 10, 10}}
+  };
+  EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", access, model()), std::invalid_argument);
+  shapes.pop_back();
+  EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", access, model()), std::invalid_argument);
+}
+TEST(RoutedRc, TerminalDriverJoinsViaAndWireOnlyOnItsOwnLayer) {
+  Fixture f;
+  f.fp.terminals.push_back({.name = "clk", .x = 100, .y = 100, .status = Status::PLACED, .shapes = {{"M1", {-10, -10, 110, 10}}}});
+  f.net.connections[0] = {"PIN", "clk"};
+  f.net.wires[0].paths.push_back({
+      "M1", {},
+       {},
+       {Route_point{200, 90, 0}, Route_point{200, 110, 0}}
+  });
+  auto access = pins();
+  access[0] = {"clk", "M1", 200, 100};
+  auto layers = model();
+  layers.layers["M1"] = {4, 5};
+  const auto rc = routed_rc(f.tech, f.fp, f.net, "clk", access, layers);
+  EXPECT_NO_THROW(validate_rc_tree(rc));
+  EXPECT_NEAR(capacitance(rc), 3 + .02 * 5, 1e-9);
+  EXPECT_NEAR(resistance(rc), 16 + .02 * 4, 1e-9);
+  f.fp.terminals[0].shapes[0].layer = "M2";
+  EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "clk", access, layers), std::invalid_argument);
+}
 TEST(RoutedRc, BranchLeavesThroughAWireCoveringThePinStrap) {
   Fixture f;
   f.tech.macros.at("cell").pins.at("A").shapes.push_back({

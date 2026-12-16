@@ -200,6 +200,10 @@ timing check. The search compares `rc_extracted_nets` with the final timing
 report's parasitic net count. An unused input left without a wire, such as
 a bypassed permit, has no timed net. A via pad touching a nearby jog adds
 no extra resistor where a straight wire already covers the connection.
+If a DEF terminal spans several tracks, extraction splits crossing wires
+at their interior landings. Two separate branches contacting the same
+terminal rectangle share an ideal pin connection. Separate shapes or
+layers cannot establish that connection by name alone.
 
 The command prints the path of the attempt's `selection.json`. Inspect
 `trials` for rejection reasons, worst paths, arrival shifts and file hashes.

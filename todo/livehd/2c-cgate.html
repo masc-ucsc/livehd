@@ -254,7 +254,7 @@ stricter signed-literal range check deferred until migration is complete.</li>
 16-bit group. The 8-bit gates still use <code>en_a</code> and <code>en_c</code>. All six mapped comparisons
 (before and after, including BSYN with inference off) proved fully. Unplaced BSYN setup slack
 went from +898.9 to +901.8 ps. The separate late <code>cg_chain</code> control stayed at −160.5 ps.
-Activity and routed qualification of the sharing fix remain open.</li>
+See the <a href="#shared-route">routed sharing and clock activity results</a>.</li>
 <li><strong>A, fixed choices.</strong> <code>Clock_cell</code> port 7 carries the optional guard.
 <a href="../../pass/enableopt/README.md#optional-clock-gates">The compile option</a> defaults
 to <code>off</code>. Both <code>keep</code> and <code>bypass</code> matched the source in full
@@ -1111,11 +1111,67 @@ setup but −10.1 ps hold and excessive clock displacement.</p>
 direction invalidated physical and proof results. In a reused workdir the
 previous placement hint led to two estimated RC nets. The search rejected the
 baseline and preserved the prior selection. Fresh placement cleared both.
-Automatic recovery from that hint remains open. See
+The <a href="#terminal-rc">terminal extraction fix below</a> resolves both cases. See
 <code>repros/2c-cgate/late_predicate/README.md</code> for cache isolation,
 costs and limits. All nine focused targets passed and
 <code>bazel test -c opt --config=all //...</code> passed 4,545 tests in
 255 s (4,220 executed, 325 cached). See <code>repros/2c-cgate/all33.log</code>.</p>
+
+<h3 id="terminal-rc">F and G — Keeping the placement hint after an enable edit</h3>
+<p>The two estimated nets were outputs <code>q[1]</code> and <code>q[6]</code>.
+Each DEF terminal spans a short stub and a second track crossing the pin.
+Connectivity accepted the contact but RC extraction skipped terminal metal
+when it joined branches. The <a href="../../pass/place/routed_rc.cpp">extractor</a>
+now splits the crossing at an interior landing and connects separate trees
+through the same terminal rectangle. It treats the pin as an ideal conductor
+and keeps all routed wire resistance and capacitance. Tests cover a rotated
+port, a via, an off-wire access, disjoint rectangles and a real open.</p>
+<p>The two formerly rejected 8-bit layouts retained byte-identical routed
+DEFs. All 43 and 42 timed nets respectively were extracted. Inverting the
+enable moved the limiting path from the gate to D in the short trial,
+improving setup from −85.7 to +113.4 ps with +123.8 ps hold. The reverse
+edit improved setup from −62.6 to +133.9 ps with +100.8 ps hold. Both
+edits invalidated placement and proof, then reused the new results twice.</p>
+<p>All 48 candidates across both polarities, widths, tree stages and fresh
+or seeded placements proved fully. Of these, 44 passed independent routed
+readback and matched all outputs and clock edges over 64 cycles. The four
+seeded ungated 16-bit controls had 19 or 20 open nets. The search rejected
+them. Nineteen candidates qualified, yielding twelve selections with 5,312
+of 10,240 possible flop edges suppressed. Four late 8-bit searches found
+no eligible design. See <code>repros/2c-cgate/terminal_rc/README.md</code>
+for commands, timings, cache checks, costs and per-candidate evidence.</p>
+
+<h3 id="shared-route">B and G — Shared synchronous reset through detailed routing</h3>
+<p>The <a href="../../lhd/tests/clock_gate_share.v">four-register fixture</a>
+used the original 2 ns constraints and a Sky130HD library. Over 64 cycles
+the 16-bit group opened 26 times, including a reset with <code>en_a</code>
+low. The two 8-bit groups opened 25 and 28 times. The gated designs clocked
+840 flop edges against 2,048 without inference. The old mapped controls
+predict 1,448 on this trace because the 16-bit group always opened.
+The historical count comes from the recorded BSYN and USYN predicates.
+All physical results below use current BSYN.</p>
+<table>
+<thead><tr><th>Placement</th><th>Tree</th><th>Trial</th><th>Setup ps</th><th>Hold ps</th>
+<th>Max shift ps</th><th>Estimated fF/cycle</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Fixed</td><td>Early</td><td>Buffered</td><td>606.0</td><td>127.9</td><td>0</td><td>382.5</td><td>Pass</td></tr>
+<tr><td>Free</td><td>Early</td><td>Ungated</td><td>835.2</td><td>15.2</td><td>254.85</td><td>427.8</td><td>Displacement</td></tr>
+<tr><td>Free</td><td>Early</td><td>Buffered</td><td>574.9</td><td>77.8</td><td>0</td><td>389.3</td><td>Pass</td></tr>
+<tr><td>Free</td><td>Early</td><td>Gated leaves</td><td>581.4</td><td>46.2</td><td>97.59</td><td>378.8</td><td>Pass</td></tr>
+<tr><td>Free</td><td>Early</td><td>Feedback</td><td>590.5</td><td>26.9</td><td>100.29</td><td>366.6</td><td>Displacement</td></tr>
+<tr><td>Free</td><td>Late</td><td>Buffered</td><td>521.0</td><td>−419.7</td><td>0</td><td>375.6</td><td>Hold</td></tr>
+<tr><td>Free</td><td>Late</td><td>Feedback</td><td>565.7</td><td>57.0</td><td>48.39</td><td>381.7</td><td>Pass</td></tr>
+</tbody></table>
+<p>All 16 candidates passed full sequential proof, independent route
+verification, timing coverage, pulse checks and the output and clock trace.
+Seven met the 10 ps hold reserve and 100 ps displacement bound relative to
+the corresponding buffered tree. Both warm repeats matched for every case.
+Feedback adds a planning pass. The load estimate excludes glitches,
+internal power and leakage. See <code>repros/2c-cgate/shared_route/README.md</code>
+and <code>shared_route/run1/checked/data.csv</code> for the full matrix.
+All eleven focused targets passed. <code>bazel test -c opt --config=all //...</code>
+passed 4,545 tests in 238 s (4,177 executed and 368 cached). See
+<code>repros/2c-cgate/all34.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
