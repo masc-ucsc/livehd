@@ -3,6 +3,7 @@
 #include "lib_cell_prep.hpp"
 
 #include <format>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -173,6 +174,149 @@ Lib_cell_prep_result inline_clock_latch_enable_cells(const Lib_cell_models& sub_
     if (!res.error.empty()) {
       break;
     }
+  }
+  return res;
+}
+
+Lib_cell_prep_result inline_level_reset_latch_cells(const Lib_cell_models& sub_lib, hhds::Graph* g) {
+  Lib_cell_prep_result res;
+  if (g == nullptr || sub_lib.empty() || sub_lib.contains(g->get_gid())) {
+    return res;
+  }
+  // The latch models: exactly one one-bit active-high Latch, no other state,
+  // enable and din each an input port (no inversion on the way).
+  struct Latch_model {
+    std::string en, din;
+  };
+  absl::flat_hash_map<hhds::Gid, std::optional<Latch_model>> models;
+  auto model_of = [&](hhds::Gid gid) -> const std::optional<Latch_model>& {
+    auto [it, fresh] = models.try_emplace(gid);
+    if (!fresh) {
+      return it->second;
+    }
+    auto mit = sub_lib.find(gid);
+    if (mit == sub_lib.end() || mit->second == nullptr) {
+      return it->second;
+    }
+    hhds::Node_class latch;
+    int n_latch = 0;
+    for (auto n : mit->second->body().nodes()) {
+      const auto op = gu::type_op_of(n);
+      if (op == Ntype_op::Latch) {
+        latch = n;
+        ++n_latch;
+      } else if (gu::is_type_register(n) || op == Ntype_op::Memory || op == Ntype_op::Sub || op == Ntype_op::Clock_cell) {
+        return it->second;
+      }
+    }
+    if (n_latch != 1 || gu::bits_of(latch.get_driver_pin(0)) != 1 || gu::get_driver_of_sink_name(latch, "posclk").is_known_false()
+        || !gu::get_driver_of_sink_name(latch, "reset_pin").is_invalid()) {
+      return it->second;
+    }
+    const auto en = lc::control_root(gu::get_driver_of_sink_name(latch, "enable"));
+    const auto din = gu::get_driver_of_sink_name(latch, "din");
+    if (en.inverted || en.net.is_invalid() || !gu::is_graph_input_pin(en.net) || din.is_invalid() || !gu::is_graph_input_pin(din)) {
+      return it->second;
+    }
+    it->second = Latch_model{std::string(gu::pin_name_of(en.net)), std::string(gu::pin_name_of(din))};
+    return it->second;
+  };
+  auto port_driver = [](const hhds::Node_class& inst, hhds::Port_id pid) -> hhds::Pin_class {
+    for (auto sink : inst.inp_sorted_pins()) {
+      if (sink.get_port_id() != pid) {
+        continue;
+      }
+      for (const auto& d : sink.get_driver_pins()) {
+        return d;
+      }
+    }
+    return {};
+  };
+  // The latch cells, with the drivers of their enable and data ports.
+  struct Candidate {
+    hhds::Node_class inst;
+    hhds::Pin_class en, din;
+  };
+  auto candidates = [&]() {
+    std::vector<Candidate> out;
+    for (auto n : g->body().nodes()) {
+      if (gu::type_op_of(n) != Ntype_op::Sub || n.get_subnode_graph() || n.is_loop_subnode()) {
+        continue;
+      }
+      const auto& m = model_of(n.get_subnode_gid());
+      auto sio = n.get_subnode_io();
+      if (!m || sio == nullptr || !sio->has_input(m->en) || !sio->has_input(m->din)) {
+        continue;
+      }
+      out.push_back({n, port_driver(n, sio->get_input_port_id(m->en)), port_driver(n, sio->get_input_port_id(m->din))});
+    }
+    return out;
+  };
+  // The window and data of such a latch are themselves mapped cells (NAND2,
+  // AND2, INV...) whose shape only shows once spliced. Expose the purely
+  // combinational cells a few levels up both cones (through cells and native
+  // inversions only) -- exact, like any splice, and it touches only data and
+  // enable logic of latch cells -- then match.
+  constexpr int kConeDepth = 6;  // reset buffer trees: BUF/INV stages before the gate
+  absl::flat_hash_set<hhds::Class_index> comb_cells;
+  auto collect = [&](auto&& self, const hhds::Pin_class& p, int depth) -> void {
+    if (depth >= kConeDepth || p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
+      return;
+    }
+    const auto n = p.get_master_node();
+    const auto op = gu::type_op_of(n);
+    if (op == Ntype_op::Sub) {
+      if (n.get_subnode_graph() || n.is_loop_subnode()) {
+        return;
+      }
+      auto it = sub_lib.find(n.get_subnode_gid());
+      if (it == sub_lib.end() || it->second == nullptr || !gu::is_pure_comb_body(it->second) || !comb_cells.insert(n.get_class_index()).second) {
+        return;
+      }
+    } else if (op != Ntype_op::EQ && op != Ntype_op::Not) {
+      return;  // only inversions are crossed natively; the cones are cells
+    }
+    // inp_SORTED_pins: the raw list omits port 0, where a cell's first input sits.
+    for (auto sink : n.inp_sorted_pins()) {
+      for (const auto& driver : sink.get_driver_pins()) {
+        self(self, driver, depth + 1);
+      }
+    }
+  };
+  for (const auto& c : candidates()) {
+    collect(collect, c.en, 0);
+    collect(collect, c.din, 0);
+  }
+  if (!comb_cells.empty()) {
+    std::vector<hhds::Node_class> cells;
+    for (auto n : g->body().nodes()) {
+      if (gu::type_op_of(n) == Ntype_op::Sub && comb_cells.contains(n.get_class_index())) {
+        cells.push_back(n);
+      }
+    }
+    for (const auto& inst : cells) {
+      auto* model = sub_lib.find(inst.get_subnode_gid())->second;
+      if (!gu::inline_sub_instance(g, inst, "pass.lec", model)) {
+        res.error = std::format("lec: cannot splice the latch-cone --lib cell instance '{}' (cell '{}') from its --lib model: {}",
+                                gu::default_instance_name(inst), model->get_name(), gu::splice_refusal_reason(inst, model));
+        return res;
+      }
+    }
+  }
+  std::vector<hhds::Node_class> todo;
+  for (const auto& c : candidates()) {
+    if (lc::is_gate_level_reset_window(c.en, c.din)) {
+      todo.push_back(c.inst);
+    }
+  }
+  for (const auto& inst : todo) {
+    auto* model = sub_lib.find(inst.get_subnode_gid())->second;
+    if (!gu::inline_sub_instance(g, inst, "pass.lec", model, /*name_state=*/true)) {
+      res.error = std::format("lec: cannot splice the level-reset latch --lib cell instance '{}' (cell '{}') from its --lib model: {}",
+                              gu::default_instance_name(inst), model->get_name(), gu::splice_refusal_reason(inst, model));
+      return res;
+    }
+    ++res.spliced;
   }
   return res;
 }

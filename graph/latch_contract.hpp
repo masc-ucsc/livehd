@@ -379,7 +379,18 @@ struct Latch_hold_path {
 // Mux spelling with ONE selector shared by window and data, a constant RV and a
 // nonzero constant on the window's reset arm is matched; anything else is left
 // untouched (and refused downstream). Returns the latches lifted.
+//
+// A mapped netlist spells the same latch at gate level once its reset-less
+// Liberty latch cell is spliced: window `!(!gate & !rst)` (= `gate | rst`) and
+// data `V & !rst` (or `!(!V & !rst)`, which sets). That one-bit shape is lifted
+// too (reset value 0 or 1,
+// `reset_pin = !rst` with `negreset`, `enable = gate`), recognized only when the
+// `!rst` operand is shared by the window and the data.
 int lift_latch_level_resets(hhds::Graph* g);
+
+// The gate-level shape above, on the pins that will drive a latch's enable and
+// din (a caller deciding whether splicing a latch cell lets the lift apply).
+[[nodiscard]] bool is_gate_level_reset_window(const hhds::Pin_class& enable, const hhds::Pin_class& din);
 
 // Is a CLOCK-GATED latch's window provably CLOSED for the whole clock phase in
 // which the commit-at-closing-edge model says it holds, whatever the gate's
@@ -413,7 +424,10 @@ int lift_latch_level_resets(hhds::Graph* g);
 // one of these readers; a primary output, other state, or a cone larger than
 // the walk's bound answers false.
 [[nodiscard]] bool gated_latch_masked_off(const hhds::Node_class& latch);
-[[nodiscard]] bool gated_latch_masked_off(const hhds::Occurrence_node& latch);
+// `comb_cell`, when given, names the body-less cell instances (a mapped
+// netlist's `--lib` gates) that are purely combinational: the reader walk
+// crosses them like native logic instead of treating them as observers.
+[[nodiscard]] bool gated_latch_masked_off(const hhds::Occurrence_node& latch, const std::function<bool(const hhds::Occurrence_node&)>& comb_cell = {});
 
 // `gated_latch_closed_at`, CONDITIONED on `assume_true` all holding. For a
 // latch that is one enable of a GATED latch's cone, the question is whether it

@@ -721,6 +721,16 @@ sh_test(
 )
 
 sh_test(
+    name = "lec_level_reset_latch_test",
+    srcs = ["tests/lec_level_reset_latch_test.sh"],
+    data = [
+        "tests/lib_cell_prep.lib",
+        "//lhd",
+    ],
+    tags = ["no-sandbox"],  # forks the in-process cvc5 solver per def
+)
+
+sh_test(
     name = "lec_mem_unpaired_smoke",
     size = "small",
     srcs = ["tests/lec_mem_unpaired_smoke.sh"],

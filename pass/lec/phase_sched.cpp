@@ -14,6 +14,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "cell.hpp"
 #include "debug_env.hpp"
+#include "inline_sub.hpp"
 #include "latch_contract.hpp"
 #include "node_util.hpp"
 
@@ -432,7 +433,19 @@ std::optional<Clock_chain> qualified_window_chain(const hhds::Occurrence_pin& co
 // must see the current half-period's data instead. No other observation is
 // admitted here: in particular, a primary output, another latch or a rising-edge
 // reader needs a more general transparency model.
-bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& chain, const lc::Design_clocks& clocks, bool closes_on_rise) {
+// A body-less `--lib` cell instance whose model is purely combinational: the
+// preview reader walk crosses it like a native gate (any input may reach any
+// output, which only over-approximates the readers it must check).
+bool is_comb_lib_cell(const hhds::Occurrence_node& sub, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+  if (sub_lib == nullptr) {
+    return false;
+  }
+  auto it = sub_lib->find(sub.get_subnode_gid());
+  return it != sub_lib->end() && it->second != nullptr && gu::is_pure_comb_body(it->second);
+}
+
+bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& chain, const lc::Design_clocks& clocks, bool closes_on_rise,
+                         const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
   if (!closes_on_rise || chain.guard_before_fall || chain.guards.empty() || !chain.window_guards.empty()) {
     return false;
   }
@@ -498,7 +511,8 @@ bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& 
         saw_reader = true;
         continue;
       }
-      if (gu::is_graph_output_pin(edge.sink) || op == Ntype_op::Sub || op == Ntype_op::Clock_cell || !Ntype::is_comb(op)) {
+      const bool comb_cell = op == Ntype_op::Sub && is_comb_lib_cell(sink, sub_lib);
+      if (gu::is_graph_output_pin(edge.sink) || (op == Ntype_op::Sub && !comb_cell) || op == Ntype_op::Clock_cell || (!comb_cell && !Ntype::is_comb(op))) {
         return false;
       }
       if (!seen.insert(sink.get_occurrence_index()).second) {
@@ -581,7 +595,8 @@ std::string Phase_plan::describe() const {
   return s;
 }
 
-Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bool>* collapse_defs, const Clock_forest* clock_forest) {
+Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bool>* collapse_defs, const Clock_forest* clock_forest,
+                       const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
   Phase_plan plan;
   if (g == nullptr) {
     return plan;
@@ -781,8 +796,9 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
       // (A latch whose every reader is masked by that same gated clock -- an
       // ICG's own enable latch on a gated clock -- is unobservable while gated
       // off, so the hold model stays exact for it.)
-      if (ch.gated && !lc::gated_latch_closed_at(node, ch.root, /*closed_level=*/rising) && !lc::gated_latch_masked_off(node)) {
-        if (preview_off_forward(node, ch, clocks, rising)) {
+      if (ch.gated && !lc::gated_latch_closed_at(node, ch.root, /*closed_level=*/rising)
+          && !lc::gated_latch_masked_off(node, [&](const hhds::Occurrence_node& cell) { return is_comb_lib_cell(cell, sub_lib); })) {
+        if (preview_off_forward(node, ch, clocks, rising, sub_lib)) {
           e.forward_off_at_fall = true;
           ++plan.n_latch_off_read;
         } else {

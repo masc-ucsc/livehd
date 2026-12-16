@@ -6332,6 +6332,31 @@ void lec_command(Options& opts, Result& res) {
       if (n_cells > 0) {
         res.recipe_steps.emplace_back(std::format("pass.lec phase_sched: inlined {} clock-dependent --lib cell(s) on latch enables", n_cells));
       }
+      // A level-reset latch whose reset a reset-less Liberty latch cell forced
+      // into its window (`gate | rst`, data `V & !rst`) matches no gate shape;
+      // lift the reset back onto reset_pin, the form the RTL side carries
+      // natively (graph/latch_contract.hpp lift_latch_level_resets). Exact, so
+      // it runs on every design graph of both sides, never on a --lib model.
+      // The cell is spliced first: its latch lives in the shared --lib model,
+      // which is never edited.
+      int n_lifted = 0;
+      for (const auto* graphs : {&ref_var.graphs, &impl_var.graphs}) {
+        for (const auto& sp : *graphs) {
+          if (sp == nullptr || sub_lib.find(sp->get_gid()) != sub_lib.end()) {
+            continue;
+          }
+          const auto lr = livehd::lec::inline_level_reset_latch_cells(sub_lib, sp.get());
+          if (!lr.error.empty()) {
+            refuse_presolve(livehd::lec::Outcome::Refuted_unsupported, lr.error,
+                            "a --lib model must declare every port of the instance by name and width; nothing was compared");
+            return;
+          }
+          n_lifted += livehd::latch_contract::lift_latch_level_resets(sp.get());
+        }
+      }
+      if (n_lifted > 0) {
+        res.recipe_steps.emplace_back(std::format("pass.lec phase_sched: lifted the level reset of {} latch(es) onto reset_pin", n_lifted));
+      }
     }
     if (tb.applied) {
       // BMC `bound` counts STEPS, and a step is now a sub-step: at P=2 the same

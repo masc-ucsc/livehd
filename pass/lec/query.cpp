@@ -5494,8 +5494,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // M8 preflight's "declined rather than half-transform" rule exists to stop.
     const auto* clk_forest = opts.clock_forest.empty() ? nullptr : &opts.clock_forest;
     const auto* impl_forest = opts.clock_forest_impl.empty() ? clk_forest : &opts.clock_forest_impl;
-    const Phase_plan ref_plan = plan_phases(ref, collapse_ptr, clk_forest);
-    const Phase_plan impl_plan = plan_phases(impl, collapse_ptr, impl_forest);
+    const Phase_plan ref_plan = plan_phases(ref, collapse_ptr, clk_forest, sub_lib);
+    const Phase_plan impl_plan = plan_phases(impl, collapse_ptr, impl_forest, sub_lib);
     // A design with only a recognized GATE (no latch, no negedge endpoint) does
     // not need sub-period resolution, but it does need the schedule's chain
     // CANONICALIZATION -- a gate of a gate is what the per-node encoder refuses
@@ -7805,8 +7805,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (opts.phase_sched) {
     const auto* ind_forest = opts.clock_forest.empty() ? nullptr : &opts.clock_forest;
     const auto* ind_impl_forest = opts.clock_forest_impl.empty() ? ind_forest : &opts.clock_forest_impl;
-    ind_ref_plan = plan_phases(ref, collapse_ptr, ind_forest);
-    ind_impl_plan = plan_phases(impl, collapse_ptr, ind_impl_forest);
+    ind_ref_plan = plan_phases(ref, collapse_ptr, ind_forest, sub_lib);
+    ind_impl_plan = plan_phases(impl, collapse_ptr, ind_impl_forest, sub_lib);
     if (livehd::debug::env<"LHD_LEC_PHASE_LOG">() != nullptr) {
       std::fprintf(stderr, "[LEC_PHASE] ref plan:  %s\n", ind_ref_plan.describe().c_str());
       std::fprintf(stderr, "[LEC_PHASE] impl plan: %s\n", ind_impl_plan.describe().c_str());

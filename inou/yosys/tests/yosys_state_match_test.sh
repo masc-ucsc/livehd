@@ -9,7 +9,7 @@ YOSYS=inou/yosys/yosys2
 fail() { echo "FAIL: $*" >&2; exit 1; }
 part="${1:-all}"
 case "$part" in
-  all | temporary | packed | encoding | memory | rtl | bank | loop | init_names | poweron | budget) ;;
+  all | temporary | packed | encoding | memory | rtl | bank | loop | init_names | poweron | unreset | budget) ;;
   *) fail "unknown state correspondence group: $part" ;;
 esac
 LGCHECK="$PWD/inou/yosys/lgcheck"
@@ -74,13 +74,15 @@ if [ "$part" = all ] || [ "$part" = packed ]; then
 # Packed state and mapped scalar bits must carry the same induction relation.
 # A one-bit observation of a 32-bit recurrence does not expose all state in the
 # four-cycle induction window. A changed feedback bit must still be refuted.
+# The state starts at 0: an unreset LFSR stays X forever under Verilog
+# power-on semantics, so no output difference would be observable.
 python3 - "$W" <<'PYSTATE'
 from pathlib import Path
 import sys
 w = Path(sys.argv[1])
 (w / "packed_state_ref.v").write_text("""
 module packed_state(input clk, d, output y);
-  reg [31:0] state;
+  reg [31:0] state = 32'd0;
   always @(posedge clk) state <= {state[30:0], state[31] ^ state[21] ^ state[1] ^ state[0] ^ d};
   assign y = ^state;
 endmodule
@@ -91,7 +93,7 @@ def bit(i):
     return f"\\state[{i}] "
 for variant in ("impl", "bad"):
     lines = ["module packed_state(input clk, d, output y);"]
-    lines += [f"reg {bit(i)};" for i in range(32)]
+    lines += [f"reg {bit(i)} = 1'b0;" for i in range(32)]
     feedback = f"{bit(31)} ^ {bit(21)} ^ {bit(1)} ^ {bit(0)} ^ d"
     if variant == "bad":
         feedback = "~(" + feedback + ")"
@@ -127,6 +129,7 @@ if [ "$part" = all ] || [ "$part" = encoding ]; then
 # A register name can survive an encoding change without preserving its value.
 # Keep useful recurrence matches, discard the inverted internal match, and
 # reprove all outputs. A real output inversion must still produce a refutation.
+# `state` starts at 0 (an unreset LFSR is X forever under Verilog semantics).
 python3 - "$W" <<'PYSTATE_ENCODING'
 from pathlib import Path
 import sys
@@ -136,7 +139,7 @@ for variant in ("ref", "impl", "bad"):
     q_out = "q" if variant != "impl" else "~q"
     (w / f"state_encoding_{variant}.v").write_text(f"""
 module state_encoding(input clk, d, output y);
-  reg [31:0] state;
+  reg [31:0] state = 32'd0;
   reg q;
   always @(posedge clk) begin
     state <= {{state[30:0], state[31] ^ state[21] ^ state[1] ^ state[0] ^ d}};
@@ -308,9 +311,10 @@ module array_memory({ports});
   assign y = data[ra];
 endmodule
 """)
+# `acc` starts at 0: an unreset LFSR is X forever under Verilog semantics.
 lane = """
 module lane(input clk, input d, output q);
-  reg [7:0] acc;
+  reg [7:0] acc = 8'd0;
   always @(posedge clk) acc <= {acc[6:0], acc[7] ^ acc[5] ^ d};
   assign q = ^acc;
 endmodule
@@ -473,6 +477,55 @@ while [ "$#" -gt 0 ]; do
   done
 done
 echo "PASS: same-named, structurally merged and renamed state starting at different power-on values refutes; equal values prove"
+
+fi
+
+if [ "$part" = all ] || [ "$part" = unreset ]; then
+# Verilog power-on: a register without reset or initializer starts X. A netlist
+# that stores such a register inverted (QN-mapped flops, as in an xlsynth or
+# abc netlist) is a valid implementation, but under the bounded miter's shared
+# zero fill its output starts at the opposite value of the RTL's. That
+# zero-init counterexample must not refute (it is confirmed under an X
+# power-on, where it vanishes). A wrong datapath (`n1 <= d`: data inverted)
+# is wrong for every power-on state and must still refute.
+python3 - "$W" <<'PYUNRESET'
+from pathlib import Path
+import sys
+w = Path(sys.argv[1])
+(w / "unreset_pipe_ref.v").write_text("""
+module unreset_pipe(input clk, input [3:0] d, output [3:0] y);
+  reg [3:0] r1, r2;
+  always @(posedge clk) begin r1 <= d; r2 <= r1; end
+  assign y = r2;
+endmodule
+""")
+for variant, first in (("impl", "~d"), ("bad", "d")):
+    (w / f"unreset_pipe_{variant}.v").write_text(f"""
+module unreset_pipe(input clk, input [3:0] d, output [3:0] y);
+  reg [3:0] n1, n2;  // the stored complement of r1 and r2
+  always @(posedge clk) begin n1 <= {first}; n2 <= n1; end
+  assign y = ~n2;
+endmodule
+""")
+PYUNRESET
+for variant in impl bad; do
+  mkdir -p "$W/unreset_pipe_$variant"
+  (cd "$W/unreset_pipe_$variant" && LGCHECK_EQUIV_TIMEOUT="$LGCHECK_BUDGET" "$LGCHECK" \
+    --yosys "$YOSYS_ABS" --top unreset_pipe \
+    --reference "$W/unreset_pipe_ref.v" --implementation "$W/unreset_pipe_$variant.v") \
+    >"$W/unreset_pipe_$variant.log" 2>&1 &
+  eval "unreset_pipe_${variant}_pid=$!"
+done
+for variant in impl bad; do
+  eval "wait \"\${unreset_pipe_${variant}_pid}\""
+  rc=$?
+  if [ "$variant" = impl ]; then
+    [ "$rc" -ne 1 ] || { cat "$W/unreset_pipe_$variant.log"; fail "inverted storage of unreset state was refuted"; }
+  else
+    [ "$rc" -eq 1 ] || { cat "$W/unreset_pipe_$variant.log"; fail "a wrong datapath over unreset state was not refuted"; }
+  fi
+done
+echo "PASS: inverted unreset state is not refuted, a wrong datapath refutes"
 
 fi
 

@@ -233,7 +233,11 @@ struct Clock_forest {
   [[nodiscard]] bool empty() const { return port_root.empty(); }
 };
 
+// `sub_lib` (the `--lib` cell models, by gid) lets the schedule look inside a
+// body-less cell instance: a reader path of a gated-low preview latch may cross
+// a purely combinational cell (a mapped OR4 between the latch and the fall
+// flops that sample it) exactly as it crosses native gates.
 [[nodiscard]] Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bool>* collapse_defs = nullptr,
-                                     const Clock_forest* forest = nullptr);
+                                     const Clock_forest* forest = nullptr, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib = nullptr);
 
 }  // namespace livehd::lec
