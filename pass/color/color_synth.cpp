@@ -3,6 +3,7 @@
 #include "color_synth.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <deque>
@@ -19,6 +20,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/strings/str_cat.h"
 #include "affine_amount.hpp"
+#include "cell.hpp"
 #include "predict_abc_size.hpp"
 #include "synth_groups.hpp"
 
@@ -32,6 +34,20 @@ using livehd::graph_util::type_op_of;
 
 constexpr uint32_t kNone = UINT32_MAX;
 constexpr uint32_t kPidB = 1;  // the amount of SHL and SRA
+
+constexpr uint8_t kClock = 1, kReset = 2;
+
+// What a pin of a register or a memory (graph/cell.cpp) is besides data: kClock, kReset or 0.
+[[nodiscard]] uint8_t control_pin(Ntype_op op, uint32_t pid) {
+  const auto role = [](uint32_t pin, uint32_t reset) -> uint8_t { return pin == 2 ? kClock : pin == reset ? kReset : 0; };
+  switch (op) {
+    case Ntype_op::Flop:
+    case Ntype_op::Latch:
+    case Ntype_op::Fflop : return role(pid, 7);
+    case Ntype_op::Memory: return role(pid % Ntype::Memory_port_stride, 14);
+    default              : return 0;
+  }
+}
 
 [[nodiscard]] uint32_t clog2(uint64_t v) {
   uint32_t r = 0;
@@ -79,6 +95,9 @@ private:
   std::vector<uint32_t> in_start_;  // CSR, one extra entry
   std::vector<Fanin> in_;
   std::vector<std::vector<uint32_t>> out_;  // distinct live readers
+  std::vector<uint8_t> control_;            // kClock | kReset when only such pins observe it, directly or through more of it
+  std::vector<uint8_t> control_net_;        // its value is a clock or a reset, whoever else reads it
+  std::vector<uint8_t> output_;             // an output port of the definition reads it
   size_t walls_ = 0, joins_ = 0;
 
   std::vector<uint32_t> wall_;  // the wall whose color a node is in, kNone outside one
@@ -108,6 +127,12 @@ private:
     return x;
   }
   void mark_dead(hhds::Graph* g);
+  void mark_control();
+  // Does this input reach `i` as its clock or its reset, and not as a value `i` computes with?
+  [[nodiscard]] uint8_t is_control(uint32_t i, const Fanin& f) const { return control_[i] != 0 ? control_[i] : control_pin(op_[i], f.pid); }
+  [[nodiscard]] bool reads_as_data(uint32_t i, uint32_t driver) const {
+    return std::ranges::any_of(fanin(i), [&](const Fanin& f) { return f.node == driver && !is_control(i, f); });
+  }
   void group_walls();
   void build_cones();
   [[nodiscard]] bool is_cut(uint32_t driver, uint32_t reader) const;
@@ -264,6 +289,7 @@ Partition::Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& 
       }
     }
   }
+  mark_control();
   walls_ = static_cast<size_t>(std::count_if(kind_.begin(), kind_.end(), [](Kind k) { return k == Kind::arith || k == Kind::shift || k == Kind::box; }));
 }
 
@@ -277,6 +303,7 @@ void Partition::mark_dead(hhds::Graph* g) {
     index.emplace(node_[i], i);
   }
   std::vector<uint8_t> live(size(), 0);
+  output_.assign(size(), 0);
   std::vector<uint32_t> work;
   const auto mark = [&](uint32_t i) {
     if (i != kNone && !live[i]) {
@@ -287,6 +314,7 @@ void Partition::mark_dead(hhds::Graph* g) {
   for (const auto& sink : g->get_output_node().inp_sorted_pins()) {
     for (const auto& driver : sink.get_driver_pins()) {
       if (const auto it = index.find(driver.get_master_node()); it != index.end()) {
+        output_[same_[it->second]] = 1;
         mark(same_[it->second]);
       }
     }
@@ -306,6 +334,45 @@ void Partition::mark_dead(hhds::Graph* g) {
   for (uint32_t i = 0; i < size(); ++i) {
     if (!live[i] && kind_[i] != Kind::copy) {
       kind_[i] = Kind::dead;
+    }
+  }
+}
+
+// Clock and reset logic. Its paths end at other checks than the data (a reset can be pipelined), so it must not tie two
+// data cones together, nor split the one whose logic it also reads. Readers come after their drivers, except registers
+// and memories, which settle their own pins.
+void Partition::mark_control() {
+  const auto n = static_cast<uint32_t>(size());
+  control_.assign(n, 0);
+  control_net_.assign(n, 0);
+  std::vector<uint8_t> data(output_), read(n, 0);
+  const auto visit = [&](uint32_t i) {
+    const bool wiring = is_wiring(i) && control_net_[i];
+    for (const auto& f : fanin(i)) {
+      if (f.node == kNone) {
+        continue;
+      }
+      if (const auto role = is_control(i, f); role != 0) {
+        read[f.node] = static_cast<uint8_t>(read[f.node] | role);
+      } else {
+        data[f.node] = 1;
+      }
+      // Behind wiring only a one-bit driver is the clock or the reset: a data word with a reset among its bits stays data.
+      if ((wiring && bits_[f.node] <= 1) || control_pin(op_[i], f.pid) != 0) {
+        control_net_[f.node] = 1;
+      }
+    }
+  };
+  const auto skip = [&](uint32_t i) { return kind_[i] == Kind::dead || kind_[i] == Kind::copy; };
+  for (uint32_t i = 0; i < n; ++i) {
+    if (!skip(i) && ends_path(i)) {
+      visit(i);
+    }
+  }
+  for (uint32_t i = n; i-- > 0;) {
+    if (!skip(i) && !ends_path(i)) {
+      control_[i] = data[i] != 0 ? 0 : read[i];
+      visit(i);
     }
   }
 }
@@ -392,6 +459,9 @@ void Partition::group_walls() {
 // readers, so none of those is a cut.
 bool Partition::is_cut(uint32_t driver, uint32_t reader) const {
   const auto is_mux = [&](uint32_t i) { return op_[i] == Ntype_op::Mux || op_[i] == Ntype_op::Hotmux; };
+  if (control_[driver] != 0 && control_[reader] == 0) {
+    return true;  // clock and reset logic ends at the pin
+  }
   if (!is_mux(driver) || kind_[driver] != Kind::soft || bits_[driver] <= 1 || kind_[reader] == Kind::reg || size_[reader] == 0) {
     return false;
   }
@@ -426,6 +496,9 @@ void Partition::build_cones() {
     }
     uint32_t only = kNone;
     for (const auto r : out_[i]) {
+      if (!control_[i] && !reads_as_data(r, i)) {
+        continue;  // the clock and reset logic reads what the data cone computes, and takes no part of it
+      }
       // A reader not placed yet closes a combinational loop.
       const auto c = wall_[r] == kNone && !is_cut(i, r) ? cone_[r] : kNone;
       if (c == kNone || (only != kNone && only != c)) {
@@ -465,8 +538,10 @@ void Partition::join_overlapping() {
   };
   const auto n_cones = static_cast<uint32_t>(name.size());
   std::vector<uint64_t> weight(n_cones, 0);
-  std::vector<std::vector<Edge>> drivers(n_cones), readers(n_cones);
-  std::vector<uint8_t> endpoint(n_cones, 0);
+  std::vector<std::vector<Edge>> drivers(n_cones), readers(n_cones), loads(n_cones);  // loads: clock and reset neighbors, no reason to join
+  std::vector<std::vector<uint32_t>> taps(n_cones);                                   // the data cones a clock or reset cone reads
+  std::vector<uint32_t> enable(n_cones, kNone);                                       // the cone of the enable latch that a clock cone ANDs with
+  std::vector<uint8_t> endpoint(n_cones, 0), boxed(n_cones, 0);                       // boxed: a wall reads it
   const auto add = [](std::vector<Edge>& edges, uint32_t to, uint64_t width) {
     for (auto& e : edges) {
       if (e.to == to) {
@@ -485,15 +560,31 @@ void Partition::join_overlapping() {
       weight[here] = sat_add(weight[here], size_[i]);
     }
     for (const auto& f : fanin(i)) {
+      if (here != kNone && control_[i] == kClock && op_[i] == Ntype_op::And && enable[here] == kNone && f.node != kNone && kind_[f.node] == Kind::reg
+          && op_[f.node] == Ntype_op::Latch && cone_[f.node] != kNone && wall_[f.node] == kNone) {
+        enable[here] = slot[cone_[f.node]];
+      }
       if (f.node == kNone || ends_path(f.node) || wall_[f.node] != kNone || cone_[f.node] == cone_[i]) {
         continue;
       }
       const auto from = slot[cone_[f.node]];
+      if (!control_[f.node] && is_control(i, f)) {
+        if (here != kNone && control_[i] != 0) {
+          taps[here].push_back(from);
+        }
+        continue;
+      }
+      boxed[from] = boxed[from] | static_cast<uint8_t>(here == kNone);
       if (here == kNone || is_cut(f.node, i)) {
         endpoint[from] = 1;
+        if (here != kNone && control_[f.node]) {
+          add(loads[from], here, 1);
+        }
       } else {
         const auto width = std::max<uint64_t>(1, bits_[f.node]);
-        add(drivers[here], from, width);
+        // Data may read a clock or a reset too. Every cone with a term of one reset would share its logic with all the
+        // others, so that logic is no reason to join: rule 4 places it by its readers alone.
+        add(!control_net_[f.node] || control_[i] != 0 ? drivers[here] : loads[here], from, width);
         add(readers[from], here, width);
       }
     }
@@ -667,7 +758,48 @@ void Partition::join_overlapping() {
     }
     auto best = most_shared(readers[c], color[c]);
     best = best == kNone ? most_shared(drivers[c], color[c]) : best;
+    best = best == kNone ? most_shared(loads[c], color[c]) : best;
     color[c] = best == kNone ? color[c] : best;
+  }
+  // What is left of the reset logic is one color, and so is the clock logic: it is little, and none of it is on a data
+  // path that a boundary could hurt. Logic both read goes with the reset, which the clock then follows. But a clock gate
+  // goes with its enable latch, which the mapper merges into one cell, and other clock logic with its registers when one
+  // color has them all, where an inverted clock selects a negative-edge register.
+  const auto is_control_color = [&](uint32_t c) { return control_[name[color[c]]] != 0; };
+  constexpr uint32_t kMany = kNone - 1;
+  std::vector<uint32_t> clocked(n_cones, kNone);  // the color of its enable latch, or else the one color of its registers
+  for (uint32_t c = n_cones; c-- > 0;) {
+    if (control_[name[c]] != kClock || !is_control_color(c)) {
+      continue;
+    }
+    auto& one = clocked[c];
+    const auto meet = [&](uint32_t to) { one = one == kNone || one == to ? to : kMany; };
+    if (boxed[c]) {
+      meet(kMany);
+    }
+    for (const auto* edges : {&loads[c], &readers[c]}) {
+      for (const auto& e : *edges) {
+        meet(!is_control_color(e.to) ? color[e.to] : clocked[e.to] != kNone ? clocked[e.to] : kMany);
+      }
+    }
+    if (enable[c] != kNone) {
+      one = color[enable[c]];
+    }
+    // Data logic of another color may follow that color: reading it there would return to a color its path left.
+    if (one < kMany && std::ranges::any_of(taps[c], [&](uint32_t d) { return color[d] != one; })) {
+      one = kMany;
+    }
+  }
+  std::array<uint32_t, 2> group{kNone, kNone};
+  for (uint32_t c = 0; c < n_cones; ++c) {
+    const auto role = control_[name[c]];
+    if (clocked[c] < kMany) {
+      color[c] = clocked[c];
+    } else if (role != 0 && is_control_color(c)) {
+      auto& first = group[(role & kReset) != 0 ? 1 : 0];
+      first = first == kNone ? c : first;
+      color[c] = first;
+    }
   }
   for (uint32_t c = 0; c < n_cones; ++c) {
     join_[name[c]] = name[color[c]];

@@ -1611,7 +1611,7 @@ sh_test(
 # pass.abc memory admission. A whole-design ABC region can
 # exhaust the machine (flat XSCore reached 221 GB before the OS killed it), so
 # pass.abc samples its own RSS while bit-blasting and refuses a region that will
-# not fit. Pinned with lhd.ram_max_mb below lhd's own footprint so the refusal
+# not fit. Pinned with lhd.ram_max_gb below lhd's own footprint so the refusal
 # is deterministic on any host: TIMEOUT-memory refusal + emit no partial netlist + the removed
 # allow_oversize is a usage error + no false positive on a design that fits.
 [sh_test(

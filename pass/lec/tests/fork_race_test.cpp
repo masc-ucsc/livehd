@@ -122,7 +122,7 @@ TEST_F(ForkRace, ParentStopsSilentWorkersOnMeasuredTreeExhaustion) {
   EXPECT_TRUE(race.started[1]);
   EXPECT_EQ(race.results[1], 0);
   EXPECT_NE(race.death[1].find("out of memory"), std::string::npos);
-  EXPECT_NE(race.death[1].find("lhd.ram_max_mb"), std::string::npos);
+  EXPECT_NE(race.death[1].find("lhd.ram_max_gb"), std::string::npos);
   expect_no_children();
 }
 

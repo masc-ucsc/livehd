@@ -89,7 +89,7 @@ Set `synth.clock.tree.after_gr=true` to build clocks after global routing.
 Other accepted settings are `synth.clock.tree.gated_leaves` (four here),
 `synth.clock.tree.leaf_pull`, `synth.covers`, `synth.place.iterations`,
 `synth.place.grid.density`, `synth.place.pcrs.reset_pipeline`,
-`synth.route.hold_max_area_frac`, `lhd.jobs`, `lhd.ram_max_mb` and
+`synth.route.hold_max_area_frac`, `lhd.jobs`, `lhd.ram_max_gb` and
 `lhd.incremental`. The last three apply to every child command.
 
 ## Detailed routing

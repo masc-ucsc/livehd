@@ -508,14 +508,14 @@ int main(int argc, char** argv) {
     mark_failed(res, e);
   } catch (const std::bad_alloc& e) {
     // An allocation the RLIMIT_AS backstop denied before any pass-level catch
-    // (e.g. engine setup under a small lhd.ram_max_mb) is out of memory, not a
+    // (e.g. engine setup under a small lhd.ram_max_gb) is out of memory, not a
     // livehd bug: report it as TIMEOUT-memory like the pass entries do.
     if (livehd::cost::address_space_limit_bytes() != 0) {
       const std::string shared = livehd::cost::host_budget_note();
       mark_failed(res, lhd::Lhd_error{"unsupported",
-                                      "TIMEOUT-memory: out of memory at the memory backstop (lhd.ram_max_mb / RLIMIT_AS)"
+                                      "TIMEOUT-memory: out of memory at the memory backstop (lhd.ram_max_gb / RLIMIT_AS)"
                                           + (shared.empty() ? std::string{} : "; " + shared),
-                                      "run on a host with more memory or a larger --set lhd.ram_max_mb"});
+                                      "run on a host with more memory or a larger --set lhd.ram_max_gb"});
     } else {
       mark_failed(res, lhd::classify_engine_failure(e.what()));
     }

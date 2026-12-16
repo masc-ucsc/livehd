@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// The host-wide lhd.ram_max_mb budget across PROCESSES (pass/cost/host_budget.cpp),
+// The host-wide lhd.ram_max_gb budget across PROCESSES (pass/cost/host_budget.cpp),
 // end to end through the real probe, watchdog and RLIMIT_AS re-arm: two helper
 // processes share one 768 MiB budget and each wants 60% of it. The first
 // succeeds; the second is refused cleanly (malloc -> NULL, its admission
@@ -50,7 +50,7 @@ void helper_setup(pid_t root) {
   livehd::cost::set_lhd_family_root_for_test(root);
   // The host-wide allowance is opt-in since 2026-12-02 (lhd.ram_host_share); this smoke covers that mode.
   livehd::cost::set_host_share(true);
-  livehd::cost::set_ram_max_mb(kBudget);
+  livehd::cost::set_ram_max_bytes(kBudget * kMiB);
   (void)livehd::cost::install_memory_backstop();
   livehd::cost::start_memory_watchdog();
 }

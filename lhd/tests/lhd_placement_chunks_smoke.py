@@ -220,7 +220,7 @@ args = ['lhd/lhd', 'synth', str(rtl), '--top', 'top', '-q']
 # The 400 KB worker budget is calibrated to the ABC cover.
 for setting in ('synth.mapper=abc', 'pass.color.reuse_min_ge=0', 'synth.flat_sweep=false', f'synth.liberty={lib}/sky130hd.lib', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
                 'compile.specialize_modules=true', 'synth.place=true', 'synth.place.fp=true',
-                'lhd.ram_budget_mb=0.38147', 'synth.place.utilization=0.15', 'synth.place.density=0.5',
+                'lhd.ram_budget_gb=0.000372529296875', 'synth.place.utilization=0.15', 'synth.place.density=0.5',
                 'synth.place.iterations=12', 'synth.place.grid.density=8', 'synth.place.io_resynth=0',
                 'synth.timing=false', 'synth.place.resize=false', 'synth.place.timing_driven=false'):
     args.extend(['--set', setting])
@@ -407,7 +407,7 @@ assert all((Path(j['workdir'])/'synth/net').is_dir() and len(j['instances']) == 
 # A fresh whole design teaches the portable metadata. A subsequent process
 # can use the sample without sharing its workdir, but cannot start a solver if
 # its baseline alone exceeds the requested budget.
-cal_args = [s.replace('lhd.ram_budget_mb=0.38147', 'lhd.ram_budget_mb=3814.7') for s in args]
+cal_args = [s.replace('lhd.ram_budget_gb=0.000372529296875', 'lhd.ram_budget_gb=3.7252929') for s in args]
 trained = subprocess.run(cal_args + ['--workdir', str(root/'train')], capture_output=True, text=True, timeout=20)
 assert trained.returncode == 0, trained.stderr
 trained_records = json.loads((root/'train/synth/place/metadata.json').read_text())

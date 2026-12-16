@@ -37,7 +37,7 @@ livehd::synth::Region_rewrite rewrite_region(const livehd::synth::Lnet& net, con
   // often; re-sample every kAdmitStride asks -- a COUNT, so the step at which
   // a refusal can happen never depends on elapsed time (owner rule
   // 2026-12-02; it was every 2 ms). The ceiling is the fixed per-process
-  // lhd.ram_max_mb (lhd.ram_host_share=false), not a host-wide share.
+  // lhd.ram_max_gb (lhd.ram_host_share=false), not a host-wide share.
   constexpr uint32_t kAdmitStride = 64;
   uint32_t admit_calls = 0;
   bool admitted_last = true;
@@ -118,7 +118,7 @@ livehd::synth::Region_rewrite rewrite_region(const livehd::synth::Lnet& net, con
     reason = effort.reason;
   }
   if (status == "abc_fallback" && !search.fallback && !effort.reason.empty() && reason == effort.reason) {
-    // The measured process ceiling (lhd.ram_max_mb) is a resource refusal,
+    // The measured process ceiling (lhd.ram_max_gb) is a resource refusal,
     // reported exactly as the pass.abc flow reports one, never mapped.
     const auto limit_mib = effort.process_limit_bytes >> 20;
     const auto used_mib = effort.peak_bytes >> 20;

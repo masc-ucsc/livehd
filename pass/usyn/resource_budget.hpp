@@ -14,7 +14,7 @@ struct Resource_observation {
 
 // Cooperative admission at bounded-work checkpoints. Samples include the
 // original region's baseline mapping, not just the alternative optimizer.
-// The one gate is the measured process ceiling (lhd.ram_max_mb); zero disables it, and a zero footprint means an
+// The one gate is the measured process ceiling (lhd.ram_max_gb); zero disables it, and a zero footprint means an
 // unavailable sample.
 struct Resource_budget {
   uint64_t process_limit_bytes = 0;

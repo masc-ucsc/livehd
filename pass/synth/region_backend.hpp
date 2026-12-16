@@ -183,7 +183,7 @@ struct Driver_options {
   // this: each trial re-scores the whole stitched design. 0 disables the limit.
   uint64_t ware_max_cells = 0;
   // Memory admission is the MEASURED process ceiling,
-  // lhd.ram_max_mb (cost::configured_budget_bytes): an XSCore flat run once
+  // lhd.ram_max_gb (cost::configured_budget_bytes): an XSCore flat run once
   // reached 221 GB on a 64 GiB host and was SIGKILLed by the OS. An allocation
   // that still fails is caught at the pass entry as TIMEOUT-memory.
   unsigned threads = 1;  // 0: available CPUs; synth defaults to automatic

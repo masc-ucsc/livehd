@@ -73,12 +73,12 @@ def main():
                         help="Compare selection alone, residual optimization, and residual plus feedback")
     parser.add_argument("--delay", type=float, help="Identical mapping budget in ps")
     parser.add_argument("--seconds", type=int, default=120, help="Wall limit per command")
-    parser.add_argument("--memory-mb", type=int, default=4096, help="Process-tree memory limit")
+    parser.add_argument("--memory-gb", type=float, default=4, help="Process-tree memory limit in GiB")
     args = parser.parse_args()
     for path in [args.source, *args.source_extra, args.liberty, args.lhd, args.monitor, *([args.sdc] if args.sdc else [])]:
         if not path.is_file():
             parser.error(f"missing file: {path}")
-    if args.seconds <= 0 or args.memory_mb <= 0:
+    if args.seconds <= 0 or not 0 < args.memory_gb < math.inf:
         parser.error("time, memory and color-size limits must be positive")
     if args.delay is not None and (not math.isfinite(args.delay) or args.delay < 0):
         parser.error("--delay must be finite and nonnegative")
@@ -110,7 +110,7 @@ def main():
         (root / "commands.json").write_text(json.dumps(commands, indent=2) + "\n")
         try:
             subprocess.run([monitor, "--archive", str(root / f"{label}.measurement"),
-                            "--seconds", str(args.seconds), "--memory-mb", str(args.memory_mb),
+                            "--seconds", str(args.seconds), "--memory-gb", str(args.memory_gb),
                             "--", *command], check=True)
         except subprocess.CalledProcessError:
             for path in (root / f"{label}.measurement/command.log", root / f"{label}.result.json"):
@@ -177,7 +177,7 @@ def main():
               "liberty_sha256": digest(liberty),
               "colors": "shared snapshot from pass.color synth mapper=usyn", "results": results,
               "residual_ablation": args.residual_ablation, "mapping_delay_ps": args.delay,
-              "limits": {"seconds_per_command": args.seconds, "process_tree_memory_mb": args.memory_mb},
+              "limits": {"seconds_per_command": args.seconds, "process_tree_memory_gb": args.memory_gb},
               "compile_settings": args.compile_set}
     report["sources"] = [{"path": p, "sha256": digest(p)} for p in [source, *extra_sources]]
     report["sdc"] = {"path": timing_constraints[0], "sha256": digest(timing_constraints[0])} if timing_constraints else None

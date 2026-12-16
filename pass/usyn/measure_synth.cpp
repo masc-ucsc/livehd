@@ -61,7 +61,7 @@ int main(int argc, char** argv) {
   fs::path failure_archive;
   try {
     fs::path archive;
-    uint64_t seconds = 120, memory_mb = 0;
+    uint64_t seconds = 120, budget = livehd::cost::configured_budget_bytes();
     int command = 1;
     for (; command < argc && std::string_view(argv[command]) != "--"; command += 2) {
       if (command + 1 == argc) {
@@ -72,19 +72,22 @@ int main(int argc, char** argv) {
         archive = argv[command + 1];
       } else if (option == "--seconds") {
         seconds = number(argv[command + 1]);
-      } else if (option == "--memory-mb") {
-        memory_mb = number(argv[command + 1]);
+      } else if (option == "--memory-gb") {
+        const auto bytes = livehd::cost::gib_to_bytes(argv[command + 1]);
+        if (bytes.value_or(0) == 0) {
+          throw std::runtime_error("--memory-gb expects a positive number of GiB");
+        }
+        budget = *bytes;
       } else {
         throw std::runtime_error("unknown measurement option");
       }
     }
     ++command;
-    if (archive.empty() || command >= argc || seconds == 0 || seconds > 86400 || memory_mb > 1048576) {
-      throw std::runtime_error("usage: measure_synth --archive NEW_DIR [--seconds 1..86400] [--memory-mb MB] -- EXECUTABLE ARGS...");
+    if (archive.empty() || command >= argc || seconds == 0 || seconds > 86400) {
+      throw std::runtime_error("usage: measure_synth --archive NEW_DIR [--seconds 1..86400] [--memory-gb GIB] -- EXECUTABLE ARGS...");
     }
-    const auto budget = memory_mb ? livehd::cost::budget_bytes(static_cast<int>(memory_mb)) : livehd::cost::configured_budget_bytes();
     if (!budget) {
-      throw std::runtime_error("memory budget unavailable; provide --memory-mb");
+      throw std::runtime_error("memory budget unavailable; provide --memory-gb");
     }
     archive = fs::absolute(archive);
     fs::create_directories(archive.parent_path());

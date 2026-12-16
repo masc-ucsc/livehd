@@ -769,8 +769,8 @@ void qor_src_of_output(const livehd::partition::Region_body& rb, size_t po, Regi
 // op/width model cannot see the phase that actually blows up (the peak is inside
 // Cmd_CommandExecute's strash/&dch/&nf, which hold several network forms at
 // once), so the gate reads this process's own footprint at every stage and
-// refuses only once it crosses lhd.ram_max_mb (configured_budget_bytes) or comes
-// within a margin of the RLIMIT_AS backstop. lhd.ram_budget_mb is a sizing
+// refuses only once it crosses lhd.ram_max_gb (configured_budget_bytes) or comes
+// within a margin of the RLIMIT_AS backstop. lhd.ram_budget_gb is a sizing
 // target elsewhere, never a refusal here.
 bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, size_t blasted, size_t total, uint64_t pending_bytes) {
   if (blasted == 0) {
@@ -811,10 +811,10 @@ bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, si
                   "would crash ABC instead of failing cleanly",
                   mib(as_used), pending_bytes ? std::format(" (+{} MiB pending)", mib(pending_bytes)) : std::string{}, mib(as_margin), mib(as_cap))
         : coordinator_ ? std::format(
-                             "parallel process RAM ceiling {} MiB (half of physical RAM or lhd.ram_max_mb, whichever "
+                             "parallel process RAM ceiling {:.4g} GiB (half of physical RAM or lhd.ram_max_gb, whichever "
                              "is smaller)",
-                             mib(total_ceiling))
-                       : std::format("process RAM ceiling {} MiB (lhd.ram_max_mb){}", mib(total_ceiling), [] {
+                             static_cast<double>(total_ceiling) / 0x1p30)
+                       : std::format("process RAM ceiling {:.4g} GiB (lhd.ram_max_gb){}", static_cast<double>(total_ceiling) / 0x1p30, [] {
                            const auto note = cost::host_budget_note();  // the host-wide budget: who else holds it
                            return note.empty() ? std::string{} : "; " + note;
                          }());

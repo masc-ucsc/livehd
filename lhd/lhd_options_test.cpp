@@ -9,6 +9,7 @@
 #include <format>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <regex>
 #include <string>
 #include <tuple>
@@ -1063,12 +1064,42 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
 // Q19: an automatic value is spelled auto, never a numeric sentinel.
 TEST(LhdOptions, AutomaticValuesAreSpelledAuto) {
   const auto listed = lhd::list_set_options();
-  for (const auto* key : {"synth.place.explore.memory_mb", "synth.place.explore.session_memory_mb", "synth.place.explore.timeout.t1",
+  for (const auto* key : {"synth.place.explore.memory_gb", "synth.place.explore.session_memory_gb", "synth.place.explore.timeout.t1",
                           "synth.place.fp.color_minimum", "synth.place.macro.filler_fraction", "synth.place.local_density_target",
                           "synth.place.region.boundarypins.pitch_um", "synth.place.preroute.hold_margin", "synth.block_size"}) {
     const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == key; });
     ASSERT_NE(option, listed.end()) << key;
     EXPECT_EQ(option->default_value, "auto") << key;
+  }
+}
+
+// Every memory and disk limit is spelled in GiB; the old MiB names are refused with the new one.
+TEST(LhdOptions, SizeLimitsAreInGiB) {
+  const auto listed = lhd::list_set_options();
+  for (const auto& option : listed) {
+    EXPECT_FALSE(option.name.ends_with("_mb")) << option.name;
+  }
+  for (const auto& [name, value] : std::map<std::string_view, std::string_view>{
+           {                "lhd.ram_max_gb",     "auto"},
+           {             "lhd.ram_budget_gb",        "8"},
+           {   "synth.place.explore.disk_gb",        "4"},
+           {"synth.place.explore.history_gb", "0.015625"},
+           {    "synth.place.gui.history_gb",     "0.25"},
+  }) {
+    const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
+    ASSERT_NE(option, listed.end()) << name;
+    EXPECT_EQ(option->default_value, value) << name;
+  }
+  for (const auto& [method, flag] : std::vector<std::pair<std::string_view, std::string>>{
+           {  "lhd",                      "ram_max"},
+           {  "lhd",                   "ram_budget"},
+           {"synth",         "place.explore.memory"},
+           {"synth", "place.explore.session_memory"},
+           {"synth",           "place.explore.disk"},
+           {"synth",        "place.explore.history"},
+           {"synth",            "place.gui.history"},
+  }) {
+    EXPECT_NE(lhd::retired_set_hint(method, flag + "_mb").find(flag + "_gb"), std::string_view::npos) << method << "." << flag;
   }
 }
 

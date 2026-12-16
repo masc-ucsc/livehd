@@ -92,7 +92,7 @@ echo "$out" | grep -q '"name":"pass.opentimer.top"' && fail "pass.opentimer.top 
 echo "$out" | grep -q '"name":"lhd.top"' || fail "lhd.top missing: $out"
 echo "$out" | grep -q '"name":"lhd.stats"' || fail "lhd.stats missing: $out"
 # Incremental partition defaults and the separate per-color memory target.
-for entry in 'synth.mapper:usyn' 'pass.usyn.tmap:native' 'pass.abc.tmap:abc' 'lhd.ram_budget_mb:8192'; do
+for entry in 'synth.mapper:usyn' 'pass.usyn.tmap:native' 'pass.abc.tmap:abc' 'lhd.ram_budget_gb:8'; do
   flag=${entry%:*}
   expected=${entry##*:}
   description=$("$LHD" describe "$flag") || fail "cannot describe $flag"

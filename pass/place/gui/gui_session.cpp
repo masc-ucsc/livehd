@@ -475,7 +475,7 @@ void Session::record_timeline_locked(bool force) {
   }
   tl_bytes_ += e.q->size() * 2;
   timeline_.push_back(std::move(e));
-  const size_t budget = size_t(std::max(1, cfg_.history_mb)) << 20;
+  const size_t budget = cfg_.history_bytes;
   while (tl_bytes_ > budget && timeline_.size() > 16) {
     std::vector<Tl_entry> kept;
     kept.reserve(timeline_.size());

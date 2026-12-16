@@ -521,10 +521,10 @@ std::string Session::exploration_limits_locked() const {
     }
   }
   return std::format(
-      R"({{"lhd_jobs":{},"background_slots":{},"running":{},"queued":{},"max_queued":{},"open":{},"max_open":{},"timeout_s":{},"threads_per_worker":{},"memory_mb_per_worker":{},"session_memory_bytes":{},"disk_mb_per_worker":{},"history_limit_mb":{},"history_evicted":{}}})",
+      R"({{"lhd_jobs":{},"background_slots":{},"running":{},"queued":{},"max_queued":{},"open":{},"max_open":{},"timeout_s":{},"threads_per_worker":{},"memory_bytes_per_worker":{},"session_memory_bytes":{},"disk_bytes_per_worker":{},"history_limit_bytes":{},"history_evicted":{}}})",
       Job_manager::global().ceiling(), cfg_.explore_jobs, running, queued, cfg_.explore_queue,
-      background_.size() + geometry_results_.size() + bool(foreground_), cfg_.explore_open, cfg_.explore_timeout, cfg_.explore_threads, cfg_.worker_memory_mb,
-      cfg_.session_memory_bytes, cfg_.worker_disk_mb, cfg_.history_result_mb, history_evicted_);
+      background_.size() + geometry_results_.size() + bool(foreground_), cfg_.explore_open, cfg_.explore_timeout, cfg_.explore_threads,
+      cfg_.worker_memory_bytes, cfg_.session_memory_bytes, cfg_.worker_disk_bytes, cfg_.history_result_bytes, history_evicted_);
 }
 void Session::dispatch_explorations(std::stop_token stop) {
   std::unique_lock lock(m_);
@@ -729,7 +729,7 @@ bool Session::discard_exploration(const std::string& id) {
     lk.unlock();
     worker->cancel();
     if (foreground) {
-      worker->collect_foreground_history(uint64_t(cfg_.history_result_mb) << 20);
+      worker->collect_foreground_history(cfg_.history_result_bytes);
     }
     lk.lock();
     closing_workers_.erase(id);
@@ -763,7 +763,7 @@ bool Session::discard_exploration(const std::string& id) {
   history.Accept(writer);
   closed_bytes_ += buf.GetSize();
   closed_workers_.emplace_back(id, std::string(buf.GetString(), buf.GetSize()));
-  while (closed_bytes_ > (uint64_t(cfg_.history_result_mb) << 20)) {
+  while (closed_bytes_ > cfg_.history_result_bytes) {
     const auto& [old_id, oldest] = closed_workers_.front();
     closed_summaries_[old_id] = compact_history(oldest);
     closed_bytes_ -= oldest.size();

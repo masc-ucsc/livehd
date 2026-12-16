@@ -553,7 +553,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     if (livehd::cost::process_tree_over_budget()) {
       for (int i = 0; i < nmethods; ++i) {
         if (!out.done[i]) {
-          out.death[i] = "out of memory: solver process tree exceeded lhd.ram_max_mb";
+          out.death[i] = "out of memory: solver process tree exceeded lhd.ram_max_gb";
         }
       }
       break;  // normal subtree cancellation and reaping below

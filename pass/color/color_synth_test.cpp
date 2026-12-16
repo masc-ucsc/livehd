@@ -226,6 +226,267 @@ TEST(ColorSynth, RegistersFollowTheirDataAndDisjointConesStayApart) {
   EXPECT_NE(color_of(q0), color_of(q1));
 }
 
+// Logic that only clock or reset pins observe is never a reason to join two data cones, and never splits the one it reads.
+TEST(ColorSynth, ClockAndResetLogicStaysApart) {
+  for (const std::string pin : {"reset_pin", "clock_pin"}) {
+    Net n("control_" + pin);
+    n.input("a", 8);
+    n.input("b", 8);
+    n.input("r", 1);
+    n.outputs(2);
+    // One reset expression that outweighs both data cones, and reads a value in the middle of the first one.
+    const auto early = n.chain(n.in("a"), n.konst(1), 3);
+    const auto d0 = n.chain(early, n.konst(7), 3);
+    const auto d1 = n.chain(n.in("b"), n.konst(2), 3);
+    const auto control = n.chain(n.chain(early, n.in("r"), 12), n.in("r"), 2, 1);
+    const auto q0 = n.node(Ntype_op::Flop, 8,
+                           {
+                               {      "din",      d0},
+                               {pin.c_str(), control}
+    });
+    const auto q1 = n.node(Ntype_op::Flop, 8,
+                           {
+                               {      "din",      d1},
+                               {pin.c_str(), control}
+    });
+    n.out(q0);
+    n.out(q1);
+    n.color();
+    EXPECT_EQ(color_of(d0), color_of(q0)) << pin;
+    EXPECT_EQ(color_of(early), color_of(d0)) << pin;
+    EXPECT_EQ(color_of(d1), color_of(q1)) << pin;
+    EXPECT_NE(color_of(q0), color_of(q1)) << pin;
+    EXPECT_NE(color_of(control), color_of(q0)) << pin;
+    EXPECT_NE(color_of(control), color_of(q1)) << pin;
+  }
+}
+
+// A reset that one register reads is still apart from its data. Wiring alone is not logic: it makes no color.
+TEST(ColorSynth, APrivateResetIsApartUnlessItIsWiring) {
+  Net n("private_reset");
+  n.input("a", 8);
+  n.input("r", 8);
+  n.outputs(2);
+  const auto d0 = n.chain(n.in("a"), n.konst(1), 3), d1 = n.chain(n.in("a"), n.konst(2), 3);
+  const auto logic = n.op2(Ntype_op::And, 1, n.in("r"), n.in("a"));
+  const auto wire = n.node(Ntype_op::Get_mask, 1,
+                           {
+                               { "a",  n.in("r")},
+                               {"lo", n.konst(2)},
+                               {"hi", n.konst(3)}
+  });
+  const auto q0 = n.node(Ntype_op::Flop, 8,
+                         {
+                             {      "din",    d0},
+                             {"reset_pin", logic}
+  });
+  const auto q1 = n.node(Ntype_op::Flop, 8,
+                         {
+                             {      "din",   d1},
+                             {"reset_pin", wire}
+  });
+  n.out(q0);
+  n.out(q1);
+  n.color();
+  EXPECT_NE(color_of(logic), color_of(q0));
+  EXPECT_EQ(color_of(wire), color_of(q1));
+}
+
+// A reset that data reads too is a boundary: two cones with a term of the same reset do not join over its logic.
+TEST(ColorSynth, AResetReadAsDataJoinsNothing) {
+  Net n("mixed_reset");
+  n.input("a", 1);
+  n.input("b", 1);
+  n.input("r", 1);
+  n.outputs(3);
+  const auto reset = n.chain(n.in("r"), n.in("a"), 12, 1);
+  const auto d0 = n.xor2(n.xor2(n.in("a"), reset, 1), n.in("b"), 1);
+  const auto d1 = n.op2(Ntype_op::And, 1, n.op2(Ntype_op::Or, 1, n.in("b"), reset), n.in("a"));
+  const auto q0 = n.node(Ntype_op::Flop, 1,
+                         {
+                             {"din", d0}
+  });
+  const auto q1 = n.node(Ntype_op::Flop, 1,
+                         {
+                             {"din", d1}
+  });
+  const auto q2 = n.node(Ntype_op::Flop, 1,
+                         {
+                             {      "din", n.in("b")},
+                             {"reset_pin",     reset}
+  });
+  n.out(q0);
+  n.out(q1);
+  n.out(q2);
+  n.color();
+  EXPECT_NE(color_of(q0), color_of(q1));
+  EXPECT_NE(color_of(reset), color_of(q0));
+  EXPECT_NE(color_of(reset), color_of(q1));
+}
+
+// What is left of the reset logic is one color, and the clock logic of several colors another, however little their parts
+// share. The clock gate of one color stays there: the mapper merges it with its registers.
+TEST(ColorSynth, ResetLogicIsOneColor) {
+  Net n("one_reset");
+  n.input("a", 8);
+  n.input("r", 4);
+  n.outputs(5);
+  std::vector<Pin> resets, flops;
+  const auto clock = n.xor2(n.in("r"), n.in("a"), 1);
+  for (int i = 0; i < 2; ++i) {
+    const auto d = n.chain(n.in("a"), n.konst(i + 1), 3);
+    resets.push_back(n.op2(i == 0 ? Ntype_op::And : Ntype_op::Or, 1, n.in("r"), n.in("a")));
+    flops.push_back(n.node(Ntype_op::Flop, 8,
+                           {
+                               {      "din",             d},
+                               {"clock_pin",         clock},
+                               {"reset_pin", resets.back()}
+    }));
+    n.out(flops.back());
+  }
+  const auto early = n.chain(n.in("a"), n.konst(3), 3);
+  const auto own = n.op2(Ntype_op::And, 1, n.in("r"), n.konst(1));
+  const auto q = n.node(Ntype_op::Flop, 8,
+                        {
+                            {"din", n.chain(early, n.konst(5), 3)},
+                            {"clock_pin", own}
+  });
+  n.out(q);
+  // A clock that reads the logic of another color would lead a path back to it.
+  const auto tapped = n.op2(Ntype_op::Or, 1, early, n.konst(1));
+  const auto p = n.node(Ntype_op::Flop, 8,
+                        {
+                            {"din", n.chain(n.in("r"), n.konst(9), 3)},
+                            {"clock_pin", tapped}
+  });
+  n.out(p);
+  n.color();
+  EXPECT_EQ(color_of(resets[0]), color_of(resets[1]));
+  EXPECT_NE(color_of(resets[0]), color_of(clock));
+  for (const auto& f : {flops[0], flops[1], q, p}) {
+    EXPECT_NE(color_of(resets[0]), color_of(f));
+    EXPECT_NE(color_of(clock), color_of(f));
+  }
+  EXPECT_EQ(color_of(own), color_of(q));
+  EXPECT_NE(color_of(q), color_of(p));
+  EXPECT_EQ(color_of(tapped), color_of(clock));
+}
+
+// A clock gate is its enable latch and an AND: one cell, so one color, whatever the registers behind it are in.
+TEST(ColorSynth, AClockGateStaysWithItsLatch) {
+  Net n("clock_gate");
+  n.input("a", 8);
+  n.input("b", 8);
+  n.input("en", 1);
+  n.input("clk", 1);
+  n.outputs(2);
+  const auto low = n.op2(Ntype_op::Xor, 1, n.in("clk"), n.konst(1));
+  const auto latch = n.node(Ntype_op::Latch, 1,
+                            {
+                                {"din", n.chain(n.in("en"), n.in("a"), 4, 1)},
+                                {"clock_pin", low}
+  });
+  const auto gate = n.op2(Ntype_op::And, 1, n.in("clk"), latch);
+  const auto q0 = n.node(Ntype_op::Flop, 8,
+                         {
+                             {"din", n.chain(n.in("a"), n.konst(1), 3)},
+                             {"clock_pin", gate}
+  });
+  const auto q1 = n.node(Ntype_op::Flop, 8,
+                         {
+                             {"din", n.chain(n.in("b"), n.konst(2), 3)},
+                             {"clock_pin", gate}
+  });
+  n.out(q0);
+  n.out(q1);
+  n.color();
+  EXPECT_NE(color_of(q0), color_of(q1));
+  EXPECT_EQ(color_of(gate), color_of(latch));
+  EXPECT_NE(color_of(gate), color_of(q0));
+}
+
+// An output port observes data: logic that drives one is no reset logic, even when a reset pin is its only other reader.
+TEST(ColorSynth, AResetThatIsAnOutputIsData) {
+  Net n("reset_output");
+  n.input("a", 1);
+  n.input("b", 1);
+  n.outputs(2);
+  const auto shared = n.chain(n.in("a"), n.in("b"), 4, 1);
+  const auto reset = n.op2(Ntype_op::And, 1, shared, n.in("b"));
+  const auto d = n.op2(Ntype_op::Or, 1, shared, n.in("a"));
+  const auto q = n.node(Ntype_op::Flop, 1,
+                        {
+                            {      "din",     d},
+                            {"reset_pin", reset}
+  });
+  n.out(reset);
+  n.out(q);
+  n.color();
+  EXPECT_EQ(color_of(reset), color_of(shared));
+  EXPECT_EQ(color_of(q), color_of(shared));
+}
+
+// A register that only stores a shared reset is not a color with nothing but itself in it.
+TEST(ColorSynth, ARegisterOfAResetHasLogicInItsColor) {
+  Net n("stored_reset");
+  n.input("a", 1);
+  n.input("b", 1);
+  n.outputs(3);
+  const auto reset = n.chain(n.in("a"), n.in("b"), 6, 1);
+  const auto q0 = n.node(Ntype_op::Flop, 1,
+                         {
+                             {"din", reset}
+  });
+  const auto q1 = n.node(Ntype_op::Flop, 1,
+                         {
+                             {"din", reset}
+  });
+  const auto q2 = n.node(Ntype_op::Flop, 1,
+                         {
+                             {"din", n.xor2(n.in("a"), n.in("b"), 1)},
+                             {"reset_pin", reset}
+  });
+  n.out(q0);
+  n.out(q1);
+  n.out(q2);
+  n.color();
+  EXPECT_EQ(color_of(q0), color_of(reset));
+  EXPECT_EQ(color_of(q1), color_of(reset));
+}
+
+// One bit of a data word used as a reset leaves the word data: the cones that share it still join.
+TEST(ColorSynth, AWordWithAResetBitIsData) {
+  const auto colors = [](bool bit_resets) {
+    Net n(bit_resets ? "word_reset" : "word_only");
+    n.input("a", 8);
+    n.input("b", 8);
+    n.outputs(3);
+    const auto word = n.chain(n.in("a"), n.in("b"), 12);
+    const auto bit = n.op2(Ntype_op::SRA, 1, word, n.konst(2));
+    const auto q0 = n.node(Ntype_op::Flop, 8,
+                           {
+                               {"din", n.xor2(word, n.in("a"))}
+    });
+    const auto q1 = n.node(Ntype_op::Flop, 8,
+                           {
+                               {"din", n.xor2(word, n.in("b"))}
+    });
+    const auto q2 = bit_resets ? n.node(Ntype_op::Flop, 8,
+                                        {
+                                            {      "din", n.in("b")},
+                                            {"reset_pin",       bit}
+    })
+                               : n.node(Ntype_op::Flop, 1, {{"din", bit}});
+    n.out(q0);
+    n.out(q1);
+    n.out(q2);
+    n.color();
+    return color_of(q0) == color_of(q1);
+  };
+  EXPECT_TRUE(colors(false));
+  EXPECT_TRUE(colors(true));
+}
+
 // The select, the arms and the mux are one color; the logic after a multi-bit mux is another; a one-bit mux is no cut.
 TEST(ColorSynth, DataMuxOutputEndsACone) {
   Net n("mux");

@@ -628,9 +628,9 @@ std::string shared_budget_suffix() {
   livehd::diag::err("pass.usyn", "memory-exhausted", "unsupported")
       .msg("{}: pass.usyn ran out of memory (an allocation failed) under {}", livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory),
            budget == 0 ? std::string{"the host's memory (no process memory budget could be computed)"}
-                       : std::format("the process RAM ceiling of {} MiB (lhd.ram_max_mb, auto = 80% of physical RAM; "
+                       : std::format("the process RAM ceiling of {:.4g} GiB (lhd.ram_max_gb, auto = 80% of physical RAM; "
                                      "also the RLIMIT_AS backstop){}",
-                                     budget >> 20, shared_budget_suffix()))
+                                     static_cast<double>(budget) / 0x1p30, shared_budget_suffix()))
       .hint("color into smaller regions and synthesize those, or synthesize on a host with more memory")
       .fatal();
 }
@@ -1113,7 +1113,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   resources.process_limit_bytes = livehd::cost::configured_budget_bytes();
   usyn::Budget work{options.work};
   work.admission = [&] {
-    resources.process_limit_bytes = livehd::cost::configured_budget_bytes();  // the fixed per-process ceiling (lhd.ram_max_mb;
+    resources.process_limit_bytes = livehd::cost::configured_budget_bytes();  // the fixed per-process ceiling (lhd.ram_max_gb;
                                                                               // host-wide only under lhd.ram_host_share)
     return resources.admit(elapsed(), livehd::cost::process_footprint_bytes());
   };
@@ -1431,7 +1431,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     options.mapping.admission = [&](std::string_view) { return work.admission(); };
     auto result = livehd::synth::technology_map(options.tmap, selected.design->top, options.mapping);
     if (!result.design) {
-      // A memory refusal from the mapping regions (the lhd.ram_max_mb ceiling) carries the formal tools' word for it.
+      // A memory refusal from the mapping regions (the lhd.ram_max_gb ceiling) carries the formal tools' word for it.
       const bool memory = result.reason.find("does not fit in memory") != std::string::npos;
       livehd::diag::err("pass.usyn", "tmap-refused", "unsupported")
           .msg("{}technology mapping failed: {}", memory ? livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory) + ": " : std::string{},

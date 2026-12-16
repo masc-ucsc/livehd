@@ -22,6 +22,13 @@ region keeps its cached result. The partition has no options.
 4. **Shared logic.** What several colors read is a color of its own, one per
    distinct set of readers. The set only shrinks downstream, so no path returns
    to a color it left.
+5. **Clock and reset.** Logic that only clock or reset pins observe never joins
+   or splits data cones: it is on no data path, and a reset can be pipelined.
+   Logic that data or an output port reads too stays with the data, but cones do
+   not join because they read the same reset. What is left of the reset logic is
+   one color. A clock gate stays with its enable latch, so that the mapper can use one
+   cell for both, and other clock logic stays with its registers when one color has
+   them all. The rest of the clock logic is one color.
 
 Nodes that compute the same value under different names (two instances that
 decode one bus) count as one node and get one color, because one mapper run

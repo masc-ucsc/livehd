@@ -60,7 +60,7 @@ def run(label, args):
     envelope = root / (label + ".result.json")
     archive = root / (label + ".measurement")
     command = [lhd, *args, "--result-json", str(envelope), "-q"]
-    result = subprocess.run([monitor, "--archive", str(archive), "--seconds", "20", "--memory-mb", "4096",
+    result = subprocess.run([monitor, "--archive", str(archive), "--seconds", "20", "--memory-gb", "4",
                              "--", *command], capture_output=True, text=True, timeout=25)
     log = (archive / "command.log").read_text()
     assert result.returncode == 0, (label, result.stdout, result.stderr, log, envelope.read_text() if envelope.exists() else "no result")

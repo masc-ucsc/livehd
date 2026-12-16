@@ -67,21 +67,25 @@ TEST(HostMem, RssTracksATouchedAllocation) {
   EXPECT_GT(after, before + (64 * kMiB)) << "RSS did not follow a 128 MiB touched allocation";
 }
 
-// lhd.ram_max_mb=auto: 80% of the host capped at the fixed per-process
+// lhd.ram_max_gb=auto: 80% of the host capped at the fixed per-process
 // ceiling, never 0 on a real host (0 reads as "unenforceable, do not gate").
 TEST(HostMem, DefaultRamMaxIsEightyPercentCappedAtTheProcessCeiling) {
   const auto phys = livehd::cost::physical_ram_bytes();
   ASSERT_NE(0U, phys);
   EXPECT_EQ(livehd::cost::default_ram_max_bytes(), std::min(phys / 5 * 4, livehd::cost::kDefaultProcessCeilingBytes));
-  EXPECT_EQ(livehd::cost::budget_bytes(0), livehd::cost::default_ram_max_bytes());
   EXPECT_EQ(livehd::cost::configured_budget_bytes(), livehd::cost::default_ram_max_bytes());
 }
 
-TEST(HostMem, ExplicitBudgetWinsAndIsMiB) {
-  EXPECT_EQ(uint64_t{4096} << 20, livehd::cost::budget_bytes(4096));
-  // An explicit budget is for CI and reproducible hosts, so it is honored even
-  // when it is larger than the host -- the caller said so.
-  EXPECT_EQ(uint64_t{1} << 20, livehd::cost::budget_bytes(1));
+// Every memory option is in GiB and takes a fraction: a small limit does not need a second unit.
+TEST(HostMem, MemoryOptionsAreInGiB) {
+  EXPECT_EQ(livehd::cost::gib_to_bytes("4"), uint64_t{4} << 30);
+  EXPECT_EQ(livehd::cost::gib_to_bytes("0.25"), uint64_t{256} << 20);
+  EXPECT_EQ(livehd::cost::gib_to_bytes("0.015625"), uint64_t{16} << 20);
+  EXPECT_EQ(livehd::cost::gib_to_bytes("0"), uint64_t{0});
+  EXPECT_EQ(livehd::cost::gib_to_bytes("1e-12"), uint64_t{1}) << "a tiny limit is not the 0 that means none";
+  for (const auto* bad : {"", "lots", "-1", "4GB", "nan", "inf", "1e30"}) {
+    EXPECT_FALSE(livehd::cost::gib_to_bytes(bad).has_value()) << bad;
+  }
 }
 
 // phys_footprint is the jetsam metric: a live byte count that responds to real
@@ -151,7 +155,7 @@ TEST(HostMem, ChildShareTightensTheInheritedLimit) {
   const pid_t pid = ::fork();
   ASSERT_GE(pid, 0) << "fork failed";
   if (pid == 0) {
-    livehd::cost::set_ram_max_mb(4096);
+    livehd::cost::set_ram_max_bytes(4096 * kMiB);
     const uint64_t parent_limit = livehd::cost::install_memory_backstop();  // Darwin: vsize + budget + VA slack
     if (parent_limit == 0) {
       _exit(10);  // could not arm at all
@@ -179,7 +183,7 @@ TEST(HostMem, ChildShareEnforcesTheDividedBudget) {
   const pid_t pid = ::fork();
   ASSERT_GE(pid, 0) << "fork failed";
   if (pid == 0) {
-    livehd::cost::set_ram_max_mb(1024);  // 1 GiB total => 256 MiB per racer
+    livehd::cost::set_ram_max_bytes(1024 * kMiB);  // 1 GiB total => 256 MiB per racer
     if (livehd::cost::arm_child_share(4) == 0) {
       _exit(10);
     }
@@ -196,19 +200,19 @@ TEST(HostMem, ChildShareEnforcesTheDividedBudget) {
   EXPECT_EQ(42, WEXITSTATUS(status)) << "a 512 MiB alloc survived a 256 MiB share (10=arm failed, 11=not enforced)";
 }
 
-// The wrapper resolves lhd.ram_max_mb and arms; a later replace may loosen the
+// The wrapper resolves lhd.ram_max_gb and arms; a later replace may loosen the
 // startup cap (the option is parsed after it). Forked so it never leaves a
 // limit on the test process.
 TEST(HostMem, InstallBackstopArmsFromRamMaxInChild) {
   const pid_t pid = ::fork();
   ASSERT_GE(pid, 0) << "fork failed";
   if (pid == 0) {
-    livehd::cost::set_ram_max_mb(4096);  // 4 GiB headroom
+    livehd::cost::set_ram_max_bytes(4096 * kMiB);  // 4 GiB headroom
     const uint64_t tight = livehd::cost::install_memory_backstop();
     if (tight == 0) {
       _exit(11);
     }
-    livehd::cost::set_ram_max_mb(8192);
+    livehd::cost::set_ram_max_bytes(8192 * kMiB);
     const uint64_t loose = livehd::cost::install_memory_backstop(true);
     _exit(loose > tight ? 42 : 12);
   }
@@ -222,15 +226,15 @@ TEST(HostMem, ConfiguredRamMaxIsClampedToPhysical) {
   const pid_t pid = ::fork();
   ASSERT_GE(pid, 0);
   if (pid == 0) {
-    livehd::cost::set_ram_max_mb(1);
+    livehd::cost::set_ram_max_bytes(1 * kMiB);
     if (livehd::cost::configured_budget_bytes() != kMiB) {
       _exit(10);
     }
-    livehd::cost::set_ram_max_mb(uint64_t{1} << 40);  // far above any host
+    livehd::cost::set_ram_max_bytes(uint64_t{1} << 60);  // far above any host
     if (livehd::cost::configured_budget_bytes() != livehd::cost::physical_ram_bytes()) {
       _exit(11);
     }
-    livehd::cost::set_ram_max_mb(0);
+    livehd::cost::set_ram_max_bytes(0);
     _exit(livehd::cost::configured_budget_bytes() == livehd::cost::default_ram_max_bytes() ? 42 : 12);
   }
   int status = 0;
@@ -357,7 +361,7 @@ TEST(HostBudget, ChildShareComesFromTheCurrentAllowance) {
   const pid_t pid = ::fork();
   ASSERT_GE(pid, 0);
   if (pid == 0) {
-    livehd::cost::set_ram_max_mb(1024);
+    livehd::cost::set_ram_max_bytes(1024 * kMiB);
     livehd::cost::set_host_share(true);  // the opt-in host-wide allowance (lhd.ram_host_share)
     (void)livehd::cost::apply_host_usage(usage_of(512 * kMiB, livehd::cost::process_footprint_bytes()));
     if (livehd::cost::configured_budget_bytes() != 512 * kMiB) {
@@ -383,7 +387,7 @@ TEST(HostBudget, ApplyLowersAndRaisesTheSoftLimit) {
   const pid_t pid = ::fork();
   ASSERT_GE(pid, 0);
   if (pid == 0) {
-    livehd::cost::set_ram_max_mb(1024);
+    livehd::cost::set_ram_max_bytes(1024 * kMiB);
     livehd::cost::set_host_share(true);  // the opt-in host-wide allowance (lhd.ram_host_share)
     const uint64_t backstop = livehd::cost::install_memory_backstop();
     if (backstop == 0) {
@@ -427,7 +431,7 @@ TEST(HostBudget, FixedCeilingIgnoresOtherProcessesByDefault) {
   ASSERT_GE(pid, 0);
   if (pid == 0) {
     livehd::cost::set_host_share(false);
-    livehd::cost::set_ram_max_mb(1024);
+    livehd::cost::set_ram_max_bytes(1024 * kMiB);
     const uint64_t before = livehd::cost::address_space_limit_bytes();
     (void)livehd::cost::apply_host_usage(usage_of(900 * kMiB, livehd::cost::process_footprint_bytes()));
     if (livehd::cost::configured_budget_bytes() != 1024 * kMiB) {
@@ -448,7 +452,7 @@ TEST(HostBudget, NoteNamesTheOtherLhdProcesses) {
   const pid_t pid = ::fork();
   ASSERT_GE(pid, 0);
   if (pid == 0) {
-    livehd::cost::set_ram_max_mb(1024);
+    livehd::cost::set_ram_max_bytes(1024 * kMiB);
     livehd::cost::set_host_share(true);  // the opt-in host-wide allowance (lhd.ram_host_share)
     (void)livehd::cost::apply_host_usage(usage_of(0, 10 * kMiB));
     if (!livehd::cost::host_budget_note().empty()) {
@@ -461,7 +465,7 @@ TEST(HostBudget, NoteNamesTheOtherLhdProcesses) {
     (void)livehd::cost::apply_host_usage(u);
     const auto note = livehd::cost::host_budget_note();
     const bool ok = note.find("pid 4242 600 MiB") != std::string::npos && note.find("pid 4343 100 MiB") != std::string::npos
-                    && note.find("host-wide") != std::string::npos && note.find("lhd.ram_max_mb") != std::string::npos
+                    && note.find("host-wide") != std::string::npos && note.find("lhd.ram_max_gb") != std::string::npos
                     && note.find("fewer lhd") != std::string::npos && note.find("left this run 324 MiB") != std::string::npos;
     _exit(ok ? 42 : 11);
   }

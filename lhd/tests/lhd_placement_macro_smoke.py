@@ -83,7 +83,7 @@ def check_chunk_stages():
                '--set', 'synth.place.iterations=10',
                '--set', 'synth.place.chunk.require_fit=false', '-q']
     subprocess.run([exe, 'synth', 'chunk', 'plan', str(source), '--workdir', str(work),
-                    '--set', 'lhd.ram_budget_mb=0.04', '--set', 'synth.place.snapshots=true', *options], check=True, timeout=25)
+                    '--set', 'lhd.ram_budget_gb=0.0000390625', '--set', 'synth.place.snapshots=true', *options], check=True, timeout=25)
     directory = work / 'synth/place'
     frame = (directory / 'chunk-plan.def').read_text()
     assert len(re.findall(r'^- \S+ test_sram ', frame, re.M)) == 4
@@ -331,7 +331,7 @@ def check_chunk_stages():
                    check=True, timeout=25)
     fork = json.loads((alternative/'synth/place/chunk-project.json').read_text())
     parent = json.loads((work/'synth/place/chunk-project.json').read_text())
-    assert fork['budget_mib'] == parent['budget_mib'] and fork['cwd'] == parent['cwd']
+    assert fork['budget_gib'] == parent['budget_gib'] and fork['cwd'] == parent['cwd']
     assert fork['args'][-2:] == ['--', '-DCHUNK_TEST']
     assert [x for x in fork['args'] if x.startswith('synth.place.density=')] == ['synth.place.density=0.62']
     assert 'synth.place.chunk.target=3' in fork['args'] and 'synth.place.chunk.target=3' not in parent['args']
@@ -711,7 +711,7 @@ def check_macro_seed():
     # Multiple homes force routing-track snapping at chunk edges. Every candidate must
     # consume the same accepted boxes, members and cut-net contacts.
     args[args.index('synth.place.fp=centroid')] = 'synth.place.fp=chunks'
-    args += ['--set', 'lhd.ram_budget_mb=0.08', '--set', 'synth.flat_sweep=false', '--set', 'compile.specialize_modules=true']
+    args += ['--set', 'lhd.ram_budget_gb=0.000078125', '--set', 'synth.flat_sweep=false', '--set', 'compile.specialize_modules=true']
     homes = []
     for method in ('free', 'color-quadratic', 'hierarchy-spread'):
         physical = synth(root / ('chunks-' + method), '--set', 'synth.place.final=false', '--set', 'synth.place.macro.seed_method=' + method)

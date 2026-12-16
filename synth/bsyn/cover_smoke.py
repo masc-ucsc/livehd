@@ -28,7 +28,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
               "--emit", f"verilog:{root}/m.v", f"--bench={root}/trace.json", "--set", f"lhd.jobs={jobs}",
               "--set", "synth.mapper=bsyn", "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}",
               "--set", "synth.backsynth.rounds=0", "--set", f"synth.backsynth.calls={calls}",
-              *(["--set", f"lhd.ram_budget_mb={target}"] if target else []))
+              *(["--set", f"lhd.ram_budget_gb={target}"] if target else []))
     assert "PROGRESS pass.abc" not in log, log
     data = json.loads(out.read_text())
     phases = [row["name"] for row in data["phases"]]
@@ -49,7 +49,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
         assert bool(groups) == (jobs > 1), (groups, log)
         assert all(1 <= k <= n <= jobs for n, k in groups), groups
         assert phases.count("pass.tmap.covers") == sum(k > 1 for _, k in groups), (phases, groups)
-        if target == 1:
+        if target:
             assert all(k == 1 for _, k in groups), groups
         assert "0 replay only" in log, log
     return choice, b["seed"], b["selected"], b["cover_calls"], (root / "m.v").read_bytes()
@@ -63,7 +63,7 @@ for key, body in (
     rtl = root / f"{key}.v"
     rtl.write_text(f"module m(input clk, {body} endmodule\n")
     expected = synth(rtl, 1)
-    assert synth(rtl, 4, target=1) == expected
+    assert synth(rtl, 4, target=1 / 1024) == expected  # 1 MiB
     assert synth(rtl, 4) == expected
     assert synth(rtl, 4, warm=True) == expected
     work = root / f"{key}-4-80-None"

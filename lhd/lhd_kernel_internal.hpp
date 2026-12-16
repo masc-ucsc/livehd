@@ -238,8 +238,8 @@ inline constexpr Retired_set_option kRetiredSetOptions[] = {
      "The design-size gate was removed: lec and formal verify always attempt the design, and a run that outgrows memory reports "
      "TIMEOUT-memory instead of crashing. Drop the setting."                                                                                                                   },
     {         "pass.abc",            "allow_oversize",
-     "The design-size gate was removed: pass.abc always attempts the design; raise pass.abc.memory_budget_mb for a larger "
-     "per-color ceiling, and a run that outgrows memory reports TIMEOUT-memory instead of crashing. Drop the setting."                                                         },
+     "The design-size gate was removed: pass.abc always attempts the design; raise lhd.ram_max_gb for a larger "
+     "ceiling, and a run that outgrows memory reports TIMEOUT-memory instead of crashing. Drop the setting."                                                                   },
     {         "pass.lec",                    "strict",
      "formal.strict was removed. Every verdict now carries a modifier: TIMEOUT-budget/-memory exit 0 with a warning (no proof "
      "claimed), REFUTED-cex exits 10, and every other REFUTED-<why> (interface, unsupported, unchecked, vacuous, unexplained) "
@@ -438,8 +438,8 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
       return "use --set synth.io_load=<fF>|auto: one primary-output load for pass.abc, pass.usyn and pass.opentimer";
     }
     if (flag == "memory_budget_mb") {
-      return "the per-color/per-invocation memory-growth gate was removed: use --set lhd.ram_max_mb=<MiB> (the measured "
-             "process ceiling) and lhd.ram_budget_mb (the soft sizing target)";
+      return "the per-color/per-invocation memory-growth gate was removed: use --set lhd.ram_max_gb=<GiB> (the measured "
+             "process ceiling) and lhd.ram_budget_gb (the soft sizing target)";
     }
     if (flag == "time_budget_ms") {
       return "the per-color/per-invocation wall-time limit was removed (no defined recovery when exceeded); drop the setting";
@@ -572,8 +572,14 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
   if (method == "synth" && flag == "place.repair.reset") {
     return "this retired control was removed (clock/reset networks are never sized pre-CTS); drop the setting";
   }
+  if (method == "lhd" && flag == "ram_max_mb") {
+    return "use --set lhd.ram_max_gb=<GiB>|auto: every memory limit is in GiB (the old value / 1024)";
+  }
+  if (method == "lhd" && flag == "ram_budget_mb") {
+    return "use --set lhd.ram_budget_gb=<GiB>: every memory limit is in GiB (the old value / 1024)";
+  }
   if (method == "synth" && flag == "place.chunk.memory_gb") {
-    return "use --set lhd.ram_budget_mb=<MiB>: the one soft RAM target that sizes placement chunks";
+    return "use --set lhd.ram_budget_gb=<GiB>: the one soft RAM target that sizes placement chunks";
   }
   if (method == "sim" && flag == "unknown_zero") {
     return "use --set compile.unknown_zero=true: one switch zero-fills unknown bits at compile time and `?` draws in "
