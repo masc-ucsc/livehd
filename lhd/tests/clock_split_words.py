@@ -43,15 +43,27 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def run(label, after, *args):
-    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", root / label, "--pass-limit", "8", *args]
+def run(label, after, *args, limit=8):
+    cmd = [
+        compiler,
+        "synth",
+        "clock-fallback",
+        source,
+        "--top",
+        "top",
+        "--workdir",
+        root / label,
+        "--pass-limit",
+        str(limit),
+        *args,
+    ]
     for setting in settings + [f"synth.clock.tree.after_gr={after}"]:
         cmd.extend(["--set", setting])
     proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
     folder = Path(proc.stdout.strip()).parent
     report = read(folder / "selection.json")
-    assert report["pass_budget"]["charged"] == len(report.get("previews", [])) + len(report["trials"]) <= 8
+    assert report["pass_budget"]["charged"] == len(report.get("previews", [])) + len(report["trials"]) <= limit
     assert (root / label / "clock_fallback/selected").resolve() == folder / report["selected"]
     trials = {t["mode"]: t for t in report["trials"]}
     for mode, trial in trials.items():
@@ -103,10 +115,22 @@ for warm in (False, True):
 
 # A preview can select the same edit. The routed choice still needs a proof.
 source.write_text(flat.replace("U16", "U12"))
-folder, report, trials = run("plan", "true", "--split-optional", "--plan-first")
-preview = next(t for t in report["previews"] if t["mode"] == "word")
-assert report["selected"] == "word" and trials["word"]["bypass_bits"] == preview["bypass_bits"]
-check_loads(folder / "word", trials["word"])
+for limit in (6, 7):
+    folder, report, trials = run("plan", "true", "--split-optional", "--plan-first", limit=limit)
+    previews = {t["mode"]: t for t in report["previews"]}
+    assert trials["word"]["bypass_bits"] == previews["word"]["bypass_bits"]
+    check_loads(folder / "word", trials["word"])
+    # A faster bypass missed hold in the preview. Routing repairs it if
+    # one more pass is available. Otherwise keep the verified split.
+    assert previews["bypass"]["risks"] == ["hold"] and report["hold_challenger"] == "bypass"
+    assert report["pass_budget"]["charged"] == limit
+    if limit == 6:
+        assert report["selected"] == "word" and "bypass" not in trials
+        assert report["pass_budget"]["skipped"] == [{"mode": "bypass", "preview": False, "passes": 1}]
+    else:
+        assert report["selected"] == "bypass" and trials["bypass"]["hold_ps"] >= report["hold_ps"]
+        assert trials["bypass"]["setup_ps"] > trials["word"]["setup_ps"]
+        assert trials["word"]["physical_hit"] and not trials["bypass"]["physical_hit"]
 
 # Two calls can have separate logical gates even with the same actuals.
 # Bypass the limiting occurrence and keep the other child gated.

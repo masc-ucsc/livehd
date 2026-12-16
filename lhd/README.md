@@ -118,7 +118,12 @@ The reference runs first through routing and proof. Alternatives with no
 predicted timing or displacement issues come first, then the rest, with
 higher projected setup slack first in each group. The search stops at the
 first qualifying improvement or, if the reference fails timing, the first
-qualifying replacement. A preview cannot qualify a design. The search can
+qualifying replacement. A winning `--split-optional` word trial gets
+one further comparison when a faster forecast failed only the hold check.
+The report names this alternative in `hold_challenger`. The same pass limit
+applies. If the budget is exhausted the attempt appears under
+`pass_budget.skipped` and the verified word stays eligible.
+A preview cannot qualify a design. The search can
 miss a better alternative and repeated placement can cost more than a
 warm routed comparison. Omit `--plan-first` for the usual search.
 

@@ -1000,9 +1000,18 @@ class Search:
         alternatives.sort(key=lambda t: (bool(t["risks"]), -t["setup_ps"]))
         self.report["route_order"] = [reference] + [t["mode"] for t in alternatives]
         incumbent = self.attempt(reference)
-        for prediction in alternatives:
+        for index, prediction in enumerate(alternatives):
             trial = self.attempt(*self.plans[prediction["mode"]])
             if trial and not trial["reject"] and (incumbent["reject"] or trial["setup_ps"] > incumbent["setup_ps"]):
+                # A preview cannot see routed hold repair. Before accepting a
+                # split word, spend at most one more trial on a faster variant
+                # whose only forecast risk was hold. Never revisit a route.
+                if self.plans[prediction["mode"]][0] == "word":
+                    for other in alternatives[index + 1 :]:
+                        if other["risks"] == ["hold"] and other["setup_ps"] > trial["setup_ps"]:
+                            self.report["hold_challenger"] = other["mode"]
+                            self.attempt(*self.plans[other["mode"]])
+                            break
                 break
 
     def search(self):

@@ -1374,6 +1374,18 @@ regression passed all 4,547 tests in 284 s with 4,289 executed
 (<code>repros/2c-cgate/all41.log</code>). General region correspondence and arbitrary per-bit
 choices within one register remain outside this trial.</p>
 
+<p><strong>Hold check after preview.</strong> If the provisional choice of a split word
+wins after routing, the search can now try one faster forecast whose only risk was hold.
+The same pass limit applies. At six passes on the late 12-bit case it retained the word
+at +461.64 ps setup and +12.54 ps hold. At seven it proved and selected full bypass at
++1,667.01 and +58.28 ps. This increased active edges from 912 to 1,200 and estimated
+switched capacitance from 295.95 to 350.85 fF per cycle. The eight-pass limit gave
+the same decision in seven passes. All 21 routes in the repeat passed full proof,
+independent route readback and the 64-cycle trace. Two warm repeats matched.
+See <code>repros/2c-cgate/split_words/final1/</code> and <code>check_limit.log</code>.
+All 14 focused tests passed. The optimized regression passed all 4,547 tests in 287 s,
+4,163 executed (<code>repros/2c-cgate/all42.log</code>).</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,
