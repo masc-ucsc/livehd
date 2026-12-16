@@ -163,8 +163,14 @@ TEST(JobManager, KilledModifierCannotWedgeSharedAdmission) {
     }
     usleep(2000);
     kill(child, SIGKILL);
+    // fork_race can release a sibling's lease before it waits on this
+    // worker. The lock must be recoverable while the owner is a zombie.
+    siginfo_t info{};
+    ASSERT_EQ(waitid(P_PID, static_cast<id_t>(child), &info, WEXITED | WNOWAIT), 0);
+    (void)manager.stats();
     int status = 0;
     ASSERT_EQ(waitpid(child, &status, 0), child);
+    EXPECT_TRUE(WIFSIGNALED(status));
     manager.reap_tree(child);
     auto slot = manager.try_acquire(Job_class::sim_compile, 1, 0);
     ASSERT_TRUE(slot);

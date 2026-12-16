@@ -301,6 +301,47 @@ void write_wire_ledger(const std::vector<Wire_ledger_row>& rows, const std::stri
   out << "\n]}\n";
 }
 
+// Signoff needs the actual aggressor/victim pairs. The graph carries ground RC,
+// while the detailed router computes these separately from the final tracks.
+using Route_si = std::vector<livehd::timing::fast::Si_coupling>;
+void save_route_si(const fs::path& path, const Route_si& pairs) {
+  rapidjson::StringBuffer buffer;
+  rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
+  w.StartArray();
+  for (const auto& c : pairs) {
+    const auto a = c.a.str(), b = c.b.str();
+    w.StartArray();
+    w.String(a.c_str(), static_cast<rapidjson::SizeType>(a.size()));
+    w.String(b.c_str(), static_cast<rapidjson::SizeType>(b.size()));
+    w.Double(c.cap_ff);
+    w.EndArray();
+  }
+  w.EndArray();
+  if (const auto ec = livehd::file_utils::write_file_atomic(path.string(), std::string_view{buffer.GetString(), buffer.GetSize()})) {
+    throw std::system_error(ec, "cannot save routed crosstalk pairs in " + path.string());
+  }
+}
+
+std::shared_ptr<const Route_si> load_route_si(const fs::path& path) {
+  rapidjson::Document si;
+  si.Parse<rapidjson::kParseFullPrecisionFlag>(livehd::file_utils::read_file(path.string()).value_or("").c_str());
+  const Lhd_error invalid{"checkpoint", "unreadable routed crosstalk pairs", path.string()};
+  if (si.HasParseError() || !si.IsArray()) {
+    throw invalid;
+  }
+  auto pairs = std::make_shared<Route_si>();
+  pairs->reserve(si.Size());
+  for (const auto& c : si.GetArray()) {
+    if (!c.IsArray() || c.Size() != 3 || !c[0].IsString() || !c[1].IsString() || !c[2].IsNumber() || c[2].GetDouble() < 0
+        || c[2].GetDouble() > std::numeric_limits<float>::max()) {
+      throw invalid;
+    }
+    pairs->push_back({livehd::Pin_label(std::string_view(c[0].GetString(), c[0].GetStringLength())),
+                      livehd::Pin_label(std::string_view(c[1].GetString(), c[1].GetStringLength())), static_cast<float>(c[2].GetDouble())});
+  }
+  return pairs;
+}
+
 std::string physical_descriptor(const Options& opts, const livehd::placement::Options& place_options, const std::string& top) {
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
@@ -8036,7 +8077,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   std::string place_qor;
   std::string routed_def;                                   // synth.route: the routed DEF this command delivers
   // synth.route.timing_si: the routed coupling pairs, for the timing report of the routed design (signoff.timing)
-  std::shared_ptr<const std::vector<livehd::timing::fast::Si_coupling>> route_si_couplings;
+  std::shared_ptr<const Route_si> route_si_couplings;
   std::vector<livehd::routing::Pin_slack> route_pin_slack;  // synth.route: the final placement's pin slacks, for the router
   int64_t tie_count = -1, tie_far_count = -1;               // tie cells, and those far from their load
   const std::string place_qor_path = root + "/place/qor.json";
@@ -8145,6 +8186,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (run_route) {
           routed_def = (route_dir / "routed.def").string();
           q["route"]["routed_def"].SetString(routed_def.c_str(), a);
+          if (fs::is_regular_file(route_dir / "si.json")) {
+            route_si_couplings = load_route_si(route_dir / "si.json");
+          }
           res.outputs.push_back(routed_def);
           res.outputs.push_back((route_dir / "findings.tsv").string());
         }
@@ -12189,11 +12233,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // Use reported pin landings where available. When all nets have jogs or stubs the
         // access list can be empty, but derive_route_pins can still recover them from DEF.
         std::optional<double> route_wns, route_tns;
-        // synth.route.timing_si (crosstalk): the statistics of the first windowed evaluation (at the extraction) and the
+        // synth.route.timing_si (crosstalk): the statistics of the cold windowed evaluation (at extraction or final audit) and the
         // seconds spent finding the coupled pairs; written to qor route.si
         std::optional<livehd::timing::fast::Physical_ranker::Si_statistics> route_si;
         double route_si_couplings_s = 0;
         size_t route_si_fp_pairs = 0;
+        livehd::timing::fast::Physical_ranker::Si_statistics prior_si{};
         int64_t rc_routed = 0, rc_kept = placed.parasitics ? int64_t(placed.parasitics->nets.size()) : 0;
         // Why a net kept the placement estimate after routing (reason -> nets); written to qor route.rc_fallback and
         // route/rc_fallback.tsv. Nets without wires (unrouted) are timed on the estimate and counted apart.
@@ -12325,13 +12370,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             // this and every later evaluation (post-route sizing, hold repair). 0: off; 1 by default since 2026-12-11 (owner:
             // worse but more realistic).
             const auto si_rounds = std::strtol(synth_set(opts, "route.timing_si", "1").c_str(), nullptr, 10);
-            if (si_rounds > 0 && timing_engine != "fast") {
-              if (std::any_of(opts.sets.begin(), opts.sets.end(), [](const auto& s) { return s.first == "synth.route.timing_si"; })) {
-                livehd::diag::warn("pass.route", "route-timing-si-off", "time")
-                    .msg("synth.route.timing_si needs synth.timing.engine=fast: crosstalk is not modeled")
-                    .emit();
-              }
-            } else if (si_rounds > 0) {
+            const auto extract_si = [&] {
               const auto si_start = std::chrono::steady_clock::now();
               // Without synth.route.timing_coupling the pairs come from an estimated profile: per adjacent track a quarter
               // of the layer C (so both neighbours occupied are the layer C the extraction charges, the ratio of the
@@ -12379,7 +12418,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               route_si_couplings = couplings;
               ensure_fast_ranker();
               fast_ranker->set_si(std::move(couplings), {static_cast<unsigned>(si_rounds)});
-              route_si_couplings_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - si_start).count();
+              route_si_couplings_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - si_start).count();
+            };
+            if (si_rounds > 0 && timing_engine != "fast") {
+              if (std::any_of(opts.sets.begin(), opts.sets.end(), [](const auto& s) { return s.first == "synth.route.timing_si"; })) {
+                livehd::diag::warn("pass.route", "route-timing-si-off", "time")
+                    .msg("synth.route.timing_si needs synth.timing.engine=fast: crosstalk is not modeled")
+                    .emit();
+              }
+            } else if (si_rounds > 0) {
+              extract_si();
             }
             // Clock/reset retargeting is finished. Carry the actual reset-domain exceptions with
             // these routed parasitics through hold repair, final sizing, saved-graph replay and reporting.
@@ -12406,59 +12454,62 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (si_rounds > 0 && fast_ranker && fast_ranker->si_statistics().first) {
               route_si = fast_ranker->si_statistics();
             }
-            if (fb.wns) {
-              route_wns = *fb.wns * fb.time_unit_ps;
-            }
-            if (fb.tns) {
-              route_tns = *fb.tns * fb.time_unit_ps;
-            }
-            std::string worst;  // the worst path's pins, start to end
-            for (const auto& pin : fb.path) {
-              worst += (worst.empty() ? "" : " -> ") + pin;
-            }
-            if (!opts.workdir.empty() || user_workdir) {
-              std::ofstream(route_dir / "worst_path.txt") << worst << '\n';
-              // The same path with the timer's numbers, to set beside a sign-off timer's report of the routed DEF.
-              std::ofstream tsv(route_dir / "worst_path_timing.tsv");
-              tsv << "pin\tarrival_ps\tslew_ps\tload_ff\tslack_ps\n";
-              const auto ps = [&](const std::optional<double>& v) { return v ? std::format("{:.1f}", *v * fb.time_unit_ps) : std::string("-"); };
-              for (const auto& pin : fb.path) {
-                const auto* t = fb.find_label(pin);
-                tsv << pin << '\t' << (t ? ps(t->arrival) : "-") << '\t' << (t ? ps(t->slew) : "-") << '\t'
-                    << (t && t->load_ff ? std::format("{:.2f}", *t->load_ff) : std::string("-")) << '\t' << (t ? ps(t->slack) : "-") << '\n';
+            const auto write_route_timing = [&] {
+              if (fb.wns) {
+                route_wns = *fb.wns * fb.time_unit_ps;
               }
-              // The clock network as the post-route timer sees it, to set beside a sign-off extraction (debugging): every
-              // clock pin's arrival and slew, and every net driven from a clock pin with its routed wire R and C.
-              if (livehd::debug::env<"LHD_CLOCK_TIMING_DUMP">()) {
-                std::ofstream cp(route_dir / "clock_pins.tsv");
-                cp << "pin\tarrival_ps\tslew_ps\tload_ff\n";
-                const auto dump_pin = [&](const std::string& label, const livehd::timing::Feedback::Pin& t) {
-                  if (t.clock) {
-                    cp << label << '\t' << ps(t.arrival) << '\t' << ps(t.slew) << '\t' << (t.load_ff ? std::format("{:.2f}", *t.load_ff) : std::string("-"))
-                       << '\n';
+              if (fb.tns) {
+                route_tns = *fb.tns * fb.time_unit_ps;
+              }
+              std::string worst;  // the worst path's pins, start to end
+              for (const auto& pin : fb.path) {
+                worst += (worst.empty() ? "" : " -> ") + pin;
+              }
+              if (!opts.workdir.empty() || user_workdir) {
+                std::ofstream(route_dir / "worst_path.txt") << worst << '\n';
+                // The same path with the timer's numbers, to set beside a sign-off timer's report of the routed DEF.
+                std::ofstream tsv(route_dir / "worst_path_timing.tsv");
+                tsv << "pin\tarrival_ps\tslew_ps\tload_ff\tslack_ps\n";
+                const auto ps = [&](const std::optional<double>& v) { return v ? std::format("{:.1f}", *v * fb.time_unit_ps) : std::string("-"); };
+                for (const auto& pin : fb.path) {
+                  const auto* t = fb.find_label(pin);
+                  tsv << pin << '\t' << (t ? ps(t->arrival) : "-") << '\t' << (t ? ps(t->slew) : "-") << '\t'
+                      << (t && t->load_ff ? std::format("{:.2f}", *t->load_ff) : std::string("-")) << '\t' << (t ? ps(t->slack) : "-") << '\n';
+                }
+                // The clock network as the post-route timer sees it, to set beside a sign-off extraction (debugging): every
+                // clock pin's arrival and slew, and every net driven from a clock pin with its routed wire R and C.
+                if (livehd::debug::env<"LHD_CLOCK_TIMING_DUMP">()) {
+                  std::ofstream cp(route_dir / "clock_pins.tsv");
+                  cp << "pin\tarrival_ps\tslew_ps\tload_ff\n";
+                  const auto dump_pin = [&](const std::string& label, const livehd::timing::Feedback::Pin& t) {
+                    if (t.clock) {
+                      cp << label << '\t' << ps(t.arrival) << '\t' << ps(t.slew) << '\t' << (t.load_ff ? std::format("{:.2f}", *t.load_ff) : std::string("-"))
+                         << '\n';
+                    }
+                  };
+                  fb.for_each_pin(dump_pin);
+                  std::ofstream cn(route_dir / "clock_nets.tsv");
+                  cn << "driver\tpins\twire_um\twire_ff\twire_ohm\n";
+                  for (const auto& cnet : placed.parasitics->nets) {
+                    const auto* d = fb.find_label(cnet.driver.str());
+                    if (!d || !d->clock) {
+                      continue;
+                    }
+                    double c = 0, r = 0;
+                    size_t pins = 0;
+                    for (const auto& node : cnet.nodes) {
+                      c += node.capacitance_ff;
+                      pins += !node.pin.empty();
+                    }
+                    for (const auto& e : cnet.edges) {
+                      r += e.resistance_ohm;
+                    }
+                    cn << cnet.driver.str() << '\t' << pins << '\t' << std::format("{:.2f}\t{:.3f}\t{:.1f}", cnet.wire_length_um, c, r) << '\n';
                   }
-                };
-                fb.for_each_pin(dump_pin);
-                std::ofstream cn(route_dir / "clock_nets.tsv");
-                cn << "driver\tpins\twire_um\twire_ff\twire_ohm\n";
-                for (const auto& cnet : placed.parasitics->nets) {
-                  const auto* d = fb.find_label(cnet.driver.str());
-                  if (!d || !d->clock) {
-                    continue;
-                  }
-                  double c = 0, r = 0;
-                  size_t pins = 0;
-                  for (const auto& node : cnet.nodes) {
-                    c += node.capacitance_ff;
-                    pins += !node.pin.empty();
-                  }
-                  for (const auto& e : cnet.edges) {
-                    r += e.resistance_ohm;
-                  }
-                  cn << cnet.driver.str() << '\t' << pins << '\t' << std::format("{:.2f}\t{:.3f}\t{:.1f}", cnet.wire_length_um, c, r) << '\n';
                 }
               }
-            }
+            };
+            write_route_timing();
             if (flow_steps) {
               flow_steps->stop_after("detail_router.timing");  // --until detail_router.timing: the routed timing files are written
             }
@@ -12630,10 +12681,28 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (!fast_ranker) {
                 throw Lhd_error{"usage", "synth.clock.audit requires the fast physical timer", "enable the fast timing engine"};
               }
+              if (route_si_couplings) {
+                // Start the same SI rounds as signoff. Incremental trials reuse the previous
+                // window factors, including those of rejected edits. A repaired DEF can
+                // also have different neighbours and new drivers on the edited wires.
+                prior_si = fast_ranker->si_statistics();
+                if (repaired_def) {
+                  if (route_tracks) {
+                    route_tracks = livehd::placement::route_tracks(rtech, routed_fp);
+                  }
+                  extract_si();
+                } else {
+                  fast_ranker->set_si(route_si_couplings, {static_cast<unsigned>(si_rounds)});
+                }
+              }
               fb = evaluate(placed);
               if (!fast_ranker->engine() || !fast_ranker->bound() || !fast_ranker->binding_current(*placed.graph)) {
                 throw Lhd_error{"internal", "clock audit has no current routed timing binding", route_dir.string()};
               }
+              if (route_si_couplings) {
+                route_si = fast_ranker->si_statistics();
+              }
+              write_route_timing();
               const auto audit = livehd::timing::fast::clock_audit_json(*fast_ranker, fb);
               std::ofstream out(route_dir / "clock_audit.json");
               out << audit << '\n';
@@ -12738,10 +12807,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             si.AddMember("max_early_ff", route_si->max_early_ff, a);
             si.AddMember("sum_late_ff", route_si->sum_late_ff, a);
             si.AddMember("sum_early_ff", route_si->sum_early_ff, a);
-            si.AddMember("evaluations", static_cast<int64_t>(all.evaluations), a);
-            si.AddMember("total_rounds", static_cast<int64_t>(all.rounds), a);
+            si.AddMember("evaluations", static_cast<int64_t>(all.evaluations + prior_si.evaluations), a);
+            si.AddMember("total_rounds", static_cast<int64_t>(all.rounds + prior_si.rounds), a);
             si.AddMember("couplings_s", route_si_couplings_s, a);
-            si.AddMember("windows_s", all.seconds, a);
+            si.AddMember("windows_s", all.seconds + prior_si.seconds, a);
             r.AddMember("si", si, a);
           }
           q.AddMember("route", r, a);
@@ -13136,19 +13205,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       // synth.route.timing_si: the routed coupling pairs detail_router.timing gave the report (a restart skips that step)
       if (s.HasMember("si") && s["si"].GetBool()) {
-        const auto si_file = loaded.dir / "si.json";
-        rapidjson::Document si;
-        si.Parse<rapidjson::kParseFullPrecisionFlag>(livehd::file_utils::read_file(si_file.string()).value_or("").c_str());
-        if (si.HasParseError() || !si.IsArray()) {
-          throw Lhd_error{"checkpoint", "unreadable crosstalk pairs of " + flow_steps->plan().from, si_file.string()};
-        }
-        auto couplings = std::make_shared<std::vector<livehd::timing::fast::Si_coupling>>();
-        couplings->reserve(si.Size());
-        for (const auto& c : si.GetArray()) {
-          couplings->push_back({livehd::Pin_label(std::string_view(c[0].GetString(), c[0].GetStringLength())),
-                                livehd::Pin_label(std::string_view(c[1].GetString(), c[1].GetStringLength())), static_cast<float>(c[2].GetDouble())});
-        }
-        route_si_couplings = std::move(couplings);
+        route_si_couplings = load_route_si(loaded.dir / "si.json");
       }
       steps_restore_result(res, s["result"]);
       if (loaded.binary_differs) {
@@ -13180,21 +13237,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       // synth.route.timing_si: the routed coupling pairs the report times, set by detail_router.timing (skipped by a restart)
       if (route_si_couplings) {
-        rapidjson::StringBuffer sib;
-        rapidjson::Writer<rapidjson::StringBuffer> siw(sib);
-        siw.StartArray();
-        for (const auto& c : *route_si_couplings) {
-          const auto a = c.a.str(), b = c.b.str();
-          siw.StartArray();
-          siw.String(a.c_str(), static_cast<rapidjson::SizeType>(a.size()));
-          siw.String(b.c_str(), static_cast<rapidjson::SizeType>(b.size()));
-          siw.Double(c.cap_ff);
-          siw.EndArray();
-        }
-        siw.EndArray();
-        std::error_code ec;
-        fs::create_directories(flow_steps->entry_dir("signoff.timing"), ec);
-        std::ofstream(flow_steps->entry_dir("signoff.timing") / "si.json") << std::string_view{sib.GetString(), sib.GetSize()};
+        fs::create_directories(flow_steps->entry_dir("signoff.timing"));
+        save_route_si(flow_steps->entry_dir("signoff.timing") / "si.json", *route_si_couplings);
         files.push_back({"si.json", false});
       }
       rapidjson::StringBuffer sb;
@@ -13399,11 +13443,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           h = livehd::hash_util::fnv1a64(std::format("{}:{}", fanout, um), h);
         }
         if (in.si_couplings) {  // synth.route.timing_si: the report times the crosstalk of these pairs
-          double coupled_ff = 0;
+          h = livehd::hash_util::fnv1a64(std::format("si|{}|{}|", in.si.rounds, in.si_couplings->size()), h);
           for (const auto& c : *in.si_couplings) {
-            coupled_ff += c.cap_ff;
+            // The same total capacitance on different nets can change both setup and hold.
+            const auto a = c.a.str(), b = c.b.str();
+            h = livehd::hash_util::fnv1a64(std::format("{}:{}{}:{}{:08x}", a.size(), a, b.size(), b, std::bit_cast<uint32_t>(c.cap_ff)), h);
           }
-          h = livehd::hash_util::fnv1a64(std::format("si|{}|{}|{:.6f}", in.si.rounds, in.si_couplings->size(), coupled_ff), h);
         }
         cache_file = (fs::path(opts.workdir) / "sta_cache" / std::format("fast_{:016x}{:016x}{:016x}.json", d.h0, d.h1, h)).string();
         if (auto text = livehd::file_utils::read_file(cache_file)) {
@@ -13773,6 +13818,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (physical_cache && !restored_library) {
     Phase_timer phase(res, "physical_cache.store");
     try {
+      if (run_route) {
+        if (route_si_couplings) {
+          save_route_si(route_dir / "si.json", *route_si_couplings);
+        } else {
+          fs::remove(route_dir / "si.json");
+        }
+      }
       physical_cache->publish(net_dir, root + "/place", route_dir);
     } catch (const std::exception& error) {
       livehd::diag::warn("synth", "physical-cache-save", "io").msg("cannot retain completed placement: {}", error.what()).emit();

@@ -41,6 +41,57 @@ thresholds are `synth.lint.<check>.<knob>` options, accepted by both
 (`bits`, `width`, `max_ports`). `lhd list options synth.lint` lists them
 with their defaults.
 
+## Comparing clock controls for a register bank
+
+Use `lhd synth clock-fallback` for a self-contained Pyrope top with a single
+rising-edge clock and one register bank. The command runs the BSYN mapper
+and PCRS clock construction through detailed routing. It chooses among
+independently placed designs. Ordinary `lhd synth` has no extra search.
+
+```sh
+lhd synth clock-fallback bank.prp --top top --workdir W \
+  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.sdc=bank.sdc --set synth.clock.gate_min_bits=8
+```
+
+The reference preserves the source's unspecified values. If compilation
+produces optional gates, LEC must first prove that bypassing them on arbitrary
+cycles is safe. Every mapped candidate needs a full, unbounded sequential proof
+against that reference with models generated from the same Liberty.
+
+The first design keeps all enables. When a BSYN gate control ends the worst
+routed setup path, the search tries bypassing the optional condition if present.
+If a gate is still critical and its path starts at a scalar input, the next
+trial leaves that input on the data enable. A final trial disables new gate
+inference. There are at most four designs. The search requires one D pin per
+clocked flop, at most one shared gate control, and matched register names and
+timing corners. A cut RC loop disqualifies a candidate. A loop in the reference
+prevents certification of any arrival comparison. Designs with missing
+checks, estimated RC, routing violations,
+negative setup or insufficient hold slack are ineligible. The default hold
+reserve here is 10 ps (`--hold-ps N`). The maximum displacement of each early
+and late clock arrival on each edge is 5% of the period by default
+(`--set synth.clock.tree.skew_period_fraction=0.05`). Among qualifying
+designs the highest routed setup slack wins. An exact tie keeps the earlier
+candidate. The ranking does not estimate power.
+
+The command prints the path of the attempt's `selection.json`. Inspect
+`trials` for rejection reasons, worst paths, arrival shifts and file hashes.
+A successful run atomically replaces `W/clock_fallback/selected` with a link
+to a single generation. Resolve the link once before reading `net/`,
+`route/routed.def`, `route/clock_audit.json`, `timing.json` and `proof.json`
+together. A failed search exits nonzero and leaves the link alone. That link
+can still refer to an earlier source, library or SDC. Use the current attempt's
+exit status and input hashes. Search directories retain rejected candidates,
+separate per-mode caches and snapshots of the input files.
+
+Set `synth.clock.tree.after_gr=true` to build clocks after global routing.
+Other accepted settings are `synth.clock.tree.gated_leaves` (four here),
+`synth.clock.tree.leaf_pull`, `synth.covers`, `synth.place.iterations`,
+`synth.place.grid.density`, `synth.place.pcrs.reset_pipeline`,
+`synth.route.hold_max_area_frac`, `lhd.jobs`, `lhd.ram_max_mb` and
+`lhd.incremental`. The last three apply to every child command.
+
 ## Detailed routing
 
 Build `//lhd` and use the DEF bundle exported by `lhd synth --emit-dir def:placed` as the routing input. The bundle records the order of the technology, cell and macro LEFs in `lefs.json`. An explicit frame can also be passed as `def:design.def lef:tech.lef lef:cells.lef`.

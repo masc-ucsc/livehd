@@ -210,9 +210,15 @@ late k against the opposite aggressor transition and the early k against the sam
 RustSTA's crosstalk.rs). The engine adds `k_late * C` to the late load of the net and takes `k_early * C` off its early
 load (`Wire_model::si_late_cap_ff`, `si_early_cap_ff`; one load per net, so the worst transition). The windows come from
 the timing they change: evaluate() runs at most N more evaluations and keeps the factors for the next call (warm start).
-The wire delay of a sink is not rescaled, only the loads. Every later evaluation of the routed design (post-route sizing,
-hold repair, the timing report) sees the correction; a restart `--from signoff.timing` does not have the pairs and reports
-without it. qor `route.si` has the extraction's timing at factor 1 (`base_*`) and corrected.
+The correction affects loads only. Post-route sizing and hold repair reuse the window factors.
+An opt-in `synth.clock.audit=true` run starts the final evaluation with fresh factors, as signoff does.
+When a repair changed the wires, the audit rebuilds the coupling pairs from the delivered frame.
+The route's worst path and `qor.route.si` then describe that final evaluation. Without the audit,
+`qor.route.si` describes the first extraction. In both cases `base_*` is the timing at factor 1.
+
+Both `--from signoff.timing` and completed physical cache hits restore the recorded pairs.
+The physical cache keeps `route/si.json` with the routed DEF and verifies its digest.
+The fast timing cache keys on both driver labels and the capacitance of every pair, plus the round count.
 
 picorv32, full sky130hd, 5 ns, an estimated coupling profile (met1 ground 0.09 + coupling 0.045 fF/um per track,
 met2 0.07 + 0.04, met3 0.12 + 0.06), 8 gp_seeds, N=2: setup WNS 99 to 249 ps worse (mean 172 ps, 1.8% to 3.8% of the

@@ -39,8 +39,8 @@ std::string physical_file_digest(const fs::path& path) {
 
 namespace {
 using Inventory = std::map<std::string, std::string>;
-constexpr std::array kOptionalRouteArtifacts{"worst_path.txt",   "worst_path_timing.tsv", "rc_fallback.tsv",
-                                             "clock_audit.json", "post_size.json",        "post_hold.json"};
+constexpr std::array kOptionalRouteArtifacts{"worst_path.txt", "worst_path_timing.tsv", "rc_fallback.tsv", "clock_audit.json",
+                                             "post_size.json", "post_hold.json",        "si.json"};
 constexpr std::array kPlaceArtifacts{"out.def",
                                      "route_timing.tsv",
                                      "metadata.json",

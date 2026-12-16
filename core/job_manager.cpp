@@ -28,6 +28,7 @@
 #else
 #include <libproc.h>
 #include <mach/mach.h>
+#include <sys/proc.h>
 #include <sys/sysctl.h>
 #endif
 
@@ -57,6 +58,14 @@ bool process_alive(pid_t pid) {
   std::getline(f, row);
   const auto pos = row.rfind(')');
   if (pos != std::string::npos && pos + 2 < row.size() && (row[pos + 2] == 'Z' || row[pos + 2] == 'X')) {
+    return false;
+  }
+#elif defined(__APPLE__)
+  // kill(pid, 0) succeeds for a zombie. A portfolio can release one lease
+  // while a different, not-yet-reaped worker still owns the admission lock.
+  // Ask for exited processes too, without consuming anyone's wait status.
+  proc_bsdinfo info{};
+  if (proc_pidinfo(pid, PROC_PIDTBSDINFO, /*include zombies=*/1, &info, sizeof(info)) == sizeof(info) && info.pbi_status == SZOMB) {
     return false;
   }
 #endif

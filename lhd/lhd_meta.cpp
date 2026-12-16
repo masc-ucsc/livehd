@@ -546,7 +546,7 @@ int describe_command(const Options& opts) {
     return 1;
   }
   std::string name = opts.files.front();
-  if (name == "route" && opts.files.size() == 2) {
+  if (opts.files.size() == 2 && (name == "route" || (name == "synth" && opts.files[1] == "clock-fallback"))) {
     name += " " + opts.files[1];
   }
 

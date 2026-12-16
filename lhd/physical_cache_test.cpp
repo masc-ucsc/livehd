@@ -48,7 +48,7 @@ TEST_F(PhysicalCache, RouteReportsBelongToTheRestoredGeneration) {
   for (const auto* file : {"routed.def", "feedback.tsv", "findings.tsv", "stats.json"}) {
     write(fs::path("route") / file, "routed");
   }
-  const auto reports = {"clock_audit.json", "post_hold.json", "post_size.json"};
+  const auto reports = {"clock_audit.json", "post_hold.json", "post_size.json", "si.json"};
   for (const auto* file : reports) {
     write(fs::path("route") / file, "measured");
   }
