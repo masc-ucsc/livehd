@@ -214,8 +214,9 @@ on a late leaf while preserving every required update and hold.</p>
 </ul>
 
 <h2 id="progress">Verified locally on 2026-12-15</h2>
-<p>These results use local parser, formatter and HLOP overrides. The published dependency pins still
-need updating. The commands, build hashes, logs and per-design results are under
+<p>The earlier runs used local parser, formatter and HLOP overrides. LiveHD now pins
+the parser and formatter at <code>09b9ca0</code>. The HLOP fill change is
+<code>fc07061</code>. The commands, build hashes, logs and per-design results are under
 <code>repros/2c-cgate/</code> in the working checkout.</p>
 <ul>
 <li><strong>Fill.</strong> The exact <code>0b?</code> spelling takes its type from the store through
@@ -402,7 +403,7 @@ nets and zero findings. See <code>repros/2c-cgate/fixed8/</code> and <code>fixed
 </tbody></table>
 <p>Edge counts evaluate the routed clock logic on a deterministic stimulus. Power, pulse
 integrity and full timing coverage remain unqualified. Trials on other control forms,
-multiple copies per donor and verified physical fallback remain open.</p>
+multiple copies per donor and per-leaf fallback remain open.</p>
 <p><strong>Reuse and regression.</strong> All twelve emitted designs in the 80% cold and
 warm comparison proved fully. The first repeat hit the compile and mapping caches but changed
 the placement. For keep, setup moved from +654.0 to +646.9 ps. The third run hit the physical
@@ -526,8 +527,7 @@ beyond the 100 ps budget. Bypassing only the optional term passed all four.
 At 20%, the faster ungated designs also qualified. PCRS changed the eight-bit required
 tree after global routing, giving +123.99 ps setup and +114.18 ps hold with the late term
 on D. No 32-bit required alternative qualified. See <code>repros/2c-cgate/loose4.csv</code>
-and <code>choices4.txt</code>. Integrated selection before routing, fixed-placement
-controls and automatic rollback remain open.</p>
+and <code>choices4.txt</code>. These offline comparisons preceded the integrated search below.</p>
 <p><strong>Regression with routed audits.</strong> Ten focused targets passed.
 The full optimized run with local dependencies passed 4,536 of 4,537.
 The mux proof smoke took 34.86 s against a 25 s budget. The unchanged repeat
@@ -548,6 +548,53 @@ Both product forms proved all 18 expanded instances. Wrong rules produced
 counterexamples on opposite control values. The final optimized run with
 local dependencies passed all 4,537 tests (12 executed, 4,525 cached). The mux
 target took 1.8 s. See <code>repros/2c-cgate/all17.log</code> and <code>all18.log</code>.</p>
+
+<p><strong>F, selecting a routed implementation.</strong>
+<a href="../../lhd/README.md#comparing-clock-controls-for-a-register-bank"><code>lhd synth clock-fallback</code></a>
+runs a bounded search for a self-contained Pyrope bank on one rising-edge clock.
+It proves arbitrary optional bypasses before exploring the physical alternatives.
+The limiting gate pin identifies the late scalar input to try on D. Every candidate
+needs a full proof against the original source graph. The selected link publishes the
+mapped graph, routed DEF, timing report and proof together. A failed search leaves
+the link unchanged. An inverted one-bit enable missed the physical cache. Its new
+route retained an estimated RC net, so the previous design remained selected.
+A separate 2 ns hold reserve rejected all three otherwise checked alternatives.
+See the <a href="../../lhd/tests/clock_fallback.py">rollback regression</a>.</p>
+
+<p><strong>F–G, cold and warm comparison.</strong> All 48 implementations in
+<code>repros/2c-cgate/auto3/data.csv</code> proved fully and passed independent
+<code>lhd route verify</code> readback. Fourteen had metal loops cut during RC
+extraction. The selection guard rejects those designs and comparisons against a
+reference with a cut loop. Each of the 16 searches made the same decision and
+reproduced each DEF and clock audit on both warm runs.</p>
+<table>
+<thead><tr><th>Arrival limit</th><th>Condition</th><th>8 bits early</th>
+<th>8 bits after GR</th><th>32 bits early</th><th>32 bits after GR</th></tr></thead>
+<tbody>
+<tr><td>5%</td><td>Required</td><td>Late input on D</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
+<tr><td>5%</td><td>Optional</td><td>Bypass</td><td>Bypass</td><td>Bypass</td><td>Rejected</td></tr>
+<tr><td>20%</td><td>Required</td><td>Late input on D</td><td>Late input on D</td><td>Rejected</td><td>Rejected</td></tr>
+<tr><td>20%</td><td>Optional</td><td>Ungated</td><td>Ungated</td><td>Ungated</td><td>Rejected</td></tr>
+</tbody></table>
+<p>The nine selected designs contain 120 flop bits counting the repeated configurations.
+Of these, 72 remained gated and suppressed 1,008 of 7,680 possible edges in the
+64-cycle traces. In the required early 8-bit case, keeping the late input on D met
+timing but raised estimated switched load from 80.21 to 116.57 fF per cycle.
+The three ungated winners saved zero edges. Across 16 searches, median cold and
+second warm times were 1.17 and 0.53 s. Median summed child CPU times were
+1.17 and 0.32 s. Median peak child RSS was 121 and 57 MiB. These small designs
+use the 80% hold repair area allowance. See <code>auto3/runs.csv</code> and
+<code>run_matrix_selection.py</code>. The search reruns full placement and routing.
+Pre-route feedback to affected BSYN regions, fixed-placement comparisons and
+restoring only the far leaf remain open.</p>
+
+<p><strong>Replay and proof recovery.</strong> Completed physical cache hits now
+restore the routed coupling pairs. The final audit resets switching windows and
+rebuilds the pairs after wire edits, so the same signoff evaluation judges each
+candidate. On macOS a killed solver could retain the job manager lock while
+waiting to be reaped. Recovery now recognizes that state. The focused lock test
+passed 15 runs and all 17 focused targets passed. See <code>lock15.log</code>
+and <code>fallback7.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
