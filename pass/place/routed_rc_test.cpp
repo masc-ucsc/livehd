@@ -169,6 +169,30 @@ TEST(RoutedRc, ViaLandingMayTouchAdjacentWidthSection) {
   EXPECT_NEAR(resistance(short_end), 14 + .995 * 2 + .005 * 2, 1e-9);
   EXPECT_NEAR(capacitance(short_end), .995 * 3, 1e-9);
 }
+TEST(RoutedRc, JogOnTheSameWireAsTheViaIsNotASecondResistor) {
+  Fixture f;
+  // The M2 via landing at x=100 touches the vertical jog at x=115.
+  // Its projected contact is already on the horizontal wire through the via.
+  f.net.wires[0].paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{115, 100, 0}, Route_point{115, 200, 0}}
+  });
+  size_t dropped = 0;
+  const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, &dropped);
+  EXPECT_EQ(dropped, 0U);
+  EXPECT_NO_THROW(validate_rc_tree(rc));
+  EXPECT_NEAR(capacitance(rc), 1.1 * 3, 1e-9);
+  EXPECT_NEAR(resistance(rc), 14 + 1.1 * 2, 1e-9);
+
+  // Split the same connection at a width change. Keep both sections'
+  // resistance and capacitance without adding a shortcut around them.
+  f.net.wires[0].paths[2].steps.emplace_back(Route_rect{-1000, -20, -996, 20});
+  const auto wide = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, &dropped);
+  EXPECT_EQ(dropped, 0U);
+  EXPECT_NEAR(capacitance(wide), 1.104 * 3, 1e-9);
+  EXPECT_NEAR(resistance(wide), 14 + 1.098 * 2, 1e-9);
+}
 TEST(RoutedRc, UnsupportedPatchDoesNotSilentlyLoseElectricalImpact) {
   Fixture f;
   auto& steps = f.net.wires[0].paths[2].steps;

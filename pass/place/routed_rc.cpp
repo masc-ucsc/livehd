@@ -447,6 +447,33 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       }
     }
   }
+  // A jog beside a via may already connect to its origin on a crossing
+  // wire. Adding another resistor along the same span creates a false loop.
+  // Check the complete straight run, including consecutive width sections.
+  const auto wired = [&](const Point& a, const Point& b) {
+    const auto& [layer, x, y] = a;
+    const auto& [other, u, v] = b;
+    if (layer != other || (x != u && y != v)) {
+      return false;
+    }
+    const bool horizontal = y == v;
+    const auto cross = horizontal ? y : x;
+    auto cursor = horizontal ? std::min(x, u) : std::min(y, v);
+    const auto end = horizontal ? std::max(x, u) : std::max(y, v);
+    for (const auto& part : merged) {
+      if (part.layer != layer || part.horizontal != horizontal || part.cross != cross || part.hi < cursor) {
+        continue;
+      }
+      if (part.lo > cursor) {
+        return false;
+      }
+      cursor = part.hi;
+      if (cursor >= end) {
+        return true;
+      }
+    }
+    return false;
+  };
   struct Pad_contact {
     Point via, wire;
     double length_um;
@@ -460,33 +487,11 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
         }
         const Point origin{pad.layer, std::get<1>(v.a), std::get<2>(v.a)};
         if (metal(s).touches(pad.rect) && !on(origin, s)) {
-          // A width transition can split a continuous centerline inside the
-          // via pad. Its adjacent section still reaches this via through the
-          // widened section; do not mistake that for an offset contact.
-          bool reaches = false;
-          if ((s.horizontal ? std::get<2>(origin) : std::get<1>(origin)) == s.cross) {
-            const auto along = s.horizontal ? std::get<1>(origin) : std::get<2>(origin);
-            auto cursor = std::min(along, s.lo);
-            const auto end = std::max(along, s.hi);
-            for (const auto& part : merged) {
-              if (part.layer != s.layer || part.horizontal != s.horizontal || part.cross != s.cross || part.hi < cursor) {
-                continue;
-              }
-              if (part.lo > cursor) {
-                break;
-              }
-              cursor = part.hi;
-              if (cursor >= end) {
-                reaches = true;
-                break;
-              }
-            }
-          }
-          if (!reaches) {
-            // The pad overlaps a wire whose centerline misses the via origin (a jog beside the via). The metal is
-            // continuous: join the via to the nearest point of that centerline through the pad's own metal.
-            const auto along = std::clamp(s.horizontal ? std::get<1>(origin) : std::get<2>(origin), s.lo, s.hi);
-            const auto proj = at(s, along);
+          // Join an offset contact to its nearest centerline point through
+          // the pad only where the routed wire itself does not reach it.
+          const auto along = std::clamp(s.horizontal ? std::get<1>(origin) : std::get<2>(origin), s.lo, s.hi);
+          const auto proj = at(s, along);
+          if (!wired(origin, proj)) {
             const auto dist = std::abs((s.horizontal ? std::get<2>(origin) : std::get<1>(origin)) - s.cross)
                               + std::abs(along - (s.horizontal ? std::get<1>(origin) : std::get<2>(origin)));
             points.emplace(proj, 0);

@@ -194,6 +194,13 @@ and late clock arrival on each edge is 5% of the period by default
 designs the highest routed setup slack wins. An exact tie keeps the earlier
 candidate. The ranking does not estimate power.
 
+When sizing or hold repair replaces the routed design, `synth.clock.audit`
+extracts RC again from the delivered metal and pin landings before the final
+timing check. The search compares `rc_extracted_nets` with the final timing
+report's parasitic net count. An unused input left without a wire, such as
+a bypassed permit, has no timed net. A via pad touching a nearby jog adds
+no extra resistor where a straight wire already covers the connection.
+
 The command prints the path of the attempt's `selection.json`. Inspect
 `trials` for rejection reasons, worst paths, arrival shifts and file hashes.
 A successful run atomically replaces `W/clock_fallback/selected` with a link

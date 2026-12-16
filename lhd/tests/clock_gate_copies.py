@@ -158,9 +158,10 @@ assert trials["parent"]["restored_checks"] == {pin: [b + ":D" for b in keep["gat
 assert set(trials["ungated"]["restored_checks"]) == set(keep["gate_members"])
 
 
-# After global routing, the second copy encounters a cut RC loop.
-# Preserve the faster one-copy result and its complete generation.
+# The duplicate jog contact on this second copy used to be counted
+# as a cut RC loop. Both routes qualify, and the first copy is faster.
 folder, trials = search(26, 2, False, late=True, winner="parent")
-assert "rc_loop_nets" in trials["parent_copies"]["reject"]
+assert not trials["parent_copies"]["reject"] and trials["parent_copies"]["loop_nets"] == 0
+assert trials["parent"]["setup_ps"] > trials["parent_copies"]["setup_ps"]
 assert trials["parent"]["setup_ps"] > trials["keep"]["setup_ps"]
 assert (root / "clock_fallback/selected").resolve() == folder / "parent"

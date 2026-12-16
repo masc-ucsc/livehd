@@ -5,6 +5,7 @@
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -102,11 +103,35 @@ for repeat in range(3):
         assert t["fixed_frame_sha256"] == result["fixed_flops"]["sha256"]
         for name in ("placed.def", "route/routed.def"):
             assert locations(folder / mode / name, True) == reference
+        rc = json.loads((folder / mode / "synth.json").read_text())["qor"]["place"]["route"]
+        delivered = (folder / mode / "route/routed.def").read_text()
+        assert rc["rc_extracted_nets"] == int(re.search(r"^NETS (\d+) ;", delivered, re.MULTILINE)[1])
+        if mode == "buffered":
+            assert "__pcrs_hold_" in delivered
         snapshot.append((t["gate_members"], t["setup_ps"], t["hold_ps"], t["sha256"]["route/routed.def"]))
     if repeat:
         assert snapshot == cold
     else:
         cold = snapshot
+
+# Time only a complete extraction. A real loop cut in either the
+# incumbent or its replacement still blocks the comparison.
+driver = runpy.run_path("lhd/clock_fallback.py")
+bank = folder / "buffered"
+qor = json.loads((bank / "synth.json").read_text())["qor"]
+ref = {"mode": "buffered", "reject": []}
+arrivals = driver["audit_bank"](bank, qor, ref, True)
+for before, after, reason in ((1, 0, "reference_rc_loop_nets"), (0, 1, "rc_loop_nets")):
+    candidate = dict(ref, loop_nets=after, reject=[])
+    driver["qualify"](candidate, arrivals, dict(ref, loop_nets=before), arrivals, 0.2, 10)
+    assert candidate["reject"] == [reason]
+qor["place"]["route"]["rc_extracted_nets"] -= 1
+try:
+    driver["audit_bank"](bank, qor, {}, True)
+except ValueError as exc:
+    assert "incomplete routed RC coverage" in str(exc)
+else:
+    raise AssertionError("accepted stale extraction counts")
 
 # Omitting a sink from the seed audit must not qualify a partial placement.
 # Keep the published winner even though the trial itself proved equivalent.

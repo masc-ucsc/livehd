@@ -25,7 +25,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def search(bits, optional, late=1):
+def search(bits, optional, late=1, fraction=0.20):
     run = "" if optional else ", run:Bool"
     text = f"""pub mod top(advance:Bool{run}, clk:Clock, d0:U{bits}, d1:U{bits}, rst:Reset, permit0:Bool, permit1:Bool) -> (q0:U{bits}@[], q1:U{bits}@[]) {{
 """
@@ -56,7 +56,7 @@ def search(bits, optional, late=1):
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.route.hold_max_area_frac=0.80",
-        "synth.clock.tree.skew_period_fraction=0.20",
+        f"synth.clock.tree.skew_period_fraction={fraction}",
         "synth.clock.tree.after_gr=" + str(not optional).lower(),
     ]
     proc = subprocess.run(
@@ -94,13 +94,13 @@ def search(bits, optional, late=1):
 
 cold = {}
 for repeat in range(3):
-    folder, selected, trials = search(12, True)
+    folder, selected, trials = search(12, True, fraction=0.05)
     assert selected == "local" and list(trials) == ["keep", "local", "bypass", "ungated"]
     assert read(folder / "choices.json")["lec"]["verdict"] == "proven-full"
     local = trials["local"]
     assert local["bypass_bits"] == trials["keep"]["gate_members"][trials["keep"]["control"]]
     assert len(local["controls"]) == 2 and len(trials["bypass"]["controls"]) == 1
-    assert local["setup_ps"] > trials["keep"]["setup_ps"] and "rc_loop_nets" in trials["ungated"]["reject"]
+    assert local["setup_ps"] > trials["keep"]["setup_ps"] and trials["ungated"]["reject"] == ["arrival"]
     assert "synth.clock.bypass_regs=payload1" in read(folder / "local/synth.argv.json")
     for mode, trial in trials.items():
         assert trial["physical_hit"] == bool(repeat)
@@ -110,6 +110,12 @@ for repeat in range(3):
             assert cold[mode]["sha256"]["route/routed.def"] == trial["sha256"]["route/routed.def"]
     if not repeat:
         cold = trials
+
+# The ungated route used to report a duplicate via-pad resistor as a
+# loop. With the looser bound the same placement now qualifies on timing.
+loose, winner, choices = search(12, True)
+assert winner == "ungated" and choices["ungated"]["loop_nets"] == 0
+assert choices["ungated"]["setup_ps"] > choices["local"]["setup_ps"]
 
 # Neither balanced counts nor good timing can certify crossed gates.
 bad = root / "bad"
@@ -157,7 +163,7 @@ assert loads("advance") == local["controls"]
 assert all(b.startswith("payload0[") for b in local["gate_members"][control])
 
 # The local trial must follow the changed constraint even in a reused workdir.
-folder, _, trials = search(12, True, late=0)
+folder, _, trials = search(12, True, late=0, fraction=0.05)
 local = trials["local"]
 assert not local["physical_hit"] and "synth.clock.bypass_regs=payload0" in read(folder / "local/synth.argv.json")
 assert local["sha256"]["route/routed.def"] != cold["local"]["sha256"]["route/routed.def"]

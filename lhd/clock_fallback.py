@@ -317,6 +317,7 @@ def audit_bank(folder, qor, trial, allow_copies=False):
         and not design["opaque_logic_nodes"],
         "incomplete final timing",
     )
+    require(design["parasitics"]["nets"] == rc["rc_extracted_nets"], "incomplete routed RC coverage")
     worst = design["setup_summary"]["worst_setup"]
     require(math.isclose(finite(worst["slack_ps"]), setup, rel_tol=1e-12), "inconsistent final timing")
     clocks, data, gates, arrivals = set(), set(), set(), {}

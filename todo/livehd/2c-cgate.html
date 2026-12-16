@@ -214,6 +214,10 @@ on a late leaf while preserving every required update and hold.</p>
 </ul>
 
 <h2 id="progress">Verified locally on 2026-12-15</h2>
+<p><strong>Update on routed results.</strong> The <a href="#rc-coverage">repeated
+comparisons after correcting RC extraction</a> supersede the earlier loop
+rejections and selections for the same cases. Other earlier loop reports need
+individual review. The timing guard still rejects real loop cuts.</p>
 <p>The earlier runs used local parser, formatter and HLOP overrides. LiveHD now pins
 the parser and formatter at <code>09b9ca0</code> and HLOP at <code>fc07061</code>. The commands, build hashes, logs and per-design results are under
 <code>repros/2c-cgate/</code> in the working checkout.</p>
@@ -804,7 +808,8 @@ CPU 1.52 / 0.38 s and peak child RSS 115 / 56 MiB. See
 <code>multi1/compare/data.csv</code>, <code>multi1/change.log</code> and
 <code>run_multi.py</code>. The comparison covers flat tops at one corner
 and independently placed alternatives. The <a href="#fixed-flops">fixed-location
-experiment</a> covers one required bank. Multiple fixed banks, hierarchical
+experiment</a> covers one required bank. See the
+<a href="#rc-coverage">two-bank repeat</a> for fixed banks. Hierarchical
 physical identities and individual optional choices within one donor remain open.</p>
 <p>All 22 focused targets passed. The new regression took 7.3 s.
 <code>bazel test -c opt --config=all //...</code> passed all 4,542 tests
@@ -847,8 +852,9 @@ from 0.59 to 0.76 s, child CPU from 0.54 to 0.69 s and peak RSS from 115 to
 <p>See <code>repros/2c-cgate/feedback2/README.md</code>, <code>feedback2/data.csv</code>
 and <code>feedback2_copies/data.csv</code> for traces, budgets and commands.
 The trial rebuilds the whole design and adds a planning pass. Local updates,
-equal total effort, feedback at fixed locations and using feedback to choose between
-changed predicates before routing remain open.</p>
+equal total effort and using feedback to choose between changed predicates
+before routing remain open. See the <a href="#rc-coverage">fixed two-bank trial</a>
+for feedback at fixed locations.</p>
 <p><code>bazel test -c opt --config=all //...</code> passed all 4,543 tests
 (4,172 executed and 371 cached) in 412 s including the shared build queue.
 The new test took 14.6 s. The 23 focused targets all passed from cache
@@ -952,6 +958,8 @@ from cache. See <code>repros/2c-cgate/all28.log</code>,
 <code>hier_suggest/focused_final.log</code> and <code>all29.log</code>.</p>
 
 <h3 id="fixed-flops">E–G — Comparing gated leaves with storage and ports held fixed</h3>
+<p>The <a href="#rc-coverage">repeat with corrected RC</a> below recovers nine
+previously rejected searches. The 16-bit arrival boundary is unchanged.</p>
 <p><a href="../../lhd/README.md#comparing-topologies-at-fixed-locations">The fixed-location option</a>
 on <code>lhd synth clock-fallback</code> takes a routed bank as its seed. Each trial
 must reproduce its flop masters, positions, orientations and port geometry after
@@ -1007,6 +1015,63 @@ costs, trace breakdowns and rejection evidence.</p>
 <code>bazel test -c opt --config=all //...</code> passed all 4,545 tests in
 270 s (4,165 executed, 380 cached). See <code>fixed_early/final_focused.log</code>
 and <code>repros/2c-cgate/all31.log</code>.</p>
+
+<h3 id="rc-coverage">E–G — Final routed RC and two independent banks at fixed locations</h3>
+<p>The <a href="../../pass/place/routed_rc.cpp">extractor</a> added a pad
+resistor from a via to a nearby jog even when a wire already connected
+the same two points. All 101 loop reports in the 118 completed single-bank
+trials were duplicate spans of 5 to 230 DBU. Extraction now checks continuous
+straight wire coverage across width changes. The
+<a href="../../pass/place/routed_rc_test.cpp">tests</a> retain a pad-only
+connection and a genuine metal loop. The latter still blocks certification.</p>
+<p>After sizing or hold repair, the <a href="../../lhd/lhd_kernel_synth.cpp">clock
+audit</a> now extracts the delivered DEF again before evaluating timing. Previously
+46 repaired layouts reported the initial extraction counts. Across them the
+counts omitted 678 nets present in final timing. The
+<a href="../../lhd/tests/clock_fixed_flops.py">fixed-bank regression</a> checks
+the delivered net count and rejects stale coverage, a cut on the candidate or
+a cut on the reference.</p>
+<p>All 118 completed trials reproduced the previous DEFs and routed setup
+and hold slack exactly. All passed full sequential proof and independent route
+verification. Two ungated global routes still ran out of capacity. The number
+of eligible trials rose from 36 to 105. Ten failed setup and three missed the
+10 ps hold reserve. All 18 searches now qualify a winner. Both warm runs
+reused all 118 physical results and proofs and matched the cold decisions.</p>
+<table>
+<thead><tr><th>Selected designs, repeated configurations included</th><th>Gated bits</th>
+<th>Suppressed flop edges</th><th>Median cold / second warm wall (s)</th></tr></thead>
+<tbody>
+<tr><td>Single bank, free placement</td><td>126 / 140</td><td>4,788 / 8,960</td><td>4.55 / 1.64</td></tr>
+<tr><td>Single bank, fixed</td><td>266 / 280</td><td>10,108 / 17,920</td><td>4.62 / 1.92</td></tr>
+<tr><td>Two banks, free placement</td><td>224 / 224</td><td>6,968 / 14,336</td><td>4.42 / 1.76</td></tr>
+<tr><td>Two banks, fixed</td><td>224 / 224</td><td>7,480 / 14,336</td><td>7.29 / 2.05</td></tr>
+</tbody></table>
+<p>On the 28-bit fixed layout after global routing, the default 5% displacement
+bound kept the buffered tree. With a 20% experimental limit the winner restored
+eight bits to the parent clock and drove 14 and six bits from separate gates.
+Its setup / hold slacks were +513.84 / +10.68 ps versus +439.19 / +10.41 ps
+buffered. Without the copy, +9.70 ps missed hold reserve. The winner suppressed
+760 versus 1,064 of 1,792 edges and raised estimated switched load from
+266.04 to 320.90 fF/cycle. The gain came at a cost in gating and area.</p>
+<p>The two-bank searches included pre-route BSYN feedback, both construction
+stages and identical early flop and port locations for each fixed pair. All
+88 search trials and 52 standalone controls passed full proof, route readback
+and a 64-cycle check of every flop opening and specified output. Of the 88,
+71 qualified, 16 exceeded displacement and one missed hold reserve. With
+two 12-bit optional banks the limiting permit alone was bypassed in all eight
+searches, including after exchanging the input delays. On two required 16-bit
+banks after global routing, free placement favored restoring the late term to
+D at both bounds. Fixed placement favored keeping the full gate predicate.
+Feedback alone never won. Switching the bypassed bank or inverting one permit
+invalidated both the physical result and proof. Immediate repeats hit both.</p>
+<p>These are single-corner Sky130HD comparisons with equal per-trial budgets,
+an 80% hold repair allowance and varying total search work. Wall times include
+competing regression work. The settled load estimate excludes glitches, leakage
+and cell internal power. See <code>repros/2c-cgate/rc_loops/README.md</code>
+for the before/after measurements, traces, commands and limitations. All ten
+focused targets passed. <code>bazel test -c opt --config=all //...</code>
+passed 4,545 tests in 264 s (4,176 executed and 369 cached). See
+<code>rc_loops/fix2.log</code> and <code>repros/2c-cgate/all32.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

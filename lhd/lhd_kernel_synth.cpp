@@ -12435,18 +12435,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               static_cast<livehd::placement::Wire_coupling&>(model) = *place_options.clock_coupling;
               route_tracks = livehd::placement::route_tracks(rtech, routed_fp);
             }
-            if (route_state.routed_rc) {  // a restart after the extraction: the entry's routed RC is placed.parasitics
-              rc_routed = route_state.rc_routed;
-              rc_kept = route_state.rc_kept;
-              rc_unrouted = route_state.rc_unrouted;
-              rc_loop_nets = route_state.rc_loops;
-              rc_fallback = route_state.rc_fallback;
-            } else {
-              const livehd::physical::Route_components components(routed_fp);  // built once, not per net
-              std::unordered_map<std::string, const livehd::physical::Net*> by_net;
-              for (const auto& n : routed_fp.nets) {
-                by_net.emplace(n.name.str(), &n);
-              }
+            const auto extract_routed_rc = [&] {
+              const livehd::physical::Route_components components(routed_fp);
+              rc_routed = rc_unrouted = rc_loop_nets = 0;
+              rc_kept = static_cast<int64_t>(placed.parasitics->nets.size());
+              rc_fallback.clear();
               auto rc = *placed.parasitics;
               std::unordered_map<std::string, size_t> net_of_pin;
               for (size_t i = 0; i < rc.nets.size(); ++i) {
@@ -12465,11 +12458,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               // The router's pin landings where it reported them; otherwise (a jog or stub between pin and via) they are
               // read back from the routed wires.
               std::unordered_map<std::string, const livehd::routing::Net_access*> access_of;
-              for (const auto& na : result.access) {
-                access_of.emplace(na.net, &na);
-              }
-              for (const auto& na : clock_access) {
-                access_of.emplace(na.net, &na);
+              if (!repaired_def) {
+                for (const auto& na : result.access) {
+                  access_of.emplace(na.net, &na);
+                }
+                for (const auto& na : clock_access) {
+                  access_of.emplace(na.net, &na);
+                }
               }
               std::vector<char> done(rc.nets.size(), 0);
               for (const auto& n : routed_fp.nets) {
@@ -12527,8 +12522,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                     .msg("post-route timing: {} routed nets kept the placement RC estimate ({}); see route/rc_fallback.tsv", fallback_nets.size(), summary)
                     .emit();
               }
-              rc.identity += ":routed";
+              if (!rc.identity.ends_with(":routed")) {
+                rc.identity += ":routed";
+              }
               placed.parasitics = std::make_shared<livehd::physical::Parasitics>(std::move(rc));
+            };
+            if (route_state.routed_rc) {  // a restart after the extraction: the entry's routed RC is placed.parasitics
+              rc_routed = route_state.rc_routed;
+              rc_kept = route_state.rc_kept;
+              rc_unrouted = route_state.rc_unrouted;
+              rc_loop_nets = route_state.rc_loops;
+              rc_fallback = route_state.rc_fallback;
+            } else {
+              extract_routed_rc();
             }
             // synth.route.timing_si: crosstalk. The coupling the extraction counts at a fixed Miller factor of 1 (the coupling
             // profile's tracks) is rescaled per net by the switching windows of each coupled pair (pass/timing/si.hpp) in
@@ -12846,15 +12852,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (!fast_ranker) {
                 throw Lhd_error{"usage", "synth.clock.audit requires the fast physical timer", "enable the fast timing engine"};
               }
+              if (repaired_def) {
+                // Sizing and hold repair can move pin accesses, add nets and use
+                // estimates on failed extractions. Audit the delivered metal and
+                // its actual coverage, including any newly introduced loop cuts.
+                if (route_tracks) {
+                  route_tracks = livehd::placement::route_tracks(rtech, routed_fp);
+                }
+                extract_routed_rc();
+                placed.graph->get_input_node().attr(livehd::attrs::placement_rc).set(livehd::physical::serialize_parasitics(*placed.parasitics));
+              }
               if (route_si_couplings) {
                 // Start the same SI rounds as signoff. Incremental trials reuse the previous
                 // window factors, including those of rejected edits. A repaired DEF can
                 // also have different neighbours and new drivers on the edited wires.
                 prior_si = fast_ranker->si_statistics();
                 if (repaired_def) {
-                  if (route_tracks) {
-                    route_tracks = livehd::placement::route_tracks(rtech, routed_fp);
-                  }
                   extract_si();
                 } else {
                   fast_ranker->set_si(route_si_couplings, {static_cast<unsigned>(si_rounds)});
@@ -12913,6 +12926,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             result.verify_findings = std::move(checked.verify_findings);
             res.recipe_steps.emplace_back(std::format("pass.route.recheck.findings={}", result.verify_findings.size()));
           } catch (const std::exception& e) {
+            if (clock_audit) {
+              throw Lhd_error{"internal", "clock audit requires verification of the repaired DEF", e.what()};
+            }
             livehd::diag::warn("pass.route", "route-recheck-skipped", "internal").msg("check of the repaired routed DEF skipped: {}", e.what()).emit();
           }
         }
