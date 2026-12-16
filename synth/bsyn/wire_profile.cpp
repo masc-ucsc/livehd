@@ -22,15 +22,17 @@ struct Member {
   bool technology;
 };
 constexpr std::array kMembers{
-    Member{     "pitch_x_um",  &Wire_fit::pitch_x,  true},
-    Member{     "pitch_y_um",  &Wire_fit::pitch_y,  true},
-    Member{"r_ohm_per_track",        &Wire_fit::r,  true},
-    Member{ "c_ff_per_track",        &Wire_fit::c,  true},
-    Member{        "via_ohm",      &Wire_fit::via,  true},
-    Member{        "stretch",  &Wire_fit::stretch, false},
-    Member{          "k_via",    &Wire_fit::k_via, false},
-    Member{        "k_other",  &Wire_fit::k_other, false},
-    Member{       "k_branch", &Wire_fit::k_branch, false},
+    Member{     "pitch_x_um",       &Wire_fit::pitch_x,  true},
+    Member{     "pitch_y_um",       &Wire_fit::pitch_y,  true},
+    Member{"r_ohm_per_track",             &Wire_fit::r,  true},
+    Member{ "c_ff_per_track",             &Wire_fit::c,  true},
+    Member{        "via_ohm",           &Wire_fit::via,  true},
+    Member{        "stretch",       &Wire_fit::stretch, false},
+    Member{          "k_via",         &Wire_fit::k_via, false},
+    Member{        "k_other",       &Wire_fit::k_other, false},
+    Member{       "k_branch",      &Wire_fit::k_branch, false},
+    Member{         "k_turn",        &Wire_fit::k_turn, false},
+    Member{  "access_tracks", &Wire_fit::access_tracks, false},
 };
 
 double track_pitch(const physical::Layer& layer) {

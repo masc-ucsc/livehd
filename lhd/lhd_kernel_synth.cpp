@@ -1041,7 +1041,7 @@ Wire_rc_setting wire_rc_setting(const Options& opts) {
 // pair, distances stay in microns with the synthesis wire R and C. The fit is
 // written to <workdir>/synth/wire_fit.json for reuse as an external fit.
 livehd::bsyn::Wire_profile backsynth_wire_fit(const Options& opts, const livehd::physical::Technology& tech, const std::string& liberty,
-                                              const livehd::physical::Unplaced_wire& wire) {
+                                              const livehd::physical::Unplaced_wire& wire, const livehd::rcx::Rules* rules) {
   const auto file = synth_set(opts, "wire_fit", "");
   livehd::bsyn::Wire_profile profile;
   profile.fit.r = std::max(0., wire.res_ohm_um);
@@ -1065,7 +1065,9 @@ livehd::bsyn::Wire_profile backsynth_wire_fit(const Options& opts, const livehd:
       const auto rc = livehd::placement::technology_route_rc(tech, liberty, wire_rc_setting(opts).file);
       const auto uniform = wire.res_ohm_um >= 0 && wire.cap_ff_um >= 0 ? std::optional{livehd::placement::Layer_rc{wire.res_ohm_um, wire.cap_ff_um}}
                                                                        : std::nullopt;
-      if (auto derived = livehd::bsyn::derive_wire_profile(tech, rc, &why, uniform)) {
+      if (rules && rules->signal) {
+        profile = *rules->signal;
+      } else if (auto derived = livehd::bsyn::derive_wire_profile(tech, rc, &why, uniform)) {
         profile = std::move(*derived);
       }
     } catch (const std::runtime_error& error) {
@@ -4906,8 +4908,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const bool rcx_timing = run_sta && (physical_rcx || !synth_rcx.empty());
   place_options.clock_rcx |= rcx_timing;
   const auto rcx_rules_path = synth_set(opts, "rcx_rules", "");
-  if (!rcx_rules_path.empty() && (!run_place || (!physical_rcx && !rcx_timing))) {
-    throw Lhd_error{"usage", "synth.rcx_rules requires physical RC extraction", "request placement, GR or DR SPEF"};
+  if (!rcx_rules_path.empty() && !physical_rcx && synth_rcx.empty()) {
+    throw Lhd_error{"usage", "synth.rcx_rules requires RC extraction", "request synthesis, placement, GR or DR SPEF"};
   }
   if (!rcx_rules_path.empty() && place_options.clock_coupling) {
     throw Lhd_error{"usage", "conflicting extraction profiles", "choose synth.rcx_rules or synth.route.timing_coupling"};
@@ -4918,7 +4920,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       throw Lhd_error{"io", "cannot read synth.rcx_rules " + rcx_rules_path, ""};
     }
     try {
-      place_options.rcx_rules = std::make_shared<const livehd::rcx::Rules>(livehd::rcx::Rules::read(input, place_options.technology().lef));
+      const auto read_rules = [&](const livehd::physical::Technology& tech, const std::string& file) {
+        const auto rc = livehd::placement::technology_route_rc(tech, liberty, file);
+        return std::make_shared<const livehd::rcx::Rules>(livehd::rcx::Rules::read(input, tech, &rc));
+      };
+      if (run_place) {
+        place_options.rcx_rules = read_rules(place_options.technology().lef, place_options.tech_rc_file);
+      } else {
+        const std::vector<std::string> files = absl::StrSplit(synth_set(opts, "lef", ""), ',', absl::SkipEmpty());
+        place_options.rcx_rules = read_rules(livehd::physical::read_lef(files), wire_rc_setting(opts).file);
+        res.inputs.push_back(rcx_rules_path);
+      }
     } catch (const std::exception& e) {
       throw Lhd_error{"usage", "invalid synth.rcx_rules " + rcx_rules_path, e.what()};
     }
@@ -7928,7 +7940,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           for (const auto& c : frame.components) {
             placed->masters.emplace(std::string(c.name), std::string(c.macro));
           }
-          placed->fit = backsynth_wire_fit(opts, tech, usyn_liberty, in.wire).fit;
+          placed->fit = backsynth_wire_fit(opts, tech, usyn_liberty, in.wire, place_options.rcx_rules.get()).fit;
           if (!config.cache_directory.empty()) {
             auto record = livehd::synth::Physical_record::load((fs::path(opts.workdir) / mapper->cache_dir).string());
             for (const auto& [module, region] : record.regions) {
@@ -8358,7 +8370,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       const std::vector<std::string> files = absl::StrSplit(synth_set(opts, "lef", ""), ',', absl::SkipEmpty());
       const auto tech = files.empty() ? livehd::physical::Technology{} : livehd::physical::read_lef(files);
-      const auto fit = backsynth_wire_fit(opts, tech, liberty, estimate);
+      const auto fit = backsynth_wire_fit(opts, tech, liberty, estimate, place_options.rcx_rules.get());
       const auto io = net.graphs.front()->get_io()->get_library()->find_io(top);
       if (!io || !io->get_graph()) {
         throw Lhd_error{"internal", "mapped top missing for synth.rcx", top};

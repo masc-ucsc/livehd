@@ -335,7 +335,79 @@ incident C ratios were .968 and .978. Ground ratios were .569 and .538,
 and incident mutual ratios were 1.369 and 1.384. This is further evidence
 that total C alone cannot validate a crosstalk model.
 
-The option keeps the existing density predictor for synthesis. It uses
-the deck's spacing curves with estimated occupancy for placement and GR.
-These measurements validate only the DR replay. No default coefficients
-were fitted to either tool.
+## Predicting the deck extraction
+
+The reference below is LiveHD's detailed extraction with the same deck
+on the saved routed DEF. It is a comparison between stages, with no change
+to utilization or cell sizing. The earlier independent comparisons show
+why this reference still carries uncertainty. The baseline is the deck
+model in `96448feaa`. Both versions use the same placement DEF, GCell
+guides and layer capacities. The updated model includes pin access
+and discounts excess length caused by routing through GCell centers.
+
+Each entry is the **median absolute percentage error** before → after.
+R is the maximum driver-to-load path resistance of the timing tree per
+net. C is the ground plus incident coupling load counted once per net.
+Only positive references with identical drivers and all sinks enter a
+comparison. The placement and route endpoint sets differ on six PicoRV32
+Sky130 nets and 181 SHA3 nets. Results exclude these and unwired nets.
+
+| Design | Matched nets | Place R | Place C | GR R | GR C |
+|---|---:|---:|---:|---:|---:|
+| PicoRV32 ASAP7 | 12,066 | 73.2 → 10.2 | 34.4 → 25.4 | 56.5 → 12.2 | 45.7 → 25.7 |
+| Rocket ASAP7 | 20,246 | 69.1 → 11.5 | 30.2 → 23.9 | 51.4 → 13.9 | 39.3 → 24.8 |
+| PicoRV32 Sky130 HD | 12,435 | 76.5 → 13.7 | 23.3 → 21.7 | 46.9 → 13.5 | 37.5 → 23.5 |
+| Rocket Sky130 HD | 19,214 | 78.1 → 14.9 | 24.4 → 21.4 | 48.2 → 14.6 | 33.3 → 22.5 |
+| NVDLA A ASAP7 | 45,322 | 72.7 → 11.9 | 31.0 → 24.1 | 68.2 → 14.1 | 41.2 → 26.2 |
+| SHA3 ASAP7 | 15,552 | 80.1 → 12.2 | 34.8 → 26.3 | 70.5 → 13.0 | 44.3 → 28.6 |
+
+On NVDLA A the fraction of GR estimates below half the routed R fell
+from 47.3% to 3.7%. The corresponding C fraction fell from 15.5% to
+12.0%. Center-distance correction removes many large overestimates but
+can also lose aggregate load. For example, the GR sum of C on NVDLA A
+fell from 94% to 81% of the routed sum. Long, heavily loaded nets remain
+important for both buffering and power estimates.
+
+### Synthesis and timing
+
+The synthesis runs read the saved flat mapped graphs with sizing disabled
+and no placement coordinates. The standard density estimate and the
+`synth.wire_spread=true` variant each ran with and without the deck.
+The [histograms](../../todo/livehd/2r-rcs.html#histograms) compare the
+same 63,961 CPU nets and 175,054 driver-to-sink connections across all
+four stages. Here each sink gets its own R sample. The table gives
+median absolute percentage errors, with the standard footprint estimate.
+
+| Design | Sink paths | Synth R | Synth wire C | Place R | GR R |
+|---|---:|---:|---:|---:|---:|
+| PicoRV32 ASAP7 | 34,096 | 48.4 → 39.0 | 57.2 → 55.7 | 52.1 → 16.4 | 33.2 → 18.1 |
+| Rocket ASAP7 | 55,375 | 49.2 → 40.2 | 62.2 → 59.8 | 49.9 → 17.5 | 34.0 → 20.3 |
+| PicoRV32 Sky130 HD | 34,332 | 52.7 → 32.2 | 61.9 → 49.4 | 66.0 → 17.7 | 46.8 → 19.2 |
+| Rocket Sky130 HD | 51,251 | 53.5 → 34.2 | 63.8 → 57.0 | 66.1 → 18.5 | 46.5 → 19.9 |
+
+With spread enabled, the median per-sink R errors on ASAP7 increased
+from 36.0% to 38.5% for PicoRV32 and from 37.8% to 40.2% for Rocket.
+On Sky130 they fell from 39.2% to 32.2% and from 40.0% to 35.2%.
+Wire C remains the larger uncertainty in synthesis. For example, on
+Rocket Sky130 with spread, 29.4% of nets still have less than half
+the routed load in the estimate, down from 47.7%.
+
+Worst setup slack in ps from OpenSTA in OpenROAD, with ideal clocks
+and the original constraints, follows. Synthesis uses its emitted
+Verilog, place and GR use the placement DEF, and DR uses the routed
+DEF, including any late hold buffers. The slack comparisons include
+each stage's unmatched nets. All four DR reads have zero partially
+annotated drivers. Unwired nets can still be unannotated.
+
+| Design | Synth | Synth with spread | Place | GR | DR |
+|---|---:|---:|---:|---:|---:|
+| PicoRV32 ASAP7 | −76.3 → −82.8 | −107.8 → −116.7 | −116.3 → −125.9 | −133.3 → −124.6 | −129.2 |
+| Rocket ASAP7 | −382.2 → −389.1 | −418.6 → −436.4 | −412.2 → −427.1 | −450.2 → −432.2 | −434.5 |
+| PicoRV32 Sky130 HD | 4061 → 3794 | 3672 → 3179 | 1647 → 1497 | 1303 → 1644 | 1714 |
+| Rocket Sky130 HD | 697 → 227 | 141 → −661 | −2250 → −2482 | −3454 → −2560 | −2435 |
+
+The GR slack estimate moves closer on three designs. On PicoRV32 ASAP7
+the error grows from 4.1 to 4.6 ps. For placement, PicoRV32 Sky130
+moves from 67 to 217 ps of error. These are prediction measurements
+on frozen designs. Measuring changes to sizing, convergence and final
+QoR requires a new end-to-end optimization run.

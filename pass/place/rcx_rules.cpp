@@ -10,7 +10,7 @@
 #include "rcx.hpp"
 
 namespace livehd::rcx {
-Rules Rules::read(std::istream& in, const physical::Technology& tech) {
+Rules Rules::read(std::istream& in, const physical::Technology& tech, const placement::Route_technology_rc* rc) {
   Rules rules;
   std::string line;
   if (!std::getline(in, line) || !line.starts_with("Extraction Rules for OpenRCX")) {
@@ -106,6 +106,29 @@ Rules Rules::read(std::istream& in, const physical::Technology& tech) {
   std::erase_if(rules.layers, [](const auto& x) { return x.second.substrate.empty(); });
   if (rules.layers.empty()) {
     throw std::invalid_argument("no nominal-width OVER 0 table matches the LEF routing stack");
+  }
+  // Keep the same pin metal, signal pair and via characterization that
+  // rcpred uses. A partial deck can still characterize individual spans.
+  if (rc) {
+    auto calibrated = *rc;
+    rules.configure(calibrated);
+    auto profile = bsyn::derive_wire_profile(tech, calibrated, nullptr);
+    if (profile && rules.layers.contains(profile->lower) && rules.layers.contains(profile->upper)) {
+      auto& fit = profile->fit;
+      // Before placement assume one exposed side and one close neighbor.
+      const auto per_um = [&](const std::string& name) {
+        const auto& rows = rules.layers.at(name).substrate;
+        return rows.back().ground + rows.front().ground + rows.front().mutual;
+      };
+      fit.c = .5 * (per_um(profile->lower) + per_um(profile->upper)) * fit.pitch_x;
+      // Until the actual pin layers are known, split the difference
+      // between the original 1.6-stack fit and two full stacks.
+      fit.k_via = 1.8;
+      fit.k_turn = 1;
+      fit.access_tracks = 4;  // one landing and one escape per endpoint
+      profile->source = "OpenRCX signal pair";
+      rules.signal = std::move(profile);
+    }
   }
   return rules;
 }

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "routed_rc.hpp"
+#include "synth/bsyn/wire_profile.hpp"
 
 namespace livehd::rcx {
 struct Snapshot;
@@ -26,7 +27,8 @@ struct Rules {
     std::map<std::pair<int, int>, Table> contexts;
   };
   std::map<std::string, Layer> layers;
-  static Rules read(std::istream&, const physical::Technology&);
+  std::optional<bsyn::Wire_profile> signal;
+  static Rules read(std::istream&, const physical::Technology&, const placement::Route_technology_rc* rc = nullptr);
   static Row sample(const Table&, double gap);
   void configure(placement::Route_technology_rc&) const;
 };

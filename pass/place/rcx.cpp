@@ -55,6 +55,7 @@ ph::Rc_net predict(const bsyn::Wire_fit& fit, double total_um, const std::string
   const double paths = std::max(span, downstream + 0.5);
   const auto half = total_um / (2 * paths);
   const auto p = fit.predict(0, 0, half, half, 0, sinks.size());
+  out.wire_length_um += paths * fit.access_tracks * .5 * (fit.pitch_x + fit.pitch_y);
   out.nodes.push_back({driver, p.wire_ff * (paths - downstream)});
   if (junction) {
     out.nodes.push_back({{}, p.wire_ff * fork});
@@ -225,6 +226,33 @@ std::vector<Run> steiner_runs(const ph::Rc_net& tree, const ph::Pin_locations& p
   return runs;
 }
 
+// The centerline tree ends at the signal pair. Keep the pin below its
+// access stack, even when it lies at a Steiner junction. One path crosses
+// two pin stacks plus an estimated sqrt(fanout)-1 changes of direction.
+void pin_access(ph::Rc_net& tree, const Early_rc& model) {
+  if (!model.rules || !model.rules->signal) {
+    return;
+  }
+  const auto pins = std::ranges::count_if(tree.nodes, [](const auto& node) { return !node.pin.empty(); });
+  if (pins < 2) {
+    return;
+  }
+  const auto& fit = model.rules->signal->fit;
+  const double stack = (1 + .5 * fit.turn_stacks(pins - 1)) * fit.via * model.cap_scale;
+  const double landing = .5 * fit.access_tracks * fit.c * model.cap_scale;
+  // Both constructors give each pin its own leaf edge. The Steiner
+  // attachment has negligible resistance, the guide has a real stub.
+  for (auto& edge : tree.edges) {
+    for (const auto i : {edge.from, edge.to}) {
+      const auto& pin = tree.nodes[i].pin;
+      if (!pin.empty() && !pin.bare()) {
+        tree.nodes[i].capacitance_ff += landing;
+        edge.resistance_ohm += stack;
+      }
+    }
+  }
+}
+
 void charge_placement(Snapshot& out, const ph::Pin_locations& pins, const pl::Layer_capacity_grid& grid, const Early_rc& model,
                       const std::vector<bool>& signals, double dbu) {
   if (grid.layers.empty()) {
@@ -270,12 +298,14 @@ void charge_placement(Snapshot& out, const ph::Pin_locations& pins, const pl::La
     for (const auto& r : runs[i]) {
       own[r.bin] = 0;
     }
+    pin_access(tree, model);
   }
 }
 
 struct Crossing {
   size_t net;
   unsigned lo, hi;  // endpoints ordered by tile index, even on reversed guides
+  double scale;
 };
 using Crossings = std::map<std::pair<int, int>, std::vector<Crossing>>;
 void charge_guides(Snapshot& out, const Crossings& crossings, const pl::Layer_capacity_grid& grid, const Early_rc& model, double dbu) {
@@ -289,13 +319,19 @@ void charge_guides(Snapshot& out, const Crossings& crossings, const pl::Layer_ca
     for (const auto& wire : wires) {
       auto& net = out.nets[wire.net];
       for (const auto node : {wire.lo, wire.hi}) {
-        net.tree.nodes[node].capacitance_ff += half_length * c.ground;
+        net.tree.nodes[node].capacitance_ff += half_length * c.ground * wire.scale;
       }
       if (pair_ff > 0) {
         for (const auto& other : wires) {
           if (wire.net != other.net) {
-            net.coupling.push_back({wire.lo, other.net, other.lo, pair_ff});
-            net.coupling.push_back({wire.hi, other.net, other.hi, pair_ff});
+            // Only the shared extent couples. Keep the rest as ground so
+            // both incident SPEF sections report exactly the same capacitor.
+            const double shared = pair_ff * std::min(wire.scale, other.scale);
+            for (auto node : {wire.lo, wire.hi}) {
+              net.tree.nodes[node].capacitance_ff += wire.scale * pair_ff - shared;
+            }
+            net.coupling.push_back({wire.lo, other.net, other.lo, shared});
+            net.coupling.push_back({wire.hi, other.net, other.hi, shared});
           }
         }
       }
@@ -370,11 +406,30 @@ ph::Rc_net guide_tree(const ph::Net& net, const ph::Rc_net& original, const gcel
       connect(tap, id, std::abs(x - grid.x0 - (tile % grid.cols + 0.5) * grid.tile_w), std::abs(y - grid.y0 - (tile / grid.cols + 0.5) * grid.tile_h), tile);
     }
   }
+  double scale = 1;
+  if (model.rules && model.rules->signal) {
+    // Tile centers are uncertain by up to one tile diameter per terminal.
+    // Use the pin-accurate length inside that uncertainty and give the
+    // guide's excess length more weight as the net spans more tiles.
+    const double span = original.wire_length_um;
+    if (span > 0 && out.wire_length_um > span) {
+      const double uncertainty = (double(grid.tile_w) + grid.tile_h) * port / dbu;
+      scale = std::lerp(span / out.wire_length_um, 1., span / (span + uncertainty));
+      out.wire_length_um *= scale;
+      for (auto& e : out.edges) {
+        e.resistance_ohm *= scale;
+      }
+      for (auto& node : out.nodes) {
+        node.capacitance_ff *= scale;
+      }
+    }
+    pin_access(out, model);
+  }
   ph::validate_rc_tree(out);
   if (layer_model) {
     for (size_t i = 0; i < guide.edges.size(); i += 2) {
       const auto [a, b] = std::minmax(guide.edges[i], guide.edges[i + 1]);
-      crossings[{a, b}].push_back({index, vertices.at(a), vertices.at(b)});
+      crossings[{a, b}].push_back({index, vertices.at(a), vertices.at(b), scale});
     }
   }
   return out;

@@ -21,6 +21,23 @@ TEST(Rcx, UnequalPinLoadsMatchPrediction) {
   EXPECT_EQ(fit.predict(0, 0, 5, 5, 3, 2).delay_ps, fit.delay_like(fit.length(15), 2, 3));
 }
 
+TEST(Rcx, FanoutTurnsAndAccessAgreeWithPerLoadDelay) {
+  bsyn::Wire_fit fit{.5, .5, 2, .25, 10};
+  fit.k_via = 2;
+  fit.k_turn = 1;
+  fit.access_tracks = 4;
+  const std::vector<std::string> sinks{"a:A", "b:A", "c:A", "d:A"};
+  auto tree = predict(fit, 8, "src:Y", sinks);
+  const auto hop = fit.predict(0, 0, 2, 2, 1, sinks.size());
+  EXPECT_DOUBLE_EQ(hop.resistance_ohm, 30 + 2 * (4 + .99 * 8));
+  EXPECT_DOUBLE_EQ(tree.wire_length_um, .99 * 8 + 4);
+  for (unsigned i = 2; i < tree.nodes.size(); ++i) {
+    tree.nodes[i].capacitance_ff += 1;
+  }
+  const auto actual = placement::late::analyze_rc_tree(tree, 0);
+  EXPECT_NEAR(actual.elmore_ps[2][0], hop.delay_ps, 1e-10);
+}
+
 TEST(Rcx, ConservesMetalLoadAcrossFanout) {
   const bsyn::Wire_fit fit{.5, 1, 4, 2, 3};
   for (const size_t fanout : {1, 2, 8, 16, 256, 1631}) {
@@ -288,6 +305,62 @@ TEST(Rcx, ExpectedNearestTrack) {
   auto full = p.global();
   EXPECT_NEAR(capacitance(full.nets[0].tree), 10. / 3, 1e-12);
   EXPECT_NEAR(full.nets[0].coupling.at(0).ff, 4. / 3, 1e-12);
+}
+
+TEST(Rcx, CellAccessIsChargedOnceAtBothEnds) {
+  Parallel p;
+  Rules rules;
+  auto& fit = rules.signal.emplace().fit;
+  fit.k_via = 2;
+  fit.via = 10;
+  fit.c = .25;
+  fit.access_tracks = 4;
+  p.model.rules = &rules;
+  p.fp.nets.push_back({
+      "n", {{"u", "Y"}, {"v", "A"}}
+  });
+  p.pins["u:Y"] = {100, 500};
+  p.pins["v:A"] = {900, 500};
+  p.rc.nets.push_back(placement::steiner_rc("u:Y",
+                                            {
+                                                {"u:Y", {100, 500}},
+                                                {"v:A", {900, 500}}
+  },
+                                            p.model.wire, p.fp.dbu));
+  auto snap = p.placement_rc();
+  ASSERT_EQ(snap.nets.size(), 1U);
+  const auto& t = snap.nets.front().tree;
+  ASSERT_EQ(t.edges.size(), 3U);
+  EXPECT_DOUBLE_EQ(t.edges[0].resistance_ohm, 10 + 1e-9);
+  EXPECT_DOUBLE_EQ(t.edges[1].resistance_ohm, 10 + 1e-9);
+  EXPECT_DOUBLE_EQ(t.edges[2].resistance_ohm, .8);
+  EXPECT_DOUBLE_EQ(capacitance(t), 2 * .8 + 1);
+  snap.apply(p.rc, ph::Parasitics::Stage::placement);
+  const auto next = p.global();
+  EXPECT_EQ(next.nets[0].tree.edges, t.edges);
+  EXPECT_EQ(next.nets[0].tree.nodes, t.nodes);
+}
+
+TEST(Rcx, ShortGuideUsesPinSpanAndKeepsSymmetricCoupling) {
+  Parallel p;
+  p.add("a", 900, 500);
+  p.add("b", 500, 500);
+  p.fp.terminals[1].x = 1100;
+  p.rc.nets[0].wire_length_um = .2;
+  Rules rules;
+  rules.signal.emplace();
+  p.model.rules = &rules;
+  const auto snap = p.global();
+  const auto& a = snap.nets[0];
+  const auto& b = snap.nets[1];
+  const double span = .2 + (1.8 - .2) * .2 / 4.2;
+  EXPECT_NEAR(a.tree.wire_length_um, span, 1e-12);
+  EXPECT_DOUBLE_EQ(b.tree.wire_length_um, 1);
+  ASSERT_EQ(a.coupling.size(), 2U);
+  ASSERT_EQ(b.coupling.size(), 2U);
+  EXPECT_GT(a.coupling[0].ff, 0);
+  EXPECT_DOUBLE_EQ(a.coupling[0].ff, b.coupling[0].ff);
+  EXPECT_NEAR(capacitance(b.tree) + 2 * b.coupling[0].ff, 4, 1e-12);
 }
 
 TEST(Rcx, ReflectedDiagonalAndCrossing) {

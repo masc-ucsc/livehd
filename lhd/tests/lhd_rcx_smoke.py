@@ -131,6 +131,12 @@ with rules.open("w") as f:
         print(f"Metal {i} RESOVER 0\nDIST count 1 width {width}\n0 0 0 0.001\nEND DIST", file=f)
         print(f"Metal {i} OVER 0\nDIST count 2 width {width}\n0.1 0.0001 0.00002 0\n2 0 0.00005 0\nEND DIST", file=f)
     print("END DensityModel 0", file=f)
+deck_syn = run("deck_syn", f"synth.rcx_rules={rules}", f"synth.rcx={repeat}")
+assert deck_syn["parasitics"]["model"] == "rcpred"
+assert check(repeat)[0] == deck_syn["parasitics"]["nets"]
+assert repeat.read_bytes() != syn.read_bytes()
+deck_fit = json.loads((root / "deck_syn/synth/wire_fit.json").read_text())
+assert deck_fit["k_turn"] == 1 and deck_fit["access_tracks"] == 4
 calibrated = run("deck", *physical, "synth.route=true", f"lhd.synth.rcx_rules={rules}",
                  f"synth.place.rcx={place}", f"synth.gr.rcx={gr}", f"synth.dr.rcx={repeat}")
 assert check(place)[0] and check(gr)[1] and check(repeat)[1]

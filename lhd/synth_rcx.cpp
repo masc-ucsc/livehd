@@ -144,6 +144,12 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
     for (const auto sink : nl.sinks_of(index)) {
       sinks.push_back(label(sink));
     }
+    if (estimate.fanout_um.empty()) {
+      // The density estimate assumes ideal sharing. Budget the unshared
+      // fraction once per expected turn, capped at one extra tree. An
+      // explicit wire-length table already includes its own detours.
+      length *= 1 + std::clamp((1 - profile.fit.k_other) * profile.fit.turn_stacks(sinks.size()), 0., 1.);
+    }
     // Only the generator owns both ends of a local wire. A wrapper net,
     // inserted buffer, or another occurrence of the same definition breaks locality.
     const auto& node = bound.cell_node[cell];

@@ -111,7 +111,10 @@ Add `--set synth.rcx_rules=process.rules` to the example above to use
 nominal-width OpenRCX calibration tables. Choose either this option or
 `synth.route.timing_coupling`. The deck uses LEF routing order, starting
 at metal 1. Keep `synth.wire_rc` for the synthesis and early resistance
-models and via resistance. Synthesis alone uses the density predictor.
+models and via resistance. Synthesis alone can combine `synth.rcx` and
+`synth.rcx_rules` with the routing and cell LEFs. The deck calibrates
+[rcpred](../../synth/bsyn/rcpred.md#equation) while cell areas and fanout
+still supply the distance estimate.
 
 The reader accepts a single density corner, distances in µm, capacitance
 in pF/µm and constant RESOVER resistance in Ω/nm. The latter replaces the
@@ -124,6 +127,16 @@ Conditioning on the intervening tracks being empty gives the probability
 that the nearest occupied track is one, two or more pitches away.
 Placement uses fractional demand and GR distributes mutual C among the
 other crossings. Single-tile nets keep the placement estimate.
+
+With a characterized signal pair, a signal tree also gets pin access
+resistance and landing capacitance at each cell terminal. An access
+resistor only feeds that terminal, including when a pin falls on an
+internal Steiner junction. For a guide of length G with Steiner span
+S below G, the estimated length is `S + (G-S) S/(S+U)`, where U is
+the sum of tile width and height times the number of terminals.
+This limits the cost of traveling through tile centers for pins that
+nearly touch across a boundary. Only the shared fraction of a crossing
+contributes mutual C. The balance stays on its own net as ground C.
 
 DR splits exposed lengths at wire and via enclosure boundaries. On each
 interval, the nearest conductor on either side screens more distant

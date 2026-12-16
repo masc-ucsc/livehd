@@ -41,8 +41,9 @@ For a sink at Manhattan distance `d` tracks from its driver, with `n` sinks
 on the net:
 
 ```
-len   = stretch * d
-delay = (k_via * via + r * len)
+len   = stretch * d + access_tracks
+stacks = k_via + k_turn * (sqrt(n) - 1)
+delay = (stacks * via + r * len)
       * (c * len / 2 + C_pin + k_other * C_others + (n - 1) * k_branch * c * len) / 1000   [ps]
 ```
 
@@ -63,6 +64,22 @@ delay = (k_via * via + r * len)
 
 The constants barely move when any one technology is left out of the fit,
 so a new node needs no refit.
+
+The original fit uses zero for both `access_tracks` and `k_turn`. With
+`synth.rcx_rules` and a characterized signal pair, synthesis uses the
+deck resistance and estimates wire C with one open side and one neighbor
+at the closest tabulated spacing. The model budgets one landing and one
+escape per end (`access_tracks=4`), an average of 1.8 stacks per path,
+and additional turns (`k_turn=1`). The square-root term approximates
+the number of branches along a path across a two-dimensional region.
+These are estimates from routed comparisons, separate from the original
+fit above. No placement coordinates are needed. The optional
+`synth.wire_spread` setting independently controls the footprint estimate.
+For density estimates, the SPEF builder budgets the unshared fraction
+`1 - k_other` of that length per expected turn, up to one extra tree.
+A supplied fanout length table already accounts for routing detours.
+After placement, RCX charges a full stack at each cell pin and no stack
+at a top-level terminal.
 
 ## Querying a driver and one sink
 
@@ -111,7 +128,8 @@ it needs to be in LiveHD.
 
 * Technology members: `pitch_x_um`, `pitch_y_um`, `r_ohm_per_track`,
   `c_ff_per_track` and `via_ohm`.
-* Model members: `stretch`, `k_via`, `k_other` and `k_branch`.
+* The model members are `stretch`, `k_via`, `k_other`, `k_branch`,
+  `k_turn` and `access_tracks`.
 * Optional `ware_stretch` contains positive length multipliers for
   generated local nets in `synth.rcx`, as described below.
 * Members whose names start with `_` are comments and are ignored.
