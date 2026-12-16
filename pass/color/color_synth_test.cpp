@@ -6,6 +6,7 @@
 
 #include <initializer_list>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -91,9 +92,10 @@ public:
     }
     return from;
   }
-  void color(Color_opts opts = {}) {
+  // These graphs are small, so each test but those of rule 6 keeps the small colors apart.
+  void color(Color_opts opts = {}, uint64_t small_size = 0) {
     opts.hier = false;
-    Color_synth(std::move(opts)).label(&graph());
+    Color_synth(std::move(opts), {.small_size = small_size}).label(&graph());
   }
 
 private:
@@ -485,6 +487,58 @@ TEST(ColorSynth, AWordWithAResetBitIsData) {
   };
   EXPECT_TRUE(colors(false));
   EXPECT_TRUE(colors(true));
+}
+
+// Rule 6. A small color joins the neighbor it exchanges the most bits with, also across a register.
+TEST(ColorSynth, ASmallColorJoinsItsClosestNeighbor) {
+  for (const bool join : {false, true}) {
+    Net n(join ? "small_joined" : "small_apart");
+    n.input("a", 8);
+    n.input("b", 8);
+    n.input("c", 8);
+    n.outputs(2);
+    const auto big0 = n.flop(n.chain(n.in("a"), n.in("b"), 12), 8);
+    const auto big1 = n.flop(n.chain(n.in("b"), n.in("c"), 12), 8);
+    const auto bit = n.op2(Ntype_op::And, 1, big1, n.konst(1));
+    const auto tiny = n.flop(n.op2(Ntype_op::And, 8, big0, bit), 8);  // eight bits from big0, one from big1
+    n.out(tiny);
+    n.out(big1);
+    n.color({}, join ? 32 : 0);
+    EXPECT_NE(color_of(big0), color_of(big1));
+    EXPECT_EQ(color_of(tiny) == color_of(big0), join);
+    EXPECT_NE(color_of(tiny), color_of(big1));
+  }
+}
+
+// Walls and the reset color are never joined, and what only touches those is one color.
+TEST(ColorSynth, SmallColorsLeaveWallsAndResetsAlone) {
+  Net n("small_walls");
+  n.input("a", 16);
+  n.input("b", 16);
+  n.input("r", 2);
+  n.outputs(3);
+  const auto sum0 = n.add(n.in("a"), n.in("b"), 16);
+  const auto sum1 = n.add(n.in("a"), n.konst(3), 16);
+  const auto reset = n.op2(Ntype_op::And, 1, n.in("r"), n.in("a"));
+  const auto q0 = n.node(Ntype_op::Flop, 2,
+                         {
+                             {"din", n.op2(Ntype_op::And, 2, sum0, n.in("a"))},
+                             {"reset_pin", reset}
+  });
+  const auto q1 = n.node(Ntype_op::Flop, 2,
+                         {
+                             {"din", n.op2(Ntype_op::Or, 2, sum1, n.in("b"))},
+                             {"reset_pin", reset}
+  });
+  const auto q2 = n.flop(n.op2(Ntype_op::Xor, 2, n.in("r"), n.in("b")), 2);
+  n.out(q0);
+  n.out(q1);
+  n.out(q2);
+  n.color({}, 32);
+  EXPECT_EQ(color_of(q0), color_of(q1));
+  EXPECT_EQ(color_of(q0), color_of(q2));
+  std::set<int> apart{color_of(sum0), color_of(sum1), color_of(reset), color_of(q0)};
+  EXPECT_EQ(apart.size(), 4u);
 }
 
 // The select, the arms and the mux are one color; the logic after a multi-bit mux is another; a one-bit mux is no cut.

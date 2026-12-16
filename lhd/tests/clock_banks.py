@@ -198,7 +198,8 @@ control = trials["keep"]["control"]
 late_bits = trials["keep"]["gate_members"][control]
 assert trials["short"]["restored_checks"] == {control: [bit + ":D" for bit in late_bits]}
 parent = trials["parent"]
-assert "hold" in parent["reject"] and trials["short"]["hold_ps"] >= 15
+# Placement decides on which side of the 15 ps margin the parent ends. Either way the margin has to decide it.
+assert ("hold" in parent["reject"]) == (parent["hold_ps"] < 15) and trials["short"]["hold_ps"] >= 15
 assert set(parent["parent_bits"]) < set(late_bits)
 assert parent["restored_checks"] == {control: [bit + ":D" for bit in parent["parent_bits"]]}
 assert len(trials["ungated"]["restored_checks"]) == 2

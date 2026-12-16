@@ -2,7 +2,7 @@
 
 `lhd pass color synth` (`color_synth.cpp`, the coloring `lhd synth` always
 uses) decides which logic one mapper run sees. A color ends where synthesis
-cannot optimize across anyway. Nothing counts nodes or cuts at a size, so an
+cannot optimize across anyway. Nothing cuts at a size, so an
 edit changes the color it is in and the few it shares logic with; every other
 region keeps its cached result. The partition has no options.
 
@@ -29,6 +29,11 @@ region keeps its cached result. The partition has no options.
    one color. A clock gate stays with its enable latch, so that the mapper can use one
    cell for both, and other clock logic stays with its registers when one color has
    them all. The rest of the clock logic is one color.
+
+6. **Small colors.** A color of less than about 32 gates is not worth a mapper
+   run. It joins the color it exchanges the most bits with, also across a
+   register, and what has no such neighbor becomes one color. Walls (memory,
+   adder, multiplier, shifter) and the clock and reset colors never join.
 
 Nodes that compute the same value under different names (two instances that
 decode one bus) count as one node and get one color, because one mapper run
