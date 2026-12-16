@@ -25,9 +25,7 @@ def synth(name, source, *settings):
     # The section policies and ware statistics below exercise the ABC flow.
     if not any(v.startswith("synth.mapper=") for v in settings):
         settings = ["synth.mapper=abc", *settings]
-    # Fine partitioning unless the caller picks one: a repeated --set is a usage error.
-    if not any(v.startswith("synth.partition=") for v in settings):
-        settings = ["synth.partition=fine", *settings]
+        settings += [f"pass.color.ware_{kind}=true" for kind in ("arith", "cmp", "shift")]
     return run("synth", source, "-d", "pass.abc,synth-target-unreachable", "--top", name, "--workdir", work / name,
                "--emit-dir", "lg:" + str(work / (name + "-net")),
                "--set", "synth.liberty=" + lib, "--set", timer,
@@ -232,30 +230,8 @@ bad_doc, bad_log = run("synth", work / "rank_full.prp", "--top", "rank_full", "-
                       "--set", "synth.tune.min_share=2", ok=False)
 assert "min_share" in (json.dumps(bad_doc) + bad_log), (bad_doc, bad_log)
 
-# Cut conditions are source attributes. The default profile extracts a wide add
-# (a ware module); `synth.stop_arith=false` on its variable keeps it inline while an
-# untouched add is still extracted, and under the coarse profile `stop_arith=true`
-# forces a cut the profile would not make.
-def sum_regions(tag, attr, *settings):
-    src = work / f"stop_{tag}.prp"
-    mark = f"::[{attr}]" if attr else ""
-    src.write_text(f'''pub comb stop_{tag}::[timecheck=false](a:U32,b:U32,c:U32)->(x:U32,y:U32) {{
- mut s{mark} = (a+b)#[0..=31]
- x = s ^ c
- y = (a-c)#[0..=31]
-}}''')
-    doc, _ = synth(f"stop_{tag}", src, *settings)
-    regions = doc["qor"]["abc"]["regions"]
-    return len([r for r in regions if "__ware_sum" in r["module"]]), len(regions)
-
-default_sums, _ = sum_regions("d", "")
-assert default_sums == 2, default_sums
-kept_sums, _ = sum_regions("k", "synth.stop_arith=false")
-assert kept_sums == default_sums - 1, (kept_sums, default_sums)
-_, coarse_regions = sum_regions("c0", "", "synth.partition=coarse")
-_, coarse_cut = sum_regions("c1", "synth.stop_arith=true", "synth.partition=coarse")
-assert coarse_cut > coarse_regions, (coarse_cut, coarse_regions)
-for bad_attr, code in [("synth.stop_arith=1", "synth-value"), ("synth.stop_bogus=true", "synth-value")]:
+# A malformed value and a removed key are both errors.
+for bad_attr, code in [("synth.grow=1", "synth-value"), ("synth.stop_arith=true", "synth-value")]:
     bad = work / "bad_stop.prp"
     bad.write_text('pub comb bad_stop::[timecheck=false](a:U8)->(y:U8) { {::[' + bad_attr + '] y=a+1 } }')
     _, log = run("compile", bad, "--workdir", work / "bad_stop", ok=False)
@@ -371,29 +347,6 @@ def inlined(name, head):
 plain_sh = inlined("inl_plain", "comb sh(a:U32,n:U5)->(y:U32) { y=(a<<n)#[0..=31] }")
 pinned_sh = inlined("inl_pinned", 'comb sh::[synth.barrel="log"](a:U32,n:U5)->(y:U32) { y=(a<<n)#[0..=31] }')
 assert plain_sh[0] == pinned_sh[0], (plain_sh, pinned_sh)
-# synth.partition on a scope = the run-wide coarse profile for that scope only.
-part_body = '''(a:U32,b:U32,s:U2,n:U5)->(y:U32) {
-  mut r:U32 = 0
-  match s {
-    == 0 { wrap r = a + b }
-    == 1 { wrap r = a - b }
-    == 2 { wrap r = a << n }
-    else { r = a >> n }
-  }
-  y = r
-}'''
-def part_run(name, attrs, *settings):
-    path = work / (name + ".prp")
-    path.write_text("pub comb " + name + "::[timecheck=false" + attrs + "]" + part_body)
-    doc, _ = synth(name, path, *settings)
-    total = doc["qor"]["abc"]["total"]
-    return total["gates"], len(doc["qor"]["abc"]["regions"])
-default_part = part_run("part_default", "")
-scoped_part  = part_run("part_scoped", ',synth.partition="coarse"')
-global_part  = part_run("part_global", "", "synth.partition=coarse")
-assert scoped_part == global_part and scoped_part[1] < default_part[1] and scoped_part[0] < default_part[0], (default_part, scoped_part, global_part)
-# The per-scope form also drives the coloring profile of a hierarchy (flop_to_flop
-# cones), not just the cut conditions: a module pinned coarse colors like the run-wide one.
 # ABC optimization steps per region: distinct colors may differ, one color may not,
 # the vocabulary is closed, and usyn keeps its own flow (warning, no error).
 pre_ok = work / "pre_ok.prp"
@@ -450,7 +403,7 @@ wide.write_text('''pub mod wide_clk::[timecheck=false](clk:Clock, d:U200, rst:Re
   r = d
   q = r
 }''')
-small_doc, _ = synth("wide_clk", wide, "synth.mapper=usyn", "synth.partition=auto")
+small_doc, _ = synth("wide_clk", wide, "synth.mapper=usyn")
 flat_doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / "wide_clk_flat", "--set", "synth.liberty=" + lib,
                   "--set", "synth.timing=false", "--set", "synth.clock.icg_fanout=0")
 tree_doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / "wide_clk_tree", "--set", "synth.liberty=" + lib,

@@ -82,6 +82,7 @@ struct Tmap_options {
   Region_opts_map seed_regions;
   partition::Flatten_mode seed_flatten{};
   bool seed_unroll = false, seed_specialize = true;
+  bool seed_boundary_bits = true;  // synth.boundary_bits: trim_color_boundaries before the colored source is cut
   std::string backsynth_seed = "off";
   std::shared_ptr<const Cone_plan> cone_plan;
   // Direct seeds: a chain of one operation that is read at every stage gets a prefix network of the adder

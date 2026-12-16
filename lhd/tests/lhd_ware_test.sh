@@ -36,7 +36,7 @@ def run(*args):
 PROFILE = ('--set', 'synth.tune.profile=on')  # trials run only on explicit request
 
 def synth(name, src, lib, *opts):
-    j = run('synth', '--set', 'synth.mapper=abc', src, '--top', 'top', '--set', f'synth.liberty={lib}', '--set', 'synth.timing=false', '--set', 'synth.partition=fine',
+    j = run('synth', '--set', 'synth.mapper=abc', src, '--top', 'top', '--set', f'synth.liberty={lib}', '--set', 'synth.timing=false', '--set', 'pass.color.ware_arith=true', '--set', 'pass.color.ware_cmp=true', '--set', 'pass.color.ware_shift=true',
             '--workdir', w/name, '--emit', f'verilog:{w/name}_mapped.v', '--emit-dir', f'lg:{w/name}-net', *opts)
     return j['qor']['abc']['regions']
 

@@ -708,7 +708,9 @@ TEST_F(Buffer_repair, WirelengthMovesOrCopiesOneRootOnAPrivatePlacement) {
   }
 }
 
-TEST_F(Buffer_repair, WirelengthRejectsConeWithRenamedUpstreamCell) {
+// The upstream cell carries a region scope that nothing needs any more. Flattening the trial again keeps its name (only
+// the scopes that flatten adds may go), so the cone outside which it lies still matches and the trial can be taken.
+TEST_F(Buffer_repair, WirelengthKeepsTheNameOfAScopedUpstreamCell) {
   const std::string scoped_name = "__flat___scope.upstream";
   const auto input = graph->get_input_pin("a");
   const auto upstream = gate("sky130_fd_sc_hd__inv_1", "upstream", input);
@@ -770,8 +772,9 @@ TEST_F(Buffer_repair, WirelengthRejectsConeWithRenamedUpstreamCell) {
   };
   Virtual_expansion stats;
   const auto result = wirelength_resynthesize(initial, options, evaluate, evaluate, stats);
-  EXPECT_EQ(result.report, "accepted=0.attempts=1");
-  EXPECT_EQ(count(result.placed, "__wl_copy_"), 0U);
+  EXPECT_EQ(result.report, "accepted=1.attempts=1");
+  EXPECT_GT(count(result.placed, "__wl_copy_"), 0U);
+  EXPECT_EQ(count(result.placed, scoped_name), 1U);
 }
 
 TEST_F(Buffer_repair, WireRegisterProofFoldsOnlyTheSameStateAfterReset) {

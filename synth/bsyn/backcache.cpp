@@ -6,6 +6,7 @@
 #include <format>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 #include "bsyn_salt.hpp"
@@ -63,6 +64,37 @@ Replay_timing Replay_timing::capture(Timer& timer, const Score& score) {
     path = fnv1a64(std::format("|{}:{}:{}:{}", name, nl.types().type(nl.type_of(cell)).name, nl.pin_type(point.pin).name, point.transition), path);
   }
   result.path = path;
+  return result;
+}
+
+std::map<std::string, float, std::less<>> Replay_timing::region_slack(Timer& timer) {
+  const auto& b = timer.timing.bound();
+  const auto& nl = *b.netlist;
+  const auto& engine = timer.timing.engine();
+  // Cells of one color are mostly contiguous: look up the definition name once per run of cells.
+  std::map<std::string, float, std::less<>> result;
+  const void* last = nullptr;
+  float* worst = nullptr;
+  for (uint32_t c = 0; c < nl.cells(); ++c) {
+    if (b.cell_node[c].is_invalid()) {
+      continue;
+    }
+    float slack = std::numeric_limits<float>::infinity();
+    for (auto pin = nl.first_pin(c); pin < nl.first_pin(c + 1); ++pin) {
+      if (nl.is_driver(pin)) {
+        slack = std::min(slack, engine.slack(pin));
+      }
+    }
+    if (!std::isfinite(slack)) {
+      continue;
+    }
+    const auto* graph = b.cell_node[c].get_graph();
+    if (graph != last) {
+      last = graph;
+      worst = &result.try_emplace(std::string(graph->get_name()), slack).first->second;
+    }
+    *worst = std::min(*worst, slack);
+  }
   return result;
 }
 
@@ -315,4 +347,68 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
   }
   return result;
 }
+// The color slacks live beside the journal: every searching run rewrites them,
+// while the journal keeps the edits of the last run that committed any.
+void Cache::save_regions(const std::map<std::string, float, std::less<>>& regions) const {
+  if (file.empty()) {
+    return;
+  }
+  auto path = file;
+  path.replace_extension(".regions");
+  std::ostringstream os;
+  os << identity << '\n';
+  for (const auto& [name, slack] : regions) {
+    os << std::quoted(name) << ' ' << std::format("{}", slack) << '\n';
+  }
+  const auto text = os.str();
+  const auto tmp = path.string() + ".tmp";
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  if (!ec) {
+    std::ofstream out(tmp);
+    out << text << fnv1a64(text) << '\n';
+    out.close();
+    if (out) {
+      fs::rename(tmp, path, ec);
+      if (!ec) {
+        return;
+      }
+    }
+  }
+  diag::warn("pass.tmap", "backward-cache-write", "io").msg("cannot write color slacks {}", path.string()).emit();
+}
+
+std::map<std::string, float, std::less<>> Cache::load_regions() const {
+  if (file.empty()) {
+    return {};
+  }
+  auto path = file;
+  path.replace_extension(".regions");
+  std::error_code ec;
+  if (fs::file_size(path, ec) > (16u << 20) || ec) {
+    return {};
+  }
+  std::ifstream stream(path);
+  std::string bytes((std::istreambuf_iterator<char>(stream)), {});
+  if (!bytes.starts_with(identity + "\n") || !bytes.ends_with('\n')) {
+    return {};
+  }
+  const auto split = bytes.rfind('\n', bytes.size() - 2);
+  if (split == std::string::npos || split < identity.size()
+      || bytes.substr(split + 1) != std::to_string(fnv1a64(std::string_view(bytes).substr(0, split + 1))) + "\n") {
+    return {};
+  }
+  std::map<std::string, float, std::less<>> result;
+  std::istringstream is(bytes.substr(identity.size() + 1, split - identity.size()));
+  std::string name;
+  float slack = 0;
+  while (is >> std::quoted(name) >> slack) {
+    if (!std::isfinite(slack)) {
+      return {};
+    }
+    result.emplace(std::move(name), slack);
+  }
+  return is.eof() ? result : std::map<std::string, float, std::less<>>{};
+}
+
 }  // namespace livehd::bsyn

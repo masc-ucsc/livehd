@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "affine_amount.hpp"
 #include "bit_facts.hpp"
 #include "color_boundary.hpp"
 #include "graph_library_singleton.hpp"
@@ -224,6 +225,48 @@ TEST(ColorBoundary, UnreadBitsAreClearedAndKnownBitsAreReadAsConstants) {
   const auto again = livehd::synth::trim_color_boundaries(g.get());
   EXPECT_EQ(again.unread_values, 0U);
   EXPECT_EQ(again.constant_values, 0U);
+}
+
+// `d >> (i * 8 + 8)` in color 2 while the amount is computed in color 1: the shift gets its own copy of the index
+// arithmetic, so it reads the index and the mapper builds a byte mux instead of a barrel over an unknown amount.
+TEST(ColorBoundary, WordSelectAmountsAreCopiedIntoTheReadingColor) {
+  auto g = make_graph("lgdb_color_amount");
+  auto d = g->get_input_pin("d");
+  const auto colored = [](const hhds::Pin_class& p, int color) {
+    gu::set_color(p.get_master_node(), color);
+    return p;
+  };
+  const auto shift = [&](Ntype_op op, int bits, const hhds::Pin_class& a, const hhds::Pin_class& b) {
+    auto node = gu::create_typed_node(*g, op);
+    a.connect_sink(gu::setup_sink_by_name(node, "a"));
+    b.connect_sink(gu::setup_sink_by_name(node, "b"));
+    auto out = node.create_driver_pin(0);
+    gu::set_ubits(out, bits);
+    return out;
+  };
+  const auto index = colored(cell(*g, Ntype_op::Xor, 2, {d, constant(*g, 1)}), 1);
+  const auto scaled = colored(shift(Ntype_op::SHL, 5, index, constant(*g, 3)), 1);
+  const auto amount = colored(cell(*g, Ntype_op::Sum, 6, {scaled, constant(*g, 8)}), 1);
+  const auto one = colored(shift(Ntype_op::SRA, 8, d, amount), 2);
+  const auto two = colored(shift(Ntype_op::SRA, 8, one, amount), 2);
+  const auto same = colored(shift(Ntype_op::SRA, 8, d, amount), 1);
+  colored(cell(*g, Ntype_op::Xor, 8, {two, same}), 2).connect_sink(g->get_output_pin("o"));
+
+  const auto stats = livehd::synth::trim_color_boundaries(g.get());
+  EXPECT_EQ(stats.amount_cells, 2U);  // both color-2 shifts share one copy of the two cells
+  const auto by = [](const hhds::Pin_class& p) { return gu::get_driver_of_sink_name(p.get_master_node(), "b"); };
+  EXPECT_EQ(by(same), amount);
+  EXPECT_NE(by(one), amount);
+  EXPECT_EQ(by(one), by(two));
+  const auto chain = livehd::synth::affine_chain(by(one));
+  ASSERT_TRUE(chain);
+  EXPECT_EQ(chain->index, index);
+  EXPECT_EQ(chain->scale, 8);
+  EXPECT_EQ(chain->bias, 8);
+  for (const auto& link : chain->links) {
+    EXPECT_EQ(gu::color_of(link.first), 2);
+  }
+  EXPECT_EQ(livehd::synth::trim_color_boundaries(g.get()).amount_cells, 0U);
 }
 
 }  // namespace

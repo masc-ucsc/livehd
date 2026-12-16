@@ -685,7 +685,6 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
         "{{\"module\":\"{}\",\"color\":{},\"input_nodes\":{},\"input_ge\":{},\"pred_aig\":{},\"gates\":{},"
         "\"area\":{:.4f},\"instances\":{},\"ms\":{:.1f},\"resynth\":{}",
         jesc(q.module), q.color, q.input_nodes, q.input_ge, q.pred_aig, q.gates, q.area, inst_of(q), q.ms, q.resynth ? 1 : 0);
-    j += std::format(",\"ctrl\":{}", q.ctrl ? 1 : 0);
     if (q.peak_rss_kb != 0) {
       j += std::format(",\"peak_rss_kb\":{}", q.peak_rss_kb);
     }
@@ -1575,11 +1574,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   if (const auto* refusal = mapper.admission_refusal()) {
     livehd::diag::err("pass.abc", "memory-oversize", "unsupported")
         .msg("{}: {}", livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory), *refusal)
-        .hint(std::format("re-color into SMALLER regions with a tighter threshold, then check them first: "
-                          "`lhd pass color synth --top {} lg:... --set pass.color.synth.max_gate=<smaller> --stats` "
-                          "(lower it until the region fits). max_gate is the knob for the DEFAULT `cones` "
-                          "coloring; under `--set pass.color.synth.mode=synth|pipe` the size window "
-                          "`pass.color.synth.max_ge` is what splits a region instead",
+        .hint(std::format("see how large the regions are with `lhd pass color synth --top {} lg:... --stats`; a source group "
+                          "(`synth.color`) around part of the logic splits a region that does not fit",
                           top))
         .hint("--set lhd.ram_max_mb=N raises or pins the measured process RAM ceiling (auto = 80% of the machine)")
         .fatal();

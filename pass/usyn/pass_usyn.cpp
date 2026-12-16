@@ -378,9 +378,10 @@ bool read_options(const Eprp_var& var, Options& options) {
            std::pair{    "state_sweep",     &options.design.state_sweep},
            std::pair{"merge_registers", &options.design.merge_registers},
            std::pair{     "flat_sweep",      &options.design.flat_sweep},
+           std::pair{  "boundary_bits",   &options.design.boundary_bits},
            std::pair{     "clock_gate",      &options.design.clock_gate}
   }) {
-    const auto text = std::string(var.get_stage(switch_name, "false"));
+    const auto text = std::string(var.get_stage(switch_name, switch_value == &options.design.boundary_bits ? "true" : "false"));
     if (text != "true" && text != "false") {
       return invalid_option(switch_name, "true|false");
     }
@@ -742,6 +743,10 @@ void Pass_usyn::setup() {
   m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16)", "16");
   m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1)", "1");
   m.add_label_optional("clock_data_input", "keep terms driven by this top input on the data enable during gate inference", "");
+  m.add_label_optional("boundary_bits",
+                       "no constant and no unread bit crosses a color, and a word select's index arithmetic is copied into the color that "
+                       "reads it (the synth.boundary_bits spelling)",
+                       "true");
   m.add_label_optional("merge_registers",
                        "true|false: merge registers that are the same machine on the private copy (default false; the "
                        "synth.merge_registers spelling)",
@@ -1357,6 +1362,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     mapping.cone_plan = var.cone_plan;
     mapping.seed_unroll = d.unroll_carry;
     mapping.seed_specialize = d.specialize;
+    mapping.seed_boundary_bits = d.boundary_bits;
     mapping.admission = [&](std::string_view) { return work.admission(); };
     auto result = livehd::synth::technology_map(options.tmap, top, mapping);
     if (!result.design) {

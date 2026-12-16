@@ -38,7 +38,9 @@ public:
   };
   Xag();
   Xsignal constant(bool value) const { return {0, value}; }
-  Xsignal input(std::string name);
+  Xsignal input(std::string name, uint32_t level = 0);
+  // Logic levels in front of each source, by source index: a late boundary signal. Every level is recomputed.
+  void arrive(std::span<const uint32_t> source_levels);
   Xsignal land(Xsignal a, Xsignal b);
   Xsignal lxor(Xsignal a, Xsignal b);
   Xsignal lor(Xsignal a, Xsignal b) { return ~land(~a, ~b); }

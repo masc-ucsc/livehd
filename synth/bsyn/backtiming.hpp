@@ -89,7 +89,11 @@ class Cover_search {
   std::shared_ptr<const Edit> repaired;
   Timer timer;
   std::optional<Score> winner;
+  // The regions on failing paths of `library`, which the timer holds, that `applied` does not already map this way.
+  std::shared_ptr<synth::Cone_plan> failing_cones(Library& library, float worst, const synth::Cone_plan& available, bool cleanup,
+                                                  const synth::Cone_plan& applied);
   std::shared_ptr<synth::Cone_plan> critical_cones(const synth::Cone_plan& available, bool cleanup);
+  void add_arrivals(Library& library, synth::Cone_plan& plan);
 
 public:
   Cover_search(std::unique_ptr<Library> base, std::string name, fast::Report_inputs in, std::shared_ptr<const tmap::Match_library> lib, Options options);
@@ -129,6 +133,10 @@ public:
   // is compared there, since a shorter input wire alone moves it, and a base that meets its constraints has no slack to
   // gain, so the smaller cover that still meets them with those wires is better.
   Trial consider(std::unique_ptr<Library> candidate, Wires wires = Wires::scaled);
+  // Call right after consider() kept the cover of `applied`. The paths that fail now can cross regions the first
+  // selection left out, since they were not near the worst path then: `applied` plus those, or null when the worst path
+  // holds none.
+  std::shared_ptr<const synth::Cone_plan> follow_up(const synth::Cone_plan& available, const synth::Cone_plan& applied);
   // After the ordinary competition, try one truth-checked local edit on the blocking paths.
   const Score* repair();
   Cover_selection finish() &&;

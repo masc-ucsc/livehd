@@ -482,7 +482,7 @@ bool compact(const Xag& g, std::span<const Xsignal> outputs, Xag& out, std::vect
   std::vector<Xsignal> img(g.size());
   for (Id id = 1; id < g.size(); ++id) {
     if (g.node(id).kind == Xag::Kind::source) {
-      img[id] = out.input(g.input_names()[g.node(id).source_index]);
+      img[id] = out.input(g.input_names()[g.node(id).source_index], g.node(id).level);
     }
   }
   for (Id id = 1; id < g.size(); ++id) {
@@ -590,7 +590,7 @@ Sat_sweep_result sat_sweep_xag(const Xag& source, std::span<const Xsignal> outpu
   std::vector<Xsignal> img(source.size());
   std::vector<Id> new_sources;
   for (const auto id : sim.source_ids()) {
-    img[id] = ng.input(source.input_names()[source.node(id).source_index]);
+    img[id] = ng.input(source.input_names()[source.node(id).source_index], source.node(id).level);
     new_sources.push_back(img[id].id);
   }
   std::unordered_map<uint64_t, std::vector<Id>> classes;

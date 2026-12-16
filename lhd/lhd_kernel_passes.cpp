@@ -977,7 +977,10 @@ void pass_command(Options& opts, Result& res) {
     labels["alg"] = alg;
     labels["seed"] = opts.seed;  // the shared `lhd.seed` (mincut RNG); no per-pass seed option
     set_top_label(opts, var, labels, "pass.color");
-    merge_color_sets(opts, labels);
+    merge_sets(opts, "pass.color", labels);
+    if (alg == "synth" && !synth_set(opts, "liberty", "").empty()) {
+      labels["liberty"] = resolve_liberty(opts);  // which cells are memories
+    }
     if (opts.stats) {
       labels["stats"] = "true";  // shared --stats / lhd.stats selection
     }

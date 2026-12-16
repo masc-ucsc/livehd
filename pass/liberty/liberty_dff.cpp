@@ -24,6 +24,7 @@
 #include "cell.hpp"
 #include "dlop.hpp"
 #include "liberty_expression.hpp"
+#include "liberty_memo.hpp"
 #include "liberty_stream.hpp"
 #include "liberty_text.hpp"
 #include "node_util.hpp"
@@ -1268,9 +1269,11 @@ Cell_scan scan_cells_text(const std::string& contents) {
 }
 
 Cell_scan scan_cells(const std::string& lib_files) {
-  Cell_scan_visitor scan;
-  scan_liberty_files(lib_files, scan);
-  return std::move(scan.out);
+  return memo_files<Cell_scan>("cells", lib_files, [&] {
+    Cell_scan_visitor scan;
+    scan_liberty_files(lib_files, scan);
+    return std::move(scan.out);
+  });
 }
 
 }  // namespace
@@ -1854,10 +1857,12 @@ private:
 }  // namespace
 
 std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents, unsigned max_inputs) {
-  Comb_visitor scan;
-  scan.max_inputs = max_inputs;
-  scan_liberty_text(contents, scan);
-  return std::move(scan.cells);
+  return memo_text<std::vector<Comb_cell>>(std::format("comb {}", max_inputs), contents, [&] {
+    Comb_visitor scan;
+    scan.max_inputs = max_inputs;
+    scan_liberty_text(contents, scan);
+    return std::move(scan.cells);
+  });
 }
 
 std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files) {
@@ -1928,9 +1933,11 @@ public:
 }  // namespace
 
 std::vector<Function_cell> scan_function_cells_text(const std::string& contents) {
-  Function_visitor scan;
-  scan_liberty_text(contents, scan);
-  return std::move(scan.cells);
+  return memo_text<std::vector<Function_cell>>("function", contents, [&] {
+    Function_visitor scan;
+    scan_liberty_text(contents, scan);
+    return std::move(scan.cells);
+  });
 }
 
 std::optional<std::vector<Function_cell>> scan_function_cells(const std::string& path) {

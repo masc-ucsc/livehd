@@ -124,22 +124,18 @@ grep -q '"max_delay":' "$W/wd/timing.json" || fail "default timing.json missing 
 # `n$sra_*` timing root or reading a zero-width boundary pin.
 XPRP="$W/cross_region.prp"
 cat >"$XPRP" <<'EOF'
-pub mod ot_cross_region(a:S8, b:S7) -> (y:S8@[0]) {
+pub mod ot_cross_region(a:S32, b:S20, c:S24) -> (y:S24@[0]) {
   const wide:S64 = a
   const shifted  = wide >> 11
-  y = shifted + b
+  y = (shifted + b) ^ c
 }
 EOF
 XTOP=ot_cross_region.ot_cross_region
 run compile "$XPRP" --top ot_cross_region --emit-dir lg:"$W/xlg" --workdir "$W/xw1"
-# mode=synth, not the shipped `cones` default: this case needs the design
-# SPLIT in two, and the GE size window (max_ge) is what forces that. max_ge does
-# not shape a cones coloring at all -- cones seeds per register cone, and this
-# fixture is purely combinational, so it would stay one region.
-run pass color synth --top "$XTOP" lg:"$W/xlg" --set color.synth.mode=synth \
-    --set color.synth.max_ge=1 --set color.synth.min_ge=0 --workdir "$W/xw2"
+# The wide adder is a wall, so the design splits in two.
+run pass color synth --top "$XTOP" lg:"$W/xlg" --workdir "$W/xw2"
 run pass abc --top "$XTOP" lg:"$W/xlg" --emit-dir lg:"$W/xnet" --set synth.liberty="$LIB" --workdir "$W/xw3"
-grep -q '"regions":2' "$W/r.json" || fail "cross-region fixture did not split into two mapped regions"
+grep -q '"regions":[23],' "$W/r.json" || fail "cross-region fixture did not split into several mapped regions"
 "$LHD" pass opentimer --top "$XTOP" lg:"$W/xnet" "$LIB" --workdir "$W/xwt" \
     -q --result-json "$W/xr.json" 2> "$W/ot_cross.err" || fail "cross-region opentimer -> $(cat "$W/xr.json")"
 grep -q '"max_delay":' "$W/xwt/timing.json" || fail "cross-region timing.json missing max_delay"
@@ -170,7 +166,7 @@ CSTOP=const_splitter.ot_const_splitter
 # Preserve the parent/child boundary: specialization and flat sweep would fold
 # the parent constant into the child before its input splitter reaches timing.
 run synth "$CSPR" --top ot_const_splitter --workdir "$W/csw" --emit-dir lg:"$W/csnet" \
-    --set synth.liberty="$LIB" --set color.synth.max_ge=1 --set color.synth.min_ge=0 --set synth.specialize=false \
+    --set synth.liberty="$LIB" --set synth.specialize=false \
     --set compile.specialize_modules=false --set synth.flat_sweep=false
 "$LHD" tool tree lg:"$W/csnet" --top "$CSTOP" >"$W/cs.tree" \
     || fail "could not inspect constant-splitter mapped hierarchy"
@@ -216,9 +212,8 @@ grep -q '"kind":"sta"' "$W/cfw/synth/timing.json" || fail "Concat-lane width-bou
 # 4b. negative control: with explicit hier=false a WRAPPER top -- one that only
 #     instantiates region modules, which are not Liberty cells -- must fail
 #     (never silent garbage). A single-region def is emitted directly with no
-#     wrapper, so force a multi-region split (tiny max_ge) to get one.
-run pass color synth --top "$TOP" --set color.synth.max_ge=1 --set color.synth.min_ge=0 \
-    --set color.synth.min_color_nodes=0 lg:"$W/lg" --workdir "$W/wsplit"
+#     wrapper, so this needs a design whose coloring has several regions.
+run pass color synth --top "$TOP" lg:"$W/lg" --workdir "$W/wsplit"
 run pass abc --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_split" --set synth.liberty="$LIB" --workdir "$W/wa_split"
 
 # 4b. --stats keeps the whole-design critical path above and adds exactly one

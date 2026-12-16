@@ -341,8 +341,6 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
                                   {         "alg",      "synth"},
                                   {         "top",        "top"},
                                   {        "hier",       "true"},
-                                  {    "max_gate",          "1"},
-                                  {      "min_ge",          "0"},
                                   {"reuse_min_ge", reuse_min_ge}
     });
   };
@@ -368,7 +366,14 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
     EXPECT_NE(color, 0) << name;
     occurrence_colors.insert(color);
   }
-  EXPECT_EQ(occurrence_colors.size(), 4) << "small definitions dissolve at the synthesis reuse threshold";
+  EXPECT_EQ(occurrence_colors.size(), 1) << "the four gates compute one value";
+  size_t dissolved_gates = 0;
+  for (auto node : top->occurrences().nodes()) {
+    if (gu::type_op_of(node.base_node()) == Ntype_op::And) {
+      dissolved_gates += gu::has_hier_color(node);
+    }
+  }
+  EXPECT_EQ(dissolved_gates, 4) << "small definitions dissolve at the synthesis reuse threshold: each occurrence is colored on its own";
   recolor();
   const auto expected = flattened_colors(library, top.get());
   ASSERT_EQ(expected.size(), 4);
@@ -483,6 +488,64 @@ TEST(PartitionWiringContext, CopiesConstantSliceWithoutMergingOwnersAndIncludesI
     EXPECT_EQ(gu::node_color_of(consumer), 2);
     EXPECT_EQ(consumer.get_sink_pin(0).get_driver_pin(), slice.create_driver_pin(0));
   }
+}
+
+TEST(PartitionWiringContext, SourceInversionIsCopiedIntoEveryReader) {
+  // `rst == 0` is the enable of every register a design resets. Each reader's region must see the reset itself.
+  namespace gu = livehd::graph_util;
+  using namespace livehd::partition;
+  hhds::GraphLibrary input, output;
+  auto io = input.create_io("inverter_context");
+  io->add_input("rst", 1);
+  io->add_input("wide", 2);
+  io->add_output("y", 3);
+  io->add_output("z", 4);
+  io->add_output("n", 5);
+  for (const auto* name : {"rst", "y", "z", "n"}) {
+    io->set_bits(name, 1);
+  }
+  io->set_bits("wide", 4);
+  auto graph = io->create_graph();
+  gu::set_ubits(graph->get_input_pin("rst"), 1);
+  gu::set_ubits(graph->get_input_pin("wide"), 4);
+  const auto is_zero = [&](const char* port) {
+    const auto eq = gu::create_typed_node(*graph, Ntype_op::EQ, 1);
+    graph->get_input_pin(port).connect_sink(gu::setup_sink_by_name(eq, "as"));
+    gu::create_const(*graph, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_by_name(eq, "as"));
+    gu::set_color(eq, 1);
+    return eq;
+  };
+  const auto enable = is_zero("rst"), compare = is_zero("wide");
+  const auto reader = gu::create_typed_node(*graph, Ntype_op::And, 1);
+  enable.create_driver_pin(0).connect_sink(reader.create_sink_pin(0));
+  compare.create_driver_pin(0).connect_sink(reader.create_sink_pin(0));
+  reader.create_driver_pin(0).connect_sink(graph->get_output_pin("y"));
+  compare.create_driver_pin(0).connect_sink(graph->get_output_pin("z"));
+  EXPECT_TRUE(gu::is_source_inversion(enable));
+  EXPECT_FALSE(gu::is_source_inversion(compare)) << "a comparison of a word is logic";
+  const auto nand = gu::create_typed_node(*graph, Ntype_op::Not, 1);
+  compare.create_driver_pin(0).connect_sink(nand.create_sink_pin(0));
+  nand.create_driver_pin(0).connect_sink(graph->get_output_pin("n"));
+  EXPECT_FALSE(gu::is_source_inversion(nand)) << "the gate that computes the value takes its inversion in";
+  gu::set_color(nand, 1);
+  gu::set_color(reader, 2);
+  graph->get_input_node().attr(livehd::attrs::coloring_info).set("{\"boundary_wiring\":true}");
+  unsigned visited = 0;
+  const Body_builder hook = [&](const Region_body& rb) {
+    if (rb.color != 2) {
+      return;
+    }
+    ++visited;
+    EXPECT_EQ(rb.nodes.size(), 2U);
+    ASSERT_EQ(rb.inputs.size(), 2U);
+    std::set<std::string> read;
+    for (const auto& in : rb.inputs) {
+      read.insert(in.src_driver == graph->get_input_pin("rst") ? "rst" : in.src_driver == compare.create_driver_pin(0) ? "compare" : "other");
+    }
+    EXPECT_EQ(read, (std::set<std::string>{"rst", "compare"}));
+  };
+  ASSERT_TRUE(Pass_partition::build_decomposition({graph}, &output, "inverter_context", false, hook, Flatten_mode::off, true));
+  EXPECT_EQ(visited, 1U);
 }
 
 TEST(PartitionWiringContext, OrdinaryNarrowLogicSliceRemainsTheExportedInterface) {

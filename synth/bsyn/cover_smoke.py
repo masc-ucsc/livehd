@@ -57,7 +57,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
 
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
 for key, body in (
-    ("sum", "input [19:0] a,b, output reg [19:0] y); always @(posedge clk) y<=a+b;"),
+    ("sum", "input [10:0] a,b, output reg [10:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
     ("mul", "input [2:0] a,b, output reg y); wire [5:0] p=a*b; always @(posedge clk) y<=p[2];"),
 ):
     rtl = root / f"{key}.v"

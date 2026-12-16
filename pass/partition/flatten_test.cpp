@@ -189,6 +189,67 @@ TEST_F(FlattenAdmission, AnonymousPhysicalScopesAreTransparent) {
   EXPECT_EQ(gu::logical_hier_name(names[1]), "same_leaf");
 }
 
+TEST_F(FlattenAdmission, OnlyTheScopeThisFlattenAddsIsDropped) {
+  // A netlist read back for a second run names its cells with the region scopes of the first. They are source names
+  // now: the new wrapper goes, the old scope stays, so the second run's cells are still found by name.
+  invert.set_name("__flat___sub_52.g25");
+  auto root = make_graph(source, "readback_root");
+  instance(*root, child->get_io()).connect_sink(root->get_output_pin("y"));
+  hhds::GraphLibrary destination;
+  const auto once = flatten_hierarchy(root.get(), &destination, "readback", nullptr, false, {}, {}, true);
+  ASSERT_TRUE(once);
+  const auto name_in = [](hhds::Graph& graph) {
+    for (auto node : graph.body().nodes()) {
+      if (gu::type_op_of(node) == Ntype_op::Not) {
+        return std::string(node.get_name());
+      }
+    }
+    return std::string();
+  };
+  EXPECT_EQ(name_in(*once), "__flat___sub_52.g25");
+  // Flattening the flat graph again (an ECO) renames nothing.
+  const auto twice = flatten_hierarchy(once.get(), &destination, "readback_again", nullptr, false, {}, {}, true);
+  ASSERT_TRUE(twice);
+  EXPECT_EQ(name_in(*twice), "__flat___sub_52.g25");
+}
+
+TEST_F(FlattenAdmission, RenamedLeafKeepsTheBlockOfItsRegion) {
+  // "shared" is in both regions and keeps the region's scope; "only" is unique and loses it. Both are cells of one
+  // region, and placement reads the region of a cell without a block off its scope: the renamed one records it.
+  invert.set_name("shared");
+  for (auto node : child->body().nodes()) {
+    if (gu::type_op_of(node) == Ntype_op::Sub) {
+      node.set_name("only");
+    }
+  }
+  auto second = make_graph(source, "second");
+  auto twin = gu::create_typed_node(*second, Ntype_op::Not, 1);
+  twin.set_name("shared");
+  second->get_input_pin("a").connect_sink(twin.create_sink_pin(0));
+  auto out = twin.create_driver_pin(0);
+  gu::set_ubits(out, 1);
+  out.connect_sink(second->get_output_pin("y"));
+  auto root = make_graph(source, "region_root");
+  instance(*root, child->get_io()).connect_sink(root->get_output_pin("y"));
+  instance(*root, second->get_io());
+  hhds::GraphLibrary destination;
+  const auto flat = flatten_hierarchy(root.get(), &destination, "regions", nullptr, false, {}, {}, true);
+  ASSERT_TRUE(flat);
+  std::set<std::string> scopes;
+  std::string block;
+  for (auto node : flat->body().nodes()) {
+    const std::string name(node.get_name());
+    if (name == "only") {
+      block = gu::Placement_block::text(node);
+    } else if (gu::type_op_of(node) == Ntype_op::Not) {
+      EXPECT_FALSE(gu::Placement_block::has(node)) << name;
+      scopes.insert(name.substr(0, name.rfind('.')) + ":0");
+    }
+  }
+  EXPECT_EQ(scopes.size(), 2u);
+  EXPECT_TRUE(scopes.contains(block)) << block;
+}
+
 TEST_F(FlattenAdmission, AnonymousScopeStaysWhenTheLogicalNameIsTaken) {
   // Two anonymous wrappers with the same leaf, and a leaf named like a port: each keeps its physical scope.
   invert.set_name("y");

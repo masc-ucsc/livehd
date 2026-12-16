@@ -86,11 +86,12 @@ def prove(name):
 prove("small")
 # Multiple products in one color, a widened sum, and a second use that
 # requires a complete product. Preserve every carry in the published graph.
+# All read p, so they are one color and the covers are whole-design trials.
 dot = """module m(input clk, input [2:0] a,b, input [1:0] a2,b2, output reg [6:0] y, output reg [5:0] z,w);
   wire [5:0] p=a*b;
   always @(posedge clk) begin
     y<=p+a2*b2;
-    z<=a*b2+a2*b;
+    z<=a2*b2;
     w<=p;
   end
 endmodule
@@ -104,7 +105,8 @@ for mapper in ("abc", "usyn"):
     synth(mapper + "_dot", dot, "synth.multiplier=dadda", mapper=mapper)
     prove(mapper + "_dot")
 
-add = """module m(input clk, input [19:0] a,b, output reg [19:0] y);
+# Not wide enough for a color of its own: the covers of a one-color design are whole-design trials.
+add = """module m(input clk, input [10:0] a,b, output reg [10:0] y);
   always @(posedge clk) y<=a+b;
 endmodule
 """

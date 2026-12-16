@@ -29,8 +29,7 @@ struct Map_options : synth::Driver_options {
   // Nets driven by native (unblasted) nodes are outside ABC and keep their
   // fanout regardless. Default 16 (pass.usyn's too).
   uint32_t max_fanout = 16;
-  // Indivisible wide operations can exceed pass.color.synth.max_gate by orders of
-  // magnitude. The default large tier (at or above Driver_options::large_ge)
+  // One wide operation can be orders of magnitude larger than a typical color. The default large tier (at or above Driver_options::large_ge)
   // skips ABC's unbounded structural-choice synthesis and maps the already
   // bit-blasted AIG directly. Empty or large_ge==0 disables the tier; an
   // explicit global/per-region flow wins.

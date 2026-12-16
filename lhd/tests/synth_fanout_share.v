@@ -1,4 +1,4 @@
-// Crossing-net share fixture: with synth.stop_cmp/stop_arith the compare and each adder are their own colors, and
+// Crossing-net share fixture: each 16-bit adder is its own color and so is the compare they share, and
 // `en` (the compare's output) is the carry-in of four adders, so four regions read one net.
 module fanw(input clk, input [15:0] a0, input [15:0] a1, input [15:0] a2, input [15:0] a3, input [15:0] b,
             output reg [15:0] y0, output reg [15:0] y1, output reg [15:0] y2, output reg [15:0] y3);

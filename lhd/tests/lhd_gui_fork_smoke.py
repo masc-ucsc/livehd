@@ -110,7 +110,7 @@ try:
     moved_near = 0
     for i in ccells[:40]:
         n = child.get(f'/query?name={child.get(f"/node?i={i}")["name"]}')
-        p = parent.get(f'/query?name={n["name"].split(".", 1)[-1]}')  # the child's synthesis wraps names as __flat___sub_N.<name>
+        p = parent.get(f'/query?name={n["name"]}')  # the child keeps the parent's names, region scopes included
         assert 'x' in n and 'x' in p, (n, p)
         moved_near += abs(n['x'] - p['x']) < 3000 and abs(n['y'] - p['y']) < 3000
     assert moved_near >= 30, moved_near

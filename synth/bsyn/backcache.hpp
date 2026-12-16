@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <map>
 
 #include "backedit.hpp"
 
@@ -13,7 +14,11 @@ struct Replay_timing {
   uint64_t constraints = 0, coverage = 0, path = 0;
   float worst = 0;
   bool repaired = false;
+  // Worst setup slack of each color (region definition) with a timed path.
+  // It never selects a budget. It only reopens an unchanged color for search.
+  std::map<std::string, float, std::less<>> regions;
   static Replay_timing capture(Timer& timer, const Score& score);
+  static std::map<std::string, float, std::less<>> region_slack(Timer& timer);
   std::string_view compare(const Replay_timing& now) const;
 };
 
@@ -24,6 +29,8 @@ public:
   Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty, bool predict_clock = false);
   std::vector<Edit> load(const tmap::Match_library& cells, const std::vector<tmap::Paired_cell>& pairs, Replay_timing& previous) const;
   void save(const tmap::Match_library& cells, std::span<const Edit> edits, const Replay_timing& published, Stats& stats) const;
+  void save_regions(const std::map<std::string, float, std::less<>>& regions) const;
+  std::map<std::string, float, std::less<>> load_regions() const;
 
 private:
   std::filesystem::path file;

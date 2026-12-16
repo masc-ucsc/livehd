@@ -105,15 +105,13 @@ prepare_models() {
 }
 
 prepare_fixture() {
-  local source="$1" top="$2" tag="$3" alg="$4"
+  local source="$1" top="$2" tag="$3"
   local base="$W/base_$tag"
-  local algset=()
-  [ "$alg" = cones ] || algset=(--set "color.synth.mode=$alg")
   if [ ! -d "$base/re" ]; then
     "$LHD" compile "$source" --top "$top" --emit-dir lg:"$base/lg" --workdir "$base/compile" -q \
       || fail "compile $source"
     # The fixtures are smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
-    "$LHD" pass color synth --top "$top" --set pass.color.reuse_min_ge=0 ${algset[@]+"${algset[@]}"} lg:"$base/lg" --workdir "$base/color" -q \
+    "$LHD" pass color synth --top "$top" --set pass.color.reuse_min_ge=0 lg:"$base/lg" --workdir "$base/color" -q \
       || fail "color $source"
     "$LHD" pass partition --top "$top" lg:"$base/lg" --emit-dir lg:"$base/re" \
       --emit-dir verilog:"$base/rev" --workdir "$base/partition" -q || fail "partition $source"
@@ -197,7 +195,7 @@ run_abc_lec() {
 
   [ -f "$prp" ] || fail "missing fixture $prp"
   prepare_models "$LIB" plain
-  prepare_fixture "$prp" "$top" "$fix" cones
+  prepare_fixture "$prp" "$top" "$fix"
   cp -R "$W/base_$fix/lg" "$d/lg"
   ABCDIAG="$d/diag.jsonl"
   run pass "$MAPPER" -d pass.abc,pass.usyn --top "$top" lg:"$d/lg" --emit-dir lg:"$d/net" --emit-dir verilog:"$d/netv" \
@@ -376,16 +374,12 @@ run_qn() {
   mkdir -p "$d"
   local r="$d/r.json"
   qrun() { "$LHD" "$@" -q --result-json "$r" || fail "$* -> $(cat "$r" 2>/dev/null)"; }
-  # mode=synth, not the shipped `cones` default: the DFF drive ladder sizes
-  # a register from the fanout of its Q net INSIDE the region ABC mapped, so a
-  # coloring that cuts between the register and its loads (cones puts the flop's
-  # own cone in one region and the 20 XORs it feeds in another) always sees
-  # fanout 1 and always picks the base rung. Cross-boundary drive is the
-  # partition-boundary environment's job (pass/abc/abc_boundary.cpp), and it
-  # does not re-pick a ladder rung today, so this test maps each fixture as ONE
-  # region -- which is what the ladder decision is about.
+  # The DFF drive ladder sizes a register from the fanout of its Q net INSIDE the region ABC mapped. A coloring that
+  # puts the loads in other regions sees fanout 1 and picks the base rung; cross-boundary drive is the
+  # partition-boundary environment's job (pass/abc/abc_boundary.cpp), which re-picks no ladder rung today. So
+  # abc_qn_fanout pins itself to one color.
   prepare_models "$QLIB" qn
-  prepare_fixture "lhd/tests/${fix}.prp" "$top" "qn_$fix" synth
+  prepare_fixture "lhd/tests/${fix}.prp" "$top" "qn_$fix"
   cp -R "$W/base_qn_$fix/lg" "$d/lg"
   local qorset=(--set "pass.$MAPPER.tmap=abc" --emit-dir report:"$d/rep")
   qrun pass "$MAPPER" --top "$top" lg:"$d/lg" --emit-dir lg:"$d/net" --emit-dir verilog:"$d/netv" \

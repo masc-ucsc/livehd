@@ -31,13 +31,13 @@ def design(name, expression):
     return rtl
 
 
-def synth(rtl, mode="auto", *opts):
+def synth(rtl, mode="auto", *opts, rounds=0):
     work = root / (rtl.stem + "-" + mode)
     result = work / "r.json"
     log = run("synth", rtl, "--top", "m", "--stats", "--workdir", work, "--result-json", result,
-              "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn", "--set", "synth.partition=fine",
+              "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn",
               "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}", "--set", f"synth.covers={mode}",
-              "--set", "synth.backsynth.rounds=0", *(x for flag in opts for x in ("--set", flag)))
+              "--set", f"synth.backsynth.rounds={rounds}", *(x for flag in opts for x in ("--set", flag)))
     data = json.loads(result.read_text())
     if mode == "auto":
         assert "critical cones:" in log and "cover group:" not in log, log
@@ -79,3 +79,15 @@ log, _, _ = synth(mac)
 assert "1 dadda" in log and "backward cover cones_dadda " in log and "cones_dadda kept" in log, log
 log, _, _ = synth(mac, "auto", "synth.multiplier=tdm")
 assert "0 dadda" in log and "cones_dadda" not in log, log
+
+# An edit of the critical color changes its name, its choice and its arrivals. The journal is the design's: the other
+# colors keep their edits and slacks, and only the edited one is searched again.
+journal = root / "edit-auto/usyn_cache/backsynth"
+scopes = []
+for expression in ("a+b", "a+(b^20'h5)"):
+    log, _, _ = synth(design("edit", expression), rounds=1)
+    assert "1 prefix" in log and "cones kept" in log, log
+    bsyn = json.loads((root / "edit-auto/r.json").read_text())["qor"]["bsyn"]
+    scopes.append((bsyn["open_colors"], bsyn["colors"]))
+assert len(list(journal.glob("*.regions"))) == 1, list(journal.iterdir())
+assert scopes[0] == (0, 0) and 0 < scopes[1][0] < scopes[1][1], scopes

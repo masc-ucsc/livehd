@@ -33,6 +33,10 @@ struct Options {
   std::string cache_directory;
   std::shared_ptr<const Placement> placement;
   Replay replay = Replay::off;
+  // With a journal from the same workdir, search only the colors mapped again
+  // this run, the colors whose journaled edits did not replay, and unchanged
+  // colors whose worst slack got worse. Edges keep one open side.
+  bool scope = true;
   std::function<bool(const tmap::Paired_cell&)> available;
   // SRAM modeling consumes the memory bodies. Apply it to timing copies only.
   std::function<void(hhds::GraphLibrary&)> prepare_timing;
@@ -56,6 +60,8 @@ struct Stats {
   unsigned rejected = 0, invalid = 0, journaled = 0, matched = 0, fallback = 0;
   size_t anchors = 0;
   unsigned retries = 0, replayed = 0, skipped = 0, stored = 0;
+  // Incremental scope: colors the search may edit, of the seeded colors. Both 0 when unscoped.
+  unsigned open_colors = 0, colors = 0, reopened = 0;
   bool exhausted = false, reverted = false;
   float before = 0, after = 0, tns_before = 0, tns_after = 0;
   double area_before = 0, area_after = 0;

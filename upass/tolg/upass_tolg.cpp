@@ -3717,18 +3717,14 @@ private:
   livehd::synth_attr::Policy frame_call_;
   // Keys that only mean something on particular operations (a key with a
   // membership meaning is never "unused").
-  static bool synth_key_needs_op(const std::string& key) {
-    return !(key == "color" || key == "grow" || key == "ware" || key == "abc" || key == "delay" || key == "partition");
-  }
+  static bool synth_key_needs_op(const std::string& key) { return !(key == "color" || key == "grow" || key == "ware" || key == "abc" || key == "delay"); }
   void warn_unused_synth(const std::string& key, const livehd::synth_attr::Hint& hint, std::string_view srcid, std::string_view where) {
     auto d = locate_srcid(srcid, livehd::diag::Severity::warning, "synth-attr-unused", "unsupported",
                           std::format("synth.{}={} has no effect: nothing in {} is a {}", key, hint.value, where,
-                                      key == "multiplier"                      ? "multiplication"
-                                      : key == "barrel" || key == "stop_shift" ? "runtime shift"
-                                      : key == "stop_mux"                      ? "mux"
-                                      : key == "stop_cmp"                      ? "wide comparison"
-                                      : key == "memory"                        ? "memory"
-                                                                               : "wide add, subtract or compare"));
+                                      key == "multiplier" ? "multiplication"
+                                      : key == "barrel"   ? "runtime shift"
+                                      : key == "memory"   ? "memory"
+                                                          : "wide add, subtract or compare"));
     d.hint = "put the attribute on the block, variable or module that contains the operation, or remove it";
     livehd::diag::sink().emit(std::move(d));
   }
@@ -14437,11 +14433,23 @@ private:
     auto hi = lnast_->get_sibling_next(lo);
     I(!lo.is_invalid());
     extend_mem_rmw_read(dst, val, false);
-    auto a = leaf(val);
+    // The destination fill `0b?` has no width of its own: a constant-range
+    // read from bit 0 becomes that many independent unknown bits.
+    const bool fill = Lnast_ntype::is_const(lnast_->get_type(val)) && lnast_->get_name(val) == "0b?";
+    std::optional<Val> a;
+    const auto value = [&]() -> const auto& {
+      if (!a) {
+        a = leaf(val);
+      }
+      return *a;
+    };
+    if (!fill) {
+      value();  // keep the leaf ahead of the range operands, as before
+    }
     if (Lnast_ntype::is_const(lnast_->get_type(lo)) && (hi.is_invalid() || Lnast_ntype::is_const(lnast_->get_type(hi)))) {
       auto l = Dlop::from_pyrope(lnast_->get_name(lo));
       auto h = hi.is_invalid()                 ? l->add_op(*Dlop::create_integer(1))
-               : lnast_->get_name(hi) == "nil" ? Dlop::create_integer(a.mw)
+               : lnast_->get_name(hi) == "nil" ? Dlop::create_integer(value().mw)
                                                : Dlop::from_pyrope(lnast_->get_name(hi));
       if (!l->is_just_i64() || !h->is_just_i64() || l->to_just_i64() < 0 || h->to_just_i64() > std::numeric_limits<int>::max()) {
         error_at(nid, {"bit-range-invalid", "type"}, "invalid get_mask endpoints");
@@ -14451,12 +14459,12 @@ private:
         bind_result(lnast_->get_name(dst), create_const(*g_, *Dlop::create_integer(0)), 1);
         return;
       }
-      if (Lnast_ntype::is_const(lnast_->get_type(val)) && lnast_->get_name(val) == "0b?" && low == 0) {
+      if (fill && low == 0) {
         bind_result(lnast_->get_name(dst), create_const(*g_, *Dlop::unknown(high)), high);
         return;
       }
       auto out = make_node(Ntype_op::Get_mask);
-      livehd::graph_util::connect_mask_operands(out, a.pin, low, high);
+      livehd::graph_util::connect_mask_operands(out, value().pin, low, high);
       bind_result(lnast_->get_name(dst), out.create_driver_pin(0), high - low);
       return;
     }
@@ -21966,7 +21974,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
               if (Lnast_ntype::is_const(ct) || Lnast_ntype::is_ref(ct)) {
                 const auto txt = lnast->get_name(c);
                 const bool nil_init = Lnast_ntype::is_const(ct) && (txt == "nil" || is_dont_care_init(txt));
-                if (is_array && Lnast_ntype::is_const(ct)) {
+                if (is_array && Lnast_ntype::is_const(ct) && !nil_init) {
                   auto value = Dlop::from_pyrope(txt);
                   if (value && value->is_string() && hlop::memory_image(value->to_string())) {
                     break;
@@ -22080,7 +22088,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
             }
             const auto txt = lnast->get_name(c);
             const bool nil_init = Lnast_ntype::is_const(ct) && (txt == "nil" || is_dont_care_init(txt));
-            if (is_array && Lnast_ntype::is_const(ct)) {
+            if (is_array && Lnast_ntype::is_const(ct) && !nil_init) {
               auto value = Dlop::from_pyrope(txt);
               if (value && value->is_string() && hlop::memory_image(value->to_string())) {
                 break;  // power-on contents, no reset

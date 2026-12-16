@@ -17,7 +17,6 @@
 #include <optional>
 #include <print>
 #include <set>
-#include <sstream>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -506,10 +505,9 @@ private:
   // directly under `top_` (no wrapper) — see build_module_as_top.
   bool flatten_ = false;
   // The active coloring advertises multi-component color ids ("packed":true --
-  // the size window's misc bins of isolated leftovers). One region per COLOR
-  // for colored nodes, so the component split cannot silently shred the bins;
-  // color 0 keeps the per-component behavior (an uncolored design is not the
-  // window's output).
+  // two endpoints that share logic a third color holds). One region per COLOR
+  // for colored nodes, so the component split cannot silently shred them;
+  // color 0 keeps the per-component behavior.
   bool fuse_colors_ = false;
   // Incremental synth: build a per-def region's original-logic pre-body (see
   // build_decomposition want_pre_bodies). Gates the collect() edge-table build
@@ -550,7 +548,6 @@ private:
   absl::flat_hash_map<uint64_t, std::string> file_of_srcid_;
   void collect_region_files(uint32_t r);
   std::vector<int> region_color_;
-  std::vector<bool> region_ctrl_;
   // Per-region reuse eligibility for incremental synth: cleared when two
   // crossing inputs share a producer-cone signature (a genuine automorphism
   // whose by-name stitch is not reproducible across recompiles). Sized in
@@ -741,38 +738,9 @@ bool Partitioner::collect() {
     }
     region_nodes_[it->second].push_back(n);
   }
-  // Owner membership remains the sole external exporter. Secondary members
-  // are private copies: only their in-region edges use the local copy.
-  absl::flat_hash_map<int, uint32_t> color_region;
-  for (uint32_t r = 0; r < region_color_.size(); ++r) {
-    admit("collect-step");
-    color_region[region_color_[r]] = r;
-  }
-  region_ctrl_.resize(region_nodes_.size(), false);
-  for (auto node : g_->body().nodes(hhds::Node_order::forward)) {
-    admit("collect-step");
-    auto attr = node.attr(livehd::attrs::ctrl_members);
-    if (!attr.has()) {
-      continue;
-    }
-    std::istringstream colors(attr.get());
-    int c;
-    while (colors >> c) {
-      admit("collect-step");
-      auto [it, added] = color_region.try_emplace(c, region_nodes_.size());
-      if (added) {
-        region_nodes_.emplace_back();
-        region_color_.push_back(c);
-        region_ctrl_.push_back(true);
-      }
-      const auto r = it->second;
-      region_ctrl_[r] = true;
-      if (c != node_color_of(node)) {
-        region_nodes_[r].push_back(node);
-      }
-    }
-  }
-  // Constant wiring has no Boolean implementation to duplicate. Expand a
+  // Constant wiring has no Boolean implementation to duplicate, and the
+  // inversion of a port or a register none worth sharing: `rst == 0`, the enable every register of a
+  // design shares, tells a region nothing unless it sees the reset. Expand a
   // region's input context through it, so ABC sees constant lanes and repeated
   // sign bits rather than treating a packed bus as independent unknown bits.
   // Ownership/export remains unique. The ordinary edge classifier and pre-body
@@ -820,7 +788,7 @@ bool Partitioner::collect() {
       const auto amount = gu::get_driver_of_sink_name(node, "b");
       return !amount.is_invalid() && amount.is_const();
     }
-    return false;
+    return gu::is_source_inversion(node);
   };
   if (boundary_wiring) {
     for (uint32_t r = 0; r < region_nodes_.size(); ++r) {
@@ -851,7 +819,7 @@ bool Partitioner::collect() {
   }
   for (uint32_t r = 0; r < region_nodes_.size(); ++r) {
     admit("collect-step");
-    if (region_ctrl_[r] || shared[r]) {
+    if (shared[r]) {
       std::sort(region_nodes_[r].begin(), region_nodes_[r].end(), [&](const auto& a, const auto& b) { return rank.at(a) < rank.at(b); });
     }
   }
@@ -868,7 +836,7 @@ bool Partitioner::collect() {
   for (uint32_t r = 0; r < nregions; ++r) {
     admit("collect-step");
     absl::flat_hash_set<hhds::Node_class> local;
-    if (region_ctrl_[r] || shared[r]) {
+    if (shared[r]) {
       local.insert(region_nodes_[r].begin(), region_nodes_[r].end());
     }
     for (auto n : region_nodes_[r]) {
@@ -1761,7 +1729,6 @@ void Partitioner::build_module(uint32_t r) {
     rb.body = body.get();
     rb.src = g_;
     rb.color = color;
-    rb.ctrl = region_ctrl_[r];
     rb.module_name = name;
     rb.reuse_eligible = (r < region_reuse_ok_.size()) ? (region_reuse_ok_[r] != 0) : true;
     for (auto& p : module_inputs_[r]) {
@@ -1872,7 +1839,6 @@ void Partitioner::build_module_as_top(uint32_t r) {
     rb.body = body.get();
     rb.src = g_;
     rb.color = region_color_[r];
-    rb.ctrl = region_ctrl_[r];
     rb.module_name = top_;
     rb.reuse_eligible = (r < region_reuse_ok_.size()) ? (region_reuse_ok_[r] != 0) : true;
     for (const auto& p : module_inputs_[r]) {
@@ -2327,10 +2293,9 @@ hhds::Graph* resolve_order(const std::vector<std::shared_ptr<hhds::Graph>>& grap
 }
 
 // Does g's active coloring advertise multi-component color ids ("packed":true,
-// written by pass.color synth when a min floor is active)? The size window
-// bin-packs isolated under-min leftovers into misc bins; without the matching
-// anchor union in collect() the component split would silently shred them back
-// into per-cloud modules. Read the flag from the top graph:
+// written by pass.color synth)? One of its colors may hold endpoints that only
+// share logic a third color holds; without the matching anchor union in
+// collect() the component split would make each its own module. Read the flag from the top graph:
 // one pass.color run colors the whole hierarchy, so the flag is global.
 bool coloring_packed(hhds::Graph* g) { return livehd::coloring_info::parameter(livehd::coloring_info::read(*g), "packed"); }
 

@@ -9,6 +9,7 @@
 #include <format>
 #include <limits>
 
+#include "color_boundary.hpp"
 #include "cone_map.hpp"
 #include "design_prepare.hpp"
 #include "diag.hpp"
@@ -276,9 +277,14 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
         o.reverse_barrel = true;
       }
       o.clean_seed = choice.clean;
-      const auto key = std::format("|cone={}/{}/{}/{}", choice.prefix, choice.dadda, choice.reverse, choice.clean);
-      o.region_hook_recipe += key;
-      seeds->recipe += std::format("|{}:{}{}", rb.module_name.size(), rb.module_name, key);
+      o.late_inputs = choice.late;
+      // Only this region's recipe. The choices are not part of the design's journal key (seeds->recipe): they follow
+      // the critical path, and one changed color would drop the edits and slacks of every other. Replay compares the
+      // structure of each edited region instead.
+      o.region_hook_recipe += std::format("|cone={}/{}/{}/{}", choice.prefix, choice.dadda, choice.reverse, choice.clean);
+      for (const auto& [name, units] : choice.late) {
+        o.region_hook_recipe += std::format("|late={}:{}", name, units);
+      }
     };
   }
   synth::Region_driver mapper{options, std::make_unique<Tmap_backend>(options)};
@@ -309,9 +315,13 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     mapper.map_region(rb);
     failed = mapper.admission_refusal() || diag::sink().has_halting_errors();
   };
+  std::function<void(hhds::Graph*)> prepare_src;
+  if (request.seed_state && request.seed_boundary_bits) {
+    prepare_src = [](hhds::Graph* source) { (void)synth::trim_color_boundaries(source); };
+  }
   const bool partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs, &output->library, top->get_name(), false, build,
                                                                request.seed_state ? request.seed_flatten : partition::Flatten_mode::off, mapper.incremental(),
-                                                               {}, 1, prepared->loops.preserved_defs);
+                                                               {}, 1, prepared->loops.preserved_defs, prepare_src);
   mapper.stop();
   if (refused) {
     return {Tmap_status::refused, {}, "caller refused technology-mapping region"};

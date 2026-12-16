@@ -95,6 +95,40 @@ TEST(Backseed, CompleteBoundary) {
 
 // Every stage of a priority chain is read, so every stage is a boundary of the balance and the last one keeps
 // the length of the chain. A short chain gets no prefix network and no gate is copied to shorten it.
+// An eight-input AND balances to three levels. When one input arrives four levels late, the balance reads it last, so the
+// late path crosses one gate and not three, and the function is the same.
+TEST(Backseed, LateInputIsReadNearTheOutput) {
+  Lnet net;
+  auto root = net.add_input("i0");
+  for (int i = 1; i < 8; ++i) {
+    root = net.add_lut({root, net.add_input("i" + std::to_string(i))}, Lnet::kAnd2);
+  }
+  net.add_output(root, "y");
+  const auto gates_behind = [&](std::span<const uint32_t> late) {
+    usyn::Budget work{usyn::unlimited_work};
+    std::string why;
+    auto seed = build_backseed(net, {}, false, "balanced", work, why, usyn::Chain_prefix::ripple, late);
+    EXPECT_TRUE(seed) << why;
+    const auto& subject = seed->subject;
+    std::vector<int> gates(subject.nodes.size(), -1);  // gates between input 0 and a node, -1 when it is not behind it
+    gates[subject.sources[0]] = 0;
+    for (uint32_t n = 0; n < subject.nodes.size(); ++n) {
+      if (subject.nodes[n].kind != tmap::Subject::Kind::and2) {
+        continue;
+      }
+      for (const auto in : subject.nodes[n].in) {
+        if (const auto from = gates[in / 2]; in / 2 < n && from >= 0) {
+          gates[n] = std::max(gates[n], from + 1);
+        }
+      }
+    }
+    return gates[subject.outputs[0] / 2];
+  };
+  EXPECT_EQ(gates_behind({}), 3);
+  const std::vector<uint32_t> late{4, 0, 0, 0, 0, 0, 0, 0};
+  EXPECT_EQ(gates_behind(late), 1);
+}
+
 TEST(Backseed, ShortSharedChainKeepsItsGates) {
   Lnet net;
   std::vector<synth::Lid> in;

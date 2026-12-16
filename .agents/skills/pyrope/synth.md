@@ -12,7 +12,7 @@ An attribute never changes what the hardware computes; it steers partitioning
 (which cells form one mapping region) and how each region is mapped. Spelling:
 
 ```pyrope
-pub mod core::[synth.partition="coarse", synth.abc_pre="dc2"](...) -> (...) { ... }   // module
+pub mod core::[synth.delay=400, synth.abc_pre="dc2"](...) -> (...) { ... }   // module
 pub comb alu::[synth.adder="cla"](a:U64, b:U64, op:U4) -> (r:U64) { ... }
 {::[synth.color="lane0", synth.adder="brent"] x = (a + b)#[0..<16] }                  // block
 const next::[synth.adder="prefix"] = count + 1                                        // one declaration
@@ -26,10 +26,8 @@ reg rf:[32]U64:[synth.memory="flops"] = 0                                       
 | `block_size` | integer (0 = derived) | CSKA/CLA block width |
 | `multiplier` | `auto` `array` `tree` `csa` `tdm` | Mult |
 | `barrel` | `auto` `log` `reverse` | runtime shifters |
-| `partition` | `fine` `coarse` | the scope's region granularity |
 | `color` | name or integer | explicit group: these cells form one region |
 | `grow` | `false` | an explicit group does not absorb neighbouring logic |
-| `stop_mux` `stop_arith` `stop_cmp` `stop_shift` | `true` `false` | cut regions at that operator family |
 | `delay` | ps | the region's timing budget |
 | `abc_pre` | `;`-separated allow-listed ABC steps | optimization before the region's mapper (abc mapper only) |
 | `abc` | ABC script | the region's whole flow (overrides `abc_pre`) |
@@ -87,13 +85,11 @@ regresses beyond what the design's goal tolerates.
 
 ## Levers, by what is on the path
 
-**Region granularity (try first).** Partitioning is usually the largest lever.
-`fine` cuts regions at wide arithmetic, shifters, compares and muxes and maps
-them separately; `coarse` keeps register-to-register cones whole so the mapper
-can optimize across them. Control-heavy modules often gain from
-`synth.partition="coarse"`; small arithmetic blocks can go either way. One explicit `synth.color`
-on a module's top merges its logic into one region with a similar effect. Do
-not nest colors inside a colored module.
+**Region granularity.** Regions come from one rule set (`lhd pass color synth`):
+memories, adders over 12 bits, large multipliers and barrel shifters stand
+alone, and the rest is grouped by the logic its outputs share. It has no
+options. To force a group, put one explicit `synth.color` on a module's top:
+its logic becomes one region. Do not nest colors inside a colored module.
 
 **A wide adder or comparator.** Try `synth.adder` on the declaration that owns
 it: `cla` is a cheap improvement over ripple; `prefix`/`brent` are fastest and

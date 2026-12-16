@@ -39,7 +39,7 @@ run() {
   local flags=()
   case "$1" in
     compile) flags=(--set compile.specialize_modules=false) ;;
-    synth) flags=(--set synth.mapper=abc --set compile.specialize_modules=false --set synth.partition=fine) ;;
+    synth) flags=(--set synth.mapper=abc --set compile.specialize_modules=false --set pass.color.ware_arith=true --set pass.color.ware_cmp=true --set pass.color.ware_shift=true) ;;
   esac
   "$LHD" "$@" ${flags[@]+"${flags[@]}"} -q >"$W/latest.log" 2>&1 || { cat "$W/latest.log"; exit 1; }
 }

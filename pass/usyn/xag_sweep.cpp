@@ -142,7 +142,7 @@ Sweep_result sweep_xag(const Xag& source, std::span<const Xsignal> outputs, Budg
     const auto& node = source.node(id);
     auto& f = functions[id];
     if (node.kind == Xag::Kind::source) {
-      map[id] = candidate.input(source.input_names()[node.source_index]);
+      map[id] = candidate.input(source.input_names()[node.source_index], node.level);
       f.valid = true;
       f.count = 1;
       f.support[0] = node.source_index;

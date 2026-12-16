@@ -238,6 +238,31 @@ TEST(DesignSizer, ALateInputTakesTheFasterOfTwoPinsThatReadTheSameWay) {
   EXPECT_NEAR(written.engine().tns(), stats.tns_after_ps, 0.01);
 }
 
+TEST(DesignSizer, ReplayCanStartWithAPinTrade) {
+  // Neither cell has another size and there is no wire model: the replayed trade is the timer's first edit, and reads
+  // a wire table that is still empty. Late on B: 20 + 4 * 1 + 30 + 400; after the trade b on B is the worst, 30 + 400.
+  const tmap::Design_size_options opts{.history = testing::TempDir() + "/sizing/trade_first"};
+  for (const bool replayed : {false, true}) {
+    Design d(200, true, tmap::test::timed_cell("NOR2x1", 2, 1, {"A", "B"}, {10, 30}, 4, "!(A|B)"));
+    auto top = d.library.create_io("top");
+    top->add_input("a", 1);
+    top->add_input("b", 2);
+    top->add_output("y", 3);
+    auto g = top->create_graph();
+    const auto buf = d.cell(*g, "BUFx1", "g0_BUFx1"), nor = d.cell(*g, "NOR2x1", "g1_NOR2x1");
+    g->get_input_pin("a").connect_sink(buf.create_sink_pin("A"));
+    g->get_input_pin("b").connect_sink(nor.create_sink_pin("A"));
+    buf.create_driver_pin("Y").connect_sink(nor.create_sink_pin("B"));
+    nor.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+    const auto late = nor.get_sink_pin("B").get_driver_pin().get_class_index();
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
+    EXPECT_EQ(stats.reused, replayed ? 1u : 0u);  // the buffer has nothing to size or trade
+    EXPECT_EQ(stats.upsized, 0u);
+    EXPECT_TRUE(nor.get_sink_pin("A").get_driver_pin().get_class_index() == late);
+    EXPECT_NEAR(stats.wns_after_ps, 200 - 434, 0.5);
+  }
+}
+
 TEST(DesignSizer, TwoPinsTradeOnlyWhenTheLateOneGains) {
   // The late input is already on the faster pin.
   Design d(200);

@@ -12,15 +12,7 @@ W="$(mktemp -d)"
 trap 'rm -rf "$W"' EXIT
 SRC=inou/prp/tests/equiv/instance_out_struct_ident.prp
 LIB=inou/prp/tests/abc/test.lib
-CTRL_CONES="${CTRL_CONES:-true}"
-run() {
-  if [[ "$1" == synth ]]; then
-    # A tiny fixture: keep its small colors, or no mux would cross a region.
-    "$LHD" "$@" --set "pass.color.synth.ctrl_cones=$CTRL_CONES" --set pass.color.synth.min_color_nodes=0 -q
-  else
-    "$LHD" "$@" -q
-  fi
-}
+run() { "$LHD" "$@" -q; }
 lec() {  # lec REF IMPL NAME
   run lec --set formal.effort=proof --ref lg:"$1" --impl lg:"$2" --top instance_out_struct_ident.top --set formal.work_budget=60 --set pass.satopt=false \
     --workdir "$W/lec-$3" --result-json "$W/lec-$3.json"
@@ -117,7 +109,7 @@ run synth "$SRC" --top top --set synth.liberty="$LIB" --set synth.timing=false -
 # Synthesis of an lg: input maps what compile produced: no satopt by default.
 run synth lg:"$W/original" --top instance_out_struct_ident.top --set synth.liberty="$LIB" --set synth.timing=false \
   --set lhd.jobs=1 --workdir "$W/lgin" --result-json "$W/lgin.json"
-python3 - "$W" "$CTRL_CONES" <<'PY'
+python3 - "$W" <<'PY'
 import json, pathlib, re, sys
 w = pathlib.Path(sys.argv[1])
 def data(name): return json.loads((w / (name + '.json')).read_text())
@@ -241,4 +233,4 @@ for mapper in ('abc', 'usyn'):
 PY
 "$LHD" help pass satopt > /dev/null
 "$LHD" describe 'pass satopt' > /dev/null
-echo "PASS: committed satopt (compile + standalone), LEC, idempotence, stages, synthesis with ctrl_cones=$CTRL_CONES"
+echo "PASS: committed satopt (compile + standalone), LEC, idempotence, stages, synthesis"

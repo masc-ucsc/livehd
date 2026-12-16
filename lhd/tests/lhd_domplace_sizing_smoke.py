@@ -173,8 +173,8 @@ sidecar = json.loads((bundle / 'domino_models.json').read_text())
 variants = {v['name']: v for m in sidecar['masters'] for v in m['variants']}
 before = domplace_view.read_def(root / 'plain/out.def')
 after = domplace_view.read_def(root / 'grown/out.def')
-# Placement disambiguates the instance from the scalar output port q1.
-q1_instances = [n for n in after.components if domplace_view.leaf(n) == 'q1__inst']
+# Placement keeps the instance apart from the scalar output port q1, by its region's scope or by a suffix.
+q1_instances = [n for n in after.components if domplace_view.leaf(n) in ('q1', 'q1__inst')]
 assert len(q1_instances) == 1, after.components
 q1, = q1_instances
 # The two rungs of q1's PG rail template (the one its start row needs).

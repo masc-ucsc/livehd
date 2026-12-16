@@ -120,7 +120,6 @@ synth::Region_plan Tmap_backend::plan(const synth::Region_ctx& ctx) {
     plan.recipe += std::format("|cap={}", ctx.options.region_fanout.limit(base_.max_fanout));
   }
   plan.recipe += ctx.budget > 0.0F ? std::format("|budget={}", ctx.budget) : std::string{"|budget=none"};
-  plan.recipe += ctx.rb.ctrl ? "|ctrl=1" : "|ctrl=0";
   plan.recipe += ctx.options.map_register ? "|register=cell" : "|register=native";
   return plan;
 }
@@ -165,6 +164,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     }
   };
   std::unique_ptr<bsyn::Backseed> seed;
+  std::vector<uint32_t> late;  // per region input, inverter delays
   Subject ordinary;
   if (base_.backsynth_seed != "off") {
     const std::string_view mode = ctx.options.clean_seed ? "clean" : std::string_view(base_.backsynth_seed);
@@ -182,7 +182,22 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
                  : region_options.adder == Adder::sklansky                         ? usyn::Chain_prefix::sklansky
                                                                                    : usyn::Chain_prefix::ripple;
       }
-      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains);
+      if (!ctx.options.late_inputs.empty()) {
+        late.resize(net.inputs().size());
+        for (size_t i = 0; i < blast.all_pi_order.size(); ++i) {
+          const auto [kind, index] = blast.all_pi_order[i];
+          if (kind != synth::Pi_kind::region_input) {
+            continue;
+          }
+          const auto [p, bit] = blast.pi_order.at(index);
+          const auto& decl = ctx.rb.inputs.at(p);
+          const auto found = ctx.options.late_inputs.find(decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit));
+          if (found != ctx.options.late_inputs.end()) {
+            late.at(i) = found->second;
+          }
+        }
+      }
+      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains, late);
     }
     if (!seed) {
       resume();
@@ -230,6 +245,13 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       }
     } else if (ctx.budget > 0.0F) {
       options.target = ctx.budget;
+    }
+  }
+  if (!late.empty() && library_->timed() && options.arrival.empty()) {
+    options.arrival.assign(subject.sources.size(), 0.0);
+    const double unit = library_->gate(library_->inverter()).delay[0];
+    for (size_t i = 0; i < late.size(); ++i) {
+      options.arrival[i] = unit * late[i];
     }
   }
   // What a placement measured on this region (the workdir physical record). In the structure it measured, every root

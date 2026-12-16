@@ -3607,8 +3607,8 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
         if (resolved_rvalue_int) {
           return resolved_rvalue_int;
         }
-        if (!rvalue.is_const()) {
-          return std::nullopt;
+        if (!rvalue.is_const() || rvalue.get_name() == "0b?") {
+          return std::nullopt;  // the destination fill has no value of its own
         }
         if (auto cst = Dlop::from_pyrope(rvalue.get_name()); cst && cst->is_integer() && cst->is_just_i64()) {
           return cst->to_just_i64();
@@ -10581,7 +10581,11 @@ std::optional<Dlop> Prp2lnast::resolve_type_int_value(TSNode n) const {
 
   const std::string_view t(ts_node_type(n));
   if (t == "constant") {
-    auto v = Dlop::from_pyrope(trim(get_text(n)));
+    const auto text = trim(get_text(n));
+    if (text == "0b?") {
+      return std::nullopt;  // the destination fill has no value of its own
+    }
+    auto v = Dlop::from_pyrope(text);
     if (v && v->is_integer() && !v->has_unknowns()) {
       return *v;
     }

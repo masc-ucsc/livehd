@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <stdexcept>
+#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -21,6 +22,18 @@ TEST(Xag, StructuralHashingKeepsXorAndCanonicalComplements) {
   EXPECT_EQ(g.node(g.lxor(a, b).id).kind, Xag::Kind::xor_gate);
   EXPECT_EQ(g.node(a.id).fanouts, 2U);  // one AND, one XOR; no duplicate edges
   EXPECT_THROW(g.land({1000}, a), std::invalid_argument);
+}
+
+TEST(Xag, LateSourcesRaiseEveryLevelBehindThem) {
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b", 3), c = g.input("c");
+  const auto ab = g.land(a, b), abc = g.lxor(ab, c);
+  EXPECT_EQ(g.node(ab.id).level, 4U);
+  EXPECT_EQ(g.node(abc.id).level, 5U);
+  g.arrive(std::vector<uint32_t>{0, 0, 7});
+  EXPECT_EQ(g.node(ab.id).level, 1U);
+  EXPECT_EQ(g.node(abc.id).level, 8U);
+  EXPECT_THROW(g.arrive(std::vector<uint32_t>{1}), std::invalid_argument);
 }
 
 TEST(Xag, WholeReconvergentConeExposesTheCommonLogicalInput) {

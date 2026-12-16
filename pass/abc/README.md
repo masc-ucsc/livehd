@@ -1025,24 +1025,14 @@ QoR read-back (gates/area/delay + `qor.json`, above) is in. Not yet
 implemented: per-region `flow` overrides.
 
 
-Synthesis partitions come from `pass.color synth`, whose default mode is
-`cones`: one backward cone per register `din`/`enable`, merged under a 30,000
-predicted-AIG-gate threshold (`pass.color.synth.max_gate`). `--set
-pass.color.synth.mode=synth` (or `pipe`) instead propagates one id forward and
-reshapes with the 500–5,000 GE size window
-(`pass.color.synth.min_ge`/`pass.color.synth.max_ge`), which `cones` ignores.
-Under `lhd synth --set synth.mapper=abc` the ABC color profile also cuts at every
-`pass.color.synth.stop_*` operator (mux/arith/cmp/shift), keeping ABC regions
-small; `synth.mapper=usyn` turns those cuts off. `max_gate` is a soft target:
-a color under `pass.color.synth.min_color_nodes` (default 12) nodes that is also
-light (at most `max_gate`/64 predicted) joins the color it overlaps most, past
-`max_gate` if need be. Dead combinational logic -- typically a Hotmux nobody
+Synthesis partitions come from `pass.color synth`
+([rules](../color/README.md)), the same for every mapper. Dead combinational
+logic -- typically a Hotmux nobody
 reads, which compile keeps for its `unique if` obligation -- shapes no color
 and is deleted from pass.abc's private copy before satopt and mapping (on
 minion: 32k dead nodes, 17,540 colors down to about 1,400, and the select proof
-went from 3.7M candidates to 8k). These
-smaller regions target incremental mapping within the 16 GiB per-color budget. Indivisible nodes and estimation
-errors can exceed the partition target. The process memory budget is capped
+went from 3.7M candidates to 8k). A
+region has to fit the 16 GiB per-color budget. The process memory budget is capped
 at physical RAM minus max(2 GiB, 25%); an environment override can lower this
 ceiling but cannot raise it. The macOS address-space backstop includes allocator
 headroom, so physical-footprint admission remains a separate check.

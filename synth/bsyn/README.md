@@ -13,18 +13,10 @@ lhd synth design.sv --top top --workdir W --stats \
 
 ## Color boundaries
 
-BSYN keeps wide operators inside cones with the default `synth.partition=coarse`.
-It uses [convex coloring](../../pass/color/README.md#soft-size-bound-convex)
-with `flop_to_flop=false`, `convex=true`, `max_gate=1000`, `deep_path=30`,
-`deep_side=5` and `boundary_wiring=true`. The target counts predicted AIG
-nodes. Cones can grow larger to keep deep paths together. Consumers see
-packing and slicing at their inputs. The same defaults apply to the direct
-and native seeds.
-
-Override individual settings with `--set pass.color.synth.max_gate=4000`,
-for example. Use `--set synth.partition=auto` to request the original USYN
-register-to-register profile, or `fine` to cut at wide operators. See the
-[ASAP7 partition study](partition_asap7.md) for timing and reuse results.
+BSYN maps the regions of the [synthesis partition](../../pass/color/README.md),
+the same for every mapper. Constant and unread bits do not cross a region
+(`synth.boundary_bits`), and the cone rounds below work across region
+boundaries once the mapped timing is known.
 
 ## Choosing an architecture
 
@@ -570,7 +562,8 @@ use the existing `replayed` counter.
 
 A named incremental workdir stores dependency-ordered Boolean transactions under
 `usyn_cache/backsynth/`. BSYN, USYN and native mapper code, Liberty, top, mapping
-recipe and `tie` identify a file. Each edit validates the subject, support, live masters,
+recipe and `tie` identify a file. The critical cones a run picked are not part
+of that identity: they follow the edit, and the other colors keep their history. Each edit validates the subject, support, live masters,
 readers and function. Packed input bits bind to the port declaration and bit index.
 Tied edits in one definition share a private copy on replay. If a member fails
 validation, BSYN discards that copy and retries the edits individually.
@@ -611,8 +604,28 @@ partial replay, rejection or timing change keeps the full configured
 limit. Neither mode resets work credits. See the
 [PicoRV32 and Rocket comparisons](adaptive_asap7.md).
 
+**Incremental scope.** An adaptive run also limits *where* it searches. Every searching run with a
+named workdir saves the worst setup slack of each color beside the journal
+(`*.regions`). On the next run the search may edit only these open colors:
+
+* colors mapped again (their seed did not come from the mapping cache);
+* colors that held a journaled edit that did not replay;
+* unchanged colors whose worst slack, after replay, is more than 1 ps worse
+  than the saved value. An edit propagates to a neighbor only through timing.
+
+The path walk keeps the worst endpoints whose traced path has a driver in an
+open color. A cross-color window needs one open side, so an edit reaches
+across a boundary to its unchanged neighbor and stops there. With no open
+color the search is skipped and the replayed journal is the result. An edit
+that only changes comments therefore costs the replay. A missing sidecar,
+a non-adaptive replay mode or `synth.backsynth.scope=false` searches every
+color. The journal itself is unchanged: it keeps the edits of the last run
+that committed any, so an edit that is reverted later still replays them.
+
 `--stats` and `qor.bsyn` report `call_limit` and `budget_reason` for adaptive
-search. A `stable` decision can still use the configured limit if little
+search. A scoped run adds `scope=open/colors` and `reopened`, the open colors
+that are unchanged and lost slack (`open_colors`, `colors` and `reopened`
+in `qor.bsyn`). A `stable` decision can still use the configured limit if little
 budget remains. `calls` reports actual use.
 
 `--stats` prints work, timer calls, rejected trials, commits, replay counts and

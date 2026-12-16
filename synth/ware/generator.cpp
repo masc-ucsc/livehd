@@ -686,7 +686,6 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   synth::Region_qor q;
   q.module = rb.module_name;
   q.color = rb.color;
-  q.ctrl = rb.ctrl;
   q.input_nodes = rb.nodes.size();
   Builder builder{*rb.body, *rb.body->get_io()->get_library(), *tech, q};
   if (auto it = memories.find(rb.module_name); it != memories.end()) {

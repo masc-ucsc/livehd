@@ -471,27 +471,17 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
         // (br_mux_bin: 913 cells plain, 5627 once any attribute was present).
         if (const auto a = node.attr(attrs::synth_policy); a.has() && !kind.empty()) {
           const auto hints = synth_attr::read(a.get());
-          if (synth_attr::get(hints, "partition") == "coarse") {
-            continue;  // coarse scope: the operation stays in its region
-          }
           const auto has = [&](std::string_view key) {
             const auto it = hints.find(std::string(key));
             return it != hints.end() && !it->second.value.empty() && it->second.value != "auto";
           };
           bool pinned = has("color") || has("grow") || has("ware") || has("abc") || has("delay");
-          // `synth.stop_*=false` says "do not cut here": extraction is the same cut.
-          const auto no_stop = [&](std::string_view key) {
-            const auto it = hints.find(std::string(key));
-            return it != hints.end() && it->second.value == "false";
-          };
-          if (kind == "sum" || kind == "div") {
-            pinned = pinned || has("adder") || has("block_size") || no_stop("stop_arith");
-          } else if (kind == "lt" || kind == "gt") {
-            pinned = pinned || has("adder") || has("block_size") || no_stop("stop_cmp");
+          if (kind == "sum" || kind == "div" || kind == "lt" || kind == "gt") {
+            pinned = pinned || has("adder") || has("block_size");
           } else if (kind == "mult") {
-            pinned = pinned || has("multiplier") || has("adder") || has("block_size") || no_stop("stop_arith");
+            pinned = pinned || has("multiplier") || has("adder") || has("block_size");
           } else if (kind == "shl" || kind == "sra") {
-            pinned = pinned || has("barrel") || no_stop("stop_shift");
+            pinned = pinned || has("barrel");
           }
           if (pinned) {
             continue;

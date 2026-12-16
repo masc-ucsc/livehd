@@ -99,10 +99,9 @@ def lec(tag, work, top):
     assert not got.get('unpaired_state'), (tag, got.get('unpaired_state'))
 
 
-def no_region_scope(netlist, tag, wrapped):
-    # Placed names: anonymous region wrappers are transparent scopes only.
+def no_region_scope(netlist, tag):
+    # Placed names: anonymous region wrappers are transparent scopes only (kept just where two regions share a name).
     assert not re.search(r'(^|[\s\\.])sub_\d+\.', netlist), (tag, re.findall(r'\S*sub_\d+\.\S*', netlist)[:5])
-    assert wrapped == ('__flat___sub_' in netlist), tag
 
 
 # A: USYN CMOS, placed.
@@ -111,7 +110,7 @@ assert 'cgen_memory_' in netlist and '_mem[' not in netlist, 'USYN must keep the
 assert qor['place']['stage_timing']['report'] == 'place/stage_timing.json', qor['place']['stage_timing']
 timing = json.loads((work / 'synth/place/stage_timing.json').read_text())
 assert any('uncharacterized cell' in why and '__livehd_memory_' in why for why in timing['coverage']['unsupported']), timing
-no_region_scope(netlist, 'cmos', True)
+no_region_scope(netlist, 'cmos')
 lec('cmos', work, 'memreg')
 
 # B: the domino profile keeps the memory a barrier.
@@ -139,10 +138,10 @@ for line in (work / 'synth/place/out.def').read_text().splitlines():
     words = line.split()
     if len(words) > 2 and words[0] == '-' and words[2].startswith('__lhd_domino_'):
         dominos.add('.'.join(p for p in words[1].split('.') if not p.startswith('__flat___')))
-# The scalar output port q3 shares its name with the converted register.
-# Placement disambiguates the instance while the synthesis report uses the state name.
-placed_names = (converted - {'q3'}) | {'q3__inst'}
-assert dominos == placed_names, (dominos, placed_names)
-no_region_scope(netlist, 'dregs', False)
+# The scalar output port q3 shares its name with the converted register. Placement keeps the instance apart, by its
+# region's scope (dropped above) or by a suffix, while the synthesis report uses the state name.
+dominos = {'q3' if name == 'q3__inst' else name for name in dominos}
+assert dominos == converted, (dominos, converted)
+no_region_scope(netlist, 'dregs')
 lec('dregs', work, 'regs')
 print('lhd_usyn_memory_lec_smoke: ok')

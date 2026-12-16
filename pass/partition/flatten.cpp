@@ -141,6 +141,7 @@ private:
   bool failed_ = false;
   bool preserve_modules_ = false;
   bool physical_names_ = false;
+  absl::flat_hash_map<hhds::Class_index, uint32_t> scoped_;  // physical names: the nodes this run put under an instance path, and its length
   // Optional flat-node -> (def, source node) sink. Filled at the single site
   // that mints a clone, so it cannot drift from node_map.
   livehd::partition::Flat_origin_map* origin_ = nullptr;
@@ -314,6 +315,9 @@ void Flattener::carry_node_attrs(Ictx* ctx, const hhds::Node_class& orig, const 
     // it up to the first \x1f — an assume would re-emit as an assert). The
     // payload is parsed, never used as an identifier: copy it verbatim.
     neo.attr(hhds::attrs::name).set(nm.find('\x1f') == std::string::npos ? ctx->prefix + nm : nm);
+    if (physical_names_ && !ctx->prefix.empty()) {
+      scoped_.emplace(neo.get_class_index(), static_cast<uint32_t>(ctx->prefix.size()));
+    }
   }
   if (physical_names_) {
     // Keep the physical edit barrier and state correspondence across ECO copies.
@@ -730,6 +734,10 @@ std::shared_ptr<hhds::Graph> Flattener::run(std::string_view flat_name) {
 // breaks every name-based reference downstream: an SDC `get_pins pcie_us/user_clk`, a set_false_path to a
 // register, a macro placement script. Rename exactly those cells; a logical name two cells share (the ABC gates
 // of two regions, `g238_NAND2x1`) keeps the physical scope on both, so no name ever collides.
+// A cell that was in the top already keeps its name even if its twin is gone: flattening an edited netlist again must
+// not rename a cell the edit never touched.
+// Placement groups cells by the region they came from, read off that scope when a cell has no Placement_block: a
+// renamed cell records it first, or the cells of one region would fall in two groups (the collided names apart).
 void Flattener::drop_unneeded_transparent_scopes() {
   absl::flat_hash_map<std::string, uint32_t> uses;
   std::vector<std::pair<hhds::Node_class, std::string>> candidates;
@@ -746,11 +754,14 @@ void Flattener::drop_unneeded_transparent_scopes() {
       continue;
     }
     const auto name = std::string{gu::node_name_of(n)};
-    if (name.find('\x1f') != std::string::npos || name.find(gu::transparent_instance_prefix) == std::string::npos) {
+    const auto scoped = scoped_.find(n.get_class_index());
+    if (scoped == scoped_.end() || name.find('\x1f') != std::string::npos) {
       ++uses[name];
       continue;
     }
-    auto logical = gu::logical_hier_name(name, true);
+    // The instance path alone: a scope in the cell's own name is a name of the source netlist (a read-back one).
+    auto logical = gu::logical_hier_name(std::string_view(name).substr(0, scoped->second - 1), true);
+    logical += (logical.empty() ? "" : ".") + name.substr(scoped->second);
     if (logical.empty() || logical == name) {
       ++uses[name];
       continue;
@@ -760,6 +771,10 @@ void Flattener::drop_unneeded_transparent_scopes() {
   }
   for (auto& [n, logical] : candidates) {
     if (uses[logical] == 1) {
+      if (!gu::Placement_block::has(n)) {
+        const auto name = std::string{gu::node_name_of(n)};
+        blocks_->set(n, std::format("{}:{}", name.substr(0, name.rfind('.')), gu::node_color_of(n)));
+      }
       n.attr(hhds::attrs::name).set(logical);
     }
   }

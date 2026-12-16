@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "node_util.hpp"
+#include "pass/synth/physical_record.hpp"
 #include "synth/ware/identity.hpp"
 
 namespace livehd::bsyn {
@@ -449,6 +450,23 @@ std::shared_ptr<synth::Cone_plan> Cover_search::critical_cones(const synth::Cone
   if (bound || !std::isfinite(initial().worst) || initial().worst >= 0) {
     return {};
   }
+  return failing_cones(*baseline, initial().worst, available, cleanup, {});
+}
+
+std::shared_ptr<const synth::Cone_plan> Cover_search::follow_up(const synth::Cone_plan& available, const synth::Cone_plan& applied) {
+  if (!winner || !bound || !std::isfinite(winner->worst) || winner->worst >= 0 || !can_try(Wires::scaled, 1)) {
+    return {};
+  }
+  timer.measure(*bound->find_io(top)->get_graph());  // an area control may have timed the baseline last
+  auto plan = failing_cones(*bound, winner->worst, available, false, applied);
+  if (plan) {
+    plan->regions.insert(applied.regions.begin(), applied.regions.end());
+  }
+  return plan;
+}
+
+std::shared_ptr<synth::Cone_plan> Cover_search::failing_cones(Library& library, float worst, const synth::Cone_plan& available, bool cleanup,
+                                                              const synth::Cone_plan& applied) {
   auto plan = std::make_shared<synth::Cone_plan>();
   plan->csa_region = available.csa_region;
   plan->cache_directory = available.cache_directory;
@@ -466,7 +484,7 @@ std::shared_ptr<synth::Cone_plan> Cover_search::critical_cones(const synth::Cone
     }
     const auto budget = engine.setup_budget_ps(pin);
     const auto band = std::isfinite(budget) && budget > 0 ? limits.critical_band * budget : 0;
-    if ((!cleanup && slack > initial().worst + band + eps) || !engine.endpoint_path_covers_worst(pin)) {
+    if ((!cleanup && slack > worst + band + eps) || !engine.endpoint_path_covers_worst(pin)) {
       continue;
     }
     for (const auto& point : engine.worst_path(pin)) {
@@ -481,8 +499,13 @@ std::shared_ptr<synth::Cone_plan> Cover_search::critical_cones(const synth::Cone
       if (at == available.regions.end()) {
         continue;
       }
-      attributed |= slack <= initial().worst + eps;
       const auto& choice = at->second;
+      if (const auto done = applied.regions.find(at->first); done != applied.regions.end()
+                                                             && std::tie(done->second.prefix, done->second.dadda, done->second.reverse, done->second.clean)
+                                                                    == std::tie(choice.prefix, choice.dadda, choice.reverse, choice.clean)) {
+        continue;
+      }
+      attributed |= slack <= worst + eps;
       if (cleanup) {
         plan->regions.try_emplace(at->first, synth::Cone_choice{.clean = true});
       } else if (choice.clean || choice.prefix || choice.dadda || choice.reverse) {
@@ -490,7 +513,63 @@ std::shared_ptr<synth::Cone_plan> Cover_search::critical_cones(const synth::Cone
       }
     }
   }
-  return attributed ? plan : nullptr;
+  if (!attributed) {
+    return nullptr;
+  }
+  add_arrivals(library, *plan);
+  return plan;
+}
+
+// Each region is mapped alone. Tell the failing ones when their inputs arrive: otherwise a late signal from another
+// color enters as deep as the logic was written.
+void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan) {
+  const float unit = cells->gate(cells->inverter()).delay[0];
+  if (!cells->timed() || !(unit > 0)) {
+    return;
+  }
+  struct Region {
+    synth::Cone_choice* choice;
+    std::multimap<std::string, std::pair<std::string, std::string>, std::less<>> pins;  // cell -> its pin, the input bit
+  };
+  std::map<hhds::Gid, Region> regions;
+  for (const auto gid : library.all_gids()) {
+    const auto graph = library.get_graph(gid);
+    const auto at = graph ? plan.regions.find(graph->get_name()) : plan.regions.end();
+    if (at == plan.regions.end()) {
+      continue;
+    }
+    auto& region = regions[gid];
+    region.choice = &at->second;
+    for (auto& port : synth::region_ports(*graph)) {
+      if (!port.output) {
+        region.pins.emplace(std::move(port.cell), std::pair{std::move(port.pin), std::move(port.name)});
+      }
+    }
+  }
+  const auto& binding = timer.timing.bound();
+  const auto& nl = *binding.netlist;
+  const auto& engine = timer.timing.engine();
+  for (uint32_t c = 0; c < nl.cells(); ++c) {
+    const auto& node = binding.cell_node[c];
+    const auto at = node.is_invalid() ? regions.end() : regions.find(node.get_definition_index().gid);
+    if (at == regions.end()) {
+      continue;
+    }
+    const auto [first, last] = at->second.pins.equal_range(node.get_name());
+    for (auto it = first; it != last; ++it) {
+      for (uint32_t local = 0; local < nl.types().type(nl.type_of(c)).pin_count; ++local) {
+        const auto pin = nl.pin(c, local);
+        if (nl.pin_type(pin).name != it->second.first) {
+          continue;
+        }
+        const auto arrival = std::max(engine.arrival(pin, 0, 0), engine.arrival(pin, 0, 1));
+        if (std::isfinite(arrival) && arrival >= unit) {
+          auto& units = at->second.choice->late[it->second.second];  // the latest occurrence
+          units = std::max(units, static_cast<uint32_t>(arrival / unit));
+        }
+      }
+    }
+  }
 }
 
 Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& available, bool balanced) {
@@ -511,7 +590,7 @@ Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& avai
     auto reduction = std::make_shared<synth::Cone_plan>(*trials.critical);
     std::erase_if(reduction->regions, [](const auto& entry) { return !entry.second.dadda; });
     for (auto& [name, choice] : reduction->regions) {
-      choice = {.dadda = true};
+      choice = {.dadda = true, .late = std::move(choice.late)};
     }
     trials.alternate = std::move(reduction);
     trials.alternate_name = "cones_dadda";

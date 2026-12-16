@@ -132,11 +132,12 @@ WNS by 55.77 ps. Full mapped LEC against the Dadda control passed again.
 ## Partition and seed
 
 [All 33 PicoRV32 runs](seed_partition_asap7.csv). Use the
-[previous shift edit](partition_asap7.md#incremental-test), SRAM threshold
+previous shift edit, SRAM threshold
 257, six jobs and a 400 ps clock with 20% IO delays and resetn excluded.
 Keep incremental reuse on, `synth.covers=false` and
 `synth.backsynth.generator=off` to isolate each seed. Coarse uses
-the current protected 1k profile. Auto uses the prior larger partition.
+the protected 1k profile of that time, Auto the larger partition before it; one
+[rule set](../../pass/color/README.md) has replaced both.
 The two profiles produce different numbers of regions for the native seed.
 
 | Partition | Seed | Cold WNS ps | Cold TNS ps | Cold s | Edited s | Gates remapped on edit |

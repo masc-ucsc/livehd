@@ -35,12 +35,7 @@ public:
   // for the whole pass body (lhd/lhd_kernel_common.cpp), so a stdout report is
   // invisible unless --verbose. fd 2 is never redirected.
   // `per_def` also prints the per-def table (pass.color.verbose).
-  // `min_ge`/`max_ge` are the requested size window (0 = that half disabled);
-  // when either is set the report says how many regions still violate it.
-  // `max_gate` is cones mode's PREDICTED-AIG threshold (0 = not cones mode). It
-  // is reported next to -- never instead of -- the GE columns: the two are
-  // different units, and the gap between them IS the finding the A/B is after.
-  void report(std::string_view alg, bool per_def, uint64_t min_ge = 0, uint64_t max_ge = 0, uint64_t max_gate = 0) const;
+  void report(std::string_view alg, bool per_def) const;
 
 private:
   struct Partition {
@@ -51,7 +46,6 @@ private:
     uint64_t max_node_ge = 0;
     uint64_t max_node_bits = 0;
     uint64_t max_node_id = 0;
-    uint64_t pred = 0;  // predicted generic-AIG size (cones only; 0 elsewhere)
     std::string max_node_op;
     bool max_node_const_shift = false;
   };
@@ -70,7 +64,7 @@ private:
 
   // Partition sizes, largest first. Sorted by (size, def, color) so the report
   // does not inherit hash-iteration order. `by_ge` sorts on gate equivalents
-  // (the size window's unit) rather than node count.
+  // rather than node count.
   [[nodiscard]] std::vector<uint64_t> sizes_desc(bool by_ge) const;
 
   static void print_histogram(const std::vector<uint64_t>& ge_desc);

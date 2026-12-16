@@ -35,7 +35,7 @@ bool mirror(Backseed& seed) {
 }  // namespace
 
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains) {
+                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains, std::span<const uint32_t> late) {
   using Clock = std::chrono::steady_clock;
   using Kind = usyn::Xag::Kind;
   auto start = Clock::now();
@@ -54,6 +54,12 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
   seed->region = std::move(*imported.region);
   auto& logic = seed->region.logic;
   seed->import_ms = elapsed();
+  if (!late.empty()) {
+    // State outputs follow the inputs and launch at level zero.
+    std::vector<uint32_t> levels(late.begin(), late.end());
+    levels.resize(logic.graph.input_names().size());
+    logic.graph.arrive(levels);
+  }
   if (mode == "native") {
     // Keep the ordinary native mapper's exact graph order, even where
     // Shannon expansion and semantic import chose different decompositions.
