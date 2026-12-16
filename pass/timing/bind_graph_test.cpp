@@ -135,6 +135,40 @@ TEST(BindGraph, WiringIsResolvedToTheDriverPinsAndPortBits) {
 
 // The hierarchy is bound in place: the same cells, names and drivers as binding a flattened copy, with the connections
 // resolved across the instance boundaries, and a declared port acting as a cast.
+TEST(BindGraph, OutputAliasesOnlyNameConnectedInstancePorts) {
+  Library_fixture cells;
+  hhds::GraphLibrary library;
+  auto inv = library.create_io("INV");
+  inv->add_input("A", 1);
+  inv->add_output("Y", 2);
+  auto stage = library.create_io("stage");
+  stage->add_input("a", 1);
+  stage->add_output("tap", 2);
+  stage->add_output("y", 3);
+  auto sg = stage->create_graph();
+  auto first = gu::create_typed_node(*sg, Ntype_op::Sub);
+  auto last = gu::create_typed_node(*sg, Ntype_op::Sub);
+  first.set_subnode(inv);
+  last.set_subnode(inv);
+  sg->get_input_pin("a").connect_sink(first.create_sink_pin("A"));
+  const auto tap = first.create_driver_pin("Y");
+  tap.connect_sink(last.create_sink_pin("A"));
+  tap.connect_sink(sg->get_output_pin("tap"));
+  last.create_driver_pin("Y").connect_sink(sg->get_output_pin("y"));
+  auto top = library.create_io("top");
+  top->add_input("a", 1);
+  top->add_output("y", 2);
+  auto tg = top->create_graph();
+  auto instance = gu::create_typed_node(*tg, Ntype_op::Sub);
+  instance.set_subnode(stage);
+  tg->get_input_pin("a").connect_sink(instance.create_sink_pin(1));
+  instance.create_driver_pin(3).connect_sink(tg->get_output_pin("y"));
+  fast::Output_aliases aliases;
+  fast::bind_hier(*tg, cells.types, nullptr, nullptr, nullptr, &aliases);
+  ASSERT_EQ(aliases.size(), 1u);
+  EXPECT_EQ(aliases.begin()->second.port, 3);
+}
+
 TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
   Library_fixture cells;
   hhds::GraphLibrary library;

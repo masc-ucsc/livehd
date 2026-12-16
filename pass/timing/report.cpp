@@ -1772,7 +1772,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Key("parasitics");
     w.StartObject();
     w.Key("model");
-    w.String(inputs.parasitic_model.c_str());
+    w.String(placed->stage == physical::Parasitics::Stage::placement ? inputs.parasitic_model.c_str() : placed->model());
     w.Key("identity");
     w.String(placed->identity.c_str());
     w.Key("approximate");

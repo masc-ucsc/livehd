@@ -173,11 +173,17 @@ public:
       aliases->clear();
       for (uint32_t ctx = 1; ctx < contexts_.size(); ++ctx) {
         const auto& context = contexts_[ctx];
+        // A shared module can expose a driver that this particular instance
+        // leaves open. Cgen declares parent wires only for connected outputs.
+        absl::flat_hash_set<hhds::Port_id> connected;
+        for (const auto& pin : context.inst.out_sorted_pins()) {
+          connected.insert(pin.get_port_id());
+        }
         for (const auto& port : context.inst.get_subnode_io()->get_output_pin_decls()) {
-          const auto pin = context.inst.get_driver_pin(port.port_id);
-          if (pin.is_invalid()) {
+          if (!connected.contains(port.port_id)) {
             continue;
           }
+          const auto pin = context.inst.get_driver_pin(port.port_id);
           const auto width = std::max(1, int(port.bits));
           for (int bit = 0; bit < width; ++bit) {
             const auto source = resolve(context.parent, pin, bit, 0);
