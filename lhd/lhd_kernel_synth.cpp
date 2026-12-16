@@ -4455,14 +4455,14 @@ std::string density_cause(const std::exception& e) {
 
 // A parent-clock trial always starts from the compiled transition. Never
 // reconstruct a hold from the residual D cone of an already gated register.
-std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& opts, const hhds::Graph& graph, std::string_view bits) {
+std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& opts, hhds::Graph& graph, std::string_view bits, bool hierarchical) {
   const auto text = synth_set(opts, "clock.gate_min_bits", "16");
   uint32_t minimum = 0;
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), minimum);
   if (error != std::errc{} || end != text.data() + text.size() || !minimum) {
     throw Lhd_error{"usage", "synth.clock.parent_bits needs a positive synth.clock.gate_min_bits", ""};
   }
-  const auto original = livehd::synth::Clock_source::capture(graph);
+  const auto original = hierarchical ? livehd::synth::Clock_source::capture_hierarchy(graph) : livehd::synth::Clock_source::capture(graph);
   const auto first = livehd::bus_name::parse_bus_piece(bits.substr(0, bits.find(',')));
   if (!original || !first || !original->states().clocks.empty()
       || std::ranges::count(original->states().sources, first->base, &livehd::synth::Source_state::name) != 1) {
@@ -4498,6 +4498,21 @@ std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& op
     throw Lhd_error{"unsupported", "synth.clock.parent_bits could not split this register and preserve its transition", ""};
   }
   return trial;
+}
+
+// Carry the occurrence that owns each trial bit independently of the gate
+// eventually selected by the mapper. Several banks may share one gate.
+std::string clock_sources_json(const livehd::synth::Clock_trial& trial) {
+  std::string rows;
+  for (const auto& bit : trial.bits) {
+    const auto& control = trial.controls.at(bit.control);
+    const auto& source = trial.origin->states().sources.at(control.source);
+    const auto& origin = trial.origin->occurrence(control.source);
+    rows += std::format(R"({}{{"definition":"{}","scope":"{}","node":{},"register":"{}","stage":{},"bit":{},"restored":{}}})", rows.empty() ? "" : ",",
+                        json_escape_min(origin.definition), json_escape_min(origin.scope), origin.node, json_escape_min(source.name), bit.stage, bit.bit,
+                        control.restored);
+  }
+  return "[" + rows + "]";
 }
 
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
@@ -5663,12 +5678,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     res.recipe_steps.emplace_back("synth.clock.bypass_regs=" + regs);
   }
   if (const auto bits = synth_set(opts, "clock.parent_bits", ""); !bits.empty() && !steps_resume) {
-    if (input_mapped || var.graphs.size() != 1 || synth_set(opts, "clock.gate", "true") != "true" || synth_set(opts, "clock.gate_depth", "1") != "1"
-        || liberty.empty() || livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty()) {
-      throw Lhd_error{"usage", "synth.clock.parent_bits requires a single unmapped graph, one level of clock gating and a Liberty ICG", ""};
+    if (input_mapped || synth_set(opts, "clock.gate", "true") != "true" || synth_set(opts, "clock.gate_depth", "1") != "1" || liberty.empty()
+        || livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty()) {
+      throw Lhd_error{"usage", "synth.clock.parent_bits requires unmapped logic, one level of clock gating and a Liberty ICG", ""};
     }
-    clock_trial = parent_clock_trial(opts, *top_g, bits);
-    var.graphs.front() = clock_trial->root;
+    clock_trial = parent_clock_trial(opts, *top_g, bits, var.graphs.size() > 1);
+    var.graphs.assign(1, clock_trial->root);
     res.recipe_steps.emplace_back("synth.clock.parent_bits=" + bits);
   }
   if (run_place) {
@@ -10789,6 +10804,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                      R"("clock_audit":{},"setup_summary":{},"clock_feedback":{}}})",
                                      json_escape_min(top), copies, backsynth_report, livehd::timing::fast::clock_audit_json(*timer, feedback),
                                      livehd::timing::fast::setup_summary_json(*timer->engine(), *timer->bound()), prediction.empty() ? "null" : prediction);
+          if (clock_trial) {
+            res.qor_json.pop_back();
+            res.qor_json += R"(,"clock_sources":)" + clock_sources_json(*clock_trial) + "}";
+          }
           res.recipe_steps.emplace_back("pass.place.clock_preview");
           return;
         }
@@ -13950,6 +13969,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (clock_plan) {
     res.qor_json.pop_back();
     res.qor_json += R"(,"clock_feedback":)" + prediction + "}";
+  }
+  if (clock_trial) {
+    res.qor_json.pop_back();
+    res.qor_json += R"(,"clock_sources":)" + clock_sources_json(*clock_trial) + "}";
   }
   if (!backsynth_report.empty()) {
     res.qor_json.pop_back();

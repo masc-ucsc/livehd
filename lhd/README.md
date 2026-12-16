@@ -220,12 +220,25 @@ force. A partial group, unrelated sink or missing register is an error.
 
 For a separate parent-clock trial, pass
 `--set 'synth.clock.parent_bits=payload[0],payload[3]'` to `lhd synth`.
-Select bits of one named unsigned positive-edge register in a single
-unmapped graph with input clocks, a library ICG and one level of inference.
+Select bits of one named unsigned positive-edge register in an unmapped
+design with input clocks, a library ICG and one level of inference. In a
+hierarchy of named flop banks use the full occurrence name, for example
+`--set 'synth.clock.parent_bits=left.payload[0],left.payload[3]'`.
+The trial flattens a private copy before factoring, so repeated instances
+can take different choices. Flattening can also expose common enables
+across modules and change the clock activity of both banks. Replicated
+loop instances, opaque cells, memories, latches and authored gates are
+outside this hierarchical trial.
 Other registers may have independent enables. The split supports up
 to 1024 bits and requires a known constant initialization when present.
-The direct option builds the candidate. Use the search for proof and
-timing qualification.
+The direct option builds the candidate. The `clock_sources` array in the
+preview or synthesis QoR identifies each factored bit by its original
+definition, scope (including a trailing dot for a child), node, stage and
+bit. Node numbers are local to that compilation. Use the search for proof
+and timing qualification. In a partial restoration its `source_bits` table
+joins these records to the mapped control and physical gate for each sink.
+Restored bits have null controls. The search rejects missing, duplicated
+or inconsistent assignments.
 
 The search requires one D pin per clocked flop, at most one non-inverting
 gate on each clock path, one variable enable per gate and matched register

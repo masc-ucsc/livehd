@@ -47,7 +47,7 @@ options = [
 ]
 
 
-def check_branches(folder, expected):
+def check_branches(folder, expected, all_bits=None):
     # Independently follow each Sky130HD clock through the DEF nets. The
     # audit follows the timing graph, which must name the same drivers.
     wires = {}
@@ -83,7 +83,7 @@ def check_branches(folder, expected):
             raise AssertionError(pin)
         assert gated == int(bit not in expected), pin
         checked.add(bit)
-    assert checked == {f"payload[{bit}]" for bit in range(17)}
+    assert checked == (all_bits if all_bits is not None else {f"payload[{bit}]" for bit in range(17)})
 
 
 for iteration in range(3):
@@ -123,6 +123,14 @@ for iteration in range(3):
     baseline = trials["keep"]
     assert sorted(b for b, chain in baseline["clock_drivers"].items() if chain[0].split(":")[0] == chosen["driver"]) == bits
     assert parent["restored_checks"] == {baseline["control"]: [b + ":D" for b in bits]}
+    assert parent["source_bits"].keys() == parent["clock_drivers"].keys()
+    for name, row in parent["source_bits"].items():
+        assert row["restored"] == (name in bits)
+        if row["restored"]:
+            assert row["mapped_control"] is None and row["physical_control"] is None
+        else:
+            assert name in parent["gate_members"][row["physical_control"]]
+            assert row["mapped_control"] == parent["control_origin"][row["physical_control"]]
     check_branches(path.parent / "parent", bits)
     snapshot = tuple(parent["sha256"][f"route/{name}"] for name in ("routed.def", "clock_audit.json"))
     if not iteration:
@@ -149,6 +157,15 @@ except ValueError as error:
 else:
     raise AssertionError("accepted a different leaf with the same number of flops")
 
+stale = json.loads((folder / "synth.json").read_text())["qor"]
+stale["clock_sources"][1]["bit"] = stale["clock_sources"][0]["bit"]
+try:
+    audit_bank(folder, stale, {"parent_bits": bits}, allow_copies=True)
+except ValueError as error:
+    assert "duplicate source bit" in str(error), error
+else:
+    raise AssertionError("accepted duplicate source state")
+
 scratch = path.parent / "changed"
 scratch.mkdir()
 result = scratch / "synth.json"
@@ -174,3 +191,80 @@ for mask in (
     proc = subprocess.run(command, cwd=scratch, check=False, capture_output=True)
     assert proc.returncode > 0 and "synth.clock.parent_bits" in json.loads(result.read_text())["error"]["message"], mask
 check_branches(root / "clock_fallback/selected", bits)
+
+# Both occurrences refer to the same definition and local node. Only one
+# instance should lose its selected clock edges, including on a cache hit.
+banks = root / "banks.prp"
+banks.write_text("""pub mod bank(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {
+  reg payload:U8:[clock_pin=clk, reset_pin=rst] = 0
+  if advance and valid_in { payload = d }
+  q = payload
+}
+
+pub mod top(advance:Bool, clk:Clock, d0:U8, d1:U8, rst:Reset, valid0:Bool, valid1:Bool) -> (q0:U8@[], q1:U8@[]) {
+  const left = bank(advance=advance, clk=clk, d=d0, rst=rst, valid_in=valid0)
+  const right = bank(advance=advance, clk=clk, d=d1, rst=rst, valid_in=valid1)
+  q0 = left.q
+  q1 = right.q
+}
+""")
+sdc.write_text(
+    "create_clock -name clk -period 3 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.55 [get_ports {advance d0 d1 rst valid0 valid1}]\n"
+    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+)
+pair = root / "pair"
+pair.mkdir()
+
+
+def execute(label, *args):
+    report = pair / (label + ".json")
+    cmd = [compiler, *args, "--top", "banks.top", "--workdir", pair / label, "--result-json", report]
+    proc = subprocess.run(cmd, cwd=pair, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(report.read_text())
+
+
+execute("compile", "compile", banks, "--emit-dir", "lg:ref")
+flags = options + [
+    "synth.mapper=bsyn",
+    "synth.clock.audit=true",
+    "synth.clock.report=true",
+    "synth.clock.tree=true",
+    "synth.clock.tree.balance=verified",
+    "synth.clock.tree.gated_leaves=4",
+    "synth.place.virtual_buffers.after_gr=true",
+    "synth.backsynth.replay=off",
+    "synth.place=true",
+    "synth.place.legalize=true",
+    "synth.route=true",
+]
+all_bits = {f"{bank}.payload[{bit}]" for bank in ("left", "right") for bit in range(8)}
+for bank, hit in [("left", False), ("left", True), ("right", False), ("right", True)]:
+    restored = [f"{bank}.payload[0]", f"{bank}.payload[3]"]
+    settings = flags + ["synth.clock.parent_bits=" + ",".join(restored)]
+    result = execute("synth", "synth", banks, "--stats", "--emit-dir", "lg:net", *[v for opt in settings for v in ("--set", opt)])
+    qor = result["qor"]
+    assert qor["place"]["incremental"]["hit"] == hit
+    rows = qor["clock_sources"]
+    assert len(rows) == 16 and len({r["node"] for r in rows}) == 1
+    assert {r["definition"] for r in rows} == {"banks.bank"}
+    assert {r["scope"] for r in rows} == {"left.", "right."}
+    assert all(r["stage"] == 0 and r["register"] == r["scope"] + "payload" for r in rows)
+    assert {f"{r['register']}[{r['bit']}]" for r in rows} == all_bits
+    assert {f"{r['register']}[{r['bit']}]" for r in rows if r["restored"]} == set(restored)
+    check_branches(pair / "synth/synth", restored, all_bits)
+    verdict = execute(
+        "prove",
+        "lec",
+        "--ref",
+        "lg:ref",
+        "--impl",
+        "lg:net",
+        "--lib",
+        "lg:" + str(path.parent / "models"),
+        "--set",
+        "formal.effort=proof",
+    )
+    assert verdict["lec"]["verdict"] == "proven-full" and not verdict["lec"]["bounded"]
+    assert "trusted:0" in verdict["recipe"][-1]

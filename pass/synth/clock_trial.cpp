@@ -3,6 +3,9 @@
 
 #include <map>
 
+#include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
+#include "flatten.hpp"
 #include "graph_library_singleton.hpp"
 #include "node_util.hpp"
 #include "state_sweep.hpp"
@@ -19,6 +22,42 @@ std::shared_ptr<const Clock_source> Clock_source::capture(const hhds::Graph& gra
   result->table = inspect_source_state(*result->root);
   if (result->table.scope != State_scope::logic) {
     return {};
+  }
+  for (const auto& state : result->table.sources) {
+    result->occurrences.push_back({result->table.source_graph, {}, state.node});
+  }
+  return result;
+}
+
+std::shared_ptr<const Clock_source> Clock_source::capture_hierarchy(hhds::Graph& graph) {
+  auto result = std::shared_ptr<Clock_source>(new Clock_source);
+  partition::Flat_origin_map origins;
+  result->root = partition::flatten_hierarchy(&graph, &result->library, graph.get_name(), &origins, /*preserve_modules=*/true, {}, {}, /*physical_names=*/true);
+  if (!result->root) {
+    return {};
+  }
+  result->table = inspect_source_state(*result->root);
+  // Only named flop banks can cross this boundary. Never split an opaque
+  // instance, a storage macro or a pre-existing clock network.
+  absl::flat_hash_map<uint64_t, const partition::Flat_origin*> flops;
+  for (const auto& [clone, origin] : origins) {
+    if (gu::type_op_of(clone) == Ntype_op::Flop) {
+      flops.emplace(clone.get_debug_nid(), &origin);
+    }
+  }
+  absl::flat_hash_set<std::string> names;
+  for (const auto& state : result->table.sources) {
+    const auto it = flops.find(state.node);
+    if (state.role != State_role::register_candidate || it == flops.end() || !names.insert(state.name).second) {
+      return {};
+    }
+    const auto& source = *it->second;
+    const auto& node = source.src_node;
+    const auto local = gu::wire_name(node.get_driver_pin(0));
+    if (local.empty() || state.name != std::string(source.occurrence_prefix()) + local) {
+      return {};
+    }
+    result->occurrences.push_back({std::string(node.get_graph()->get_name()), std::string(source.occurrence_prefix()), node.get_debug_nid()});
   }
   return result;
 }

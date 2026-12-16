@@ -21,6 +21,13 @@ struct Clock_bit {
   uint32_t selected_bit;
 };
 
+// Definition-local identity before private flattening. The scope disambiguates
+// two instances of the same state. Node numbers belong to this capture only.
+struct Clock_occurrence {
+  std::string definition, scope;
+  uint64_t node;
+};
+
 class Clock_source;
 struct Clock_trial {
   std::shared_ptr<const Clock_source> origin;
@@ -37,12 +44,15 @@ class Clock_source : public std::enable_shared_from_this<Clock_source> {
   hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> root;
   Source_state_table table;
+  std::vector<Clock_occurrence> occurrences;
   Clock_source() = default;
 
 public:
   using Restore = std::function<bool(const Source_state&, const Factored_enable&, uint32_t bit)>;
   static std::shared_ptr<const Clock_source> capture(const hhds::Graph& graph);
+  static std::shared_ptr<const Clock_source> capture_hierarchy(hhds::Graph& graph);
   [[nodiscard]] const Source_state_table& states() const { return table; }
+  [[nodiscard]] const Clock_occurrence& occurrence(uint32_t source) const { return occurrences.at(source); }
   // Select bits after factoring. A mixed word splits only when the entire
   // transition can be preserved. The callback sees
   // original source data, clock, reset and enable, plus the proposed split.

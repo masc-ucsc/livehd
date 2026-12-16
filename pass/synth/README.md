@@ -34,9 +34,14 @@ gates and registers behind them are left alone.
 Each trial keeps the original alive and records the common and residual
 terms, selected clock and enable, and a link from each bit to its source
 row and stage and its new Q node and bit. These indices are local to the source and its fresh copy.
-They cannot identify a mapped cell or a physical clone. The API currently
-runs only when called directly. It leaves ordinary synthesis and the
-simulator's own clock inference unchanged. See
+For `synth.clock.parent_bits` on hierarchical designs, `capture_hierarchy`
+builds a private flat transition and records the originating definition,
+scope and node from the partitioner's clone map. The trial retains no
+handles into the caller's graph. It requires unique named flop occurrences.
+The source identity survives splitting a register and sharing an inferred gate
+across occurrences. The fallback driver joins the bit names to independently
+checked gate sinks and PCRS copies, rejecting ambiguous assignments.
+Ordinary synthesis and the simulator's clock inference stay unchanged. See
 [`clock_gate_smoke`](clock_gate_smoke.cpp) for the two-word bank and the
 lost-hold counterexample.
 

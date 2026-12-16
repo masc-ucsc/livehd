@@ -426,7 +426,38 @@ def audit_bank(folder, qor, trial, allow_copies=False):
     return arrivals
 
 
+def bind_source_bits(qor, trial):
+    """Join the original state to the verified physical branch for a partial restoration."""
+    restored = set(trial["parent_bits"])
+    drivers = trial["clock_drivers"]
+    branches = {}
+    for pin, bits in trial["gate_members"].items():
+        for bit in bits:
+            require(bit not in branches, f"duplicate gated sink {bit}")
+            branches[bit] = pin
+    require(branches.keys() == drivers.keys() - restored, "wrong restored gate membership")
+    sources, identities = {}, set()
+    for row in qor["clock_sources"]:
+        identity = (row["definition"], row["scope"], row["node"], row["stage"], row["bit"])
+        require(identity not in identities, "duplicate source bit")
+        identities.add(identity)
+        name = row["register"]
+        require(name.startswith(row["scope"]) and row["stage"] == 0, "unresolved source occurrence")
+        bit = f"{name}[{row['bit']}]"
+        if row["bit"] == 0 and name in drivers:
+            require(bit not in drivers, f"ambiguous scalar bit {name}")
+            bit = name
+        require(bit in drivers and bit not in sources, f"ambiguous source bit {bit}")
+        require(row["restored"] == (bit in restored), f"stale clock choice at {bit}")
+        pin = branches.get(bit)
+        sources[bit] = {**row, "physical_control": pin, "mapped_control": trial["control_origin"][pin] if pin else None}
+    require(sources.keys() == drivers.keys(), "incomplete source bit coverage")
+    trial["source_bits"] = sources
+
+
 def bind_controls(qor, trial, path):
+    if trial.get("parent_bits"):
+        bind_source_bits(qor, trial)
     origins = trial["control_origin"]
     controls = sorted(set(origins.values()))
     trial.update(

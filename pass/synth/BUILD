@@ -140,6 +140,7 @@ cc_library(
         "//pass/enableopt:pass_enableopt",
         "//pass/formal",
         "//pass/liberty:liberty_dff",
+        "//pass/partition:flatten",
         "//pass/partition:pass_partition",
         "//pass/semdiff",  # region cache: structural_identical
         "//pass/specialize",

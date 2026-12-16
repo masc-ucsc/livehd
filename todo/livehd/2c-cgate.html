@@ -290,7 +290,7 @@ proof still passed. Reverting the minimum restored the gate.</li>
 <a href="../../inou/prp/tests/equiv/fill_bank_1.prp">fixed half-bank bypass</a> and
 <a href="../../inou/prp/tests/equiv/fill_bank_2.prp">two independent choices on every edge</a>.
 A <a href="../../inou/prp/tests/equiv/fill_bank_3.prp">missing required update</a> is refuted.
-These probes supply explicit verification inputs. Tracking the original bits through physical edits remains open.</li>
+These probes supply explicit verification inputs. See the <a href="#instance-bits">later physical trials</a>.</li>
 <li><strong>A, restoring a word.</strong> A
 <a href="../../pass/synth/README.md#rebuilding-a-clock-choice">private synthesis trial</a>
 captures one root and its callees before factoring. Two 8-bit words share a term, keep different
@@ -301,8 +301,8 @@ the restored enable produced a counterexample. The
 gates remain separate. Restoring odd bits in both words also passed full induction. Each of
 the 16 new flops maps to a unique source bit. The split uses the state sweep’s register splitter
 and keeps all lanes. Unsupported splits discard the private trial. See
-<code>repros/2c-cgate/stripe3.log</code>. Tracking multiple occurrences through mapping, caches
-and physical copies remains open.</li>
+<code>repros/2c-cgate/stripe3.log</code>. The <a href="#instance-bits">instance trials</a>
+extend this to named register banks.</li>
 <li><strong>A, free choices.</strong> <a href="../../pass/lec/lec.md#optional-clock-choices"><code>formal.lec.free_bypass=true</code></a>
 adds one free input per optional implementation gate occurrence. One 32-bit group and two
 instances of a split 16-bit group proved fully against their fill sources and against the same
@@ -1264,6 +1264,40 @@ edit invalidated physical and proof reuse. All ten focused tests and all 4,546 o
 regression tests passed, 4,167 executed in 262 s. See <code>repros/2c-cgate/all38.log</code>
 and <code>repros/2c-cgate/pass_budget/README.md</code> for commands, per-route
 measurements, memory and limits on interpretation.</p>
+
+<h3 id="instance-bits">A, F and G — Restoring a leaf in one occurrence</h3>
+<p>The <a href="../../pass/synth/clock_trial.cpp">private clock trial</a> accepts qualified names
+such as <code>left.payload[3]</code> in hierarchies of named flop banks. It captures original
+definition, scope and node from the partitioner before factoring. The report adds stage and bit.
+The <a href="../../lhd/clock_fallback.py">fallback driver</a> matches these records to the
+mapped control and verified physical gate, including PCRS copies. The
+<a href="../../lhd/tests/clock_parent_bits.py">regression</a> checks every routed clock and
+rejects a duplicated origin. Switching bits 0 and 3 from the left to the right instance
+invalidated physical and proof reuse. Both warm repeats on each side hit both caches.</p>
+<p>On two 8-bit banks at 3 ns, flattening exposed a shared advance term. One inferred gate
+fed two physical branches with a separate hold on data. Both alternatives passed proof but
+active flop edges rose from 440 to 828 over 64 cycles and setup fell by 76–89 ps. Keep the
+original. At 2.5 ns with the left validity input arriving at 2.45 ns, setup failed on the
+original for all six cases below. Slack values are in ps.</p>
+<table>
+<thead><tr><th>Bits per bank</th><th>Choice</th><th>Early setup / hold</th>
+<th>After global routing setup / hold</th><th>Active edges</th></tr></thead>
+<tbody>
+<tr><td>8</td><td>Ungated</td><td>19.48 / 396.09</td><td>64.40 / 358.92</td><td>1,024</td></tr>
+<tr><td>12</td><td>Restore six left bits</td><td>197.43 / 91.57</td><td>246.29 / 18.44</td><td>1,284</td></tr>
+<tr><td>17</td><td>Restore six left bits</td><td>151.99 / 12.64</td><td>166.09 / 12.56</td><td>1,784</td></tr>
+</tbody>
+</table>
+<p>All 22 cold routes passed independent DEF readback, full sequential proof with no trust
+and a check of all outputs and clock openings. The search rejected the shorter predicate
+because the input did not move across the child boundary to data. Explicit
+<code>compile.flatten=true</code> in a separate trial reached all 12 data pins and improved
+setup to 236.08 and 313.99 ps. The 17-bit alternatives still failed setup.
+The current correspondence requires unique state names and one stage. General region
+correspondence and independent optional choices per sink of a merged gate remain open.
+All 11 focused tests passed. The full optimized regression passed all 4,546 tests in 326 s,
+4,188 executed. See <code>repros/2c-cgate/instance_bits/README.md</code> and
+<code>repros/2c-cgate/all39.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
