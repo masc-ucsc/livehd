@@ -2360,6 +2360,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "offer a plan in front of every endpoint as late as the one it was found for, in the same transaction (a bus of equal bits)"},
     {"backsynth.clock_priority", "false", Synth_set_option::Kind::boolean,
      "give the worst failing clock gate with setup and hold coverage the first of the existing backward path slots"},
+    {"backsynth.clock_feedback", "false", Synth_set_option::Kind::boolean,
+     "plan one PCRS tree before BSYN refinement and reprice all clock sinks and gate controls before rebuilding placement"},
     {"backsynth.predict_clock", "false", Synth_set_option::Kind::boolean,
      "reserve downstream clock insertion on ideal-clock BSYN gate setup checks using characterized cell and wire delays"},
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},

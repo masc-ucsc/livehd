@@ -98,8 +98,13 @@ struct Clock_handoff {
   std::set<std::string> buffers;
   Clock_driver_pins drivers;
 };
+// Optional pre-route estimate of the winning tree, including private gate copies.
+struct Clock_forecast {
+  std::shared_ptr<const physical::Parasitics> parasitics;
+  std::map<std::string, std::string> copies;
+};
 Clock_handoff build_clock_handoff(Result&, const Options&, const std::vector<std::string>&, std::string_view, std::unique_ptr<timing::fast::Physical_ranker>,
-                                  const std::string& previous_clock_report = {});
+                                  const std::string& previous_clock_report = {}, Clock_forecast* forecast = nullptr);
 void record_final_clock_leaf_geometry(const Result&, const std::string& output_dir);
 std::set<std::string> build_clock_tree(Result& placed, const Options& options, const std::vector<std::string>& macro_libraries, std::string_view sdc_text);
 std::set<std::string> build_clock_tree(Result&, const Options&, const std::vector<std::string>&, std::string_view,

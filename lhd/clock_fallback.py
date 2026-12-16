@@ -507,7 +507,7 @@ class Search:
         )
         self.fraction = finite(float(self.settings["synth.clock.tree.skew_period_fraction"]))
         require(0 <= self.fraction <= 1 and finite(self.args.hold_ps) >= 0, "invalid clock bound")
-        self.report.update(settings=self.settings, common=self.common, try_far_leaf=self.args.far_leaf)
+        self.report.update(settings=self.settings, common=self.common, try_far_leaf=self.args.far_leaf, feedback=self.args.feedback)
         self.call(self.run, "models", "pass", "liberty", "gensim", self.settings["synth.liberty"], "--emit-dir", "lg:models")
         for mode in ("off", "keep"):
             self.call(
@@ -580,8 +580,12 @@ class Search:
         settings = {
             **self.settings,
             "synth.clock.gate": "false" if mode == "ungated" else "true",
-            "compile.clock.optional_gates": ("keep" if mode in {"keep", "local"} else "bypass") if self.optional else "off",
+            "compile.clock.optional_gates": ("keep" if mode in {"keep", "local", "feedback"} else "bypass")
+            if self.optional
+            else "off",
         }
+        if mode == "feedback":
+            settings["synth.backsynth.clock_feedback"] = "true"
         if late:
             settings["synth.clock.data_input"] = late
         if not extra_copies and self.copy_limit > 1:
@@ -600,6 +604,11 @@ class Search:
             result = self.call(
                 folder, "synth", "synth", self.source, "--top", self.args.top, *flags(settings), "--stats", "--emit-dir", "lg:net"
             )
+            if mode == "feedback":
+                prediction = result["qor"]["clock_feedback"]
+                trial["projected_sinks"] = len(prediction["sinks"])
+                trial["projected_controls"] = len(prediction["controls"])
+                trial["projected_copies"] = prediction["copies"]
             place = result["qor"]["place"]
             trial["physical_hit"] = place["incremental"]["hit"]
             trial["estimated_nets"] = place["route"]["rc_estimated_nets"]
@@ -663,6 +672,8 @@ class Search:
     def search(self):
         self.prepare()
         keep = self.attempt("keep")
+        if self.args.feedback and keep["controls"]:
+            self.attempt("feedback")
         if keep["worst_path"][-1] in keep["gate_members"]:
             if self.optional and len(keep["controls"]) > 1:
                 self.attempt("local")
@@ -723,6 +734,7 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--top", required=True)
+    parser.add_argument("--feedback", action="store_true", help="also try BSYN with a pre-route PCRS clock plan")
     parser.add_argument("--far-leaf", action="store_true", help="try restoring the farthest eligible clock leaf to the parent")
     parser.add_argument("--hold-ps", type=float, default=10)
     parser.add_argument("--set", action="append", default=[])

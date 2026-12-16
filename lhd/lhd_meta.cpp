@@ -1941,6 +1941,7 @@ int help_command(const Options& opts) {
         "lhd synth clock-fallback FILE.prp --top TOP --workdir DIR\n"
         "  --set synth.liberty=FILE --set synth.lef=TECH,CELLS --set synth.sdc=FILE\n"
         "  Compare BSYN implementations of a self-contained Pyrope top with one rising-edge clock.\n"
+        "  --feedback adds a BSYN trial using the clock arrivals and control loads predicted by PCRS.\n"
         "  --far-leaf adds a trial restoring the most distant clock leaf to the parent clock.\n"
         "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"
         "  Use --set synth.clock.tree.after_gr=true for late clock construction, --hold-ps N for the hold reserve (10 ps).\n"

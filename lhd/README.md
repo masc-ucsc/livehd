@@ -69,6 +69,29 @@ leaves that input on the data enable. A final trial disables new gate
 inference. This gives up to four candidates for one control or five for
 multiple controls before adding leaf trials.
 
+Add `--feedback` to compare one more implementation with all enables kept.
+It sets `synth.backsynth.clock_feedback=true` for that trial. The trial uses
+one extra BSYN and placement pass per core size. It stops at the final PCRS
+tree before routing the clocks, either early or after global planning.
+The plan under `W/clock_fallback/work/feedback/synth/clock_plan` is provisional.
+To keep the forecast reproducible it uses a fresh placement and skips
+adaptive BSYN journal replay. The trial starts from the input again,
+uses the requested replay policy and reapplies BSYN with the projected
+timing, builds a fresh tree and runs the same proof and routed checks as
+the other candidates. A failed or slower trial cannot replace a viable
+faster candidate. A timing tie keeps the earlier candidate.
+
+For a standalone `lhd synth` run the setting requires a named workdir, BSYN
+search, fast timing, SDC, full placement and PCRS. The `clock_feedback`
+object in QoR gives the planned load, arrival and slew per sink and corner.
+The edge arrays contain early rise, early fall, late rise and late fall in ps.
+A copied gate contributes its extra control pin capacitance and a share
+of wire load to the original control, with the earliest clock for setup
+and latest for hold. These estimates replace the ideal-clock insertion
+reserve during BSYN. Final timing uses the rebuilt physical clock network.
+The standalone setting runs a single candidate. Use `clock-fallback` to
+compare it with other implementations and require proof before selection.
+
 The selection report lists mapped BSYN `controls` and the limiting donor
 in `control` when a gate is critical. For a single donor, `control` always
 names it. The audit matches each mapped clock pin through the routed timing

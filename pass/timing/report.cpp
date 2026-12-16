@@ -792,7 +792,259 @@ Depth_score score_depth(Synth_timing& session, uint32_t limit, bool timed) {
   return score;
 }
 
+namespace {
+template <class Fn>
+void clock_plan_pins(const Bound_graph& bound, Fn visit) {
+  const auto& net = *bound.netlist;
+  for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+    const auto& type = net.types().type(net.type_of(cell));
+    if (!type.clock_gate && !type.sequential) {
+      continue;
+    }
+    for (uint32_t local = 0; local < type.pin_count; ++local) {
+      const auto pin = net.pin(cell, local);
+      const auto& port = net.pin_type(pin);
+      if (port.direction == Direction::input && (port.clock || type.clock_gate)) {
+        visit(cell, local, pin);
+      }
+    }
+  }
+}
+}  // namespace
+
+void Clock_plan::capture(const Physical_ranker& ranker, const std::map<std::string, std::string>& aliases) {
+  if (!ranker.bound() || !ranker.engine()) {
+    throw std::runtime_error("PCRS clock feedback needs a timed physical tree");
+  }
+  const auto& bound = *ranker.bound();
+  const auto& engine = *ranker.engine();
+  const auto& net = *bound.netlist;
+  const auto corners = engine.corners();
+  const auto& wire = engine.wire();
+  copies = aliases;
+  const auto original = [&](uint32_t cell) {
+    std::string name(bound.name(cell));
+    const auto match = copies.find(name);
+    return match == copies.end() ? name : match->second;
+  };
+  clock_plan_pins(bound, [&](uint32_t cell, uint32_t local, uint32_t pin) {
+    const auto& port = net.pin_type(pin);
+    const auto label = original(cell) + ":" + port.name;
+    const auto n = net.net_of(pin);
+    if (n == no_index) {
+      throw std::runtime_error("unconnected PCRS clock feedback pin " + label);
+    }
+    if (port.clock) {
+      if (!engine.propagated_clock_sink(pin)) {
+        throw std::runtime_error("no propagated PCRS clock for " + label);
+      }
+      const auto drivers = clock_drivers(bound, engine, pin);
+      if (drivers.empty()) {
+        throw std::runtime_error("ambiguous PCRS clock ancestry for " + label);
+      }
+      auto& sink = sinks[label];
+      const bool first = sink.edges.empty();
+      if (first) {
+        sink.edges.resize(corners);
+        sink.load_ff.resize(corners);
+        for (const auto driver : drivers) {
+          const auto source = net.cell_of(driver);
+          if (net.types().type(net.type_of(source)).clock_gate) {
+            sink.gate = original(source);
+            break;
+          }
+        }
+      }
+      // Multiple physical copies share one logical check. Use the earliest
+      // setup capture and latest hold capture on that check.
+      for (size_t k = 0; k < corners; ++k) {
+        auto& edge = sink.edges[k];
+        sink.load_ff[k] = std::max(sink.load_ff[k], engine.net_load_ff(n, k));
+        for (unsigned i = 0; i < 4; ++i) {
+          const auto sample = engine.clock_edge(pin, k, i % 2, i < 2);
+          if (first || (i < 2 ? sample.arrival < edge.arrival[i] : sample.arrival > edge.arrival[i])) {
+            edge.arrival[i] = sample.arrival;
+            edge.slew[i] = sample.slew;
+          }
+        }
+      }
+      return;
+    }
+    auto& control = controls[label];
+    const bool first = control.empty();
+    control.resize(corners);
+    const auto type = net.type_of(cell);
+    for (size_t k = 0; k < corners; ++k) {
+      auto& cost = control[k];
+      // Shared controls own a fraction of the net wire per tap. The
+      // timing engine already charges the original mapped input pin.
+      if (!wire.net_cap_ff.empty()) {
+        cost.wire_ff += wire.net_cap_ff.at(n * corners + k) / net.sinks_of(n).size();
+      }
+      if (copies.contains(std::string(bound.name(cell)))) {
+        cost.extra_pin_ff += std::max(net.types().pin_cap(type, local, k, 0), net.types().pin_cap(type, local, k, 1));
+      }
+      if (!wire.sink_delay_ps.empty()) {
+        const auto delay = wire.sink_delay_ps.at(pin * corners + k);
+        cost.delay_ps = std::max(cost.delay_ps, delay);
+        cost.hold_delay_ps = first ? delay : std::min(cost.hold_delay_ps, delay);
+      }
+      if (!wire.sink_slew_ps.empty()) {
+        cost.slew_ps = std::max(cost.slew_ps, wire.sink_slew_ps.at(pin * corners + k));
+      }
+    }
+  });
+  if (sinks.empty() || controls.empty()) {
+    throw std::runtime_error("PCRS clock feedback needs characterized integrated gates and clock sinks");
+  }
+}
+
+void Clock_plan::bind(const Bound_graph& bound, Constraints& constraints) const {
+  if (!constraints.sink_latencies.empty() || std::ranges::any_of(constraints.clocks, [](const auto& c) { return c.propagated; })) {
+    throw std::runtime_error("PCRS clock feedback conflicts with explicit sink latency or propagated clocks");
+  }
+  const auto& net = *bound.netlist;
+  std::map<std::string, uint32_t> seen;
+  clock_plan_pins(bound, [&](uint32_t, uint32_t, uint32_t pin) {
+    const auto label = pin_label(bound, pin);
+    if (!seen.emplace(label, pin).second) {
+      throw std::runtime_error("ambiguous BSYN clock feedback pin " + label);
+    }
+    if (!net.pin_type(pin).clock) {
+      if (!controls.contains(label)) {
+        throw std::runtime_error("unmatched BSYN gate control " + label);
+      }
+      return;
+    }
+    auto it = sinks.find(label);
+    if (it == sinks.end() || it->second.edges.size() != net.types().corners()) {
+      throw std::runtime_error("unmatched BSYN clock sink or corner " + label);
+    }
+    constraints.sink_latencies.emplace(pin, it->second.edges.front().arrival);
+    constraints.projected_clocks.emplace(pin, it->second.edges);
+  });
+  if (seen.size() != sinks.size() + controls.size()) {
+    throw std::runtime_error("BSYN gate or register set changed after PCRS clock prediction");
+  }
+}
+
+void Clock_plan::apply(const Bound_graph& bound, const Engine& engine, Wire_model& wire) const {
+  const auto& net = *bound.netlist;
+  const auto corners = net.types().corners();
+  wire.net_cap_ff.resize(net.nets() * corners);
+  wire.sink_delay_ps.resize(net.pins() * corners);
+  wire.sink_slew_ps.resize(net.pins() * corners);
+  std::map<uint32_t, std::vector<uint32_t>> taps;
+  clock_plan_pins(bound, [&](uint32_t, uint32_t, uint32_t pin) {
+    if (!net.pin_type(pin).clock) {
+      if (net.net_of(pin) == no_index) {
+        throw std::runtime_error("disconnected BSYN control " + pin_label(bound, pin));
+      }
+      taps[net.net_of(pin)].push_back(pin);
+      return;
+    }
+    const auto drivers = clock_drivers(bound, engine, pin);
+    std::string_view gate;
+    for (const auto driver : drivers) {
+      const auto source = net.cell_of(driver);
+      if (net.types().type(net.type_of(source)).clock_gate) {
+        gate = bound.name(source);
+        break;
+      }
+    }
+    const auto label = pin_label(bound, pin);
+    if (drivers.empty() || gate != sinks.at(label).gate) {
+      throw std::runtime_error("BSYN gate ancestry changed after clock prediction for " + label);
+    }
+  });
+  for (const auto& [n, pins] : taps) {
+    const auto readers = net.sinks_of(n).size();
+    for (size_t k = 0; k < corners; ++k) {
+      auto& cap = wire.net_cap_ff.at(n * corners + k);
+      cap *= float(readers - pins.size()) / readers;
+      for (const auto pin : pins) {
+        const auto& cost = controls.at(pin_label(bound, pin)).at(k);
+        cap += cost.wire_ff + cost.extra_pin_ff;
+        wire.sink_delay_ps[pin * corners + k] = cost.delay_ps;
+        if (k + 1 == corners && cost.hold_delay_ps != cost.delay_ps) {
+          wire.gate_hold_delay_ps.emplace(pin, cost.hold_delay_ps);
+        }
+        wire.sink_slew_ps[pin * corners + k] = cost.slew_ps;
+      }
+    }
+  }
+}
+
+std::string Clock_plan::json() const {
+  rapidjson::StringBuffer buf;
+  rapidjson::Writer<rapidjson::StringBuffer> w(buf);
+  w.StartObject();
+  w.Key("copies");
+  w.StartObject();
+  for (const auto& [name, source] : copies) {
+    w.Key(name.c_str());
+    w.String(source.c_str());
+  }
+  w.EndObject();
+  w.Key("sinks");
+  w.StartObject();
+  for (const auto& [name, sink] : sinks) {
+    w.Key(name.c_str());
+    w.StartObject();
+    w.Key("gate");
+    w.String(sink.gate.c_str());
+    w.Key("corners");
+    w.StartArray();
+    for (size_t k = 0; k < sink.edges.size(); ++k) {
+      w.StartObject();
+      w.Key("load_ff");
+      w.Double(sink.load_ff[k]);
+      w.Key("arrival_ps");
+      w.StartArray();
+      for (float x : sink.edges[k].arrival) {
+        w.Double(x);
+      }
+      w.EndArray();
+      w.Key("slew_ps");
+      w.StartArray();
+      for (float x : sink.edges[k].slew) {
+        w.Double(x);
+      }
+      w.EndArray();
+      w.EndObject();
+    }
+    w.EndArray();
+    w.EndObject();
+  }
+  w.EndObject();
+  w.Key("controls");
+  w.StartObject();
+  for (const auto& [name, costs] : controls) {
+    w.Key(name.c_str());
+    w.StartArray();
+    for (const auto& cost : costs) {
+      w.StartObject();
+      w.Key("wire_ff");
+      w.Double(cost.wire_ff);
+      w.Key("extra_pin_ff");
+      w.Double(cost.extra_pin_ff);
+      w.Key("delay_ps");
+      w.Double(cost.delay_ps);
+      w.Key("hold_delay_ps");
+      w.Double(cost.hold_delay_ps);
+      w.Key("slew_ps");
+      w.Double(cost.slew_ps);
+      w.EndObject();
+    }
+    w.EndArray();
+  }
+  w.EndObject();
+  w.EndObject();
+  return buf.GetString();
+}
+
 struct Synth_timing::State {
+  std::shared_ptr<const Clock_plan> clock_plan;
   Sdc_units units;
   std::shared_ptr<const Cell_types> types;  // the netlist points at it
   Bound_graph bound;
@@ -870,7 +1122,11 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   s.unsupported = s.constraints.unsupported;
   s.unsupported.insert(s.unsupported.end(), s.bound.unsupported.begin(), s.bound.unsupported.end());
   s.options.setup_corners = 1;
-  s.options.predict_gate_insertion = inputs.predict_gate_insertion;
+  s.clock_plan = inputs.clock_plan;
+  if (s.clock_plan) {
+    s.clock_plan->bind(s.bound, s.constraints);
+  }
+  s.options.predict_gate_insertion = inputs.predict_gate_insertion && !s.clock_plan;
   s.options.critical_targets = inputs.critical_targets;
   s.wire = inputs.wire;
   if (!inputs.virtual_input_buffer.empty() && inputs.virtual_input_fanout >= 2) {
@@ -923,6 +1179,9 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
   }
   if (adjust) {
     adjust(s.bound, wire);
+  }
+  if (s.clock_plan) {
+    s.clock_plan->apply(s.bound, *s.engine, wire);
   }
   if (s.wire.active() || !wire.net_virtual.empty() || !wire.net_cap_ff.empty()) {
     s.engine->set_wire(std::move(wire));

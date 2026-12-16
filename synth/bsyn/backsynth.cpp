@@ -1274,7 +1274,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   controls.capture(timer, true);
   // A new clock-directed trial cannot be judged by setup alone. A shared
   // load change can move a gate even when the edited root is on a data path.
-  if ((options.clock_priority || inputs.predict_gate_insertion) && !clock_checks_complete(timer)) {
+  if ((options.clock_priority || inputs.predict_gate_insertion || inputs.clock_plan) && !clock_checks_complete(timer)) {
     options.replay = Replay::off;
     options.rounds = 0;
     stats.budget_reason = "incomplete_clock_checks";

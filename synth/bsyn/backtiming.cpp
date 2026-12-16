@@ -320,7 +320,7 @@ void Timer::record_loads(Score& s) {
 std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint32_t> moved, double area) {
   const auto& nl = *timing.bound().netlist;
   auto& engine = timing.engine();
-  if (geometry || nl.types().corners() != 1 || moved.empty()) {
+  if (in.clock_plan || geometry || nl.types().corners() != 1 || moved.empty()) {
     return {};
   }
   auto type = nl.type_of(cell);

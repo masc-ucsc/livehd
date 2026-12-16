@@ -1250,7 +1250,7 @@ static std::optional<Options> options_with_centroid_clock(const Options& options
 
 static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& base_options, const std::vector<std::string>& macro_libraries,
                                               std::string_view sdc_text, std::unique_ptr<timing::fast::Physical_ranker> timer,
-                                              const Previous_clock_branches& previous) {
+                                              const Previous_clock_branches& previous, Clock_forecast* forecast) {
   const auto centroid_options = options_with_centroid_clock(base_options, placed);
   const auto& options = centroid_options ? *centroid_options : base_options;
   Clock_driver_pins driver_pins;
@@ -3967,6 +3967,22 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     pin.attr(attrs::pcrs_clock_driver).set(1);
     gu::add_signal_roles(pin, attrs::signal_clock);
   }
+  if (forecast) {
+    std::map<std::string, Wire_rc> branch_rc;
+    for (const auto& d : plans) {
+      if (d.merged_into) {
+        continue;
+      }
+      for (size_t i = 0; i < d.tree.branches.size(); ++i) {
+        const auto& branch = d.tree.branches[i];
+        branch_rc.emplace(d.names.at(i) + ":" + drivers[branch.driver].output, branch.leaf ? leaf_rc : trunk_rc);
+      }
+    }
+    for (const auto& edit : partitions) {
+      forecast->copies.emplace(edit->cell.name.str(), edit->gate);
+    }
+    forecast->parasitics = std::make_shared<physical::Parasitics>(estimate_floorplan_rc(fp, tech.lef, wires, branch_rc));
+  }
   std::filesystem::rename(pending.path, path);
   return {std::move(buffers), std::move(driver_pins)};
 }
@@ -4065,7 +4081,7 @@ void record_final_clock_leaf_geometry(const Result& placed, const std::string& o
 }
 
 Clock_handoff build_clock_handoff(Result& placed, const Options& options, const std::vector<std::string>& macro_libraries, std::string_view sdc_text,
-                                  std::unique_ptr<timing::fast::Physical_ranker> timer, const std::string& previous_clock_report) {
+                                  std::unique_ptr<timing::fast::Physical_ranker> timer, const std::string& previous_clock_report, Clock_forecast* forecast) {
   bool rebuild = !placed.prects.published_clock_drivers.empty();
   for (auto node : placed.graph->body().nodes()) {
     if (node.attr(attrs::pcrs_clock_buffer).has()) {
@@ -4074,7 +4090,7 @@ Clock_handoff build_clock_handoff(Result& placed, const Options& options, const 
     }
   }
   if (!rebuild) {
-    return build_clock_handoff_impl(placed, options, macro_libraries, sdc_text, std::move(timer), read_clock_history(previous_clock_report));
+    return build_clock_handoff_impl(placed, options, macro_libraries, sdc_text, std::move(timer), read_clock_history(previous_clock_report), forecast);
   }
   // Keep the accepted graph, placement and extracted model together until the
   // replacement has passed the same planning and timing checks as an initial tree.
@@ -4087,7 +4103,7 @@ Clock_handoff build_clock_handoff(Result& placed, const Options& options, const 
   gu::visit_published_clock_drivers(*work.graph, [](const Pin& p) { p.attr(attrs::pcrs_clock_driver).del(); });
   work.prects.published_clock_drivers.clear();
   const auto previous = strip_clock_buffers(work, options.technology().lef);
-  auto result = build_clock_handoff_impl(work, options, macro_libraries, sdc_text, std::move(timer), previous);
+  auto result = build_clock_handoff_impl(work, options, macro_libraries, sdc_text, std::move(timer), previous, forecast);
   placed = std::move(work);
   return result;
 }

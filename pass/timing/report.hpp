@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -35,6 +36,27 @@ class Synth_library_cache {
   std::string setup, hold, setup_name, hold_name;
   Sdc_units units;
   std::shared_ptr<const Cell_types> types;
+};
+
+// Immutable, name-based PCRS predictions. Every BSYN trial rebinds
+// them to its own clock sinks and control wires.
+struct Clock_plan {
+  struct Sink {
+    std::vector<Projected_clock> edges;
+    std::vector<float> load_ff;
+    std::string gate;
+  };
+  struct Control {
+    float wire_ff = 0, extra_pin_ff = 0, delay_ps = 0, hold_delay_ps = 0, slew_ps = 0;
+  };
+  std::map<std::string, Sink> sinks;
+  std::map<std::string, std::vector<Control>> controls;
+  std::map<std::string, std::string> copies;
+
+  void capture(const Physical_ranker&, const std::map<std::string, std::string>&);
+  void bind(const Bound_graph&, Constraints&) const;
+  void apply(const Bound_graph&, const Engine&, Wire_model&) const;
+  std::string json() const;
 };
 
 // The synthesis timing report (`lhd synth`'s timing.json) from the fast engine (the same Physical_ranker placement
@@ -90,6 +112,7 @@ struct Report_inputs {
   double fo4_ps = 0;
   std::shared_ptr<Synth_library_cache> library_cache;
   bool predict_gate_insertion = false;
+  std::shared_ptr<const Clock_plan> clock_plan;
 };
 // Structural report only, without evaluating STA or inventing a clock.
 std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs);

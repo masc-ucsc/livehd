@@ -584,7 +584,7 @@ second warm times were 1.17 and 0.53 s. Median summed child CPU times were
 1.17 and 0.32 s. Median peak child RSS was 121 and 57 MiB. These small designs
 use the 80% hold repair area allowance. See <code>auto3/runs.csv</code> and
 <code>run_matrix_selection.py</code>. The search reruns full placement and routing.
-Pre-route feedback to affected BSYN regions and fixed-placement comparisons remain open.</p>
+This experiment predates the <a href="#feedback">pre-route feedback trial</a>. Fixed-placement comparisons remain open.</p>
 
 <p><strong>Replay and proof recovery.</strong> Completed physical cache hits now
 restore the routed coupling pairs. The final audit resets switching windows and
@@ -658,7 +658,7 @@ formal caches. Each immediate repeat hit both. See
 <code>run_far_selection.py</code>. This covers one unsigned register bank
 with a single gate. Selection still reruns the full flow after detailed
 routing. The next comparison covers fixed flop locations and physical gate copies.
-Pre-route region feedback and general source occurrence tracking remain open.</p>
+See the <a href="#feedback">later feedback trial</a>. General source occurrence tracking remains open.</p>
 <p>All 18 focused targets passed. The new regression took 5.3 s.
 <code>bazel test -c opt --config=all //...</code> passed all 4,540 tests
 in 237 s with the published pins (4,159 executed, 381 cached). See
@@ -801,12 +801,56 @@ CPU 1.52 / 0.38 s and peak child RSS 115 / 56 MiB. See
 <code>multi1/compare/data.csv</code>, <code>multi1/change.log</code> and
 <code>run_multi.py</code>. The comparison covers flat tops at one corner
 and independently placed alternatives. Fixed legal locations for early
-construction, hierarchical source identities, individual optional choices
-within one donor and pre-route feedback into BSYN remain open.</p>
+construction, hierarchical source identities and individual optional choices
+within one donor remain open.</p>
 <p>All 22 focused targets passed. The new regression took 7.3 s.
 <code>bazel test -c opt --config=all //...</code> passed all 4,542 tests
 in 263 s (4,435 executed, 107 cached). See <code>multi1/focused.log</code>
 and <code>repros/2c-cgate/all25.log</code>.</p>
+
+<h3 id="feedback">F and G — Pre-route PCRS feedback into BSYN</h3>
+<p>With <code>lhd synth clock-fallback --feedback</code>, one extra candidate
+keeps both controls and sets <code>synth.backsynth.clock_feedback=true</code>.
+A provisional pass stops at the final PCRS tree before clock routing, either
+early or after global planning. BSYN rebinds the predicted sink arrivals and
+slews, prices the controls including copied inputs and reruns the search.
+The rebuilt placement, tree and routes face the same checks as the incumbent.
+The <a href="../../lhd/tests/clock_feedback.py">regression</a> covers a winning
+copy, changed inputs, a rejected gate and two sources of unstable forecasts.
+Reusing a provisional placement or continuing its adaptive search changed
+the prediction on repeat. The planning pass now starts fresh in both respects.
+Final placement and backward replay include the prediction in their keys.</p>
+<p>Fourteen two-bank cases yielded 68 routed designs. Against the same
+controls without feedback, routed setup improved three times, tied six times
+and regressed five times. One improvement had a cut in extracted RC.
+The two wins improved setup and hold, with a small increase in estimated
+switched capacitance. These comparisons use one Sky130HD corner.</p>
+<table>
+<tr><th>Bits per bank and stage</th><th>Routed setup ps, keep → feedback</th><th>Hold ps</th><th>Estimated fF per cycle</th></tr>
+<tr><td>16 early</td><td>455.32 → 459.00</td><td>11.67 → 48.65</td><td>314.39 → 316.25</td></tr>
+<tr><td>12 late</td><td>451.80 → 455.05</td><td>17.16 → 25.99</td><td>236.41 → 236.48</td></tr>
+</table>
+<p>Across 64 cycles all 68 DEFs matched the clock paths, specified outputs
+and expected openings. Eleven selected implementations gated 232 of 264
+bit instances and suppressed 7,736 of 16,896 possible edges. Three searches
+rejected every candidate due to a reference RC cut. Ten additional single-bank
+designs tested a copied gate. Charging the extra 1.83 fF pin improved routed
+setup by 1.23 ps early and 0.45 ps late with over 180 ps of hold slack.
+All 78 passed full sequential proof and independent DEF verification. All 156
+warm repeats reused placement and proof with matching DEFs and timing.
+Inverting one permit invalidated both. Median cold candidate wall time rose
+from 0.59 to 0.76 s, child CPU from 0.54 to 0.69 s and peak RSS from 115 to
+116 MiB while the regression ran.</p>
+<p>See <code>repros/2c-cgate/feedback2/README.md</code>, <code>feedback2/data.csv</code>
+and <code>feedback2_copies/data.csv</code> for traces, budgets and commands.
+The trial rebuilds the whole design and adds a planning pass. Local updates,
+equal total effort, fixed legal locations and using feedback to choose between
+changed predicates before routing remain open.</p>
+<p><code>bazel test -c opt --config=all //...</code> passed all 4,543 tests
+(4,172 executed and 371 cached) in 412 s including the shared build queue.
+The new test took 14.6 s. The 23 focused targets all passed from cache
+after the full run. See <code>repros/2c-cgate/all26.log</code> and
+<code>feedback2/focused.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

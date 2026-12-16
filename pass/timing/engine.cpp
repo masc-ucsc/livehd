@@ -1414,6 +1414,9 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
       };
       const auto input = [&](uint32_t pin, size_t k, unsigned t) {
         if (const auto value = scheduled_latency(pin, t, early)) {
+          if (constraints_.projected_clocks.contains(pin)) {
+            return clock_edge(pin, k, t, early);
+          }
           return Clock_edge{*value, clocks[upstream].slew_ps};
         }
         return clock_index_[pin] == no_index
@@ -1764,6 +1767,11 @@ Engine::Clock_edge Engine::clock_edge(uint32_t pin, size_t k, unsigned t,
     throw std::out_of_range("clock edge index out of range");
   }
   if (const auto value = scheduled_latency(pin, t, early)) {
+    if (const auto it = constraints_.projected_clocks.find(pin); it != constraints_.projected_clocks.end()) {
+      const auto& edge = it->second.at(k);
+      const auto index = (early ? 0 : 2) + t;
+      return {edge.arrival[index], edge.slew[index]};
+    }
     return {*value, constraints_.clocks[pin_clock_[pin]].slew_ps};
   }
   if (pin >= clock_index_.size() || clock_index_[pin] == no_index) {
@@ -3275,7 +3283,12 @@ void Engine::forward_early(bool trace_origins) {
     const auto net = netlist_.net_of(p);
     if (net != no_index && !netlist_.is_driver(p)) {
       const auto driver = netlist_.driver_of(net);
-      const float wd = wire_delay(p, h);
+      float wd = wire_delay(p, h);
+      if (!wire_.gate_hold_delay_ps.empty()) {
+        if (const auto it = wire_.gate_hold_delay_ps.find(p); it != wire_.gate_hold_delay_ps.end()) {
+          wd = it->second;
+        }
+      }
       for (size_t g = 0; g < G; ++g) {
         for (unsigned t = 0; t < 2; ++t) {
           const auto [d, sl] =

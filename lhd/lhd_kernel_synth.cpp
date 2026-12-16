@@ -344,12 +344,16 @@ std::shared_ptr<const Route_si> load_route_si(const fs::path& path) {
   return pairs;
 }
 
-std::string physical_descriptor(const Options& opts, const livehd::placement::Options& place_options, const std::string& top, const hhds::GraphIO& io) {
+std::string physical_descriptor(const Options& opts, const livehd::placement::Options& place_options, const std::string& top, const hhds::GraphIO& io,
+                                const std::string& plan_key) {
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartArray();
   w.Uint64(kPhysicalSrcSalt);
   w.String(top.c_str());
+  if (!plan_key.empty()) {
+    w.String(plan_key.c_str());
+  }
   // The physical cache also supplies coordinates and clock groups after
   // a compiled-design miss. Keep that reuse across logic edits, but do
   // not seed a differently sized gated bank from the previous interface.
@@ -3157,7 +3161,8 @@ struct Adder_trials {
 };
 
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
-                        unsigned legroute_area_restarts_used = 0);
+                        unsigned legroute_area_restarts_used, livehd::timing::fast::Clock_plan* forecast = nullptr,
+                        std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan = {});
 }  // namespace
 
 // legroute can ask for a larger core (its plan rounds leave routing overflow, or the cells do not legalize, on a
@@ -3249,10 +3254,39 @@ static void synth_command_flow(Options& opts, Result& res) {
   // routing growths already taken: each restart rebuilds the placement options, so the count of core growths the
   // plan's leftover overflow asked for (capped by synth.place.legroute.area_restarts) is carried here
   unsigned legroute_area_restarts_used = 0;
+  const auto run_attempt = [&](unsigned growths) {
+    if (!truthy(synth_set(opts, "backsynth.clock_feedback", "false"))) {
+      synth_command_once(opts, res, placement_session, placement_area_resume, growths);
+      return;
+    }
+    if (opts.workdir.empty() || lhd::steps::current()) {
+      throw Lhd_error{"usage", "BSYN clock feedback requires a named workdir and a full invocation without step replay", ""};
+    }
+    // A core growth invalidates both the predicted RC and placement. Never
+    // resume either placement on a different binding or share its routes.
+    auto plan = std::make_shared<livehd::timing::fast::Clock_plan>();
+    {
+      Phase_timer phase(res, "pass.bsyn.clock_plan");
+      Options pilot = opts;
+      pilot.workdir = (fs::path(opts.workdir) / "clock_plan").string();
+      // Adaptive BSYN replay can continue optimizing the seed on a
+      // second invocation. Keep the forecast at the same effort every
+      // time. The actual search still uses the requested replay policy.
+      pilot.sets.emplace_back("synth.backsynth.replay", "off");
+      pilot.emits.clear();
+      pilot.emit_dirs.clear();
+      Result stage = start;
+      synth_command_once(pilot, stage, nullptr, false, growths, plan.get());
+      if (plan->sinks.empty()) {
+        throw Lhd_error{"unsupported", "PCRS could not produce a clock prediction before routing", ""};
+      }
+    }
+    synth_command_once(opts, res, nullptr, false, growths, nullptr, std::move(plan));
+  };
   for (unsigned restarts = 0;; ++restarts) {
     bool ok = false;
     try {
-      synth_command_once(opts, res, placement_session, placement_area_resume, legroute_area_restarts_used);
+      run_attempt(legroute_area_restarts_used);
       ok = true;
     } catch (const livehd::placement::Placement_area_restart& restart) {
       if (auto* steps = lhd::steps::current()) {
@@ -3314,7 +3348,7 @@ static void synth_command_flow(Options& opts, Result& res) {
                         "lower synth.place.area_search.min, raise synth.place.area_restarts or relax the timing target"};
       }
       set_point(lo, 0, "core search: the best routable point placed once more");  // the last try failed
-      synth_command_once(opts, res, placement_session, placement_area_resume);
+      run_attempt(0);
       remember();
       return;
     }
@@ -4438,7 +4472,10 @@ std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& op
 }
 
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
-                        unsigned legroute_area_restarts_used) {
+                        unsigned legroute_area_restarts_used, livehd::timing::fast::Clock_plan* forecast,
+                        std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan) {
+  const auto prediction = clock_plan ? clock_plan->json() : std::string{};
+  const auto plan_key = clock_plan ? std::format("clock_{:016x}", livehd::hash_util::fnv1a64(prediction)) : std::string{};
   const double gui_invocation_start_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
   setup_diag(opts, "synth");
 
@@ -5308,6 +5345,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_reduce = truthy(synth_set(opts, "reduce", "false"));
   const std::string sdc = synth_set(opts, "sdc", "");
+  if (forecast && (!bsyn || input_mapped || !build_pcrs_clock || !fast_sta || sdc.empty() || gui_session || backsearch == "off" || backsearch == "check")) {
+    throw Lhd_error{"usage", "BSYN clock feedback requires BSYN search, full PCRS placement, fast timing and an SDC", "use a noninteractive source synthesis"};
+  }
   const bool can_select = backseed != "off" && fast_sta && !sdc.empty() && synth_set(opts, "backsynth.def", "").empty();
   const auto generator = synth_set(opts, "backsynth.generator", bsyn && can_select ? kDefaultBsynGenerator : "off");
   if (generator != "off" && generator != "timing") {
@@ -5763,7 +5803,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 
   std::unique_ptr<Physical_cache> physical_cache;
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
-  if (user_workdir && opts.incremental && run_place && place_options.full && !gui_session) {
+  if (!forecast && user_workdir && opts.incremental && run_place && place_options.full && !gui_session) {
     auto dependencies = place_options.lefs;
     std::string libraries = sta_liberty + "," + resolve_macro_liberty(opts);
     std::replace(libraries.begin(), libraries.end(), ',', ' ');
@@ -5780,7 +5820,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
     }
     physical_cache = std::make_unique<Physical_cache>(fs::path(opts.workdir) / "physical_cache", lg_dir,
-                                                      physical_descriptor(opts, place_options, top, *top_g->get_io()), std::move(dependencies));
+                                                      physical_descriptor(opts, place_options, top, *top_g->get_io(), plan_key), std::move(dependencies));
   }
 
   // A small hierarchical design often maps better flat (constants and logic fold across instance ports, one
@@ -6788,7 +6828,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     };
     const auto trial_inputs = [&](hhds::GraphLibrary& lib) {
       auto in = hold_inputs();
-      in.predict_gate_insertion = truthy(synth_set(opts, "backsynth.predict_clock", "false"));
+      in.clock_plan = clock_plan;
+      in.predict_gate_insertion = !clock_plan && truthy(synth_set(opts, "backsynth.predict_clock", "false"));
       add_memory_macros(lib, in);
       return in;
     };
@@ -7699,6 +7740,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       config.mode = backsearch == "upstream" ? Back_mode::upstream : backsearch == "split" ? Back_mode::split : Back_mode::sharing;
       if (user_workdir && opts.incremental) {
         config.cache_directory = (fs::path(opts.workdir) / "usyn_cache" / "backsynth").string();
+        if (clock_plan) {
+          config.cache_directory += "/" + plan_key;
+        }
       }
       if (replay_mode != "off") {
         if (config.cache_directory.empty()) {
@@ -8504,8 +8548,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         fs::remove(fs::path(place_options.output_dir) / "pcrs_clock.json");
         fs::remove(clock_sdc_path);
       }
-      if (user_workdir && opts.incremental && !gui_session) {
+      // A prior provisional placement can perturb the next forecast even
+      // on identical inputs. Rebuild it and isolate each final placement.
+      if (!forecast && user_workdir && opts.incremental && !gui_session) {
         place_options.cache_dir = opts.workdir + "/place_cache";
+        if (clock_plan) {
+          place_options.cache_dir += "/" + plan_key;
+        }
       }
       Eprp_var timing_options;
       timing_options.dict = {
@@ -10682,8 +10731,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const bool clock_search = clock_options.clock_balance || clock_options.clock_skew_rounds || clock_options.clock_hold_area_um2 > 0
                                   || clock_options.clock_gate_merge_trials || clock_options.clock_gate_leaf_trials || clock_options.clock_gate_clone_trials
                                   || clock_options.clock_gate_raise_trials || clock_options.clock_gated_leaves;
+        livehd::placement::Clock_forecast clock_estimate;
         auto tree = livehd::placement::build_clock_handoff(placed, clock_options, libraries, clock_constraints, clock_search ? make_fast_ranker() : nullptr,
-                                                           previous_clock_report.string());
+                                                           previous_clock_report.string(), final && forecast ? &clock_estimate : nullptr);
+        if (final && forecast) {
+          if (!clock_estimate.parasitics) {
+            throw Lhd_error{"unsupported", "no physical tree for BSYN clock feedback", ""};
+          }
+          auto timer = make_fast_ranker();
+          timer->propagate_clocks();
+          (void)timer->evaluate(placed.graph, clock_estimate.parasitics, {});
+          forecast->capture(*timer, clock_estimate.copies);
+          return;
+        }
         place_options.clock_net_drivers = std::make_shared<const livehd::placement::Clock_driver_pins>(std::move(tree.drivers));
         physical_clock_ready = place_options.has_physical_clock_tree();
         if (physical_clock_ready) {
@@ -11028,6 +11088,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         try {
           Stdout_to_log redirect(phase_log);
           build_clock(true);
+          if (forecast) {
+            set_crash_context({}, {});
+            return;
+          }
           note_wire("clock");
         } catch (const livehd::placement::Placement_area_restart&) {
           throw;  // the whole command runs again with a larger core (synth_command)
@@ -11187,6 +11251,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           const auto before = placed.floorplan;
           build_clock(true);
+          if (forecast) {
+            set_crash_context({}, {});
+            return;
+          }
           livehd::placement::refresh_changed_parasitics(placed, before, place_options);
           finalized.placed = std::move(placed);
           finalized.timing.reset();
@@ -13812,6 +13880,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                              abc_qor.empty() ? std::string{"null"} : abc_qor, sta_qor.empty() ? std::string{} : std::format(R"(,"sta":{})", sta_qor),
                              timing_target.empty() ? std::string{} : std::format(R"(,"timing_target":{})", timing_target),
                              mapper_qor.empty() ? std::string{} : std::format(R"(,"{}":{})", mapper->report, mapper_qor));
+  if (clock_plan) {
+    res.qor_json.pop_back();
+    res.qor_json += R"(,"clock_feedback":)" + prediction + "}";
+  }
   if (!backsynth_report.empty()) {
     res.qor_json.pop_back();
     res.qor_json += R"(,"bsyn":)" + backsynth_report + "}";

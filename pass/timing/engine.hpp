@@ -102,6 +102,11 @@ struct Clock_derates {
   std::array<float, 2> cell{1, 1}, net{1, 1};
   bool operator==(const Clock_derates &) const = default;
 };
+// A projected sink has its own edge and slew per corner, in the same
+// early-rise, early-fall, late-rise, late-fall order as set_clock_latency.
+struct Projected_clock {
+  std::array<float, 4> arrival{}, slew{};
+};
 struct Constraints {
   std::vector<Clock> clocks;
   // The clock relation and launch group of each physical clock's falling edge.
@@ -148,6 +153,7 @@ struct Constraints {
   Clock_derates clock_derates;
   std::map<uint32_t, std::array<float, 4>>
       sink_latencies; // NaN for an unspecified edge/analysis.
+  std::map<uint32_t, std::vector<Projected_clock>> projected_clocks;
   bool has_absolute_setup =
       false; // A set_max_delay stays fixed when a clock period changes.
   [[nodiscard]] std::optional<float> single_full_cycle_period() const;
@@ -184,6 +190,8 @@ struct Wire_model {
   // switching windows (negative: coupling net_cap_ff counts that the window
   // takes away). Empty, or a net past the end: none.
   std::vector<float> si_late_cap_ff, si_early_cap_ff; // [net]
+  // Earliest projected tap of a logical gate with multiple physical copies.
+  std::map<uint32_t, float> gate_hold_delay_ps;
   // Cell_types indices of the other buffer strengths the realization may use on
   // an `allow_repeaters` net. With them each such tree is timed with its
   // fastest strength, and behind a root stage when that shields a weak source.
