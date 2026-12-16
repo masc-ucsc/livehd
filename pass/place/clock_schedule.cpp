@@ -30,6 +30,24 @@ struct Measurement {
   std::map<Pin_label, Schedule_leaf> hold_captures;
   Endpoint_hold hold_pins;
   Endpoint_hold setup_pins;
+  std::vector<Clock_slack_view> views;
+  void add_control(const Pin_label& pin, float margin) {
+    setup_pins.emplace(pin, 0);
+    hold_pins.emplace(pin, margin);
+    for (auto& view : views) {
+      if (!view.pins.empty()) {
+        const float floor = view.hold ? margin : 0.f;
+        view.pins.emplace(pin, std::array{floor, floor});
+      }
+    }
+  }
+  void remove_control(const Pin_label& pin) {
+    setup_pins.erase(pin);
+    hold_pins.erase(pin);
+    for (auto& view : views) {
+      view.pins.erase(pin);
+    }
+  }
   Sink_arrivals arrivals;
   std::map<Pin_label, std::pair<unsigned, double>> electrical;
   Endpoint_hold pin_setup;  // every timed pin's setup slack (hold_batch only)
@@ -138,13 +156,19 @@ std::vector<Clock_phase> half_cycle_endpoints(const timing::fast::Engine& engine
 }
 
 Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layout& layout, Clock_pin_binding& binding, bool electrical_detail,
-                    bool schedule_paths, double hold_margin, bool pin_slacks, bool check_pulses) {
+                    bool schedule_paths, double hold_margin, bool pin_slacks, bool check_pulses, bool gate_edits) {
   const auto& engine = *timer.engine();
   const auto& bound = *timer.bound();
   const auto& netlist = *bound.netlist;
   Measurement result{};
   if (check_pulses) {
     result.pulses.emplace();
+  }
+  if (gate_edits) {
+    for (size_t k = 0; k < engine.corners(); ++k) {
+      result.views.push_back({netlist.types().corner_name(k), false});
+      result.views.push_back({netlist.types().corner_name(k), true});
+    }
   }
   result.port_source_pair = layout.port_source_pair;
   const auto label = [&](uint32_t pin) { return binding.get(bound, pin); };
@@ -166,6 +190,23 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     result.timed_inverted_captures += correction(pin) > 0;
     const auto name = label(pin);
     const double setup = setup_slack(pin), hold = hold_slack(pin);
+    if (gate_edits && (std::isfinite(setup) || std::isfinite(hold))) {
+      for (size_t k = 0; k < engine.corners(); ++k) {
+        auto edges = engine.edge_slacks(pin, k);
+        if (edges.setup_corner && std::isfinite(setup)) {
+          for (auto& slack : edges.setup_ps) {
+            slack -= correction(pin);
+          }
+          result.views[2 * k].pins.emplace(name, edges.setup_ps);
+        }
+        if (edges.hold_corner && std::isfinite(hold)) {
+          for (auto& slack : edges.hold_ps) {
+            slack += correction(pin);
+          }
+          result.views[2 * k + 1].pins.emplace(name, edges.hold_ps);
+        }
+      }
+    }
     if (std::isfinite(setup)) {
       result.setup_pins.emplace(name, setup);
       result.score.setup_tns += std::min(0., setup);
@@ -387,6 +428,12 @@ void restore_gate_checks(Measurement& trial, const std::vector<pcrs::Gate_merge>
       }
     };
     alias(trial.arrivals, edit.clock_pin);
+    for (auto& view : trial.views) {
+      alias(view.pins, edit.enable_pin);
+      if (!edit.test_pin.empty()) {
+        alias(view.pins, edit.test_pin);
+      }
+    }
     alias(trial.setup_pins, edit.enable_pin);
     alias(trial.hold_pins, edit.enable_pin);
     alias(trial.hold_captures, edit.enable_pin);
@@ -428,6 +475,18 @@ std::string gate_edit_decision(const Measurement& before, const Measurement& aft
       *violation = bounds.offset;
     }
     return "clock_offset";
+  }
+  if (!proposal.controls.empty()) {
+    const auto checks = check_gate_slacks(before.views, after.views, hold_margin);
+    if (!checks.same_coverage) {
+      return "changed_timing_coverage";
+    }
+    if (checks.hold || checks.setup) {
+      if (violation) {
+        *violation = checks.hold ? checks.hold : checks.setup;
+      }
+      return checks.hold ? "hold_margin" : "setup_regression";
+    }
   }
   if (bounds.hold) {
     if (violation) {
@@ -540,9 +599,12 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   std::shared_ptr<const physical::Parasitics> bound_rc;
   std::map<std::string, Wire_rc> bound_branch_rc;
   Clock_pin_binding pin_binding;
+  const bool gate_edits
+      = gates
+        && (gates->check_pulses || gates->budget || gates->clone_budget || gates->leaf_candidates || !gates->leaves.empty() || !gates->partitions.empty());
   const auto read_measurement = [&](const Clock_trial_layout& layout, bool rank_paths) {
     auto result = measure(*timer, layout, pin_binding, hold_repair.area_um2 > 0 || (gates && gates->clone_candidates), rank_paths, hold_margin_ps,
-                          hold_repair.batch && hold_repair.area_um2 > 0, gates && gates->check_pulses);
+                          hold_repair.batch && hold_repair.area_um2 > 0, gates && gates->check_pulses, gate_edits);
     if (gates) {
       restore_gate_checks(result, gates->active);
     }
@@ -905,8 +967,8 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           auto trial = evaluate(out.schedule);
           gate_cost(event, trial);
           event.score = trial.score;
-          event.decision
-              = event.cost_gain > 1e-9 ? gate_edit_decision(current, trial, original_arrivals, event, period_fraction, hold_margin_ps) : "no_gate_cost_gain";
+          event.decision = event.cost_gain > 1e-9 ? gate_edit_decision(current, trial, original_arrivals, event, period_fraction, hold_margin_ps, &event.bound)
+                                                  : "no_gate_cost_gain";
           if (event.decision == "lower_ranked") {
             // Without observed activity, use the estimate for admission and keep the
             // characterized timing and area ordering for equivalent legal directions.
@@ -952,8 +1014,8 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         auto trial = evaluate(out.schedule);
         gate_cost(leaf, trial);
         leaf.score = trial.score;
-        leaf.decision
-            = leaf.cost_gain > 1e-9 ? gate_edit_decision(current, trial, original_arrivals, leaf, period_fraction, hold_margin_ps) : "no_gate_cost_gain";
+        leaf.decision = leaf.cost_gain > 1e-9 ? gate_edit_decision(current, trial, original_arrivals, leaf, period_fraction, hold_margin_ps, &leaf.bound)
+                                              : "no_gate_cost_gain";
         if (leaf.decision == "lower_ranked") {
           leaf.decision = "accepted";
           current = std::move(trial);
@@ -994,8 +1056,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         if (!pin.empty()) {
           const auto label = group.cell.name.str() + ":" + pin;
           added.push_back(label);
-          current.setup_pins.emplace(label, 0);
-          current.hold_pins.emplace(label, hold_margin_ps);
+          current.add_control(label, hold_margin_ps);
         }
       }
       Gate_partition_trial* best = nullptr;
@@ -1046,8 +1107,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       } else {
         original_arrivals.erase(copy_clk);
         for (const auto& pin : added) {
-          current.setup_pins.erase(pin);
-          current.hold_pins.erase(pin);
+          current.remove_control(pin);
         }
       }
     }
@@ -1348,8 +1408,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       }
       original_arrivals.emplace(added_clk, clock->second);
       for (const auto& pin : added_controls) {
-        current.setup_pins.emplace(pin, 0);
-        current.hold_pins.emplace(pin, hold_margin_ps);
+        current.add_control(pin, hold_margin_ps);
       }
       gates->copies.push_back(std::move(*edit));
       auto candidate = build(out.schedule);
@@ -1398,8 +1457,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       gates->copies.pop_back();
       original_arrivals.erase(added_clk);
       for (const auto& pin : added_controls) {
-        current.setup_pins.erase(pin);
-        current.hold_pins.erase(pin);
+        current.remove_control(pin);
       }
     }
   }

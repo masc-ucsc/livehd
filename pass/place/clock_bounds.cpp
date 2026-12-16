@@ -231,6 +231,43 @@ static void record_violation(std::optional<Clock_bound_violation>& worst, const 
   }
 }
 
+// A pin's worst slack can improve while the opposite transition or a
+// different corner acquires a new failure. Keep each active check separate.
+Gate_slack_check check_gate_slacks(const std::vector<Clock_slack_view>& before, const std::vector<Clock_slack_view>& after, double hold_margin_ps) {
+  Gate_slack_check result;
+  if (before.size() != after.size()) {
+    return {};
+  }
+  for (size_t i = 0; i < before.size(); ++i) {
+    const auto& a = before[i];
+    const auto& b = after[i];
+    if (a.corner != b.corner || a.hold != b.hold || a.pins.size() != b.pins.size()) {
+      return {};
+    }
+    auto& worst = a.hold ? result.hold : result.setup;
+    auto next = b.pins.begin();
+    for (const auto& [pin, prior] : a.pins) {
+      if (pin != next->first) {
+        return {};
+      }
+      for (unsigned edge = 0; edge < 2; ++edge) {
+        const double old = prior[edge], trial = next->second[edge];
+        if (!std::isfinite(old) || !std::isfinite(trial)) {
+          return {};
+        }
+        const double floor = std::min(old, a.hold ? hold_margin_ps : 0.);
+        const double loss = floor - trial;
+        if (loss > slack_epsilon_ps && (!worst || loss > worst->excess_ps)) {
+          worst = Clock_bound_violation{pin, old, trial, floor, loss, a.corner, edge ? "fall" : "rise"};
+        }
+      }
+      ++next;
+    }
+  }
+  result.same_coverage = true;
+  return result;
+}
+
 // The timing graph is rebuilt for every trial. Compare the same physical pins,
 // domains and corners. Global WNS and TNS cannot detect one hold failure replacing another.
 Clock_bound_check check_clock_bounds(const Endpoint_hold& current_hold, const Endpoint_hold& trial_hold, const Sink_arrivals& original,

@@ -72,6 +72,7 @@ struct Clock_pulses {
 };
 struct Clock_gate_trial {
   std::optional<Clock_pulses> pulses;
+  std::optional<Clock_bound_violation> bound;
   std::vector<std::string> controls;
   std::vector<std::string> clock_sinks;
   double saved_area_um2 = 0, saved_switched_ff = 0, gating_slack_ps = 0, cost_gain = 0;
@@ -100,7 +101,6 @@ struct Gate_partition_trial : Clock_gate_trial {
   bool contains(uint64_t pin) const { return std::ranges::binary_search(member_pins, pin); }
   std::vector<std::pair<std::string, size_t>> inputs;
   physical::Component cell;
-  std::optional<Clock_bound_violation> bound;
   double control_ff = 0;
   bool toward_enable = false, direct_residual = false;
 };

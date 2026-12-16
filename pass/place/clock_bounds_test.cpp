@@ -8,6 +8,38 @@
 
 namespace livehd::placement {
 namespace {
+TEST(ClockBounds, GateEditsKeepBothTransitionsAtEveryActiveCorner) {
+  const std::vector<Clock_slack_view> before{
+      {"slow", false, {{"gate:E", {-50, 10}}}},
+      {"fast", false,  {{"gate:E", {10, 15}}}},
+      {"fast",  true,   {{"gate:E", {65, 6}}}},
+  };
+  auto after = before;
+  after[0].pins.at("gate:E")[0] = -40;
+  after[1].pins.at("gate:E")[1] = -2;
+  after[2].pins.at("gate:E") = {64, 8};
+  // Both worst values improved. The fast fall now misses setup and
+  // the rise lost hold below the reserve.
+  const auto checks = check_gate_slacks(before, after, 80);
+  ASSERT_TRUE(checks.same_coverage && checks.setup && checks.hold);
+  EXPECT_EQ(checks.setup->corner, "fast");
+  EXPECT_EQ(checks.setup->edge, "fall");
+  EXPECT_EQ(checks.setup->limit_ps, 0);
+  EXPECT_EQ(checks.hold->edge, "rise");
+  EXPECT_EQ(checks.hold->excess_ps, 1);
+  EXPECT_FALSE(check_gate_slacks(before, after, 64).hold);
+  after[1].pins.at("gate:E")[1] = 1;
+  EXPECT_FALSE(check_gate_slacks(before, after, 64).setup);
+  after[1].pins.at("gate:E")[1] = std::numeric_limits<float>::infinity();
+  EXPECT_FALSE(check_gate_slacks(before, after, 64).same_coverage);
+  after = before;
+  std::swap(after[0], after[1]);
+  EXPECT_FALSE(check_gate_slacks(before, after, 64).same_coverage);
+  after = before;
+  after[2].pins.clear();
+  EXPECT_FALSE(check_gate_slacks(before, after, 64).same_coverage);
+}
+
 TEST(ClockBounds, JointLeafArrivalsRespectHoldingEdgesPeriodAndBlockedComponents) {
   auto x = solve_leaf_arrivals(
       {

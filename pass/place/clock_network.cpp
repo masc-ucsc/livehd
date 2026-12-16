@@ -2961,6 +2961,12 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     writer.StartObject();
     writer.Key("pin");
     writer.String(item->pin.c_str());
+    if (!item->edge.empty()) {
+      writer.Key("corner");
+      writer.String(item->corner.c_str());
+      writer.Key("edge");
+      writer.String(item->edge.c_str());
+    }
     writer.Key("reference_ps");
     writer.Double(item->reference_ps);
     writer.Key("trial_ps");
@@ -3296,6 +3302,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   write_gate_baseline("before_gate_leaf", gate_search.before_leaves);
   write_gate_baseline("before_gate_clone", gate_search.before_clones);
   const auto write_gate_trial = [&](const Clock_gate_trial& trial) {
+    violation("limiting_pin", trial.bound);
     writer.Key("decision");
     writer.String(trial.decision.c_str());
     writer.Key("saved_area_um2");
@@ -3420,7 +3427,6 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       writer.Key("y_dbu");
       writer.Int64(trial.cell.place.y);
     }
-    violation("limiting_pin", trial.bound);
     writer.Key("control_load_ff");
     writer.Double(trial.control_ff);
     writer.Key("direct_residual");

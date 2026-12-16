@@ -508,6 +508,20 @@ def check_endpoints(audit, trial):
         require(math.isclose(sum(violations), trial[check + "_tns_ps"], rel_tol=len(violations) * 1e-7), f"inconsistent {check} TNS")
         trial[check + "_violations"] = len(violations)
         trial["limiting_" + check] = worst
+    # Keep the two transitions independent. Taking the minimum first can
+    # hide a regression when another edge was already limiting this pin.
+    trial["timing_views"] = []
+    for index, corner in enumerate(trial["timing_corners"]):
+        checks = ("setup", "hold") if index == len(trial["timing_corners"]) - 1 else ("setup",)
+        for check in checks:
+            for edge in ("rise", "fall"):
+                slacks = {p["pin"]: p["corners"][index][f"{check}_{edge}_ps"] for p in rows}
+                wns, pin = min((value, pin) for pin, value in slacks.items())
+                negative = [v for v in slacks.values() if v < 0]
+                trial["timing_views"].append(dict(
+                    check=check, corner=corner, edge=edge, slack_ps=slacks, limiting_pin=pin,
+                    wns_ps=wns, tns_ps=math.fsum(negative), violations=len(negative),
+                ))
     trial["outputs"] = sorted(p["pin"] for p in audit["outputs"])
     if "pcrs_hold" in trial:
         trial["pcrs_hold"]["slack_ps"] = {p["pin"]: p["hold_ps"] for p in rows}
@@ -1015,47 +1029,61 @@ def bind_replacements(trial, baseline):
     }
 
 
-def check_hold_floors(trial, baseline):
-    """Carry PCRS endpoint floors through a split, merge or restoration to D."""
-    report = trial["pcrs_hold"]
-    margin = report["margin_ps"]
-    require(margin == baseline["pcrs_hold"]["margin_ps"], "changed PCRS hold margin")
-    before, after = baseline["pcrs_hold"]["slack_ps"], report["slack_ps"]
-    ordinary = set(baseline["data"] + baseline["outputs"])
-    require(before.keys() == ordinary | baseline["gate_members"].keys(), "incomplete reference hold checks")
-    require(after.keys() == set(trial["data"] + trial["outputs"]) | trial["gate_members"].keys(), "incomplete trial hold checks")
+def compare_endpoint_views(trial, baseline):
+    """Compare matching checks across copies, merges, renames and restorations to D."""
     renamed = {old + ":D": new + ":D" for old, new in trial.get("state_replacements", {}).items()}
-    comparisons = []
-    for source, slack in before.items():
-        if source in ordinary:
-            targets = [renamed.get(source, source)]
-        else:
-            targets = trial["replacement_controls"][source] + trial["restored_checks"].get(source, [])
-            require(targets, f"missing replacement checks for {source}")
-        for pin in targets:
-            # PCRS gives a newly added copy the full reserve. Existing
-            # checks below it can keep their slack but may not lose any.
-            new_copy = pin not in before and pin in trial["gate_members"] and trial["control_origin"][pin] != pin
-            floor = margin if new_copy else min(margin, slack)
-            comparisons.append((floor - after[pin], source, pin, floor))
-    require({pin for _, _, pin, _ in comparisons} == after.keys(), "unmatched trial hold checks")
-    # Same tolerance as pass/place/clock_bounds.hpp.
-    failures = sum(loss > 1e-4 for loss, *_ in comparisons)
-    report.update(checks=len(comparisons), violations=failures)
-    if failures:
-        loss, source, pin, floor = max(comparisons)
-        report["worst"] = {
-            "reference_pin": source,
-            "pin": pin,
-            "reference_ps": before[source],
-            "floor_ps": floor,
-            "trial_ps": after[pin],
-            "shortfall_ps": loss,
-        }
-        trial["reject"].append("endpoint_hold_margin")
+    ordinary = baseline["data"] + baseline["outputs"]
+    pairs = [(pin, renamed.get(pin, pin)) for pin in ordinary]
+    for source in baseline["gate_members"]:
+        targets = trial["replacement_controls"][source] + trial["restored_checks"].get(source, [])
+        require(targets, f"missing replacement checks for {source}")
+        pairs.extend((source, pin) for pin in targets)
+    reference = set(ordinary) | baseline["gate_members"].keys()
+    current = set(trial["data"] + trial["outputs"]) | trial["gate_members"].keys()
+    require({pin for _, pin in pairs} == current, "unmatched trial checks")
+    copies = {pin for pin in trial["gate_members"] if pin not in reference and trial["control_origin"][pin] != pin}
+    report = trial.get("pcrs_hold")
+    require((report is not None) == ("pcrs_hold" in baseline), "changed PCRS hold policy")
+    if report is not None:
+        require(report["margin_ps"] == baseline["pcrs_hold"]["margin_ps"], "changed PCRS hold margin")
+    failed_pairs = set()
+    hold_losses = []
+    require(len(baseline["timing_views"]) == len(trial["timing_views"]) > 0, "changed timing view count")
+    for old, view in zip(baseline["timing_views"], trial["timing_views"]):
+        for key in ("check", "corner", "edge"):
+            require(view[key] == old[key], f"changed timing {key}")
+        before, after = old["slack_ps"], view["slack_ps"]
+        require(before.keys() == reference and after.keys() == current, "incomplete endpoint view")
+        protect = report is not None and view["check"] == "hold"
+        margin = report["margin_ps"] if protect else 0
+        losses = []
+        for source, pin in pairs:
+            # A new copy owes the whole reserve on both transitions. A
+            # survivor inherits the floors of every donor it replaces.
+            floor = margin if pin in copies else min(margin, before[source])
+            loss = floor - after[pin]
+            if loss > 1e-4:  # Same tolerance as pass/place/clock_bounds.hpp.
+                losses.append((loss, source, pin, floor))
+                if protect:
+                    failed_pairs.add((source, pin))
+        view.update(comparisons=len(pairs), shortfalls=len(losses))
+        if losses:
+            loss, source, pin, floor = max(losses)
+            view["worst"] = dict(
+                reference_pin=source, pin=pin, reference_ps=before[source], floor_ps=floor,
+                trial_ps=after[pin], shortfall_ps=loss, corner=view["corner"], edge=view["edge"],
+            )
+            if protect:
+                hold_losses.append(view["worst"])
+    if report is not None:
+        report.update(checks=len(pairs), violations=len(failed_pairs))
+        if hold_losses:
+            report["worst"] = max(hold_losses, key=lambda v: v["shortfall_ps"])
+            trial["reject"].append("endpoint_hold_margin")
 
 
 def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
+    bind_replacements(trial, baseline)
     for key in ("period_ps", "source_high_ps", "clock", "outputs"):
         require(trial[key] == baseline[key], f"changed {key}")
     aliases = trial.get("state_replacements", {})
@@ -1088,8 +1116,7 @@ def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
         trial["reject"].append("setup")
     if trial["hold_ps"] < reserve or trial["hold_tns_ps"] < 0:
         trial["reject"].append("hold")
-    if "pcrs_hold" in trial:
-        check_hold_floors(trial, baseline)
+    compare_endpoint_views(trial, baseline)
     if shift > fraction * trial["period_ps"]:
         trial["reject"].append("arrival")
 
@@ -1514,7 +1541,6 @@ class Search:
                 trial["audit_sha256"] = hashlib.sha256(audit).hexdigest()
                 if self.baseline is None:
                     self.baseline, self.original = trial, arrivals
-                bind_replacements(trial, self.baseline)
                 assess_timing(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
                 trial["risks"], trial["reject"] = trial["reject"], []
                 self.plans[label] = (mode, late, leaf, extra_copies, reprice)
@@ -1593,7 +1619,6 @@ class Search:
                 self.baseline, self.original = trial, arrivals
             if mode == "ungated":
                 require(not trial["controls"], "remaining gate on ungated path")
-            bind_replacements(trial, self.baseline)
             qualify(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
             self.verify_route(folder, trial)
             trial["sha256"] = artifact_hashes(folder)

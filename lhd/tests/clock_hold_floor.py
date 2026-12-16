@@ -34,8 +34,8 @@ sdc.write_text(
 )
 
 
-def run(margin, edit, winner):
-    work = root / margin
+def run(margin, edit, winner, rcx=False):
+    work = root / ("rcx" if rcx else margin)
     link = work / "clock_fallback/selected"
     previous = link.resolve()
     source.write_text(bank.replace("if advance", "if !advance") if edit else bank)
@@ -46,7 +46,7 @@ def run(margin, edit, winner):
         "synth.covers=false",
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
-        "synth.place.iterations=49",
+        f"synth.place.iterations={80 if rcx else 49}",
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.route.hold_max_area_frac=0.8",
@@ -56,6 +56,8 @@ def run(margin, edit, winner):
     # bracket 9 ps with 8.71 ps on keep and 11.55 ps on bypass.
     reserve = "9" if edit else "5"
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--plan-first", "--hold-ps", reserve]
+    if rcx:
+        cmd.append("--rcx")
     proc = subprocess.run(
         cmd + [arg for flag in settings for arg in ("--set", flag)], cwd=root, text=True, capture_output=True, check=False
     )
@@ -78,6 +80,13 @@ def run(margin, edit, winner):
                 assert trial["proof"] == "proven-full" and trial["route_verify"]["complete"]
                 audit = json.loads((folder / "route/clock_audit.json").read_text())
             assert hold["slack_ps"] == {pin["pin"]: pin["hold_ps"] for pin in driver["endpoints"](audit)}
+            views = [v for v in trial["timing_views"] if v["check"] == "hold"]
+            assert [v["edge"] for v in views] == ["rise", "fall"]
+            for view in views:
+                assert view["comparisons"] == hold["checks"]
+                assert view["slack_ps"] == {
+                    pin["pin"]: pin["corners"][-1][f"hold_{view['edge']}_ps"] for pin in driver["endpoints"](audit)
+                }
     return {t["mode"]: t for t in report["trials"]}
 
 
@@ -97,27 +106,45 @@ for setting in ("auto", "12"):
             assert bypass["reject"] == ["endpoint_hold_margin"] and hold["violations"] == 1
             worst = hold["worst"]
             assert worst["pin"] == worst["reference_pin"] == "payload[4]:D"
+            assert worst["corner"] == bypass["timing_corners"][-1]
+            assert all(v["shortfalls"] == 1 for v in bypass["timing_views"] if v["check"] == "hold")
             assert 12 < worst["trial_ps"] < worst["floor_ps"] == worst["reference_ps"] < hold["margin_ps"]
             assert worst["shortfall_ps"] == worst["floor_ps"] - worst["trial_ps"]
         else:
             assert not bypass["reject"] and not hold["violations"] and bypass["hold_ps"] < 12
 
 
+# Detailed RCX exposes a loss on the nonlimiting transition. Every
+# individual pin minimum passes the old check, and WNS improves.
+extracted = run("auto", True, "keep", rcx=True)
+keep, bypass = extracted["keep"], extracted["bypass"]
+assert bypass["hold_ps"] > keep["hold_ps"] > 9 and bypass["reject"] == ["endpoint_hold_margin"]
+hold = bypass["pcrs_hold"]
+worst = hold["worst"]
+assert worst["edge"] == "rise" and worst["trial_ps"] < worst["floor_ps"] < hold["margin_ps"]
+assert hold["slack_ps"][worst["pin"]] > keep["pcrs_hold"]["slack_ps"][worst["reference_pin"]]
+assert all(not view["shortfalls"] for view in bypass["timing_views"] if view["edge"] == "fall")
+
+
 def fixture(gates, slacks, copies=None):
+    values = {"a:D": 10, "b:D": 11, "q": 12, **slacks}
     return {
         "data": ["a:D", "b:D"],
         "outputs": ["q"],
         "clock_drivers": {"a": [], "b": []},
         "gate_members": gates,
         "control_origin": {pin: (copies or {}).get(pin, pin) for pin in gates},
-        "pcrs_hold": {"margin_ps": 20, "slack_ps": {"a:D": 10, "b:D": 11, "q": 12, **slacks}},
+        "pcrs_hold": {"margin_ps": 20, "slack_ps": values},
+        "timing_views": [
+            dict(check="hold", corner="fast", edge=edge, slack_ps=values.copy()) for edge in ("rise", "fall")
+        ],
         "reject": [],
     }
 
 
 def check(before, after, source, target, floor):
     driver["bind_replacements"](after, before)
-    driver["check_hold_floors"](after, before)
+    driver["compare_endpoint_views"](after, before)
     worst = after["pcrs_hold"]["worst"]
     assert after["reject"] == ["endpoint_hold_margin"]
     assert (worst["reference_pin"], worst["pin"], worst["floor_ps"]) == (source, target, floor)
@@ -134,3 +161,13 @@ short = fixture(one, {"g:E": 25})
 short["late_loads"] = ["a:D"]
 check(fixture(one, {"g:E": 17}), short, "g:E", "a:D", 17)
 check(fixture(one, {"g:E": 25}), fixture(one, {"g:E": 25, "q": 11}), "q", "q", 12)
+
+# A merge improves the pin minimum from 8 to 9 but loses 3 ps on the
+# second donor's rising edge. Keep that obligation through the merge.
+before, after = fixture(two, {"g:E": 7, "h:E": 8}), fixture(one, {"g:E": 9})
+before["timing_views"][0]["slack_ps"]["h:E"] = 19
+after["timing_views"][0]["slack_ps"]["g:E"] = 16
+check(before, after, "h:E", "g:E", 19)
+assert after["pcrs_hold"]["worst"]["edge"] == "rise"
+assert after["pcrs_hold"]["worst"]["shortfall_ps"] == 3
+assert after["timing_views"][1]["shortfalls"] == 0

@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
@@ -44,7 +45,19 @@ std::vector<double> window_leaf_delays(const std::vector<double>& budgets, const
 struct Clock_bound_violation {
   std::string pin;
   double reference_ps, trial_ps, limit_ps, excess_ps;
+  std::string corner{};
+  std::string edge{};
 };
+struct Clock_slack_view {
+  std::string corner;
+  bool hold;
+  std::map<Pin_label, std::array<float, 2>> pins{};  // rise, fall
+};
+struct Gate_slack_check {
+  bool same_coverage = false;
+  std::optional<Clock_bound_violation> setup, hold;
+};
+Gate_slack_check check_gate_slacks(const std::vector<Clock_slack_view>& before, const std::vector<Clock_slack_view>& after, double hold_margin_ps);
 struct Clock_bound_check {
   bool same_coverage = false;
   double max_shift_ps = 0;

@@ -84,7 +84,14 @@ the same parent together. A parent sees each gate's CK load and the range
 of arrival times downstream. The trial preserves the selected
 balance policy, including a decision to leave padding out. Timing checks
 compare the complete tree against the incumbent, including enable and
-test endpoints. The gated leaf search also checks propagated clock
+test endpoints. Each gate edit compares rising and falling data
+transitions separately in every active timing view. A setup violation
+cannot grow or move to a previously passing transition. Hold protects
+the smaller of the previous slack and the requested margin on each
+transition. A new control must meet the full margin. A merged gate
+inherits the checks of each donor. When one of these bounds rejects
+an edit, `limiting_pin` includes the corner and edge as well as the
+reference, trial and required slacks. The gated leaf search also checks propagated clock
 pulse widths at every sink and corner. A missing model gives
 `missing_pulse_check` and a short or collapsed phase gives `pulse_width`.
 The trial's `pulse_checks` reports the limiting pin, corner, phase and

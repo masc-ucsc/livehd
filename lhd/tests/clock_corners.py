@@ -136,6 +136,18 @@ def run(scale, warm, damage=None, late_data=False):
     for item in report["previews"] + report["trials"]:
         assert item["timing_corners"] == [setup, hold], item
         assert item["reject"] in ([], ["setup"]), item
+        views = item["timing_views"]
+        assert [(v["check"], v["corner"], v["edge"]) for v in views] == [
+            (check, corner, edge)
+            for check, corner in (("setup", setup), ("setup", hold), ("hold", hold))
+            for edge in ("rise", "fall")
+        ]
+        for view in views:
+            slacks = view["slack_ps"]
+            assert view["wns_ps"] == slacks[view["limiting_pin"]] == min(slacks.values())
+            failing = [v for v in slacks.values() if v < 0]
+            assert view["violations"] == len(failing) and abs(view["tns_ps"] - sum(failing)) < 1e-6
+            assert view["comparisons"] >= len(slacks) and view["shortfalls"] <= view["comparisons"]
     trials = {t["mode"]: t for t in report["trials"]}
     assert trials["keep"]["reject"] == ["setup"] and not trials["bypass"]["reject"]
     assert trials["keep"]["setup_violations"] and trials["bypass"]["setup_violations"] == 0

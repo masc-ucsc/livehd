@@ -114,6 +114,18 @@ last. The same file serves both roles for a single corner. The trial's
 `corner_files` records the paths. Merged and slimmed files are compared
 by SHA-256 across workdirs.
 
+Each preview and routed trial also reports `timing_views`. A row
+identifies the check, corner and data transition. It lists each pin's
+slack, the limiting pin, WNS, TNS and violating pin count for that
+transition. The overall TNS uses the worst check per pin, so summing
+the rows can double count an endpoint. `comparisons` counts matched
+reference and trial pins, including each copy and restored data input.
+`shortfalls` counts comparisons below the reference floor. The floor
+is the smaller of zero and the reference slack unless the explicit
+hold protection below applies. A new copy must meet zero or the full
+requested hold margin. A failing absolute timing check still rejects
+a routed trial even if its shortfall count is zero.
+
 The first design keeps all enables. When a BSYN gate control ends the worst
 routed setup path, the search tries bypassing the optional condition if present.
 It also tries recovery when a gated data pin fails setup or hold, or a
@@ -447,8 +459,9 @@ between implementations, alongside the absolute `--hold-ps` requirement.
 With `auto`, the comparison reads the delay of the fastest legal buffer
 stage from the PCRS report. Every trial must use the same margin.
 
-An endpoint with less slack than the margin must retain its reference
-slack or improve. All others must stay at or above the margin. The
+Each rising and falling data transition with less slack than the
+margin must retain its reference slack or improve. The other
+transitions must stay at or above the margin. The
 comparison tracks each D pin and output and follows each gate's sinks
 to the surviving enables and restored D checks. A new gate copy must
 meet the full margin. A merged control inherits every donor's checks.
@@ -457,8 +470,9 @@ and still fail because a different pin dropped from 11 ps to 9 ps
 with a 10 ps margin.
 
 Inspect `pcrs_hold` on each preview and routed trial in `selection.json`
-for the pin slacks, number of comparisons, violations and largest
-shortfall. A preview with `endpoint_hold_margin` is a forecast risk.
+for the pin minima and the largest shortfall with its corner and edge.
+This summary counts each reference and trial pin pair once even if
+both transitions fail. A preview with `endpoint_hold_margin` is a forecast risk.
 The final decision uses the routed reference and routed checks. A failed
 search leaves the previous selection in place, even after a source edit.
 Check the exit status before using the link.

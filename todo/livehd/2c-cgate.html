@@ -22,6 +22,11 @@ and translate it once into a second, optional enable on LGraph’s <code>Clock_c
 on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="current">Status on 2026-12-16</h2>
+<p><a href="#edge-views">PCRS and clock fallback</a> now protect each
+active timing corner and transition during gate edits. On the extracted
+eight-bit bank, six bypasses had passed the old hold check while losing
+margin on a rising edge. One had won the search. With the PCRS reserve
+enabled, that search now keeps the original gate.</p>
 <p><a href="#repair-rcx">Routed PCRS repairs</a> now use the same
 extraction as the delivered design. On the two Mixed SoC tracker
 implementations, early-tree hold rose from 85.02 and 72.25 ps to
@@ -2057,6 +2062,46 @@ three affected tests and reused the other available results. The new
 test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
+
+<h3 id="edge-views">E–G — Checking both transitions after a gate edit</h3>
+<p>The <a href="../../pass/place/clock_bounds.cpp">PCRS timing check</a>
+compares rise and fall at each pin, across every active setup corner
+and the fastest hold corner. Merged gates inherit each donor’s checks.
+New copies owe the full hold reserve. In
+<a href="../../lhd/clock_fallback.py">clock fallback</a>, restoring a
+term to the data path transfers its checks to the affected D pins.
+Each preview and route records pin slacks, WNS, TNS, violations and the
+largest shortfall per view. The extra hold reserve remains opt-in
+through an explicit <code>synth.clock.tree.skew_hold_margin_ps</code>.
+The absolute routed hold check remains in force.</p>
+<p>At 2 ns, with the early tree, 80 placement iterations and detailed
+RCX, bypass improved hold WNS from 24.74 to 28.39 ps. At
+<code>payload[3]:D</code>, falling hold improved from 26.13 to 28.81 ps
+while rising hold dropped from 82.27 to 81.70 ps. Two pins lost reserve.
+The <a href="../../lhd/tests/clock_hold_floor.py">regression</a> now
+requires rejection. Across six iteration counts with early and late
+trees, seven bypasses lost margin on a transition hidden by the pin
+minimum. Six previously passed and one won. All seven now fail that
+check with <code>auto</code>.</p>
+<table><thead><tr><th>Routed 8-bit bank</th><th>Setup WNS, ps</th>
+<th>Area, µm²</th><th>Wire, µm</th><th>Mixed edges suppressed / 512</th>
+<th>Estimated fF/cycle, mixed / busy / idle</th></tr></thead><tbody>
+<tr><td>Keep</td><td>382.792</td><td>264.00</td><td>415.23</td><td>304</td><td>78.36 / 135.04 / 30.36</td></tr>
+<tr><td>Bypass</td><td>382.810</td><td>248.99</td><td>314.12</td><td>112</td><td>110.27 / 134.11 / 26.31</td></tr>
+</tbody></table>
+<p>With only the experimental 9 ps absolute floor, bypass wins this
+case. Keep saves switched load on the mixed trace but costs area,
+wire and idle load. In the two-corner replay, changing the fast library
+changed the absolute-floor winner. Restoring the library reproduced
+the earlier decision, routed DEF, SPEF and timing checks.</p>
+<p>The 16-bit six-way comparison reproduced all 24 previous results
+and the 28 search alternatives under the experimental 20% arrival bound.
+Adding the PCRS reserve blocked all six shortened controls without
+changing the winners. An independent check of 337 routed trials and
+180 previews reproduced 2,392 timing views. All 337 routed trials
+had full sequential proofs, including repeats. See
+<code>repros/2c-cgate/edge_views/README.md</code> and
+<code>repros/2c-cgate/all99.log</code>. All 4,572 tests passed.</p>
 
 <h3 id="repair-rcx">E–G — Timing the routed repair before accepting it</h3>
 <p>After integrating the wire-only color fix at <code>154fc5ce6</code>,
