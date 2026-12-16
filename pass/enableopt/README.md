@@ -21,11 +21,11 @@ is restricted to private, single-stage flop regions.
 ## Optional clock gates
 
 `compile.clock.optional_gates=off` is the default and leaves the data
-choice in the graph. With `keep`, `split` or `bypass`, the common compile recipe
+choice in the graph. With `keep`, `split`, `bits` or `bypass`, the common compile recipe
 runs `pass.enableopt.fills` once after the second fold and bitwidth pass.
 At that point both Pyrope and Slang can expose a mux at the flop input.
 
-For a whole-word unknown mux arm, all three modes connect the other arm
+For a whole-word unknown mux arm, these modes connect the other arm
 to this flop's D pin. Other users of the mux retain their original value.
 Nested choices contribute one condition per mux. A mixed pattern or
 zero-extended short unknown is insufficient permission to gate a word.
@@ -44,6 +44,13 @@ zero-extended short unknown is insufficient permission to gate a word.
   grouping. To prove independent choices, compile the source with `split`
   and compare to the original with `formal.lec.free_bypass=true`. A proof
   that used one shared decision covers only that grouping.
+* `bits` separates independent choices inside a translated unsigned register
+  of up to 1,024 bits. It slices D and the reset value, preserves the clock
+  and enable on every lane and reassembles Q for all readers. Each new gate
+  gets its own free input in LEC and its own stream in randomized simulation.
+  Signed words, unsupported initial values and wider registers keep a word
+  decision (`reason=unsplit-word`). Imported optional gates stay coupled.
+  Check the reported choice count before relying on a bit-level proof.
 
 Use `--emit diagnostics:decisions.jsonl` for the decisions. The
 `optional-clock-decision` records give the definition, source register,

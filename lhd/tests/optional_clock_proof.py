@@ -78,3 +78,23 @@ inputs = {(step, gate): value for step, gate, value in re.findall(r"s(\d+)\.__lh
 assert any(v != inputs.get((step, str(int(gate) ^ 1)), v) for (step, gate), v in inputs.items()), witness
 run("dual_split", "compile", root / "dual.prp", "--set", "compile.clock.optional_gates=split", "--emit-dir", "lg:dualsplit")
 compare("dual", "off", 4, "proven-full", "split")
+
+# Identical input bits make the XOR zero under any single decision for
+# the whole register. Independent bypass of either lane can expose it.
+lanes = """pub mod top(advance:Bool, clk:Clock, d:Bool, rst:Reset, valid:Bool) -> (q:U1@[]) {
+  reg payload:U2:[clock_pin=clk, reset_pin=rst] = 0
+  if advance {
+    const pair:U2 = if d { 3 } else { 0 }
+    payload = if valid { pair } else { 0b? }
+  }
+  q = payload#[0] ^ payload#[1]
+}
+"""
+compile_modes("lanes", lanes)
+compare("lanes", "bypass", 1, "proven-bounded")
+for name in ("lanes", "dual"):
+    run(name + "_bits", "compile", root / (name + ".prp"), "--set", "compile.clock.optional_gates=bits", "--emit-dir", "lg:" + name + "bits")
+witness = compare("lanes", "bypass", 2, "refuted-cex", "bits")
+inputs = {(step, gate): value for step, gate, value in re.findall(r"s(\d+)\.__lhd_free_bypass_(\d+)=(\d)", witness)}
+assert any(value != inputs.get((step, "1"), value) for (step, gate), value in inputs.items() if gate == "0"), witness
+compare("dual", "off", 32, "proven-full", "bits")

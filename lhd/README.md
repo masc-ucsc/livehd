@@ -79,6 +79,15 @@ A missing or inconclusive proof disqualifies that alternative. Inspect
 `far_word`, `split_choices.json`, `bypass_bits` and the final mapped proof.
 An existing gate without a separate optional pin cannot be split this way.
 
+Add `--split-bits` to try the most distant half of an eligible word.
+Both halves must meet `synth.clock.gate_min_bits`. The search measures
+distance from the limiting gate in the placement, recompiles with
+`compile.clock.optional_gates=bits`, and proves independent choices before
+synthesizing the subset. Inspect `far_bits`, `bits_choices.json` and the
+`bits` trial. This can run alongside `--split-optional` under the same
+pass limit. Both edits still need full proof of the routed implementation
+and must meet the timing, arrival, placement and routing checks.
+
 Add `--feedback` to compare one more implementation with all enables kept.
 It sets `synth.backsynth.clock_feedback=true` for that trial. The trial uses
 one extra BSYN and placement pass per core size. It stops at the final PCRS
@@ -235,6 +244,11 @@ flattens a private copy. The original required enable stays in force.
 A partial group, unrelated sink or missing register is an error. To give
 each word its own decision, compile the source with
 `compile.clock.optional_gates=split` and select one complete word.
+For a subset, use `--set compile.clock.optional_gates=bits` with
+`--set 'synth.clock.bypass_bits=payload[1],payload[5]'`. This also accepts
+qualified names such as `left.payload[1]`. Each named lane must have a
+private optional gate. Repeated names and shared gates are errors. Remaining
+lanes of the same word with identical root clock, E and P may share a gate.
 Use the fallback search for the independent-choice and mapped proofs.
 
 For a separate parent-clock trial, pass

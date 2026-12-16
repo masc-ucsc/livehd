@@ -5,10 +5,11 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "bus_name.hpp"
 #include "flatten.hpp"
 #include "graph_library_singleton.hpp"
 #include "node_util.hpp"
-#include "state_sweep.hpp"
+#include "register_lanes.hpp"
 
 namespace livehd::synth {
 namespace gu = graph_util;
@@ -79,6 +80,86 @@ std::shared_ptr<hhds::Graph> Clock_source::bypass_occurrence(hhds::GraphLibrary&
   Source_state_table table;
   auto root = copy_banks(library, graph, table, nullptr);
   return root && clock_gate::bypass_optional_group(*root, registers) ? root : nullptr;
+}
+
+std::shared_ptr<hhds::Graph> Clock_source::bypass_bits(hhds::GraphLibrary& library, hhds::Graph& graph, std::span<const std::string_view> bits,
+                                                       bool hierarchical) {
+  const absl::flat_hash_set<std::string_view> selected(bits.begin(), bits.end());
+  if (selected.empty() || selected.size() != bits.size()) {
+    return {};
+  }
+  Source_state_table table;
+  auto root = hierarchical ? copy_banks(library, graph, table, nullptr) : copy_with_callees(library, graph);
+  if (!root) {
+    return {};
+  }
+  // Each bit must already own a separate decision in the proof input.
+  // Never split a shared or recovered gate on the strength of its name.
+  using Pin = hhds::Pin_class;
+  using Node = hhds::Node_class;
+  using Key = std::tuple<std::string, hhds::Class_index, std::optional<hhds::Class_index>, hhds::Class_index>;
+  absl::flat_hash_map<Key, Pin> retained;
+  absl::flat_hash_set<std::string> seen;
+  std::vector<std::pair<Pin, Pin>> merge;
+  std::vector<std::pair<Node, Pin>> bypass;
+  for (auto flop : root->body().nodes()) {
+    if (gu::type_op_of(flop) != Ntype_op::Flop) {
+      continue;
+    }
+    const auto q = flop.get_driver_pin(0);
+    const auto name = gu::wire_name(q);
+    if (selected.contains(name) && !seen.insert(name).second) {
+      return {};
+    }
+    const auto piece = bus_name::parse_bus_piece(name);
+    const auto clock = gu::get_driver_of_sink_name(flop, "clock_pin");
+    if (!piece || bus_name::bit(piece->base, piece->index) != name || gu::bits_of(q) != 1 || clock.is_invalid() || clock.is_const()) {
+      continue;
+    }
+    const auto gate = clock.get_master_node();
+    if (gu::type_op_of(gate) != Ntype_op::Clock_cell || clock != gate.get_driver_pin(0) || clock.out_edges().size() != 1
+        || !gu::get_driver_of_sink_name(gate, "invert").is_invalid() || !gu::get_driver_of_sink_name(gate, "div").is_invalid()) {
+      continue;
+    }
+    const auto root_clock = gu::get_driver_of_sink_name(gate, "clk_ref");
+    const auto required = gu::get_driver_of_sink_name(gate, "en");
+    const auto optional = gu::get_driver_of_sink_name(gate, "clock_gate_optional_enable");
+    if (root_clock.is_invalid() || root_clock.is_const() || !gu::is_graph_input_pin(root_clock) || optional.is_invalid()) {
+      continue;
+    }
+    if (selected.contains(name)) {
+      bypass.emplace_back(gate, q);
+      continue;
+    }
+    const Key key{std::string(piece->base), root_clock.get_class_index(), required.is_invalid() ? std::nullopt : std::optional{required.get_class_index()},
+                  optional.get_class_index()};
+    const auto [it, fresh] = retained.emplace(key, clock);
+    if (!fresh) {
+      merge.emplace_back(clock, it->second);
+    }
+  }
+  if (bypass.size() != bits.size()) {
+    return {};
+  }
+  for (const auto& [gate, q] : bypass) {
+    diag::outcome("pass.synth", "optional-clock-map", "progress")
+        .at(gu::source_span_of(gate))
+        .msg("module={} gate={} register={} action=bypass reason=selected-bit", root->get_name(), gate.get_debug_nid(), gu::wire_name(q))
+        .emit();
+    gu::setup_sink_by_name(gate, "clock_gate_optional_enable").del_sink();
+    if (gu::get_driver_of_sink_name(gate, "en").is_invalid()) {
+      merge.emplace_back(gate.get_driver_pin(0), gu::get_driver_of_sink_name(gate, "clk_ref"));
+    }
+  }
+  for (const auto& [clock, replacement] : merge) {
+    auto gate = clock.get_master_node();
+    const auto sink = (*clock.out_edges().begin()).sink;
+    sink.del_sink(clock);
+    replacement.connect_sink(sink);
+    gu::drop_drivers(gate);
+    gate.del_node();
+  }
+  return root;
 }
 
 std::unique_ptr<Clock_trial> Clock_source::build(uint32_t min_bits, const Restore& restore, const clock_gate::Admit& admit, std::string_view data_input) const {
@@ -155,7 +236,7 @@ std::unique_ptr<Clock_trial> Clock_source::build(uint32_t min_bits, const Restor
       if (admit && !admit("clock-gate-split", source.bits)) {
         return {};
       }
-      lanes = split_register_bits(*trial->root, move.reg);
+      lanes = gu::split_register_bits(*trial->root, move.reg);
       if (lanes.size() != source.bits) {
         return {};
       }

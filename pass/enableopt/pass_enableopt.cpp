@@ -19,7 +19,8 @@ void Pass_enableopt::setup() {
   register_pass(m1);
   Eprp_method fills("pass.enableopt.fills", "resolve register X arms after folding", &Pass_enableopt::translate_fills);
   fills.add_label_optional(
-      "optional_gates", "register X arms: off preserves X, keep shares optional gates, split gives each word its own gate, bypass loads the known arm", "off");
+      "optional_gates",
+      "register X arms: off preserves X, keep shares optional gates, split separates words, bits separates unsigned lanes, bypass loads the known arm", "off");
   register_pass(fills);
 }
 
@@ -43,6 +44,8 @@ void Pass_enableopt::translate_fills(Eprp_var& var) {
     mode = cg::Fill_mode::Keep;
   } else if (value == "split") {
     mode = cg::Fill_mode::Split;
+  } else if (value == "bits") {
+    mode = cg::Fill_mode::Bits;
   } else if (value == "bypass") {
     mode = cg::Fill_mode::Bypass;
   }

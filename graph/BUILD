@@ -22,6 +22,7 @@ cc_library(
     srcs = [
         "cell.cpp",
         "fflop.cpp",
+        "register_lanes.cpp",
         "synth_groups.cpp",
         "latch_contract.cpp",
         "clock_gate.cpp",
@@ -40,6 +41,7 @@ cc_library(
         "attrs.hpp",
         "cell.hpp",
         "fflop.hpp",
+        "register_lanes.hpp",
         "shared_text.hpp",
         "synth_groups.hpp",
         "graph_library_singleton.hpp",

@@ -5677,6 +5677,20 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     flow_steps->stop_after("compile");
   }
   const std::string top{top_g->get_name()};
+  if (const auto bits = synth_set(opts, "clock.bypass_bits", ""); !bits.empty() && !steps_resume) {
+    if (input_mapped || !synth_set(opts, "clock.parent_bits", "").empty() || !synth_set(opts, "clock.bypass_regs", "").empty()
+        || !synth_set(opts, "clock.data_input", "").empty()) {
+      throw Lhd_error{"usage", "synth.clock.bypass_bits requires unmapped logic without other clock edits", ""};
+    }
+    bypass_library = std::make_unique<hhds::GraphLibrary>();
+    const std::vector<std::string_view> names = absl::StrSplit(bits, ',');
+    auto trial = livehd::synth::Clock_source::bypass_bits(*bypass_library, *top_g, names, var.graphs.size() > 1);
+    if (!trial) {
+      throw Lhd_error{"unsupported", "synth.clock.bypass_bits needs distinct independently gated bits", "use compile.clock.optional_gates=bits"};
+    }
+    var.graphs.assign(1, trial);
+    res.recipe_steps.emplace_back("synth.clock.bypass_bits=" + bits);
+  }
   if (const auto regs = synth_set(opts, "clock.bypass_regs", ""); !regs.empty() && !steps_resume) {
     if (input_mapped || !synth_set(opts, "clock.parent_bits", "").empty()) {
       throw Lhd_error{"usage", "synth.clock.bypass_regs requires unmapped logic without synth.clock.parent_bits", ""};

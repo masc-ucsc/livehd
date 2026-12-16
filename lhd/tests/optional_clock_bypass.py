@@ -141,3 +141,34 @@ for instance in instances:
 assert run("split_replay", "--run-only", "--restart-cycle", "35", probes=data + keys, inputs=(split,)) == split_rows
 run("split_mismatch", "--run-only", "--set", "compile.clock.optional_gates=keep", inputs=(split,),
     error="cannot change the optional clock mode")
+
+# A payload with a common P can split all the way down to individual
+# lanes. Verify the state after each edge and the output at the next settle.
+bits = ["--set", "compile.clock.optional_gates=bits"]
+outputs = ["dut.q", "dut.other", "dut.valid"]
+run("bits_setup", "--setup-only", *random_mode, *bits, inputs=(split,), probes=outputs)
+keys = streams()
+assert len(set(keys)) == 32, keys
+lanes = {instance: [f"dut.{instance}.{reg}[{i}]" for reg in ("lo", "hi") for i in range(8)] for instance in instances}
+probes = outputs + keys + lanes["left"] + lanes["right"]
+rows = run("bits_run", "--run-only", *bits, *random_mode, inputs=(split,), probes=probes)
+for instance, output in zip(instances, outputs[:2]):
+    mixed = False
+    before = 0
+    for i, row in enumerate(rows):
+        assert row[output] == before
+        assert row["dut.valid"] == (expected[i - 1][0] if i else 0)
+        after = sum(row[name] << bit for bit, name in enumerate(lanes[instance]))
+        valid, q = expected[i]
+        if valid or i in (0, 32):
+            assert after == (q * 257 if valid else 0), row
+        elif i % 8 in (3, 4):
+            assert after == before
+        else:
+            new = (i + 1) * 257
+            assert (before ^ after) & (new ^ after) == 0
+            mixed |= (after & 255) not in (before & 255, new & 255)
+        before = after
+    assert mixed, output
+assert run("bits_replay", "--run-only", "--restart-cycle", "35", probes=probes, inputs=(split,)) == rows
+run("bits_mismatch", "--run-only", *mode, inputs=(split,), probes=outputs, error="cannot change the optional clock mode")

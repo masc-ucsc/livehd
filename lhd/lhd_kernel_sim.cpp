@@ -459,8 +459,8 @@ void sim_command(Options& opts, Result& res) {
   // inherits setup unless it explicitly asks for an incompatible choice.
   if (run_only && (random_bypass || optional_gates)) {
     const auto saved = manifest_get(simdir, "optional_gates").value_or("\"off\"");
-    const bool random = saved == "\"random\"" || saved == "\"random_split\"";
-    const auto mode = random ? (saved == "\"random\"" ? "\"keep\"" : "\"split\"") : saved;
+    const auto mode = saved == "\"random\"" ? "\"keep\"" : saved == "\"random_split\"" ? "\"split\"" : saved == "\"random_bits\"" ? "\"bits\"" : saved;
+    const bool random = mode != saved;
     if ((random_bypass && *random_bypass != random) || (optional_gates && mode != std::format("\"{}\"", *optional_gates))) {
       throw Lhd_error{"usage", "--run-only cannot change the optional clock mode", "rerun setup with the requested clock options"};
     }
@@ -468,8 +468,9 @@ void sim_command(Options& opts, Result& res) {
   if (!run_only && random_bypass.value_or(false)) {
     if (!optional_gates) {
       opts.sets.emplace_back("compile.clock.optional_gates", "keep");
-    } else if (*optional_gates != "keep" && *optional_gates != "split") {
-      throw Lhd_error{"usage", "sim.clock.random_bypass needs the optional gate predicates", "omit compile.clock.optional_gates or set it to keep or split"};
+    } else if (*optional_gates != "keep" && *optional_gates != "split" && *optional_gates != "bits") {
+      throw Lhd_error{"usage", "sim.clock.random_bypass needs the optional gate predicates",
+                      "omit compile.clock.optional_gates or set it to keep, split or bits"};
     }
   }
   // Incremental PGO: sim.tune.profile=on applies only when there is a place to keep the profile (--workdir; a temp
@@ -696,7 +697,7 @@ void sim_command(Options& opts, Result& res) {
     }
     test_count = elaborated_tests.size();
     record_invocation(opts, "sim", simroot, simdir);
-    const auto random_mode = optional_gates == "split" ? "random_split" : "random";
+    const auto random_mode = optional_gates == "bits" ? "random_bits" : optional_gates == "split" ? "random_split" : "random";
     manifest_put(simdir, "optional_gates", std::format("\"{}\"", random_bypass.value_or(false) ? random_mode : optional_gates.value_or("off")));
     res.recipe_steps.push_back(std::format("sim setup: {} test(s) in {}", test_count, simdir));
     setup_outcome.reset();  // the setup passed: clear the marker now, before any test outcome

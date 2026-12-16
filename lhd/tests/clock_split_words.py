@@ -73,15 +73,17 @@ def run(label, after, *args, limit=8):
     return folder, report, trials
 
 
-def check_loads(folder, trial):
+def check_loads(folder, trial, *, single=True):
     audit = read(folder / "route/clock_audit.json")
     (design,) = read(folder / "timing.json")["designs"]
     clocks = trial["clock_drivers"]
     gates = trial["gate_members"]
     nets = driver["routed_nets"](folder, {b: b + ":CLK" for b in clocks}, clocks, audit)
     assert set(driver["control_loads"](nets, design, clocks, gates, "advance")) == gates.keys()
-    (guarded,) = driver["control_loads"](nets, design, clocks, gates, "valid_in")
-    assert set(gates[guarded]) == clocks.keys() - set(trial["bypass_bits"])
+    guarded = driver["control_loads"](nets, design, clocks, gates, "valid_in")
+    if single:
+        assert len(guarded) == 1
+    assert {bit for pin in guarded for bit in gates[pin]} == clocks.keys() - set(trial["bypass_bits"])
 
 
 flat = """pub mod top(advance:Bool, clk:Clock, d0:U16, d1:U16, rst:Reset, valid_in:Bool) -> (q0:U16@[], q1:U16@[]) {
@@ -149,3 +151,40 @@ pub mod top(advance:Bool, clk:Clock, d0:U12, d1:U12, rst:Reset, valid_in:Bool) -
 folder, report, trials = run("pair", "false", "--split-optional")
 assert "word" not in trials and len(trials["local"]["bypass_bits"]) == 12
 check_loads(folder / "local", trials["local"])
+
+# A proposed subset of one instance needs a free choice per scalar
+# register, even when the word and group choices were already proved.
+for label, size in (("pair", 12), ("flat", 16)):
+    if label == "flat":
+        source.write_text(flat)
+    folder, report, trials = run(label, "false", "--split-bits")
+    proof = read(folder / "bits_choices.json")
+    driver["full_proof"](proof)
+    assert any(f"free_bypass:{size * 2} " in step for step in proof["recipe"])
+    assert report["far_bits"]["proof"] == "proven-full"
+    lanes = trials["bits"]
+    assert len(lanes["bypass_bits"]) == size // 2
+    assert set(lanes["bypass_bits"]) < {f"{report['far_bits']['register']}[{i}]" for i in range(size)}
+    check_loads(folder / "bits", lanes, single=False)
+
+# Giving PCRS more room to balance the siblings can let a half word
+# outperform the word. Recheck every alternative under the same bound.
+folder, report, trials = run("both", "false", "--split-optional", "--split-bits",
+                             "--set", "synth.clock.tree.skew_period_fraction=0.07")
+assert report["selected"] == "bits"
+assert trials["bits"]["setup_ps"] > trials["word"]["setup_ps"] > trials["keep"]["setup_ps"]
+assert trials["bits"]["hold_ps"] >= report["hold_ps"]
+assert trials["bypass"]["reject"] == ["hold"] and trials["ungated"]["reject"] == ["arrival"]
+check_loads(folder / "bits", trials["bits"], single=False)
+
+# Do not accept a name-based request to splice a coupled clock, an
+# invalid lane or a repeated entry. No proof from the previous run applies.
+cmd = read(folder / "bits/synth.argv.json")
+idx = next(i for i, arg in enumerate(cmd) if arg.startswith("synth.clock.bypass_bits="))
+for mode, names in (("split", "payload0[1]"), ("bits", "payload1[16]"), ("bits", "payload0[0],payload0[0]")):
+    args = [arg.replace("optional_gates=bits", "optional_gates=" + mode) for arg in cmd]
+    args[idx] = "synth.clock.bypass_bits=" + names
+    args[args.index("--workdir") + 1] = str(root / "invalid")
+    args[args.index("--result-json") + 1] = str(root / "invalid.json")
+    proc = subprocess.run(args, cwd=root, capture_output=True, text=True, check=False)
+    assert proc.returncode and "distinct independently gated bits" in read(root / "invalid.json")["error"]["message"]

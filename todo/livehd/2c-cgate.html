@@ -1371,8 +1371,8 @@ See <code>repros/2c-cgate/split_words/README.md</code>, <code>tight1/data.csv</c
 and <code>sweep1/data.csv</code>. Pin tracing verified both control roles across 600
 flop bits on all 25 selective trials. All 14 focused tests passed. The full optimized
 regression passed all 4,547 tests in 284 s with 4,289 executed
-(<code>repros/2c-cgate/all41.log</code>). General region correspondence and arbitrary per-bit
-choices within one register remain outside this trial.</p>
+(<code>repros/2c-cgate/all41.log</code>). General region correspondence remains open. See the later
+<a href="#split-bits">independent bit trials</a> for splitting within a word.</p>
 
 <p><strong>Hold check after preview.</strong> If the provisional choice of a split word
 wins after routing, the search can now try one faster forecast whose only risk was hold.
@@ -1484,6 +1484,88 @@ See <code>repros/2c-cgate/fill/hoist/xs/README.md</code>.</p>
 Both Mini16 runs exhausted the budget on DecodeUnitComp, DecodeStage and
 CtrlBlock. The generated Mini16 files remain in scratch. The stricter signed
 literal check stays deferred.</p>
+
+<h3 id="split-bits">A, F and G — Independent decisions inside a word, 2026-12-16</h3>
+<p><code>compile.clock.optional_gates=bits</code> splits a translated unsigned
+word of up to 1,024 bits into independent optional gates. It uses the same
+<a href="../../graph/register_lanes.cpp">lane extraction and Q reassembly</a>
+as the synthesis state sweep, here retaining every lane. Signed and
+unsupported words keep one choice. Saved gates keep their grouping.
+The simulator and whole-design induction both see the new grouping.
+Two instances of two 8-bit words produced 32 random streams with exact
+checkpoint replay. The <a href="../../lhd/tests/optional_clock_proof.py">free
+choice check</a> proved the original design with all 32 decisions. It
+also found a counterexample on an XOR of two bits loaded with the same
+value. One shared choice had hidden this error through the bounded window.</p>
+<p><code>lhd synth clock-fallback --split-bits</code> tests a noncontiguous
+subset after proving independent choices against the original. Both halves
+must meet the gate minimum. It ranks the bits in a word by Manhattan
+distance from the limiting gate and tries bypassing the farthest half.
+<code>synth.clock.bypass_bits</code> selects the individual names on a
+private copy. Siblings within a word may share a retained clock only
+with the same parent, E and P. Required clock and data enables survive.
+The <a href="../../lhd/tests/clock_split_words.py">routed regression</a>
+checks both control functions against actual sinks, including a named
+child, and rejects repeated, missing and coupled choices.</p>
+<p>With a 5% arrival limit, 16 searches on 8-, 12- and 16-bit pairs
+covered both clock construction orders and four pre-route rankings.
+Three of 12 routed bit alternatives qualified and none won. Four more
+searches used 7% for every alternative and compared whole words with
+subsets. The table shows early clock construction at 3 ns, two 16-bit
+words, 10 ps hold reserve and 210 ps maximum arrival shift.</p>
+<table>
+<thead><tr><th>Trial</th><th>Setup / hold slack (ps)</th><th>Shift (ps)</th>
+<th>Area (µm²)</th><th>Active edges / 2,048</th><th>Estimated fF/cycle</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Keep</td><td>390.02 / 38.72</td><td>0</td><td>1,063.52</td><td>832</td><td>308.32</td><td>Reference</td></tr>
+<tr><td>Bypass one word</td><td>452.79 / 10.10</td><td>54.28</td><td>1,009.72</td><td>1,216</td><td>367.55</td><td>Qualified</td></tr>
+<tr><td>Bypass eight bits</td><td>489.88 / 91.07</td><td>138.31</td><td>980.94</td><td>1,024</td><td>345.24</td><td>Selected</td></tr>
+<tr><td>Bypass both</td><td>1,660.15 / 9.10</td><td>37.81</td><td>1,014.72</td><td>1,600</td><td>436.33</td><td>Hold reserve</td></tr>
+<tr><td>Ungated</td><td>1,877.60 / 347.15</td><td>267.34</td><td>1,406.35</td><td>2,048</td><td>578.93</td><td>Arrival limit</td></tr>
+</tbody></table>
+<p>All 84 routes passed unbounded sequential proof with no trust,
+independent DEF verification and the matched 64-cycle activity check.
+Both warm repeats matched the cold selections and physical hashes.
+The five-pass comparison above cost 2.67 s elapsed, 3.12 s CPU and
+127.6 MiB peak child RSS cold. The second warm run took 0.92 s.
+Changing one bypassed lane invalidated physical and proof reuse.
+Reverting recovered the proof and placed again. The new DEF differed
+from a fresh placement. Removing only the previous floorplan cache
+from a scratch copy recovered the cold hash. Repeating the same edit
+history reproduced every hash. Inverting the one-bit validity predicate
+also invalidated both results. Two warm runs repeated the new choice,
+full optional bypass with 11.4 ps hold. See <code>repros/2c-cgate/split_bits/README.md</code>,
+<code>tight1/</code>, <code>both1/</code>, <code>edit4.log</code>,
+<code>history1.log</code> and <code>enable1.log</code>. The 7% case is a separate sweep. Arrival
+limits also affect tree construction. Defaults are unchanged.</p>
+<p>The optimized <code>bazel test -c opt --config=all //...</code> run
+passed all 4,548 tests in 442.5 s, with 4,452 executed and 96 cached.
+The formal budget mining test took 37.6 s. See <code>repros/2c-cgate/all46.log</code>.</p>
+
+<h3 id="region-proof">Generated XiangShan hierarchies, 2026-12-16</h3>
+<p>Full checks with module specialization disabled on both sides
+proved Region_2 against all 266 RTL definitions and 267 previous-source
+definitions. The 15 regenerated children of Region matched its standalone
+generation. After the children were installed the full Region passed
+614 RTL and 619 previous-source comparisons. No trusted definitions.
+The four local <code>lhdsuite</code> commits <code>7e32732</code>,
+<code>f9e47d5</code>, <code>d997acd</code> and <code>a40b6e2</code>
+install 150 generated files and 2,225 additional typed fills, including
+five supporting hierarchies. At that point 55 Backend files still had
+older all-unknown patterns. With a system memory guard and a 16 GiB
+process limit, Rob regenerated all 14 units. Its 98,966 changed fills
+matched the previous Pyrope structurally across 12 definitions.
+The independent RTL comparison stopped at 10/12 with 6 GiB and 12 GiB
+solver limits. Rob and RenameBuffer remain unproved. The whole Rob tree
+stays in scratch. See <code>repros/2c-cgate/fill/hoist/xs/README.md</code>.</p>
+<p>Local suite commit <code>21c508b</code> adds 1,377 typed fills in
+20 generated files from 14 control hierarchies. All 26 RTL and 26
+previous-source checks passed without bounds or trust. This includes
+six independently proved descendants of Rob. Of 1,088 Backend files,
+35 still contain older unknown patterns. Four Rob files account for
+98,860 of the remaining 103,092 literals. The isolated
+<code>dt_352x1</code> proof passed, but generation changed read ports
+from Clock to U1. Regenerate it in the parent context before installing.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

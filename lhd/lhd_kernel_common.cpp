@@ -2128,8 +2128,8 @@ void check_known_set_passes(const Options& opts) {
         }
       }
     }
-    if (pass == "compile.clock" && flag == "optional_gates" && value != "off" && value != "keep" && value != "bypass" && value != "split") {
-      throw Lhd_error{"usage", std::format("--set/--config compile.clock.optional_gates expects off|keep|bypass|split, got '{}'", value), ""};
+    if (pass == "compile.clock" && flag == "optional_gates" && value != "off" && value != "keep" && value != "bypass" && value != "split" && value != "bits") {
+      throw Lhd_error{"usage", std::format("--set/--config compile.clock.optional_gates expects off|keep|bypass|split|bits, got '{}'", value), ""};
     }
     if (pass == "compile.aegraph" && flag == "cost") {
       if (value != "synth" && value != "sim" && value != "auto") {

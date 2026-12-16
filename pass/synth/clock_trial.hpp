@@ -55,6 +55,11 @@ public:
   // changing the other calls of a shared definition.
   [[nodiscard]] static std::shared_ptr<hhds::Graph> bypass_occurrence(hhds::GraphLibrary& library, hhds::Graph& graph,
                                                                       std::span<const std::string_view> registers);
+  // Resolve independent scalar gates on the private copy of a bit-split
+  // implementation. Only the named lanes drop P. Remaining siblings with
+  // identical clocks and controls may share a physical gate.
+  [[nodiscard]] static std::shared_ptr<hhds::Graph> bypass_bits(hhds::GraphLibrary& library, hhds::Graph& graph, std::span<const std::string_view> bits,
+                                                                bool hierarchical);
   [[nodiscard]] const Source_state_table& states() const { return table; }
   [[nodiscard]] const Clock_occurrence& occurrence(uint32_t source) const { return occurrences.at(source); }
   // Select bits after factoring. A mixed word splits only when the entire

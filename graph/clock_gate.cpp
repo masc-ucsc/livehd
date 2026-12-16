@@ -15,6 +15,7 @@
 #include "attr_carry.hpp"
 #include "diag.hpp"
 #include "node_util.hpp"
+#include "register_lanes.hpp"
 
 namespace livehd::clock_gate {
 
@@ -752,6 +753,7 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
   }
   std::vector<Node> flops;
   std::vector<Node> bypass;
+  std::vector<Node> split_words;
   for (auto node : graph.body().nodes()) {
     if (gu::type_op_of(node) == Ntype_op::Flop) {
       flops.push_back(node);
@@ -913,7 +915,7 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
     }
     Pin selected;
     bool created = true;
-    if (mode == Fill_mode::Split) {
+    if (mode == Fill_mode::Split || mode == Fill_mode::Bits) {
       selected = build.gate(root, required, optional);
     } else {
       const auto key = std::pair{reg->clk.get_class_index(), optional.get_class_index()};
@@ -936,7 +938,45 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
     }
     ++kept;
     groups += created;
-    decision("keep", mode == Fill_mode::Split ? "split" : created ? "new" : "shared", selected);
+    if (mode == Fill_mode::Bits && width > 1) {
+      split_words.push_back(flop);
+    } else {
+      decision("keep", mode == Fill_mode::Split || mode == Fill_mode::Bits ? "split" : created ? "new" : "shared", selected);
+    }
+  }
+  // Finish using the builder's cached data cones before replacing any Q.
+  // A word may be read by its own guard or another word's guard.
+  for (auto flop : split_words) {
+    const auto name = gu::wire_name(flop.get_driver_pin(0));
+    const auto output = gu::get_driver_of_sink_name(flop, "clock_pin");
+    const auto gate = output.get_master_node();
+    const auto lanes = gu::split_register_bits(graph, flop);
+    if (lanes.empty()) {
+      diag::outcome("pass.enableopt", "optional-clock-decision", "progress")
+          .at(gu::source_span_of(gate))
+          .msg("module={} register={} action=keep reason=unsplit-word gate={}", graph.get_name(), name, gate.get_debug_nid())
+          .emit();
+      continue;
+    }
+    const auto root = gu::get_driver_of_sink_name(gate, "clk_ref");
+    const auto required = gu::get_driver_of_sink_name(gate, "en");
+    const auto optional = gu::get_driver_of_sink_name(gate, "clock_gate_optional_enable");
+    for (size_t bit = 0; bit < lanes.size(); ++bit) {
+      auto branch = output;
+      if (bit) {
+        branch = build.gate(root, required, optional);
+        gu::carry_srcid(gate, branch.get_master_node());
+        auto sink = gu::setup_sink_by_name(lanes[bit].get_master_node(), "clock_pin");
+        sink.del_sink(output);
+        branch.connect_sink(sink);
+        ++groups;
+      }
+      diag::outcome("pass.enableopt", "optional-clock-decision", "progress")
+          .at(gu::source_span_of(gate))
+          .msg("module={} register={} bits=1 action=keep reason=split-bit gate={}", graph.get_name(), gu::wire_name(lanes[bit]),
+               branch.get_master_node().get_debug_nid())
+          .emit();
+    }
   }
   if (kept || bypassed || unmatched || !bypass.empty()) {
     diag::outcome("pass.enableopt", "optional-clock-decision", "progress")
