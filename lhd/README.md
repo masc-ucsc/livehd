@@ -350,7 +350,7 @@ Use the fallback search for the independent-choice and mapped proofs.
 
 For a separate parent-clock trial, pass
 `--set 'synth.clock.parent_bits=payload[0],payload[3]'` to `lhd synth`.
-Select distinct physical bits from named positive-edge registers served
+Select distinct physical bits from positive-edge registers served
 by one inferred gate. Leave at least `synth.clock.gate_min_bits` sinks
 on that gate. Selecting the same sink through two aliases is an error.
 Use an unmapped design with input clocks, a library ICG and one level of inference. In a
@@ -398,6 +398,21 @@ width and the other source identities in `aliases`. Each alias shares
 the row's stage, bit and clock choice. The fallback checks that the
 same group covers every lane and counts the physical sink once.
 Use `synth.merge_registers=false` for a direct trial with separate words.
+
+For an unnamed register the trial uses the original definition’s
+generated name, for example `left.flop_16[0]`. Its source row carries
+`anonymous=true`. The number identifies a node in that source graph
+only. Resolve it again after recompiling. The call path distinguishes
+two occurrences with the same local node number.
+
+For a direct control comparison use `--set synth.clock.source_names=true`
+on the gated and ungated designs. For mapped LEC use the original and
+mapped `lg:` inputs, `--lib lg:models`, `--set formal.effort=proof` and
+`--set formal.lec.synth_flop_names=true`. The latter preserves generated
+names of reference registers with a reset and known initialization
+before inlining. The solver still has to prove the state correspondence.
+Both options default off. The clock fallback search sets them for its
+mapped comparisons and rejects bounded results.
 
 The search requires one D pin per clocked flop, at most one non-inverting
 gate on each clock path, one variable enable per gate and matched register

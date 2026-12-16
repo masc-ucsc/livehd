@@ -27,6 +27,7 @@ struct Clock_bit {
 struct Clock_occurrence {
   std::string definition, scope;
   uint64_t node;
+  bool anonymous = false;
 };
 
 class Clock_source;
@@ -52,6 +53,9 @@ public:
   using Restore = std::function<bool(const Source_state&, const Factored_enable&, uint32_t bit)>;
   static std::shared_ptr<const Clock_source> capture(const hhds::Graph& graph);
   static std::shared_ptr<const Clock_source> capture_hierarchy(hhds::Graph& graph);
+  // Keep the same binding in a reference trial without changing hierarchy
+  // or inferring gates. Only copy a design with anonymous registers.
+  [[nodiscard]] static std::optional<size_t> name_anonymous(hhds::GraphLibrary& library, std::span<std::shared_ptr<hhds::Graph>> definitions);
   // A private occurrence copy can remove P from a complete group without
   // changing the other calls of a shared definition.
   [[nodiscard]] static std::shared_ptr<hhds::Graph> bypass_occurrence(hhds::GraphLibrary& library, hhds::Graph& graph,

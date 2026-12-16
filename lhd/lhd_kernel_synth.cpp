@@ -4580,8 +4580,8 @@ std::string clock_sources_json(const livehd::synth::Clock_trial& trial) {
   const auto identity = [&](uint32_t index) {
     const auto& source = trial.origin->states().sources.at(index);
     const auto& origin = trial.origin->occurrence(index);
-    return std::format(R"("definition":"{}","scope":"{}","node":{},"register":"{}")", json_escape_min(origin.definition), json_escape_min(origin.scope),
-                       origin.node, json_escape_min(source.name));
+    return std::format(R"("definition":"{}","scope":"{}","node":{},"register":"{}"{})", json_escape_min(origin.definition), json_escape_min(origin.scope),
+                       origin.node, json_escape_min(source.name), origin.anonymous ? R"(,"anonymous":true)" : "");
   };
   for (const auto& bit : trial.bits) {
     const auto& control = trial.controls.at(bit.control);
@@ -5819,6 +5819,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       } else if (!bits.empty()) {
         throw Lhd_error{"usage", "synth.clock.parent_bits requires unmapped logic, one level of clock gating and a Liberty ICG", ""};
+      }
+    }
+    if (!input_mapped && !clock_trial && !bypass_library && truthy(synth_set(opts, "clock.source_names", "false"))) {
+      bypass_library = std::make_unique<hhds::GraphLibrary>();
+      const auto named = livehd::synth::Clock_source::name_anonymous(*bypass_library, var.graphs);
+      if (!named) {
+        throw Lhd_error{"unsupported", "cannot preserve unnamed source registers on the synthesis copy", ""};
+      }
+      if (*named) {
+        res.recipe_steps.emplace_back(std::format("synth.clock.source_names:{}", *named));
       }
     }
   }

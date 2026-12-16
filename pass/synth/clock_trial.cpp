@@ -15,18 +15,35 @@
 namespace livehd::synth {
 namespace gu = graph_util;
 
+namespace {
+// A fallback wire name includes a graph-local node number. Freeze the
+// definition's number on the private Q before flattening, lane splitting
+// or region extraction can assign a different one. Never rename the input.
+bool anonymous_flop(const hhds::Node_class& node) { return gu::node_name_of(node).empty() && gu::pin_name_of(node.get_driver_pin(0)).empty(); }
+}  // namespace
+
 std::shared_ptr<const Clock_source> Clock_source::capture(const hhds::Graph& graph) {
   auto result = std::shared_ptr<Clock_source>(new Clock_source);
   result->root = copy_with_callees(result->library, graph);
   if (!result->root) {
     return {};
   }
+  absl::flat_hash_set<uint64_t> anonymous;
+  for (auto node : result->root->body().nodes()) {
+    if (gu::type_op_of(node) == Ntype_op::Flop && anonymous_flop(node)) {
+      const auto q = node.get_driver_pin(0);
+      if (!q.is_invalid()) {
+        gu::set_pin_name(q, gu::wire_name(q));
+        anonymous.insert(node.get_debug_nid());
+      }
+    }
+  }
   result->table = inspect_source_state(*result->root);
   if (result->table.scope != State_scope::logic) {
     return {};
   }
   for (const auto& state : result->table.sources) {
-    result->occurrences.push_back({result->table.source_graph, {}, state.node});
+    result->occurrences.push_back({result->table.source_graph, {}, state.node, anonymous.contains(state.node)});
   }
   return result;
 }
@@ -39,15 +56,22 @@ std::shared_ptr<hhds::Graph> copy_banks(hhds::GraphLibrary& library, hhds::Graph
   if (!root) {
     return {};
   }
-  table = inspect_source_state(*root);
   // The optional trial can retain a Clock_cell. The parent trial captures
   // all state and refuses any pre-existing clock network.
   absl::flat_hash_map<uint64_t, const partition::Flat_origin*> flops;
   for (const auto& [clone, origin] : origins) {
     if (gu::type_op_of(clone) == Ntype_op::Flop) {
+      if (anonymous_flop(origin.src_node)) {
+        const auto local = gu::wire_name(origin.src_node.get_driver_pin(0));
+        if (local.empty() || clone.get_driver_pin(0).is_invalid()) {
+          return {};
+        }
+        gu::set_pin_name(clone.get_driver_pin(0), std::string(origin.occurrence_prefix()) + local);
+      }
       flops.emplace(clone.get_debug_nid(), &origin);
     }
   }
+  table = inspect_source_state(*root);
   absl::flat_hash_set<std::string> names;
   for (const auto& state : table.sources) {
     if (!occurrences && state.role == State_role::icg) {
@@ -64,7 +88,7 @@ std::shared_ptr<hhds::Graph> copy_banks(hhds::GraphLibrary& library, hhds::Graph
       return {};
     }
     if (occurrences) {
-      occurrences->push_back({std::string(node.get_graph()->get_name()), std::string(source.occurrence_prefix()), node.get_debug_nid()});
+      occurrences->push_back({std::string(node.get_graph()->get_name()), std::string(source.occurrence_prefix()), node.get_debug_nid(), anonymous_flop(node)});
     }
   }
   return root;
@@ -75,6 +99,43 @@ std::shared_ptr<const Clock_source> Clock_source::capture_hierarchy(hhds::Graph&
   auto result = std::shared_ptr<Clock_source>(new Clock_source);
   result->root = copy_banks(result->library, graph, result->table, &result->occurrences);
   return result->root ? result : nullptr;
+}
+
+std::optional<size_t> Clock_source::name_anonymous(hhds::GraphLibrary& library, std::span<std::shared_ptr<hhds::Graph>> definitions) {
+  size_t count = 0;
+  for (const auto& graph : definitions) {
+    if (graph) {
+      for (auto node : graph->body().nodes()) {
+        count += gu::type_op_of(node) == Ntype_op::Flop && anonymous_flop(node);
+      }
+    }
+  }
+  if (!count) {
+    return 0;
+  }
+  for (auto& graph : definitions) {
+    if (!graph) {
+      continue;
+    }
+    const auto io = library.find_io(graph->get_name());
+    auto copy = io ? io->get_graph() : copy_with_callees(library, *graph);
+    if (!copy) {
+      return {};
+    }
+    for (auto node : copy->body().nodes()) {
+      if (gu::type_op_of(node) == Ntype_op::Flop && anonymous_flop(node)) {
+        const auto q = node.get_driver_pin(0);
+        if (q.is_invalid()) {
+          return {};
+        }
+        const auto name = gu::wire_name(q);
+        node.set_name(name);
+        gu::set_pin_name(q, name);
+      }
+    }
+    graph = std::move(copy);
+  }
+  return count;
 }
 
 std::shared_ptr<hhds::Graph> Clock_source::bypass_occurrence(hhds::GraphLibrary& library, hhds::Graph& graph, std::span<const std::string_view> registers) {

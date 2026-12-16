@@ -5755,6 +5755,7 @@ void lec_command(Options& opts, Result& res) {
   // runs first, followed by the independent lgcheck oracle.
   const auto label = formal_labels(opts);
   const bool free_bypass = setting_enabled(label("free_bypass", "false"));
+  const bool synth_flop_names = setting_enabled(label("synth_flop_names", "false"));
   // ONE loud watchdog per process (owner rule 2026-12-02): a livelock guard that FAILS the run naming the
   // stage and the work counters; it never decides a verdict.
   livehd::Work_watchdog::arm("formal.watchdog_s", std::atoll(label("watchdog_s", "86400").c_str()));
@@ -5780,13 +5781,19 @@ void lec_command(Options& opts, Result& res) {
     throw Lhd_error{"usage", error.what(), "choose quick-check, test, long-check, verify, or proof"};
   }
   if (!effort_explicit
-      && (free_bypass || requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc")
+      && (free_bypass || synth_flop_names || requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc")
           || formal_boolean(label("cross", "false")) || label("phase", "after_reset") != "after_reset")) {
     effort = livehd::lec::Effort::Legacy;
   }
   const bool sampled_effort = livehd::lec::is_sampled(effort);
   if (free_bypass && (sampled_effort || yosys_comparison || formal_boolean(label("cross", "false")))) {
     throw Lhd_error{"usage", "formal.lec.free_bypass requires native proof preparation", "use formal.effort=proof without external cross-checking"};
+  }
+  if (synth_flop_names
+      && (sampled_effort || yosys_comparison || formal_boolean(label("cross", "false")) || opts.ref_kind != "lg" || opts.impl_kind != "lg" || opts.libs.empty()
+          || label("phase", "after_reset") != "after_reset")) {
+    throw Lhd_error{"usage", "formal.lec.synth_flop_names requires a native mapped graph comparison after reset",
+                    "use lg: inputs with --lib and formal.effort=proof"};
   }
   if (sampled_effort && (requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc"))) {
     throw Lhd_error{"usage", "sampled effort presets require cvc5 and engine=auto or bmc", "use formal.effort=verify for proof engines"};
@@ -5829,15 +5836,15 @@ void lec_command(Options& opts, Result& res) {
   load_side_graphs(opts, res, opts.ref_kind, opts.ref_path, "ref", ref_var);
   load_side_graphs(opts, res, opts.impl_kind, opts.impl_path, "impl", impl_var);
   // The singleton hands both sides the same bodies for --ref lg:X --impl
-  // lg:X. The reference needs its X arms back and only the implementation
-  // gets the choice inputs. Keep the two rewrites strictly independent.
-  if (free_bypass && opts.ref_kind == "lg" && opts.impl_kind == "lg" && fs::equivalent(opts.ref_path, opts.impl_path)) {
+  // lg:X. Only the reference gets the source names or restored X arms and
+  // only the implementation gets choice inputs. Keep the sides independent.
+  if ((free_bypass || synth_flop_names) && opts.ref_kind == "lg" && opts.impl_kind == "lg" && fs::equivalent(opts.ref_path, opts.impl_path)) {
     private_impl = std::make_unique<hhds::GraphLibrary>();
     for (auto& graph : impl_var.graphs) {
       const auto existing = private_impl->find_io(graph->get_name());
       auto copy = existing ? existing->get_graph() : livehd::copy_with_callees(*private_impl, *graph);
       if (!copy) {
-        throw Lhd_error{"config", std::format("cannot copy '{}' for optional clock proof", graph->get_name()), ""};
+        throw Lhd_error{"config", std::format("cannot copy '{}' for clock proof", graph->get_name()), ""};
       }
       graph = std::move(copy);
     }
@@ -6185,6 +6192,37 @@ void lec_command(Options& opts, Result& res) {
   auto library = load_sub_lib(opts, "lec", "the cell-model library, e.g. --lib lg:models");
   auto& sub_lib = library.graphs;
   const auto* sub_lib_ptr = sub_lib.empty() ? nullptr : &sub_lib;
+
+  // Synthesis materializes the definition-local fallback name on anonymous
+  // Qs. Preserve it before the inliner changes node numbers and prefixes
+  // the occurrence path. A name is only a correspondence hypothesis. The
+  // solver still checks the reset base, the next state and every output.
+  if (synth_flop_names) {
+    namespace gu = livehd::graph_util;
+    size_t named = 0;
+    for (const auto& graph : ref_var.graphs) {
+      if (!graph || sub_lib.contains(graph->get_gid())) {
+        continue;
+      }
+      if (prep_budget_spent("before preserving synthesized flop names")) {
+        return;
+      }
+      for (auto node : graph->body().nodes()) {
+        if (gu::type_op_of(node) != Ntype_op::Flop || !gu::node_name_of(node).empty()) {
+          continue;
+        }
+        const auto q = node.get_driver_pin(0);
+        const auto initial = gu::get_driver_of_sink_name(node, "initial");
+        if (q.is_invalid() || !gu::pin_name_of(q).empty() || gu::get_driver_of_sink_name(node, "reset_pin").is_invalid() || initial.is_invalid()
+            || !initial.is_const() || gu::const_of(initial).has_unknowns()) {
+          continue;
+        }
+        node.set_name(gu::wire_name(q));
+        ++named;
+      }
+    }
+    res.recipe_steps.emplace_back(std::format("pass.lec synth_flop_names:{}", named));
+  }
 
   // ── EDGE NORMALIZATION, MITER-WIDE ───────────────────────────
   // The trigger is evaluated over the MITER, not per side. This is the single

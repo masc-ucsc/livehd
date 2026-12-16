@@ -314,6 +314,37 @@ TEST(ClockGate, RestoreMergedPipelineFromOriginalTransition) {
   }
 }
 
+TEST(ClockGate, AnonymousNamesBelongToTheCapturedDefinition) {
+  Fixture ref;
+  auto reg = ref.reg(ref.in("a"), ref.in("clk"), true);
+  reg.attr(hhds::attrs::name).del();
+  ref.out("q0", reg);
+  ref.tie_unused_outputs();
+  const auto q = reg.get_driver_pin(0);
+  const auto name = gu::wire_name(q);
+  const auto source = synth::Clock_source::capture(*ref.graph);
+  ASSERT_TRUE(source);
+  ASSERT_EQ(source->states().sources.size(), 1U);
+  EXPECT_TRUE(source->occurrence(0).anonymous);
+  EXPECT_EQ(source->occurrence(0).node, reg.get_debug_nid());
+  EXPECT_EQ(source->states().sources.front().name, name);
+  const auto mixed = source->build(4, [](const auto&, const auto&, uint32_t bit) { return bit < 4; });
+  ASSERT_TRUE(mixed);
+  std::set<std::string> lanes;
+  for (auto node : mixed->root->body().nodes()) {
+    if (gu::type_op_of(node) == Ntype_op::Flop) {
+      lanes.emplace(gu::pin_name_of(node.get_driver_pin(0)));
+    }
+  }
+  ASSERT_EQ(lanes.size(), 8U);
+  for (const auto& bit : mixed->bits) {
+    EXPECT_TRUE(lanes.contains(name + "[" + std::to_string(bit.bit) + "]"));
+    EXPECT_EQ(mixed->controls.at(bit.control).restored, bit.bit < 4);
+  }
+  EXPECT_FALSE(gu::has_name(reg));
+  EXPECT_TRUE(gu::pin_name_of(q).empty());
+}
+
 TEST(ClockGate, RestoreHalfBankFromOriginalTransition) {
   Fixture ref;
   auto ab = ref.bit(Ntype_op::And, {ref.in("a"), ref.in("b")});

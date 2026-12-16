@@ -164,6 +164,8 @@ void Pass_lec::setup() {
                        "lhd lec only: prove the whole design with a fresh input per implementation optional clock gate per edge. "
                        "Each input can bypass P, never E. Requires an implementation with optional clock pins.",
                        "false");
+  m.add_label_optional("synth_flop_names",
+                       "lhd lec only: preserve the source graph's generated names for unnamed reset registers before inlining a mapped comparison.", "false");
   m.add_label_optional("state_guards",
                        "optional induction hints for paired registers, as payload:guard pairs separated by commas. "
                        "Prove each payload equal when its one-bit guard is set. Guard state and every output stay exact.",
@@ -324,6 +326,10 @@ void Pass_lec::lec(Eprp_var& var) {
   const auto label = [&](std::string_view key, std::string_view fallback) { return var.get(key, fallback); };
   if (parse_bool(label("free_bypass", "false"))) {
     livehd::diag::err("pass.lec", "lec-free-bypass", "io").msg("free_bypass requires the lhd lec proof preparation step").fatal();
+    return;
+  }
+  if (parse_bool(label("synth_flop_names", "false"))) {
+    livehd::diag::err("pass.lec", "lec-synth-flop-names", "io").msg("synth_flop_names requires the lhd lec proof preparation step").fatal();
     return;
   }
   auto o = lec::parse_formal_options(label, str_tools::to_i, parse_bool);

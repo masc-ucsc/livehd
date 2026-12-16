@@ -892,12 +892,15 @@ def bind_source_bits(qor, trial):
         for origin in (row, *aliases):
             register = origin["register"]
             require(register.startswith(origin["scope"]) and row["stage"] == 0, "unresolved source occurrence")
+            anonymous = origin.get("anonymous", False)
+            if anonymous:
+                require(register == f"{origin['scope']}flop_{origin['node']}", f"wrong unnamed source occurrence at {register}")
             key = (origin["definition"], origin["scope"], origin["node"])
             identity = (key, row["stage"], row["bit"])
             require(identity not in identities, "duplicate source bit")
             identities.add(identity)
             require(names.setdefault(register, key) == key, f"ambiguous source register {register}")
-            group.append((key, register))
+            group.append((key, register, anonymous))
         width = row.get("width")
         require(bool(aliases) == (width is not None), f"incomplete merge at {name}")
         members, expected, lanes = words.setdefault(name, (group, width, set()))
@@ -1114,6 +1117,7 @@ class Search:
         self.settings = {
             "synth.mapper": "bsyn",
             "synth.clock.report": "true",
+            "synth.clock.source_names": "true",
             "synth.clock.audit": "true",
             "synth.clock.tree": "true",
             "synth.clock.tree.balance": "verified",
@@ -1521,6 +1525,8 @@ class Search:
                 result["qor"]["top"],
                 "--set",
                 "formal.effort=proof",
+                "--set",
+                "formal.lec.synth_flop_names=true",
             )
             full_proof(proof)
             trial["proof"] = proof["lec"]["verdict"]

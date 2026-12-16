@@ -19,6 +19,7 @@
 load("//tools:regression.bzl", "cc_test", "py_test", "sh_test")
 load("//tools:copt_default.bzl", "COPTS")
 load("//tools:lhd.bzl", "lhd_verilog")
+load("@rules_cc//cc:defs.bzl", "cc_binary")
 
 # The technology mappers `lhd synth --set synth.mapper=` / `lhd pass <mapper>`
 # select. Every script below asserts mapper-agnostic behavior (equivalence,
@@ -2024,6 +2025,29 @@ sh_test(
     size = "small",
     srcs = ["clock_merged.py"],
     data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+cc_binary(
+    name = "clock_unnamed_graph",
+    testonly = True,
+    srcs = ["clock_unnamed_graph.cpp"],
+    copts = COPTS,
+    deps = [
+        "//graph",
+        "@hhds//hhds:graph",
+    ],
+)
+
+sh_test(
+    name = "clock_unnamed",
+    size = "small",
+    srcs = ["clock_unnamed.py"],
+    data = [
+        ":clock_unnamed_graph",
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
         "//lhd",

@@ -76,7 +76,8 @@ equivalence for all 2,169 definitions in MixedSocTop. Unsigned
 destinations now reject <code>0sb?</code>, including resetless
 registers. Use <code>0b?</code> for a fill.
 <a href="#merged-state">Equivalent named registers</a> now share a
-physical bit decision. Retimed or unnamed state and qualification
+physical bit decision. The <a href="#unnamed-state">unnamed register check</a>
+covers repeated calls with a known synchronous reset. Retimed state and qualification
 outside the measured control forms and corners remain open. The results below
 describe individual experiments. Later reruns identify which earlier
 limitations they address.</p>
@@ -2044,6 +2045,38 @@ test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
 
+<h3 id="unnamed-state">A, F and G — One unnamed register called twice</h3>
+<p>The <a href="../../lhd/tests/clock_unnamed_graph.cpp">graph fixture</a>
+has no register name on either the node or its output. Both calls use
+node 16 of the same definition. Previously, the parent-bit trial stopped
+before mapping. The first routed version proved only six cycles because
+inlining replaced the names on the reference side. Synthesis and LEC now
+preserve the original definition-local name before expanding each call.
+The <a href="../../lhd/tests/clock_unnamed.py">regression</a> verifies
+both source occurrences, merged aliases, individual restored lanes and
+physical clocks. Changing the node number on one alias fails the audit.
+Removing the required hold on one call gives a counterexample, including
+after caching a successful proof with the same register names.</p>
+<p>The pre-RCX comparison used a 3 ns clock and separate placement
+with early and late clock trees. All ten cold runs and twenty warm repeats
+passed unbounded sequential proof and independent routed DEF checks.
+The 64-cycle traces compare both outputs after two resets, 32 writes
+and 30 required holds. The switched-load estimates exclude glitches and
+leakage. The merged row counts eight physical flops instead of sixteen.</p>
+<table><thead><tr><th>Physical implementation</th><th>Gated bits</th>
+<th>Setup, ps</th><th>Hold, ps</th><th>Edges skipped</th>
+<th>Estimated fF/cycle</th></tr></thead><tbody>
+<tr><td>Ungated</td><td>0</td><td>1,927.25–1,961.26</td><td>224.20–254.38</td><td>0 / 1,024</td><td>266.35–272.80</td></tr>
+<tr><td>Keep both</td><td>16</td><td>1,902.88–1,906.96</td><td>173.42–216.28</td><td>480 / 1,024</td><td>176.89–177.26</td></tr>
+<tr><td>Restore two bits of either call</td><td>14</td><td>1,699.41–1,893.91</td><td>15.73–159.13</td><td>420 / 1,024</td><td>178.07–181.37</td></tr>
+<tr><td>Merge and restore two bits</td><td>6</td><td>1,717.84–1,726.30</td><td>221.39–229.09</td><td>180 / 512</td><td>145.93–146.85</td></tr>
+</tbody></table>
+<p>Changing only the selected call invalidated routing and proof.
+Both warm runs reused them and reproduced the routed DEF, clock audit
+and activity. See <code>repros/2c-cgate/unnamed/README.md</code>.
+The generated labels are local to a capture. This test does not cover
+arbitrary retiming or a register with unknown initial state.</p>
+
 <h3 id="merged-state">A, F and G — Preserving source names when equal registers merge</h3>
 <p>Splitting one of two identical 16-bit registers before mapping doubled
 the physical state from 16 to 32 flops. Both designs passed LEC.
@@ -2444,8 +2477,9 @@ direct connection from the same output pin to the same port. During
 fixed placement, both placement passes use the original physical name.
 The <a href="../../lhd/tests/clock_fixed_flops.py">fixed-frame check</a>
 renames all 16 flops and separately corrupts one seed connection.
-With no direct witness the original name must match. Retimed or
-unnamed state still needs a separate correspondence proof.</p>
+With no direct witness the original name must match. See the
+<a href="#unnamed-state">separate unnamed-state proof</a> for reset
+registers that have no source name. Retiming remains open.</p>
 <p>Twenty searches covered early and late trees, two periods, free
 and fixed placement, both repair policies and four preview searches.
 All 20 retained-control trials matched standalone synthesis in routed
