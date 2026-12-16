@@ -1614,6 +1614,34 @@ in the suite and 16.1 s on an uncached focused repeat. See
 <code>repros/2c-cgate/all47.log</code> and
 <code>repros/2c-cgate/region_binding/fixed_runtime.log</code>.</p>
 
+<h3 id="ctrl-children">Generated XiangShan control children, 2026-12-16</h3>
+<p>Three further local <code>lhdsuite</code> commits install generated
+sources and matching manifest entries. Each comparison used full sequential
+proof with no trusted definitions. All source differences in this batch
+were typed fill replacements. Definition counts include reused children.</p>
+<table>
+<thead><tr><th>Commit</th><th>Standalone tops</th><th>Files</th>
+<th>New typed fills</th><th>RTL / previous Pyrope proofs</th></tr></thead>
+<tbody>
+<tr><td>6a57e45</td><td>18 control children</td><td>22</td><td>3,181</td><td>25 / 25</td></tr>
+<tr><td>7b22a07</td><td>LsqEnqCtrl</td><td>1</td><td>50</td><td>1 / 1</td></tr>
+<tr><td>890c34e</td><td>Three rename tables</td><td>3</td><td>309</td><td>6 / 6</td></tr>
+</tbody></table>
+<p>The automatic RTL proof of LsqEnqCtrl exhausted its 4 GiB allowance.
+Induction alone proved the same graphs in 65.64 s under that limit.
+Nine of 1,088 Backend files still contain older unknown literals.
+Rob, RenameBuffer and dt_352x1 account for 98,849 of the remaining
+99,552 literals. See <code>repros/2c-cgate/fill/hoist/xs/</code>,
+<code>ctrl3.review</code>, <code>ctrl4.log</code>, <code>ctrl5.review</code>
+and <code>census8.log</code>. The unsigned destination diagnostic for
+potentially negative signed literals still awaits the migration.</p>
+<p>Standalone RenameBuffer generation matched the corresponding file
+from Rob byte for byte. The previous Pyrope comparison matched all
+85,836 nodes structurally. RTL induction proved the SnapshotGenerator
+child but exhausted 6 GiB on RenameBuffer after 20.47 s. The generated
+file stays in scratch pending an independent proof. See
+<code>ctrl6/RenameBuffer/lec.log</code>.</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,
