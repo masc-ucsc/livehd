@@ -851,9 +851,9 @@ from 0.59 to 0.76 s, child CPU from 0.54 to 0.69 s and peak RSS from 115 to
 116 MiB while the regression ran.</p>
 <p>See <code>repros/2c-cgate/feedback2/README.md</code>, <code>feedback2/data.csv</code>
 and <code>feedback2_copies/data.csv</code> for traces, budgets and commands.
-The trial rebuilds the whole design and adds a planning pass. Local updates,
-equal total effort and using feedback to choose between changed predicates
-before routing remain open. See the <a href="#rc-coverage">fixed two-bank trial</a>
+The trial rebuilds the whole design and adds a planning pass. Local updates and
+equal total effort remain open. See the <a href="#plan-first">pre-route comparison
+of changed predicates</a> and the <a href="#rc-coverage">fixed two-bank trial</a>
 for feedback at fixed locations.</p>
 <p><code>bazel test -c opt --config=all //...</code> passed all 4,543 tests
 (4,172 executed and 371 cached) in 412 s including the shared build queue.
@@ -1172,6 +1172,40 @@ and <code>shared_route/run1/checked/data.csv</code> for the full matrix.
 All eleven focused targets passed. <code>bazel test -c opt --config=all //...</code>
 passed 4,545 tests in 238 s (4,177 executed and 368 cached). See
 <code>repros/2c-cgate/all34.log</code>.</p>
+
+<h3 id="plan-first">F and G — Ranking clock controls before routing</h3>
+<p>The opt-in <a href="../../lhd/README.md"><code>clock-fallback --plan-first</code> search</a>
+compares provisional PCRS trees before routing. It routes the reference and tries alternatives
+in predicted order until one meets the routed checks and improves setup or replaces a failing
+reference. <code>--feedback</code> also tries BSYN with timing from a pilot tree on each changed
+gated control. The <a href="../../lhd/tests/clock_preview.py">regression</a> catches a forecast
+that missed a hold violation. The search discarded the +133 ps setup result, recovered +114 ps
+setup and +116 ps hold without feedback, and preserved the selection when a later search failed.</p>
+<p>Six single-clock Sky130HD comparisons at the same per-pass settings selected byte-identical
+routed DEFs with and without previews. The clock audits matched after normalizing the input path.
+Slack is in ps. Edge counts are active flop edges over 64 cycles, from the routed reference
+to the selection.</p>
+<table>
+<thead><tr><th>Case</th><th>Selection</th><th>Predicted setup</th><th>Routed setup / hold</th><th>Edges</th><th>Routes</th></tr></thead>
+<tbody>
+<tr><td>8 inverted</td><td>Late term on data</td><td>96</td><td>114 / 116</td><td>208 → 400</td><td>3 → 2</td></tr>
+<tr><td>2 × 12, second late</td><td>Bypass second guard</td><td>1763</td><td>1749 / 55</td><td>660 → 912</td><td>4 → 2</td></tr>
+<tr><td>2 × 8</td><td>Parent clock</td><td>954</td><td>954 / 143</td><td>440 → 1024</td><td>4 → 2</td></tr>
+<tr><td>2 × 12, first late</td><td>Bypass first guard</td><td>1763</td><td>1744 / 54</td><td>660 → 948</td><td>4 → 2</td></tr>
+<tr><td>16 inverted</td><td>Keep</td><td>441</td><td>447 / 184</td><td>416 → 416</td><td>3 → 3</td></tr>
+<tr><td>28 fixed</td><td>Parent leaf and copies</td><td>506</td><td>514 / 11</td><td>728 → 1032</td><td>8 → 4</td></tr>
+</tbody></table>
+<p>Cold wall time over the six fell from 18.23 to 16.88 s, child CPU from 14.06 to 13.66 s.
+The second warm run rose from 7.15 to 10.25 s because previews repeat placement.
+The suite ran concurrently. The five free-placement cases kept their choices at half the
+per-pass BSYN and placement limits. Work still differed and setup shifted by up to 13.3 ps.
+Extra feedback increased cost without improving these selections.</p>
+<p>All 66 cold routes across 22 searches passed independent route readback and full sequential
+proof without trusted modules, including timing rejects. Two warm repeats reused physical and
+proof results. Changing enable polarity invalidated both. The full optimized regression passed
+4,546 tests in 246 s, 4,167 executed. See <code>repros/2c-cgate/pre_route/README.md</code>
+and <code>repros/2c-cgate/all35.log</code>. The search can stop before the best candidate.
+Local cross-region feedback, broader occurrence coverage and equal total effort remain open.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

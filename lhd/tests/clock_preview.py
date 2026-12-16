@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Rank predicted clock changes, then qualify and publish only routed implementations."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "lhd/tests")
+from sky130_fixture import seq_library
+
+root = Path(os.environ["TEST_TMPDIR"])
+compiler = Path("lhd/lhd").resolve()
+lib, lef = seq_library(root)
+tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+source = root / "fill_payload.prp"
+sdc = root / "signals.sdc"
+options = [
+    f"synth.liberty={lib}",
+    f"synth.lef={tech},{lef}",
+    f"synth.sdc={sdc}",
+    "synth.covers=false",
+    "synth.clock.gate_min_bits=4",
+    "synth.clock.tree.leaf_pull=1",
+    "synth.place.iterations=80",
+    "synth.place.grid.density=8",
+    "synth.place.pcrs.reset_pipeline=false",
+    "synth.route.hold_max_area_frac=0.80",
+]
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def run(work, winner, *args):
+    selected = work / "clock_fallback/selected"
+    previous = selected.resolve()
+    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--plan-first", "--workdir", work]
+    result = subprocess.run(
+        cmd + [item for opt in options for item in ("--set", opt)] + list(args),
+        cwd=root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == int(winner is None), result.stderr
+    path = Path(result.stdout.strip())
+    report = read(path)
+    assert report["selected"] == winner, report
+    assert selected.resolve() == (path.parent / winner if winner else previous)
+    previews = {t["mode"]: t for t in report["previews"]}
+    trials = {t["mode"]: t for t in report["trials"]}
+    assert list(trials) == report["route_order"][: len(trials)]
+    steps = [s["result"] for s in report["commands"] if s["result"].endswith("/synth.json")]
+    assert steps == [f"preview_{m}/synth.json" for m in previews] + [f"{m}/synth.json" for m in trials]
+    for name, t in previews.items():
+        folder = path.parent / ("preview_" + name)
+        q = read(folder / "synth.json")["qor"]
+        assert q["kind"] == "clock_preview" and not t["reject"] and "proof" not in t
+        assert t["frame_sha256"] == hashlib.sha256((folder / "preview.def").read_bytes()).hexdigest()
+        assert t["setup_ps"] == q["clock_audit"]["setup_wns_ps"]
+        assert t["worst_path"][-1] == q["setup_summary"]["worst_setup"]["endpoint"]
+        assert not (work / "clock_fallback/work" / folder.name / "synth/clock_preview/synth/route/routed.def").exists()
+    for name, t in trials.items():
+        assert t["proof"] == "proven-full" and not t["estimated_nets"]
+        assert (path.parent / name / "route/routed.def").is_file()
+    return previews, trials, path.parent
+
+
+source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {
+  reg payload:U8:[clock_pin=clk, reset_pin=rst] = 0
+  if advance and !valid_in { payload = d }
+  q = payload
+}
+""")
+sdc.write_text(
+    "create_clock -name clk -period 2 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.3 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 1.95 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+)
+for repeat in range(2):
+    plans, trials, folder = run(root, "short", "--feedback")
+    assert list(trials) == ["keep", "short_feedback", "short"]
+    assert not plans["short_feedback"]["risks"] and plans["short_feedback"]["setup_ps"] > plans["short"]["setup_ps"]
+    assert trials["short_feedback"]["reject"] == ["hold"] and trials["short_feedback"]["hold_ps"] < 0
+    assert trials["short"]["late_loads"] == trials["short"]["data"] and not trials["short"]["reject"]
+    assert all(t["physical_hit"] == bool(repeat) for t in trials.values())
+    ids = {k: (t["frame_sha256"], t["audit_sha256"]) for k, t in plans.items()}
+    if not repeat:
+        cold = ids
+    else:
+        assert ids == cold
+
+# Failure must leave the prior generation intact, even when every preview completed.
+plans, trials, _ = run(root, None, "--hold-ps", "2000")
+assert all("hold" in t["reject"] for t in trials.values())
+assert (root / "clock_fallback/selected").resolve() == folder / "short"
+
+source.write_text("""pub mod top(advance:Bool, clk:Clock, d0:U12, d1:U12, rst:Reset, permit0:Bool, permit1:Bool) -> (q0:U12@[], q1:U12@[]) {
+  reg payload0:U12:[clock_pin=clk, reset_pin=rst] = 0
+  if advance { payload0 = if permit0 { d0 } else { 0b? } }
+  q0 = payload0
+  reg payload1:U12:[clock_pin=clk, reset_pin=rst] = 0
+  if advance { payload1 = if permit1 { d1 } else { 0b? } }
+  q1 = payload1
+}
+""")
+sdc.write_text(
+    "create_clock -name clk -period 3 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.55 [get_ports {advance d0 d1 rst permit0}]\n"
+    "set_input_delay -clock clk 2.45 [get_ports permit1]\n"
+    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+)
+plans, trials, folder = run(root / "pair", "local", "--feedback", "--set", "synth.clock.tree.after_gr=true")
+assert list(trials) == ["keep", "local"] and {"local_feedback", "bypass", "ungated"} <= plans.keys()
+assert "arrival" in plans["ungated"]["risks"]
+assert set(trials["local"]["bypass_bits"]) == {f"payload1[{i}]" for i in range(12)}
+assert read(folder / "preview_local_feedback/synth.json")["qor"]["clock_feedback"]["controls"]

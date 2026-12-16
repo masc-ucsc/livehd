@@ -4209,8 +4209,16 @@ static void report_global_route(livehd::placement::Result& placed, const livehd:
 }
 
 void synth_command(Options& opts, Result& res) {
+  const bool preview = truthy(synth_set(opts, "clock.preview", "false"));
+  if (preview
+      && (opts.workdir.empty() || !opts.emit_dirs.empty() || std::ranges::any_of(opts.emits, [](const auto& slot) { return slot.kind != "diagnostics"; }))) {
+    throw Lhd_error{"usage", "clock preview requires a named workdir and produces no implementation outputs", "use --result-json for the prediction"};
+  }
   // Flow steps (lhd.steps, --from/--until/--only/--list-steps): the process's step records, current while the flow runs.
   const auto steps = steps_open(opts);
+  if (preview && steps) {
+    throw Lhd_error{"usage", "clock preview cannot record or resume synthesis steps", ""};
+  }
   if (steps && steps->plan().list) {
     const auto table = lhd::steps::Workdir_steps::list(fs::absolute(opts.workdir));
     std::fputs(table.c_str(), stdout);
@@ -4247,6 +4255,19 @@ void synth_command(Options& opts, Result& res) {
         opts.macro_seed_from_workdir = true;
       }
     }
+  }
+  // A prediction must neither restore nor replace the completed implementation
+  // in this workdir. In particular it cannot inherit its routed clock audit.
+  if (preview) {
+    Options provisional = opts;
+    provisional.workdir = (fs::path(opts.workdir) / "clock_preview").string();
+    provisional.sets.emplace_back("synth.backsynth.replay", "off");
+    provisional.sets.emplace_back("synth.clock.report", "true");
+    synth_command_flow(provisional, res);
+    if (res.qor_json.empty()) {
+      throw Lhd_error{"unsupported", "no provisional PCRS timing for this design", ""};
+    }
+    return;
   }
   const std::string fingerprint = step_plan ? std::string{} : synth_fingerprint(opts, res);
   std::string root;
@@ -5345,7 +5366,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_reduce = truthy(synth_set(opts, "reduce", "false"));
   const std::string sdc = synth_set(opts, "sdc", "");
-  if (forecast && (!bsyn || input_mapped || !build_pcrs_clock || !fast_sta || sdc.empty() || gui_session || backsearch == "off" || backsearch == "check")) {
+  const bool planning = forecast || truthy(synth_set(opts, "clock.preview", "false"));
+  if (planning && (!bsyn || input_mapped || !build_pcrs_clock || !fast_sta || sdc.empty() || gui_session || backsearch == "off" || backsearch == "check")) {
     throw Lhd_error{"usage", "BSYN clock feedback requires BSYN search, full PCRS placement, fast timing and an SDC", "use a noninteractive source synthesis"};
   }
   const bool can_select = backseed != "off" && fast_sta && !sdc.empty() && synth_set(opts, "backsynth.def", "").empty();
@@ -5803,7 +5825,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 
   std::unique_ptr<Physical_cache> physical_cache;
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
-  if (!forecast && user_workdir && opts.incremental && run_place && place_options.full && !gui_session) {
+  if (!planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session) {
     auto dependencies = place_options.lefs;
     std::string libraries = sta_liberty + "," + resolve_macro_liberty(opts);
     std::replace(libraries.begin(), libraries.end(), ',', ' ');
@@ -8551,7 +8573,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       // A prior provisional placement can perturb the next forecast even
       // on identical inputs. Rebuild it and isolate each final placement.
-      if (!forecast && user_workdir && opts.incremental && !gui_session) {
+      if (!planning && user_workdir && opts.incremental && !gui_session) {
         place_options.cache_dir = opts.workdir + "/place_cache";
         if (clock_plan) {
           place_options.cache_dir += "/" + plan_key;
@@ -10734,15 +10756,31 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                   || clock_options.clock_gate_raise_trials || clock_options.clock_gated_leaves;
         livehd::placement::Clock_forecast clock_estimate;
         auto tree = livehd::placement::build_clock_handoff(placed, clock_options, libraries, clock_constraints, clock_search ? make_fast_ranker() : nullptr,
-                                                           previous_clock_report.string(), final && forecast ? &clock_estimate : nullptr);
-        if (final && forecast) {
+                                                           previous_clock_report.string(), final && planning ? &clock_estimate : nullptr);
+        if (final && planning) {
           if (!clock_estimate.parasitics) {
             throw Lhd_error{"unsupported", "no physical tree for BSYN clock feedback", ""};
           }
           auto timer = make_fast_ranker();
           timer->propagate_clocks();
-          (void)timer->evaluate(placed.graph, clock_estimate.parasitics, {});
-          forecast->capture(*timer, clock_estimate.copies);
+          const auto feedback = timer->evaluate(placed.graph, clock_estimate.parasitics, {});
+          if (forecast) {
+            forecast->capture(*timer, clock_estimate.copies);
+            return;
+          }
+          if (!timer->engine() || !timer->bound() || backsynth_report.empty()) {
+            throw Lhd_error{"unsupported", "clock preview requires a timed tree and BSYN report", ""};
+          }
+          livehd::physical::write_def(placed.floorplan, root + "/place/preview.def");
+          std::string copies;
+          for (const auto& [copy, donor] : clock_estimate.copies) {
+            copies += std::format(R"({}"{}":"{}")", copies.empty() ? "" : ",", json_escape_min(copy), json_escape_min(donor));
+          }
+          res.qor_json = std::format(R"({{"schema_version":1,"kind":"clock_preview","top":"{}","copies":{{{}}},"bsyn":{},)"
+                                     R"("clock_audit":{},"setup_summary":{},"clock_feedback":{}}})",
+                                     json_escape_min(top), copies, backsynth_report, livehd::timing::fast::clock_audit_json(*timer, feedback),
+                                     livehd::timing::fast::setup_summary_json(*timer->engine(), *timer->bound()), prediction.empty() ? "null" : prediction);
+          res.recipe_steps.emplace_back("pass.place.clock_preview");
           return;
         }
         place_options.clock_net_drivers = std::make_shared<const livehd::placement::Clock_driver_pins>(std::move(tree.drivers));
@@ -11089,7 +11127,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         try {
           Stdout_to_log redirect(phase_log);
           build_clock(true);
-          if (forecast) {
+          if (planning) {
             set_crash_context({}, {});
             return;
           }
@@ -11245,6 +11283,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         };
         // A failed gate still publishes its placement, QoR and detailed failure through the normal route stop.
         late_gate_blocked = place_options.buffers_after_gr && !finalized.placed.stable_global_route;
+        if (planning && place_options.clock_after_gr && late_gate_blocked) {
+          throw Lhd_error{"unsupported", "provisional PCRS clock blocked by global routing capacity", ""};
+        }
         if (place_options.clock_after_gr && !late_gate_blocked) {
           placed = std::move(finalized.placed);
           if (place_options.reset_after_gr) {
@@ -11252,7 +11293,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           const auto before = placed.floorplan;
           build_clock(true);
-          if (forecast) {
+          if (planning) {
             set_crash_context({}, {});
             return;
           }

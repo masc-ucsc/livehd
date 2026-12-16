@@ -1997,6 +1997,17 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_preview",
+    size = "small",
+    srcs = ["clock_preview.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_feedback",
     size = "small",
     srcs = ["clock_feedback.py"],

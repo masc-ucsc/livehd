@@ -93,6 +93,32 @@ reserve during BSYN. Final timing uses the rebuilt physical clock network.
 The standalone setting runs a single candidate. Use `clock-fallback` to
 compare it with other implementations and require proof before selection.
 
+Use `lhd synth clock-fallback ... --plan-first` to rank alternatives on
+provisional PCRS trees. This mode sets `synth.backsynth.replay=off` and
+rejects other replay policies. It considers optional bypass even when a
+different path limits setup. With `--feedback`, it also tries BSYN feedback
+on each changed gated control while retaining the original attempts.
+A higher copy limit can be redundant. The search skips its route only
+when the same control and feedback policy have identical provisional DEF
+and clock audit hashes.
+
+The selection report records `previews`, `route_order` and actual `trials`.
+The reference runs first through routing and proof. Alternatives with no
+predicted timing or displacement issues come first, then the rest, with
+higher projected setup slack first in each group. The search stops at the
+first qualifying improvement or, if the reference fails timing, the first
+qualifying replacement. A preview cannot qualify a design. The search can
+miss a better alternative and repeated placement can cost more than a
+warm routed comparison. Omit `--plan-first` for the usual search.
+
+For one prediction add `--set synth.clock.preview=true --result-json plan.json`
+to a timed BSYN synthesis with a PCRS clock tree and named workdir `W`.
+The flow stops before clock routing, writes `W/clock_preview/synth/place/preview.def`
+and returns `qor.kind=clock_preview` with the projected clock audit, copy
+map, setup path and BSYN statistics. The preview has its own workdir and
+does not replace the routed implementation in `W/synth`. Implementation
+emits and synthesis step recording or resume are unavailable in this mode.
+
 The selection report lists mapped BSYN `controls` and the limiting donor
 in `control` when a gate is critical. For a single donor, `control` always
 names it. The audit matches each mapped clock pin through the routed timing
@@ -219,6 +245,8 @@ Set `synth.clock.tree.after_gr=true` to build clocks after global routing.
 To try balancing mapped priority chains on failing controls in every
 candidate, add `--set synth.backsynth.clock_balance=true`. See the
 [BSYN search](../synth/bsyn/README.md#clock-control-balancing).
+Per-pass BSYN limits can be set with `synth.backsynth.calls`,
+`synth.backsynth.work` and `synth.backsynth.max_area`.
 Other accepted settings are `synth.clock.tree.gated_leaves` (four here),
 `synth.clock.tree.leaf_pull`, `synth.covers`, `synth.place.iterations`,
 `synth.place.grid.density`, `synth.place.pcrs.reset_pipeline`,

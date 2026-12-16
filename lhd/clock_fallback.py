@@ -88,8 +88,8 @@ def flop_frame(path, flops, *, seed=False):
     return "\n".join(lines) + "\n"
 
 
-def far_leaf(folder, trial, minimum):
-    """Rank complete leaf nets by the routed placement of driver and ICG."""
+def far_leaf(placement, trial, minimum):
+    """Rank complete leaf nets by the placement of driver and ICG."""
     gate = trial["control"].rpartition(":")[0]
     leaves = {}
     bank = group_bits(trial, trial["control"])
@@ -104,7 +104,7 @@ def far_leaf(folder, trial, minimum):
     # the propagated netlist, including changes during routing and repair.
     positions = {}
     component = re.compile(r"^- (\S+) \S+ \+ (?:PLACED|FIXED) \( (-?\d+) (-?\d+) \)")
-    for line in (folder / "route/routed.def").read_text().splitlines():
+    for line in placement.read_text().splitlines():
         if line == "END COMPONENTS":
             break
         match = component.match(line)
@@ -263,22 +263,8 @@ def group_bits(trial, control):
     return sorted(bit for pin, bits in trial["gate_members"].items() if trial["control_origin"][pin] == control for bit in bits)
 
 
-def audit_bank(folder, qor, trial, allow_copies=False):
-    """Match a single D per CLK. Never compare extrema of different endpoint sets."""
-    route = folder / "route"
-    place = qor["place"]
-    rc = place["route"]
-    require(rc["complete"] and rc["rc_extracted_nets"] > 0 and not place["untied_loads"], "incomplete route")
-    for key in ("unrouted", "findings", "rc_estimated_nets", "rc_unrouted_estimated_nets", "rc_fallback"):
-        require(not rc[key], key)
-    # With a route handoff place.legal describes the provisional frame. Routing owns site assignment.
-    stats = read(route / "stats.json")
-    for key in ("verify_cell_off_site", "verify_cell_overlap", "verify_open_nets", "verify_short"):
-        require(stats[key] == 0, key)
-    for key, value in stats.items():
-        if key.startswith("verify_"):
-            require(value == 0, key)
-    audit = read(route / "clock_audit.json")
+def audit_checks(audit, trial):
+    """Use the same propagated clock and endpoint coverage checks before and after routing."""
     require(audit["schema_version"] == 1 and audit["hold_computed"], "incomplete hold analysis")
     for key in [
         "unsupported",
@@ -302,24 +288,7 @@ def audit_bank(folder, qor, trial, allow_copies=False):
         require(not audit[key], key)
     (domain,) = audit["domains"]
     setup, hold = finite(audit["setup_wns_ps"]), finite(domain["hold_wns_ps"])
-    require(
-        math.isclose(setup, finite(rc["wns_ps"]), rel_tol=1e-12) and setup == domain["setup_wns_ps"], "inconsistent routed setup"
-    )
-    require(finite(domain["period_ps"]) > 0, "invalid clock period")
-    (design,) = read(folder / "timing.json")["designs"]
-    require(
-        design["module"] == qor["top"]
-        and design["constraints_complete"]
-        and design["timing_cells_complete"]
-        and not design["parasitics"]["approximate"]
-        and design["parasitics"]["identity"].endswith(":routed")
-        and not design["unsupported"]
-        and not design["opaque_logic_nodes"],
-        "incomplete final timing",
-    )
-    require(design["parasitics"]["nets"] == rc["rc_extracted_nets"], "incomplete routed RC coverage")
-    worst = design["setup_summary"]["worst_setup"]
-    require(math.isclose(finite(worst["slack_ps"]), setup, rel_tol=1e-12), "inconsistent final timing")
+    require(finite(domain["period_ps"]) > 0 and setup == domain["setup_wns_ps"], "invalid clock domain")
     clocks, data, gates, arrivals = set(), set(), set(), {}
     drivers, gate_clocks, pins = {}, {}, {}
     pulse_checks = 0
@@ -372,13 +341,65 @@ def audit_bank(folder, qor, trial, allow_copies=False):
                 require(min(slacks) >= (setup if check == "setup" else hold) - 1e-9, f"unaccounted {check} at {name}")
     require(pulse_checks == audit["pulse_checks"] and clocks and clocks == data, "incomplete register coverage")
     require({name.rpartition(":")[0] for name in gates} == gate_clocks.keys(), "unmatched gate clock")
+    trial.update(
+        gate_arrivals=gate_clocks,
+        clock_drivers=drivers,
+        setup_ps=setup,
+        hold_ps=hold,
+        setup_tns_ps=finite(audit["setup_tns_ps"]),
+        hold_tns_ps=finite(domain["hold_tns_ps"]),
+        data=sorted(i + ":D" for i in data),
+        pulse_checks=pulse_checks,
+        unspecified_phases=audit["unspecified_phases"],
+        period_ps=domain["period_ps"],
+        clock=domain["clock"],
+    )
+    trial["limiting_hold"] = min((p["hold_ps"], p["pin"]) for p in audit["pins"] if not p["clock_pin"] and not p["fixed"])
+    return arrivals, gates, pins
+
+
+def audit_bank(folder, qor, trial, allow_copies=False):
+    """Match a single D per CLK. Never compare extrema of different endpoint sets."""
+    route = folder / "route"
+    place = qor["place"]
+    rc = place["route"]
+    require(rc["complete"] and rc["rc_extracted_nets"] > 0 and not place["untied_loads"], "incomplete route")
+    for key in ("unrouted", "findings", "rc_estimated_nets", "rc_unrouted_estimated_nets", "rc_fallback"):
+        require(not rc[key], key)
+    # With a route handoff place.legal describes the provisional frame. Routing owns site assignment.
+    stats = read(route / "stats.json")
+    for key in ("verify_cell_off_site", "verify_cell_overlap", "verify_open_nets", "verify_short"):
+        require(stats[key] == 0, key)
+    for key, value in stats.items():
+        if key.startswith("verify_"):
+            require(value == 0, key)
+    audit = read(route / "clock_audit.json")
+    arrivals, gates, pins = audit_checks(audit, trial)
+    drivers = trial["clock_drivers"]
+    clocks = set(drivers)
+    setup = trial["setup_ps"]
+    require(math.isclose(setup, finite(rc["wns_ps"]), rel_tol=1e-12), "inconsistent routed setup")
+    (design,) = read(folder / "timing.json")["designs"]
+    require(
+        design["module"] == qor["top"]
+        and design["constraints_complete"]
+        and design["timing_cells_complete"]
+        and not design["parasitics"]["approximate"]
+        and design["parasitics"]["identity"].endswith(":routed")
+        and not design["unsupported"]
+        and not design["opaque_logic_nodes"],
+        "incomplete final timing",
+    )
+    require(design["parasitics"]["nets"] == rc["rc_extracted_nets"], "incomplete routed RC coverage")
+    worst = design["setup_summary"]["worst_setup"]
+    require(math.isclose(finite(worst["slack_ps"]), setup, rel_tol=1e-12), "inconsistent final timing")
     structure = read(folder / "pcrs_clock_structure.json")
     (physical,) = structure["domains"]
     functions = structure["gating_functions"]
     require(
         structure["flop_clock_pins"] == physical["rising_flop_pins"] == len(clocks)
         and physical["clock_pins"] == len(clocks)
-        and physical["root"] == domain["clock"]
+        and physical["root"] == trial["clock"]
         and not structure["pins_without_active_root"]
         and not structure["unresolved_clock_pins"]
         and not structure["state_instances_without_clock_pin"],
@@ -392,44 +413,58 @@ def audit_bank(folder, qor, trial, allow_copies=False):
     nets = routed_nets(folder, pins, drivers, audit)
     origins, members = gate_members(folder, functions, gates, drivers, pins, restored, allow_copies, audit, nets)
     if trial.get("late"):
-        loads = control_loads(nets, design, data, gates, trial["late"])
+        loads = control_loads(nets, design, clocks, gates, trial["late"])
         trial["late_loads"] = loads
         require(loads and gates.isdisjoint(loads), "late input did not move to data")
-    trial["gate_arrivals"] = gate_clocks
     trial["gate_members"] = members
     trial["control_origin"] = origins
-    trial["clock_drivers"] = drivers
     path = (route / "worst_path.txt").read_text().strip().split(" -> ")
     require(len(path) >= 2 and path[0] and path[-1], "missing limiting path")
     require(worst["endpoint"] == path[-1], "inconsistent limiting endpoint")
-    controls = sorted(set(origins.values()))
-    control = origins.get(path[-1], controls[0] if len(controls) == 1 else None)
-    trial.update(
-        controls=controls,
-        loop_nets=rc["rc_loop_nets"],
-        area_um2=finite(design["area"]),
-        wire_nm=stats["q_wire_nm"],
-        mapped_setup_ps=finite(qor["bsyn"]["selected"]["wns_ps"]),
-        setup_ps=setup,
-        hold_ps=hold,
-        setup_tns_ps=finite(audit["setup_tns_ps"]),
-        hold_tns_ps=finite(domain["hold_tns_ps"]),
-        worst_path=path,
-        control=control,
-        data=sorted(i + ":D" for i in data),
-        pulse_checks=pulse_checks,
-        unspecified_phases=audit["unspecified_phases"],
-        period_ps=domain["period_ps"],
-        clock=domain["clock"],
-    )
-    trial["limiting_hold"] = min((p["hold_ps"], p["pin"]) for p in audit["pins"] if not p["clock_pin"] and not p["fixed"])
-    for donor in controls:
-        (mapped,) = [entry for entry in qor["bsyn"]["clock_controls"] if entry["pin"] == donor]
-        require(mapped["selected"]["checks_complete"], "incomplete BSYN control checks")
+    trial.update(loop_nets=rc["rc_loop_nets"], area_um2=finite(design["area"]), wire_nm=stats["q_wire_nm"])
+    bind_controls(qor, trial, path)
     return arrivals
 
 
-def qualify(trial, arrivals, baseline, original, fraction, reserve):
+def bind_controls(qor, trial, path):
+    origins = trial["control_origin"]
+    controls = sorted(set(origins.values()))
+    trial.update(
+        controls=controls,
+        control=origins.get(path[-1], controls[0] if len(controls) == 1 else None),
+        worst_path=path,
+        mapped_setup_ps=finite(qor["bsyn"]["selected"]["wns_ps"]),
+    )
+    for donor in controls:
+        (mapped,) = [entry for entry in qor["bsyn"]["clock_controls"] if entry["pin"] == donor]
+        require(mapped["selected"]["checks_complete"], "incomplete BSYN control checks")
+
+
+def preview_bank(qor, trial):
+    """Resolve projected gate pins to BSYN donors through the physical clock chains."""
+    require(qor["kind"] == "clock_preview", "expected provisional PCRS timing")
+    arrivals, gates, _ = audit_checks(qor["clock_audit"], trial)
+    worst = qor["setup_summary"]["worst_setup"]
+    path = [point["pin"] for point in worst["path"]]
+    require(len(path) >= 2 and path[-1] == worst["endpoint"] and worst["slack_ps"] == trial["setup_ps"], "missing preview path")
+    copies = qor["copies"]
+    controls = {pin.rpartition(":")[0]: pin for pin in gates}
+    require(len(controls) == len(gates) and copies.keys() <= controls.keys(), "ambiguous predicted controls")
+    origins = {pin: controls[copies.get(name, name)] for name, pin in controls.items()}
+    members = {pin: [] for pin in gates}
+    for bit, chain in trial["clock_drivers"].items():
+        require(chain and chain[-1] == trial["clock"], f"missing predicted root at {bit}")
+        branch = [controls[p.rpartition(":")[0]] for p in chain if p.rpartition(":")[0] in controls]
+        require(len(branch) <= 1, f"nested predicted gates at {bit}")
+        if branch:
+            members[branch[0]].append(bit)
+    require(all(members.values()), "empty predicted branch")
+    trial.update(control_origin=origins, gate_members={pin: sorted(bits) for pin, bits in members.items()})
+    bind_controls(qor, trial, path)
+    return arrivals
+
+
+def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
     for key in ("period_ps", "clock", "data"):
         require(trial[key] == baseline[key], f"changed {key}")
     require(arrivals.keys() == original.keys(), "changed clock pins or corners")
@@ -450,18 +485,22 @@ def qualify(trial, arrivals, baseline, original, fraction, reserve):
                         if displacement > shift:
                             shift, pin = displacement, (name, corner, edge, donor)
     trial.update(shift_ps=shift, shift_at=pin)
-    # A loop cut for tree extraction is useful for comparing alternatives, but
-    # cannot certify either the reference arrivals or a replacement.
-    if trial["loop_nets"]:
-        trial["reject"].append("rc_loop_nets")
-    if baseline["loop_nets"] and baseline is not trial:
-        trial["reject"].append("reference_rc_loop_nets")
     if trial["setup_ps"] < 0 or trial["setup_tns_ps"] < 0:
         trial["reject"].append("setup")
     if trial["hold_ps"] < reserve or trial["hold_tns_ps"] < 0:
         trial["reject"].append("hold")
     if shift > fraction * trial["period_ps"]:
         trial["reject"].append("arrival")
+
+
+def qualify(trial, arrivals, baseline, original, fraction, reserve):
+    # A loop cut for tree extraction is useful for comparing alternatives, but
+    # cannot certify either the reference arrivals or a replacement.
+    if trial["loop_nets"]:
+        trial["reject"].append("rc_loop_nets")
+    if baseline["loop_nets"] and baseline is not trial:
+        trial["reject"].append("reference_rc_loop_nets")
+    assess_timing(trial, arrivals, baseline, original, fraction, reserve)
 
 
 def flags(settings):
@@ -503,6 +542,8 @@ class Search:
         self.original = None
         self.fixed = None
         self.keep = None
+        self.planning = False
+        self.plans = {}
 
     def snapshot(self, path):
         path = Path(path).resolve(strict=True)
@@ -527,6 +568,9 @@ class Search:
             "synth.sdc",
             "synth.backsynth.clock_balance",
             "synth.backsynth.replay",
+            "synth.backsynth.calls",
+            "synth.backsynth.work",
+            "synth.backsynth.max_area",
             "synth.clock.tree.after_gr",
             "synth.clock.tree.gated_leaves",
             "synth.clock.tree.gate_copies",
@@ -550,6 +594,9 @@ class Search:
         for key in ("synth.liberty", "synth.sdc", "synth.lef"):
             require(key in self.settings, f"missing --set {key}")
             self.settings[key] = ",".join(self.snapshot(file) for file in self.settings[key].split(","))
+        if self.args.plan_first:
+            require(self.settings.get("synth.backsynth.replay", "off") == "off", "clock previews require backsynth.replay=off")
+            self.settings["synth.backsynth.replay"] = "off"
         if self.args.fixed_flops:
             # A failed route has no physical result to restore. Adaptive
             # replay would spend another search budget and change the mapped
@@ -641,9 +688,11 @@ class Search:
         require(proc.returncode == 0 and data["status"] == "pass", f"{label} failed, see {result}")
         return data
 
-    def attempt(self, mode, late=None, leaf=None, extra_copies=False):
+    def attempt(self, mode, late=None, leaf=None, extra_copies=False, reprice=False):
         label = mode + "_copies" if extra_copies else mode
-        folder = self.run / label
+        if reprice:
+            label += "_feedback"
+        folder = self.run / ("preview_" + label if self.planning else label)
         folder.mkdir()
         settings = {
             **self.settings,
@@ -654,7 +703,7 @@ class Search:
         }
         if mode == "buffered":
             settings["synth.clock.tree.gated_leaves"] = "0"
-        if mode == "feedback":
+        if mode == "feedback" or reprice:
             settings["synth.backsynth.clock_feedback"] = "true"
         if late:
             settings["synth.clock.data_input"] = late
@@ -668,13 +717,31 @@ class Search:
         if leaf:
             trial["parent_bits"] = leaf["bits"]
             settings["synth.clock.parent_bits"] = ",".join(leaf["bits"])
-        self.report["trials"].append(trial)
+        self.report["previews" if self.planning else "trials"].append(trial)
         start = time.monotonic()
         try:
+            if self.planning:
+                settings["synth.clock.preview"] = "true"
+                result = self.call(folder, "synth", "synth", self.source, "--top", self.args.top, *flags(settings), "--stats")
+                arrivals = preview_bank(result["qor"], trial)
+                work = self.root / "work" / folder.name / "synth/clock_preview/synth/place"
+                for name in ("preview.def", "pcrs_clock.json"):
+                    shutil.copy2(work / name, folder)
+                trial["frame_sha256"] = digest(folder / "preview.def")
+                audit = json.dumps(result["qor"]["clock_audit"], sort_keys=True).encode()
+                trial["audit_sha256"] = hashlib.sha256(audit).hexdigest()
+                partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
+                trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
+                if self.baseline is None:
+                    self.baseline, self.original = trial, arrivals
+                assess_timing(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
+                trial["risks"], trial["reject"] = trial["reject"], []
+                self.plans[label] = (mode, late, leaf, extra_copies, reprice)
+                return trial
             result = self.call(
                 folder, "synth", "synth", self.source, "--top", self.args.top, *flags(settings), "--stats", "--emit-dir", "lg:net"
             )
-            if mode == "feedback":
+            if "synth.backsynth.clock_feedback" in settings:
                 prediction = result["qor"]["clock_feedback"]
                 trial["projected_sinks"] = len(prediction["sinks"])
                 trial["projected_controls"] = len(prediction["controls"])
@@ -745,8 +812,7 @@ class Search:
         finally:
             trial["seconds"] = time.monotonic() - start
 
-    def search(self):
-        self.prepare()
+    def compare(self):
         if self.fixed and int(self.settings["synth.clock.tree.gated_leaves"]) > 0:
             # Recheck every topology against the actual routed buffered
             # tree. Even the first leaf copy can exceed its predicted shift.
@@ -755,8 +821,8 @@ class Search:
         keep = self.keep
         if self.args.feedback and keep["controls"]:
             self.attempt("feedback")
-        if keep["worst_path"][-1] in keep["gate_members"]:
-            if self.optional and len(keep["controls"]) > 1:
+        if keep["worst_path"][-1] in keep["gate_members"] or (self.planning and keep["controls"]):
+            if self.optional and len(keep["controls"]) > 1 and keep["control"]:
                 self.attempt("local")
             required = self.attempt("bypass") if self.optional else keep
             if required and required["worst_path"][-1] in required["gate_members"]:
@@ -765,9 +831,10 @@ class Search:
                     self.attempt("short", late)
                 if self.args.far_leaf:
                     try:
-                        leaf = far_leaf(
-                            self.run / required["mode"], required, int(self.settings.get("synth.clock.gate_min_bits", 16))
-                        )
+                        placement = self.run / required["mode"] / "route/routed.def"
+                        if self.planning:
+                            placement = self.run / ("preview_" + required["mode"]) / "preview.def"
+                        leaf = far_leaf(placement, required, int(self.settings.get("synth.clock.gate_min_bits", 16)))
                         self.report["far_leaf"] = leaf
                         if leaf:
                             self.attempt("parent", leaf=leaf)
@@ -778,10 +845,59 @@ class Search:
         # one-copy candidates in the comparison. Only revisit an arm when
         # its donor has another group that PCRS could actually move.
         if self.copy_limit > 1:
-            for trial in list(self.report["trials"]):
+            for trial in list(self.report["previews" if self.planning else "trials"]):
                 if trial.get("donor_groups", 0) > 2:
                     leaf = self.report["far_leaf"] if trial["mode"] == "parent" else None
                     self.attempt(trial["mode"], trial["late"], leaf, extra_copies=True)
+
+    def plan_first(self):
+        self.report["previews"] = []
+        self.planning = True
+        self.compare()
+        if self.args.feedback:
+            # Price the modified controls independently. A feedback trial can
+            # miss hold after routing even when its original passes.
+            for trial in list(self.report["previews"]):
+                if trial["reject"] or not trial["controls"]:
+                    continue
+                mode, late, leaf, copies, _ = self.plans[trial["mode"]]
+                if mode in {"local", "bypass", "short", "parent"}:
+                    self.attempt(mode, late, leaf, copies, reprice=True)
+        self.planning = False
+        self.baseline, self.original = None, None
+        # Forecasts rank the alternatives only. Always route a fresh reference
+        # and never qualify against an estimated arrival or a preview netlist.
+        previews = {t["mode"]: t for t in self.report["previews"]}
+        reference = next(iter(previews))
+        alternatives = []
+        for name, trial in previews.items():
+            if name == reference or trial["reject"]:
+                continue
+            # A larger copy budget may produce exactly the same tree. Only
+            # coalesce the same logical choice and feedback policy.
+            original = name.replace("_copies", "")
+            if (
+                original != name
+                and original in self.plans
+                and all(trial[key] == previews[original][key] for key in ("frame_sha256", "audit_sha256"))
+            ):
+                trial["duplicate_of"] = original
+                continue
+            alternatives.append(trial)
+        alternatives.sort(key=lambda t: (bool(t["risks"]), -t["setup_ps"]))
+        self.report["route_order"] = [reference] + [t["mode"] for t in alternatives]
+        incumbent = self.attempt(reference)
+        for prediction in alternatives:
+            trial = self.attempt(*self.plans[prediction["mode"]])
+            if trial and not trial["reject"] and (incumbent["reject"] or trial["setup_ps"] > incumbent["setup_ps"]):
+                break
+
+    def search(self):
+        self.prepare()
+        if self.args.plan_first:
+            self.plan_first()
+        else:
+            self.compare()
         viable = [t for t in self.report["trials"] if not t["reject"]]
         require(viable, "no implementation meets proof, timing and routing requirements")
         require(self.report["compiler"] == digest(self.binary) and self.report["driver"] == digest(Path(__file__)), "build changed")
@@ -816,6 +932,9 @@ def main():
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--top", required=True)
     parser.add_argument("--feedback", action="store_true", help="also try BSYN with a pre-route PCRS clock plan")
+    parser.add_argument(
+        "--plan-first", action="store_true", help="rank predicted controls before routing the reference and alternatives"
+    )
     parser.add_argument("--fixed-flops", type=Path, help="hold flop and port locations from a previous routed trial directory")
     parser.add_argument("--far-leaf", action="store_true", help="try restoring the farthest eligible clock leaf to the parent")
     parser.add_argument("--hold-ps", type=float, default=10)
