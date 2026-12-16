@@ -20,6 +20,7 @@ class Control_audit {
     bool promoted = false;
   };
   std::map<std::string, Record> records;
+  std::string conflict;
   // Pin numbers belong to one binding. Trial edits instead refer to
   // (definition, instance) and can touch the paths of several occurrences.
   std::map<uint32_t, Record*> pins;
@@ -28,6 +29,7 @@ class Control_audit {
 public:
   enum class Event { trial, rejected, accepted };
   void capture(Timer& timer, bool seed);
+  const std::string& model_conflict() const { return conflict; }
   void visit(uint32_t pin, bool promoted, bool eligible, bool limited);
   void edits(const Edit& lead, std::span<const Edit> others, Event event);
   std::string json() const;

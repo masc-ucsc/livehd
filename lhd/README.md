@@ -95,7 +95,14 @@ floor and restored gate checks follow that correspondence.
 For separate setup and hold views, pass a comma-separated list with
 `--set synth.liberty=fast.lib,logic.lib,gate.lib`. The normal synthesis
 resolver combines files for one operating condition and chooses the
-mapping library for the proof models. In the PCRS preview and routed
+mapping library for the proof models. The other timing libraries must
+describe the same logic on every cell used by BSYN or the physical
+design. A disagreement in an output function, storage equation, state
+table or gate pin role produces a `model_conflict` naming the cell and
+libraries. Fallback rejects the trial even if the conflicting cell
+disappears during placement. Unused cells do not affect qualification.
+
+In the PCRS preview and routed
 audit, setup needs rise and fall slacks at every active corner. Hold
 needs both transitions at the fastest corner. Both checks use the same
 rising capture edge for this bank. Missing transitions, active arcs

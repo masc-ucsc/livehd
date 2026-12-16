@@ -180,8 +180,12 @@ the closing edge must also match the Liberty latch style. A control with
 setup or hold tables borrowed from the reference view reports
 `borrowed_arc` for that check. An incomplete check or a borrowed active
 timing arc disables backward window
-search and replay with `budget_reason=incomplete_clock_checks`. This check
-runs on the mapped seed after cover selection. Changing either option
+search and replay with `budget_reason=incomplete_clock_checks`. The same
+rule applies if the Liberty models disagree on a cell used by the mapped
+seed. The clock report records the cell and conflicting property in
+`model_conflict`, even if later physical optimization removes the cell.
+Trials that introduce conflicting cells increase the unsupported count.
+These checks start on the mapped seed after cover selection. Changing either option
 selects a separate edit cache. The ordinary standalone timing report
 continues to use the design's clock constraints.
 

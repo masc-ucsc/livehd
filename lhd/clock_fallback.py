@@ -544,6 +544,8 @@ def check_setup_path(audit, worst, trial):
 def audit_checks(audit, trial):
     """Use the same propagated clock and endpoint coverage checks before and after routing."""
     require(audit["schema_version"] == 1 and audit["hold_computed"], "incomplete hold analysis")
+    if audit["model_conflict"] is not None:
+        raise ValueError(audit["model_conflict"])
     if audit["borrowed_arcs"]:
         arc = audit["borrowed_arcs"][0]
         raise ValueError(f"missing {arc['kind']} arc {arc['from']} -> {arc['to']} in {arc['corner']}")
@@ -1432,6 +1434,8 @@ class Search:
         ):
             return None
         require(proc.returncode == 0 and data["status"] == "pass", f"{label} failed, see {result}")
+        if args[0] == "synth" and (conflict := data["qor"]["bsyn"].get("model_conflict")):
+            raise ValueError(conflict)
         if args[0] in ("compile", "synth") and self.report["reader"] == "slang":
             # Slang may report both relative and absolute spellings. Check
             # each invocation in case preprocessing adds an input only for

@@ -13,6 +13,27 @@ namespace fast = livehd::timing::fast;
 namespace lt = livehd::liberty::timing;
 using livehd::timing::fast::test::library_text;
 
+TEST(CellTypes, ClockQualificationChecksOnlyInstantiatedModels) {
+  const auto slow = lt::parse(library_text(2.0));
+  auto quick = lt::parse(library_text(1.0));
+  quick.cells.at("XOR2").pins.at("Y").function = "B ^ A";
+  quick.cells.at("FF").state_groups.at(0).attributes.at("next_state") = {"(D)"};
+  quick.cells.at("NEGFF").state_groups.at(0).attributes.at("clocked_on") = {"CLK"};
+  quick.cells.at("INV").pins.at("Y").function = "A";
+  quick.cells.erase("INV2");
+  const lt::Library* libs[] = {&slow, &quick};
+  const std::string names[] = {"slow", "fast"};
+  const auto types = fast::Cell_types::build(libs, names);
+  uint32_t cells[] = {types.find("FF"), types.find("XOR2")};
+  EXPECT_TRUE(types.model_conflict(cells).empty());
+  cells[1] = types.find("NEGFF");
+  EXPECT_TRUE(types.model_conflict(cells).contains("ff.clocked_on"));
+  cells[1] = types.find("INV");
+  EXPECT_TRUE(types.model_conflict(cells).contains("INV (Y function) in fast relative to slow"));
+  cells[1] = types.find("INV2");
+  EXPECT_TRUE(types.model_conflict(cells).contains("missing cell"));
+}
+
 TEST(CellTypes, LookupMatchesLibraryTables) {
   const auto slow = lt::parse(library_text(2.0)), fastc = lt::parse(library_text(1.0));
   const lt::Library* libs[] = {&fastc, &slow};

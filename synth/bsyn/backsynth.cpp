@@ -14,6 +14,7 @@
 #include "backcross.hpp"
 #include "backedit.hpp"
 #include "backtrial.hpp"
+#include "core/json_util.hpp"
 #include "diag.hpp"
 #include "graph_library_singleton.hpp"
 #include "node_util.hpp"
@@ -2186,6 +2187,11 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   }
   if (options.clock_report) {
     stats.report_json.pop_back();
+    // Physical optimization can remove a conflicting master after BSYN.
+    // Preserve the reason even if the final clock audit no longer sees it.
+    if (const auto& conflict = controls.model_conflict(); !conflict.empty()) {
+      stats.report_json += std::format(R"(,"model_conflict":"{}")", json_util::escape(conflict));
+    }
     stats.report_json += R"(,"clock_controls":)" + controls.json() + "}";
   }
   return stats;

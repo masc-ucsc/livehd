@@ -74,6 +74,7 @@ public:
   void commit_edits();
 
   [[nodiscard]] const Cell_types& types() const { return *types_; }
+  [[nodiscard]] std::string_view model_conflict() const { return types_->model_conflict(cell_type_); }
   [[nodiscard]] size_t cells() const { return cell_type_.size(); }
   [[nodiscard]] size_t pins() const { return first_pin_.back(); }
   [[nodiscard]] size_t nets() const { return net_driver_.size(); }

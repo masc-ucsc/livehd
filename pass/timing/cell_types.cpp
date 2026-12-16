@@ -40,6 +40,61 @@ Direction direction_of(const std::string& text) {
 }
 std::string key_of(const lt::Arc& arc) { return arc.related_pin + '|' + arc.type + '|' + arc.when; }
 
+// Mapping and LEC use the first library. A second set of delays can
+// describe the same implementation only if the cell logic agrees.
+std::string model_difference(const lt::Cell& reference, const lt::Cell& other, const std::vector<std::string>& inputs) {
+  if (reference.gate_style != other.gate_style || reference.memory != other.memory || reference.sequential != other.sequential
+      || reference.latch != other.latch) {
+    return "cell kind";
+  }
+  if (reference.state_groups.size() != other.state_groups.size()) {
+    return "storage groups";
+  }
+  const auto equivalent = [&](const std::string& a, const std::string& b) {
+    if (a == b) {
+      return true;
+    }
+    // An unrecognized expression in both views is not evidence of equivalence.
+    const auto truth = liberty::function_truth(a, inputs);
+    return truth && truth == liberty::function_truth(b, inputs);
+  };
+  for (size_t i = 0; i < reference.state_groups.size(); ++i) {
+    const auto& a = reference.state_groups[i];
+    const auto& b = other.state_groups[i];
+    if (a.kind != b.kind || a.arguments != b.arguments || a.attributes.size() != b.attributes.size()) {
+      return a.kind;
+    }
+    for (const auto& [key, values] : a.attributes) {
+      const auto it = b.attributes.find(key);
+      if (it == b.attributes.end()) {
+        return a.kind + "." + key;
+      }
+      const bool equation = key == "next_state" || key == "data_in" || key == "clocked_on" || key == "enable" || key == "clear" || key == "preset";
+      if (values != it->second && !(equation && values.size() == 1 && it->second.size() == 1 && equivalent(values[0], it->second[0]))) {
+        return a.kind + "." + key;
+      }
+    }
+  }
+  if (reference.pins.size() != other.pins.size()) {
+    return "pin count";
+  }
+  for (const auto& [name, a] : reference.pins) {
+    const auto found = other.pins.find(name);
+    if (found == other.pins.end()) {
+      return "missing pin " + name;
+    }
+    const auto& b = found->second;
+    if (a.direction != b.direction || a.clock != b.clock || a.gate_clock != b.gate_clock || a.gate_enable != b.gate_enable || a.gate_test != b.gate_test
+        || a.gate_output != b.gate_output || a.three_state != b.three_state) {
+      return name + " pin role";
+    }
+    if (!equivalent(a.function, b.function) || !equivalent(a.state_function, b.state_function) || !equivalent(a.three_state_function, b.three_state_function)) {
+      return name + " function";
+    }
+  }
+  return {};
+}
+
 struct Classified {
   Arc_kind kind = Arc_kind::ignored;
   const char* why = nullptr;  // a reason worth a diagnostic; null for arcs that are simply not setup/hold/delay
@@ -240,6 +295,14 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
       }
       if (desc.direction == "output" && !desc.three_state) {
         outputs.push_back(pin);
+      }
+    }
+    for (size_t k = 1; k < count; ++k) {
+      const auto difference = cell[k] ? model_difference(reference, *cell[k], inputs) : "missing cell";
+      if (!difference.empty()) {
+        types.model_conflicts_.emplace(static_cast<uint32_t>(types.types_.size()),
+                                       std::format("inconsistent Liberty model for {} ({}) in {} relative to {}", cell_name, difference, names[k], names[0]));
+        break;
       }
     }
     if (inputs.size() <= 6) {
@@ -491,6 +554,17 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     types.types_.push_back(std::move(type));
   }
   return types;
+}
+
+std::string_view Cell_types::model_conflict(std::span<const uint32_t> cell_types) const {
+  if (!model_conflicts_.empty()) {
+    for (auto type : cell_types) {
+      if (auto it = model_conflicts_.find(type); it != model_conflicts_.end()) {
+        return it->second;
+      }
+    }
+  }
+  return {};
 }
 
 uint32_t Cell_types::find(std::string_view cell) const {

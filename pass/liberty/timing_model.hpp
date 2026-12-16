@@ -49,10 +49,20 @@ struct Pin {
   std::optional<double> max_capacitance_ff, max_transition_ps;
   std::vector<Arc> arcs;
   std::array<std::optional<double>, 2> min_pulse_ps{};  // high (opens on rise), low (opens on fall)
+  std::string state_function, three_state_function;
+  bool gate_clock = false, gate_enable = false, gate_test = false, gate_output = false;
   bool operator==(const Pin&) const = default;
 };
 // Internal clock insertion of an abstracted macro for the same input and output edge.
 const Table* clock_tree_path(const Pin& pin, Transition edge, bool early);
+// Keep the full state description for cross-corner checks, including
+// asynchronous controls and ICG tables outside the scalar storage subset.
+struct State_group {
+  std::string kind;
+  std::vector<std::string> arguments;
+  std::map<std::string, std::vector<std::string>> attributes;
+  bool operator==(const State_group&) const = default;
+};
 struct Cell {
   std::string name, library;
   double area = 0;
@@ -70,6 +80,7 @@ struct Cell {
   // the member at this pin's position.
   std::map<std::string, Pin> pins;
   std::vector<std::string> unsupported;
+  std::vector<State_group> state_groups;
   bool operator==(const Cell&) const = default;
 };
 struct Library {

@@ -21,7 +21,7 @@ bool clock_control(const fast::Netlist& nl, uint32_t pin) {
 
 bool clock_checks_complete(Timer& timer) {
   const auto& nl = *timer.timing.bound().netlist;
-  if (nl.has_unchecked_clock_gate()) {
+  if (nl.has_unchecked_clock_gate() || !nl.model_conflict().empty()) {
     return false;
   }
   auto& engine = timer.timing.engine();
@@ -68,6 +68,7 @@ void Control_audit::capture(Timer& timer, bool seed) {
   const auto& b = timer.timing.bound();
   const auto& nl = *b.netlist;
   const auto& types = nl.types();
+  conflict = nl.model_conflict();
   std::vector<float> slacks;
   for (auto pin : engine.endpoint_pins()) {
     if (auto s = engine.endpoint_setup_slack(pin); std::isfinite(s)) {
@@ -124,6 +125,9 @@ void Control_audit::capture(Timer& timer, bool seed) {
         }
       }
       const auto check = [&](fast::Arc_kind kind, unsigned arcs, bool finite) {
+        if (!conflict.empty()) {
+          return "model_conflict";
+        }
         if (engine.case_fixed(pin)) {
           return "constant";
         }
@@ -146,7 +150,7 @@ void Control_audit::capture(Timer& timer, bool seed) {
                             : "sampled",
           escape(master.name), escape(engine.endpoint_clock(pin)), fanout, rank, check(fast::Arc_kind::setup, setup_edges, timed), escape(types.corner_name(0)),
           capture, ps(slack), path, check(fast::Arc_kind::hold, hold_edges, held), escape(types.corner_name(types.corners() - 1)), ps(hold.slack_ps), minimum,
-          ps(insertion), complete);
+          ps(insertion), complete && conflict.empty());
       if (seed) {
         record.seed = record.selected;
       }

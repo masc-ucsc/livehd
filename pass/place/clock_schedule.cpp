@@ -290,6 +290,11 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
   result.cap = engine.report().capacitance_violations;
   result.fanout = engine.report().fanout_violations;
   result.unsupported_checks = engine.constraints().unsupported;
+  if (gate_edits) {
+    if (const auto conflict = netlist.model_conflict(); !conflict.empty()) {
+      result.unsupported_checks.emplace_back(conflict);
+    }
+  }
   if (!layout.sdc_supported) {
     result.unsupported_checks.emplace_back("unresolved_trial_sdc");
   }

@@ -125,6 +125,8 @@ public:
     return corner < slew_measure_.size() ? slew_measure_[corner] : fallback;
   }
   [[nodiscard]] size_t types() const { return types_.size(); }
+  // Return the first disagreement on a master used by this netlist.
+  [[nodiscard]] std::string_view model_conflict(std::span<const uint32_t> cell_types) const;
   [[nodiscard]] const Type& type(uint32_t index) const { return types_[index]; }
   [[nodiscard]] uint32_t find(std::string_view cell) const;
   [[nodiscard]] uint32_t find_pin(uint32_t type, std::string_view pin) const;
@@ -191,6 +193,7 @@ private:
   std::vector<std::string> corner_names_;
   std::vector<Slew_measure> slew_measure_;
   std::vector<Type> types_;
+  std::unordered_map<uint32_t, std::string> model_conflicts_;
   std::vector<Pin_type> pins_;
   std::vector<Arc> arcs_;
   std::vector<uint32_t> pin_first_arc_;  // per pin: index into arcs_

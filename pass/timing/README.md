@@ -96,6 +96,16 @@ checking setup only in setup views and hold only in the hold view.
 Clock fallback rejects these estimates. A positive slack from a borrowed
 table cannot certify a change to the clock tree.
 
+The clock audit's `model_conflict` is null when the active cell models
+agree. Otherwise it names the first conflicting master, property and
+library pair. The cell table compares pin roles, output equations,
+integrated gate style and storage groups with the mapping library.
+For expressions over up to six primary cell inputs, matching truth
+tables also establish equality. Larger or unsupported equations and
+state tables must match as parsed. Different characterization data
+such as delays, capacitances and pulse limits are expected. Only
+instantiated masters can disqualify the current implementation.
+
 Data and control rows give setup and hold slack in ps by active corner
 and data transition. Each transition takes the worst slack over launch
 groups, pairing arrival and requirement in the same group. A null slack

@@ -470,7 +470,13 @@ Pin pin(const Group& group, const Group& library, const Units& units, const Scop
   result.name = group_name(group);
   result.direction = attr(group, "direction");
   result.function = at_position(attr(group, "function"), scope);
-  result.clock = attr(group, "clock") == "true" || attr(group, "clock_gate_clock_pin") == "true";
+  result.gate_clock = attr(group, "clock_gate_clock_pin") == "true";
+  result.gate_enable = attr(group, "clock_gate_enable_pin") == "true";
+  result.gate_test = attr(group, "clock_gate_test_pin") == "true";
+  result.gate_output = attr(group, "clock_gate_out_pin") == "true";
+  result.clock = attr(group, "clock") == "true" || result.gate_clock;
+  result.state_function = at_position(attr(group, "state_function"), scope);
+  result.three_state_function = at_position(attr(group, "three_state"), scope);
   result.three_state = group.attributes.contains("three_state");
   const auto common = number(group, "capacitance", units.cap);
   const auto fallback = number(library, "default_" + result.direction + "_pin_cap", units.cap);
@@ -780,6 +786,9 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
       }
       auto local_units = units;
       for (const auto& child : group.groups) {
+        if (child.kind == "ff" || child.kind == "ff_bank" || child.kind == "latch" || child.kind == "latch_bank" || child.kind == "statetable") {
+          cell.state_groups.push_back({child.kind, child.arguments, child.attributes});
+        }
         if (child.kind == "ff" || child.kind == "ff_bank") {
           cell.sequential = true;
           if (child.kind == "ff" && child.arguments.size() == 2 && attr(child, "clear").empty() && attr(child, "preset").empty()

@@ -639,6 +639,13 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
   w.Bool(report.unsupported_clock_phase);
   w.Key("unchecked_clock_gate");
   w.Bool(net.has_unchecked_clock_gate());
+  w.Key("model_conflict");
+  const auto conflict = net.model_conflict();
+  if (conflict.empty()) {
+    w.Null();
+  } else {
+    w.String(conflict.data(), conflict.size());
+  }
   w.Key("unsupported");
   w.StartArray();
   for (const auto& item : ranker.unsupported()) {

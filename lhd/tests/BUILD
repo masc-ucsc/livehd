@@ -1985,16 +1985,17 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "clock_corners",
+[sh_test(
+    name = "clock_corners" + suffix,
     size = "small",
     srcs = ["clock_corners.py"],
+    args = [group],
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-)
+) for suffix, group in [("", "timing"), ("_models", "models"), ("_data", "data")]]
 
 sh_test(
     name = "clock_merged",

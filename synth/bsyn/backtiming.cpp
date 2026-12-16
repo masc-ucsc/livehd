@@ -275,6 +275,10 @@ Score Timer::capture(Loads loads) {
   s.cuts = nl.loop_pins().size();
   s.unresolved = b.unresolved_sinks + b.multiple_driver_sinks + b.undriven_sinks;
   s.unsupported = timing.unsupported().size() + rep.unsupported.size() + nl.untimed_cells();
+  // A trial may introduce a master that was absent from the verified seed.
+  if (options.clock_balance || options.clock_priority || in.predict_gate_insertion || in.clock_plan) {
+    s.unsupported += !nl.model_conflict().empty();
+  }
   s.unclocked = rep.unclocked_endpoints + rep.unclocked_flops;
   s.violations = rep.slew_violations + rep.capacitance_violations + rep.fanout_violations;
   s.electrical = rep.electrical_excess;

@@ -22,6 +22,11 @@ and translate it once into a second, optional enable on LGraph’s <code>Clock_c
 on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="current">Status on 2026-12-16</h2>
+<p><a href="#corner-models">Clock qualification</a> now checks that
+the cells used for timing agree with the mapping library. A fast view
+with an inverted next-state equation used to pass the nominal proof.
+Rechecking against that view produced counterexamples for both keep
+and bypass. All 48 injected conflicts now preserve the prior selection.</p>
 <p><a href="#edge-views">PCRS and clock fallback</a> now protect each
 active timing corner and transition during gate edits. On the extracted
 eight-bit bank, six bypasses had passed the old hold check while losing
@@ -2062,6 +2067,53 @@ three affected tests and reused the other available results. The new
 test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
+
+<h3 id="corner-models">A, B and D–G — Matching the timing libraries to the proof</h3>
+<p>The proof uses the mapping library. Previously, a modified fast
+corner could retain all delay and constraint arcs while describing
+different logic. On the eight-bit bank, both keep and bypass passed
+the nominal proof with a fast-view flop that loaded inverted data.
+With incremental reuse disabled, proving the same mapped netlists
+against that fast library produced two counterexamples. Inverting the
+gate state function instead made both proofs unsupported. Restoring
+the library gave two full proofs.</p>
+<p>The <a href="../../pass/timing/cell_types.cpp">cell table</a>
+now checks port roles, Boolean functions, storage equations and
+state tables. BSYN records a conflict on its seed even when physical
+optimization later removes the cell. PCRS blocks gate edits on a
+conflicting binding. The <a href="../../lhd/clock_fallback.py">fallback
+driver</a> checks both the BSYN result and the physical clock audit.
+The <a href="../../lhd/tests/clock_corners.py">corner test</a> checks
+that the previous verified selection survives a failure.</p>
+<p>Six changes to the fast view affected the gate function, state
+table, enable pin role, flop equation, NOR function and a NAND used by
+BSYN. Each was rejected with early and late trees, direct and planned
+search, with and without detailed RCX. An unused XOR and an equivalent
+NOR equation passed. All 130 route evaluations in the valid searches
+had full sequential proofs, including repeats. With RCX, bypass gave
+1,010.38 / 35.44 ps early and 1,012.42 / 37.36 ps late setup / hold.
+The early planned search reproduced the previous DEF, SPEF and
+transition slacks for both alternatives on valid inputs.</p>
+<p>All immediate warm repeats matched. Without RCX, changing and
+restoring the library left a different placement for the rejected
+ungated trial. Its early arrival shift changed from 118.76 to 119.38 ps
+and its late shift from 110.33 to 107.63 ps. All exceed the 100 ps
+limit. The selected bypass placement was unchanged. The cause of the
+placement difference remains open. The fast view uses synthetic delay
+scaling. Unsupported equations and state tables require matching
+parsed descriptions.</p>
+<p>The 16-bit matrix reproduced all 24 rows and both sets of 28 search
+alternatives, excluding runtime costs. In the separate dual-corner
+enable replay the one-bit change missed all 11 proofs. Both unchanged
+repeats hit all 11. In Mixed SoC’s <code>mixed_acc</code>, optional
+translation found no eligible group. Off, keep and bypass emitted
+identical graphs and both comparisons proved all 20 definitions with
+zero trust or cache hits. All 4,572 optimized tests passed in 350.04 s.
+Splitting the 45.3 s fastbuild test into independent timing, data and
+model checks lowered the longest to 21.1 s. The final optimized run
+passed 4,574 tests, executing the three checks and reusing 4,571 results.
+See <code>repros/2c-cgate/corner_model/README.md</code> and
+<code>repros/2c-cgate/all100.log</code> and <code>all101.log</code>.</p>
 
 <h3 id="edge-views">E–G — Checking both transitions after a gate edit</h3>
 <p>The <a href="../../pass/place/clock_bounds.cpp">PCRS timing check</a>
