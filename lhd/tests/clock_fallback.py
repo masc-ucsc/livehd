@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Prove and route one optional and one required bank, including a failed replacement."""
+
+import hashlib
+import json
+import os
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "lhd/tests")
+from sky130_fixture import seq_library
+
+root = Path(os.environ["TEST_TMPDIR"])
+compiler = Path("lhd/lhd").resolve()
+lib, lef = seq_library(root)
+tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+source = root / "fill_payload.prp"
+sdc = root / "signals.sdc"
+sdc.write_text(
+    "create_clock -name clk -period 2 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.3 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 1.95 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+)
+options = [
+    f"synth.liberty={lib}",
+    f"synth.sdc={sdc}",
+    f"synth.lef={tech},{lef}",
+    "synth.covers=false",
+    "synth.clock.gate_min_bits=4",
+    "synth.clock.tree.leaf_pull=1",
+    "synth.place.iterations=80",
+    "synth.place.grid.density=8",
+    "synth.place.pcrs.reset_pipeline=false",
+    "synth.route.hold_max_area_frac=0.8",
+]
+work = root / "search"
+selected = work / "clock_fallback/selected"
+optional = "if advance { payload = if valid_in { d } else { 0b? } }"
+required = "if advance and valid_in { payload = d }"
+
+
+def write(condition):
+    source.write_text(f"""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {{
+  reg payload:U8:[clock_pin=clk, reset_pin=rst] = 0
+  {condition}
+  q = payload
+}}
+""")
+
+
+def compare(expect, *args):
+    proc = subprocess.run(
+        [
+            compiler,
+            "synth",
+            "clock-fallback",
+            source,
+            "--top",
+            "top",
+            "--workdir",
+            work,
+            *[item for option in options for item in ("--set", option)],
+            *args,
+        ],
+        cwd=root,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert proc.stdout.strip(), proc.stderr
+    path = Path(proc.stdout.strip())
+    report = json.loads(path.read_text())
+    trials = {trial["mode"]: trial for trial in report["trials"]}
+    assert proc.returncode == (1 if expect is None else 0), (proc.stderr, report)
+    assert report["selected"] == expect, report
+    assert trials and all(t.get("proof") == "proven-full" for t in trials.values()), report
+    for trial in trials.values():
+        if trial["estimated_nets"]:
+            assert trial["reject"] == ["rc_estimated_nets"], trial
+        else:
+            assert len(trial.get("data", [])) == 8, trial
+    if expect:
+        assert selected.resolve() == path.parent / expect
+        assert not trials[expect]["reject"]
+        for name, sha in trials[expect]["sha256"].items():
+            assert hashlib.sha256((selected / name).read_bytes()).hexdigest() == sha
+    return trials
+
+
+# The CLI can exit successfully for an inconclusive formal result.
+full_proof = runpy.run_path("lhd/clock_fallback.py")["full_proof"]
+for verdict, bounded in (("timeout-memory", False), ("proven-full", True), ("refuted-cex", False)):
+    try:
+        full_proof({"lec": {"verdict": verdict, "bounded": bounded}})
+    except ValueError:
+        continue
+    raise AssertionError((verdict, bounded))
+
+meta = subprocess.check_output([compiler, "describe", "synth", "clock-fallback"], text=True)
+assert json.loads(meta)["name"] == "synth clock-fallback"
+write(required)
+cold = compare("short")
+assert list(cold) == ["keep", "short", "ungated"]
+assert cold["keep"]["control"] == cold["keep"]["worst_path"][-1]
+assert cold["short"]["late"] == "valid_in" and cold["short"]["worst_path"][-1].endswith(":D")
+assert cold["short"]["restored_checks"][cold["keep"]["control"]] == cold["short"]["data"]
+assert "setup" in cold["keep"]["reject"] and "setup" in cold["ungated"]["reject"]
+first = selected.resolve()
+for _ in range(2):
+    warm = compare("short")
+    for mode, t in warm.items():
+        assert t["physical_hit"] and not cold[mode]["physical_hit"]
+        for key in ("setup_ps", "hold_ps", "shift_ps", "worst_path", "reject"):
+            assert t[key] == cold[mode][key]
+        for file in ("route/routed.def", "route/clock_audit.json", "route/si.json"):
+            assert t["sha256"][file] == cold[mode]["sha256"][file]
+    assert (first / "route/routed.def").read_bytes() == (selected / "route/routed.def").read_bytes()
+
+# A positive setup result after global routing still fails hold. The final
+# audit must start SI from the same state as signoff after the failed repair.
+previous = selected.resolve()
+after_gr = compare(None, "--set", "synth.clock.tree.after_gr=true")
+assert after_gr["short"]["setup_ps"] > 0 and after_gr["short"]["hold_ps"] < 0
+assert "hold" in after_gr["short"]["reject"] and selected.resolve() == previous
+
+write(optional)
+tight = compare("bypass")
+assert list(tight) == ["keep", "bypass", "ungated"]
+assert "arrival" in tight["ungated"]["reject"]
+assert not tight["keep"]["physical_hit"] and tight["bypass"]["control"]
+late = ["--set", "synth.clock.tree.after_gr=true", "--set", "synth.clock.tree.skew_period_fraction=0.2"]
+loose = compare("ungated", *late)
+assert loose["ungated"]["control"] is None
+assert loose["ungated"]["setup_ps"] > loose["bypass"]["setup_ps"]
+previous = selected.resolve()
+rejected = compare(None, *late, "--hold-ps", "2000")
+assert list(rejected) == list(loose) and all("hold" in t["reject"] and t["physical_hit"] for t in rejected.values())
+assert selected.resolve() == previous
+# Invert the one-bit validity input. Force rejection even if the new timing closes.
+write(optional.replace("if valid_in", "if not valid_in"))
+failed = compare(None, *late, "--hold-ps", "2000")
+assert not failed["keep"]["physical_hit"]
+assert all(t["estimated_nets"] or "hold" in t["reject"] for t in failed.values())
+assert selected.resolve() == previous
+for name, sha in loose["ungated"]["sha256"].items():
+    assert hashlib.sha256((selected / name).read_bytes()).hexdigest() == sha
+
+# Read back the still-published DEF independently of the search's workdirs.
+verify = root / "verify.json"
+subprocess.run(
+    [
+        compiler,
+        "route",
+        "verify",
+        "def:" + str(selected / "route/routed.def"),
+        "lef:" + str(tech),
+        "lef:" + str(lef),
+        "--workdir",
+        root / "readback",
+        "--result-json",
+        verify,
+    ],
+    cwd=root,
+    check=True,
+    capture_output=True,
+)
+route = json.loads(verify.read_text())["qor"]
+assert route["complete"] and not route["unrouted"] and not route["violations"]
