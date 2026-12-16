@@ -2,6 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 """Compare early PCRS topologies with identical legal storage and port locations."""
 
+import copy
 import json
 import os
 import re
@@ -125,6 +126,18 @@ def check_placement():
     qor = json.loads((bank / "synth.json").read_text())["qor"]
     ref = {"mode": "buffered", "reject": []}
     arrivals = driver["audit_bank"](bank, qor, ref, True)
+    # In a free placement the single gate may move even when its flop
+    # arrival times do not. Exercise all four edges of the clock check.
+    single = dict(ref, mode="keep")
+    (gate,) = single["gate_arrivals"]
+    for corner, edges in single["gate_arrivals"][gate].items():
+        for edge in edges:
+            moved = copy.deepcopy(single)
+            moved["gate_arrivals"][gate][corner][edge] += 151
+            driver["qualify"](moved, arrivals, single, arrivals, 0.05, 10)
+            assert moved["reject"] == ["arrival"]
+            assert moved["shift_at"] == (gate, corner, edge, gate)
+            assert abs(moved["shift_ps"] - 151) < 1e-8
     for before, after, reason in ((1, 0, "reference_rc_loop_nets"), (0, 1, "rc_loop_nets")):
         candidate = dict(ref, loop_nets=after, reject=[])
         driver["qualify"](candidate, arrivals, dict(ref, loop_nets=before), arrivals, 0.2, 10)

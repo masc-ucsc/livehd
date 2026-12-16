@@ -164,8 +164,9 @@ emits and synthesis step recording or resume are unavailable in this mode.
 The selection report lists mapped BSYN `controls` and the limiting donor
 in `control` when a gate is critical. For a single donor, `control` always
 names it. The audit matches each mapped clock pin through the routed timing
-graph and DEF. If controls merge, the new clock must satisfy the arrival
-bounds of every original bank it drives. For each original enable check,
+graph and DEF. The arrival limit covers the clock at the gate as well as
+at the flops, even for a single gate. If controls merge, the new clock must
+satisfy the arrival bounds of every original bank it drives. For each original enable check,
 `replacement_controls` names the new physical checks and `restored_checks`
 lists the D pins for parent-clock bits or a restored data term. For a
 shortened predicate, `late_loads` traces the input through combinational

@@ -1764,6 +1764,32 @@ See <code>repros/2c-cgate/gate_arrival/README.md</code>,
 <code>chain2/results.csv</code>, <code>chain2/limits.csv</code> and
 <code>flip1.log</code>.</p>
 
+<h3 id="gate-arrival">A, F and G — Single-gate arrival bounds and cache checks, 2026-12-16</h3>
+<p>Free placement could skip the clock pin of the remaining gate after a
+branch moved back to the parent. The
+<a href="../../lhd/clock_fallback.py">fallback search</a> now compares
+each gate to all reference gates whose sinks it inherited, including
+when one control remains. The
+<a href="../../lhd/tests/clock_fixed_flops.py">regression</a> moves each
+gate arrival independently while keeping the flop clocks fixed.</p>
+<p>Reviewing earlier reports found understated displacement in 34 of
+633 routed trials and two of 88 previews, including repeats. No winner
+changed at the recorded limits. On a saved 26-bit route, a 120 ps
+limit separates the 109.33 ps flop shift from the 138.92 ps gate
+shift. The revised check rejects the parent trial. Rebuilding with that
+limit also changed the tree, so both checks rejected the new route.</p>
+<p>Raising the gate clock load by 0.5 fF in a private Liberty copy
+invalidated placement and timing. The updated report showed 4.801 fF
+and the unchanged logic reused its proof. A different library mutation
+changed the Boolean function of a cell. Both the warm and fresh proofs
+returned counterexamples. Restoring the correct model reused its proof.
+See <code>repros/2c-cgate/gate_arrival/</code>, <code>check1.csv</code>,
+<code>replay.log</code>, <code>cap1.log</code> and <code>lib1.log</code>.</p>
+<p>The previous full fastbuild run passed 4,551 tests in 930.93 s.
+Bazel skipped the optimized-only benchmark. All 18 focused tests passed
+after the arrival fix. See <code>repros/2c-cgate/all50.log</code> and
+<code>gate_arrival/focus1.log</code>.</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,

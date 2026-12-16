@@ -607,21 +607,21 @@ def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
         require(trial[key] == baseline[key], f"changed {key}")
     require(arrivals.keys() == original.keys(), "changed clock pins or corners")
     shift, pin = max((abs(value - original[key]), key) for key, value in arrivals.items())
-    # Match physical controls through their sinks. A merged gate must
-    # meet the arrival bound of every bank it now drives.
-    if baseline.get("mode") == "buffered" or len(trial["gate_members"]) > 1 or len(baseline["controls"]) > 1:
-        original_gate = {bit: pin.rpartition(":")[0] for pin, bits in baseline["gate_members"].items() for bit in bits}
-        for pin_name, bits in trial["gate_members"].items():
-            name = pin_name.rpartition(":")[0]
-            corners = trial["gate_arrivals"][name]
-            for donor in sorted({original_gate[bit] for bit in bits}):
-                reference = baseline["gate_arrivals"][donor]
-                require(corners.keys() == reference.keys(), f"changed gate corners at {name}")
-                for corner, edges in corners.items():
-                    for edge, value in edges.items():
-                        displacement = abs(value - reference[corner][edge])
-                        if displacement > shift:
-                            shift, pin = displacement, (name, corner, edge, donor)
+    # The gate's clock can move farther than the flops even for a single
+    # donor. Match each physical gate to every branch it inherited.
+    original_gate = {bit: pin.rpartition(":")[0] for pin, bits in baseline["gate_members"].items() for bit in bits}
+    for pin_name, bits in trial["gate_members"].items():
+        name = pin_name.rpartition(":")[0]
+        corners = trial["gate_arrivals"][name]
+        require(all(bit in original_gate for bit in bits), f"missing reference gate at {name}")
+        for donor in sorted({original_gate[bit] for bit in bits}):
+            reference = baseline["gate_arrivals"][donor]
+            require(corners.keys() == reference.keys(), f"changed gate corners at {name}")
+            for corner, edges in corners.items():
+                for edge, value in edges.items():
+                    displacement = abs(value - reference[corner][edge])
+                    if displacement > shift:
+                        shift, pin = displacement, (name, corner, edge, donor)
     trial.update(shift_ps=shift, shift_at=pin)
     if trial["setup_ps"] < 0 or trial["setup_tns_ps"] < 0:
         trial["reject"].append("setup")
