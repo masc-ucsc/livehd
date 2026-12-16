@@ -2492,6 +2492,13 @@ and 9,964 hold slacks matched every route. All 18 focused tests and
 4,565 tests in the optimized regression passed. See
 <code>repros/2c-cgate/direct_hold/README.md</code> for the comparisons,
 costs and input traces.</p>
+<p>The cross-build regression uses 410 ps to make the starting
+hold slack negative in both builds. At 380 ps it asks for a 40 ps
+reserve because local hold reaches 37.45 ps in fastbuild. The table
+above uses the default reserve. The separate endpoint test at 49
+placement iterations reproduces a 0.087 ps loss at one D pin in both
+builds. All four focused fastbuild tests and the updated optimized
+suite passed.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
