@@ -339,6 +339,15 @@ at their interior landings. Two separate branches contacting the same
 terminal rectangle share an ideal pin connection. Separate shapes or
 layers cannot establish that connection by name alone.
 
+Before selecting a route, the search compares the DEF instances, cell
+types, connected terminal directions and signal pin groups against the
+final timing graph. It runs `lhd route verify` on the exported DEF with
+the saved LEFs, including on physical cache hits. Inspect `route_verify`
+in each trial or open `verify.json` for the independent result. Selection
+requires a complete route, zero unrouted nets and no violations. The
+search also rechecks the mapped netlist, proof and DEF hashes, then
+rechecks the winning directory after the remaining trials have finished.
+
 The command prints the path of the attempt's `selection.json`. Inspect
 `trials` for rejection reasons, worst paths, arrival shifts and file hashes.
 A successful run atomically replaces `W/clock_fallback/selected` with a link

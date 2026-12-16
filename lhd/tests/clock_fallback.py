@@ -9,6 +9,7 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, "lhd/tests")
 from sky130_fixture import seq_library
@@ -51,6 +52,10 @@ def write(condition):
 """)
 
 
+def settings(iterations=100):
+    return [f"synth.place.iterations={iterations}", *options]
+
+
 def compare(expect, *args, bits=8, iterations=100):
     proc = subprocess.run(
         [
@@ -62,9 +67,7 @@ def compare(expect, *args, bits=8, iterations=100):
             "top",
             "--workdir",
             work,
-            "--set",
-            f"synth.place.iterations={iterations}",
-            *[item for option in options for item in ("--set", option)],
+            *[item for option in settings(iterations) for item in ("--set", option)],
             *args,
         ],
         cwd=root,
@@ -84,6 +87,8 @@ def compare(expect, *args, bits=8, iterations=100):
             assert trial["reject"] == ["rc_estimated_nets"], trial
         else:
             assert len(trial.get("data", [])) == bits, trial
+            assert trial["route_verify"] == {"complete": True, "unrouted": 0, "violations": {}}
+            assert "verify.json" in trial["sha256"]
     if expect:
         assert selected.resolve() == path.parent / expect
         assert not trials[expect]["reject"]
@@ -93,7 +98,8 @@ def compare(expect, *args, bits=8, iterations=100):
 
 
 # The CLI can exit successfully for an inconclusive formal result.
-full_proof = runpy.run_path("lhd/clock_fallback.py")["full_proof"]
+driver = runpy.run_path("lhd/clock_fallback.py")
+full_proof = driver["full_proof"]
 for verdict, bounded in (("timeout-memory", False), ("proven-full", True), ("refuted-cex", False)):
     try:
         full_proof({"lec": {"verdict": verdict, "bounded": bounded}})
@@ -121,9 +127,90 @@ for _ in range(2):
             assert t["sha256"][file] == cold[mode]["sha256"][file]
     assert (first / "route/routed.def").read_bytes() == (selected / "route/routed.def").read_bytes()
 
+previous = selected.resolve()
+
+# Swap the two input port names on their existing wires and landings.
+# This passes geometry verification and preserves every clock branch.
+swapped = root / "swapped"
+(swapped / "route").mkdir(parents=True)
+path = swapped / "route/routed.def"
+text = (previous / "route/routed.def").read_text()
+path.write_text(text.replace(" d[0] ", " TEMP ").replace(" d[1] ", " d[0] ").replace(" TEMP ", " d[1] "))
+subprocess.run(
+    [compiler, "route", "verify", f"def:{path}", f"lef:{tech}", f"lef:{lef}", "--workdir", "work", "--result-json", "verify.json"],
+    cwd=swapped,
+    check=True,
+    capture_output=True,
+)
+assert json.loads((swapped / "verify.json").read_text())["qor"] == warm["short"]["route_verify"]
+audit = json.loads((previous / "route/clock_audit.json").read_text())
+pins = {name: name + ":CLK" for name in warm["short"]["clock_drivers"]}
+try:
+    driver["routed_nets"](swapped, pins, warm["short"]["clock_drivers"], audit)
+except ValueError as error:
+    assert "wrong DEF connections for PIN:d[" in str(error), error
+else:
+    raise AssertionError("accepted swapped data inputs")
+
+
+class DamagedHandoff(driver["Search"]):
+    def verify_route(self, folder, trial):
+        if self.damage == "open" and trial["mode"] == "short":
+            # Preserve the net and every named pin, but remove the wires on
+            # a non-clock input after the in-memory audit and proof pass.
+            path = folder / "route/routed.def"
+            prefix, net, rest = path.read_text().partition("\n- d[0] ( PIN d[0] )")
+            body, end, suffix = rest.partition(";")
+            assert net and end and "+ ROUTED" in body
+            path.write_text(prefix + net + body.partition("+ ROUTED")[0] + end + suffix)
+        if self.damage == "stale" and trial["mode"] == "ungated":
+            # A subsequent trial must not be able to replace the winning proof.
+            (self.run / "short/proof.json").write_text("{}")
+        super().verify_route(folder, trial)
+        if trial["mode"] == "short":
+            if self.damage == "def":
+                with (folder / "route/routed.def").open("a") as stream:
+                    stream.write("\n")
+            if self.damage == "net":
+                (folder / "net/unproved.lg").write_text("changed")
+
+
+args = SimpleNamespace(
+    top="top",
+    source=source,
+    set=settings(),
+    hold_ps=10,
+    pass_limit=None,
+    fixed_flops=None,
+    far_leaf=False,
+    feedback=False,
+    plan_first=False,
+    split_bits=False,
+    split_optional=False,
+)
+for damage in ("open", "def", "net", "stale"):
+    search = DamagedHandoff(compiler, args, selected.parent)
+    search.damage = damage
+    try:
+        search.publish()
+    except ValueError as exc:
+        expected = "changed before publication" if damage == "stale" else "no implementation meets"
+        assert expected in str(exc), exc
+    else:
+        raise AssertionError(f"published {damage} result")
+    failed = json.loads((search.run / "selection.json").read_text())
+    assert failed["selected"] is None and selected.resolve() == previous
+    short = next(t for t in failed["trials"] if t["mode"] == "short")
+    assert short["physical_hit"] and short["proof"] == "proven-full"
+    if damage == "open":
+        assert short["route_verify"]["unrouted"] == 1 and not short["route_verify"]["complete"]
+        assert any("failed DEF readback" in reason for reason in short["reject"])
+    elif damage in ("def", "net"):
+        assert short["route_verify"]["complete"]
+        assert any("changed during verification" in reason for reason in short["reject"])
+
 # A positive setup result after global routing still fails hold. The final
 # audit must start SI from the same state as signoff after the failed repair.
-previous = selected.resolve()
 after_gr = compare(None, "--set", "synth.clock.tree.after_gr=true")
 assert after_gr["short"]["setup_ps"] > 0 and after_gr["short"]["hold_ps"] < 0
 assert "hold" in after_gr["short"]["reject"] and selected.resolve() == previous

@@ -35,7 +35,9 @@ The <a href="#gate-arrival">arrival limits</a> and
 leaves only one gate. The <a href="#two-corners">two-corner check</a>
 adds a synthetic faster timing view to the nominal library.
 The <a href="#sampled">sampled enable check</a> now uses the falling
-source edge even when the mapped flop uses an inverted clock.</p>
+source edge even when the mapped flop uses an inverted clock.
+The <a href="#handoff">final handoff</a> checks routed data and control
+connections as well as clock branches, including on cache hits.</p>
 <p>Large-design validation now focuses on <code>mixed_soc</code>.
 XiangShan, including Mini16, is outside the remaining scope.
 The <a href="#control-generation">earlier results</a> document which
@@ -2157,6 +2159,71 @@ See <code>repros/2c-cgate/all69.log</code> through <code>all71.log</code>
 and <code>merged/fresh.log</code>. A matched-filter comment edit reused
 67 of 67 ABC regions and the STA result. A local output edit remapped
 one region and reused 66.</p>
+
+<h3 id="published">Validation of the published pins, 2026-12-16</h3>
+<p>At LiveHD <code>9447fe920</code>, pinned by lhdsuite
+<code>3506e98e8</code>, the migration passed full sequential proof
+for all 20 mixed_acc, 490 BoomTile and 2,169 MixedSocTop definitions
+with none trusted. The MixedSocTop proof took 102.09 s wall, 170.66 s
+CPU and 965 MiB peak. The Chisel and guarded Pyrope tracker routes
+each passed unbounded proof, independent DEF verification and 55 pulse
+checks. Worst setup and hold were 3,174.60 and 108.10 ps for Chisel,
+3,215.28 and 113.21 ps for Pyrope. Both needed 75 repair cells.
+The optimized suite passed 4,561 tests in 295.672 s, including 257
+cached results. See <code>repros/2c-cgate/mixed_soc/README.md</code>,
+<code>mixed_soc/proof6.log</code>, <code>mixed_soc/tracker_route6.log</code>
+and <code>all72.log</code>.</p>
+
+<h3 id="handoff">F and G — Verify the delivered routes, 2026-12-16</h3>
+<p>Removing the wires on <code>d[0]</code> left the previous timing and
+clock checks intact. Independent route verification returned success
+with one unrouted net in its report. Conversely, exchanging the names
+of two data inputs left the geometry clean. The
+<a href="../../lhd/clock_fallback.py">search</a> now checks both the
+readback result and the actual cell types, terminal directions and signal
+pin groups against the bound timing graph. Changing the DEF, mapped graph
+or proof after checking it also blocks publication. The
+<a href="../../lhd/tests/clock_fallback.py">regression</a> exercises all
+five faults and checks rollback on physical cache hits.</p>
+<p>For an eight-bit required hold with a late <code>valid_in</code>,
+all three routes passed full sequential proof with zero trust and
+independent geometry checks. The shorter gate restored the late term
+at all eight data pins. Two warm runs matched the cold decision, DEF,
+timing and traces. A one-bit polarity edit invalidated reuse.</p>
+<table><thead><tr><th>Implementation</th><th>Timed nets</th><th>Setup / hold WNS, ps</th>
+<th>Area, µm²</th><th>Skipped edges out of 512</th><th>Estimated switched fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Full enable</td><td>42</td><td>−62.63 / 36.94</td><td>256.50</td><td>304</td><td>80.10</td></tr>
+<tr><td>Shorter enable, selected</td><td>81</td><td>110.12 / 124.35</td><td>402.89</td><td>112</td><td>117.98</td></tr>
+<tr><td>Ungated</td><td>66</td><td>−175.86 / 240.14</td><td>332.82</td><td>0</td><td>114.93</td></tr>
+</tbody></table>
+<p>The 64-cycle mixed trace shows why a clock-edge count alone is
+insufficient. Only the shorter enable met timing. Its estimated switched
+load rose 2.7% over ungated. With every update requested, no gate saved
+an edge. The estimates use settled rises and routed loads and exclude
+glitches and cell internal energy. The ICG has one unspecified pulse
+limit. The cold search took 1.265 s including 0.097 s of independent
+route verification. Four failed warm searches took 0.590–0.635 s each
+and preserved the last selection. All 16 focused tests passed in
+16.819 s. See <code>repros/2c-cgate/handoff/README.md</code> for
+the traces, costs and failure cases.</p>
+<p>The same build completed the six-way comparison for 16 bits,
+early and after global routing, with fixed and free placement.
+All 24 controls, 28 cold fallback trials and 56 warm repeats passed
+unbounded proof without trusted definitions and clean route readback.
+Both warm repeats hit the physical and proof caches. All six winners
+gated all 16 bits and suppressed 608 of 1,024 edges each. BSYN alone
+matched current inference and leaf construction alone matched the
+combined DEF byte for byte. On the fixed parent-restored frame with
+the experimental 20% limit, the second gate improved routed setup
+from 440.25 to 472.89 ps early and 438.33 to 476.16 ps late. It shifted
+arrival by 167.32 and 165.69 ps respectively. At the default 5% of
+3 ns, both searches retained the single buffered gate, including
+both warm repeats. See <code>fixed_early/handoff1/</code> and
+<code>handoff/default1.log</code> under <code>repros/2c-cgate/</code>.
+The optimized <code>bazel test -c opt --config=all //...</code> run
+passed all 4,561 tests in 247.213 s with 4,178 executed and 383 cached
+(<code>repros/2c-cgate/all73.log</code>).</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

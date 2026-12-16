@@ -609,6 +609,46 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
     w.String(item.c_str());
   }
   w.EndArray();
+  // Describe the graph actually timed, independently of DEF net names and
+  // extracted RC. A geometrically clean route can connect the wrong pins.
+  absl::flat_hash_map<uint32_t, std::string> ports;
+  for (const auto& port : net.ports()) {
+    ports.emplace(port.cell, port.internal ? port.name : "PIN:" + port.name);
+  }
+  w.Key("instances");
+  w.StartArray();
+  for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+    if (!bound.cell_node[cell].is_invalid()) {
+      const auto name = bound.name(cell);
+      w.StartArray();
+      w.String(name.data(), name.size());
+      w.String(net.types().type(net.type_of(cell)).name.c_str());
+      w.EndArray();
+    }
+  }
+  w.EndArray();
+  const auto write_pin = [&](uint32_t pin) {
+    if (const auto it = ports.find(net.cell_of(pin)); it != ports.end()) {
+      w.String(it->second.c_str());
+    } else {
+      w.String(pin_label(bound, pin).c_str());
+    }
+  };
+  w.Key("signal_nets");
+  w.StartArray();
+  for (uint32_t i = 0; i < net.nets(); ++i) {
+    const auto sinks = net.sinks_of(i);
+    if (sinks.empty()) {
+      continue;
+    }
+    w.StartArray();
+    write_pin(net.driver_of(i));
+    for (const auto sink : sinks) {
+      write_pin(sink);
+    }
+    w.EndArray();
+  }
+  w.EndArray();
   size_t missing_checks = 0, missing_pulses = 0, bad_pulses = 0, pulses = 0, unspecified = 0;
   w.Key("pins");
   w.StartArray();

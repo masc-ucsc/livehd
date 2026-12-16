@@ -33,6 +33,10 @@ def digest(path):
     return sha.hexdigest()
 
 
+def artifact_hashes(folder):
+    return {str(p.relative_to(folder)): digest(p) for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
 def finite(value):
     require(type(value) in (int, float) and math.isfinite(value), "missing or nonfinite timing")
     return value
@@ -168,6 +172,31 @@ def far_leaf(placement, trial, minimum):
     return {"from": trial["mode"], "gate": gate, "driver": driver, "distance_dbu": distance, "bits": members}
 
 
+def check_signal_nets(text, nets, audit):
+    # The exporter may rename a net, so compare its whole set of endpoints.
+    components = text.partition("\nCOMPONENTS ")[2].partition("END COMPONENTS")[0]
+    instances = re.findall(r"^- (\S+) (\S+) ", components, re.MULTILINE)
+    require(sorted(instances) == sorted(map(tuple, audit["instances"])), "DEF cells disagree with timed graph")
+    terminals = text.partition("\nPINS ")[2].partition("END PINS")[0]
+    ports = {}
+    for name, net, direction in re.findall(r"^- (\S+) \+ NET (\S+) \+ DIRECTION (\S+)", terminals, re.MULTILINE):
+        pin = "PIN:" + name
+        require(pin not in ports and nets.get(pin, net) == net, f"ambiguous DEF terminal {name}")
+        ports[pin] = direction
+    groups = {}
+    for pin, name in nets.items():
+        groups.setdefault(name, set()).add(pin)
+    for driver, *sinks in audit["signal_nets"]:
+        actual = groups.pop(nets.get(driver), None)
+        require(actual == {driver, *sinks} and len(actual) == 1 + len(sinks), f"wrong DEF connections for {driver}")
+        for pin in actual:
+            if pin.startswith("PIN:"):
+                require(ports.get(pin) == ("INPUT" if pin == driver else "OUTPUT"), f"wrong DEF direction for {pin}")
+    # An unused primary input may still have a single-terminal net.
+    for name, group in groups.items():
+        require(len(group) == 1 and ports.get(next(iter(group))) == "INPUT", f"unexpected DEF connections on {name}")
+
+
 def routed_nets(folder, pins, drivers, audit):
     """Match each consecutive pair on the timing path against routed DEF."""
     nets, ports = {}, {}
@@ -198,6 +227,7 @@ def routed_nets(folder, pins, drivers, audit):
                 # A single clock buffer/inverter input is unambiguous.
                 (sink,) = ports[cell] - {output}
         require(nets[sink] == nets["PIN:" + chain[-1]], f"wrong DEF clock root at {sink}")
+    check_signal_nets(text, nets, audit)
     return nets
 
 
@@ -975,6 +1005,17 @@ class Search:
         require(names[0] == self.report["model_corner"], "timing and proof libraries disagree")
         require(names == self.report.setdefault("timing_corners", names), "changed timing corners")
 
+    def verify_route(self, folder, trial):
+        # Reopen the exported geometry, including data and reset nets. The
+        # router's in-memory checks cannot detect damage during DEF handoff.
+        path = folder / "route/routed.def"
+        lefs = self.settings["synth.lef"].split(",")
+        result = self.call(folder, "verify", "route", "verify", "def:" + str(path), *("lef:" + lef for lef in lefs))
+        # A successful command can report an incomplete route.
+        route = result["qor"]
+        trial["route_verify"] = route
+        require(route["complete"] is True and route["unrouted"] == 0 and route["violations"] == {}, f"failed DEF readback: {route}")
+
     def attempt(self, mode, late=None, leaf=None, extra_copies=False, reprice=False):
         label = mode + "_copies" if extra_copies else mode
         if reprice:
@@ -1057,6 +1098,8 @@ class Search:
             place = result["qor"]["place"]
             trial["physical_hit"] = place["incremental"]["hit"]
             trial["estimated_nets"] = place["route"]["rc_estimated_nets"]
+            net = artifact_hashes(folder / "net")
+            require(net, "missing mapped netlist")
             proof = self.call(
                 folder,
                 "proof",
@@ -1074,6 +1117,7 @@ class Search:
             )
             full_proof(proof)
             trial["proof"] = proof["lec"]["verdict"]
+            proof_sha = digest(folder / "proof.json")
             work = self.root / "work" / label / "synth" / "synth"
             (folder / "route").mkdir()
             for name in ("routed.def", "stats.json", "clock_audit.json", "worst_path.txt", "findings.tsv", "feedback.tsv"):
@@ -1085,6 +1129,7 @@ class Search:
             # The first gate copy is legal even without --far-leaf or an
             # increased copy budget. Verify its donor and direct sinks too.
             shutil.copy2(work / "place/pcrs_clock.json", folder)
+            routed_sha = digest(folder / "route/routed.def")
             partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
             trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
             arrivals = audit_bank(folder, result["qor"], trial, allow_copies=True)
@@ -1111,7 +1156,12 @@ class Search:
                 for pin, bits in self.baseline["gate_members"].items()
                 if restored.intersection(bits)
             }
-            trial["sha256"] = {str(p.relative_to(folder)): digest(p) for p in sorted(folder.rglob("*")) if p.is_file()}
+            self.verify_route(folder, trial)
+            trial["sha256"] = artifact_hashes(folder)
+            require(trial["sha256"]["route/routed.def"] == routed_sha, "DEF changed during verification")
+            require(trial["sha256"]["proof.json"] == proof_sha, "proof changed during verification")
+            checked_net = {p[4:]: sha for p, sha in trial["sha256"].items() if p.startswith("net/")}
+            require(checked_net == net, "mapped netlist changed during verification")
             return trial
         except (KeyError, OSError, ValueError, TypeError) as error:
             trial["reject"].append(str(error))
@@ -1227,10 +1277,16 @@ class Search:
         require(self.report["compiler"] == digest(self.binary) and self.report["driver"] == digest(Path(__file__)), "build changed")
         for path, sha in self.report["inputs"].items():
             require(sha == digest(Path(path)), f"input changed: {path}")
+            snapshot = self.root / "inputs" / sha / Path(path).name
+            require(sha == digest(snapshot), f"snapshot changed: {path}")
         # Stable trial order keeps the more selective gate on exact timing ties.
         winner = max(viable, key=lambda t: t["setup_ps"])
+        # Later candidates can spend several seconds routing. Publish
+        # exactly the files that passed the winning trial's checks.
+        folder = self.run / winner["mode"]
+        require(artifact_hashes(folder) == winner["sha256"], "verified clock trial changed before publication")
         self.report["selected"] = winner["mode"]
-        return self.run / winner["mode"]
+        return folder
 
     def publish(self):
         start = time.monotonic()

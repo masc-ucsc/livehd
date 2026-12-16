@@ -73,6 +73,12 @@ keeps the audit and repair reports with the routed DEF. A bare
 `lhd synth` in the synthesis directory checks the audit content hash
 before reusing the previous result.
 
+The audit also records `instances` as pairs of instance name and cell
+type. Each `signal_nets` row lists the driver followed by all its sinks
+in the bound timing graph. It includes nets with at least one sink.
+Top ports use `PIN:name` and cell pins use `instance:pin`. These rows
+let clock fallback check the routed DEF even when export renumbers nets.
+
 Data and control rows give setup and hold slack in ps by active corner
 and data transition. Each transition takes the worst slack over launch
 groups, pairing arrival and requirement in the same group. A null slack
