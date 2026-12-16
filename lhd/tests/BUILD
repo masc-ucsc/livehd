@@ -1938,16 +1938,17 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "clock_fallback",
+[sh_test(
+    name = "clock_fallback" + suffix,
     size = "small",
     srcs = ["clock_fallback.py"],
+    args = args,
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-)
+) for suffix, args in [("", []), ("_controls", ["controls"])]]
 
 sh_test(
     name = "clock_corners",

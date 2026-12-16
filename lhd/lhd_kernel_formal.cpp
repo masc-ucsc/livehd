@@ -7048,6 +7048,8 @@ void lec_command(Options& opts, Result& res) {
     res.lec.verdict = t.json;
     res.lec.bounded = t.kind == livehd::lec::Outcome::Proven_bounded;
     res.lec.bound = res.lec.bounded ? t.n : int64_t{0};
+    res.lec.trusted_definitions = o.trust;
+    res.lec.ignored_memories = o.ignore_memory;
     res.lec.vectors = t.kind == livehd::lec::Outcome::Tested_sampled ? static_cast<uint64_t>(t.n) : uint64_t{0};
     // The deterministic work this run counted (livehd::work_clock on the driver thread: its own work, the
     // work its racers reported, and each hierarchy round's work charged at its barrier).

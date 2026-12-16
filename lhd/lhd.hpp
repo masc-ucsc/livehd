@@ -402,6 +402,9 @@ struct Result {
     std::string solver{};        // cvc5 | bitwuzla | lgyosys | …
     bool        bounded{false};  // proven-bounded: proven only to `bound` design cycles from reset
     int64_t     bound{0};        // the n of PROVEN-bounded(n), in design cycles
+    // Explicit exclusions from the claim, even if the top is proven-full.
+    std::vector<std::string> trusted_definitions;
+    std::vector<std::string> ignored_memories;
     // Independent oracle result; a native proof cannot stand in for this.
     // empty until invoked; proven-full | proven-bounded | refuted-cex |
     // incomplete (lgcheck could not decide) | failed (lgcheck did not run)

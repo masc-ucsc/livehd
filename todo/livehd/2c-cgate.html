@@ -26,7 +26,8 @@ on a late leaf while preserving every required update and hold.</p>
 the half-restored 16-bit bank maps in three regions, down from 20.
 On the new placement two eight-bit gates now meet the default 5%
 clock-arrival bound. On the original placement the buffered gate still
-wins. Use the updated baseline below for these cases.</p>
+wins. On the <a href="#tracker-colors">Gemmini tracker</a>, joining
+regions improved setup but required more hold repair in both versions.</p>
 <p>The opt-in path runs from a typed fill through simulation, proof,
 mapping, placement and detailed routing on the tested banks. The
 <a href="#source-hierarchy">source analysis</a> runs separately and
@@ -47,7 +48,9 @@ faster clock leaves less time for external data.
 The <a href="#sampled">sampled enable check</a> now uses the falling
 source edge even when the mapped flop uses an inverted clock.
 The <a href="#handoff">final handoff</a> checks routed data and control
-connections as well as clock branches, including on cache hits.</p>
+connections as well as clock branches, including on cache hits.
+It also checks the <a href="#proof-inputs">shared proof inputs</a>
+and rejects proofs that trust definitions or exclude memories.</p>
 <p>Large-design validation now focuses on <code>mixed_soc</code>.
 XiangShan, including Mini16, is outside the remaining scope.
 The <a href="#control-generation">earlier results</a> document which
@@ -2331,8 +2334,60 @@ setup, up from 203.80 ps. Its 11.60 ps hold still missed the 15 ps
 reserve. Both builds selected the shorter enable. The eight-bit
 two-view trial also retained its timing and all three activity traces.
 All 65 focused tests passed. See <code>repros/2c-cgate/join_small/README.md</code>
-for the matrix, matched placements and timing costs. Full regression
-on the merged revision remains pending due to disk space.</p>
+for the matrix, matched placements and timing costs.</p>
+
+<h3 id="tracker-colors">D–G — Tracker timing after the color merge</h3>
+<p>Replayed the two <code>mixed_soc</code> Gemmini tracker graphs
+with the same BSYN settings, Liberty, LEFs and 6 ns clock as the
+published baseline. Both routed implementations passed full sequential
+equivalence against their respective input graphs. Each had 37 timed
+endpoints, zero setup and hold TNS, 55 pulse checks, no electrical or
+pulse violations and clean independent DEF verification.</p>
+<table><thead><tr><th>Implementation</th><th>Regions</th>
+<th>Setup slack, ps</th><th>Hold slack, ps</th>
+<th>Hold repair cells</th><th>Repair area, µm²</th></tr></thead>
+<tbody>
+<tr><td>Chisel before</td><td>11</td><td>3174.60</td><td>108.10</td><td>75</td><td>281.52</td></tr>
+<tr><td>Chisel after</td><td>4</td><td>3314.73</td><td>99.09</td><td>99</td><td>371.61</td></tr>
+<tr><td>Guarded Pyrope before</td><td>13</td><td>3215.28</td><td>113.21</td><td>75</td><td>281.52</td></tr>
+<tr><td>Guarded Pyrope after</td><td>6</td><td>3272.96</td><td>100.55</td><td>115</td><td>431.66</td></tr>
+</tbody></table>
+<p>The Chisel repair pass stopped at 102.14 ps. Final extraction gave
+99.09 ps, below the experimental 100 ps repair target. Check the final
+margin before accepting an edit that requires that reserve. The
+<code>matched_filter</code> ABC baseline went from 67 to 65 regions.
+A comment reused all 65 mappings and STA. The local output edit
+reused 64 mappings and built two, up from one. Delay stayed at 390.85 ps.</p>
+
+<h3 id="proof-inputs">F–G — Proof scope and shared inputs</h3>
+<p>Previously a changed reference, model library or free-bypass
+result could survive the check of the winning directory. On warm
+routes, replacing each of those four inputs separately or reporting a
+trusted definition in the mapped proof used to publish a replacement.
+All five cases now preserve the previous selection. The search checks
+the SHA-256 hashes of all shared graph files and choice results again
+before publication. It requires explicit empty lists of trusted
+definitions and ignored memories in the full proof.</p>
+<p>The two-view bank passed ten free-choice proofs and 21 mapped
+proofs with independent route verification, including ten physical
+cache hits. All 18 activity reports matched the merged baseline byte
+for byte. Inverting the required advance bit invalidated proof and
+physical reuse, changed the winner to bypass and preserved the hold.
+The warm repeat reused both. Restoring the source reused the original
+proof and rerouted from the edited placement.</p>
+<p>During regression a forked LEC worker waited on the first lookup
+of the signed-pin attribute. Initializing the graph attribute slots
+before workers start passed 20 consecutive phase tests and all ten
+focused checks. The optimized <code>bazel test --config=all //...</code>
+rerun passed all 4,562 tests in 297.8 seconds, with 4,464 executed
+and 98 cached.</p>
+<p>On the same build, full sequential equivalence against the saved
+pre-migration graphs passed for all 20 <code>mixed_acc</code>, 490
+<code>BoomTile</code> and 2,169 <code>MixedSocTop</code> definitions
+with no trusted definitions or ignored memories. The last proof took
+220.28 seconds and peaked at 965.64 MiB. Physical results above cover
+the controller only. See <code>repros/2c-cgate/postmerge/README.md</code>
+for measurements and reproduction commands.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

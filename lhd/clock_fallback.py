@@ -45,6 +45,13 @@ def finite(value):
 def full_proof(result):
     proof = result["lec"]
     require(proof["verdict"] == "proven-full" and proof["bounded"] is False, f"insufficient proof: {proof['verdict']}")
+    # A full proof can still be conditional on user-supplied exclusions.
+    require(proof.get("trusted_definitions") == [], "unverified or trusted definitions")
+    require(proof.get("ignored_memories") == [], "unverified or ignored memories")
+    # Reject inconsistent hierarchy accounting, including on cache hits.
+    for step in result["recipe"]:
+        if step.startswith("pass.lec hierarchical "):
+            require("trusted:0" in step.split(), "conditional hierarchical proof")
 
 
 def flop_frame(path, flops, *, seed=False):
@@ -899,6 +906,9 @@ class Search:
             "synth.route": "true",
         }
         self.common = {}
+        self.proof_graphs = {}
+        self.choice_proofs = {}
+        self.mapped_proofs = {}
         self.baseline = None
         self.original = None
         self.fixed = None
@@ -996,6 +1006,7 @@ class Search:
         # which the fastest view comes first.
         library = "synth.liberty=" + self.settings["synth.liberty"]
         models = self.call(self.run, "models", "pass", "liberty", "gensim", "--set", library, "--emit-dir", "lg:models")
+        self.record_graph("models")
         (model,) = models["inputs"]
         self.report["model_corner"] = corner_id(model)
         for mode in ("off", "keep"):
@@ -1011,6 +1022,7 @@ class Search:
                 "--emit-dir",
                 "lg:ref_" + mode,
             )
+            self.record_graph("ref_" + mode)
         result = self.prove_choices("keep", "choices")
         self.optional = result is not None
         if self.optional:
@@ -1018,6 +1030,19 @@ class Search:
         self.report["optional"] = self.optional
         self.report["split_optional"] = self.args.split_optional
         self.report["split_bits"] = self.args.split_bits
+
+    def record_graph(self, name):
+        files = artifact_hashes(self.run / name)
+        require(files, f"missing proof graph {name}")
+        self.proof_graphs[name] = files
+
+    def check_proof_inputs(self):
+        for name, files in self.proof_graphs.items():
+            require(files == artifact_hashes(self.run / name), f"proof graph changed before publication: {name}")
+        for name, sha in self.choice_proofs.items():
+            require(sha == digest(self.run / name), f"proof changed before publication: {name}")
+        self.report["proof_graphs"] = self.proof_graphs
+        self.report["choice_proofs"] = self.choice_proofs
 
     def prove_choices(self, mode, label):
         # Free choices belong to the actual implementation groups. A proof
@@ -1061,6 +1086,7 @@ class Search:
                 "--emit-dir",
                 "lg:ref_" + grouping,
             )
+            self.record_graph("ref_" + grouping)
             proof = self.prove_choices(grouping, grouping + "_choices")
             full_proof(proof)
             candidate["proof"] = proof["lec"]["verdict"]
@@ -1089,7 +1115,18 @@ class Search:
                 }
             )
         require(result.is_file(), f"{label} exited {proc.returncode} without a result, see {folder / (label + '.log')}")
-        data = read(result)
+        if args[0] == "lec":
+            # Bind the exact bytes that supplied the verdict. Reading the
+            # result again to obtain its digest could bind a replacement.
+            payload = result.read_bytes()
+            data = json.loads(payload)
+            sha = hashlib.sha256(payload).hexdigest()
+            if folder == self.run:
+                self.choice_proofs[result.name] = sha
+            else:
+                self.mapped_proofs[folder] = sha
+        else:
+            data = read(result)
         if (
             label == "choices"
             and proc.returncode == 2
@@ -1217,7 +1254,7 @@ class Search:
             )
             full_proof(proof)
             trial["proof"] = proof["lec"]["verdict"]
-            proof_sha = digest(folder / "proof.json")
+            proof_sha = self.mapped_proofs[folder]
             work = self.root / "work" / label / "synth" / "synth"
             (folder / "route").mkdir()
             for name in ("routed.def", "stats.json", "clock_audit.json", "worst_path.txt", "findings.tsv", "feedback.tsv"):
@@ -1381,6 +1418,7 @@ class Search:
             require(sha == digest(snapshot), f"snapshot changed: {path}")
         # Stable trial order keeps the more selective gate on exact timing ties.
         winner = max(viable, key=lambda t: t["setup_ps"])
+        self.check_proof_inputs()
         # Later candidates can spend several seconds routing. Publish
         # exactly the files that passed the winning trial's checks.
         folder = self.run / winner["mode"]

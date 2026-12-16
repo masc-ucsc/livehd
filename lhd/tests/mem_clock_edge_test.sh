@@ -114,11 +114,12 @@ echo "ok: formal refuses a mixed-edge memory by name at rc=$LRC (not a counterex
 SUG=$(grep -oaE "formal.ignore_memory=[A-Za-z0-9_:.]+" <<<"$LOUT" | head -1)
 [ -n "$SUG" ] || fail "case 1c: the refusal does not tell the user how to proceed"
 IOUT=$("$LHD" lec --set formal.effort=proof --ref "lg:$W/lg_mixed" --impl "lg:$W/lg_mixed_rise" --top mixed \
-       --workdir "$W/lw2" --set "$SUG" 2>&1); IRC=$?
+       --workdir "$W/lw2" --set "$SUG" --result-json "$W/ignored.json" 2>&1); IRC=$?
 [ "$IRC" -eq 0 ] \
   || { tail -8 <<<"$IOUT"; fail "case 1c: '--set $SUG' -- the tool's OWN suggestion -- did not let the run proceed (rc=$IRC)"; }
 grep -qa "memory(ies) IGNORED" <<<"$IOUT" \
   || { tail -8 <<<"$IOUT"; fail "case 1c: an ignore-assisted PASS was not DISCLOSED; it reads as an unconditional proof"; }
+grep -qF "\"ignored_memories\":[\"${SUG#*=}\"]" "$W/ignored.json" || fail "case 1c: missing memory exclusion in the LEC proof scope"
 echo "ok: the suggested ignore works verbatim, proves, and the pass is disclosed"
 
 # ---------------------------------------------------------------------------

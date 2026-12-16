@@ -362,6 +362,15 @@ requires a complete route, zero unrouted nets and no violations. The
 search also rechecks the mapped netlist, proof and DEF hashes, then
 rechecks the winning directory after the remaining trials have finished.
 
+Clock fallback requires an unbounded proof with empty
+`lec.trusted_definitions` and `lec.ignored_memories` arrays. Missing
+arrays also disqualify a proof. Before publication the search rechecks
+the shared reference graphs and Liberty models, plus the results of the
+free-bypass checks. In `selection.json`, `proof_graphs` records SHA-256
+hashes by graph directory and file. `choice_proofs` records hashes of
+the result files, including the diagnostic when there is no optional
+gate. Both sets of paths start at the directory containing `selection.json`.
+
 The command prints the path of the attempt's `selection.json`. Inspect
 `trials` for rejection reasons, worst paths, arrival shifts and file hashes.
 A successful run atomically replaces `W/clock_fallback/selected` with a link

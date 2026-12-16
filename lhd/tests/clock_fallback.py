@@ -97,6 +97,59 @@ def compare(expect, *args, bits=8, iterations=100):
     return trials
 
 
+if sys.argv[1:] == ["controls"]:
+    # The late input can reach a required enable through an inverter. Retain
+    # the polarity at D, then try a compound predicate with one PCRS copy.
+    work = root / "inverted"
+    selected = work / "clock_fallback/selected"
+    write(required.replace("and valid_in", "and !valid_in"))
+    inverted = compare("short", "--set", "synth.backsynth.replay=off")
+    assert inverted["keep"]["control"].endswith(":GATE")
+    assert inverted["short"]["late_loads"] == inverted["short"]["data"]
+    assert inverted["short"]["worst_path"][-1].endswith(":D")
+
+    # Reuse placement across a polarity edit. Two output terminals now span
+    # separate wire tracks. Their stubs must survive final RC extraction.
+    write(required)
+    edited = compare("short", "--set", "synth.backsynth.replay=off")
+    generation = selected.resolve().parent
+    for mode, trial in edited.items():
+        result = json.loads((generation / mode / "synth.json").read_text())
+        assert "pass.place.seed" in result["recipe"] and not trial["physical_hit"]
+        assert trial["placement_seed_reused"]
+        assert not trial["estimated_nets"] and trial["sha256"]["route/routed.def"] != inverted[mode]["sha256"]["route/routed.def"]
+        proof = json.loads((generation / mode / "proof.json").read_text())
+        assert "cache:0" in proof["recipe"][-1]
+    repeated = compare("short", "--set", "synth.backsynth.replay=off")
+    for mode, trial in repeated.items():
+        assert trial["physical_hit"] and trial["sha256"]["route/routed.def"] == edited[mode]["sha256"]["route/routed.def"]
+        assert not trial["placement_seed_reused"]
+        proof = json.loads((selected.resolve().parent / mode / "proof.json").read_text())
+        assert "cache:1" in proof["recipe"][-1]
+
+    work = root / "mixed"
+    selected = work / "clock_fallback/selected"
+    source.write_text("""pub mod top(advance:Bool, clk:Clock, force_in:Bool, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[]) {
+  reg payload:U16:[clock_pin=clk, reset_pin=rst] = 0
+  if advance and (force_in or !valid_in) { payload = d }
+  q = payload
+}
+""")
+    sdc.write_text(
+        "create_clock -name clk -period 3 [get_ports clk]\n"
+        "set_input_delay -clock clk 0.55 [get_ports {advance force_in d rst}]\n"
+        "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
+        "set_output_delay -clock clk 0.1 [all_outputs]\n"
+    )
+    # Give both donor groups enough placement iterations to separate the two leaves.
+    mixed = compare("short", "--set", "synth.backsynth.replay=off", bits=16, iterations=120)
+    members = mixed["keep"]["gate_members"]
+    assert len(members) == 2 and mixed["keep"]["donor_groups"] == 2
+    assert mixed["short"]["late_loads"] == mixed["short"]["data"]
+    assert mixed["short"]["restored_checks"] == {pin: [reg + ":D" for reg in regs] for pin, regs in members.items()}
+    sys.exit(0)
+
+
 # The CLI can exit successfully for an inconclusive formal result.
 driver = runpy.run_path("lhd/clock_fallback.py")
 full_proof = driver["full_proof"]
@@ -106,6 +159,27 @@ for verdict, bounded in (("timeout-memory", False), ("proven-full", True), ("ref
     except ValueError:
         continue
     raise AssertionError((verdict, bounded))
+scope = {"verdict": "proven-full", "bounded": False, "trusted_definitions": [], "ignored_memories": []}
+for field in ("trusted_definitions", "ignored_memories"):
+    for value in (["payload"], None):
+        proof = dict(scope)
+        if value:
+            proof[field] = value
+        else:
+            del proof[field]
+        try:
+            full_proof({"lec": proof, "recipe": []})
+        except ValueError as error:
+            assert "unverified" in str(error)
+        else:
+            raise AssertionError(proof)
+for step in ("pass.lec hierarchical order:top_down defs:2 proven:1 trusted:1 cache:0 semdiff:0", "pass.lec hierarchical order:top_down"):
+    try:
+        full_proof({"lec": scope, "recipe": [step]})
+    except ValueError as error:
+        assert "conditional hierarchical proof" in str(error)
+    else:
+        raise AssertionError(step)
 
 meta = subprocess.check_output([compiler, "describe", "synth", "clock-fallback"], text=True)
 assert json.loads(meta)["name"] == "synth clock-fallback"
@@ -155,6 +229,12 @@ else:
 
 
 class DamagedHandoff(driver["Search"]):
+    def call(self, folder, label, *args):
+        result = super().call(folder, label, *args)
+        if self.damage == "replaced" and label == "proof" and folder.name == "short":
+            (folder / "proof.json").write_text("{}")
+        return result
+
     def verify_route(self, folder, trial):
         if self.damage == "open" and trial["mode"] == "short":
             # Preserve the net and every named pin, but remove the wires on
@@ -167,6 +247,8 @@ class DamagedHandoff(driver["Search"]):
         if self.damage == "stale" and trial["mode"] == "ungated":
             # A subsequent trial must not be able to replace the winning proof.
             (self.run / "short/proof.json").write_text("{}")
+        if self.damage in ("ref_off/library.txt", "ref_keep/library.txt", "models/library.txt", "choices.json") and trial["mode"] == "ungated":
+            (self.run / self.damage).write_text("{}")
         super().verify_route(folder, trial)
         if trial["mode"] == "short":
             if self.damage == "def":
@@ -189,7 +271,7 @@ args = SimpleNamespace(
     split_bits=False,
     split_optional=False,
 )
-for damage in ("open", "def", "net", "stale"):
+for damage in ("open", "def", "net", "stale", "replaced"):
     search = DamagedHandoff(compiler, args, selected.parent)
     search.damage = damage
     try:
@@ -206,7 +288,7 @@ for damage in ("open", "def", "net", "stale"):
     if damage == "open":
         assert short["route_verify"]["unrouted"] == 1 and not short["route_verify"]["complete"]
         assert any("failed DEF readback" in reason for reason in short["reject"])
-    elif damage in ("def", "net"):
+    elif damage in ("def", "net", "replaced"):
         assert short["route_verify"]["complete"]
         assert any("changed during verification" in reason for reason in short["reject"])
 
@@ -221,6 +303,19 @@ tight = compare("bypass")
 assert list(tight) == ["keep", "bypass", "ungated"]
 assert "arrival" in tight["ungated"]["reject"]
 assert not tight["keep"]["physical_hit"] and tight["bypass"]["control"]
+previous = selected.resolve()
+for damage in ("ref_off/library.txt", "ref_keep/library.txt", "models/library.txt", "choices.json"):
+    search = DamagedHandoff(compiler, args, selected.parent)
+    search.damage = damage
+    try:
+        search.publish()
+    except ValueError as error:
+        assert "changed before publication" in str(error) and damage.split("/")[0] in str(error), error
+    else:
+        raise AssertionError(f"published with changed {damage}")
+    failed = json.loads((search.run / "selection.json").read_text())
+    assert failed["selected"] is None and selected.resolve() == previous
+    assert all(t["physical_hit"] and t["proof"] == "proven-full" for t in failed["trials"])
 late = ["--set", "synth.clock.tree.after_gr=true", "--set", "synth.clock.tree.skew_period_fraction=0.2"]
 loose = compare("ungated", *late)
 assert loose["ungated"]["control"] is None
@@ -259,53 +354,3 @@ subprocess.run(
 )
 route = json.loads(verify.read_text())["qor"]
 assert route["complete"] and not route["unrouted"] and not route["violations"]
-
-# The late input can reach a required enable through an inverter. Retain
-# the polarity at D, then try a compound predicate with one PCRS copy.
-work = root / "inverted"
-selected = work / "clock_fallback/selected"
-write(required.replace("and valid_in", "and !valid_in"))
-inverted = compare("short", "--set", "synth.backsynth.replay=off")
-assert inverted["keep"]["control"].endswith(":GATE")
-assert inverted["short"]["late_loads"] == inverted["short"]["data"]
-assert inverted["short"]["worst_path"][-1].endswith(":D")
-
-# Reuse placement across a polarity edit. Two output terminals now span
-# separate wire tracks. Their stubs must survive final RC extraction.
-write(required)
-edited = compare("short", "--set", "synth.backsynth.replay=off")
-generation = selected.resolve().parent
-for mode, trial in edited.items():
-    result = json.loads((generation / mode / "synth.json").read_text())
-    assert "pass.place.seed" in result["recipe"] and not trial["physical_hit"]
-    assert trial["placement_seed_reused"]
-    assert not trial["estimated_nets"] and trial["sha256"]["route/routed.def"] != inverted[mode]["sha256"]["route/routed.def"]
-    proof = json.loads((generation / mode / "proof.json").read_text())
-    assert "cache:0" in proof["recipe"][-1]
-repeated = compare("short", "--set", "synth.backsynth.replay=off")
-for mode, trial in repeated.items():
-    assert trial["physical_hit"] and trial["sha256"]["route/routed.def"] == edited[mode]["sha256"]["route/routed.def"]
-    assert not trial["placement_seed_reused"]
-    proof = json.loads((selected.resolve().parent / mode / "proof.json").read_text())
-    assert "cache:1" in proof["recipe"][-1]
-
-work = root / "mixed"
-selected = work / "clock_fallback/selected"
-source.write_text("""pub mod top(advance:Bool, clk:Clock, force_in:Bool, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[]) {
-  reg payload:U16:[clock_pin=clk, reset_pin=rst] = 0
-  if advance and (force_in or !valid_in) { payload = d }
-  q = payload
-}
-""")
-sdc.write_text(
-    "create_clock -name clk -period 3 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.55 [get_ports {advance force_in d rst}]\n"
-    "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
-    "set_output_delay -clock clk 0.1 [all_outputs]\n"
-)
-# Give both donor groups enough placement iterations to separate the two leaves.
-mixed = compare("short", "--set", "synth.backsynth.replay=off", bits=16, iterations=120)
-members = mixed["keep"]["gate_members"]
-assert len(members) == 2 and mixed["keep"]["donor_groups"] == 2
-assert mixed["short"]["late_loads"] == mixed["short"]["data"]
-assert mixed["short"]["restored_checks"] == {pin: [reg + ":D" for reg in regs] for pin, regs in members.items()}
