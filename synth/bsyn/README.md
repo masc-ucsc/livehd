@@ -580,8 +580,28 @@ partial replay, rejection or timing change keeps the full configured
 limit. Neither mode resets work credits. See the
 [PicoRV32 and Rocket comparisons](adaptive_asap7.md).
 
+**Incremental scope.** An adaptive run also limits *where* it searches. Every searching run with a
+named workdir saves the worst setup slack of each color beside the journal
+(`*.regions`). On the next run the search may edit only these open colors:
+
+* colors mapped again (their seed did not come from the mapping cache);
+* colors that held a journaled edit that did not replay;
+* unchanged colors whose worst slack, after replay, is more than 1 ps worse
+  than the saved value. An edit propagates to a neighbor only through timing.
+
+The path walk keeps the worst endpoints whose traced path has a driver in an
+open color. A cross-color window needs one open side, so an edit reaches
+across a boundary to its unchanged neighbor and stops there. With no open
+color the search is skipped and the replayed journal is the result. An edit
+that only changes comments therefore costs the replay. A missing sidecar,
+a non-adaptive replay mode or `synth.backsynth.scope=false` searches every
+color. The journal itself is unchanged: it keeps the edits of the last run
+that committed any, so an edit that is reverted later still replays them.
+
 `--stats` and `qor.bsyn` report `call_limit` and `budget_reason` for adaptive
-search. A `stable` decision can still use the configured limit if little
+search. A scoped run adds `scope=open/colors` and `reopened`, the open colors
+that are unchanged and lost slack (`open_colors`, `colors` and `reopened`
+in `qor.bsyn`). A `stable` decision can still use the configured limit if little
 budget remains. `calls` reports actual use.
 
 `--stats` prints work, timer calls, rejected trials, commits, replay counts and

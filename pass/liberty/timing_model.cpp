@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "liberty_expression.hpp"
+#include "liberty_memo.hpp"
 #include "nldm.hpp"
 #include "scanner.hpp"
 #include "units.hpp"
@@ -950,7 +951,9 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
   return result;
 }
 }  // namespace
-Library parse(std::string_view text) { return parse_library(text, nullptr); }
+Library parse(std::string_view text) {
+  return memo_text<Library>("timing", text, [&] { return parse_library(text, nullptr); });
+}
 Library parse(std::string_view text, Clock_structures& clocks) {
   Clock_structures result;
   auto library = parse_library(text, &result);

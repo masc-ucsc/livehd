@@ -30,7 +30,7 @@ cc_library(
 
 cc_library(
     name = "scanner",
-    hdrs = ["scanner.hpp", "text_scan.hpp"],
+    hdrs = ["liberty_memo.hpp", "scanner.hpp", "text_scan.hpp"],
 )
 
 cc_library(
@@ -73,6 +73,7 @@ filegroup(
         "liberty_dff.hpp",
         "liberty_expression.cpp",
         "liberty_expression.hpp",
+        "liberty_memo.hpp",
         "liberty_stream.cpp",
         "liberty_stream.hpp",
         "liberty_text.cpp",
@@ -231,6 +232,6 @@ cc_library(
 
 filegroup(
     name = "timing_model_sources",
-    srcs = ["liberty_expression.cpp", "liberty_expression.hpp", "nldm.hpp", "timing_model.cpp", "timing_model.hpp"],
+    srcs = ["liberty_expression.cpp", "liberty_expression.hpp", "liberty_memo.hpp", "nldm.hpp", "timing_model.cpp", "timing_model.hpp"],
     visibility = ["//visibility:public"],
 )

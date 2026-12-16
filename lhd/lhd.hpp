@@ -2364,6 +2364,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.max_area", "0", Synth_set_option::Kind::file, "optional standard-cell Liberty area ceiling (0 disabled)"},
     {"backsynth.replay", "auto", Synth_set_option::Kind::file,
      "auto uses adaptive replay for incremental BSYN searches with a named workdir. off|only|recover|resume|adaptive override the policy"},
+    {"backsynth.scope", "true", Synth_set_option::Kind::boolean,
+     "with a journal from the same workdir, search only colors mapped again, colors whose journaled edits did not replay, "
+     "unchanged colors whose worst slack got worse by over 1 ps, and edges with one such side"},
     {"backsynth.prove", "false", Synth_set_option::Kind::boolean, "SAT check every seed boundary, also enabled by backsynth.search=check"},
     {"backsynth.seed", "off", Synth_set_option::Kind::file,
      "mapped XAG seed: off|raw|balanced|clean|no_mux|no_resub|usyn|native. Defaults to balanced for synth.mapper=bsyn"},

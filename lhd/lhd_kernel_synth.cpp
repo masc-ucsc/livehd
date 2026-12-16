@@ -6780,6 +6780,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       config.clock_priority = truthy(synth_set(opts, "backsynth.clock_priority", "false"));
       config.repair = truthy(synth_set(opts, "backsynth.repair", "false"));
       config.price_copies = truthy(synth_set(opts, "backsynth.price_copies", "true"));
+      config.scope = truthy(synth_set(opts, "backsynth.scope", "true"));
       const auto read_back = [&](const char* key, auto& dest) {
         const auto text = synth_set(opts, key, std::to_string(dest));
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), dest);
@@ -7698,6 +7699,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         summary += std::format(" replayed={} skipped={} stored={} reverted={} retries={}", result.replayed, result.skipped, result.stored, result.reverted, result.retries);
         if (config.replay == livehd::bsyn::Replay::adaptive) {
           summary += std::format(" call_limit={} budget_reason={}", result.call_limit, result.budget_reason);
+        }
+        if (result.colors) {
+          summary += std::format(" scope={}/{} reopened={}", result.open_colors, result.colors, result.reopened);
         }
         res.recipe_steps.push_back(summary);
         if (opts.stats) {

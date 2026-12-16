@@ -43,6 +43,8 @@ class Scheduler {
   const std::vector<tmap::Paired_cell>& pairs;
   usyn::Budget& work;
   std::optional<float> area_price;
+  // Incremental scope: the colors the search may edit. Null searches every seeded color.
+  const std::set<std::string, std::less<>>* open;
   const fast::Bound_graph& b;
   const fast::Netlist& nl;
   fast::Engine& engine;
@@ -83,6 +85,11 @@ class Scheduler {
     return p != none && nl.is_driver(p) && !engine.clock_network(p);
   }
   uint32_t output(uint32_t c) const { return nl.pin(c, cells.cells().type(gate(c)).output); }
+  bool in_scope(uint32_t c) const { return !open || open->contains(b.cell_node[c].get_graph()->get_name()); }
+  // A window rewrites only seeded colors inside the incremental scope.
+  bool seeded(uint32_t c) const {
+    return (seeds.regions.empty() || seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name()))) && in_scope(c);
+  }
   const std::vector<uint32_t>& same(uint32_t c) const {
     const auto key = b.cell_node[c].get_definition_index();
     return occurrences.at({key.gid, key.value});
@@ -170,8 +177,7 @@ class Scheduler {
       }
       c = source(c, twin_pins[j]);
     }
-    if (c == none || c == o.cone.back() || !eligible(c)
-        || (!seeds.regions.empty() && !seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name())))) {
+    if (c == none || c == o.cone.back() || !eligible(c) || !seeded(c)) {
       return it->second;
     }
     auto cone = mirror(o.cone, c);
@@ -657,8 +663,7 @@ class Scheduler {
       auto net = nl.net_of(ep);
       auto d = net == none ? none : nl.driver_of(net);
       auto c = d == none ? none : nl.cell_of(d);
-      if (!eligible(c) || cells.gate(gate(c)).pins != 1 || (type != none && gate(c) != type)
-          || (!seeds.regions.empty() && !seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name())))
+      if (!eligible(c) || cells.gate(gate(c)).pins != 1 || (type != none && gate(c) != type) || !seeded(c)
           || (engine.endpoint_setup_slack(ep) >= 0 && engine.pin_electrical(d).count == 0)) {
         if (type == none) {
           break;
@@ -909,12 +914,13 @@ class Scheduler {
 public:
   // `price`: what the worst slack pays for the design growing by its own area, in ps. None: splits are not priced.
   Scheduler(Timer& tm, const synth::Backsynth_seeds& snapshots, const std::vector<tmap::Paired_cell>& masters, usyn::Budget& budget,
-            std::optional<float> price = {})
+            std::optional<float> price = {}, const std::set<std::string, std::less<>>* scope = nullptr)
       : timer(tm)
       , seeds(snapshots)
       , pairs(masters)
       , work(budget)
       , area_price(price)
+      , open(scope)
       , b(tm.timing.bound())
       , nl(*b.netlist)
       , engine(tm.timing.engine())
@@ -934,6 +940,28 @@ public:
       std::erase_if(endpoints, [&](auto pin) { return !restrict_to->contains(pin); });
     }
     std::stable_sort(endpoints.begin(), endpoints.end(), [&](auto a, auto d) { return engine.endpoint_setup_slack(a) < engine.endpoint_setup_slack(d); });
+    if (open) {
+      // Keep the worst endpoints whose traced path has a driver in an open color.
+      // A path entirely in unchanged colors was searched by the run that saved the journal.
+      std::vector<uint32_t> touched;
+      size_t traced = 0;
+      for (auto ep : endpoints) {
+        if (touched.size() >= 128 || traced >= 4096) {
+          break;
+        }
+        if (!std::isfinite(engine.endpoint_setup_slack(ep))) {
+          continue;
+        }
+        ++traced;
+        if (std::ranges::any_of(engine.worst_path(ep), [&](const auto& point) {
+              const auto c = nl.cell_of(point.pin);
+              return nl.is_driver(point.pin) && !b.cell_node[c].is_invalid() && in_scope(c);
+            })) {
+          touched.push_back(ep);
+        }
+      }
+      endpoints = std::move(touched);
+    }
     if (!restrict_to && timer.options.tie) {
       lanes(endpoints);
       for (auto ep : endpoints) {
@@ -995,7 +1023,7 @@ public:
           at_stage = stage++;
           at_transition = point.transition;
           auto c = nl.cell_of(point.pin);
-          if (!eligible(c) || (!seeds.regions.empty() && !seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name())))) {
+          if (!eligible(c) || !seeded(c)) {
             path.clear();
             continue;
           }
@@ -1025,6 +1053,8 @@ public:
           ++counters.edges;
           if (!eligible(previous) || !eligible(c)) {
             ++counters.ineligible;
+          } else if (!in_scope(previous) && !in_scope(c)) {
+            // Both colors are unchanged: the saved search already tried this edge.
           } else if (!searching || timer.stats.windows >= 512 || !work.spend()) {
             ++counters.limited;
           } else {
@@ -1034,7 +1064,7 @@ public:
         }
         previous = c;
         if (observe && !editable && eligible(c)) {
-          editable = seeds.regions.empty() || seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name()));
+          editable = seeded(c);
         }
         if (!searching) {
           continue;
@@ -1051,7 +1081,7 @@ public:
         if (!visited.emplace(module, name).second) {
           continue;
         }
-        if (!seeds.regions.empty() && !seeds.regions.contains(module)) {
+        if (!seeded(c)) {
           continue;
         }
         if (!work.spend(1 + nl.sinks_of(nl.net_of(point.pin)).size()) || timer.stats.windows >= 512) {
@@ -1317,8 +1347,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   }
   Cache cache(options, top, seeds, inputs.liberty_text, inputs.predict_gate_insertion);
   unsigned revision = 0;
+  Replay_timing previous;
+  // Colors whose journaled edits are not installed after replay: the search must be able to redo them.
+  std::set<std::string, std::less<>> dropped;
   if (options.replay != Replay::off) {
-    Replay_timing previous;
     const auto records = cache.load(cells, pairs, previous);
     // Replay only recorded transactions. Look up dependencies by the producing
     // transaction, never by the net or cell number after earlier removals.
@@ -1489,9 +1521,55 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
       }
     }
+    std::set<unsigned> kept_edits;
+    for (const auto& edit : installed) {
+      kept_edits.insert(edit.transaction);
+    }
+    for (const auto& edit : records) {
+      if (kept_edits.contains(edit.transaction)) {
+        continue;
+      }
+      dropped.insert(edit.module);
+      if (edit.cross) {
+        dropped.insert(edit.cross->wrappers.begin(), edit.cross->wrappers.end());
+        if (edit.cross->writes_source) {
+          dropped.insert(edit.cross->source);
+        }
+      }
+    }
   }
   stats.call_limit = options.calls;
   const bool search = options.replay == Replay::off || options.replay == Replay::resume || options.replay == Replay::adaptive;
+  // The timer holds the search's starting graph here: the seed or the verified replay.
+  // Later trials leave it on other graphs, so a run that publishes nothing saves these slacks.
+  Replay_timing entry;
+  const bool journal = search && !options.cache_directory.empty();
+  if (journal) {
+    entry.regions = Replay_timing::region_slack(timer);
+  }
+  // An unchanged color reopens when its worst slack lost more than this.
+  constexpr float reopen_ps = 1.0f;
+  std::set<std::string, std::less<>> open;
+  if (journal && options.scope && options.replay == Replay::adaptive) {
+    previous.regions = cache.load_regions();
+  }
+  const bool scoped = journal && options.scope && options.replay == Replay::adaptive && !previous.regions.empty() && !seeds.regions.empty();
+  if (scoped) {
+    for (const auto& [name, region] : seeds.regions) {
+      if (!region->cached_nodes || dropped.contains(name)) {
+        open.insert(name);  // mapped again this run, or lost its journaled edits
+        continue;
+      }
+      const auto now = entry.regions.find(name);
+      const auto before = previous.regions.find(name);
+      if (now != entry.regions.end() && (before == previous.regions.end() || now->second < before->second - reopen_ps)) {
+        open.insert(name);
+        ++stats.reopened;
+      }
+    }
+    stats.open_colors = static_cast<unsigned>(open.size());
+    stats.colors = static_cast<unsigned>(seeds.regions.size());
+  }
   // One exchange rate between area and time for this design: the slack lost when the same netlist is spaced for 1%
   // more area. Every copy is charged its own area at that rate before it may spend a trial.
   std::optional<float> area_price;
@@ -1508,13 +1586,14 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       throw std::runtime_error("backward timing changed after the spacing control");
     }
   }
-  for (unsigned round = 0; search && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
+  for (unsigned round = 0; search && (!scoped || !open.empty()) && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
     if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
       stats.exhausted = true;
       break;
     }
     auto round_work = work.slice(usyn::unlimited_work, options.rounds - round);
-    auto batch = Scheduler(timer, seeds, pairs, round_work, area_price).run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr);
+    auto batch = Scheduler(timer, seeds, pairs, round_work, area_price, scoped ? &open : nullptr)
+                     .run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr);
     work.absorb(round_work);
     // Check the first successful journal against a newly bound hierarchy
     // before relying on its ordering in this revision.
@@ -1690,6 +1769,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     if (stats.commits && !options.cache_directory.empty()) {
       published_timing = Replay_timing::capture(timer, check);
     }
+    if (journal) {
+      entry.regions = Replay_timing::region_slack(timer);  // the published graph
+    }
     amended = std::move(published);
   }
   if (amended) {
@@ -1709,6 +1791,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   }
   if (stats.commits) {
     cache.save(cells, installed, published_timing, stats);
+  }
+  if (journal) {
+    cache.save_regions(entry.regions);
   }
   stats.exhausted |= work.exhausted;
   stats.work = work.consumed;
@@ -1740,12 +1825,12 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       R"({{"schema_version":1,"baseline":{},"cover_calls":{},"repair_calls":{},"repaired":{},"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"tie_work":{},"exhausted":{},)"
       R"("boundary":{},"cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"tied":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
       R"("call_limit":{},"budget_reason":"{}",)"
-      R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{}}})",
+      R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{},"open_colors":{},"colors":{},"reopened":{}}})",
       audit(options.covers ? options.covers->base : timer.initial), cover_calls, options.covers ? options.covers->repair_calls : 0, patch != nullptr,
       audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.tie_work, stats.exhausted, boundary,
       stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid,
       stats.anchors, stats.journaled, stats.call_limit, stats.budget_reason, stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted,
-      stats.retries, stats.stored);
+      stats.retries, stats.stored, stats.open_colors, stats.colors, stats.reopened);
   if (options.clock_report) {
     stats.report_json.pop_back();
     stats.report_json += R"(,"clock_controls":)" + controls.json() + "}";

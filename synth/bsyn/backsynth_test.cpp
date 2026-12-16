@@ -2,6 +2,7 @@
 #include "backsynth.hpp"
 
 #include <filesystem>
+#include <set>
 
 #include "backedit.hpp"
 #include "cell.hpp"
@@ -889,6 +890,53 @@ TEST(Backsynth, ReplayChecksStructureTimingAndLibrary) {
 // Two colors see the same two inputs at different pins. Changing only
 // the launch delays invalidates one timing decision while both cuts still
 // match. Dropping that color can keep the independent simplification.
+TEST(Backsynth, IncrementalSearchScopesUnchangedColors) {
+  Options options;
+  options.cache_directory = (std::filesystem::path(testing::TempDir()) / "scope").string();
+  options.replay = Replay::adaptive;
+  options.rounds = 1;
+  // `cold`: the colors mapped again this run. The others restore from the mapping cache.
+  const auto run = [&](std::set<std::string> cold, bool scope = true) {
+    Fixture f(2, fold_library(), 4);
+    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b"), c = f.top->get_input_pin("c");
+    auto product = f.color("A", "AND2", a, b, false);
+    f.color("B", "OR2", product, c, false).connect_sink(f.top->get_output_pin("y0"));
+    f.make("neighbor", "INVx1", {f.top->get_input_pin("d")}).connect_sink(f.top->get_output_pin("y1"));
+    for (auto& [name, seed] : f.seeds.regions) {
+      if (!cold.contains(name)) {
+        const_cast<Backseed&>(*seed).cached_nodes = seed->reverse.size();
+      }
+    }
+    auto o = options;
+    o.scope = scope;
+    return optimize(f.library, "top", f.inputs, f.cells, f.seeds, o);
+  };
+  std::filesystem::remove_all(options.cache_directory);
+  const auto first = run({"A", "B"});
+  ASSERT_EQ(first.stored, 1u) << first.report_json;
+  EXPECT_EQ(first.colors, 0u);  // no journal yet: the whole design is searched
+
+  // Nothing changed: the replay is the result, and no window is searched again.
+  const auto same = run({});
+  EXPECT_EQ(same.replayed, 1u);
+  EXPECT_EQ(same.colors, 2u);
+  EXPECT_EQ(same.open_colors, 0u);
+  EXPECT_EQ(same.windows, 0u);
+  EXPECT_EQ(same.trials, 0u);
+  EXPECT_EQ(same.after, first.after);
+
+  // A remapped color opens. The edge to its unchanged neighbor stays searchable.
+  const auto edited = run({"B"});
+  EXPECT_EQ(edited.open_colors, 1u) << edited.report_json;
+  EXPECT_GT(edited.windows, 0u);
+  EXPECT_EQ(edited.after, first.after);
+
+  // Without scope the unchanged design is searched again.
+  const auto full = run({}, false);
+  EXPECT_EQ(full.colors, 0u);
+  EXPECT_GT(full.windows, 0u);
+}
+
 TEST(Backsynth, ReplayWithMovedArrival) {
   const auto setup = [](Fixture& f, bool changed) {
     f.inputs.sdc_text += changed ? "set_input_delay -clock v 50 [get_ports b]\n" : "set_input_delay -clock v 50 [get_ports a]\n";
