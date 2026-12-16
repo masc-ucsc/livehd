@@ -3192,6 +3192,27 @@ void Engine::evaluate() {
   report_.hold_computed = true;
 }
 
+void Engine::trace_worst_setup() {
+  if (corners_ < 2 || !report_.endpoints) {
+    return;
+  }
+  // Match the first endpoint and first active corner on ties. The engine
+  // retains one predecessor per transition, so a different limiting view
+  // needs another walk on the same settled wire model.
+  const auto worst = std::ranges::min_element(endpoint_slack_);
+  const auto pin = endpoints_[worst - endpoint_slack_.begin()].pin;
+  for (size_t k = 0; k < corners_; ++k) {
+    const auto edges = edge_slacks(pin, k);
+    if (edges.setup_corner && std::ranges::min(edges.setup_ps) == *worst) {
+      if (options_.path_corner != k) {
+        options_.path_corner = k;
+        evaluate();
+      }
+      return;
+    }
+  }
+}
+
 void Engine::evaluate_edits() {
   settle();
   measure_endpoints();

@@ -73,6 +73,15 @@ keeps the audit and repair reports with the routed DEF. A bare
 `lhd synth` in the synthesis directory checks the audit content hash
 before reusing the previous result.
 
+For this audit, the final placed report uses the same setup views as
+the route ranker. Hold uses the last view. The engine keeps one set
+of path predecessors. If a different corner determines worst setup,
+the preview and final timing passes retrace that corner on the settled
+wire model after the SI iterations. The path in `setup_summary.worst_setup`
+names its `corner`, which must agree with `path_corner` in the audit.
+The audit includes nonconstant output ports in `outputs` with the same
+per-transition slacks as data and control pins.
+
 The audit also records `instances` as pairs of instance name and cell
 type. Each `signal_nets` row lists the driver followed by all its sinks
 in the bound timing graph. It includes nets with at least one sink.

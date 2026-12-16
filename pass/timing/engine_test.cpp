@@ -352,6 +352,22 @@ TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
   const auto worst = engine.worst_path();
   ASSERT_FALSE(worst.empty());
   EXPECT_EQ(worst.back().pin, d2);
+  EXPECT_FALSE(engine.endpoint_path_covers_worst(d2));
+  engine.trace_worst_setup();
+  EXPECT_EQ(engine.path_corner(), 1u);
+  EXPECT_TRUE(engine.endpoint_path_covers_worst(d2));
+  const auto traced = engine.worst_path();
+  ASSERT_EQ(traced.size(), path.size());
+  EXPECT_EQ(traced.back().pin, d2);
+  EXPECT_NEAR(engine.required(d2, 1, traced.back().transition) - traced.back().arrival_ps, wns, 1e-2);
+  EXPECT_NEAR(engine.report().clocks[0].hold_wns_ps, -6.0, 1e-3);
+
+  options.setup_corners = 1;
+  fast::Engine first_only(*b.netlist, single_clock(period), options);
+  first_only.evaluate();
+  first_only.trace_worst_setup();
+  EXPECT_EQ(first_only.path_corner(), 0u);
+  EXPECT_TRUE(first_only.endpoint_path_covers_worst(d2));
 }
 
 TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {

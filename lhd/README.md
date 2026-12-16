@@ -70,6 +70,11 @@ borrowed from another library view and changes in the ordered corners
 disqualify the comparison. Fallback checks each pulse against the
 source high time and propagated insertion, and compares every early and
 late arrival, slew and source edge with the final timing report.
+The search checks each output, register and gate against the final
+endpoint slacks and reconstructs WNS, TNS and violation counts. Each
+trial records the limiting `setup_corner` and `setup_edge`. A late
+external input can make the faster library limit setup because the
+capture clock also arrives earlier.
 In `selection.json`, `timing_corners` lists
 the active views in timer order, with the mapping view first and hold
 last. The same file serves both roles for a single corner. The trial's
@@ -140,6 +145,11 @@ when the same control and feedback policy have identical provisional DEF
 and clock audit hashes.
 
 The selection report records `previews`, `route_order` and actual `trials`.
+For routed trials, `physical_hit` indicates reuse of the completed
+physical result. On a miss, `placement_seed_reused` tells whether the
+placer started from positions saved by an earlier design. After an
+edit and its reversal, those positions can change the winner. Use a
+fresh workdir for a cold comparison.
 The reference runs first through routing and proof. Alternatives with no
 predicted timing or displacement issues come first, then the rest, with
 higher projected setup slack first in each group. The search stops at the

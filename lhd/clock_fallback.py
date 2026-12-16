@@ -403,6 +403,51 @@ def corner_id(name):
     return "sha256:" + digest(path) if path.parent.name == "liberty" else name
 
 
+def endpoints(audit):
+    return audit["outputs"] + [p for p in audit["pins"] if not p["clock_pin"] and not p["fixed"]]
+
+
+def check_endpoints(audit, trial):
+    """Reconstruct both summaries from individual checks, including output ports."""
+    (domain,) = audit["domains"]
+    rows = endpoints(audit)
+    require(len({p["pin"] for p in rows}) == len(rows) == domain["endpoints"] > 0, "incomplete endpoint coverage")
+    require(domain["setup_tns_ps"] == audit["setup_tns_ps"], "inconsistent setup TNS")
+    for pin in rows:
+        name = pin["pin"]
+        require([c["name"] for c in pin["corners"]] == trial["corner_files"], f"incomplete corners at {name}")
+        # Setup uses every view, hold only the final one. Do not infer the
+        # active set from the fields that survive in the report.
+        for check in ("setup", "hold"):
+            active = pin["corners"] if check == "setup" else pin["corners"][-1:]
+            slacks = [finite(c.get(f"{check}_{edge}_ps")) for c in active for edge in ("rise", "fall")]
+            require(min(slacks) == finite(pin[check + "_ps"]), f"inconsistent {check} at {name}")
+    for check in ("setup", "hold"):
+        values = [(p[check + "_ps"], p["pin"]) for p in rows]
+        worst = min(values)
+        require(worst[0] == trial[check + "_ps"], f"inconsistent {check} WNS")
+        violations = [v for v, _ in values if v < 0]
+        # The engine accumulates TNS in single precision, in netlist order.
+        require(math.isclose(sum(violations), trial[check + "_tns_ps"], rel_tol=len(violations) * 1e-7), f"inconsistent {check} TNS")
+        trial[check + "_violations"] = len(violations)
+        trial["limiting_" + check] = worst
+    trial["outputs"] = sorted(p["pin"] for p in audit["outputs"])
+
+
+def check_setup_path(audit, worst, trial):
+    path = worst["path"]
+    require(path and len(path) >= 2 and path[-1]["pin"] == worst["endpoint"], "missing setup path")
+    require(worst["corner"] == audit["path_corner"] in trial["corner_files"], "changed setup path corner")
+    index = trial["corner_files"].index(worst["corner"])
+    endpoint = next((p for p in endpoints(audit) if p["pin"] == worst["endpoint"]), None)
+    require(endpoint is not None, "unknown setup endpoint")
+    edge = path[-1]["dir"]
+    slack = finite(endpoint["corners"][index].get(f"setup_{edge}_ps"))
+    require(slack == worst["slack_ps"] == trial["setup_ps"], "inconsistent setup path slack")
+    trial.update(setup_corner=trial["timing_corners"][index], setup_edge=edge)
+    return [point["pin"] for point in path]
+
+
 def audit_checks(audit, trial):
     """Use the same propagated clock and endpoint coverage checks before and after routing."""
     require(audit["schema_version"] == 1 and audit["hold_computed"], "incomplete hold analysis")
@@ -500,14 +545,7 @@ def audit_checks(audit, trial):
             else:
                 require(port == "D" and instance not in data, f"expected one D input at {name}")
                 data.add(instance)
-            # The PCRS ranker evaluates setup in every corner and hold in
-            # the last one. Never infer the active set from surviving fields.
             require(pin["setup_edges"] == pin["hold_edges"] == 1, f"expected rising capture at {name}")
-            for check in ("setup", "hold"):
-                active = pin["corners"] if check == "setup" else pin["corners"][-1:]
-                slacks = [finite(c.get(f"{check}_{edge}_ps")) for c in active for edge in ("rise", "fall")]
-                require(math.isclose(min(slacks), finite(pin[check + "_ps"]), rel_tol=1e-12), f"inconsistent {check} at {name}")
-                require(min(slacks) >= (setup if check == "setup" else hold) - 1e-9, f"unaccounted {check} at {name}")
     require(pulse_checks == audit["pulse_checks"] and clocks and clocks == data, "incomplete register coverage")
     require(unspecified == audit["unspecified_phases"], "inconsistent unspecified pulse count")
     require({name.rpartition(":")[0] for name in gates} == gate_clocks.keys(), "unmatched gate clock")
@@ -527,7 +565,7 @@ def audit_checks(audit, trial):
         source_high_ps=high,
         clock=domain["clock"],
     )
-    trial["limiting_hold"] = min((p["hold_ps"], p["pin"]) for p in audit["pins"] if not p["clock_pin"] and not p["fixed"])
+    check_endpoints(audit, trial)
     return arrivals, gates, pins
 
 
@@ -613,6 +651,17 @@ def check_propagation(design, audit):
                         measured = finite(sample[field]) * scale
                         require(math.isclose(measured, wave[view + suffix], abs_tol=1e-6), f"changed {view} {edge} {field} at {name}")
     require(not sinks, "unaudited propagated clock sinks")
+    rows = design["endpoint_slacks"]
+    reported = {p["pin"]: p for p in rows}
+    require(len(rows) == len(reported), "duplicate timing endpoint")
+    for pin in endpoints(audit):
+        name = pin["pin"]
+        row = reported.pop(name, None)
+        require(row, f"missing timing endpoint {name}")
+        for check in ("setup", "hold"):
+            slack = finite(row.get(check)) * scale
+            require(math.isclose(slack, pin[check + "_ps"], abs_tol=1e-6), f"changed {check} at {name}")
+    require(not reported, "unaudited timing endpoints")
 
 
 def audit_bank(folder, qor, trial, allow_copies=False):
@@ -650,7 +699,7 @@ def audit_bank(folder, qor, trial, allow_copies=False):
     require(design["parasitics"]["nets"] == rc["rc_extracted_nets"], "incomplete routed RC coverage")
     check_propagation(design, audit)
     worst = design["setup_summary"]["worst_setup"]
-    require(math.isclose(finite(worst["slack_ps"]), setup, rel_tol=1e-12), "inconsistent final timing")
+    final_path = check_setup_path(audit, worst, trial)
     structure = read(folder / "pcrs_clock_structure.json")
     (physical,) = structure["domains"]
     functions = structure["gating_functions"]
@@ -679,7 +728,7 @@ def audit_bank(folder, qor, trial, allow_copies=False):
     bind_mapped_state(structure, trial, pins)
     path = (route / "worst_path.txt").read_text().strip().split(" -> ")
     require(len(path) >= 2 and path[0] and path[-1], "missing limiting path")
-    require(worst["endpoint"] == path[-1], "inconsistent limiting endpoint")
+    require(final_path == path, "inconsistent limiting path")
     trial.update(loop_nets=rc["rc_loop_nets"], area_um2=finite(design["area"]), wire_nm=stats["q_wire_nm"])
     bind_controls(qor, trial, path)
     return arrivals
@@ -757,8 +806,7 @@ def preview_bank(qor, trial, structure):
     require(qor["kind"] == "clock_preview", "expected provisional PCRS timing")
     arrivals, gates, pins = audit_checks(qor["clock_audit"], trial)
     worst = qor["setup_summary"]["worst_setup"]
-    path = [point["pin"] for point in worst["path"]]
-    require(len(path) >= 2 and path[-1] == worst["endpoint"] and worst["slack_ps"] == trial["setup_ps"], "missing preview path")
+    path = check_setup_path(qor["clock_audit"], worst, trial)
     copies = qor["copies"]
     controls = {pin.rpartition(":")[0]: pin for pin in gates}
     require(len(controls) == len(gates) and copies.keys() <= controls.keys(), "ambiguous predicted controls")
@@ -778,7 +826,7 @@ def preview_bank(qor, trial, structure):
 
 
 def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
-    for key in ("period_ps", "source_high_ps", "clock", "data"):
+    for key in ("period_ps", "source_high_ps", "clock", "data", "outputs"):
         require(trial[key] == baseline[key], f"changed {key}")
     require(arrivals.keys() == original.keys(), "changed clock pins or corners")
     shift, pin = max((abs(value - original[key]), key) for key, value in arrivals.items())
@@ -1148,6 +1196,7 @@ class Search:
                 trial["projected_copies"] = prediction["copies"]
             place = result["qor"]["place"]
             trial["physical_hit"] = place["incremental"]["hit"]
+            trial["placement_seed_reused"] = "pass.place.seed" in result["recipe"]
             trial["estimated_nets"] = place["route"]["rc_estimated_nets"]
             net = artifact_hashes(folder / "net")
             require(net, "missing mapped netlist")

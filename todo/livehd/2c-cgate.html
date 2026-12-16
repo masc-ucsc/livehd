@@ -36,6 +36,9 @@ leaves only one gate. The <a href="#two-corners">two-corner check</a>
 adds a synthetic faster timing view to the nominal library.
 The <a href="#borrowed-arcs">coverage check</a> now rejects clock
 edits that rely on timing arcs borrowed from another view.
+The preview and final reports now trace the actual
+<a href="#setup-views">limiting setup corner</a>, including when a
+faster clock leaves less time for external data.
 The <a href="#sampled">sampled enable check</a> now uses the falling
 source edge even when the mapped flop uses an inverted clock.
 The <a href="#handoff">final handoff</a> checks routed data and control
@@ -2262,6 +2265,32 @@ ran out of disk space. Across the initial run and three retries on
 the same code, all 4561 distinct tests passed. The last retry covered
 the remaining 1095 tests. <code>repros/2c-cgate/check_edges/passed.tsv</code>
 identifies the first passing log for each target.</p>
+
+<h3 id="setup-views">B, F and G — Setup limited by the fast view</h3>
+<p>With 1.8 ns input delay on an eight-bit bank at 2 ns, the route
+ranker reported 381.51 ps on <code>payload[4]:D</code>. The final
+report used only the first view and reported 394.49 ps. The preview
+found the right slack but could not trace the path. The
+<a href="../../pass/timing/engine.cpp">timer</a> now retraces the
+limiting setup view after SI for clock qualification. The
+<a href="../../lhd/clock_fallback.py">search</a> checks the limiting
+transition and reconstructs WNS, TNS and violation counts from the
+register, gate and output slacks.</p>
+<p>Both searches kept the full gate. Bypass improved routed setup to
+388.85 ps but missed the 10 ps hold reserve by 0.35 ps. Ungated moved
+the clock by 111.23 ps against a 100 ps limit. All 12 routed results
+including two warm repeats passed unbounded proof without trusted
+definitions and independent route checks. On the mixed trace, keeping
+the gate suppressed 304 of 512 edges with estimated switched load of
+81.73 fF per cycle against 144.24 ungated. On the idle trace the same
+gate suppressed 496 edges but cost 33.94 fF against 33.05 ungated.</p>
+<p>Inverting <code>advance</code> invalidated both proof and physical
+results. After restoring the source, the placement seed from the edit
+changed bypass hold to 10.73 ps and bypass won. Trials now distinguish
+seed reuse from a physical result hit. Both fresh runs agreed and
+unchanged warm repeats matched. This uses a synthetic second view.
+See <code>repros/2c-cgate/setup_views/README.md</code> for the costs
+and the 62 passing focused tests on the pre-merge build.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

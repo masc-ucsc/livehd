@@ -121,6 +121,7 @@ for _ in range(2):
     warm = compare("short")
     for mode, t in warm.items():
         assert t["physical_hit"] and not cold[mode]["physical_hit"]
+        assert not t["placement_seed_reused"] and not cold[mode]["placement_seed_reused"]
         for key in ("setup_ps", "hold_ps", "shift_ps", "worst_path", "reject"):
             assert t[key] == cold[mode][key]
         for file in ("route/routed.def", "route/clock_audit.json", "route/si.json"):
@@ -277,12 +278,14 @@ generation = selected.resolve().parent
 for mode, trial in edited.items():
     result = json.loads((generation / mode / "synth.json").read_text())
     assert "pass.place.seed" in result["recipe"] and not trial["physical_hit"]
+    assert trial["placement_seed_reused"]
     assert not trial["estimated_nets"] and trial["sha256"]["route/routed.def"] != inverted[mode]["sha256"]["route/routed.def"]
     proof = json.loads((generation / mode / "proof.json").read_text())
     assert "cache:0" in proof["recipe"][-1]
 repeated = compare("short", "--set", "synth.backsynth.replay=off")
 for mode, trial in repeated.items():
     assert trial["physical_hit"] and trial["sha256"]["route/routed.def"] == edited[mode]["sha256"]["route/routed.def"]
+    assert not trial["placement_seed_reused"]
     proof = json.loads((selected.resolve().parent / mode / "proof.json").read_text())
     assert "cache:1" in proof["recipe"][-1]
 

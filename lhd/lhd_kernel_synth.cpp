@@ -10672,6 +10672,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           auto timer = make_fast_ranker();
           timer->propagate_clocks();
+          if (!forecast) {
+            timer->trace_worst_setup();
+          }
           const auto feedback = timer->evaluate(placed.graph, clock_estimate.parasitics, {});
           if (forecast) {
             forecast->capture(*timer, clock_estimate.copies);
@@ -10686,10 +10689,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           for (const auto& [copy, donor] : clock_estimate.copies) {
             copies += std::format(R"({}"{}":"{}")", copies.empty() ? "" : ",", json_escape_min(copy), json_escape_min(donor));
           }
-          res.qor_json = std::format(R"({{"schema_version":1,"kind":"clock_preview","top":"{}","copies":{{{}}},"bsyn":{},)"
-                                     R"("clock_audit":{},"setup_summary":{},"clock_feedback":{}}})",
-                                     json_escape_min(top), copies, backsynth_report, livehd::timing::fast::clock_audit_json(*timer, feedback),
-                                     livehd::timing::fast::setup_summary_json(*timer->engine(), *timer->bound()), prediction.empty() ? "null" : prediction);
+          res.qor_json
+              = std::format(R"({{"schema_version":1,"kind":"clock_preview","top":"{}","copies":{{{}}},"bsyn":{},)"
+                            R"("clock_audit":{},"setup_summary":{},"clock_feedback":{}}})",
+                            json_escape_min(top), copies, backsynth_report, livehd::timing::fast::clock_audit_json(*timer, feedback),
+                            livehd::timing::fast::setup_summary_json(*timer->engine(), *timer->bound(), true), prediction.empty() ? "null" : prediction);
           if (clock_trial) {
             res.qor_json.pop_back();
             res.qor_json += R"(,"clock_sources":)" + clock_sources_json(*clock_trial) + "}";
@@ -12828,6 +12832,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                   fast_ranker->set_si(route_si_couplings, {static_cast<unsigned>(si_rounds)});
                 }
               }
+              fast_ranker->trace_worst_setup();
               fb = evaluate(placed);
               if (!fast_ranker->engine() || !fast_ranker->bound() || !fast_ranker->binding_current(*placed.graph)) {
                 throw Lhd_error{"internal", "clock audit has no current routed timing binding", route_dir.string()};
@@ -13470,6 +13475,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
     }
     in.physical_clock_tree = physical_clock_ready;
+    in.clock_audit = clock_audit;
     if (use_critical_targets) {
       in.critical_targets = target_policy;
     }
@@ -13546,6 +13552,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         if (in.physical_clock_tree) {
           h = livehd::hash_util::fnv1a64("pcrs-propagated-v2", h);
+        }
+        if (in.clock_audit) {
+          h = livehd::hash_util::fnv1a64("clock-audit-all-setup-v1", h);
         }
         const auto& w = in.wire;
         h = livehd::hash_util::fnv1a64(std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", top, in.io_load_ff, in.time_unit_ps, w.cap_ff_um, w.res_ohm_um,

@@ -292,6 +292,9 @@ public:
   // Everything: rank, then true required times, the hold walk and check, the
   // electrical checks.
   void evaluate();
+  // After evaluate(), record predecessors in the view limiting setup.
+  void trace_worst_setup();
+  [[nodiscard]] size_t path_corner() const { return options_.path_corner; }
   // Refresh endpoint, hold and electrical reports after a journaled edit.
   void evaluate_edits();
 

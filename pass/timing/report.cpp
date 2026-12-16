@@ -471,7 +471,7 @@ void write_logic_depth(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engi
 }
 
 // Setup evidence for the GUI. Walk all checks for coverage, then trace only the worst path.
-void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, double unit_div) {
+void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, double unit_div, bool include_corner) {
   const auto& constraints = engine.constraints();
   const auto period = constraints.single_full_cycle_period();
   uint32_t worst_endpoint = no_index;
@@ -521,8 +521,13 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
     w.String(pin_label(bound, worst_endpoint).c_str());
     w.Key("slack_ps");
     w.Double(worst_slack);
+    const bool traced = engine.endpoint_path_covers_worst(worst_endpoint);
+    if (include_corner && traced) {
+      w.Key("corner");
+      w.String(bound.netlist->types().corner_name(engine.path_corner()).c_str());
+    }
     w.Key("path");
-    if (engine.endpoint_path_covers_worst(worst_endpoint)) {
+    if (traced) {
       write_setup_path(w, engine, bound, worst_endpoint, unit_div);
     } else {
       w.Null();
@@ -534,10 +539,10 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
 
 }  // namespace
 
-std::string setup_summary_json(const Engine& engine, const Bound_graph& bound) {
+std::string setup_summary_json(const Engine& engine, const Bound_graph& bound, bool include_corner) {
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-  write_setup_summary(writer, engine, bound, 1.0);
+  write_setup_summary(writer, engine, bound, 1.0, include_corner);
   return buffer.GetString();
 }
 
@@ -564,6 +569,8 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
   };
   w.StartObject();
   count("schema_version", 1);
+  w.Key("path_corner");
+  w.String(net.types().corner_name(engine.path_corner()).c_str());
   value("setup_wns_ps", report.wns_ps);
   value("setup_tns_ps", report.tns_ps);
   w.Key("hold_computed");
@@ -679,6 +686,45 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
     w.EndArray();
   }
   w.EndArray();
+  const auto write_slacks = [&](uint32_t pin) {
+    value("setup_ps", engine.endpoint_setup_slack(pin));
+    value("hold_ps", engine.hold_slack(pin));
+    w.Key("corners");
+    w.StartArray();
+    for (size_t k = 0; k < engine.corners(); ++k) {
+      const auto edges = engine.edge_slacks(pin, k);
+      w.StartObject();
+      w.Key("name");
+      w.String(net.types().corner_name(k).c_str());
+      if (edges.setup_corner) {
+        value("setup_rise_ps", edges.setup_ps[0]);
+        value("setup_fall_ps", edges.setup_ps[1]);
+      }
+      if (edges.hold_corner) {
+        value("hold_rise_ps", edges.hold_ps[0]);
+        value("hold_fall_ps", edges.hold_ps[1]);
+      }
+      w.EndObject();
+    }
+    w.EndArray();
+  };
+  w.Key("outputs");
+  w.StartArray();
+  for (const auto& port : net.ports()) {
+    if (port.input || port.internal) {
+      continue;
+    }
+    const auto pin = net.pin(port.cell, 0);
+    if (engine.case_fixed(pin)) {
+      continue;
+    }
+    w.StartObject();
+    w.Key("pin");
+    w.String(port.name.c_str());
+    write_slacks(pin);
+    w.EndObject();
+  }
+  w.EndArray();
   size_t missing_checks = 0, missing_pulses = 0, bad_pulses = 0, pulses = 0, unspecified = 0;
   w.Key("pins");
   w.StartArray();
@@ -783,26 +829,7 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
         missing_checks += !fixed && !check.complete;
         count("setup_edges", check.setup_edges);
         count("hold_edges", check.hold_edges);
-        value("setup_ps", engine.endpoint_setup_slack(pin));
-        value("hold_ps", engine.hold_slack(pin));
-        w.Key("corners");
-        w.StartArray();
-        for (size_t k = 0; k < engine.corners(); ++k) {
-          const auto edges = engine.edge_slacks(pin, k);
-          w.StartObject();
-          w.Key("name");
-          w.String(net.types().corner_name(k).c_str());
-          if (edges.setup_corner) {
-            value("setup_rise_ps", edges.setup_ps[0]);
-            value("setup_fall_ps", edges.setup_ps[1]);
-          }
-          if (edges.hold_corner) {
-            value("hold_rise_ps", edges.hold_ps[0]);
-            value("hold_fall_ps", edges.hold_ps[1]);
-          }
-          w.EndObject();
-        }
-        w.EndArray();
+        write_slacks(pin);
       }
       w.EndObject();
     }
@@ -1335,13 +1362,19 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
     options.liberty_texts.push_back(inputs.hold_liberty_text);
     options.corner_names.push_back(inputs.hold_corner_name);
   }
-  options.engine.setup_corners = 1;
+  // Clock qualification and its route ranker compare setup in both views.
+  if (!inputs.clock_audit) {
+    options.engine.setup_corners = 1;
+  }
   options.engine.critical_targets = inputs.critical_targets;
   options.sdc_text = inputs.sdc_text;
   options.default_constraints = true;
   options.propagate_clocks = inputs.physical_clock_tree;
   options.output_load_ff = inputs.io_load_ff;
   Physical_ranker ranker(std::move(options));
+  if (inputs.clock_audit) {
+    ranker.trace_worst_setup();
+  }
   // Buffers the placement still holds virtual are timed as the trees their realization is expected to build, like
   // the placement's own timing did: the report is the estimate of the realized design, not a direct drive of every load.
   if (placed->has_virtual_buffers()) {
@@ -1565,7 +1598,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   }
   if (placed || propagated || !constraints.clocks.empty()) {
     w.Key("setup_summary");
-    write_setup_summary(w, engine, bound, unit_div);
+    write_setup_summary(w, engine, bound, unit_div, inputs.clock_audit);
   }
   if (inputs.report_depth) {
     w.Key("logic_depth");
