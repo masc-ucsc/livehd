@@ -1,5 +1,5 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""Bounded clock-control search for one self-contained Pyrope register bank."""
+"""Bounded clock-control search for single-clock Pyrope register banks."""
 
 import argparse
 import fcntl
@@ -47,7 +47,9 @@ def far_leaf(folder, trial, minimum):
     """Rank complete leaf nets by the routed placement of driver and ICG."""
     gate = trial["control"].rpartition(":")[0]
     leaves = {}
-    for bit, path in trial["clock_drivers"].items():
+    bank = group_bits(trial, trial["control"])
+    for bit in bank:
+        path = trial["clock_drivers"][bit]
         driver = path[0].rpartition(":")[0]
         if driver and driver != gate:
             leaves.setdefault(driver, []).append(bit)
@@ -69,7 +71,7 @@ def far_leaf(folder, trial, minimum):
     options = []
     for driver, members in leaves.items():
         x, y = positions[driver]
-        if len(trial["data"]) - len(members) >= minimum:
+        if len(bank) - len(members) >= minimum:
             options.append((abs(x - gx) + abs(y - gy), driver, sorted(members)))
     if not options:
         return None
@@ -77,27 +79,66 @@ def far_leaf(folder, trial, minimum):
     return {"from": trial["mode"], "gate": gate, "driver": driver, "distance_dbu": distance, "bits": members}
 
 
-def verify_copies(folder, donor, members, pins, audit):
-    """Cross-check accepted PCRS edits with the final timing graph and DEF."""
-    tree = read(folder / "pcrs_clock.json")
-    copies = {}
-    for edit in tree["gate_partition_trials"]:
-        if edit["decision"] == "accepted":
-            name = edit["copy"]
-            require(edit["gate"] == donor and name != donor and name not in copies, f"ambiguous donor for {name}")
-            copies[name] = edit
-    require(set(members) == {donor, *copies}, "gate without accepted partition")
-    nets = {}
+def routed_nets(folder, pins, drivers, audit):
+    """Match each consecutive pair on the timing path against routed DEF."""
+    nets, ports = {}, {}
     text = (folder / "route/routed.def").read_text()
     for line in text.partition("\nNETS ")[2].partition("END NETS")[0].splitlines():
         if line.startswith("- "):
             for cell, port in re.findall(r"\( (\S+) (\S+) \)", line.partition("+")[0]):
-                if cell in members or cell in pins:
-                    pin = f"{cell}:{port}"
-                    require(pin not in nets, f"ambiguous DEF connection {pin}")
-                    nets[pin] = line.split(maxsplit=2)[1]
-    # PCRS may change drive strength, but every non-clock input, including
-    # any tied test pin, must still use the donor's control net.
+                pin = f"{cell}:{port}"
+                require(pin not in nets, f"ambiguous DEF connection {pin}")
+                nets[pin] = line.split(maxsplit=2)[1]
+                ports.setdefault(cell, set()).add(pin)
+    gate_inputs = {p["pin"].rpartition(":")[0]: p for p in audit["pins"] if p["gate"] and p["clock_pin"]}
+    for bit, chain in drivers.items():
+        sink = pins[bit]
+        for index, output in enumerate(chain[:-1]):
+            require(nets[sink] == nets[output], f"wrong DEF driver at {sink}")
+            cell = output.rpartition(":")[0]
+            if cell in gate_inputs:
+                ck = gate_inputs[cell]
+                require(ck["clock_drivers"] == chain[index + 1 :], f"changed upstream clock at {cell}")
+                sink = ck["pin"]
+            else:
+                # A single clock buffer/inverter input is unambiguous.
+                (sink,) = ports[cell] - {output}
+        require(nets[sink] == nets["PIN:" + chain[-1]], f"wrong DEF clock root at {sink}")
+    return nets
+
+
+def control_loads(nets, design, data, gates, source):
+    """Trace a top input to routed D and enable pins, stopping at state."""
+    outputs, readers = {}, {}
+    stops = set(data) | {name.rpartition(":")[0] for name in gates}
+    for p in design["physical_pins"]:
+        pin = p["pin"]
+        cell = pin.rpartition(":")[0]
+        if pin not in nets:
+            continue
+        if "load_ff" in p:
+            outputs.setdefault(cell, []).append(nets[pin])
+        else:
+            readers.setdefault(nets[pin], []).append(pin)
+    pending = [nets["PIN:" + source]]
+    visited, endpoints = set(), set()
+    while pending:
+        net = pending.pop()
+        if net in visited:
+            continue
+        visited.add(net)
+        for pin in readers.get(net, ()):
+            cell, _, port = pin.rpartition(":")
+            if cell in stops:
+                if pin in gates or (cell in data and port == "D"):
+                    endpoints.add(pin)
+            else:
+                pending.extend(outputs.get(cell, ()))
+    return sorted(endpoints)
+
+
+def verify_copies(tree, copies, members, pins, audit, nets):
+    """Cross-check accepted PCRS edits with the final timing graph and DEF."""
     inputs = {}
     for p in audit["pins"]:
         if p["gate"] and not p["clock_pin"]:
@@ -107,11 +148,12 @@ def verify_copies(folder, donor, members, pins, audit):
         {net["source_instance"] for net in tree["networks"] if "partitioned_from" in net} == copies.keys(), "unexpected partition"
     )
     for name, bits in members.items():
-        require(inputs[name] == inputs[donor], f"changed gate inputs at {name}")
         (net,) = [n for n in tree["networks"] if n["source_instance"] == name]
         require(net["sinks"] == len(bits), f"wrong PCRS sink count at {name}")
         if name in copies:
             edit = copies[name]
+            donor = edit["gate"]
+            require(inputs[name] == inputs[donor], f"changed gate inputs at {name}")
             require(net["partitioned_from"] == donor and edit["master"] == net["source_master"], f"wrong PCRS donor at {name}")
             require(edit["sinks"] == len(bits) and not net["branches"] and not net["root_buffer"], f"buffered copy at {name}")
         if name in copies or "gate_leaf_sinks" in net:
@@ -121,25 +163,59 @@ def verify_copies(folder, donor, members, pins, audit):
             require(all(nets[pin] == driver for pin in direct), f"wrong DEF gate branch at {name}")
 
 
-def gate_members(folder, function, gates, drivers, pins, restored, allow_copies, audit):
-    """One mapped output may have several physical copies, each with its own checked enable."""
-    (output,) = function["gates"]
-    donor, _, port = output.rpartition(":")
+def gate_members(folder, functions, gates, drivers, pins, restored, allow_copies, audit, nets):
+    """Keep the mapped gate for each bit, even when PCRS splits multiple donors."""
     controls = {pin.rpartition(":")[0]: pin for pin in gates}
-    require(donor in controls and len(controls) == len(gates), "expected one enable per physical gate")
-    require(allow_copies or len(controls) == 1, "multiple gate controls")
-    require(function["flop_clock_pins"] == len(drivers) - len(restored), "partial gate coverage")
-    outputs = {name + ":" + port: name for name in controls}
+    require(len(controls) == len(gates), "expected one enable per physical gate")
+    mapped, outputs = {}, {}
+    for function in functions:
+        require(not function["parent"] and not function["inverted_clock"], "nested or inverted gate")
+        groups = function["flop_pins_by_gate"]
+        require(set(function["gates"]) == groups.keys(), "missing mapped gate")
+        require(sum(map(len, groups.values())) == function["flop_clock_pins"], "partial gate coverage")
+        for output, sinks in groups.items():
+            name = output.rpartition(":")[0]
+            require(name in controls and name not in outputs.values(), f"missing or ambiguous mapped gate {name}")
+            outputs[output] = name
+            for sink in sinks:
+                require(sink not in mapped, f"duplicate mapped sink {sink}")
+                mapped[sink] = name
+    require(mapped.keys() <= set(pins.values()), "lost mapped gate sinks")
+    donors = {name: name for name in outputs.values()}
+    copies = {}
+    if allow_copies and gates:
+        tree = read(folder / "pcrs_clock.json")
+        for edit in tree["gate_partition_trials"]:
+            if edit["decision"] == "accepted":
+                name, donor = edit["copy"], edit["gate"]
+                require(
+                    donor in donors and donor not in copies and name in controls and name not in donors,
+                    f"ambiguous donor for {name}",
+                )
+                donors[name] = donor
+                copies[name] = edit
+                (net,) = [n for n in tree["networks"] if n["source_instance"] == name]
+                outputs[name + ":" + net["source_pin"]] = name
+    require(donors.keys() == controls.keys(), "gate without accepted partition")
     members = {name: [] for name in controls}
     for bit, chain in drivers.items():
-        gates_on_path = [outputs[pin] for pin in chain if pin in outputs]
-        require(len(gates_on_path) == int(bit not in restored), f"wrong clock branch at {bit}")
-        if gates_on_path:
-            members[gates_on_path[0]].append(bit)
+        expected = mapped.get(pins[bit])
+        path = [outputs[pin] for pin in chain if pin in outputs]
+        require([donors[name] for name in path] == ([expected] if expected else []), f"wrong clock branch at {bit}")
+        if restored:
+            require(bool(path) == (bit not in restored), f"wrong clock branch at {bit}")
+        if path:
+            members[path[0]].append(bit)
     require(all(members.values()), "empty gated branch")
-    if len(members) > 1:
-        verify_copies(folder, donor, members, pins, audit)
-    return controls[donor], {controls[name]: sorted(bits) for name, bits in members.items()}
+    if copies:
+        verify_copies(tree, copies, members, pins, audit, nets)
+    return {controls[name]: controls[donor] for name, donor in donors.items()}, {
+        controls[name]: sorted(bits) for name, bits in members.items()
+    }
+
+
+def group_bits(trial, control):
+    return sorted(bit for pin, bits in trial["gate_members"].items() if trial["control_origin"][pin] == control for bit in bits)
 
 
 def audit_bank(folder, qor, trial, allow_copies=False):
@@ -260,24 +336,30 @@ def audit_bank(folder, qor, trial, allow_copies=False):
         and not structure["pins_without_active_root"]
         and not structure["unresolved_clock_pins"]
         and not structure["state_instances_without_clock_pin"],
-        "expected a single rising-edge bank",
+        "expected one rising-edge clock",
     )
     restored = set(trial.get("parent_bits", []))
-    require(len(functions) == int(bool(gates)) and restored <= clocks, "inconsistent gate or restored clocks")
+    require(bool(functions) == bool(gates) and restored <= clocks, "inconsistent gate or restored clocks")
     require(not restored or (gates and restored < clocks), "missing residual gate")
     for instance, chain in drivers.items():
         require(chain and chain[-1] == physical["root"], f"missing clock root at {instance}")
-    control, members = None, {}
-    if gates:
-        control, members = gate_members(folder, functions[0], gates, drivers, pins, restored, allow_copies, audit)
+    nets = routed_nets(folder, pins, drivers, audit)
+    origins, members = gate_members(folder, functions, gates, drivers, pins, restored, allow_copies, audit, nets)
+    if trial.get("late"):
+        loads = control_loads(nets, design, data, gates, trial["late"])
+        trial["late_loads"] = loads
+        require(loads and gates.isdisjoint(loads), "late input did not move to data")
     trial["gate_arrivals"] = gate_clocks
     trial["gate_members"] = members
-    trial["control_origin"] = dict.fromkeys(members, control)
+    trial["control_origin"] = origins
     trial["clock_drivers"] = drivers
     path = (route / "worst_path.txt").read_text().strip().split(" -> ")
     require(len(path) >= 2 and path[0] and path[-1], "missing limiting path")
     require(worst["endpoint"] == path[-1], "inconsistent limiting endpoint")
+    controls = sorted(set(origins.values()))
+    control = origins.get(path[-1], controls[0] if len(controls) == 1 else None)
     trial.update(
+        controls=controls,
         loop_nets=rc["rc_loop_nets"],
         area_um2=finite(design["area"]),
         wire_nm=stats["q_wire_nm"],
@@ -295,8 +377,8 @@ def audit_bank(folder, qor, trial, allow_copies=False):
         clock=domain["clock"],
     )
     trial["limiting_hold"] = min((p["hold_ps"], p["pin"]) for p in audit["pins"] if not p["clock_pin"] and not p["fixed"])
-    if path[-1] in gates or len(gates) > 1:
-        (mapped,) = [entry for entry in qor["bsyn"]["clock_controls"] if entry["pin"] == control]
+    for donor in controls:
+        (mapped,) = [entry for entry in qor["bsyn"]["clock_controls"] if entry["pin"] == donor]
         require(mapped["selected"]["checks_complete"], "incomplete BSYN control checks")
     return arrivals
 
@@ -306,18 +388,21 @@ def qualify(trial, arrivals, baseline, original, fraction, reserve):
         require(trial[key] == baseline[key], f"changed {key}")
     require(arrivals.keys() == original.keys(), "changed clock pins or corners")
     shift, pin = max((abs(value - original[key]), key) for key, value in arrivals.items())
-    # An added physical gate inherits its original CK arrival bound, even
-    # if downstream buffering hides the shift at the flop clock pins.
-    if len(trial["gate_members"]) > 1:
-        donor = baseline["control"].rpartition(":")[0]
-        reference = baseline["gate_arrivals"][donor]
-        for name, corners in trial["gate_arrivals"].items():
-            require(corners.keys() == reference.keys(), f"changed gate corners at {name}")
-            for corner, edges in corners.items():
-                for edge, value in edges.items():
-                    displacement = abs(value - reference[corner][edge])
-                    if displacement > shift:
-                        shift, pin = displacement, (name, corner, edge)
+    # Match physical controls through their sinks. A merged gate must
+    # meet the arrival bound of every bank it now drives.
+    if len(trial["gate_members"]) > 1 or len(baseline["controls"]) > 1:
+        original_gate = {bit: pin.rpartition(":")[0] for pin, bits in baseline["gate_members"].items() for bit in bits}
+        for pin_name, bits in trial["gate_members"].items():
+            name = pin_name.rpartition(":")[0]
+            corners = trial["gate_arrivals"][name]
+            for donor in sorted({original_gate[bit] for bit in bits}):
+                reference = baseline["gate_arrivals"][donor]
+                require(corners.keys() == reference.keys(), f"changed gate corners at {name}")
+                for corner, edges in corners.items():
+                    for edge, value in edges.items():
+                        displacement = abs(value - reference[corner][edge])
+                        if displacement > shift:
+                            shift, pin = displacement, (name, corner, edge, donor)
     trial.update(shift_ps=shift, shift_at=pin)
     # A loop cut for tree extraction is useful for comparing alternatives, but
     # cannot certify either the reference arrivals or a replacement.
@@ -495,13 +580,17 @@ class Search:
         settings = {
             **self.settings,
             "synth.clock.gate": "false" if mode == "ungated" else "true",
-            "compile.clock.optional_gates": ("keep" if mode == "keep" else "bypass") if self.optional else "off",
+            "compile.clock.optional_gates": ("keep" if mode in {"keep", "local"} else "bypass") if self.optional else "off",
         }
         if late:
             settings["synth.clock.data_input"] = late
         if not extra_copies and self.copy_limit > 1:
             settings.pop("synth.clock.tree.gate_copies")
         trial = {"mode": label, "late": late, "copy_limit": self.copy_limit if extra_copies else 1, "reject": []}
+        if mode == "local":
+            trial["bypass_bits"] = group_bits(self.baseline, self.baseline["control"])
+            regs = sorted({re.sub(r"\[\d+\]$", "", bit) for bit in trial["bypass_bits"]})
+            settings["synth.clock.bypass_regs"] = ",".join(regs)
         if leaf:
             trial["parent_bits"] = leaf["bits"]
             settings["synth.clock.parent_bits"] = ",".join(leaf["bits"])
@@ -548,9 +637,14 @@ class Search:
             if label == "keep":
                 self.baseline, self.original = trial, arrivals
             if mode == "ungated":
-                require(not trial["control"], "remaining gate on ungated path")
+                require(not trial["controls"], "remaining gate on ungated path")
             qualify(trial, arrivals, self.baseline, self.original, self.fraction, self.args.hold_ps)
-            restored = set(leaf["bits"] if leaf else (self.baseline["clock_drivers"] if mode in {"short", "ungated"} else []))
+            current = {bit: pin for pin, bits in trial["gate_members"].items() for bit in bits}
+            trial["replacement_controls"] = {
+                pin: sorted({current[b] for b in bits if b in current}) for pin, bits in self.baseline["gate_members"].items()
+            }
+            restored = set(trial["clock_drivers"]) - current.keys()
+            restored.update(pin.rpartition(":")[0] for pin in trial.get("late_loads", []))
             trial["restored_checks"] = {
                 pin: [bit + ":D" for bit in bits if bit in restored]
                 for pin, bits in self.baseline["gate_members"].items()
@@ -570,6 +664,8 @@ class Search:
         self.prepare()
         keep = self.attempt("keep")
         if keep["worst_path"][-1] in keep["gate_members"]:
+            if self.optional and len(keep["controls"]) > 1:
+                self.attempt("local")
             required = self.attempt("bypass") if self.optional else keep
             if required and required["worst_path"][-1] in required["gate_members"]:
                 late = required["worst_path"][0]

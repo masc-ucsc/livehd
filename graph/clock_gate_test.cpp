@@ -226,6 +226,15 @@ TEST(ClockCell, TranslateWholeWordsWithoutChangingRequiredHolds) {
     EXPECT_EQ(gu::get_driver_of_sink_name(merged, "clock_gate_optional_enable"), optional);
     check_reset(gu::get_driver_of_sink_name(merged, "en"), advance);
     EXPECT_TRUE(gu::get_driver_of_sink_name(a, "enable").is_invalid());
+    const auto an = gu::wire_name(a.get_driver_pin(0)), bn = gu::wire_name(b.get_driver_pin(0));
+    const std::string_view both[]{an, bn}, duplicate[]{an, an};
+    EXPECT_FALSE(cg::bypass_optional_group(*g, duplicate));
+    EXPECT_FALSE(cg::bypass_optional_group(*g, std::span(both).first(1)));
+    EXPECT_EQ(gu::get_driver_of_sink_name(merged, "clock_gate_optional_enable"), optional);
+    EXPECT_TRUE(cg::bypass_optional_group(*g, both));
+    EXPECT_TRUE(gu::get_driver_of_sink_name(merged, "clock_gate_optional_enable").is_invalid());
+    check_reset(gu::get_driver_of_sink_name(merged, "en"), advance);
+    EXPECT_FALSE(cg::bypass_optional_group(*g, both));
   }
 }
 

@@ -4400,10 +4400,12 @@ std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& op
     throw Lhd_error{"usage", "synth.clock.parent_bits needs a positive synth.clock.gate_min_bits", ""};
   }
   const auto original = livehd::synth::Clock_source::capture(graph);
-  if (!original || original->states().sources.size() != 1 || !original->states().clocks.empty()) {
-    throw Lhd_error{"unsupported", "synth.clock.parent_bits needs one register bank", ""};
+  const auto first = livehd::bus_name::parse_bus_piece(bits.substr(0, bits.find(',')));
+  if (!original || !first || !original->states().clocks.empty()
+      || std::ranges::count(original->states().sources, first->base, &livehd::synth::Source_state::name) != 1) {
+    throw Lhd_error{"unsupported", "synth.clock.parent_bits needs a unique source register on an input clock", ""};
   }
-  const auto& source = original->states().sources.front();
+  const auto& source = *std::ranges::find(original->states().sources, first->base, &livehd::synth::Source_state::name);
   if (source.role != livehd::synth::State_role::register_candidate || source.name.empty() || source.bits > 1024 || source.bits <= minimum) {
     throw Lhd_error{"unsupported", "synth.clock.parent_bits needs a named register wider than synth.clock.gate_min_bits", ""};
   }
@@ -4427,9 +4429,9 @@ std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& op
   if (count > source.bits - minimum) {
     throw Lhd_error{"usage", "synth.clock.parent_bits leaves fewer gated bits than synth.clock.gate_min_bits", ""};
   }
-  const auto restore = [&](const auto&, const auto&, uint32_t bit) { return selected.at(bit); };
+  const auto restore = [&](const auto& reg, const auto&, uint32_t bit) { return reg.node == source.node && selected.at(bit); };
   auto trial = original->build(minimum, restore, {}, synth_set(opts, "clock.data_input", ""));
-  if (!trial || trial->bits.size() != source.bits) {
+  if (!trial || std::ranges::count_if(trial->bits, [&](const auto& bit) { return trial->controls[bit.control].restored; }) != count) {
     throw Lhd_error{"unsupported", "synth.clock.parent_bits could not split this register and preserve its transition", ""};
   }
   return trial;
@@ -5553,6 +5555,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   livehd::diag::sink().set_step("synth");
 
+  std::unique_ptr<hhds::GraphLibrary> bypass_library;
   std::unique_ptr<livehd::synth::Clock_trial> clock_trial;
   Eprp_var var;
   load_lg_into_var(lg_dir, var);
@@ -5576,6 +5579,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     flow_steps->stop_after("compile");
   }
   const std::string top{top_g->get_name()};
+  if (const auto regs = synth_set(opts, "clock.bypass_regs", ""); !regs.empty() && !steps_resume) {
+    if (input_mapped || var.graphs.size() != 1 || !synth_set(opts, "clock.parent_bits", "").empty()) {
+      throw Lhd_error{"usage", "synth.clock.bypass_regs requires one unmapped graph without synth.clock.parent_bits", ""};
+    }
+    bypass_library = std::make_unique<hhds::GraphLibrary>();
+    auto trial = livehd::copy_with_callees(*bypass_library, *top_g);
+    const std::vector<std::string_view> names = absl::StrSplit(regs, ',');
+    if (!trial || !livehd::clock_gate::bypass_optional_group(*trial, names)) {
+      throw Lhd_error{"unsupported", "synth.clock.bypass_regs needs all registers of one optional gate", "use compile.clock.optional_gates=keep"};
+    }
+    var.graphs.front() = std::move(trial);
+    res.recipe_steps.emplace_back("synth.clock.bypass_regs=" + regs);
+  }
   if (const auto bits = synth_set(opts, "clock.parent_bits", ""); !bits.empty() && !steps_resume) {
     if (input_mapped || var.graphs.size() != 1 || synth_set(opts, "clock.gate", "true") != "true" || synth_set(opts, "clock.gate_depth", "1") != "1"
         || liberty.empty() || livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty()) {

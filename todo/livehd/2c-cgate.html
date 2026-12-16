@@ -724,12 +724,89 @@ and 28 of 28 flops between alternatives. See
 <code>repros/2c-cgate/copies2/{data,branches,frames,runs}.csv</code>,
 <code>copies2/verified.log</code> and <code>run_gate_copies.py</code>.
 The comparisons cover a single logical gate and the fixture corner. A
-fixed legal layout for early construction, multiple independent controls
-and pre-route decisions across regions remain open.</p>
+fixed legal layout for early construction and pre-route decisions across
+regions remain open. See the <a href="#independent-banks">independent controls comparison</a> below.</p>
 <p>All 19 focused targets passed. The copy regression took 12.1 s.
 <code>bazel test -c opt --config=all //...</code> passed 4,541 tests
 in 251 s (4,174 executed, 367 cached). See <code>copies2/focused.log</code>
 and <code>repros/2c-cgate/all24.log</code>.</p>
+
+<h3 id="independent-banks">A, E–G, changing one bank’s control</h3>
+<p>The <a href="../../pass/place/pcrs/clock_census.cpp">mapped clock census</a>
+now records the clock pins below each gate, including individual gates with
+the same function. The <a href="../../lhd/clock_fallback.py">search</a> follows
+each sink through PCRS copies to its own mapped donor and checks every clock
+connection in the routed DEF. A merged gate inherits the arrival bounds of
+all the original banks it drives. The
+<a href="../../lhd/tests/clock_banks.py">two-bank regression</a> rejects
+exchanged sinks with unchanged counts and a missing check on a noncritical gate.</p>
+
+<p>For independent enables the <code>local</code> trial bypasses the optional
+condition of just the limiting donor. <code>synth.clock.bypass_regs</code>
+accepts the complete group on a private graph and preserves required holds.
+The <code>short</code> trial traces the late term to its routed D checks.
+The far-leaf trial looks only below the limiting donor and can split one
+register while other banks retain their own enables.</p>
+
+<p>In two 12-bit banks with early clock construction, the second permit
+arrived at 2.45 ns in a 3 ns cycle. Bypassing only that optional term won
+at the default 5% arrival limit. Bypassing both and ungating both produced
+RC loop cuts. The ungated trial also exceeded the arrival limit.
+The first bank kept exactly 312 clock edges. Exchanging the input delays
+moved the bypass trial to the first bank. Its routed candidate then had
+an RC cut and the original gates won.</p>
+<table>
+<thead><tr><th>Trial</th><th>Mapped setup ps</th><th>PCRS setup / hold ps</th>
+<th>Routed setup / hold ps</th><th>Area µm²</th><th>Wire µm</th>
+<th>Suppressed edges of 1,536</th><th>Estimated fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Keep</td><td>+23.37</td><td>+448.07 / +68.67</td><td>+452.60 / +59.65</td><td>751.97</td><td>1365</td><td>876</td><td>229.04</td></tr>
+<tr><td>Bypass second</td><td>+1727.58</td><td>+1763.15 / +66.20</td><td>+1748.08 / +54.01</td><td>748.22</td><td>1406</td><td>624</td><td>281.84</td></tr>
+<tr><td>Bypass both, rejected</td><td>+1599.73</td><td>+1727.57 / +33.26</td><td>+1705.60 / +13.55</td><td>715.69</td><td>1240</td><td>336</td><td>324.53</td></tr>
+<tr><td>Ungated, rejected</td><td>+1951.87</td><td>+1886.70 / +334.50</td><td>+1903.02 / +364.46</td><td>1058.52</td><td>2464</td><td>0</td><td>441.78</td></tr>
+</tbody></table>
+<p>With two 16-bit banks and required permits after global routing, moving
+the late input to the second bank’s 16 D pins won at +499.29 / +23.72 ps
+setup / hold versus +486.79 / +16.97 ps with both gates intact. The first
+bank kept 416 edges. The second went from 368 to 624. Estimated switched
+load increased from 305.54 to 377.89 fF/cycle. Returning eight bits of the
+second bank to the parent moved one clock by 332.76 ps, above the default
+150 ps bound. With a 20% bound this trial qualified but remained slower.</p>
+
+<p>Fourteen searches covered 8, 12 and 16 bits per bank, early and late
+construction, the default 5% displacement limit and two 20% repeats.
+Each used the 80% hold repair area allowance. All 54 cold implementations
+passed full sequential proof, independent DEF verification and 64 cycles
+of per-flop clock and specified-output checks. Two warm runs each reused
+physical results and proofs with identical decisions, DEFs and timing audits.
+Three searches rejected every trial because of a reference RC cut. Eleven
+selected designs retained 232 gated bits of 264 and suppressed 7,736 of
+16,896 possible edges, counting repeated configurations. Two winners
+were ungated. Switching the bypass target and inverting a retained permit
+each missed physical and proof caches. Restoring a previous target reused
+its matching proof and reproduced its DEF.</p>
+
+<p>A separate 26-design comparison held the library, constraints and budgets
+fixed for the 12-bit optional and 16-bit required pairs. It covered inference
+off, current inference, optional translation, the older PCRS trials, BSYN
+priority and prediction, gated leaves and both together. All 26 passed full
+proof and independent DEF verification. With unchanged predicates the
+routed DEFs matched within each case. BSYN’s estimate changed. All 16 leaf
+trials alone and all 16 combined missed displacement. The four older trials
+missed displacement three times and hold reserve once. The measured gains
+here came from changing the predicate.</p>
+<p>Median cold / second warm search times were 1.53 / 0.61 s, summed child
+CPU 1.52 / 0.38 s and peak child RSS 115 / 56 MiB. See
+<code>repros/2c-cgate/multi1/README.md</code>, <code>multi1/data.csv</code>,
+<code>multi1/compare/data.csv</code>, <code>multi1/change.log</code> and
+<code>run_multi.py</code>. The comparison covers flat tops at one corner
+and independently placed alternatives. Fixed legal locations for early
+construction, hierarchical source identities, individual optional choices
+within one donor and pre-route feedback into BSYN remain open.</p>
+<p>All 22 focused targets passed. The new regression took 7.3 s.
+<code>bazel test -c opt --config=all //...</code> passed all 4,542 tests
+in 263 s (4,435 executed, 107 cached). See <code>multi1/focused.log</code>
+and <code>repros/2c-cgate/all25.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

@@ -24,6 +24,9 @@ using Admit = std::function<bool(std::string_view stage, uint64_t work)>;
 // known load and the original required controls, without adding a cell.
 enum class Fill_mode { Off, Keep, Bypass };
 void translate_fills(hhds::Graph& graph, Fill_mode mode);
+// Remove only P on a private graph. Refuse partial groups, other users
+// of the clock and ambiguous or missing source register names.
+[[nodiscard]] bool bypass_optional_group(hhds::Graph& graph, std::span<const std::string_view> registers);
 
 struct Clock_gate_options {
   // Inference is off at 0. A group of registers is gated only when the bits it clocks reach this many: an ICG is a latch and an

@@ -142,6 +142,12 @@ TEST(ClockCensus, ClonesShareFunctionWhileParentAndTestControlRemainDistinct) {
     if (group["gates"].Size() == 2) {
       parent = true;
       EXPECT_EQ(group["flop_clock_pins"].GetUint(), 32u);
+      const auto& pins = group["flop_pins_by_gate"];
+      ASSERT_EQ(pins.MemberCount(), 2u);
+      ASSERT_EQ(pins["a:Y"].Size(), 16u);
+      ASSERT_EQ(pins["b:Y"].Size(), 16u);
+      EXPECT_STREQ(pins["a:Y"][0].GetString(), "reg0:C");
+      EXPECT_STREQ(pins["b:Y"][0].GetString(), "reg16:C");
       EXPECT_STREQ(group["test"]["kind"].GetString(), "literal");
       EXPECT_FALSE(group["test"]["value"].GetBool());
     }

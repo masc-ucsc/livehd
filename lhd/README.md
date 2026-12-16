@@ -44,7 +44,7 @@ with their defaults.
 ## Comparing clock controls for a register bank
 
 Use `lhd synth clock-fallback` for a self-contained Pyrope top with a single
-rising-edge clock and one register bank. The command runs the BSYN mapper
+rising-edge clock and one or more register banks. The command runs the BSYN mapper
 and PCRS clock construction through detailed routing. It chooses among
 independently placed designs. Ordinary `lhd synth` has no extra search.
 
@@ -61,12 +61,26 @@ against that reference with models generated from the same Liberty.
 
 The first design keeps all enables. When a BSYN gate control ends the worst
 routed setup path, the search tries bypassing the optional condition if present.
-If a gate is still critical and its path starts at a scalar input, the next
-trial leaves that input on the data enable. A final trial disables new gate
-inference. There are at most four designs by default.
+With independent controls, the `local` trial first tries bypassing only the
+optional predicate of the critical gate. All its physical copies follow the
+same decision. The `bypass` trial removes all optional predicates. If a gate
+is still critical and its path starts at a scalar input, the `short` trial
+leaves that input on the data enable. A final trial disables new gate
+inference. This gives up to four candidates for one control or five for
+multiple controls before adding leaf trials.
+
+The selection report lists mapped BSYN `controls` and the limiting donor
+in `control` when a gate is critical. For a single donor, `control` always
+names it. The audit matches each mapped clock pin through the routed timing
+graph and DEF. If controls merge, the new clock must satisfy the arrival
+bounds of every original bank it drives. For each original enable check,
+`replacement_controls` names the new physical checks and `restored_checks`
+lists the D pins for parent-clock bits or a restored data term. For a
+shortened predicate, `late_loads` traces the input through combinational
+cells to the D pins. A late input still reaching a gate disqualifies that trial.
 
 Add `--far-leaf` to try one more design when the required control is still
-critical. The search groups flops by their final clock driver and chooses
+critical. The search groups the critical donor's flops by their final clock driver and chooses
 the leaf buffer or local gate copy farthest from the original gate by
 Manhattan distance between DEF component origins. It skips a leaf if moving it would leave fewer than
 `synth.clock.gate_min_bits` gated flops. Direct loads of the original
@@ -90,20 +104,29 @@ comparison intact. For each gated candidate with at least three leaf
 groups, it also routes and proves a separate `_copies` candidate using
 the requested budget. The highest qualifying setup slack across both
 sets wins. An optional input, a far leaf and multiple copies together
-can lead to at most nine candidates. A change in
+can lead to at most nine candidates for a single control or eleven for
+multiple controls. A change in
 top-level port names or widths prevents using an older placement as
 a seed when gated leaf planning is enabled.
 
-To build a specific trial directly, pass e.g.
+To bypass a specific group directly, use `lhd synth` with
+`--set compile.clock.optional_gates=keep --set synth.clock.bypass_regs=payload1`.
+The comma-separated register names must identify every sink of exactly
+one optional gate in the unmapped top. The original required enable stays in
+force. A partial group, unrelated sink or missing register is an error.
+
+For a separate parent-clock trial, pass
 `--set 'synth.clock.parent_bits=payload[0],payload[3]'` to `lhd synth`.
-This requires one unsigned positive-edge register in a single unmapped
-graph, a library ICG and one level of inference. The split supports up
+Select bits of one named unsigned positive-edge register in a single
+unmapped graph with input clocks, a library ICG and one level of inference.
+Other registers may have independent enables. The split supports up
 to 1024 bits and requires a known constant initialization when present.
 The direct option builds the candidate. Use the search for proof and
 timing qualification.
 
-The search requires one D pin per clocked flop, at most one logical gate
-function and matched register names and timing corners. A cut RC loop disqualifies a candidate. A loop in the reference
+The search requires one D pin per clocked flop, at most one non-inverting
+gate on each clock path, one variable enable per gate and matched register
+names and timing corners. A cut RC loop disqualifies a candidate. A loop in the reference
 prevents certification of any arrival comparison. Designs with missing
 checks, estimated RC, routing violations,
 negative setup or insufficient hold slack are ineligible. The default hold

@@ -2509,6 +2509,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "synth.clock.gate: how many gates may be chained clock -> gate -> gate -> register, each factoring the next shared conjunct "
      "(default 1: pass.lec "
      "cannot prove a mapped cascade of inferred gates yet)"},
+    {"clock.bypass_regs", "", Synth_set_option::Kind::file,
+     "bypass only the optional clock predicate shared by this complete comma-separated group of source registers"},
     {"clock.parent_bits", "", Synth_set_option::Kind::file,
      "restore these comma-separated source bits (e.g. payload[0],payload[3]) to the parent clock and full data enable in a single gated bank"},
     {"clock.data_input", "", Synth_set_option::Kind::file,

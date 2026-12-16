@@ -595,6 +595,7 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
                            "synth.clock.tree.layers", "synth.clock.gate_flatten",  "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
     EXPECT_TRUE(has(name)) << name;
   }
+  EXPECT_TRUE(has("synth.clock.bypass_regs"));
   // The reset distribution stays with pcrs; the domino options stay where they are (experimental).
   for (const auto* name : {"synth.place.pcrs", "synth.place.pcrs.reset_pipeline", "synth.place.pcrs.reset_after_gr", "synth.place.domino_sizing"}) {
     EXPECT_TRUE(has(name)) << name;

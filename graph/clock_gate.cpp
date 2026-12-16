@@ -682,7 +682,57 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
   }
 }
 
+void remove_optional(Node gate) {
+  gu::setup_sink_by_name(gate, "clock_gate_optional_enable").del_sink();
+  if (plain_cell(gate) && gu::get_driver_of_sink_name(gate, "en").is_invalid()) {
+    const auto out = gate.get_driver_pin(0);
+    if (!out.is_invalid()) {
+      redirect_readers(out, gu::get_driver_of_sink_name(gate, "clk_ref"));
+    }
+    gu::drop_drivers(gate);
+    gate.del_node();
+  }
+}
+
 }  // namespace
+
+bool bypass_optional_group(hhds::Graph& graph, std::span<const std::string_view> registers) {
+  const std::set<std::string_view> names(registers.begin(), registers.end());
+  if (names.empty() || names.contains("") || names.size() != registers.size()) {
+    return false;
+  }
+  Pin output;
+  std::set<std::string> matched;
+  for (auto node : graph.body().nodes()) {
+    if (gu::type_op_of(node) != Ntype_op::Flop) {
+      continue;
+    }
+    const auto name = gu::wire_name(node.get_driver_pin(0));
+    if (!names.contains(name)) {
+      continue;
+    }
+    const auto clock = gu::get_driver_of_sink_name(node, "clock_pin");
+    if (!matched.insert(name).second || clock.is_invalid() || clock.is_const() || (!output.is_invalid() && output != clock)) {
+      return false;
+    }
+    output = clock;
+  }
+  if (matched.size() != names.size()) {
+    return false;
+  }
+  const auto gate = output.get_master_node();
+  if (gu::type_op_of(gate) != Ntype_op::Clock_cell || output != gate.get_driver_pin(0)
+      || gu::get_driver_of_sink_name(gate, "clock_gate_optional_enable").is_invalid()) {
+    return false;
+  }
+  // Every matched flop accounts for one distinct clock sink. A larger
+  // fanout would silently bypass another bank or a derived clock too.
+  if (output.out_edges().size() != matched.size()) {
+    return false;
+  }
+  remove_optional(gate);
+  return true;
+}
 
 void translate_fills(hhds::Graph& graph, Fill_mode mode) {
   if (mode == Fill_mode::Off) {
@@ -701,15 +751,7 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
   // An imported lg: may already carry the choice as a clock pin instead
   // of an X arm on D. Drop P only, preserving the parent and required E.
   for (auto gate : bypass) {
-    gu::setup_sink_by_name(gate, "clock_gate_optional_enable").del_sink();
-    if (plain_cell(gate) && gu::get_driver_of_sink_name(gate, "en").is_invalid()) {
-      const auto out = gate.get_driver_pin(0);
-      if (!out.is_invalid()) {
-        redirect_readers(out, gu::get_driver_of_sink_name(gate, "clk_ref"));
-      }
-      gu::drop_drivers(gate);
-      gate.del_node();
-    }
+    remove_optional(gate);
   }
   Builder build(graph);
   absl::flat_hash_map<std::pair<hhds::Class_index, hhds::Class_index>, Pin> shared;

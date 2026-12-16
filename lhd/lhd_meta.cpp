@@ -628,7 +628,7 @@ int describe_command(const Options& opts) {
   }
   if (name == "synth clock-fallback") {
     print_json_line(
-        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for a single-clock Pyrope bank and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
+        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for single-clock Pyrope banks and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
     return 0;
   }
   if (name == "synth chunk") {
@@ -1940,7 +1940,7 @@ int help_command(const Options& opts) {
     std::print(
         "lhd synth clock-fallback FILE.prp --top TOP --workdir DIR\n"
         "  --set synth.liberty=FILE --set synth.lef=TECH,CELLS --set synth.sdc=FILE\n"
-        "  Compare up to four BSYN implementations of one self-contained Pyrope register bank.\n"
+        "  Compare BSYN implementations of a self-contained Pyrope top with one rising-edge clock.\n"
         "  --far-leaf adds a trial restoring the most distant clock leaf to the parent clock.\n"
         "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"
         "  Use --set synth.clock.tree.after_gr=true for late clock construction, --hold-ps N for the hold reserve (10 ps).\n"

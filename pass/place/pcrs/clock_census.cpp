@@ -147,7 +147,7 @@ std::vector<Master> classify(const fast::Cell_types& types, const liberty::timin
 }
 
 struct Path {
-  uint32_t root = no_index, function = 0, depth = 0;
+  uint32_t root = no_index, function = 0, depth = 0, gate = no_index;
   bool inverted = false;
   enum class Stop { unbound, zero, one, loop } stop = Stop::unbound;
 };
@@ -183,6 +183,7 @@ struct Gate_group {
   Function key;
   Signal enable;
   std::set<uint32_t> gates;
+  std::map<uint32_t, std::vector<uint32_t>> flop_pins;
   Load load;
 };
 
@@ -333,6 +334,7 @@ class Census {
           group.enable = en;
         }
         group.gates.insert(pin);
+        path.gate = pin;
         ++path.depth;
       }
       path.inverted ^= gate ? gate->inverted : role.links.at(net.local_of(pin)).second;
@@ -437,7 +439,11 @@ public:
           add(latch_load[path.root], sink, role.kind, path, pin);
         }
         if (path.function) {
-          add(groups.at(path.function).load, sink, role.kind, path, pin);
+          auto& group = groups.at(path.function);
+          add(group.load, sink, role.kind, path, pin);
+          if (role.kind == Master::Kind::flop) {
+            group.flop_pins[path.gate].push_back(pin);
+          }
         }
       }
     }
@@ -603,6 +609,17 @@ public:
         w.String(label(pin).c_str());
       }
       w.EndArray();
+      w.Key("flop_pins_by_gate");
+      w.StartObject();
+      for (const auto& [gate, pins] : group.flop_pins) {
+        w.Key(label(gate).c_str());
+        w.StartArray();
+        for (auto pin : pins) {
+          w.String(label(pin).c_str());
+        }
+        w.EndArray();
+      }
+      w.EndObject();
       load_fields(w, group.load);
       w.EndObject();
       if (group.load.flops > 0 && group.load.flops < 6) {
