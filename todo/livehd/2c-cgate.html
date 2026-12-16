@@ -34,12 +34,16 @@ mapping, placement and detailed routing on the tested banks. The
 recognizes <a href="#source-alternatives">alternative producers</a>.
 It can now <a href="#shared-calls">prove a proposal for a named call</a>
 while leaving its shared definition unchanged.
-In the <a href="#priority-colors">new priority comparison</a>, balancing
-closed setup on all 16 routes. Five also met hold with the default
+After <a href="#priority-batches">batched backward timing</a>, balancing
+closed setup on all 16 priority routes. Eight also met hold with the default
 repair policy. Allowing repair to spend positive setup slack brought
 all 16 inside the timing limits.
 The 32 gated bits skipped 1,184 of 2,048 edges in the 64-cycle trace.
 Direct BSYN search beat feedback under equal budgets.
+The <a href="#priority-fallback">end-to-end fallback comparison</a>
+also checks fixed positions across a register rename. Gating reduced
+clock edges but raised total estimated switched load in the measured
+2.9 ns early-tree case.
 The <a href="#gate-arrival">arrival limits</a> and
 <a href="#tree-audit">clock-tree checks</a> also apply when the search
 leaves only one gate. The <a href="#two-corners">two-corner check</a>
@@ -2369,7 +2373,110 @@ margin before accepting an edit that requires that reserve. The
 A comment reused all 65 mappings and STA. The local output edit
 reused 64 mappings and built two, up from one. Delay stayed at 390.85 ps.</p>
 
-<h3 id="priority-colors">D–G — Hold on the priority enable after the merge</h3>
+<h3 id="priority-fallback">F–G — Routed priority control and renamed output state</h3>
+<p><a href="../../lhd/clock_fallback.py">Clock fallback</a> now accepts
+a self-contained Verilog or SystemVerilog source through Slang.
+All trials use the same snapshotted input and Liberty models. A required
+enable can be shortened only with its residual condition restored on D.
+The optional-fill split modes still require Pyrope.</p>
+<p>The observed output register of
+<a href="../../lhd/tests/clock_gate_priority.v">the priority fixture</a>
+moves between a synthesis region and the top. The mapped clock census
+and audited physical connectivity can identify a renamed flop by a
+direct connection from the same output pin to the same port. During
+fixed placement, both placement passes use the original physical name.
+The <a href="../../lhd/tests/clock_fixed_flops.py">fixed-frame check</a>
+renames all 16 flops and separately corrupts one seed connection.
+With no direct witness the original name must match. Retimed or
+unnamed state still needs a separate correspondence proof.</p>
+<p>Twenty searches covered early and late trees, two periods, free
+and fixed placement, both repair policies and four preview searches.
+All 20 retained-control trials matched standalone synthesis in routed
+DEF and clock audit. Across 41 cold routes and 82 repeats, every
+mapped trial passed full sequential proof and DEF verification. All
+five shortened controls missed setup and hold. All eight ungated
+trials also exceeded the clock-arrival bound. Eleven searches chose
+the retained gate, seven kept the buffered tree, and both 2.9 ns early
+searches preserving WNS declined to publish a winner. Warm repeats
+reproduced each decision. Median wall time fell from 3.29 s cold to
+0.87 s on the second repeat. A one-bit enable edit forced a new
+route and proof. A 1 ns hold requirement rejected the cached winner
+without replacing the prior verified result.</p>
+<p>A separate replay of five previously failing ungated placements
+used the older coordinates. All five preserved the frame. Three
+routed and passed full proof but missed timing. For both late
+2.9 ns attempts, pin demand in grid cell (5, 0) reached 120% of
+capacity. The router stopped before detailed routing, so neither
+attempt has a physical result or a proof. With setup tradeoff the
+buffered candidate won. With the default policy none qualified.</p>
+<p>At 2.9 ns with free placement, early tree construction and
+<code>synth.route.hold_keep_wns=false</code>, the retained gate met
+setup and hold. Its 1,184 skipped payload edges still left an estimated
+825.95 fF/cycle across the design, above the ungated 804.85 fF/cycle.
+The shortened control skipped 416 edges and reached 649.63 fF/cycle,
+but missed setup by 294.32 ps and hold by 563.28 ps. The estimate
+counts rising transitions and excludes glitches and leakage. See
+<a href="../../lhd/tests/clock_priority_fallback.py">the regression</a>
+and <code>repros/2c-cgate/priority_fallback/README.md</code>.</p>
+
+<h3 id="priority-batches">D–G — Priority enable after batched backward timing</h3>
+<p>Rechecked the comparison below on <code>d348e7d70</code> after
+the additional color and ware changes through <code>793ad7b3c</code>.
+All 64 placements, routed DEFs, final clock audits and activity
+traces matched the previous build. In 32 clock plans only
+<code>chunk_plan_revision</code> changed. All 28 focused tests passed,
+including the color tests and fixed-placement arrival checks.
+See <code>repros/2c-cgate/gate_arrival/upstream_compare.log</code>.</p>
+<p>The follow-up reproduced all 60 fallback decisions and all
+123 routed trial results, including the two warm repeats of each
+cold trial. See <code>repros/2c-cgate/priority_fallback/compare_results.log</code>.
+The final <code>bazel test -c opt --config=all //...</code> passed
+all 4,567 tests in 641.72 s, with 4,355 executed and 212 cached.
+The earlier fastbuild run on the preceding base timed out in
+<code>ring_32</code>. The unchanged command passed all 4,568 applicable
+tests on retry, with that test taking 176.2 s. On the new optimized
+build it took 33.1 s. The new base removed two old color-option tests.
+See <code>repros/2c-cgate/all88.log</code>, <code>all88b.log</code>
+and <code>all90.log</code>.</p>
+<p>After merging <code>51fe1417c</code> the priority cone still maps into
+two regions. The new search changed 24 of 32 routed DEFs under each
+repair policy. Both SDCs, the HDL and the technology stayed the same.
+Each row covers two periods (2.9 and 2.5 ns), early and late tree
+construction, and independent and fixed placement. Qualification
+includes the 10 ps hold reserve and the 5% arrival limit.</p>
+<table><thead><tr><th>Balanced search</th><th>Hold policy</th>
+<th>Qualified</th><th>Routed setup range, ps</th><th>Routed hold range, ps</th></tr></thead>
+<tbody>
+<tr><td>Direct</td><td>Preserve WNS</td><td>6 / 8</td><td>615.22–1,088.12</td><td>−23.06 to 25.04</td></tr>
+<tr><td>With pilot</td><td>Preserve WNS</td><td>2 / 8</td><td>398.92–831.00</td><td>−67.84 to 23.06</td></tr>
+<tr><td>Direct</td><td>Allow setup tradeoff</td><td>8 / 8</td><td>617.09–1,011.35</td><td>20.62–27.02</td></tr>
+<tr><td>With pilot</td><td>Allow setup tradeoff</td><td>8 / 8</td><td>290.27–752.51</td><td>19.77–27.62</td></tr>
+</tbody></table>
+<p>All 32 unbalanced controls missed setup. With balancing, the
+opt-in repair policy spent a median 77.63 ps of setup slack and
+added two cells. Direct search finished 195–458 ps ahead of the
+pilot on setup under the same budget. Both policies suppressed
+1,184 payload edges. The median change in estimated switched load
+from allowing repair to spend slack was +0.02 fF/cycle.</p>
+<p>For direct balanced search with the default repair policy, median
+whole-design timing calls dropped from 77 to 13. Local trials also
+consume work. Median cold wall time for synthesis, route verification
+and proof fell from 1.91 to 1.47 s while CPU time rose from 1.57 to
+1.66 s. These timings include machine load. Each of the 64 routes
+passed full sequential proof, placement and route verification. Two
+warm repeats reproduced each cold DEF and clock audit. Inverting
+the ready condition invalidated both routing and proof for each
+repair policy.</p>
+<p>New seed layouts moved 148 of 171 flop and port positions at
+2.9 ns and 155 at 2.5 ns. Another 32 routes reused the original
+coordinates. All 16 balanced decisions on those frames were unchanged,
+with 2/8 qualified by default and 8/8 when spending setup slack.
+The new fixed frames gave 4/8 and 8/8. Free placement improved from
+3/8 to 4/8 under the default policy. See
+<code>repros/2c-cgate/gate_arrival/colors.md</code> for the commands,
+budgets and separate comparisons.</p>
+
+<h3 id="priority-colors">D–G — Hold on the priority enable after the color merge</h3>
 <p>The <a href="#control-recheck">earlier priority results</a> used
 three synthesis regions. The current build used two. At both 2.5 and
 2.9 ns, all unbalanced controls still failed setup. With balancing,
