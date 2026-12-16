@@ -195,8 +195,27 @@ TEST(ClockCell, TranslateWholeWordsWithoutChangingRequiredHolds) {
     gu::set_sbits(payload.get_driver_pin(0), 8);
     const auto correlated = select(gu::fit_to_port(*g, x, 7, true), d);
     const auto narrow = state(correlated);
+    const auto short_cast = gu::fit_to_port(*g, whole, 7, true);
+    const auto cast_register = state(short_cast);
     const auto padded = select(gu::fit_to_port(*g, gu::create_const(*g, *Dlop::unknown(7)), 8, true), d);
     const auto known_top = state(padded);
+    auto hot = [&](bool multi) {
+      auto mux = gu::create_typed_node(*g, Ntype_op::Hotmux);
+      mux.create_sink_pin(0).connect_driver(valid);
+      mux.create_sink_pin(1).connect_driver(x);
+      if (multi) {
+        mux.create_sink_pin(2).connect_driver(gu::create_const(*g, *Dlop::create_integer(0)));
+        mux.create_sink_pin(3).connect_driver(d);
+        mux.create_sink_pin(4).connect_driver(x);
+      }
+      auto y = mux.create_driver_pin(0);
+      gu::set_ubits(y, 8);
+      return y;
+    };
+    const auto implicit_default = hot(false);
+    const auto multi_arm = hot(true);
+    const auto implicit_reg = state(implicit_default);
+    const auto multi_reg = state(multi_arm);
     const auto falling = state(whole);
     gu::setup_sink_by_name(falling, "posclk").connect_driver(gu::create_const(*g, *Dlop::create_integer(0)));
     cg::translate_fills(*g, mode);
@@ -205,8 +224,14 @@ TEST(ClockCell, TranslateWholeWordsWithoutChangingRequiredHolds) {
     EXPECT_EQ(gu::get_driver_of_sink_name(partial, "clock_pin"), clk);
     EXPECT_EQ(gu::get_driver_of_sink_name(narrow, "din"), correlated);
     EXPECT_EQ(gu::get_driver_of_sink_name(narrow, "clock_pin"), clk);
+    EXPECT_EQ(gu::get_driver_of_sink_name(cast_register, "din"), short_cast);
+    EXPECT_EQ(gu::get_driver_of_sink_name(cast_register, "clock_pin"), clk);
     EXPECT_EQ(gu::get_driver_of_sink_name(known_top, "din"), padded);
     EXPECT_EQ(gu::get_driver_of_sink_name(known_top, "clock_pin"), clk);
+    EXPECT_EQ(gu::get_driver_of_sink_name(implicit_reg, "din"), implicit_default);
+    EXPECT_EQ(gu::get_driver_of_sink_name(multi_reg, "din"), multi_arm);
+    EXPECT_EQ(gu::get_driver_of_sink_name(implicit_reg, "clock_pin"), clk);
+    EXPECT_EQ(gu::get_driver_of_sink_name(multi_reg, "clock_pin"), clk);
     EXPECT_EQ(gu::get_driver_of_sink_name(payload, "din"), mode == cg::Fill_mode::Off ? signed_word : d);
     EXPECT_EQ(gu::get_driver_of_sink_name(payload, "enable"), advance);
     EXPECT_EQ(gu::get_driver_of_sink_name(payload, "clock_pin") == clk, mode == cg::Fill_mode::Off || mode == cg::Fill_mode::Bypass);

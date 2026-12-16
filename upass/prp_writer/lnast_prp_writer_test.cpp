@@ -485,6 +485,23 @@ pub comb rt_fill() -> (full:U9, part:U9, neg:S8, flag:Bool) {
   EXPECT_NE(output.find("flag = 0b?"), std::string::npos) << output;
 }
 
+TEST(LnastPrpWriter, RegisterFillInsideRequiredHold) {
+  const auto output = round_trip("rt_hold", R"prp(
+pub mod rt_hold(clk:Clock, rst:Reset, advance:Bool, valid:Bool, d:S8, a:U8) -> (q:S8@[], y:U8@[]) {
+  reg payload:S8:[clock_pin=clk, reset_pin=rst] = -11
+  reg part:U8:[clock_pin=clk, reset_pin=rst] = 0
+  if advance {
+    payload = if valid { d } else { 0b? }
+    part = if valid { 0ub???? } else { a }
+  }
+  q = payload
+  y = part
+}
+)prp");
+  EXPECT_NE(output.find("if valid { d } else { 0b? }"), std::string::npos) << output;
+  EXPECT_NE(output.find("0ub????"), std::string::npos) << output;
+}
+
 TEST(LnastPrpWriter, FillUsesSelectedWidth) {
   const auto output = round_trip("rt_lane", R"prp(
 pub comb rt_lane(d:U32) -> (q:U32) {

@@ -2058,6 +2058,15 @@ void Lnast_prp_writer::write_module() {
           need.try_emplace(nm);
         }
       }
+      // A compiler-generated mux result may be hoisted before its only
+      // consumer. Print its type here so its fill arms have a destination.
+      for (const auto& [_, mi] : mux_info_) {
+        if (!mi.fold_decl && !mi.decl_type.empty()) {
+          if (auto it = need.find(mi.lhs); it != need.end() && it->second.ty.empty()) {
+            it->second.ty = mi.decl_type;
+          }
+        }
+      }
       std::vector<std::string> pre;
       pre.reserve(need.size());
       for (const auto& [nm, decl] : need) {
@@ -7502,6 +7511,48 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
     }
     return false;
   };
+  // Pyrope lowers an expression assigned to a register into stores to a
+  // temporary followed by one copy. Recover the destination only for that
+  // direct copy and a matching full-width unknown arm.
+  const auto register_fill_type = [&](const Mux_info& mi, Lnast_nid copy) -> std::string {
+    if (!Lnast_ntype::is_store(lnast->get_type(copy))) {
+      return {};
+    }
+    const auto dst = lnast->get_child(copy);
+    const auto src = lnast->get_sibling_next(dst);
+    if (src.is_invalid() || !lnast->is_last_child(src) || !Lnast_ntype::is_ref(lnast->get_type(src)) || !Lnast_ntype::is_ref(lnast->get_type(dst))) {
+      return {};
+    }
+    const auto raw = lnast->get_name(src);
+    if (!raw.starts_with("%") || strip_prefix(raw) != mi.lhs) {
+      return {};
+    }
+    const auto fi = fold_info_.find(std::string(raw));
+    const auto decl = top_decl_node.find(strip_prefix(lnast->get_name(dst)));
+    if (fi == fold_info_.end() || fi->second.use_count != 1 || fi->second.decl_defs || fi->second.def_count != static_cast<int>(mi.arms.size() + 1)
+        || decl == top_decl_node.end()) {
+      return {};
+    }
+    const auto ty = lnast->get_sibling_next(lnast->get_child(decl->second));
+    const auto kw = ty.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(ty);
+    if (kw.is_invalid() || lnast->get_name(kw) != "reg") {
+      return {};
+    }
+    const auto type = render_type_at(ty);
+    const auto matches = [&](Lnast_nid def) {
+      if (!Lnast_ntype::is_store(lnast->get_type(def))) {
+        return false;
+      }
+      const auto value = lnast->get_sibling_next(lnast->get_child(def));
+      const int width = x_poison_width(value);
+      return width > 0 && lnast->is_last_child(value)
+             && (type == "S" + std::to_string(width) || type == "U" + std::to_string(width) || (width == 1 && type == "Bool"));
+    };
+    if (matches(mi.else_def) || std::any_of(mi.arms.begin(), mi.arms.end(), [&](const auto& arm) { return matches(arm.def); })) {
+      return type;
+    }
+    return {};
+  };
   absl::flat_hash_set<std::string> post_dead;  // signals orphaned by a suppressed default store
   std::function<void(Lnast_nid)> rec = [&](Lnast_nid blk) {
     std::vector<Lnast_nid> kids;
@@ -7673,6 +7724,9 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
               }
               folded_node_.insert(d.get_class_index().value);
             }
+          }
+          if (!lnast->is_verilog_origin() && !mi.fold_decl && has_else && i + 1 < kids.size() && is_tmp(mi.lhs)) {
+            mi.decl_type = register_fill_type(mi, kids[i + 1]);
           }
           mux_info_.emplace(c.get_class_index().value, std::move(mi));
         }

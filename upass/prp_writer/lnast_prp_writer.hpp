@@ -668,7 +668,7 @@ private:
     std::vector<Mux_arm> arms;
     Lnast_nid else_def;      // else value-def: the else arm, or the preceding default store
     bool fold_decl = false;  // emit `mut lhs[:T] = if…` (the poison `mut lhs = 0` declare was dropped)
-    std::string decl_type;   // type suffix for the folded declare (may be empty)
+    std::string decl_type;   // type of a folded declare or a temporary feeding a typed register
   };
   absl::flat_hash_map<int64_t, Mux_info> mux_info_;  // keyed by if-node class index
   void analyze_muxes(Lnast_nid stmts_nid);

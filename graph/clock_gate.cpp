@@ -783,22 +783,24 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
       continue;
     }
     const auto width = gu::bits_of(q);
+    // Pyrope may cast the fill arm, Slang the whole mux. A shorter
+    // signed value repeats its sign bit, so the high bits are coupled.
+    const auto sext_source = [width](const Node& sext) -> Pin {
+      const auto count_pin = gu::drv_at(sext, 1);
+      if (count_pin.is_invalid() || !count_pin.is_const()) {
+        return {};
+      }
+      const auto& count = gu::const_of(count_pin);
+      if (count.has_unknowns() || !count.is_just_i64() || count.to_just_i64() < width) {
+        return {};
+      }
+      return gu::drv_at(sext, 0);
+    };
     // Compare the complete observed word. A short unsigned X run has
     // known zeros above it and a mixed pattern may carry required bits.
-    const auto fill = [width](Pin arm) {
-      // Signed assignments wrap the literal in Sext. A shorter signed
-      // value repeats its sign bit, so the high bits are not independent.
+    const auto fill = [&](Pin arm) {
       if (!arm.is_const() && !gu::is_graph_input_pin(arm) && gu::type_op_of(arm.get_master_node()) == Ntype_op::Sext) {
-        const auto sext = arm.get_master_node();
-        const auto count_pin = gu::drv_at(sext, 1);
-        if (count_pin.is_invalid() || !count_pin.is_const()) {
-          return false;
-        }
-        const auto& count = gu::const_of(count_pin);
-        if (count.has_unknowns() || !count.is_just_i64() || count.to_just_i64() < width) {
-          return false;
-        }
-        arm = gu::drv_at(sext, 0);
+        arm = sext_source(arm.get_master_node());
       }
       if (arm.is_invalid() || !arm.is_const()) {
         return false;
@@ -828,27 +830,35 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
             .msg("{} ({} bits) data from {} ({} bits), {} conditions", gu::debug_name(flop), width, gu::debug_name(mux), gu::bits_of(data), path.size())
             .emit();
       }
-      // A low slice which covers the sink preserves every observed bit.
-      // Do not cross a narrower slice: it supplies known zero bits.
-      if (gu::type_op_of(mux) == Ntype_op::Get_mask) {
-        const auto range = gu::bit_range(mux);
-        const auto src = gu::drv_at(mux, 0);
-        if (!range || range->first != 0 || range->second < width || src.is_invalid() || !visited.insert(mux.get_class_index()).second) {
+      const auto op = gu::type_op_of(mux);
+      // Only bypass width adapters that preserve every observed bit.
+      if (op == Ntype_op::Get_mask || op == Ntype_op::Sext) {
+        if (op == Ntype_op::Get_mask) {
+          const auto range = gu::bit_range(mux);
+          if (!range || range->first != 0 || range->second < width) {
+            break;
+          }
+        }
+        const auto src = op == Ntype_op::Sext ? sext_source(mux) : gu::drv_at(mux, 0);
+        if (src.is_invalid() || !visited.insert(mux.get_class_index()).second) {
           break;
         }
         data = src;
         continue;
       }
-      if (gu::type_op_of(mux) != Ntype_op::Mux || visited.contains(mux.get_class_index())) {
+      if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || visited.contains(mux.get_class_index())) {
         break;
       }
       const auto inputs = gu::inp_sink_drivers(mux);
       if (inputs.size() != 3) {
         break;
       }
+      // Slang can lower a scalar conditional write to one Hotmux arm
+      // and an explicit default. Its value and default are in reverse
+      // order from Mux. The size check above excludes multi-arm cases.
       const auto sel = gu::drv_at(mux, 0);
-      const auto lo = gu::drv_at(mux, 1);
-      const auto hi = gu::drv_at(mux, 2);
+      const auto lo = gu::drv_at(mux, op == Ntype_op::Hotmux ? 2 : 1);
+      const auto hi = gu::drv_at(mux, op == Ntype_op::Hotmux ? 1 : 2);
       if (!one_bit(sel) || lo.is_invalid() || hi.is_invalid()) {
         break;
       }

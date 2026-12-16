@@ -109,3 +109,22 @@ for width in (8, 73):
     compare(name, "off", 1, "proven-full")
     run(name + "_bits", "compile", root / (name + ".prp"), "--set", "compile.clock.optional_gates=bits", "--emit-dir", "lg:" + name + "bits")
     compare(name, "off", width, "proven-full", "bits")
+
+# Emitting a saved gate restores the X arm. Slang can put the cast
+# around the entire mux, or use a one-arm Hotmux on each scalar lane.
+for mode, count in (("keep", 1), ("bits", 8)):
+    name = "signed8"
+    folder = root / ("rtl_" + mode)
+    run("emit_" + mode, "compile", "lg:" + name + mode, "--emit-dir", "verilog:" + str(folder))
+    rtl, = folder.glob("*.v")
+    assert rtl.read_text().count(" : 'x") == count
+    impl = "slang_" + mode
+    run(impl, "compile", rtl, "--reader", "slang", "--set", "compile.clock.optional_gates=" + mode, "--emit-dir", "lg:" + name + impl)
+    compare(name, "off", count, "proven-full", impl)
+
+folder = root / "pyrope"
+run("write_prp", "compile", root / "signed8.prp", "--emit-dir", "pyrope:" + str(folder))
+prp, = folder.glob("*.prp")
+assert "else { 0b? }" in prp.read_text(), prp.read_text()
+run("read_prp", "compile", prp, "--set", "compile.clock.optional_gates=bits", "--emit-dir", "lg:signed8prp")
+compare("signed8", "off", 8, "proven-full", "prp")
