@@ -70,6 +70,9 @@ def search(bits, optional, late=1, fraction=0.20):
             "--workdir",
             root,
             "--far-leaf",
+            # The required-enable case has a faster parent trial in
+            # fastbuild, but only 11 ps of hold slack in both builds.
+            *([] if optional else ["--hold-ps", "15"]),
             *[item for setting in settings for item in ("--set", setting)],
         ],
         cwd=root,
@@ -195,6 +198,7 @@ control = trials["keep"]["control"]
 late_bits = trials["keep"]["gate_members"][control]
 assert trials["short"]["restored_checks"] == {control: [bit + ":D" for bit in late_bits]}
 parent = trials["parent"]
+assert "hold" in parent["reject"] and trials["short"]["hold_ps"] >= 15
 assert set(parent["parent_bits"]) < set(late_bits)
 assert parent["restored_checks"] == {control: [bit + ":D" for bit in parent["parent_bits"]]}
 assert len(trials["ungated"]["restored_checks"]) == 2

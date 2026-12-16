@@ -1693,6 +1693,40 @@ full bypass had 9.10 ps and 11.14 ps hold in the two builds, on opposite
 sides of the 10 ps default. The 12-bit preview retains the default.
 See <code>fast4.log</code> and <code>focused2.log</code>.</p>
 
+<h3 id="signed-roundtrip">A — Recovering signed choices after emission, 2026-12-16</h3>
+<p>Reading emitted Verilog through Slang formerly lost both the word
+choice and the independent bit choices. The reader can cast the entire
+conditional or use a one-arm Hotmux with an explicit default. The
+recognizer now handles both. It leaves narrower casts, implicit defaults
+and multiple Hotmux arms alone. The
+<a href="../../lhd/tests/optional_clock_proof.py">round-trip test</a>
+proved the saved graph after Verilog emission and reimport against
+the original signed source with one and eight free choices respectively.</p>
+<p>For a conditional written through a single-use compiler temporary to a
+typed register, the Pyrope writer can recover the type of the temporary
+and print <code>0b?</code>. Recompiling the signed Pyrope output proved
+fully with eight choices. This path uses LNAST. Direct Pyrope emission
+from an LGraph alone is unsupported. See
+<code>repros/2c-cgate/signed_choices/rt_before.log</code> and
+<code>rt_after/</code>.</p>
+<p>The full fastbuild run in <code>all49.log</code> exposed two
+build-dependent test outcomes. The early feedback test now uses 100
+placement iterations for every alternative. Feedback beats keep by
+2.38 ps in fastbuild and 3.52 ps optimized. The required bank test
+uses a 15 ps hold reserve and checks the parent rejection. The parent
+had 11.23 and 11.28 ps of hold slack. The default remains 10 ps.
+All 19 focused fastbuild tests passed, including both former failures.
+See <code>signed_choices/fast6.log</code> and <code>pair1.log</code>
+through <code>pair3.log</code>.</p>
+<p>The generated Mini16 package proved fully against the checked-in
+Pyrope. All 85 definitions matched structurally in 27.56 s with none
+trusted. Comparing it with a second generation reached 82 of 85.
+The RTL proof is still pending. For the larger XiangShan Backend,
+standalone induction on DecodeUnitComp against RTL passed in 889.12 s
+with the eager Kissat profile. The containing DecodeStage still needs
+its own result. See <code>repros/2c-cgate/fill/hoist/mini_pkg1.suite</code>,
+<code>mini_pkg1.cross2</code> and <code>xs/ctrl2kissat.log</code>.</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,
