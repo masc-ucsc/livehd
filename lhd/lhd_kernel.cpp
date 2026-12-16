@@ -188,20 +188,20 @@ std::vector<Set_option> list_set_options() {
   out.push_back(Set_option{"lhd.jobs", "lhd", "0",
                            "maximum concurrent jobs across formal, LLVM compilation and USYN; 0 selects affinity-aware CPUs; load "
                            "and measured memory can lower admission"});
-  out.push_back(Set_option{"lhd.ram_max_mb", "lhd", "auto",
-                           "hard RAM ceiling in MiB for this lhd process and its children, FIXED for the run (owner rule "
+  out.push_back(Set_option{"lhd.ram_max_gb", "lhd", "auto",
+                           "hard RAM ceiling in GiB (fractions allowed) for this lhd process and its children, FIXED for the run (owner rule "
                            "2026-12-02: no result may depend on what else runs): checked against the MEASURED footprints "
                            "(never a prediction) and armed as the RLIMIT_AS backstop; work over it stops with a clean "
                            "TIMEOUT-memory. auto = min(80% of physical (or cgroup) RAM, 96 GiB: 2.5x the largest recorded "
                            "P&R peak, 38.2 GiB). lhd.ram_host_share=true makes it the old host-wide budget shared with other lhd processes"});
   out.push_back(Set_option{"lhd.ram_host_share", "lhd", "false",
-                           "true: lhd.ram_max_mb becomes HOST-WIDE again, shrinking as other live lhd processes of this user "
+                           "true: lhd.ram_max_gb becomes HOST-WIDE again, shrinking as other live lhd processes of this user "
                            "grow (and re-arming the soft RLIMIT_AS), so concurrent runs stop cleanly instead of swapping -- "
                            "but what a run admits then depends on the other processes (load-dependent results). Default "
                            "false: a fixed per-process ceiling"});
-  out.push_back(Set_option{"lhd.ram_budget_mb", "lhd", "8192",
-                           "soft RAM target in MiB for placement chunks and concurrent BSYN covers together. "
-                           "0 disables the target. lhd.ram_max_mb remains the limit"});
+  out.push_back(Set_option{"lhd.ram_budget_gb", "lhd", "8",
+                           "soft RAM target in GiB (fractions allowed) for placement chunks and concurrent BSYN covers together. "
+                           "0 disables the target. lhd.ram_max_gb remains the limit"});
   out.push_back(Set_option{"lhd.seed", "lhd", "0", "shared RNG seed for every pass that wants determinism (e.g. pass.color mincut); one seed per run"});
   out.push_back(Set_option{"lhd.top", "lhd", "",
                            "top module shared across passes; the canonical form of the --top flag (the flag wins if both are given). "
@@ -349,7 +349,7 @@ void warn_no_artifacts(const Options& opts) {
 void run_engine_command(Options& opts, Result& res) {
   if (const char* env = std::getenv("LHD_MEMORY_BUDGET_MB"); env != nullptr && *env != '\0') {
     throw Lhd_error{"usage", "the LHD_MEMORY_BUDGET_MB environment variable was removed",
-                    std::format("use --set lhd.ram_max_mb={} (the measured RAM ceiling; auto = min(80% of the machine, 96 GiB))", env)};
+                    "use --set lhd.ram_max_gb=<GiB> (the measured RAM ceiling; auto = min(80% of the machine, 96 GiB))"};
   }
   validate_emits(opts);
   validate_dumps(opts);

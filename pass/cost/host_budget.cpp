@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // The HOST-WIDE memory budget (see host_mem.hpp, "HOST-WIDE BUDGET"): every
-// live lhd process of this user shares one lhd.ram_max_mb. Measured from the
+// live lhd process of this user shares one lhd.ram_max_gb. Measured from the
 // process table directly (no shared files), published by a watchdog thread.
 
 #include <signal.h>
@@ -59,7 +59,7 @@ std::atomic<int> g_test_root{0};
 // allowance below shrank as OTHER lhd processes grew, so what a run could
 // admit -- and whether a racer died at its RLIMIT_AS share -- depended on what
 // else ran on the host. Off, every admission and child share uses the FIXED
-// per-process ceiling (host_budget_bytes, lhd.ram_max_mb) and the watchdog only
+// per-process ceiling (host_budget_bytes, lhd.ram_max_gb) and the watchdog only
 // samples for the diagnostic note; on restores the old shrinking allowance.
 std::atomic<bool> g_host_share{false};
 
@@ -458,7 +458,7 @@ uint64_t install_memory_backstop(bool replace) {
   // force (a caller's ulimit, a parent's share).
   g_ceiling.store(address_space_limit_bytes(), std::memory_order_relaxed);
   if (g_watchdog.load() && g_watchdog_pid.load(std::memory_order_relaxed) == ::getpid()) {
-    (void)refresh_memory_allowance();  // a re-armed budget (lhd.ram_max_mb) applies the host-wide share at once
+    (void)refresh_memory_allowance();  // a re-armed budget (lhd.ram_max_gb) applies the host-wide share at once
   }
   return limit;
 }
@@ -478,7 +478,7 @@ std::string host_budget_note() {
   const uint64_t avail = g_available.load(std::memory_order_relaxed), ram = g_ram.load(std::memory_order_relaxed);
   const int n = g_nothers.load(std::memory_order_relaxed);
   std::string note = std::format(
-      "the lhd.ram_max_mb budget of {} MiB is host-wide (shared by every lhd process of this user) "
+      "the lhd.ram_max_gb budget of {} MiB is host-wide (shared by every lhd process of this user) "
       "and left this run {} MiB",
       budget >> 20, allowance >> 20);
   if (n > 0) {
@@ -496,7 +496,7 @@ std::string host_budget_note() {
   if (avail != 0 && ram != 0 && sat_add(mine, avail > reserve ? avail - reserve : 0) < (budget > others ? budget - others : 0)) {
     note += std::format("; the host has {} MiB available and lhd never grows into its last 10% ({} MiB)", avail >> 20, reserve >> 20);
   }
-  note += "; run fewer lhd processes at once, or set --set lhd.ram_max_mb=<MiB>";
+  note += "; run fewer lhd processes at once, or set --set lhd.ram_max_gb=<GiB>";
   return note;
 }
 
@@ -518,7 +518,7 @@ void write_host_budget_note(int fd) {
       len += put_u64(buf + len, v);
     }
   };
-  put("lhd: the lhd.ram_max_mb budget of ");
+  put("lhd: the lhd.ram_max_gb budget of ");
   num(budget >> 20);
   put(" MiB is host-wide and left this run ");
   num(allowance >> 20);
@@ -538,7 +538,7 @@ void write_host_budget_note(int fd) {
       put(" MiB");
     }
   }
-  put("; run fewer lhd processes at once, or set --set lhd.ram_max_mb=<MiB>\n");
+  put("; run fewer lhd processes at once, or set --set lhd.ram_max_gb=<GiB>\n");
   (void)!::write(fd, buf, len);
 }
 

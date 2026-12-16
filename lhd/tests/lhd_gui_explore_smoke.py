@@ -23,7 +23,7 @@ work = root/'W'
 argv = ['lhd/lhd_gui_fixture', 'synth', str(dut), '--top', 'chip', '--workdir', str(work), '--gui-interactive', '--gui-no-open',
         '--set', f'synth.sdc={sdc}', '--set', f'synth.liberty={tech}/sky130hd.lib', '--set', f'synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef',
         '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.timing=true','--set','synth.place.resize=false', '--set', 'synth.place.timing_driven=false',
-        '--set', 'synth.place.explore.history_mb=1', '--set', 'synth.place.gui.break=final,edit','--set','synth.place.iterations=20','--set','synth.place.grid.density=8']
+        '--set', 'synth.place.explore.history_gb=0.0009765625', '--set', 'synth.place.gui.break=final,edit','--set','synth.place.iterations=20','--set','synth.place.grid.density=8']
 native = '--native-gp' in sys.argv
 snapshot = '--snapshot' in sys.argv
 lifecycle = '--lifecycle' in sys.argv
@@ -86,11 +86,11 @@ END DESIGN
 ''')
     argv += ['--set', f'synth.input_mapped_def={physical}']
 if disk_limited:
-    argv += ['--set','synth.place.explore.disk_mb=2']
+    argv += ['--set','synth.place.explore.disk_gb=0.001953125']
 if limited:
-    argv += ['--set','synth.place.explore.memory_mb=1']
+    argv += ['--set','synth.place.explore.memory_gb=0.0009765625']
 if session_limited:
-    argv += ['--set', 'synth.place.explore.session_memory_mb=1']
+    argv += ['--set', 'synth.place.explore.session_memory_gb=0.0009765625']
 if native:
     # Reopen a named solver poll, so the test cannot race the tiny placement.
     initial = root/'empty.jsonl'
@@ -298,7 +298,7 @@ with temp as long_temp, log.open('w') as output:
             sys.exit(0)
         if session_limited:
             limits = call('explorations')['limits']
-            assert limits['session_memory_bytes'] == 1 << 20 and limits['memory_mb_per_worker'] == 0, limits
+            assert limits['session_memory_bytes'] == 1 << 20 and limits['memory_bytes_per_worker'] == 0, limits
             foreground = call('explore_begin')
             assert not foreground['ok'] and 'session memory budget' in foreground['error'], foreground
             for engine in ('replay', 'snapshot'):

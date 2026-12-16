@@ -786,7 +786,7 @@ anything: when neither top exposes anything to compare it is REFUTED-vacuous
 (exit 7), and so is a comparison under a contradictory assume set.
 
 While waiting for an isolated solver or a portfolio of solvers, the parent
-checks the watchdog's measured process tree against `lhd.ram_max_mb`.
+checks the watchdog's measured process tree against `lhd.ram_max_gb`.
 If the tree exceeds the limit, the dispatcher cancels and reaps outstanding
 workers. Incomplete frames cannot supply a verdict. The caller reports
 memory exhaustion for the cancelled work. A forked child ignores a sample

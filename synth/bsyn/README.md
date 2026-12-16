@@ -143,7 +143,7 @@ search alone selects the direct balanced seed.
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
 | `critical_band_percent` | Protect 5% of each endpoint’s setup budget above WNS by default (range 0–100). Allow trades beyond the band when both WNS and TNS improve. Zero disables these trades. `strict=true` takes precedence. |
-| `critical_band_passing` | `false` by default. `true` lets an endpoint that meets its requirement trade slack by the same band, under the same two conditions. |
+| `critical_band_passing` | `true` by default: an endpoint that meets its requirement may trade slack by the same band, under the same two conditions. With `false` no passing endpoint becomes late. |
 | `repair` | Defaults to `false`. After cover selection, try local edits on the setup blockers of one faster rejected cover. Uses up to one eighth of both existing budgets. See [repair and incremental measurements](repair_asap7.md). |
 | `price_copies` | Defaults to `true`. Charge each reader split for its area and rank by what is left. See [Copies](#copies). With `false`, rank without the area charge when a full rebuild confirms the journal estimate. |
 | `tie` | `true` by default: offer a proposal in front of every endpoint as late as its own, in one transaction. `false` times every proposal alone. |
@@ -192,8 +192,10 @@ For each reference separately, freeze the band edge at
 `WNS + setup_budget × percent / 100`. An already late endpoint above
 that edge may trade slack down to the edge if both WNS and TNS improve.
 For example, with 5% and −100 ps WNS, the edge is −60 ps for an 800 ps
-budget and −80 ps for a half cycle of 400 ps. No passing endpoint can
-become late, unless `critical_band_passing=true` gives it the same edge. Use `--set synth.backsynth.critical_band_percent=0` to disable the trade. Strict mode takes precedence.
+budget and −80 ps for a half cycle of 400 ps. A passing endpoint has the same
+edge: one endpoint with little slack must not refuse a cover that is far better
+for the design. With `critical_band_passing=false` no passing endpoint can
+become late. Use `--set synth.backsynth.critical_band_percent=0` to disable the trade. Strict mode takes precedence.
 
 The existing spacing allowance remains independent. Hold, coverage,
 fanout and explicit area checks still apply. The comparison uses the
@@ -246,8 +248,7 @@ the implicit default.
   failing sink on the driver instead, as the realization leaves them, when no
   passing sink is predicted to fail. It is off by default. It moves the slack
   of every sink of a tree, and the guard on passing endpoints then refuses
-  covers worth far more than the loss. Use it with
-  `critical_band_passing=true`.
+  covers worth far more than the loss with `critical_band_passing=false`.
 * BSYN charges the estimated stages to its area limit and spacing proxy.
   If their area changes in a window, one extra timing evaluation corrects
   spacing using the new estimate. A full rebind replans the virtual nets
@@ -325,8 +326,8 @@ explicit DEF feedback and pair packing keep their own paths.
 BSYN reserves memory for a whole group before starting any workers. The
 estimate is one measured baseline peak per worker, plus the current process
 footprint and outstanding reservations. The group must fit the shared
-`lhd.ram_budget_mb` target (8192 MiB by default, 0 disables that target),
-the current `lhd.ram_max_mb` allowance and the job manager's half-RAM cap.
+`lhd.ram_budget_gb` target (8 GiB by default, 0 disables that target),
+the current `lhd.ram_max_gb` allowance and the job manager's half-RAM cap.
 It must also leave 10% of host RAM available. If fewer than two trials fit,
 the coordinator runs the next recipe serially. It scores each group and
 releases losers before admitting another group. Checks at graph copies,

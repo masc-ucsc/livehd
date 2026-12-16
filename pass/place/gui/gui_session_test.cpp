@@ -1507,7 +1507,7 @@ TEST(GuiSession, TimelineKeepsASnapshotPerPublishAndMarksCheckpoints) {
 }
 
 TEST(GuiSession, TimelineIsThinnedWithinItsMemoryBudgetButKeepsCheckpoints) {
-  Session s(Config{.open_browser = false, .history_every = 1, .history_mb = 1, .start_paused = false});
+  Session s(Config{.open_browser = false, .history_every = 1, .history_bytes = uint64_t{1} << 20, .start_paused = false});
   constexpr size_t n = 100000;  // 400 KB of 16-bit positions per snapshot: the 1 MB budget holds two
   auto sc = std::make_shared<Scene>();
   sc->phase = "final";

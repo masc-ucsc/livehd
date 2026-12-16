@@ -329,7 +329,7 @@ held at their seed values. It does not propagate slew or accumulate delay change
 The GUI reports the number of timed nets and shows unavailable timing for untimed packets.
 The density overlay measures physical cell and macro body area in each of 16 × 16 bins.
 
-The budget is in MiB and applies to worker admission and measured worker peak RSS. The producer still
+The budget takes a size with its unit (`--budget 768MiB`, `2GiB`), sets `lhd.ram_budget_gb`, and applies to worker admission and measured worker peak RSS. The producer still
 materializes the flat physical design. To exercise partition creation below the worker's process baseline,
 set `synth.place.chunk.require_fit=false` explicitly and inspect measured peaks in the stage results.
 

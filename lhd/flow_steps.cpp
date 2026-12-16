@@ -85,7 +85,7 @@ constexpr Prefix_rule kRules[] = {
     {                               "lhd.stats",  true,                   "compile", Option_class::nonsemantic},
     {                               "lhd.steps",  true,                   "compile", Option_class::nonsemantic},
     {                         "lhd.incremental",  true,                   "compile", Option_class::nonsemantic},
-    {                          "lhd.ram_max_mb",  true,                   "compile", Option_class::nonsemantic},
+    {                          "lhd.ram_max_gb",  true,                   "compile", Option_class::nonsemantic},
     {                      "lhd.ram_host_share",  true,                   "compile", Option_class::nonsemantic},
     {                  "synth.route.watchdog_s",  true,                   "compile", Option_class::nonsemantic},
     // placement reads synth.route itself (route handoff, wished positions) and the clock stage option

@@ -714,9 +714,9 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
     const auto score_config = std::format(R"({{"cmd":"score_config","estimator":{},"components":[{}]}})", json_string(cfg.score_estimator), terms);
     monitor_ = std::jthread([this, identity, variant = base.recipe_variant, clock_variant = base.clock_variant, placement = base.expected_placement,
                              replay_reference = base.replay_reference, source = cfg.source_identity, build = session_build(cfg.hello), score_config,
-                             label = base.label, deadline = deadline_for(cfg, tier_.empty() ? "foreground" : tier_, start_),
-                             memory = uint64_t(cfg.worker_memory_mb) << 20, until = until_gate == "end" ? "placement_end" : std::move(until_gate),
-                             patch = std::move(patch_request), relax = std::move(relax_request)](std::stop_token stop) {
+                             label = base.label, deadline = deadline_for(cfg, tier_.empty() ? "foreground" : tier_, start_), memory = cfg.worker_memory_bytes,
+                             until = until_gate == "end" ? "placement_end" : std::move(until_gate), patch = std::move(patch_request),
+                             relax = std::move(relax_request)](std::stop_token stop) {
       bool configured = false, patched = false, requested = false, relax_requested = false, repair_started = false;
       bool advanced = false;
       uint64_t departure_frame = 0;
@@ -1166,8 +1166,8 @@ std::string Replay_worker::await_region_page() {
 void Replay_worker::watch_resources(const Config& cfg) {
   // This watchdog stays live even when the evaluator's control socket is
   // blocked servicing a long full-design measurement.
-  resource_watch_ = std::jthread([this, memory = uint64_t(cfg.worker_memory_mb) << 20, session_root = cfg.session_root_pid,
-                                  session_limit = cfg.session_memory_bytes, disk = uint64_t(cfg.worker_disk_mb) << 20,
+  resource_watch_ = std::jthread([this, memory = cfg.worker_memory_bytes, session_root = cfg.session_root_pid, session_limit = cfg.session_memory_bytes,
+                                  disk = cfg.worker_disk_bytes,
                                   deadline = deadline_for(cfg, tier_.empty() ? "foreground" : tier_, start_)](std::stop_token stop) {
     while (!stop.stop_requested()) {
       pid_t child;

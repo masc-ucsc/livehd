@@ -5,7 +5,11 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -235,18 +239,26 @@ uint64_t arm_address_space_limit(uint64_t budget, bool replace) {
 }
 
 namespace {
-std::atomic<uint64_t> ram_max_mb{0};
+std::atomic<uint64_t> ram_max_bytes{0};
 }  // namespace
 
-void set_ram_max_mb(uint64_t mb) { ram_max_mb.store(mb, std::memory_order_relaxed); }
+void set_ram_max_bytes(uint64_t bytes) { ram_max_bytes.store(bytes, std::memory_order_relaxed); }
+
+std::optional<uint64_t> gib_to_bytes(std::string_view text) {
+  const std::string copy(text);
+  char* end = nullptr;
+  const double gib = std::strtod(copy.c_str(), &end);
+  if (copy.empty() || end != copy.c_str() + copy.size() || !std::isfinite(gib) || gib < 0 || gib >= 0x1p34) {
+    return std::nullopt;
+  }
+  return gib > 0 ? std::max<uint64_t>(1, static_cast<uint64_t>(gib * 0x1p30)) : 0;
+}
 
 uint64_t host_budget_bytes() {
-  const uint64_t mb = ram_max_mb.load(std::memory_order_relaxed);
-  const uint64_t ceiling = default_ram_max_bytes();
-  if (mb == 0) {
-    return ceiling;
+  const uint64_t requested = ram_max_bytes.load(std::memory_order_relaxed);
+  if (requested == 0) {
+    return default_ram_max_bytes();
   }
-  const uint64_t requested = mb > (UINT64_MAX >> 20) ? UINT64_MAX : mb << 20;
   const uint64_t phys = physical_ram_bytes();
   return phys == 0 ? requested : std::min(requested, phys);
 }
@@ -259,13 +271,6 @@ uint64_t default_ram_max_bytes() {
   // 80% of RAM, capped at a FIXED per-process ceiling so a run on a large host
   // admits the same work as anywhere else; 0 when unknown (unenforceable).
   return std::min(phys / 5 * 4, kDefaultProcessCeilingBytes);
-}
-
-uint64_t budget_bytes(int budget_mb) {
-  if (budget_mb > 0) {
-    return static_cast<uint64_t>(budget_mb) << 20;
-  }
-  return default_ram_max_bytes();
 }
 
 }  // namespace livehd::cost

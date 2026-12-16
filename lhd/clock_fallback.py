@@ -818,7 +818,7 @@ class Search:
         for flag in self.args.set:
             key, sep, value = flag.partition("=")
             require(sep and value, f"expected KEY=VALUE, got {flag}")
-            if key in {"lhd.jobs", "lhd.ram_max_mb", "lhd.incremental"}:
+            if key in {"lhd.jobs", "lhd.ram_max_gb", "lhd.incremental"}:
                 self.common[key] = value
             else:
                 require(key in allowed, f"unsupported clock-fallback setting {key}")

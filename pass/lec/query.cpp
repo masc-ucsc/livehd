@@ -13332,7 +13332,7 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   if (payload.empty() || !deserialize_result(payload, out)) {
     died = true;
     if (memory_exhausted) {
-      why = "out of memory: isolated solver process tree exceeded lhd.ram_max_mb";
+      why = "out of memory: isolated solver process tree exceeded lhd.ram_max_gb";
     } else {
       // A lone worker inherits the whole memory budget (one sibling). An
       // out-of-memory death -- the RLIMIT_AS backstop, the OS OOM killer, a

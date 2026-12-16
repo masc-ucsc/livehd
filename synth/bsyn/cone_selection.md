@@ -49,7 +49,7 @@ No placement, routing or independent PicoRV32 proof was run.
 ```
 synth.mapper=bsyn  pass.usyn.tmap=native  synth.backsynth.repair=false
 synth.memory=sram  synth.memory.max_bits=257  synth.tech_node_nm=7
-synth.fanout.audit=true  lhd.jobs=1  lhd.ram_max_mb=2048  lhd.ram_host_share=true
+synth.fanout.audit=true  lhd.jobs=1  lhd.ram_max_gb=2  lhd.ram_host_share=true
 synth.covers=false|full|auto
 ```
 

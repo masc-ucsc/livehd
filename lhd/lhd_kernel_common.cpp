@@ -610,7 +610,7 @@ static void crash_handler(int sig, siginfo_t* info, void* uctx) {
     }
     livehd::cost::write_host_budget_note(2);  // the host-wide budget: who else holds it (signal-safe)
     crash_write(
-        "lhd: hint: run on a host with more memory or a larger --set lhd.ram_max_mb, lower it so admission "
+        "lhd: hint: run on a host with more memory or a larger --set lhd.ram_max_gb, lower it so admission "
         "refuses earlier, or color/decompose into smaller pieces\n");
     ::_exit(::getpid() != crash_main_pid_ ? livehd::lec::kChildExitBadAlloc : 7);
   }
@@ -1736,6 +1736,7 @@ void check_known_set_passes(const Options& opts) {
       flag = key.substr(4);
     }
     const auto option_method = pass == "sim"     ? std::string_view{"sim"}
+                               : pass == "lhd"   ? std::string_view{"lhd"}
                                : pass == "synth" ? std::string_view{"synth"}  // retired synth.* keys carry hints too
                                                  : set_pass_method(pass);
     if (const auto hint = retired_set_hint(option_method, flag); !hint.empty()) {
@@ -1745,28 +1746,20 @@ void check_known_set_passes(const Options& opts) {
       // The `lhd.*` kernel namespace: shared, cross-pass settings folded into
       // Options by apply_lhd_settings (not consumed by any single pass). Keep
       // this list in sync with apply_lhd_settings / list_set_options.
-      if (flag != "seed" && flag != "top" && flag != "stats" && flag != "incremental" && flag != "jobs" && flag != "ram_max_mb" && flag != "ram_budget_mb"
+      if (flag != "seed" && flag != "top" && flag != "stats" && flag != "incremental" && flag != "jobs" && flag != "ram_max_gb" && flag != "ram_budget_gb"
           && flag != "ram_host_share" && flag != "steps") {
         throw Lhd_error{"usage", std::format("--set/--config references unknown kernel flag 'lhd.{}'", flag),
-                        "the lhd.* namespace takes: seed, top, stats, incremental, jobs, ram_max_mb, ram_budget_mb, "
+                        "the lhd.* namespace takes: seed, top, stats, incremental, jobs, ram_max_gb, ram_budget_gb, "
                         "ram_host_share, steps (`lhd list options lhd`)"};
       }
       if (flag == "steps" && value != "off" && value != "light" && value != "full") {
         throw Lhd_error{"usage", std::format("lhd.steps expects off|light|full, got '{}'", value), "see `lhd describe lhd.steps`"};
       }
-      if (flag == "ram_max_mb" && value != "auto") {
-        uint64_t mb = 0;
-        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), mb);
-        if (error != std::errc{} || end != value.data() + value.size() || mb == 0) {
-          throw Lhd_error{"usage", "lhd.ram_max_mb expects auto or a positive number of MiB", "auto = min(80% of the machine's RAM, 96 GiB)"};
-        }
+      if (flag == "ram_max_gb" && value != "auto" && livehd::cost::gib_to_bytes(value).value_or(0) == 0) {
+        throw Lhd_error{"usage", "lhd.ram_max_gb expects auto or a positive number of GiB", "auto = min(80% of the machine's RAM, 96 GiB)"};
       }
-      if (flag == "ram_budget_mb") {
-        char* end = nullptr;
-        const double mb = std::strtod(value.c_str(), &end);
-        if (value.empty() || *end != '\0' || !std::isfinite(mb) || mb < 0 || mb * 1048576.0 >= 0x1p64) {
-          throw Lhd_error{"usage", "lhd.ram_budget_mb expects a non-negative number of MiB", "0 = no split by memory"};
-        }
+      if (flag == "ram_budget_gb" && !livehd::cost::gib_to_bytes(value)) {
+        throw Lhd_error{"usage", "lhd.ram_budget_gb expects a non-negative number of GiB", "0 = no split by memory"};
       }
       if ((flag == "stats" || flag == "incremental" || flag == "ram_host_share") && !str_tools::parse_bool(value).has_value()) {
         throw Lhd_error{"usage", std::format("--set/--config lhd.{} expects true|false, got '{}'", flag, value), ""};
@@ -2299,12 +2292,12 @@ void apply_lhd_settings(Options& opts) {
       opts.jobs = static_cast<unsigned>(std::stoul(value));
     } else if (key == "lhd.incremental") {
       opts.incremental = value != "false" && value != "0" && value != "off";
-    } else if (key == "lhd.ram_budget_mb") {
-      opts.ram_budget_mb = std::stod(value);
-    } else if (key == "lhd.ram_max_mb") {
+    } else if (key == "lhd.ram_budget_gb") {
+      opts.ram_budget_bytes = livehd::cost::gib_to_bytes(value).value();
+    } else if (key == "lhd.ram_max_gb") {
       // The measured hard ceiling: every footprint check and the RLIMIT_AS backstop (armed at startup at the
       // default, re-armed here so a larger value loosens it as well).
-      livehd::cost::set_ram_max_mb(value == "auto" ? 0 : std::stoull(value));
+      livehd::cost::set_ram_max_bytes(value == "auto" ? 0 : livehd::cost::gib_to_bytes(value).value());
       (void)livehd::cost::install_memory_backstop(true);
     } else if (key == "lhd.ram_host_share") {
       livehd::cost::set_host_share(str_tools::parse_bool(value).value_or(false));

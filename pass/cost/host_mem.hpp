@@ -42,7 +42,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace livehd::cost {
@@ -106,11 +108,15 @@ namespace livehd::cost {
 // header: it protects the host, it does not produce a clean error.
 [[nodiscard]] uint64_t arm_address_space_limit(uint64_t budget, bool replace = false);
 
-// lhd.ram_max_mb, the process RAM ceiling: 0 = auto (default_ram_max_bytes).
+// lhd.ram_max_gb, the process RAM ceiling in bytes: 0 = auto (default_ram_max_bytes).
 // The kernel sets it once, after option parsing, then re-installs the backstop.
-void set_ram_max_mb(uint64_t mb);
+void set_ram_max_bytes(uint64_t bytes);
 
-// The ceiling this process may use: host_budget_bytes() (lhd.ram_max_mb when
+// The bytes of a size limit spelled in GiB (every *_gb option: "8", "0.25"), nullopt when `text` is no finite number
+// >= 0 below 2^34. A positive value is at least one byte.
+[[nodiscard]] std::optional<uint64_t> gib_to_bytes(std::string_view text);
+
+// The ceiling this process may use: host_budget_bytes() (lhd.ram_max_gb when
 // set, clamped to physical RAM, else default_ram_max_bytes()), a FIXED
 // per-process (process tree) ceiling, so admission never depends on what else
 // runs (owner rule 2026-12-02). Only with lhd.ram_host_share=true
@@ -126,7 +132,7 @@ void set_host_share(bool on);
 
 // Resolve the ceiling (configured_budget_bytes) and arm the RLIMIT_AS
 // backstop. Returns the installed limit (0 = not armed). Safe to call before
-// any engine/diag init. `replace` lets a later call (after lhd.ram_max_mb is
+// any engine/diag init. `replace` lets a later call (after lhd.ram_max_gb is
 // parsed) loosen the startup cap as well as tighten it, within the hard limit.
 [[nodiscard]] uint64_t install_memory_backstop(bool replace = false);
 
@@ -158,13 +164,9 @@ void set_host_share(bool on);
 // the largest recorded peak (38.2 GiB parent_peak_rss_bytes over the 2,089
 // result.json of /lscratch/renau/domplace_runs/pnr/runs, 2026-11/12).
 inline constexpr uint64_t kDefaultProcessCeilingBytes = uint64_t{96} << 30;
-// The default lhd.ram_max_mb: min(80% of physical (or cgroup) RAM,
+// The default lhd.ram_max_gb: min(80% of physical (or cgroup) RAM,
 // kDefaultProcessCeilingBytes), 0 when RAM is unknown.
 [[nodiscard]] uint64_t default_ram_max_bytes();
-
-// `budget_mb` MiB when positive (an explicit limit for a tool or a test), else
-// default_ram_max_bytes().
-[[nodiscard]] uint64_t budget_bytes(int budget_mb);
 
 // ---------------------------------------------------------------------------
 // HOST-WIDE BUDGET (only with lhd.ram_host_share=true since 2026-12-02; by
@@ -172,7 +174,7 @@ inline constexpr uint64_t kDefaultProcessCeilingBytes = uint64_t{96} << 30;
 // feeds diagnostics). RLIMIT_AS and the sampled gates above are PER PROCESS, so
 // N concurrent lhd processes (bazel running several bench tests, a `make -j18`
 // of lhd runs) each got the whole 80%-of-RAM budget and together hung a 64 GiB
-// host (2026-11-30). The configured budget (lhd.ram_max_mb, auto = 80% of RAM)
+// host (2026-11-30). The configured budget (lhd.ram_max_gb, auto = 80% of RAM)
 // is therefore HOST-WIDE: it is shared by every live lhd process of this user
 // (and their descendants: a forked prover, an exec'd yosys or lhd worker).
 //
@@ -229,7 +231,7 @@ enum class Lhd_role : uint8_t { none, mine, other };
 // descendant of one, and not mine; none otherwise.
 [[nodiscard]] std::vector<Lhd_role> classify_lhd_processes(const std::vector<Process_row>& rows, int self);
 
-// The static budget: lhd.ram_max_mb when set (clamped to physical RAM), else
+// The static budget: lhd.ram_max_gb when set (clamped to physical RAM), else
 // default_ram_max_bytes(). This is the host-wide total; 0 = unenforceable.
 [[nodiscard]] uint64_t host_budget_bytes();
 // min(512 MiB, budget / 4): the allowance never drops below it.
@@ -269,7 +271,7 @@ void set_lhd_family_root_for_test(int root);
 
 // One sentence for a memory failure: empty while the allowance is the whole
 // budget; otherwise names the other lhd pids and footprints (and the host
-// floor) plus the hint (run fewer lhd at once, --set lhd.ram_max_mb).
+// floor) plus the hint (run fewer lhd at once, --set lhd.ram_max_gb).
 [[nodiscard]] std::string host_budget_note();
 // The same, async-signal-safe (write(2) only, no allocation), for the fatal
 // signal handler. Writes nothing when the note would be empty.

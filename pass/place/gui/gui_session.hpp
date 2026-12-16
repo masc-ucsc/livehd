@@ -362,7 +362,8 @@ struct Config {
   bool resynthesis_available = false;
   bool terminal_sizing = false, terminal_buffering = false, terminal_resynthesis = false;
   unsigned repair_limit = 0;
-  unsigned worker_memory_mb = 0, worker_disk_mb = 4096, history_result_mb = 16;
+  uint64_t worker_memory_bytes = 0;  // 0: the session budget
+  uint64_t worker_disk_bytes = uint64_t{4} << 30, history_result_bytes = uint64_t{16} << 20;
   int session_root_pid = 0;
   uint64_t session_memory_bytes = 0;
   std::map<std::string, int> tier_timeout;
@@ -382,7 +383,7 @@ struct Config {
   int poll = 10;                // GP iterations between polls
   int min_iters = 20;           // extra iterations when run follows a finished GP
   int history_every = 50;       // GP iterations between timeline snapshots (gates and checkpoints always record)
-  int history_mb = 256;         // memory for the timeline's per-poll snapshots (16-bit positions); older ones are thinned
+  uint64_t history_bytes = uint64_t{256} << 20;  // memory for the timeline's per-poll snapshots (16-bit positions); older ones are thinned
   int timing_budget = 10;       // percent of wall time the page may spend on timing refreshes (0: only on request)
   std::string trace_path;       // JSONL action trace, empty: none
   std::string experiment_path;  // durable trial evidence for a named main workdir

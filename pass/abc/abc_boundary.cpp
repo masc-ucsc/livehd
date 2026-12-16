@@ -1877,7 +1877,7 @@ synth::Ware_score Abc_backend::score(hhds::GraphLibrary& outlib, std::string_vie
   if (!start_for_design(design) || (timing && (!scl_lib_ok_ || !scl_timing_ok_))) {
     return {};
   }
-  // The measured process ceiling (lhd.ram_max_mb) is the only memory refusal.
+  // The measured process ceiling (lhd.ram_max_gb) is the only memory refusal.
   const uint64_t memory_entry = cost::process_footprint_bytes();
   const uint64_t ceiling = cost::configured_budget_bytes();
   const uint64_t budget = ceiling > memory_entry ? ceiling - memory_entry : 0;  // headroom left at entry

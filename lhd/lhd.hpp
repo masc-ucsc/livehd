@@ -71,7 +71,7 @@ struct Options {
   // (the driver seeds hlop's PRNG) only when `seed_explicit` — otherwise the
   // driver keeps its own default seed.
   unsigned    jobs          = 0;  // shared cross-domain ceiling; 0 = affinity-aware CPU count
-  double      ram_budget_mb = 8192;  // lhd.ram_budget_mb: soft RAM target that sizes chunks; 0 = no split
+  uint64_t    ram_budget_bytes = uint64_t{8} << 30;  // lhd.ram_budget_gb: soft RAM target that sizes chunks; 0 = no split
   std::string seed          = "0";
   bool        seed_explicit = false;  // user passed `--seed`/`--set lhd.seed=`
   // Verilog front-end. Default `slang` — the direct inou.slang SV -> LNAST
@@ -861,12 +861,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "CPU shares per spawned background evaluator, bounded by lhd.jobs with one share reserved for main"},
     {"place.explore.jobs", "2", Synth_set_option::Kind::integer, "maximum concurrent background replay evaluators within lhd.jobs"},
     {"place.explore.worker", "auto", Synth_set_option::Kind::file, "T1 evaluator selection: auto, snapshot or replay"},
-    {"place.explore.memory_mb", "auto", Synth_set_option::Kind::file,
-     "resident-memory limit per admitted evaluator process tree in MiB; auto = the session budget"},
-    {"place.explore.session_memory_mb", "auto", Synth_set_option::Kind::file,
-     "aggregate RSS budget for the main evaluator, controller and all their descendants in MiB; auto = half the host or cgroup RAM"},
-    {"place.explore.disk_mb", "4096", Synth_set_option::Kind::integer, "private scratch disk limit per evaluator in MiB"},
-    {"place.explore.history_mb", "16", Synth_set_option::Kind::integer, "closed exploration detail budget in MiB; older entries retain compact metrics"},
+    {"place.explore.memory_gb", "auto", Synth_set_option::Kind::file,
+     "resident-memory limit per admitted evaluator process tree in GiB; auto = the session budget"},
+    {"place.explore.session_memory_gb", "auto", Synth_set_option::Kind::file,
+     "aggregate RSS budget for the main evaluator, controller and all their descendants in GiB; auto = half the host or cgroup RAM"},
+    {"place.explore.disk_gb", "4", Synth_set_option::Kind::file, "private scratch disk limit per evaluator in GiB"},
+    {"place.explore.history_gb", "0.015625", Synth_set_option::Kind::file,
+     "closed exploration detail budget in GiB (16 MiB); older entries retain compact metrics"},
     {"place.explore.timeout.t1", "auto", Synth_set_option::Kind::file, "wall deadline for t1 workers in seconds; auto = explore.timeout"},
     {"place.explore.timeout.t2", "auto", Synth_set_option::Kind::file, "wall deadline for t2 workers in seconds; auto = explore.timeout"},
     {"place.explore.timeout.t3", "auto", Synth_set_option::Kind::file, "wall deadline for t3 workers in seconds; auto = explore.timeout"},
@@ -995,8 +996,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "--gui: percent of wall time the page may spend refreshing WNS/TNS from the solver's current positions (0: only on request and after a released edit)"},
     {"place.gui.history_every", "50", Synth_set_option::Kind::integer,
      "--gui: GP iterations between the timeline's placement snapshots (gates and checkpoints always record one); smaller scrubs finer, larger uses less memory"},
-    {"place.gui.history_mb", "256", Synth_set_option::Kind::integer,
-     "--gui: memory (MB) for the timeline's per-poll placement snapshots; beyond it the older ones are thinned"},
+    {"place.gui.history_gb", "0.25", Synth_set_option::Kind::file,
+     "--gui: memory in GiB for the timeline's per-poll placement snapshots; beyond it the older ones are thinned"},
     {"place.gui.min_iters", "20", Synth_set_option::Kind::integer, "--gui: minimum extra GP iterations when run follows a finished GP"},
     {"place.cohesion", "0", Synth_set_option::Kind::file, "soft synthesis-color cohesion coefficient in inverse microns; zero disables"},
     {"place.centroid_strength", "0.1", Synth_set_option::Kind::file,
@@ -2355,8 +2356,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.price_copies", "true", Synth_set_option::Kind::boolean,
      "charge each reader split its area at the slack one spacing control says the design loses, drop those that cannot pay and "
      "try the rest by what they leave. false ranks without the area charge after checking the journal against a rebuild"},
-    {"backsynth.critical_band_passing", "false", Synth_set_option::Kind::boolean,
-     "let an endpoint that meets its requirement trade slack by the same band when WNS and TNS both improve"},
+    {"backsynth.critical_band_passing", "true", Synth_set_option::Kind::boolean,
+     "let an endpoint that meets its requirement trade slack by the same band when WNS and TNS both improve (false: no passing endpoint may become late)"},
     {"backsynth.tie", "true", Synth_set_option::Kind::boolean,
      "offer a plan in front of every endpoint as late as the one it was found for, in the same transaction (a bus of equal bits)"},
     {"backsynth.clock_balance", "false", Synth_set_option::Kind::boolean,
@@ -2559,6 +2560,12 @@ struct Synth_set_rename {
   std::string_view old_name, hint;
 };
 inline constexpr Synth_set_rename kSynthSetRenames[] = {
+    // Every memory and disk limit is in GiB, fractions included (2026-12-16).
+    {"place.explore.memory_mb", "use --set synth.place.explore.memory_gb=<GiB>|auto (the old value / 1024)"},
+    {"place.explore.session_memory_mb", "use --set synth.place.explore.session_memory_gb=<GiB>|auto (the old value / 1024)"},
+    {"place.explore.disk_mb", "use --set synth.place.explore.disk_gb=<GiB> (the old value / 1024)"},
+    {"place.explore.history_mb", "use --set synth.place.explore.history_gb=<GiB> (the old value / 1024)"},
+    {"place.gui.history_mb", "use --set synth.place.gui.history_gb=<GiB> (the old value / 1024)"},
     {"clock_gate", "use --set synth.clock.gate"},
     {"clock_gate_min_bits", "use --set synth.clock.gate_min_bits"},
     {"clock_gate_depth", "use --set synth.clock.gate_depth"},

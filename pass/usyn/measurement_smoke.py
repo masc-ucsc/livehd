@@ -46,7 +46,7 @@ unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)
 def run(label, command, seconds=5, memory=1024, code=0):
     archive = root / label
     result = subprocess.run([monitor, "--archive", str(archive), "--seconds", str(seconds),
-                             "--memory-mb", str(memory), "--", *command],
+                             "--memory-gb", str(memory / 1024), "--", *command],
                             capture_output=True, text=True, timeout=seconds + 8)
     assert result.returncode == code, (label, result, (archive / "command.log").read_text())
     report = json.loads((archive / "measurement.json").read_text())
@@ -108,7 +108,7 @@ try:
     directory = root / "interrupt-pids"
     directory.mkdir()
     interrupted = subprocess.Popen([monitor, "--archive", str(root / "interrupt"), "--seconds", "5",
-                                    "--memory-mb", "1024", "--", sys.executable,
+                                    "--memory-gb", "1", "--", sys.executable,
                                     str(Path(__file__).resolve()), "worker", "interrupt", str(directory)],
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:

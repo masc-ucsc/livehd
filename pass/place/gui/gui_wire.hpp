@@ -131,12 +131,12 @@ void field(A& a, Fork_launch& v) {
 template <class A>
 void field(A& a, Config& v) {
   fields(a, v.intent, v.input_identity, v.source_identity, v.centroid_strength, v.score, v.score_estimator, v.policy, v.port, v.poll, v.min_iters,
-         v.history_every, v.history_mb, v.timing_budget, v.trace_path, v.experiment_path, v.token, v.interactive, v.feedback_dir, v.start_paused, v.shot_dir,
+         v.history_every, v.history_bytes, v.timing_budget, v.trace_path, v.experiment_path, v.token, v.interactive, v.feedback_dir, v.start_paused, v.shot_dir,
          v.video_dir, v.agent_socket, v.replay_path, v.resume_label, v.resume_nth, v.replay_limit_seq, v.fork_dir, v.hello, v.worker_args, v.region_args,
-         v.validation_args, v.invocation_start_s, v.target, v.explore_timeout, v.tier_timeout, v.worker_memory_mb, v.session_root_pid, v.session_memory_bytes,
-         v.worker_disk_mb, v.history_result_mb, v.explore_open, v.explore_queue, v.explore_jobs, v.explore_threads, v.heavy_jobs, v.snapshot_available,
-         v.explore_worker, v.repair_available, v.scoped_repair_worker, v.batch_worker, v.timing_call_limit, v.resynthesis_available, v.terminal_sizing,
-         v.terminal_buffering, v.terminal_resynthesis, v.repair_limit);
+         v.validation_args, v.invocation_start_s, v.target, v.explore_timeout, v.tier_timeout, v.worker_memory_bytes, v.session_root_pid,
+         v.session_memory_bytes, v.worker_disk_bytes, v.history_result_bytes, v.explore_open, v.explore_queue, v.explore_jobs, v.explore_threads, v.heavy_jobs,
+         v.snapshot_available, v.explore_worker, v.repair_available, v.scoped_repair_worker, v.batch_worker, v.timing_call_limit, v.resynthesis_available,
+         v.terminal_sizing, v.terminal_buffering, v.terminal_resynthesis, v.repair_limit);
 }
 namespace wire {
 using livehd::binary_message::field;

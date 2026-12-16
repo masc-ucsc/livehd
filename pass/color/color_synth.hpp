@@ -27,6 +27,13 @@
 //   4. SHARED LOGIC. What several of those colors read is a color of its own, one
 //      per distinct set of readers. The set only shrinks downstream, so a path
 //      through this logic never returns to a color it left.
+//   5. CLOCK AND RESET. Logic that only clock or reset pins observe is on no data
+//      path: it ends at other checks, and a reset can be pipelined. It never
+//      joins or splits data cones. What data or an output port reads too stays
+//      with data, but cones do not join because they read the same reset. The rest
+//      of the reset logic is one color. A clock gate goes with its enable
+//      latch, other clock logic with its registers when one color has them all, and
+//      the rest of it is one color.
 //
 // Nodes that compute the same value count as one and get one color, because one
 // mapper run builds them once. Constants, constant wiring and the inversion of

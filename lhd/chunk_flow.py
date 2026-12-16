@@ -64,6 +64,19 @@ def remember_contact(state, net, xy):
         del history[:-4]
 
 
+def upgrade_project(project):
+    """Read a project saved before every memory size was in GiB."""
+    for old, new in (('budget_mib', 'budget_gib'), ('producer_budget_mib', 'producer_budget_gib')):
+        if old in project:
+            project[new] = project.pop(old) / 1024
+    renamed = re.compile(r'(lhd\.ram_(?:max|budget)|synth\.place\.(?:explore|gui)\.(?:memory|session_memory|disk|history))_mb=(.*)')
+    for i, arg in enumerate(project['args']):
+        if match := renamed.fullmatch(arg):
+            value = match[2] if match[2] == 'auto' else float(match[2]) / 1024
+            project['args'][i] = f"{match[1]}_gb={value}"
+    return project
+
+
 def atomic_json(path, value, *, sync=False):
     with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as out:
         scratch = Path(out.name)
@@ -1170,7 +1183,7 @@ def setup_project(exe, page, argv, updating):
         if updating:
             if not path.exists():
                 raise ValueError('update requires a workspace created by init')
-            project = json.loads(path.read_text())
+            project = upgrade_project(json.loads(path.read_text()))
             old = Workspace(directory / project['manifest'], exe)
         else:
             if path.exists():
@@ -1178,14 +1191,14 @@ def setup_project(exe, page, argv, updating):
             if opts.from_workdir:
                 source = place_dir(opts.from_workdir)
                 with project_lock(source, False):
-                    saved = json.loads((source / PROJECT).read_text())
+                    saved = upgrade_project(json.loads((source / PROJECT).read_text()))
                     previous = saved['args']
                     sep = previous.index('--') if '--' in previous else len(previous)
                     native = [a for a in previous[:sep] if a not in ('--gui', '--gui-no-open', '--gui-interactive')]
                     overrides = {args[i + 1].partition('=')[0] for i, arg in enumerate(args[:-1]) if arg == '--set'}
                     native = without_settings(native, overrides)
                     reader = previous[sep + 1:] + argv[index + 1:]
-                    project = {k: saved[k] for k in ('cwd', 'workers', 'budget_mib', 'producer_budget_mib') if k in saved}
+                    project = {k: saved[k] for k in ('cwd', 'workers', 'budget_gib', 'producer_budget_gib') if k in saved}
                     project['args'] = native + args + (['--'] + reader if reader else [])
                     project['source_project'] = str(source / saved['manifest'])
                     # Only mapping caches cross the boundary. The new owner gets private
@@ -1203,20 +1216,20 @@ def setup_project(exe, page, argv, updating):
         if opts.workers is not None:
             project['workers'] = opts.workers
         for size, key in (
-            (opts.budget, "budget_mib"),
-            (opts.producer_budget, "producer_budget_mib"),
+            (opts.budget, "budget_gib"),
+            (opts.producer_budget, "producer_budget_gib"),
         ):
             if size is None:
                 continue
-            match = re.fullmatch(r"(\d+(?:\.\d+)?|\.\d+)(MiB|GiB|MB|GB)?", size, re.I)
+            match = re.fullmatch(r"(\d+(?:\.\d+)?|\.\d+)(MiB|GiB|MB|GB)", size, re.I)
             if not match or not 0 < float(match[1]) < math.inf:
                 raise ValueError(
-                    "use a positive memory size, for example 2GB or 1907MiB"
+                    "use a positive memory size with its unit, for example 2GiB or 512MiB"
                 )
             scale = {"mib": 2**20, "gib": 2**30, "mb": 10**6, "gb": 10**9}[
-                (match[2] or "MiB").lower()
+                match[2].lower()
             ]
-            project[key]=float(match[1])*scale/2**20
+            project[key]=float(match[1])*scale/2**30
         digest = hashlib.sha256()
         with open(exe, 'rb') as binary:
             for block in iter(lambda: binary.read(1 << 20), b''):
@@ -1230,9 +1243,9 @@ def setup_project(exe, page, argv, updating):
             native[native.index('--workdir') + 1] = str(directory.parent.parent)
         else:
             native += ['--workdir', str(directory.parent.parent)]
-        if 'budget_mib' in project:
-            native = without_settings(native, {'lhd.ram_budget_mb'})
-            native += ['--set', f"lhd.ram_budget_mb={project['budget_mib']}"]
+        if 'budget_gib' in project:
+            native = without_settings(native, {'lhd.ram_budget_gb'})
+            native += ['--set', f"lhd.ram_budget_gb={project['budget_gib']}"]
         if updating:
             native = [a for a in native if a not in ('--gui', '--gui-no-open', '--gui-interactive')]
             native += gui_args
@@ -1250,7 +1263,7 @@ def setup_project(exe, page, argv, updating):
         with log.open('w') as out:
             command = [exe, 'synth', *args]
             invocation = dict(cwd=project['cwd'], stdout=out, pass_fds=(lock_fd,))
-            budget = round(project.get("producer_budget_mib", 0) * 2**20)
+            budget = round(project.get("producer_budget_gib", 0) * 2**30)
             invocation["start_new_session"] = True
             if viewer:
                 rc, usage = viewer.run(command, budget, **invocation)
@@ -1332,7 +1345,7 @@ def main(exe, page, argv):
     update.add_argument('--workdir', metavar='DIR', help='project to update (default: current project)')
     cmds.add_parser('plan', usage='%(prog)s SOURCES --workdir DIR [synth options]',
                     help='export fp_plan with the usual synth inputs',
-                    description='Supply the synthesis sources and technology. Set --set lhd.ram_budget_mb=N to size the chunks. '
+                    description='Supply the synthesis sources and technology. Set --set lhd.ram_budget_gb=GIB to size the chunks. '
                                 'Use --gui to open the floorplan viewer before chunk placement.')
     for cmd, help_text in [('list', 'list chunks and their stage status'), ('show', 'inspect a chunk and its IO contacts'),
                            ('macro', 'place macros and save the fixed frame'), ('final', 'place cells in the accepted macro frame'),

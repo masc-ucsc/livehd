@@ -2098,10 +2098,9 @@ livehd::placement::Options placement_options(const Options& opts) {
       && fp_mode != "centroid" && fp_mode != "chunks") {
     throw Lhd_error{"usage", "invalid synth.place.fp: " + fp_mode, "expected true, false, on, off, auto, chunks or centroid"};
   }
-  // lhd.ram_budget_mb (validated by check_known_set_passes) is the soft target a chunk is sized to.
-  const double chunk_bytes = opts.ram_budget_mb * 1048576.0;
+  // lhd.ram_budget_gb (validated by check_known_set_passes) is the soft target a chunk is sized to.
   const auto chunk_run = synth_set(opts, "place.chunk.run", "flow");
-  out.chunk_require_fit = truthy(synth_set(opts, "place.chunk.require_fit", chunk_run != "flow" && chunk_bytes > 0 ? "true" : "false"));
+  out.chunk_require_fit = truthy(synth_set(opts, "place.chunk.require_fit", chunk_run != "flow" && opts.ram_budget_bytes > 0 ? "true" : "false"));
   out.chunk_seed_detail = truthy(synth_set(opts, "place.chunk.seed_detail", "true"));
   out.chunk_seed_cache = synth_set(opts, "place.chunk.seed_cache", "off");
   try {
@@ -2112,10 +2111,10 @@ livehd::placement::Options placement_options(const Options& opts) {
   if (out.chunk_seed_cache != "off" && !opts.workdir.empty()) {
     out.chunk_seed_dir = opts.workdir + "/chunk_seed_cache";  // beside place_cache, which a GUI restart removes: this survives it
   }
-  out.chunk_memory_bytes = static_cast<uint64_t>(chunk_bytes);
+  out.chunk_memory_bytes = opts.ram_budget_bytes;
   // Explicit centroid experiment settings still select the experimental solver.
   const bool centroid_options = std::any_of(opts.sets.begin(), opts.sets.end(), [](const auto& kv) { return kv.first.starts_with("synth.place.fp."); });
-  const bool chunk_budget_set = std::any_of(opts.sets.begin(), opts.sets.end(), [](const auto& kv) { return kv.first == "lhd.ram_budget_mb"; });
+  const bool chunk_budget_set = std::any_of(opts.sets.begin(), opts.sets.end(), [](const auto& kv) { return kv.first == "lhd.ram_budget_gb"; });
   out.fp_chunks = truthy(fp_mode) && fp_mode != "centroid" && (!centroid_options || fp_mode == "chunks" || chunk_budget_set);
   if (out.chunk_require_fit && (!out.fp_chunks || out.chunk_memory_bytes == 0)) {
     throw Lhd_error{"usage", "chunk.require_fit requires a chunk floorplan and a positive memory budget", ""};
@@ -2868,6 +2867,22 @@ std::vector<double> parse_macro_anchor_milestones(std::string_view text) {
 }
 
 // `--set synth.<flag>` value, else `def` (kSynthSetOptions validated the name).
+namespace {
+// A memory or disk limit in bytes from a synth.* option in GiB; "auto" (where the default is auto) is 0.
+uint64_t size_limit(const Options& opts, std::string_view flag, std::string_view def) {
+  const auto text = synth_set(opts, flag, def);
+  if (def == "auto" && text == "auto") {
+    return 0;
+  }
+  const auto bytes = livehd::cost::gib_to_bytes(text);
+  if (bytes.value_or(0) == 0) {
+    throw Lhd_error{"usage", std::format("synth.{} expects {}a positive number of GiB, got '{}'", flag, def == "auto" ? "auto or " : "", text),
+                    "fractions are allowed: 0.5 is 512 MiB"};
+  }
+  return *bytes;
+}
+}  // namespace
+
 std::string synth_set(const Options& opts, std::string_view flag, std::string_view def) {
   std::string v{def};
   const auto key = std::format("synth.{}", flag);
@@ -4883,14 +4898,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         return static_cast<int>(value);
       };
-      gc.worker_memory_mb = explore_auto("place.explore.memory_mb");
+      gc.worker_memory_bytes = size_limit(opts, "place.explore.memory_gb", "auto");
       if (opts.gui_worker_id.empty()) {
-        const auto mb = explore_auto("place.explore.session_memory_mb");
+        const auto limit = size_limit(opts, "place.explore.session_memory_gb", "auto");
         gc.session_root_pid = ::getpid();
-        gc.session_memory_bytes = mb ? uint64_t(mb) << 20 : livehd::host_resources().ram / 2;
+        gc.session_memory_bytes = limit != 0 ? limit : livehd::host_resources().ram / 2;
       }
-      gc.worker_disk_mb = std::max(1, std::atoi(synth_set(opts, "place.explore.disk_mb", "4096").c_str()));
-      gc.history_result_mb = std::max(1, std::atoi(synth_set(opts, "place.explore.history_mb", "16").c_str()));
+      gc.worker_disk_bytes = size_limit(opts, "place.explore.disk_gb", "4");
+      gc.history_result_bytes = size_limit(opts, "place.explore.history_gb", "0.015625");
       for (const std::string tier : {"T1", "T2", "T3", "T4", "foreground", "region"}) {
         auto key = tier;
         if (key[0] == 'T') {
@@ -5027,7 +5042,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     gc.min_iters = std::max(1, std::atoi(synth_set(opts, "place.gui.min_iters", "20").c_str()));
     gc.start_paused = false;  // the flow runs on its own; synth.place.gui.break arms where it stops
     gc.history_every = std::max(1, std::atoi(synth_set(opts, "place.gui.history_every", "50").c_str()));
-    gc.history_mb = std::max(1, std::atoi(synth_set(opts, "place.gui.history_mb", "256").c_str()));
+    gc.history_bytes = size_limit(opts, "place.gui.history_gb", "0.25");
     gc.timing_budget = std::clamp(std::atoi(synth_set(opts, "place.gui.timing_budget", "10").c_str()), 0, 100);
     gc.trace_path = pure_replay               ? std::string{}
                     : !opts.gui_trace.empty() ? opts.gui_trace
@@ -6495,9 +6510,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // The design-level steps on the mapped hierarchy in `dir`: the trees of the nets that cross regions, then the sizing.
     // Keep the metadata the winning trial needs to publish without re-running either operation.
     std::atomic<size_t> full_sizes = 0, local_sizes = 0, replay_sizes = 0, generator_reuses = 0;
-    const uint64_t ram_target = opts.ram_budget_mb > 0 && opts.ram_budget_mb < double(UINT64_MAX >> 20)
-                                    ? std::max<uint64_t>(1, static_cast<uint64_t>(opts.ram_budget_mb * 1048576.0))
-                                    : 0;
+    const uint64_t ram_target = opts.ram_budget_bytes;
     // A recipe can grow beyond its estimate, or a different process can consume
     // the headroom. Stop speculation together at graph and timing boundaries.
     struct Retry_serially {};
@@ -6830,7 +6843,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       read_back("backsynth.rounds", config.rounds);
       read_back("backsynth.max_area", config.max_area);
       config.critical_band = timing_percent("backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent) / 100;
-      config.band_passing = truthy(synth_set(opts, "backsynth.critical_band_passing", "false"));
+      config.band_passing = truthy(synth_set(opts, "backsynth.critical_band_passing", "true"));
       read_back("backsynth.calls", config.calls);
       return config;
     };

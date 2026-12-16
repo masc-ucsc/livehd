@@ -766,9 +766,9 @@ std::string shared_budget_suffix() {
   livehd::diag::err("pass.abc", "memory-exhausted", "unsupported")
       .msg("{}: pass.abc ran out of memory (an allocation failed) under {}", livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory),
            budget == 0 ? std::string{"the host's memory (no process memory budget could be computed)"}
-                       : std::format("the process RAM ceiling of {} MiB (lhd.ram_max_mb, auto = 80% of physical RAM; "
+                       : std::format("the process RAM ceiling of {:.4g} GiB (lhd.ram_max_gb, auto = 80% of physical RAM; "
                                      "also the RLIMIT_AS backstop){}",
-                                     budget >> 20, shared_budget_suffix()))
+                                     static_cast<double>(budget) / 0x1p30, shared_budget_suffix()))
       .hint(
           "color into smaller regions and map those (`lhd pass color synth --top <top> lg:... --stats` sizes them first), "
           "or synthesize on a host with more memory")
@@ -783,7 +783,7 @@ void Pass_abc::work(Eprp_var& var) { work_with(var, {}); }
 // allocation failure -- the unsampled whole-design flatten and partition, a
 // bit-blast, a graph copy -- unwinds to here as std::bad_alloc and leaves as a
 // clean TIMEOUT-memory diagnostic rather than an exception the kernel can only
-// call internal. The sampled admission (the lhd.ram_max_mb process ceiling)
+// call internal. The sampled admission (the lhd.ram_max_gb process ceiling)
 // refuses before ABC's own C allocations get near the backstop.
 void Pass_abc::work_with(Eprp_var& var, const std::function<void(livehd::abc::Map_options&)>& configure) {
   try {
@@ -1577,7 +1577,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
         .hint(std::format("see how large the regions are with `lhd pass color synth --top {} lg:... --stats`; a source group "
                           "(`synth.color`) around part of the logic splits a region that does not fit",
                           top))
-        .hint("--set lhd.ram_max_mb=N raises or pins the measured process RAM ceiling (auto = 80% of the machine)")
+        .hint("--set lhd.ram_max_gb=N raises or pins the measured process RAM ceiling (auto = 80% of the machine)")
         .fatal();
   }
 
