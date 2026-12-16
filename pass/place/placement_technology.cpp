@@ -111,6 +111,7 @@ void Technology::check_clock_sinks(const std::map<std::string, std::string>& ins
 rcx::Early_rc Options::placement_rcx(const Wire_rc& signal) const {
   rcx::Early_rc model;
   model.wire = signal;
+  model.rules = rcx_rules.get();
   model.cap_scale = std::sqrt(rc_pessimism);
   if (capacitance_ff_um < 0) {
     model.layers = technology_route_rc(technology().lef, liberty, tech_rc_file);

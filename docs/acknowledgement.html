@@ -181,7 +181,9 @@ studied for ideas, without using their code, are under <a href="#tools-inspirati
 <li>The interactive macro-placement experiments draw on <a href="https://github.com/fenggev56/PlaceReasoner-Beta">PlaceReasoner-Beta</a> and use external tasks from <a href="https://huggingface.co/datasets/fenggev566/PlaceReasoner-Bench">PlaceReasoner-Bench</a>.</li>
 <li>OpenROAD’s <a href="https://github.com/The-OpenROAD-Project/OpenROAD/tree/master/src/rcx">OpenRCX</a> and
 <a href="https://github.com/lab-emi/RustEDA/tree/main/modules/RustRCX">RustRCX</a> informed the treatment of parallel overlaps,
-explicit coupling nodes and distributed SPEF output in <code>pass/place/rcx.cpp</code>.</li>
+explicit coupling nodes and distributed SPEF output in <code>pass/place/rcx.cpp</code>.
+Their calibration readers and strip extraction informed the OpenRCX table reader,
+spacing interpolation and shielding checks in <code>pass/place/rcx_rules.cpp</code>.</li>
 <li><a href="https://github.com/The-OpenROAD-Project/OpenSTA">OpenSTA</a> — reference timing in the synthesis harness.</li>
 <li><a href="https://lean-lang.org">Lean 4</a> with <a href="https://github.com/leanprover-community/mathlib4">Mathlib</a> and <a href="https://isabelle.in.tum.de">Isabelle/HOL</a> — formal semantics and translation validation.</li>
 <li>clang++ / g++ and Ninja — compile the generated simulators.</li>

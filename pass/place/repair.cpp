@@ -25,6 +25,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "attrs.hpp"
 #include "core/debug_env.hpp"
+#include "core/diag.hpp"
 #include "graph_library_singleton.hpp"
 #include "growth_budget.hpp"
 #include "handoff_rows.hpp"
@@ -1924,13 +1925,11 @@ void refresh_changed_parasitics(Result& placed, const physical::Floorplan& befor
   placed.preroute_design.reset();
 }
 
-gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate,
-                                     Legroute_plan_report& report) {
-  auto guides = options;
-  guides.legroute_options.repair_moves = options.legroute_repair_passes ? options.legroute_repair_moves : 0;
-  guides.legroute_options.repair_reach = options.legroute_repair_reach;
-  guides.legroute_options.fund_deferred_tree = true;
-  auto hints = global_route_hints(placed.floorplan, guides, &report, clock_timing);
+// Both the clocked plan and the realized frame can overfill a tile. Use
+// the same placement feedback and accept only measured improvements.
+template <class Measure>
+static size_t spread_congested_tiles(Result& placed, const Options& options, Legroute_plan_report& report, Measure measure) {
+  size_t moves = 0;
   const auto local_shortage = [](const auto& r) { return r.pin_full_gcells + r.density_full_gcells; };
   for (unsigned pass = 0; pass < options.legroute_repair_passes && local_shortage(report) && !report.repairs.empty(); ++pass) {
     if (report.unrouted || report.overflow_tracks || report.hard_pin_full_gcells) {
@@ -1942,20 +1941,23 @@ gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, con
     for (const auto& move : report.repairs) {
       auto& location = next.floorplan.components.at(move.component).place;
       if (location.status == physical::Status::FIXED || location.status == physical::Status::LOCKED) {
-        throw std::logic_error("global-route repair proposed moving a fixed clock-stage cell");
+        throw std::logic_error("global-route repair proposed moving a fixed cell");
       }
       location.x = move.x;
       location.y = move.y;
     }
     next.cells_legal = false;
-    refresh_changed_parasitics(next, placed.floorplan, guides);
+    refresh_changed_parasitics(next, placed.floorplan, options);
     Legroute_plan_report trial;
-    auto next_hints = global_route_hints(next.floorplan, guides, &trial, evaluate(next));
+    auto accept = measure(next, trial);
     if (trial.unrouted || trial.overflow_tracks || trial.hard_pin_full_gcells || local_shortage(trial) >= local_shortage(report)) {
       break;
     }
-    std::fprintf(stderr, "post-clock buffer plan: moving %zu logic cells reduced local pin and density shortages from %zu to %zu\n", report.repairs.size(),
-                 local_shortage(report), local_shortage(trial));
+    diag::outcome("synth.gr", "gr-local-spread", "time")
+        .msg("Moved {} cells on pass {}, local pin and density shortages fell from {} to {}", report.repairs.size(), pass + 1, local_shortage(report),
+             local_shortage(trial))
+        .emit();
+    moves += report.repairs.size();
     // The graph keeps each cell's pose like the other late edits do: the accepted moves go back to their nodes.
     std::map<Name, const physical::Component*> moved;
     for (const auto& move : report.repairs) {
@@ -1969,9 +1971,37 @@ gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, con
     }
     placed = std::move(next);
     report = std::move(trial);
-    hints = std::move(next_hints);
+    accept();
   }
+  return moves;
+}
+
+gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate,
+                                     Legroute_plan_report& report) {
+  auto guides = options;
+  guides.legroute_options.repair_moves = options.legroute_repair_passes ? options.legroute_repair_moves : 0;
+  guides.legroute_options.repair_reach = options.legroute_repair_reach;
+  guides.legroute_options.fund_deferred_tree = true;
+  auto hints = global_route_hints(placed.floorplan, guides, &report, clock_timing);
+  spread_congested_tiles(placed, guides, report, [&](const Result& next, Legroute_plan_report& trial) {
+    auto candidate = global_route_hints(next.floorplan, guides, &trial, evaluate(next));
+    return [&hints, next_hints = std::move(candidate)]() mutable { hints = std::move(next_hints); };
+  });
   return hints;
+}
+
+Legroute_plan_report realized_frame_plan(Result& placed, const Options& options, size_t& moves) {
+  auto check = options;
+  // GCell proposals are wishes. Only the pre-legal handoff can accept them.
+  const bool can_move = !placed.cells_legal && placed.graph && placed.parasitics && options.legroute_repair_passes;
+  check.legroute_options.repair_moves = can_move ? options.legroute_repair_moves : 0;
+  check.legroute_options.repair_reach = options.legroute_repair_reach;
+  auto report = frame_verdict_plan(placed.floorplan, check);
+  moves = spread_congested_tiles(placed, check, report, [&](const Result& next, Legroute_plan_report& trial) {
+    trial = frame_verdict_plan(next.floorplan, check);
+    return [] {};
+  });
+  return report;
 }
 
 Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, const physical::Technology& tech) {

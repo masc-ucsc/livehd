@@ -2528,6 +2528,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "opt into a primary clock tree before CTS at this register bit count (0 always, off leaves the primary clock for CTS)"},
     {"sdc", "", Synth_set_option::Kind::file, "PATH -- optional .sdc timing constraints handed to pass.opentimer"},
     {"rcx", "", Synth_set_option::Kind::file, "PATH -- write the density-based synthesis prediction as SPEF"},
+    {"rcx_rules", "", Synth_set_option::Kind::file, "PATH -- use nominal-width OpenRCX extraction rules for physical RCX"},
     {"place.rcx", "", Synth_set_option::Kind::file, "PATH -- write placed Steiner RC as SPEF (also place.rcs)"},
     {"gr.rcx", "", Synth_set_option::Kind::file, "PATH -- write global-route GCell RC as SPEF"},
     {"dr.rcx", "", Synth_set_option::Kind::file, "PATH -- write detailed-route RC including coupling as SPEF"},

@@ -4193,9 +4193,9 @@ std::string synth_fingerprint(const Options& opts, const Result& res, bool physi
 
 // Keep the gate verdict and the delivered design distinct. A checkpoint can
 // be written even if no real-capacity route exists.
-static void report_global_route(livehd::placement::Result& placed, const livehd::placement::Options& options,
-                                const std::optional<livehd::timing::Feedback>& timing, const std::vector<std::string>& planned,
-                                const std::vector<std::string>& inserted, unsigned buffers, bool blocked, bool changed) {
+static void report_global_route(livehd::placement::Result& placed, const livehd::placement::Options& options, std::optional<livehd::timing::Feedback>& timing,
+                                const livehd::placement::Evaluate& evaluate, const std::vector<std::string>& planned, const std::vector<std::string>& inserted,
+                                unsigned buffers, bool blocked, bool changed) {
   rapidjson::Document q;
   q.Parse(placed.qor.c_str());
   if (!q.IsObject()) {
@@ -4233,7 +4233,16 @@ static void report_global_route(livehd::placement::Result& placed, const livehd:
       auto& verdict = gate["failure"];
       checked = verdict.HasMember("model") && std::string_view(verdict["model"].GetString()) == "real";
       if (checked && changed && !blocked) {
-        const auto report = livehd::placement::frame_verdict_plan(placed.floorplan, options);
+        size_t moves = 0;
+        const auto report = livehd::placement::realized_frame_plan(placed, options, moves);
+        summary.AddMember("local_spread_moves", uint64_t(moves), a);
+        if (moves) {
+          if (timing) {
+            timing = evaluate(placed);
+          }
+          livehd::physical::write_def(placed.floorplan, options.output_dir + "/out.def");
+          placed.graph->get_input_node().attr(livehd::attrs::placement_rc).set(livehd::physical::serialize_parasitics(*placed.parasitics));
+        }
         const auto after = livehd::placement::legroute_failure(report, false, "real");
         rapidjson::Document doc;
         doc.Parse(after.json().c_str());
@@ -4793,6 +4802,24 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const bool physical_rcx = !place_rcx.empty() || !gr_rcx.empty() || !dr_rcx.empty();
   const bool rcx_timing = run_sta && (physical_rcx || !synth_rcx.empty());
   place_options.clock_rcx |= rcx_timing;
+  const auto rcx_rules_path = synth_set(opts, "rcx_rules", "");
+  if (!rcx_rules_path.empty() && (!run_place || (!physical_rcx && !rcx_timing))) {
+    throw Lhd_error{"usage", "synth.rcx_rules requires physical RC extraction", "request placement, GR or DR SPEF"};
+  }
+  if (!rcx_rules_path.empty() && place_options.clock_coupling) {
+    throw Lhd_error{"usage", "conflicting extraction profiles", "choose synth.rcx_rules or synth.route.timing_coupling"};
+  }
+  if (!rcx_rules_path.empty()) {
+    std::ifstream input(rcx_rules_path);
+    if (!input) {
+      throw Lhd_error{"io", "cannot read synth.rcx_rules " + rcx_rules_path, ""};
+    }
+    try {
+      place_options.rcx_rules = std::make_shared<const livehd::rcx::Rules>(livehd::rcx::Rules::read(input, place_options.technology().lef));
+    } catch (const std::exception& e) {
+      throw Lhd_error{"usage", "invalid synth.rcx_rules " + rcx_rules_path, e.what()};
+    }
+  }
   if (!synth_rcx.empty() && !mapped_output) {
     throw Lhd_error{"usage", "synth.rcx requires mapped cells", "select a technology mapper"};
   }
@@ -4891,7 +4918,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
     }
     for (const auto& file :
-         {mapped_def, place_options.clock_coupling ? synth_set(opts, "route.timing_coupling", "") : std::string{},
+         {mapped_def, rcx_rules_path, place_options.clock_coupling ? synth_set(opts, "route.timing_coupling", "") : std::string{},
           synth_set(opts, "clock.tree.leaf_schedule", ""), synth_set(opts, "clock.tree.arrival_targets", ""), synth_set(opts, "clock.tree.rc_fit", ""),
           synth_set(opts, "clock.tree.gate_activity", ""), synth_set(opts, "sdc", ""), place_options.floorplan, place_options.seed_file,
           place_options.macro_seed_state, place_options.tech_rc_file, place_options.tracks_file}) {
@@ -11743,6 +11770,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           repair_loop_keep.push_back(std::move(polished));
           res.recipe_steps.emplace_back("global_router.resize_polish");
         }
+        report_global_route(placed, place_options, finalized.timing, evaluate, planned_roots, realized_roots, inserted_buffers, late_gate_blocked,
+                            inserted_buffers || place_options.clock_after_gr || place_options.reset_after_gr);
         {
           // Report tie cells placed far from their single load. Each needs a long wire to carry a constant.
           const auto& fp = placed.floorplan;
@@ -11854,8 +11883,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           });
         }
-        report_global_route(placed, place_options, finalized.timing, planned_roots, realized_roots, inserted_buffers, late_gate_blocked,
-                            inserted_buffers || place_options.clock_after_gr || place_options.reset_after_gr);
         res.recipe_steps.emplace_back("global_router");
         note_wire("global_router");
         write_wire_ledger(wire_ledger, root + "/place/wire_ledger.json");
@@ -12588,7 +12615,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
           }
-          extracted = livehd::rcx::detailed_route(frame, tech, stage_rc(), std::move(model), access);
+          extracted = livehd::rcx::detailed_route(frame, tech, stage_rc(), std::move(model), access, place_options.rcx_rules.get());
           if (rcx_timing) {
             apply_rcx(*extracted, livehd::physical::Parasitics::Stage::detailed_route);
           }
@@ -12938,7 +12965,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             livehd::placement::Route_trial_rcx trial_rcx;
             if (rcx_timing && build_pcrs_clock) {
               trial_rcx = [&](const livehd::physical::Floorplan& frame, livehd::physical::Parasitics& rc) {
-                const auto snapshot = livehd::rcx::detailed_route(frame, rtech, rc, model);
+                const auto snapshot = livehd::rcx::detailed_route(frame, rtech, rc, model, {}, place_options.rcx_rules.get());
                 snapshot.apply(rc, livehd::physical::Parasitics::Stage::detailed_route);
                 if (!rc.approximate && route_si_couplings) {
                   fast_ranker->set_si(rcx_pairs(snapshot), {static_cast<unsigned>(si_rounds)});
@@ -13561,6 +13588,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (!place_options.tech_rc_file.empty()) {
       res.inputs.push_back(place_options.tech_rc_file);
+    }
+    if (!rcx_rules_path.empty()) {
+      res.inputs.push_back(rcx_rules_path);
     }
     if (place_options.clock_coupling) {
       res.inputs.push_back(synth_set(opts, "route.timing_coupling", ""));

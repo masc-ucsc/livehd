@@ -94,12 +94,21 @@ const ph::Rc_net* lookup(const Drivers& drivers, const ph::Net& net) {
 // layer l contributes t_l possible locations and 2*(t_l-1) ordered
 // neighbouring positions. There is no adjacency across a layer boundary.
 struct Cap_distribution {
-  double tracks = 0, ground = 0, full_coupling = 0;  // fF/um at full occupancy
-  double expected(double others) const { return ground + (tracks > 1 ? full_coupling * std::clamp(others / (tracks - 1), 0., 1.) : 0.); }
+  double ground = 0, mutual = 0;  // fF/um per wire, including both sides
 };
-Cap_distribution distribution(const pl::Layer_capacity_grid& grid, const Early_rc& model, bool horizontal, int a, int b) {
+Cap_distribution distribution(const pl::Layer_capacity_grid& grid, const Early_rc& model, bool horizontal, int a, int b, double others = 0) {
   const double nominal = horizontal ? model.wire.horizontal_c : model.wire.vertical_c;
+  int total = 0;
+  for (const auto& layer : grid.layers) {
+    if (horizontal == layer.horizontal) {
+      total += std::max<int>(0, std::min(layer.tracks.at(a), layer.tracks.at(b)));
+    }
+  }
+  if (!total) {
+    return {nominal, 0};
+  }
   Cap_distribution result;
+  const auto occupied = total > 1 ? std::clamp(others / (total - 1), 0., 1.) : 0.;
   for (const auto& layer : grid.layers) {
     if (horizontal != layer.horizontal) {
       continue;
@@ -107,6 +116,30 @@ Cap_distribution distribution(const pl::Layer_capacity_grid& grid, const Early_r
     const int tracks = std::min(layer.tracks.at(a), layer.tracks.at(b));
     if (tracks <= 0) {
       continue;
+    }
+    if (model.rules) {
+      const auto it = model.rules->layers.find(layer.name);
+      if (it != model.rules->layers.end() && it->second.pitch > 0) {
+        const auto& rule = it->second;
+        const double isolated = rule.substrate.back().ground;
+        result.ground += 2 * tracks * isolated * model.cap_scale;
+        // The nearest occupied track screens the ones behind it. Condition
+        // on d-1 empty positions when drawing from the remaining tracks.
+        double clear = 1;
+        for (int d = 1; d < tracks && clear > 0 && others > 0; ++d) {
+          const double gap = d * rule.pitch - rule.width;
+          if (gap > rule.substrate.back().gap) {
+            break;
+          }
+          const auto row = Rules::sample(rule.substrate, gap);
+          const double probability = std::min(1., others / (total - d));
+          const double weight = model.cap_scale * 2 * (tracks - d) * clear * probability;
+          result.ground += weight * (row.ground - isolated);
+          result.mutual += weight * row.mutual;
+          clear *= 1 - probability;
+        }
+        continue;
+      }
     }
     double ground, adjacent;
     if (const auto k = model.layers.coupling_ff_um.find(layer.name); k != model.layers.coupling_ff_um.end()) {
@@ -118,16 +151,10 @@ Cap_distribution distribution(const pl::Layer_capacity_grid& grid, const Early_r
       ground = c * .5;
       adjacent = c * .25;
     }
-    result.tracks += tracks;
     result.ground += ground * tracks;
-    result.full_coupling += adjacent * 2 * (tracks - 1);
+    result.mutual += adjacent * 2 * (tracks - 1) * occupied;
   }
-  if (result.tracks == 0) {
-    return {0, nominal, 0};
-  }
-  result.ground /= result.tracks;
-  result.full_coupling /= result.tracks;
-  return result;
+  return {result.ground / total, result.mutual / total};
 }
 
 // Directional Steiner demand in one tile, as fractions of a track.
@@ -234,9 +261,9 @@ void charge_placement(Snapshot& out, const ph::Pin_locations& pins, const pl::La
     for (const auto& r : runs[i]) {
       const bool h = r.bin % 2 == 0;
       const int tile = r.bin / 2;
-      const auto c = distribution(grid, model, h, tile, tile);
       const auto others = (demand[r.bin] - own[r.bin]) / (h ? grid.tile_w : grid.tile_h);
-      const double half = .5 * r.length * c.expected(others) / dbu;
+      const auto c = distribution(grid, model, h, tile, tile, others);
+      const double half = .5 * r.length * (c.ground + c.mutual) / dbu;
       tree.nodes[r.from].capacitance_ff += half;
       tree.nodes[r.to].capacitance_ff += half;
     }
@@ -255,10 +282,10 @@ void charge_guides(Snapshot& out, const Crossings& crossings, const pl::Layer_ca
   for (const auto& [edge, wires] : crossings) {
     const auto [a, b] = edge;
     const bool h = a / grid.cols == b / grid.cols;
-    const auto c = distribution(grid, model, h, a, b);
     const double half_length = .5 * (h ? grid.tile_w : grid.tile_h) / dbu;
     const double others = wires.size() - 1;
-    const double pair_ff = others > 0 ? half_length * (c.expected(others) - c.ground) / others : 0;
+    const auto c = distribution(grid, model, h, a, b, others);
+    const double pair_ff = others > 0 ? half_length * c.mutual / others : 0;
     for (const auto& wire : wires) {
       auto& net = out.nets[wire.net];
       for (const auto node : {wire.lo, wire.hi}) {
@@ -303,7 +330,7 @@ ph::Rc_net guide_tree(const ph::Net& net, const ph::Rc_net& original, const gcel
     } else if (layer_model) {
       // A pin-to-center stub has no assigned parallel tracks. Charge
       // ground only, using the directional wire split or a supplied profile.
-      if (model.layers.coupling_ff_um.empty()) {
+      if (!model.rules && model.layers.coupling_ff_um.empty()) {
         cx *= 0.5;
         cy *= 0.5;
       } else {
@@ -454,7 +481,8 @@ void couple(Snapshot& out, const Piece& a, const Piece& b, double ff_dbu) {
 }
 }  // namespace
 
-Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, const ph::Parasitics& rc, pl::Route_technology_rc model, const Access& access) {
+Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, const ph::Parasitics& rc, pl::Route_technology_rc model, const Access& access,
+                        const Rules* rules) {
   Snapshot out;
   const auto drivers = index(rc);
   const ph::Route_components components(fp);
@@ -464,6 +492,10 @@ Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, con
     if (layer.c > 0) {
       model.coupling_ff_um.try_emplace(name, layer.c * 0.5, layer.c * 0.25);
     }
+  }
+  std::vector<Metal> metal;
+  if (rules) {
+    rules->configure(model);
   }
   Lines lines;
   for (const auto& n : fp.nets) {
@@ -476,9 +508,20 @@ Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, con
         const auto it = access.find(n.name.str());
         const auto& pins = it == access.end() ? pl::derive_route_pins(tech, fp, n, &components) : it->second;
         pl::Route_geometry geometry;
+        geometry.include_pads = rules != nullptr;
         auto routed = pl::routed_rc(tech, fp, n, tree->driver.str(), pins, model, &components, nullptr, nullptr, &geometry);
-        for (const auto& s : geometry.spans) {
-          lines[{s.layer, s.horizontal, s.cross}].push_back({out.nets.size(), s.lo, s.hi, s.from, s.to});
+        if (rules) {
+          geometry.spans.insert(geometry.spans.end(), geometry.exposed_pads.begin(), geometry.exposed_pads.end());
+          for (auto& s : geometry.spans) {
+            if (!rules->layers.contains(s.layer)) {
+              throw std::runtime_error("missing nominal-width extraction rules for routed layer " + s.layer);
+            }
+            metal.push_back({out.nets.size(), std::move(s)});
+          }
+        } else {
+          for (const auto& s : geometry.spans) {
+            lines[{s.layer, s.horizontal, s.cross}].push_back({out.nets.size(), s.lo, s.hi, s.from, s.to});
+          }
         }
         out.nets.push_back({n.name.str(), std::move(routed), std::move(geometry.parallel)});
         continue;
@@ -491,6 +534,10 @@ Snapshot detailed_route(const ph::Floorplan& fp, const ph::Technology& tech, con
       ++out.fallback["unrouted"];
     }
     out.nets.push_back({n.name.str(), *tree});
+  }
+  if (rules) {
+    extract_metal(out, *rules, metal, fp.dbu);
+    return out;
   }
   // Look one nominal pitch up, visiting each pair only once. On a legal
   // track the unioned intervals do not overlap.

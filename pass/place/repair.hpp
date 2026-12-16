@@ -74,6 +74,8 @@ void add_fork_drives(const Options& options, Legroute_options::Buffer_drive& dri
 struct Physical_size;
 // Recheck the buffer budget on the clocked frame. Only movable logic may relieve a local site or pin shortage.
 gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, const Timing_feedback& clock_timing, const Evaluate& evaluate, Legroute_plan_report& report);
+// Recheck local pin and site capacity after the planned buffers have become real cells.
+Legroute_plan_report realized_frame_plan(Result& placed, const Options& options, size_t& moves);
 Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, const physical::Technology& tech);
 struct Virtual_expansion {
   unsigned roots = 0, expanded = 0, fixed = 0, buffers = 0, skipped = 0, failed = 0, wide = 0,

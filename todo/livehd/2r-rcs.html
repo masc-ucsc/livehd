@@ -136,9 +136,10 @@ draw()
 <h2>Depends on</h2>
 <p>None.</p>
 <h2>Subtasks — pending</h2>
-<p>Calibrate coupling separately from ground capacitance. The initial coupling model covers parallel
-neighbors one track apart on the same layer. Test more distant neighbors, via enclosures and cross-layer
-fringe capacitance against the ASAP7 and Sky130 HD decks.</p>
+<p>Validate ground and mutual C separately against a known process stack. Check
+perpendicular crossings, power-grid and pin shielding, and multiple vertical neighbors.
+The <a href="../../synth/bsyn/rcpred_rocket.md#checking-the-extraction-deck">reflection and field checks</a>
+show why agreement on total C alone is insufficient to fit early loads.</p>
 <h2>Subtasks — landed</h2>
 <ul class="subtasks">
 <li><strong>A — Prediction and queries.</strong><ul><li><code>Wire_fit::predict</code> takes endpoint coordinates,
@@ -155,6 +156,8 @@ annotations. Only four unused complementary tie outputs had no network.</li></ul
 <li><strong>E — External comparisons.</strong> The <a href="../../synth/bsyn/rcpred_rocket.md#independent-detailed-extraction">extraction study</a>
 compares routed nets against OpenRCX on both processes and checks two-terminal Sky130 HD resistance against RustRCX.
 It also records route coverage and timing at 61% and 70% requested utilization on HighTide ASAP7.</li>
+<li><strong>F — Extraction tables.</strong> The optional <code>synth.rcx_rules</code> reader supplies spacing curves
+for place and GR, and context tables, exposed via pads and cross-layer coupling for DR.</li>
 </ul>
 <p>See the <a href="../../pass/place/README.md">flow instructions</a> and
 <a href="../../synth/bsyn/rcpred.md">predictor equations</a>.</p>

@@ -104,6 +104,21 @@ TEST(RoutedRc, ClockNetRuleAndTaperUseTheirActualWidths) {
   EXPECT_DOUBLE_EQ(capacitance(tapered), 3);
   EXPECT_DOUBLE_EQ(resistance(tapered), 16);
 }
+TEST(RoutedRc, OnlyExposedViaLengthAddsMetal) {
+  Fixture f;
+  Route_geometry geometry;
+  geometry.include_pads = true;
+  for (int trial = 0; trial < 2; ++trial) {
+    const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, nullptr, nullptr, &geometry);
+    EXPECT_DOUBLE_EQ(resistance(rc), 16);
+    EXPECT_EQ(geometry.spans.size(), 1);
+    ASSERT_EQ(geometry.exposed_pads.size(), 4);
+    for (const auto& pad : geometry.exposed_pads) {
+      EXPECT_EQ(pad.from, pad.to);
+      EXPECT_EQ(pad.hi - pad.lo, pad.layer == "M1" ? 20 : 10);
+    }
+  }
+}
 TEST(RoutedRc, RealWireLengthAndViaResistance) {
   Fixture f;
   const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());

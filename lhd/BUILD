@@ -148,6 +148,7 @@ genrule(
         "//pass/place",
         "//pass/place:preroute_host",
         "//pass/place:preroute_srcs",
+        "//pass/place:rcx",
         "//pass/timing:target_sources",
         "//pass/route:worker_identity",
         "//inou/lefdef:physical_srcs",

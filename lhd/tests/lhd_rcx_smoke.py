@@ -123,6 +123,20 @@ run("untimed_route", *physical, "synth.timing=false", "synth.route=true", f"synt
 assert check(untimed)[1]
 assert not (root / "untimed_route/synth/timing.json").exists()
 
+# A small one-corner calibration deck in the test LEF's routing order.
+rules = root / "test.rules"
+with rules.open("w") as f:
+    print("Extraction Rules for OpenRCX\nDensityModel 0", file=f)
+    for i, width in enumerate((.17, .14, .14, .30, .30, 1.60), 1):
+        print(f"Metal {i} RESOVER 0\nDIST count 1 width {width}\n0 0 0 0.001\nEND DIST", file=f)
+        print(f"Metal {i} OVER 0\nDIST count 2 width {width}\n0.1 0.0001 0.00002 0\n2 0 0.00005 0\nEND DIST", file=f)
+    print("END DensityModel 0", file=f)
+calibrated = run("deck", *physical, "synth.route=true", f"lhd.synth.rcx_rules={rules}",
+                 f"synth.place.rcx={place}", f"synth.gr.rcx={gr}", f"synth.dr.rcx={repeat}")
+assert check(place)[0] and check(gr)[1] and check(repeat)[1]
+assert calibrated["parasitics"]["model"] == "detailed_route_rcx"
+assert calibrated["parasitics"]["identity"] != final["parasitics"]["identity"]
+
 # Separate regions can contain gates with the same local name. Flattening
 # must preserve the scope on both, including when a register shadows a port.
 source = root / "regions.v"

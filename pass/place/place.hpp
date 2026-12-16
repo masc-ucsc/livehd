@@ -47,6 +47,7 @@
 
 namespace livehd::rcx {
 struct Early_rc;
+struct Rules;
 }
 namespace livehd::placement {
 namespace timeclosure {
@@ -534,6 +535,7 @@ struct Options {
   // empty for the platform value. Read only with the native clock tree on; see technology_net_wire_rc.
   std::string clock_layers = "auto";
   std::shared_ptr<const Wire_coupling> clock_coupling;
+  std::shared_ptr<const rcx::Rules> rcx_rules;
   bool uses_clock_coupling() const { return clock_coupling && !clock_rc_layers().empty(); }
   // Faster drivers for the stages above the leaves, as many as help (the stage is few cells and every sink below it
   // shares its delay). 0 keeps the smallest legal driver there.

@@ -10722,6 +10722,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     Legroute_plan_report measured_report;
     bool measured_local_scope = false;
     bool measured_plan_pass = false;
+    bool neighbor_trial = false;
     bool plan_recovery_started = false;
     const bool coarse_feedback = options.legroute_plan.route_model == "coarse";
     // plan.inflate=tile: OpenROAD's routability loop (gpl routeBase.cpp): congested tiles inflate their cells,
@@ -10796,7 +10797,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // later GP and rollback must all observe this measured signal pose;
       // appended supply terminals are outside the placement arrays.
       detail::install_handoff_io(design, v.fp.terminals, v.terminal_begin, frame.terminals);
-      if (control.checkpoint && pg_profile) {
+      if (control.checkpoint && (pg_profile || neighbor_trial)) {
         macro_checkpoint_forced = true;
         const auto update = control.checkpoint(design, control.max_iterations);
         design.net_weights = update.net_weights;
@@ -10805,6 +10806,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         live_session->synchronize(design, control, session_identities(), "plan_measure");
       }
       auto lopt = options.legroute_options;
+      // Try nearby destinations on the initial measured frame. If they
+      // don't suffice, let timing-driven GP spread the remaining hot tiles.
+      if (tile_inflate && !measure_only && round == 0 && options.legroute_verdict_real && options.legroute_repair_passes) {
+        lopt.repair_moves = options.legroute_repair_moves;
+        lopt.repair_reach = options.legroute_repair_reach;
+      }
       if (options.plan_global_buffers) {
         lopt.buffer_drive = *prepared_drive;
       }
@@ -10873,9 +10880,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       plan_residual = plan.residual();
       // local_soft + local_rounds (I-a): the route fits but gcells are over a local limit: up to local_rounds more
       // rounds spread them (bounded; with plan.accept_hpwl a round that inflates the boxes is rejected and stops them)
-      // A round moves cells: gcells that only the planned buffer stages fill do not ask for one.
-      const bool local_more = tile_inflate && options.legroute_options.local_soft && plan_residual == 0 && plan.placed_local_residual() > 0
-                              && round < options.legroute_plan.local_rounds;
+      // A comfort target can expire. An actual shortage, including the
+      // pins and sites reserved by virtual stages, still needs feedback.
+      const bool full = options.legroute_verdict_real && (plan.pin_full_gcells || plan.density_full_gcells || plan.hard_pin_full_gcells);
+      const bool local_more
+          = tile_inflate && plan_residual == 0
+            && (full || (options.legroute_options.local_soft && plan.placed_local_residual() > 0 && round < options.legroute_plan.local_rounds));
       // plan.local_select (with local_soft): the rounds are still ranked (selection, plan.accept_hpwl, patience) by the
       // full residual, the per-gcell terms included; local_soft then only decides when the loop may stop. Without it a
       // compact round with gcells over the local limits wins (Asap7 minimax: routed WNS -146 ps against -113 estimated)
@@ -11003,7 +11013,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         const auto& decision = plan_selection->last();
         std::fprintf(stderr, "legroute plan %u: candidate %s (%s), estimated worst data-pin slack %s ps\n", round, accepted ? "accepted" : "rejected",
                      decision.reason.c_str(), decision.worst_data_slack_ps ? std::format("{:.3f}", *decision.worst_data_slack_ps).c_str() : "unavailable");
-        measured_plan_pass = plan_residual == 0;
+        measured_plan_pass = plan_residual == 0 && !full;
         if (round == 0) {
           gate_first_residual = plan_residual;
           gate_first_overflow = plan.overflow_tracks;
@@ -11022,9 +11032,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
             std::fprintf(stderr, "legroute plan %u: tile loop stops (%s)\n", round, gate_stop.c_str());
             return true;
           }
-          if (!measure_only && round < feedback_rounds && !plan.unrouted && !plan.overflow_tracks && !plan.pin_moves.empty()) {
+          const auto& nearby = plan.repairs.empty() ? plan.pin_moves : plan.repairs;
+          if (!measure_only && round < feedback_rounds && !nearby.empty()) {
             size_t moved = 0;
-            for (const auto& move : plan.pin_moves) {
+            for (const auto& move : nearby) {
               if (move.component >= size_t(design.num_movable)) {
                 continue;
               }
@@ -11039,7 +11050,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
               ++moved;
             }
             if (moved) {
-              std::fprintf(stderr, "legroute plan %u: moved %zu cells out of pin-full gcells for the next measured round\n", round, moved);
+              neighbor_trial = true;
+              diag::outcome("synth.gr", "gr-neighbor-spread", "time").msg("Moved {} cells from overfull gcells after round {}", moved, round).emit();
               return false;
             }
           }
@@ -11486,14 +11498,34 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       unsigned attempts_run = 0;
       std::string stop_reason;
       std::optional<Plan_snapshot> best_plan;
+      const auto restore_best = [&] {
+        design = best_plan->design;
+        final_gp_timing = best_plan->timing;
+        detail::install_handoff_io(design, v.fp.terminals, v.terminal_begin, best_plan->signal_pins);
+        if (live_session && best_plan->optimizer) {
+          live_session->restore(*best_plan->optimizer);
+        }
+      };
       const auto gate_start = std::chrono::steady_clock::now();
       const double gate_cpu0 = process_cpu_s();
       std::optional<flow_trace::Step> gate_step(std::in_place, "gate");
       for (unsigned round = 0; round <= feedback_rounds; ++round) {
+        const bool checking_neighbors = neighbor_trial;
         const bool done = run_plan_round(design, round, round == feedback_rounds, best);
+        if (checking_neighbors) {
+          neighbor_trial = false;
+        }
         ++attempts_run;
         stop_reason = plan_selection->recovery_stop_reason(feedback_rounds, measured_plan_pass);
         if (!plan_selection->last().accepted) {
+          // An unsuccessful local move can trip the HPWL guard before GP
+          // has even run. Restore the measured placement and let the next
+          // round inflate its congested tiles with the original timing.
+          if (checking_neighbors && done && best_plan && round + 1 < feedback_rounds) {
+            restore_best();
+            gate_stop.clear();
+            continue;
+          }
           if (tile_inflate && !done) {
             continue;  // a worse round: the tile loop inflates further from it; the incumbent stays the best
           }
@@ -11535,12 +11567,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           R"({{"loop":"{}","resumes":{},"gp_seconds":{},"seconds":{},"cpu_seconds":{},"gp_cpu_seconds":{},"route_seconds":{},"timing_seconds":{},"first_residual":{},"final_residual":{},"first_overflow_tracks":{},"final_overflow_tracks":{},"stop":"{}","cut_bound":"{}","trace":[]}})",
           gate_name, gate_resumes, gate_gp_seconds, gate_seconds, gate_cpu, gate_gp_cpu_seconds, gate_route_seconds, gate_timing_seconds, gate_first_residual,
           best, gate_first_overflow, selected_report.overflow_tracks, gate_stop.empty() ? stop_reason : gate_stop, gate_cut_reason);
-      design = best_plan->design;
-      final_gp_timing = best_plan->timing;
-      detail::install_handoff_io(design, v.fp.terminals, v.terminal_begin, best_plan->signal_pins);
-      if (live_session && best_plan->optimizer) {
-        live_session->restore(*best_plan->optimizer);
-      }
+      restore_best();
       size_t moved = 0;
       double displacement = 0;
       for (int i = 0; i < design.num_movable; ++i) {

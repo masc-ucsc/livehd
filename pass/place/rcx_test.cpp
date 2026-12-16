@@ -188,6 +188,159 @@ TEST(Rcx, PlacementOnlyChargesLocalParallelDemand) {
   EXPECT_EQ(busy.nets[0].tree.edges, p.rc.nets[0].edges);
 }
 
+TEST(Rcx, CalibratedSpacingAndShielding) {
+  ph::Technology tech;
+  tech.routing_layers = {"low", "high"};
+  for (const auto& name : tech.routing_layers) {
+    auto& l = tech.layers[name];
+    l.width = .02;
+    l.pitch_y = .1;
+    l.direction = "HORIZONTAL";
+  }
+  std::istringstream input(R"(Extraction Rules for OpenRCX
+DensityModel 0
+Metal 1 RESOVER 0
+DIST count 1 width 0.02
+0 0 0 0.01
+END DIST
+Metal 1 OVER 0
+DIST count 3 width 0.02
+0.08 0.004 0.001 0
+0.18 0.002 0.002 0
+0.28 0 0.003 0
+END DIST
+Metal 1 DIAGUNDER 2
+DIST count 2 width 0.02
+0 0 0.001 0
+0.08 0 0 0
+END DIST
+Metal 2 OVER 0
+DIST count 1 width 0.02
+0.08 0 0.001 0
+END DIST
+END DensityModel 0
+)");
+  const auto rules = Rules::read(input, tech);
+  placement::Route_technology_rc model;
+  rules.configure(model);
+  EXPECT_DOUBLE_EQ(model.layers.at("low").r, 10);
+  EXPECT_DOUBLE_EQ(Rules::sample(rules.layers.at("low").substrate, .13).mutual, 3);
+  // Two one-micron wires two pitches apart. A third wire shields
+  // the right half. The upper wire overlaps the left half.
+  Snapshot out;
+  out.nets.resize(4);
+  for (auto& net : out.nets) {
+    net.tree.nodes.resize(2);
+  }
+  std::vector<Metal> metal{
+      {0,     {"low", true, 0, 0, 1000, 0, 1, 20}},
+      {1,   {"low", true, 200, 0, 1000, 0, 1, 20}},
+      {2, {"low", true, 100, 500, 1000, 0, 1, 20}},
+      {3,     {"high", true, 0, 0, 500, 0, 1, 20}},
+  };
+  extract_metal(out, rules, metal, 1000);
+  double pairs[4][4] = {};
+  for (size_t i = 0; i < out.nets.size(); ++i) {
+    for (const auto& cc : out.nets[i].coupling) {
+      pairs[i][cc.other_net] += cc.ff;
+    }
+  }
+  EXPECT_DOUBLE_EQ(pairs[0][1], 1);
+  EXPECT_DOUBLE_EQ(pairs[0][2], 2);
+  EXPECT_DOUBLE_EQ(pairs[1][2], 2);
+  EXPECT_DOUBLE_EQ(pairs[0][3], 1);
+  EXPECT_DOUBLE_EQ(pairs[3][0], 1);
+  EXPECT_DOUBLE_EQ(capacitance(out.nets[0].tree), 4.5);
+  EXPECT_DOUBLE_EQ(capacitance(out.nets[2].tree), 1);
+  // The distant segment attaches to the near end with 75% weight.
+  double first = 0;
+  for (const auto& cc : out.nets[0].coupling) {
+    if (!cc.node && cc.other_net == 1) {
+      first += cc.ff;
+    }
+  }
+  EXPECT_DOUBLE_EQ(first, .75);
+}
+
+TEST(Rcx, ExpectedNearestTrack) {
+  Parallel p;
+  p.grid.layers = {
+      {"M1", true, {3, 3}}
+  };
+  Rules rules;
+  auto& l = rules.layers["M1"];
+  l.pitch = .1;
+  l.width = .02;
+  l.substrate = {
+      {.08, 4, 1},
+      {.18, 2, 2},
+      {.28, 0, 3}
+  };
+  p.model.rules = &rules;
+  p.add("a", 500, 500);
+  EXPECT_DOUBLE_EQ(capacitance(p.global().nets.at(0).tree), 6);
+  p.add("b", 500, 500);
+  auto two = p.global();
+  // Of six ordered pairs four are one pitch apart and two are two pitches apart.
+  EXPECT_NEAR(capacitance(two.nets[0].tree), 3 + 4. / 3, 1e-12);
+  EXPECT_NEAR(two.nets[0].coupling.at(0).ff, 5. / 3, 1e-12);
+  p.add("c", 500, 500);
+  auto full = p.global();
+  EXPECT_NEAR(capacitance(full.nets[0].tree), 10. / 3, 1e-12);
+  EXPECT_NEAR(full.nets[0].coupling.at(0).ff, 4. / 3, 1e-12);
+}
+
+TEST(Rcx, ReflectedDiagonalAndCrossing) {
+  Rules rules;
+  for (int i = 1; i <= 2; ++i) {
+    auto& layer = rules.layers[i == 1 ? "bottom" : "top"];
+    layer.metal = i;
+    layer.width = .02;
+    layer.substrate = {
+        {.08, 0, 1}
+    };
+  }
+  rules.layers["bottom"].diagonal[2] = {
+      {.08, 2, 0}
+  };
+  rules.layers["bottom"].contexts[{
+      0, 2
+  }] = {{.08, 0, 3}};
+  std::vector<Metal> metal{
+      {0,   {"bottom", true, 0, 0, 1000, 0, 1, 20}},
+      {1,   {"top", true, -100, 0, 1000, 0, 1, 20}},
+      {2,    {"top", true, 100, 0, 1000, 0, 1, 20}},
+      {3, {"top", false, 500, -200, 200, 0, 1, 20}},
+  };
+  for (int step = 0; step < 2; ++step) {
+    Snapshot out;
+    out.nets.resize(4);
+    for (auto& net : out.nets) {
+      net.tree.nodes.resize(2);
+    }
+    extract_metal(out, rules, metal, 1000);
+    double cc[4] = {};
+    for (const auto& cap : out.nets[0].coupling) {
+      cc[cap.other_net] += cap.ff;
+    }
+    EXPECT_DOUBLE_EQ(cc[1], 1);
+    EXPECT_DOUBLE_EQ(cc[2], 1);
+    EXPECT_DOUBLE_EQ(cc[3], 0);
+    EXPECT_NEAR(capacitance(out.nets[0].tree), .98 * 2 + .02 * 6, 1e-12);
+    std::swap(metal[1].span.cross, metal[2].span.cross);
+  }
+}
+
+TEST(Rcx, BadExtractionDeck) {
+  ph::Technology tech;
+  tech.routing_layers = {"M1"};
+  tech.layers["M1"].width = .02;
+  for (const auto* rows : {"0 0 0 1\n", "0 -1 0 1\n1 0 0 1\n", "1 0 0 1\n1 0 0 1\n"}) {
+    std::istringstream input(std::string("Extraction Rules for OpenRCX\nMetal 1 OVER 0\nDIST count 2 width 0.02\n") + rows + "END DIST\n");
+    EXPECT_THROW(Rules::read(input, tech), std::invalid_argument);
+  }
+}
+
 TEST(Rcx, AdjacentMetalPartialOverlap) {
   ph::Technology tech;
   tech.routing_layers = {"M1"};

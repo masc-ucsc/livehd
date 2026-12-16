@@ -30,7 +30,7 @@ std::string canonical_set_key(std::string_view key, std::string_view ctx) {
   if (rc_key == "synth.place.rcs") {
     return "synth.place.rcx";
   }
-  if (rc_key == "synth.rcx" || rc_key == "synth.place.rcx" || rc_key == "synth.gr.rcx" || rc_key == "synth.dr.rcx") {
+  if (rc_key == "synth.rcx" || rc_key == "synth.rcx_rules" || rc_key == "synth.place.rcx" || rc_key == "synth.gr.rcx" || rc_key == "synth.dr.rcx") {
     return std::string(rc_key);
   }
   if (key == "pass.satopt") {

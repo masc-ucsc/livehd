@@ -209,3 +209,133 @@ exclude the 72 without wires. Removing just those 72 networks from the
 LiveHD SPEF raised the unannotated driver count from 68 to 140, matching
 OpenRCX. Worst setup slack remained 476.74570 ps. This check applies
 only to the worst path and does not establish route completeness.
+
+## Checking the extraction deck
+
+### Reflection as a consistency check
+
+The nominal-width rules option is experimental. A geometric reflection
+in an otherwise symmetric dielectric stack should permute the entries
+of its capacitance matrix. It should preserve each capacitance after
+the corresponding nets are relabeled. This check requires no knowledge
+of dielectric constants.
+
+The test uses two 10 µm M2 wires on adjacent 36 nm tracks. The upper
+wire is directly above one of them. Reflect the three wires about the
+midline and relabel the two M2 nets. Run each case twice with opposite
+DEF declaration order. These synthetic patterns test extraction,
+including a nonpreferred-direction M3 run. They are not routed cells.
+
+Generate the eight DEFs with
+`python3 synth/bsyn/rcx_symmetry.py --write-defs /tmp/rcx-patterns`.
+Read the ASAP7 technology LEF and one DEF into a fresh OpenROAD process.
+Use the extraction commands above. No vias or instance pins are required.
+Read the mutual entries in the upper net's SPEF section, in pF, and
+multiply by 1000. OpenROAD 26Q4-1473-ga3bffd1769 gave these values in fF.
+
+| Upper layer | Upper position | Aligned M2 pair | Offset M2 pair |
+|---|---|---:|---:|
+| M3 | Lower Y | .580000 | .254711 |
+| M3 | Higher Y | .290000 | .509422 |
+| M4 | Lower Y | .307152 | .152477 |
+| M4 | Higher Y | .153576 | .304954 |
+
+Reversing declaration order did not change the values. In a separate
+two-wire control with no third conductor, the M2/M3 pairs measured
+.580000 aligned and .509422 offset. The nominal-width LiveHD model
+returns these two-wire values in both orientations. It passes the
+reflection check but can miss screening by the third conductor.
+
+For a lateral M2 pair at nominal pitch, the coupling in fF was .961991
+in LiveHD and OpenRCX and .963723 in RustRCX. The RustRCX adapter
+supplied OVER and UNDER contexts, routed centerlines and via shapes.
+It had no separate overlap-area model and returned zero for the aligned
+parallel interlayer pair. That limitation applies to this configuration.
+It prevents using the earlier three-way totals as a reference for
+individual coupling capacitors.
+
+### Independent calculation of screening
+
+Run `python3 synth/bsyn/rcx_symmetry.py` with NumPy and SciPy installed.
+It solves a two-dimensional electrostatic boundary integral with image
+charges above a grounded plane. Rectangular wires are 18 nm wide and
+longitudinal end effects are neglected. For each trial thickness,
+fit the height and homogeneous dielectric constant to isolated M2
+capacitance (.626320 fF) and M2 pair coupling (.961991 fF). Choose the
+interlayer gap to match the aligned two-wire coupling (.580000 fF).
+The three-wire results are held out of all three fits.
+
+| Assumed metal thickness, nm | Aligned fF | Offset fF | Aligned / pair | Offset / pair |
+|---:|---:|---:|---:|---:|
+| 18 | .417 | .295 | .719 | .583 |
+| 36 | .442 | .261 | .762 | .569 |
+| 54 | .460 | .235 | .794 | .563 |
+| 72 | .474 | .213 | .817 | .559 |
+| 104 | .490 | .181 | .844 | .553 |
+
+Each denominator uses that model's two-wire control at the corresponding
+offset. Doubling the panels per face from 12 to 24 changed the reported
+couplings by less than 0.2%. All five cases pass reflection, reciprocity
+and positive-energy checks. These illustrate the sensitivity to an
+unknown stack. They are neither ASAP7 process parameters nor bounds on
+the true capacitances. A process-specific reference needs the metal
+heights, thicknesses, dielectric interfaces, surrounding conductors and
+the same convention for handling small couplings.
+
+### Same-route replay
+
+For each design, read the saved routed DEF with its original technology
+and cell LEFs. Replay each routed net using its driver from the saved
+SPEF and access points derived from DEF and LEF. Compare to the same
+OpenRCX extraction and RustRCX CPU reference library on that geometry.
+LiveHD and RustRCX use the nominal-width RESOVER coefficient and common
+via resistances here. LiveHD reports maximum driver-to-sink resistance
+on its reduced timing tree. The OpenRCX column uses shortest resistance
+paths in its SPEF. These may differ for loops.
+
+| ASAP7 design | Common nets | Mean Rmax Ω, LiveHD / OpenRCX / RustRCX | Total incident wire C pF, LiveHD / OpenRCX / RustRCX | LiveHD C MAE to OpenRCX fF, original → deck |
+|---|---:|---:|---:|---:|
+| Rocket | 20,081 | 255.91 / 259.46 / 255.93 | 26.77 / 28.08 / 27.14 | .411 → .096 |
+| NVDLA A | 45,322 | 238.69 / 242.63 / 238.73 | 55.85 / 58.94 / 57.97 | .401 → .081 |
+| SHA3 | 15,733 | 293.34 / 298.77 / 293.34 | 31.04 / 31.14 / 32.15 | .693 → .080 |
+
+| ASAP7 design | Ground pF, LiveHD / OpenRCX / RustRCX | Incident mutual pF, LiveHD / OpenRCX / RustRCX |
+|---|---:|---:|
+| Rocket | 8.80 / 12.42 / 6.84 | 17.97 / 15.67 / 20.30 |
+| NVDLA A | 17.69 / 25.87 / 12.90 | 38.16 / 33.07 / 45.07 |
+| SHA3 | 7.34 / 11.37 / 4.01 | 23.70 / 19.77 / 28.15 |
+
+Incident mutual C counts a capacitor at both of its endpoints when both
+are in the sample. The totals omit Liberty pin capacitance. Relative to
+OpenRCX, the number of nets with predicted wire C below half the
+reference fell from 33 to zero. Nets above twice the reference increased
+from 6 to 51, including 50 on NVDLA A. The largest absolute error among
+those 51 nets was .070 fF. Neither count measures total buffer load.
+
+For a quiet neighbor, the unit Miller load is ground plus incident
+mutual C. In the idealized limit where adjacent drivers switch together
+with identical waveforms, the coupling term contributes no load.
+Opposite transitions of equal slope can double that term. On SHA3 the
+three tools agree within 4% on the quiet-neighbor sum, yet their ground
+totals range from 4.01 to 11.37 pF. This matters for SI and switching
+power, even with good agreement on nominal load.
+
+The fixed-geometry sample excludes 12 unwired Rocket nets and 72 unwired
+NVDLA nets. An additional 165 Rocket nets had disconnected centerline
+graphs in the RustRCX adapter. Their metal was retained as separate
+connected components for coupling. All 15,733 SHA3 nets participated.
+The RustRCX adapter reads the M1–M7 portion of the deck because the full
+file contains an empty M9 UNDER 10 block.
+
+On Sky130 HD, the original LEF also lacked via resistance. After applying
+the same cut resistances as sky130hd.rc to a temporary LEF for OpenRCX,
+LiveHD deck / OpenRCX summed resistance was .980 for PicoRV32 and .981
+for Rocket. With the original LEF it had been 1.166 and 1.174. The
+incident C ratios were .968 and .978. Ground ratios were .569 and .538,
+and incident mutual ratios were 1.369 and 1.384. This is further evidence
+that total C alone cannot validate a crosstalk model.
+
+The option keeps the existing density predictor for synthesis. It uses
+the deck's spacing curves with estimated occupancy for placement and GR.
+These measurements validate only the DR replay. No default coefficients
+were fitted to either tool.

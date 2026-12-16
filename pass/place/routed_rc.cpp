@@ -243,7 +243,9 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
                      const Route_technology_rc& rc, const ph::Route_components* components, size_t* loops_broken, const Route_tracks* tracks,
                      Route_geometry* geometry) {
   if (geometry) {
-    *geometry = {};
+    geometry->spans.clear();
+    geometry->parallel.clear();
+    geometry->exposed_pads.clear();
   }
   std::optional<ph::Route_components> local;
   if (!components) {
@@ -608,7 +610,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       const auto length = double(split[i].first - split[i - 1].first) / fp.dbu;
       const auto a = split[i - 1].second, b = split[i].second;
       if (geometry) {
-        geometry->spans.push_back({s.layer, s.horizontal, s.cross, split[i - 1].first, split[i].first, a, b});
+        geometry->spans.push_back({s.layer, s.horizontal, s.cross, split[i - 1].first, split[i].first, a, b, s.width});
       }
       const double nominal_width = tech.layers.at(s.layer).width * fp.dbu;
       if (!std::isfinite(nominal_width) || nominal_width <= 0) {
@@ -627,6 +629,31 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     out.edges.push_back({points.at(v.a), points.at(v.b), v.resistance});
     if (coupled || geometry) {
       out.nodes[points.at(v.a)].capacitance_ff += rc.via_ff;
+    }
+    if (geometry && geometry->include_pads) {
+      // A via enclosure often lies entirely inside a wire. Only the
+      // protruding length adds exposed sidewall to the calibrated model.
+      for (const auto& pad : v.pads) {
+        const auto& tap = pad.layer == std::get<0>(v.a) ? v.a : v.b;
+        const bool h = tech.layers.at(pad.layer).direction == "HORIZONTAL";
+        const auto& r = pad.rect;
+        const int64_t cross = h ? std::get<2>(tap) : std::get<1>(tap);
+        const int64_t lo = std::llround(h ? r.xl : r.yl), hi = std::llround(h ? r.xh : r.yh);
+        const auto node = points.at(tap);
+        int64_t start = lo;
+        const auto emit = [&](int64_t end) {
+          if (end > start) {
+            geometry->exposed_pads.push_back({pad.layer, h, cross, start, end, node, node, h ? r.yh - r.yl : r.xh - r.xl});
+          }
+        };
+        for (const auto& s : merged) {
+          if (s.layer == pad.layer && s.horizontal == h && s.cross == cross && s.hi > start && s.lo < hi) {
+            emit(s.lo);
+            start = std::max(start, s.hi);
+          }
+        }
+        emit(hi);
+      }
     }
   }
   for (const auto& c : pad_contacts) {

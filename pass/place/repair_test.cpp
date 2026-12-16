@@ -14,6 +14,7 @@
 #include "attrs.hpp"
 #include "growth_budget.hpp"
 #include "gtest/gtest.h"
+#include "legroute_test_frame.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/opentimer/pass_opentimer.hpp"
@@ -413,6 +414,55 @@ void Buffer_repair::fork_trial(bool mixed, unsigned left_loads, bool accessible)
   }
   EXPECT_EQ(inputs, 1u);
   EXPECT_EQ(outputs, (std::set<std::string>{"X", "Z"}));
+}
+
+TEST_F(Buffer_repair, RealizedPinsSpreadLocallyAndRefreshRC) {
+  Legroute_test_frame f(64, 8);
+  for (int i = 0; i < 8; ++i) {
+    f.cell("inv", 800, 500);
+  }
+  f.fp.components.front().place.status = ph::Status::FIXED;
+  for (size_t i = 0; i < 8; ++i) {
+    f.net({
+        {          i, "Y"},
+        {(i + 1) % 8, "A"}
+    });
+  }
+  auto tech = std::make_shared<Technology>(options.lefs, options.liberty, options.tie_masters);
+  tech->lef = f.tech;
+  options.technology_cache = tech;
+  options.resistance_ohm_um = 1;
+  options.capacitance_ff_um = .2;
+  auto& opt = options.legroute_options;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
+  opt.internal_pin_limit = opt.external_pin_limit = opt.cell_density_limit = 0;
+  Legroute_congestion congestion;
+  const auto before = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &congestion);
+  ASSERT_GT(before.pin_full_gcells, 0u);
+  ASSERT_FALSE(congestion.hard_pin_use.empty());
+  EXPECT_GE(std::ranges::max(congestion.hard_pin_use), before.pin_peak);
+  Result placed;
+  placed.graph = graph;
+  placed.floorplan = f.fp;
+  placed.parasitics = std::make_shared<ph::Parasitics>();
+  const auto old = placed.parasitics;
+  size_t moves = 0;
+  placed.cells_legal = true;
+  EXPECT_GT(realized_frame_plan(placed, options, moves).pin_full_gcells, 0u);
+  EXPECT_EQ(moves, 0u);
+  placed.cells_legal = false;
+  const auto after = realized_frame_plan(placed, options, moves);
+  EXPECT_GT(moves, 0u);
+  EXPECT_EQ(after.pin_full_gcells + after.density_full_gcells + after.unrouted + after.overflow_tracks, 0u);
+  EXPECT_EQ(placed.floorplan.components.front().place, f.fp.components.front().place);
+  EXPECT_EQ(placed.floorplan.die.xh, f.fp.die.xh);
+  EXPECT_EQ(placed.floorplan.die.yh, f.fp.die.yh);
+  EXPECT_NE(placed.parasitics, old);
+  EXPECT_EQ(placed.parasitics->cells.size(), moves);
+  EXPECT_FALSE(placed.parasitics->nets.empty());
+  EXPECT_FALSE(placed.pin_locations.empty());
 }
 
 TEST_F(Buffer_repair, VirtualForkKeepsBothPhysicalOutputsAndRollsBackTogether) { fork_trial(false, 4, true); }

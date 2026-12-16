@@ -256,8 +256,8 @@ cc_library(
 )
 cc_library(
     name = "rcx",
-    srcs = ["rcx.cpp"],
-    hdrs = ["rcx.hpp"],
+    srcs = ["rcx.cpp", "rcx_rules.cpp"],
+    hdrs = ["rcx.hpp", "rcx_rules.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
     deps = [":routed_rc", ":gcell_hints", ":legroute", ":steiner_topology", "//synth/bsyn:wire_profile"],
@@ -1201,6 +1201,7 @@ cc_test(
     copts = COPTS,
     data = ["//inou/lefdef:test_data"],
     deps = [
+        ":legroute_test_frame",
         ":place",
         "//pass/abc:pass_abc",
         "//pass/opentimer:pass_opentimer",

@@ -7,6 +7,26 @@ plans chunks before native full placement. A small design can use one chunk. To 
 single chunk at the floorplan GUI gate, set `synth.place.fp=chunks`. Set it to `false` to
 bypass floorplanning, or `centroid` to use the older centroid experiment.
 
+## Local capacity feedback before legalization
+
+The first tile plan prices virtual buffers and tries nearby GCells for
+movable cells in a pin or density shortage. A rejected move can raise
+HPWL enough to stop a round. In that case the planner restores the saved
+pose, timing and optimizer state and retries with local area inflation.
+Actual pin demand includes both internal and external pins. The real
+density window and pin capacity continue to drive GP even when the
+optional comfort rounds end. Timing, congestion and the global routes
+are measured again within the existing round, progress and area budgets.
+
+Clock, reset and buffer edits can create a new shortage after the virtual
+plan has passed. On the pre-legal frame the planner tries bounded moves
+again. Fixed cells and endpoints with existing wiring stay put. Only a
+measured reduction in overfull GCells with no overflow, hard pin failures
+or unrouted nets is accepted. The graph, DEF, pin positions, affected RC
+trees and timing then use the accepted placement. The global route report
+records `local_spread_moves` for this last check. A shortage that cannot
+be repaired still appears in the capacity verdict.
+
 ## Parasitic extraction
 
 Request any combination of the four SPEF outputs on a mapped synthesis run.
@@ -68,13 +88,13 @@ For an external placement timing check, use
 `synth.place.virtual_buffers.realize=true` to include the buffers in
 the DEF. An external timer cannot reconstruct LiveHD's virtual repeaters.
 
-All three physical stages use `synth.route.timing_coupling` for ground
+All three physical stages can use `synth.route.timing_coupling` for ground
 and per-neighbor capacitance per micron. For a layer without a profile,
 half its effective C goes to ground and one quarter per occupied neighbor.
 The detailed extractor unions overlapping wires, splits at contacts,
 scales resistance by width and retains parallel resistors in SPEF.
 It also applies the profile's via capacitance.
-The coupling model covers parallel overlap one track pitch away on the
+This profile covers parallel overlap one track pitch away on the
 same layer. It omits cross-layer and distant fringe coupling. A failed or
 open net keeps its previous estimate with a diagnostic.
 
@@ -84,6 +104,35 @@ tree, so they retain the minimum-resistance spanning tree and charge each
 incident coupling once. Fast timing can then adjust that charge using the
 switching windows. The detailed SPEF keeps explicit two-node capacitors.
 Set `synth.timing=false` to request the files without the signoff report.
+
+### Optional extraction deck
+
+Add `--set synth.rcx_rules=process.rules` to the example above to use
+nominal-width OpenRCX calibration tables. Choose either this option or
+`synth.route.timing_coupling`. The deck uses LEF routing order, starting
+at metal 1. Keep `synth.wire_rc` for the synthesis and early resistance
+models and via resistance. Synthesis alone uses the density predictor.
+
+The reader accepts a single density corner, distances in µm, capacitance
+in pF/µm and constant RESOVER resistance in Ω/nm. The latter replaces the
+platform resistance for that metal during detailed extraction. The LEF and
+deck must describe the same stack. Each routed layer needs a nominal-width
+OVER 0 table. Width scaling on wider wires is approximate.
+
+Placement and GR use the OVER 0 spacing curve and the local track count.
+Conditioning on the intervening tracks being empty gives the probability
+that the nearest occupied track is one, two or more pitches away.
+Placement uses fractional demand and GR distributes mutual C among the
+other crossings. Single-tile nets keep the placement estimate.
+
+DR splits exposed lengths at wire and via enclosure boundaries. On each
+interval, the nearest conductor on either side screens more distant
+neighbors. Perpendicular crossings select OVER and UNDER contexts for
+the ground and lateral terms. Their vertical contribution is folded into
+the context, while DIAGUNDER supplies explicit coupling for parallel
+conductors on different layers. This approximation omits cell interiors
+and power-grid shielding. The split between ground and mutual C remains
+uncertain. See the [calibration study](../../synth/bsyn/rcpred_rocket.md#checking-the-extraction-deck).
 
 ## Source layout
 

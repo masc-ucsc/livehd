@@ -4,6 +4,7 @@
 #include <span>
 
 #include "legroute.hpp"
+#include "rcx_rules.hpp"
 #include "routed_rc.hpp"
 #include "synth/bsyn/backwire.hpp"
 
@@ -36,6 +37,7 @@ struct Early_rc {
   placement::Wire_rc wire;
   placement::Route_technology_rc layers;
   double cap_scale = 1;
+  const Rules* rules = nullptr;
 };
 Snapshot placed(const physical::Floorplan&, const physical::Parasitics&, const physical::Pin_locations&, const placement::Layer_capacity_grid&,
                 const Early_rc&);
@@ -43,6 +45,6 @@ Snapshot global_route(const physical::Floorplan&, const physical::Technology&, c
                       const placement::Layer_capacity_grid&, const Early_rc&);
 using Access = std::map<std::string, std::vector<placement::Route_rc_pin>>;
 Snapshot detailed_route(const physical::Floorplan&, const physical::Technology&, const physical::Parasitics&, placement::Route_technology_rc,
-                        const Access& access = {});
+                        const Access& access = {}, const Rules* rules = nullptr);
 void write_spef(std::ostream&, std::string_view design, const Snapshot&);
 }  // namespace livehd::rcx

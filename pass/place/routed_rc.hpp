@@ -50,8 +50,11 @@ struct Route_geometry {
     bool horizontal;
     int64_t cross, lo, hi;
     unsigned from, to;
+    double width = 0;  // DBU
   };
   std::vector<Span> spans;
+  bool include_pads = false;
+  std::vector<Span> exposed_pads;
   std::vector<physical::Rc_edge> parallel;
 };
 physical::Rc_net routed_rc(const physical::Technology&, const physical::Floorplan&, const physical::Net&, const std::string& driver,

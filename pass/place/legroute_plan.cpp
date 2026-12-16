@@ -162,7 +162,17 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
   };
   std::vector<Box> box(d.fp.components.size());
   std::vector<char> moved(d.fp.components.size(), 0);
+  // A moved endpoint would invalidate the existing clock or reset route.
+  std::set<std::string_view> wired;
+  for (const auto& net : d.fp.nets) {
+    if (!net.wires.empty()) {
+      for (const auto& pin : net.connections) {
+        wired.emplace(pin.instance);
+      }
+    }
+  }
   for (const int c : d.movable) {
+    moved[size_t(c)] = wired.contains(d.fp.components[size_t(c)].name);
     const auto& pos = d.fp.components[size_t(c)].place;
     const auto& m = *d.macro[size_t(c)];
     const bool swap = physical::swaps_axes(pos.orientation);
@@ -665,6 +675,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         }
         out.pin_peak = std::max(out.pin_peak, pins);
         if (pins > 1.0) {
+          // The comfort map splits internal and external pins. The actual
+          // access limit applies to their sum, including fixed endpoints.
+          gcell_use[t] = std::max(gcell_use[t], pins);
           ++out.pin_full_gcells;
           at("pins", pins);
         }
@@ -697,6 +710,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       out.density_peak = std::max(out.density_peak, density);
       // a hair over 1.0 is the rounding of split cells and site counts, not a cell that does not fit
       if (density > 1.0 + 1e-6) {
+        gcell_use[t] = std::max(gcell_use[t], density);
         ++out.density_full_gcells;
         at("density", density);
       }
@@ -1274,6 +1288,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       report.component_pressure.resize(fp.components.size());
       report.component_hot_distance.resize(fp.components.size());
       std::erase_if(report.repairs, [&](const auto& move) { return move.component >= fp.components.size(); });
+      std::erase_if(report.pin_moves, [&](const auto& move) { return move.component >= fp.components.size(); });
       return report;
     }
   }
