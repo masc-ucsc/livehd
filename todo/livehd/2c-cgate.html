@@ -1727,6 +1727,43 @@ with the eager Kissat profile. The containing DecodeStage still needs
 its own result. See <code>repros/2c-cgate/fill/hoist/mini_pkg1.suite</code>,
 <code>mini_pkg1.cross2</code> and <code>xs/ctrl2kissat.log</code>.</p>
 
+<h3 id="control-recheck">D, F and G — Priority control after RC repair, 2026-12-16</h3>
+<p>The <a href="../../lhd/tests/clock_gate_priority.v">priority fixture</a>
+ran with early and late clock construction at 2.5 and 2.9 ns. A placement
+control fixed all 66 flops and the ports. The other runs placed the full
+design again. This comparison supersedes the earlier RC cuts on this
+fixture. It uses one Sky130HD corner and a 25 ps repair target.</p>
+<p>All 32 routes in the matched comparison passed full induction without
+trust and independent DEF verification. Each had 133 pulse checks, zero
+RC cuts and zero estimated nets. All 16 unbalanced routes failed setup.
+All 16 balanced routes met setup, the 10 ps hold reserve and the 5% clock
+displacement bound. The figures below compare balancing against its
+own unbalanced control. Each row spans eight pairs.</p>
+<table>
+<thead><tr><th>Search</th><th>Final control depth</th><th>Routed setup gain (ps)</th>
+<th>Final hold (ps)</th><th>Extra area (µm²)</th><th>Extra estimated fF/cycle</th>
+<th>Median cold wall / CPU (s)</th><th>Peak MiB</th></tr></thead>
+<tbody>
+<tr><td>Direct</td><td>2 or 4</td><td>1,235–1,437</td><td>11.70–29.62</td>
+<td>48.80–225.22</td><td>3.83–56.77</td><td>2.67 / 1.77</td><td>213</td></tr>
+<tr><td>PCRS feedback</td><td>10</td><td>1,043–1,122</td><td>18.97–31.01</td>
+<td>37.54–225.22</td><td>4.21–51.11</td><td>3.12 / 1.94</td><td>223</td></tr>
+</tbody></table>
+<p>The pilot and final search shared 80 timing calls, four million BSYN
+credits and 80 placement iterations equally. The direct run used the
+same total limits. With feedback, one balance edit gave positive mapped
+slack. Direct search accepted two or three edits and finished 184–372 ps
+ahead after routing. Even with a full extra pilot pass at 2.9 ns, feedback
+lost 172–269 ps on four pairs. Keep the direct alternative.</p>
+<p>All 48 routes gated 32 bits and suppressed 1,184 of their 2,048 edges
+on the 64-cycle trace. Estimates count settled transitions and routed
+capacitance. Both warm repeats preserved timing, placement and proof.
+Inverting the one-bit ready term invalidated both physical and proof
+reuse. The modified source passed its own full proof and route checks.
+See <code>repros/2c-cgate/gate_arrival/README.md</code>,
+<code>chain2/results.csv</code>, <code>chain2/limits.csv</code> and
+<code>flip1.log</code>.</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,
