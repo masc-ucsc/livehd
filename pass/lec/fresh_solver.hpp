@@ -267,7 +267,9 @@ private:
         blasted.push_back(blaster_->rewrite(*assumption));
         ok = !blasted.back().isNull();
       }
-      blasted_ = ok && blaster_->active();
+      // A pure-BV profile can start with an empty assertion scope (simplify)
+      // or a slice with no memory reads. Keep the rewrite active there too.
+      blasted_ = ok && (blaster_->active() || solver_profile(profile_).pure_bv_only);
     }
     solver_ = std::make_unique<cvc5::Solver>(tm_);
     if (attach_) {

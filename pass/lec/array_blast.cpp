@@ -151,6 +151,19 @@ void Array_blaster::finish(const Term& t) {
     Term out;
     if (idx.isBitVectorValue()) {
       out = a[static_cast<size_t>(std::stoull(idx.getBitVectorValue(10)))];
+    } else if (a.size() > (size_t{1} << kArray_blast_index_bits)) {
+      // Fold adjacent entries on each bit, low to high. This selects exactly
+      // a[idx] in log2(n) levels, including indices past the declared depth.
+      auto level = a;
+      for (uint32_t bit = 0; level.size() > 1; ++bit) {
+        const auto digit = tm_.mkTerm(tm_.mkOp(Kind::BITVECTOR_EXTRACT, {bit, bit}), {idx});
+        const auto high = tm_.mkTerm(Kind::EQUAL, {digit, tm_.mkBitVector(1, 1)});
+        for (size_t i = 0; i < level.size(); i += 2) {
+          level[i / 2] = level[i] == level[i + 1] ? level[i] : tm_.mkTerm(Kind::ITE, {high, level[i + 1], level[i]});
+        }
+        level.resize(level.size() / 2);
+      }
+      out = level.front();
     } else {
       out = a.front();
       for (size_t e = 1; e < a.size(); ++e) {

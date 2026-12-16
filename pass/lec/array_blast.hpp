@@ -38,6 +38,9 @@ namespace livehd::lec {
 // minted for an array are only related to it through this rewrite.
 // Index width (bits) up to which LEC blasts a memory's array: 32 entries.
 inline constexpr uint32_t kArray_blast_index_bits = 5;
+// A requested pure-BV engine has no array solver. Bound its exact expansion
+// at 512 entries, including the unused tail of a non-power-of-two bank.
+inline constexpr uint32_t kEager_array_blast_index_bits = 9;
 
 class Array_blaster {
 public:

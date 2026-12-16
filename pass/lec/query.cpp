@@ -4875,6 +4875,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // safe — but it has no theory of arrays, so restrict it to array-free queries.
   // Memory cuts (M4) introduce array symbols; those keep the default solver.
   bool has_mem = false;
+  const auto blast_bits = solver_profile(opts.profile).pure_bv_only ? kEager_array_blast_index_bits : kArray_blast_index_bits;
   bool has_small_mem = false;
   for (auto* g : {ref, impl}) {
     // Hierarchical: a memory one level down still introduces ARRAY symbols, and
@@ -4882,8 +4883,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
       if (graph_util::type_op_of(node) == Ntype_op::Memory) {
         has_mem = true;
-        if (const auto sig = read_mem_sig(node);
-            sig.bits > 0 && sig.size > 0 && sig.addr_w > 0 && static_cast<uint32_t>(sig.addr_w) <= kArray_blast_index_bits) {
+        if (const auto sig = read_mem_sig(node); sig.bits > 0 && sig.size > 0 && sig.addr_w > 0 && static_cast<uint32_t>(sig.addr_w) <= blast_bits) {
           has_small_mem = true;
           break;
         }
@@ -4893,14 +4893,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       break;
     }
   }
-  // Memories of at most 2^kArray_blast_index_bits entries reach cvc5 as
+  // Memories of at most 2^blast_bits entries reach cvc5 as
   // per-entry bit-vectors, not arrays (array_blast.hpp): the lazy array solver
   // case-splits on every pair of symbolic addresses across the unrolling,
   // which made a two-lane 4x8 design under the reference's unknown-state
   // tracking take 21 s at BMC bound 2 and time out at bound 3. When no larger
   // array remains, the query is solved as QF_BV.
   if (has_small_mem) {
-    solver.set_array_blast(kArray_blast_index_bits);
+    solver.set_array_blast(blast_bits);
   }
   solver.set_profile(opts.profile, {.has_mem = has_mem,
                                     .has_boxes = state_boxes_ptr != nullptr || comb_boxes_ptr != nullptr,

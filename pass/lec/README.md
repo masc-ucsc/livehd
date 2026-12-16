@@ -340,6 +340,15 @@ unrolling: two 4x8 lanes written through an unknown address took 21 s at BMC
 bound 2 and timed out at bound 3 at 120 s (now about 7 s and 18 s; deeper
 bounds still grow quickly, so `auto` on that design ends TIMEOUT-budget).
 
+Explicit `eager-kissat` and `eager-cms` profiles require a query containing
+only bit vectors. For those profiles the exact array expansion covers up
+to nine address bits. A 352-entry bank therefore keeps all 512 locations,
+including independent values at otherwise unused addresses. A symbolic
+read selects between adjacent entries on each address bit, starting with
+the low bit. These larger expansions trade memory for solver compatibility.
+The default profile retains the five-bit limit. An array left in the
+query still disqualifies a pure bit-vector profile.
+
 For a memory-to-bank induction bridge, the memory is represented by stores of
 independent bank state symbols at each valid address. Read definitions are
 expanded into exact read-over-write muxes before cone digests are computed.

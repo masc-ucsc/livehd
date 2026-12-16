@@ -88,6 +88,61 @@ TEST(ArrayBlast, ModelsAndValuesFollowTheRewrite) {
   EXPECT_EQ(s.getValue(f.t(Kind::SELECT, {a, i})).getBitVectorValue(10), "99");
 }
 
+TEST(ArrayBlast, SymbolicReadSelectsEveryAddressBit) {
+  cvc5::TermManager tm;
+  const auto index = tm.mkBitVectorSort(9);
+  const auto addr = tm.mkConst(index, "addr");
+  const auto array = tm.mkArraySort(index, index);
+  // The contents of each location equal its address, including the tail.
+  auto bank = tm.mkConstArray(array, tm.mkBitVector(9, 0));
+  for (uint64_t i = 1; i < 512; ++i) {
+    const auto digit = tm.mkBitVector(9, i);
+    bank = tm.mkTerm(Kind::STORE, {bank, digit, digit});
+  }
+  Array_blaster blast(tm, kEager_array_blast_index_bits);
+  const auto result = blast.rewrite(tm.mkTerm(Kind::SELECT, {bank, addr}));
+  ASSERT_FALSE(result.isNull());
+  ASSERT_TRUE(blast.active());
+  ASSERT_FALSE(blast.saw_large_array());
+  cvc5::Solver solver(tm);
+  solver.setLogic("QF_BV");
+  solver.assertFormula(tm.mkTerm(Kind::DISTINCT, {result, addr}));
+  EXPECT_TRUE(solver.checkSat().isUnsat());
+}
+
+#ifdef LIVEHD_CVC5_SOURCE_BUILD
+TEST(ArrayBlast, EagerBankKeepsTheEntireAddressSpace) {
+  cvc5::TermManager tm;
+  Fresh_solver solver(tm);
+  solver.setLogic("QF_ABV");
+  solver.set_profile("eager-kissat", {.has_mem = true, .witness = false});
+  solver.set_array_blast(kEager_array_blast_index_bits);
+  const auto idx = tm.mkBitVectorSort(9);
+  const auto word = tm.mkBitVectorSort(20);
+  const auto bank = tm.mkConst(tm.mkArraySort(idx, word), "bank");
+  const auto address = tm.mkConst(idx, "address");
+  const auto value = tm.mkConst(word, "value");
+  const auto last = tm.mkBitVector(9, 351);
+  const auto tail = tm.mkBitVector(9, 511);
+  const auto updated = tm.mkTerm(Kind::STORE, {bank, last, value});
+  const auto read = tm.mkTerm(Kind::SELECT, {updated, address});
+  EXPECT_EQ(solver.simplify(tm.mkTerm(Kind::SELECT, {updated, last})), value);
+  solver.push();
+  solver.assertFormula(tm.mkTerm(Kind::EQUAL, {address, last}));
+  EXPECT_TRUE(solver.checkSatAssuming(tm.mkTerm(Kind::DISTINCT, {read, value})).isUnsat());
+  solver.pop();
+  solver.assertFormula(tm.mkTerm(Kind::EQUAL, {address, tail}));
+  EXPECT_TRUE(solver.checkSatAssuming(tm.mkTerm(Kind::DISTINCT, {read, value})).isSat());
+  EXPECT_TRUE(solver.checkSatAssuming(tm.mkTerm(Kind::DISTINCT, {read, tm.mkTerm(Kind::SELECT, {bank, tail})})).isUnsat());
+  // A store outside the 352 implemented entries still changes array equality.
+  const auto other = tm.mkTerm(Kind::STORE, {updated, tail, value});
+  EXPECT_TRUE(solver.checkSatAssuming(tm.mkTerm(Kind::DISTINCT, {updated, other})).isSat());
+  const auto large = tm.mkConst(tm.mkArraySort(tm.mkBitVectorSort(10), word), "large");
+  const auto large_read = tm.mkTerm(Kind::SELECT, {large, tm.mkBitVector(10, 511)});
+  EXPECT_THROW(solver.checkSatAssuming(tm.mkTerm(Kind::EQUAL, {large_read, value})), std::invalid_argument);
+}
+#endif
+
 TEST(ArrayBlast, LargeArraysStayArrays) {
   cvc5::TermManager tm;
   Array_blaster blaster(tm, 5);

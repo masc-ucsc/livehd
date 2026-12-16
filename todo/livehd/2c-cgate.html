@@ -1789,6 +1789,63 @@ See <code>repros/2c-cgate/gate_arrival/</code>, <code>check1.csv</code>,
 Bazel skipped the optimized-only benchmark. All 18 focused tests passed
 after the arrival fix. See <code>repros/2c-cgate/all50.log</code> and
 <code>gate_arrival/focus1.log</code>.</p>
+<p>With the arrival correction in <code>283b54160</code>, all 4,552
+optimized tests passed in 434.195 s, including the 14.9 s optimized-only
+benchmark. Bazel executed 4,367 tests. See
+<code>repros/2c-cgate/all51.log</code>.</p>
+
+<h3 id="xs-hand">Hand-maintained XSCore and PicoRV32 fills, 2026-12-16</h3>
+<p>Four XSCore cache metadata arrays in <code>lhdsuite</code> adopted
+296 typed register initializers. All 17 definition comparisons to their
+previous Pyrope passed without trust or cache hits. See <code>9a16687</code>
+and <code>repros/2c-cgate/fill/xscore/run1.log</code>.</p>
+<p>The checkout lacks <code>AheadBtbBank</code> and
+<code>AheadBtbReplacer</code>. Both versions of <code>AheadBtb</code>
+stop on these imports. The parent comparison exposed all 220 child data
+and reset inputs as outputs and supplied 36 independent response inputs.
+Each of the eight calls uses the same clock. All 25,434 parent nodes
+matched after changing 23 raw registers and nine exact-width temporary
+stores. Inverting bank zero’s write request gave a counterexample at the
+first step after reset. This proof covers the parent only. Full XSCore
+RTL and child sources were unavailable. See <code>ff027e8</code> and
+<code>repros/2c-cgate/fill/xscore/README.md</code>.</p>
+<p>PicoRV32 now assigns each unused instruction halfword to its own
+<code>U16</code> constant before shifting it. All nine previous Pyrope
+definitions proved without trust. Independent induction against RTL passed
+in 0.49 s. The tracked <code>pyrope2</code> files in <code>lhdsuite</code>
+and <code>lhdtrack</code> have no remaining <code>0sb?</code> uses.
+Minion’s partially specified instruction pattern retains its known bits.
+See <code>0a9132f</code> and <code>repros/2c-cgate/fill/signed_range/</code>.
+The pre-migration compiler accepted all 14 negative tests in
+<code>baseline1.log</code> and all nine positive controls. The unsigned
+range diagnostic still awaits the outstanding package migrations.</p>
+<p>Five more LiveHD fixtures now use <code>0b?</code> for a raw register
+or signed memory. Each matched its own earlier version in full LEC.
+The existing signed-memory negative control, empty-register round trip
+and free-initial-state witness tests passed. See
+<code>repros/2c-cgate/fill/signed_range/local1.log</code>.</p>
+
+<h3 id="eager-memory">Proving a required write hold in a large bank, 2026-12-16</h3>
+<p>The 352-entry memory in RenameBuffer exceeded the 32-entry array
+expansion limit for the requested eager solver. A second attempt with
+witness generation off still returned an incompatible query. The opt-in
+eager profiles now expand up to nine address bits. The default profile
+keeps its previous limit. All 512 symbolic addresses participate in
+the check, including the address space above row 351.</p>
+<p>On a 352 × 4 fixture, induction proved the required write hold
+when validity moved from the write enable to a feedback mux. Removing
+the hold produced a confirmed counterexample. The balanced read tree
+reduced solver work from 440,855 to 433,327 units for induction and from
+1,960,922 to 1,887,832 for the negative control before witness replay.
+Both repeated measurements agreed. The default solver was faster on this
+fixture. This does not establish a verdict for RenameBuffer. See
+<code>repros/2c-cgate/eager_memory/README.md</code>.</p>
+<p>Fastbuild passed 4,551 tests with the initial linear read expansion
+in 902.406 s. Bazel skipped the optimized-only benchmark. The slowest
+test was <code>hierarchy_4x4</code> at 224 s with other solver jobs
+running. All 12 focused tests passed with the balanced tree and new
+fixtures. See <code>repros/2c-cgate/all52.log</code> and
+<code>eager_memory/focus2.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
