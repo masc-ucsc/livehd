@@ -133,6 +133,9 @@ struct Encoded {
   // next-state array. Read douts are ordinary BV terms in `outputs`/pin2val.
   Io_name_map<cvc5::Term> next_mem;     // key -> next-state array
   Io_name_map<Mem_x_state> next_mem_x;  // reference-side unknown bits, threaded by BMC
+  // Alternative full STORE chain with a concrete witness for literal X
+  // writes. Only valid for reads of committed state in the induction step.
+  Io_name_map<cvc5::Term> filled_next_mem;
 
   // M4 SYNC-read latency. A type==1 (registered / latency-1) read port's dout is
   // a 1-cycle REGISTERED value: the dout this cycle is a CURRENT-STATE symbol

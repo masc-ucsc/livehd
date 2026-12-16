@@ -1011,6 +1011,52 @@ Term exact_sext_x_plane(cvc5::TermManager& tm, const hhds::Occurrence_node& node
   return fit_x_mask_to(tm, Val{low, pos, /*is_signed=*/true, low}, width);
 }
 
+// Require a binary mux and a literal, independent X for every stored bit.
+// A propagated X mask by itself may be conservative for arithmetic. Use the
+// fitted ITE operand so the witness respects the mux's original signedness.
+Term memory_fill_witness(const hhds::Occurrence_pin& pin, const Val& value, const Term& din, int bits) {
+  if (value.x_mask.isNull() || value.width != bits || value.term.getKind() != Kind::ITE || pin.is_const() || gu::is_graph_input_pin(pin)) {
+    return din;
+  }
+  const auto mux = pin.get_master_node().base_node();
+  if (gu::type_op_of(mux) != Ntype_op::Mux || gu::inp_sink_drivers(mux).size() != 3) {
+    return din;
+  }
+  for (int arm : {1, 2}) {
+    auto literal = gu::drv_at(mux, arm);
+    // A signed destination wraps the fill in a Sext. A narrower window
+    // would couple the high bits to the sign bit, forbidding this choice.
+    if (!literal.is_invalid() && !literal.is_const() && !gu::is_graph_input_pin(literal)) {
+      const auto cast = literal.get_master_node();
+      if (gu::type_op_of(cast) != Ntype_op::Sext || gu::bits_of(literal) < bits) {
+        continue;
+      }
+      const auto pos = gu::drv_at(cast, 1);
+      if (pos.is_invalid() || !pos.is_const()) {
+        continue;
+      }
+      const auto& count = gu::const_of(pos);
+      if (count.has_unknowns() || !count.is_just_i64() || count.to_just_i64() < bits) {
+        continue;
+      }
+      literal = gu::drv_at(cast, 0);
+    }
+    if (literal.is_invalid() || !literal.is_const()) {
+      continue;
+    }
+    const auto& c = gu::const_of(literal);
+    if (!c.is_numeric() || !c.has_unknowns()) {
+      continue;
+    }
+    const auto pattern = c.to_binary();
+    if (pattern.size() >= static_cast<size_t>(bits) && pattern.find_first_not_of('?', pattern.size() - bits) == std::string::npos) {
+      // mux_arm_cond(0) selects pid 1, so ITE operands 1 and 2 match the pids.
+      return value.term[3 - arm];
+    }
+  }
+  return din;
+}
+
 }  // namespace
 
 std::string Encoder::frame_tag(std::string_view prefix) {
@@ -5462,6 +5508,12 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     // (address, per-bit write mask) this port drives, for the `undef` X-plane
     // below. A null address = "this column writes nothing this cycle".
     std::vector<std::pair<Term, Term>> wr_am;
+    // In induction, both arrays start equal. For a literal X write we can
+    // choose the other mux arm and try to establish exact equality again.
+    // Keep the original chain too. Forwarded reads would have to use the
+    // same witness inside the step, so leave those to the ordinary miter.
+    Term filled_next;
+    const bool try_fill = x_dontcare_ && !memory_x_state_ && mc.a_cur_shared && !mc.is_comb && !mc.is_whole && (!mc.fwd || mc.fwd->is_known_false());
     a_after.emplace_back(a_next);
     x_after.emplace_back(x_next);
     for (size_t pid = 0; pid < mc.ports.size(); ++pid) {
@@ -5549,10 +5601,18 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // Record AFTER the commit gate so the X-plane inherits the enable, the
       // per-bit wensize mask and the gated clock for free.
       wr_am.emplace_back(addr, wmask);
-      Term old = tm_.mkTerm(Kind::SELECT, {a_next, addr});
-      Term keep = tm_.mkTerm(Kind::BITVECTOR_AND, {tm_.mkTerm(Kind::BITVECTOR_NOT, {wmask}), old});
-      Term set = tm_.mkTerm(Kind::BITVECTOR_AND, {wmask, din});
-      Term new_word = tm_.mkTerm(Kind::BITVECTOR_OR, {keep, set});
+      auto store = [&](const Term& array, const Term& word) {
+        const auto old = tm_.mkTerm(Kind::SELECT, {array, addr});
+        const auto keep = tm_.mkTerm(Kind::BITVECTOR_AND, {tm_.mkTerm(Kind::BITVECTOR_NOT, {wmask}), old});
+        const auto set = tm_.mkTerm(Kind::BITVECTOR_AND, {wmask, word});
+        return tm_.mkTerm(Kind::STORE, {array, addr, tm_.mkTerm(Kind::BITVECTOR_OR, {keep, set})});
+      };
+      if (try_fill) {
+        const auto word = memory_fill_witness(p.din, dv, din, mc.sig.bits);
+        if (!filled_next.isNull() || word != din) {
+          filled_next = store(filled_next.isNull() ? a_next : filled_next, word);
+        }
+      }
       auto data_x = mc.x_track ? fit_x_mask_to(tm_, dv, mc.sig.bits) : Term{};
       // A known write into an all-known memory keeps it all-known: the plane
       // is materialized only once some unknown can actually be stored.
@@ -5571,6 +5631,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           if (!port_commit.isNull()) {
             enable_x = tm_.mkTerm(Kind::ITE, {port_commit, enable_x, zero});
           }
+          const auto old = tm_.mkTerm(Kind::SELECT, {a_next, addr});
           auto either = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_OR, {old_x, data_x}), tm_.mkTerm(Kind::BITVECTOR_XOR, {old, din})});
           next_x = tm_.mkTerm(Kind::BITVECTOR_OR, {next_x, tm_.mkTerm(Kind::BITVECTOR_AND, {enable_x, either})});
         }
@@ -5584,7 +5645,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           x_next = mem_x_restart(tm_, x_next, mc.sig, uncertain, tm_.mkTerm(Kind::BITVECTOR_NOT, {zero}));
         }
       }
-      a_next = tm_.mkTerm(Kind::STORE, {a_next, addr, new_word});
+      a_next = store(a_next, din);
       // Snapshot after each write port so a read port can source the array as
       // of its own program position: `fwd` row r is a PREFIX of the write ports
       // under ordering="program" (and all/none under "fwd"/"none"), so
@@ -5642,6 +5703,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         }
         Term a_init = array_from_bus(mc.a_cur, init_bus);
         a_next = tm_.mkTerm(Kind::ITE, {rst_hot, a_init, a_next});
+        if (!filled_next.isNull()) {
+          filled_next = tm_.mkTerm(Kind::ITE, {rst_hot, a_init, filled_next});
+        }
         auto& rec = out.mem_whole[mc.key];
         rec.reset = rst_hot;
         rec.init = init_bus;  // raw, as fed to array_from_bus; the consumer sort-checks
@@ -5863,6 +5927,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     // contents are a pure function of this cycle's update, compared as outputs).
     if (!mc.is_comb) {
       out.next_mem[mc.key] = a_next;
+      if (!filled_next.isNull()) {
+        out.filled_next_mem[mc.key] = filled_next;
+      }
       if (!x_next.is_null()) {
         out.next_mem_x[mc.key] = x_next;
       }

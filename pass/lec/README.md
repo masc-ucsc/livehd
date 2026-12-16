@@ -338,6 +338,18 @@ with "write-chains connecting two different constant arrays" when two different
 constant arrays can merge, which the old all-known/all-unknown pair of planes
 allowed.
 
+Single-step induction also tries a concrete reference write for a binary
+mux with a literal unknown arm covering every stored bit. A sign cast
+qualifies only if it keeps a separate unknown for each stored bit. With
+`formal.lec.gold_x=ignore` and reads of committed memory, it builds
+a second sequence of stores using the other arm. The complete resulting
+array term must exactly match the implementation, including addresses,
+per-bit enables, write order, clock gating and reset. The proof reports
+`matched reference memory fill` when it uses this witness. The ordinary
+array comparison remains available. Forwarded reads, bulk updates,
+partial unknown literals and `gold_x=zero` use the ordinary comparison.
+The implementation never gets a reference choice.
+
 The memory VALUE arrays of memories with at most 32 entries never reach cvc5
 as arrays: `Fresh_solver` rewrites every array with an index of at most five
 bits into one bit-vector term per entry before each check (`array_blast.hpp`,

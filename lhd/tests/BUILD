@@ -2160,6 +2160,13 @@ sh_test(
 )
 
 sh_test(
+    name = "optional_clock_storage",
+    size = "small",
+    srcs = ["optional_clock_storage.py"],
+    data = ["//lhd"],
+)
+
+sh_test(
     name = "optional_clock_gate",
     size = "small",
     srcs = ["optional_clock_gate.py"],

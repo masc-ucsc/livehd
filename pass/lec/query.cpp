@@ -10330,6 +10330,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       res.unmatched_ref.push_back("mem:" + display_name(key));
       continue;
     }
+    // A literal X may be filled only on the reference side. Require the
+    // complete alternate array term, including write ordering, all masks,
+    // addresses and reset, to be identical to the implementation's.
+    if (const auto filled = re.filled_next_mem.find(key); rmem != it->second && filled != re.filled_next_mem.end() && filled->second == it->second) {
+      res.detail += "; matched reference memory fill " + display_name(key);
+      continue;
+    }
     if (rmem == it->second) {
       // Literally the same (hash-consed) term — e.g. a persistent array with no
       // writer on either side, where both a_next ARE the shared a_cur symbol.

@@ -693,6 +693,301 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
   }
 }
 
+struct Fill_path {
+  Pin data;
+  Node origin;
+  std::vector<std::pair<Pin, bool>> terms;
+  std::string_view unmatched;
+};
+
+// Recognize one chain of X choices at a storage boundary. The caller may
+// use the terms for an optional gate only when they cover the entire flop.
+Fill_path match_fill(const Node& state, Pin input, int32_t width, bool trace) {
+  // Pyrope may cast the fill arm, Slang the whole mux. A shorter
+  // signed value repeats its sign bit, so the high bits are coupled.
+  const auto sext_source = [width](const Node& sext) -> Pin {
+    const auto count_pin = gu::drv_at(sext, 1);
+    if (count_pin.is_invalid() || !count_pin.is_const()) {
+      return {};
+    }
+    const auto& count = gu::const_of(count_pin);
+    if (count.has_unknowns() || !count.is_just_i64() || count.to_just_i64() < width) {
+      return {};
+    }
+    return gu::drv_at(sext, 0);
+  };
+  // Inspect the literal before extension. Masking it up to the word
+  // width replicates a signed X and loses the correlation between bits.
+  const auto fill = [&](Pin arm) {
+    if (!arm.is_const() && !gu::is_graph_input_pin(arm) && gu::type_op_of(arm.get_master_node()) == Ntype_op::Sext) {
+      if (gu::bits_of(arm) < width) {
+        return false;
+      }
+      arm = sext_source(arm.get_master_node());
+    }
+    if (arm.is_invalid() || !arm.is_const()) {
+      return false;
+    }
+    const auto& c = gu::const_of(arm);
+    if (!c.is_numeric() || !c.has_unknowns() || width <= 0) {
+      return false;
+    }
+    const auto pattern = c.to_binary();
+    return pattern.size() >= static_cast<size_t>(width) && pattern.find_first_not_of('?', pattern.size() - width) == std::string::npos;
+  };
+  auto data = input;
+  Fill_path result;
+  auto& path = result.terms;
+  absl::flat_hash_set<hhds::Class_index> visited;
+  while (!data.is_invalid() && !data.is_const() && !gu::is_graph_input_pin(data)) {
+    const auto mux = data.get_master_node();
+    if (trace) {
+      livehd::diag::info("pass.enableopt", "optional-clock", "progress")
+          .msg("{} ({} bits) data from {} ({} bits), {} conditions", gu::debug_name(state), width, gu::debug_name(mux), gu::bits_of(data), path.size())
+          .emit();
+    }
+    const auto op = gu::type_op_of(mux);
+    // Only bypass width adapters that preserve every observed bit.
+    if (op == Ntype_op::Get_mask || op == Ntype_op::Sext) {
+      if (op == Ntype_op::Get_mask) {
+        const auto range = gu::bit_range(mux);
+        if (!range || range->first != 0 || range->second < width) {
+          break;
+        }
+      }
+      const auto src = op == Ntype_op::Sext ? sext_source(mux) : gu::drv_at(mux, 0);
+      if (src.is_invalid() || !visited.insert(mux.get_class_index()).second) {
+        break;
+      }
+      data = src;
+      continue;
+    }
+    if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || visited.contains(mux.get_class_index())) {
+      break;
+    }
+    const auto inputs = gu::inp_sink_drivers(mux);
+    if (inputs.size() != 3) {
+      break;
+    }
+    // Slang can lower a scalar conditional write to one Hotmux arm
+    // and an explicit default. Its value and default are in reverse
+    // order from Mux. The size check above excludes multi-arm cases.
+    const auto sel = gu::drv_at(mux, 0);
+    const auto lo = gu::drv_at(mux, op == Ntype_op::Hotmux ? 2 : 1);
+    const auto hi = gu::drv_at(mux, op == Ntype_op::Hotmux ? 1 : 2);
+    if (!one_bit(sel) || lo.is_invalid() || hi.is_invalid()) {
+      break;
+    }
+    const bool x_low = fill(lo), x_high = fill(hi);
+    if (path.empty()) {
+      result.origin = mux;
+    }
+    if (trace) {
+      livehd::diag::info("pass.enableopt", "optional-clock", "progress")
+          .msg("{} select {} low {} high {} X-low {} X-high {}", gu::debug_name(state), gu::debug_name(sel.get_master_node()),
+               lo.is_const() ? std::string(gu::const_of(lo).to_pyrope()) : gu::debug_name(lo.get_master_node()),
+               hi.is_const() ? std::string(gu::const_of(hi).to_pyrope()) : gu::debug_name(hi.get_master_node()), x_low, x_high)
+          .emit();
+    }
+    if (x_low == x_high) {
+      const auto partial = [](const Pin& p) { return p.is_const() && gu::const_of(p).is_numeric() && gu::const_of(p).has_unknowns(); };
+      if (path.empty() && (x_low || partial(lo) || partial(hi))) {
+        result.unmatched = x_low ? "both-arms-unknown" : "partial-unknown";
+      }
+      break;
+    }
+    visited.insert(mux.get_class_index());
+    path.emplace_back(sel, x_low);
+    data = x_low ? hi : lo;
+    result.data = data;  // Retain any casts on this arm unless we find another choice below them.
+  }
+  if (!path.empty() && !data.is_const() && !gu::is_graph_input_pin(data) && visited.contains(data.get_master_node().get_class_index())) {
+    result.unmatched = "cyclic-data";
+    path.clear();
+  }
+  if (path.empty()) {
+    result.data = input;
+  }
+  return result;
+}
+
+void carry_wiring(const Node& from, const Node& to) {
+  gu::carry_srcid(from, to);
+  if (gu::has_color(from)) {
+    gu::set_color(to, gu::color_of(from));
+  }
+}
+
+// A lane's permission cannot stop the rest of the word. Rebuild only the
+// storage copy, retaining the declared spacing and all other users.
+Pin resolve_concat_fills(hhds::Graph& graph, const Node& state, Pin data, bool trace) {
+  if (data.is_invalid() || data.is_const() || gu::is_graph_input_pin(data)) {
+    return data;
+  }
+  const auto concat = data.get_master_node();
+  if (gu::type_op_of(concat) != Ntype_op::Concat) {
+    return data;
+  }
+  auto lanes = gu::concat_lanes(concat);
+  bool changed = false;
+  for (auto& lane : lanes) {
+    const auto match = match_fill(state, lane.value, lane.width, trace);
+    if (!match.terms.empty() && gu::lane_value_bits(match.data) <= lane.width) {
+      lane.value = match.data;
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return data;
+  }
+  auto copy = gu::create_typed_node(graph, Ntype_op::Concat);
+  carry_wiring(concat, copy);
+  hhds::Port_id pid = 0;
+  for (const auto& lane : lanes) {
+    gu::setup_sink_pid(copy, pid++).connect_driver(lane.value);
+    gu::setup_sink_pid(copy, pid++).connect_driver(gu::create_const(graph, *Dlop::create_integer(lane.width)));
+  }
+  auto result = copy.create_driver_pin(0);
+  gu::set_ubits(result, gu::concat_total_width(lanes));
+  return result;
+}
+
+// Synthesis can put a guard on the replacement lane. Simulation can
+// instead select between the previous word and an update of that same
+// word. Rebuild only changed wiring, once per shared base, without
+// touching the original mux, its selector, or other readers.
+Pin resolve_fill_lanes(hhds::Graph& graph, const Node& state, const Pin& data, bool trace) {
+  const auto op_of
+      = [](const Pin& pin) { return pin.is_invalid() || pin.is_const() || gu::is_graph_input_pin(pin) ? Ntype_op::IO : gu::type_op_of(pin.get_master_node()); };
+  const auto root = op_of(data);
+  if (root != Ntype_op::Set_mask && root != Ntype_op::Mux) {
+    return resolve_concat_fills(graph, state, data, trace);
+  }
+  const auto value_pid = Ntype::get_sink_pid(Ntype_op::Set_mask, "value");
+  absl::flat_hash_map<hhds::Class_index, Pin> resolved;
+  std::vector<std::pair<Pin, bool>> stack{
+      {data, false}
+  };
+  while (!stack.empty()) {
+    const auto [current, finish] = stack.back();
+    stack.pop_back();
+    const auto node = current.get_master_node();
+    const auto op = gu::type_op_of(node);
+    const auto key = current.get_class_index();
+    if (!finish) {
+      auto [it, fresh] = resolved.try_emplace(key);
+      if (!fresh) {
+        if (it->second.is_invalid()) {
+          return data;  // A cycle is not a sequence of stores.
+        }
+        continue;
+      }
+      if (op == Ntype_op::Concat) {
+        it->second = resolve_concat_fills(graph, state, current, trace);
+        continue;
+      }
+      // Follow only update wiring. Never search arbitrary data cones for X.
+      const auto lo = gu::drv_at(node, 1);
+      const auto hi = gu::drv_at(node, 2);
+      const auto update = [&](const Pin& p) { return op_of(p) == Ntype_op::Set_mask || op_of(p) == Ntype_op::Concat; };
+      if (op == Ntype_op::Mux && ((!update(lo) && !update(hi)) || gu::inp_sink_drivers(node).size() != 3)) {
+        it->second = current;
+        continue;
+      }
+      stack.emplace_back(current, true);
+      auto visit = [&](const Pin& p) {
+        if (update(p) || op_of(p) == Ntype_op::Mux) {
+          stack.emplace_back(p, false);
+        }
+      };
+      if (op == Ntype_op::Set_mask) {
+        visit(gu::drv_at(node, 0));
+      } else {
+        visit(lo);
+        visit(hi);
+      }
+      continue;
+    }
+    auto inputs = gu::inp_sink_drivers(node);
+    bool changed = false;
+    for (auto& edge : inputs) {
+      const auto pid = edge.sink.get_port_id();
+      auto& driver = edge.driver;
+      if (op == Ntype_op::Set_mask && pid == value_pid) {
+        if (const auto range = gu::bit_range(node)) {
+          const auto match = match_fill(state, driver, range->second - range->first, trace);
+          changed |= driver != match.data;
+          driver = match.data;
+        }
+      } else if ((op == Ntype_op::Set_mask && pid == 0) || (op == Ntype_op::Mux && (pid == 1 || pid == 2))) {
+        if (driver.is_const() || gu::is_graph_input_pin(driver)) {
+          continue;
+        }
+        if (const auto it = resolved.find(driver.get_class_index()); it != resolved.end()) {
+          changed |= driver != it->second;
+          driver = it->second;
+        }
+      }
+    }
+    auto& result = resolved.at(key);
+    result = current;
+    if (changed && gu::bits_of(current) > 0) {
+      auto copy = gu::create_typed_node(graph, op);
+      carry_wiring(node, copy);
+      for (const auto& edge : inputs) {
+        copy.create_sink_pin(edge.sink.get_port_id()).connect_driver(edge.driver);
+      }
+      result = copy.create_driver_pin(0);
+      if (gu::is_unsign(current)) {
+        gu::set_ubits(result, gu::bits_of(current));
+      } else {
+        gu::set_sbits(result, gu::bits_of(current));
+      }
+    }
+  }
+  return resolved.at(data.get_class_index());
+}
+
+struct Fill_sink {
+  Node state;
+  hhds::Port_id pid;
+  int32_t bits;
+};
+
+void collect_memory_writes(const Node& memory, std::vector<Fill_sink>& sinks) {
+  const auto number = [&](std::string_view name) -> int64_t {
+    const auto p = gu::get_driver_of_sink_name(memory, name);
+    if (p.is_invalid() || !p.is_const()) {
+      return -1;
+    }
+    const auto& n = gu::const_of(p);
+    return n.is_just_i64() && !n.has_unknowns() ? n.to_just_i64() : -1;
+  };
+  const auto type = number("type");
+  const auto bits = number("bits");
+  if ((type != 0 && type != 1) || bits <= 0 || bits > INT32_MAX) {
+    return;  // A clockless array (type 2) is combinational data.
+  }
+  const auto din = Ntype::get_sink_pid(Ntype_op::Memory, "din");
+  const auto rdport = Ntype::get_sink_pid(Ntype_op::Memory, "rdport");
+  for (auto sink : memory.inp_sorted_pins()) {
+    const auto pid = sink.get_port_id();
+    if (pid % Ntype::Memory_port_stride == din) {
+      const auto read = gu::drv_at(memory, pid - din + rdport);
+      if (read.is_invalid() || read.is_known_false()) {
+        sinks.push_back({memory, pid, static_cast<int32_t>(bits)});
+      }
+    }
+  }
+  const auto update = Ntype::get_sink_pid(Ntype_op::Memory, "update");
+  if (!gu::drv_at(memory, update).is_invalid()) {
+    const auto size = number("size");
+    if (size > 0 && size <= INT32_MAX / bits) {
+      sinks.push_back({memory, update, static_cast<int32_t>(size * bits)});
+    }
+  }
+}
+
 void remove_optional(Node gate) {
   gu::setup_sink_by_name(gate, "clock_gate_optional_enable").del_sink();
   if (plain_cell(gate) && gu::get_driver_of_sink_name(gate, "en").is_invalid()) {
@@ -753,14 +1048,18 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
   if (mode == Fill_mode::Off) {
     return;
   }
-  std::vector<Node> flops;
+  std::vector<Fill_sink> sinks;
   std::vector<Node> bypass;
   std::vector<Node> split_words;
   for (auto node : graph.body().nodes()) {
-    if (gu::type_op_of(node) == Ntype_op::Flop) {
-      flops.push_back(node);
-    } else if (mode == Fill_mode::Bypass && gu::type_op_of(node) == Ntype_op::Clock_cell
-               && !gu::get_driver_of_sink_name(node, "clock_gate_optional_enable").is_invalid()) {
+    const auto op = gu::type_op_of(node);
+    if (op == Ntype_op::Flop || op == Ntype_op::Latch) {
+      if (const auto bits = gu::bits_of(node.get_driver_pin(0)); bits > 0) {
+        sinks.push_back({node, Ntype::get_sink_pid(op, "din"), bits});
+      }
+    } else if (op == Ntype_op::Memory) {
+      collect_memory_writes(node, sinks);
+    } else if (mode == Fill_mode::Bypass && op == Ntype_op::Clock_cell && !gu::get_driver_of_sink_name(node, "clock_gate_optional_enable").is_invalid()) {
       bypass.push_back(node);
     }
   }
@@ -779,131 +1078,48 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
   Builder build(graph);
   absl::flat_hash_map<std::pair<hhds::Class_index, hhds::Class_index>, Pin> shared;
   const bool trace = livehd::diag::enabled("pass.enableopt", "optional-clock");
-  for (auto flop : flops) {
-    const auto q = flop.get_driver_pin(0);
-    if (q.is_invalid() || gu::bits_of(q) <= 0) {
+  for (const auto& [state, pid, width] : sinks) {
+    const auto input = gu::drv_at(state, pid);
+    if (input.is_invalid()) {
       continue;
     }
-    const auto width = gu::bits_of(q);
-    // Pyrope may cast the fill arm, Slang the whole mux. A shorter
-    // signed value repeats its sign bit, so the high bits are coupled.
-    const auto sext_source = [width](const Node& sext) -> Pin {
-      const auto count_pin = gu::drv_at(sext, 1);
-      if (count_pin.is_invalid() || !count_pin.is_const()) {
-        return {};
-      }
-      const auto& count = gu::const_of(count_pin);
-      if (count.has_unknowns() || !count.is_just_i64() || count.to_just_i64() < width) {
-        return {};
-      }
-      return gu::drv_at(sext, 0);
-    };
-    // Compare the complete observed word. A short unsigned X run has
-    // known zeros above it and a mixed pattern may carry required bits.
-    const auto fill = [&](Pin arm) {
-      if (!arm.is_const() && !gu::is_graph_input_pin(arm) && gu::type_op_of(arm.get_master_node()) == Ntype_op::Sext) {
-        arm = sext_source(arm.get_master_node());
-      }
-      if (arm.is_invalid() || !arm.is_const()) {
-        return false;
-      }
-      const auto& c = gu::const_of(arm);
-      return c.is_numeric() && c.has_unknowns() && c.get_mask_op(0, width)->same_repr(*Dlop::unknown(width));
-    };
-    auto data = gu::get_driver_of_sink_name(flop, "din");
-    Node origin;
+    const auto op = gu::type_op_of(state);
+    const auto match = match_fill(state, input, width, trace);
+    const auto& path = match.terms;
     const auto decision = [&](std::string_view action, std::string_view reason, Pin gate = {}) {
-      auto span = gu::source_span_of(origin);
+      auto span = gu::source_span_of(match.origin);
       if (span.file.empty()) {
-        span = gu::source_span_of(flop);
+        span = gu::source_span_of(state);
+      }
+      auto name = op == Ntype_op::Memory ? gu::debug_name(state) : gu::wire_name(state.get_driver_pin(0));
+      if (op == Ntype_op::Memory) {
+        name += pid == Ntype::get_sink_pid(op, "update") ? ".update" : ".din[" + std::to_string(pid / Ntype::Memory_port_stride) + "]";
       }
       diag::outcome("pass.enableopt", "optional-clock-decision", "progress")
           .at(std::move(span))
-          .msg("module={} register={} bits={} action={} reason={} gate={}", graph.get_name(), gu::wire_name(q), width, action, reason,
+          .msg("module={} register={} bits={} action={} reason={} gate={}", graph.get_name(), name, width, action, reason,
                gate.is_invalid() ? "-" : std::to_string(gate.get_master_node().get_debug_nid()))
           .emit();
     };
-    std::vector<std::pair<Pin, bool>> path;
-    absl::flat_hash_set<hhds::Class_index> visited;
-    while (!data.is_invalid() && !data.is_const() && !gu::is_graph_input_pin(data)) {
-      const auto mux = data.get_master_node();
-      if (trace) {
-        livehd::diag::info("pass.enableopt", "optional-clock", "progress")
-            .msg("{} ({} bits) data from {} ({} bits), {} conditions", gu::debug_name(flop), width, gu::debug_name(mux), gu::bits_of(data), path.size())
-            .emit();
-      }
-      const auto op = gu::type_op_of(mux);
-      // Only bypass width adapters that preserve every observed bit.
-      if (op == Ntype_op::Get_mask || op == Ntype_op::Sext) {
-        if (op == Ntype_op::Get_mask) {
-          const auto range = gu::bit_range(mux);
-          if (!range || range->first != 0 || range->second < width) {
-            break;
-          }
-        }
-        const auto src = op == Ntype_op::Sext ? sext_source(mux) : gu::drv_at(mux, 0);
-        if (src.is_invalid() || !visited.insert(mux.get_class_index()).second) {
-          break;
-        }
-        data = src;
-        continue;
-      }
-      if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || visited.contains(mux.get_class_index())) {
-        break;
-      }
-      const auto inputs = gu::inp_sink_drivers(mux);
-      if (inputs.size() != 3) {
-        break;
-      }
-      // Slang can lower a scalar conditional write to one Hotmux arm
-      // and an explicit default. Its value and default are in reverse
-      // order from Mux. The size check above excludes multi-arm cases.
-      const auto sel = gu::drv_at(mux, 0);
-      const auto lo = gu::drv_at(mux, op == Ntype_op::Hotmux ? 2 : 1);
-      const auto hi = gu::drv_at(mux, op == Ntype_op::Hotmux ? 1 : 2);
-      if (!one_bit(sel) || lo.is_invalid() || hi.is_invalid()) {
-        break;
-      }
-      const bool x_low = fill(lo), x_high = fill(hi);
-      if (path.empty()) {
-        origin = mux;
-      }
-      if (trace) {
-        livehd::diag::info("pass.enableopt", "optional-clock", "progress")
-            .msg("{} select {} low {} high {} X-low {} X-high {}", gu::debug_name(flop), gu::debug_name(sel.get_master_node()),
-                 lo.is_const() ? std::string(gu::const_of(lo).to_pyrope()) : gu::debug_name(lo.get_master_node()),
-                 hi.is_const() ? std::string(gu::const_of(hi).to_pyrope()) : gu::debug_name(hi.get_master_node()), x_low, x_high)
-            .emit();
-      }
-      if (x_low == x_high) {
-        const auto partial = [](const Pin& p) { return p.is_const() && gu::const_of(p).is_numeric() && gu::const_of(p).has_unknowns(); };
-        if (path.empty() && (x_low || partial(lo) || partial(hi))) {
-          ++unmatched;
-          decision("unmatched", x_low ? "both-arms-unknown" : "partial-unknown");
-        }
-        break;
-      }
-      visited.insert(mux.get_class_index());
-      path.emplace_back(sel, x_low);
-      data = x_low ? hi : lo;
-    }
-    if (path.empty()) {
+    if (!match.unmatched.empty()) {
+      ++unmatched;
+      decision("unmatched", match.unmatched);
       continue;
     }
-    if (!data.is_const() && !gu::is_graph_input_pin(data) && visited.contains(data.get_master_node().get_class_index())) {
-      ++unmatched;
-      decision("unmatched", "cyclic-data");
+    const auto data = resolve_fill_lanes(graph, state, match.data, trace);
+    if (data == input) {
       continue;
     }
     // Reconnect this sink only. A shared mux may have observable users.
-    auto din = gu::setup_sink_by_name(flop, "din");
-    din.del_sink();
+    auto din = state.try_get_sink_pin(pid);
+    din.del_sink(input);
     data.connect_sink(din);
-    if (mode == Fill_mode::Bypass) {
+    if (op != Ntype_op::Flop || path.empty() || mode == Fill_mode::Bypass) {
       ++bypassed;
-      decision("bypass", "requested");
+      decision("bypass", op == Ntype_op::Memory ? "memory-write" : op == Ntype_op::Latch ? "latch" : path.empty() ? "partial-word" : "requested");
       continue;
     }
+    const auto& flop = state;
     std::string_view reason;
     const auto reg = eligible(flop, &reason);
     if (trace) {
@@ -960,7 +1176,7 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
       // below still carries its own source location.
       const auto cell = selected.get_master_node();
       gu::carry_srcid(flop, cell);
-      gu::carry_srcid(origin, cell);
+      gu::carry_srcid(match.origin, cell);
     }
     ++kept;
     groups += created;

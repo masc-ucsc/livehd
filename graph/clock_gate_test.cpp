@@ -148,6 +148,75 @@ TEST(ClockCell, InlineGateKeepsItsImmediateParentAndSamplingWindow) {
   }
 }
 
+TEST(ClockCell, FillBypassIsLocalToStorageInputs) {
+  namespace cg = livehd::clock_gate;
+  for (auto mode : {cg::Fill_mode::Off, cg::Fill_mode::Keep, cg::Fill_mode::Bypass, cg::Fill_mode::Split, cg::Fill_mode::Bits}) {
+    hhds::GraphLibrary library;
+    const auto io = library.create_io("stores");
+    io->add_input("select", 1);
+    io->set_bits("select", 1);
+    io->add_input("data", 2);
+    io->set_bits("data", 8);
+    io->add_output("observed", 3);
+    io->set_bits("observed", 8);
+    auto g = io->create_graph();
+    const auto select = g->get_input_pin("select");
+    const auto data = g->get_input_pin("data");
+    auto number = [&](int n) { return gu::create_const(*g, *Dlop::create_integer(n)); };
+    auto choice = [&](int bits) {
+      auto mux = gu::create_typed_node(*g, Ntype_op::Mux, bits);
+      mux.create_sink_pin(0).connect_driver(select);
+      mux.create_sink_pin(1).connect_driver(gu::create_const(*g, *Dlop::unknown(bits)));
+      mux.create_sink_pin(2).connect_driver(data);
+      return mux.get_driver_pin(0);
+    };
+    const auto word = choice(8);
+    word.connect_sink(g->get_output_pin("observed"));
+    const auto latch = gu::create_typed_node(*g, Ntype_op::Latch, 8);
+    word.connect_sink(gu::setup_sink_by_name(latch, "din"));
+    select.connect_sink(gu::setup_sink_by_name(latch, "enable"));
+    const auto bulk = choice(32);
+    auto memory = [&](int type) {
+      auto mem = gu::create_typed_node(*g, Ntype_op::Memory);
+      number(type).connect_sink(gu::setup_sink_by_name(mem, "type"));
+      number(8).connect_sink(gu::setup_sink_by_name(mem, "bits"));
+      number(4).connect_sink(gu::setup_sink_by_name(mem, "size"));
+      bulk.connect_sink(gu::setup_sink_by_name(mem, "update"));
+      select.connect_sink(gu::setup_sink_by_name(mem, "update_enable"));
+      for (int port = 0; port < 3; ++port) {
+        auto sink
+            = [&](std::string_view name) { return gu::setup_sink_pid(mem, Ntype::Memory_port_stride * port + Ntype::get_sink_pid(Ntype_op::Memory, name)); };
+        number(port).connect_sink(sink("addr"));
+        number(port == 1 ? Ntype::Memory_rdport_async : Ntype::Memory_rdport_write).connect_sink(sink("rdport"));
+        select.connect_sink(sink("enable"));
+        word.connect_sink(sink("din"));
+      }
+      return mem;
+    };
+    const auto async = memory(0);
+    const auto sync = memory(1);
+    const auto array = memory(2);
+    cg::translate_fills(*g, mode);
+    EXPECT_EQ(g->get_output_pin("observed").get_driver_pin(), word);
+    EXPECT_EQ(gu::get_driver_of_sink_name(latch, "din"), mode == cg::Fill_mode::Off ? word : data);
+    EXPECT_EQ(gu::get_driver_of_sink_name(latch, "enable"), select);
+    for (auto mem : {async, sync, array}) {
+      const bool bypass = mem != array && mode != cg::Fill_mode::Off;
+      EXPECT_EQ(gu::get_driver_of_sink_name(mem, "update"), bypass ? data : bulk);
+      EXPECT_EQ(gu::get_driver_of_sink_name(mem, "update_enable"), select);
+      for (int port = 0; port < 3; ++port) {
+        auto driver = [&](std::string_view name) { return gu::drv_at(mem, Ntype::Memory_port_stride * port + Ntype::get_sink_pid(Ntype_op::Memory, name)); };
+        EXPECT_EQ(driver("din"), bypass && port != 1 ? data : word);
+        EXPECT_EQ(driver("enable"), select);
+        EXPECT_EQ(gu::const_of(driver("addr")).to_just_i64(), port);
+      }
+    }
+    for (auto node : g->body().nodes()) {
+      EXPECT_NE(gu::type_op_of(node), Ntype_op::Clock_cell);
+    }
+  }
+}
+
 TEST(ClockCell, TranslateWholeWordsWithoutChangingRequiredHolds) {
   namespace cg = livehd::clock_gate;
   for (auto mode : {cg::Fill_mode::Off, cg::Fill_mode::Keep, cg::Fill_mode::Bypass, cg::Fill_mode::Split}) {
@@ -190,6 +259,9 @@ TEST(ClockCell, TranslateWholeWordsWithoutChangingRequiredHolds) {
     const auto b = state(whole);
     const auto short_word = select(gu::create_const(*g, *Dlop::unknown(7)), d);
     const auto partial = state(short_word);
+    const auto sign_choice = select(gu::create_const(*g, *Dlop::from_pyrope("0sb?")), d);
+    const auto sign_register = state(sign_choice);
+    gu::set_sbits(sign_register.get_driver_pin(0), 8);
     const auto signed_word = select(d, gu::fit_to_port(*g, x, 8, true));
     const auto payload = state(signed_word);
     gu::set_sbits(payload.get_driver_pin(0), 8);
@@ -222,6 +294,8 @@ TEST(ClockCell, TranslateWholeWordsWithoutChangingRequiredHolds) {
     EXPECT_EQ(g->get_output_pin("observed").get_driver_pin(), whole);
     EXPECT_EQ(gu::get_driver_of_sink_name(partial, "din"), short_word);
     EXPECT_EQ(gu::get_driver_of_sink_name(partial, "clock_pin"), clk);
+    EXPECT_EQ(gu::get_driver_of_sink_name(sign_register, "din"), sign_choice);
+    EXPECT_EQ(gu::get_driver_of_sink_name(sign_register, "clock_pin"), clk);
     EXPECT_EQ(gu::get_driver_of_sink_name(narrow, "din"), correlated);
     EXPECT_EQ(gu::get_driver_of_sink_name(narrow, "clock_pin"), clk);
     EXPECT_EQ(gu::get_driver_of_sink_name(cast_register, "din"), short_cast);

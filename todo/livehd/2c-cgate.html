@@ -22,6 +22,11 @@ and translate it once into a second, optional enable on LGraph’s <code>Clock_c
 on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="current">Status on 2026-12-16</h2>
+<p><a href="#fill-sinks">Optional fills on partial writes, latches
+and persistent memory writes</a> now select the known data without
+adding a clock gate. The original write controls still decide when
+each lane or memory word changes. A short signed <code>0sb?</code>
+keeps its correlated sign bits.</p>
 <p><a href="#clock-cache">Clock audits and PCRS gate trials</a> now
 discard stale placement when a timing library changes. The rejected
 ungated alternative again matches a fresh route after restoring the
@@ -2072,6 +2077,53 @@ three affected tests and reused the other available results. The new
 test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
+
+<h3 id="fill-sinks">A — Resolve a fill without gating the storage</h3>
+<p>The original X-valued specification allowed the compiler to leave
+an unknown on the data input. A second proof against an explicit load
+found counterexamples on a latch, a memory and a partial register
+write. The <a href="../../graph/clock_gate.cpp">translator</a> now
+selects the known arm at these storage inputs in each opt-in mode.
+It copies changed lanes and static mask updates locally, preserving
+the selector, shared readers, other lanes and write priority.
+The simulation cost model can select between whole words sharing a
+base. The first fix missed that shape. The low nibble read back
+as 8 when it should have been 0 on the first cycle.</p>
+<p>For a literal X covering a complete memory word, the
+<a href="../../pass/lec/encode.cpp">induction step</a> can try the
+other mux input on the reference side. The complete array after
+all writes and reset must match the implementation exactly.
+Forwarded reads, bulk updates and partial unknowns still use the
+ordinary proof path. The <a href="../../lhd/tests/optional_clock_storage.py">storage
+regression</a> checks the original and explicit loads separately,
+including independent guards and simultaneous writes.</p>
+<p>On an <code>S8</code> destination, <code>0sb?</code> can be zero
+or −1. Extending the sign before testing the mask made it look like
+eight independent unknown bits. The matcher and prover now check the
+literal before extension. A cast on <code>0b?</code> still qualifies
+when it preserves every stored bit. All 32 combinations of literal,
+signed width and mode passed. The 8-bit signed memory
+proof advanced from six cycles to full induction.</p>
+<p>Separate checks gave 47 full proofs and 23 expected counterexamples.
+These cover Pyrope and Slang inputs, including signed and unsigned
+8- and 72-bit Pyrope memories. Counterexamples exposed changes in
+address, write order, enable, data and reset. All 960 native simulation
+rows agreed across explicit loads and four opt-in modes on the three
+fixtures. See <code>repros/2c-cgate/fill_sinks/README.md</code>.</p>
+<p>The same build reproduced the <a href="#repair-matrix">24 routed
+comparisons</a> and all four <a href="#repair-rcx">Mixed SoC tracker
+repairs</a>. Each tracker’s accepted parasitics matched its delivered
+route. Across 276 routed fallback trials and 84 previews, all routed
+trials passed full proof. The default arrival bound still rejected
+the two-gate split on the fixed parent frame. In the two-corner run
+one polarity change missed all 11 affected proofs and both repeats
+reused all 11. See <code>repros/2c-cgate/fill_final/README.md</code>
+for costs, activity and replay instructions.</p>
+<p>All 11 focused targets passed. The storage test took 7.3 s
+optimized and 10.2 s in fastbuild. The full optimized
+<code>--config=all</code> run passed all 4,576 tests, with 4,343
+executed and 233 cached. Bazel reported 627.4 s including the wait
+for the focused run. See <code>repros/2c-cgate/all106.log</code>.</p>
 
 <h3 id="clock-cache">E–G — Reproducing placement after a timing edit</h3>
 <p>On the eight-bit bank, changing the fast library invalidated the

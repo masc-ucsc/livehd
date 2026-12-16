@@ -29,6 +29,22 @@ For a whole-word unknown mux arm, these modes connect the other arm
 to this flop's D pin. Other users of the mux retain their original value.
 Nested choices contribute one condition per mux. A mixed pattern or
 zero-extended short unknown is insufficient permission to gate a word.
+The check uses the literal before extension. For example, a signed
+`0sb?` in an eight-bit word can only select 0 or −1. Only `0b?`
+in this example gives eight independent choices.
+
+The same opt-in modes select the known arm for latch data, persistent
+memory writes and partial register writes. These choices never create
+a clock gate. Each memory write port keeps its address, enable and priority.
+Whole-array updates use the full array width. Clockless arrays and
+non-storage consumers keep their original expressions.
+
+For a partial write, the pass uses each declared concatenation lane or
+static mask window as the destination. It copies the affected wiring
+for this storage input and preserves feedback muxes that hold the rest
+of the word. A fill must cover the entire lane or window. For example,
+an optional low nibble cannot stop a required high-nibble write.
+The diagnostic reasons are `latch`, `memory-write` and `partial-word`.
 
 * `bypass` uses the selected data with the existing clock and write enable.
   On a saved LGraph it also removes the optional guard from existing gates,
