@@ -970,9 +970,9 @@ banks share a definition. Peak RSS is the reported high-water mark.</p>
 <p>The search stays separate from synthesis. These measurements include
 process startup and do not predict the cost of an inline recognizer.
 Arbitrary data instrumentation currently requires uniquely named calls.
-Imports must stay inside the entry directory. General Boolean logic,
-parameterized calls and computed data expressions remain outside this
-source matcher. See <code>repros/2c-cgate/hier_suggest/README.md</code>
+Imports must stay inside the entry directory. General Boolean logic
+and parameterized calls remain outside this source matcher. See the
+<a href="#computed-writes">later computed write checks</a>. See <code>repros/2c-cgate/hier_suggest/README.md</code>
 for the measurements and proof commands. The eight focused tests passed.
 <code>bazel test -c opt --config=all //...</code> passed all 4,544 tests
 in 234 s (4,165 executed). After adding the sticky flag cases to the
@@ -1402,6 +1402,32 @@ See <code>repros/2c-cgate/clock_decisions/README.md</code> and
 <code>replay.log</code>. All 14 focused tests passed. The full optimized
 regression passed all 4,547 tests in 320 s, 4,445 executed and 102 cached
 (<code>repros/2c-cgate/all43.log</code>).</p>
+
+<h3 id="computed-writes">Computed writes and independent source proofs, 2026-12-16</h3>
+<p>The <a href="../../scripts/clock_suggest.py">offline analysis</a> can preserve a
+single-line expression over inputs, state and decimal literals. Calls and control flow
+are excluded. The equal-data comparison uses the entire expression. Its activity
+estimate needs the sampled D value when D is computed.</p>
+<p>Eight cases that previously yielded no candidate now yield six proven edits and
+two rejections. Four masked writes passed all five checks. Two equal-data edits
+passed all three fixed modes. A sticky reader in the caller passed keep but
+failed bypass. For a payload updated with its old value XOR new data, bypass
+passed but keep corrupted a future valid payload. Free bypass and arbitrary data
+refuted both proposals. Neither produced a diff.</p>
+<p>For two words sharing a predicate, keep used one gate. The joint free-bypass
+proof previously exposed only one choice. It now uses split gates and checks for
+one independent choice per proposed fill. All five joint checks passed, including
+the two independent choices. See the <a href="../../lhd/tests/clock_suggest.py">source</a>
+and <a href="../../lhd/tests/clock_suggest_hierarchy.py">hierarchy</a> regressions and
+<code>repros/2c-cgate/computed_suggest/README.md</code>. The changed tests ran in
+11.0 and 9.7 s. All eight focused tests passed and the full optimized run reused
+all 4,547 passing results (<code>repros/2c-cgate/all44.log</code>).</p>
+
+<p><strong>Mini16 migration.</strong> Whole-design induction on the specialized
+graph generation proved 67 of 70 definitions against RTL with no trusted modules.
+<code>DecodeUnitComp</code>, <code>DecodeStage</code> and <code>CtrlBlock</code>
+exhausted the work budget. The generated files remain uninstalled.
+See <code>repros/2c-cgate/fill/hoist/trial4/CtrlBlock/ind1.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

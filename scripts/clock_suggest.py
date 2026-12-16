@@ -196,6 +196,7 @@ def module_code(text, definition):
 class Candidate:
     site: Site
     reg: Register
+    data: str
     guard: Register | None
     advance: tuple[str, ...]
     permit: tuple[str, ...]
@@ -211,8 +212,11 @@ class Candidate:
         return self.start, self.stop, replacement
 
     def describe(self, source, top, text, samples):
-        name, data = self.reg.name, self.reg.data[1:]
-        permit = " and ".join(self.permit) if self.guard else f"{data} != {name}"
+        name = self.reg.name
+        permit = (
+            " and ".join(self.permit) if self.guard else comparison(self.data, name)
+        )
+        din = self.reg.data[1:] if port(self.reg.data) else name + ".din"
         line = text.count("\n", 0, self.start) + 1
         span = {
             "line": line,
@@ -241,7 +245,7 @@ class Candidate:
                         active(sample, self.permit)
                         if self.guard
                         else (
-                            int(sample[self.site.signal(data)], 0)
+                            int(sample[self.site.signal(din)], 0)
                             != int(sample[self.site.signal(name)], 0)
                         )
                     )
@@ -255,6 +259,8 @@ class Candidate:
             "occurrence": ".".join((top, *self.site.path)),
             "definition": self.site.definition,
             "register": name,
+            "data_expression": self.data,
+            "data_sample": self.site.signal(din),
             "stage": 0,
             "bits": [0, self.reg.bits - 1],
             "kind": self.kind,
@@ -267,8 +273,43 @@ class Candidate:
         }
 
 
+def comparison(data, name):
+    operand = data if re.fullmatch(IDENT, data) else f"({data})"
+    return f"{operand} != {name}"
+
+
+def write_expression(code, start, reg, graph):
+    """Copy a complete single-line expression, leaving typing and evaluation to Pyrope."""
+    prefix = code[code.rfind("\n", 0, start) + 1 : start].rstrip()
+    if not reg.data or (prefix and not prefix.endswith("{")):
+        return None
+    assign = re.compile(rf"{reg.name}[ \t]*=([^}}\n]+)").match(code, start)
+    if not assign or re.compile(r"\s*[+*^&|/.#%<>=!-]").match(code, assign.end()):
+        return None
+    data = assign[1].strip()
+    # An operand must be an input, a register or a decimal literal. No
+    # calls, control flow or side effects may move into a conditional arm
+    # or execute a second time for an equal-data comparison.
+    depth = 0
+    for part in re.split(r"[+*^&|-]", data):
+        atom = re.fullmatch(rf"([ (\t]*)({IDENT}|[0-9_]+)([ )\t]*)", part)
+        if not atom:
+            return None
+        value = atom[2]
+        if not (
+            value[0].isdigit()
+            or "$" + value in graph.readers
+            or value in graph.registers
+        ):
+            return None
+        depth += atom[1].count("(") - atom[3].count(")")
+        if depth < 0:
+            return None
+    return (data, start + len(assign[0].rstrip())) if depth == 0 else None
+
+
 def candidates(text, code, graph, site, compare_data, generated):
-    """Use source spelling only to locate an unambiguous, direct input write.
+    """Use source spelling to locate a write to an elaborated register.
 
     An existing one-bit state on the same clock supplies a possible validity
     predicate. Its name is immaterial. The whole design proof checks the guess.
@@ -280,11 +321,11 @@ def candidates(text, code, graph, site, compare_data, generated):
     )
     lines = code.splitlines()
     for reg in graph.registers.values():
-        if not (reg.bits and reg.src and port(reg.clock) and port(reg.data)) or (
+        if not (reg.bits and reg.src and port(reg.clock)) or (
             reg.reset and not port(reg.reset)
         ):
             continue
-        name, data = reg.name, reg.data[1:]
+        name = reg.name
         file, _, lineno = reg.src.rpartition(":")
         if (
             not lineno.isdigit()
@@ -304,12 +345,12 @@ def candidates(text, code, graph, site, compare_data, generated):
             continue
         bound_only = ambiguous or len(writes) != 1
         start = writes[0].start()
-        assign = re.compile(rf"{name}[ \t]*=[ \t]*{data}(?=[ \t]*(?:\n|\}}|$))").match(
-            code, start
-        )
-        if not assign or text[start : assign.end()] != assign[0]:
+        expression = write_expression(code, start, reg, graph)
+        if not expression:
             continue
-        stop = assign.end()
+        data, stop = expression
+        if text[start:stop] != code[start:stop]:
+            continue
         for flag in graph.registers.values():
             if (
                 flag == reg
@@ -352,6 +393,7 @@ def candidates(text, code, graph, site, compare_data, generated):
             yield Candidate(
                 site,
                 reg,
+                data,
                 flag,
                 advance,
                 valid,
@@ -365,10 +407,11 @@ def candidates(text, code, graph, site, compare_data, generated):
         if compare_data and (not reg.enable or port(reg.enable)):
             # D == Q is a required hold. Declaring an unknown there would
             # instead authorize an observable change to Q.
-            lhs = f"if {data} != {name} {{ {name} = {data} }}"
+            lhs = f"if {comparison(data, name)} {{ {name} = {data} }}"
             yield Candidate(
                 site,
                 reg,
+                data,
                 None,
                 graph.condition(reg.enable),
                 (),
@@ -551,10 +594,16 @@ class Analysis:
                 *extra,
             )
 
-        for mode in ("off", "bypass", "keep"):
+        modes = ["off", "bypass", "keep"]
+        if len(fills) > 1:
+            # Keep may merge identical guards. Prove that implementation,
+            # then expose a separate free choice for each proposed word.
+            modes.append("split")
+        for mode in modes:
             impl, graphs = self.compile(path, mode, proposed, mode)
             sites = hierarchy(graphs, self.units, self.args.top)
-            compare(mode, self.ref, impl)
+            if mode != "split":
+                compare(mode, self.ref, impl)
             for edit in edits:
                 if sites.get(edit.site.path) != edit.site:
                     raise ValueError(f"changed occurrence {edit.site.path}")
@@ -567,7 +616,7 @@ class Analysis:
                     edit.guard
                     and mode != "off"
                     and (
-                        graph.optional(name) != (mode == "keep")
+                        graph.optional(name) != (mode in ("keep", "split"))
                         or graph.condition(reg.enable) != edit.advance
                     )
                 ):
@@ -577,10 +626,10 @@ class Analysis:
         if fills:
             compare("free", self.ref, impl, "--set", "formal.lec.free_bypass=true")
             if not any(
-                re.search(r"free_bypass:[1-9]", step)
+                re.search(rf"\bfree_bypass:{len(fills)}\b", step)
                 for step in proofs["free"]["recipe"]
             ):
-                raise ValueError("no independent clock choices")
+                raise ValueError(f"expected {len(fills)} independent clock choices")
             # 'x refinement alone does not prove safety for arbitrary new
             # data. Give each edit an independent, full-width input per tick.
             if any("lhd_draw_" in text for text in self.sources.values()):

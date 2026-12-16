@@ -203,3 +203,35 @@ for protected in (False, True):
             assert (
                 result[mode]["verdict"] == "refuted-cex" and result[mode]["witness"]
             ), result
+
+# The data expression is copied intact through a mixed guard edit. The
+# decision still depends on every caller, including the sticky reader.
+computed = {
+    **files,
+    "lib/bank.prp": leaf.replace("payload = d", "payload = (d ^ 7) & 127"),
+}
+rows, proposal, diff, _ = analyze("computed", computed, "--activity", samples)
+(row,) = rows
+assert row["status"] == "accepted" and row["data_expression"] == "(d ^ 7) & 127"
+assert row["occurrence"] == "top.stage_a.u" and row["suppressed_word_edges"] == 2
+assert (
+    "if advance { payload = if valid_in and !flush { (d ^ 7) & 127 } else { 0b? } }"
+    in diff
+)
+assert len(row["single"]) == 5 and all(p["full"] for p in row["single"].values())
+assert not analyze("computed_repeat", proposal)[2]
+unsafe = wrapper.replace(
+    "  valid = stage_a.valid\n",
+    """  reg remembered:Bool:[clock_pin=clk, reset_pin=rst] = false
+  if flush and stage_a.q != 0 {
+    remembered = true
+  }
+  valid = remembered
+""",
+)
+rows, _, diff, _ = analyze("computed_sticky", {**computed, "entry.prp": unsafe})
+(row,) = rows
+assert not diff and row["status"] == "rejected" and row["single"]["keep"]["full"]
+for mode in ("bypass", "free", "arbitrary_data"):
+    proof = row["single"][mode]
+    assert proof["verdict"] == "refuted-cex" and proof["witness"], proof

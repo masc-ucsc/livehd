@@ -185,3 +185,53 @@ assert rows[1]["joint"]["arbitrary_data"]["verdict"] == "refuted-cex"
 rows, updated, _ = run("equal", counter, "--compare-data")
 assert "if d != payload { payload = d }" in updated and "0b?" not in updated, rows
 assert run("equal_replay", updated, "--compare-data")[1] == updated
+
+# D is sampled at the register, after the computation. Comparing to a
+# primary operand instead would miscount equal writes.
+computed = counter.replace("payload = d", "payload = (d & 127) + 1")
+activity.write_text("rst,d,payload.din,payload\n1,0,1,1\n0,128,1,1\n0,5,6,5\n")
+rows, updated, _ = run(
+    "computed_equal", computed, "--compare-data", "--activity", activity
+)
+(row,) = rows
+assert row["status"] == "accepted" and row["suppressed_word_edges"] == 1
+assert (
+    row["data_sample"] == "payload.din"
+    and row["open_when"] == "((d & 127) + 1) != payload"
+)
+assert "if ((d & 127) + 1) != payload { payload = (d & 127) + 1 }" in updated
+assert "0b?" not in updated and all(p["full"] for p in row["single"].values())
+assert run("computed_equal_repeat", updated, "--compare-data")[1] == updated
+activity.write_text("rst,d,payload\n0,128,1\n")
+rows, _, _ = run("missing_din", computed, "--compare-data", "--activity", activity)
+assert rows[0]["suppressed_word_edges"] is None
+
+# The invalid value is hidden on this edge but reaches the next live
+# payload through feedback. Bypass alone would accept an unsafe edit.
+feedback = bank.replace("payload = d", "payload = payload ^ d")
+rows, updated, _ = run("computed_feedback", feedback)
+(row,) = rows
+assert updated == feedback and row["status"] == "rejected", row
+assert row["single"]["bypass"]["full"]
+for mode in ("keep", "free", "arbitrary_data"):
+    proof = row["single"][mode]
+    assert proof["verdict"] == "refuted-cex" and proof["witness"], proof
+
+# One keep gate is enough to implement these writes. The proof must also
+# cover bypassing either word independently after physical partitioning.
+words = (
+    bank.replace("d:U32,", "d:U32, e:U32,")
+    .replace(
+        "  if advance {",
+        "  reg other:U32:[clock_pin=clk, reset_pin=rst] = 0\n  if advance {",
+    )
+    .replace("payload = d", "payload = d ^ 7\n    other = e ^ 9")
+    .replace("{ payload }", "{ payload ^ other }")
+)
+rows, updated, _ = run("computed_words", words)
+assert len(rows) == 2 and updated.count("0b?") == 2, rows
+assert all(row["status"] == "accepted" for row in rows), rows
+joint = rows[1]["joint"]
+assert all(p["full"] for p in joint.values())
+assert any("free_bypass:2 " in step for step in joint["free"]["recipe"])
+assert run("computed_words_repeat", updated)[1] == updated

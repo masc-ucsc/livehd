@@ -108,16 +108,27 @@ The proof covers the whole design, including readers in other modules.
 If several occurrences share a definition, each gets its own record and
 the definition stays unchanged.
 
-For direct writes from an input, the elaborated clock, enable and reset
+For simple writes, the elaborated clock, enable and reset
 identify candidate one-bit state on the same domain. The analysis tries
 its incoming value as the write condition. In a mixed guard it keeps the
 advance condition and proposes a `0b?` arm for invalid cycles. Both
 conditions can be conjunctions of Boolean inputs including active-low
 terms, for example `valid_in and !flush`.
+
+The proposed write preserves the source expression. It can combine inputs,
+registers and decimal literals with parentheses and binary `+`, `-`, `*`,
+`&`, `|` and `^` on one line. Calls and control flow are excluded. Feedback
+can expose stale data on later cycles, even if all current outputs are
+masked. The same whole-design proofs apply to these expressions.
+
 `--compare-data` also tries a required hold on equal data. If supplied,
 `--activity FILE.csv` provides input and old register values just before
 each rising edge. Use integer values and names relative to the top as
 headers, for example `stage_a.u.advance` and `stage_a.u.flush`.
+For equal-data comparisons, supply the elaborated D value in the column
+named by `data_sample`. This is the input name for a direct connection
+or a column such as `stage_a.u.payload.din` for a computed value.
+The analysis does not evaluate Pyrope expressions in Python.
 Suppressed word edges count opportunities only on advances outside
 reset. A mixed guard may already suppress these edges. Missing required
 columns produce a null estimate. This estimate ignores mapping, gate
@@ -128,7 +139,10 @@ comparison with all earlier accepted edits. It requires unbounded
 equivalence of all outputs after reset with translation off, bypassed
 and kept. A fill also requires a proof with independent bypass choices
 and a separate comparison with an arbitrary new input word per edit on
-each edge. A state guard is an induction hint. No output is hidden.
+each edge. When several words share a guard, the kept implementation
+can share a gate. The free-bypass proof uses split gates and checks
+that the number of choices equals the number of proposed fills.
+A state guard is an induction hint. No output is hidden.
 Bounded, failed and inconclusive attempts produce no corresponding edit.
 
 The analysis handles unambiguous scalar or integer registers with simple
