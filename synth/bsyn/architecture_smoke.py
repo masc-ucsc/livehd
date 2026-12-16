@@ -40,38 +40,27 @@ product = """module m(input clk, input [5:0] a,b, output reg y);
   always @(posedge clk) y<=p[5];
 endmodule
 """
-# Alternate requests in one workdir. A cached direct seed still identifies
-# automatic products, and a timing retry cannot displace a pinned choice.
+# Alternate requests in one workdir. An automatic product of a direct seed is a
+# Dadda reduction, with no retry to time, and a pinned choice stays.
 forced = {}
 for kind in ("tdm", "csa", "tree", "array", "dadda"):
     net, trials, _ = synth("mult", product, "synth.multiplier=" + kind)
     assert not trials
     forced[kind] = net
 assert len(set(forced.values())) == len(forced)
-assert "backward cover dadda" in synth("auto_mult", product, "synth.multiplier=auto", covers=True)[2]
-assert "backward cover dadda" not in synth("pin_mult", product, "synth.multiplier=tdm", covers=True)[2]
-for mode in ([], ["synth.backsynth.generator=timing"]):
-    net, trials, _ = synth("mult", product, *mode)
-    assert len(trials) == 1 and "tdm->csa" in trials[0], trials
-    assert net == forced["csa" if " accepted " in trials[0] else "tdm"]
-off, trials, _ = synth("mult", product, "synth.backsynth.generator=off")
-assert not trials and off == forced["tdm"]
+net, trials, _ = synth("mult", product)
+assert not trials and net == forced["dadda"], trials
+assert "backward cover prefix" in synth("auto_mult", product, covers=True)[2]
+assert "backward cover dadda" not in synth("auto_mult", product, covers=True)[2]
 assert synth("mult", product, "synth.multiplier=csa")[0] == forced["csa"]
 
-# Force an actual change of winner. Check that the published graph is the
-# selected implementation, including on a warm retry, and prove it against RTL.
 small = """module m(input clk, input [2:0] a,b, output reg y);
   wire [5:0] p=a*b;
   always @(posedge clk) y<=p[2];
 endmodule
 """
-tdm = synth("small_tdm", small, "synth.multiplier=tdm")[0]
-csa = synth("small_csa", small, "synth.multiplier=csa")[0]
-assert tdm != csa
-for _ in range(2):
-    net, trials, _ = synth("small", small)
-    assert len(trials) == 1 and "tdm->csa accepted" in trials[0], trials
-    assert net == csa
+for _ in range(2):  # the warm run publishes the same graph
+    assert synth("small", small)[0] == synth("small_dadda", small, "synth.multiplier=dadda")[0]
 subprocess.run(["lhd/lhd", "pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib"], check=True)
 
 
@@ -98,9 +87,15 @@ endmodule
 """
 synth("dot", dot, "synth.multiplier=dadda")
 prove("dot")
-assert "backward cover dadda_prefix" in synth("auto_dot", dot, covers=True)[2]
-pinned = synth("pin_dot", dot, "synth.adder=brent", covers=True)[2]
-assert "backward cover dadda " in pinned and "backward cover dadda_prefix" not in pinned
+assert "backward cover prefix" in synth("auto_dot", dot, covers=True)[2]
+assert "backward cover prefix" not in synth("pin_dot", dot, "synth.adder=brent", covers=True)[2]
+# A sum in front of a product also gets the carry network with the fewest levels at a lower fanout.
+preadd = """module m(input clk, input [2:0] a,b,a2, output reg [6:0] y);
+  wire [3:0] s=a+a2;
+  always @(posedge clk) y<=s*b;
+endmodule
+"""
+assert "backward cover sklansky" in synth("auto_preadd", preadd, covers=True)[2]
 for mapper in ("abc", "usyn"):
     synth(mapper + "_dot", dot, "synth.multiplier=dadda", mapper=mapper)
     prove(mapper + "_dot")

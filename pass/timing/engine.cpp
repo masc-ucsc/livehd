@@ -4631,19 +4631,19 @@ void Engine::end_edits() {
 }
 
 void Engine::resize_cell(uint32_t cell, uint32_t type) {
-  begin_edits();
-  settle();
+  begin_group();
   const auto old = netlist_.type_of(cell);
   if (old == type) {
     return;
   }
   netlist_.retype(cell, type); // throws, unchanged, for another interface
   const auto rows = cell < case_rows_.size() ? case_rows_[cell] : ~uint64_t{0};
-  cases_dirty_ = rows != ~uint64_t{0} ||
-                 !types_.type(old).constant_outputs.empty() ||
-                 !types_.type(type).constant_outputs.empty();
+  const bool cases = rows != ~uint64_t{0} ||
+                     !types_.type(old).constant_outputs.empty() ||
+                     !types_.type(type).constant_outputs.empty();
+  cases_dirty_ = cases_dirty_ || cases;
   journal_.push_back(
-      {Undo_kind::cell_type, static_cast<uint8_t>(cases_dirty_), old, cell});
+      {Undo_kind::cell_type, static_cast<uint8_t>(cases), old, cell});
   const auto first = netlist_.first_pin(cell);
   const auto count = types_.type(type).pin_count;
   for (uint32_t local = 0; local < count; ++local) {

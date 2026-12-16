@@ -53,7 +53,7 @@ def search(delay, limit, expected, warm=False, reserve=10, preview=False):
     link = work / "clock_fallback/selected"
     prior = link.resolve()
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", f"synth.clock.fallback.pass_limit={limit}"]
-    cmd.extend(["--set", f"synth.place.iterations={84 if preview else 80}"])
+    cmd.extend(["--set", f"synth.place.iterations={90 if preview else 80}"])
     if preview:
         cmd.extend(["--set", "synth.clock.fallback.plan_first=true"])
     if reserve != 10:
@@ -103,9 +103,9 @@ def search(delay, limit, expected, warm=False, reserve=10, preview=False):
 if sys.argv[1:] == ["preview"]:
     # There is budget for only one alternative after the two forecasts
     # and the routed reference. Neither forecast identified bank 0 alone.
-    cold = search(0.432, 4, "routed_local", preview=True)
+    cold = search(0.367, 4, "routed_local", preview=True)
     assert cold["routed_local"]["hold_ps"] >= 10
-    warm = search(0.432, 4, "routed_local", preview=True, warm=True)
+    warm = search(0.367, 4, "routed_local", preview=True, warm=True)
     for mode in cold:
         assert cold[mode]["sha256"]["route/routed.def"] == warm[mode]["sha256"]["route/routed.def"]
     raise SystemExit(0)

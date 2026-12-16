@@ -148,6 +148,26 @@ TEST(ColorSynth, ChainedArithmeticIsOneWall) {
   EXPECT_NE(color_of(shared), color_of(next));
 }
 
+// A product or sum too small to be a wall belongs to the wall it feeds when nothing else reads it.
+TEST(ColorSynth, SmallArithmeticJoinsTheWallItFeeds) {
+  Net n("blend");
+  n.input("a", 4);
+  n.input("b", 4);
+  n.input("c", 4);
+  n.input("d", 16);
+  n.outputs(2);
+  const auto inner = n.add(n.in("a"), n.in("c"), 5);
+  const auto product = n.op2(Ntype_op::Mult, 9, inner, n.in("b"));
+  const auto other = n.op2(Ntype_op::Mult, 8, n.in("a"), n.in("b"));
+  const auto sum = n.add(n.add(product, other, 16), n.in("d"), 16);
+  n.out(sum);
+  n.out(n.xor2(other, n.in("c"), 8));
+  n.color();
+  EXPECT_EQ(color_of(product), color_of(sum));
+  EXPECT_EQ(color_of(inner), color_of(product)) << "read by a product that is not a wall, but inside one";
+  EXPECT_NE(color_of(other), color_of(sum)) << "read by other logic as well";
+}
+
 // A shift by `index * 8` picks a byte: a mux, colored with the logic around it. A shift by a free amount is a barrel.
 TEST(ColorSynth, BarrelIsAWallAndWordSelectIsNot) {
   Net n("shift");

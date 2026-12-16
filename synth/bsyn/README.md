@@ -32,7 +32,7 @@ choice at `auto` to let each flow choose, or pin a family for a comparison.
 | Option | Explicit implementations | Direct BSYN automatic policy |
 | --- | --- | --- |
 | `synth.adder` | `rca`, `cska`, `cla`, `prefix`, `brent`, `sklansky` | Same as USYN. Start with Brent–Kung for sums from 8 bits with a delay budget (16 otherwise), comparisons from 8 bits and product carries. Use ripple below the thresholds. Try prefix on a timing miss. |
-| `synth.multiplier` | `array`, `tree`, `csa`, `tdm`, `dadda` | Start with TDM. Native covers can try Dadda. The BSYN generator can try CSA on a critical product. |
+| `synth.multiplier` | `array`, `tree`, `csa`, `tdm`, `dadda` | Direct seeds start with Dadda. The `native` and `usyn` seeds start with TDM: their covers can try Dadda, and the generator can try CSA on a critical product. |
 | `synth.barrel` | `log`, `reverse` | Start with log and offer reverse for variable shifts. |
 | `synth.memory` | `flops`, `macro`, `sram`, `sram_fit` | Shared preprocessing uses port eligibility, size and placement mode. Set `synth.memory.max_bits` for the threshold. |
 
@@ -134,7 +134,7 @@ search alone selects the direct balanced seed.
 | --- | --- |
 | `seed` | `native` keeps the ordinary USYN + native cover and its configured peephole pass. `usyn` imports USYN logic with peepholes off. `raw`, `balanced`, `clean`, `no_mux`, `no_resub` use the direct blast and select the amount of XAG cleanup. |
 | `virtual_buffers` | Data trees stay virtual through synthesis by default. Placement builds them, or the end of a synthesis-only run. Set `false` for the ordinary fanout flow. |
-| `generator` | BSYN defaults to `timing`, trying one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. |
+| `generator` | BSYN defaults to `timing`: with `seed=native` or `seed=usyn`, try one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. A direct seed has no such trial. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
@@ -391,10 +391,7 @@ settings when building the blast. The following recipes change the direct seed.
 | Cover | Change |
 | --- | --- |
 | `clean` | `seed=clean` (SAT sweep, per-chain mux balance, resubstitution). Offered for `balanced` only. |
-| `flat` | One flattened region. |
-| `dadda` | Try parallel partial-product reduction on unpinned multiplications with two variable operands, including several products in one color. |
-| `dadda_prefix` | Also try a prefix carry network when a product feeds a sum and the adder is automatic. |
-| `dadda_sklansky` | Also try a Sklansky carry network when a sum feeds a product and the adder is automatic. |
+| `sklansky` | Try a Sklansky carry network when a sum feeds a product and the adder is automatic. |
 | `prefix` | Try prefix for an automatic carry network when a sum, comparison or product is present. Shared chains follow it (Kogge-Stone). |
 | `reverse` | Reverse the stage order of automatic variable shifts. |
 
@@ -425,10 +422,17 @@ slower.
 
 ## Timing-driven multiplier selection
 
-The Dadda covers above are available to both native USYN and BSYN.
-They run only when the primary mapping misses timing and cover search
-is enabled. Each is a whole-design trial. The adder choice in a combined
-trial applies across unpinned operators. BSYN still prices wire growth and
+A direct seed lowers every unpinned product with Dadda. TDM compresses the
+earliest signals of a column first, so on equal arrivals the last compressor of
+each column waits for the latest carry of the one before it: the matrix is
+shallow at each bit and ripples from bit to bit. On the BOOM `PipelinedMulUnit`
+in ASAP7 (2026-12-16) Dadda met timing by 47 ps where TDM missed by more
+than 1 ns, and by 102 ps after the CSA retry, at 7% less area.
+
+The `native` and `usyn` seeds start from TDM and try Dadda as a cover
+(`dadda`, `dadda_prefix`, `dadda_sklansky`) when the primary mapping misses
+timing. Each is a whole-design trial. The adder choice in a combined trial
+applies across unpinned operators. BSYN still prices wire growth and
 checks endpoint floors. See the [ASAP7 datapath comparison](datapath_asap7.md).
 
 Dadda reduces the partial-product matrix in parallel stages. It uses the
@@ -440,8 +444,8 @@ signed or narrowed results and source policies retain the product boundary.
 
 ### Single-product CSA retry
 
-BSYN enables this trial for every seed with fast timing, an SDC and no
-feedback DEF. Leave `synth.multiplier=auto`. An explicit `tdm`, `dadda`, `csa`, `array` or
+BSYN enables this trial for `seed=native` and `seed=usyn` with fast timing, an
+SDC and no feedback DEF. Leave `synth.multiplier=auto`. An explicit `tdm`, `dadda`, `csa`, `array` or
 `tree` remains pinned. Set `--set synth.backsynth.generator=off` to
 disable the trial. For a single controlled comparison use
 `--set synth.covers=false`.

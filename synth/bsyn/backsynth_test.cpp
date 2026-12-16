@@ -294,6 +294,62 @@ TEST(Backsynth, CoversRetainOriginalWireScaleThroughPublication) {
   EXPECT_THROW(optimize(*big, "top", in, *cells, f.seeds, opts), std::runtime_error);
 }
 
+// Unnamed state is called by its node id, which another cover of the same design gives to something else.
+TEST(Backsynth, UnnamedStateKeepsItsEndpointAcrossCovers) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), R"lib(
+    cell(DFF) {
+      area : 4;
+      pin(CLK) { direction : input; capacitance : 1; clock : true; }
+      pin(D) { direction : input; capacitance : 1;
+        timing() { related_pin : "CLK"; timing_type : setup_rising;
+          rise_constraint(scalar) { values("1"); } fall_constraint(scalar) { values("1"); } }
+      }
+      pin(Q) { direction : output; function : "IQ";
+        timing() { related_pin : "CLK"; timing_type : rising_edge;
+          cell_rise(scalar) { values("2"); } cell_fall(scalar) { values("2"); }
+          rise_transition(scalar) { values("1"); } fall_transition(scalar) { values("1"); } }
+      }
+      ff(IQ, IQN) { clocked_on : "CLK"; next_state : "D"; }
+    })lib");
+  const auto endpoints = [&](std::vector<std::string> names) {
+    Fixture f(static_cast<unsigned>(names.size()), text);
+    f.inputs.sdc_text = "create_clock -name a -period 40 [get_ports a]\nset_output_delay -clock a 0 [all_outputs]\n";
+    auto master = f.library.create_io("DFF");
+    master->add_input("CLK", 1);
+    master->add_input("D", 2);
+    master->add_output("Q", 3);
+    for (const auto* port : {"CLK", "D", "Q"}) {
+      master->set_bits(port, 1);
+    }
+    for (size_t i = 0; i < names.size(); ++i) {
+      auto node = gu::create_typed_node(*f.top, Ntype_op::Sub);
+      node.set_subnode(master);
+      node.attr(hhds::attrs::name).set(names[i]);
+      f.top->get_input_pin("a").connect_sink(node.create_sink_pin("CLK"));
+      f.top->get_input_pin("b").connect_sink(node.create_sink_pin("D"));
+      auto q = node.create_driver_pin("Q");
+      gu::set_ubits(q, 1);
+      q.connect_sink(f.top->get_output_pin("y" + std::to_string(i)));
+    }
+    Options opts;
+    opts.rounds = 0;
+    Stats counts;
+    Timer timer(*f.top, f.inputs, f.cells, opts, counts);
+    std::vector<std::string> found;
+    for (const auto& [name, e] : timer.initial.endpoints) {
+      if (!name.starts_with("port:")) {
+        found.push_back(name);
+      }
+    }
+    std::ranges::sort(found);
+    return found;
+  };
+  const auto base = endpoints({"latch_31", "u.flop_7", "u.flop_12", "count_3"});
+  EXPECT_EQ(base, (std::vector<std::string>{"count_3:D", "latch#0:D", "u.flop#0:D", "u.flop#1:D"}));
+  EXPECT_EQ(endpoints({"latch_40", "u.flop_9", "u.flop_100", "count_3"}), base);
+}
+
 TEST(Backsynth, RepairOnlyTheBlockedCoverThatCanStillWin) {
   auto text = fold_library();
   text.insert(text.rfind('}'), tmap::test::timed_cell("INVslow", 1, 1, {"A"}, {100}, 1, "!A"));

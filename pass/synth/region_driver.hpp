@@ -9,6 +9,7 @@
 // parallel lanes under memory admission, and it runs the ware trials.
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -76,6 +77,8 @@ public:
   // digests each region first and clones the previously mapped netlist on a
   // hit instead of running the backend. nullptr = every region maps normally.
   void set_incr(Region_cache* c) { incr_ = c; }
+  // With more than one cache: which of them a region reads and writes. Called with the graph lock held.
+  void set_incr_of(std::function<Region_cache*(const std::string&)> f) { incr_of_ = std::move(f); }
   // Whether incremental caching is active -- the partitioner uses this to decide
   // whether to build each region's pre-body (the cache's compare artifact).
   [[nodiscard]] bool incremental() const { return incr_ != nullptr; }
@@ -194,6 +197,7 @@ private:
   bool dff_preset_ = false;
   hhds::GraphLibrary* outlib_ = nullptr;  // where blackbox cell defs are declared
   Region_cache* incr_ = nullptr;          // optional region cache
+  std::function<Region_cache*(const std::string&)> incr_of_;
   std::vector<Region_qor> qor_;
   uint32_t next_region_id_ = 1;  // report-only key stamped on mapped region graphs
   Region_opts_map region_opts_cli_;

@@ -2,8 +2,10 @@
 #include "backtiming.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <format>
+#include <map>
 #include <stdexcept>
 
 #include "node_util.hpp"
@@ -248,9 +250,44 @@ void Timer::each_endpoint(const std::function<void(uint32_t, const std::string&)
   for (const auto& p : nl.ports()) {
     ports.emplace(p.cell, p.name);
   }
-  for (const auto pin : const_cast<fast::Synth_timing&>(timing).engine().endpoint_pins()) {
+  const auto pins = const_cast<fast::Synth_timing&>(timing).engine().endpoint_pins();
+  // The default name of unnamed state is its type and node id (`latch_31624`), and that id moves when a cover adds or
+  // drops other nodes. Its rank among such names on the same path does not: use that, so covers compare like with like.
+  std::map<std::string, std::map<std::pair<uint64_t, uint32_t>, std::string*>> minted;  // path and type -> by id
+  std::map<uint32_t, std::string> renamed;
+  for (const auto pin : pins) {
     const auto c = nl.cell_of(pin);
-    visit(pin, b.cell_node[c].is_valid() ? std::format("{}:{}", b.name(c), nl.pin_type(pin).name) : std::format("port:{}", ports.at(c)));
+    if (!b.cell_node[c].is_valid() || renamed.contains(c)) {
+      continue;
+    }
+    const std::string_view name = b.name(c);
+    const auto digits = name.find_last_not_of("0123456789") + 1;
+    const auto start = name.find_last_of("./") + 1;
+    if (digits == name.size() || digits <= start + 1 || name[digits - 1] != '_') {
+      continue;
+    }
+    const auto type = name.substr(start, digits - 1 - start);
+    uint64_t id = 0;
+    const bool state = type == Ntype::get_name(Ntype_op::Flop) || type == Ntype::get_name(Ntype_op::Latch) || type == Ntype::get_name(Ntype_op::Fflop)
+                       || type == Ntype::get_name(Ntype_op::Memory);
+    if (state && std::from_chars(name.data() + digits, name.data() + name.size(), id).ec == std::errc{}) {
+      minted[std::string(name.substr(0, digits - 1))].emplace(std::pair{id, c}, &renamed[c]);
+    }
+  }
+  for (const auto& [base, members] : minted) {
+    size_t rank = 0;
+    for (const auto& [id, name] : members) {
+      *name = std::format("{}#{}", base, rank++);
+    }
+  }
+  for (const auto pin : pins) {
+    const auto c = nl.cell_of(pin);
+    if (!b.cell_node[c].is_valid()) {
+      visit(pin, std::format("port:{}", ports.at(c)));
+      continue;
+    }
+    const auto at = renamed.find(c);
+    visit(pin, std::format("{}:{}", at == renamed.end() ? std::string(b.name(c)) : at->second, nl.pin_type(pin).name));
   }
 }
 
@@ -504,7 +541,6 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::follow_up(const synth::Con
 std::shared_ptr<synth::Cone_plan> Cover_search::failing_cones(Library& library, float worst, const synth::Cone_plan& available, bool cleanup,
                                                               const synth::Cone_plan& applied) {
   auto plan = std::make_shared<synth::Cone_plan>();
-  plan->csa_region = available.csa_region;
   plan->cache_directory = available.cache_directory;
   const auto& binding = timer.timing.bound();
   const auto& nl = *binding.netlist;
@@ -536,15 +572,15 @@ std::shared_ptr<synth::Cone_plan> Cover_search::failing_cones(Library& library, 
         continue;
       }
       const auto& choice = at->second;
-      if (const auto done = applied.regions.find(at->first); done != applied.regions.end()
-                                                             && std::tie(done->second.prefix, done->second.dadda, done->second.reverse, done->second.clean)
-                                                                    == std::tie(choice.prefix, choice.dadda, choice.reverse, choice.clean)) {
+      if (const auto done = applied.regions.find(at->first);
+          done != applied.regions.end()
+          && std::tie(done->second.prefix, done->second.reverse, done->second.clean) == std::tie(choice.prefix, choice.reverse, choice.clean)) {
         continue;
       }
       attributed |= slack <= worst + eps;
       if (cleanup) {
         plan->regions.try_emplace(at->first, synth::Cone_choice{.clean = true});
-      } else if (choice.clean || choice.prefix || choice.dadda || choice.reverse) {
+      } else if (choice.clean || choice.prefix || choice.reverse) {
         plan->regions.insert(*at);
       }
     }
@@ -616,21 +652,10 @@ Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& avai
   }
   for (const auto& [name, c] : trials.critical->regions) {
     trials.prefix += c.prefix;
-    trials.dadda += c.dadda;
     trials.reverse += c.reverse;
     trials.clean += c.clean;
   }
-  // A carry tree can offset a faster partial-product reduction. If the
-  // joint change loses, isolate just that reduction with the original carry.
-  if (trials.dadda && (trials.prefix || trials.reverse || trials.clean)) {
-    auto reduction = std::make_shared<synth::Cone_plan>(*trials.critical);
-    std::erase_if(reduction->regions, [](const auto& entry) { return !entry.second.dadda; });
-    for (auto& [name, choice] : reduction->regions) {
-      choice = {.dadda = true, .late = std::move(choice.late)};
-    }
-    trials.alternate = std::move(reduction);
-    trials.alternate_name = "cones_dadda";
-  } else if (balanced && (trials.clean || (trials.reverse && trials.prefix))) {
+  if (balanced && (trials.clean || (trials.reverse && trials.prefix))) {
     // In mixed control logic, try cleanup on failing paths with the
     // original arithmetic networks before abandoning the search.
     auto cleanup = critical_cones(available, true);

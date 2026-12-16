@@ -12,7 +12,8 @@
 //      multiplier or divider from about 12 x 12 bits, and a barrel shifter are
 //      each one color. A wall takes the wiring that gives it meaning: the slices
 //      of its output and the packing only it reads. Arithmetic that feeds only
-//      other arithmetic (a multiply into its accumulate) stays with it. A shift
+//      other arithmetic (a multiply into its accumulate) stays with it, also when
+//      it is too small to be a wall itself. A shift
 //      by `index * scale + bias` picks a word: it is a mux, not a barrel.
 //   2. CONES. The logic between walls splits into maximal fanout-free cones: a
 //      node whose every reader is in one cone belongs to that cone. A register
@@ -35,7 +36,7 @@
 //      latch, other clock logic with its registers when one color has them all, and
 //      the rest of it is one color.
 //
-//   6. SMALL COLORS. A color of less than about 32 gates is not worth a mapper run.
+//   6. SMALL COLORS. A color of less than about 512 gates is not worth a mapper run.
 //      It joins the color it exchanges the most bits with, through a register or
 //      not, and what has no such neighbor becomes one color. The walls and the
 //      clock and reset colors stay as they are, whatever their size.
@@ -56,7 +57,7 @@ namespace livehd::color {
 struct Synth_rules {
   uint32_t adder_bits = 12;       // a wider Sum is a wall
   uint64_t operator_size = 1024;  // Mult/Div/shift: predicted size of a wall (a 12 x 12 multiplier)
-  uint64_t small_size = 32;       // a color of a smaller predicted size joins a neighbor; 0: never
+  uint64_t small_size = 512;      // a color of a smaller predicted size joins a neighbor; 0: never
   uint32_t shift_stages = 4;      // a shift by fewer select bits is a mux, not a barrel
 };
 

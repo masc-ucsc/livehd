@@ -1097,7 +1097,8 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   }
   auto& jobs = livehd::Job_manager::global();
   // A concurrent BSYN cover owns a slot through fanout repair and sizing.
-  auto shared_slot = var.cover_refusal && jobs.owns_slot() ? livehd::Job_slot{} : jobs.acquire(livehd::Job_class::usyn_region, job_units);
+  const bool in_group = jobs.owns_slot();  // one of several covers mapped at once: the group already fills lhd.jobs
+  auto shared_slot = var.cover_refusal && in_group ? livehd::Job_slot{} : jobs.acquire(livehd::Job_class::usyn_region, job_units);
   // Explicit whole-design flattening is a single-module output contract.
   // Optional shared-cone partition hints must not recreate module boundaries.
   if (livehd::partition::flatten_is_single_module(top.get(), options.design.flatten)) {
@@ -1393,13 +1394,13 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     }
     mapping.seed_arithmetic.block_size = d.adder_block;
     mapping.seed_sum_min_width = d.prefix_sum_min_width;
-    mapping.collect_products = d.collect_products && d.auto_multiplier;
     mapping.seed_regions = d.region_opts;
     mapping.cone_plan = var.cone_plan;
     mapping.preparation = var.preparation;
     mapping.seed_unroll = d.unroll_carry;
     mapping.seed_specialize = d.specialize;
     mapping.seed_boundary_bits = d.boundary_bits;
+    mapping.threads = in_group ? 1 : std::max(1u, jobs.ceiling());
     mapping.admission = [&](std::string_view) { return work.admission(); };
     auto result = livehd::synth::technology_map(options.tmap, top, mapping);
     if (!result.design) {
@@ -1409,24 +1410,6 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       }
       livehd::diag::err("pass.usyn", "backseed-refused", "unsupported").msg("direct XAG mapping failed: {}", result.reason).emit();
       return;
-    }
-    if (var.choose_multiplier && !result.design->automatic_products.empty() && !livehd::diag::sink().has_halting_errors()) {
-      livehd::synth::Tmap_result trial;
-      const auto retry = [&](const std::string& region) -> hhds::GraphLibrary* {
-        if (region.empty() || trial.design || !work.admission()) {
-          return nullptr;
-        }
-        auto alternate = mapping;
-        alternate.csa_region = region;
-        if (!alternate.cache_directory.empty()) {
-          alternate.cache_directory = (fs::path(alternate.cache_directory) / "multiplier").string();
-        }
-        trial = livehd::synth::technology_map(options.tmap, top, alternate);
-        return trial.design ? &trial.design->library : nullptr;
-      };
-      if (var.choose_multiplier(result.design->library, result.design->automatic_products, retry) && trial.design) {
-        result = std::move(trial);
-      }
     }
     record_cover(result.design.get());
     var.backsynth_seeds = result.design->backsynth_seeds;

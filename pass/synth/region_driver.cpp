@@ -14,7 +14,10 @@
 #include <cstdlib>
 #include <exception>
 #include <format>
+#include <functional>
+#include <numeric>
 #include <print>
+#include <ranges>
 #include <thread>
 
 #include "debug_env.hpp"
@@ -711,8 +714,8 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
     }
     if (opts_.source_multiplier && !opts_.auto_multiplier && synth_attr::get(p, "multiplier") == "auto") {
       opts_.inherited_multiplier = opts_.multiplier;
-      // Direct XAG seeds start an automatic product from TDM, as at the top.
-      opts_.multiplier = opts_.sum_min_width ? arith::Mult_kind::tdm : arith::Mult_kind::array;
+      // Direct XAG seeds start an automatic product from Dadda, as at the top.
+      opts_.multiplier = opts_.sum_min_width ? arith::Mult_kind::dadda : arith::Mult_kind::array;
       opts_.auto_multiplier = true;
     }
     if (opts_.source_barrel && !opts_.auto_barrel && synth_attr::get(p, "barrel") == "auto") {
@@ -873,6 +876,10 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
     lanes[i].driver = parallel_drivers_[i].get();
   }
   std::vector<std::optional<Region_qor>> results(regions.size());
+  // Start the large regions first: one launched last would leave the other lanes idle until the batch ends.
+  std::vector<size_t> order_of(regions.size());
+  std::iota(order_of.begin(), order_of.end(), size_t{0});
+  std::ranges::stable_sort(order_of, std::greater{}, [&](size_t job) { return projections[job]; });
   std::exception_ptr failure;
   size_t next = 0;
   unsigned active = 0;
@@ -947,11 +954,11 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
           continue;
         }
         const uint64_t actual = cost::process_footprint_bytes();
-        const auto projection = projections[next];
+        const auto projection = projections[order_of[next]];
         if (!admit_abc_worker(parallel_stats_.memory_limit, actual, baseline, reserved, projection)) {
           ++parallel_stats_.memory_waits;
           if (active == 0) {
-            map_serially(next++);
+            map_serially(order_of[next++]);
             launched = true;
           }
           break;
@@ -963,6 +970,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
           worker->outlib_ = outlib_;
           worker->flat_ = flat_;
           worker->incr_ = incr_;
+          worker->incr_of_ = incr_of_;
           worker->region_opts_cli_ = region_opts_cli_;
           worker->graph_region_opts_ = graph_region_opts_;
           worker->design_state_bits_ = design_state_bits_;
@@ -989,14 +997,14 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         if (!admit_abc_worker(parallel_stats_.memory_limit, cost::process_footprint_bytes(), baseline, reserved, projection)) {
           ++parallel_stats_.memory_waits;
           if (active == 0) {
-            map_serially(next++);
+            map_serially(order_of[next++]);
             launched = true;
           }
           break;
         }
         // Nothing is committed until the thread actually starts: a failed
         // pthread_create must not leave a phantom reservation behind.
-        lane.job = next;
+        lane.job = order_of[next];
         lane.projection = projection;
         lane.driver->next_region_id_ = first_id + static_cast<uint32_t>(lane.job);
         lane.result.start([&, worker = lane.driver, job = lane.job] {
@@ -1184,6 +1192,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     parallel_stats_.limit = synthesis_thread_limit(opts_.threads, std::thread::hardware_concurrency());
     parallel_stats_.memory_limit = parallel_memory_limit();
   }
+  if (incr_of_) {
+    incr_ = incr_of_(rb.module_name);
+  }
   const auto backend_scope = backend_->region_scope();  // whatever the backend enters, it leaves
   // A refusal already happened: work() will make it fatal once the backend is
   // torn down, so translating the remaining regions can only burn time and
@@ -1324,13 +1335,6 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     if (opts_.configure_region) {
       opts_.configure_region(rb, opts_);
     }
-  }
-  // Resolve and record eligible products even on a hit in the region cache.
-  // Operators map with the logic of their color. Inline products are
-  // eligible unless the region or source pins them.
-  if (opts_.select_csa && opts_.auto_multiplier && opts_.ware && opts_.multiplier == arith::Mult_kind::tdm
-      && automatic_product(rb) && opts_.select_csa(rb.module_name)) {
-    opts_.multiplier = arith::Mult_kind::csa;
   }
   report_stamp.fanout = opts_.region_fanout;
   if (!ware_trial_) {

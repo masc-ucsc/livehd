@@ -21,11 +21,11 @@ def run(*args):
     return proc.stdout
 
 
-def design(name, expression):
+def design(name, expression, other="a2<<b2[3:0]"):
     rtl = root / (name + ".v")
     rtl.write_text(f"""module m(input clk, input [19:0] a,b, input [7:0] a1,b1, input [15:0] a2,b2,
                   output reg [19:0] y, output reg [7:0] z, output reg [15:0] w);
-      always @(posedge clk) begin y<={expression}; z<=a1+b1; w<=a2<<b2[3:0]; end
+      always @(posedge clk) begin y<={expression}; z<=a1+b1; w<={other}; end
     endmodule
     """)
     return rtl
@@ -48,7 +48,7 @@ def synth(rtl, mode="auto", *opts, rounds=0):
 
 add = design("add", "a+b")
 log, cold, net = synth(add)
-assert re.search(r"critical cones: 1/\d+ regions, 1 prefix, 0 dadda, 0 reverse", log), log
+assert re.search(r"critical cones: 1/\d+ regions, 1 prefix, 0 reverse", log), log
 assert "cones kept" in log and cold["misses"] == 1 and cold["hits"] > 0, (cold, log)
 assert re.search(r"sizing scope: [1-9]\d* reused", log), log
 log, warm, again = synth(add)
@@ -64,10 +64,21 @@ assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
 original = sdc.read_text()
 sdc.write_text(original + "set_input_delay -clock clk 2 [get_ports {a2* b2*}]\n")
 log, _, shifted = synth(add)
-assert "0 prefix, 0 dadda, 1 reverse" in log and shifted != net, log
+# The shift shares its color with the small adder next to it.
+assert "1 prefix, 1 reverse" in log and shifted != net, log
 sdc.write_text(original)
 log, _, _ = synth(add)
-assert "1 prefix, 0 dadda, 0 reverse" in log, log
+assert "1 prefix, 0 reverse" in log, log
+
+# Each round of cones keeps its own regions and sizes: an unchanged rerun repeats every one of them.
+rounds = design("rounds", "a+b+a1", "a2+b2+b1")
+sdc.write_text(original + "set_input_delay -clock clk 0.1 [get_ports {a2* b2*}]\n")
+covers = []
+for _ in range(2):
+    log, warm, net = synth(rounds, "auto", "synth.ware.direct=false")
+    covers.append((re.search("covers: .*cones_round2 kept.*", log)[0], net))
+assert warm["misses"] == 0 and covers[0] == covers[1], covers
+sdc.write_text(original)
 
 log, _, _ = synth(add, "full")
 assert "critical cones:" not in log and "backward cover reverse" in log
@@ -76,15 +87,13 @@ assert "0 prefix" in log and "0 reverse" in log, log
 
 mac = design("mac", "a[7:0]*b[7:0]+a")
 log, _, _ = synth(mac)
-assert "1 dadda" in log and "backward cover cones_dadda " in log and "cones_dadda kept" in log, log
-log, _, _ = synth(mac, "auto", "synth.multiplier=tdm")
-assert "0 dadda" in log and "cones_dadda" not in log, log
+assert "1 prefix" in log and "backward cover cones " in log, log
 
 # An edit of the critical color changes its name, its choice and its arrivals. The journal is the design's: the other
 # colors keep their edits and slacks, and only the edited one is searched again.
 journal = root / "edit-auto/usyn_cache/backsynth"
 scopes = []
-for expression in ("a+b", "a+(b^20'h5)"):
+for expression in ("a+b+{b[9:0],a[19:10]}", "a+b+{b[8:0],a[19:9]}"):
     log, _, _ = synth(design("edit", expression), rounds=1)
     assert "1 prefix" in log and "cones kept" in log, log
     bsyn = json.loads((root / "edit-auto/r.json").read_text())["qor"]["bsyn"]

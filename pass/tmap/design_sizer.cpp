@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -763,6 +764,40 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     session.evaluate();
   }
 
+  // What decides a refused cell: the slew, load and order of its inputs and its
+  // own load. A later sweep asks again only once one of them moved; a shift of
+  // the whole path in front of the cell changes none.
+  const auto surroundings = [&](const fast::Engine &engine, uint32_t c) {
+    std::vector<float> seen{static_cast<float>(netlist.type_of(c))};
+    const auto pins = types.type(netlist.type_of(c)).pin_count;
+    float latest = -std::numeric_limits<float>::infinity();
+    for (const bool first : {true, false}) {
+      for (uint32_t local = 0; local < pins; ++local) {
+        const auto pin = netlist.pin(c, local);
+        const auto net = netlist.net_of(pin);
+        if (first) {
+          for (unsigned t = 0; t < 2 && !netlist.is_driver(pin); ++t) {
+            latest = std::max(latest, engine.arrival(pin, kCorner, t));
+          }
+          continue;
+        }
+        seen.push_back(net == kNone ? 0.f : engine.net_load_ff(net, kCorner));
+        for (unsigned t = 0; t < 2 && !netlist.is_driver(pin); ++t) {
+          seen.push_back(engine.slew(pin, kCorner, t));
+          seen.push_back(engine.arrival(pin, kCorner, t) - latest);
+        }
+      }
+    }
+    return seen;
+  };
+  const auto alike = [](const std::vector<float> &a,
+                        const std::vector<float> &b) {
+    return std::ranges::equal(a, b, [](float x, float y) {
+      return x == y || std::abs(x - y) <= 0.1f + 0.01f * std::abs(x);
+    });
+  };
+  std::vector<std::vector<float>> refusal(groups.size());
+
   // ---- Delay: the selected cells on a violating path.
   for (uint32_t sweep = 0; sweep < options.delay_sweeps && !stats.stopped;
        ++sweep) {
@@ -824,6 +859,11 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         }
       }
       const auto current = netlist.type_of(groups[group].front());
+      auto around = surroundings(engine, cell);
+      if (alike(refusal[group], around)) {
+        continue;
+      }
+      refusal[group] = std::move(around); // until a move below is kept
       // A move is kept when it gains total negative slack without losing worst
       // slack, or the reverse, and puts no pin of the cell over an electrical
       // limit.
@@ -873,6 +913,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
               tns = t;
               wns = w;
               ++moved;
+              refusal[group].clear();
             } else {
               engine.rollback(mark);
             }
@@ -909,6 +950,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
             wns = w;
             met_slack = raw;
             ++moved;
+            refusal[group].clear();
             if (up.twin != kNone) {
               // The cell computes another function of its pins now: no pin pair
               // or size of the old one applies.
@@ -966,6 +1008,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         tns = engine.tns();
         wns = worst();
         ++moved;
+        refusal[group].clear();
       }
     }
     // The next sweep selects again around the new worst path; it is worth its
@@ -996,10 +1039,26 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     ++stats.sweeps;
     // Sinks first: a smaller sink is less load for the cells before it.
     std::vector<uint32_t> position(netlist.pins(), 0);
+    std::vector<uint32_t> level(netlist.pins(), 0); // cells in front of a pin
     {
       uint32_t at = 0;
       for (const auto pin : netlist.order()) {
         position[pin] = at++;
+        if (!netlist.is_driver(pin)) {
+          const auto net = netlist.net_of(pin);
+          if (net != kNone && netlist.driver_of(net) != kNone) {
+            level[pin] = level[netlist.driver_of(net)];
+          }
+          continue;
+        }
+        const auto cell = netlist.cell_of(pin);
+        for (const auto &arc :
+             types.arcs_into(netlist.type_of(cell), netlist.local_of(pin))) {
+          if (arc.kind == fast::Arc_kind::combinational) {
+            level[pin] =
+                std::max(level[pin], level[netlist.pin(cell, arc.from)] + 1);
+          }
+        }
       }
     }
     std::vector<uint32_t> order;
@@ -1020,49 +1079,127 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         order.push_back(group);
       }
     }
+    const auto level_of = [&](uint32_t group) {
+      uint32_t deepest = 0;
+      for (const auto c : groups[group]) {
+        for (uint32_t local = 0;
+             local < types.type(netlist.type_of(c)).pin_count; ++local) {
+          deepest = std::max(deepest, level[netlist.pin(c, local)]);
+        }
+      }
+      return deepest;
+    };
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
-      return position[netlist.first_pin(groups[a].front())] >
-             position[netlist.first_pin(groups[b].front())];
+      const auto x = level_of(a), y = level_of(b);
+      return x != y ? x > y
+                    : position[netlist.first_pin(groups[a].front())] >
+                          position[netlist.first_pin(groups[b].front())];
     });
     uint32_t moved = 0;
     float base = engine.tns_below(guard);
-    for (const auto group : order) {
-      if (!admitted()) {
-        break;
+    // Cells at one logic level share no path, so the estimate that clears each
+    // of them clears them together: they shrink as one edit the timer judges
+    // once. Only a refused edit is split, down to the cell that does not fit.
+    struct Shrink {
+      uint32_t group = 0;
+      unsigned limits = 0;
+      std::vector<uint32_t> sizes; // the smallest last
+    };
+    const auto shrink = [&](auto &self, std::span<Shrink> cells_of) -> void {
+      std::vector<Shrink> batch;
+      for (auto &cell : cells_of) {
+        batch.push_back(std::move(cell));
       }
-      engine.accept_edits();
-      const auto current = netlist.type_of(groups[group].front());
-      const auto limits = electrical(engine, group);
-      unsigned tries = 0;
-      for (const auto &size : ladders[ladder_of[current]]) {
-        if (size.type == current || size.area >= types.type(current).area ||
-            tries == kTries) {
-          break;
-        }
-        // The slack the estimate leaves every occurrence must clear the guard
-        // before the timer is asked.
-        bool clears = true;
-        for (const auto c : groups[group]) {
-          const auto slower =
-              arrival_as(engine, c, size.type) - arrival_as(engine, c, current);
-          clears = clears && slack_of(engine, c) - slower > guard;
-        }
-        if (!clears) {
-          continue;
-        }
-        ++tries;
+      while (!batch.empty() && admitted()) {
+        engine.accept_edits();
         const auto mark = engine.mark();
-        if (!attempt(engine, group, current, size.type)) {
+        const auto refuse = [&](const std::vector<bool> &bad) {
+          for (size_t k = 0; k < batch.size(); ++k) {
+            if (bad[k]) {
+              batch[k].sizes.pop_back();
+            }
+          }
+          std::erase_if(batch,
+                        [](const Shrink &cell) { return cell.sizes.empty(); });
+        };
+        std::vector<bool> bad(batch.size());
+        bool any = false;
+        engine.group_edits(true);
+        for (size_t k = 0; k < batch.size(); ++k) {
+          const auto from = netlist.type_of(groups[batch[k].group].front());
+          const auto to = batch[k].sizes.back();
+          bad[k] = refused.contains({from, to});
+          if (!bad[k]) {
+            try {
+              resize(engine, batch[k].group, to);
+            } catch (const std::exception &) {
+              refused.emplace(from, to);
+              bad[k] = true;
+            }
+          }
+          any = any || bad[k];
+        }
+        engine.group_edits(false);
+        if (any) {
+          engine.rollback(mark);
+          refuse(bad);
           continue;
         }
+        ++stats.trials;
         const float below = engine.tns_below(guard);
-        if (below >= base - kTie && electrical(engine, group) <= limits) {
+        for (size_t k = 0; k < batch.size(); ++k) {
+          bad[k] = electrical(engine, batch[k].group) > batch[k].limits;
+          any = any || bad[k];
+        }
+        if (!any && below >= base - kTie) {
           base = below;
-          ++moved;
-          break;
+          moved += static_cast<uint32_t>(batch.size());
+          return;
         }
         engine.rollback(mark);
+        if (any) {
+          refuse(bad);
+        } else if (batch.size() == 1) {
+          refuse({true});
+        } else {
+          const auto half = batch.size() / 2;
+          self(self, std::span{batch}.first(half));
+          self(self, std::span{batch}.subspan(half));
+          return;
+        }
       }
+    };
+    for (size_t at = 0; at < order.size() && !stats.stopped;) {
+      std::vector<Shrink> batch;
+      const auto depth = level_of(order[at]);
+      for (; at < order.size() && level_of(order[at]) == depth; ++at) {
+        const auto group = order[at];
+        const auto current = netlist.type_of(groups[group].front());
+        Shrink cell{group, electrical(engine, group), {}};
+        for (const auto &size : ladders[ladder_of[current]]) {
+          if (size.type == current ||
+              size.area >= types.type(current).area ||
+              cell.sizes.size() == kTries) {
+            break;
+          }
+          // The slack the estimate leaves every occurrence must clear the guard
+          // before the timer is asked.
+          bool clears = true;
+          for (const auto c : groups[group]) {
+            const auto slower = arrival_as(engine, c, size.type) -
+                                arrival_as(engine, c, current);
+            clears = clears && slack_of(engine, c) - slower > guard;
+          }
+          if (clears) {
+            cell.sizes.push_back(size.type);
+          }
+        }
+        if (!cell.sizes.empty()) {
+          std::ranges::reverse(cell.sizes);
+          batch.push_back(std::move(cell));
+        }
+      }
+      shrink(shrink, batch);
     }
     // Then the buffers outside the window whose loads fit on the net in front
     // of them.

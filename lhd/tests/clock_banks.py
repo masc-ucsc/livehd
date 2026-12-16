@@ -53,8 +53,8 @@ def search(bits, optional, late=1, fraction=0.20):
         "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
-        "synth.place.iterations=80",
-        "synth.place.grid.density=8",
+        "synth.place.iterations=100",
+        "synth.place.grid.density=7",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.dr.hold_max_area_frac=0.80",
         f"synth.clock.tree.skew_period_fraction={fraction}",

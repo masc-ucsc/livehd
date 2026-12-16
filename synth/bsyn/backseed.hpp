@@ -58,14 +58,14 @@ namespace livehd::synth {
 // A region definition can occur on several paths. Its policy must be shared by
 // all of them. Names come from the partition, never from a cell-name prefix.
 struct Cone_choice {
-  bool prefix = false, dadda = false, reverse = false, clean = false;
+  bool prefix = false, reverse = false, clean = false;
   // Region input bit -> arrival in inverter delays, for the late ones. Whole units: a small change upstream does not
   // remap the region.
   std::map<std::string, uint32_t, std::less<>> late;
 };
 struct Cone_plan {
   std::map<std::string, Cone_choice, std::less<>> regions;
-  std::string csa_region, cache_directory;
+  std::string cache_directory;
   bool register_file = false;
 };
 // One collection per candidate hierarchy. No process-global state or

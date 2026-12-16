@@ -9,7 +9,8 @@ region keeps its cached result. The partition has no options.
 1. **Walls.** Each memory, stateful instance, adder over 12 bits, multiplier or
    divider from about 12 x 12 bits, and barrel shifter is its own color. A wall
    takes its wiring along: the slices of its output and the packing only it
-   reads. Arithmetic that feeds only other arithmetic stays with it. A shift by
+   reads. Arithmetic that feeds only other arithmetic stays with it, also when it
+   is too small to be a wall itself. A shift by
    `index * scale + bias` picks a word, so it is a mux and not a barrel.
 2. **Cones.** The rest splits into maximal fanout-free cones. A register goes
    with the cone of its data input. The output of a multi-bit mux ends a cone;
@@ -30,7 +31,7 @@ region keeps its cached result. The partition has no options.
    cell for both, and other clock logic stays with its registers when one color has
    them all. The rest of the clock logic is one color.
 
-6. **Small colors.** A color of less than about 32 gates is not worth a mapper
+6. **Small colors.** A color of less than about 512 gates is not worth a mapper
    run. It joins the color it exchanges the most bits with, also across a
    register, and what has no such neighbor becomes one color. Walls (memory,
    adder, multiplier, shifter) and the clock and reset colors never join.
@@ -54,6 +55,10 @@ Liberty RAMs are recognized by their `memory()` group. `lhd synth` supplies
 instantiates RAM cells.
 
 A source group (`synth.color`) is one color as written.
+
+A module instantiated more than once is mapped once and kept when it holds at
+least `pass.color.reuse_min_ge` (64) gates, together with the modules it
+instantiates.
 
 ## Placement colors after synthesis
 

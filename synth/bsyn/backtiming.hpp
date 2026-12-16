@@ -117,7 +117,7 @@ public:
     std::shared_ptr<const synth::Cone_plan> critical, alternate;
     std::string alternate_name;
     bool cleanup_first = false;
-    unsigned prefix = 0, dadda = 0, reverse = 0, clean = 0;
+    unsigned prefix = 0, reverse = 0, clean = 0;
   };
   Cone_trials cone_trials(const synth::Cone_plan& available, bool balanced);
   // Two baseline calls plus one trial, a spacing control and publication.

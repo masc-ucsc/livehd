@@ -212,19 +212,20 @@ grep -q '"kind":"sta"' "$W/cfw/synth/timing.json" || fail "Concat-lane width-bou
 # 4b. negative control: with explicit hier=false a WRAPPER top -- one that only
 #     instantiates region modules, which are not Liberty cells -- must fail
 #     (never silent garbage). A single-region def is emitted directly with no
-#     wrapper, so this needs a design whose coloring has several regions.
-run pass color synth --top "$TOP" lg:"$W/lg" --workdir "$W/wsplit"
-run pass abc --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_split" --set synth.liberty="$LIB" --workdir "$W/wa_split"
+#     wrapper, so this needs a design whose coloring has several regions: the one a wide
+#     adder splits.
+run pass color synth --top "$XTOP" lg:"$W/xlg" --workdir "$W/wsplit"
+run pass abc --top "$XTOP" lg:"$W/xlg" --emit-dir lg:"$W/net_split" --set synth.liberty="$LIB" --workdir "$W/wa_split"
 
 # 4b. --stats keeps the whole-design critical path above and adds exactly one
 # structured row per mapped color. The cold ABC run rebuilt every row, and the
 # pretty renderer prints those same rows one per physical line.
-"$LHD" pass opentimer --top "$TOP" lg:"$W/net_split" "$LIB" --workdir "$W/wstats_cold" \
+"$LHD" pass opentimer --top "$XTOP" lg:"$W/net_split" "$LIB" --workdir "$W/wstats_cold" \
     --stats -q --result-json "$W/rstats_cold.json" 2>"$W/ot_stats_cold.err" \
     || fail "cold opentimer stats -> $(cat "$W/rstats_cold.json" 2>/dev/null)"
 cold_colors=$(grep -o '"resynth":1' "$W/rstats_cold.json" | wc -l | tr -d ' ')
 [ "$cold_colors" -ge 2 ] || fail "opentimer JSON did not report every split color: $(cat "$W/rstats_cold.json")"
-"$LHD" pass opentimer --top "$TOP" lg:"$W/net_split" "$LIB" --workdir "$W/wstats_pretty" \
+"$LHD" pass opentimer --top "$XTOP" lg:"$W/net_split" "$LIB" --workdir "$W/wstats_pretty" \
     --stats --diag-fmt pretty -q >"$W/ot_stats.pretty" 2>"$W/ot_stats_pretty.err" \
     || fail "pretty opentimer stats failed"
 [ "$(grep -c '^  sta\[stats\]:' "$W/ot_stats.pretty")" = "$cold_colors" ] \
@@ -234,9 +235,9 @@ cold_colors=$(grep -o '"resynth":1' "$W/rstats_cold.json" | wc -l | tr -d ' ')
 
 # Rebuild the same colored input through the same ABC workdir: every color is a
 # cache hit, but OpenTimer must still report every one and carry resynth=0.
-run pass abc --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_split_hit" --set synth.liberty="$LIB" \
+run pass abc --top "$XTOP" lg:"$W/xlg" --emit-dir lg:"$W/net_split_hit" --set synth.liberty="$LIB" \
     --workdir "$W/wa_split" --stats
-"$LHD" pass opentimer --top "$TOP" lg:"$W/net_split_hit" "$LIB" --workdir "$W/wstats_hit" \
+"$LHD" pass opentimer --top "$XTOP" lg:"$W/net_split_hit" "$LIB" --workdir "$W/wstats_hit" \
     --stats -q --result-json "$W/rstats_hit.json" 2>"$W/ot_stats_hit.err" \
     || fail "incremental opentimer stats -> $(cat "$W/rstats_hit.json" 2>/dev/null)"
 [ "$(grep -o '"resynth":0' "$W/rstats_hit.json" | wc -l | tr -d ' ')" = "$cold_colors" ] \
@@ -244,7 +245,7 @@ run pass abc --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_split_hit" --set synt
 [ "$(grep -o '"resynth":1' "$W/rstats_hit.json" | wc -l | tr -d ' ')" = 0 ] \
   || fail "incremental opentimer incorrectly marked a cache-hit color resynth=1"
 
-if "$LHD" pass opentimer --set pass.opentimer.hier=false --top "$TOP" lg:"$W/net_split" "$LIB" --workdir "$W/wn" -q --result-json "$W/rn.json" 2>/dev/null; then
+if "$LHD" pass opentimer --set pass.opentimer.hier=false --top "$XTOP" lg:"$W/net_split" "$LIB" --workdir "$W/wn" -q --result-json "$W/rn.json" 2>/dev/null; then
   fail "opentimer hier=false on a wrapper (non-Liberty region Subs) passed; expected failure"
 fi
 

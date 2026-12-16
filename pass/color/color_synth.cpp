@@ -424,14 +424,17 @@ void Partition::group_walls() {
     }
   }
 
-  // Packing that only one wall reads.
+  // Packing, and arithmetic too small to be a wall, that only one wall reads. The mapper builds an 8 x 8 product inside
+  // the sum it feeds; on its own it needs a carry chain of its own. Readers come first, so a chain of them joins too.
   for (uint32_t i = n; i-- > 0;) {
-    if (wall_[i] != kNone || !is_wiring(i) || out_[i].empty()) {
+    const bool soft_arith = kind_[i] == Kind::soft && (op_[i] == Ntype_op::Sum || op_[i] == Ntype_op::Mult);
+    if (wall_[i] != kNone || !(soft_arith || is_wiring(i)) || out_[i].empty()) {
       continue;
     }
     uint32_t only = kNone;
     for (const auto r : out_[i]) {
-      const auto w = wall_[r] == kNone || kind_[wall_[r]] == Kind::box ? kNone : find(group, wall_[r]);
+      const auto k = wall_[r] == kNone ? Kind::box : kind_[wall_[r]];
+      const auto w = k == Kind::box || (soft_arith && k != Kind::arith) ? kNone : find(group, wall_[r]);
       if (w == kNone || (only != kNone && only != w)) {
         only = kNone;
         break;

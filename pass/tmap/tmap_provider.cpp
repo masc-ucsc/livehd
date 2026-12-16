@@ -8,7 +8,10 @@
 #include <filesystem>
 #include <format>
 #include <limits>
+#include <mutex>
+#include <ranges>
 
+#include "absl/container/flat_hash_map.h"
 #include "color_boundary.hpp"
 #include "cone_map.hpp"
 #include "design_prepare.hpp"
@@ -56,12 +59,8 @@ synth::Cone_choice available_choices(const partition::Region_body& rb, const syn
       continue;
     }
     choices.prefix |= o.auto_adder && automatic("adder");
-    if (op == Ntype_op::Mult && o.auto_multiplier && automatic("multiplier")) {
-      const auto pins = n.inp_sorted_pins();
-      choices.dadda |= pins.size() == 2 && std::ranges::none_of(pins, [](auto p) { return p.get_driver_pin().is_const(); });
-    }
   }
-  choices.clean = balanced && !choices.prefix && !choices.dadda && !choices.reverse;
+  choices.clean = balanced && !choices.prefix && !choices.reverse;
   return choices;
 }
 
@@ -130,8 +129,17 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   Backend_options options;
   options.library = request.library;
   options.delay = request.delay_ps > 0 ? std::format("{}", std::max(1.0, request.delay_ps)) : "";
+  // A feedback run hands its choice credits from region to region, in partition order.
+  const unsigned threads = request.feedback || request.choices.limit || request.prove_seed ? 1 : std::max(1u, request.threads);
+  std::mutex admission_mutex;
   options.admission = request.admission;
-  options.threads = 1;
+  if (request.admission && threads > 1) {
+    options.admission = [&](std::string_view stage) {
+      const std::lock_guard guard(admission_mutex);
+      return request.admission(stage);
+    };
+  }
+  options.threads = threads;
   options.ware_trials = false;
   options.memory_fold = *memory_mode;
   options.memory_max_bits = request.memory_max_bits;
@@ -160,20 +168,13 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.backsynth_prefix = request.seed_prefix;
   options.prove_seed = request.prove_seed;
   const auto* plan = request.cone_plan.get();
-  const auto& csa_region = plan ? plan->csa_region : request.csa_region;
   if (request.seed_state) {
     const auto& arith = request.seed_arithmetic;
     options.auto_adder = !arith.adder;
     options.adder = arith.adder.value_or(options.adder);
     options.auto_multiplier = !arith.multiplier;
-    options.multiplier = arith.multiplier.value_or(synth::arith::Mult_kind::tdm);
+    options.multiplier = arith.multiplier.value_or(synth::arith::Mult_kind::dadda);
     options.sum_min_width = request.seed_sum_min_width;
-    if ((request.collect_products || !csa_region.empty()) && options.auto_multiplier) {
-      options.select_csa = [&](const std::string& name) {
-        output->automatic_products.push_back(name);
-        return name == csa_region;
-      };
-    }
     options.auto_barrel = !arith.reverse_barrel;
     options.reverse_barrel = arith.reverse_barrel.value_or(options.reverse_barrel);
     options.block_size = arith.block_size.value_or(options.block_size);
@@ -203,7 +204,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       options.backsynth_seeds->recipe += "|chains=prefix";
     }
     if (request.seed_state) {
-      options.backsynth_seeds->recipe += std::format("|carry={}|csa={}", request.seed_sum_min_width, csa_region);
+      options.backsynth_seeds->recipe += std::format("|carry={}", request.seed_sum_min_width);
       options.backsynth_seeds->recipe += std::format("|arith={}/{}/{}/{}", options.auto_adder ? -1 : static_cast<int>(options.adder),
                                                      options.auto_multiplier ? -1 : static_cast<int>(options.multiplier),
                                                      options.auto_barrel ? -1 : static_cast<int>(options.reverse_barrel), options.block_size);
@@ -220,7 +221,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   // Store the mapped body BEFORE any backward edits. The region driver
   // validates its binding evidence before stitching the body into a new
   // hierarchy. A missing or corrupt binding remaps just this region.
-  const auto& cache_directory = plan ? plan->cache_directory : request.cache_directory;
+  // A plan that names no cache uses the caller's. One over a borrowed cache keeps its changed regions apart.
+  const bool borrowed = plan && !plan->cache_directory.empty();
+  const auto& cache_directory = borrowed ? plan->cache_directory : request.cache_directory;
   output->cache_enabled = !cache_directory.empty();
   if (output->cache_enabled) {
     if (auto seeds = options.backsynth_seeds) {
@@ -243,7 +246,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     if (cache->refused()) {
       return {Tmap_status::refused, {}, "caller refused mapping cache admission"};
     }
-    if (plan && !request.cache_directory.empty()) {
+    if (borrowed && !request.cache_directory.empty()) {
       changed = std::make_unique<synth::Tmap_cache>(request.cache_directory + "/bsyn", salt, livehd::cost::configured_budget_bytes(), request.admission);
       output->cache_invalid += changed->invalid();
       if (changed->refused()) {
@@ -254,7 +257,6 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   if (auto seeds = options.backsynth_seeds; seeds && request.seed_state) {
     seeds->available.cache_directory = cache_directory;
     seeds->available.register_file = register_file;
-    seeds->available.csa_region = csa_region;
     // Keep the original cache salt above. Only a changed region gets a
     // different recipe, and this speculative view never replaces the baseline.
     options.configure_region = [&, seeds](const partition::Region_body& rb, synth::Driver_options& o) {
@@ -271,10 +273,6 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
         o.auto_adder = false;
         o.adder = synth::arith::Adder_kind::prefix;
       }
-      if (choice.dadda && o.auto_multiplier) {
-        o.auto_multiplier = false;
-        o.multiplier = synth::arith::Mult_kind::dadda;
-      }
       if (choice.reverse && o.auto_barrel) {
         o.auto_barrel = false;
         o.reverse_barrel = true;
@@ -284,7 +282,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       // Only this region's recipe. The choices are not part of the design's journal key (seeds->recipe): they follow
       // the critical path, and one changed color would drop the edits and slacks of every other. Replay compares the
       // structure of each edited region instead.
-      o.region_hook_recipe += std::format("|cone={}/{}/{}/{}", choice.prefix, choice.dadda, choice.reverse, choice.clean);
+      o.region_hook_recipe += std::format("|cone={}/{}/{}", choice.prefix, choice.reverse, choice.clean);
       for (const auto& [name, units] : choice.late) {
         o.region_hook_recipe += std::format("|late={}:{}", name, units);
       }
@@ -296,35 +294,42 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   mapper.set_incr(cache ? cache->regions() : nullptr);
   mapper.set_region_opts(request.seed_regions);
   mapper.prepare_region_opts(prepared->resolve_graphs);
+  if (borrowed && cache) {
+    // The baseline is a read-only source, only the modified definitions own a trial cache.
+    mapper.set_incr_of([&](const std::string& module) {
+      auto* view = plan->regions.contains(module) ? changed.get() : cache.get();
+      return view ? view->regions() : nullptr;
+    });
+  }
   bool failed = false;
   bool refused = false;
-  const auto build = [&](const partition::Region_body& rb) {
-    if (failed) {
-      return;
+  const auto build_all = [&](std::span<const partition::Region_body> regions) {
+    std::vector<partition::Region_body> left;
+    left.reserve(regions.size());
+    for (const auto& rb : regions) {
+      if (failed) {
+        return;
+      }
+      if (options.admission && !options.admission("region")) {
+        failed = refused = true;
+        return;
+      }
+      if (!generator || !generator->build(rb, generated)) {
+        left.push_back(rb);
+      }
     }
-    if (request.admission && !request.admission("region")) {
-      failed = refused = true;
-      return;
-    }
-    if (generator && generator->build(rb, generated)) {
-      return;
-    }
-    if (plan && cache) {
-      // Direct mapping has one synchronous region driver. The baseline is a
-      // read-only source, only the modified definitions own a trial cache.
-      auto* view = plan->regions.contains(rb.module_name) ? changed.get() : cache.get();
-      mapper.set_incr(view ? view->regions() : nullptr);
-    }
-    mapper.map_region(rb);
+    mapper.map_regions(left);
     failed = mapper.admission_refusal() || diag::sink().has_halting_errors();
   };
+  const auto build = [&](const partition::Region_body& rb) { build_all(std::span<const partition::Region_body>(&rb, 1)); };
   std::function<void(hhds::Graph*)> prepare_src;
   if (request.seed_state && request.seed_boundary_bits) {
     prepare_src = [](hhds::Graph* source) { (void)synth::trim_color_boundaries(source); };
   }
   const bool partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs, &output->library, top->get_name(), false, build,
                                                                request.seed_state ? request.seed_flatten : partition::Flatten_mode::off, mapper.incremental(),
-                                                               {}, 1, prepared->loops.preserved_defs, prepare_src);
+                                                               threads > 1 ? partition::Body_batch_builder{build_all} : partition::Body_batch_builder{},
+                                                               64 * size_t{threads}, prepared->loops.preserved_defs, prepare_src);
   mapper.stop();
   if (refused) {
     return {Tmap_status::refused, {}, "caller refused technology-mapping region"};
@@ -349,7 +354,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   output->regions.insert(output->regions.end(), generated.begin(), generated.end());
   output->delay_ps
       = request.delay_ps > 0 && std::all_of(output->regions.begin(), output->regions.end(), [](const auto& row) { return row.delay <= 0 || row.delay_ps; });
-  if (auto* writable = plan ? changed.get() : cache.get()) {
+  if (auto* writable = borrowed ? changed.get() : cache.get()) {
     output->cache_store_failed = !writable->save();
     if (writable->refused()) {
       return {Tmap_status::refused, {}, "caller refused mapping cache publication"};

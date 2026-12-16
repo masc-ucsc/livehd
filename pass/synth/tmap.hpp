@@ -37,6 +37,7 @@ struct Ware_environment {
 struct Tmap_options {
   Ware_environment ware_env;
   std::string library;
+  unsigned threads = 1;         // regions mapped at once; the result does not depend on it
   uint32_t sharing_fanout = 0;  // experimental; zero keeps unrestricted mapping
   double delay_ps = 0;          // zero: no timing target
   // Physical-only mapping knobs, with pass.abc's meanings and defaults. They
@@ -88,8 +89,6 @@ struct Tmap_options {
   // to the driver that actually blasts the design, leaving auto choices open.
   Region_opts seed_arithmetic;
   int seed_sum_min_width = 16;
-  bool collect_products = false;
-  std::string csa_region;
   Region_opts_map seed_regions;
   partition::Flatten_mode seed_flatten{};
   bool seed_unroll = false, seed_specialize = true;
@@ -122,7 +121,6 @@ struct Tmap_options {
 };
 
 struct Mapped_design {
-  std::vector<std::string> automatic_products;
   std::shared_ptr<Backsynth_seeds> backsynth_seeds;
   hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> top;

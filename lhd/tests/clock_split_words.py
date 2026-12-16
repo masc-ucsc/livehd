@@ -32,7 +32,6 @@ settings = [
     "synth.covers=false",
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.iterations=80",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
     "synth.backsynth.replay=off",
@@ -48,9 +47,11 @@ def run(label, after, *args, limit=8, rtl=source):
     # arrivals, a 2 ps routing variation can move both alternatives across
     # the hold threshold. Use the same stricter reserve for every arm.
     wide = label in ("flat", "both")
-    # On this grid the bypass misses the preview hold reserve but
-    # passes it after routed repair. Keep the grid fixed across budgets.
-    args = (*args, "--set", f"synth.place.grid.density={6 if label == 'plan' else 8}")
+    # Placements at which the intended choice holds with a margin, and at their
+    # neighbors too. On the plan grid the bypass misses the preview hold reserve
+    # but passes it after routed repair.
+    density, iterations = (12, 60) if label == "plan" else (6, 110) if wide else (8, 80)
+    args = (*args, "--set", f"synth.place.grid.density={density}", "--set", f"synth.place.iterations={iterations}")
     sdc.write_text(constraints.replace("D0_DELAY", "0.56" if wide else "0.55"))
     if wide:
         args = (*args, "--set", "synth.clock.fallback.hold_ps=12")
