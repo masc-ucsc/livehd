@@ -229,7 +229,15 @@ can take different choices. Flattening can also expose common enables
 across modules and change the clock activity of both banks. Replicated
 loop instances, opaque cells, memories, latches and authored gates are
 outside this hierarchical trial.
-Other registers may have independent enables. The split supports up
+
+On the same supported hierarchies, `--set synth.clock.data_input=valid0`
+can move a late term to D without selecting parent bits. For two calls
+binding `valid_in` to different inputs, the trial follows the call bound
+to `valid0`. The banks can share an earlier clock predicate and keep both
+required holds on D. The fallback report lists the routed loads in
+`late_loads` and rejects a move if the input still reaches a gate.
+
+For `parent_bits`, other registers may have independent enables. The split supports up
 to 1024 bits and requires a known constant initialization when present.
 The direct option builds the candidate. The `clock_sources` array in the
 preview or synthesis QoR identifies each factored bit by its original

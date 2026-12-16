@@ -6,6 +6,7 @@ import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -240,20 +241,9 @@ flags = options + [
     "synth.route=true",
 ]
 all_bits = {f"{bank}.payload[{bit}]" for bank in ("left", "right") for bit in range(8)}
-for bank, hit in [("left", False), ("left", True), ("right", False), ("right", True)]:
-    restored = [f"{bank}.payload[0]", f"{bank}.payload[3]"]
-    settings = flags + ["synth.clock.parent_bits=" + ",".join(restored)]
-    result = execute("synth", "synth", banks, "--stats", "--emit-dir", "lg:net", *[v for opt in settings for v in ("--set", opt)])
-    qor = result["qor"]
-    assert qor["place"]["incremental"]["hit"] == hit
-    rows = qor["clock_sources"]
-    assert len(rows) == 16 and len({r["node"] for r in rows}) == 1
-    assert {r["definition"] for r in rows} == {"banks.bank"}
-    assert {r["scope"] for r in rows} == {"left.", "right."}
-    assert all(r["stage"] == 0 and r["register"] == r["scope"] + "payload" for r in rows)
-    assert {f"{r['register']}[{r['bit']}]" for r in rows} == all_bits
-    assert {f"{r['register']}[{r['bit']}]" for r in rows if r["restored"]} == set(restored)
-    check_branches(pair / "synth/synth", restored, all_bits)
+
+
+def prove_pair():
     verdict = execute(
         "prove",
         "lec",
@@ -268,3 +258,36 @@ for bank, hit in [("left", False), ("left", True), ("right", False), ("right", T
     )
     assert verdict["lec"]["verdict"] == "proven-full" and not verdict["lec"]["bounded"]
     assert "trusted:0" in verdict["recipe"][-1]
+
+
+for bank, hit in [("left", False), ("left", True), ("right", False), ("right", True)]:
+    restored = [f"{bank}.payload[0]", f"{bank}.payload[3]"]
+    settings = flags + ["synth.clock.parent_bits=" + ",".join(restored)]
+    result = execute("synth", "synth", banks, "--stats", "--emit-dir", "lg:net", *[v for opt in settings for v in ("--set", opt)])
+    qor = result["qor"]
+    assert qor["place"]["incremental"]["hit"] == hit
+    rows = qor["clock_sources"]
+    assert len(rows) == 16 and len({r["node"] for r in rows}) == 1
+    assert {r["definition"] for r in rows} == {"banks.bank"}
+    assert {r["scope"] for r in rows} == {"left.", "right."}
+    assert all(r["stage"] == 0 and r["register"] == r["scope"] + "payload" for r in rows)
+    assert {f"{r['register']}[{r['bit']}]" for r in rows} == all_bits
+    assert {f"{r['register']}[{r['bit']}]" for r in rows if r["restored"]} == set(restored)
+    check_branches(pair / "synth/synth", restored, all_bits)
+    prove_pair()
+
+# A late input belongs to one instance even when both children call the
+# same definition. Check its physical loads after exchanging the late port.
+for port, bank, hit in [("valid0", "left", False), ("valid0", "left", True), ("valid1", "right", False)]:
+    settings = flags + ["synth.clock.data_input=" + port]
+    result = execute("synth", "synth", banks, "--stats", "--emit-dir", "lg:net", *[v for opt in settings for v in ("--set", opt)])
+    qor = result["qor"]
+    assert qor["place"]["incremental"]["hit"] == hit
+    work = pair / "synth/synth"
+    shutil.copy2(work / "place/pcrs_clock.json", work)
+    trial = {"late": port}
+    audit_bank(work, qor, trial, allow_copies=True)
+    assert set(trial["late_loads"]) == {f"{bank}.payload[{bit}]:D" for bit in range(8)}
+    assert set(trial["source_bits"]) == all_bits
+    assert all(not row["restored"] for row in trial["source_bits"].values())
+    prove_pair()

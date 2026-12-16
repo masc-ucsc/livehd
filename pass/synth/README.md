@@ -34,7 +34,8 @@ gates and registers behind them are left alone.
 Each trial keeps the original alive and records the common and residual
 terms, selected clock and enable, and a link from each bit to its source
 row and stage and its new Q node and bit. These indices are local to the source and its fresh copy.
-For `synth.clock.parent_bits` on hierarchical designs, `capture_hierarchy`
+For `synth.clock.parent_bits` or a one-level `synth.clock.data_input` trial
+on hierarchical designs, `capture_hierarchy`
 builds a private flat transition and records the originating definition,
 scope and node from the partitioner's clone map. The trial retains no
 handles into the caller's graph. It requires unique named flop occurrences.
@@ -152,11 +153,14 @@ lost-hold counterexample.
    conjunct driven combinationally by this input on D. For example, in
    `advance and (force_in or !valid_in)`, the entire parenthesized term
    stays on D. Only `advance` and the reset override control the clock.
-   The traversal stays inside the selected top, stops at state and instance
-   boundaries and charges each edge to the preparation budget. With no
-   independent factor the register stays on its parent clock.
-   The default is empty. Use `-d clock-data-input` for
-   the bit count. This option does not bypass an explicit gate or infer that
+   With one inference level and a library ICG, a hierarchy of named flop
+   banks can use the private occurrence copy described above. The search
+   follows the selected top pin through its actual port bindings and stops
+   at state. Other shapes use the ordinary per-definition traversal, which
+   stops at instance boundaries and charges each edge to the preparation
+   budget. With no independent factor the register stays on its parent clock.
+   The default is empty. Inspect `clock_sources` for factored bits on the
+   private copy or use `-d clock-data-input` for the per-definition bit count. This option does not bypass an explicit gate or infer that
    any required update is optional.
 
 2. **Modules.** `ware_module.cpp` extracts width-specialized arithmetic

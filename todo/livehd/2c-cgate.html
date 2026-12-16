@@ -1290,7 +1290,8 @@ original for all six cases below. Slack values are in ps.</p>
 </table>
 <p>All 22 cold routes passed independent DEF readback, full sequential proof with no trust
 and a check of all outputs and clock openings. The search rejected the shorter predicate
-because the input did not move across the child boundary to data. Explicit
+because the input did not move across the child boundary to data. See the
+<a href="#child-input">subsequent fix and comparison</a>. Explicit
 <code>compile.flatten=true</code> in a separate trial reached all 12 data pins and improved
 setup to 236.08 and 313.99 ps. The 17-bit alternatives still failed setup.
 The current correspondence requires unique state names and one stage. General region
@@ -1298,6 +1299,42 @@ correspondence and independent optional choices per sink of a merged gate remain
 All 11 focused tests passed. The full optimized regression passed all 4,546 tests in 326 s,
 4,188 executed. See <code>repros/2c-cgate/instance_bits/README.md</code> and
 <code>repros/2c-cgate/all39.log</code>.</p>
+
+<h3 id="child-input">F and G — Following a late input through a child port, 2026-12-16</h3>
+<p>The opt-in <code>synth.clock.data_input</code> trial now follows the top input through
+each call of a named flop bank under the same restrictions as the
+<a href="#instance-bits">parent-clock trial</a>. The private copy exposes a shared
+advance or reset predicate. The two validity inputs keep their separate holds on D.
+The <a href="../../lhd/tests/clock_parent_bits.py">regression</a> swaps the late input,
+checks physical cache invalidation and traces the selected port to exactly eight D pins
+on the requested occurrence. Full sequential proofs cover both choices.</p>
+<p>The following choices supersede the prior 2.5 ns comparison. The 2.45 ns input
+reached only the left bank’s D pins in all six short trials. Both searches had a limit
+of eight passes per case. The table gives setup and hold in ps after detailed routing
+with all alternatives routed, and counts active flop edges over 64 cycles.</p>
+<table>
+<thead><tr><th>Bits per bank</th><th>Early choice</th><th>Setup / hold</th>
+<th>After global routing choice</th><th>Setup / hold</th><th>Edges early / after global</th></tr></thead>
+<tbody>
+<tr><td>8</td><td>Short</td><td>348.28 / 28.25</td><td>Ungated</td><td>64.40 / 358.92</td><td>800 / 1,024</td></tr>
+<tr><td>12</td><td>Short</td><td>248.84 / 111.96</td><td>Short</td><td>310.24 / 51.70</td><td>1,200 / 1,200</td></tr>
+<tr><td>17</td><td>Restore six</td><td>151.99 / 12.64</td><td>Restore six</td><td>166.09 / 12.56</td><td>1,784 / 1,784</td></tr>
+</tbody>
+</table>
+<p>At 12 bits early, estimated switched capacitance rose from 228.87 fF per cycle on
+the failing original to 327.48 on the short control. Ungated needed 356.88.
+Short failed hold by 9.87 ps after global routing at 8 bits and failed setup in both
+17-bit cases. Planning first chose the same modes with 14 routes and 22 previews
+versus 22 routes alone. Cold child CPU rose from 13.47 to 16.27 s. For the early
+17-bit case, preview restored left bits 0, 2, 3, 4, 5 and 10 instead of 7, 9, 11,
+12, 14 and 16. Slack was 148.31 / 14.69 ps.</p>
+<p>All 36 routed trials passed full sequential proof with zero trusted modules,
+independent DEF checks and the output and clock-opening trace. Both warm repeats
+reproduced each decision, route and timing audit. All 11 focused tests passed.
+The full optimized regression passed all 4,546 tests in 282 s with 4,167 executed
+(<code>repros/2c-cgate/all40.log</code>).
+See <code>repros/2c-cgate/instance_bits/README.md</code>,
+<code>sweep2/data.csv</code>, <code>planned1/data.csv</code> and <code>child_cost.csv</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

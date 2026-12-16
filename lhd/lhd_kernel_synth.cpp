@@ -4453,16 +4453,29 @@ std::string density_cause(const std::exception& e) {
   return {};
 }
 
-// A parent-clock trial always starts from the compiled transition. Never
+// A clock trial always starts from the compiled transition. Never
 // reconstruct a hold from the residual D cone of an already gated register.
-std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& opts, hhds::Graph& graph, std::string_view bits, bool hierarchical) {
+std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opts, hhds::Graph& graph, std::string_view bits, bool hierarchical) {
   const auto text = synth_set(opts, "clock.gate_min_bits", "16");
   uint32_t minimum = 0;
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), minimum);
   if (error != std::errc{} || end != text.data() + text.size() || !minimum) {
-    throw Lhd_error{"usage", "synth.clock.parent_bits needs a positive synth.clock.gate_min_bits", ""};
+    throw Lhd_error{"usage", "clock trials need a positive synth.clock.gate_min_bits", ""};
+  }
+  const auto input = synth_set(opts, "clock.data_input", "");
+  if (!input.empty() && (!graph.get_io()->has_input(input) || graph.get_io()->get_bits(input) != 1)) {
+    throw Lhd_error{"usage", std::format("synth.clock.data_input needs one scalar input on the selected top, got '{}'", input), ""};
   }
   const auto original = hierarchical ? livehd::synth::Clock_source::capture_hierarchy(graph) : livehd::synth::Clock_source::capture(graph);
+  if (bits.empty()) {
+    // A definition can be called with different bindings. Factor the private
+    // occurrence copy so the late top pin cannot affect an unrelated call.
+    // Leave unsupported shapes to ordinary per-definition inference.
+    if (!original || !original->states().clocks.empty()) {
+      return {};
+    }
+    return original->build(minimum, {}, {}, input);
+  }
   const auto first = livehd::bus_name::parse_bus_piece(bits.substr(0, bits.find(',')));
   if (!original || !first || !original->states().clocks.empty()
       || std::ranges::count(original->states().sources, first->base, &livehd::synth::Source_state::name) != 1) {
@@ -4493,7 +4506,7 @@ std::unique_ptr<livehd::synth::Clock_trial> parent_clock_trial(const Options& op
     throw Lhd_error{"usage", "synth.clock.parent_bits leaves fewer gated bits than synth.clock.gate_min_bits", ""};
   }
   const auto restore = [&](const auto& reg, const auto&, uint32_t bit) { return reg.node == source.node && selected.at(bit); };
-  auto trial = original->build(minimum, restore, {}, synth_set(opts, "clock.data_input", ""));
+  auto trial = original->build(minimum, restore, {}, input);
   if (!trial || std::ranges::count_if(trial->bits, [&](const auto& bit) { return trial->controls[bit.control].restored; }) != count) {
     throw Lhd_error{"unsupported", "synth.clock.parent_bits could not split this register and preserve its transition", ""};
   }
@@ -5677,14 +5690,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     var.graphs.front() = std::move(trial);
     res.recipe_steps.emplace_back("synth.clock.bypass_regs=" + regs);
   }
-  if (const auto bits = synth_set(opts, "clock.parent_bits", ""); !bits.empty() && !steps_resume) {
-    if (input_mapped || synth_set(opts, "clock.gate", "true") != "true" || synth_set(opts, "clock.gate_depth", "1") != "1" || liberty.empty()
-        || livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty()) {
-      throw Lhd_error{"usage", "synth.clock.parent_bits requires unmapped logic, one level of clock gating and a Liberty ICG", ""};
+  if (!steps_resume) {
+    const auto bits = synth_set(opts, "clock.parent_bits", "");
+    const auto input = synth_set(opts, "clock.data_input", "");
+    const bool hierarchical = var.graphs.size() > 1;
+    if (!bits.empty() || (hierarchical && !input.empty())) {
+      if (!input_mapped && synth_set(opts, "clock.gate", "true") == "true" && synth_set(opts, "clock.gate_depth", "1") == "1" && !liberty.empty()
+          && !livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty()) {
+        clock_trial = input_clock_trial(opts, *top_g, bits, hierarchical);
+        if (clock_trial) {
+          var.graphs.assign(1, clock_trial->root);
+          res.recipe_steps.emplace_back(bits.empty() ? "synth.clock.data_input=" + input : "synth.clock.parent_bits=" + bits);
+        }
+      } else if (!bits.empty()) {
+        throw Lhd_error{"usage", "synth.clock.parent_bits requires unmapped logic, one level of clock gating and a Liberty ICG", ""};
+      }
     }
-    clock_trial = parent_clock_trial(opts, *top_g, bits, var.graphs.size() > 1);
-    var.graphs.assign(1, clock_trial->root);
-    res.recipe_steps.emplace_back("synth.clock.parent_bits=" + bits);
   }
   if (run_place) {
     const auto records = opts.metadata ? opts.metadata->select("livehd.physical.power_grid", top) : std::vector<const rapidjson::Value*>{};
