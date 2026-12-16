@@ -1431,7 +1431,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       const auto& tree = routes.trees[n];
       gcell::Hints::Net hint;
       hint.pins = uint32_t(net.pins.size());
-      if (options.keep_edge_capacity) {
+      // SPEF also needs the router's actual access tile. A pin centroid
+      // can be in the next tile even when no detailed route follows.
+      if (options.keep_edge_capacity || options.keep_layer_capacity) {
         hint.access_tiles = nets[n].pin_tile;
       }
       hint.gcells = nets[n].endpoints;

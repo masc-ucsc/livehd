@@ -23,7 +23,7 @@ sdc = root / "chip.sdc"
 sdc.write_text("create_clock -name clk -period 5 [get_ports clk]\n")
 
 
-def run(name, *settings):
+def run(name, *settings, steps=()):
     work = root / name
     cmd = ["lhd/lhd", "synth", str(source), "--top", "chip", "-q", "--workdir", str(work),
            "--set", f"synth.liberty={data}/sky130hd.lib",
@@ -32,8 +32,15 @@ def run(name, *settings):
         cmd.extend(["--set", f"synth.sdc={sdc}"])
     for setting in settings:
         cmd.extend(["--set", setting])
+    if steps:
+        cmd.remove("-q")
+        cmd.extend(["--result-json", str(work.with_suffix(".json")), *steps])
     p = subprocess.run(cmd, text=True, capture_output=True)
+    if p.returncode and steps and work.with_suffix(".json").exists():
+        raise AssertionError(json.loads(work.with_suffix(".json").read_text()).get("error"))
     assert p.returncode == 0, p.stderr[-3000:]
+    if steps:
+        return
     if "synth.timing=false" not in settings:
         report = json.loads((work / "synth/timing.json").read_text())
         return report["designs"][0]
@@ -85,6 +92,13 @@ global_only = run("global", *physical, f"synth.gr.rcx={gr}")
 assert global_only["parasitics"]["model"] == "global_route_gcell"
 global_nets, expected_pairs = check(gr)
 assert global_nets == global_only["parasitics"]["nets"] and expected_pairs
+# A previous SPEF at the requested output path must not change the restart key.
+checkpoint = root / "checkpoint.spef"
+run("checkpoint", *physical, "synth.route=true", f"synth.gr.rcx={checkpoint}", steps=("--until", "global_router"))
+assert check(checkpoint)[0]
+checkpoint.write_text("stale output\n")
+run("checkpoint", *physical, "synth.route=true", f"synth.gr.rcx={checkpoint}", steps=("--from", "global_router", "--until", "global_router"))
+assert check(checkpoint)[0]
 # The per-metal profile must reach both estimates even without detailed routing.
 uncoupled = root / "uncoupled.json"
 uncoupled.write_text(json.dumps({"layers": {

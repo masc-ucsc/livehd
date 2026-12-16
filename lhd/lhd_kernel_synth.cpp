@@ -3472,6 +3472,12 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
         continue;
       }
     }
+    // SPEFs emitted by this run can already exist on restart. Keep the
+    // requested path in the key, without treating its contents as an input.
+    if (k == "synth.rcx" || k == "synth.place.rcx" || k == "synth.gr.rcx" || k == "synth.dr.rcx") {
+      out.emplace_back(k, v);
+      continue;
+    }
     std::error_code ec;
     auto value = v;
     for (const auto item : absl::StrSplit(v, ',')) {  // a list names one input per item

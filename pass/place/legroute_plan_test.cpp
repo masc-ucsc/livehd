@@ -14,6 +14,27 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
+TEST(LegroutePlan, ExtractionRetainsAccessTilesWithoutDetailedRouteRepair) {
+  Fixture f;
+  f.net({
+      {f.cell("inv",  100,  500), "Y"},
+      {f.cell("inv", 8000, 2500), "A"}
+  });
+  Legroute_options opt;
+  opt.keep_layer_capacity = true;
+  opt.keep_edge_capacity = false;
+  gcell::Hints hints;
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &hints);
+  ASSERT_FALSE(plan.capacity_grid.layers.empty());
+  ASSERT_EQ(hints.nets.size(), 1u);
+  const auto& guide = hints.nets.begin()->second;
+  ASSERT_EQ(guide.kind, gcell::Hints::routed);
+  ASSERT_EQ(guide.access_tiles.size(), 2u);
+  for (const auto tile : guide.access_tiles) {
+    EXPECT_NE(std::ranges::find(guide.edges, tile), guide.edges.end());
+  }
+}
+
 TEST(LegroutePlan, SharedBufferMeasuresBothBranchesAndKeepsTheFallbackAcrossReplay) {
   Fixture f;
   f.tech.macros["buf"] = f.tech.macros.at("inv");
