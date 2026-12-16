@@ -21,6 +21,22 @@ code, td { overflow-wrap: anywhere; }
 and translate it once into a second, optional enable on LGraph’s <code>Clock_cell</code>. Keep ordinary flops unchanged. Let BSYN optimize both controls and PCRS drop the optional term
 on a late leaf while preserving every required update and hold.</p>
 
+<h2 id="current">Status on 2026-12-16</h2>
+<p>The opt-in path runs from a typed fill through simulation, proof,
+mapping, placement and detailed routing on the tested banks. The
+<a href="#source-hierarchy">source analysis</a> runs separately.
+The <a href="#control-recheck">priority comparison</a> closed setup
+on all 16 balanced routes. Direct BSYN search beat feedback under equal
+budgets. The <a href="#gate-arrival">arrival limits</a> and
+<a href="#tree-audit">clock-tree checks</a> also apply when the search
+leaves only one gate.</p>
+<p>Open work includes <a href="#decode-migration">generated Pyrope and RTL proofs</a>
+before tightening the signed literal diagnostic, source identity through
+<a href="#mapped-state">merged or retimed state</a>, and qualification
+outside the measured control forms and library corner. The results below
+describe individual experiments. Later reruns identify which earlier
+limitations they address.</p>
+
 <h2>Depends on</h2>
 <p>None. Start with the current mapper, timer and clock planner. Coordinate the search budget with
 <a class="xref" href="2b-backsynth.html">2b-backsynth</a>, control-path depth with
@@ -28,7 +44,7 @@ on a late leaf while preserving every required update and hold.</p>
 <a class="xref" href="2f-fanmap.html">2f-fanmap</a> and the point of physical commitment with
 <a class="xref" href="2r-realization.html">2r-realization</a>.</p>
 
-<h2 id="pending">Subtasks — pending</h2>
+<h2 id="pending">Roadmap and exit criteria</h2>
 <ul class="subtasks">
 <li id="fill"><strong>First — Add the <code>0b?</code> fill literal.</strong>
   <ul>
@@ -1846,6 +1862,35 @@ test was <code>hierarchy_4x4</code> at 224 s with other solver jobs
 running. All 12 focused tests passed with the balanced tree and new
 fixtures. See <code>repros/2c-cgate/all52.log</code> and
 <code>eager_memory/focus2.log</code>.</p>
+
+<h3 id="decode-migration">Generated DecodeUnitComp, 2026-12-16</h3>
+<p>The generated Backend now uses destination-typed fills for the
+459-bit instruction and 11-bit micro-op information registers in
+DecodeUnitComp. Standalone induction against RTL proved fully in
+889.12 s. All 14 definitions matched the previous Pyrope with none
+trusted. The nine imported files and their manifest records stayed
+identical. See <code>repros/2c-cgate/fill/hoist/xs/decode.install</code>
+and <code>census11.log</code>. Six of 1,088 Backend files still have
+99,196 all-unknown patterns, including 448 short signed fills. Rob,
+RenameBuffer and dt_352x1 account for 98,849 patterns. A pattern
+count includes shorter runs that must retain their known high bits.
+The DecodeUnitComp result covers only the child.</p>
+
+<h3 id="tree-audit">E and G — Checking every routed clock branch, 2026-12-16</h3>
+<p>Before this change the <a href="../../lhd/clock_fallback.py">fallback driver</a>
+could accept a stale PCRS report on ordinary gated and ungated trees.
+It now checks each root, buffer connection and clock sink against the
+propagated paths and routed DEF. Each gate clock input belongs to its
+parent network. DEF export can renumber nets, so the check matches
+driver pins. Swapping two sinks, duplicating a sink, changing the root
+or removing a network now rejects either arm of a 32-bit bank. All
+3,633 archived trials passed the connectivity replay, including warm
+repeats. The <a href="../../lhd/tests/clock_gate_copies.py">28-bit regression</a>
+also crosses two leaf sinks on each of two fresh routes.</p>
+<p>Before the connectivity change, the optimized suite passed all
+4,552 tests in 327.448 s. With the change, all 19 optimized focused
+targets passed in 22.329 s. See <code>repros/2c-cgate/all53.log</code>,
+<code>clock_tree_audit/README.md</code> and <code>gate_arrival/audit1.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

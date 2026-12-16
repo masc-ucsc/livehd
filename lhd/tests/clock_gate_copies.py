@@ -139,6 +139,28 @@ except ValueError as exc:
 else:
     raise AssertionError("accepted an unrelated gate")
 
+# A stale tree can preserve all counts and the gate membership. Check
+# branches against the routed paths even when there are no gate copies.
+for mode in ("keep", "ungated"):
+    source_dir = folder / mode
+    stale = root / ("stale_" + mode)
+    stale.mkdir()
+    for item in ("route", "timing.json", "pcrs_clock_structure.json"):
+        (stale / item).symlink_to(source_dir / item)
+    qor = read(source_dir / "synth.json")["qor"]
+    tree = read(source_dir / "pcrs_clock.json")
+    network = next(n for n in tree["networks"] if (n["source_instance"] == "PIN") == (mode == "ungated"))
+    leaves = [branch["children"] for branch in network["branches"] if branch["leaf"]]
+    left, right = leaves[:2]
+    left[0], right[0] = right[0], left[0]
+    (stale / "pcrs_clock.json").write_text(json.dumps(tree))
+    try:
+        audit_bank(stale, qor, {}, True)
+    except ValueError as error:
+        assert "wrong PCRS clock driver" in str(error), error
+    else:
+        raise AssertionError(f"accepted crossed {mode} leaf sinks")
+
 # The default arm stays available without rebuilding the original placement.
 folder, trials = search(28, None, True)
 single = trials["parent"]

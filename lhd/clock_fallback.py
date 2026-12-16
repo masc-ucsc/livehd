@@ -226,6 +226,59 @@ def control_loads(nets, design, data, gates, source):
     return sorted(endpoints)
 
 
+def verify_clock_tree(tree, audit, nets):
+    """Compare every PCRS branch with the timing paths already checked against DEF."""
+    clocks = [pin for pin in audit["pins"] if pin["clock_pin"]]
+    gates = {pin["pin"].rpartition(":")[0] for pin in clocks if pin["gate"]}
+    paths = {}
+    for pin in clocks:
+        chain = pin["clock_drivers"]
+        source = "PIN:" + chain[-1]
+        buffers = []
+        for output in chain[:-1]:
+            name = output.rpartition(":")[0]
+            if name in gates:
+                source = output
+                break
+            buffers.append(name)
+        paths.setdefault(source, {})[pin["pin"]] = buffers
+
+    for net in tree["networks"]:
+        source = net["source_instance"] + ":" + net["source_pin"]
+        # PCRS source_net is a pre-route label. DEF can renumber the net,
+        # so join on the physical output pin used in routed_nets.
+        require(source in paths and source in nets, f"unexpected PCRS clock source {source}")
+        sinks = paths.pop(source)
+        require(net["sinks"] == len(sinks), f"wrong PCRS sink count at {source}")
+        branches = {b["instance"] for b in net["branches"]}
+        require(len(branches) == len(net["branches"]), f"duplicate PCRS branch at {source}")
+        parents = {}
+
+        def connect(parent, children, leaves):
+            for child in children:
+                require(child in (sinks if leaves else branches), f"unexpected PCRS child {child} at {parent}")
+                require(child not in parents, f"duplicate PCRS child {child}")
+                parents[child] = parent
+
+        require(("root_buffer" in net) != ("root_buffers" in net), f"ambiguous PCRS roots at {source}")
+        roots = [net["root_buffer"]] if net.get("root_buffer") else net.get("root_buffers", [])
+        connect(source, roots, False)
+        connect(source, net["retained_sinks"], True)
+        connect(source, net.get("gate_leaf_sinks", []), True)
+        for branch in net["branches"]:
+            connect(branch["instance"], branch["children"], branch["leaf"])
+            connect(branch["instance"], branch.get("direct_sinks", []), True)
+        used = set()
+        for sink, buffers in sinks.items():
+            child = sink
+            for parent in [*buffers, source]:
+                require(parents.get(child) == parent, f"wrong PCRS clock driver at {child}")
+                child = parent
+            used.update(buffers)
+        require(used == branches, f"unused PCRS branch at {source}")
+    require(not paths, "missing PCRS clock network")
+
+
 def verify_copies(tree, copies, members, pins, audit, nets):
     """Cross-check accepted PCRS edits with the final timing graph and DEF."""
     inputs = {}
@@ -272,7 +325,7 @@ def gate_members(folder, functions, gates, drivers, pins, restored, allow_copies
     require(mapped.keys() <= set(pins.values()), "lost mapped gate sinks")
     donors = {name: name for name in outputs.values()}
     copies = {}
-    if allow_copies and gates:
+    if allow_copies:
         tree = read(folder / "pcrs_clock.json")
         for edit in tree["gate_partition_trials"]:
             if edit["decision"] == "accepted":
@@ -296,7 +349,8 @@ def gate_members(folder, functions, gates, drivers, pins, restored, allow_copies
         if path:
             members[path[0]].append(bit)
     require(all(members.values()), "empty gated branch")
-    if copies:
+    if allow_copies:
+        verify_clock_tree(tree, audit, nets)
         verify_copies(tree, copies, members, pins, audit, nets)
     return {controls[name]: controls[donor] for name, donor in donors.items()}, {
         controls[name]: sorted(bits) for name, bits in members.items()
