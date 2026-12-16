@@ -597,6 +597,14 @@ class Search:
         if self.args.plan_first:
             require(self.settings.get("synth.backsynth.replay", "off") == "off", "clock previews require backsynth.replay=off")
             self.settings["synth.backsynth.replay"] = "off"
+        if self.args.pass_limit is not None:
+            minimum = 4 if self.args.plan_first else 1
+            require(self.args.pass_limit >= minimum, f"expected --pass-limit of at least {minimum}")
+            require(self.settings.get("synth.backsynth.replay", "off") == "off", "pass limit requires backsynth.replay=off")
+            self.settings["synth.backsynth.replay"] = "off"
+            # An area restart would silently repeat both the pilot and the final search.
+            self.settings["synth.place.area_restarts"] = "0"
+            self.report["pass_budget"] = {"limit": self.args.pass_limit, "charged": 0, "skipped": []}
         if self.args.fixed_flops:
             # A failed route has no physical result to restore. Adaptive
             # replay would spend another search budget and change the mapped
@@ -692,6 +700,17 @@ class Search:
         label = mode + "_copies" if extra_copies else mode
         if reprice:
             label += "_feedback"
+        feedback = mode == "feedback" or reprice
+        if self.args.pass_limit is not None:
+            budget = self.report["pass_budget"]
+            cost = 2 if feedback else 1
+            # Leave room to route the reference and at least one ordinary
+            # alternative. Skipping a pilot can still leave room for a cheaper trial.
+            reserve = 2 if self.planning else 0
+            if budget["charged"] + cost + reserve > budget["limit"]:
+                budget["skipped"].append({"mode": label, "preview": self.planning, "passes": cost})
+                return None
+            budget["charged"] += cost
         folder = self.run / ("preview_" + label if self.planning else label)
         folder.mkdir()
         settings = {
@@ -703,7 +722,7 @@ class Search:
         }
         if mode == "buffered":
             settings["synth.clock.tree.gated_leaves"] = "0"
-        if mode == "feedback" or reprice:
+        if feedback:
             settings["synth.backsynth.clock_feedback"] = "true"
         if late:
             settings["synth.clock.data_input"] = late
@@ -932,6 +951,7 @@ def main():
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--top", required=True)
     parser.add_argument("--feedback", action="store_true", help="also try BSYN with a pre-route PCRS clock plan")
+    parser.add_argument("--pass-limit", type=int, help="cap BSYN and placement passes across previews, feedback pilots and routes")
     parser.add_argument(
         "--plan-first", action="store_true", help="rank predicted controls before routing the reference and alternatives"
     )

@@ -61,6 +61,9 @@ def run(work, winner, *args):
         folder = path.parent / ("preview_" + name)
         q = read(folder / "synth.json")["qor"]
         assert q["kind"] == "clock_preview" and not t["reject"] and "proof" not in t
+        assert ("clock_pilot_bsyn" in q) == name.endswith("feedback")
+        if name.endswith("feedback"):
+            assert q["clock_pilot_bsyn"]["calls"] > 0 and q["clock_pilot_bsyn"]["work"] > 0
         assert t["frame_sha256"] == hashlib.sha256((folder / "preview.def").read_bytes()).hexdigest()
         assert t["setup_ps"] == q["clock_audit"]["setup_wns_ps"]
         assert t["worst_path"][-1] == q["setup_summary"]["worst_setup"]["endpoint"]
@@ -100,6 +103,22 @@ for repeat in range(2):
 plans, trials, _ = run(root, None, "--hold-ps", "2000")
 assert all("hold" in t["reject"] for t in trials.values())
 assert (root / "clock_fallback/selected").resolve() == folder / "short"
+
+# There is room to route the forecast winner but its hold violation exhausts
+# the budget. A preview alone must never displace the previous selection.
+plans, trials, failed = run(root, None, "--feedback", "--pass-limit", "10")
+budget = read(failed / "selection.json")["pass_budget"]
+assert budget["charged"] == budget["limit"] == 10
+assert list(trials) == ["keep", "short_feedback"] and trials["short_feedback"]["reject"] == ["hold"]
+assert {"mode": "short", "preview": False, "passes": 1} in budget["skipped"]
+assert (root / "clock_fallback/selected").resolve() == folder / "short"
+
+# A skipped pilot still leaves room for a cheaper alternative and both routes.
+plans, trials, limited = run(root, "short", "--feedback", "--pass-limit", "4")
+report = read(limited / "selection.json")
+assert list(plans) == list(trials) == ["keep", "short"]
+assert report["pass_budget"]["charged"] == 4 and report["settings"]["synth.place.area_restarts"] == "0"
+assert {"mode": "feedback", "preview": True, "passes": 2} in report["pass_budget"]["skipped"]
 
 source.write_text("""pub mod top(advance:Bool, clk:Clock, d0:U12, d1:U12, rst:Reset, permit0:Bool, permit1:Bool) -> (q0:U12@[], q1:U12@[]) {
   reg payload0:U12:[clock_pin=clk, reset_pin=rst] = 0

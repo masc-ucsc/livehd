@@ -261,8 +261,17 @@ memories. Local commit <code>9f78ac4</code> updates 32 generated files and five 
 The new Minion and Mini16 generations proved equivalent to the previous Pyrope generations
 across 187 and 85 definitions respectively, with no trusted modules. Direct RTL checks proved
 all nine changed non-root Minion units and 26 of 28 for Mini16. Minion’s multiplier passed
-phase induction after expanding its datapath. Both complete RTL proofs are still outstanding.
+phase induction after expanding its datapath. Mini16 still needs a complete RTL proof.
 See <code>repros/2c-cgate/fill/hoist/README.md</code> and <code>repros/2c-cgate/all37.log</code>.</li>
+<li><strong>Minion RTL proof.</strong> Compiling both sides with
+<code>compile.specialize_modules=false</code> for LEC cut the number of unmatched instances inlined
+from 877 to 43 on the reference and from 322 to zero on the implementation. The graph-emitting
+generation was byte-identical across all 172 Pyrope files. Its whole-design proof took 17.61 s.
+The separate Pyrope-only generation preserves package types. It passed four-phase induction
+against RTL in 18.01 s with 137 of 137 definitions proved and none trusted. With the default
+specialization policy the two Pyrope generations also proved equivalent across 187 definitions.
+Local <code>lhdsuite</code> commit <code>034b475</code> updates 123 generated files and the manifest.
+See <code>repros/2c-cgate/fill/hoist/pkg1.log</code> and <code>pkg1.cross</code>.</li>
 <li><strong>B, reset-only sharing.</strong> Both BSYN and USYN now map <code>en_a | rst</code> on the
 16-bit group. The 8-bit gates still use <code>en_a</code> and <code>en_c</code>. All six mapped comparisons
 (before and after, including BSYN with inference off) proved fully. Unplaced BSYN setup slack
@@ -1218,7 +1227,43 @@ proof without trusted modules, including timing rejects. Two warm repeats reused
 proof results. Changing enable polarity invalidated both. The full optimized regression passed
 4,546 tests in 246 s, 4,167 executed. See <code>repros/2c-cgate/pre_route/README.md</code>
 and <code>repros/2c-cgate/all35.log</code>. The search can stop before the best candidate.
-Local cross-region feedback, broader occurrence coverage and equal total effort remain open.</p>
+See the <a href="#pass-budget">matched search limits</a> below. Local cross-region feedback
+and broader occurrence coverage remain open.</p>
+
+<h3 id="pass-budget">F and G — Comparing searches under the same limits</h3>
+<p>The opt-in <a href="../../lhd/README.md"><code>--pass-limit</code></a> charges every preview,
+route and feedback pilot before execution, including failed trials and cache hits. It disables
+adaptive replay and area retries. <code>clock_pilot_bsyn</code> reports the extra BSYN work.
+The <a href="../../lhd/tests/clock_preview.py">rollback test</a> exhausts the budget after a
+hold failure and checks that the previous selection survives. It also skips an unaffordable
+pilot and verifies a cheaper alternative through detailed routing.</p>
+<p>Six Sky130HD cases used identical per-pass limits of 80 timer calls, 4 million BSYN credits
+and 80 placement iterations. Each free placement allowed four passes. The fixed placement allowed
+eight. These limits constrain the search. Actual work and routing time vary.</p>
+<table>
+<thead><tr><th>Search</th><th>Passes used / allowed</th><th>Routes</th><th>Timer calls</th><th>BSYN work</th>
+<th>Cold wall / CPU s</th><th>Second warm wall / CPU s</th></tr></thead>
+<tbody>
+<tr><td>Route directly</td><td>26 / 28</td><td>26</td><td>1,315</td><td>5,422,352</td><td>10.43 / 10.86</td><td>4.63 / 2.98</td></tr>
+<tr><td>Preview</td><td>28 / 28</td><td>12</td><td>1,360</td><td>3,244,158</td><td>7.44 / 6.92</td><td>5.15 / 3.60</td></tr>
+<tr><td>Preview with feedback</td><td>28 / 28</td><td>12</td><td>1,293</td><td>2,242,200</td><td>7.34 / 6.84</td><td>5.05 / 3.48</td></tr>
+</tbody>
+</table>
+<p>Previews selected byte-identical DEFs to direct routing for four designs. On two 8-bit banks,
+the budget excluded the ungated trial. Local bypass reduced active flop edges from 1,024 to
+608 over 64 cycles and setup slack from 953.82 to 921.95 ps. At 28 fixed flops, skipping the
+parent leaf with copies left the buffered reference. Active edges fell from 1,032 to 728 and
+setup from 513.84 to 439.19 ps. Hold remained above the 10 ps reserve. Only one pilot fit,
+so this comparison says little about the value of feedback. Keep previews opt-in.</p>
+<p>A second comparison redistributed the same aggregate limits within each design across
+more passes. At half the per-pass allowance, preview and direct searches matched all six
+selected DEFs. Both missed the faster fixed-flop choice. Across both comparisons all 140 cold
+routes passed full sequential proof without trust, independent DEF verification and activity
+checks. Timing or displacement rejected 34. Two warm repeats retained the choices and an enable
+edit invalidated physical and proof reuse. All ten focused tests and all 4,546 optimized
+regression tests passed, 4,167 executed in 262 s. See <code>repros/2c-cgate/all38.log</code>
+and <code>repros/2c-cgate/pass_budget/README.md</code> for commands, per-route
+measurements, memory and limits on interpretation.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

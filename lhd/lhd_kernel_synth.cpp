@@ -3265,6 +3265,7 @@ static void synth_command_flow(Options& opts, Result& res) {
     // A core growth invalidates both the predicted RC and placement. Never
     // resume either placement on a different binding or share its routes.
     auto plan = std::make_shared<livehd::timing::fast::Clock_plan>();
+    std::string pilot_bsyn;
     {
       Phase_timer phase(res, "pass.bsyn.clock_plan");
       Options pilot = opts;
@@ -3277,11 +3278,18 @@ static void synth_command_flow(Options& opts, Result& res) {
       pilot.emit_dirs.clear();
       Result stage = start;
       synth_command_once(pilot, stage, nullptr, false, growths, plan.get());
+      pilot_bsyn = std::move(stage.qor_json);
       if (plan->sinks.empty()) {
         throw Lhd_error{"unsupported", "PCRS could not produce a clock prediction before routing", ""};
       }
     }
     synth_command_once(opts, res, nullptr, false, growths, nullptr, std::move(plan));
+    // The pilot is a second BSYN search, even when the final placement
+    // hits its cache. Keep its counters separate from the selected map.
+    if (!pilot_bsyn.empty() && !res.qor_json.empty()) {
+      res.qor_json.pop_back();
+      res.qor_json += R"(,"clock_pilot_bsyn":)" + pilot_bsyn + "}";
+    }
   };
   for (unsigned restarts = 0;; ++restarts) {
     bool ok = false;
@@ -10766,6 +10774,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto feedback = timer->evaluate(placed.graph, clock_estimate.parasitics, {});
           if (forecast) {
             forecast->capture(*timer, clock_estimate.copies);
+            res.qor_json = std::move(backsynth_report);
             return;
           }
           if (!timer->engine() || !timer->bound() || backsynth_report.empty()) {

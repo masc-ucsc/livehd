@@ -85,6 +85,8 @@ faster candidate. A timing tie keeps the earlier candidate.
 For a standalone `lhd synth` run the setting requires a named workdir, BSYN
 search, fast timing, SDC, full placement and PCRS. The `clock_feedback`
 object in QoR gives the planned load, arrival and slew per sink and corner.
+The `clock_pilot_bsyn` report gives the BSYN calls and work spent producing
+that plan. Add these to the second pass in `bsyn` when comparing searches.
 The edge arrays contain early rise, early fall, late rise and late fall in ps.
 A copied gate contributes its extra control pin capacitance and a share
 of wire load to the original control, with the earliest clock for setup
@@ -110,6 +112,23 @@ first qualifying improvement or, if the reference fails timing, the first
 qualifying replacement. A preview cannot qualify a design. The search can
 miss a better alternative and repeated placement can cost more than a
 warm routed comparison. Omit `--plan-first` for the usual search.
+
+Use `--pass-limit N` to share one limit across the entire search. Each
+preview or routed trial uses one BSYN and placement pass, plus one more
+if it needs a feedback pilot. Charge those passes before launching the
+trial, even on a cache hit or failure. This mode disables area restarts
+and adaptive BSYN replay. A trial that needs a larger core fails. The
+`pass_budget` entry in `selection.json` records the limit, charged passes
+and skipped choices. A skipped two-pass trial can leave room for a
+one-pass trial. With `--plan-first`, allow at least four passes. The
+preview stage reserves two passes for routing the reference and an
+ordinary alternative. The usual search needs at least one pass.
+
+For example, four passes at 80 timer calls and 4,000,000 work credits
+per pass allow the same total as eight passes at 40 calls and 2,000,000
+credits. Set `synth.place.iterations` explicitly on each side to compare
+placement budgets too. Actual work can differ. The limit counts search
+passes and does not bound solver time, detailed routing or process memory.
 
 For one prediction add `--set synth.clock.preview=true --result-json plan.json`
 to a timed BSYN synthesis with a PCRS clock tree and named workdir `W`.

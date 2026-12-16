@@ -1943,6 +1943,7 @@ int help_command(const Options& opts) {
         "  Compare BSYN implementations of a self-contained Pyrope top with one rising-edge clock.\n"
         "  --feedback adds a BSYN trial using the clock arrivals and control loads predicted by PCRS.\n"
         "  --plan-first compares predicted controls before routing the reference and ranked alternatives.\n"
+        "  --pass-limit N bounds BSYN and placement passes including previews and feedback pilots.\n"
         "  --fixed-flops DIR holds flop and port locations from a previous routed trial directory.\n"
         "  --far-leaf adds a trial restoring the most distant clock leaf to the parent clock.\n"
         "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"

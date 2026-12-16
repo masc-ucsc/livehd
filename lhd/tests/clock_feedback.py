@@ -73,6 +73,10 @@ def search(late):
     old = read(path.parent / "keep/synth.json")["qor"]
     new = read(path.parent / "feedback/synth.json")["qor"]
     assert "clock_feedback" not in old
+    assert "clock_pilot_bsyn" not in old
+    pilot_stats = new["clock_pilot_bsyn"]
+    assert pilot_stats["calls"] > 0 and pilot_stats["work"] > 0
+    assert all(c["seed"]["insertion_reserve_ps"] > 0 for c in pilot_stats["clock_controls"])
     plan = new["clock_feedback"]
     assert len(plan["sinks"]) == trial["projected_sinks"]
     assert all(min(v["corners"][0]["arrival_ps"]) > 0 and min(v["corners"][0]["slew_ps"]) > 0 for v in plan["sinks"].values())
