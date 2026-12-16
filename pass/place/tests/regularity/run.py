@@ -69,9 +69,6 @@ def run(case, args, output):
         settings['synth.place.macro.snap.mode'] = args.snap_mode
     if case.get('fixed_macros'):
         settings['synth.place.floorplan'] = ROOT/(case['name']+'.def')
-        # Keep this fixture's root logic in one synthesis color so the DEF
-        # names retain their source call sites instead of generated wrappers.
-        settings['pass.color.synth.mode'] = 'synth'
     cmd = [args.lhd, 'synth', source_path, f'lg:{directory}/macro_lg',
            '--top', case['name']+'.top', '--seed', '1', '--workdir', directory/'work',
            '--result-json', directory/'result.json', '--emit-dir', f'def:{directory}/physical', '-q']

@@ -92,7 +92,7 @@ echo "$out" | grep -q '"name":"pass.opentimer.top"' && fail "pass.opentimer.top 
 echo "$out" | grep -q '"name":"lhd.top"' || fail "lhd.top missing: $out"
 echo "$out" | grep -q '"name":"lhd.stats"' || fail "lhd.stats missing: $out"
 # Incremental partition defaults and the separate per-color memory target.
-for entry in 'synth.mapper:usyn' 'pass.usyn.tmap:native' 'pass.abc.tmap:abc' 'pass.color.synth.min_ge:500' 'pass.color.synth.max_ge:5000' 'pass.color.synth.max_gate:30000' 'lhd.ram_budget_mb:8192'; do
+for entry in 'synth.mapper:usyn' 'pass.usyn.tmap:native' 'pass.abc.tmap:abc' 'lhd.ram_budget_mb:8192'; do
   flag=${entry%:*}
   expected=${entry##*:}
   description=$("$LHD" describe "$flag") || fail "cannot describe $flag"
@@ -158,31 +158,16 @@ echo "$out" | grep -q '"name":"pass.color.seed"' && fail "per-pass pass.color.se
 echo "$out" | grep -q '"name":"pass.color.top"' && fail "per-pass pass.color.top must be gone (use --top): $out"
 echo "$out" | grep -q '"name":"pass.abc.top"' && fail "per-pass pass.abc.top must be gone (use --top): $out"
 echo "$out" | grep -q '"name":"pass.partition.top"' && fail "per-pass pass.partition.top must be gone (use --top): $out"
-# pass.color: options only the synth coloring reads are pass.color.synth.*; the
-# algorithm choice, generic post-processing and the ware_* policy pass.abc
-# honors under any coloring stay pass.color.*. The stop_*, ctrl_cones and ware_*
-# settings have NO fixed default: the mapper profile supplies it (abc cuts and
-# keeps wares, usyn runs reg-to-reg with wares inlined).
-echo "$out" | grep -q '"name":"pass.color.synth.mapper","method":"pass.color","default":"abc"' \
-  || fail "pass.color.synth.mapper default abc missing: $out"
-echo "$out" | grep -q '"name":"pass.color.synth.stop_mux","method":"pass.color","default":""' \
-  || fail "pass.color.synth.stop_mux must take its default from the mapper profile: $out"
-echo "$out" | grep -q '"name":"pass.color.ware_arith","method":"pass.color","default":""' \
-  || fail "pass.color.ware_arith must stay a common pass.color option with a mapper-profile default: $out"
-echo "$out" | grep -Eq '"name":"pass.color.(synth_alg|mode|max_gate|stop_mux|ctrl_cones)"' \
-  && fail "synth-only color options must be listed under pass.color.synth.*: $out"
-echo "$out" | grep -Eq '"name":"pass.color.synth.(alg|hier|ware_arith)"' \
-  && fail "common color options must not be listed under pass.color.synth.*: $out"
-for moved in 'color.max_gate:pass.color.synth.max_gate' 'pass.color.synth_alg:pass.color.synth.mode' \
-             'pass.color.synth.hier:pass.color.hier'; do
-  key=${moved%%:*}
-  want=${moved##*:}
-  "$LHD" pass color synth "$PRP" --set "$key=1" --workdir "$W/moved" -q >"$W/moved.json" 2>&1 \
-    && fail "$key must be rejected"
-  grep -q "$want" "$W/moved.json" || fail "$key must name its one spelling $want: $(cat "$W/moved.json")"
+# The synthesis partition has no options: pass.color.synth.* is gone, and so are synth.partition and synth.stop_*. The
+# Liberty label is kernel plumbing. ware_* is what pass.abc honors under any coloring.
+echo "$out" | grep -q '"name":"pass.color.ware_arith","method":"pass.color","default":"true"' || fail "pass.color.ware_arith default true missing: $out"
+echo "$out" | grep -Eq '"name":"pass.color.(synth\.[a-z_]+|mode|max_gate|min_ge|max_ge|stop_mux|ctrl_cones|liberty)"' \
+  && fail "removed synthesis partition options must not be listed: $out"
+echo "$out" | grep -Eq '"name":"synth.(partition|stop_[a-z]+)"' && fail "removed synth partition options must not be listed: $out"
+for gone in pass.color.synth.max_gate pass.color.synth.mode synth.partition synth.stop_arith; do
+  "$LHD" pass color synth "$PRP" --set "$gone=1" --workdir "$W/gone" -q >"$W/gone.json" 2>&1 && fail "$gone must be rejected"
+  grep -q "synthesis partition has" "$W/gone.json" || fail "$gone must say why it is gone: $(cat "$W/gone.json")"
 done
-"$LHD" describe pass.color.max_gate 2>&1 | grep -q "pass.color.synth.max_gate" \
-  || fail "describe of a moved color option must name its new spelling"
 
 # 2. The options pattern is advertised.
 "$LHD" list | grep -q '"name":"options"' || fail "bare lhd list must advertise the options pattern"

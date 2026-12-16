@@ -48,7 +48,7 @@ void Pass_color::setup() {
   // `top` label), not a per-pass --set option.
   m.add_label_optional("hier", "color every unique def in the hierarchy (else only the top)", "true");
   m.add_label_optional("verbose", "print per-graph coloring statistics", "false");
-  m.add_label_optional("liberty", "selected Liberty for memory/clock pin roles; lhd synth supplies synth.liberty", "");
+  m.add_label_optional("liberty", "INTERNAL: the Liberty whose memory cells get their own color (synth.liberty)", "");
   m.add_label_optional("stats",
                        "print the partition report (count, max/min/avg/median size, singletons, uncolored) to stderr. "
                        "A partition is one (def, color) -- the unit pass.partition emits as `<def>__c<id>`. "
@@ -63,187 +63,16 @@ void Pass_color::setup() {
   // `seed` label), not a per-pass --set option.
   m.add_label_optional("iters", "mincut: how many times to run the cut", "1");
   m.add_label_optional("mincut_alg", "mincut: VieCut algorithm (vc, cactus, ...)", "vc");
-  // Options only the `synth` algorithm reads are spelled pass.color.synth.<flag>
-  // on the lhd CLI (lhd/lhd_kernel_internal.hpp kColorSynthFlags); the EPRP
-  // label is the bare leaf either way.
-  //
-  // TWO DEFAULT PROFILES, selected by `mapper`. They differ ONLY in the stop_*
-  // cuts, which exist to keep ABC's regions small: an abc profile cuts at
-  // muxes, wide compares, large arithmetic and runtime shifters. The unate /
-  // domino mapper must see whole register-to-register (clock-to-clock) cones --
-  // a domino stage cannot start or end at a combinational cut -- so its profile
-  // turns every stop_* off and keeps the same overlap clustering. An explicitly
-  // set option always wins over either profile, which is why the stop_* labels
-  // are registered WITHOUT a default: EPRP pre-fills a non-empty registered
-  // default, and "omitted" must stay distinguishable from "set to true".
-  m.add_label_optional("mapper",
-                       "abc|usyn: the mapper whose DEFAULT profile applies. abc cuts colors at every stop_* operator "
-                       "(smaller ABC regions); usyn turns the stop_* cuts off so colors run register to register, as "
-                       "the unate/domino mapper needs. Explicit stop_* settings override either profile. `lhd synth` "
-                       "sets this from synth.mapper",
-                       "abc");
-  m.add_label_optional("ctrl_cones",
-                       "cones mode: merge overlapping mux/select and enable cones together, separately from data and "
-                       "within max_gate; false disables. Default: true under mapper=abc, false under mapper=usyn",
-                       "");
-  m.add_label_optional("memory_color_first", "cones: seed memory address/data inputs first, then grow memory cones round-robin under max_gate", "false");
-  m.add_label_optional("isolate_divergence",
-                       "cones: isolate unique/divergent cones from structurally repeated cones during merging so "
-                       "near-duplicate modules or local edits keep shared region boundaries",
-                       "false");
-  m.add_label_optional("stop_mux",
-                       "cones: stop data colors at muxes and place muxes with control; false puts muxes in data colors "
-                       "and allows their data cones to merge. Select/enable logic stays separate with ctrl_cones=true. "
-                       "Default: true under mapper=abc, false under mapper=usyn",
-                       "");
-  m.add_label_optional("stop_arith",
-                       "stop colors at large adders (>8 bits), multipliers and dividers. Default: true under "
-                       "mapper=abc, false under mapper=usyn",
-                       "");
-  m.add_label_optional("stop_cmp",
-                       "keep wide comparisons (LT/GT with an operand over 8 bits, which lower to a subtraction) at "
-                       "color boundaries. false merges them into the cone that consumes them. Default: true under "
-                       "mapper=abc, false under mapper=usyn",
-                       "");
-  m.add_label_optional("stop_shift",
-                       "keep RUNTIME shifters (SHL/SRA with a non-constant amount and a result over 8 bits -- a "
-                       "barrel) at color boundaries. Constant shifts are wiring and are never cut. Independent of "
-                       "`ctrl_cones`: turning control grouping off never arms this on its own. Default: true under "
-                       "mapper=abc, false under mapper=usyn",
-                       "");
-  // The ware sections follow the mapper profile too: the unate mapper covers
-  // arithmetic, comparisons and shifters inline with their cone.
-  m.add_label_optional("ware_arith",
-                       "keep large (>8 bits) adders, multipliers and dividers as separate optimizable ware modules. "
-                       "Default: true under mapper=abc, false under mapper=usyn",
-                       "");
-  m.add_label_optional("ware_cmp",
-                       "keep wide (>8 bits) comparisons (LT/GT) as separate optimizable ware modules. Default: true under "
-                       "mapper=abc, false under mapper=usyn",
-                       "");
-  m.add_label_optional("ware_shift",
-                       "keep runtime shifters (SHL/SRA) as separate width-specialized ware modules. Default: true under "
-                       "mapper=abc, false under mapper=usyn",
-                       "");
-  m.add_label_optional("ctrl_max_gate",
-                       "optional tighter control-color size bound (predicted AIG); 0 uses max_gate. "
-                       "An indivisible node above this explicit bound fails",
-                       "0");
-  m.add_label_optional("ctrl_min_gate", "leave control cones smaller than this predicted AIG size in data regions", "0");
-  m.add_label_optional("min_color_nodes",
-                       "cones mode: no color below this many nodes. A smaller control group stays in data regions; a "
-                       "smaller data color joins the data color it overlaps most, even past max_gate (a soft target). "
-                       "Arithmetic cuts (stop_*) stay isolated. 0 keeps every color",
-                       "12");
+  // What the synthesis partition does is decided by the logic alone (color_synth.hpp); it has no options.
+  m.add_label_optional("ware_arith", "keep large (>8 bits) adders, multipliers and dividers as separate optimizable ware modules", "true");
+  m.add_label_optional("ware_cmp", "keep wide (>8 bits) comparisons (LT/GT) as separate optimizable ware modules", "true");
+  m.add_label_optional("ware_shift", "keep runtime shifters (SHL/SRA) as separate width-specialized ware modules", "true");
   m.add_label_optional("reuse_min_ge",
                        "synth: a module instantiated more than once is mapped once and reused only when it holds at least "
                        "this many gate equivalents (its own logic plus the modules under it). A smaller one dissolves into "
                        "the logic around each instance, where regions and fanout trees cross its ports. A fluid flop is always "
                        "reused (lhd lec pairs it by instance). 0 reuses every repeated module",
                        "64");
-  m.add_label_optional("mode",
-                       "cones|synth|pipe boundary mode. cones (default) seeds one BACKWARD cone per register "
-                       "din/enable and merges the most-sharing cones under `max_gate`; pipe/synth propagate one id "
-                       "forward and cut at state (synth also at large arithmetic), then reshape with the min_ge/max_ge "
-                       "GE window",
-                       "cones");
-  // The size window. Synthesis gate equivalents (synthesis_ge_weight:
-  // Sub instances count ~1 -- their logic is weighed in their own def), not
-  // nodes: ABC's memory scales with the BIT-BLASTED gate count, so a 200k-node
-  // region of wide datapath passes any node gate and still exhausts the host.
-
-  // Small incremental regions target a 16 GiB per-color memory budget. The
-  // former 25k-GE window still produced expensive wide-datapath regions in
-  // the full benchmark sweep. Start with 5k GE; this remains a soft estimate,
-  // since an indivisible node can exceed the window. ABC admission and the
-  // process-wide physical-memory ceiling remain independent backstops.
-  // min_ge no longer has ANYTHING to do with the hierarchy. It used to double as
-  // the `absorb` threshold -- inline every def below it so its logic could reach
-  // a neighbour across a module boundary -- and absorb is gone: the synth
-  // algorithms colour the flat view now, so crossing that boundary is the
-  // default, not a size-triggered rewrite. What is left is the size window's
-  // ordinary lower half, which only `synth`/`pipe` honour and which is still the
-  // only thing that merges away their singleton regions.
-  m.add_label_optional("min_ge",
-                       "synth/pipe modes: merge a region below this many gate-equivalents into its best-connected "
-                       "neighbour (0 => no lower bound). Kills singleton regions. Not honoured by `cones`, which "
-                       "uses max_gate instead",
-                       "500");
-  m.add_label_optional("max_ge",
-                       "synth mode: split a region above this many synthesis gate-equivalents (0 => no upper bound). "
-                       "Default 5k synthesis GE, targeting small incremental regions and a 16 GiB per-color budget",
-                       "5000");
-  // cones mode's clustering threshold. A DIFFERENT unit from max_ge: predicted
-  // generic-AIG size (graph/predict_abc_size.hpp), which tracks what ABC will
-  // actually build. Over 1930 lhdsuite regions, synthesis GE predicted mapped
-  // gates with a median error of 1.8x and a p90 of 5.6x in both directions --
-  // runtime shifts 24x over (its x6 is an ABC TIME factor), Sum ~5x under,
-  // register-file arrays 8-11x under. A 5k limit fragments even gray2bin's
-  // small reduction network (21,177 predicted AIG nodes before optimization).
-  // The 30k default keeps that cone whole; the 44-design comparison changes
-  // only gray2bin and one large FIFO. This is a SOFT granularity heuristic,
-  // and pass.abc's own RSS/time guards remain the admission backstop.
-  m.add_label_optional("max_gate",
-                       "cones mode: soft bound on a color's PREDICTED AIG size; merge the most-sharing cones "
-                       "while their union stays under it, and stop a cone's walk past it. 0 = raw cones, no merge. "
-                       "Distinct from max_ge, which is the GE size window of the synth/pipe modes",
-                       "30000");
-  m.add_label_optional("boundary_wiring",
-                       "cones: expose constant bit packing, slices and sign extension inside each consuming region; "
-                       "only wiring is copied, and incremental pre-bodies include the copied context",
-                       "false");
-  m.add_label_optional("min_gate",
-                       "cones: soft lower bound in predicted AIG size; a smaller data color joins its most-sharing "
-                       "connected neighbour, even past max_gate. Disconnected and explicit operator/source cuts "
-                       "may remain below it. 0 disables this floor; mapped cells are not predicted AIG nodes",
-                       "0");
-  m.add_label_optional("flop_to_flop",
-                       "cones mode: every cone walks to the register boundary and all overlapping cones merge, whatever "
-                       "max_gate says, so each combinational path lies inside one color (max_gate then only bounds the "
-                       "forward merge). Default: true under mapper=usyn, false under mapper=abc",
-                       "");
-  m.add_label_optional("convex",
-                       "cones mode: max_gate is a soft bound. No cone is cut where its walk ran out of budget; colors that "
-                       "feed each other, or whose boundary sits mid-way on a deep path (deep_path, deep_side), are joined "
-                       "whatever the union weighs; the cap only picks among the remaining cuts. Moot under flop_to_flop",
-                       "false");
-  m.add_label_optional("deep_path",
-                       "convex: a cut is on a deep path when the longest register-to-register path through it is at "
-                       "least this percent of the deepest one in the definition (predicted levels). 0 ignores depth",
-                       "60");
-  m.add_label_optional("join_trials",
-                       "convex: report up to this many cuts the depth rule could not decide (coloring_info "
-                       "\"join_candidates\": a node on each side, their colors, the path depth in percent). `lhd synth` maps "
-                       "each pair both ways and keeps the join where it is clearly better",
-                       "0");
-  m.add_label_optional("join_gain",
-                       "`lhd synth` keeps a join_trials join when the worst arrival through the pair improves by at least "
-                       "this percent over the split mapping",
-                       "5");
-  m.add_label_optional("join",
-                       "convex: colors to fold, as node-index pairs a:b,c:d taken from a join_candidates report of the same "
-                       "design",
-                       "");
-  m.add_label_optional("deep_side",
-                       "convex: a deep-path cut only costs when both of its sides are at least this percent of the "
-                       "deepest path; a cut next to a register stays a candidate",
-                       "10");
-  // Phase 2 of cones' merge. Spelled pass.color.synth.forward on the CLI; the
-  // kernel splits a --set key at the LAST dot and pass.color.synth is a
-  // registered namespace of this method.
-  m.add_label_optional("forward",
-                       "cones mode: after the backward overlap merge, also merge a register's color FORWARD "
-                       "across its Q into the colors it drives (through `din` only, never enable/clock/reset), smallest "
-                       "combined size first, while it still fits under max_gate. `pair` takes one consumer color at a "
-                       "time; `all` takes the whole qualifying Q fanout as one all-or-nothing candidate. "
-                       "all = default in cones mode; false = off",
-                       "");
-  m.add_label_optional("name_weight",
-                       "in the size window, bind a region N x tighter across an ANONYMOUS crossing (one that "
-                       "pass.partition would name `<op>_<nid>` -- a Mult/Div/mask intermediate) so the merge swallows it "
-                       "and surviving boundaries land on STABLE names the incremental cache can reuse. 1 = off. QoR-"
-                       "neutral at the default",
-                       "4");
   m.add_label_optional("instance", "path: comma-separated seed instance names (forward-only)", "");
   m.add_label_optional("min_count", "reduce: occurrences a repeated subgraph needs before it is extracted as a shared def", "3");
   m.add_label_optional("min_nodes", "reduce: smallest cone (in nodes) worth extracting", "3");
@@ -303,64 +132,20 @@ std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp
   s += std::format("\"hier\":{},", opts.hier);
   s += std::format("\"continuous\":{},", opts.continuous);
   s += std::format("\"keep_colored\":{}", opts.keep_colored);
-  const char* ware_default = var.get("mapper", "abc") == "usyn" ? "false" : "true";  // the mapper profile (setup())
-  s += std::format(",\"ware_arith\":{},\"ware_cmp\":{},\"ware_shift\":{}", parse_bool(var.get("ware_arith", ware_default)),
-                   parse_bool(var.get("ware_cmp", ware_default)), parse_bool(var.get("ware_shift", ware_default)));
+  s += std::format(",\"ware_arith\":{},\"ware_cmp\":{},\"ware_shift\":{}", parse_bool(var.get("ware_arith", "true")), parse_bool(var.get("ware_cmp", "true")),
+                   parse_bool(var.get("ware_shift", "true")));
 
   if (alg == "acyclic") {
     s += std::format(",\"cutoff\":{},\"merge\":{}", var.get("cutoff", "1"), parse_bool(var.get("merge", "false")));
   } else if (alg == "synth") {
-    // The window is recorded only for the algorithm that honors it -- printing
-    // min/max under `acyclic` would claim a bound nothing enforced.
-    const auto salg = std::string{var.get("mode", "cones")};
-    s += std::format(",\"mode\":\"{}\",\"min_ge\":{},\"max_ge\":{},\"name_weight\":{}", salg, opts.min_ge, opts.max_ge, opts.name_weight);
-    // The marker pass.partition / pass.abc key `flatten=auto` off: these colors
-    // describe the FLAT design and only mean what they say once the hierarchy is
-    // inlined again downstream. Recorded only when the flat coloring ACTUALLY
-    // ran -- a single-def top, or `hier=false`, colors one body and its ids need
-    // no re-flatten downstream.
+    s += std::format(",\"reuse_min_ge\":{}", parse_count(var, "reuse_min_ge", "64"));
+    // pass.partition copies constant wiring into every color that reads it, and a color may hold several
+    // disconnected clouds, which it must not split back into one module each.
+    s += ",\"boundary_wiring\":true,\"packed\":true";
+    // pass.partition / pass.abc key `flatten=auto` off this: the colors describe the FLAT design and only mean what
+    // they say once the hierarchy is inlined again. A single-def top, or `hier=false`, needs no re-flatten.
     if (hier_flat) {
       s += ",\"hier_flat\":true";
-    }
-    // `stop_arith` is not a cones knob: is_arith_boundary feeds `synth`'s is_cut
-    // and its preserve_arith_cuts too, so recording it only under cones would
-    // leave a `mode=synth --set pass.color.synth.stop_arith=false` partition claiming
-    // the default arithmetic policy. `pipe` cuts at state alone and ignores it.
-    // The profile that supplied the stop_* defaults: provenance for a region
-    // shape that differs between `lhd synth` mappers on the same source.
-    s += std::format(",\"mapper\":\"{}\"", var.get("mapper", "abc"));
-    s += std::format(",\"reuse_min_ge\":{}", parse_count(var, "reuse_min_ge", "64"));
-    if (salg != "pipe") {
-      s += std::format(",\"stop_arith\":{},\"stop_cmp\":{},\"stop_shift\":{}", opts.stop_arith, opts.stop_cmp, opts.stop_shift);
-    }
-    if (salg == "cones") {
-      s += std::format(",\"ctrl_cones\":{},\"ctrl_max_gate\":{},\"ctrl_min_gate\":{}", opts.ctrl_cones, opts.ctrl_max_gate, opts.ctrl_min_gate);
-      s += std::format(",\"convex\":{},\"deep_path\":{},\"deep_side\":{}", opts.convex, opts.deep_path, opts.deep_side);
-      s += std::format(",\"max_gate\":{},\"flop_to_flop\":{},\"forward\":\"{}\",\"min_color_nodes\":{}", opts.max_gate, opts.flop_to_flop,
-                       opts.forward.empty() ? "false" : opts.forward, opts.min_nodes);
-      s += std::format(",\"min_gate\":{},\"boundary_wiring\":{},\"memory_color_first\":{}", opts.min_gate, opts.boundary_wiring, opts.memory_color_first);
-      if (opts.isolate_divergence) {
-        s += ",\"isolate_divergence\":true";
-      }
-      // Only the control walk reads it; without ctrl_cones there is no mux
-      // policy to report, and printing one would claim a decision nothing made.
-      if (opts.ctrl_cones) {
-        s += std::format(",\"stop_mux\":{}", !opts.mux_in_data);
-      }
-    }
-    // A color id MAY span several disconnected clouds. pass.partition keys its
-    // same-color anchor union off this flag; without it the component split
-    // would silently shred those back into per-cloud modules.
-    //
-    // A CONES color is first-wins, so an earlier owner can split a later cone in
-    // two (flopB <- n1 <- n2[A] <- n3 leaves B = {flopB, n1, n3}) whatever the
-    // thresholds. `synth` packs too: the GE window bin-packs isolated under-min
-    // leftovers, and preserve_arith_cuts then LIFTS every wide-arithmetic node
-    // (plus its constant-mask slices) back out of whatever region the window
-    // merged it into, which can leave that region in two pieces. Only `pipe`,
-    // which does neither, is packed solely by the window's floor.
-    if (salg != "pipe" || opts.min_ge != 0) {
-      s += ",\"packed\":true";
     }
   } else if (alg == "mincut") {
     s += std::format(",\"iters\":{},\"seed\":{},\"mincut_alg\":\"{}\"", var.get("iters", "1"), var.get("seed", "0"), var.get("mincut_alg", "vc"));
@@ -424,7 +209,7 @@ void run_one(std::string_view alg, hhds::Graph* g, const Color_opts& opts, const
     Color_cgen c(opts);
     c.label(g);
   } else if (alg == "synth") {
-    Color_synth c(opts, var.get("mode", "cones"));
+    Color_synth c(opts);
     c.label(g);
   } else if (alg == "path") {
     Color_path c(opts, var.get("instance", ""));
@@ -462,143 +247,20 @@ void Pass_color::color(Eprp_var& var) {
         .fatal();
   }
 
-  // A silent fallback here is a wrong ANSWER, not a wrong flag: `mode=pipe` and
-  // `mode=synth` cut at different boundaries, and a typo used to mean "synth"
-  // -- so it colored, exited 0, and reported nothing.
-  const auto synth_mode = std::string{var.get("mode", "cones")};
-  if (alg == "synth" && synth_mode != "synth" && synth_mode != "pipe" && synth_mode != "cones") {
-    livehd::diag::err("pass.color", "bad-synth-alg", "unsupported")
-        .msg("unknown synth coloring mode '{}' (expected cones|synth|pipe)", synth_mode)
-        .hint("cones (default): one backward cone per register din/enable, merged by shared logic under `max_gate`")
-        .hint("synth: cut at state AND large arithmetic (Mult/Div, Sum wider than 8)")
-        .hint("pipe: cut at state only -- one region per pipeline stage")
-        .fatal();
-  }
-
-  // Resolve the default here because only cones implements forward merging.
-  // Leave the registered default empty so an omitted option remains distinct
-  // from explicitly requesting a forward merge under synth/pipe.
-  const auto forward = std::string{var.get("forward", alg == "synth" && synth_mode == "cones" ? "all" : "false")};
-  const bool forward_on = forward == "pair" || forward == "all";
-  if (alg == "synth" && !forward_on && forward != "false" && forward != "off" && forward != "0") {
-    livehd::diag::err("pass.color", "bad-forward", "unsupported")
-        .msg("unknown forward '{}' (expected false|pair|all)", forward)
-        .hint("pair: rank one Q-consumer color at a time, smallest combined size first")
-        .hint("all: rank the whole qualifying Q fanout as one all-or-nothing candidate")
-        .hint("forward only applies to pass.color.synth.mode=cones; it runs AFTER the backward overlap merge")
-        .fatal();
-  }
-  if (alg == "synth" && forward_on && synth_mode != "cones") {
-    livehd::diag::err("pass.color", "bad-forward", "unsupported")
-        .msg("forward '{}' needs mode=cones; mode is '{}', which has no forward merge", forward, synth_mode)
-        .hint("add --set pass.color.synth.mode=cones, or drop --set pass.color.synth.forward")
-        .fatal();
-  }
-
   Color_opts opts;
   opts.hier = parse_bool(var.get("hier", "true"));
   opts.verbose = parse_bool(var.get("verbose", "false"));
   const bool stats = parse_bool(var.get("stats", "false"));
   opts.continuous = parse_bool(var.get("continuous", "false"));
   opts.keep_colored = parse_bool(var.get("keep_colored", "false"));
-  opts.min_ge = parse_ge_bound(var, "min_ge", "500");
-  opts.max_ge = parse_ge_bound(var, "max_ge", "5000");
-  opts.name_weight = std::max(1, std::atoi(std::string{var.get("name_weight", "4")}.c_str()));
-  opts.max_gate = parse_ge_bound(var, "max_gate", "30000");
-  opts.boundary_wiring = parse_bool(var.get("boundary_wiring", "false"));
-  opts.min_gate = parse_ge_bound(var, "min_gate", "0");
-  // The mapper profile supplies the stop_*, ctrl_cones, flop_to_flop and ware_*
-  // DEFAULTS only (see setup()); an explicit setting of any one of them always
-  // wins.
-  const auto mapper = std::string{var.get("mapper", "abc")};
-  if (mapper != "abc" && mapper != "usyn") {
-    livehd::diag::err("pass.color", "bad-mapper", "unsupported")
-        .msg("unknown mapper profile '{}' (expected abc|usyn)", mapper)
-        .hint(mapper == "synth" ? "the unate-synthesis profile was renamed: use mapper=usyn"
-                                : "abc cuts at every stop_* operator; usyn keeps colors register to register")
-        .fatal();
-    return;
-  }
-  const char* stop_default = mapper == "usyn" ? "false" : "true";
-  opts.ctrl_cones = parse_bool(var.get("ctrl_cones", stop_default));
-  opts.memory_color_first = parse_bool(var.get("memory_color_first", "false"));
-  opts.isolate_divergence = parse_bool(var.get("isolate_divergence", "false"));
   if (const std::string library{var.get("liberty", "")}; !library.empty()) {
     for (const auto& cell : livehd::liberty::scan_memory_cells(library)) {
-      auto& ports = opts.library_ports[cell.name];
-      ports.memory = true;
-      for (const auto& pin : cell.pins) {
-        if (pin.address_data_input) {
-          ports.data.push_back(pin.name);
-        }
-        if (pin.clock_input) {
-          ports.clock.push_back(pin.name);
-        }
-      }
-    }
-    for (const auto& cell : livehd::liberty::scan_icg_cells(library)) {
-      auto& ports = opts.library_ports[cell.name];
-      ports.clock_gate = true;
-      ports.clock = {cell.clk_pin, cell.en_pin};
-      if (!cell.test_pin.empty()) {
-        ports.clock.push_back(cell.test_pin);
-      }
+      opts.memory_cells.insert(cell.name);
     }
   }
-  opts.mux_in_data = !parse_bool(var.get("stop_mux", stop_default));
-  opts.stop_arith = parse_bool(var.get("stop_arith", stop_default));
-  opts.stop_cmp = parse_bool(var.get("stop_cmp", stop_default));
-  opts.stop_shift = parse_bool(var.get("stop_shift", stop_default));
-  opts.flop_to_flop = parse_bool(var.get("flop_to_flop", mapper == "usyn" ? "true" : "false"));
-  opts.convex = parse_bool(var.get("convex", "false"));
-  opts.deep_path = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_path", "60"), 100));
-  opts.deep_side = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_side", "10"), 100));
-  opts.join_trials = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "join_trials", "0"), 1024));
-  for (const auto pair : absl::StrSplit(var.get("join", ""), ',', absl::SkipEmpty())) {
-    const std::vector<std::string_view> ends = absl::StrSplit(pair, ':');
-    uint32_t a = 0, b = 0;
-    if (ends.size() != 2 || !absl::SimpleAtoi(ends[0], &a) || !absl::SimpleAtoi(ends[1], &b)) {
-      livehd::diag::err("pass.color", "bad-option", "io")
-          .msg("pass.color.synth.join expects node-index pairs a:b,c:d (got '{}')", pair)
-          .hint("copy the a and b of a join_candidates entry")
-          .emit();
-      return;
-    }
-    opts.join.emplace_back(a, b);
-  }
-  opts.ctrl_max_gate = parse_ge_bound(var, "ctrl_max_gate", "0");
-  opts.ctrl_min_gate = parse_ge_bound(var, "ctrl_min_gate", "0");
-  opts.min_nodes = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "min_color_nodes", "12"), UINT32_MAX));
-  if (opts.ctrl_cones && (alg != "synth" || synth_mode != "cones")) {
-    opts.ctrl_cones = false;
-  }
-  opts.forward = forward_on ? forward : std::string{};
-  // `max_gate=0` is RAW cones: no merge at all, so the forward phase never runs
-  // either. Say so rather than let a `--set pass.color.synth.forward=all` sit there doing
-  // nothing -- the two knobs read as independent and are not.
-  if (opts.max_gate == 0 && forward_on && !var.get("forward", "").empty()) {
-    livehd::diag::warn("pass.color", "forward-inert", "unsupported")
-        .msg("forward '{}' is inert with max_gate=0: raw cones do not merge, in either direction", forward)
-        .hint("set a nonzero pass.color.synth.max_gate to enable the backward overlap merge and the forward merge across registers")
-        .emit();
-  }
-
-  if (opts.min_ge != 0 && opts.max_ge != 0 && opts.min_ge > opts.max_ge) {
-    livehd::diag::err("pass.color", "bad-size-window", "io")
-        .msg("pass.color: min ({}) is above max ({}): no region size satisfies the window", opts.min_ge, opts.max_ge)
-        .fatal();
-    return;
-  }
-
-  // `flat` is "one color for everything"; the per-region continuous split would
-  // undo that, and so would the size window -- a flat region is a deliberate
-  // whole-design ABC request and is never subdivided. Force
-  // both off up front so the run and the recorded params (params_json below)
-  // reflect the actual single-color behavior.
+  // `flat` is "one color for everything"; the per-region continuous split would undo that.
   if (alg == "flat") {
     opts.continuous = false;
-    opts.min_ge = 0;
-    opts.max_ge = 0;
   }
 
   // gid -> graph, so the hierarchy walk can resolve sub-def bodies.
@@ -714,7 +376,6 @@ void Pass_color::color(Eprp_var& var) {
   // flat def still exists.
   Color_stats stats_acc;
   std::string flat_info;
-  std::vector<Color_opts::Join_candidate> join_candidates;  // the top's (flat) coloring only
 
   // ---- VIRTUAL FLATTENING -------------------------------------------------
   //
@@ -739,10 +400,10 @@ void Pass_color::color(Eprp_var& var) {
   // modules becomes one region.
   //
   // Shared definitions retain a separate hier_color for each instance path.
-  // Re-flattening reads those overrides, preserving the chosen size windows
-  // and region membership even when instances of one definition differ.
+  // Re-flattening reads those overrides, preserving the region
+  // membership even when instances of one definition differ.
   // A compact loop shares one implementation across its iterations. Keep that
-  // implementation together; ordinary synthesis cuts and size windows must not
+  // implementation together; ordinary synthesis cuts must not
   // split the body into independently mapped regions.
   std::unordered_set<hhds::Gid> loop_bodies;
   // Loop bodies that stand for more than one occurrence: every instance they
@@ -853,44 +514,6 @@ void Pass_color::color(Eprp_var& var) {
   }
   auto retained_bodies = loop_bodies;
   retained_bodies.insert(reused_bodies.begin(), reused_bodies.end());
-  // A module whose cells carry `synth.partition=coarse|fine` takes that profile
-  // for ITS OWN coloring (the per-scope form of synth.partition): coarse is the
-  // usyn profile (register-to-register cones, no cut at wide arithmetic, muxes,
-  // comparisons or shifters), fine the abc one. An explicit option on the
-  // command line still wins. Applied to a def and to the virtual-flat view.
-  auto apply_scope_profile = [&](hhds::Graph* g, Color_opts& o) {
-    if (alg != "synth") {
-      return;
-    }
-    size_t coarse = 0, fine = 0;
-    for (auto n : g->body().nodes()) {
-      if (auto a = n.attr(livehd::attrs::synth_policy); a.has()) {
-        const auto part = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "partition");
-        coarse += part == "coarse";
-        fine += part == "fine";
-      }
-    }
-    // The graph-wide traits (ctrl_cones, flop_to_flop) follow the scope only when
-    // every pinned cell agrees (a module attribute, or a virtual-flat design whose
-    // pins say one thing). Mixed pins leave the run profile, and only the per-cell
-    // stop_* resolution (color_common) applies.
-    if ((coarse == 0) == (fine == 0)) {
-      return;
-    }
-    const bool usyn_profile = coarse != 0;
-    const auto set_default = [&](std::string_view key, bool value, bool& field) {
-      if (var.get(key, "").empty()) {
-        field = value;
-      }
-    };
-    set_default("ctrl_cones", !usyn_profile && std::string{var.get("mode", "cones")} == "cones", o.ctrl_cones);
-    set_default("stop_mux", usyn_profile, o.mux_in_data);  // mux_in_data == !stop_mux
-    set_default("stop_arith", !usyn_profile, o.stop_arith);
-    set_default("stop_cmp", !usyn_profile, o.stop_cmp);
-    set_default("stop_shift", !usyn_profile, o.stop_shift);
-    set_default("flop_to_flop", usyn_profile, o.flop_to_flop);
-  };
-
   bool virtual_flat = false;
   if (alg == "synth" && opts.hier && top_g != nullptr && gid2graph.size() > 1) {
     auto* lib = top_g->get_io() ? top_g->get_io()->get_library() : nullptr;
@@ -914,8 +537,6 @@ void Pass_color::color(Eprp_var& var) {
       Def_color_sizes flat_sizes;
       Color_opts o = opts;
       o.sizes = stats ? &flat_sizes : nullptr;
-      o.join_candidates = &join_candidates;  // node indices are the flat view's
-      apply_scope_profile(flat.get(), o);
       run_one(alg, flat.get(), o, var);
 
       // Colors are only meaningful as the flat coloring, so the descriptor is
@@ -978,13 +599,6 @@ void Pass_color::color(Eprp_var& var) {
     Def_color_sizes sizes;
     Color_opts o = opts;
     o.sizes = stats ? &sizes : nullptr;
-    if (g == top_g && !virtual_flat) {
-      o.join_candidates = &join_candidates;
-    } else {
-      o.join.clear();  // the pairs name nodes of the top's coloring only
-      o.join_trials = 0;
-    }
-    apply_scope_profile(g, o);
     if (loop_bodies.contains(g->get_gid())) {
       livehd::color::Color_flat(o).label(g);
     } else {
@@ -1029,13 +643,7 @@ void Pass_color::color(Eprp_var& var) {
   }
 
   if (stats) {
-    // cones does not run apply_size_window, so min_ge/max_ge bound NOTHING about
-    // the regions it produced: reporting "N region(s) under min, M over max" plus
-    // "OVER-MAX regions remain -- pass.abc admission may refuse this design"
-    // would claim a bound nothing enforced (the same reason the window is not
-    // printed under `acyclic`). max_gate is its threshold and gets its own line.
-    const bool cones = alg == "synth" && synth_mode == "cones";
-    stats_acc.report(alg, opts.verbose, cones ? 0 : opts.min_ge, cones ? 0 : opts.max_ge, cones ? opts.max_gate : 0);
+    stats_acc.report(alg, opts.verbose);
   }
 
   if (top_g != nullptr) {
@@ -1045,25 +653,8 @@ void Pass_color::color(Eprp_var& var) {
     // FLAT design, so they were captured off the scratch def before it was
     // deleted; top_g's own body holds only the top's share of each color and
     // would under-report every one of them.
-    auto info = preserve_seeded_info(
+    const auto info = preserve_seeded_info(
         top_g, flat_info.empty() ? build_coloring_info_json(top_g, top.empty() ? top_g->get_name() : top, alg, params_json(alg, opts, var, false)) : flat_info);
-    if (!join_candidates.empty()) {
-      std::string list, joined;  // depth 0 marks a pair the caller folded
-      for (const auto& c : join_candidates) {
-        if (c.depth == 0) {
-          joined += std::format("{}{{\"a\":{},\"b\":{},\"color\":{}}}", joined.empty() ? "" : ",", c.a, c.b, c.color_a);
-        } else {
-          list += std::format("{}{{\"a\":{},\"b\":{},\"color_a\":{},\"color_b\":{},\"depth\":{}}}", list.empty() ? "" : ",", c.a, c.b, c.color_a, c.color_b,
-                              c.depth);
-        }
-      }
-      if (const auto close = info.rfind('}'); close != std::string::npos) {
-        info.insert(close, ",\"join_candidates\":[" + list + "],\"joined\":[" + joined + "]");
-      }
-      if (opts.verbose || stats) {
-        std::print(stderr, "color[stats]: join      undecided cut(s) [{}], folded on request [{}]\n", list, joined);
-      }
-    }
     set_coloring_info(top_g, info);
   }
 }

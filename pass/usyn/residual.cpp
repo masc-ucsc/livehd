@@ -199,7 +199,7 @@ std::optional<Residual_network> compact(const Xag& g, std::span<const Residual_o
   for (Id id = 1; id < g.size(); ++id) {
     const auto& n = g.node(id);
     if (n.kind == Xag::Kind::source) {
-      map[id] = out.graph.input(g.input_names()[n.source_index]);
+      map[id] = out.graph.input(g.input_names()[n.source_index], n.level);
     }
   }
   const auto translated = [&](Xsignal s) { return s.inverted ? ~map[s.id] : map[s.id]; };
@@ -293,7 +293,7 @@ public:
     for (Id id = 1; id < source.size(); ++id) {
       const auto& node = source.node(id);
       if (node.kind == Xag::Kind::source) {
-        map[id] = g.input(source.input_names()[node.source_index]);
+        map[id] = g.input(source.input_names()[node.source_index], node.level);
         ledger.begin();
         if (!ledger.change(map[id].id, static_cast<int64_t>(plan->references[id]), total)) {
           return std::nullopt;

@@ -85,7 +85,10 @@ lost-hold counterexample.
    observed bit, named `reg[i]` as the bus-expansion standard names the bit of a bus
    (so the mapped names, the LEC state pairing and the placement names stay those of
    the source), and a Concat rebuilds the narrow value its readers saw. Definitions
-   instantiated by a compact loop are never touched. This is what Yosys gets from
+   instantiated by a compact loop are never touched; when loops are expanded the
+   sweep runs once more after it, where each bit a loop indexed has its own readers
+   and the bits no iteration touches go (an 8-way LRU matrix in a 64-bit register
+   keeps its 28 live bits). This is what Yosys gets from
    flattening and `opt_clean` bit-wise; without it LiveHD maps and places dead
    counters, unread CSR words and the unused upper half of wide primitive outputs
    (liteeth: 18% of the mapped cells). `lhd synth --stats`/the step log report what

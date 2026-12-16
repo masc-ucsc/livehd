@@ -819,8 +819,7 @@ bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, si
                            return note.empty() ? std::string{} : "; " + note;
                          }());
   // Once earlier colors exist to blame, say so: their retained memory is the
-  // cost, and the stock `pass.color.synth.max_gate=<smaller>` hint is then the
-  // wrong advice.
+  // cost, and the stock hint to split the region is then the wrong advice.
   const std::string cause
       = coordinator_ || qor_.empty() ? std::string{} : std::format(" (after {} completed color(s), whose retained memory is the cost)", qor_.size());
   refusal_ = std::format(
@@ -1525,7 +1524,6 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     Region_qor q;
     q.module = rb.module_name;
     q.color = rb.color;
-    q.ctrl = rb.ctrl;
     q.input_nodes = input_nodes;
     q.input_ge = input_ge;
     q.pred_aig = pred_aig;
@@ -1560,7 +1558,6 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
         Region_qor q;
         q.module = rb.module_name;
         q.color = rb.color;
-        q.ctrl = rb.ctrl;
         q.input_nodes = input_nodes;
         q.input_ge = input_ge;
         q.pred_aig = pred_aig;
@@ -1630,7 +1627,6 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     Region_qor q;
     q.module = rb.module_name;
     q.color = rb.color;
-    q.ctrl = rb.ctrl;
     q.input_nodes = input_nodes;
     q.input_ge = input_ge;
     q.pred_aig = pred_aig;
@@ -1762,7 +1758,6 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   Region_qor q;
   q.module = rb.module_name;
   q.color = rb.color;
-  q.ctrl = rb.ctrl;
   q.input_nodes = input_nodes;
   q.input_ge = input_ge;
   q.pred_aig = pred_aig;
@@ -1948,7 +1943,6 @@ void Region_driver::report_completion(const Region_qor& q) {
                                       {"completed", std::to_string(completed_regions_)},
                                       {"region", q.module},
                                       {"color", std::to_string(q.color)},
-                                      {"ctrl", q.ctrl ? "1" : "0"},
                                       {"resynth", q.resynth ? "1" : "0"},
                                       {"cache", std::string{cache}},
                                       {"input_nodes", std::to_string(q.input_nodes)},

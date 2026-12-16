@@ -130,7 +130,7 @@ else
   [ "$(usyn_report_field "$W/wa_usyn_nores" 'd["constraints"]["stack"]')" = 3 ] \
     || fail "usyn: bare --set stack=3 did not resolve to pass.usyn.stack"
   [ "$(usyn_report_field "$W/wa_usyn_nores" '[(r["residual"]["rewrite_wins"]+r["residual"]["resub_wins"],r["before"]["total"]-r["after_residual"]["total"]) for r in d["regions"]]' \
-    | tr -d ' ')" = "[(0,0)]" ] \
+    | tr -d ' ' | sed 's/(0,0),\{0,1\}//g')" = "[]" ] \
     || fail "usyn: pass.usyn.residual=false still ran the residual round"
   # Logical CMOS output (tmap=none): no Liberty and no mapped cells, so the
   # native output proves equivalent WITHOUT --lib.

@@ -887,23 +887,6 @@ void merge_sets(const Options& opts, std::string_view pass_name, Eprp_var::Eprp_
   }
 }
 
-void merge_color_sets(const Options& opts, Eprp_var::Eprp_dict& labels) {
-  // Disjoint by construction (check_known_set_passes gives every pass.color
-  // option one spelling), so the order is immaterial.
-  // The run-wide spelling of a cut-condition attribute (synth.stop_*) is the
-  // lowest layer: an explicit pass.color.synth.stop_* below still wins.
-  for (const auto key : {"stop_mux", "stop_arith", "stop_cmp", "stop_shift"}) {
-    const auto full = std::string("synth.") + key;
-    for (const auto& [k, v] : opts.sets) {
-      if (k == full && !v.empty()) {
-        labels[key] = v;
-      }
-    }
-  }
-  merge_sets(opts, "pass.color", labels);
-  merge_sets(opts, "pass.color.synth", labels);
-}
-
 namespace {
 // The clocks of an SDC file, read alone (no design: every port and pin it names is taken to exist) by the
 // constraint reader the timers use, so variables, expressions, lists and control flow mean here what they mean
@@ -1926,10 +1909,6 @@ void check_known_set_passes(const Options& opts) {
           throw Lhd_error{"usage", std::format("--set/--config synth.delay expects a non-negative number of ps, got '{}'", value), ""};
         }
       }
-      if (flag == "partition" && value != "auto" && value != "fine" && value != "coarse") {
-        throw Lhd_error{"usage", std::format("synth.partition expects auto|fine|coarse, got '{}'", value),
-                        "fine = the abc profile, coarse = the usyn profile; auto follows synth.mapper"};
-      }
       if (opt->kind == Synth_set_option::Kind::integer) {
         unsigned parsed = 0;
         const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
@@ -2063,6 +2042,11 @@ void check_known_set_passes(const Options& opts) {
         throw Lhd_error{"usage", std::format("--set/--config '{}.{}' was removed (the {}.* spelling no longer exists)", pass, flag, rn.old_ns),
                         std::format("use --set {}.{}={} instead", ns2, f2, v2)};
       }
+      if (pass == "pass.color.synth") {
+        throw Lhd_error{"usage", std::format("--set/--config '{}.{}' was removed", pass, flag),
+                        "the synthesis partition has no options: it ends a color at memories, registers and large operators. Pin a group with the "
+                        "source attribute ::[synth.color=<name>]; the Liberty is synth.liberty"};
+      }
       std::string known;
       for (const auto& sp : kSetPasses) {
         if (sp.list == Set_pass::List::none) {
@@ -2074,32 +2058,6 @@ void check_known_set_passes(const Options& opts) {
       auto near = leaf_match_hint(flag);
       throw Lhd_error{"usage", std::format("--set/--config references unknown pass '{}'", pass),
                       near.empty() ? std::format("known passes: {} (`lhd list options`)", known) : std::format("{}\nknown passes: {}", near, known)};
-    }
-    if (method == "pass.color") {
-      // The synth coloring's own options live under pass.color.synth.* (and
-      // `synth_alg` became `mode`, which that namespace already says). Both
-      // namespaces reach the one pass.color method, so the split is enforced
-      // here: every option has exactly ONE spelling, and any other one answers
-      // with the copy-pasteable replacement instead of silently applying.
-      std::string_view leaf = flag == "synth_alg" ? std::string_view{"mode"} : std::string_view{flag};
-      for (const auto& [oldf, newf] : kRenamedFlags) {
-        if (oldf == leaf) {
-          leaf = newf;  // e.g. `min` -> `min_ge`, now also under pass.color.synth
-          break;
-        }
-      }
-      if (const auto* cm = Pass::eprp.get_method(method); cm != nullptr && cm->has_label(leaf)) {
-        const std::string_view want = set_flag_is_common(method, leaf) ? "pass.color" : "pass.color.synth";
-        if (pass != want || leaf != flag) {
-          throw Lhd_error{"usage",
-                          std::format("--set/--config '{}.{}' is {}spelled '{}.{}'", pass, flag,
-                                      want == "pass.color" && leaf == flag ? "" : "now ",  // never lived there
-                                      want, leaf),
-                          std::format("use --set {}.{}={} instead (options only the synth coloring reads live under "
-                                      "pass.color.synth.*; everything else stays pass.color.*)",
-                                      want, leaf, value)};
-        }
-      }
     }
     if (pass == "compile.aegraph" && flag == "after_bitwidth") {
       // Kernel bookkeeping (which slot runs after pass.bitwidth), not a user knob.

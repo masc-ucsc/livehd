@@ -54,9 +54,6 @@ void Color_stats::add(std::string_view def, const Def_color_sizes& sizes, uint64
     if (auto n = sizes.color_max_node_const_shift.find(color); n != sizes.color_max_node_const_shift.end()) {
       p.max_node_const_shift = n->second;
     }
-    if (auto n = sizes.color_pred.find(color); n != sizes.color_pred.end()) {
-      p.pred = n->second;
-    }
     partitions_.emplace_back(std::move(p));
   }
 }
@@ -109,7 +106,7 @@ void Color_stats::print_histogram(const std::vector<uint64_t>& ge_desc) {
   }
 }
 
-void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, uint64_t max_ge, uint64_t max_gate) const {
+void Color_stats::report(std::string_view alg, bool per_def) const {
   const auto sizes = sizes_desc(false);
   if (sizes.empty()) {
     std::print(stderr, "color[stats]: alg {} -- no partitions ({} node(s), all uncolored)\n", alg, total_nodes_);
@@ -136,8 +133,7 @@ void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, ui
   std::print(stderr, "color[stats]: shape     {} singleton(s), {} in the 1k-5k band, {} uncolored node(s) ({:.1f}%)\n", singl, band, total_uncolored_,
              pct(total_uncolored_));
 
-  // Gate equivalents: the unit the size window bounds and the one that predicts
-  // ABC's memory. Reported next to the node counts rather than instead of them --
+  // Gate equivalents predict the mapper's memory. Reported next to the node counts rather than instead of them --
   // the gap between the two IS the finding on a wide-datapath design.
   const auto ge = sizes_desc(true);
   if (!ge.empty() && total_ge_ != 0) {
@@ -147,51 +143,15 @@ void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, ui
                100.0 * static_cast<double>(ge.front()) / static_cast<double>(ge_pct_den), ge.back(), ge_avg, ge[ge.size() / 2], total_ge_);
     print_histogram(ge);
 
-    // Did the window actually hold? A leftover here is not noise: pass.abc's
-    // admission FATALs the whole run on the first over-max region it meets.
-    if (min_ge != 0 || max_ge != 0) {
-      const auto under = min_ge == 0 ? 0 : std::count_if(ge.begin(), ge.end(), [&](uint64_t g) { return g < min_ge; });
-      const auto over = max_ge == 0 ? 0 : std::count_if(ge.begin(), ge.end(), [&](uint64_t g) { return g > max_ge; });
-      std::print(stderr, "color[stats]: window    min {} / max {} GE -- {} region(s) under min, {} over max\n", min_ge, max_ge, under, over);
-      if (under != 0) {
-        std::print(stderr,
-                   "color[stats]:           under-min leftovers are def-bound: a def whose whole body is "
-                   "below min has no neighbour to merge with\n");
-      }
-      if (over != 0) {
-        std::print(stderr,
-                   "color[stats]:           OVER-MAX regions remain -- pass.abc admission may refuse this "
-                   "design; an indivisible single node (a wide Mult) can exceed max on its own\n");
-        auto offenders = partitions_;
-        std::erase_if(offenders, [&](const Partition& p) { return p.ge <= max_ge; });
-        std::ranges::sort(offenders, [](const Partition& a, const Partition& b) { return std::tie(b.ge, a.def, a.color) < std::tie(a.ge, b.def, b.color); });
-        const size_t detail_limit = per_def ? offenders.size() : std::min<size_t>(offenders.size(), 12);
-        for (const auto& p : offenders | std::views::take(detail_limit)) {
-          const bool shift = p.max_node_op == "shl" || p.max_node_op == "sra";
-          std::print(stderr, "color[stats]:           {} c{}: {} GE; largest node n{} {} bits={} GE={}{}\n", p.def, p.color, p.ge, p.max_node_id, p.max_node_op,
-                     p.max_node_bits, p.max_node_ge, shift ? (p.max_node_const_shift ? " amount=constant" : " amount=runtime") : "");
-        }
-        if (offenders.size() > detail_limit) {
-          std::print(stderr, "color[stats]:           ... {} more over-max region(s)\n", offenders.size() - detail_limit);
-        }
+    if (per_def) {  // which colors are large, and whether one indivisible node explains it
+      auto largest = partitions_;
+      std::ranges::sort(largest, [](const Partition& a, const Partition& b) { return std::tie(b.ge, a.def, a.color) < std::tie(a.ge, b.def, b.color); });
+      for (const auto& p : largest | std::views::take(12)) {
+        const bool shift = p.max_node_op == "shl" || p.max_node_op == "sra";
+        std::print(stderr, "color[stats]:           {} c{}: {} GE, {} node(s); largest n{} {} bits={} GE={}{}\n", p.def, p.color, p.ge, p.nodes, p.max_node_id,
+                   p.max_node_op, p.max_node_bits, p.max_node_ge, shift ? (p.max_node_const_shift ? " amount=constant" : " amount=runtime") : "");
       }
     }
-  }
-  // cones mode is thresholded in PREDICTED AIG size, not in GE, so its escapes
-  // are a separate line -- the GE report above still describes the same regions
-  // in the unit pass.abc's tiers and Region_qor::input_ge use.
-  if (max_gate != 0) {
-    uint64_t pmax = 0, ptotal = 0;
-    ptrdiff_t over = 0;
-    for (const auto& p : partitions_) {
-      pmax = std::max(pmax, p.pred);
-      ptotal += p.pred;
-      if (p.pred > max_gate) {
-        ++over;
-      }
-    }
-    std::print(stderr, "color[stats]: cones     max_gate {} -- {} color(s) over; predicted AIG max {}, avg {:.1f}, total {}\n", max_gate, over, pmax,
-               partitions_.empty() ? 0.0 : static_cast<double>(ptotal) / static_cast<double>(partitions_.size()), ptotal);
   }
 
   if (per_def) {

@@ -590,7 +590,6 @@ synth::Region_plan Abc_backend::plan(const synth::Region_ctx& ctx) {
   const bool keeps_latches = builtin_flow_ || (large_tier && region_.large_flow_latches);
   plan.preserves_latches = keeps_latches;
   plan.recipe = resolve_recipe(ctx);
-  plan.recipe += ctx.rb.ctrl ? "|ctrl=1" : "|ctrl=0";
   // The frame's driving cell (resolve_boundary_defaults) makes `buffer` tree
   // every input's fanout out of band of the flow string: spell the decision.
   // From the OPTIONS, not the frame -- an all-hit run never starts ABC, and

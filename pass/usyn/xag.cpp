@@ -30,17 +30,31 @@ void Xag::check(Xsignal s) const {
   }
 }
 
-Xsignal Xag::input(std::string name) {
+Xsignal Xag::input(std::string name, uint32_t level) {
   if (nodes.size() >= std::numeric_limits<Id>::max()) {
     throw std::length_error("XAG node limit");
   }
   const auto id = static_cast<Id>(nodes.size());
   Node n;
   n.kind = Kind::source;
+  n.level = level;
   n.source_index = static_cast<uint32_t>(names.size());
   nodes.push_back(n);
   names.push_back(std::move(name));
   return {id};
+}
+
+void Xag::arrive(std::span<const uint32_t> source_levels) {
+  if (source_levels.size() != names.size()) {
+    throw std::invalid_argument("XAG source levels do not match the sources");
+  }
+  for (auto& n : nodes) {  // in topological order
+    if (n.kind == Kind::source) {
+      n.level = source_levels[n.source_index];
+    } else if (n.kind != Kind::constant) {
+      n.level = 1 + std::max(nodes[n.inputs[0].id].level, nodes[n.inputs[1].id].level);
+    }
+  }
 }
 
 Xsignal Xag::intern(Kind kind, Xsignal a, Xsignal b) {

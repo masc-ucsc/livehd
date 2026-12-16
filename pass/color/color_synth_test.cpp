@@ -1,371 +1,443 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// Ported from the old pass/label synth test onto the current hhds::Graph API.
+// The rules of the synthesis partition (color_synth.hpp), each on the smallest graph that shows it.
 
 #include "color_synth.hpp"
 
+#include <initializer_list>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "absl/container/flat_hash_set.h"
 #include "color_common.hpp"
 #include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
 #include "hhds/graph.hpp"
 #include "node_util.hpp"
 
-using livehd::color::Color_opts;
-using livehd::color::Color_synth;
-using livehd::color::is_partitionable;
-using livehd::graph_util::create_typed_node;
-using livehd::graph_util::node_color_of;
-
 namespace {
 
-// The RAW algorithm: cut rules only, no size window. Every test below pins what
-// `synth` cuts, so the window must stay out of the way -- min_ge/max_ge default
-// to 0 (inert) precisely so an algorithm asked for the raw coloring gives the raw
-// coloring. Stated explicitly here rather than relied on: the shipped CLI policy
-// is 1000/200000, and a test that silently inherited it would be pinning the
-// window instead of the cut rules.
-Color_opts flat_opts() {
-  Color_opts o;
-  o.hier = false;
-  o.min_ge = 0;
-  o.max_ge = 0;
-  return o;
-}
+namespace gu = livehd::graph_util;
+using livehd::color::Color_opts;
+using livehd::color::Color_synth;
+using Pin = hhds::Pin_class;
+
+// A graph under construction: every call returns the new node's output.
+class Net {
+public:
+  explicit Net(const std::string& name) : io_(livehd::Hhds_graph_library::instance("lgdb_color_synth_" + name).create_io(name)) {}
+  // Declare the ports before the first node.
+  void input(const std::string& name, int bits) { inputs_.emplace_back(name, bits); }
+  void outputs(int n) { n_out_ = n; }
+  Pin in(const std::string& name) { return graph().get_input_pin(name); }
+  void out(const Pin& p) { p.connect_sink(graph().get_output_pin("o" + std::to_string(next_out_++))); }
+
+  hhds::Graph& graph() {
+    if (!g_) {
+      hhds::Port_id id = 1;
+      for (const auto& [name, bits] : inputs_) {
+        io_->add_input(name, id++);
+      }
+      for (int i = 0; i < n_out_; ++i) {
+        io_->add_output("o" + std::to_string(i), id++);
+      }
+      g_ = io_->create_graph();
+      for (const auto& [name, bits] : inputs_) {
+        gu::set_ubits(g_->get_input_pin(name), bits);
+      }
+    }
+    return *g_;
+  }
+  Pin node(Ntype_op op, int bits, std::initializer_list<std::pair<const char*, Pin>> in) {
+    auto n = gu::create_typed_node(graph(), op);
+    for (const auto& [sink, driver] : in) {
+      driver.connect_sink(gu::setup_sink_by_name(n, sink));
+    }
+    auto p = n.create_driver_pin(0);
+    gu::set_ubits(p, bits);
+    return p;
+  }
+  Pin konst(int64_t v) { return gu::create_const(graph(), *Dlop::create_integer(v)); }
+  Pin op2(Ntype_op op, int bits, const Pin& a, const Pin& b) {
+    return node(op, bits,
+                {
+                    {"as", a},
+                    {"as", b}
+    });
+  }
+  Pin xor2(const Pin& a, const Pin& b, int bits = 8) { return op2(Ntype_op::Xor, bits, a, b); }
+  Pin add(const Pin& a, const Pin& b, int bits) { return op2(Ntype_op::Sum, bits, a, b); }
+  Pin mux(const Pin& sel, const Pin& a, const Pin& b, int bits) {
+    auto n = gu::create_typed_node(graph(), Ntype_op::Mux);
+    sel.connect_sink(n.create_sink_pin(0));
+    a.connect_sink(n.create_sink_pin(1));
+    b.connect_sink(n.create_sink_pin(2));
+    auto p = n.create_driver_pin(0);
+    gu::set_ubits(p, bits);
+    return p;
+  }
+  Pin flop(const Pin& din, int bits) {
+    return node(Ntype_op::Flop, bits,
+                {
+                    {"din", din}
+    });
+  }
+  // `n` distinct xor stages from `from`, each mixing in `with`.
+  Pin chain(Pin from, const Pin& with, int n, int bits = 8) {
+    for (int i = 0; i < n; ++i) {
+      from = op2(i % 2 == 0 ? Ntype_op::Xor : Ntype_op::And, bits, from, with);
+    }
+    return from;
+  }
+  void color(Color_opts opts = {}) {
+    opts.hier = false;
+    Color_synth(std::move(opts)).label(&graph());
+  }
+
+private:
+  std::shared_ptr<hhds::GraphIO> io_;
+  std::shared_ptr<hhds::Graph> g_;
+  std::vector<std::pair<std::string, int>> inputs_;
+  int n_out_ = 1, next_out_ = 0;
+};
+
+int color_of(const Pin& p) { return gu::node_color_of(p.get_master_node()); }
 
 }  // namespace
 
-TEST(ColorSynth, AsynchronousMemoryCutsEverySynthesisMode) {
-  for (const auto* mode : {"pipe", "synth", "cones"}) {
-    for (bool liberty_memory : {false, true}) {
-      const std::string name = std::string("async_memory_") + mode + (liberty_memory ? "_liberty" : "_native");
-      auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
-      auto ram = lib.create_io("opaque_ram");
-      ram->add_input("A", 1);
-      ram->add_output("Q", 2, false);
-      auto io = lib.create_io(name);
-      io->add_input("a", 1);
-      io->add_output("out", 1);
-      auto g = io->create_graph();
-      auto before = create_typed_node(*g, Ntype_op::Not, 1);
-      g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(before, 0));
-      auto memory = liberty_memory ? g->create_node() : create_typed_node(*g, Ntype_op::Memory, 1);
-      if (liberty_memory) {
-        memory.set_subnode(ram);
-        ASSERT_FALSE(memory.is_loop_break());
-      }
-      before.create_driver_pin(0).connect_sink(memory.create_sink_pin(liberty_memory ? 1 : 0));
-      auto after = create_typed_node(*g, Ntype_op::Not, 1);
-      memory.create_driver_pin(liberty_memory ? 2 : 0).connect_sink(livehd::graph_util::setup_sink_pid(after, 0));
-      after.create_driver_pin(0).connect_sink(g->get_output_pin("out"));
-      auto opts = flat_opts();
-      opts.library_ports["opaque_ram"] = {.memory = true, .data = {"A"}};
-      Color_synth(opts, mode).label(g.get());
-      EXPECT_NE(node_color_of(before), node_color_of(memory)) << name;
-      EXPECT_NE(node_color_of(memory), node_color_of(after)) << name;
-      EXPECT_NE(node_color_of(before), node_color_of(after)) << name;
+// Rule 1. A Sum over 12 bits is its own color and a narrower one is logic. The slice of the wall's output goes with it.
+TEST(ColorSynth, WideAdderIsAWallWithItsSlices) {
+  Net n("adder");
+  n.input("a", 16);
+  n.input("b", 16);
+  n.outputs(2);
+  const auto before = n.xor2(n.in("a"), n.in("b"), 16);
+  const auto wide = n.add(before, n.in("b"), 13);
+  auto slice = gu::create_get_mask(n.graph(), wide, 4, 8);
+  auto low = slice.create_driver_pin(0);
+  gu::set_ubits(low, 4);
+  const auto after = n.xor2(low, n.in("a"), 4);
+  n.out(after);
+  const auto narrow = n.add(n.in("a"), n.in("b"), 12);
+  const auto reader = n.xor2(narrow, n.in("b"), 12);
+  n.out(reader);
+  n.color();
+  EXPECT_NE(color_of(wide), color_of(before));
+  EXPECT_NE(color_of(wide), color_of(after));
+  EXPECT_EQ(color_of(wide), color_of(low));
+  EXPECT_EQ(color_of(narrow), color_of(reader));
+}
+
+// Arithmetic that only feeds other arithmetic stays with it: a multiply-accumulate is one color, two separate sums are not.
+TEST(ColorSynth, ChainedArithmeticIsOneWall) {
+  Net n("mac");
+  n.input("a", 16);
+  n.input("b", 16);
+  n.input("c", 32);
+  n.outputs(3);
+  const auto product = n.op2(Ntype_op::Mult, 32, n.in("a"), n.in("b"));
+  const auto sum = n.add(product, n.in("c"), 32);
+  n.out(sum);
+  const auto shared = n.add(n.in("a"), n.in("b"), 16);  // read by logic as well
+  const auto next = n.add(shared, n.in("a"), 16);
+  n.out(next);
+  n.out(n.xor2(shared, n.in("b"), 16));
+  n.color();
+  EXPECT_EQ(color_of(product), color_of(sum));
+  EXPECT_NE(color_of(shared), color_of(next));
+}
+
+// A shift by `index * 8` picks a byte: a mux, colored with the logic around it. A shift by a free amount is a barrel.
+TEST(ColorSynth, BarrelIsAWallAndWordSelectIsNot) {
+  Net n("shift");
+  n.input("d", 256);
+  n.input("i", 5);
+  n.input("s", 8);
+  n.input("m", 16);
+  n.outputs(2);
+  const auto amount = n.node(Ntype_op::SHL, 8,
+                             {
+                                 {"a",  n.in("i")},
+                                 {"b", n.konst(3)}
+  });
+  const auto word = n.node(Ntype_op::SRA, 256,
+                           {
+                               {"a", n.in("d")},
+                               {"b",    amount}
+  });
+  const auto near_word = n.op2(Ntype_op::And, 256, word, n.in("m"));
+  n.out(near_word);
+  const auto barrel = n.node(Ntype_op::SRA, 256,
+                             {
+                                 {"a", n.in("d")},
+                                 {"b", n.in("s")}
+  });
+  const auto near_barrel = n.op2(Ntype_op::And, 256, barrel, n.in("m"));
+  n.out(near_barrel);
+  n.color();
+  EXPECT_EQ(color_of(word), color_of(near_word));
+  EXPECT_NE(color_of(barrel), color_of(near_barrel));
+}
+
+// A memory is its own color, as a Memory cell or as a Liberty RAM nothing marks as sequential.
+TEST(ColorSynth, EveryMemoryIsItsOwnColor) {
+  for (const bool liberty : {false, true}) {
+    Net n(liberty ? "ram_liberty" : "ram_native");
+    n.input("a", 8);
+    auto& g = n.graph();
+    const auto before = n.xor2(n.in("a"), n.konst(3));
+    auto ram = gu::create_typed_node(g, liberty ? Ntype_op::Sub : Ntype_op::Memory);
+    if (liberty) {
+      auto cell = livehd::Hhds_graph_library::instance("lgdb_color_synth_ram_liberty").create_io("opaque_ram");
+      cell->add_input("A", 1);
+      cell->add_output("Q", 2, false);
+      ram.set_subnode(cell);
+      ASSERT_FALSE(ram.is_loop_break());
+    }
+    before.connect_sink(ram.create_sink_pin(liberty ? 1 : 0));
+    const auto after = n.xor2(ram.create_driver_pin(liberty ? 2 : 0), n.konst(5));
+    n.out(after);
+    Color_opts opts;
+    opts.memory_cells.insert("opaque_ram");
+    n.color(opts);
+    EXPECT_NE(color_of(before), gu::node_color_of(ram)) << liberty;
+    EXPECT_NE(gu::node_color_of(ram), color_of(after)) << liberty;
+    EXPECT_NE(color_of(before), color_of(after)) << liberty;
+  }
+}
+
+// Rules 2 and 3. A register goes with its data cone, and cones that share no logic never join, even one next to the other.
+TEST(ColorSynth, RegistersFollowTheirDataAndDisjointConesStayApart) {
+  Net n("cones");
+  n.input("a", 8);
+  n.input("b", 8);
+  n.outputs(2);
+  const auto d0 = n.chain(n.in("a"), n.konst(1), 3);
+  const auto q0 = n.flop(d0, 8);
+  const auto d1 = n.chain(n.in("b"), n.konst(2), 3);
+  const auto q1 = n.flop(d1, 8);
+  n.out(q0);
+  n.out(q1);
+  n.color();
+  EXPECT_EQ(color_of(d0), color_of(q0));
+  EXPECT_EQ(color_of(d1), color_of(q1));
+  EXPECT_NE(color_of(q0), color_of(q1));
+}
+
+// The select, the arms and the mux are one color; the logic after a multi-bit mux is another; a one-bit mux is no cut.
+TEST(ColorSynth, DataMuxOutputEndsACone) {
+  Net n("mux");
+  n.input("a", 8);
+  n.input("b", 8);
+  n.input("s", 1);
+  n.outputs(2);
+  const auto sel = n.xor2(n.in("s"), n.konst(1), 1);
+  const auto arm = n.xor2(n.in("a"), n.in("b"));
+  const auto inner = n.mux(n.in("s"), n.in("a"), n.in("b"), 8);
+  const auto data = n.mux(sel, arm, inner, 8);
+  const auto after = n.chain(data, n.in("a"), 4);
+  n.out(after);
+  const auto bit = n.mux(sel, n.in("s"), n.konst(0), 1);
+  const auto after_bit = n.xor2(bit, n.in("s"), 1);
+  n.out(after_bit);
+  n.color();
+  EXPECT_EQ(color_of(arm), color_of(data));
+  EXPECT_EQ(color_of(inner), color_of(data)) << "a mux feeding a mux's arm is one selection tree";
+  EXPECT_NE(color_of(data), color_of(after));
+  EXPECT_EQ(color_of(bit), color_of(after_bit));
+}
+
+// Two endpoints that share most of their logic are one color with it. Endpoints that share little keep their own, and
+// the shared part is a third color that both read.
+TEST(ColorSynth, OverlapDecidesWhatJoins) {
+  for (const bool mostly_shared : {true, false}) {
+    Net n(mostly_shared ? "overlap_most" : "overlap_little");
+    n.input("a", 8);
+    n.input("b", 8);
+    n.input("c", 8);
+    n.outputs(2);
+    const auto shared = n.chain(n.in("a"), n.in("b"), mostly_shared ? 12 : 2);
+    const auto left = n.chain(shared, n.in("c"), mostly_shared ? 2 : 12);
+    const auto right = n.chain(shared, n.konst(9), mostly_shared ? 2 : 12);
+    n.out(left);
+    n.out(right);
+    n.color();
+    if (mostly_shared) {
+      EXPECT_EQ(color_of(left), color_of(right));
+      EXPECT_EQ(color_of(left), color_of(shared));
+    } else {
+      EXPECT_NE(color_of(left), color_of(right));
+      EXPECT_NE(color_of(left), color_of(shared));
+      EXPECT_NE(color_of(right), color_of(shared));
     }
   }
 }
 
-// In pipe mode every combinational node is clustered (nonzero), and a forward
-// chain shares a single cluster id.
-TEST(ColorSynth, ChainSharesCluster) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto gio = lib.create_io("synth_chain");
-  gio->add_input("a", 1);
-  gio->add_output("y", 2);
-  auto g = gio->create_graph();
-
-  auto n1 = create_typed_node(*g, Ntype_op::Xor);
-  g->get_input_pin("a").connect_sink(n1.create_sink_pin(0));
-  auto n2 = create_typed_node(*g, Ntype_op::And);
-  n1.create_driver_pin(0).connect_sink(n2.create_sink_pin(0));
-  auto n3 = create_typed_node(*g, Ntype_op::Or);
-  n2.create_driver_pin(0).connect_sink(n3.create_sink_pin(0));
-  n3.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-
-  Color_synth labeler(flat_opts(), "pipe");
-  labeler.label(g.get());
-
-  EXPECT_NE(0, node_color_of(n1));
-  EXPECT_EQ(node_color_of(n1), node_color_of(n2)) << "forward-propagated cluster id";
-  EXPECT_EQ(node_color_of(n2), node_color_of(n3));
-}
-
-// In synth mode a Mult opens a fresh synthesis boundary (it is skipped, so it is
-// not folded into its driver's cluster).
-TEST(ColorSynth, MultIsSynthBoundary) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto gio = lib.create_io("synth_mult");
-  gio->add_input("a", 1);
-  gio->add_input("b", 2);
-  gio->add_output("y", 3);
-  auto g = gio->create_graph();
-
-  auto add = create_typed_node(*g, Ntype_op::Sum);
-  g->get_input_pin("a").connect_sink(add.create_sink_pin(0));
-  g->get_input_pin("b").connect_sink(add.create_sink_pin(1));
-
-  auto mul = create_typed_node(*g, Ntype_op::Mult);
-  add.create_driver_pin(0).connect_sink(mul.create_sink_pin(0));
-  g->get_input_pin("a").connect_sink(mul.create_sink_pin(1));
-  mul.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-
-  Color_synth labeler(flat_opts(), "synth");
-  labeler.label(g.get());
-
-  // The Sum is clustered; the Mult is a boundary and is not given the Sum's id.
-  EXPECT_NE(0, node_color_of(add));
-  EXPECT_NE(node_color_of(add), node_color_of(mul)) << "Mult opens a fresh synthesis boundary";
-}
-
-// THE stage-coloring regression. A pipeline register takes `din` from its
-// stage's data cone and `enable` from the stall/hazard cone. Those two cones
-// must NOT end up in one region: when the flop inherited an id from every
-// fan-in, set_id unioned them THROUGH the flop, and on a real CPU the weld
-// propagated until the whole design was one color (measured on a flattened
-// dino: 99.4% of nodes in a single region).
-TEST(ColorSynth, FlopDoesNotWeldDinAndEnableCones) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto gio = lib.create_io("synth_flop_weld");
-  gio->add_input("a", 1);
-  gio->add_input("b", 1);
-  gio->add_output("q", 1);
-  auto g = gio->create_graph();
-
-  auto data = create_typed_node(*g, Ntype_op::Xor);  // the din cone
-  g->get_input_pin("a").connect_sink(data.create_sink_pin(0));
-
-  auto ctrl = create_typed_node(*g, Ntype_op::And);  // the enable (stall) cone
-  g->get_input_pin("b").connect_sink(ctrl.create_sink_pin(0));
-
-  auto flop = create_typed_node(*g, Ntype_op::Flop);
-  data.create_driver_pin(0).connect_sink(flop.create_sink_pin(3));  // din
-  ctrl.create_driver_pin(0).connect_sink(flop.create_sink_pin(4));  // enable
-  flop.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
-
-  Color_synth labeler(flat_opts(), "pipe");
-  labeler.label(g.get());
-
-  EXPECT_NE(0, node_color_of(data));
-  EXPECT_NE(0, node_color_of(ctrl));
-  EXPECT_NE(node_color_of(data), node_color_of(ctrl)) << "the flop must not union its din and enable cones";
-}
-
-// A cut owns an id, and every node of the cone it feeds is colored too.
-// Previously an id was minted and handed only to the sinks, so a cone head that
-// no primary input seeded stayed uncolored -- and a flop fed straight from a
-// primary input was skipped by both loops and never colored at all.
-TEST(ColorSynth, FlopAndItsFanoutConeAreColored) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto gio = lib.create_io("synth_flop_cone");
-  gio->add_input("a", 1);
-  gio->add_output("y", 1);
-  auto g = gio->create_graph();
-
-  auto flop = create_typed_node(*g, Ntype_op::Flop);
-  g->get_input_pin("a").connect_sink(flop.create_sink_pin(3));  // din
-
-  auto n1 = create_typed_node(*g, Ntype_op::Not);  // cone head: fed by the flop, not by an input
-  flop.create_driver_pin(0).connect_sink(n1.create_sink_pin(0));
-  auto n2 = create_typed_node(*g, Ntype_op::Or);
-  n1.create_driver_pin(0).connect_sink(n2.create_sink_pin(0));
-  n2.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-
-  Color_synth labeler(flat_opts(), "pipe");
-  labeler.label(g.get());
-
-  EXPECT_NE(0, node_color_of(flop)) << "a flop fed straight from a primary input still gets a region";
-  EXPECT_NE(0, node_color_of(n1)) << "the head of the flop's fan-out cone must be colored";
-  EXPECT_NE(node_color_of(flop), node_color_of(n1)) << "a register is a barrier: its cone is a separate region";
-  EXPECT_EQ(node_color_of(n1), node_color_of(n2)) << "the cone itself stays one region";
-}
-
-// The mirror of FlopDoesNotWeldDinAndEnableCones: two cones DRIVEN by one flop
-// that reconverge must not be pulled into the flop's region either. A register
-// is a barrier in both directions -- propagating its id downstream re-welds the
-// design through every reconvergence (measured: per-def dino 45 regions -> 30,
-// and the top def collapsed from many regions to exactly 1).
-TEST(ColorSynth, FlopDoesNotAbsorbReconvergentFanoutCones) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto gio = lib.create_io("synth_flop_reconv");
-  gio->add_input("a", 1);
-  gio->add_output("y", 1);
-  auto g = gio->create_graph();
-
-  auto flop = create_typed_node(*g, Ntype_op::Flop);
-  g->get_input_pin("a").connect_sink(flop.create_sink_pin(3));
-  auto qpin = flop.create_driver_pin(0);
-
-  auto l = create_typed_node(*g, Ntype_op::Not);  // two cones out of one register...
-  qpin.connect_sink(l.create_sink_pin(0));
-  auto r = create_typed_node(*g, Ntype_op::Not);
-  qpin.connect_sink(r.create_sink_pin(0));
-
-  auto join = create_typed_node(*g, Ntype_op::Or);  // ...that reconverge
-  l.create_driver_pin(0).connect_sink(join.create_sink_pin(0));
-  r.create_driver_pin(0).connect_sink(join.create_sink_pin(1));
-  join.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-
-  Color_synth labeler(flat_opts(), "pipe");
-  labeler.label(g.get());
-
-  EXPECT_NE(0, node_color_of(flop));
-  EXPECT_NE(node_color_of(flop), node_color_of(join)) << "the register must stay out of the cone it drives";
-  EXPECT_EQ(node_color_of(l), node_color_of(join)) << "reconvergent cones are one region";
-  EXPECT_EQ(node_color_of(r), node_color_of(join));
-}
-
-// Two flops that share no combinational cone stay in separate regions -- the
-// property that makes the coloring a partition rather than one blob.
-TEST(ColorSynth, DisjointFlopsDoNotMerge) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto gio = lib.create_io("synth_two_flops");
-  gio->add_input("a", 1);
-  gio->add_input("b", 1);
-  gio->add_output("x", 1);
-  gio->add_output("y", 1);
-  auto g = gio->create_graph();
-
-  auto f1 = create_typed_node(*g, Ntype_op::Flop);
-  g->get_input_pin("a").connect_sink(f1.create_sink_pin(3));
-  auto u1 = create_typed_node(*g, Ntype_op::Not);
-  f1.create_driver_pin(0).connect_sink(u1.create_sink_pin(0));
-  u1.create_driver_pin(0).connect_sink(g->get_output_pin("x"));
-
-  auto f2 = create_typed_node(*g, Ntype_op::Flop);
-  g->get_input_pin("b").connect_sink(f2.create_sink_pin(3));
-  auto u2 = create_typed_node(*g, Ntype_op::Not);
-  f2.create_driver_pin(0).connect_sink(u2.create_sink_pin(0));
-  u2.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-
-  Color_synth labeler(flat_opts(), "pipe");
-  labeler.label(g.get());
-
-  EXPECT_NE(node_color_of(f1), node_color_of(f2)) << "independent registers are independent regions";
-  EXPECT_NE(node_color_of(u1), node_color_of(u2)) << "their disjoint cones stay disjoint";
-  EXPECT_NE(0, node_color_of(u1));
-  EXPECT_NE(0, node_color_of(u2));
-}
-
-// A wide Sum is its own synthesis boundary in `synth` mode, so the cone feeding
-// it and the cone it feeds are different regions.
-TEST(ColorSynth, WideSumOpensBoundary) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto gio = lib.create_io("synth_wide_sum");
-  gio->add_input("a", 16);
-  gio->add_output("y", 16);
-  auto g = gio->create_graph();
-
-  auto head = create_typed_node(*g, Ntype_op::Not);
-  g->get_input_pin("a").connect_sink(head.create_sink_pin(0));
-
-  auto wide = create_typed_node(*g, Ntype_op::Sum);
-  head.create_driver_pin(0).connect_sink(wide.create_sink_pin(0));
-  auto wpin = wide.create_driver_pin(0);
-  livehd::graph_util::set_bits(wpin, 16);  // > 8 => its own synthesis boundary
-  wpin.connect_sink(g->get_output_pin("y"));
-
-  Color_synth labeler(flat_opts(), "synth");
-  labeler.label(g.get());
-
-  EXPECT_NE(0, node_color_of(head));
-  EXPECT_NE(0, node_color_of(wide));
-  EXPECT_NE(node_color_of(head), node_color_of(wide)) << "a wide Sum opens a fresh synthesis boundary";
-}
-
-// Wide arithmetic remains replaceable independently, even below min_ge.
-TEST(ColorSynth, SizeWindowPreservesArithmeticBoundaries) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_window");
-  auto gio = lib.create_io("synth_window");
-  gio->add_input("a", 0);
-  gio->add_output("y", 1);
-  auto g = gio->create_graph();
-
-  auto in = g->get_input_pin("a");
-  livehd::graph_util::set_bits(in, 16);
-
-  // A chain of wide Sums: every one is a cut, so raw `synth` gives each its own
-  // region (16 GE apiece).
-  auto prev = in;
-  for (int i = 0; i < 12; ++i) {
-    auto s = create_typed_node(*g, Ntype_op::Sum);
-    prev.connect_sink(s.create_sink_pin(0));
-    in.connect_sink(s.create_sink_pin(1));
-    auto d = s.create_driver_pin(0);
-    livehd::graph_util::set_bits(d, 16);
-    prev = d;
+// No path leaves a color and comes back to it, or a long path would be mapped in slices that cannot see each other.
+TEST(ColorSynth, ColorsFormNoCycle) {
+  Net n("acyclic");
+  n.input("a", 8);
+  n.input("b", 8);
+  n.outputs(6);
+  std::vector<Pin> live{n.in("a"), n.in("b")};
+  for (int i = 0; i < 60; ++i) {  // a fixed but irregular mesh of reconvergent logic
+    live.push_back(n.chain(live[(i * 7 + 3) % live.size()], live[(i * 5 + 1) % live.size()], 1 + i % 4));
   }
-  prev.connect_sink(g->get_output_pin("y"));
-
-  auto count_regions = [&]() {
-    absl::flat_hash_set<int> ids;
-    for (auto n : g->body().nodes(hhds::Node_order::forward)) {
-      if (is_partitionable(n)) {
-        ids.insert(node_color_of(n));
+  for (int i = 0; i < 6; ++i) {
+    n.out(live[live.size() - 1 - static_cast<size_t>(i) * 3]);
+  }
+  n.color();
+  std::vector<hhds::Node_class> work_nodes;  // dead logic rides along with its driver: follow the live one only
+  for (const auto& sink : n.graph().get_output_node().inp_sorted_pins()) {
+    work_nodes.push_back(sink.get_driver_pin().get_master_node());
+  }
+  absl::flat_hash_set<hhds::Node_class> live_nodes(work_nodes.begin(), work_nodes.end());
+  while (!work_nodes.empty()) {
+    const auto node = work_nodes.back();
+    work_nodes.pop_back();
+    for (const auto& sink : node.inp_sorted_pins()) {
+      for (const auto& driver : sink.get_driver_pins()) {
+        if (!driver.is_const() && livehd::color::is_partitionable(driver.get_master_node()) && live_nodes.insert(driver.get_master_node()).second) {
+          work_nodes.push_back(driver.get_master_node());
+        }
       }
     }
-    return ids.size();
+  }
+  std::map<int, std::map<int, bool>> reads;  // color -> the colors it reaches
+  for (auto node : n.graph().body().nodes(hhds::Node_order::forward)) {
+    if (!live_nodes.contains(node)) {
+      continue;
+    }
+    for (const auto& e : node.out_edges()) {
+      const int from = gu::node_color_of(node), to = gu::node_color_of(e.sink.get_master_node());
+      if (from != to && live_nodes.contains(e.sink.get_master_node())) {
+        reads[from][to] = true;
+      }
+    }
+  }
+  for (const auto& start : reads) {
+    std::vector<int> work{start.first};
+    std::map<int, bool> seen;
+    while (!work.empty()) {
+      const int c = work.back();
+      work.pop_back();
+      for (const auto& next : reads[c]) {
+        ASSERT_NE(next.first, start.first) << "a path returns to color " << start.first;
+        if (!seen[next.first]) {
+          seen[next.first] = true;
+          work.push_back(next.first);
+        }
+      }
+    }
+  }
+}
+
+// The same decode written twice is one value: both copies and the logic reading them are one color, as if it were
+// written once.
+TEST(ColorSynth, EqualLogicCountsOnce) {
+  Net n("twins");
+  n.input("a", 8);
+  n.input("b", 8);
+  n.outputs(2);
+  const auto one = n.chain(n.in("a"), n.in("b"), 12);
+  const auto two = n.chain(n.in("a"), n.in("b"), 12);
+  const auto left = n.xor2(one, n.konst(1));
+  const auto right = n.xor2(two, n.konst(2));
+  n.out(left);
+  n.out(right);
+  n.color();
+  EXPECT_EQ(color_of(one), color_of(two));
+  EXPECT_EQ(color_of(left), color_of(right));
+  EXPECT_EQ(color_of(one), color_of(left));
+}
+
+// A register may read logic that comes later in node order: it is live, and it is the register's own cone.
+TEST(ColorSynth, LogicBehindARegisterCreatedFirstIsLive) {
+  Net n("early_reg");
+  n.input("a", 8);
+  n.outputs(1);
+  auto reg = gu::create_typed_node(n.graph(), Ntype_op::Flop);
+  auto q = reg.create_driver_pin(0);
+  gu::set_ubits(q, 8);
+  n.out(q);
+  const auto other = n.chain(n.in("a"), n.konst(7), 3);  // unread
+  const auto d = n.chain(n.in("a"), n.konst(3), 5);
+  d.connect_sink(gu::setup_sink_by_name(reg, "din"));
+  n.color();
+  EXPECT_EQ(color_of(d), gu::node_color_of(reg));
+  EXPECT_NE(color_of(other), 0) << "dead logic still has a color, so nothing is left for the partitioner to guess";
+}
+
+// A select nobody reads (compile keeps it for its exclusivity obligation) shares the decode with live logic, and must
+// not change its color.
+TEST(ColorSynth, DeadLogicShapesNoColor) {
+  const auto same_color = [](bool dead) {
+    Net n(dead ? "dead_on" : "dead_off");
+    n.input("a", 8);
+    n.outputs(1);
+    const auto decode = n.chain(n.in("a"), n.konst(3), 2);
+    const auto reader = n.chain(decode, n.konst(5), 8);
+    n.out(reader);
+    if (dead) {
+      (void)n.chain(decode, n.konst(6), 9);
+    }
+    n.color();
+    return color_of(decode) == color_of(reader);
   };
-
-  Color_synth raw(flat_opts(), "synth");
-  raw.label(g.get());
-  const auto raw_regions = count_regions();
-  EXPECT_GT(raw_regions, 4u) << "raw synth cuts at every wide Sum";
-
-  auto o = flat_opts();
-  o.min_ge = 64;  // four 16-GE Sums' worth
-  Color_synth windowed(o, "synth");
-  windowed.label(g.get());
-
-  EXPECT_EQ(count_regions(), raw_regions) << "wide adders must remain independently replaceable";
+  EXPECT_TRUE(same_color(false));
+  EXPECT_TRUE(same_color(true));
 }
 
-// Source-seeded regions (the block-attribute channel) are the user's,
-// not the algorithm's: they win outright and the window must not resize them.
-// pass.abc binds its per-region `region_opts` by exact color id, so renumbering
-// a seeded region silently binds its ABC flow to the wrong logic.
-TEST(ColorSynth, SeededRegionsSurviveTheWindow) {
-  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_seeded");
-  auto gio = lib.create_io("synth_seeded");
-  gio->add_input("a", 0);
-  gio->add_output("y", 1);
-  auto g = gio->create_graph();
+// Colors the source named win outright, under their exact id.
+TEST(ColorSynth, SourceColorsAreKept) {
+  Net n("seeded");
+  n.input("a", 8);
+  n.outputs(1);
+  const auto before = n.xor2(n.in("a"), n.konst(1));
+  const auto named = n.xor2(before, n.konst(2));
+  const auto after = n.xor2(named, n.konst(4));
+  n.out(after);
+  gu::set_color(named.get_master_node(), 7);
+  livehd::color::set_coloring_info(&n.graph(), R"({"schema_version":1,"algorithm":"block-attr","params":{}})");
+  ASSERT_TRUE(livehd::color::has_seeded_coloring(&n.graph()));
+  n.color();
+  EXPECT_EQ(color_of(named), 7);
+  EXPECT_GT(color_of(before), 7);
+  EXPECT_GT(color_of(after), 7);
+  EXPECT_NE(color_of(before), color_of(after));
+}
 
-  auto in = g->get_input_pin("a");
-  livehd::graph_util::set_bits(in, 8);
-
-  // Three plain nodes, the middle one hand-colored as a seeded block region.
-  auto n0 = create_typed_node(*g, Ntype_op::And);
-  in.connect_sink(n0.create_sink_pin(0));
-  auto d0 = n0.create_driver_pin(0);
-  livehd::graph_util::set_bits(d0, 8);
-
-  auto seeded = create_typed_node(*g, Ntype_op::Not);
-  d0.connect_sink(seeded.create_sink_pin(0));
-  auto ds = seeded.create_driver_pin(0);
-  livehd::graph_util::set_bits(ds, 8);
-
-  auto n2 = create_typed_node(*g, Ntype_op::And);
-  ds.connect_sink(n2.create_sink_pin(0));
-  in.connect_sink(n2.create_sink_pin(1));
-  auto d2 = n2.create_driver_pin(0);
-  livehd::graph_util::set_bits(d2, 8);
-  d2.connect_sink(g->get_output_pin("y"));
-
-  constexpr int kSeededId = 7;
-  livehd::graph_util::set_color(seeded, kSeededId);
-  livehd::color::set_coloring_info(g.get(), R"({"schema_version":1,"algorithm":"block-attr","params":{}})");
-  ASSERT_TRUE(livehd::color::has_seeded_coloring(g.get()));
-
-  auto o = flat_opts();
-  o.min_ge = 1000;  // far above the whole def: the window would fuse everything
-  o.max_ge = 200000;
-  Color_synth labeler(o, "synth");
-  labeler.label(g.get());
-
-  EXPECT_EQ(node_color_of(seeded), kSeededId) << "the seeded region keeps its exact id";
-  EXPECT_NE(node_color_of(n0), kSeededId) << "and nothing is merged into it";
-  EXPECT_NE(node_color_of(n2), kSeededId);
-  EXPECT_GT(node_color_of(n0), kSeededId) << "algorithm ids shift above the max seeded id";
+// An edit in one place leaves the grouping everywhere else as it was, whatever the size of the edit.
+TEST(ColorSynth, ARemoteEditMovesNothing) {
+  const auto groups = [](int edit) {
+    Net n("stable_" + std::to_string(edit));
+    n.input("a", 8);
+    n.input("b", 8);
+    n.input("c", 8);
+    n.outputs(5);
+    std::vector<Pin> watched;
+    const auto keep = [&](const Pin& p) {
+      watched.push_back(p);
+      return p;
+    };
+    n.out(n.chain(n.in("c"), n.konst(5), 1 + edit));  // the edited logic, ahead of everything in node order
+    const auto shared = keep(n.chain(n.in("a"), n.in("b"), 6));
+    n.out(keep(n.chain(shared, n.konst(3), 2)));
+    n.out(keep(n.chain(shared, n.konst(4), 3)));
+    n.out(keep(n.flop(keep(n.chain(shared, n.konst(6), 30)), 8)));
+    n.out(keep(n.add(shared, n.in("b"), 16)));
+    n.color();
+    std::map<int, int> first;
+    std::vector<int> out;
+    for (size_t i = 0; i < watched.size(); ++i) {
+      out.push_back(first.try_emplace(color_of(watched[i]), static_cast<int>(i)).first->second);
+    }
+    return out;
+  };
+  const auto base = groups(0);
+  for (const int edit : {1, 2, 40, 400}) {
+    EXPECT_EQ(groups(edit), base) << edit;
+  }
 }

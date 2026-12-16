@@ -1509,24 +1509,6 @@ sh_test(
     data = _FLOW_DATA + ["//inou/prp:hier_tests"],
 )
 
-# `pass.color synth --set pass.color.synth.mode=cones` -- one BACKWARD
-# cone per register din/enable, merged by shared logic under a predicted-AIG
-# threshold. The gtests pin the walk and the merge; this pins the plumbing they
-# cannot reach: the --set spelling, the recorded coloring_info (mode,
-# max_gate, and the unconditional "packed":true a first-wins cone needs), that
-# pass.partition and pass.abc accept the result, and that the partitioned design
-# is still LEC-equivalent.
-sh_test(
-    name = "lhd_color_cones_test",
-    size = "large",
-    srcs = ["lhd_color_cones_test.sh"],
-    data = _FLOW_DATA + [
-        "//inou/prp:abc_tests",
-        "//inou/prp:hier_tests",
-    ],
-    tags = ["pnr-full"],
-)
-
 # `pass.color reduce`: repeated combinational cones become ONE shared def
 # instantiated at every site (in-place rewrite, fewer total nodes). The test
 # that matters is end-to-end: a pat_* module appears, instantiated at every
@@ -1567,14 +1549,6 @@ sh_test(
         "satopt_word_select.sv",
         "//inou/prp:abc_tests",
     ],
-)
-
-sh_test(
-    name = "lhd_satopt_noctrl_test",
-    size = "large",
-    srcs = ["lhd_satopt_test.sh"],
-    data = _FLOW_DATA + ["//inou/prp:abc_tests"],
-    env = {"CTRL_CONES": "false"},
 )
 
 # A Bedrock-style 5x34 one-hot mux under the hermetic NLDM Liberty. The default

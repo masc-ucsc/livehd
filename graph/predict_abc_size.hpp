@@ -1,9 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// Predicted GENERIC-AIG size of one LGraph node -- the unit `pass.color synth
-// --set pass.color.synth.mode=cones` budgets its cone walk in, ranks cone overlaps in, and
-// merges colors under (see pass/color/README.md).
+// Predicted GENERIC-AIG size of one LGraph node -- the unit `pass.color synth`
+// sizes operators and cone overlaps in (see pass/color/README.md).
 //
 // WHY a second unit next to synthesis_ge_weight. Measured over 1930 regions
 // from 7 lhdsuite designs, synthesis GE predicts the MAPPED gate count with a

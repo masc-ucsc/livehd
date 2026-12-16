@@ -256,7 +256,7 @@ Balance_result balance_round(const Xag& source, std::span<const Xsignal> outputs
     }
     const auto& node = source.node(id);
     if (node.kind == Xag::Kind::source) {
-      map[id] = candidate.input(source.input_names()[node.source_index]);
+      map[id] = candidate.input(source.input_names()[node.source_index], node.level);
       continue;
     }
     if (!needed[id]) {
@@ -373,7 +373,7 @@ Balance_result balance_round(const Xag& source, std::span<const Xsignal> outputs
     for (Id id = 1; id < candidate.size(); ++id) {
       const auto& n = candidate.node(id);
       if (n.kind == Xag::Kind::source) {
-        moved[id] = compact.input(candidate.input_names()[n.source_index]);
+        moved[id] = compact.input(candidate.input_names()[n.source_index], n.level);
       } else if (read[id]) {
         moved[id] = n.kind == Xag::Kind::and_gate ? compact.land(at(n.inputs[0]), at(n.inputs[1])) : compact.lxor(at(n.inputs[0]), at(n.inputs[1]));
       }
@@ -648,7 +648,7 @@ Mux_balance_result mux_round(const Xag& source, std::span<const Xsignal> outputs
     }
     const auto& node = source.node(id);
     if (node.kind == Xag::Kind::source) {
-      map[id] = candidate.input(source.input_names()[node.source_index]);
+      map[id] = candidate.input(source.input_names()[node.source_index], node.level);
       continue;
     }
     if (!needed[id]) {

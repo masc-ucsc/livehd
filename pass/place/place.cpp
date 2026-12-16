@@ -6707,10 +6707,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     for (const auto& c : v.cells) {
       // synthesis wraps the cells of a read-back netlist in generated modules (`__flat___sub_16.<instance>`)
       auto it = seeds.find(c.name);
-      if (it == seeds.end() && c.name.starts_with("__flat_")) {
-        if (const auto dot = c.name.find('.'); dot != std::string::npos) {
-          it = seeds.find(c.name.substr(dot + 1));
-        }
+      for (std::string_view name = c.name; it == seeds.end() && name.starts_with("__flat_") && name.contains('.');) {
+        name.remove_prefix(name.find('.') + 1);
+        it = seeds.find(std::string(name));
       }
       if (it != seeds.end() && !c.locked && c.place.status != Status::FIXED && c.place.status != Status::LOCKED) {
         auto place = c.place;

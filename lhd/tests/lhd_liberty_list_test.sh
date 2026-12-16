@@ -52,8 +52,8 @@ merged=$(ls "$W/ss/liberty/"*.lib) || fail "no merged library under the workdir"
 [ "$(echo "$merged" | wc -l)" -eq 1 ] || fail "one corner is one merged library: $merged"
 grep -q 'lu_table_template *(delay_3x3__lib1)' "$merged" || fail "the flop view lost its own table axes"
 grep -q 'liberty_list_ram' "$merged" && fail "the macro of other units was merged into the standard cells"
-grep -q 'DFFx1' "$W/ss.netv/liberty_list.v" || fail "no flop cell from the second view"
-grep -Eq 'XOR2x1|NAND2x1|NOR2x1' "$W/ss.netv/liberty_list.v" || fail "no combinational cell from the first view"
+grep -q 'DFFx1' "$W/ss.netv/"*.v || fail "no flop cell from the second view"
+grep -Eq 'XOR2x1|NAND2x1|NOR2x1' "$W/ss.netv/"*.v || fail "no combinational cell from the first view"
 [ "$(field ss "$INPUTS")" = "['liberty_list.v', 'liberty_list_comb_ss.lib', 'liberty_list_macro.lib', 'liberty_list_seq_ss.lib']" ] \
   || fail "the declared inputs are the files named: $(field ss "$INPUTS")"
 case "$(field ss "$CORNERS")" in *"3 files, one corner P1_V0.63_T100"*) ;; *) fail "corner summary: $(field ss "$CORNERS")" ;; esac

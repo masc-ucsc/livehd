@@ -1311,6 +1311,46 @@ inline void set_pin_name(const hhds::Pin_class& pin, std::string_view name) {
   return drivers.front();
 }
 
+// A cell whose one-bit value is a graph input or a register, or its complement: `Not`, or `rst == 0` as the frontends
+// write the enable of a register's else arm. It is as good as a wire: whoever reads the port can spell the polarity.
+// The complement of computed logic is not one: the gate that computes it (a NAND) takes the inversion in.
+template <class Node>
+[[nodiscard]] inline bool is_source_inversion(const Node& node) {
+  const auto op = type_op_of(node);
+  if (op != Ntype_op::Not && op != Ntype_op::EQ && op != Ntype_op::Xor) {
+    return false;
+  }
+  unsigned constants = 0, values = 0;
+  const auto from_source = [](auto pin) {
+    auto from = pin.get_master_node();
+    while (!from.is_input_node() && type_op_of(from) == Ntype_op::Get_mask) {  // one bit of a packed port
+      pin = get_driver_of_sink_name(from, "a");
+      if (pin.is_invalid() || pin.is_const()) {
+        return false;
+      }
+      from = pin.get_master_node();
+    }
+    if (from.is_input_node()) {
+      return true;
+    }
+    const auto driver_op = type_op_of(from);
+    return driver_op == Ntype_op::Flop || driver_op == Ntype_op::Latch || driver_op == Ntype_op::Fflop;
+  };
+  for (const auto& pin : node.inp_sorted_pins()) {
+    for (const auto& driver : pin.get_driver_pins()) {
+      if (driver.is_const()) {
+        ++constants;
+      } else if (bits_of(driver) != 1 || !from_source(driver)) {
+        return false;
+      } else {
+        ++values;
+      }
+    }
+  }
+  const auto outputs = node.out_sorted_pins();
+  return values == 1 && constants == (op == Ntype_op::Not ? 0U : 1U) && outputs.size() == 1 && bits_of(outputs.front()) == 1;
+}
+
 // Constant half-open selection endpoints. Invalid/incomplete cells are declined
 // by analyses; producers validate the same invariant before connecting edges.
 template <class Node>

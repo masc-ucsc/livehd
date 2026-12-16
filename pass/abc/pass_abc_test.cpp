@@ -474,7 +474,7 @@ TEST(WareModule, PolicyFallbackAndExplicitFalse) {
   EXPECT_FALSE(policy.arith);
   EXPECT_TRUE(policy.cmp);
   EXPECT_FALSE(policy.shift);
-  g->get_input_node().attr(livehd::attrs::coloring_info).set(R"({"params":{"stop_arith":true,"ware_arith":false,"ware_cmp":false,"ware_shift":true}})");
+  g->get_input_node().attr(livehd::attrs::coloring_info).set(R"({"params":{"ware_arith":false,"ware_cmp":false,"ware_shift":true}})");
   policy = livehd::synth::ware_policy(*g);
   EXPECT_FALSE(policy.arith);
   EXPECT_FALSE(policy.cmp);

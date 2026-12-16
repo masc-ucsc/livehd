@@ -34,7 +34,7 @@ CHECK
 
 for mapper in abc usyn; do
   "$LHD" synth "$REP" --top fany --result-json "$W/r_$mapper.json" --workdir "$W/W_$mapper" --emit-dir lg:"$W/net_$mapper" \
-    --set synth.mapper=$mapper --set synth.liberty="$LIB" --set synth.stop_arith=true --set synth.fanout.replicate=3 \
+    --set synth.mapper=$mapper --set synth.liberty="$LIB" --set synth.fanout.replicate=3 \
     -d fanout-replicate >"$W/rep_$mapper.log" 2>&1 || fail "$mapper replicate synth -> $(cat "$W/r_$mapper.json" 2>/dev/null)"
   grep -q "register 'sel' .*: replicate" "$W/rep_$mapper.log" || fail "$mapper: sel was not judged Q-critical: $(grep -i replic "$W/rep_$mapper.log")"
   grep -q "1 replicated with 3 cop(ies)" "$W/rep_$mapper.log" || fail "$mapper: no 3 replicas: $(grep -i replic "$W/rep_$mapper.log")"
@@ -45,12 +45,12 @@ for mapper in abc usyn; do
 done
 
 "$LHD" synth "$REP" --top fany --result-json "$W/r_off.json" --workdir "$W/W_off" --emit-dir verilog:"$W/v_off" \
-  --set synth.liberty="$LIB" --set synth.stop_arith=true >"$W/off.log" 2>&1 || fail "default synth -> $(cat "$W/r_off.json" 2>/dev/null)"
+  --set synth.liberty="$LIB" >"$W/off.log" 2>&1 || fail "default synth -> $(cat "$W/r_off.json" 2>/dev/null)"
 ! grep -q "__rep" "$W/v_off/"*.v || fail "the default (synth.fanout.replicate=0) replicated a register"
 echo "PASS: no replica by default"
 
 "$LHD" synth "$SHARE" --top fanw --result-json "$W/r_share.json" --workdir "$W/W_share" --emit-dir lg:"$W/net_share" \
-  --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.stop_cmp=true --set synth.stop_arith=true -d fanout-share >"$W/share.log" 2>&1 \
+  --set synth.mapper=abc --set synth.liberty="$LIB" -d fanout-share >"$W/share.log" 2>&1 \
   || fail "share synth -> $(cat "$W/r_share.json" 2>/dev/null)"
 n=$(grep -c "keep this share of max_fanout 16 (i=input, o=output): i[0-9]*:4," "$W/share.log" || true)
 [ "$n" = 4 ] || fail "expected four reading regions with a share of 4, got $n: $(grep fanout-share "$W/share.log")"

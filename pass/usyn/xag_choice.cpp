@@ -114,7 +114,7 @@ Choice_extraction extract_choices(const Xag& source, std::span<const Xag_choice>
   for (Id id = 1; id < source.size(); ++id) {
     const auto& node = source.node(id);
     if (node.kind == Xag::Kind::source) {
-      mapped[id] = target.input(source.input_names()[node.source_index]);
+      mapped[id] = target.input(source.input_names()[node.source_index], node.level);
       visit[id] = 2;
     }
   }

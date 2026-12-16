@@ -579,6 +579,8 @@ struct Cover_recipe {
   std::vector<std::pair<std::string, std::string>> labels;
   bool ware = false;  // generated blocks: each trial can propose the next one (Ware_search)
   std::shared_ptr<const livehd::synth::Cone_plan> cones{};
+  unsigned round = 0;   // cones: which selection of failing regions this is
+  std::string cache{};  // the region cache a later round shares with the one it extends; empty: its own
 };
 // Which recipe each generated block gets (ware::Plan). Operators start at their smallest one, and only those a failing
 // path crosses move to the next faster one, at the end to the mapper's own logic. Register files start in the mapper's
@@ -3303,17 +3305,6 @@ static void synth_command_flow(Options& opts, Result& res) {
 
 // ---- flow steps (lhd/flow_steps.hpp) ------------
 namespace {
-// Keep BSYN's coarse operator policy, but allow cuts away from the middle of deep paths.
-// Use the same defaults for coloring and for restart compatibility.
-constexpr std::pair<const char*, const char*> kBsynCoarseColor[] = {
-    {   "flop_to_flop", "false"},
-    {         "convex",  "true"},
-    {       "max_gate",  "1000"},
-    {      "deep_path",    "30"},
-    {      "deep_side",     "5"},
-    {"boundary_wiring",  "true"},
-};
-
 // The run's effective options for the step manifests: every given key (last value wins), minus a synth.* value equal to
 // its registered default, with the content hash of a file an option names; the sources, -- flags, lg: inputs and top
 // are options of the first step.
@@ -3340,11 +3331,6 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     given.try_emplace("synth.backsynth.seed", kDefaultBsynSeed);
     given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
     given.try_emplace("synth.backsynth.generator", kDefaultBsynGenerator);
-    if (synth_set(opts, "partition", "coarse") == "coarse") {
-      for (const auto& [key, value] : kBsynCoarseColor) {
-        given.try_emplace(std::format("pass.color.synth.{}", key), value);
-      }
-    }
   }
   // Keep the effective trade policy in the restart key, including for implicit BSYN runs.
   if (mapper == "bsyn" || synth_set(opts, "backsynth.search", "off") != "off" || synth_set(opts, "backsynth.replay", "off") != "off") {
@@ -5775,7 +5761,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     labels["max_nodes"] = "2";
     labels["min_count"] = "3";
     labels["min_win"] = "1";
-    merge_color_sets(opts, labels);
+    merge_sets(opts, "pass.color", labels);
     labels["alg"] = "reduce";  // forced AFTER merge: a user --set color.alg never re-targets this step
     if (opts.stats) {
       labels["stats"] = "true";
@@ -5803,39 +5789,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
     }
   }
-  // Kept for the join trials below: they color again with the same options.
-  Eprp_var::Eprp_dict color_labels;
   if (!input_mapped && !steps_resume) {
     Eprp_var::Eprp_dict labels;
     labels["alg"] = "synth";
     labels["seed"] = opts.seed;
     labels["top"] = top;
-    // The coloring profile follows the mapper: ABC wants the stop_* cuts (small
-    // regions), the unate/domino mapper wants register-to-register colors.
-    // Merged BEFORE the user's sets so an explicit pass.color.synth.* wins.
-    // synth.partition decouples the region granularity from the mapper: the same
-    // coloring profile can be requested for abc and usyn, so a QoR difference is
-    // attributable to the mapper and not to a different partition.
-    const auto partition = synth_set(opts, "partition", "coarse");
-    labels["mapper"] = partition == "coarse" ? std::string{"usyn"} : partition == "fine" ? std::string{"abc"} : std::string{mapper->color_profile};
-    // Coarse regions for ABC are register-to-register cones under a SOFT size bound: a color grows past max_gate
-    // only where no cut is free (pass/color/README.md). pass.color.synth.flop_to_flop=true keeps overlapping
-    // cones in one region, as required by the usyn/domino mapper.
-    if (mapper_method == "pass.abc" && partition == "coarse") {
-      labels["flop_to_flop"] = "false";
-      labels["convex"] = "true";
-    } else if (bsyn && partition == "coarse") {
-      for (const auto& [key, value] : kBsynCoarseColor) {
-        labels[key] = value;
-      }
-    }
-    merge_color_sets(opts, labels);
-    // Coarse colors normally inline all arithmetic. Allow just the operations
-    // accepted by the physical generator to use the shared ware specializer.
-    if (native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", kDefaultWareDirect) != "false"
-        && (!labels.contains("stop_arith") || truthy(labels.at("stop_arith")))) {
-      labels.try_emplace("ware_arith", "true");
-    }
+    // Arithmetic maps with the logic of its color. Only the operations the physical generator accepts use the shared
+    // ware specializer. An explicit pass.color.ware_* wins.
+    labels["ware_arith"] = native_tmap && mapper_method == "pass.usyn" && synth_set(opts, "ware.direct", kDefaultWareDirect) != "false" ? "true" : "false";
+    labels["ware_cmp"] = labels["ware_shift"] = "false";
+    merge_sets(opts, "pass.color", labels);
     labels["liberty"] = liberty;
     if (labels["alg"] != "synth") {
       throw Lhd_error{"usage", std::format("synth always colors with `synth` (got --set color.alg={})", labels["alg"]),
@@ -5845,7 +5808,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       labels["stats"] = "true";
     }
     run_step("pass.color", var, labels, opts, res);
-    color_labels = labels;
     // satopt's `boundary` stage reads the final colors: the instance boundaries of the hierarchy, then every value a
     // color reads from another. Shared profile, no cleanup (a fold would leave the new cells uncolored).
     if (synth_satopt && !satopt_memory_default) {
@@ -5858,8 +5820,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
   }
 
-  // The synthesis groups as colored: written now, and again if a join trial
-  // changes the coloring.
+  // The synthesis groups as colored.
   const auto write_groups = [&] {
     const auto ceiling = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10));
     const auto overrides = synth_set(opts, "region_opts", "");
@@ -6187,7 +6148,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // ABC optimization settings; standalone dispatch uses the same rule.
     // Several coarse regions meet at ports the mapper buffered blind: with the soft bound the outputs read the
     // root of their buffer chain (synth.port_bypass; vortex -738 -> -177 ps). An explicit setting wins.
-    if (mapper_method == "pass.abc" && synth_set(opts, "partition", "coarse") == "coarse" && synth_set(opts, "port_bypass", "").empty()) {
+    if (mapper_method == "pass.abc" && synth_set(opts, "port_bypass", "").empty()) {
       labels["port_bypass"] = "true";
     }
     merge_mapper_sets(opts, mapper_method, labels);
@@ -6243,168 +6204,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       io_mapper_options.emplace(key, value);
     }
 
-    // ---- join trials ------------------------------------------------------
-    // The coloring lists the few cuts its depth rule could not decide
-    // (pass.color.synth.join_trials). Each is mapped both ways -- the design
-    // as colored, and with every listed pair folded -- and timed; a pair stays
-    // folded only where the worst arrival through it improves by join_gain
-    // percent. The region cache makes the second mapping cost the folded
-    // regions only, and the final mapping below is then all cache hits.
-    struct Join_trial {
-      uint32_t a = 0, b = 0;
-      int color_a = 0, color_b = 0, color_joined = 0;
-      unsigned depth = 0;
-      double split_ps = 0, joined_ps = 0;
-      bool kept = false;
-    };
-    const auto top_coloring = [&]() -> rapidjson::Document {
-      for (const auto& g : var.graphs) {
-        if (g && g->get_name() == top) {
-          return livehd::coloring_info::read(*g);
-        }
-      }
-      return {};
-    };
-    std::vector<Join_trial> join_trials;
-    {
-      const auto doc = top_coloring();
-      if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("join_candidates") && doc["join_candidates"].IsArray()) {
-        for (const auto& c : doc["join_candidates"].GetArray()) {
-          if (c.IsObject() && c.HasMember("a") && c.HasMember("b") && c.HasMember("color_a") && c.HasMember("color_b")) {
-            Join_trial t;
-            t.a = c["a"].GetUint();
-            t.b = c["b"].GetUint();
-            t.color_a = c["color_a"].GetInt();
-            t.color_b = c["color_b"].GetInt();
-            t.depth = c.HasMember("depth") ? c["depth"].GetUint() : 0;
-            join_trials.push_back(t);
-          }
-        }
-      }
-    }
-    if (!join_trials.empty() && (mapper_method != "pass.abc" || !labels.contains("cache_dir") || !mapped_output)) {
-      livehd::diag::warn("synth", "join-trials-skipped", "unsupported")
-          .msg(
-              "{} undecided cut(s) are not tried: a join trial maps the design twice and needs the ABC mapper with its "
-              "region cache",
-              join_trials.size())
-          .hint("give --workdir and keep lhd.incremental on, or drop pass.color.synth.join_trials")
-          .emit();
-      join_trials.clear();
-    }
-    if (!join_trials.empty()) {
-      const auto trial_root = root + "/join_trial";
-      // The worst arrival in each top-level color of one mapping, by color id.
-      const auto map_and_time = [&](const std::string& name) {
-        const auto dir = trial_root + "/" + name;
-        std::error_code trial_ec;
-        fs::remove_all(dir, trial_ec);
-        ensure_dir(dir);
-        auto trial_labels = labels;
-        trial_labels["out"] = dir + "/net";
-        trial_labels["qor"] = dir + "/qor.json";
-        ensure_dir(trial_labels["out"]);
-        run_step(mapper_method, var, trial_labels, opts, res);
-        Eprp_var trial_net;
-        load_lg_into_var(trial_labels["out"], trial_net);
-        Eprp_var::Eprp_dict sta{
-            {"files", sta_liberty + (sdc.empty() ? "" : "," + sdc)}
-        };
-        sta["top"] = top;
-        sta["qor"] = dir + "/timing.json";
-        sta["stats"] = "true";
-        sta["io_load"] = resolve_io_load(opts, liberty);
-        merge_sets(opts, "pass.opentimer", sta);
-        if (const auto macros = resolve_macro_liberty(opts); !macros.empty()) {
-          sta["extra_libs"] = macros;
-        }
-        run_step("pass.opentimer", trial_net, sta, opts, res);
-        std::map<int, double> arrival;
-        rapidjson::Document doc;
-        doc.Parse(slurp_json(sta["qor"]).c_str());
-        if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("designs") && doc["designs"].IsArray()) {
-          for (const auto& design : doc["designs"].GetArray()) {
-            if (!design.IsObject() || !design.HasMember("colors") || !design["colors"].IsArray()) {
-              continue;
-            }
-            for (const auto& row : design["colors"].GetArray()) {
-              if (!row.IsObject() || !row.HasMember("module") || !row.HasMember("color") || !row.HasMember("max_arrival")) {
-                continue;
-              }
-              // A color of the top's (flat) coloring names its region `<top>__...`.
-              if (std::string_view{row["module"].GetString()}.starts_with(top + "__")) {
-                auto& worst = arrival[row["color"].GetInt()];
-                worst = std::max(worst, row["max_arrival"].GetDouble());
-              }
-            }
-          }
-        }
-        return arrival;
-      };
-      const auto recolor = [&](const std::vector<Join_trial>& folded, bool only_kept) {
-        auto again = color_labels;
-        std::string pairs;
-        for (const auto& t : folded) {
-          if (!only_kept || t.kept) {
-            pairs += std::format("{}{}:{}", pairs.empty() ? "" : ",", t.a, t.b);
-          }
-        }
-        again["join"] = pairs;
-        again["join_trials"] = "0";  // the trial is the answer: no second round
-        run_step("pass.color", var, again, opts, res);
-      };
-
-      const auto split = map_and_time("split");
-      recolor(join_trials, false);
-      {
-        const auto doc = top_coloring();
-        if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("joined") && doc["joined"].IsArray()) {
-          for (const auto& j : doc["joined"].GetArray()) {
-            for (auto& t : join_trials) {
-              if (j.IsObject() && j.HasMember("a") && j.HasMember("b") && j.HasMember("color") && j["a"].GetUint() == t.a && j["b"].GetUint() == t.b) {
-                t.color_joined = j["color"].GetInt();
-              }
-            }
-          }
-        }
-      }
-      const auto joined = map_and_time("joined");
-      double gain = 5;
-      if (auto it = color_labels.find("join_gain"); it != color_labels.end() && !it->second.empty()) {
-        gain = std::stod(it->second);
-      }
-      std::string report;
-      for (auto& t : join_trials) {
-        const auto sa = split.find(t.color_a);
-        const auto sb = split.find(t.color_b);
-        const auto jj = joined.find(t.color_joined);
-        if (sa != split.end() && sb != split.end() && jj != joined.end() && t.color_joined != 0) {
-          t.split_ps = std::max(sa->second, sb->second);
-          t.joined_ps = jj->second;
-          t.kept = t.split_ps > 0 && (t.split_ps - t.joined_ps) * 100.0 >= gain * t.split_ps;
-        }
-        report += std::format(
-            "{}{{\"a\":{},\"b\":{},\"depth\":{},\"color_a\":{},\"color_b\":{},\"color_joined\":{},\"split_ps\":{:.1f},"
-            "\"joined_ps\":{:.1f},\"kept\":{}}}",
-            report.empty() ? "" : ",", t.a, t.b, t.depth, t.color_a, t.color_b, t.color_joined, t.split_ps, t.joined_ps, t.kept);
-      }
-      const auto kept = std::count_if(join_trials.begin(), join_trials.end(), [](const auto& t) { return t.kept; });
-      {
-        std::ofstream out(root + "/join_trials.json");
-        out << "{\"schema_version\":1,\"gain_percent\":" << gain << ",\"trials\":[" << report << "]}\n";
-      }
-      if (user_workdir) {
-        res.outputs.push_back(root + "/join_trials.json");
-      }
-      if (opts.stats) {
-        std::print("synth[stats]: join trials: {} cut(s) mapped both ways, {} kept joined (gain >= {}%): [{}]\n", join_trials.size(), kept, gain, report);
-      }
-      res.recipe_steps.emplace_back(std::format("synth.join_trials.tried={}.kept={}", join_trials.size(), kept));
-      recolor(join_trials, true);  // the coloring the design keeps
-      if (kept != 0) {
-        write_groups();
-      }
-    }
     // Whole-design sizing of the native mapper's cells on the cells the shared selector names
     // (synth.timing.targets): the mapped hierarchy timed as the synthesis report times it, with the
     // constraints and the wire estimate, before it is saved or placed. Without the selector nothing is sized here.
@@ -7000,6 +6799,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     constexpr size_t kSizerCoverCells = 100000;
     constexpr size_t kSizerFlatCells = 20000;
     constexpr unsigned kWareRounds = 6;
+    constexpr unsigned kConeRounds = 4;
     std::vector<Cover_recipe> recipes;
     bool covering = false, flat_cover = false, has_operators = false, has_memory = false;
     if (const auto covers = synth_set(opts, "covers", "auto"); size_design && !run_place && covers != "false") {
@@ -7207,7 +7007,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const bool own_cache = !labels.contains("cache_dir");
           const auto cache_of = [&](const Cover_recipe& recipe) {
             // The plans of one search differ in a few blocks: share every other region.
-            const std::string name = recipe.ware ? "ware" : recipe.name;
+            const std::string name = recipe.ware ? "ware" : recipe.cache.empty() ? recipe.name : recipe.cache;
             return own_cache ? root + "/cover_cache/" + name : labels.at("cache_dir") + "/cover_" + name;
           };
           Ware_search blocks(has_memory);
@@ -7270,7 +7070,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
           for (size_t i = 0; i < recipes.size() && (search ? search->can_try(ware_wires(recipes[i])) : tried[best].wns < 0); ++i) {
-            if ((!flat_cover && is_flat(recipes[i])) || (met && !recipes[i].ware) || (recipes[i].cones && best != 0)) {
+            if ((!flat_cover && is_flat(recipes[i])) || (met && !recipes[i].ware) || (recipes[i].cones && recipes[i].round == 0 && best != 0)) {
               continue;
             }
             if (recipes[i].ware && ware_base.empty()) {
@@ -7396,7 +7196,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 recipes.push_back({std::format("ware{}", ++ware_rounds), std::move(with_plan), true});
               }
             }
-            const bool same_search = recipes[i].ware && (more_ware || (kept != kNone && recipes[kept].ware));
+            const bool same_search = (recipes[i].ware && (more_ware || (kept != kNone && recipes[kept].ware))) || recipes[i].round != 0;
             if (own_cache && !same_search) {  // retain any cover that can still win
               if (better && kept != kNone) {
                 fs::remove_all(cache_of(recipes[kept]), cover_ec);
@@ -7409,6 +7209,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               kept = i;
               if (retain_cover) {
                 leading = std::move(candidate);
+              }
+              // The worst path moved. Remap the regions that limit the design now, on top of this cover.
+              if (localized && recipes[i].cones && recipes[i].round + 1 < kConeRounds) {
+                if (auto more = search->follow_up(var.backsynth_seeds->available, *recipes[i].cones)) {
+                  if (opts.stats) {
+                    std::print("synth[stats]: critical cones: {} more region(s) after {}\n", more->regions.size() - recipes[i].cones->regions.size(),
+                               recipes[i].name);
+                  }
+                  const auto& done = recipes[i];
+                  Cover_recipe next{std::format("cones_round{}", done.round + 2), {}, false, std::move(more), done.round + 1,
+                                    done.cache.empty() ? done.name : done.cache};
+                  recipes.insert(recipes.begin() + static_cast<ptrdiff_t>(i) + 1, std::move(next));
+                }
               }
             }
           }

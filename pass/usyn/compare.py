@@ -72,14 +72,13 @@ def main():
     parser.add_argument("--residual-ablation", action="store_true",
                         help="Compare selection alone, residual optimization, and residual plus feedback")
     parser.add_argument("--delay", type=float, help="Identical mapping budget in ps")
-    parser.add_argument("--max-gate", type=int, help="Shared synthesis color size limit")
     parser.add_argument("--seconds", type=int, default=120, help="Wall limit per command")
     parser.add_argument("--memory-mb", type=int, default=4096, help="Process-tree memory limit")
     args = parser.parse_args()
     for path in [args.source, *args.source_extra, args.liberty, args.lhd, args.monitor, *([args.sdc] if args.sdc else [])]:
         if not path.is_file():
             parser.error(f"missing file: {path}")
-    if args.seconds <= 0 or args.memory_mb <= 0 or (args.max_gate is not None and args.max_gate <= 0):
+    if args.seconds <= 0 or args.memory_mb <= 0:
         parser.error("time, memory and color-size limits must be positive")
     if args.delay is not None and (not math.isfinite(args.delay) or args.delay < 0):
         parser.error("--delay must be finite and nonnegative")
@@ -122,10 +121,7 @@ def main():
 
     compile_options = [arg for value in args.compile_set for arg in ("--set", value)]
     run("compile", "compile", source, *extra_sources, "--top", args.top, "--emit-dir", f"lg:{root}/colored", *compile_options)
-    color_options = ["--set", "pass.color.synth.mapper=usyn"]
-    if args.max_gate is not None:
-        color_options += ["--set", f"pass.color.synth.max_gate={args.max_gate}"]
-    run("color", "pass", "color", "synth", f"lg:{root}/colored", "--top", args.top, *color_options)
+    run("color", "pass", "color", "synth", f"lg:{root}/colored", "--top", args.top)
     run("models", "pass", "liberty", "gensim", liberty, "--emit-dir", f"lg:{root}/models-lg")
     variants = []
     if args.residual_ablation:

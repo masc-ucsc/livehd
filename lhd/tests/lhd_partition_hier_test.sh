@@ -117,9 +117,8 @@ echo "PASS: changed transition behind transparent region wrappers is refuted"
 
 # The single-region optimization: a def that IS one region is emitted directly
 # under its own name -- no `<def>__c<id>` wrapper whose only body is one region
-# instance. `mode=pipe` on the purely combinational fixture is the coloring
-# that gives it (pipe cuts at state only, and hier_comb has none), so every def
-# there is exactly one region. `hier=false` keeps it a PER-DEF coloring: it
+# instance. The purely combinational hier_comb has no wall and no shared logic,
+# so every def there is exactly one region. `hier=false` keeps it a PER-DEF coloring: it
 # colours the top body alone (one region) and leaves the children uncolored (one
 # color-0 region each), which is the shape this optimization is about. With the
 # hierarchical default the colours would span defs and partition would flatten.
@@ -128,11 +127,11 @@ FD="$W/onecolor"
 mkdir -p "$FD"
 run compile "inou/prp/tests/pyrope/hier_comb.prp" --top hier_comb.top --emit-dir lg:"$FD/lg" --workdir "$FD/w1"
 run compile lg:"$FD/lg" --top hier_comb.top --emit verilog:"$FD/ref.v" --workdir "$FD/w2"
-run pass color synth --top hier_comb.top --set color.hier=false --set color.synth.mode=pipe lg:"$FD/lg" --workdir "$FD/w3"
+run pass color synth --top hier_comb.top --set color.hier=false lg:"$FD/lg" --workdir "$FD/w3"
 run pass partition --top hier_comb.top lg:"$FD/lg" --emit-dir lg:"$FD/lg2" --workdir "$FD/w4"
 run compile lg:"$FD/lg2" --top hier_comb.top --emit verilog:"$FD/part.v" --workdir "$FD/w5"
-grep -q "^module adder" "$FD/part.v" || fail "pipe: child def 'adder' dropped (hierarchy lost)"
-grep -qE "__(c[0-9]+|a_[0-9a-f]+)" "$FD/part.v" && fail "pipe: single-region defs must not get a __c wrapper"
+grep -q "^module adder" "$FD/part.v" || fail "one region: child def 'adder' dropped (hierarchy lost)"
+grep -qE "__(c[0-9]+|a_[0-9a-f]+)" "$FD/part.v" && fail "one region: single-region defs must not get a __c wrapper"
 lec_proven --impl verilog:"$FD/part.v" --ref verilog:"$FD/ref.v" --top hier_comb.top --workdir "$FD/c"
 echo "PASS: single-region-per-def partition needs no __c wrapper and is LEC-equivalent"
 

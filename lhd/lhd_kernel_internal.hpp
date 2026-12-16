@@ -106,46 +106,10 @@ inline constexpr std::string_view kFormalCommonFlags[] = {
     "work_budget",
 };
 
-// pass.color labels that ONLY the `synth` algorithm reads (color_synth*.cpp):
-// canonical spelling `pass.color.synth.<flag>`. Every other pass.color label --
-// the algorithm choice, generic post-processing, the ware_* policy that
-// pass.abc honors under ANY coloring, and the other algorithms' own knobs --
-// stays `pass.color.<flag>`.
-inline constexpr std::string_view kColorSynthFlags[] = {
-    "boundary_wiring",
-    "convex",
-    "ctrl_cones",
-    "ctrl_max_gate",
-    "ctrl_min_gate",
-    "deep_path",
-    "deep_side",
-    "flop_to_flop",
-    "forward",
-    "isolate_divergence",
-    "join",
-    "join_gain",
-    "join_trials",
-    "liberty",
-    "mapper",
-    "max_gate",
-    "max_ge",
-    "memory_color_first",
-    "min_color_nodes",
-    "min_gate",
-    "min_ge",
-    "mode",
-    "name_weight",
-    "stop_arith",
-    "stop_cmp",
-    "stop_mux",
-    "stop_shift",
-};
-
 // The common/specific split of a method shared by two namespaces (Set_pass
 // List::common / List::specific): true when `flag` belongs to the COMMON one.
 // pass.lec: `formal.<flag>` for kFormalCommonFlags, `formal.lec.<flag>` for the
-// pairing machinery. pass.color: `pass.color.<flag>` except kColorSynthFlags,
-// which are `pass.color.synth.<flag>`. Keyed on (method, flag), so a label that
+// pairing machinery. Keyed on (method, flag), so a label that
 // merely SHARES a name with one of these on another method is unaffected.
 inline bool set_flag_is_common(std::string_view method, std::string_view flag) {
   const auto in = [flag](const auto& table) {
@@ -158,9 +122,6 @@ inline bool set_flag_is_common(std::string_view method, std::string_view flag) {
   };
   if (method == "pass.lec") {
     return in(kFormalCommonFlags);
-  }
-  if (method == "pass.color") {
-    return !in(kColorSynthFlags);
   }
   return false;
 }
@@ -188,13 +149,11 @@ inline constexpr std::pair<std::string_view, std::string_view> kRenamedFlags[] =
     // `mine_timeout` differed by one letter and meant unrelated things.
     { "minetimeout", "spec_mining_work"},
     {"mine_timeout", "spec_mining_work"},
-    {     "prpfail",             "simfail"},
-    {  "prpfailrun",         "simfail_run"},
-    { "prpfail_run",         "simfail_run"},
-    {"vcdfakedelay",      "vcd_fake_delay"},
-    {         "min",              "min_ge"},
-    {         "max",              "max_ge"},
-    {         "seq",            "register"},
+    {     "prpfail",          "simfail"},
+    {  "prpfailrun",      "simfail_run"},
+    { "prpfail_run",      "simfail_run"},
+    {"vcdfakedelay",   "vcd_fake_delay"},
+    {         "seq",         "register"},
 };
 
 // REMOVED flags with no replacement: a directed "was removed, here is why"
@@ -204,22 +163,22 @@ inline constexpr std::pair<std::string_view, std::string_view> kRemovedFlags[] =
     {       "cache",
      "incremental reuse is ONE kernel switch now: `--set lhd.incremental=false` turns the compile, pass.abc and "
      "formal/lec caches off together (they are on by default under a user --workdir). The per-tier "
-     "compile.cache / pass.abc.cache / formal.cache flags are gone"                                                        },
+     "compile.cache / pass.abc.cache / formal.cache flags are gone"   },
     {       "yosys",
      "yosys is linked in-process now (Yosys::Pass::call), so there is no external binary to point at. The label was "
-     "registered but never read; drop the flag"                                                                            },
+     "registered but never read; drop the flag"                       },
     { "budget_mode",
      "the budget scheduler is no longer a mode. Use formal.effort to select testing or proof and "
-     "formal.work_budget for the deterministic work allowance"                                                                         },
+     "formal.work_budget for the deterministic work allowance"        },
     {      "rlimit",
      "use formal.work_budget (work units, cvc5 resource units underneath) with formal.effort=proof for a "
-     "proof-only allowance, or formal.effort=test for sampled testing"                                       },
+     "proof-only allowance, or formal.effort=test for sampled testing"},
     {"effort_proof",
      "the separate proof resource budget was removed. Use formal.effort to select testing or proof and "
-     "formal.work_budget for the deterministic work allowance"                                                                         },
+     "formal.work_budget for the deterministic work allowance"        },
     {      "absorb",
      "the synth algorithms colour the flat view now, so crossing a module boundary is the default, not a size-triggered "
-     "inline; min_ge no longer doubles as the absorb threshold (pass.color.synth.max_gate bounds a `cones` region instead)"},
+     "inline"                                                         },
 };
 
 // Retired public settings, including pass labels still used by the kernel.
@@ -230,7 +189,12 @@ struct Retired_set_option {
   std::string_view hint;
 };
 inline constexpr Retired_set_option kRetiredSetOptions[] = {
-    {        "pass.usyn","threads",                                                            "Use --set lhd.jobs=N for shared native synthesis admission."                         },
+    {            "synth",                 "partition","The synthesis partition has one rule set now (lhd pass color synth). Drop the setting."                                                      },
+    {            "synth",                "stop_arith",                                 "The synthesis partition has one rule set now (lhd pass color synth). Drop the setting."},
+    {            "synth",                  "stop_cmp",                                 "The synthesis partition has one rule set now (lhd pass color synth). Drop the setting."},
+    {            "synth",                  "stop_mux",                                 "The synthesis partition has one rule set now (lhd pass color synth). Drop the setting."},
+    {            "synth",                "stop_shift",                                 "The synthesis partition has one rule set now (lhd pass color synth). Drop the setting."},
+    {        "pass.usyn",                   "threads",                                                            "Use --set lhd.jobs=N for shared native synthesis admission."},
     {"inou.cgen.verilog",                   "verbose",                                                               "This option had no implemented effect; drop the setting."},
     {        "pass.lean",                 "normalize",                                                               "This option had no implemented effect; drop the setting."},
     {     "pass.semdiff",                       "alg",                                                               "This option had no implemented effect; drop the setting."},
@@ -270,70 +234,63 @@ inline constexpr Retired_set_option kRetiredSetOptions[] = {
     {   "pass.opentimer",                     "stats",                                                                    "Use --stats or --set lhd.stats=true for statistics."},
     {     "pass.semdiff",                     "stats",                                                                    "Use --stats or --set lhd.stats=true for statistics."},
     {         "pass.lec",                     "stats",                                                                    "Use --stats or --set lhd.stats=true for statistics."},
-    {         "pass.lec",
-     "allow_oversize",                                                              "The design-size gate was removed: lec and formal verify always attempt the design, and a run that outgrows memory reports "
-                                                              "TIMEOUT-memory instead of crashing. Drop the setting."                                    },
-    {         "pass.abc",
-     "allow_oversize",    "The design-size gate was removed: pass.abc always attempts the design; raise pass.abc.memory_budget_mb for a larger "
-    "per-color ceiling, and a run that outgrows memory reports TIMEOUT-memory instead of crashing. Drop the setting."                                    },
-    {         "pass.lec",
-     "strict",       "formal.strict was removed. Every verdict now carries a modifier: TIMEOUT-budget/-memory exit 0 with a warning (no proof "
-       "claimed), REFUTED-cex exits 10, and every other REFUTED-<why> (interface, unsupported, unchecked, vacuous, unexplained) "
-       "exits 7; a contradictory assume set or a check with nothing to compare is REFUTED-vacuous. Drop the setting."                                            },
-    {        "pass.usyn",
-     "recipes",       "pass.usyn runs one native recipe; tune logical_inputs, stack, branches and cut_inputs instead. Drop the setting."                                       },
-    {        "pass.usyn",
-     "proof_seconds", "pass.usyn no longer proves equivalence; verify the mapped netlist with `lhd lec` as a separate step. Drop the setting."                                 },
-    {        "pass.usyn",
-     "proof_nodes", "pass.usyn no longer proves equivalence; verify the mapped netlist with `lhd lec` as a separate step. Drop the setting."                                   },
+    {         "pass.lec",            "allow_oversize",
+     "The design-size gate was removed: lec and formal verify always attempt the design, and a run that outgrows memory reports "
+     "TIMEOUT-memory instead of crashing. Drop the setting."                                                                                                                   },
+    {         "pass.abc",            "allow_oversize",
+     "The design-size gate was removed: pass.abc always attempts the design; raise pass.abc.memory_budget_mb for a larger "
+     "per-color ceiling, and a run that outgrows memory reports TIMEOUT-memory instead of crashing. Drop the setting."                                                         },
+    {         "pass.lec",                    "strict",
+     "formal.strict was removed. Every verdict now carries a modifier: TIMEOUT-budget/-memory exit 0 with a warning (no proof "
+     "claimed), REFUTED-cex exits 10, and every other REFUTED-<why> (interface, unsupported, unchecked, vacuous, unexplained) "
+     "exits 7; a contradictory assume set or a check with nothing to compare is REFUTED-vacuous. Drop the setting."                                                            },
+    {        "pass.usyn",                   "recipes",       "pass.usyn runs one native recipe; tune logical_inputs, stack, branches and cut_inputs instead. Drop the setting."},
+    {        "pass.usyn",             "proof_seconds", "pass.usyn no longer proves equivalence; verify the mapped netlist with `lhd lec` as a separate step. Drop the setting."},
+    {        "pass.usyn",               "proof_nodes", "pass.usyn no longer proves equivalence; verify the mapped netlist with `lhd lec` as a separate step. Drop the setting."},
     {        "pass.usyn",           "delay_tolerance",                                     "pass.usyn no longer compares its result against an ABC baseline. Drop the setting."},
-    {        "pass.usyn",
-     "max_depth",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                         },
-    {        "pass.usyn",
-     "cuts",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                              },
-    {        "pass.usyn",
-     "joint_limit",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                       },
-    {        "pass.usyn",
-     "joint_windows",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                     },
-    {        "pass.usyn",
-     "image_inputs",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                      },
-    {        "pass.usyn",
-     "reshape_limit",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                     },
-    {        "pass.usyn",
-     "encoding_limit",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                    },
-    {        "pass.usyn",
-     "encoding_code_limit",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                               },
-    {        "pass.usyn",
-     "encoding_pair_limit",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                               },
-    {        "pass.usyn",
-     "symbolic_nodes",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                    },
-    {        "pass.usyn",
-     "cover_limit",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                       },
-    {        "pass.usyn",
-     "divisor_limit",                                                                                                       "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-                                                                                                       "the setting."                                     },
+    {        "pass.usyn",                 "max_depth",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",                      "cuts",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",               "joint_limit",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",             "joint_windows",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",              "image_inputs",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",             "reshape_limit",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",            "encoding_limit",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",       "encoding_code_limit",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",       "encoding_pair_limit",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",            "symbolic_nodes",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",               "cover_limit",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
+    {        "pass.usyn",             "divisor_limit",
+     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
+     "the setting."                                                                                                                                                            },
     {        "pass.usyn",                     "split",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
-    {        "pass.usyn",
-     "split_exact",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."                                   },
-    {        "pass.usyn",
-     "split_factor",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."                                  },
+    {        "pass.usyn",               "split_exact",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
+    {        "pass.usyn",              "split_factor",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
     {        "pass.usyn",                 "split_cut",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
-    {        "pass.usyn",
-     "split_share",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."                                   },
+    {        "pass.usyn",               "split_share",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
     {        "pass.usyn",                 "reference",                                                             "The ABC `&if` LUT reference was removed. Drop the setting."},
-    {        "pass.usyn",
-     "witness_bytes",              "pass.usyn no longer writes a witness archive; verify the mapped netlist with `lhd lec`. Drop the setting."                                 },
+    {        "pass.usyn",             "witness_bytes",              "pass.usyn no longer writes a witness archive; verify the mapped netlist with `lhd lec`. Drop the setting."},
 };
 // synth.<synth_key> options both mappers read as their label <label> (merge_mapper_sets forwards them to `lhd synth`
 // and to `lhd pass abc|usyn` alike). The pass.abc.<label> / pass.usyn.<label> spellings are retired: one knob,
@@ -637,34 +594,33 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
 }
 
 inline constexpr Set_pass kSetPasses[] = {
-    {     "compile.upass",        "pass.upass",      Set_pass::List::all},
-    {     "compile.cprop",      "pass.aegraph",   Set_pass::List::common}, // low_lanes, loop_hoist
-    {   "compile.aegraph",      "pass.aegraph", Set_pass::List::specific},
-    {  "compile.bitwidth",     "pass.bitwidth",      Set_pass::List::all},
-    {     "compile.clock", "pass.enableopt.fills",   Set_pass::List::all},
-    {   "compile.bitfuzz",      "pass.bitfuzz",      Set_pass::List::all},
-    {    "compile.formal",       "pass.formal", Set_pass::List::specific},
-    {       "pass.formal",       "pass.formal",     Set_pass::List::none}, // alias of compile.formal
-    {      "compile.cgen", "inou.cgen.verilog",      Set_pass::List::all},
-    {     "compile.yosys",   "inou.yosys.tolg",      Set_pass::List::all},
-    {     "compile.slang",        "inou.slang",      Set_pass::List::all},
-    {   "formal.isabelle",     "pass.isabelle",      Set_pass::List::all},
-    {       "formal.lean",         "pass.lean",      Set_pass::List::all},
-    {"compile.prp_writer",   "pass.prp_writer",      Set_pass::List::all},
-    {        "pass.color",        "pass.color",   Set_pass::List::common},
-    {  "pass.color.synth",        "pass.color", Set_pass::List::specific},
-    {    "pass.partition",    "pass.partition",      Set_pass::List::all},
-    {  "pass.single_edge",  "pass.single_edge",      Set_pass::List::all},
-    {          "pass.abc",          "pass.abc",      Set_pass::List::all},
-    {       "pass.satopt",       "pass.satopt",      Set_pass::List::all},
-    {         "pass.usyn",         "pass.usyn",      Set_pass::List::all},
-    {      "pass.liberty",      "pass.liberty",      Set_pass::List::all},
-    {    "pass.opentimer",    "pass.opentimer",      Set_pass::List::all},
-    {            "formal",          "pass.lec",   Set_pass::List::common},
-    {        "formal.lec",          "pass.lec", Set_pass::List::specific},
-    {      "pass.semdiff",      "pass.semdiff",      Set_pass::List::all},
-    {      "pass.analyze",      "pass.analyze",      Set_pass::List::all},
-    {     "pass.lg2lnast",     "pass.lg2lnast",      Set_pass::List::all},
+    {     "compile.upass",           "pass.upass",      Set_pass::List::all},
+    {     "compile.cprop",         "pass.aegraph",   Set_pass::List::common}, // low_lanes, loop_hoist
+    {   "compile.aegraph",         "pass.aegraph", Set_pass::List::specific},
+    {  "compile.bitwidth",        "pass.bitwidth",      Set_pass::List::all},
+    {     "compile.clock", "pass.enableopt.fills",      Set_pass::List::all},
+    {   "compile.bitfuzz",         "pass.bitfuzz",      Set_pass::List::all},
+    {    "compile.formal",          "pass.formal", Set_pass::List::specific},
+    {       "pass.formal",          "pass.formal",     Set_pass::List::none}, // alias of compile.formal
+    {      "compile.cgen",    "inou.cgen.verilog",      Set_pass::List::all},
+    {     "compile.yosys",      "inou.yosys.tolg",      Set_pass::List::all},
+    {     "compile.slang",           "inou.slang",      Set_pass::List::all},
+    {   "formal.isabelle",        "pass.isabelle",      Set_pass::List::all},
+    {       "formal.lean",            "pass.lean",      Set_pass::List::all},
+    {"compile.prp_writer",      "pass.prp_writer",      Set_pass::List::all},
+    {        "pass.color",           "pass.color",      Set_pass::List::all},
+    {    "pass.partition",       "pass.partition",      Set_pass::List::all},
+    {  "pass.single_edge",     "pass.single_edge",      Set_pass::List::all},
+    {          "pass.abc",             "pass.abc",      Set_pass::List::all},
+    {       "pass.satopt",          "pass.satopt",      Set_pass::List::all},
+    {         "pass.usyn",            "pass.usyn",      Set_pass::List::all},
+    {      "pass.liberty",         "pass.liberty",      Set_pass::List::all},
+    {    "pass.opentimer",       "pass.opentimer",      Set_pass::List::all},
+    {            "formal",             "pass.lec",   Set_pass::List::common},
+    {        "formal.lec",             "pass.lec", Set_pass::List::specific},
+    {      "pass.semdiff",         "pass.semdiff",      Set_pass::List::all},
+    {      "pass.analyze",         "pass.analyze",      Set_pass::List::all},
+    {     "pass.lg2lnast",        "pass.lg2lnast",      Set_pass::List::all},
 };
 
 struct Ir_inputs {
@@ -845,10 +801,7 @@ std::string       resolve_io_load(const Options& opts, const std::string& libert
 // synth.flatten as the flatten label of pass.partition/abc/usyn: "true" (one region for the whole design) or "auto"
 // (a color graph is always flat: re-inline exactly where the coloring spans modules or is one color).
 std::string       flatten_label(const Options& opts);
-bool              mapper_maps_cells(const Options& opts, std::string_view method);
-// merge_sets for pass.color: its generic options (`pass.color.*`) and the synth
-// coloring's own (`pass.color.synth.*`) both feed the one pass.color method.
-void              merge_color_sets(const Options& opts, Eprp_var::Eprp_dict& labels);
+bool mapper_maps_cells(const Options& opts, std::string_view method);
 void              check_known_set_passes(const Options& opts);
 // The `synth.*` command namespace, readable from any command: `synth.liberty`
 // is THE one Liberty spelling (`lhd synth`, `lhd pass abc`, `lhd pass

@@ -147,8 +147,8 @@ Verilog with crossing disabled and enabled.
 | Fine | 1,000 | 168.93 | 244.80 | 1,580.16 | 3 | 0 |
 | Fine, larger budget | 2,000 | 215.05 | 274.88 | 1,531.20 | 6 | 0 |
 
-The 2,000 limit with `synth.partition=fine` is lhdsuite's incremental
-configuration. Increasing the limits from 80 calls, 4 rounds and 4 million
+These size limits belong to the partition of that time; the current
+[partition](../../pass/color/README.md) has none. Increasing the limits from 80 calls, 4 rounds and 4 million
 credits to 240 calls, 8 rounds and 12 million credits gave both arms the
 same additional 13.67 ps from one more local edit. Both reached the
 512-window limit. The 1,000 and 2,000 cases each retained one over-limit

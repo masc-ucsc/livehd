@@ -142,7 +142,7 @@ If later passes lose margin, fix their timing bounds first. Check the result aft
   replica equivalence and check setup and hold on both sides of the register.</li>
   <li>Where region boundaries block profitable cuts, test selective suppression of
   <a href="../../pass/synth/sharing_hint.cpp"><code>preserve_shared_cones</code></a>,
-  <code>pass.color.synth.join_trials</code> and <code>port_bypass</code> for USYN.
+  and <code>port_bypass</code> for USYN.
   If the cap-12 census shows expensive phase crossings, try post-fanout inverter absorption across
   ports, legal Q/QN alternatives and D-input polarity changes. Recheck all mixed-phase readers.</li>
   <li>After fanout repair, sizing and full-design STA, follow the critical arcs from B. Narrow the

@@ -13,11 +13,13 @@ struct Color_boundary_stats {
   uint64_t constant_bits = 0;    // the bits known (summed per crossing value)
   uint64_t unread_values = 0;    // crossing values handed over through a mask of the bits something reads
   uint64_t unread_bits = 0;      // the bits those masks clear
+  uint64_t amount_cells = 0;     // `index * scale + bias` cells copied into the color of the shift they drive
   void add(const Color_boundary_stats& o) {
     constant_values += o.constant_values;
     constant_bits += o.constant_bits;
     unread_values += o.unread_values;
     unread_bits += o.unread_bits;
+    amount_cells += o.amount_cells;
   }
 };
 
@@ -30,6 +32,9 @@ struct Color_boundary_stats {
 // another color; each reading color reads `(value & keep) | ones` through cells of its own color (the constant itself
 // when every bit is known). Unread bits: mask_unread_color_outputs (state_sweep.hpp). No proof search: both are
 // linear walks, and every reader keeps the value it read on every bit it reads.
+// Shift amounts: `index * scale + bias` (affine_amount.hpp) is copied into the color of every shift it drives, so only
+// the index crosses. The blaster builds a word select over the index when it sees those cells and a full barrel over
+// the amount when it does not; the cells themselves cost nothing in either color.
 // Duplicate cells are not this step's business: the e-graph fold shares them (hash-consing, its `cse_merged` count) in
 // every fold of every flow.
 Color_boundary_stats trim_color_boundaries(hhds::Graph* graph);

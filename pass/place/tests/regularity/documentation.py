@@ -373,9 +373,6 @@ The optional <code>--snap-mode alignment|symmetry</code> sets <code>synth.place.
 only its four corner macros as FIXED components; all 28 other macros and all standard cells remain movable.
 The runner verifies each fixed corner survives unchanged and that the macro-stage handoff preserves every macro.
 Pyrope fixed-coordinate attributes are not consumed by the current physical flow; this fixture uses the supported DEF interface.</p>
-<p>The serpentine explicitly selects <code>pass.color.synth.mode=synth</code> to keep its root logic in one color
-and retain the source instance names used by its DEF. The default cone coloring can wrap those instances in
-generated hierarchy. The other cases retain their default synthesis coloring.</p>
 <p>The serpentine follows the alternating runs in <a href="https://share.google/YXcon6ciunlGzwLwz">the supplied zigzag reference</a>,
 with an outside connection closing its two ends into one cycle. The reference image is not copied into the repository.</p>
 '''+PLACEMENT_HINTS+''.join(cards)+'''

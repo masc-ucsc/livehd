@@ -77,10 +77,6 @@ base = ["synth", str(source), "--top", "top", "--set", "compile.upass.inline=fal
         "--set", "pass.color.reuse_min_ge=0"]
 if per_definition:
     base += ["--set", "pass.color.hier=false"]
-if per_occurrence:
-    # The synth profile colors flop to flop, which ignores max_gate: opt out.
-    base += ["--set", "pass.color.synth.min_ge=0", "--set", "pass.color.synth.max_gate=2",
-             "--set", "pass.color.synth.flop_to_flop=false"]
 
 
 def keys(report):

@@ -26,10 +26,18 @@ fail() {
   || fail "synth -> $(cat "$W/r.json" 2>/dev/null)"
 copy=$(ls "$W/netv" | grep '^ring_node__f[0-9a-f_]*\.v$' | head -1)
 [ -n "$copy" ] || fail "no flat-state copy of ring_node: $(ls "$W/netv")"
-[ "$(grep -c '^DFF' "$W/netv/$copy")" = 0 ] || fail "the ring copy $copy still holds DFF cells"
-[ "$(grep -c '^DFF' "$W/netv/ring_node.v")" = 9 ] || fail "ring_node (instance x) should keep its 9 DFF cells"
-grep -q 'cgen_memory' "$W/netv/$copy" && fail "the ring copy $copy still instantiates its memory"
-grep -q 'cgen_memory' "$W/netv/ring_node.v" || fail "ring_node (instance x) lost its memory"
+# text FILE: a module and the region modules it instantiates.
+text() {
+  local files=("$W/netv/$1") region
+  for region in $(grep -oE '^ring_node__a_[0-9a-f]+(_r[0-9]+)?' "$W/netv/$1" | sort -u); do
+    files+=("$W/netv/$region.v")
+  done
+  cat "${files[@]}"
+}
+[ "$(text "$copy" | grep -c '^DFF')" = 0 ] || fail "the ring copy $copy still holds DFF cells"
+[ "$(text ring_node.v | grep -c '^DFF')" = 9 ] || fail "ring_node (instance x) should keep its 9 DFF cells"
+text "$copy" | grep -q 'cgen_memory' && fail "the ring copy $copy still instantiates its memory"
+text ring_node.v | grep -q 'cgen_memory' || fail "ring_node (instance x) lost its memory"
 
 "$LHD" pass liberty gensim "$LIB" --emit-dir lg:"$W/models" --workdir "$W/Wm" -q --result-json "$W/g.json" > "$W/gensim.log" 2>&1 \
   || fail "gensim -> $(cat "$W/g.json")"

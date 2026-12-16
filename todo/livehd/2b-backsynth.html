@@ -50,14 +50,6 @@ its inputs must deliver, with sharing, replication and wire delay priced togethe
 </li>
 <li id="cross"><strong>Cross-color follow-up after the <a href="../../synth/bsyn/cross_color_asap7.md#nested-and-packed-crossings">nested and packed experiments</a>.</strong>
   <ul>
-  <li><strong>Enabled <a href="../../synth/bsyn/partition_asap7.md">smaller convex partitions</a>
-  by default for coarse BSYN.</strong> Use <code>synth.partition=auto</code> for the prior control.
-  At 1 GHz on ASAP7, protecting deep paths and exposing boundary wiring with a soft 1,000 target
-  cut the largest mapped region from 6,288 to 3,151 gates on PicoRV32 and 15,497 to 6,839 on Rocket.
-  WNS improved by 12 and 49 ps. BOOM went from 134,243 to 40,993 gates in its largest region
-  and gained 42 ps, with setup violations remaining. Shift edits on PicoRV32 and Rocket missed
-  86% and 56% fewer mapped gates, but Rocket took longer to rebuild. Reducing only the coarse
-  target left the PicoRV32 mapping unchanged.</li>
   <li><strong>Tested a reserved crossing at the same budget.</strong> Keep the normal scheduler.
   On fine PicoRV32 the existing crossing gained 14.9 ps over local edits alone. Reserving a request
   added nothing there or on the tested protected 1,000 partitions. It gained 5.4 ps on a more aggressive

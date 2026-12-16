@@ -804,7 +804,6 @@ struct Mapper {
   std::string_view name;           // the synth.mapper value and the `lhd pass` subcommand
   std::string_view method;         // its EPRP pass
   std::string_view cache_dir;      // <workdir>/<cache_dir>: its incremental region cache
-  std::string_view color_profile;  // pass.color.synth.mapper: the default coloring it wants
   bool             inherits_abc;   // also reads the pass.abc.* vocabulary (its own namespace wins)
   bool             timing_files;   // receives the synth.liberty/sdc/spef timing environment
   // Its own report: `<qor>.<report>.json` (with a `<qor>.provenance` archive)
@@ -819,8 +818,8 @@ inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
 inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";
 inline constexpr Mapper kMappers[] = {
-    { "abc",  "pass.abc",  "abc_cache",  "abc", false, false,     ""},
-    {"usyn", "pass.usyn", "usyn_cache", "usyn", false,  true, "usyn"},
+    { "abc",  "pass.abc",  "abc_cache", false, false,     ""},
+    {"usyn", "pass.usyn", "usyn_cache", false,  true, "usyn"},
 };
 [[nodiscard]] constexpr const Mapper* find_mapper(std::string_view name) {
   for (const auto& m : kMappers) {
@@ -2288,8 +2287,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "for an ASIC), instead of keeping it on a native flop that cannot be placed"},
     {"port_bypass", "", Synth_set_option::Kind::file,
      "true|false: a region output reads the signal at the root of the buffer chain that leads to it, not the chain's last "
-     "buffer (placement buffers what is beyond a port). Empty = true for the abc mapper with synth.partition=coarse, else "
-     "false"},
+     "buffer (placement buffers what is beyond a port). Empty = true for the abc mapper, false for "
+     "the others"},
     {"boundary_drive", "", Synth_set_option::Kind::file,
      "stand-in Liberty cell driving a region input whose real driver is not a mapped cell (a primary input, a flop, a "
      "memory or child output): empty = the library's smallest buffer, `none` = an ideal zero-slew driver"},
@@ -2411,12 +2410,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"delay_frac", "0.4", Synth_set_option::Kind::file,
      "timing budget as a fraction of the smallest create_clock period of synth.sdc (e.g. 0.4); used only when no "
      "synth.delay is set, so one value can be shared by designs with different clocks"},
-    {"stop_mux", "", Synth_set_option::Kind::boolean,
-     "cut colors at muxes (= pass.color.synth.stop_mux); empty follows the mapper profile; source pins override it"},
-    {"stop_arith", "", Synth_set_option::Kind::boolean,
-     "cut colors at wide adders/multipliers/dividers (= pass.color.synth.stop_arith); empty follows the mapper profile"},
-    {"stop_cmp", "", Synth_set_option::Kind::boolean, "cut colors at wide comparisons (= pass.color.synth.stop_cmp); empty follows the mapper profile"},
-    {"stop_shift", "", Synth_set_option::Kind::boolean, "cut colors at runtime shifters (= pass.color.synth.stop_shift); empty follows the mapper profile"},
     {"abc_pre", "", Synth_set_option::Kind::file,
      "`;`-separated ABC optimization steps run before the abc mapper of every region, e.g. `dc2; &dch -f` "
      "(= pass.abc.pre; ignored by usyn); a source pin overrides it per region, and one color is one run, so "
@@ -2428,14 +2421,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"grow", "", Synth_set_option::Kind::source_only, "no run-wide value; false keeps an explicit group from absorbing neighbouring cones"},
     {"ware", "", Synth_set_option::Kind::source_only,
      "no run-wide value; true|false whether the region's arithmetic/shift modules are explored; run-wide control is "
-     "synth.tune.profile and pass.color.synth.ware_*"},
+     "synth.tune.profile and pass.color.ware_*"},
     {"abc", "", Synth_set_option::Kind::source_only, "no run-wide value; the ABC flow script for the region (run-wide: pass.abc.flow)"},
-    {"partition", "coarse", Synth_set_option::Kind::file,
-     "auto|fine|coarse: region granularity, independent of the mapper. fine cuts at wide arithmetic/shifters/compares/muxes "
-     "and extracts ware modules (small ABC regions). Coarse keeps wide operators inside cones. BSYN coarse defaults to "
-     "pass.color.synth.flop_to_flop=false, convex=true, max_gate=1000, deep_path=30, deep_side=5 and boundary_wiring=true. "
-     "ABC coarse uses a soft size bound and skips region output buffer chains (synth.port_bypass). "
-     "Auto uses the mapper profile (ABC fine, USYN and BSYN register-to-register). Explicit pass.color.synth.* settings win"},
     {"tune.profile", "auto", Synth_set_option::Kind::file, "auto replays compatible decisions; on explicitly explores; off ignores stored decisions"},
     {"tune.validate", "structural", Synth_set_option::Kind::file, "structural|region|design: validation required before storing a tuned choice"},
     {"tune.export", "", Synth_set_option::Kind::file, "export compatible synthesis decisions as versioned JSON"},

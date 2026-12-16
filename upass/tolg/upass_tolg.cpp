@@ -3717,18 +3717,14 @@ private:
   livehd::synth_attr::Policy frame_call_;
   // Keys that only mean something on particular operations (a key with a
   // membership meaning is never "unused").
-  static bool synth_key_needs_op(const std::string& key) {
-    return !(key == "color" || key == "grow" || key == "ware" || key == "abc" || key == "delay" || key == "partition");
-  }
+  static bool synth_key_needs_op(const std::string& key) { return !(key == "color" || key == "grow" || key == "ware" || key == "abc" || key == "delay"); }
   void warn_unused_synth(const std::string& key, const livehd::synth_attr::Hint& hint, std::string_view srcid, std::string_view where) {
     auto d = locate_srcid(srcid, livehd::diag::Severity::warning, "synth-attr-unused", "unsupported",
                           std::format("synth.{}={} has no effect: nothing in {} is a {}", key, hint.value, where,
-                                      key == "multiplier"                      ? "multiplication"
-                                      : key == "barrel" || key == "stop_shift" ? "runtime shift"
-                                      : key == "stop_mux"                      ? "mux"
-                                      : key == "stop_cmp"                      ? "wide comparison"
-                                      : key == "memory"                        ? "memory"
-                                                                               : "wide add, subtract or compare"));
+                                      key == "multiplier" ? "multiplication"
+                                      : key == "barrel"   ? "runtime shift"
+                                      : key == "memory"   ? "memory"
+                                                          : "wide add, subtract or compare"));
     d.hint = "put the attribute on the block, variable or module that contains the operation, or remove it";
     livehd::diag::sink().emit(std::move(d));
   }

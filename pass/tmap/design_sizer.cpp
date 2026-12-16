@@ -68,6 +68,16 @@ bool same_ports(const hhds::GraphIO &io, const synth::Cell_type &type) {
   return out.size() == 1 && out.front().name == type.output;
 }
 
+// The values of net or pin `at`, one per corner, appended to `out`. A wire table
+// may be empty (no wire model) or end before a net a move created: no wire.
+void wire_slice(size_t corners, const std::vector<float> &values, uint32_t at, std::vector<float> &out) {
+  if (values.size() >= (static_cast<size_t>(at) + 1) * corners) {
+    out.insert(out.end(), values.begin() + static_cast<ptrdiff_t>(at * corners), values.begin() + static_cast<ptrdiff_t>((at + 1) * corners));
+  } else {
+    out.insert(out.end(), corners, 0.f);
+  }
+}
+
 } // namespace
 
 static std::optional<Design_size_stats>
@@ -390,16 +400,11 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         if (net.driver == kNone) {
           return false;
         }
-        net.cap.assign(wire.net_cap_ff.begin() + nets[k] * corners,
-                       wire.net_cap_ff.begin() + (nets[k] + 1) * corners);
+        wire_slice(corners, wire.net_cap_ff, nets[k], net.cap);
         for (const auto sink : netlist.sinks_of(nets[k])) {
           net.sinks.push_back(sink == pins[k] ? pins[1 - k] : sink);
-          net.delay.insert(net.delay.end(),
-                           wire.sink_delay_ps.begin() + sink * corners,
-                           wire.sink_delay_ps.begin() + (sink + 1) * corners);
-          net.slew.insert(net.slew.end(),
-                          wire.sink_slew_ps.begin() + sink * corners,
-                          wire.sink_slew_ps.begin() + (sink + 1) * corners);
+          wire_slice(corners, wire.sink_delay_ps, sink, net.delay);
+          wire_slice(corners, wire.sink_slew_ps, sink, net.slew);
         }
       }
       try {
@@ -552,16 +557,6 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
                          unsigned i, const Above &want) {
     const size_t corners = types.corners();
     const auto &wire = engine.wire();
-    const auto slice = [&](const std::vector<float> &values, uint32_t at,
-                           std::vector<float> &out) {
-      if (values.size() >= (static_cast<size_t>(at) + 1) * corners) {
-        out.insert(out.end(),
-                   values.begin() + static_cast<ptrdiff_t>(at * corners),
-                   values.begin() + static_cast<ptrdiff_t>((at + 1) * corners));
-      } else {
-        out.insert(out.end(), corners, 0.f);
-      }
-    };
     for (const auto c : groups[group]) {
       const auto pin = netlist.pin(c, local);
       const auto up = above(c, pin, i);
@@ -580,25 +575,25 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       std::vector<float> cap, delay, slew;
       // The net in front, with the input added.
       const auto feed = netlist.driver_of(up.net);
-      slice(wire.net_cap_ff, up.net, cap);
+      wire_slice(corners, wire.net_cap_ff, up.net, cap);
       for (const auto sink : netlist.sinks_of(up.net)) {
         sinks.push_back(sink);
-        slice(wire.sink_delay_ps, sink, delay);
-        slice(wire.sink_slew_ps, sink, slew);
+        wire_slice(corners, wire.sink_delay_ps, sink, delay);
+        wire_slice(corners, wire.sink_slew_ps, sink, slew);
       }
       sinks.push_back(pin);
-      slice(wire.sink_delay_ps, pin, delay);
-      slice(wire.sink_slew_ps, pin, slew);
+      wire_slice(corners, wire.sink_delay_ps, pin, delay);
+      wire_slice(corners, wire.sink_slew_ps, pin, slew);
       // The tree cell's net, without it.
       const auto tree = netlist.driver_of(from);
       std::vector<uint32_t> rest;
       std::vector<float> rest_cap, rest_delay, rest_slew;
-      slice(wire.net_cap_ff, from, rest_cap);
+      wire_slice(corners, wire.net_cap_ff, from, rest_cap);
       for (const auto sink : netlist.sinks_of(from)) {
         if (sink != pin) {
           rest.push_back(sink);
-          slice(wire.sink_delay_ps, sink, rest_delay);
-          slice(wire.sink_slew_ps, sink, rest_slew);
+          wire_slice(corners, wire.sink_delay_ps, sink, rest_delay);
+          wire_slice(corners, wire.sink_slew_ps, sink, rest_slew);
         }
       }
       try {
@@ -619,16 +614,6 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   const auto dissolve = [&](fast::Engine &engine, uint32_t group) {
     const size_t corners = types.corners();
     const auto &wire = engine.wire();
-    const auto slice = [&](const std::vector<float> &values, uint32_t at,
-                           std::vector<float> &out) {
-      if (values.size() >= (static_cast<size_t>(at) + 1) * corners) {
-        out.insert(out.end(),
-                   values.begin() + static_cast<ptrdiff_t>(at * corners),
-                   values.begin() + static_cast<ptrdiff_t>((at + 1) * corners));
-      } else {
-        out.insert(out.end(), corners, 0.f);
-      }
-    };
     for (const auto c : groups[group]) {
       if (tree_kind(c) != 1) {
         return false;
@@ -653,10 +638,10 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       std::vector<uint32_t> sinks;
       std::vector<float> cap, delay, slew;
-      slice(wire.net_cap_ff, to, cap);
+      wire_slice(corners, wire.net_cap_ff, to, cap);
       {
         std::vector<float> more;
-        slice(wire.net_cap_ff, from, more);
+        wire_slice(corners, wire.net_cap_ff, from, more);
         for (size_t k = 0; k < corners; ++k) {
           cap[k] += more[k];
         }
@@ -664,12 +649,12 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       for (const auto net : {to, from}) {
         for (const auto sink : netlist.sinks_of(net)) {
           sinks.push_back(sink);
-          slice(wire.sink_delay_ps, sink, delay);
-          slice(wire.sink_slew_ps, sink, slew);
+          wire_slice(corners, wire.sink_delay_ps, sink, delay);
+          wire_slice(corners, wire.sink_slew_ps, sink, slew);
         }
       }
       std::vector<float> none_cap;
-      slice(wire.net_cap_ff, from, none_cap);
+      wire_slice(corners, wire.net_cap_ff, from, none_cap);
       try {
         engine.set_net(out_pin, {}, none_cap, {}, {});
         engine.set_net(netlist.driver_of(to), sinks, cap, delay, slew);

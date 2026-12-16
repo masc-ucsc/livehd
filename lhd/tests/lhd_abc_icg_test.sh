@@ -228,20 +228,18 @@ case_q() {
   [ "$(count "$N" '^DFFSx1 ')" = 1 ] || fail "q: the reset-one bit must map to a preset cell"
   # The chained gate's clock is the first gate's output, not the region clock.
   if [ "$MAPPER" = abc ]; then
-    grep -A3 "^DLCLKPx1 .u2.en_l__icg" "$N" | grep -q "\.CLK(.u0.en_latch__icg" || fail "q: u2's cell must be clocked by u0's cell"
+    # u0's gate is a region of its own (two registers' clocks read it), so its clock reaches u2's region through a port:
+    # u2 reads no region's `clk`, the other three do. The equivalence proof says which clock that port carries.
+    ! grep -A3 "^DLCLKPx1 .u2.en_l__icg" "$N" | grep -q "\.CLK(clk)" || fail "q: u2's cell must be clocked by u0's cell"
+    for g in u0.en_latch u1.en_l u3.q; do
+      grep -A3 "^DLCLKPx1 .$(re "$g")__icg" "$N" | grep -q "\.CLK(clk)" || fail "q: $g's cell must be clocked by the root clock"
+    done
     echo "PASS: sky130-shaped ICG cells, chained gate, $ICG_CHECK checks"
   else
-    # Native barriers: the enable expressions are the latch modules' own port
-    # names, so this is only a structural shape check (u0/u1/u3 read the same
-    # enable port, the chained u2 a different one). That u2 is really clocked by
-    # u0's gated clock is established by this case's equivalence proof
-    # ($ICG_CHECK: graph LEC and/or lgcheck against the source).
-    local e0 e1 e2 e3
-    e0="$(latch_enable "$N" u0.en_latch)" e1="$(latch_enable "$N" u1.en_l)"
-    e2="$(latch_enable "$N" u2.en_l)" e3="$(latch_enable "$N" u3.q)"
-    [ "$e0" = "$e1" ] && [ "$e3" = "$e1" ] || fail "q: u0/u1/u3 latch enables differ: $e0 $e1 $e3"
-    [ "$e2" != "$e1" ] || fail "q: the chained u2 latch reads the same enable port as the region-clock gates"
-    echo "PASS: usyn native ICG barriers on sky130-shaped cells, chained-gate shape, $ICG_CHECK checks"
+    # Native barriers. Each is a region of its own, so the enables are region ports with unrelated names: that u2 is
+    # really clocked by u0's gated clock is established by this case's equivalence proof ($ICG_CHECK: graph LEC
+    # and/or lgcheck against the source).
+    echo "PASS: usyn native ICG barriers on sky130-shaped cells, chained gate, $ICG_CHECK checks"
   fi
 }
 
@@ -306,8 +304,11 @@ case_n_mapped() {
 case_none() {
   synth "$W/none" "$PWD/lhd/tests/abc_arst_q.lib" "$TOP"
   if [ "$MAPPER" = abc ]; then
-    grep -q '"icg-native".*4 latch-based clock gate(s) kept as a native latch.*no usable integrated clock-gate cell' \
-      "$W/none/synth.log" || fail "none: the gates must stay native, naming the missing ICG cell"
+    # One message per region that holds gates.
+    local kept
+    kept="$(grep '"icg-native".*no usable integrated clock-gate cell' "$W/none/synth.log" \
+      | sed -n "s/.*: \([0-9]*\) latch-based clock gate(s) kept as a native latch.*/\1/p" | awk '{ n += $1 } END { print n + 0 }')"
+    [ "$kept" = 4 ] || fail "none: the gates must stay native, naming the missing ICG cell ($kept of 4)"
   else
     # A missing ICG cell cannot change the classification: the same native
     # barriers, registers and endpoints as with an ICG library.

@@ -47,21 +47,14 @@ inline constexpr Attr_spec kAttributes[] = {
     {      "multiplier",          "\"tdm\"",                                                        "Mult"},
     {          "barrel",      "\"reverse\"",                                                    "SHL, SRA"},
     {      "block_size",                "8",                                      "Sum, LT, GT, Mult, Div"},
-    {      "fanout.max",                "8",                  "a region: tighten the data fanout ceiling"},
+    {      "fanout.max",                "8",                   "a region: tighten the data fanout ceiling"},
     {           "delay",             "1000",                           "a region: its timing budget in ps"},
     {            "ware",             "true", "a region: whether its arithmetic/shift modules are explored"},
     {             "abc",   "\"strash;map\"",                               "a region: the ABC flow script"},
-    {        "stop_mux",            "false",                            "Mux, Hotmux: cut colors at muxes"},
-    {      "stop_arith",            "false",               "Sum, Mult, Div: cut colors at wide arithmetic"},
-    {        "stop_cmp",            "false",                      "LT, GT: cut colors at wide comparisons"},
-    {      "stop_shift",            "false",                    "SHL, SRA: cut colors at runtime shifters"},
     {          "memory",        "\"flops\"",          "Memory: auto|flops|macro realization of one memory"},
     {         "abc_pre", "\"dc2; &dch -f\"",
      "a region: ABC optimization steps run before the mapper (abc mapper only; "
      "usyn ignores it)"                                                                                   },
-    {       "partition",       "\"coarse\"",
-     "any cell: region granularity of its scope -- coarse drops every stop_* "
-     "cut and ware extraction, fine restores them"                                                        },
 };
 inline std::string json(const rapidjson::Value& v) {
   rapidjson::StringBuffer b;
@@ -158,7 +151,7 @@ inline void validate(std::string_view key, std::string_view value) {
     }
     return;
   }
-  if (key == "grow" || key == "ware" || key == "preroute_exclude" || key == "stop_mux" || key == "stop_arith" || key == "stop_cmp" || key == "stop_shift") {
+  if (key == "grow" || key == "ware" || key == "preroute_exclude") {
     if (!d.IsBool()) {
       bad();
     }
@@ -203,10 +196,6 @@ inline void validate(std::string_view key, std::string_view value) {
     }
   } else if (key == "barrel") {
     if (s != "auto" && s != "log" && s != "reverse") {
-      bad();
-    }
-  } else if (key == "partition") {
-    if (s != "auto" && s != "fine" && s != "coarse") {
       bad();
     }
   } else if (key == "memory") {
@@ -259,19 +248,6 @@ template <class Op>
   }
   if (key == "multiplier") {
     return op == Op::Mult;
-  }
-  // Cut conditions: each governs one operation family in the colorer.
-  if (key == "stop_arith") {
-    return op == Op::Sum || op == Op::Mult || op == Op::Div;
-  }
-  if (key == "stop_cmp") {
-    return op == Op::LT || op == Op::GT;
-  }
-  if (key == "stop_shift") {
-    return op == Op::SHL || op == Op::SRA;
-  }
-  if (key == "stop_mux") {
-    return op == Op::Mux || op == Op::Hotmux;
   }
   if (key == "barrel") {
     return op == Op::SHL || op == Op::SRA;

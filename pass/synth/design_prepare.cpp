@@ -426,6 +426,29 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
       result->loops.preserved_defs.insert(graph->get_gid());
     }
   }
+  // The sweep above skips compact loops: a register one updates or scans bit by bit was read and written in full there.
+  // Expanded, every bit has its own readers, so the bits no iteration touches go now.
+  if (state.state_sweep && result->loops.expanded > 0) {
+    const auto swept = sweep_unobserved_state(result->definitions, state.top, budget);
+    if (!swept) {
+      return {};
+    }
+    const uint64_t bits = swept->constant_bits + swept->register_bits + swept->trimmed_bits;
+    result->sweep.registers_constant += swept->registers_constant;
+    result->sweep.constant_bits += swept->constant_bits;
+    result->sweep.registers_removed += swept->registers_removed;
+    result->sweep.register_bits += swept->register_bits;
+    result->sweep.registers_trimmed += swept->registers_trimmed;
+    result->sweep.registers_split += swept->registers_split;
+    result->sweep.split_bits += swept->split_bits;
+    result->sweep.trimmed_bits += swept->trimmed_bits;
+    result->sweep.cells_removed += swept->cells_removed;
+    if (bits > 0) {
+      livehd::diag::stat(from_pass, "loop-state-swept", "progress")
+          .msg("{}: after loop expansion, dropped {} constant or unobserved register bit(s) and {} cell(s)", from_pass, bits, swept->cells_removed)
+          .emit();
+    }
+  }
   // Expanded carried loops leave one link per iteration (`acc |= term` is a
   // left-deep Or chain) in colored cells, which cprop's flattening skips.
   // Merge them into n-ary cells per region so the blaster lowers a balanced

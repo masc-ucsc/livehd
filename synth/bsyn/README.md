@@ -13,18 +13,10 @@ lhd synth design.sv --top top --workdir W --stats \
 
 ## Color boundaries
 
-BSYN keeps wide operators inside cones with the default `synth.partition=coarse`.
-It uses [convex coloring](../../pass/color/README.md#soft-size-bound-convex)
-with `flop_to_flop=false`, `convex=true`, `max_gate=1000`, `deep_path=30`,
-`deep_side=5` and `boundary_wiring=true`. The target counts predicted AIG
-nodes. Cones can grow larger to keep deep paths together. Consumers see
-packing and slicing at their inputs. The same defaults apply to the direct
-and native seeds.
-
-Override individual settings with `--set pass.color.synth.max_gate=4000`,
-for example. Use `--set synth.partition=auto` to request the original USYN
-register-to-register profile, or `fine` to cut at wide operators. See the
-[ASAP7 partition study](partition_asap7.md) for timing and reuse results.
+BSYN maps the regions of the [synthesis partition](../../pass/color/README.md),
+the same for every mapper. Constant and unread bits do not cross a region
+(`synth.boundary_bits`), and the cone rounds below work across region
+boundaries once the mapped timing is known.
 
 ## Choosing an architecture
 
@@ -539,7 +531,8 @@ mapped body. The default search runs again on the assembled seed.
 
 A named incremental workdir stores dependency-ordered Boolean transactions under
 `usyn_cache/backsynth/`. BSYN, USYN and native mapper code, Liberty, top, mapping
-recipe and `tie` identify a file. Each edit validates the subject, support, live masters,
+recipe and `tie` identify a file. The critical cones a run picked are not part
+of that identity: they follow the edit, and the other colors keep their history. Each edit validates the subject, support, live masters,
 readers and function. Packed input bits bind to the port declaration and bit index.
 Tied edits in one definition share a private copy on replay. If a member fails
 validation, BSYN discards that copy and retries the edits individually.

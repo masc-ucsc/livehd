@@ -2,317 +2,730 @@
 
 #include "color_synth.hpp"
 
+#include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <deque>
+#include <numeric>
+#include <optional>
 #include <print>
+#include <queue>
+#include <span>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
 
-#include "iassert.hpp"
+#include "absl/container/flat_hash_map.h"
+#include "absl/strings/str_cat.h"
+#include "affine_amount.hpp"
+#include "predict_abc_size.hpp"
 #include "synth_groups.hpp"
 
 namespace livehd::color {
 
+namespace {
+
 using livehd::graph_util::bits_of;
+using livehd::graph_util::sat_add;
 using livehd::graph_util::type_op_of;
 
-Color_synth::Color_synth(Color_opts opts_, std::string_view alg) : opts(opts_) {
-  // The driver (Pass_color::color) validates the name, so anything reaching
-  // here is one of the three.
-  if (alg == "pipe") {
-    mode = Mode::pipe;
-  } else if (alg == "cones") {
-    mode = Mode::cones;
-  } else {
-    mode = Mode::synth;
+constexpr uint32_t kNone = UINT32_MAX;
+constexpr uint32_t kPidB = 1;  // the amount of SHL and SRA
+
+[[nodiscard]] uint32_t clog2(uint64_t v) {
+  uint32_t r = 0;
+  while (r < 63 && (uint64_t{1} << r) < v) {
+    ++r;
   }
+  return r;
 }
 
-void Color_synth::set_id(const hhds::Node_class& node, int id) {
-  auto [it, inserted] = flat_node2id.insert({node, id});
-  if (inserted || it->second == id) {
-    return;
+enum class Kind : uint8_t {
+  soft,   // combinational logic the cones divide
+  arith,  // a wall: wide adder, multiplier, divider
+  shift,  // a wall: barrel shifter
+  reg,    // a register: ends a path, and goes with its data cone
+  box,    // a wall that also ends a path: memory, stateful instance, a color the source named
+  copy,   // computes what an earlier node computes; the mapper merges the two when they share a color
+  dead,   // observed by nothing; the mapper deletes it
+};
+
+// One definition, as dense arrays in topological order. The graph's edges are
+// read once, in the constructor.
+class Partition {
+public:
+  Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& rules, bool seeded);
+  void run();
+  [[nodiscard]] Node2Id colors() const;
+  [[nodiscard]] size_t n_walls() const { return walls_; }
+  [[nodiscard]] size_t n_joins() const { return joins_; }
+
+private:
+  struct Fanin {
+    uint32_t node;  // kNone: a graph input or a constant
+    uint32_t pid;
+    bool constant;
+  };
+
+  const Synth_rules& rules_;
+  std::vector<hhds::Node_class> node_;
+  std::vector<Ntype_op> op_;
+  std::vector<Kind> kind_;
+  std::vector<uint8_t> seeded_;
+  std::vector<uint32_t> same_;  // the first node that computes the same value, itself when there is none
+  std::vector<uint64_t> size_;
+  std::vector<uint32_t> bits_;
+  std::vector<uint32_t> in_start_;  // CSR, one extra entry
+  std::vector<Fanin> in_;
+  std::vector<std::vector<uint32_t>> out_;  // distinct live readers
+  size_t walls_ = 0, joins_ = 0;
+
+  std::vector<uint32_t> wall_;  // the wall whose color a node is in, kNone outside one
+  std::vector<uint32_t> cone_;  // the cone a node is in, named by its last node; a wall's color for a wall
+  std::vector<uint32_t> join_;  // the cone whose name a cone takes: equal names are one color
+
+  [[nodiscard]] size_t size() const { return node_.size(); }
+  [[nodiscard]] std::span<const Fanin> fanin(uint32_t i) const { return {in_.data() + in_start_[i], in_.data() + in_start_[i + 1]}; }
+  [[nodiscard]] bool ends_path(uint32_t i) const { return kind_[i] == Kind::reg || kind_[i] == Kind::box; }
+  [[nodiscard]] bool is_wall(uint32_t i) const { return kind_[i] == Kind::arith || kind_[i] == Kind::shift || kind_[i] == Kind::box; }
+  // Wiring that only rearranges bits: it belongs to whatever gives it meaning.
+  [[nodiscard]] bool is_wiring(uint32_t i) const {
+    const auto op = op_[i];
+    return size_[i] == 0 && kind_[i] == Kind::soft
+           && (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask || op == Ntype_op::Concat || op == Ntype_op::Sext || op == Ntype_op::Not
+               || op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::EQ || op == Ntype_op::Xor);
   }
-  uf.merge(it->second, id);  // two cones meet at this node => one region
-}
+  // The one live input of a node, or kNone when it has several or none in the graph.
+  [[nodiscard]] uint32_t only_input(uint32_t i) const;
+  [[nodiscard]] uint32_t amount_driver(uint32_t i) const;
+  [[nodiscard]] uint32_t select_bits(uint32_t i, uint32_t amount_bits) const;
 
-void Color_synth::force_id(const hhds::Node_class& node, int id) {
-  flat_node2id[node] = id;  // a cut owns its id outright -- never a merge
-}
-
-// Driver-pin bits for a node, read off its out-edges. Not out_pins(): that is
-// Graph::get_driver_pins, which walks the pin linked list only and so misses a
-// node-as-pin (port 0) driver -- the common shape -- reporting 0 for a node
-// that plainly has a width.
-//
-// 0 means "width unknown here": either the node drives nothing (dead logic,
-// whose region does not matter) or pass.color ran before pass.bitwidth. An
-// unknown width simply is not a boundary, which makes the region larger, never
-// wrong.
-int Color_synth::driver_bits(const hhds::Node_class& n) {
-  // Driver-pin walk: this only ever read the driver side.
-  for (const auto& dpin : n.out_sorted_pins()) {
-    if (auto b = bits_of(dpin); b != 0) {
-      return b;
+  static uint32_t find(std::vector<uint32_t>& parent, uint32_t x) {
+    while (parent[x] != x) {
+      x = parent[x] = parent[parent[x]];
     }
+    return x;
   }
-  return 0;
-}
+  void mark_dead(hhds::Graph* g);
+  void group_walls();
+  void build_cones();
+  [[nodiscard]] bool is_cut(uint32_t driver, uint32_t reader) const;
+  void join_overlapping();
+};
 
-bool Color_synth::is_arith_cut(const hhds::Node_class& node) {
-  auto op = type_op_of(node);
-  if (op == Ntype_op::Mult || op == Ntype_op::Div) {
-    return true;
-  }
-  // Comparisons lower to subtraction later in ABC, so their operand width
-  // (not their one-bit result) decides the arithmetic boundary here.
-  if (op == Ntype_op::LT || op == Ntype_op::GT) {
-    for (auto sink : node.inp_sorted_pins()) {  // read-only pin walk
-      if (bits_of(sink.get_driver_pin()) > 8) {
-        return true;
-      }
-    }
-  }
-  if (op == Ntype_op::SHL || op == Ntype_op::SRA) {
-    // Constant shifts remain wiring, not a ware module.
-    auto amount = graph_util::get_driver_of_sink_name(node, "b");
-    auto value = graph_util::get_driver_of_sink_name(node, "a");
-    // Shifting a constant is a decoder/mask cone. Keep its consumers visible:
-    // extracting only the shift can expose an enormous unobserved mask bus.
-    return !value.is_const() && !amount.is_invalid() && !amount.is_const() && driver_bits(node) > 8;
-  }
-  return op == Ntype_op::Sum && driver_bits(node) > 8;
-}
-
-// The three stop_* knobs are ORTHOGONAL to each other and to `ctrl_cones`.
-// Orthogonality is the contract: `ctrl_cones=false` asks for LESS structure
-// (no separate control colors, no stopping at muxes), so it must never be the
-// thing that turns a node INTO a boundary. Tying the runtime-shifter exemption
-// to it did exactly that -- disabling control grouping silently re-armed the
-// barrel-shifter cut and produced MORE colors than leaving it on.
-bool Color_synth::is_arith_boundary(const hhds::Node_class& node) const {
-  const auto op = type_op_of(node);
-  // A source `synth.stop_*` attribute on this cell beats the global option in
-  // both directions: false keeps it in its region, true cuts it even when the
-  // mapper profile would not (the size/width conditions of is_arith_cut still
-  // decide whether it is an operation worth a boundary at all).
-  const char* key = (op == Ntype_op::Sum || op == Ntype_op::Mult || op == Ntype_op::Div) ? "stop_arith"
-                    : (op == Ntype_op::LT || op == Ntype_op::GT)                         ? "stop_cmp"
-                    : (op == Ntype_op::SHL || op == Ntype_op::SRA)                       ? "stop_shift"
-                                                                                         : nullptr;
-  if (key != nullptr) {
-    if (const auto forced = stop_override(node, key); forced.has_value()) {
-      return *forced && is_arith_cut(node);
-    }
-  }
-  if (!opts.stop_arith && (op == Ntype_op::Sum || op == Ntype_op::Mult || op == Ntype_op::Div)) {
-    return false;
-  }
-  // Wide comparisons: is_arith_cut isolates them because they lower to a
-  // subtraction, which is the same ware-module argument `stop_arith` makes for
-  // Sum -- but a comparator is a one-bit result feeding control, so a design
-  // routinely wants it merged while real adders stay split.
-  if (!opts.stop_cmp && (op == Ntype_op::LT || op == Ntype_op::GT)) {
-    return false;
-  }
-  // Runtime shifters (barrels). NOT tied to ctrl_cones: when control grouping is
-  // on it already claims the shifters it wants -- collect_control_roots clears
-  // kArithCut on every node its closure mints, and label_cones re-stamps those
-  // members after preserve_arith_cuts -- so the ownership question is settled
-  // downstream and this only has to answer the policy question.
-  if (!opts.stop_shift && (op == Ntype_op::SHL || op == Ntype_op::SRA)) {
-    return false;
-  }
-  return is_arith_cut(node);
-}
-
-bool Color_synth::is_cut(const hhds::Node_class& node) const {
-  // An asynchronous RAM need not mark its output as a sequential loop break.
-  // It is nevertheless a coloring boundary: its address/data logic must never
-  // propagate through the RAM into consumers of the read port.
-  bool liberty_memory = false;
-  if (!opts.library_ports.empty()) {
-    if (const auto io = node.get_subnode_io()) {
-      const auto cell = opts.library_ports.find(std::string(io->get_name()));
-      liberty_memory = cell != opts.library_ports.end() && cell->second.memory;
-    }
-  }
-  if (node.is_loop_break() || type_op_of(node) == Ntype_op::Memory || liberty_memory) {
-    return true;  // flop/mem/latch/stateful sub: the pipeline-stage boundary
-  }
-  if (mode == Mode::pipe) {
-    return false;  // "pipe": stages are cut at state only
-  }
-  return is_arith_boundary(node);
-}
-
-// The id a cut node joins: the region of the data it registers, if it has a
-// single `din` whose driver is already in a (non-cut) region. Anything else --
-// a memory with several write ports, a sub-instance, a flop driven straight by
-// a primary input or by another flop -- opens a fresh region instead.
-// Deliberately ONLY `din`: enable/reset/clock are read but never joined, since
-// joining more than one fan-in is exactly the weld this design removes.
-int Color_synth::data_cone_id(const hhds::Node_class& node) {
-  if (auto op = type_op_of(node); op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Fflop) {
-    auto din = graph_util::get_driver_of_sink_name(node, "din");
-    if (!din.is_invalid()) {
-      auto drv = din.get_master_node();
-      if (is_partitionable(drv) && !is_cut(drv)) {
-        if (auto it = flat_node2id.find(drv); it != flat_node2id.end()) {
-          return it->second;
-        }
-      }
-    }
-  }
-  return get_free_id();
-}
-
-// Source-seeded nodes (block attributes) are not this algorithm's to
-// color: apply_coloring hands them back their own id afterwards. They must be
-// excluded from the walk as well, not merely overwritten at the end -- a seeded
-// node left in the walk RECEIVES an id and, through set_id, welds the two cones
-// that meet on it into one region, even though the final coloring puts those
-// cones in different regions than the seeded one between them. The size window
-// would then be measuring a partition that never reaches pass.partition.
-bool Color_synth::is_seeded(const hhds::Node_class& node) const { return seeded && graph_util::has_color(node) && graph_util::color_of(node) != NO_COLOR; }
-
-void Color_synth::mark_ids(hhds::Graph* g) {
-  // Pass 1 -- the combinational regions. Cuts take no part: they neither
-  // receive an id here nor hand one out, which is what keeps a register from
-  // welding its din cone to its enable/stall cone, and its fan-out cones to
-  // each other. Seeded nodes are excluded for the same structural reason.
-  for (auto node : g->body().nodes(hhds::Node_order::forward)) {
-    if (!is_partitionable(node) || is_cut(node) || is_seeded(node)) {
+uint32_t Partition::only_input(uint32_t i) const {
+  uint32_t found = kNone;
+  for (const auto& f : fanin(i)) {
+    if (f.constant) {
       continue;
     }
+    if (f.node == kNone || (found != kNone && found != f.node)) {
+      return kNone;
+    }
+    found = f.node;
+  }
+  return found;
+}
 
-    auto it = flat_node2id.find(node);
-    const int id = it == flat_node2id.end() ? get_free_id() : it->second;
-    set_id(node, id);  // the node records its OWN id, not just its sinks'
-
-    for (const auto& dpin : node.out_sorted_pins()) {  // fanout is a SET
-      for (const auto& e : dpin.out_edges()) {
-        auto snode = e.sink.get_master_node();
-        if (!is_partitionable(snode) || is_cut(snode) || is_seeded(snode)) {
-          continue;  // a cut owns its region; it never inherits this one
-        }
-        set_id(snode, id);
-      }
+uint32_t Partition::amount_driver(uint32_t i) const {
+  for (const auto& f : fanin(i)) {
+    if (f.pid == kPidB && !f.constant) {
+      return f.node;
     }
   }
+  return kNone;
+}
 
-  // Pass 2 -- attach each cut to the region of the data it registers. This MUST
-  // come after pass 1: forward_class emits loop breaks first (they are the cut
-  // points that make the walk acyclic), so during pass 1 a flop's din cone has
-  // no id yet and every cut would fall back to a region of its own.
+// How many bits really select in a runtime shift by `amount_bits`: follow the amount back to the narrowest value that decides it.
+uint32_t Partition::select_bits(uint32_t i, uint32_t amount_bits) const {
+  uint32_t found = std::min(amount_bits, clog2(std::max<uint32_t>(2, bits_[i])));
+  for (uint32_t d = amount_driver(i); d != kNone; d = only_input(d)) {
+    found = std::min(found, bits_[d]);
+    const auto op = op_[d];
+    if (ends_path(d) || (op != Ntype_op::Sum && op != Ntype_op::Get_mask && op != Ntype_op::Sext && op != Ntype_op::Not)) {
+      break;
+    }
+  }
+  return found;
+}
+
+Partition::Partition(hhds::Graph* g, const Color_opts& opts, const Synth_rules& rules, bool seeded) : rules_(rules) {
+  absl::flat_hash_map<hhds::Node_class, uint32_t> index;
   for (auto node : g->body().nodes(hhds::Node_order::forward)) {
-    if (is_partitionable(node) && is_cut(node) && !is_seeded(node)) {
-      force_id(node, data_cone_id(node));
+    if (is_partitionable(node)) {
+      index.emplace(node, static_cast<uint32_t>(node_.size()));
+      node_.push_back(node);
     }
   }
-}
-
-void Color_synth::merge_ids() {
-  for (auto& it : flat_node2id) {
-    it.second = uf.find(it.second);
-  }
-}
-
-void Color_synth::preserve_arith_cuts() {
-  int id = 0;
-  for (const auto& [node, color] : flat_node2id) {
-    id = std::max(id, color);
-  }
-  // Iterate deterministically: hash-table order must not rename the modules.
-  std::vector<hhds::Node_class> cuts;
-  for (const auto& [node, color] : flat_node2id) {
-    if (is_arith_boundary(node) && !is_seeded(node)) {
-      cuts.push_back(node);
+  const auto n = size();
+  op_.resize(n);
+  kind_.assign(n, Kind::soft);
+  seeded_.assign(n, 0);
+  same_.resize(n);
+  std::iota(same_.begin(), same_.end(), 0U);
+  size_.assign(n, 0);
+  bits_.assign(n, 0);
+  // Two instances that decode the same bus, or two arms that test the same field, hold equal logic under different
+  // names. One mapper run builds it once, so the cones must see it as one node: drivers come first, hence equal inputs
+  // already have one name here.
+  absl::flat_hash_map<std::string, uint32_t> first;
+  std::vector<std::string> terms;
+  std::string key;
+  std::vector<uint32_t> barrel(n, 0);  // width of a runtime shift's amount, when it is not a word select
+  in_start_.reserve(n + 1);
+  for (uint32_t i = 0; i < n; ++i) {
+    const auto& node = node_[i];
+    op_[i] = type_op_of(node);
+    size_[i] = graph_util::is_source_inversion(node) ? 0 : graph_util::predict_abc_size(node);  // pass.partition copies those to every reader
+    for (const auto& pin : node.out_sorted_pins()) {
+      bits_[i] = std::max(bits_[i], static_cast<uint32_t>(std::max(0, static_cast<int>(bits_of(pin)))));
     }
-  }
-  std::sort(cuts.begin(), cuts.end(), [](const auto& a, const auto& b) { return a.get_class_index().value < b.get_class_index().value; });
-  // Zero-cost wiring that shapes a runtime shifter's AMOUNT (a constant left
-  // shift or constant mask, e.g. `select << 5` whose five low bits are known
-  // zero) travels with the shifter. Left in another region it becomes an opaque
-  // input port, the barrel keeps its low stages, and the demand pruning that
-  // relies on those bits is lost (br_mux_bin: 913 cells as one region, 5627 when
-  // the shift-amount wiring is split off). Only a producer whose every consumer
-  // is the chain toward this cut moves; shared wiring stays where it is.
-  const auto pull_amount_wiring = [&](hhds::Node_class cut, int cut_id) {
-    const auto op = type_op_of(cut);
-    if (op != Ntype_op::SHL && op != Ntype_op::SRA) {
-      return;
+    in_start_.push_back(static_cast<uint32_t>(in_.size()));
+    seeded_[i] = seeded && graph_util::has_color(node) && graph_util::color_of(node) != NO_COLOR;
+    bool pure = !seeded_[i] && Ntype::is_comb(op_[i]) && op_[i] != Ntype_op::Sub && op_[i] != Ntype_op::Clock_cell && !node.is_loop_break();
+    terms.clear();
+    // A shift by `index * scale + bias` picks a whole word: it is a mux over the index, and that is what the mapper makes
+    // of it. The cells in between are copied into its color (trim_color_boundaries), so it reads the index here.
+    std::optional<synth::Affine_chain> amount;
+    if (op_[i] == Ntype_op::SHL || op_[i] == Ntype_op::SRA) {
+      if (const auto by = graph_util::get_driver_of_sink_name(node, "b"); !by.is_invalid() && !by.is_const()) {
+        amount = synth::affine_chain(by);
+        barrel[i] = amount && amount->scale > 1 ? 0 : static_cast<uint32_t>(std::max(1, static_cast<int>(bits_of(by))));
+      }
     }
-    hhds::Node_class consumer = cut;
-    auto driver = livehd::graph_util::get_driver_of_sink_name(cut, "b");
-    for (int depth = 0; depth < 4 && !driver.is_invalid() && !driver.is_const(); ++depth) {
-      auto producer = driver.get_master_node();
-      if (!flat_node2id.contains(producer) || is_seeded(producer) || is_arith_boundary(producer) || producer.is_loop_break()) {
-        return;
-      }
-      const auto pop = type_op_of(producer);
-      bool wiring = false;
-      hhds::Pin_class next_driver;
-      if (pop == Ntype_op::Sum) {
-        // `x + constant` on a narrow amount (a base offset into the shifted bus):
-        // one live operand, the rest constants, so it only adds known bits.
-        int live = 0;
-        for (const auto& in : producer.inp_sorted_pins()) {
-          const auto d = in.get_driver_pin();
-          if (!d.is_const()) {
-            ++live;
-            next_driver = d;
-          }
-        }
-        wiring = live == 1 && livehd::graph_util::bits_of(producer.get_driver_pin(0)) <= 16;
-      } else if (pop == Ntype_op::Get_mask) {
-        wiring = livehd::graph_util::bit_range(producer).has_value();
-      } else if (pop == Ntype_op::SHL || pop == Ntype_op::SRA) {
-        const auto amount = livehd::graph_util::get_driver_of_sink_name(producer, "b");
-        wiring = !amount.is_invalid() && amount.is_const();
-      }
-      if (!wiring) {
-        return;
-      }
-      bool exclusive = true;  // every consumer of the producer is `consumer`
-      for (const auto& dpin : producer.out_sorted_pins()) {
-        for (const auto& e : dpin.out_edges()) {
-          exclusive = exclusive && e.sink.get_master_node() == consumer;
+    for (const auto& sink : node.inp_sorted_pins()) {
+      for (const auto& read : sink.get_driver_pins()) {  // plural: a compact loop's carry has two
+        const auto& driver = amount && sink.get_port_id() == kPidB ? amount->index : read;
+        const auto it = driver.is_const() ? index.end() : index.find(driver.get_master_node());
+        const auto from = it == index.end() ? kNone : same_[it->second];
+        pure = pure && (it == index.end() || it->second < i);
+        in_.push_back({from, static_cast<uint32_t>(sink.get_port_id()), driver.is_const()});
+        if (pure) {
+          terms.push_back(driver.is_const() ? absl::StrCat(sink.get_port_id(), "=", graph_util::const_of(driver).serialize())
+                                            : absl::StrCat(amount && sink.get_port_id() == kPidB ? absl::StrCat(amount->scale, "*", amount->bias, "+") : "",
+                                                           sink.get_port_id(), from == kNone ? "i" : "n", from, ".", driver.get_port_id()));
         }
       }
-      if (!exclusive) {
-        return;
+    }
+    if (pure) {
+      std::ranges::sort(terms);  // operands of one port commute
+      key = absl::StrCat(static_cast<int>(op_[i]), ",", bits_[i], ",", node.out_sorted_pins().empty() || graph_util::is_unsign(node.out_sorted_pins().front()));
+      for (const auto& t : terms) {
+        absl::StrAppend(&key, ";", t);
       }
-      flat_node2id[producer] = cut_id;
-      consumer = producer;
-      driver = pop == Ntype_op::Sum ? next_driver : livehd::graph_util::get_driver_of_sink_name(producer, "a");
+      same_[i] = first.try_emplace(key, i).first->second;
+    }
+  }
+  in_start_.push_back(static_cast<uint32_t>(in_.size()));
+  for (auto& f : in_) {  // a register read its driver before that driver had its name
+    f.node = f.node == kNone ? kNone : same_[f.node];
+  }
+
+  for (uint32_t i = 0; i < n; ++i) {
+    const auto& node = node_[i];
+    const auto op = op_[i];
+    // An asynchronous RAM need not be marked as a sequential break; its contents hide the path all the same.
+    bool memory = op == Ntype_op::Memory;
+    if (const auto io = node.get_subnode_io(); io && !opts.memory_cells.empty()) {
+      memory = memory || opts.memory_cells.contains(std::string(io->get_name()));
+    }
+    if (seeded_[i] || memory) {
+      kind_[i] = Kind::box;
+    } else if (op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Fflop) {
+      kind_[i] = Kind::reg;
+    } else if (node.is_loop_break()) {
+      kind_[i] = Kind::box;
+    } else if (op == Ntype_op::Sum ? bits_[i] > rules_.adder_bits
+                                   : (op == Ntype_op::Mult || op == Ntype_op::Div || op == Ntype_op::Rem) && size_[i] >= rules_.operator_size) {
+      kind_[i] = Kind::arith;
+    }
+  }
+  for (uint32_t i = 0; i < n; ++i) {
+    if (same_[i] != i) {
+      kind_[i] = Kind::copy;
+    }
+  }
+  for (uint32_t i = 0; i < n; ++i) {
+    if (kind_[i] == Kind::soft && size_[i] >= rules_.operator_size && barrel[i] != 0 && select_bits(i, barrel[i]) >= rules_.shift_stages) {
+      kind_[i] = Kind::shift;
+    }
+  }
+  mark_dead(g);
+
+  out_.resize(n);
+  for (uint32_t i = 0; i < n; ++i) {
+    if (kind_[i] == Kind::dead || kind_[i] == Kind::copy) {
+      continue;
+    }
+    for (const auto& f : fanin(i)) {
+      if (f.node != kNone && (out_[f.node].empty() || out_[f.node].back() != i)) {
+        out_[f.node].push_back(i);
+      }
+    }
+  }
+  walls_ = static_cast<size_t>(std::count_if(kind_.begin(), kind_.end(), [](Kind k) { return k == Kind::arith || k == Kind::shift || k == Kind::box; }));
+}
+
+// Compile keeps a Hotmux nobody reads (an exclusivity obligation that simulation
+// and formal still check) and the cone behind it. Synthesis deletes both, so
+// they must not add a reader here: a shared value is what starts a new cone.
+void Partition::mark_dead(hhds::Graph* g) {
+  absl::flat_hash_map<hhds::Node_class, uint32_t> index;
+  index.reserve(size());
+  for (uint32_t i = 0; i < size(); ++i) {
+    index.emplace(node_[i], i);
+  }
+  std::vector<uint8_t> live(size(), 0);
+  std::vector<uint32_t> work;
+  const auto mark = [&](uint32_t i) {
+    if (i != kNone && !live[i]) {
+      live[i] = 1;
+      work.push_back(i);
     }
   };
-  for (auto n : cuts) {
-    const int cut_id = ++id;
-    flat_node2id[n] = cut_id;
-    pull_amount_wiring(n, cut_id);
-    // Keep constant output slicing with its producer so ABC can see the
-    // demanded width when lowering a wide barrel shifter.
-    for (const auto& dpin : n.out_sorted_pins()) {
-      for (const auto& e : dpin.out_edges()) {
-        auto sink = e.sink.get_master_node();
-        if (type_op_of(sink) == Ntype_op::Get_mask && !is_seeded(sink)) {
-          const auto mask = livehd::graph_util::bit_range(sink);
-          if (mask.has_value()) {
-            flat_node2id[sink] = cut_id;
-          }
-        }
+  for (const auto& sink : g->get_output_node().inp_sorted_pins()) {
+    for (const auto& driver : sink.get_driver_pins()) {
+      if (const auto it = index.find(driver.get_master_node()); it != index.end()) {
+        mark(same_[it->second]);
       }
+    }
+  }
+  for (uint32_t i = 0; i < size(); ++i) {
+    if (kind_[i] == Kind::box || kind_[i] == Kind::reg || !Ntype::is_comb(op_[i]) || op_[i] == Ntype_op::Clock_cell) {
+      mark(i);
+    }
+  }
+  while (!work.empty()) {
+    const auto i = work.back();
+    work.pop_back();
+    for (const auto& f : fanin(i)) {
+      mark(f.node);
+    }
+  }
+  for (uint32_t i = 0; i < size(); ++i) {
+    if (!live[i] && kind_[i] != Kind::copy) {
+      kind_[i] = Kind::dead;
     }
   }
 }
 
-void Color_synth::keep_clock_gates_whole(hhds::Graph* g) {
-  // A latch-based CLOCK GATE (`clk & en_l`, en_l a latch whose Q feeds only
-  // that AND) is one cell to pass.abc -- the Liberty integrated clock-gate --
-  // and is recognized only when its latch and AND share a region. A register
-  // joins the color of its din cone (place_state_and_sweep), which puts the
-  // latch with its enable logic and the AND with whatever the clock tree
-  // landed in: minion's eight txfma multype_f1 gates came out split that way
-  // and stayed a native latch + mapped AND. Move such a latch (and the 1-bit
-  // Get_mask/Sext identities between it and the AND) into the AND's color.
+// Rule 1. Collect each wall's wiring, and the walls that share one color.
+void Partition::group_walls() {
+  const auto n = static_cast<uint32_t>(size());
+  wall_.assign(n, kNone);
+  std::vector<uint32_t> group(n);
+  for (uint32_t i = 0; i < n; ++i) {
+    group[i] = i;
+  }
+  const auto unite = [&](uint32_t a, uint32_t b) { group[find(group, a)] = find(group, b); };
+
+  // Slices of an operator's output: without them it must build every bit.
+  for (uint32_t i = 0; i < n; ++i) {
+    if (is_wall(i)) {
+      wall_[i] = i;
+    } else if (is_wiring(i)) {
+      if (const auto d = only_input(i); d != kNone && wall_[d] != kNone && kind_[wall_[d]] != Kind::box) {
+        wall_[i] = wall_[d];
+      }
+    }
+  }
+
+  // Arithmetic read by one other arithmetic operator alone: splitting a multiply
+  // from its accumulate costs a carry chain.
+  std::vector<uint32_t> reader(n, kNone);  // the one wall reading all of a wall's output
+  std::vector<uint8_t> shared(n, 0);
+  for (uint32_t i = 0; i < n; ++i) {
+    const auto w = wall_[i];
+    if (w == kNone || kind_[w] != Kind::arith) {
+      continue;
+    }
+    for (const auto r : out_[i]) {
+      if (wall_[r] == w) {
+        continue;
+      }
+      if (kind_[r] != Kind::arith || (reader[w] != kNone && reader[w] != r)) {
+        shared[w] = 1;
+      }
+      reader[w] = r;
+    }
+  }
+  for (uint32_t i = 0; i < n; ++i) {
+    if (reader[i] != kNone && !shared[i]) {
+      unite(i, reader[i]);
+    }
+  }
+
+  // Packing that only one wall reads.
+  for (uint32_t i = n; i-- > 0;) {
+    if (wall_[i] != kNone || !is_wiring(i) || out_[i].empty()) {
+      continue;
+    }
+    uint32_t only = kNone;
+    for (const auto r : out_[i]) {
+      const auto w = wall_[r] == kNone || kind_[wall_[r]] == Kind::box ? kNone : find(group, wall_[r]);
+      if (w == kNone || (only != kNone && only != w)) {
+        only = kNone;
+        break;
+      }
+      only = w;
+    }
+    wall_[i] = only;
+  }
+  // The nodes the source put in one color are one wall as well.
+  absl::flat_hash_map<int, uint32_t> named;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (seeded_[i]) {
+      unite(i, named.try_emplace(graph_util::color_of(node_[i]), i).first->second);
+    }
+  }
+  for (uint32_t i = 0; i < n; ++i) {
+    if (wall_[i] != kNone) {
+      wall_[i] = find(group, wall_[i]);
+    }
+  }
+}
+
+// The output of a data mux ends a cone where other logic reads it: what the mapper makes of the select and the arms does
+// not reach past the chosen value, short of that value having constant bits (which satopt folds). Muxes feeding each
+// other's arms are one selection tree, a register stores the value as it is, and wiring is looked through by its own
+// readers, so none of those is a cut.
+bool Partition::is_cut(uint32_t driver, uint32_t reader) const {
+  const auto is_mux = [&](uint32_t i) { return op_[i] == Ntype_op::Mux || op_[i] == Ntype_op::Hotmux; };
+  if (!is_mux(driver) || kind_[driver] != Kind::soft || bits_[driver] <= 1 || kind_[reader] == Kind::reg || size_[reader] == 0) {
+    return false;
+  }
+  if (!is_mux(reader)) {
+    return true;
+  }
+  const auto pins = static_cast<uint32_t>(fanin(reader).size());
+  for (const auto& f : fanin(reader)) {
+    // Mux: the select is pin 0. Hotmux: (control, value) pairs, then an optional default.
+    if (f.node == driver && (op_[reader] == Ntype_op::Mux ? f.pid == 0 : f.pid % 2 == 0 && f.pid < pins / 2 * 2)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Rule 2. Readers come after their drivers, so one backward pass settles it: a
+// node whose readers all sit in one cone, or all are one register, joins them.
+void Partition::build_cones() {
+  const auto n = static_cast<uint32_t>(size());
+  cone_.assign(n, kNone);
+  for (uint32_t i = 0; i < n; ++i) {
+    if (wall_[i] != kNone) {
+      cone_[i] = wall_[i];
+    } else if (kind_[i] == Kind::reg) {
+      cone_[i] = i;
+    }
+  }
+  for (uint32_t i = n; i-- > 0;) {
+    if (cone_[i] != kNone || kind_[i] == Kind::dead || kind_[i] == Kind::copy) {
+      continue;
+    }
+    uint32_t only = kNone;
+    for (const auto r : out_[i]) {
+      // A reader not placed yet closes a combinational loop.
+      const auto c = wall_[r] == kNone && !is_cut(i, r) ? cone_[r] : kNone;
+      if (c == kNone || (only != kNone && only != c)) {
+        only = kNone;
+        break;
+      }
+      only = c;
+    }
+    cone_[i] = only == kNone ? i : only;
+  }
+}
+
+// Rule 3. Every cone that a wall, a register, a cut or nothing at all observes
+// is an endpoint, and the logic behind it, back to the previous boundary, is what
+// one mapper run could optimize for it. Two endpoints are worth one color when
+// they share most of that logic; two that share none cannot help each other.
+void Partition::join_overlapping() {
+  const auto n = static_cast<uint32_t>(size());
+  join_.resize(n);
+  for (uint32_t i = 0; i < n; ++i) {
+    join_[i] = i;
+  }
+  // The cones of rule 2, drivers first: only its last node leaves a cone, so node order is cone order. A register's own
+  // position says nothing about its data cone, but nothing combinational follows it, so those cones go last.
+  std::vector<uint32_t> name, slot(n, kNone);
+  for (const bool reg : {false, true}) {
+    for (uint32_t i = 0; i < n; ++i) {
+      if (cone_[i] == i && wall_[i] == kNone && (kind_[i] == Kind::reg) == reg) {
+        slot[i] = static_cast<uint32_t>(name.size());
+        name.push_back(i);
+      }
+    }
+  }
+  struct Edge {
+    uint32_t to;
+    uint64_t width;
+  };
+  const auto n_cones = static_cast<uint32_t>(name.size());
+  std::vector<uint64_t> weight(n_cones, 0);
+  std::vector<std::vector<Edge>> drivers(n_cones), readers(n_cones);
+  std::vector<uint8_t> endpoint(n_cones, 0);
+  const auto add = [](std::vector<Edge>& edges, uint32_t to, uint64_t width) {
+    for (auto& e : edges) {
+      if (e.to == to) {
+        e.width += width;
+        return;
+      }
+    }
+    edges.push_back({to, width});
+  };
+  for (uint32_t i = 0; i < n; ++i) {
+    if (cone_[i] == kNone) {
+      continue;
+    }
+    const auto here = wall_[i] == kNone ? slot[cone_[i]] : kNone;
+    if (here != kNone) {
+      weight[here] = sat_add(weight[here], size_[i]);
+    }
+    for (const auto& f : fanin(i)) {
+      if (f.node == kNone || ends_path(f.node) || wall_[f.node] != kNone || cone_[f.node] == cone_[i]) {
+        continue;
+      }
+      const auto from = slot[cone_[f.node]];
+      if (here == kNone || is_cut(f.node, i)) {
+        endpoint[from] = 1;
+      } else {
+        const auto width = std::max<uint64_t>(1, bits_[f.node]);
+        add(drivers[here], from, width);
+        add(readers[from], here, width);
+      }
+    }
+  }
+
+  std::vector<uint32_t> ends;
+  for (uint32_t c = 0; c < n_cones; ++c) {
+    if (endpoint[c] || readers[c].empty()) {
+      ends.push_back(c);
+    }
+  }
+  const auto n_ends = static_cast<uint32_t>(ends.size());
+  // Endpoints can only share logic within one connected cloud, so each cloud numbers its own cones.
+  std::vector<uint32_t> cloud(n_cones), local(n_cones, 0);
+  for (uint32_t c = 0; c < n_cones; ++c) {
+    cloud[c] = c;
+  }
+  for (uint32_t c = 0; c < n_cones; ++c) {
+    for (const auto& e : drivers[c]) {
+      cloud[find(cloud, e.to)] = find(cloud, c);
+    }
+  }
+  std::vector<std::vector<uint32_t>> members(n_cones);  // by cloud
+  for (uint32_t c = 0; c < n_cones; ++c) {
+    auto& m = members[find(cloud, c)];
+    local[c] = static_cast<uint32_t>(m.size());
+    m.push_back(c);
+  }
+  std::vector<std::vector<uint32_t>> peers(n_cones);  // endpoints, by cloud
+  for (uint32_t e = 0; e < n_ends; ++e) {
+    peers[find(cloud, ends[e])].push_back(e);
+  }
+
+  std::vector<uint32_t> cluster(n_ends);
+  for (uint32_t e = 0; e < n_ends; ++e) {
+    cluster[e] = e;
+  }
+  for (uint32_t which = 0; which < n_cones; ++which) {
+    const auto& cones = members[which];
+    const auto& mine = peers[which];
+    const auto k = static_cast<uint32_t>(mine.size());
+    if (k < 2) {
+      continue;
+    }
+    const auto words = (cones.size() + 63) / 64;
+    std::vector<uint64_t> behind(k * words, 0), total(k, 0);  // the cones behind each endpoint, and their size
+    for (uint32_t e = 0; e < k; ++e) {
+      auto* set = &behind[e * words];
+      std::vector<uint32_t> work{ends[mine[e]]};
+      while (!work.empty()) {
+        const auto c = work.back();
+        work.pop_back();
+        auto& word = set[local[c] / 64];
+        const auto bit = uint64_t{1} << (local[c] % 64);
+        if ((word & bit) != 0) {
+          continue;
+        }
+        word |= bit;
+        total[e] = sat_add(total[e], weight[c]);
+        for (const auto& d : drivers[c]) {
+          work.push_back(d.to);
+        }
+      }
+    }
+    struct Pair {
+      uint64_t shared;
+      uint32_t a, b, age_a, age_b;  // a < b; stale once either has grown
+    };
+    const auto after = [](const Pair& x, const Pair& y) { return std::tie(x.shared, y.a, y.b) < std::tie(y.shared, x.a, x.b); };
+    std::priority_queue<Pair, std::vector<Pair>, decltype(after)> queue(after);
+    std::vector<uint32_t> age(k, 0);
+    std::vector<uint8_t> merged(k, 0);
+    const auto consider = [&](uint32_t a, uint32_t b) {
+      if (a > b) {
+        std::swap(a, b);
+      }
+      uint64_t shared = 0;
+      const auto *x = &behind[a * words], *y = &behind[b * words];
+      for (size_t w = 0; w < words; ++w) {
+        for (auto both = x[w] & y[w]; both != 0; both &= both - 1) {
+          shared = sat_add(shared, weight[cones[w * 64 + static_cast<size_t>(std::countr_zero(both))]]);
+        }
+      }
+      if (shared != 0 && shared >= (std::min(total[a], total[b]) + 1) / 2) {
+        queue.push({shared, a, b, age[a], age[b]});
+      }
+    };
+    for (uint32_t a = 0; a < k; ++a) {
+      for (uint32_t b = a + 1; b < k; ++b) {
+        consider(a, b);
+      }
+    }
+    while (!queue.empty()) {
+      const auto top = queue.top();
+      queue.pop();
+      if (merged[top.a] || merged[top.b] || age[top.a] != top.age_a || age[top.b] != top.age_b) {
+        continue;
+      }
+      for (size_t w = 0; w < words; ++w) {
+        behind[top.a * words + w] |= behind[top.b * words + w];
+      }
+      total[top.a] = sat_add(total[top.a], total[top.b] - top.shared);
+      merged[top.b] = 1;
+      ++age[top.a];
+      ++joins_;
+      cluster[find(cluster, mine[top.b])] = find(cluster, mine[top.a]);
+      for (uint32_t other = 0; other < k; ++other) {
+        if (other != top.a && !merged[other]) {
+          consider(top.a, other);
+        }
+      }
+    }
+  }
+
+  // Logic that several clusters read is a color of its own, one per distinct set of readers. Downstream the set only
+  // shrinks, so no path comes back to a color it left: handing it to one of the readers instead makes the colors feed
+  // each other, and a long path is then mapped in slices that cannot see one another.
+  std::vector<uint32_t> color(n_cones, kNone);
+  {
+    absl::flat_hash_map<std::vector<uint32_t>, uint32_t> first;  // set of clusters -> the cone that names its color
+    std::vector<const std::vector<uint32_t>*> set(n_cones, nullptr);
+    std::deque<std::vector<uint32_t>> kept;
+    std::vector<uint32_t> own(n_cones, kNone), all;
+    for (uint32_t e = 0; e < n_ends; ++e) {
+      own[ends[e]] = find(cluster, e);
+    }
+    for (uint32_t c = n_cones; c-- > 0;) {
+      all.clear();
+      if (own[c] != kNone) {
+        all.push_back(own[c]);
+      }
+      const std::vector<uint32_t>* last = nullptr;
+      for (const auto& e : readers[c]) {
+        if (const auto* r = set[e.to]; r != nullptr && r != last) {  // nullptr: a reader on a combinational loop
+          all.insert(all.end(), r->begin(), r->end());
+          last = r;
+        }
+      }
+      std::ranges::sort(all);
+      all.erase(std::ranges::unique(all).begin(), all.end());
+      if (all.empty()) {
+        color[c] = c;
+        continue;
+      }
+      const auto [it, added] = first.try_emplace(all, c);
+      if (added) {
+        kept.push_back(all);
+      }
+      color[c] = it->second;
+      set[c] = added ? &kept.back() : set[it->second];
+    }
+  }
+  const auto most_shared = [&](const std::vector<Edge>& edges, uint32_t except) {
+    std::vector<Edge> sum;
+    for (const auto& e : edges) {
+      if (color[e.to] != except) {
+        add(sum, color[e.to], e.width);
+      }
+    }
+    const auto best = std::ranges::max_element(sum, [](const Edge& x, const Edge& y) { return std::tie(x.width, y.to) < std::tie(y.width, x.to); });
+    return best == sum.end() ? kNone : best->to;
+  };
+  // A cone without logic is wiring: alone it would only be a module of wires.
+  std::vector<uint64_t> held(n_cones, 0);
+  for (uint32_t c = 0; c < n_cones; ++c) {
+    held[color[c]] = sat_add(held[color[c]], weight[c]);
+  }
+  for (uint32_t c = n_cones; c-- > 0;) {
+    if (held[color[c]] != 0) {
+      continue;
+    }
+    auto best = most_shared(readers[c], color[c]);
+    best = best == kNone ? most_shared(drivers[c], color[c]) : best;
+    color[c] = best == kNone ? color[c] : best;
+  }
+  for (uint32_t c = 0; c < n_cones; ++c) {
+    join_[name[c]] = name[color[c]];
+  }
+}
+
+void Partition::run() {
+  group_walls();
+  build_cones();
+  join_overlapping();
+}
+
+// Ids count up in topological order, so the same graph always gets the same ones.
+Node2Id Partition::colors() const {
+  const auto n = static_cast<uint32_t>(size());
+  std::vector<int> id(n, 0), color(n, 0);
+  int next = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (kind_[i] == Kind::copy) {
+      color[i] = color[same_[i]];
+    }
+    if (cone_[i] == kNone || seeded_[i]) {
+      continue;
+    }
+    const auto c = join_[cone_[i]];
+    if (id[c] == 0) {
+      id[c] = ++next;
+    }
+    color[i] = id[c];
+  }
+  Node2Id out;
+  out.reserve(n);
+  for (uint32_t i = 0; i < n; ++i) {
+    if (kind_[i] == Kind::dead || (kind_[i] == Kind::copy && color[i] == 0)) {  // rides with what feeds it, and never adds a color
+      for (const auto& f : fanin(i)) {
+        if (f.node != kNone && color[f.node] != 0) {
+          color[i] = color[f.node];
+          break;
+        }
+      }
+      color[i] = color[i] != 0 ? color[i] : std::min(next, 1);
+    }
+    if (color[i] != 0) {
+      out[node_[i]] = color[i];
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+Color_synth::Color_synth(Color_opts opts_, Synth_rules rules_) : opts(std::move(opts_)), rules(rules_) {}
+
+void Color_synth::keep_clock_gates_whole(hhds::Graph* g, Node2Id& colors) {
+  // A latch-based CLOCK GATE (`clk & en_l`, en_l a latch whose Q feeds only that
+  // AND) is one Liberty cell to the mapper, which recognizes it only when the
+  // latch and the AND share a region. A latch joins the color of its enable
+  // logic, so move it, and the one-bit identities on the way, to the AND's.
   for (auto node : g->body().nodes()) {
     if (type_op_of(node) != Ntype_op::Latch) {
       continue;
@@ -337,57 +750,29 @@ void Color_synth::keep_clock_gates_whole(hhds::Graph* g) {
     if (!ok || gate.is_invalid()) {
       continue;
     }
-    auto git = flat_node2id.find(gate);
-    if (git == flat_node2id.end()) {
+    const auto it = colors.find(gate);
+    if (it == colors.end()) {
       continue;
     }
-    const int c = git->second;
+    const int c = it->second;
     for (const auto& p : path) {
-      flat_node2id[p] = c;
+      colors[p] = c;
     }
   }
 }
 
 void Color_synth::label(hhds::Graph* g) {
-  if (livehd::synth_attr::seed_groups(g)) {
-    opts.ctrl_cones = false;
-    opts.boundary_wiring = false;
-  }
-  last_free_id = 1;
-  flat_node2id.clear();
-  uf = Int_union_find{};
-  seeded = has_seeded_coloring(g);
-
-  if (mode == Mode::cones) {
-    label_cones(g);  // owns its own merge, renumber and apply_coloring
-    return;
-  }
-
-  mark_ids(g);
-  merge_ids();
-
-  // The size window reshapes what the cut rules produced: right shape, wrong
-  // size. It owns the component split and mints its own deterministic ids, so
-  // `continuous` on top would only relabel an already-split coloring in hash
-  // order -- skip it.
+  livehd::synth_attr::seed_groups(g);
+  Partition partition(g, opts, rules, has_seeded_coloring(g));
+  partition.run();
+  auto colors = partition.colors();
+  keep_clock_gates_whole(g, colors);
   Color_opts o = opts;
-  if (opts.min_ge != 0 || opts.max_ge != 0) {
-    Size_window_stats st;
-    flat_node2id = apply_size_window(g, flat_node2id, opts.min_ge, opts.max_ge, &st, opts.name_weight);
-    o.continuous = false;
-    if (opts.verbose) {
-      std::print(stderr, "[color.synth] {} window: {} -> {} region(s), {} merge(s), {} split(s), {} packed, {} under min, {} over max\n", g->get_name(),
-                 st.regions_in, st.regions_out, st.merges, st.splits, st.packed, st.left_under, st.left_over);
-    }
-  }
-
-  if (mode != Mode::pipe) {
-    preserve_arith_cuts();
-  }
-  keep_clock_gates_whole(g);
-  int n_colors = apply_coloring(g, flat_node2id, o, o.sizes);
+  o.continuous = false;  // a color may hold several clouds: two endpoints that share logic a third color holds
+  const int n_colors = apply_coloring(g, colors, o, o.sizes);
   if (opts.verbose) {
-    std::print(stderr, "[color.synth] {} -> {} clusters\n", g->get_name(), n_colors);
+    std::print(stderr, "[color.synth] {}: {} color(s), {} wall operator(s), {} overlapping cone(s) joined\n", g->get_name(), n_colors, partition.n_walls(),
+               partition.n_joins());
   }
 }
 

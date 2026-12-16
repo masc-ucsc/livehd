@@ -149,19 +149,6 @@ struct sta_t {
 };
 inline constexpr sta_t sta{};
 
-// Space-separated control color memberships. Coloring writes exactly one (the
-// owner); the partition reader parses a list. Cleared on every recoloring.
-struct ctrl_members_t {
-  using value_type = std::string;
-  using storage = hhds::flat_storage;
-};
-inline constexpr ctrl_members_t ctrl_members{};
-struct ctrl_stats_t {
-  using value_type = std::string;
-  using storage = hhds::flat_storage;
-};
-inline constexpr ctrl_stats_t ctrl_stats{};
-
 // Semantic signal roles survive mapping even when synchronous reset is folded
 // into a register's data cone. Bits may combine when equivalent nets merge.
 inline constexpr uint8_t signal_clock = 1, signal_reset = 2;
@@ -602,8 +589,6 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, preroute_net_exclude, driver_pin, always) \
   APPLY(X, sta, node, analysis)                      \
   APPLY(X, synth_policy, node, policy)               \
-  APPLY(X, ctrl_members, node, analysis)             \
-  APPLY(X, ctrl_stats, node, analysis)               \
   APPLY(X, synth_region, node, analysis)             \
   APPLY(X, synth_region_id, node, analysis)          \
   APPLY(X, synth_color_group_id, node, skip_raw)     \

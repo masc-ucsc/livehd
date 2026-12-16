@@ -3,8 +3,11 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
+#include "affine_amount.hpp"
 #include "bit_facts.hpp"
 #include "cell.hpp"
 #include "node_util.hpp"
@@ -154,6 +157,63 @@ void known_constants(hhds::Graph& g, Color_boundary_stats& stats) {
     }
   }
 }
+
+// `node` with its operand `from` replaced by `to`, as a cell of `color`.
+hhds::Pin_class copy_link(hhds::Graph& g, const hhds::Pin_class& link, const hhds::Pin_class& from, const hhds::Pin_class& to, int color) {
+  const auto node = link.get_master_node();
+  auto twin = gu::create_typed_node(g, gu::type_op_of(node));
+  gu::set_color(twin, color);
+  for (const auto& sink : node.inp_sorted_pins()) {
+    for (const auto& drv : sink.get_driver_pins()) {
+      (drv == from ? to : drv).connect_sink(twin.create_sink_pin(sink.get_port_id()));
+    }
+  }
+  auto out = twin.create_driver_pin(link.get_port_id());
+  if (gu::is_unsign(link)) {
+    gu::set_ubits(out, gu::bits_of(link));
+  } else {
+    gu::set_sbits(out, gu::bits_of(link));
+  }
+  return out;
+}
+
+void localize_amounts(hhds::Graph& g, Color_boundary_stats& stats) {
+  std::vector<hhds::Node_class> shifts;
+  for (auto node : g.body().nodes()) {
+    if (const auto op = gu::type_op_of(node); (op == Ntype_op::SHL || op == Ntype_op::SRA) && color_of(node) != 0) {
+      shifts.push_back(node);
+    }
+  }
+  absl::flat_hash_map<std::pair<hhds::Pin_class, int>, hhds::Pin_class> copies;  // one per reading color
+  for (const auto& shift : shifts) {
+    const auto amount = gu::get_driver_of_sink_name(shift, "b");
+    if (amount.is_invalid() || amount.is_const()) {
+      continue;
+    }
+    const int color = color_of(shift);
+    const auto chain = affine_chain(amount);
+    if (!chain || std::ranges::all_of(chain->links, [&](const auto& l) { return color_of(l.first) == color; })) {
+      continue;
+    }
+    auto from = chain->index, to = chain->index;
+    for (const auto& [node, link] : chain->links) {
+      if (to != from || color_of(node) != color) {
+        auto& copy = copies[{link, color}];
+        if (copy.is_invalid()) {
+          copy = copy_link(g, link, from, to, color);
+          ++stats.amount_cells;
+        }
+        to = copy;
+      } else {
+        to = link;
+      }
+      from = link;
+    }
+    auto sink = gu::find_sink_pin(shift, "b");
+    sink.del_sink(amount);
+    to.connect_sink(sink);
+  }
+}
 }  // namespace
 
 Color_boundary_stats trim_color_boundaries(hhds::Graph* graph) {
@@ -171,6 +231,7 @@ Color_boundary_stats trim_color_boundaries(hhds::Graph* graph) {
   if (!colored) {
     return stats;  // one region: nothing crosses
   }
+  localize_amounts(*graph, stats);
   known_constants(*graph, stats);
   if (const auto unread = mask_unread_color_outputs(graph)) {
     stats.unread_values = unread->values;

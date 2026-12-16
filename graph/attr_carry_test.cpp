@@ -49,8 +49,6 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::critical).set();
   src.attr(la::preroute_exclude).set();
   src.attr(la::sta).set(std::string{"timing_evidence"});
-  src.attr(la::ctrl_members).set(std::string{"7 11"});
-  src.attr(la::ctrl_stats).set(std::string{"ctrl_stats_blob"});
   src.attr(la::synth_region).set(std::string{"reg_A"});
   src.attr(la::synth_region_id).set(uint32_t{11});
   livehd::graph_util::Color_group::set(src, std::string{"color_group_A"});
@@ -87,7 +85,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::stage_tokens).set(uint8_t{1});
   src.attr(la::physical_open_inputs).set(std::vector<std::string>{"A", "B2"});
   gu::set_match(src, 9);  // the NODE overload of the dual-role `match`
-  static_assert(kNodeTagsStamped == 43, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kNodeTagsStamped == 41, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_node_attrs(src, dst);
 
@@ -96,8 +94,6 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_TRUE(dst.attr(la::critical).has());
   EXPECT_TRUE(dst.attr(la::preroute_exclude).has());
   EXPECT_EQ(dst.attr(la::sta).get(), "timing_evidence");
-  EXPECT_EQ(dst.attr(la::ctrl_members).get(), "7 11");
-  EXPECT_EQ(dst.attr(la::ctrl_stats).get(), "ctrl_stats_blob");
   EXPECT_EQ(dst.attr(la::synth_region).get(), "reg_A");
   EXPECT_EQ(dst.attr(la::synth_region_id).get(), 11u);
   EXPECT_EQ(livehd::graph_util::Color_group::text(dst), "color_group_A");
@@ -212,8 +208,6 @@ TEST(AttrCarry, AbsentAttributesAreNotMaterialized) {
   EXPECT_FALSE(dst.attr(la::critical).has());
   EXPECT_FALSE(dst.attr(la::sta).has());
   EXPECT_FALSE(livehd::graph_util::Color_group::has(dst));
-  EXPECT_FALSE(dst.attr(la::ctrl_members).has());
-  EXPECT_FALSE(dst.attr(la::ctrl_stats).has());
   EXPECT_FALSE(dst.attr(hhds::attrs::name).has());
   EXPECT_FALSE(dst.attr(la::proven).has());
   EXPECT_FALSE(dst.attr(la::lut).has());

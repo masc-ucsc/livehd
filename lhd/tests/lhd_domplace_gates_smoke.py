@@ -25,8 +25,9 @@ sdc.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
 
 designs = {
     # A latch + AND gate with a test enable inline: both gated registers
-    # convert, so the gate has no consumer left and is dropped.
-    'inline': 'module inline(input clk, en, te, a, b, c, d, output reg q1, q2, q3);\n'
+    # convert, so the gate has no consumer left and is dropped. One color: a
+    # gate shared by two regions is a region of its own, and stays.
+    'inline': '(* \\synth.color = "one" *) module inline(input clk, en, te, a, b, c, d, output reg q1, q2, q3);\n'
               '  logic en_l;\n'
               '  always_latch if (!clk) en_l = en | te;\n'
               '  wire gclk = clk & en_l;\n'
@@ -45,7 +46,7 @@ designs = {
                 'endmodule\n',
     # A Liberty ICG instantiated by name, with its test enable (SCE); q4 is the
 # ungated twin of q3.
-    'icg': 'module icg(input clk, en, te, a, b, c, d, output reg q1, q3, q4);\n'
+    'icg': '(* \\synth.color = "one" *) module icg(input clk, en, te, a, b, c, d, output reg q1, q3, q4);\n'
            '  wire gclk;\n'
            '  sky130_fd_sc_hd__sdlclkp_1 g(.CLK(clk), .GATE(en), .SCE(te), .GCLK(gclk));\n'
            '  always_ff @(posedge gclk) q1 <= (a & b) | c;\n'

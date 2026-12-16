@@ -25,11 +25,6 @@ constexpr int kMaxReassocBits = 4096;
 
 [[nodiscard]] bool reassoc_op(Ntype_op op) { return op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor; }
 
-[[nodiscard]] std::string ctrl_members_of(const hhds::Node_class& node) {
-  const auto attr = node.attr(livehd::attrs::ctrl_members);
-  return attr.has() ? std::string{attr.get()} : std::string{};
-}
-
 // The only driver pin an And/Or/Xor cell has. Every reader (the blaster, the
 // partitioner) reads the widest driver pin, which is this one.
 [[nodiscard]] int out_width(const hhds::Node_class& node) {
@@ -132,10 +127,7 @@ private:
   if (consumer.is_invalid() || consumer == node || gu::type_op_of(consumer) != gu::type_op_of(node)) {
     return false;
   }
-  if (!regions.same_region(node, consumer)) {
-    return false;  // a region cut
-  }
-  return ctrl_members_of(node) == ctrl_members_of(consumer);
+  return regions.same_region(node, consumer);  // else a region cut
 }
 
 // For every bit b in [width(node), read): does extending `node` (as the
@@ -370,7 +362,7 @@ private:
       if (!single_consumer(cell, consumer) || consumer.get_master_node() != mux || consumer.get_port_id() != static_cast<hhds::Port_id>(update)) {
         continue;
       }
-      if (!regions_.same_region(cell, mux) || ctrl_members_of(cell) != ctrl_members_of(mux)) {
+      if (!regions_.same_region(cell, mux)) {
         continue;  // a region cut
       }
       std::vector<hhds::Pin_class> operands;

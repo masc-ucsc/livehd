@@ -5,7 +5,7 @@
 // resetless_sync) stays on the x1 base rung. The D input comes straight from a
 // port: under a QN cell that is the one place the D-side inversion has nothing
 // to absorb into, so exactly one inverter cell is expected there.
-pub mod abc_qn_fanout(clk:Clock, d:U1, x:U20) -> (q:U20@[]) {
+pub mod abc_qn_fanout::[synth.color="one"](clk:Clock, d:U1, x:U20) -> (q:U20@[]) {
   reg state:U1:[clock_pin=clk] = nil
   state = d
   wrap q = if state != 0 { ~x } else { x }

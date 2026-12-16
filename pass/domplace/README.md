@@ -168,7 +168,8 @@ enable-stack is the case where not even the hold fits. A converted stage's CLK
 reads the root clock; a retained folded register keeps its original gated clock
 and drops the redundant enable (D with en at 1), and select=area prices that
 cone. Region emission drops a folded gate's instance or enable latch once nothing
-reads it. The usyn report's `physical.clock_gates` lists the folded registers by
+reads it, when the gate and the registers it clocks are one synthesis color: a gate
+that clocks several colors is a color of its own (pass/color/README.md) and stays. The usyn report's `physical.clock_gates` lists the folded registers by
 gate kind, the refusals by reason and the dropped gates; each folded state lists
 its root and gated clock inputs.
 

@@ -97,13 +97,12 @@ struct Region_qor {
   std::shared_ptr<const std::string> hook_evidence;  // Region_rewrite::evidence
   std::string module;                                // region module name (<top>__c<color>)
   int color = 0;
-  bool ctrl = false;
   int ware_trials = 0;
   std::string ware_selected;
   uint64_t input_nodes = 0;  // source-region nodes before bit blasting
   uint64_t input_ge = 0;     // graph_util synthesis-GE estimate before ABC
   // Predicted generic-AIG size of the same cone (graph/predict_abc_size.hpp),
-  // the unit `pass.color synth --set pass.color.synth.mode=cones` thresholds on. Reported
+  // the unit `pass.color synth` compares cones in. Reported
   // NEXT TO input_ge, never instead of it: the two are different estimates of
   // the same input, and the only ground truth for either is `gates` below --
   // there is no per-op post-ABC attribution, so a region sum is the whole

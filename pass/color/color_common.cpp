@@ -76,8 +76,6 @@ int apply_coloring(hhds::Graph* g, const Node2Id& node2id_in, const Color_opts& 
   // id so region ids never collide. `keep_colored` keeps its explicit
   // meaning for the 2p iterative flow (preserve ANY pre-existing color on
   // nodes the algorithm leaves uncolored).
-  g->attr_clear(livehd::attrs::ctrl_members);
-  g->attr_clear(livehd::attrs::ctrl_stats);
   const bool seeded = has_seeded_coloring(g);
   int base = 0;
   if (seeded) {
@@ -101,9 +99,7 @@ int apply_coloring(hhds::Graph* g, const Node2Id& node2id_in, const Color_opts& 
     }
     // Called exactly once per node, from the walk apply_coloring already makes,
     // so the weight costs one pass over the node's edges and only when a stats
-    // sink asked for it at all. MAPPABLE GE (Sub ~1), the same measure
-    // the size window enforces -- with raw ge_weight here the report would
-    // claim under/over counts for a window nothing enforced.
+    // sink asked for it at all. MAPPABLE GE (Sub ~1).
     auto tally = [&](int color) {
       seen_ids.insert(color);
       if (sizes != nullptr) {
@@ -159,8 +155,6 @@ void clear_coloring(hhds::Graph* g) {
   // reached from a class-context node handle, so clear the whole store
   // directly.
   g->attr_clear(livehd::attrs::hier_color);
-  g->attr_clear(livehd::attrs::ctrl_members);
-  g->attr_clear(livehd::attrs::ctrl_stats);
   del_coloring_info(g);
 }
 
@@ -253,9 +247,6 @@ std::string build_coloring_info_json(hhds::Graph* g, std::string_view top, std::
     out += std::format("\"{}\":{{\"name\":\"{}__c{}\",\"region_cnt\":{},\"instance_cnt\":{}}}", id, escaped_top, id, regions, instcnt);
   }
   out += "}";
-  if (auto ctrl = g->get_input_node().attr(livehd::attrs::ctrl_stats); ctrl.has()) {
-    out += "," + ctrl.get();
-  }
   out += "}";
   return out;
 }
