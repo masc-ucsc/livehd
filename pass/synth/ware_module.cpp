@@ -446,7 +446,9 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
         // default such as `synth.multiplier` is stamped on every node, and must
         // not stop an unrelated shifter or comparator from being extracted
         // (br_mux_bin: 913 cells plain, 5627 once any attribute was present).
-        if (const auto a = node.attr(attrs::synth_policy); a.has() && !kind.empty()) {
+        if (choice.source) {
+          // ::[synth.ware.direct] on this operation asked for the generated circuit.
+        } else if (const auto a = node.attr(attrs::synth_policy); a.has() && !kind.empty()) {
           const auto hints = synth_attr::read(a.get());
           const auto has = [&](std::string_view key) {
             const auto it = hints.find(std::string(key));

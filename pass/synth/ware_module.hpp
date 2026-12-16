@@ -23,6 +23,7 @@ std::vector<hhds::Source_span> ware_sites(std::string_view module);
 // instance name identifies the operation in the mapped hierarchy.
 struct Direct_ware {
   std::string recipe, instance;
+  bool source = false;  // the operation's own ::[synth.ware.direct] chose it: its other source pins do not keep it in place
 };
 using Direct_arithmetic = std::function<std::optional<Direct_ware>(const hhds::Node_class&)>;
 // The recipe build_ware_modules recorded on a module, empty without one.

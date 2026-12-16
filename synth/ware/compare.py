@@ -59,7 +59,7 @@ set_output_delay -clock clk 0 [all_outputs]
     args = [lhd, "synth", rtl, "--top", "m", "--workdir", work, "--result-json", report,
             "--stats", "-d", "ware-direct,ware-seed", "--emit", f"verilog:{root}/{stem}.mapped.v"]
     settings = [f"synth.liberty={lib}", f"synth.sdc={sdc}", f"synth.tech_node_nm={node}", f"synth.mapper={mapper}",
-                "pass.usyn.tmap=native", "synth.memory=flops", "synth.covers=false", f"synth.ware.direct={str(direct).lower()}"]
+                "pass.usyn.tmap=native", "synth.memory=flops", "synth.covers=false", f"synth.ware.direct={'smallest' if direct else 'false'}"]
     if mapper == "bsyn":
         settings.append("synth.backsynth.rounds=0")
     # An extra setting replaces the default of the same key.

@@ -49,6 +49,7 @@ inline constexpr Attr_spec kAttributes[] = {
     {            "ware",             "true", "a region: whether its arithmetic/shift modules are explored"},
     {             "abc",   "\"strash;map\"",                               "a region: the ABC flow script"},
     {          "memory",        "\"flops\"",          "Memory: auto|flops|macro realization of one memory"},
+    {     "ware.direct",      "\"fastest\"",      "Sum, Mult, Memory: auto|false|smallest|fastest circuit"},
     {         "abc_pre", "\"dc2; &dch -f\"",
      "a region: ABC optimization steps run before the mapper (abc mapper only; "
      "usyn ignores it)"                                                                                   },
@@ -178,6 +179,13 @@ inline void validate(std::string_view key, std::string_view value) {
     }
     return;
   }
+  if (key == "ware.direct" && d.IsBool()) {
+    // ::[synth.ware.direct=false] parses as a JSON boolean; `true` names no objective (smallest or fastest).
+    if (d.GetBool()) {
+      bad();
+    }
+    return;
+  }
   if (!d.IsString()) {
     bad();
     return;
@@ -193,6 +201,10 @@ inline void validate(std::string_view key, std::string_view value) {
     }
   } else if (key == "barrel") {
     if (s != "auto" && s != "log" && s != "reverse") {
+      bad();
+    }
+  } else if (key == "ware.direct") {
+    if (s != "auto" && s != "false" && s != "smallest" && s != "fastest") {
       bad();
     }
   } else if (key == "memory") {
@@ -251,6 +263,9 @@ template <class Op>
   }
   if (key == "memory") {
     return op == Op::Memory;
+  }
+  if (key == "ware.direct") {
+    return op == Op::Sum || op == Op::Mult || op == Op::Memory;
   }
   return true;
 }

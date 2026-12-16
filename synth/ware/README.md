@@ -18,24 +18,37 @@ The ABC adapter does not dispatch these generators.
   with every adder and product at its smallest recipe. Each round moves only the
   blocks with negative slack one step up: `ripple`, `carry4`, `carry1`, and
   finally `logic`, which returns the operation to the mapper. Register files get
-  one trial on the best plan. At most six rounds run, within the cover budget.
+  one trial on the best plan: their smallest circuit when the design meets its
+  constraints, else their fastest. At most six rounds run, within the cover budget.
   Every plan is timed as a whole design, so a fast block whose area or load
   hurts other paths does not win by itself. When the generic design already
   meets its constraints, the smallest plan that still meets them wins.
   This requires synthesis without placement and enabled covers. USYN without
   the cover timer tries one whole-design cover with the smallest recipes.
-* **true** invokes the builder on eligible blocks, including during placement.
-  Every block uses `ripple` unless `pass.usyn.ware_plan` says otherwise.
-  Use `--set synth.covers=false` to isolate this binding. For a direct BSYN
-  comparison also use `--set synth.backsynth.rounds=0`. Explicit arithmetic
-  choices take precedence. A request for a BSYN seed proof uses the normal
-  proof-producing path. Use LEC to verify the emitted direct netlist.
+* **smallest** and **fastest** bind every eligible block with that circuit,
+  including during placement. For an operator `smallest` is `ripple` and
+  `fastest` is `carry1`. A register file has one circuit today, so both build
+  it (see [2w-ware](../../todo/livehd/2w-ware.html)). `pass.usyn.ware_plan` still
+  overrides single blocks. Use `--set synth.covers=false` to isolate this
+  binding. For a direct BSYN comparison also use
+  `--set synth.backsynth.rounds=0`. Explicit arithmetic choices take
+  precedence. A request for a BSYN seed proof uses the normal proof-producing
+  path. Use LEC to verify the emitted direct netlist. The old value `true` is
+  refused: use `smallest`.
+* **false** keeps the generic mapping for every block without its own attribute.
+* **::[synth.ware.direct=auto|false|smallest|fastest]** sets the same choice
+  for one block: an addition, a product or a memory (in Verilog,
+  `(* \synth.ware.direct = "fastest" *) reg [31:0] rf [0:31];`). A module or
+  block attribute applies to every such operation inside it. The attribute wins
+  over the option, over every plan of the `auto` search and over the
+  operation's other source attributes. `false` keeps the block generic.
 * **synth.ware.seed** defaults to true. Set it to false to measure the same
   generated design with the ordinary initial placement. On a fresh cell placement
   the placer can apply relative positions after the quadratic seed. A supplied
   start map, restart, previous placement or fixed cell takes precedence.
   `-d ware-seed` reports how many occurrence groups it initialized.
-* **pass.usyn.ware_plan** sets recipes by hand, as `key=recipe,...`. The key is
+* **pass.usyn.ware_plan** sets recipes by hand, as `key=recipe,...`, with recipes
+  `smallest`, `fastest`, `ripple`, `carryN` and `logic`. The key is
   an instance name such as `_g_mult_0`, `@module` for an operation that is a
   whole module, `memory` for all register files, or `*` for the rest.
   `*=carry4` measures one recipe everywhere.

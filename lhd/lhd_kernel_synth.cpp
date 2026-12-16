@@ -604,11 +604,13 @@ struct Cover_recipe {
 };
 // Which recipe each generated block gets (ware::Plan). Operators start at their smallest one, and only those a failing
 // path crosses move to the next faster one, at the end to the mapper's own logic. Register files start in the mapper's
-// hands, since the generated one is faster but not smaller in every library, and get one trial on the best plan.
+// hands and get one trial on the best plan: their smallest circuit when the design meets its constraints, else their
+// fastest.
 class Ware_search {
   std::map<std::string, std::string> chosen;
   std::string kept;  // the best plan so far, without its register files
   bool registers, final_trial = false;
+  std::string memory;  // "memory=<recipe>" of the register file trial
 
   static constexpr std::array<std::string_view, 4> ladder{"ripple", "carry4", "carry1", "logic"};
   [[nodiscard]] std::string operators() const {
@@ -623,10 +625,10 @@ class Ware_search {
 
 public:
   using Blocks = std::map<std::string, livehd::bsyn::Cover_search::Block>;
-  explicit Ware_search(bool has_registers) : kept(",*=logic"), registers(has_registers) {}
+  Ware_search(bool has_registers, bool met) : kept(",*=logic"), registers(has_registers), memory(met ? "memory=smallest" : "memory=fastest") {}
   std::string first(bool has_operators) {
     final_trial = !has_operators;
-    return final_trial ? "memory=ripple,*=logic" : "memory=logic";
+    return final_trial ? memory + ",*=logic" : "memory=logic";
   }
   // The plan to time after the last one, whose blocks these are. Nothing: the search is over.
   std::optional<std::string> next(const Blocks& blocks, bool last_is_best) {
@@ -649,9 +651,32 @@ public:
       return "memory=logic" + operators();
     }
     final_trial = true;
-    return registers ? std::optional{"memory=ripple" + kept} : std::nullopt;
+    return registers ? std::optional{memory + kept} : std::nullopt;
   }
 };
+// Does any operation or memory of the compiled design pin ::[synth.ware.direct=smallest|fastest|false]?
+bool source_ware_pins(const std::string& lg_dir) {
+  auto& source = livehd::Hhds_graph_library::instance(lg_dir);
+  for (const auto gid : source.all_gids()) {
+    const auto graph = source.get_graph(gid);
+    if (!graph) {
+      continue;
+    }
+    for (const auto& node : graph->body().nodes()) {
+      const auto op = livehd::graph_util::type_op_of(node);
+      if (op != Ntype_op::Sum && op != Ntype_op::Mult && op != Ntype_op::Memory) {
+        continue;
+      }
+      if (const auto a = node.attr(livehd::attrs::synth_policy); a.has()) {
+        const auto pin = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "ware.direct", "auto");
+        if (pin != "auto") {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 // Try alternative mapper recipes when the design misses its constraints. Skip recipes that would override a user setting.
 // See pass/synth/README.md for the timing model and measurements used to select the recipes.
 std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var::Eprp_dict& labels, bool native_tmap) {
@@ -6369,7 +6394,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           labels["backsynth_seed"] = backseed;
           labels["backsynth_prove"] = backsearch == "check" || truthy(synth_set(opts, "backsynth.prove", "false")) ? "true" : "false";
         }
-        labels.try_emplace("ware_direct", synth_set(opts, "ware.direct", kDefaultWareDirect) == "true" ? "true" : "false");
+        // smallest|fastest bind every eligible block with that circuit. Under auto|false only the blocks whose source
+        // pins ::[synth.ware.direct=smallest|fastest] are generated in the run's own map (auto's trials add the rest).
+        const auto ware_mode = synth_set(opts, "ware.direct", kDefaultWareDirect);
+        const bool ware_all = ware_mode == "smallest" || ware_mode == "fastest";
+        const bool ware_pins = !ware_all && source_ware_pins(lg_dir);
+        labels.try_emplace("ware_direct", ware_all || ware_pins ? "true" : "false");
+        if (ware_all || ware_pins) {
+          labels.try_emplace("ware_plan", ware_all ? std::format("*={}", ware_mode) : std::string("*=logic"));
+        }
         labels["depth_max"] = depth_text;
         labels["depth_blocks"] = depth_blocks ? "true" : "false";
         labels["depth_choices"] = window_text;
@@ -7235,7 +7268,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const std::string name = recipe.ware ? "ware" : recipe.cache.empty() ? recipe.name : recipe.cache;
             return own_cache ? root + "/cover_cache/" + name : labels.at("cache_dir") + "/cover_" + name;
           };
-          Ware_search blocks(has_memory);
+          Ware_search blocks(has_memory, met);
           unsigned ware_rounds = 1;
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
           std::vector<std::pair<std::string, std::string>> ware_base;

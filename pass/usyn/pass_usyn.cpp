@@ -915,7 +915,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("ware_direct", "use the native physical ware generators", "false");
   m.add_label_optional("ware_over_adder", "generate adders although an adder kind is set (direct seeds)", "false");
   m.add_label_optional("ware_over_multiplier", "generate multipliers although a multiplier kind is set (direct seeds)", "false");
-  m.add_label_optional("ware_plan", "recipe of each generated operation: key=ripple|carryN|logic, comma separated, * for all others", "");
+  m.add_label_optional("ware_plan", "recipe of each generated operation: key=smallest|fastest|ripple|carryN|logic, comma separated, * for all others", "");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
                        "lowers it to registers and decode and maps those (synth.memory=flops); auto lowers only storage within "

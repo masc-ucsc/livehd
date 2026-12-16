@@ -199,7 +199,7 @@ def main():
         sdc.write_text("create_clock -name clk -period 1 [get_ports clk]\n")
         sets = {"synth.liberty": args.liberty, "synth.lef": args.lefs, "synth.sdc": sdc, "synth.tech_node_nm": args.node,
                 "synth.mapper": "bsyn", "synth.memory": "flops", "synth.covers": "false", "synth.backsynth.rounds": "0",
-                "synth.ware.direct": "true", "synth.ware.seed": "false" if args.free else "true", "synth.flatten": "false",
+                "synth.ware.direct": "smallest", "synth.ware.seed": "false" if args.free else "true", "synth.flatten": "false",
                 "synth.place": "true", "synth.place.legalize": "true", "synth.place.utilization": args.utilization}
         if args.wire_rc:
             sets["synth.wire_rc"] = args.wire_rc

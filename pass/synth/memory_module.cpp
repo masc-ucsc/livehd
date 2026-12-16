@@ -627,7 +627,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     outputs.push_back({pname, pin});
   }
 
-  const bool generated = lower && direct && reset_input.is_invalid() && observed.empty() && direct(name, inner);
+  const bool generated = lower && direct && reset_input.is_invalid() && observed.empty() && direct(name, inner, mem);
   if (lower && !generated) {
     // Use the SAME emitter as native generation, including shipped wrappers,
     // INIT, byte enables and collision policies. Only this one memory's body
