@@ -406,6 +406,9 @@ def corner_id(name):
 def audit_checks(audit, trial):
     """Use the same propagated clock and endpoint coverage checks before and after routing."""
     require(audit["schema_version"] == 1 and audit["hold_computed"], "incomplete hold analysis")
+    if audit["borrowed_arcs"]:
+        arc = audit["borrowed_arcs"][0]
+        raise ValueError(f"missing {arc['kind']} arc {arc['from']} -> {arc['to']} in {arc['corner']}")
     for key in [
         "unsupported",
         "unclocked_flops",
@@ -426,12 +429,14 @@ def audit_checks(audit, trial):
         "pulse_violations",
     ]:
         require(not audit[key], key)
+    require(len(audit["domains"]) == 1, "expected one rising-edge clock domain")
     (domain,) = audit["domains"]
     setup, hold = finite(audit["setup_wns_ps"]), finite(domain["hold_wns_ps"])
     require(finite(domain["period_ps"]) > 0 and setup == domain["setup_wns_ps"], "invalid clock domain")
     clocks, data, gates, arrivals = set(), set(), set(), {}
     drivers, gate_clocks, pins = {}, {}, {}
-    pulse_checks = 0
+    pulse_checks = unspecified = 0
+    high = None
     corners = None
     for pin in audit["pins"]:
         name = pin["pin"]
@@ -444,6 +449,9 @@ def audit_checks(audit, trial):
         require(names and names == list(corners), f"incomplete corners at {name}")
         if pin["clock_pin"]:
             require(pin["propagated"] and pin["clock"] == domain["clock"], f"unpropagated clock {name}")
+            if high is None:
+                high = finite(pin["source_high_ps"])
+            require(0 < high < domain["period_ps"] and pin["source_high_ps"] == high, f"changed source waveform at {name}")
             if pin["gate"]:
                 require(instance not in gate_clocks, f"duplicate gate clock {name}")
                 gate_clocks[instance] = {}
@@ -455,13 +463,29 @@ def audit_checks(audit, trial):
             for c in pin["corners"]:
                 require(c["supported"], f"unsupported clock at {name}")
                 checked = False
-                for phase in ("high", "low"):
+                for phase, edge, opposite, duration in (
+                    ("high", "rise", "low", high),
+                    ("low", "fall", "high", domain["period_ps"] - high),
+                ):
                     wave = c[phase]
-                    require(finite(wave["width_ps"]) > 0, f"invalid pulse {name}")
+                    require(wave["source_edge"] == edge, f"wrong source edge at {name}")
+                    width = finite(wave["width_ps"])
+                    expected = duration + finite(c[opposite]["early_ps"]) - finite(wave["late_ps"])
+                    # The timer computes pulse widths and slacks in single precision.
+                    tolerance = domain["period_ps"] * 1e-6
+                    require(width > 0 and math.isclose(width, expected, abs_tol=tolerance), f"invalid pulse {name}")
+                    require(("minimum_ps" in wave) == ("slack_ps" in wave), f"incomplete pulse check {name}")
                     if "slack_ps" in wave:
-                        require(finite(wave["slack_ps"]) >= 0, f"pulse violation {name}")
+                        minimum = finite(wave["minimum_ps"])
+                        slack = finite(wave["slack_ps"])
+                        require(0 <= minimum <= width and slack >= 0, f"pulse violation {name}")
+                        require(math.isclose(width - minimum, slack, abs_tol=tolerance), f"inconsistent pulse slack {name}")
                         pulse_checks += 1
                         checked = True
+                    else:
+                        unspecified += 1
+                    for slew in ("early_slew_ps", "late_slew_ps"):
+                        require(finite(wave[slew]) >= 0, f"invalid clock slew {name}")
                     for edge in ("early_ps", "late_ps"):
                         value = finite(wave[edge])
                         if pin["gate"]:
@@ -478,13 +502,14 @@ def audit_checks(audit, trial):
                 data.add(instance)
             # The PCRS ranker evaluates setup in every corner and hold in
             # the last one. Never infer the active set from surviving fields.
-            require(pin["setup_edges"] == pin["hold_edges"] and pin["setup_edges"] in (1, 2), f"changed capture edge at {name}")
+            require(pin["setup_edges"] == pin["hold_edges"] == 1, f"expected rising capture at {name}")
             for check in ("setup", "hold"):
                 active = pin["corners"] if check == "setup" else pin["corners"][-1:]
                 slacks = [finite(c.get(f"{check}_{edge}_ps")) for c in active for edge in ("rise", "fall")]
                 require(math.isclose(min(slacks), finite(pin[check + "_ps"]), rel_tol=1e-12), f"inconsistent {check} at {name}")
                 require(min(slacks) >= (setup if check == "setup" else hold) - 1e-9, f"unaccounted {check} at {name}")
     require(pulse_checks == audit["pulse_checks"] and clocks and clocks == data, "incomplete register coverage")
+    require(unspecified == audit["unspecified_phases"], "inconsistent unspecified pulse count")
     require({name.rpartition(":")[0] for name in gates} == gate_clocks.keys(), "unmatched gate clock")
     trial.update(
         corner_files=list(corners),
@@ -499,6 +524,7 @@ def audit_checks(audit, trial):
         pulse_checks=pulse_checks,
         unspecified_phases=audit["unspecified_phases"],
         period_ps=domain["period_ps"],
+        source_high_ps=high,
         clock=domain["clock"],
     )
     trial["limiting_hold"] = min((p["hold_ps"], p["pin"]) for p in audit["pins"] if not p["clock_pin"] and not p["fixed"])
@@ -565,6 +591,30 @@ def bind_mapped_state(structure, trial, pins):
     trial["mapped_state"] = cells
 
 
+def check_propagation(design, audit):
+    """Match each audited clock edge to the final timing report."""
+    scale = finite(design["time_unit_ps"])
+    require(scale > 0, "invalid time unit")
+    rows = design["propagated_clock_sinks"]
+    sinks = {(p["pin"], p["corner"]): p for p in rows}
+    require(len(sinks) == len(rows), "duplicate propagated clock sink")
+    for pin in audit["pins"]:
+        if not pin["clock_pin"]:
+            continue
+        for corner in pin["corners"]:
+            name = pin["pin"]
+            sink = sinks.pop((name, corner["name"]), None)
+            require(sink and sink["clock"] == pin["clock"], f"missing propagated clock at {name}")
+            for view in ("early", "late"):
+                for edge, phase in (("rise", "high"), ("fall", "low")):
+                    sample, wave = sink[view][edge], corner[phase]
+                    require(sample["source_edge"] == wave["source_edge"], f"changed source edge at {name}")
+                    for field, suffix in (("arrival", "_ps"), ("slew", "_slew_ps")):
+                        measured = finite(sample[field]) * scale
+                        require(math.isclose(measured, wave[view + suffix], abs_tol=1e-6), f"changed {view} {edge} {field} at {name}")
+    require(not sinks, "unaudited propagated clock sinks")
+
+
 def audit_bank(folder, qor, trial, allow_copies=False):
     """Match a single D per CLK. Never compare extrema of different endpoint sets."""
     route = folder / "route"
@@ -598,6 +648,7 @@ def audit_bank(folder, qor, trial, allow_copies=False):
         "incomplete final timing",
     )
     require(design["parasitics"]["nets"] == rc["rc_extracted_nets"], "incomplete routed RC coverage")
+    check_propagation(design, audit)
     worst = design["setup_summary"]["worst_setup"]
     require(math.isclose(finite(worst["slack_ps"]), setup, rel_tol=1e-12), "inconsistent final timing")
     structure = read(folder / "pcrs_clock_structure.json")
@@ -727,7 +778,7 @@ def preview_bank(qor, trial, structure):
 
 
 def assess_timing(trial, arrivals, baseline, original, fraction, reserve):
-    for key in ("period_ps", "clock", "data"):
+    for key in ("period_ps", "source_high_ps", "clock", "data"):
         require(trial[key] == baseline[key], f"changed {key}")
     require(arrivals.keys() == original.keys(), "changed clock pins or corners")
     shift, pin = max((abs(value - original[key]), key) for key, value in arrivals.items())

@@ -3577,6 +3577,18 @@ Engine::Pulse_check Engine::pulse_check(uint32_t pin, size_t corner) const {
   return result;
 }
 
+uint32_t Engine::borrowed_corners(uint32_t cell, const Arc& arc) const {
+  if (!arc.borrowed_corners || !arc_enabled(cell, arc)) {
+    return 0;
+  }
+  if ((arc.kind == Arc_kind::setup || arc.kind == Arc_kind::hold) && fixed(netlist_.pin(cell, arc.to))) {
+    return 0;
+  }
+  const auto hold = 1u << hold_corner_;
+  const auto active = arc.kind == Arc_kind::setup ? options_.setup_corners : arc.kind == Arc_kind::hold ? hold : options_.setup_corners | hold;
+  return arc.borrowed_corners & active;
+}
+
 Engine::Gate_checks Engine::gate_checks(uint32_t pin) const {
   Gate_checks result;
   const auto cell = netlist_.cell_of(pin), type = netlist_.type_of(cell);
@@ -3592,6 +3604,7 @@ Engine::Gate_checks Engine::gate_checks(uint32_t pin) const {
       continue;
     }
     const auto ck = netlist_.pin(cell, arc.from);
+    consistent &= borrowed_corners(cell, arc) == 0;
     consistent &= (capture == no_index || capture == ck) &&
                   edge_clock(ck, arc.falling) != no_index;
     capture = ck;
@@ -3619,6 +3632,11 @@ Engine::Gate_checks Engine::gate_checks(uint32_t pin) const {
     }
   }
   const auto active = options_.setup_corners & (~0u >> (32 - corners_));
+  const auto& master = types_.type(type);
+  if (master.clock_gate) {
+    // A matching pair on the opening edge does not cover the ICG latch.
+    consistent &= result.setup_edges == master.gate_capture_edges && capture != no_index && netlist_.pin_type(capture).clock;
+  }
   // A matching pair of checks on the wrong edge still cannot time the
   // storage that feeds a discrete gate. Inversion changes the source
   // domain, but the checks themselves must use the local capture edge.

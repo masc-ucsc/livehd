@@ -2610,6 +2610,41 @@ TEST(FastEngine, PropagatedPulseUsesDutyCycleAndBothInsertionEdges) {
   EXPECT_FALSE(ideal.pulse_check(b.pin(ff, "CK"), 0).supported);
 }
 
+TEST(FastEngine, ReferenceTablesEstimateButDoNotCoverActiveChecks) {
+  for (const auto missing : {fast::Arc_kind::setup, fast::Arc_kind::hold}) {
+    Bench b;
+    auto& arcs = b.libraries[1].cells.at("FF").pins.at("D").arcs;
+    const auto kind = missing == fast::Arc_kind::setup ? "setup_rising" : "hold_rising";
+    ASSERT_EQ(std::erase_if(arcs, [&](const auto& a) { return a.type == kind; }), 1u);
+    const lt::Library* libs[] = {&b.libraries[0], &b.libraries[1]};
+    const std::string names[] = {"reference", "other"};
+    b.types = fast::Cell_types::build(libs, names);
+    const auto clk = b.netlist->add_input_port("clk"), data = b.netlist->add_input_port("d"), ff = b.cell("FF");
+    b.link(clk, "o", ff, "CLK");
+    b.link(data, "o", ff, "D");
+    b.netlist->finalize();
+    for (const bool active : {false, true}) {
+      fast::Options opts;
+      if (!active) {
+        if (missing == fast::Arc_kind::setup) {
+          opts.setup_corners = 1;
+        } else {
+          opts.hold_corner = 0;
+        }
+      }
+      fast::Engine timer(*b.netlist, single_clock(200), opts);
+      timer.evaluate();
+      const auto d = b.pin(ff, "D");
+      EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(d)));
+      EXPECT_TRUE(std::isfinite(timer.hold_slack(d)));
+      EXPECT_EQ(timer.gate_checks(d).complete, !active);
+      for (const auto& arc : b.types.arcs_into(b.types.find("FF"), b.netlist->local_of(d))) {
+        EXPECT_EQ(timer.borrowed_corners(ff, arc), active && arc.kind == missing ? 2u : 0u);
+      }
+    }
+  }
+}
+
 TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
   Bench b({1}, R"lib(cell(ICG) {
     clock_gating_integrated_cell : latch_posedge;

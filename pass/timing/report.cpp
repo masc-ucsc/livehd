@@ -609,6 +609,36 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
     w.String(item.c_str());
   }
   w.EndArray();
+  // Only report substitutions on instantiated cells in active views.
+  // A library can have unused cells without a corresponding fast view.
+  w.Key("borrowed_arcs");
+  w.StartArray();
+  if (engine.corners() > 1) {
+    for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+      for (const auto& arc : net.types().arcs(net.type_of(cell))) {
+        const auto mask = engine.borrowed_corners(cell, arc);
+        if (!mask) {
+          continue;
+        }
+        for (size_t k = 0; k < engine.corners(); ++k) {
+          if (!(mask & (1u << k))) {
+            continue;
+          }
+          w.StartObject();
+          w.Key("corner");
+          w.String(net.types().corner_name(k).c_str());
+          w.Key("from");
+          w.String(pin_label(bound, net.pin(cell, arc.from)).c_str());
+          w.Key("to");
+          w.String(pin_label(bound, net.pin(cell, arc.to)).c_str());
+          w.Key("kind");
+          w.String(arc.kind == Arc_kind::setup ? "setup" : arc.kind == Arc_kind::hold ? "hold" : "delay");
+          w.EndObject();
+        }
+      }
+    }
+  }
+  w.EndArray();
   // Describe the graph actually timed, independently of DEF net names and
   // extracted RC. A geometrically clean route can connect the wrong pins.
   absl::flat_hash_map<uint32_t, std::string> ports;
@@ -694,8 +724,10 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
         if (!propagated) {
           ++missing_pulses;
         } else {
+          const auto& clock = engine.clock_at(pin);
           w.Key("clock");
-          w.String(engine.clock_at(pin).name.c_str());
+          w.String(clock.name.c_str());
+          value("source_high_ps", clock.high_ps.value_or(clock.period_ps * .5f));
           w.Key("clock_drivers");
           w.StartArray();
           for (const auto driver : clock_drivers(bound, engine, pin)) {
@@ -717,6 +749,8 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
               const auto late = engine.clock_edge(pin, k, t, false);
               w.Key(t ? "low" : "high");
               w.StartObject();
+              w.Key("source_edge");
+              w.String(early.inverted != late.inverted ? "mixed" : (t == 0) != early.inverted ? "rise" : "fall");
               value("early_ps", early.arrival);
               value("late_ps", late.arrival);
               value("early_slew_ps", early.slew);

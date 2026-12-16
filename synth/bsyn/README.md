@@ -175,7 +175,11 @@ installed winning transactions. Cached edits appear under `replayed`.
 Either clock option requires a consistent closing edge and clock pin, setup
 and hold tables for both transitions, and finite setup and hold slack on
 every variable gate control. Both checks must match the closing edge of
-a gating latch or the sampling edge of a gating flop. An incomplete check disables backward window
+a gating latch or the sampling edge of a gating flop. On integrated gates
+the closing edge must also match the Liberty latch style. A control with
+setup or hold tables borrowed from the reference view reports
+`borrowed_arc` for that check. An incomplete check or a borrowed active
+timing arc disables backward window
 search and replay with `budget_reason=incomplete_clock_checks`. This check
 runs on the mapped seed after cover selection. Changing either option
 selects a separate edit cache. The ordinary standalone timing report

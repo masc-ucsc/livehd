@@ -34,6 +34,8 @@ The <a href="#gate-arrival">arrival limits</a> and
 <a href="#tree-audit">clock-tree checks</a> also apply when the search
 leaves only one gate. The <a href="#two-corners">two-corner check</a>
 adds a synthetic faster timing view to the nominal library.
+The <a href="#borrowed-arcs">coverage check</a> now rejects clock
+edits that rely on timing arcs borrowed from another view.
 The <a href="#sampled">sampled enable check</a> now uses the falling
 source edge even when the mapped flop uses an inverted clock.
 The <a href="#handoff">final handoff</a> checks routed data and control
@@ -2224,6 +2226,42 @@ both warm repeats. See <code>fixed_early/handoff1/</code> and
 The optimized <code>bazel test -c opt --config=all //...</code> run
 passed all 4,561 tests in 247.213 s with 4,178 executed and 383 cached
 (<code>repros/2c-cgate/all73.log</code>).</p>
+
+<h3 id="borrowed-arcs">B, D and G — Require actual timing arcs in each active view</h3>
+<p>Changing the fast corner's ICG hold check from rising to falling
+left the reported rising hold slack unchanged at 327.28 ps. The
+timer substituted the nominal arc and fallback published the same
+winner. The <a href="../../pass/timing/engine.cpp">engine</a> now
+keeps track of substituted tables. They remain useful estimates.
+Clock-directed BSYN stops before any edits and the physical audit names
+each missing arc and its corner. An inactive hold view cannot veto a
+valid check. Matching setup and hold checks on the wrong edge of an
+integrated gate also fail coverage.</p>
+<p>The <a href="../../lhd/tests/clock_corners.py">two-view bank</a>
+selected bypass in nine searches across 40%, 50% and 60% duty cycles
+at 2 ns. Setup and hold stayed at 987.39 and 18.79 ps. The minimum
+characterized pulse margins were 302.39, 502.39 and 549.25 ps
+respectively. The ICG high phase has no specified minimum. All 18
+routed alternatives passed full sequential proof with no trusted
+definitions, independent DEF verification and 612 characterized pulse
+checks in total. Both warm repeats matched each cold decision and DEF.
+Changing the waveform invalidated placement while permitting functional
+proof reuse. Removing either the fast hold arc or the clock propagation
+arc stopped all six damaged searches before routing. Each retained the
+previous verified design. This comparison uses a synthetic fast view.</p>
+<p>All 22 focused tests passed in 78.927 s including rebuild.
+See <code>repros/2c-cgate/check_edges/README.md</code> for the original
+failure, matching views and per-waveform costs.</p>
+<p>Without a planning preview, the routed check also rejected each
+missing arc. A 250 ps high pulse at 2 ns passed sequential proof but
+failed 16 pulse-width checks with worst slack −288.99 ps. Each failure
+preserved the previous selection. Restoring the waveform reproduced
+the original DEF byte for byte. See <code>repros/2c-cgate/check_edges/direct1.log</code>.</p>
+<p>On December 16, 2026, <code>bazel test -c opt --config=all //...</code>
+ran out of disk space. Across the initial run and three retries on
+the same code, all 4561 distinct tests passed. The last retry covered
+the remaining 1095 tests. <code>repros/2c-cgate/check_edges/passed.tsv</code>
+identifies the first passing log for each target.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

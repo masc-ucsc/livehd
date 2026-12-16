@@ -79,6 +79,14 @@ in the bound timing graph. It includes nets with at least one sink.
 Top ports use `PIN:name` and cell pins use `instance:pin`. These rows
 let clock fallback check the routed DEF even when export renumbers nets.
 
+If a nonreference Liberty corner lacks a cell or a matching usable arc,
+the fast timer can still estimate delay and slack with reference tables.
+The clock audit lists the affected corner, instance pins and check or
+delay in `borrowed_arcs`. It visits instantiated cells and enabled arcs,
+checking setup only in setup views and hold only in the hold view.
+Clock fallback rejects these estimates. A positive slack from a borrowed
+table cannot certify a change to the clock tree.
+
 Data and control rows give setup and hold slack in ps by active corner
 and data transition. Each transition takes the worst slack over launch
 groups, pairing arrival and requirement in the same group. A null slack
@@ -88,7 +96,8 @@ A missing complementary check, an untimed cell or an unsupported constraint
 requires investigation before accepting a change.
 
 Clock rows give early and late arrivals and slew, plus the width of each
-open phase at the sink. For a propagated primary clock, each width uses
+open phase at the sink. The audit includes the source high time in ps
+and the source edge that opens each phase. For a propagated primary clock, each width uses
 the source duty cycle and the earliest closing insertion minus the latest
 opening insertion. An inverter swaps the source phases. A nonpositive
 width fails. The minimum is the largest applicable Liberty scalar or

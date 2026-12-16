@@ -61,6 +61,7 @@ struct Cell {
   // An integrated clock gate (`clock_gating_integrated_cell`): its gated-clock
   // output follows the clock pin through a combinational arc.
   bool clock_gate = false;
+  std::string gate_style;
   // Scalar storage without asynchronous controls, described by its data function, sampling clock and internal state.
   std::string storage_data, storage_clock, storage_state, storage_state_inv;
   std::vector<std::string> state_clocks;

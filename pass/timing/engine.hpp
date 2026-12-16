@@ -447,6 +447,8 @@ public:
   };
   // One closing edge with both data transitions at each active corner.
   [[nodiscard]] Gate_checks gate_checks(uint32_t pin) const;
+  // Active timing views using the reference corner's arc as an estimate.
+  [[nodiscard]] uint32_t borrowed_corners(uint32_t cell, const Arc& arc) const;
   // Per data transition, with the same launch groups and enabled corners
   // as endpoint scoring. Inactive corners and missing paths give +inf.
   struct Edge_slacks {
