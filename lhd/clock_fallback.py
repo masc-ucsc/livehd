@@ -179,6 +179,11 @@ def routed_nets(folder, pins, drivers, audit):
                 require(pin not in nets, f"ambiguous DEF connection {pin}")
                 nets[pin] = line.split(maxsplit=2)[1]
                 ports.setdefault(cell, set()).add(pin)
+    # Pairwise path checks alone also succeed if two complete branches
+    # are shorted together. Every output along a clock path owns one net.
+    sources = {"PIN:" + chain[-1] for chain in drivers.values()}
+    sources.update(output for chain in drivers.values() for output in chain[:-1])
+    require(len({nets[pin] for pin in sources}) == len(sources), "multiple DEF clock drivers on one net")
     gate_inputs = {p["pin"].rpartition(":")[0]: p for p in audit["pins"] if p["gate"] and p["clock_pin"]}
     for bit, chain in drivers.items():
         sink = pins[bit]

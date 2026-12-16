@@ -1870,11 +1870,21 @@ DecodeUnitComp. Standalone induction against RTL proved fully in
 889.12 s. All 14 definitions matched the previous Pyrope with none
 trusted. The nine imported files and their manifest records stayed
 identical. See <code>repros/2c-cgate/fill/hoist/xs/decode.install</code>
-and <code>census11.log</code>. Six of 1,088 Backend files still have
-99,196 all-unknown patterns, including 448 short signed fills. Rob,
-RenameBuffer and dt_352x1 account for 98,849 patterns. A pattern
-count includes shorter runs that must retain their known high bits.
-The DecodeUnitComp result covers only the child.</p>
+and <code>census11.log</code>.</p>
+<p>DecodeStage subsequently passed full RTL equivalence in 3,246.96 s.
+Ten definitions passed by solver and four matched structurally. All
+14 matched the previous Pyrope without trust. The generated change
+includes 19 fills and flattened output selectors in two files. The
+Rob hierarchy saw no observable outputs for dt_352x1, so we checked
+the memory separately using its parent-generated source to preserve
+the read clock types. All nine cones passed, including eight read
+outputs. All 65 nodes matched the prior Pyrope.</p>
+<p>Four of 1,088 Backend files still have older patterns. Of 428 short
+signed fills, Backend has 10, CtrlBlock 287, Rob 103 and RenameBuffer
+28. The wider count of 99,176 all-unknown patterns includes shorter
+runs that must retain their known high bits. See <code>xs/ctrl2stage.log</code>,
+<code>xs/dt1.log</code> and <code>xs/census12.log</code> under
+<code>repros/2c-cgate/fill/hoist/</code>.</p>
 
 <h3 id="tree-audit">E and G — Checking every routed clock branch, 2026-12-16</h3>
 <p>Before this change the <a href="../../lhd/clock_fallback.py">fallback driver</a>
@@ -1891,6 +1901,22 @@ also crosses two leaf sinks on each of two fresh routes.</p>
 4,552 tests in 327.448 s. With the change, all 19 optimized focused
 targets passed in 22.329 s. See <code>repros/2c-cgate/all53.log</code>,
 <code>clock_tree_audit/README.md</code> and <code>gate_arrival/audit1.log</code>.</p>
+<p>Fastbuild passed 4,551 tests in 875.410 s. The optimized-only
+benchmark was skipped. With other proofs running, 64 tests exceeded
+30 s and <code>lhd_tmap_native_smoke</code> took 216.7 s. See
+<code>repros/2c-cgate/all54.log</code>.</p>
+<p>A further DEF check rejects two clock drivers sharing a net. Combining
+two branches preserved every expected driver-to-sink connection and
+passed the earlier check. Both the gated and ungated mutations now fail.
+All 3,633 original trials passed again. See <code>clock_tree_audit/join1.log</code>,
+<code>join2.log</code> and <code>replay4.log</code>.</p>
+<p>The separate Mini16 generation with specialization enabled proved
+68 of 70 definitions against RTL in 11,664.73 s before exhausting the work
+budget. DecodeStage and CtrlBlock remain unresolved for that generation.
+The 85-definition comparison against previous Pyrope used the candidate
+package. It does not establish equivalence to RTL. See
+<code>repros/2c-cgate/fill/hoist/ind_whole2.log</code> and
+<code>mini_pkg1.verify1</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

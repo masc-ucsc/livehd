@@ -123,7 +123,8 @@ for i in range(3):
         assert cold == snapshot
 
 # A donor mismatch cannot be excused by correct counts or a successful proof.
-audit_bank = runpy.run_path("lhd/clock_fallback.py")["audit_bank"]
+fallback = runpy.run_path("lhd/clock_fallback.py")
+audit_bank = fallback["audit_bank"]
 bad = root / "bad"
 bad.mkdir()
 for name in ("route", "timing.json", "pcrs_clock_structure.json"):
@@ -160,6 +161,25 @@ for mode in ("keep", "ungated"):
         assert "wrong PCRS clock driver" in str(error), error
     else:
         raise AssertionError(f"accepted crossed {mode} leaf sinks")
+
+# A short between two leaf nets leaves every driver/sink pair connected.
+# Exercise the DEF check alone with two buffers on one primary clock.
+shorted = root / "shorted"
+(shorted / "route").mkdir(parents=True)
+pins = {"q0": "q0:CLK", "q1": "q1:CLK"}
+drivers = {"q0": ["b0:X", "clk"], "q1": ["b1:X", "clk"]}
+trunk = "- clk ( PIN clk ) ( b0 A ) ( b1 A ) ;"
+leaves = "( b0 X ) ( q0 CLK )", "( b1 X ) ( q1 CLK )"
+routed = shorted / "route/routed.def"
+routed.write_text(f"VERSION 5.8 ;\nNETS 3 ;\n{trunk}\n- n0 {leaves[0]} ;\n- n1 {leaves[1]} ;\nEND NETS\n")
+fallback["routed_nets"](shorted, pins, drivers, {"pins": []})
+routed.write_text(f"VERSION 5.8 ;\nNETS 2 ;\n{trunk}\n- n0 {leaves[0]} {leaves[1]} ;\nEND NETS\n")
+try:
+    fallback["routed_nets"](shorted, pins, drivers, {"pins": []})
+except ValueError as error:
+    assert "multiple DEF clock drivers" in str(error), error
+else:
+    raise AssertionError("accepted shorted clock branches")
 
 # The default arm stays available without rebuilding the original placement.
 folder, trials = search(28, None, True)
