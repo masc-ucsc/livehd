@@ -840,6 +840,20 @@ TEST_F(ClockGateMerge, RaisingASharedGateRemovesUngatedDistributionAheadOfIt) {
     }
   }
 }
+TEST_F(ClockGateMerge, NarrowPulseKeepsBufferedLeaves) {
+  opts.clock_balance = true;
+  const auto baseline = build(pair(), 10, 0, .05, {}, {}, {}, " -waveform {0 0.02}");
+  opts.clock_gated_leaves = 2;
+  const auto narrow = build(pair(), 10, 0, .05, {}, {}, {}, " -waveform {0 0.02}");
+  const auto& trials = narrow.report["gate_leaf_trials"];
+  ASSERT_EQ(trials.Size(), 1u);
+  ASSERT_STREQ(trials[0]["decision"].GetString(), "pulse_width");
+  const auto& pulse = trials[0]["pulse_checks"];
+  EXPECT_LT(pulse["slack_ps"].GetDouble(), 0);
+  EXPECT_STREQ(pulse["phase"].GetString(), "high");
+  EXPECT_EQ(narrow.buffers.size(), baseline.buffers.size());
+}
+
 TEST_F(ClockGateMerge, PlansPrivateGatesBeforeBalancingParent) {
   opts.clock_balance = true;
   const auto baseline = build(pair(), 10, 0);
@@ -851,6 +865,10 @@ TEST_F(ClockGateMerge, PlansPrivateGatesBeforeBalancingParent) {
   EXPECT_EQ(trials[0]["gates"].Size(), 2u);
   for (const auto& trial : trials.GetArray()) {
     EXPECT_STREQ(trial["operation"].GetString(), "planned_gate_leaf");
+    const auto& pulse = trial["pulse_checks"];
+    ASSERT_FALSE(pulse.HasMember("missing")) << (pulse.HasMember("missing") ? pulse["missing"].GetString() : "");
+    EXPECT_GE(pulse["checks"].GetUint64(), 10u);
+    EXPECT_GT(pulse["slack_ps"].GetDouble(), 0);
     ASSERT_STREQ(trial["decision"].GetString(), "accepted");
   }
   EXPECT_LT(local.buffers.size(), baseline.buffers.size());

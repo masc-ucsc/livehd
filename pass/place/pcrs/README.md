@@ -50,7 +50,13 @@ the same parent together. A parent sees each gate's CK load and the range
 of arrival times downstream. The trial preserves the selected
 balance policy, including a decision to leave padding out. Timing checks
 compare the complete tree against the incumbent, including enable and
-test endpoints.
+test endpoints. The gated leaf search also checks propagated clock
+pulse widths at every sink and corner. A missing model gives
+`missing_pulse_check` and a short or collapsed phase gives `pulse_width`.
+The trial's `pulse_checks` reports the limiting pin, corner, phase and
+slack plus counts of checks and unspecified phases. See the
+[fast timing audit](../../timing/README.md#gate-control-deadlines)
+for the post-route check.
 A rejected trial restores the original buffered distributions.
 The `planned_gate_leaf` operation in `pcrs_clock.json` lists the participating
 gates and reports cost once per parent.

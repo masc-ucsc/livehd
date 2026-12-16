@@ -238,7 +238,13 @@ extra interface ports, four proofs timed out and two FreeList tops lacked matchi
 <li><strong>Generated sources.</strong> Regenerated 50 <code>lhdtrack</code> cases and nine
 <code>lhdsuite</code> tops with full RTL proofs. The three Gemmini sizes used trusted memory
 modules. Ibex passed after the writer moved a shared condition outside its folded branch. Minion and
-Mini16 exhausted time or proof budgets. Other generated trees still need review. Keep the
+Mini16 exhausted time or proof budgets. Rebuilding both graphs again produced 88 files for
+Mini16 and 172 for Minion. Mini16 reached the work limit. Minion exposed a latch phase
+the proof cannot model and solver workers exceeding their combined memory allowance.
+The <a href="../../pass/lec/README.md#7-verdict-discipline">solver dispatcher</a> now
+checks measured tree memory while waiting. Both guarded Minion repeats stopped with
+<code>timeout-memory</code>. Neither generated tree was applied. See
+<code>repros/2c-cgate/fill/rtl9/</code>. Other generated trees still need review. Keep the
 stricter signed-literal range check deferred until migration is complete.</li>
 <li><strong>B, reset-only sharing.</strong> Both BSYN and USYN now map <code>en_a | rst</code> on the
 16-bit group. The 8-bit gates still use <code>en_a</code> and <code>en_c</code>. All six mapped comparisons
@@ -479,6 +485,69 @@ The slowest test was <code>lhd_formal_budget_mine_test</code> at 30.1 s. See
 <code>repros/2c-cgate/all12.log</code>. The fallback comparison is in
 <code>repros/2c-cgate/fallback5.csv</code>. Only nine of its 24 proved rows
 met both nonnegative routed setup and the 10 ps hold reserve.</p>
+
+<p><strong>F, restoring a required input.</strong> The opt-in
+<a href="../../pass/synth/README.md"><code>synth.clock.data_input=valid_in</code></a>
+keeps a late scalar input in the data enable at every inference depth. The
+<a href="../../lhd/tests/clock_data_input.py">routed test</a> proves all five emitted graphs.
+It moves the critical endpoint from the ICG control to a payload D pin, restores the
+routed DEF and timing audit on both warm runs, then returns to the original shared gate.</p>
+<p><strong>E–G, pulse and transition checks.</strong> Planned gated leaves now require
+positive propagated clock phases and all declared minimum pulse widths. A 20 ps high
+pulse rejected the proposed leaf. The normal waveform admitted it. With
+<a href="../../pass/timing/README.md#gate-control-deadlines"><code>synth.clock.audit=true</code></a>
+the final routed graph reports setup and hold by transition, clock arrival, slew,
+pulse width and missing checks. Across 24 designs the audit measured 1,984 data
+and control slacks and 976 pulse checks. The smallest pulse margin was +309.17 ps.
+Liberty omitted a limit for 16 opposite phases. The audit counts them separately.</p>
+<p>All 24 designs passed full sequential proof and detailed routing with extracted
+RC, no opens, no findings, legal rows and no overlaps. Nine met setup and the 10 ps
+hold reserve. The table shows the required 8-bit case with early clocks. The
+input arrived at 1.95 ns with a 2 ns period. Switched load estimates use rising
+transitions on each routed net over 64 cycles, including data and clock loads.</p>
+<table>
+<thead><tr><th>Required enable</th><th>Setup ps</th><th>Hold ps</th><th>Area µm²</th>
+<th>Flop edges</th><th>Switched fF per cycle</th></tr></thead>
+<tbody>
+<tr><td>Shared gate</td><td>−62.62</td><td>36.92</td><td>256.50</td><td>208</td><td>80.21</td></tr>
+<tr><td>Late term on D</td><td>111.64</td><td>119.25</td><td>402.89</td><td>400</td><td>116.57</td></tr>
+<tr><td>Ungated</td><td>−174.67</td><td>234.72</td><td>332.82</td><td>512</td><td>116.36</td></tr>
+</tbody></table>
+<p>After global routing the same shorter gate reached +240.61 ps setup but missed
+hold at −3.21 ps. At 32 bits neither shorter gate passed. All four optional cases
+met both timing criteria when bypassing the optional term or disabling inference.
+Each arm was placed independently. See <code>repros/2c-cgate/pulse4.csv</code>
+and <code>audit_activity.py</code>.</p>
+<p><strong>F, comparing the final clock arrivals.</strong> A second 24-design sweep with
+the same compiler set the displacement limit to 20%. The offline check compares both
+edges, early and late, on every payload clock pin against its shared-gate version.
+With the default 5% limit, the ungated optional cases shifted arrivals by 105–259 ps,
+beyond the 100 ps budget. Bypassing only the optional term passed all four.
+At 20%, the faster ungated designs also qualified. PCRS changed the eight-bit required
+tree after global routing, giving +123.99 ps setup and +114.18 ps hold with the late term
+on D. No 32-bit required alternative qualified. See <code>repros/2c-cgate/loose4.csv</code>
+and <code>choices4.txt</code>. Integrated selection before routing, fixed-placement
+controls and automatic rollback remain open.</p>
+<p><strong>Regression with routed audits.</strong> Ten focused targets passed.
+The full optimized run with local dependencies passed 4,536 of 4,537.
+The mux proof smoke took 34.86 s against a 25 s budget. The unchanged repeat
+passed all 4,537 with that test at 15.2 s and 4,536 cached. See
+<code>repros/2c-cgate/all14.log</code> and <code>all15.log</code>.</p>
+<p><strong>Replay guard.</strong> Bare <code>lhd synth</code> now verifies the requested
+audit against its recorded hash. A missing report or one from the wrong clock
+configuration triggers recovery. The corrected run passed all eleven focused
+targets and all 4,537 tests under <code>bazel test -c opt --config=all //...</code>
+with local dependency overrides in 405.9 s (4,161 executed, 376 cached). See
+<code>repros/2c-cgate/pulse5.log</code> and <code>all16.log</code>.</p>
+
+<p><strong>Regression after solver memory checks.</strong> The first run executed
+4,205 tests. The mux proof exceeded 25 s again. The
+<a href="../../pass/aegraph/rulegen/rule_test_support.cpp">rule proof harness</a>
+now proves both values of a one-bit multiplier control before combining the verdict.
+Both product forms proved all 18 expanded instances. Wrong rules produced
+counterexamples on opposite control values. The final optimized run with
+local dependencies passed all 4,537 tests (12 executed, 4,525 cached). The mux
+target took 1.8 s. See <code>repros/2c-cgate/all17.log</code> and <code>all18.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

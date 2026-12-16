@@ -53,6 +53,34 @@ closing edge and capture pin. A finite minimum slack by itself can hide a
 missing transition or a hold check on a different edge. `hold_check` reads
 the evaluated minimum check without rebuilding launch origins.
 
+For a routed fast-timer run with `synth.clock.tree=true`, add
+`--set synth.clock.audit=true`. The default is off. The driver rebinds
+the delivered design after sizing and hold repair. The audit in
+`synth/route/clock_audit.json` lists each Liberty input of a sequential
+cell, memory, latch or ICG, including missing checks. The physical cache
+keeps the audit and repair reports with the routed DEF. A bare
+`lhd synth` in the synthesis directory checks the audit content hash
+before reusing the previous result.
+
+Data and control rows give setup and hold slack in ps by active corner
+and data transition. Each transition takes the worst slack over launch
+groups, pairing arrival and requirement in the same group. A null slack
+means no timed path. The setup and hold edge masks use bit 0 for rising
+capture and bit 1 for falling capture. Fixed inputs are identified separately.
+A missing complementary check, an untimed cell or an unsupported constraint
+requires investigation before accepting a change.
+
+Clock rows give early and late arrivals and slew, plus the width of each
+open phase at the sink. For a propagated primary clock, each width uses
+the source duty cycle and the earliest closing insertion minus the latest
+opening insertion. An inverter swaps the source phases. A nonpositive
+width fails. The minimum is the largest applicable Liberty scalar or
+table value at that corner. A single declared phase counts as one check.
+An unspecified opposite phase contributes no characterized limit. An
+ideal clock, a generated clock or an unsupported or missing pulse model
+cannot establish coverage. This analysis assumes a fully open gate.
+Verify functional gating separately.
+
 BSYN can request `Options::predict_gate_insertion` on ideal clocks. Taking
 balanced leaf arrival as zero, the gate must close early by the largest
 delay from its clock input to a receiving clock pin. The estimate uses the

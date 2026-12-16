@@ -20,7 +20,7 @@ constexpr std::string_view kJsonPassUsyn
     = R"json({"schema_version":1,"name":"pass usyn","description":"Native register-rooted XAG synthesis with bounded endpoint selection and residual rewriting/resubstitution. target=cmos preserves original state. tmap=none emits logical CMOS without Liberty; tmap=abc requests only technology mapping from an optional provider; tmap=native (default) maps with the LiveHD mapper of pass/tmap and sizes gates against the region timing budget. USYN invokes no ABC synthesis or SATOPT and has no ABC fallback. Logical and optional mapped-region reuse follow lhd.incremental with a named workdir; changing Liberty or mapping policy preserves native logical reuse.","inputs":["lg"],"outputs":["lg","verilog"],"examples":["lhd pass usyn lg:design --top top --set pass.usyn.tmap=none --emit-dir lg:net --workdir W","lhd synth design.v --top top --set synth.mapper=usyn --set synth.liberty=cells.lib --workdir W"]})json";
 
 constexpr std::string_view kSteps
-    = R"json(["compile verilog","compile pyrope","synth","synth chunk","route","route chunk","route repair","route verify","sim","lec","formal verify","formal lec","scan","tool","pass","pyrope fmt","pyrope lsp","pyrope style"])json";
+    = R"json(["compile verilog","compile pyrope","synth","synth chunk","synth clock-fallback","route","route chunk","route repair","route verify","sim","lec","formal verify","formal lec","scan","tool","pass","pyrope fmt","pyrope lsp","pyrope style"])json";
 constexpr std::string_view kEmitKinds
     = R"json(["ln","lg","verilog","pyrope","lnast-dump","isabelle","lean","sim","graphviz","metadata","results","report","def","diagnostics"])json";
 constexpr std::string_view kErrorClasses
@@ -626,6 +626,11 @@ int describe_command(const Options& opts) {
         R"json({"schema_version":1,"name":"route verify","description":"Read back existing wires and report open nets and native geometry findings in qor.","inputs":["def","lef"],"outputs":[],"examples":["lhd route verify def:routed"]})json");
     return 0;
   }
+  if (name == "synth clock-fallback") {
+    print_json_line(
+        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for a single-clock Pyrope bank and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
+    return 0;
+  }
   if (name == "synth chunk") {
     print_json_line(
         R"json({"schema_version":1,"name":"synth chunk","description":"Export a memory-sized floorplan, select physical homes and run their macro and final placement. Use lhd synth chunk <subcommand> --help for arguments.","subcommands":["init","update","plan","list","show","macro","final","move-io","score","next","assemble","gui"],"examples":["lhd synth chunk init top.v --top top --budget 1GiB --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef","lhd synth chunk update --workdir W","lhd synth chunk list --workdir W --stage final --status stale"]})json");
@@ -794,6 +799,7 @@ void print_general_help() {
       "               lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W          # reports in W/synth/, incremental on re-run\n"
       "               lhd synth lg:cpu_lg --top Cpu --set synth.liberty=cells.lib --emit-dir lg:net --stats\n"
       "  route [chunk|repair|verify] def:PLACED --workdir DIR   (native detailed routing)\n"
+      "  synth clock-fallback FILE.prp --top TOP --workdir DIR   (lhd synth clock-fallback --help)\n"
       "  synth chunk init | update | plan | list | show | macro | final | move-io | gui   (lhd synth chunk --help)\n"
       "  sim        build + run a native simulation of a Pyrope design's `test` blocks (dynamic verify)\n"
       "               lhd sim foo.prp                  # build + run every test block\n"
@@ -1449,8 +1455,8 @@ int help_json_dispatch(const std::string& topic, const std::string& sub, const O
   if (topic == "route") {
     return describe_as(sub.empty() ? "route" : "route " + std::string(sub));
   }
-  if (topic == "synth" && sub == "chunk") {
-    return describe_as("synth chunk");
+  if (topic == "synth" && (sub == "chunk" || sub == "clock-fallback")) {
+    return describe_as("synth " + sub);
   }
   if (topic == "synth") {
     print_json_line(kJsonSynthCommand);
@@ -1929,6 +1935,16 @@ int help_command(const Options& opts) {
         "  --set lhd.jobs=N limits chunk workers. --set route.agent_socket=PATH enables the live chunk agent.\n"
         "  verify checks existing wires. qor.complete records closure. Each trial writes DIR/route.\n");
     return print_options_section({"route."});
+  }
+  if (topic == "synth" && sub == "clock-fallback") {
+    std::print(
+        "lhd synth clock-fallback FILE.prp --top TOP --workdir DIR\n"
+        "  --set synth.liberty=FILE --set synth.lef=TECH,CELLS --set synth.sdc=FILE\n"
+        "  Compare up to four BSYN implementations of one self-contained Pyrope register bank.\n"
+        "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"
+        "  Use --set synth.clock.tree.after_gr=true for late clock construction, --hold-ps N for the hold reserve (10 ps).\n"
+        "  See lhd/README.md for supported settings and the selection report.\n");
+    return 0;
   }
   if (topic == "synth" && sub == "chunk") {
     std::print(

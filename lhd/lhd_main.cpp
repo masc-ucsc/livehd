@@ -180,14 +180,24 @@ int main(int argc, char** argv) {
     livehd::cost::start_memory_watchdog();
     return livehd::routing::worker(argc - 1, argv + 1);
   }
-  if (argc >= 3 && std::string_view(argv[1]) == "synth" && std::string_view(argv[2]) == "chunk"
+  const bool clock_fallback = argc >= 3 && std::string_view(argv[2]) == "clock-fallback";
+  if (argc >= 3 && std::string_view(argv[1]) == "synth" && (clock_fallback || std::string_view(argv[2]) == "chunk")
       && !(argc > 3 && (std::string_view(argv[3]) == "--help" || std::string_view(argv[3]) == "-h" || std::string_view(argv[3]).starts_with("--diag-fmt")))) {
     using rules_cc::cc::runfiles::Runfiles;
     std::string error;
     auto exe = executable_path(argv[0]);
     std::unique_ptr<Runfiles> files(Runfiles::Create(exe.string(), BAZEL_CURRENT_REPOSITORY, &error));
     if (!files) {
-      std::fprintf(stderr, "lhd synth chunk: %s\n", error.c_str());
+      std::fprintf(stderr, "lhd synth %s: %s\n", argv[2], error.c_str());
+      return 1;
+    }
+    if (clock_fallback) {
+      auto script = files->Rlocation("_main/lhd/clock_fallback.py");
+      auto binary = exe.string();
+      std::vector<char*> args{const_cast<char*>("python3"), script.data(), binary.data()};
+      args.insert(args.end(), argv + 3, argv + argc + 1);
+      execvp(args[0], args.data());
+      std::perror("lhd synth clock-fallback: python3");
       return 1;
     }
     auto script = files->Rlocation("_main/lhd/chunk_flow.py");

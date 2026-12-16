@@ -44,6 +44,30 @@ protected:
   }
 };
 
+TEST_F(PhysicalCache, RouteReportsBelongToTheRestoredGeneration) {
+  for (const auto* file : {"routed.def", "feedback.tsv", "findings.tsv", "stats.json"}) {
+    write(fs::path("route") / file, "routed");
+  }
+  const auto reports = {"clock_audit.json", "post_hold.json", "post_size.json"};
+  for (const auto* file : reports) {
+    write(fs::path("route") / file, "measured");
+  }
+  cache("measured").publish(root / "net", root / "place", root / "route");
+  const auto restored = root / "restored";
+  ASSERT_TRUE(cache("measured").restore(restored / "net", restored / "place", restored / "route"));
+  for (const auto* file : reports) {
+    std::string value;
+    std::ifstream(restored / "route" / file) >> value;
+    EXPECT_EQ(value, "measured");
+    fs::remove(root / "route" / file);
+  }
+  cache("plain").publish(root / "net", root / "place", root / "route");
+  ASSERT_TRUE(cache("plain").restore(restored / "net", restored / "place", restored / "route"));
+  for (const auto* file : reports) {
+    EXPECT_FALSE(fs::exists(restored / "route" / file));
+  }
+}
+
 TEST_F(PhysicalCache, RestoresTheCompleteRepairedGenerationAcrossFreshInstances) {
   cache().publish(root / "net", root / "place");
   for (int run = 0; run < 2; ++run) {

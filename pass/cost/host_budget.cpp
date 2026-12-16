@@ -48,6 +48,7 @@ std::atomic<uint64_t> g_allowance{0};  // 0 = never sampled: configured_budget_b
 std::atomic<uint64_t> g_budget{0};     // the budget the allowance was computed from
 std::atomic<uint64_t> g_others{0}, g_mine{0}, g_available{0}, g_ram{0};
 std::atomic<int> g_nothers{0};
+std::atomic<int> g_sample_pid{0};
 std::array<std::atomic<int>, kPeers> g_peer_pid{};
 std::array<std::atomic<uint64_t>, kPeers> g_peer_bytes{};
 std::atomic<uint64_t> g_ceiling{0};  // the soft RLIMIT_AS install_memory_backstop left (0 = none)
@@ -393,11 +394,22 @@ uint64_t apply_host_usage(const Host_usage& usage) {
   }
   g_budget.store(budget, std::memory_order_relaxed);
   g_allowance.store(allowance, std::memory_order_release);
+  g_sample_pid.store(::getpid(), std::memory_order_release);
   const uint64_t ceiling = g_ceiling.load(std::memory_order_relaxed);
   if (g_host_share.load(std::memory_order_relaxed) && ceiling != 0 && allowance != 0) {
     install_soft_limit(next_soft_limit(process_virtual_bytes(), allowance, usage.mine, address_space_limit_bytes(), ceiling));
   }
   return allowance;
+}
+
+bool process_tree_over_budget() {
+  if (g_sample_pid.load(std::memory_order_acquire) != ::getpid()) {
+    return false;
+  }
+  // g_mine includes descendants, never unrelated jobs. Even when
+  // host sharing is disabled the process tree has one fixed ceiling.
+  const auto budget = g_budget.load(std::memory_order_relaxed);
+  return budget && g_mine.load(std::memory_order_relaxed) > budget;
 }
 
 uint64_t refresh_memory_allowance() {

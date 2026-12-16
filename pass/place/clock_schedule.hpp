@@ -57,7 +57,20 @@ struct Clock_source_drive_trial {
   std::optional<Clock_score> score;
   std::optional<Clock_bound_violation> bound;
 };
+struct Clock_pulses {
+  size_t checks = 0, unspecified = 0;
+  std::string missing, limiting, corner;
+  bool high = false;
+  double width_ps = 0, minimum_ps = 0, slack_ps = std::numeric_limits<double>::infinity();
+  std::string_view failure() const {
+    if (!missing.empty() || !checks) {
+      return "missing_pulse_check";
+    }
+    return slack_ps < 0 || width_ps <= 0 ? "pulse_width" : "";
+  }
+};
 struct Clock_gate_trial {
+  std::optional<Clock_pulses> pulses;
   std::vector<std::string> controls;
   std::vector<std::string> clock_sinks;
   double saved_area_um2 = 0, saved_switched_ff = 0, gating_slack_ps = 0, cost_gain = 0;
@@ -96,6 +109,7 @@ struct Clock_clone_trial {
   std::optional<Clock_score> score;
 };
 struct Clock_gate_search {
+  bool check_pulses = false;
   std::function<std::vector<Clock_clone_leaf>(const Endpoint_hold&, const Endpoint_hold&)> clone_candidates;
   std::function<bool(const physical::Floorplan&, const Clock_clone&)> external_clock_legal;
   unsigned clone_budget = 0;

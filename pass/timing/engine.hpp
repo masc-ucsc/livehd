@@ -439,6 +439,13 @@ public:
   };
   // One closing edge with both data transitions at each active corner.
   [[nodiscard]] Gate_checks gate_checks(uint32_t pin) const;
+  // Per data transition, with the same launch groups and enabled corners
+  // as endpoint scoring. Inactive corners and missing paths give +inf.
+  struct Edge_slacks {
+    std::array<float, 2> setup_ps, hold_ps;
+    bool setup_corner = false, hold_corner = false;
+  };
+  [[nodiscard]] Edge_slacks edge_slacks(uint32_t pin, size_t corner) const;
   struct Pulse_check {
     std::array<float, 2> width_ps{};
     std::array<std::optional<float>, 2> minimum_ps{};
@@ -678,7 +685,8 @@ private:
   void measure_endpoints();
   void criticality_pass();
   void forward_early(bool trace_origins = false);
-  Hold_path hold_path(size_t endpoint) const;
+  Hold_path hold_path(size_t endpoint,
+                      std::array<float, 2> *by_edge = nullptr) const;
   void check_hold();
   void check_electrical();
   void electrical_excess(uint32_t pin, double &slew_excess,

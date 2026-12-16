@@ -140,6 +140,15 @@ lost-hold counterexample.
    level and not a cascade of inline gates). `lhd_clock_gate_test.sh` proves the mapped netlists; picorv32: 15 gates over 77 registers,
    -3% area after ABC. The simulator runs the same inference on its private copy of each module (default on, `LHD_SIM_NOCLOCKGATE=1` opts out; `LHD_SIM_CLOCKGATE_MIN_BITS`/`_MIN_CONE`, both 16, tune it): `min_cone` withholds a gate whose registers' exclusive next-state cone is smaller, since a register fed from a port has nothing to skip. Work that feeds only flops of one plain `Clock_cell` is owned by it (`Color_plan::Version_site::gate_owner`; the cell's version is ordered first and coarsening never mixes owners), so the color scheduler wraps such a color in `if (<cell activation slot>)` and keeps its dirty bit while the gate is closed.
 
+   Use `--set synth.clock.data_input=valid_in` to keep a late scalar input on the
+   data path during shared enable inference. For `advance and valid_in` the gate
+   uses `advance` (including the synchronous reset override), and the data mux
+   holds when `valid_in` is low. Inference excludes that exact input at every
+   gate depth in the selected top. A register enabled only by that input stays
+   on the parent clock. The default is empty. Use `-d clock-data-input` for
+   the bit count. This option does not bypass an explicit gate or infer that
+   any required update is optional.
+
 2. **Modules.** `ware_module.cpp` extracts width-specialized arithmetic
    modules, `memory_module.cpp` lowers small or many-ported memories, and
    `loop_cleanup.cpp` prepares compact loops. An expanded iteration takes its

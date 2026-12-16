@@ -4158,6 +4158,8 @@ void synth_command(Options& opts, Result& res) {
     root = fs::absolute(opts.workdir, ec).string() + "/synth";
   }
   const auto lint_path = (fs::path(opts.workdir) / "lint.json").string();
+  const bool audit = truthy(synth_set(opts, "clock.audit", "false"));
+  const auto audit_path = root + "/route/clock_audit.json";
   if (!truthy(synth_set(opts, "place.virtual_buffers.history", "false")) && synth_set(opts, "place.chunk.run", "flow") == "flow" && !step_plan && opts.replayed
       && !fingerprint.empty() && opts.incremental && opts.emits.empty() && opts.emit_dirs.empty()) {
     std::error_code ec;
@@ -4168,12 +4170,18 @@ void synth_command(Options& opts, Result& res) {
       doc.Parse(entry->c_str());
       if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("fingerprint") && doc["fingerprint"].IsString()
           && fingerprint == doc["fingerprint"].GetString() && doc.HasMember("qor") && doc["qor"].IsObject()
+          && (!audit
+              || (doc.HasMember("clock_audit_hash") && doc["clock_audit_hash"].IsUint64() && fs::is_regular_file(audit_path, ec)
+                  && doc["clock_audit_hash"].GetUint64() == file_content_hash(audit_path)))
           && doc.HasMember("lint_hash") && doc["lint_hash"].IsUint64() && doc["lint_hash"].GetUint64() == file_content_hash(lint_path)) {
         rapidjson::StringBuffer sb;
         rapidjson::Writer<rapidjson::StringBuffer> w(sb);
         doc["qor"].Accept(w);
         res.qor_json = std::string{sb.GetString(), sb.GetSize()};
         res.outputs.push_back(lint_path);
+        if (audit) {
+          res.outputs.push_back(audit_path);
+        }
         res.recipe_steps.push_back(std::format("synth: up to date, nothing re-run ({})", root));
         return;
       }
@@ -4260,6 +4268,10 @@ void synth_command(Options& opts, Result& res) {
       w.String(fingerprint.c_str());
       w.Key("lint_hash");
       w.Uint64(file_content_hash(lint_path));
+      if (audit && fs::is_regular_file(audit_path)) {
+        w.Key("clock_audit_hash");
+        w.Uint64(file_content_hash(audit_path));
+      }
       w.Key("qor");
       w.RawValue(res.qor_json.data(), res.qor_json.size(), rapidjson::kObjectType);
       w.EndObject();
@@ -8029,6 +8041,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   int64_t tie_count = -1, tie_far_count = -1;               // tie cells, and those far from their load
   const std::string place_qor_path = root + "/place/qor.json";
   const fs::path route_dir = run_route ? fs::path(root) / "route" : fs::path{};
+  const bool clock_audit = truthy(synth_set(opts, "clock.audit", "false"));
+  if (clock_audit && (!run_route || !build_pcrs_clock)) {
+    throw Lhd_error{"usage", "synth.clock.audit requires propagated clocks and detailed routing", "enable synth.clock.tree, synth.place and synth.route"};
+  }
   std::optional<Lhd_error> unroutable_stop;  // the global router failed (B5): raised once the outputs are written
   const std::string clock_sdc_path = root + "/place/pcrs_clock.sdc";
   bool physical_clock_ready = false;
@@ -11660,6 +11676,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       const bool legal_verdict = run_route && verdict_frame == "legal";
       bool legal_stop = false;
+      if (run_route) {
+        for (const auto* name : {"clock_audit.json", "post_hold.json", "post_size.json"}) {
+          fs::remove(route_dir / name);
+        }
+      }
       if (run_route && route_state.from <= 200) {  // a restart after detail_router.route has routed
         fs::remove(route_dir / "post_window.json");
         fs::remove(route_dir / "post_window_first_pass.json");
@@ -12604,6 +12625,23 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (post_size_enabled && late_resize) {
               finish_sizing();
             }
+            if (clock_audit) {
+              // A rejected repair can leave the ranker on the last trial. Bind the delivered design again.
+              if (!fast_ranker) {
+                throw Lhd_error{"usage", "synth.clock.audit requires the fast physical timer", "enable the fast timing engine"};
+              }
+              fb = evaluate(placed);
+              if (!fast_ranker->engine() || !fast_ranker->bound() || !fast_ranker->binding_current(*placed.graph)) {
+                throw Lhd_error{"internal", "clock audit has no current routed timing binding", route_dir.string()};
+              }
+              const auto audit = livehd::timing::fast::clock_audit_json(*fast_ranker, fb);
+              std::ofstream out(route_dir / "clock_audit.json");
+              out << audit << '\n';
+              out.close();
+              if (!out) {
+                throw Lhd_error{"io", "failed to write clock audit", route_dir.string()};
+              }
+            }
             livehd::diag::outcome("pass.route", "route-timing", "time")
                 .msg(
                     "post-route timing on {} extracted nets ({} kept the estimate): WNS {} ps, TNS {} ps; worst path {} pins, "
@@ -12614,11 +12652,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           } catch (const livehd::routing::Watchdog_error& e) {  // never a skipped step: the run fails
             throw Lhd_error{"internal", e.what(), "a livelock or a bug: see " + route_dir.string() + "; synth.route.watchdog_s"};
           } catch (const std::exception& e) {
+            if (clock_audit) {
+              throw Lhd_error{"internal", "clock audit requires completed route timing", e.what()};
+            }
             livehd::diag::warn("pass.route", "route-timing-skipped", "time").msg("post-route timing skipped: {}", e.what()).emit();
           }
           if (!route_watchdog_fired.empty()) {  // a post-route step caught it as a failed round: the run still fails
             throw Lhd_error{"internal", route_watchdog_fired, "a livelock or a bug: see " + route_dir.string() + "; synth.route.watchdog_s"};
           }
+        }
+        if (clock_audit && !legal_stop && !fs::is_regular_file(route_dir / "clock_audit.json")) {
+          throw Lhd_error{"usage", "clock audit requires routed timing", "enable the physical timer with a Liberty and clock constraints"};
         }
         delivered_route = {};  // what the routed timing did not take
         if (repaired_def) {
@@ -13719,6 +13763,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw *unroutable_stop;
   }
   livehd::placement::flow_trace::leave();
+  if (clock_audit) {
+    const auto path = route_dir / "clock_audit.json";
+    if (!fs::is_regular_file(path)) {
+      throw Lhd_error{"internal", "requested routed clock audit is missing", path.string()};
+    }
+    res.outputs.push_back(path.string());
+  }
   if (physical_cache && !restored_library) {
     Phase_timer phase(res, "physical_cache.store");
     try {

@@ -776,6 +776,16 @@ result — never a wrong verdict. A check that compares nothing is not a proof o
 anything: when neither top exposes anything to compare it is REFUTED-vacuous
 (exit 7), and so is a comparison under a contradictory assume set.
 
+While waiting for an isolated solver or a portfolio of solvers, the parent
+checks the watchdog's measured process tree against `lhd.ram_max_mb`.
+If the tree exceeds the limit, the dispatcher cancels and reaps outstanding
+workers. Incomplete frames cannot supply a verdict. The caller reports
+memory exhaustion for the cancelled work. A forked child ignores a sample
+inherited from its parent. This check complements the per-worker address
+space limits. The sampler runs about every 400 ms, so transient overshoot
+is possible. The limit is independent of other jobs unless host sharing
+is explicitly enabled.
+
 Two ways the hierarchy can quietly violate this, both guarded:
 
 - **An undischarged premise is not a proof.** A top proved with every child boxed

@@ -2491,30 +2491,30 @@ TEST(FastEngine, PropagatedPulseUsesDutyCycleAndBothInsertionEdges) {
   auto c = single_clock(100);
   c.clocks.front().propagated = true;
   c.clocks.front().high_ps = 30;
-  fast::Engine timer(*b.netlist,c);
+  fast::Engine timer(*b.netlist, c);
   timer.evaluate();
   for (size_t k = 0; k < 2; ++k) {
-    const auto check = timer.pulse_check(b.pin(ff,"CK"), k);
+    const auto check = timer.pulse_check(b.pin(ff, "CK"), k);
     ASSERT_TRUE(check.supported);
     EXPECT_FLOAT_EQ(check.width_ps[0], 30 + 2 * (k + 1));
     EXPECT_FLOAT_EQ(check.width_ps[1], 70 - 2 * (k + 1));
     EXPECT_EQ(check.minimum_ps[0], 33);
     EXPECT_EQ(check.minimum_ps[1], 55);
     EXPECT_EQ(check.width_ps[0] < *check.minimum_ps[0], k == 0);
-    const auto opposite = timer.pulse_check(b.pin(inverted,"CK"), k);
+    const auto opposite = timer.pulse_check(b.pin(inverted, "CK"), k);
     ASSERT_TRUE(opposite.supported);
-    EXPECT_NEAR(opposite.width_ps[0], 70 + 5 * (k+1), .01);
-    EXPECT_NEAR(opposite.width_ps[1], 30 - 5 * (k+1), .01);
-    EXPECT_FALSE(timer.pulse_check(b.pin(missing,"CLK"), k).supported);
+    EXPECT_NEAR(opposite.width_ps[0], 70 + 5 * (k + 1), .01);
+    EXPECT_NEAR(opposite.width_ps[1], 30 - 5 * (k + 1), .01);
+    EXPECT_FALSE(timer.pulse_check(b.pin(missing, "CLK"), k).supported);
   }
   c.clocks.front().high_ps = 99;
-  fast::Engine narrow(*b.netlist,c);
+  fast::Engine narrow(*b.netlist, c);
   narrow.evaluate();
-  EXPECT_LT(narrow.pulse_check(b.pin(ff,"CK"),0).width_ps[1],0);
+  EXPECT_LT(narrow.pulse_check(b.pin(ff, "CK"), 0).width_ps[1], 0);
   c.clocks.front().propagated = false;
-  fast::Engine ideal(*b.netlist,c);
+  fast::Engine ideal(*b.netlist, c);
   ideal.evaluate();
-  EXPECT_FALSE(ideal.pulse_check(b.pin(ff,"CK"),0).supported);
+  EXPECT_FALSE(ideal.pulse_check(b.pin(ff, "CK"), 0).supported);
 }
 
 TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
@@ -2553,6 +2553,11 @@ TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
   EXPECT_NEAR(timer.clock_edge(sink, 0, 0, true).arrival, insertion + 12, .001);
   EXPECT_NEAR(timer.required(en, 0, 0), 200 + insertion - 10, .001);
   EXPECT_NEAR(timer.hold_slack(en), -insertion - 4, .001);
+  const auto edges = timer.edge_slacks(en, 0);
+  EXPECT_TRUE(edges.setup_corner && edges.hold_corner);
+  EXPECT_EQ(std::min(edges.setup_ps[0], edges.setup_ps[1]), timer.endpoint_setup_slack(en));
+  EXPECT_EQ(std::min(edges.hold_ps[0], edges.hold_ps[1]), timer.hold_slack(en));
+  EXPECT_FALSE(std::isfinite(timer.edge_slacks(ck, 0).setup_ps[0]));
   const auto hold = timer.hold_check(en);
   EXPECT_EQ(hold.capture, ck);
   EXPECT_FALSE(hold.falling);

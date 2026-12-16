@@ -23,6 +23,8 @@ struct Bound_graph;
 struct Fanout_binding;
 // Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.
 std::string setup_summary_json(const Engine&, const Bound_graph&);
+// The propagated post-route binding after repair and the corresponding pin feedback.
+std::string clock_audit_json(const Physical_ranker&, const Feedback&);
 
 // One entry per synthesis invocation. Fanout repair, sizing, backward
 // trials and signoff may share immutable cells, never graph bindings or

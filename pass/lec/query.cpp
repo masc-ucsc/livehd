@@ -13203,10 +13203,8 @@ namespace {
 // (crash, memory-backstop / OOM kill, hard abort — never a normal verdict), and
 // `why` then decodes the wait status so the caller can say WHAT killed it
 // instead of a bare "no valid result".
-// `worker_killed` distinguishes the ONE cause the caller must not respond to by
-// retrying: the wall backstop below. Every other `died` cause (OOM, crash) is
-// worth splitting the ladder over; a query that ran out of TIME only runs out
-// again, twice, in two fresh workers.
+// `worker_killed` records work-budget exhaustion at admission. A
+// measured memory overrun has its own TIMEOUT-memory diagnostic.
 Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
                                    bool& died, std::string& why, bool& worker_killed) {
   died = false;
@@ -13284,38 +13282,21 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   lease.adopt(c);
   ::setpgid(c, c);
   ::close(p[1]);
-  // No wall backstop (owner rule 2026-12-02; the retired hard_timeout_mult).
-  // The worker is bounded by its deterministic work allowance (cvc5 rlimit-per,
-  // livehd::work_clock); one that hangs in work cvc5 does not count is caught by
-  // the process watchdog (formal.watchdog_s), which FAILS the run. The kill path
-  // below is kept only for hard_ms > 0, which nothing sets any more.
-  const long long hard_ms = 0;
-  bool killed = false;
+  // The clock limits work, not wall time. Wake periodically even when
+  // the worker is silent to enforce the sampled process-tree ceiling.
+  bool memory_exhausted = false;
   std::string blob;
   char buf[8192];
   while (true) {
-    // `!killed` is load-bearing, not a tidiness guard: the deadline stays expired
-    // forever after it fires, so re-entering this branch would kill() in a spin
-    // instead of draining. Once the signal is sent the loop drops to the blocking
-    // read below, which sees EOF as soon as the dead child's write end closes.
-    if (hard_ms > 0 && !killed) {
-      const long long left = hard_ms - now_ms(t0);
-      if (left <= 0) {
-        // Past the backstop and the child still holds the pipe open: kill it and
-        // drain whatever it managed to write (a partial blob fails to
-        // deserialize, which is the same `died` path a crash takes).
-        race_detail::kill_tree(c);
-        killed = true;
-        continue;
-      }
-      struct pollfd pfd{p[0], POLLIN, 0};
-      const int pr = ::poll(&pfd, 1, static_cast<int>(std::min<long long>(left, 1000)));
-      if (pr == 0) {
-        continue;  // nothing yet; re-check the deadline
-      }
-      if (pr < 0 && errno == EINTR) {
-        continue;
-      }
+    if (livehd::cost::process_tree_over_budget()) {
+      race_detail::kill_tree(c);
+      memory_exhausted = true;
+      break;
+    }
+    struct pollfd pfd{p[0], POLLIN, 0};
+    const int pr = ::poll(&pfd, 1, 100);
+    if (pr == 0 || (pr < 0 && errno == EINTR)) {
+      continue;
     }
     ssize_t n = ::read(p[0], buf, sizeof(buf));
     if (n > 0) {
@@ -13341,7 +13322,7 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   Query_result out;
   std::string_view payload;
   int64_t worker_spent = 0;
-  if (unframe_blob(blob, payload) && payload.size() >= sizeof worker_spent) {
+  if (!memory_exhausted && unframe_blob(blob, payload) && payload.size() >= sizeof worker_spent) {
     std::memcpy(&worker_spent, payload.data() + payload.size() - sizeof worker_spent, sizeof worker_spent);
     payload.remove_suffix(sizeof worker_spent);
     livehd::work_clock::charge(worker_spent);  // the worker's work counts against the caller's allowance
@@ -13350,18 +13331,8 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   }
   if (payload.empty() || !deserialize_result(payload, out)) {
     died = true;
-    if (killed && WIFSIGNALED(status)) {
-      worker_killed = true;
-      // WE sent that SIGKILL: the wall backstop, not a crash or an OOM. Say so
-      // exactly, and name the knob — this is the ONE overrun cvc5's tlimit-per
-      // cannot report itself, so a vague "worker died" here would read as a
-      // host problem and send the reader hunting for memory.
-      if (is_sampled(opts.effort)) {
-        why = std::format("work_budget exhausted (formal.work_budget={} units) while sampling (wall-clock limit)", opts.work_budget);
-      } else {
-        why = std::format("work_budget exhausted (formal.work_budget={} units) (shared wall deadline, {:.3f}s remaining at dispatch)", opts.work_budget,
-                          static_cast<double>(hard_ms) / 1000.0);
-      }
+    if (memory_exhausted) {
+      why = "out of memory: isolated solver process tree exceeded lhd.ram_max_mb";
     } else {
       // A lone worker inherits the whole memory budget (one sibling). An
       // out-of-memory death -- the RLIMIT_AS backstop, the OS OOM killer, a

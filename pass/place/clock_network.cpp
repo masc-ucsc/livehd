@@ -1905,6 +1905,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     }
   };
   Clock_gate_search gate_search;
+  gate_search.check_pulses = options.clock_gated_leaves && options.clock_balance;
   std::map<size_t, size_t> plan_index;
   struct Original_distributions {
     Clock_distribution parent, keep, drop;
@@ -3237,6 +3238,34 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     writer.Double(trial.saved_switched_ff);
     writer.Key("minimum_gating_slack_ps");
     writer.Double(trial.gating_slack_ps);
+    if (trial.pulses) {
+      const auto& pulse = *trial.pulses;
+      writer.Key("pulse_checks");
+      writer.StartObject();
+      writer.Key("checks");
+      writer.Uint64(pulse.checks);
+      writer.Key("unspecified_phases");
+      writer.Uint64(pulse.unspecified);
+      if (!pulse.missing.empty()) {
+        writer.Key("missing");
+        writer.String(pulse.missing.c_str());
+      }
+      if (!pulse.limiting.empty()) {
+        writer.Key("pin");
+        writer.String(pulse.limiting.c_str());
+        writer.Key("corner");
+        writer.String(pulse.corner.c_str());
+        writer.Key("phase");
+        writer.String(pulse.high ? "high" : "low");
+        writer.Key("width_ps");
+        writer.Double(pulse.width_ps);
+        writer.Key("minimum_ps");
+        writer.Double(pulse.minimum_ps);
+        writer.Key("slack_ps");
+        writer.Double(pulse.slack_ps);
+      }
+      writer.EndObject();
+    }
     writer.Key("normalized_cost_gain");
     writer.Double(trial.cost_gain);
     if (trial.score && std::isfinite(trial.score->setup) && std::isfinite(trial.score->hold)) {

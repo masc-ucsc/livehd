@@ -1099,6 +1099,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "(reset-role nets and asynchronous clear/preset pins) as one balanced tree per (reset root, clock domain), at most "
      "synth.fanout.reset_max loads per driver (0 inherits synth.fanout.max), timed and repaired as ordinary data. false: no pcrs (the legacy buffer tree, outside "
      "timing)"},
+    {"clock.audit", "false", Synth_set_option::Kind::boolean,
+     "write per-pin propagated clock, pulse width, setup and hold coverage after detailed routing to route/clock_audit.json"},
     {"clock.report", "false", Synth_set_option::Kind::boolean,
      "write the mapped hierarchy clock structure and RTL feedback to pcrs_clock_structure.json and include BSYN gate timing in the result"},
     {"clock.tree", "false", Synth_set_option::Kind::boolean, "build the physical PCRS clock for timing and repair, then rebuild it before final legalization"},

@@ -3395,7 +3395,36 @@ void Engine::forward_early(bool trace_origins) {
   }
 }
 
-Engine::Hold_path Engine::hold_path(size_t e) const {
+Engine::Edge_slacks Engine::edge_slacks(uint32_t pin, size_t corner) const {
+  Edge_slacks result{{inf, inf}, {inf, inf}};
+  if (corner >= corners_) {
+    return result;
+  }
+  result.setup_corner = (options_.setup_corners >> corner & 1u) != 0;
+  result.hold_corner = corner == hold_corner_ && report_.hold_computed;
+  const auto e = endpoint_of(pin);
+  if (e == no_endpoint) {
+    return result;
+  }
+  if (result.setup_corner) {
+    for (size_t g = 0; g < groups_; ++g) {
+      for (unsigned t = 0; t < 2; ++t) {
+        const auto at = index(pin, g * corners_ + corner, t);
+        if (arrival_[at] != -inf && required_[at] != inf) {
+          result.setup_ps[t] =
+              std::min(result.setup_ps[t], required_[at] - arrival_[at]);
+        }
+      }
+    }
+  }
+  if (result.hold_corner) {
+    hold_path(e, &result.hold_ps);
+  }
+  return result;
+}
+
+Engine::Hold_path Engine::hold_path(size_t e,
+                                    std::array<float, 2> *by_edge) const {
   Hold_path result;
   const auto &endpoint = endpoints_[e];
   const auto capture_clock =
@@ -3408,6 +3437,9 @@ Engine::Hold_path Engine::hold_path(size_t e) const {
   const size_t h = hold_corner_;
   const auto consider = [&](float slack, uint32_t launch, uint32_t capture,
                             float first, unsigned t, bool falling) {
+    if (by_edge) {
+      (*by_edge)[t] = std::min((*by_edge)[t], slack);
+    }
     if (slack < result.slack_ps) {
       result = {slack, launch == no_index ? no_index : launch / 2, capture,
                 first, t, falling};

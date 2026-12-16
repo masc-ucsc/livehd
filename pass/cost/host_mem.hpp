@@ -260,6 +260,9 @@ uint64_t refresh_memory_allowance();
 // Start the watchdog thread (idempotent; samples once synchronously first).
 // Called by lhd's main next to install_memory_backstop().
 void start_memory_watchdog();
+// True only in the process that took the sample. Forked workers must
+// never treat an inherited snapshot as a measurement of their own tree.
+[[nodiscard]] bool process_tree_over_budget();
 // Test hook: when non-zero, the lhd family is the strict descendants of
 // `root` instead of processes named lhd (a test's helper processes).
 void set_lhd_family_root_for_test(int root);

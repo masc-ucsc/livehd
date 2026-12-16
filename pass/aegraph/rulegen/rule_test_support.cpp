@@ -991,6 +991,7 @@ struct In {
   std::string name;
   uint32_t width;
   bool unsign;
+  std::optional<int> bit{};
 };
 
 struct Side {
@@ -1031,7 +1032,8 @@ std::unique_ptr<Side> build_side(const std::vector<In>& ins, const Pat& root, co
   const auto input = [&](const std::string& name) {
     for (const auto& i : ins) {
       if (i.name == name) {
-        return Built{g.get_input_pin(name), static_cast<int>(i.width) + (i.unsign ? 1 : 0)};
+        auto pin = i.bit ? gu::create_const(g, D(*i.bit)) : g.get_input_pin(name);
+        return Built{pin, static_cast<int>(i.width) + (i.unsign ? 1 : 0)};
       }
     }
     return Built{{}, -1};
@@ -1155,6 +1157,7 @@ Proof_result prove_instance(const Rule& rule, const Analyses& analyses, const Sk
     return {Proof_result::Kind::illegal, "guard"};
   }
   std::vector<In> ins;
+  std::optional<size_t> control;
   size_t idx = 0;
   const auto unsign = [&](size_t i) { return inst.sign_mode == 1 || (inst.sign_mode == 2 && i % 2 == 1); };
   for (const auto& v : sk.vars) {
@@ -1164,6 +1167,9 @@ Proof_result prove_instance(const Rule& rule, const Analyses& analyses, const Sk
       nw = narrow_width(v, it->second, rule, analyses, env, inst.width);
       if (nw == 0) {
         return {Proof_result::Kind::illegal, "no input width meets the analysis guard"};
+      }
+      if (nw == 1 && !control) {
+        control = idx;
       }
     }
     ins.push_back({"v_" + v, it != narrow.end() ? nw : inst.width, it != narrow.end() || unsign(idx)});
@@ -1192,27 +1198,46 @@ Proof_result prove_instance(const Rule& rule, const Analyses& analyses, const Sk
     return {Proof_result::Kind::illegal, "unsupported width bound"};
   }
   const int wide = std::max(l1->bits, r1->bits) + 2;
-  const auto lg = build_side(ins, rule.lhs, analyses, inst, env, rest_inputs, wide);
-  const auto rg = build_side(ins, rhs, analyses, inst, env, rest_inputs, wide);
+  const auto prove = [&]() -> Proof_result {
+    const auto lg = build_side(ins, rule.lhs, analyses, inst, env, rest_inputs, wide);
+    const auto rg = build_side(ins, rhs, analyses, inst, env, rest_inputs, wide);
 
-  if (livehd::debug::env<"LHD_AEG_PROVE_DEBUG">() != nullptr) {
-    std::printf("  [debug] instance %s\n  lhs:\n%s  rhs:\n%s", inst.text().c_str(), dump_graph(lg->g).c_str(), dump_graph(rg->g).c_str());
+    if (livehd::debug::env<"LHD_AEG_PROVE_DEBUG">() != nullptr) {
+      std::printf("  [debug] instance %s\n  lhs:\n%s  rhs:\n%s", inst.text().c_str(), dump_graph(lg->g).c_str(), dump_graph(rg->g).c_str());
+    }
+    livehd::lec::Lec_options options;
+    options.cones = "false";
+    options.work_budget = timeout_s;
+    options.min_work = 1;
+    livehd::lec::Query_result result;
+    try {
+      result = livehd::lec::prove_equal(lg->g.get(), rg->g.get(), options);
+    } catch (const std::exception& e) {
+      return {Proof_result::Kind::unsupported, std::string{"the encoder refused the instance: "} + e.what()};
+    }
+    switch (result.verdict) {
+      case livehd::lec::Verdict::Proven : return {Proof_result::Kind::proven, {}};
+      case livehd::lec::Verdict::Refuted: return {Proof_result::Kind::refuted, "counterexample: " + result.witness + "\n  " + result.detail};
+      default                           : return {result.unsupported ? Proof_result::Kind::unsupported : Proof_result::Kind::undecided, result.detail};
+    }
+  };
+
+  // Split a one-bit unsigned control before encoding a wide product. This
+  // lets the encoder see a constant mask before building either multiplier.
+  // Keep the original output bound and prove both values, including zero.
+  if (control && rule.lhs.kind == Pat::Kind::op && rule.lhs.op == Ntype_op::Mult) {
+    auto& input = ins[*control];
+    input.bit = 0;
+    auto low = prove();
+    input.bit = 1;
+    auto high = prove();
+    if (low.kind == Proof_result::Kind::refuted || high.kind == Proof_result::Kind::refuted) {
+      const bool zero = low.kind == Proof_result::Kind::refuted;
+      return {Proof_result::Kind::refuted, input.name + (zero ? "=0 " : "=1 ") + (zero ? low.detail : high.detail)};
+    }
+    return low.kind == Proof_result::Kind::proven ? high : low;
   }
-  livehd::lec::Lec_options options;
-  options.cones = "false";
-  options.work_budget = timeout_s;
-  options.min_work = 1;
-  livehd::lec::Query_result result;
-  try {
-    result = livehd::lec::prove_equal(lg->g.get(), rg->g.get(), options);
-  } catch (const std::exception& e) {
-    return {Proof_result::Kind::unsupported, std::string{"the encoder refused the instance: "} + e.what()};
-  }
-  switch (result.verdict) {
-    case livehd::lec::Verdict::Proven : return {Proof_result::Kind::proven, {}};
-    case livehd::lec::Verdict::Refuted: return {Proof_result::Kind::refuted, "counterexample: " + result.witness + "\n  " + result.detail};
-    default                           : return {result.unsupported ? Proof_result::Kind::unsupported : Proof_result::Kind::undecided, result.detail};
-  }
+  return prove();
 }
 
 }  // namespace

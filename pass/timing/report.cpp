@@ -504,6 +504,198 @@ std::string setup_summary_json(const Engine& engine, const Bound_graph& bound) {
   return buffer.GetString();
 }
 
+// Enumerate Liberty inputs, including those that never became timer endpoints.
+// A census of finite slacks alone silently loses a missing check.
+std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feedback) {
+  const auto& bound = *ranker.bound();
+  const auto& engine = *ranker.engine();
+  const auto& net = *bound.netlist;
+  const auto& report = engine.report();
+  rapidjson::StringBuffer buffer;
+  rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
+  const auto value = [&](const char* key, double number) {
+    w.Key(key);
+    if (std::isfinite(number)) {
+      w.Double(number);
+    } else {
+      w.Null();
+    }
+  };
+  const auto count = [&](const char* key, size_t n) {
+    w.Key(key);
+    w.Uint64(n);
+  };
+  w.StartObject();
+  count("schema_version", 1);
+  value("setup_wns_ps", report.wns_ps);
+  value("setup_tns_ps", report.tns_ps);
+  w.Key("hold_computed");
+  w.Bool(report.hold_computed);
+  w.Key("domains");
+  w.StartArray();
+  for (const auto& domain : report.clocks) {
+    w.StartObject();
+    w.Key("clock");
+    w.String(domain.name.c_str());
+    value("period_ps", domain.period_ps);
+    count("endpoints", domain.endpoints);
+    value("setup_wns_ps", domain.wns_ps);
+    value("setup_tns_ps", domain.tns_ps);
+    if (report.hold_computed) {
+      value("hold_wns_ps", domain.hold_wns_ps);
+      value("hold_tns_ps", domain.hold_tns_ps);
+    }
+    w.EndObject();
+  }
+  w.EndArray();
+  count("unclocked_flops", report.unclocked_flops);
+  count("unclocked_endpoints", report.unclocked_endpoints);
+  count("untimed_cells", net.untimed_cells());
+  count("unmapped_nodes", bound.unmapped_nodes);
+  count("opaque_cells", bound.opaque_cells);
+  count("unresolved_sinks", bound.unresolved_sinks);
+  count("undriven_sinks", bound.undriven_sinks);
+  count("multiple_driver_sinks", bound.multiple_driver_sinks);
+  count("slew_violations", report.slew_violations);
+  count("capacitance_violations", report.capacitance_violations);
+  count("fanout_violations", report.fanout_violations);
+  w.Key("unsupported_clock_phase");
+  w.Bool(report.unsupported_clock_phase);
+  w.Key("unchecked_clock_gate");
+  w.Bool(net.has_unchecked_clock_gate());
+  w.Key("unsupported");
+  w.StartArray();
+  for (const auto& item : ranker.unsupported()) {
+    w.String(item.c_str());
+  }
+  for (const auto& item : report.unsupported) {
+    w.String(item.c_str());
+  }
+  w.EndArray();
+  size_t missing_checks = 0, missing_pulses = 0, bad_pulses = 0, pulses = 0, unspecified = 0;
+  w.Key("pins");
+  w.StartArray();
+  for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+    const auto& type = net.types().type(net.type_of(cell));
+    if (!type.clock_gate && !type.sequential && !type.memory && !type.latch) {
+      continue;
+    }
+    const bool gate = type.clock_gate || net.gating_latch(cell);
+    for (uint32_t local = 0; local < type.pin_count; ++local) {
+      const auto pin = net.pin(cell, local);
+      const auto& port = net.pin_type(pin);
+      if (port.direction != Direction::input) {
+        continue;
+      }
+      const auto label = pin_label(bound, pin);
+      w.StartObject();
+      w.Key("pin");
+      w.String(label.c_str());
+      w.Key("cell");
+      w.String(type.name.c_str());
+      w.Key("gate");
+      w.Bool(gate);
+      w.Key("clock_pin");
+      w.Bool(port.clock);
+      if (const auto* row = feedback.find_label(label)) {
+        count("violations", row->violations);
+        if (row->load_ff) {
+          value("load_ff", *row->load_ff);
+        }
+        if (row->slew) {
+          value("slew_ps", *row->slew * feedback.time_unit_ps);
+        }
+      }
+      if (port.clock) {
+        const bool propagated = engine.propagated_clock_sink(pin);
+        w.Key("propagated");
+        w.Bool(propagated);
+        if (!propagated) {
+          ++missing_pulses;
+        } else {
+          w.Key("clock");
+          w.String(engine.clock_at(pin).name.c_str());
+          w.Key("corners");
+          w.StartArray();
+          for (size_t k = 0; k < engine.corners(); ++k) {
+            const auto check = engine.pulse_check(pin, k);
+            w.StartObject();
+            w.Key("name");
+            w.String(net.types().corner_name(k).c_str());
+            w.Key("supported");
+            w.Bool(check.supported);
+            missing_pulses += !check.supported;
+            for (unsigned t = 0; t < 2; ++t) {
+              const auto early = engine.clock_edge(pin, k, t, true);
+              const auto late = engine.clock_edge(pin, k, t, false);
+              w.Key(t ? "low" : "high");
+              w.StartObject();
+              value("early_ps", early.arrival);
+              value("late_ps", late.arrival);
+              value("early_slew_ps", early.slew);
+              value("late_slew_ps", late.slew);
+              if (check.supported) {
+                const auto width = check.width_ps[t];
+                value("width_ps", width);
+                if (auto minimum = check.minimum_ps[t]) {
+                  ++pulses;
+                  value("minimum_ps", *minimum);
+                  value("slack_ps", width - *minimum);
+                } else {
+                  ++unspecified;
+                }
+                bad_pulses += width <= 0 || width < check.minimum_ps[t].value_or(0);
+              }
+              w.EndObject();
+            }
+            w.EndObject();
+          }
+          w.EndArray();
+        }
+      } else {
+        const auto check = engine.gate_checks(pin);
+        const bool fixed = engine.case_fixed(pin);
+        w.Key("fixed");
+        w.Bool(fixed);
+        w.Key("complete");
+        w.Bool(check.complete);
+        missing_checks += !fixed && !check.complete;
+        count("setup_edges", check.setup_edges);
+        count("hold_edges", check.hold_edges);
+        value("setup_ps", engine.endpoint_setup_slack(pin));
+        value("hold_ps", engine.hold_slack(pin));
+        w.Key("corners");
+        w.StartArray();
+        for (size_t k = 0; k < engine.corners(); ++k) {
+          const auto edges = engine.edge_slacks(pin, k);
+          w.StartObject();
+          w.Key("name");
+          w.String(net.types().corner_name(k).c_str());
+          if (edges.setup_corner) {
+            value("setup_rise_ps", edges.setup_ps[0]);
+            value("setup_fall_ps", edges.setup_ps[1]);
+          }
+          if (edges.hold_corner) {
+            value("hold_rise_ps", edges.hold_ps[0]);
+            value("hold_fall_ps", edges.hold_ps[1]);
+          }
+          w.EndObject();
+        }
+        w.EndArray();
+      }
+      w.EndObject();
+    }
+  }
+  w.EndArray();
+  count("incomplete_inputs", missing_checks);
+  count("missing_pulse_checks", missing_pulses);
+  count("pulse_checks", pulses);
+  count("unspecified_phases", unspecified);
+  count("pulse_violations", bad_pulses);
+  w.EndObject();
+  return buffer.GetString();
+}
+
 Depth_score score_depth(Synth_timing& session, uint32_t limit, bool timed) {
   Depth_score score;
   const auto& engine = session.engine();

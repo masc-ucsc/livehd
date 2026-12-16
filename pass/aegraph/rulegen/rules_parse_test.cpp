@@ -376,3 +376,17 @@ TEST(RulegenProve, ProvesACorrectRuleAndRefutesAWrongOne) {
     }
   }
 }
+
+TEST(RulegenProve, MaskedProductChecksBothBooleanCofactors) {
+  const auto p = parse_text(R"(
+(simplify p_ignore_mask (Mult (And (Sext s 1) x) y) :when (bool01 s) => (Mult x y) :example (Mult (And (Sext $s 1) $x) $y))
+(simplify p_zero_mask (Mult (And (Sext s 1) x) y) :when (bool01 s) => 0 :example (Mult (And (Sext $s 1) $x) $y))
+)");
+  ASSERT_TRUE(p.diags.empty()) << p.diags.front();
+  ASSERT_EQ(p.file.rules.size(), 2u);
+  for (const auto& r : p.file.rules) {
+    const auto report = tst::prove_bv(r, p.analyses, false, 20.0);
+    const auto* witness = r.name == "p_ignore_mask" ? "v_s=0 counterexample" : "v_s=1 counterexample";
+    EXPECT_NE(report.refuted.find(witness), std::string::npos) << report.refuted << report.note;
+  }
+}

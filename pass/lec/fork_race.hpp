@@ -547,6 +547,17 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     }
   };
   while (remaining > 0 && out.winner < 0) {
+    // Address-space limits cannot bound allocations inside already
+    // reserved arenas. Stop the entire outstanding race on measured
+    // process-tree exhaustion, including parked and nested workers.
+    if (livehd::cost::process_tree_over_budget()) {
+      for (int i = 0; i < nmethods; ++i) {
+        if (!out.done[i]) {
+          out.death[i] = "out of memory: solver process tree exceeded lhd.ram_max_mb";
+        }
+      }
+      break;  // normal subtree cancellation and reaping below
+    }
     admit_all();
     rotate();
     if (!fork_ok) {
@@ -555,7 +566,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     // The 10 ms poll is only an admission re-check cadence while a method
     // waits for a slot; a child's EOF wakes the poll immediately.
     const bool waiting = next < nmethods || !parked.empty();
-    const int wait_ms = waiting ? 10 : -1;
+    const int wait_ms = waiting ? 10 : 100;  // recheck the memory sample even with no pipe traffic
     std::vector<struct pollfd> pfds;
     std::vector<int> map;
     for (int i = 0; i < nmethods; ++i) {

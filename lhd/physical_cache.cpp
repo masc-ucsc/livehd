@@ -39,6 +39,8 @@ std::string physical_file_digest(const fs::path& path) {
 
 namespace {
 using Inventory = std::map<std::string, std::string>;
+constexpr std::array kOptionalRouteArtifacts{"worst_path.txt",   "worst_path_timing.tsv", "rc_fallback.tsv",
+                                             "clock_audit.json", "post_size.json",        "post_hold.json"};
 constexpr std::array kPlaceArtifacts{"out.def",
                                      "route_timing.tsv",
                                      "metadata.json",
@@ -187,7 +189,7 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place, const f
     copy_tree(artifacts / "net", net);
     copy_tree(artifacts / "place", place);
     if (!route.empty()) {
-      for (const auto* optional : {"worst_path.txt", "worst_path_timing.tsv", "rc_fallback.tsv"}) {
+      for (const auto* optional : kOptionalRouteArtifacts) {
         if (!fs::exists(artifacts / "route" / optional)) {
           fs::remove(route / optional);
         }
@@ -260,12 +262,13 @@ void Physical_cache::publish(const fs::path& net, const fs::path& place, const f
   copy_tree(net, pending / "artifacts/net");
   if (!route.empty()) {
     fs::create_directories(pending / "artifacts/route");
-    for (const auto* file : {"routed.def", "feedback.tsv", "findings.tsv", "stats.json", "worst_path.txt", "worst_path_timing.tsv", "rc_fallback.tsv"}) {
-      const std::string_view name(file);
-      if ((name == "worst_path.txt" || name == "worst_path_timing.tsv" || name == "rc_fallback.tsv") && !fs::is_regular_file(route / file)) {
-        continue;
-      }
+    for (const auto* file : {"routed.def", "feedback.tsv", "findings.tsv", "stats.json"}) {
       fs::copy_file(route / file, pending / "artifacts/route" / file);
+    }
+    for (const auto* file : kOptionalRouteArtifacts) {
+      if (fs::is_regular_file(route / file)) {
+        fs::copy_file(route / file, pending / "artifacts/route" / file);
+      }
     }
   }
   for (const auto* name : kPlaceArtifacts) {

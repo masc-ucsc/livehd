@@ -75,6 +75,57 @@ class ForkRace : public testing::Test {
   }
 };
 
+TEST_F(ForkRace, InheritedSnapshotCannotRejectChildWork) {
+  livehd::cost::Host_usage usage;
+  usage.ok = true;
+  usage.mine = livehd::cost::host_budget_bytes();
+  usage.others = usage.mine;
+  (void)livehd::cost::apply_host_usage(usage);
+  EXPECT_FALSE(livehd::cost::process_tree_over_budget());
+  ++usage.mine;
+  (void)livehd::cost::apply_host_usage(usage);
+  EXPECT_TRUE(livehd::cost::process_tree_over_budget());
+  const auto pid = ::fork();
+  if (pid == 0) {
+    ::_exit(livehd::cost::process_tree_over_budget() ? 1 : 0);
+  }
+  (void)livehd::cost::apply_host_usage({});
+  ASSERT_GT(pid, 0);
+  int status = 0;
+  ASSERT_EQ(::waitpid(pid, &status, 0), pid);
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST_F(ForkRace, ParentStopsSilentWorkersOnMeasuredTreeExhaustion) {
+  auto run = [](int i) {
+    if (i == 1) {
+      ::sleep(4);
+    }
+    return 1 + i;
+  };
+  // The first result makes the parent see an over-budget sample while
+  // the second worker still owns a pipe. No real memory pressure needed.
+  auto trust = [](int i, const int&) {
+    if (i == 0) {
+      livehd::cost::Host_usage usage;
+      usage.ok = true;
+      usage.mine = livehd::cost::host_budget_bytes() + 1;
+      (void)livehd::cost::apply_host_usage(usage);
+    }
+    return i == 1;
+  };
+  auto race = fork_race<int>(2, run, ser, deser, trust);
+  (void)livehd::cost::apply_host_usage({});
+  ASSERT_TRUE(race.forked);
+  EXPECT_EQ(race.winner, -1);
+  EXPECT_TRUE(race.started[1]);
+  EXPECT_EQ(race.results[1], 0);
+  EXPECT_NE(race.death[1].find("out of memory"), std::string::npos);
+  EXPECT_NE(race.death[1].find("lhd.ram_max_mb"), std::string::npos);
+  expect_no_children();
+}
+
 TEST_F(ForkRace, OneSlotRunsQueuedMethodsWithoutDeadlock) {
   livehd::Job_manager::global().configure(1);
   auto race = fork_race<int>(3, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 2; }, 2000);
