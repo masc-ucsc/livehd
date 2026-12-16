@@ -79,90 +79,101 @@ def locations(path, fixed):
     return result
 
 
-free, report = run("--set", "synth.backsynth.replay=off")
-assert "fixed_flops" not in report
-seed = free / "keep"
-reference = locations(seed / "route/routed.def", False)
-assert locations(free / "parent/route/routed.def", False) != reference
-opts = ["--fixed-flops", seed, "--set", "synth.clock.tree.gate_copies=2"]
-cold = None
-for repeat in range(3):
-    folder, result = run(*opts)
-    assert result["selected"] == "buffered" and result["fixed_flops"]["count"] == 26
-    assert locations(folder / "fixed.def", True) == reference
-    assert result["settings"]["synth.backsynth.replay"] == "off"
-    trials = {t["mode"]: t for t in result["trials"]}
-    assert len(trials) == 8 and len(trials["parent"]["gate_members"]) == 2
-    assert len(trials["parent_copies"]["gate_members"]) == 3
-    assert trials["parent_copies"]["parent_bits"] == trials["parent"]["parent_bits"]
-    assert not trials["parent"]["reject"] and not trials["parent_copies"]["reject"]
-    assert trials["ungated"]["reject"] == ["setup"]
-    snapshot = []
-    for mode, t in trials.items():
-        assert t["proof"] == "proven-full" and t["physical_hit"] == bool(repeat), t
-        assert t["fixed_frame_sha256"] == result["fixed_flops"]["sha256"]
-        for name in ("placed.def", "route/routed.def"):
-            assert locations(folder / mode / name, True) == reference
-        rc = json.loads((folder / mode / "synth.json").read_text())["qor"]["place"]["route"]
-        delivered = (folder / mode / "route/routed.def").read_text()
-        assert rc["rc_extracted_nets"] == int(re.search(r"^NETS (\d+) ;", delivered, re.MULTILINE)[1])
-        if mode == "buffered":
-            assert "__pcrs_hold_" in delivered
-        snapshot.append((t["gate_members"], t["setup_ps"], t["hold_ps"], t["sha256"]["route/routed.def"]))
-    if repeat:
-        assert snapshot == cold
-    else:
-        cold = snapshot
-
-# Time only a complete extraction. A real loop cut in either the
-# incumbent or its replacement still blocks the comparison.
-driver = runpy.run_path("lhd/clock_fallback.py")
-bank = folder / "buffered"
-qor = json.loads((bank / "synth.json").read_text())["qor"]
-ref = {"mode": "buffered", "reject": []}
-arrivals = driver["audit_bank"](bank, qor, ref, True)
-for before, after, reason in ((1, 0, "reference_rc_loop_nets"), (0, 1, "rc_loop_nets")):
-    candidate = dict(ref, loop_nets=after, reject=[])
-    driver["qualify"](candidate, arrivals, dict(ref, loop_nets=before), arrivals, 0.2, 10)
-    assert candidate["reject"] == [reason]
-qor["place"]["route"]["rc_extracted_nets"] -= 1
-try:
-    driver["audit_bank"](bank, qor, {}, True)
-except ValueError as exc:
-    assert "incomplete routed RC coverage" in str(exc)
-else:
-    raise AssertionError("accepted stale extraction counts")
-
-# Omitting a sink from the seed audit must not qualify a partial placement.
-# Keep the published winner even though the trial itself proved equivalent.
 selected = root / "clock_fallback/selected"
-saved = selected.resolve()
-bad = root / "partial"
-(bad / "route").mkdir(parents=True)
-(bad / "route/routed.def").symlink_to(seed / "route/routed.def")
-audit = json.loads((seed / "route/clock_audit.json").read_text())
-audit["pins"] = [p for p in audit["pins"] if p["pin"] != "payload[0]:CLK"]
-(bad / "route/clock_audit.json").write_text(json.dumps(audit))
-_, result = run("--fixed-flops", bad, failure=True)
-assert result["selected"] is None and "changed fixed flop membership" in result["error"], result
-assert not result["trials"][0]["physical_hit"]
-assert selected.resolve() == saved
 
-# An acceptable predicted shift can exceed the routed bound. The
-# unpartitioned clock must remain available for this first copy too.
-source.write_text(source.read_text().replace("U26", "U16"))
-options.append("synth.clock.tree.gate_copies=2")
-original = sdc.read_text()
-small, _ = run("--set", "synth.backsynth.replay=off")
-options.remove("synth.clock.tree.skew_period_fraction=0.20")
-for period, winner in ((3.2, "buffered"), (3.4, "keep")):
-    sdc.write_text(original.replace("period 3 ", f"period {period} "))
-    folder, result = run("--fixed-flops", small / "parent")
-    trials = {t["mode"]: t for t in result["trials"]}
-    incumbent, candidate = trials["buffered"], trials["keep"]
-    assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2
-    assert incumbent["proof"] == candidate["proof"] == "proven-full"
-    assert not incumbent["reject"] and candidate["setup_ps"] > incumbent["setup_ps"]
-    assert 160 < candidate["shift_ps"] < 170
-    assert candidate["reject"] == (["arrival"] if winner == "buffered" else [])
-    assert result["selected"] == winner and selected.resolve() == folder / winner
+
+def check_placement():
+    free, report = run("--set", "synth.backsynth.replay=off")
+    assert "fixed_flops" not in report
+    seed = free / "keep"
+    reference = locations(seed / "route/routed.def", False)
+    assert locations(free / "parent/route/routed.def", False) != reference
+    opts = ["--fixed-flops", seed, "--set", "synth.clock.tree.gate_copies=2"]
+    cold = None
+    for repeat in range(3):
+        folder, result = run(*opts)
+        assert result["selected"] == "buffered" and result["fixed_flops"]["count"] == 26
+        assert locations(folder / "fixed.def", True) == reference
+        assert result["settings"]["synth.backsynth.replay"] == "off"
+        trials = {t["mode"]: t for t in result["trials"]}
+        assert len(trials) == 8 and len(trials["parent"]["gate_members"]) == 2
+        assert len(trials["parent_copies"]["gate_members"]) == 3
+        assert trials["parent_copies"]["parent_bits"] == trials["parent"]["parent_bits"]
+        assert not trials["parent"]["reject"] and not trials["parent_copies"]["reject"]
+        assert trials["ungated"]["reject"] == ["setup"]
+        snapshot = []
+        for mode, t in trials.items():
+            assert t["proof"] == "proven-full" and t["physical_hit"] == bool(repeat), t
+            assert t["fixed_frame_sha256"] == result["fixed_flops"]["sha256"]
+            for name in ("placed.def", "route/routed.def"):
+                assert locations(folder / mode / name, True) == reference
+            rc = json.loads((folder / mode / "synth.json").read_text())["qor"]["place"]["route"]
+            delivered = (folder / mode / "route/routed.def").read_text()
+            assert rc["rc_extracted_nets"] == int(re.search(r"^NETS (\d+) ;", delivered, re.MULTILINE)[1])
+            if mode == "buffered":
+                assert "__pcrs_hold_" in delivered
+            snapshot.append((t["gate_members"], t["setup_ps"], t["hold_ps"], t["sha256"]["route/routed.def"]))
+        if repeat:
+            assert snapshot == cold
+        else:
+            cold = snapshot
+
+    # Time only a complete extraction. A real loop cut in either the
+    # incumbent or its replacement still blocks the comparison.
+    driver = runpy.run_path("lhd/clock_fallback.py")
+    bank = folder / "buffered"
+    qor = json.loads((bank / "synth.json").read_text())["qor"]
+    ref = {"mode": "buffered", "reject": []}
+    arrivals = driver["audit_bank"](bank, qor, ref, True)
+    for before, after, reason in ((1, 0, "reference_rc_loop_nets"), (0, 1, "rc_loop_nets")):
+        candidate = dict(ref, loop_nets=after, reject=[])
+        driver["qualify"](candidate, arrivals, dict(ref, loop_nets=before), arrivals, 0.2, 10)
+        assert candidate["reject"] == [reason]
+    qor["place"]["route"]["rc_extracted_nets"] -= 1
+    try:
+        driver["audit_bank"](bank, qor, {}, True)
+    except ValueError as exc:
+        assert "incomplete routed RC coverage" in str(exc)
+    else:
+        raise AssertionError("accepted stale extraction counts")
+
+    # Omitting a sink from the seed audit must not qualify a partial placement.
+    # Keep the published winner even though the trial itself proved equivalent.
+    saved = selected.resolve()
+    bad = root / "partial"
+    (bad / "route").mkdir(parents=True)
+    (bad / "route/routed.def").symlink_to(seed / "route/routed.def")
+    audit = json.loads((seed / "route/clock_audit.json").read_text())
+    audit["pins"] = [p for p in audit["pins"] if p["pin"] != "payload[0]:CLK"]
+    (bad / "route/clock_audit.json").write_text(json.dumps(audit))
+    _, result = run("--fixed-flops", bad, failure=True)
+    assert result["selected"] is None and "changed fixed flop membership" in result["error"], result
+    assert not result["trials"][0]["physical_hit"]
+    assert selected.resolve() == saved
+
+
+def check_arrival():
+    # An acceptable predicted shift can exceed the routed bound. The
+    # unpartitioned clock must remain available for this first copy too.
+    source.write_text(source.read_text().replace("U26", "U16"))
+    options.append("synth.clock.tree.gate_copies=2")
+    original = sdc.read_text()
+    small, _ = run("--set", "synth.backsynth.replay=off")
+    options.remove("synth.clock.tree.skew_period_fraction=0.20")
+    for period, winner in ((3.2, "buffered"), (3.4, "keep")):
+        sdc.write_text(original.replace("period 3 ", f"period {period} "))
+        folder, result = run("--fixed-flops", small / "parent")
+        trials = {t["mode"]: t for t in result["trials"]}
+        incumbent, candidate = trials["buffered"], trials["keep"]
+        assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2
+        assert incumbent["proof"] == candidate["proof"] == "proven-full"
+        assert not incumbent["reject"] and candidate["setup_ps"] > incumbent["setup_ps"]
+        assert 160 < candidate["shift_ps"] < 170
+        assert candidate["reject"] == (["arrival"] if winner == "buffered" else [])
+        assert result["selected"] == winner and selected.resolve() == folder / winner
+
+
+if __name__ == "__main__":
+    checks = {"placement": check_placement, "arrival": check_arrival}
+    for case in sys.argv[1:] or checks:
+        checks[case]()

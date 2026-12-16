@@ -264,7 +264,7 @@ Use the fallback search for the independent-choice and mapped proofs.
 
 For a separate parent-clock trial, pass
 `--set 'synth.clock.parent_bits=payload[0],payload[3]'` to `lhd synth`.
-Select bits of one named unsigned positive-edge register in an unmapped
+Select bits of one named positive-edge register in an unmapped
 design with input clocks, a library ICG and one level of inference. In a
 hierarchy of named flop banks use the full occurrence name, for example
 `--set 'synth.clock.parent_bits=left.payload[0],left.payload[3]'`.

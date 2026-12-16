@@ -98,3 +98,14 @@ witness = compare("lanes", "bypass", 2, "refuted-cex", "bits")
 inputs = {(step, gate): value for step, gate, value in re.findall(r"s(\d+)\.__lhd_free_bypass_(\d+)=(\d)", witness)}
 assert any(value != inputs.get((step, "1"), value) for (step, gate), value in inputs.items() if gate == "0"), witness
 compare("dual", "off", 32, "proven-full", "bits")
+
+# The typed fill is wrapped in a signed cast. Each low bit remains
+# independent, but the higher output bits have to follow the sign bit.
+signed = (tests / "optional_clock_signed.prp").read_text().split("test top.", 1)[0]
+for width in (8, 73):
+    name = f"signed{width}"
+    compile_modes(name, signed.replace("S8", f"S{width}").replace("S13", f"S{width + 5}"))
+    compare(name, "off", 0, "proven-full", "bypass")
+    compare(name, "off", 1, "proven-full")
+    run(name + "_bits", "compile", root / (name + ".prp"), "--set", "compile.clock.optional_gates=bits", "--emit-dir", "lg:" + name + "bits")
+    compare(name, "off", width, "proven-full", "bits")

@@ -1489,8 +1489,9 @@ literal check stays deferred.</p>
 <p><code>compile.clock.optional_gates=bits</code> splits a translated unsigned
 word of up to 1,024 bits into independent optional gates. It uses the same
 <a href="../../graph/register_lanes.cpp">lane extraction and Q reassembly</a>
-as the synthesis state sweep, here retaining every lane. Signed and
-unsupported words keep one choice. Saved gates keep their grouping.
+as the synthesis state sweep, here retaining every lane. The initial trial
+kept signed words together. See the <a href="#signed-bits">signed extension</a>.
+Unsupported words keep one choice. Saved gates keep their grouping.
 The simulator and whole-design induction both see the new grouping.
 Two instances of two 8-bit words produced 32 random streams with exact
 checkpoint replay. The <a href="../../lhd/tests/optional_clock_proof.py">free
@@ -1615,7 +1616,7 @@ in the suite and 16.1 s on an uncached focused repeat. See
 <code>repros/2c-cgate/region_binding/fixed_runtime.log</code>.</p>
 
 <h3 id="ctrl-children">Generated XiangShan control children, 2026-12-16</h3>
-<p>Three further local <code>lhdsuite</code> commits install generated
+<p>Five further local <code>lhdsuite</code> commits install generated
 sources and matching manifest entries. Each comparison used full sequential
 proof with no trusted definitions. All source differences in this batch
 were typed fill replacements. Definition counts include reused children.</p>
@@ -1626,21 +1627,71 @@ were typed fill replacements. Definition counts include reused children.</p>
 <tr><td>6a57e45</td><td>18 control children</td><td>22</td><td>3,181</td><td>25 / 25</td></tr>
 <tr><td>7b22a07</td><td>LsqEnqCtrl</td><td>1</td><td>50</td><td>1 / 1</td></tr>
 <tr><td>890c34e</td><td>Three rename tables</td><td>3</td><td>309</td><td>6 / 6</td></tr>
+<tr><td>a954bc4</td><td>Dispatch</td><td>1</td><td>234</td><td>10 / 10</td></tr>
+<tr><td>b196fb9</td><td>Rename</td><td>1</td><td>120</td><td>24 / 24</td></tr>
 </tbody></table>
 <p>The automatic RTL proof of LsqEnqCtrl exhausted its 4 GiB allowance.
 Induction alone proved the same graphs in 65.64 s under that limit.
-Nine of 1,088 Backend files still contain older unknown literals.
+Seven of 1,088 Backend files still contain older unknown literals.
 Rob, RenameBuffer and dt_352x1 account for 98,849 of the remaining
-99,552 literals. See <code>repros/2c-cgate/fill/hoist/xs/</code>,
+99,198 literals. See <code>repros/2c-cgate/fill/hoist/xs/</code>,
 <code>ctrl3.review</code>, <code>ctrl4.log</code>, <code>ctrl5.review</code>
-and <code>census8.log</code>. The unsigned destination diagnostic for
+<code>ctrl2a.review</code>, <code>ctrl2b.review</code>
+and <code>census10.log</code>. The unsigned destination diagnostic for
 potentially negative signed literals still awaits the migration.</p>
 <p>Standalone RenameBuffer generation matched the corresponding file
 from Rob byte for byte. The previous Pyrope comparison matched all
 85,836 nodes structurally. RTL induction proved the SnapshotGenerator
 child but exhausted 6 GiB on RenameBuffer after 20.47 s. The generated
 file stays in scratch pending an independent proof. See
-<code>ctrl6/RenameBuffer/lec.log</code>.</p>
+<code>ctrl6/RenameBuffer/lec.log</code>. A monolithic retry stayed within
+the memory limit but ran out of solver work after 761 s. DecodeStage
+proved 12 of 14 definitions against RTL. DecodeUnitComp and its parent
+remain undecided. See <code>ctrl6mono.log</code> and <code>ctrl2.log</code>.</p>
+
+<h3 id="signed-bits">A, F and G — Signed payloads, 2026-12-16</h3>
+<p>The fill recognizer now checks the kept bit count on a signed cast.
+A shorter sign extension would couple the high bits. A partial unsigned
+fill would supply known zeros. Neither qualifies. The register splitter
+reconstructs signed Q for comparisons and wider readers after splitting
+the data and reset value into scalar lanes. The sparse state sweep keeps
+its earlier restriction.</p>
+<p>The <a href="../../lhd/tests/optional_clock_signed.prp">native simulation</a>
+checks a negative reset, a wider output, a comparison against zero, required
+holds and loads and exact replay with independent choices. Full induction
+against the original source passed for 8 and 73 bits with the guard
+bypassed, with one free choice and with a free choice per bit. Independent
+edits to reset, sign comparison, required hold and write all produced
+counterexamples.</p>
+<p>Two signed 12- or 16-bit banks with reset −11 ran through both clock
+construction orders at 3 ns. All 20 routed alternatives proved fully
+without trust and passed independent DEF verification. These are the
+16-bit results with early clocks, a 10 ps hold reserve and 210 ps arrival
+limit. Capacitance estimates use settled transitions over 64 cycles.</p>
+<table>
+<thead><tr><th>Trial</th><th>Setup / hold slack (ps)</th><th>Shift (ps)</th>
+<th>Area (µm²)</th><th>Active edges / 2,048</th><th>Estimated fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Keep</td><td>367.40 / 10.59</td><td>0</td><td>962.17</td><td>832</td><td>296.83</td></tr>
+<tr><td>Bypass one word</td><td>457.87 / 14.08</td><td>49.12</td><td>1,024.73</td><td>1,216</td><td>389.46</td></tr>
+<tr><td>Bypass eight bits</td><td>476.46 / 95.33</td><td>133.42</td><td>980.94</td><td>1,024</td><td>352.85</td></tr>
+<tr><td>Bypass both</td><td>1,657.03 / 10.92</td><td>45.38</td><td>1,052.26</td><td>1,600</td><td>451.26</td></tr>
+<tr><td>Ungated, selected</td><td>1,706.64 / 303.07</td><td>198.00</td><td>1,293.74</td><td>2,048</td><td>565.36</td></tr>
+</tbody></table>
+<p>Early clocks selected ungated for both widths. After global routing,
+both ungated designs exceeded the arrival limit and optional bypass won.
+Two warm repeats preserved each selection, driver map, timing and route.
+Inverting validity invalidated both proof and physical reuse for the
+eight-bit alternative. The early 16-bit search took 3.38 s wall and
+3.78 s CPU with 134 MiB peak child RSS, then 1.01 s on the second
+warm run. See <code>repros/2c-cgate/signed_choices/README.md</code>,
+<code>route1/data.csv</code>, <code>route1/cost.csv</code> and <code>flip1.log</code>.</p>
+<p>All 16 focused tests passed in fastbuild and optimized mode.
+The unsigned 16-bit split regression now uses a stricter 12 ps test
+reserve and a 10 ps difference between bank input delays. The original
+full bypass had 9.10 ps and 11.14 ps hold in the two builds, on opposite
+sides of the 10 ps default. The 12-bit preview retains the default.
+See <code>fast4.log</code> and <code>focused2.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

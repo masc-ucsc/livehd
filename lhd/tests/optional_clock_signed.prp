@@ -1,0 +1,18 @@
+pub mod top(advance:Bool, clk:Clock, d:S8, rst:Reset, valid:Bool) -> (negative:Bool@[], q:S13@[]) {
+  reg payload:S8:[clock_pin=clk, reset_pin=rst] = -11
+  if advance {
+    payload = if valid { d } else { 0b? }
+  }
+  q = payload
+  negative = payload < 0
+}
+test top.signed_choices {
+  mut dut = top
+  tick 64 {
+    dut.rst = clock == 0 or clock == 32
+    dut.advance = clock#[0..<3] != 4
+    dut.valid = clock#[0..<3] == 1 or clock#[0..<3] == 6
+    dut.d = if clock#[0] == 0 { -113 } else { 44 }
+    step
+  }
+}

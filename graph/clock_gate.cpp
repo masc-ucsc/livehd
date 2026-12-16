@@ -785,8 +785,22 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
     const auto width = gu::bits_of(q);
     // Compare the complete observed word. A short unsigned X run has
     // known zeros above it and a mixed pattern may carry required bits.
-    const auto fill = [width](const Pin& arm) {
-      if (!arm.is_const()) {
+    const auto fill = [width](Pin arm) {
+      // Signed assignments wrap the literal in Sext. A shorter signed
+      // value repeats its sign bit, so the high bits are not independent.
+      if (!arm.is_const() && !gu::is_graph_input_pin(arm) && gu::type_op_of(arm.get_master_node()) == Ntype_op::Sext) {
+        const auto sext = arm.get_master_node();
+        const auto count_pin = gu::drv_at(sext, 1);
+        if (count_pin.is_invalid() || !count_pin.is_const()) {
+          return false;
+        }
+        const auto& count = gu::const_of(count_pin);
+        if (count.has_unknowns() || !count.is_just_i64() || count.to_just_i64() < width) {
+          return false;
+        }
+        arm = gu::drv_at(sext, 0);
+      }
+      if (arm.is_invalid() || !arm.is_const()) {
         return false;
       }
       const auto& c = gu::const_of(arm);

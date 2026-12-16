@@ -44,11 +44,11 @@ zero-extended short unknown is insufficient permission to gate a word.
   grouping. To prove independent choices, compile the source with `split`
   and compare to the original with `formal.lec.free_bypass=true`. A proof
   that used one shared decision covers only that grouping.
-* `bits` separates independent choices inside a translated unsigned register
+* `bits` separates independent choices inside a translated signed or unsigned register
   of up to 1,024 bits. It slices D and the reset value, preserves the clock
-  and enable on every lane and reassembles Q for all readers. Each new gate
+  and enable on every lane and restores the sign of Q for all readers. Each new gate
   gets its own free input in LEC and its own stream in randomized simulation.
-  Signed words, unsupported initial values and wider registers keep a word
+  Unsupported initial values and wider registers keep a word
   decision (`reason=unsplit-word`). Imported optional gates stay coupled.
   Check the reported choice count before relying on a bit-level proof.
 

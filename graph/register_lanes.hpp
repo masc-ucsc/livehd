@@ -14,8 +14,8 @@ namespace livehd::graph_util {
 bool split_register_lanes(hhds::Graph& graph, const hhds::Node_class& node, int64_t hi, const std::function<bool(int64_t)>& keep,
                           std::vector<hhds::Pin_class>* pins);
 
-// Split a plain unsigned word without dropping any bits. Q readers see a
-// reassembled word. Returns the new one-bit Q pins, low bit first, or an
+// Split a plain word without dropping any bits. Q readers see the original
+// width and sign. Returns the new one-bit Q pins, low bit first, or an
 // empty vector without changing the graph if the split is unsupported.
 std::vector<hhds::Pin_class> split_register_bits(hhds::Graph& graph, const hhds::Node_class& node);
 

@@ -1883,6 +1883,7 @@ sh_test(
     srcs = ["optional_clock_bypass.py"],
     data = [
         "optional_clock_bypass.prp",
+        "optional_clock_signed.prp",
         "//lhd",
     ],
 )
@@ -1914,6 +1915,7 @@ sh_test(
     data = [
         "optional_clock_bypass.prp",
         "optional_clock_history.prp",
+        "optional_clock_signed.prp",
         "//lhd",
     ],
 )
@@ -1978,6 +1980,19 @@ sh_test(
     name = "clock_fixed_flops",
     size = "small",
     srcs = ["clock_fixed_flops.py"],
+    args = ["placement"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "clock_fixed_arrival",
+    size = "small",
+    srcs = ["clock_fixed_flops.py"],
+    args = ["arrival"],
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
@@ -1996,16 +2011,17 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "clock_split_words",
+[sh_test(
+    name = "clock_split_" + case,
     size = "small",
     srcs = ["clock_split_words.py"],
+    args = [case],
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-)
+) for case in ["words", "preview", "banks", "bits"]]
 
 sh_test(
     name = "clock_preview",

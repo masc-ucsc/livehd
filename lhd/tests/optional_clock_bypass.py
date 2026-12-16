@@ -172,3 +172,40 @@ for instance, output in zip(instances, outputs[:2]):
     assert mixed, output
 assert run("bits_replay", "--run-only", "--restart-cycle", "35", probes=probes, inputs=(split,)) == rows
 run("bits_mismatch", "--run-only", *mode, inputs=(split,), probes=outputs, error="cannot change the optional clock mode")
+
+# Q is observed before the edge. The scalar state probes see the new
+# value after it. Check both signed widening and a signed comparison.
+signed = ("lhd/tests/optional_clock_signed.prp",)
+outputs = ["dut.q", "dut.negative"]
+lanes = [f"dut.payload[{i}]" for i in range(8)]
+for strategy in ("keep", "bypass", "bits", "random"):
+    tag = "signed_" + strategy
+    randomized = strategy == "random"
+    options = bits + random_mode if randomized else ["--set", "compile.clock.optional_gates=" + strategy]
+    probes = outputs + lanes if strategy in ("bits", "random") else outputs
+    rows = run(tag, *options, probes=probes, inputs=signed)
+    before = -11
+    mixed = False
+    for i, row in enumerate(rows):
+        assert row["dut.q"] == before and row["dut.negative"] == int(before < 0), (tag, i, before, row)
+        d = -113 if i % 2 == 0 else 44
+        if i in (0, 32):
+            after = -11
+        elif i % 8 == 4:
+            after = before
+        elif i % 8 in (1, 6) or strategy == "bypass":
+            after = d
+        elif randomized:
+            after = sum(row[lane] << bit for bit, lane in enumerate(lanes))
+            if after & 128:
+                after -= 256
+            assert (before ^ after) & (d ^ after) == 0, row
+            mixed |= after not in (before, d)
+        else:
+            after = before
+        if strategy in ("bits", "random"):
+            assert sum(row[lane] << bit for bit, lane in enumerate(lanes)) == (after & 255), row
+        before = after
+    if randomized:
+        assert mixed
+        assert run(tag + "_replay", "--run-only", "--restart-cycle", "35", probes=probes, inputs=signed) == rows

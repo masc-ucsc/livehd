@@ -23,7 +23,7 @@ from a fresh copy. It factors eligible rising-edge registers on input
 clocks and lets the caller restore selected bits. A whole word stays
 intact when all its bits make the same choice. A mixed word uses the
 state sweep's register splitter, retains every lane and reconnects all
-readers to the assembled word. This path supports plain unsigned words
+readers to the assembled word. This path supports plain signed and unsigned words
 up to 1024 bits with known constant initial values or no initialization.
 Unsupported splits and budget refusals discard the private trial.
 Restoration reconnects the complete enable before returning each

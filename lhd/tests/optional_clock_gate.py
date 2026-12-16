@@ -127,7 +127,11 @@ for mode in ("keep", "split", "bypass", "off"):
         )
         records = decisions(label, "optional-clock-decision")
         if repeat:
-            assert not result["recipe"] and [(r["span"], r["message"]) for r in records] == cold
+            # Debug builds also validate the cached LNAST on a full hit.
+            cache = result["incremental"]["compile"]
+            assert cache["hits"] > 0 and cache["misses"] == 0, cache
+            assert result["recipe"] in ([], ["pass.lnastfmt"]), result["recipe"]
+            assert [(r["span"], r["message"]) for r in records] == cold
         else:
             cold = [(r["span"], r["message"]) for r in records]
         if mode == "off":

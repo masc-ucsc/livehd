@@ -3,6 +3,7 @@
 
 #include "attr_carry.hpp"
 #include "bus_name.hpp"
+#include "inline_sub.hpp"
 #include "node_util.hpp"
 
 namespace livehd::graph_util {
@@ -24,7 +25,8 @@ bool split_register_lanes(hhds::Graph& graph, const hhds::Node_class& node, int6
   }
   const auto observed = [&](int64_t bit) { return bit < hi && (!keep || keep(bit)); };
   auto q = node.create_driver_pin(0);
-  if (!is_unsign(q) && observed(width - 1)) {
+  const bool sign = !is_unsign(q) && observed(width - 1);
+  if (sign && keep) {
     return false;
   }
   for (auto name : {"pipe_min", "pipe_max"}) {
@@ -103,6 +105,12 @@ bool split_register_lanes(hhds::Graph& graph, const hhds::Node_class& node, int6
   }
   auto whole = concat.create_driver_pin(0);
   set_ubits(whole, static_cast<int32_t>(hi));
+  // The scalar flops and concat are unsigned. Restore the original Q
+  // interpretation for comparisons and readers wider than the word.
+  if (sign) {
+    whole = fit_to_port(graph, whole, static_cast<int>(width), true);
+    carry_color(node, whole.get_master_node());
+  }
   std::vector<hhds::Pin_class> readers;
   for (auto edge : q.out_edges()) {
     readers.push_back(edge.sink);
