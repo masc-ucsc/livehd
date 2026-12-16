@@ -2187,9 +2187,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "auto: realize the virtual buffers only on the stable global route (virtual_buffers.after_gr); a run without it "
      "(synth.route off, or --until before the gate) keeps them virtual, holds buffer repair, and reports timing estimated "
      "with the virtual-tree model (timing.json designs[0].virtual_buffers). true: also realize them after GP when there "
-     "is no global-route realization (the earlier flow). false: never (an error with after_gr). The fanout of the design's "
-     "primary inputs is a virtual tree too: a synthesis-only run has no later stage, so auto and true build it there; "
-     "false keeps it virtual and times it with the same model. Early realization also buffers derived clocks under clock.icg_fanout"},
+     "is no global-route realization (the earlier flow). false: never (an error with after_gr). A synthesis-only run has no "
+     "later stage: auto and true build the trees of data nets and primary inputs when its netlist is final; "
+     "false keeps them virtual and times them with the same model. Early realization also buffers derived clocks under clock.icg_fanout"},
     {"place.virtual_buffers.history", "false", Synth_set_option::Kind::boolean, "Reuse buffer counts, flop positions and routing shortages from this workdir."},
     {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
     {"clock.tree.after_gr", "false", Synth_set_option::Kind::boolean,
@@ -2346,7 +2346,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},
     {"backsynth.virtual_buffers", kDefaultBsynVirtualBuffers, Synth_set_option::Kind::boolean,
-     "default on for BSYN with fast timing and post-mapping trees. Charge estimated timing and area and defer data buffers to placement"},
+     "default on for BSYN with fast timing and post-mapping trees. Data buffers stay virtual through synthesis, charged in timing "
+     "and area, until placement builds them, or a synthesis-only run writes its netlist (place.virtual_buffers.realize)"},
     {"backsynth.generator", kDefaultBsynGenerator, Synth_set_option::Kind::file,
      "off|timing selects a critical automatic multiplier before window search. Defaults to timing for every constrained BSYN seed without a DEF"},
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},

@@ -6603,7 +6603,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         try {
           trees = livehd::tmap::bound_design_fanout(
               livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
-              {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees});
+              {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees && !trees_built});
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("design fanout: ") + error.what(), ""};
         }
@@ -6618,9 +6618,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           std::print(
               "synth[stats]: design fanout: {} over-limit nets ({} primary inputs, {} resets), data cap {}, reset cap {}, "
               "{} region entr(ies) buffered with {} buffer(s), {} "
-              "wiring cop(ies), {} bus bit(s) split; {} net(s) still over the cap\n",
+              "wiring cop(ies), {} bus bit(s) split; {} net(s) still over the cap{}\n",
               trees.nets, trees.inputs, trees.resets, design_fanout, reset_max ? reset_max : design_fanout, trees.entries, trees.buffers, trees.splits,
-              trees.bit_splits, trees.over);
+              trees.bit_splits, trees.over, virtual_data ? "; data nets are virtual trees here and not counted" : "");
         }
       }
       if (!size_design) {
@@ -6812,7 +6812,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         std::ostream discard(nullptr);
         const auto audit
             = livehd::tmap::audit_design_fanout(discard, *io->get_graph(), in, *design_cells("depth audit"), design_fanout,
-                                                {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees});
+                                                {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees && !trees_built});
         fanout_errors = audit.over;
       }
       add_memory_macros(lib, in);
@@ -7876,7 +7876,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const auto io = livehd::Hhds_graph_library::instance(net_dir).find_io(top);
       const auto audit
           = livehd::tmap::audit_design_fanout(out, *io->get_graph(), in, *cells, design_fanout,
-                                              {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees});
+                                              {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees && !trees_built});
       out.close();
       if (!out) {
         throw Lhd_error{"io", "cannot write " + path, "check workdir permissions"};

@@ -133,7 +133,7 @@ search alone selects the direct balanced seed.
 | Option | Meaning |
 | --- | --- |
 | `seed` | `native` keeps the ordinary USYN + native cover and its configured peephole pass. `usyn` imports USYN logic with peepholes off. `raw`, `balanced`, `clean`, `no_mux`, `no_resub` use the direct blast and select the amount of XAG cleanup. |
-| `virtual_buffers` | BSYN defers data trees to placement by default. Set `false` for the ordinary fanout flow. |
+| `virtual_buffers` | Data trees stay virtual through synthesis by default. Placement builds them, or the end of a synthesis-only run. Set `false` for the ordinary fanout flow. |
 | `generator` | BSYN defaults to `timing`, trying one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
@@ -228,11 +228,21 @@ splits dropped (`priced_out`).
 
 ## Virtual data trees
 
-With `--set synth.mapper=bsyn`, data connections stay intact in the emitted graph by default. The unplaced
+With `--set synth.mapper=bsyn`, synthesis keeps data connections intact and times each wide net as a tree. The unplaced
 run requires a Liberty buffer, fast STA, the usual post-mapping fanout
 policy and a cap of at least two. With placement, use the all-data
-virtual repeater model. For a synthesis-only export that must already
-contain physical trees, set `--set synth.backsynth.virtual_buffers=false`.
+virtual repeater model.
+
+A synthesis-only run builds the trees as its last step, so its netlist has no net
+over `synth.fanout.max`. Each tree follows the plan it was timed with: the buffer
+strength, the loads per stage and a stage that shields a weak driver. The loads of
+a net in one color are behind one cell of that color, so the driver sees one load
+per reading color. Slots left on a stage go to the most urgent loads. A net with
+more than 20% of the clock period of slack takes the fewest cells under the cap.
+`--stats` prints `synth.fanout.realized` with the cells built beside the estimate.
+Set `synth.place.virtual_buffers.realize=false` to write the netlist with virtual
+trees.
+
 Explicit mapper-built or synthesis-only realized trees take precedence over
 the implicit default.
 
@@ -263,7 +273,7 @@ the implicit default.
   the STA report for the complete timing model's tree count.
 * In `qor.bsyn.seed` and `selected`, `cell_area` includes `virtual_area`.
   The unplaced final STA report counts only emitted cells in `area` and
-  `cells`. Add `virtual_buffers.estimated_area` and
+  `cells`. With trees kept virtual, add `virtual_buffers.estimated_area` and
   `virtual_buffers.estimated_buffers` once for the projected totals.
   A placed report with `virtual_buffers.estimate=true` still has
   outstanding physical realization.

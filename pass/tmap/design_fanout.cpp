@@ -575,8 +575,17 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     };
     const auto has_body = [](const hhds::Node_class &node) {
       const auto child = node.get_subnode_graph();
-      return child && node.get_subnode_io() &&
-             child->body().nodes().begin() != child->body().nodes().end();
+      if (!child || !node.get_subnode_io()) {
+        return false;
+      }
+      if (child->body().nodes().begin() != child->body().nodes().end()) {
+        return true;
+      }
+      // No node inside, yet an input wired straight to an output.
+      return std::ranges::any_of(node.get_subnode_io()->get_input_pin_decls(), [&](const auto &d) {
+        const auto in = child->get_input_pin(d.name);
+        return !in.is_invalid() && in.out_edges().begin() != in.out_edges().end();
+      });
     };
     // Each net is walked twice: dry, to count the loads the walk follows
     // exactly (`seen_loads`, past the cells next to the driver) and the uses it

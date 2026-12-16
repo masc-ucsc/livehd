@@ -1,5 +1,5 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""An internal register drives 24 loads through deferred fanout stages."""
+"""An internal register drives 24 loads: virtual stages through synthesis, real ones in its netlist."""
 
 import json
 import os
@@ -32,21 +32,30 @@ def run(*args):
 work = root / "work"
 
 
-def synth(virtual=None, replay="off"):
+def synth(virtual=None, replay="off", realize=None):
     report = root / "r.json"
     run("synth", rtl, "--top", "fan", "--workdir", work, "--stats", "--result-json", report,
         "--emit", f"verilog:{root}/out.v", "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}",
         "--set", f"synth.sdc={sdc}", "--set", "synth.covers=false", "--set", "synth.fanout.audit=true",
         "--set", "synth.fanout.max=4",
         *(["--set", f"synth.backsynth.virtual_buffers={str(virtual).lower()}"] if virtual is not None else []),
+        *(["--set", f"synth.place.virtual_buffers.realize={str(realize).lower()}"] if realize is not None else []),
         "--set", f"synth.backsynth.replay={replay}")
     audit = json.loads((work / "synth/fanout.json").read_text())
-    qor = json.loads(report.read_text())["qor"]
+    result = json.loads(report.read_text())
+    qor = result["qor"]
     score = qor["bsyn"]["selected"]
     sta = qor["sta"]["designs"][0]
     assert score["fanout_over"] == 0 and score["timed_endpoints"] == 49, score
     wide = [n for n in audit["nets"] if n["role"] == "data" and n["loads"] > 4]
-    if virtual is not False:
+    built = [step for step in result["recipe"] if step.startswith("synth.fanout.realized ")]
+    assert len(built) == (virtual is not False and realize is not False), result["recipe"]
+    if built:
+        # The search timed virtual trees. The netlist, its audit and its timing have the cells.
+        assert score["virtual_trees"] > 0 and score["virtual_buffers"] > 0, score
+        assert not wide and audit["checked"]["over"] == 0 and "virtual_buffers" not in sta, (wide, audit["checked"])
+        assert not any(n["virtual"] for n in audit["nets"] if n["role"] == "data")
+    elif virtual is not False:
         assert any(n["kind"] == "register" and n["loads"] == 24 for n in wide), wide
         assert all(n["virtual"] and n["limit"] == 4 for n in wide), wide
         assert any(n["role"] == "data" and n["kind"] == "input" and n["loads"] == 1 and not n["virtual"]
@@ -64,14 +73,23 @@ def synth(virtual=None, replay="off"):
     return (root / "out.v").read_bytes(), score
 
 
+run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
+
+
+def prove(tag):
+    run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
+        "--top", "fan", "--set", "formal.effort=proof", "--workdir", root / tag, "--result-json", root / "lec.json")
+    lec = json.loads((root / "lec.json").read_text())["lec"]
+    assert lec["verdict"] == "proven-full" and not lec["bounded"], (tag, lec)
+
+
+kept = synth(realize=False)
+prove("virtual")
 cold = synth()
+prove("realized")
+assert cold[0] != kept[0] and cold[1] == kept[1]  # one search, two exports
 assert synth(True) == cold
 assert synth(True, "only") == cold
-run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
-run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
-    "--top", "fan", "--set", "formal.effort=proof", "--workdir", root / "proof", "--result-json", root / "lec.json")
-lec = json.loads((root / "lec.json").read_text())["lec"]
-assert lec["verdict"] == "proven-full" and not lec["bounded"], lec
 # Exercise both directions in one workdir. The caches must distinguish the two representations.
 assert synth(False)[0] != cold[0]
 assert synth() == cold

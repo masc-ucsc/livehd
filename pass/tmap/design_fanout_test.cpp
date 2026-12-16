@@ -456,6 +456,72 @@ TEST(DesignFanout, PrimaryInputTreesCanStayVirtual) {
   EXPECT_EQ(stats.buffers, 0u);
 }
 
+TEST(DesignFanout, RealizedVirtualTreesKeepTheCapInAndAcrossRegions) {
+  // Synthesis timed the wide net as a virtual tree. Each reading region then shows the driver one load, and no net
+  // of the result is over the cap, for a primary input as for a cell.
+  for (const bool driven : {true, false}) {
+    for (const float period : {1.f, 100000.f}) {  // failing: the planned tree; relaxed: the fewest cells
+      Design d;
+      d.inputs.sdc_text = std::format("create_clock -name v -period {}\nset_output_delay -clock v 0 [all_outputs]\n", period);
+      d.inputs.virtual_input_buffer = "BUFx1";
+      d.inputs.virtual_input_fanout = 4;
+      d.inputs.virtual_data_limits = [](const auto& bound, const auto&) { return std::vector<uint32_t>(bound.netlist->nets(), 4); };
+      const auto region = d.reader("reader", 7);
+      const auto top = d.top(region, 7, 6, driven);
+      EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4).buffers, 0u);  // stays virtual
+      const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, {.realize = true});
+      EXPECT_EQ(stats.nets, 1u);
+      EXPECT_EQ(stats.over, 0u);
+      EXPECT_GT(stats.estimated_buffers, 0u);
+      EXPECT_GT(stats.tree_area, 0);
+      size_t entries = 0;
+      for ([[maybe_unused]] const auto& edge : region->get_graph()->get_input_pin("a").out_edges()) {
+        ++entries;
+      }
+      EXPECT_EQ(entries, 1u);
+      EXPECT_LE(Design::widest(*top), 4u);
+      EXPECT_LE(Design::widest(*region->get_graph()), 4u);
+      d.inputs.virtual_data_limits = {};
+      std::ostringstream audit;
+      EXPECT_EQ(tmap::audit_design_fanout(audit, *top, d.inputs, d.cells, 4, {}).over, 0u);
+    }
+  }
+}
+
+TEST(DesignFanout, ANetThroughARegionOfOnlyWiresIsFollowed) {
+  // d -> wires -> six readers, and two readers beside it. The region in the middle holds no cell, so the binding has
+  // no context for it: its output still stands for six loads.
+  Design d;
+  auto wires = d.library.create_io("wires");
+  wires->add_input("a", 1);
+  wires->add_output("y", 2);
+  auto inside = wires->create_graph();
+  inside->get_input_pin("a").connect_sink(inside->get_output_pin("y"));
+  const auto region = d.reader("reader", 1);
+  const auto top = d.top(region, 1, 8);
+  hhds::Pin_class source;
+  std::vector<hhds::Pin_class> readers;
+  for (auto node : top->body().nodes()) {
+    if (node.get_name() == "d") {
+      source = node.get_driver_pin("y");
+    } else if (node.get_name().starts_with("r")) {
+      readers.push_back(node.get_sink_pin("a"));
+    }
+  }
+  auto through = gu::create_typed_node(*top, Ntype_op::Sub);
+  through.set_subnode(wires);
+  through.attr(hhds::attrs::name).set("wires");
+  source.connect_sink(through.create_sink_pin("a"));
+  auto out = through.create_driver_pin("y");
+  for (size_t i = 0; i < 6; ++i) {
+    readers[i].del_sink(source);
+    out.connect_sink(readers[i]);
+  }
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4).over, 0u);
+  std::ostringstream audit;
+  EXPECT_EQ(tmap::audit_design_fanout(audit, *top, d.inputs, d.cells, 4, {}).over, 0u);
+}
+
 TEST(DesignFanout, PrimaryInputSharesOneBudgetAcrossOccurrences) {
   for (int copies : {3, 4, 5, 9}) {
     Design d;
