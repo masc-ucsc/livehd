@@ -12,28 +12,42 @@
 <h1><strong class="item-id">2r-rcs</strong> Stage-specific RC extraction</h1>
 <p>Export the RC network known at each synthesis stage as SPEF for external timing and power analysis.
 Let callers query the path from a driver to a particular load while accounting for the other loads.</p>
-<h2 id="histograms">PicoRV32 on ASAP7 · error histograms</h2>
+<h2 id="transfer">Rocket and PicoRV32 on ASAP7 and Sky130 HD</h2>
+<p>The <a href="../../synth/bsyn/rcpred_rocket.md">color and extraction study</a>
+compares matched driver-to-sink resistances, whole-net capacitances and OpenSTA timing.
+On Rocket, separating color crossings helps most at two to four sinks.
+Fanout alone explains most of the improvement in mean R error. The default
+DR model misses a substantial share of the coupling reported by OpenRCX.</p>
+<h2 id="histograms">Error histograms</h2>
+<details><summary>Original PicoRV32 on ASAP7 load study</summary>
 <p>These histograms compare 12,066 identical nets against detailed routing. Synthesis here
 uses the final cells and connectivity with all coordinates withheld. The placement and
 global-route columns use that same connectivity. The 36 nets without routed wires are excluded.</p>
 <p><strong>464 nets</strong> reached twice the load predicted with fanout spread.
 Of these, 386 had just one sink. At four times the prediction, 115 of 116 had one sink.
 See the <a href="../../synth/bsyn/rcpred_picorv32.md">timing results, experiment and limitations</a>.</p>
+</details>
 <section id="rc-errors">
-<label>Measure <select id="measure">
+<label>Design <select id="design">
+<option>Rocket · ASAP7</option><option>PicoRV32 · ASAP7</option><option>Rocket · Sky130 HD</option><option>PicoRV32 · Sky130 HD</option>
+<option>PicoRV32 · original load study</option></select></label>
+<label id="class-label">Color <select id="relation"><option>All</option><option>Within</option><option>Crossing</option><option>Unknown</option></select></label>
+<label id="quantity-label">Measure <select id="quantity"><option>Path R per sink</option><option>Wire C per net</option></select></label>
+<label id="legacy-label" hidden>Measure <select id="measure">
 <option>Total load C · ratio</option><option>Wire C · ratio</option><option>Maximum path R · ratio</option>
 <option>Missing C · fF</option><option>Missing R · Ω</option></select></label>
 <label>Fanout <select id="fanout"><option>All nets</option><option>1</option><option>2–4</option><option>5–8</option><option>9–16</option></select></label>
 <p id="caption" aria-live="polite"></p>
 <div style="overflow:auto"><table><thead><tr><th>DR vs estimate</th><th>Synthesis</th><th>Synth + spread</th><th>Placement</th><th>Global route</th></tr></thead>
 <tbody id="counts"></tbody></table></div>
-<p>Each bar spans the fraction of selected nets in that bin. Orange marks low estimates,
+<p>Each bar shows the share of the selected samples in that bin. A net crosses colors when at least one sink is known to cross. Orange marks low estimates,
 blue marks high estimates. Bins include their lower boundary. Wire C includes each incident
 coupling once. Load adds nominal Liberty sink capacitance. R is the largest shortest-path
 resistance from the driver to any sink. Use the signed differences to check the scale
 of errors on short wires.</p>
 </section>
 <style>
+#rc-errors label[hidden] {display:none}
 #rc-errors label {display:inline-block; margin-right:1rem}
 #rc-errors select {background:var(--bg); color:var(--fg); border:1px solid var(--border); padding:.4rem; border-radius:.3rem; font:inherit}
 #rc-errors td {min-width:8rem; font-variant-numeric:tabular-nums; text-align:right}
@@ -68,18 +82,39 @@ const counts = [
     [[0,0,974,0,0,0,0],[6,121,843,4,0,0,0],[0,4,346,337,248,39,0],[0,37,398,316,167,51,5,0],[1,24,29,26,80,742,71,1]]
   ]
 ]
+// Frozen flat comparisons from compare_colors.py CSVs, in menu order.
+// Color group, fanout group, C/R, prediction stage, DR/prediction bin.
+const grouped = [
+  [[[[[4172,2060,1507,389,394,462,990],[4172,2060,1507,389,394,462,990],[360,890,2875,1264,1612,2160,813],[2865,1134,2090,782,993,1493,617]],[[201,1122,5635,1158,605,572,681],[201,1122,5635,1158,605,572,681],[3,180,297,252,590,1894,6758],[568,1272,1523,516,459,1030,4606]]],[[[395,1334,1346,303,369,491,441],[1546,1460,679,191,209,337,257],[9,174,2096,1049,875,459,17],[1621,1148,1178,276,249,197,10]],[[165,670,4965,1875,1723,1838,898],[346,1880,5577,1172,1217,1335,607],[0,128,461,412,1441,5657,4035],[351,1567,3218,1562,1714,2275,1447]]],[[[1,5,33,20,41,100,66],[37,61,71,24,22,40,11],[0,0,174,70,21,1,0],[16,95,147,7,1,0,0]],[[8,65,608,303,353,871,788],[119,744,553,213,392,731,244],[0,31,306,355,769,1242,293],[14,143,969,618,592,556,104]]],[[[0,0,19,5,48,215,273],[66,134,136,27,71,125,1],[0,0,408,147,5,0,0],[3,71,481,5,0,0,0]],[[18,181,595,325,698,2456,5126],[832,1091,1542,811,1391,2874,858],[0,60,1992,1754,3227,2007,359],[12,154,2899,2320,2615,1204,195]]]],[[[[212,78,39,17,20,45,152],[212,78,39,17,20,45,152],[48,97,256,75,55,26,6],[188,91,194,38,29,17,6]],[[23,101,191,33,36,61,118],[23,101,191,33,36,61,118],[0,32,33,57,76,152,213],[61,89,127,63,26,72,125]]],[[[30,117,195,48,65,129,562],[127,214,108,35,59,173,430],[1,28,682,286,115,34,0],[167,213,598,113,45,10,0]],[[20,55,398,128,217,415,595],[42,174,419,143,193,426,431],[3,125,296,185,323,537,359],[33,289,612,327,269,184,114]]],[[[0,4,34,22,36,191,378],[38,72,109,62,89,208,87],[0,0,487,166,12,0,0],[12,130,488,34,1,0,0]],[[7,28,155,122,325,1060,1165],[63,225,522,274,447,927,404],[0,52,745,402,803,754,106],[12,195,1274,606,470,289,16]]],[[[0,0,10,22,103,339,294],[125,235,173,59,63,95,18],[0,0,550,209,9,0,0],[1,103,656,8,0,0,0]],[[14,222,666,376,746,2976,5087],[1052,1176,1852,934,1614,2862,597],[0,72,1331,1487,3806,2902,489],[1,151,1990,2097,3653,1930,265]]]],[[[[108,66,22,24,95,251,235],[108,66,22,24,95,251,235],[0,10,483,117,57,76,58],[50,94,390,104,45,65,53]],[[0,20,456,61,52,107,105],[0,20,456,61,52,107,105],[2,72,83,95,110,249,190],[8,140,162,32,61,235,163]]],[[[0,8,34,17,32,79,261],[9,27,46,24,32,94,199],[0,1,305,89,34,2,0],[22,57,289,46,15,2,0]],[[3,11,124,101,93,262,462],[8,49,191,66,86,296,360],[17,235,374,112,101,142,75],[34,351,410,82,75,74,30]]],[[[0,12,178,61,60,27,39],[235,83,10,15,13,14,7],[2,341,34,0,0,0,0],[2,341,34,0,0,0,0]],[[31,223,678,355,639,967,386],[555,919,936,238,206,352,73],[0,44,129,88,49,386,2583],[1,57,177,60,17,385,2582]]],[[[0,0,0,1,2,10,3],[3,10,0,0,0,3,0],[0,0,13,3,0,0,0],[0,1,15,0,0,0,0]],[[0,6,20,11,14,104,241],[29,28,60,33,47,82,117],[0,32,166,30,98,64,6],[0,46,166,51,95,33,5]]]]],
+  [[[[[2480,1265,1090,238,272,388,562],[2480,1265,1090,238,272,388,562],[1766,718,1153,460,648,1063,487],[148,397,1604,813,1079,1579,675]],[[135,539,3521,874,412,485,329],[135,539,3521,874,412,485,329],[304,796,1021,418,284,478,2994],[0,52,147,159,416,1088,4433]]],[[[388,858,820,166,150,180,162],[1136,896,338,69,77,102,106],[1044,561,622,210,178,106,3],[4,98,1093,672,619,234,4]],[[154,300,3155,1124,942,708,315],[254,1151,3388,681,559,452,213],[249,777,1583,803,883,1308,1095],[0,32,162,162,483,2936,2923]]],[[[0,5,15,13,15,30,20],[19,28,24,4,12,9,2],[8,39,49,1,1,0,0],[0,0,53,32,12,1,0]],[[5,28,212,92,132,315,196],[56,226,213,94,136,193,62],[1,48,289,192,223,184,43],[0,2,105,75,217,430,151]]],[[[0,0,4,4,19,149,198],[23,106,63,30,109,43,0],[0,52,321,1,0,0,0],[0,0,287,83,4,0,0]],[[12,130,382,202,446,1654,3436],[589,710,1061,534,895,2002,471],[1,33,1791,1944,1658,684,151],[0,6,1146,1727,2006,1119,258]]]],[[[[280,76,59,20,30,25,175],[280,76,59,20,30,25,175],[154,87,216,56,54,66,32],[18,58,254,105,87,101,42]],[[66,78,238,46,46,52,139],[66,78,238,46,46,52,139],[49,100,123,60,18,66,249],[0,30,69,41,48,127,350]]],[[[17,43,59,23,32,67,148],[74,63,45,20,21,60,106],[64,94,196,24,4,7,0],[1,6,235,93,40,14,0]],[[11,30,169,79,120,263,212],[20,112,209,68,100,218,157],[21,89,268,176,157,127,46],[0,24,107,89,194,301,169]]],[[[0,10,44,28,19,55,69],[58,41,27,18,21,41,19],[24,74,123,4,0,0,0],[0,0,150,66,9,0,0]],[[6,26,91,71,174,387,312],[41,119,271,132,137,230,137],[11,80,306,217,249,194,10],[0,28,168,90,234,455,92]]],[[[0,0,12,14,39,279,209],[61,189,155,47,53,47,1],[4,54,492,3,0,0,0],[0,0,365,184,4,0,0]],[[15,164,483,268,554,2216,4129],[753,894,1317,793,1289,2354,429],[0,87,1961,1731,2490,1384,176],[0,37,1508,1280,2724,1932,348]]]],[[[[133,47,26,4,33,22,17],[133,47,26,4,33,22,17],[79,19,71,17,36,36,24],[1,13,96,34,44,59,35]],[[0,23,200,22,10,24,3],[0,23,200,22,10,24,3],[16,43,36,9,17,32,129],[0,1,0,9,30,43,199]]],[[[0,3,6,2,6,8,93],[3,7,5,4,3,29,67],[6,15,82,11,3,1,0],[0,1,80,24,10,3,0]],[[4,1,22,44,21,68,100],[4,5,66,15,21,97,52],[1,81,88,25,25,40,0],[0,51,73,21,22,65,28]]],[[[0,9,116,63,34,34,40],[170,62,20,5,19,19,1],[4,245,47,0,0,0,0],[0,224,51,20,1,0,0]],[[30,155,488,240,503,716,153],[401,631,716,179,168,168,22],[1,33,130,63,81,377,1600],[0,2,80,33,60,487,1623]]],[[[0,0,2,3,9,23,10],[7,17,15,6,1,1,0],[2,15,30,0,0,0,0],[0,0,34,13,0,0,0]],[[0,16,68,50,80,202,173],[61,133,133,66,74,117,5],[2,28,178,130,136,109,6],[0,4,69,85,172,230,29]]]]],
+  [[[[[1517,1713,2095,778,1029,1270,1248],[1517,1713,2095,778,1029,1270,1248],[435,1276,3423,1361,1496,1443,216],[2914,1603,2423,771,859,926,154]],[[1,872,3934,2561,1177,837,268],[1,872,3934,2561,1177,837,268],[85,142,154,227,423,1758,6861],[149,630,1719,1012,1049,855,4236]]],[[[63,362,997,571,671,814,617],[351,1150,1114,285,335,516,344],[9,201,2087,938,646,210,4],[931,1337,1386,220,150,69,2]],[[0,311,2573,2512,2918,2075,389],[0,504,4149,2246,2167,1447,265],[50,167,287,380,904,3824,5166],[79,419,2013,1646,2306,2702,1613]]],[[[0,0,8,14,31,96,158],[4,49,73,18,39,77,47],[0,5,236,55,10,1,0],[13,80,208,6,0,0,0]],[[0,26,357,422,507,992,618],[9,197,869,315,462,776,294],[31,138,396,397,537,974,449],[47,195,809,647,596,529,99]]],[[[0,0,0,1,4,165,405],[2,84,166,107,126,89,1],[0,0,409,140,20,6,0],[0,25,549,1,0,0,0]],[[0,35,614,478,949,3773,3552],[235,1096,1770,1007,1758,3093,442],[65,690,2050,1735,2528,1827,506],[89,859,2624,2101,2187,1251,290]]]],[[[[137,128,107,51,47,74,235],[137,128,107,51,47,74,235],[76,123,327,97,78,69,9],[268,132,255,51,29,37,7]],[[0,106,246,118,87,125,97],[0,106,246,118,87,125,97],[11,33,55,59,65,142,414],[26,95,217,100,74,52,215]]],[[[4,26,62,37,72,198,465],[25,68,110,59,74,184,344],[1,27,570,183,71,12,0],[89,188,495,66,20,6,0]],[[0,19,189,206,343,553,260],[0,40,301,233,322,479,195],[55,130,181,159,245,435,365],[71,172,442,293,281,227,84]]],[[[0,1,2,6,29,86,531],[2,35,53,29,80,273,183],[0,2,499,136,16,2,0],[2,65,573,13,2,0,0]],[[0,12,100,177,447,1200,987],[4,63,490,310,518,1106,432],[53,417,717,451,504,645,136],[95,561,1036,526,415,268,22]]],[[[0,0,2,0,18,200,351],[18,85,191,49,81,133,14],[0,0,401,146,24,0,0],[1,41,518,10,1,0,0]],[[0,32,511,385,746,2926,2825],[238,906,1452,774,1282,2207,566],[17,260,1242,1231,2096,2136,443],[22,368,1768,1521,1951,1557,238]]]],[[[[50,40,167,47,71,131,382],[50,40,167,47,71,131,382],[10,35,350,145,92,178,78],[84,101,347,65,55,159,77]],[[0,272,172,90,88,153,113],[0,272,172,90,88,153,113],[69,51,138,80,63,83,404],[82,117,234,51,36,28,340]]],[[[0,1,16,10,25,68,281],[2,16,29,17,27,92,218],[0,10,295,68,22,5,1],[12,58,293,32,2,3,1]],[[0,16,118,88,143,351,302],[0,27,165,93,156,324,253],[168,144,246,109,93,127,131],[189,175,335,102,80,64,73]]],[[[0,0,14,31,90,157,105],[33,136,98,31,45,41,13],[0,152,240,5,0,0,0],[0,155,242,0,0,0,0]],[[0,35,579,399,719,1194,393],[49,680,1084,424,453,484,145],[24,78,181,64,24,9,2939],[32,119,189,26,12,8,2933]]],[[[0,0,0,0,1,17,14],[1,8,13,4,3,3,0],[0,0,15,11,6,0,0],[0,5,21,6,0,0,0]],[[0,3,23,21,36,189,306],[17,42,81,50,84,180,124],[3,32,120,54,179,167,23],[4,59,139,53,190,119,14]]]]],
+  [[[[[726,1171,1680,660,984,1319,784],[726,1171,1680,660,984,1319,784],[505,1257,2875,978,968,706,35],[2616,1523,1723,491,519,430,22]],[[0,384,2744,2402,1161,568,65],[0,384,2744,2402,1161,568,65],[19,58,64,130,398,1948,4707],[48,462,1393,905,1064,833,2619]]],[[[11,71,511,360,481,448,222],[96,641,710,186,164,202,105],[9,95,1038,546,356,60,0],[451,794,696,95,55,13,0]],[[0,146,1268,1478,1778,1289,151],[1,242,2320,1337,1340,790,80],[23,82,116,139,476,2585,2689],[33,199,1119,889,1421,1735,714]]],[[[0,0,2,2,7,57,33],[1,9,33,15,22,15,6],[0,0,69,24,8,0,0],[1,31,67,2,0,0,0]],[[0,9,82,114,176,386,72],[4,42,227,125,192,228,21],[3,39,42,62,198,370,125],[12,45,142,164,248,187,41]]],[[[0,0,0,0,2,158,293],[1,65,174,46,71,90,6],[0,0,319,115,15,4,0],[0,20,428,5,0,0,0]],[[0,31,573,395,770,2917,2884],[240,948,1418,753,1353,2507,351],[96,573,1656,1273,2001,1475,496],[113,645,2045,1555,1857,1059,296]]]],[[[[100,71,112,52,51,86,180],[100,71,112,52,51,86,180],[84,103,291,106,44,20,4],[221,125,214,53,20,15,4]],[[0,80,170,146,89,99,68],[0,80,170,146,89,99,68],[13,44,26,46,49,184,290],[22,81,166,73,76,54,180]]],[[[1,9,39,36,56,104,153],[12,45,100,36,35,46,124],[0,8,269,87,27,7,0],[53,110,207,20,6,2,0]],[[0,16,102,161,213,330,86],[0,20,227,138,219,242,62],[14,77,76,55,139,337,210],[25,98,224,151,182,178,50]]],[[[0,1,6,14,36,71,104],[7,43,46,23,23,58,32],[0,1,181,44,6,0,0],[7,76,148,1,0,0,0]],[[0,8,75,117,234,505,233],[4,39,269,167,252,353,88],[38,110,136,102,234,439,113],[50,131,321,225,209,209,27]]],[[[0,0,0,1,9,182,282],[9,82,186,73,63,61,0],[0,0,328,142,4,0,0],[0,16,454,4,0,0,0]],[[0,27,424,345,669,2752,2364],[201,790,1289,680,1331,2047,243],[38,389,1136,1128,1801,1689,400],[58,427,1576,1328,1701,1252,239]]]],[[[[47,70,40,15,4,17,43],[47,70,40,15,4,17,43],[10,36,83,29,47,29,2],[76,31,59,13,35,21,1]],[[0,56,85,35,20,11,29],[0,56,85,35,20,11,29],[0,2,19,10,8,33,164],[1,17,52,30,26,13,97]]],[[[0,0,1,2,7,21,93],[0,1,10,4,7,39,63],[0,2,87,33,2,0,0],[1,16,96,9,2,0,0]],[[0,3,23,71,68,93,24],[0,4,73,53,62,75,15],[19,37,40,40,27,67,52],[31,36,83,28,44,38,22]]],[[[0,0,28,29,70,107,69],[39,105,72,19,30,22,16],[0,117,171,12,3,0,0],[2,135,166,0,0,0,0]],[[0,29,401,363,572,774,107],[40,521,836,290,308,215,36],[13,32,77,40,29,142,1913],[13,55,110,56,58,76,1878]]],[[[0,0,0,0,4,11,19],[2,8,6,6,10,2,0],[0,0,25,9,0,0,0],[0,7,27,0,0,0,0]],[[0,2,33,35,59,195,88],[15,49,92,45,84,125,2],[1,14,59,57,114,126,41],[2,23,118,68,104,87,10]]]]]
+]
+const designMenu = document.getElementById('design')
+const relation = document.getElementById('relation')
+const quantity = document.getElementById('quantity')
 const measure = document.getElementById('measure')
 const fanout = document.getElementById('fanout')
 function draw() {
-  const m = measure.selectedIndex
+  const legacy = designMenu.selectedIndex === grouped.length
+  document.getElementById('legacy-label').hidden = !legacy
+  document.getElementById('class-label').hidden = legacy
+  document.getElementById('quantity-label').hidden = legacy
+  fanout.options[4].textContent = legacy ? '9–16' : '9+'
+  const m = legacy ? measure.selectedIndex : quantity.selectedIndex === 0 ? 2 : 1
   const group = fanout.selectedIndex
   const cuts = m === 3 ? [-2,-1,-.25,.25,1,2,5] : m === 4 ? [-500,-100,-25,25,100,500,1000] : [.5,.8,1.25,1.5,2,4]
-  const columns = counts.map(stage => stage.filter((_,g) => !group || g+1 === group)
+  const columns = legacy ? counts.map(stage => stage.filter((_,g) => !group || g+1 === group)
     .map(g => g[m]).reduce((a,b) => a.map((n,i) => n+b[i])))
+    : grouped[designMenu.selectedIndex]
+        .filter((_,i) => !relation.selectedIndex || i+1 === relation.selectedIndex)
+        .flatMap(groups => groups.filter((_,g) => !group || g+1 === group))
+        .map(bucket => bucket[m-1])
+        .reduce((a,b) => a.map((stage,j) => stage.map((n,i) => n+b[j][i])))
   const total = columns[0].reduce((a,b) => a+b)
   const title = m < 3 ? 'DR divided by prediction. Above 1× means the prediction was low.'
                       : 'DR minus prediction. Positive values mean the prediction was low.'
-  document.getElementById('caption').textContent = total.toLocaleString('en-US')+' nets. '+title
+  document.getElementById('caption').textContent = total.toLocaleString('en-US')+(!legacy && m === 2 ? ' sink paths. ' : ' nets. ')+title
   const center = m < 3 ? 2 : 3
   const rows = []
   for (let i=0; i<=cuts.length; ++i) {
@@ -88,21 +123,22 @@ function draw() {
     let row = '<tr style="--ink:'+color+'"><th scope="row">'+label+'</th>'
     for (const column of columns) {
       const count = column[i]
-      const pct = 100*count/total
+      const pct = total ? 100*count/total : 0
       row += '<td>'+count.toLocaleString('en-US')+' <small>'+pct.toFixed(2)+'%</small><i style="width:'+pct+'%"></i></td>'
     }
     rows.push(row+'</tr>')
   }
   document.getElementById('counts').innerHTML = rows.join('')
 }
-measure.onchange = fanout.onchange = draw
+designMenu.onchange = quantity.onchange = relation.onchange = measure.onchange = fanout.onchange = draw
 draw()
 </script>
 <h2>Depends on</h2>
 <p>None.</p>
 <h2>Subtasks — pending</h2>
-<p>Compare against a calibrated extraction deck for each process. The initial coupling model covers parallel
-neighbors one track apart on the same layer. Cross-layer fringe capacitance remains unmodeled.</p>
+<p>Calibrate coupling separately from ground capacitance. The initial coupling model covers parallel
+neighbors one track apart on the same layer. Test more distant neighbors, via enclosures and cross-layer
+fringe capacitance against the ASAP7 and Sky130 HD decks.</p>
 <h2>Subtasks — landed</h2>
 <ul class="subtasks">
 <li><strong>A — Prediction and queries.</strong><ul><li><code>Wire_fit::predict</code> takes endpoint coordinates,
@@ -116,6 +152,9 @@ vias and explicit coupling capacitors. Timing uses the latest network, including
 <li><strong>D — Export and verification.</strong><ul><li>OpenSTA in OpenROAD read the Sky130 synthesis SPEF against
 mapped Verilog with complete annotation. The physical files matched the corresponding DEFs with no partial
 annotations. Only four unused complementary tie outputs had no network.</li></ul></li>
+<li><strong>E — External comparisons.</strong> The <a href="../../synth/bsyn/rcpred_rocket.md#independent-detailed-extraction">extraction study</a>
+compares routed nets against OpenRCX on both processes and checks two-terminal Sky130 HD resistance against RustRCX.
+It also records route coverage and timing at 61% and 70% requested utilization on HighTide ASAP7.</li>
 </ul>
 <p>See the <a href="../../pass/place/README.md">flow instructions</a> and
 <a href="../../synth/bsyn/rcpred.md">predictor equations</a>.</p>

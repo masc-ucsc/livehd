@@ -1,0 +1,211 @@
+# How much does color tell us about routing error?
+
+[Explore the histograms by design, process, fanout and color](../../todo/livehd/2r-rcs.html#histograms).
+
+Rocket confirms the resistance shortfall on both technologies. The most useful
+distinction is fanout. At two to four sinks, crossing a color boundary is a
+second useful signal. At one sink, the median barely changes but the worst
+errors are much larger across boundaries.
+
+## Matched physical designs
+
+The table gives worst setup slack in ps from OpenSTA in OpenROAD with ideal
+clocks. Positive values mean the worst path has slack. The first two columns
+run the synthesis model on the final flat mapped graph with sizing disabled.
+This keeps the cells and physical buffers in the comparison. A normal
+synthesis run has not seen those edits. Place and GR use the placement DEF,
+and DR and OpenRCX use the same routed DEF. See the
+[original PicoRV32 study](rcpred_picorv32.md) for the actual synthesis handoff.
+
+| Design | Synthesis estimate | With spread | Place | GR | DR | OpenRCX |
+|---|---:|---:|---:|---:|---:|---:|
+| PicoRV32 ASAP7 | −76.25 | −107.80 | −104.08 | −123.81 | −116.87 | −137.87 |
+| Rocket ASAP7 | −382.23 | −418.62 | −405.25 | −445.54 | −422.37 | −442.69 |
+| PicoRV32 Sky130 HD | 4061.13 | 3671.78 | 2856.40 | 2510.41 | 2802.91 | 1734.97 |
+| Rocket Sky130 HD | 696.69 | 141.32 | −472.29 | −1435.07 | −790.14 | −2278.78 |
+
+Rocket is the TinyConfig Rocket core including CSR, IBuf, ALU, divider and
+register file. PicoRV32 uses picorv32_top. Both use flop memories and 30%
+requested utilization, the ASAP7 FF library at 500 ps or Sky130 HD TT at
+10 ns, 20% I/O delays and a false reset path. The process RC files are
+setRC.tcl and sky130hd.rc. The independent timing reads include the tools'
+respective treatment of missing nets. For example, Rocket ASAP7 has 255
+unannotated drivers with the LiveHD SPEF, 267 with OpenRCX and zero partial
+annotations in either read. OpenRCX has no route for the 12 missing nets.
+Only routed nets enter the error tables below.
+
+## Color and fanout
+
+Use `-d rcx-color --emit diagnostics:owners.jsonl` with synthesis RCX
+on the hierarchical mapped graph. Repeat into `flat.jsonl` on the frozen
+physical graph using `synth.input_mapped=true`, `synth.design_size=false`
+and `synth.rcx=flat.spef`. Save a second prediction with
+`synth.wire_spread=true`. Keep the same mapping, seed, libraries and
+constraints. Stable region IDs join the two runs. A design-local region
+ID cannot be used to compare different mappings.
+
+```sh
+python3 synth/bsyn/compare_colors.py owners.jsonl flat.jsonl dr.spef \
+  flat.spef spread.spef place.spef gr.spef \
+  --findings work/synth/route/findings.tsv --csv edges.csv
+```
+
+Match unique driver and complete sink sets across all four predictions
+and DR. A path is within a color when both endpoints have the same nonzero
+owner. A net counts once for C and crosses colors if any known sink differs
+from the driver. Ambiguous owners, missing tags and ports cannot establish
+a crossing. The script reports these separately. The data have 43
+represented nonzero owners on PicoRV32 and 50 on Rocket. The table shows
+path counts and median predicted R divided by DR path R, before and after
+enabling spread. Paths with zero reference R do not enter the median.
+
+| Design | Same / crossing / unknown paths | Same | Crossing | One-sink p90 absolute error, same / crossing |
+|---|---:|---:|---:|---:|
+| PicoRV32 ASAP7 | 20,235 / 10,445 / 3,416 | .718 → .890 | .271 → .658 | 119 / 436 Ω |
+| Rocket ASAP7 | 34,503 / 15,340 / 5,532 | .693 → .880 | .274 → .631 | 131 / 984 Ω |
+| PicoRV32 Sky130 HD | 21,843 / 9,313 / 3,176 | .617 → .737 | .350 → .625 | 24 / 80 Ω |
+| Rocket Sky130 HD | 32,751 / 12,697 / 5,803 | .622 → .746 | .338 → .584 | 30 / 118 Ω |
+
+For Rocket ASAP7 with spread, median DR/prediction is 1.06 within a
+color and 1.14 across colors for one sink. It is 1.06 and 1.83 at
+fanout 2–4, then 1.58 and 1.58 at fanout 5–16. For Sky130 HD the
+corresponding pairs are 1.25 and 1.30, 1.33 and 1.80, 1.63 and 1.73.
+The large crossing population at high fanout explains much of the
+apparent color effect before controlling for fanout.
+
+## Transfer from PicoRV32 to Rocket
+
+An offline check used the median DR/spread ratio from PicoRV32 separately
+for R and C on each process, first by fanout (1, 2–4, 5–16), then by
+fanout and color. It multiplies each Rocket spread prediction by that
+factor, without fitting any Rocket data. Restrict to paths or nets with
+known color class and at most 16 sinks. The last column counts predictions
+below half the reference and above twice it, comparing spread with the
+color and fanout correction.
+
+| Rocket quantity | Samples | Default MAE | Spread | Fanout | Fanout + color | Low / high before → after |
+|---|---:|---:|---:|---:|---:|---:|
+| ASAP7 R, Ω | 49,843 | 287.89 | 223.76 | 205.59 | 204.87 | 13,728 / 2,678 → 8,028 / 6,298 |
+| Sky130 R, Ω | 45,448 | 57.58 | 45.55 | 38.34 | 38.24 | 12,629 / 487 → 4,989 / 3,069 |
+| ASAP7 wire C, fF | 18,621 | .791 | .660 | .649 | .639 | 3,431 / 6,323 → 4,691 / 2,781 |
+| Sky130 wire C, fF | 17,496 | 6.652 | 5.082 | 4.939 | 4.896 | 5,032 / 2,056 → 4,113 / 3,072 |
+
+A global resistance multiplier would miss the boundary effect and the
+long tail. A separate color factor adds little to aggregate R accuracy.
+The ASAP7 correction makes severe C underestimates more frequent even
+as mean absolute error falls. These are wire capacitances. Liberty pin
+loads must be added once to assess actual buffer loads. No fitted factors
+or changes to default spread are installed.
+
+## Independent detailed extraction
+
+OpenROAD read the same LEFs, Liberty and routed DEF, then ran
+`define_process_corner -ext_model_index 0 X`,
+`extract_parasitics -ext_model_file $deck -coupling_threshold 0.000001`
+and `write_spef`. Decks were rcx_patterns.rules and sky130hd.rcx_rules.
+The ASAP7 test technology LEF omitted via resistance. With that LEF,
+LiveHD / OpenRCX summed Rmax was 1.889 on PicoRV32 and 1.757 on Rocket.
+For the table and timing above, a temporary copy supplied the same via
+resistances as setRC.tcl, in Ω from bottom to top, 17.2, 17.2, 17.2,
+11.8, 11.8, 8.2, 8.2 and 6.3. No technology file in either checkout changed.
+
+Ratios divide LiveHD sums by OpenRCX sums on identical routed nets.
+Rmax is the maximum over shortest driver-to-sink resistance paths on
+each net. Incident C includes a coupling at each endpoint. The last
+two columns show fF, with each coupled pair counted only once.
+
+| Design | Matched / DR | Rmax ratio | Rmax MAE, Ω | C ratio | Ground LiveHD / OpenRCX | Coupling LiveHD / OpenRCX |
+|---|---:|---:|---:|---:|---:|---:|
+| PicoRV32 ASAP7 | 12,066 / 12,102 | 1.114 | 25.70 | .719 | 7,291 / 6,321 | 1,053 / 3,375 |
+| Rocket ASAP7 | 20,246 / 20,258 | 1.109 | 28.38 | .706 | 15,046 / 12,502 | 2,456 / 7,882 |
+| PicoRV32 Sky130 HD | 12,441 / 12,441 | 1.022 | 6.22 | .624 | 58,464 / 65,706 | 11,658 / 32,684 |
+| Rocket Sky130 HD | 19,214 / 19,222 | 1.013 | 7.06 | .623 | 115,454 / 130,370 | 26,787 / 70,534 |
+| SHA3 ASAP7, initial GR trial | 15,658 / 15,658 | 1.086 | 26.68 | .648 | 13,661 / 11,960 | 3,845 / 10,503 |
+| SHA3 ASAP7, after GP retry | 15,733 / 15,733 | 1.086 | 25.83 | .650 | 13,051 / 11,373 | 3,591 / 9,884 |
+| NVDLA partition A ASAP7 | 45,322 / 45,394 | 1.105 | 25.46 | .692 | 29,959 / 25,865 | 5,421 / 16,537 |
+
+The low total C is dominated by coupling. Ground C is already high on
+ASAP7. Increasing all wire capacitances would make that term worse.
+The default model considers immediate parallel neighbors on the same
+layer. A useful next calibration would include spacing beyond one track,
+other metal layers and via enclosures, and validate ground and coupling
+separately against each process deck.
+
+A local adapter also exercised RustEDA RustRCX (a8486dd6) directly on
+Sky130 DEF centerlines and LEF vias, then used its SPEF writer. It kept
+two-terminal nets with two li1 contacts and no li1 wire, using contacts as
+endpoints. Exchanging endpoints leaves two-terminal resistance unchanged.
+With common layer and via resistances, LiveHD versus RustRCX mean absolute
+R error was 0.000014 Ω on 8,183 PicoRV32 nets and 0.000016 Ω on 10,632
+Rocket nets. This isolates geometry, connectivity and unit conversion.
+Only the retained conductors and substrate-context spacing tables were
+provided to RustRCX. The resulting C ratios of .993 and 1.050 do not
+validate full-chip coupling.
+
+## Placement and GR at higher utilization
+
+These runs exercise the separate placement-feedback changes on HighTide
+ASAP7 at seed 1. Both use the design SDC, flop memories and M2–M7
+routing. The initial core utilization and, for SHA3, placement density
+come from HighTide's design configuration. The measured fill below is
+the sum of LEF component areas in the pre-legal DEF divided by the
+available row area after buffer, clock and tie edits. The planned
+utilization and measured fill need not coincide.
+
+| Design | Requested utilization | Row area µm² | Measured fill | GP resumes | Peak pins / density / route | Overflow tracks / unrouted |
+|---|---:|---:|---:|---:|---:|---:|
+| Rocket | 30% | 8,722 | 35.4% | 3 | 100% / 55.1% / 71.7% | 0 / 0 |
+| NVDLA partition A | 61% | 13,903 | 59.2% | 4 | 38.5% / 70.8% / 53.3% | 0 / 0 |
+| SHA3 | 70% | 2,972 | 79.1% | 3 | 53.6% / 89.5% / 97.5% | 0 / 0 |
+
+Rocket's original failure came after buffer and clock edits. An isolated
+retry at the same requested utilization changed one of 21,264 component
+locations. A tie-low moved 0.903 µm in Manhattan distance. The die and
+row dimensions were identical. The resulting full run supplies the
+Rocket ASAP7 SPEFs above. The table uses the later GR checkpoints with
+the in-loop feedback as well. Synthesis changed slightly across the
+upstream merge, so that later Rocket placement has 21,258 components.
+
+SHA3 uses a placement density of 0.75. Its first proposal moved 212
+cells and raised HPWL by 5.4%. The planner rejected the trial, restored
+the pose and resumed timing-driven GP with local inflation. Both the
+initial run and the retry completed DR with no entries in findings.tsv.
+On the retry the 15,552 common place/GR/DR nets had summed C ratios of
+.834 and .974 and Rmax ratios of .684 and .809 for place and GR
+respectively. On 14,013 normalized matches the original synthesis
+handoff predicted .158 of DR wire C and .324 of DR Rmax. It misses
+long two-to-four sink nets especially badly. This again argues for
+tracking both the size of the load error and the fraction of nets affected.
+
+| SHA3 worst setup slack, ps | Place | GR | DR | OpenRCX |
+|---|---:|---:|---:|---:|
+| Initial trial | −51.07 | −87.11 | −82.90 | −155.69 |
+| With GP retry | 14.69 | −6.01 | −30.23 | −70.75 |
+
+The comparison spans an upstream merge and different physical edits.
+It illustrates the impact on the final estimate, without isolating a
+causal timing gain from a single code change. The two HighTide runs
+replayed through GR produced byte-identical placement DEFs to their
+respective full flows. Retaining pin access tiles in the early-stop
+guides eliminated 1,220 SHA3 and 2,775 NVDLA placement-RC fallbacks.
+Rocket likewise went from 1,428 fallbacks to zero.
+
+NVDLA partition A had 45,322 routed nets. On these, placement and GR
+predicted .849 and 1.077 of summed DR capacitance, and .615 and .781
+of summed DR Rmax, respectively. A separate hierarchical synthesis
+replay matched 36,299 nets after endpoint normalization. On that subset
+the ratios were .511 for C and .591 for Rmax. The different populations
+limit direct comparisons with the placement and GR figures.
+
+| NVDLA A worst setup slack, ps | Place | GR | DR | OpenRCX |
+|---|---:|---:|---:|---:|
+| With GP retry | 477.71 | 477.31 | 476.75 | 475.85 |
+
+GR connected every net. DR left 72 without wires, including 63 on buffer
+nets. The router reported 56 blocked sources, 12 expansion limits,
+three blocked pockets and one missing path. OpenRCX also warned of loops
+on five cacc2sdp_pd output nets. The ratios include those five nets and
+exclude the 72 without wires. Removing just those 72 networks from the
+LiveHD SPEF raised the unannotated driver count from 68 to 140, matching
+OpenRCX. Worst setup slack remained 476.74570 ps. This check applies
+only to the worst path and does not establish route completeness.

@@ -89,6 +89,9 @@ uses a single pi section. See [physical snapshots](../../pass/place/README.md#pa
 
 The [PicoRV32 ASAP7 study](rcpred_picorv32.md) compares predicted and
 extracted SPEFs, including fanout and the tails of the load errors.
+The [Rocket and PicoRV32 comparison](rcpred_rocket.md) separates within-color
+and cross-color paths, tests transfer across designs and checks detailed
+extraction against OpenRCX and RustRCX.
 
 ## Custom fits outside the repo
 
