@@ -1898,6 +1898,16 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_suggest_hierarchy",
+    size = "small",
+    srcs = ["clock_suggest_hierarchy.py"],
+    data = [
+        "//:scripts/clock_suggest.py",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "optional_clock_proof",
     size = "small",
     srcs = ["optional_clock_proof.py"],

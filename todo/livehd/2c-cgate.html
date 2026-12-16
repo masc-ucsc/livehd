@@ -316,8 +316,8 @@ data. The diff retains only the first edit. The
 <a href="../../lhd/tests/clock_suggest.py">regression</a> checks repeat analysis, equal-data
 holds, generated source, cache isolation and stale inputs, activity and diff.
 See <code>repros/2c-cgate/suggestions/summary.txt</code> and the run directories there.
-Still open are hierarchical and imported source, broader control expressions, and cost
-measurements before considering any inline recognition.</li>
+See the <a href="#source-hierarchy">hierarchical trials</a> for local imports, flush
+conditions, delayed readers and the cost of running the analysis.</li>
 <li><strong>D, priority and balancing.</strong> With
 <a href="../../lhd/tests/clock_gate_competition.py">16 competing data endpoints</a>, the gate
 ranked 17th. Default search skipped it. <code>synth.backsynth.clock_priority=true</code> gave it
@@ -898,6 +898,56 @@ runs took 0.19 and 0.20 s. See <code>repros/2c-cgate/chain_cb4/README.md</code>
 for commands and evidence. All 26 focused targets passed.
 <code>bazel test -c opt --config=all //...</code> passed all 4,543 tests
 (4,168 executed and 375 cached) in 240 s. See <code>repros/2c-cgate/all27.log</code>.</p>
+
+<h3 id="source-hierarchy">C — Source proposals through named instances and local imports</h3>
+<p>The <a href="../../pass/enableopt/README.md#offline-clock-suggestions">offline analysis</a>
+follows each elaborated instance to its definition. It checks the compiler’s
+input snapshots and recreates the local import tree for each proof.
+It qualifies induction guards by occurrence and passes a fresh input word
+for each edit through all intervening calls. The diff changes only the
+write. Reusing a definition through two parents produced two separate
+activity records and no edit. A change to either the parent or a transitive
+import invalidated the report.</p>
+<p>In the <a href="../../lhd/tests/clock_suggest_hierarchy.py">hierarchy regression</a>,
+a 32-bit payload passes through two modules before the caller masks it.
+The mixed write retained <code>advance</code> and moved
+<code>valid_in and !flush</code> into the value expression. All five checks
+proved fully for the three-file and same-file forms. A repeat gave no diff.
+Two of five sampled edges can keep the gate closed outside stalls and reset.
+The required mixed guard already held on those cycles. Two different
+<code>bank.prp</code> files with identical register names also passed all
+five checks individually and together, with two independent bypass choices
+and two independent fresh words in the respective joint checks.</p>
+<p>An exposed payload and a downstream sticky flag each passed with the
+gate kept. Each failed the other four checks. In the sticky case the
+free-bypass counterexample reached an output at step six. Guarding that
+reader with validity proved fully. Neither unsafe proposal produced a diff.</p>
+<p>Median cost of five fresh command runs during the full regression,
+with rotated order on one optimized build. Report mode includes compilation,
+graph inspection, file hashes and occurrence reports with edits disabled.
+Each full analysis proves one edit. In the larger hierarchy the other 127
+banks share a definition. Peak RSS is the reported high-water mark.</p>
+<table>
+<tr><th>Banks</th><th>Command</th><th>Wall s</th><th>CPU s</th><th>Peak MiB</th></tr>
+<tr><td>1</td><td>Compile</td><td>0.056</td><td>0.045</td><td>53.47</td></tr>
+<tr><td>1</td><td>Report</td><td>0.356</td><td>0.317</td><td>52.19</td></tr>
+<tr><td>1</td><td>Full analysis</td><td>1.157</td><td>1.264</td><td>53.59</td></tr>
+<tr><td>128</td><td>Compile</td><td>0.079</td><td>0.070</td><td>61.22</td></tr>
+<tr><td>128</td><td>Report</td><td>0.407</td><td>0.365</td><td>59.80</td></tr>
+<tr><td>128</td><td>Full analysis</td><td>2.997</td><td>2.540</td><td>61.92</td></tr>
+</table>
+<p>The search stays separate from synthesis. These measurements include
+process startup and do not predict the cost of an inline recognizer.
+Arbitrary data instrumentation currently requires uniquely named calls.
+Imports must stay inside the entry directory. General Boolean logic,
+parameterized calls and computed data expressions remain outside this
+source matcher. See <code>repros/2c-cgate/hier_suggest/README.md</code>
+for the measurements and proof commands. The eight focused tests passed.
+<code>bazel test -c opt --config=all //...</code> passed all 4,544 tests
+in 234 s (4,165 executed). After adding the sticky flag cases to the
+regression, the hierarchy test passed in 6.2 s and the full suite passed
+from cache. See <code>repros/2c-cgate/all28.log</code>,
+<code>hier_suggest/focused_final.log</code> and <code>all29.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

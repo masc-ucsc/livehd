@@ -79,7 +79,7 @@ bool tool_is_numeric_field(std::string_view f) {
 bool tool_is_known_field(std::string_view f) {
   return f == "nid" || f == "id" || f == "kind" || f == "name" || f == "color" || f == "src" || f == "partitionable" || f == "bits" || f == "signed"
          || f == "from" || f == "to" || f == "delay" || f == "hier_color" || f == "match" || f == "critical" || f == "clock" || f == "slack" || f == "period"
-         || f == "module" || f == "pin" || f == "unit";
+         || f == "module" || f == "pin" || f == "unit" || f == "definition";
 }
 
 long tool_parse_long(std::string_view v, std::string_view ctx) {
@@ -417,6 +417,11 @@ Tool_record tool_node_record(hhds::Graph* g, const hhds::Node_class& node) {
   r.cols.emplace_back("kind", std::string{Ntype::get_name(gu::type_op_of(node))});
   auto nm = gu::node_name_of(node);
   r.cols.emplace_back("name", nm.empty() ? std::string{"nil"} : std::string{nm});
+  if (node.get_subnode_gid() != hhds::Gid_invalid) {
+    if (auto io = node.get_subnode_io()) {
+      r.cols.emplace_back("definition", std::string{io->get_name()});
+    }
+  }
   r.cols.emplace_back("color", tool_color_str(node));
   r.cols.emplace_back("critical", node.attr(livehd::attrs::critical).has() ? "true" : "false");
   r.cols.emplace_back("match", tool_match_str(node));

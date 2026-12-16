@@ -52,8 +52,8 @@ pipeline restrictions, and transition equivalence.
 
 ## Offline clock suggestions
 
-Run this explicitly on a standalone Pyrope module. Synthesis never runs
-the search. Use the same compiler for analysis and for checking a report.
+Run this explicitly on a Pyrope entry file. Synthesis never runs the
+search. Use the same compiler for analysis and for checking a report.
 
 ```sh
 python3 scripts/clock_suggest.py bank.prp --top top --workdir review
@@ -68,16 +68,37 @@ check for a second diff. Use `--check` with the original arguments to
 detect a changed source, compiler, tool, activity file, diff, proposed
 copy or proof result. A freshness check does not reprove the result.
 
+Keep imports under the entry file's directory. The analysis reads the
+compiler's unit inventory and checks the source snapshots, including
+transitive imports. It recreates the relative paths in each proof directory
+and under `suggested/`. The report fingerprints every original and proposed
+file. A change to a parent can invalidate an unchanged child's proof.
+
+The `definition` field on each `sub` node in `lhd tool cat` JSONL connects
+the instance to its elaborated module. The analysis follows those edges
+from the selected top. Register names in induction hints include the
+instance path. An input for checking arbitrary data passes through each
+named call on that path in the temporary proof sources. For example,
+an edit at `top.stage_a.u` gets a new input on the top, the intermediate
+module and the leaf. The review diff contains only the proposed write.
+The proof covers the whole design, including readers in other modules.
+If several occurrences share a definition, each gets its own record and
+the definition stays unchanged.
+
 For direct writes from an input, the elaborated clock, enable and reset
 identify candidate one-bit state on the same domain. The analysis tries
 its incoming value as the write condition. In a mixed guard it keeps the
-advance condition and proposes a `0b?` arm for invalid cycles.
+advance condition and proposes a `0b?` arm for invalid cycles. Both
+conditions can be conjunctions of Boolean inputs including active-low
+terms, for example `valid_in and !flush`.
 `--compare-data` also tries a required hold on equal data. If supplied,
 `--activity FILE.csv` provides input and old register values just before
-each rising edge. Use signal names as headers and integer values.
+each rising edge. Use integer values and names relative to the top as
+headers, for example `stage_a.u.advance` and `stage_a.u.flush`.
 Suppressed word edges count opportunities only on advances outside
-reset. Missing columns produce a null estimate. This estimate ignores
-mapping, gate sharing and clock tree costs.
+reset. A mixed guard may already suppress these edges. Missing required
+columns produce a null estimate. This estimate ignores mapping, gate
+sharing and clock tree costs.
 
 The command checks each edit against the original and repeats that
 comparison with all earlier accepted edits. It requires unbounded
@@ -87,9 +108,11 @@ and a separate comparison with an arbitrary new input word per edit on
 each edge. A state guard is an induction hint. No output is hidden.
 Bounded, failed and inconclusive attempts produce no corresponding edit.
 
-The first implementation handles unambiguous scalar or integer registers
-with simple assignments and direct positive clock and reset inputs.
+The analysis handles unambiguous scalar or integer registers with simple
+assignments and direct positive clock and reset inputs. To check arbitrary
+data across a module boundary it needs a named call such as
+`const u = store(...)`.
 Use `--generated` for generated source without a recognizable header.
 Ambiguous bindings, generated modules and pre-existing unknown arms
 can produce occurrence-bound records for review only. Unsupported source
-shapes may yield no candidate. Imports require separate dependency tracking.
+shapes may yield no candidate.
