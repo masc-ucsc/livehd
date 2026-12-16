@@ -131,6 +131,37 @@ one-hot bank. SKY130 HD used paired adder cells and a clock-gated
 binary bank. A generation diagnostic during search means that a
 candidate was evaluated. It does not establish that it won.
 
+### Signed and truncated multiplication
+
+Full RTL equivalence passed for 54 BSYN products. The operand widths
+and output width were (2,2,4), (3,5,8), (4,4,4), (3,6,5), (6,4,10),
+(5,5,6), (4,4,8), (5,3,11) and (6,5,2). Each triple ran unsigned and
+signed with a paired ripple adder, a paired Brent-Kung prefix adder
+and a single-output gate implementation. The 5×3 signed case checks
+that an 8-bit result extends correctly at an 11-bit output.
+[product_smoke.py](product_smoke.py) includes this case and checks
+that the low result omits unused high partial products.
+
+The unsigned experiments below use the libraries, units and circuit
+generator of the cross-library check. The 8×8 cases use default cover
+selection. The 5×5 cases disable covers and backward rounds to force
+the comparison with a local choice. All automatic results passed full
+LEC and had complete timing coverage.
+
+| Platform | Product | Period ps | Cell area µm², off → auto | Setup MHz, off → auto |
+|---|---|---:|---:|---:|
+| GT2N | 8×8 | 180 | 8.37 → 8.37 | 4,471 → 4,471 |
+| GT2N | 8×8 | 230 | 8.50 → 8.50 | 4,677 → 4,677 |
+| SKY130 HD | 8×8 | 5,000 | 2,532.43 → 1,868.04 | 337.91 → 271.90 |
+| SKY130 HD | 8×8 | 3,000 | 2,558.70 → 2,558.70 | 335.90 → 335.90 |
+| GT2N | 5×5 | 230 | 3.60 → 3.79 | 5,855 → 5,498 |
+| SKY130 HD | 5×5 | 3,000 | 805.77 → 691.91 | 402.27 → 345.21 |
+
+On SKY130 HD the smaller 8×8 result meets the relaxed clock. The
+3 ns target needs the faster cover. On GT2N both 8×8 results miss
+180 ps and both meet 230 ps. The separate gate implementation on GT2N
+loses both area and frequency in the local 5×5 comparison.
+
 ### Remaining acceptance work
 
 The results do not establish a universal timing, area or runtime win.
@@ -360,19 +391,20 @@ Each row compares independent RF cells with temporary RF macros, in that
 order. Both runs include the macro and final cell stages. The longer
 runs used 1,500 macro iterations with the same 1,000 final iterations.
 The smaller BOOM4 die uses a separate build restored from the mapper.
+Two grouped BOOM4 runs (40% density target) resumed at the global
+router checkpoint after an interruption while writing reports.
 Compare the two arms within each row first. Changing the density target
 alone leaves die area unchanged.
 
 | Core | Macro steps | Util / target % | Die mm² | Macro estimate MHz | Cell estimate MHz | GR verdict | GR checkpoint MHz | Post-GR HPWL m |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| boom4 | 250 | 26 / 40 | 1.2114 | — | 51.43 → 56.23 | passed | 51.37 → 56.17 | 15.08 → 15.83 |
-| boom4 | 1500 | 26 / 40 | 1.2114 | — → 99.10 | 91.69 → 88.33 | passed → — | 91.59 → — | 12.56 → — |
-| boom4 | 1500 | 26 / 30 | 1.2114 | 86.69 → 88.91 | 94.26 → 93.15 | passed | 94.68 → 93.12 | 13.33 → 13.28 |
-| boom4 | 1500 | 36 / 40 | 0.8755 | 101.50 → 121.49 | 111.76 → 131.84 | — | — | — |
-| minion | 250 | 26 / 40 | 0.4393 | — | 28.61 → 53.85 | passed | 28.62 → 53.87 | 11.02 → 9.30 |
-| minion | 1500 | 26 / 40 | 0.4393 | 6.81 → 28.38 | 29.73 → 47.31 | passed | 30.13 → 47.44 | 9.70 → 9.87 |
+| BOOM4 | 250 | 26 / 40 | 1.2114 | — | 51.43 → 56.23 | passed | 51.37 → 56.17 | 15.08 → 15.83 |
+| BOOM4 | 1500 | 26 / 40 | 1.2114 | 92.84 → 99.10 | 91.69 → 88.33 | passed | 91.59 → 88.31 | 12.56 → 12.46 |
+| BOOM4 | 1500 | 26 / 30 | 1.2114 | 86.69 → 88.91 | 94.26 → 93.15 | passed | 94.68 → 93.12 | 13.33 → 13.28 |
+| BOOM4 | 1500 | 36 / 40 | 0.8755 | 101.50 → 121.49 | 111.76 → 131.84 | passed | 111.74 → 132.60 | 11.27 → 11.08 |
+| Minion | 250 | 26 / 40 | 0.4393 | — | 28.61 → 53.85 | passed | 28.62 → 53.87 | 11.02 → 9.30 |
+| Minion | 1500 | 26 / 40 | 0.4393 | 6.81 → 28.38 | 29.73 → 47.31 | passed | 30.13 → 47.44 | 9.70 → 9.87 |
 
-The smaller die is shown with its pre-route estimates only.
 A passing real-capacity global route has zero unrouted nets and zero
 track overflow. The conservative feedback pass reserves capacity and
 can still show unresolved nets. Frequencies use the single-clock period
@@ -380,46 +412,18 @@ minus setup WNS, holding I/O delays fixed. GR checkpoint timing uses
 placement parasitics before terminal legalization. No detailed-route
 timing or timing closure is implied. The macro estimates are independent
 macro-only reruns whose RC identities differ from the routed runs.
-The cell estimates use the same run as GR. They were much closer to
-GR timing on Minion. Macro estimates even reversed the order of the
-two 30% target BOOM4 results.
+The estimates after cell placement ranked all four 1,500-step pairs
+correctly. The macro estimates reversed the ordering of both 26%
+utilization BOOM4 pairs.
 
-On BOOM4, 168 of 183 temporary banks touched another macro at 250
-iterations. At 1,500 iterations, 19 touched at a 40% target and none
-at 30% on the same die. The fraction of ordinary cell area intersecting
-the RF rectangles dropped from 75.58% to 0.36% and 0.05%, respectively.
-Only macros require legalization at this stage. At the handoff the
-banks occupy disjoint rectangles and carry no halo. Their cells can
-separate during final placement. The hard SRAMs retain their poses.
-### Placement and route results
-
-Each row compares independent RF cells with temporary RF macros, in that
-order. Both runs include the macro and final cell stages. The longer
-runs used 1,500 macro iterations with the same 1,000 final iterations.
-The smaller BOOM4 die uses a separate build restored from the mapper.
-Compare the two arms within each row first. Changing the density target
-alone leaves die area unchanged.
-
-| Core | Macro steps | Util / target % | Die mm² | Macro estimate MHz | Cell estimate MHz | GR verdict | GR checkpoint MHz | Post-GR HPWL m |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| boom4 | 250 | 26 / 40 | 1.2114 | — | 51.43 → 56.23 | passed | 51.37 → 56.17 | 15.08 → 15.83 |
-| boom4 | 1500 | 26 / 40 | 1.2114 | 92.84 → 99.10 | 91.69 → 88.33 | passed | 91.59 → 88.31 | 12.56 → 12.46 |
-| boom4 | 1500 | 26 / 30 | 1.2114 | 86.69 → 88.91 | 94.26 → 93.15 | passed | 94.68 → 93.12 | 13.33 → 13.28 |
-| boom4 | 1500 | 36 / 40 | 0.8755 | 101.50 → 121.49 | 111.76 → 131.84 | — | — | — |
-| minion | 250 | 26 / 40 | 0.4393 | — | 28.61 → 53.85 | passed | 28.62 → 53.87 | 11.02 → 9.30 |
-| minion | 1500 | 26 / 40 | 0.4393 | 6.81 → 28.38 | 29.73 → 47.31 | passed | 30.13 → 47.44 | 9.70 → 9.87 |
-
-The smaller die is shown with its pre-route estimates only.
-A passing real-capacity global route has zero unrouted nets and zero
-track overflow. The conservative feedback pass reserves capacity and
-can still show unresolved nets. Frequencies use the single-clock period
-minus setup WNS, holding I/O delays fixed. GR checkpoint timing uses
-placement parasitics before terminal legalization. No detailed-route
-timing or timing closure is implied. The macro estimates are independent
-macro-only reruns whose RC identities differ from the routed runs.
-The cell estimates use the same run as GR. They were much closer to
-GR timing on Minion. Macro estimates even reversed the order of the
-two 30% target BOOM4 results.
+The 0.8755 mm² BOOM4 die with temporary RF macros was the best tested
+point by both area and GR checkpoint frequency. Grouping improved the
+estimate 18.7% at that size and cut the summed HPWL of the 189,674
+internal bank nets from 455.75 to 427.82 mm. The larger BOOM4 die
+favored floating cells at both density targets. All six BOOM4 SRAMs
+retained their positions and orientations in each comparison. On the
+smaller die all 46 proposed alignment groups snapped exactly. At
+26% utilization and 40% target, 45 of 46 did.
 
 On BOOM4, 168 of 183 temporary banks touched another macro at 250
 iterations. At 1,500 iterations, 19 touched at a 40% target and none

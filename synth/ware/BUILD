@@ -106,6 +106,7 @@ exports_files([
         "generator_smoke",
         "override_smoke",
         "prefix_smoke",
+        "product_smoke",
         "recipe_smoke",
     ]
 ]

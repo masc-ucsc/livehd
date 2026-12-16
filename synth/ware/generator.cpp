@@ -156,7 +156,6 @@ Generator::Generator(std::shared_ptr<const tmap::Match_library> library, std::op
       half = full;
     }
     if (!full.cell) {
-      products = false;
       full.discrete
           = bind_gate(*tech, kVar[0] ^ kVar[1], 2).match && bind_gate(*tech, and2, 2).match && bind_gate(*tech, kVar[0] | (kVar[1] & kVar[2]), 3).match;
     }
@@ -359,7 +358,6 @@ bool supported(const Node& n, bool products, const tmap::Match_library& tech) {
     return false;
   }
   int negative = 0, carries = 0;
-  int64_t width = 0;
   for (size_t i = 0; i < edges.size(); ++i) {
     const auto d = edges[i].get_driver_pin();
     if (d.is_const() || gu::bits_of(d) < 1) {
@@ -370,18 +368,17 @@ bool supported(const Node& n, bool products, const tmap::Match_library& tech) {
         return false;
       }
     }
-    width += gu::bits_of(d);
     if (gu::bits_of(d) == 1 && gu::is_unsign(d)) {
       ++carries;
     }
     if (op == Ntype_op::Sum) {
       negative += Ntype::sink_bank(op, edges[i].get_port_id()) != 0;
-    } else if (!gu::is_unsign(d) || gu::bits_of(d) < 2) {
+    } else if (gu::bits_of(d) < 2) {
       return false;
     }
   }
   if (op == Ntype_op::Mult) {
-    return gu::is_unsign(out) && gu::bits_of(out) == width && gu::masked_output_width(n) >= uint64_t(width);
+    return true;
   }
   return edges.size() == 2 ? negative <= 1 : carries >= 1 && !negative;
 }
@@ -480,7 +477,7 @@ struct Builder {
     }
     return peak;
   }
-  void publish(const std::string& name, const std::vector<Pin>& bits) {
+  void publish(const std::string& name, const std::vector<Pin>& bits, bool sign = false) {
     auto cat = gu::create_typed_node(graph, Ntype_op::Concat);
     auto one = gu::create_const(graph, *Dlop::create_integer(1));
     for (size_t i = 0; i < bits.size(); ++i) {
@@ -491,6 +488,15 @@ struct Builder {
     }
     auto out = cat.create_driver_pin(0);
     gu::set_ubits(out, bits.size());
+    if (sign) {
+      // Concat is intrinsically unsigned. Restore the arithmetic type
+      // explicitly so a wider consumer replicates the sign bit.
+      auto sx = gu::create_typed_node(graph, Ntype_op::Sext);
+      out.connect_sink(gu::setup_sink_by_name(sx, "a"));
+      gu::create_const(graph, *Dlop::create_integer(static_cast<int>(bits.size()))).connect_sink(gu::setup_sink_by_name(sx, "b"));
+      out = sx.create_driver_pin(0);
+      gu::set_sbits(out, bits.size());
+    }
     out.connect_sink(graph.get_output_pin(name));
   }
   Pin inv(Pin a) {
@@ -656,7 +662,7 @@ struct Builder {
           carry = {};
           continue;
         }
-        auto stage = compress(a, b, carry);
+        auto stage = compress(a, b, carry, first + i + 1 < size_t(rb.outputs.front().bits));
         bits.push_back(stage.first);
         carry = stage.second;
       }
@@ -833,25 +839,50 @@ struct Builder {
         bits.push_back(carry);
       }
     } else {
-      // A partial bit and the paired cells in front of it.
+      // Reduce only columns that can reach a live output bit. A wider result
+      // extends the product once, after reduction, rather than extending each row.
       struct Term {
         Pin pin;
         unsigned level;
       };
-      std::vector<std::vector<Term>> columns(out.bits);
-      qor.ware_selected = "paired-product";
+      const int width = std::min(out.bits, a.bits + b.bits);
+      std::vector<std::vector<Term>> columns(width);
+      qor.ware_selected = full.discrete ? "gate-product" : "paired-product";
+      look.topology = recipe;
       role = "pp";
-      const auto land = bind_gate(tech, and2, 2);
+      const auto negative = bind_gate(tech, ~and2, 2);
       std::vector<Pin> rhs;
-      for (int j = 0; j < b.bits; ++j) {
+      for (int j = 0; j < std::min(b.bits, width); ++j) {
         rhs.push_back(bit(b.name, j));
       }
-      for (int i = 0; i < a.bits; ++i) {
+      for (int i = 0; i < std::min(a.bits, width); ++i) {
         auto x = bit(a.name, i);
         row = i;
-        for (int j = 0; j < b.bits; ++j) {
+        for (int j = 0; j < std::min(b.bits, width - i); ++j) {
           column = i + j;
-          columns[column].push_back({gate(land, {x, rhs[j]}), 0});
+          const bool complement = (a.sign && i == a.bits - 1) != (b.sign && j == b.bits - 1);
+          columns[column].push_back({gate(complement ? negative : generate, {x, rhs[j]}), 0});
+        }
+      }
+      // Baugh-Wooley: each complemented term adds one at its own weight.
+      // Negating that bias modulo 2^(m+n) adds the top bit and one bit
+      // at each signed input's sign position. Fold coincident bits here.
+      const auto correction = [&](int index) {
+        if (index < width) {
+          columns[index].push_back({gu::create_const(graph, *Dlop::create_integer(1)), 0});
+        }
+      };
+      if (a.sign || b.sign) {
+        correction(a.bits + b.bits - 1);
+        if (a.sign && b.sign && a.bits == b.bits) {
+          correction(a.bits);
+        } else {
+          if (a.sign) {
+            correction(a.bits - 1);
+          }
+          if (b.sign) {
+            correction(b.bits - 1);
+          }
         }
       }
       role = "csa";
@@ -877,10 +908,13 @@ struct Builder {
           while (in.size() - j + reduced.size() > target) {
             const bool two = in.size() - j + reduced.size() == target + 1;
             const auto level = in.at(j + (two ? 1 : 2)).level + 1;
-            auto [sum, carry] = compress(in[j].pin, in[j + 1].pin, two ? Pin{} : in[j + 2].pin);
+            const bool keep_carry = column + 1 < columns.size();
+            auto [sum, carry] = compress(in[j].pin, in[j + 1].pin, two ? Pin{} : in[j + 2].pin, keep_carry);
             j += two ? 2 : 3;
             reduced.push_back({sum, level});
-            next.at(column + 1).push_back({carry, level});
+            if (keep_carry) {
+              next[column + 1].push_back({carry, level});
+            }
           }
           reduced.insert(reduced.end(), in.begin() + j, in.end());
         }
@@ -888,7 +922,7 @@ struct Builder {
       }
       ++row;
       column = 0;
-      while (columns[column].size() == 1) {
+      while (column < columns.size() && columns[column].size() == 1) {
         bits.push_back(columns[column++].front().pin);
       }
       // The top column holds only the carry of the one below it when compression left it empty.
@@ -900,11 +934,14 @@ struct Builder {
       if (bits.size() < columns.size()) {
         bits.push_back(carry);
       }
+      if (out.bits > width) {
+        bits.resize(out.bits, a.sign || b.sign ? bits.back() : gu::create_const(graph, *Dlop::create_integer(0)));
+      }
     }
     if (group) {
       qor.ware_selected += recipe.starts_with("carry") || recipe == Plan::kFastest ? std::format("-carry{}", group) : "-" + std::string(recipe);
     }
-    publish(out.name, bits);
+    publish(out.name, bits, out.sign);
     return true;
   }
   // A balanced decode shares the low and high products across words.
@@ -1431,7 +1468,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
         choices.push_back({kind});
       }
     }
-    if (sum && rb.outputs.front().bits > 5) {
+    if (rb.outputs.front().bits > 5) {
       for (const char* prefix : {"brent", "han_carlson", "ladner_fischer", "kogge_stone"}) {
         choices.push_back({prefix});
       }
