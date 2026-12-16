@@ -44,6 +44,33 @@ class Register:
     reset: str
 
 
+# A guard is an AND of clauses. Each clause is an OR of input literals.
+# Keep this representation bounded by the existing gates. Never distribute
+# operators or infer an edit from the source spelling alone.
+Condition = tuple[tuple[str, ...], ...]
+LITERAL = rf"!?{IDENT}"
+CLAUSE = rf"(?:{LITERAL}|\(\s*{LITERAL}(?:\s+or\s+{LITERAL})+\s*\))"
+GUARD = rf"{CLAUSE}(?:\s+and\s+{CLAUSE})*"
+
+
+def clause(terms):
+    return tuple(sorted(set(terms), key=lambda term: (term.startswith("!"), term)))
+
+
+def render(condition):
+    return " and ".join(
+        terms[0] if len(terms) == 1 else "(" + " or ".join(terms) + ")"
+        for terms in condition
+    )
+
+
+def source_condition(guard):
+    return {
+        clause(re.split(r"\s+or\s+", part.strip("() \t\r\n")))
+        for part in re.split(r"\s+and\s+", guard)
+    }
+
+
 class Graph:
     """Use the elaborated driver of each flop pin, including the merged enable."""
 
@@ -70,7 +97,7 @@ class Graph:
         self.registers = {}
         for nid, node in nodes.items():
             name = node["name"]
-            if node["kind"] in {"and", "eq"} and widths.get(nid) == 1:
+            if node["kind"] in {"and", "or", "eq"} and widths.get(nid) == 1:
                 key = f"{node['kind']}_{nid}" + (f":{name}" if name else "")
                 self.conditions[key] = node
             if node["kind"] != "flop" or not name or not re.fullmatch(IDENT, name):
@@ -87,35 +114,53 @@ class Graph:
                 pins.get("7"),
             )
 
-    def condition(self, pin):
-        """Recognize a conjunction of Boolean inputs, including active-low terms."""
-        if pin is None:
-            return ()
-        pending, seen, terms = [pin], set(), set()
+    def factors(self, pin, kind):
+        pending, seen = [pin], set()
         while pending:
             src = pending.pop()
-            if port(src):
-                terms.add(src[1:])
-                continue
             key = src.rpartition(".p")[0]
             node = self.conditions.get(key)
-            if not node or key in seen:
-                return None
-            seen.add(key)
+            if not node or node["kind"] != kind:
+                yield src
+                continue
             inputs = self.inputs.get(key, {})
-            if node["kind"] == "and" and not node["consts"] and inputs:
-                pending.extend(inputs.values())
-            elif (
-                node["kind"] == "eq"
-                and node["consts"] == "p1=0"
-                and node["const_bits"] == "p1=1"
-                and port(inputs.get("0"))
-                and len(inputs) == 1
-            ):
-                terms.add("!" + inputs["0"][1:])
-            else:
+            if key in seen or node["consts"] or not inputs:
+                yield None
+                return
+            seen.add(key)
+            pending.extend(inputs.values())
+
+    def literal(self, src):
+        if not src:
+            return None
+        if port(src):
+            return src[1:]
+        key = src.rpartition(".p")[0]
+        node = self.conditions.get(key)
+        inputs = self.inputs.get(key, {})
+        if (
+            node
+            and node["kind"] == "eq"
+            and node["consts"] == "p1=0"
+            and node["const_bits"] == "p1=1"
+            and port(inputs.get("0"))
+            and len(inputs) == 1
+        ):
+            return "!" + inputs["0"][1:]
+        return None
+
+    def condition(self, pin):
+        if pin is None:
+            return ()
+        clauses = set()
+        for factor in self.factors(pin, "and"):
+            if not factor:
                 return None
-        return tuple(sorted(terms, key=lambda term: (term.startswith("!"), term)))
+            terms = [self.literal(src) for src in self.factors(factor, "or")]
+            if None in terms:
+                return None
+            clauses.add(clause(terms))
+        return tuple(sorted(clauses, key=lambda c: (c[0].startswith("!"), c)))
 
     def optional(self, reg):
         clock = self.registers[reg].clock
@@ -198,8 +243,8 @@ class Candidate:
     reg: Register
     data: str
     guard: Register | None
-    advance: tuple[str, ...]
-    permit: tuple[str, ...]
+    advance: Condition
+    permit: Condition
     kind: str
     start: int
     stop: int
@@ -213,9 +258,7 @@ class Candidate:
 
     def describe(self, source, top, text, samples):
         name = self.reg.name
-        permit = (
-            " and ".join(self.permit) if self.guard else comparison(self.data, name)
-        )
+        permit = render(self.permit) if self.guard else comparison(self.data, name)
         din = self.reg.data[1:] if port(self.reg.data) else name + ".din"
         line = text.count("\n", 0, self.start) + 1
         span = {
@@ -228,16 +271,18 @@ class Candidate:
         if samples is not None:
             suppressed = 0
 
-            def active(sample, terms):
+            def high(sample, term):
+                value = sample[self.site.signal(term.lstrip("!"))]
+                return bool(int(value, 0)) != term.startswith("!")
+
+            def active(sample, condition):
                 return all(
-                    bool(int(sample[self.site.signal(term.lstrip("!"))], 0))
-                    != term.startswith("!")
-                    for term in terms
+                    any(high(sample, term) for term in group) for group in condition
                 )
 
             try:
                 for sample in samples:
-                    if self.reg.reset and active(sample, (self.reg.reset[1:],)):
+                    if self.reg.reset and high(sample, self.reg.reset[1:]):
                         continue
                     if not active(sample, self.advance):
                         continue
@@ -264,7 +309,7 @@ class Candidate:
             "stage": 0,
             "bits": [0, self.reg.bits - 1],
             "kind": self.kind,
-            "hold_unless": " and ".join(self.advance) or "true",
+            "hold_unless": render(self.advance) or "true",
             "open_when": permit,
             "reset_override": self.reg.reset[1:] if self.reg.reset else None,
             "guard_register": self.guard.name if self.guard else None,
@@ -364,20 +409,22 @@ def candidates(text, code, graph, site, compare_data, generated):
                 continue
             terms = set(advance + valid)
             if not all(
-                re.search(rf"\b{term.lstrip('!')}\s*:\s*Bool\b", code) for term in terms
+                re.search(rf"\b{term.lstrip('!')}\s*:\s*Bool\b", code)
+                for group in terms
+                for term in group
             ):
                 continue
-            lhs = f"{name} = if {' and '.join(valid)} {{ {data} }} else {{ 0b? }}"
+            lhs = f"{name} = if {render(valid)} {{ {data} }} else {{ 0b? }}"
             a, b = start, stop
             if reg.enable == flag.enable:
                 kind = "masked-load"
             elif set(graph.condition(reg.enable) or ()) == terms:
                 # Remove only the exact elaborated conjunction around a sole write.
                 head = re.search(
-                    rf"(?m)^[ \t]*(?P<stmt>if\s+(?P<guard>!?{IDENT}(?:\s+and\s+!?{IDENT})*)\s*\{{\s*)\Z",
+                    rf"(?m)^[ \t]*(?P<stmt>if\s+(?P<guard>{GUARD})\s*\{{\s*)\Z",
                     code[:start],
                 )
-                if not head or set(re.split(r"\s+and\s+", head["guard"])) != terms:
+                if not head or source_condition(head["guard"]) != terms:
                     continue
                 tail = re.match(r"\s*\}(?!\s*else\b)", code[stop:])
                 if not tail:
@@ -386,7 +433,7 @@ def candidates(text, code, graph, site, compare_data, generated):
                 if code[a:b] != text[a:b]:
                     continue
                 if advance:
-                    lhs = f"if {' and '.join(advance)} {{ {lhs} }}"
+                    lhs = f"if {render(advance)} {{ {lhs} }}"
                 kind = "mixed-guard"
             else:
                 continue

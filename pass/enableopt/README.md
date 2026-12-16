@@ -119,8 +119,11 @@ For simple writes, the elaborated clock, enable and reset
 identify candidate one-bit state on the same domain. The analysis tries
 its incoming value as the write condition. In a mixed guard it keeps the
 advance condition and proposes a `0b?` arm for invalid cycles. Both
-conditions can be conjunctions of Boolean inputs including active-low
-terms, for example `valid_in and !flush`.
+conditions can combine Boolean inputs with `and`, including active-low
+inputs and parenthesized alternatives such as
+`(from_a or from_b) and !flush`. For a mixed guard, the source and the
+elaborated gates must agree on which alternatives belong together.
+The analysis preserves the grouping when counting sampled edges.
 
 The proposed write preserves the source expression. It can combine inputs,
 registers and decimal literals with parentheses and binary `+`, `-`, `*`,

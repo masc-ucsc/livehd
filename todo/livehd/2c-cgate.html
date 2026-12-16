@@ -24,15 +24,21 @@ on a late leaf while preserving every required update and hold.</p>
 <h2 id="current">Status on 2026-12-16</h2>
 <p>The opt-in path runs from a typed fill through simulation, proof,
 mapping, placement and detailed routing on the tested banks. The
-<a href="#source-hierarchy">source analysis</a> runs separately.
+<a href="#source-hierarchy">source analysis</a> runs separately and
+recognizes <a href="#source-alternatives">alternative producers</a>.
 The <a href="#control-recheck">priority comparison</a> closed setup
-on all 16 balanced routes. Direct BSYN search beat feedback under equal
-budgets. The <a href="#gate-arrival">arrival limits</a> and
+on all 16 balanced routes and none of the 16 unbalanced controls.
+The 32 gated bits skipped 1,184 of 2,048 edges in the 64-cycle trace.
+Direct BSYN search beat feedback under equal budgets.
+The <a href="#gate-arrival">arrival limits</a> and
 <a href="#tree-audit">clock-tree checks</a> also apply when the search
 leaves only one gate. The <a href="#two-corners">two-corner check</a>
 adds a synthetic faster timing view to the nominal library.</p>
-<p>Open work includes <a href="#decode-migration">generated Pyrope and RTL proofs</a>
-before tightening the signed literal diagnostic, source identity through
+<p>Four of 1,088 generated XiangShan Backend files retain
+<a href="#decode-migration">older fill patterns</a>. Three regenerated
+files passed the <a href="#control-generation">previous Pyrope comparison</a>
+and await independent RTL proof. The signed literal diagnostic stays
+permissive until migration finishes. Other open work includes source identity through
 <a href="#mapped-state">merged or retimed state</a>, and qualification
 outside the measured control forms and library corner. The results below
 describe individual experiments. Later reruns identify which earlier
@@ -1947,7 +1953,12 @@ selection for its original library. See
 <p>The new test passed in 14.4 s in fastbuild and 5.4 s optimized.
 All 20 focused optimized tests passed. An audit replay covered
 3,641 routes and 704 previews with unchanged slacks. See
-<code>multi_corner/fast1.log</code>, <code>focused1.log</code> and <code>replay1.log</code>.</p>
+<code>multi_corner/fast1.log</code>, <code>focused1.log</code> and <code>replay1.log</code>.
+At <code>21713c0fe</code> the full optimized regression passed all
+4,553 tests in 284.386 s. Bazel executed 4,163 and reused the remaining
+results. Fastbuild passed 4,552 tests in 800.651 s and skipped the
+optimized-only <code>constprop_contract</code> benchmark. See
+<code>repros/2c-cgate/all56.log</code> and <code>all57.log</code>.</p>
 
 <h3 id="control-generation">Regenerating the Backend CtrlBlock subtree, 2026-12-16</h3>
 <p>All 90 units regenerated in 117.34 s with peak sampled memory of
@@ -1958,10 +1969,33 @@ generations byte for byte. The old-source compile exceeded 18 GiB with
 both four and two workers. It finished at 18,669 MiB with a 19.5 GiB
 process guard. All 80 definitions matched the previous Pyrope with
 zero trust and no cache hits in 30.75 s. These files stay in scratch
-pending RTL proof. The separate Mini16 package reached 76 of 78
+pending RTL proof. The independent RTL compile finished in 105.73 s.
+When generation of the whole Backend reached uPass, the 52 GiB
+system memory guard stopped that job and two concurrent proofs.
+Neither RenameBuffer nor CtrlBlock returned a verdict. The separate
+Mini16 package reached 76 of 78
 definitions against RTL before exhausting its budget on DecodeStage
 and CtrlBlock. See <code>repros/2c-cgate/fill/hoist/xs/README.md</code>,
 <code>xs/ctrl7.review</code> and <code>mini_pkg1.proof2</code>.</p>
+
+<h3 id="source-alternatives">C — Alternative producers and replay, 2026-12-16</h3>
+<p>The <a href="../../scripts/clock_suggest.py">source analysis</a>
+matches an AND of grouped Boolean inputs. The
+<a href="../../lhd/tests/clock_suggest_choices.py">two-producer test</a>
+keeps <code>advance or replay</code> as the required enable. It moves
+<code>(from_a or from_b) and !flush</code> to the payload expression.
+The five whole-design comparisons proved fully. Two of six sampled
+edges allow the gate to stay closed. These were already holds in the
+original source. A second analysis proposed no edits.</p>
+<p>Exposing the stale payload passed only with the gate kept. The other
+four modes returned counterexamples and the analysis issued no diff.
+Changing OR to AND in the write alone also produced no suggestion.
+The updated full regression passed all 4,554 tests optimized and 4,553
+in fastbuild with the same optimized-only skip. Both runs executed the
+three affected tests and reused the other available results. The new
+test took 2.6 s optimized and 3.6 s in fastbuild. See
+<code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
+and <code>all59.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
