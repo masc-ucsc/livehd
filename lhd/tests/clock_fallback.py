@@ -31,6 +31,7 @@ options = [
     f"synth.sdc={sdc}",
     f"synth.lef={tech},{lef}",
     "synth.covers=false",
+    "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.grid.density=8",

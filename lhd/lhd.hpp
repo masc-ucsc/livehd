@@ -2349,7 +2349,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
     {"backsynth.calls", "80", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
-    {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "maximum installed backward transactions"},
+    {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "backward search rounds, each installing one verified batch of edits"},
     {"backsynth.work", "4000000", Synth_set_option::Kind::integer, "independent search work credits"},
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
     {"backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent, Synth_set_option::Kind::file,

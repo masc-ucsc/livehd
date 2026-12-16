@@ -1840,6 +1840,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     };
     std::vector<Candidate> pool, opaque;
     std::vector<std::pair<Candidate, Trial_session::Result>> picked;  // with the running result
+    std::vector<Candidate> timed;                                     // every proposal the session timed
     if (in_place) {
       constexpr size_t pool_limit = 512;
       constexpr unsigned passes = 3;
@@ -1895,6 +1896,14 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         if (session.apply(*candidate.lead, candidate.others, revision)) {
           candidate.alone = session.result();
           session.undo(at);
+          timed.push_back(candidate);
+          controls.edits(*candidate.lead, candidate.others, Control_audit::Event::trial);
+          stats.balance_trials += !batch.balance.empty() && candidate.lead == &batch.balance.front();
+          livehd::diag::info("pass.tmap", "backward-trial", "time")
+              .msg("{} root {} cone {} new {} moved {} worst {:.4f} area {:.5f} TNS {:.4f} edits {} in place", candidate.lead->module,
+                   candidate.lead->cone.back().name, candidate.lead->cone.size(), candidate.lead->plan.steps.size(), candidate.lead->move.size(),
+                   candidate.alone.worst, candidate.alone.area, candidate.alone.total, 1 + candidate.others.size())
+              .emit();
           const bool split = !candidate.lead->move.empty();
           stats.priced_out += split && candidate.alone.worst > start.worst + 0.0001f && left(candidate.alone, start.area) <= start.worst + 0.0001f;
         } else {
@@ -1971,7 +1980,6 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
       ++stats.trials;
       for (size_t i = 0; i < take; ++i) {
-        controls.edits(*picked[i].first.lead, picked[i].first.others, Control_audit::Event::trial);
         stats.boundary.timed += picked[i].first.lead->cross.has_value();
       }
       auto result = timer.measure(*root(*scratch, top), 0, Timer::Loads::defer);
@@ -1991,14 +1999,14 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         best = std::move(result);
         winner = std::move(scratch);
         chosen = std::move(members);
+        for (size_t i = 0; i < take; ++i) {
+          std::erase_if(timed, [&](const Candidate& c) { return c.lead == picked[i].first.lead && c.others.size() == picked[i].first.others.size(); });
+        }
         balanced = !batch.balance.empty()
                    && std::ranges::any_of(picked | std::views::take(take), [&](const auto& p) { return p.first.lead == &batch.balance.front(); });
         break;
       }
       ++stats.rejected;
-      for (size_t i = 0; i < take; ++i) {
-        controls.edits(*picked[i].first.lead, picked[i].first.others, Control_audit::Event::rejected);
-      }
       if (stats.exhausted) {
         break;
       }
@@ -2008,6 +2016,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         picked.erase(picked.begin());
         take = picked.size();
       }
+    }
+    for (const auto& candidate : timed) {
+      controls.edits(*candidate.lead, candidate.others, Control_audit::Event::rejected);
     }
     // What the session cannot patch still gets a few full trials.
     if (in_place && !winner) {

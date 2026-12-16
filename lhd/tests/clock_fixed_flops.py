@@ -37,6 +37,7 @@ options = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.grid.density=8",
@@ -171,12 +172,12 @@ def check_arrival():
     # An acceptable predicted shift can exceed the routed bound. The
     # unpartitioned clock must remain available for this first copy too.
     source.write_text(source_text.replace("U26", "U16"))
-    # One fixed frame with a measured 162 ps shift straddles the two limits.
+    # One fixed frame with a measured 174 ps shift straddles the two limits.
     options.append("synth.clock.tree.gate_copies=2")
     original = sdc.read_text()
     small, _ = run("--set", "synth.backsynth.replay=off", iterations=70)
     options.remove("synth.clock.tree.skew_period_fraction=0.20")
-    for period, winner in ((3.2, "buffered"), (3.4, "keep")):
+    for period, winner in ((3.4, "buffered"), (3.6, "keep")):
         sdc.write_text(original.replace("period 3 ", f"period {period} "))
         folder, result = run("--fixed-flops", small / "parent", iterations=70)
         trials = {t["mode"]: t for t in result["trials"]}
@@ -184,7 +185,7 @@ def check_arrival():
         assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2
         assert incumbent["proof"] == candidate["proof"] == "proven-full"
         assert not incumbent["reject"] and candidate["setup_ps"] > incumbent["setup_ps"]
-        assert 160 < candidate["shift_ps"] < 170
+        assert 170 < candidate["shift_ps"] < 180
         assert candidate["reject"] == (["arrival"] if winner == "buffered" else [])
         assert result["selected"] == winner and selected.resolve() == folder / winner
 
