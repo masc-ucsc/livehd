@@ -189,6 +189,61 @@ TEST(ClockGate, LateRequiredInputStaysOnDataAtEveryDepth) {
   prove(impl->root, false);
 }
 
+TEST(ClockGate, LateInputKeepsItsPolarityAndReconvergentTermsOnData) {
+  Fixture ref;
+  const auto zero = gu::create_const(*ref.graph, *Dlop::create_integer(0));
+  const auto inverted = ref.bit(Ntype_op::EQ, {ref.in("b"), zero});
+  const auto mixed = ref.bit(Ntype_op::Or, {inverted, ref.in("c")});
+  const auto direct = ref.bit(Ntype_op::And, {ref.in("a"), inverted});
+  const auto indirect = ref.bit(Ntype_op::And, {ref.in("a"), mixed});
+  const auto both = ref.bit(Ntype_op::And, {direct, mixed});
+  ref.out("q0", ref.reg(direct, ref.in("clk"), true));
+  ref.out("q1", ref.reg(indirect, ref.in("clk"), true));
+  ref.out("q2", ref.reg(both, ref.in("clk"), true));
+  ref.out("q3", ref.reg(mixed, ref.in("clk"), true));
+  auto original = synth::Clock_source::capture(*ref.graph);
+  ASSERT_TRUE(original);
+  auto trial = original->build(8, {}, {}, "b");
+  ASSERT_TRUE(trial);
+  ASSERT_EQ(trial->controls.size(), 3u);
+  for (const auto& control : trial->controls) {
+    ASSERT_EQ(control.common.size(), 1u);
+    EXPECT_EQ(control.common.front().port, ref.in("a").get_port_id());
+    EXPECT_FALSE(control.residual.empty());
+  }
+  auto deep = original->build(0);
+  ASSERT_TRUE(deep);
+  const auto stats = infer_clock_gates({&deep->root, 1}, {.min_bits = 8, .depth = 3, .data_term = deep->root->get_input_pin("b")});
+  ASSERT_TRUE(stats);
+  EXPECT_EQ(stats->gates, 1u);
+  EXPECT_EQ(stats->data_bits, 32u);
+  EXPECT_EQ(stats->bits, 24u);
+  for (const auto& graph : {trial->root, deep->root}) {
+    lec::Lec_options opts;
+    opts.engine = "ind";
+    opts.cones = "false";
+    opts.work_budget = 20;
+    const auto result = lec::prove_equal(ref.graph.get(), graph.get(), opts);
+    EXPECT_EQ(result.verdict, lec::Verdict::Proven) << result.detail;
+    EXPECT_FALSE(result.bounded);
+  }
+}
+
+TEST(ClockGate, LateInputStopsAtStateAndHonorsPreparationBudget) {
+  Fixture f;
+  auto state = f.reg({}, f.in("clk"), false, 1, f.in("b"));
+  f.out("q0", f.reg(state.get_driver_pin(0), f.in("clk"), true));
+  f.tie_unused_outputs();
+  const Clock_gate_options options{.min_bits = 8, .depth = 3, .data_term = f.in("b")};
+  EXPECT_FALSE(infer_clock_gates({&f.graph, 1}, options, [](std::string_view stage, uint64_t) { return stage != "clock-gate-data-input"; }));
+  EXPECT_EQ(f.count(Ntype_op::Clock_cell), 0u);
+  const auto stats = infer_clock_gates({&f.graph, 1}, options);
+  ASSERT_TRUE(stats);
+  EXPECT_EQ(stats->gates, 1u);
+  EXPECT_EQ(stats->bits, 8u);
+  EXPECT_EQ(stats->data_bits, 0u);
+}
+
 TEST(ClockGate, RestoreHalfBankFromOriginalTransition) {
   Fixture ref;
   auto ab = ref.bit(Ntype_op::And, {ref.in("a"), ref.in("b")});

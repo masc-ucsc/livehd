@@ -707,12 +707,12 @@ class Search:
                 shutil.copy2(work / "route/si.json", folder / "route")
             for name in ("timing.json", "pcrs_clock_structure.json"):
                 shutil.copy2(work / name, folder)
-            copies = bool(self.fixed) or self.args.far_leaf or self.copy_limit > 1
-            if copies:
-                shutil.copy2(work / "place/pcrs_clock.json", folder)
-                partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
-                trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
-            arrivals = audit_bank(folder, result["qor"], trial, copies)
+            # The first gate copy is legal even without --far-leaf or an
+            # increased copy budget. Verify its donor and direct sinks too.
+            shutil.copy2(work / "place/pcrs_clock.json", folder)
+            partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
+            trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
+            arrivals = audit_bank(folder, result["qor"], trial, allow_copies=True)
             if self.fixed:
                 require(trial["clock_drivers"].keys() == self.fixed, "changed fixed flop membership")
                 shutil.copy2(work / "place/out.def", folder / "placed.def")

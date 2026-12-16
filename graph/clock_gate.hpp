@@ -42,8 +42,8 @@ struct Clock_gate_options {
   // mapped CASCADE of inferred gates cannot be proven yet, and a cascade adds clock latency a CTS has to balance. The netlists
   // are right (iverilog agrees on random stimulus); the proof is what is missing.
   uint32_t depth = 1;
-  // A late conjunct on this private graph must remain a data enable at
-  // every level. It can neither select a group nor join another factor.
+  // Keep every conjunct driven combinationally by this input on the data
+  // enable at every level. Stop at state and instance boundaries.
   hhds::Pin_class data_term{};
 };
 

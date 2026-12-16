@@ -741,7 +741,7 @@ void Pass_usyn::setup() {
                        "false");
   m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16)", "16");
   m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1)", "1");
-  m.add_label_optional("clock_data_input", "top input conjunct to retain as a data enable during gate inference", "");
+  m.add_label_optional("clock_data_input", "keep terms driven by this top input on the data enable during gate inference", "");
   m.add_label_optional("merge_registers",
                        "true|false: merge registers that are the same machine on the private copy (default false; the "
                        "synth.merge_registers spelling)",

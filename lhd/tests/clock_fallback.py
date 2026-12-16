@@ -52,7 +52,7 @@ def write(condition):
 """)
 
 
-def compare(expect, *args):
+def compare(expect, *args, bits=8):
     proc = subprocess.run(
         [
             compiler,
@@ -82,7 +82,7 @@ def compare(expect, *args):
         if trial["estimated_nets"]:
             assert trial["reject"] == ["rc_estimated_nets"], trial
         else:
-            assert len(trial.get("data", [])) == 8, trial
+            assert len(trial.get("data", [])) == bits, trial
     if expect:
         assert selected.resolve() == path.parent / expect
         assert not trials[expect]["reject"]
@@ -170,3 +170,33 @@ subprocess.run(
 )
 route = json.loads(verify.read_text())["qor"]
 assert route["complete"] and not route["unrouted"] and not route["violations"]
+
+# The late input can reach a required enable through an inverter. Retain
+# the polarity at D, then try a compound predicate with one PCRS copy.
+work = root / "inverted"
+selected = work / "clock_fallback/selected"
+write(required.replace("and valid_in", "and !valid_in"))
+inverted = compare("short", "--set", "synth.backsynth.replay=off")
+assert inverted["keep"]["control"].endswith(":GATE")
+assert inverted["short"]["late_loads"] == inverted["short"]["data"]
+assert inverted["short"]["worst_path"][-1].endswith(":D")
+
+work = root / "mixed"
+selected = work / "clock_fallback/selected"
+source.write_text("""pub mod top(advance:Bool, clk:Clock, force_in:Bool, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[]) {
+  reg payload:U16:[clock_pin=clk, reset_pin=rst] = 0
+  if advance and (force_in or !valid_in) { payload = d }
+  q = payload
+}
+""")
+sdc.write_text(
+    "create_clock -name clk -period 3 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.55 [get_ports {advance force_in d rst}]\n"
+    "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+)
+mixed = compare("short", "--set", "synth.backsynth.replay=off", bits=16)
+members = mixed["keep"]["gate_members"]
+assert len(members) == 2 and mixed["keep"]["donor_groups"] == 2
+assert mixed["short"]["late_loads"] == mixed["short"]["data"]
+assert mixed["short"]["restored_checks"] == {pin: [reg + ":D" for reg in regs] for pin, regs in members.items()}

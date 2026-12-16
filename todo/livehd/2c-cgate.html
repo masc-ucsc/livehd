@@ -1073,6 +1073,50 @@ focused targets passed. <code>bazel test -c opt --config=all //...</code>
 passed 4,545 tests in 264 s (4,176 executed and 369 cached). See
 <code>rc_loops/fix2.log</code> and <code>repros/2c-cgate/all32.log</code>.</p>
 
+<h3 id="late-conditions">E–G — Inverted and compound late enables</h3>
+<p>The <code>short</code> trial keeps every conjunct driven by the late
+input on D. For <code>advance and (force_in or !valid_in)</code>, the clock
+uses <code>advance</code> with the synchronous reset override. The data mux
+preserves the entire parenthesized term. The traversal stops at storage and
+instance boundaries. The search also verifies the first PCRS gate copy at
+the default budget. Previously the search could reject an accepted split
+because it had omitted the partition report.</p>
+<p>These early-tree Sky130HD trials used free placement. Values are routed
+setup and hold slack in ps, area in µm², wire in µm and estimated switched
+load in fF per cycle. The 8-bit clock period was 2 ns and the 16-bit period
+was 3 ns. Bold marks the selected trial.</p>
+<table>
+<thead><tr><th>Late condition</th><th>Bits</th><th>Trial</th><th>Setup</th><th>Hold</th>
+<th>Area</th><th>Wire</th><th>Load</th></tr></thead>
+<tbody>
+<tr><td>Inverted</td><td>8</td><td>Keep</td><td>−87.0</td><td>37.7</td><td>260</td><td>350</td><td>78.1</td></tr>
+<tr><td>Inverted</td><td>8</td><td><strong>Short</strong></td><td>114.1</td><td>116.1</td><td>395</td><td>718</td><td>128.0</td></tr>
+<tr><td>Inverted</td><td>16</td><td><strong>Keep</strong></td><td>446.6</td><td>183.8</td><td>498</td><td>840</td><td>151.5</td></tr>
+<tr><td>Inverted</td><td>16</td><td>Short</td><td>338.5</td><td>39.6</td><td>736</td><td>1587</td><td>246.8</td></tr>
+<tr><td>Compound</td><td>16</td><td>Keep</td><td>433.1</td><td>177.7</td><td>502</td><td>783</td><td>190.0</td></tr>
+<tr><td>Compound</td><td>16</td><td><strong>Short</strong></td><td>451.5</td><td>177.3</td><td>687</td><td>1326</td><td>250.0</td></tr>
+</tbody></table>
+<p>Including direct-input controls, late trees and fixed placements, 83 of
+84 candidates reached detailed routing, passed full sequential proof and
+independent route readback, and matched every expected flop opening and output
+for 64 cycles. One fixed 8-bit ungated control exhausted global pin capacity.
+34 candidates qualified. Of 24 searches, eight chose short, five kept the
+predicate, four selected the buffered reference and seven had no winner.
+The selected designs suppressed 6,512 of 14,848 possible rising edges across
+232 flop instances. A shorter predicate can cost more switched load even
+when it fixes setup. The estimate excludes glitches, leakage and internal
+power. After global routing the inverted 8-bit short trial had +240.2 ps
+setup but −10.1 ps hold and excessive clock displacement.</p>
+<p>Both warm repeats reproduced the decisions. Inverting the input in either
+direction invalidated physical and proof results. In a reused workdir the
+previous placement hint led to two estimated RC nets. The search rejected the
+baseline and preserved the prior selection. Fresh placement cleared both.
+Automatic recovery from that hint remains open. See
+<code>repros/2c-cgate/late_predicate/README.md</code> for cache isolation,
+costs and limits. All nine focused targets passed and
+<code>bazel test -c opt --config=all //...</code> passed 4,545 tests in
+255 s (4,220 executed, 325 cached). See <code>repros/2c-cgate/all33.log</code>.</p>
+
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
 latches and memories keep their existing interfaces. The source says which registers have the freedom,

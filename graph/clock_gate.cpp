@@ -526,7 +526,7 @@ struct Context {
   Clock_gate_stats& stats;
   const Admit& admit;
   std::vector<Parent_move>* moves;
-  std::optional<uint64_t> data_id{};
+  absl::flat_hash_set<uint64_t> data_ids{};
   bool refused = false;
 };
 
@@ -604,7 +604,7 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
     std::map<uint64_t, std::pair<Pin, uint64_t>> weight;
     for (const auto* r : regs) {
       for (const auto& p : r->conj) {
-        if (c.data_id == pin_id(p)) {
+        if (!c.data_ids.empty() && c.data_ids.contains(pin_id(p))) {
           continue;
         }
         auto& slot = weight[pin_id(p)];
@@ -630,8 +630,8 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
     // Only eligible shared terms go into the gate. A data-only term
     // stays in every register's residual, even when all members share it.
     std::vector<Pin> common = group.front()->conj;
-    if (c.data_id) {
-      std::erase_if(common, [&](const Pin& p) { return pin_id(p) == *c.data_id; });
+    if (!c.data_ids.empty()) {
+      std::erase_if(common, [&](const Pin& p) { return c.data_ids.contains(pin_id(p)); });
     }
     for (const auto* r : group) {
       std::erase_if(common, [&](const Pin& p) { return !std::ranges::any_of(r->conj, [&](const Pin& q) { return pin_id(q) == pin_id(p); }); });
@@ -934,9 +934,31 @@ static std::optional<Clock_gate_stats> factor(std::span<const std::shared_ptr<hh
     Builder build(*graph);
     Context ctx{build, options, *stats, admit, moves};
     if (!options.data_term.is_invalid() && options.data_term.get_graph() == graph.get()) {
-      ctx.data_id = pin_id(options.data_term);
+      // This opt-in trial moves complete conjuncts back to D. Follow the
+      // selected input through logic once, retaining the original terms
+      // (including their polarity) at every level of inference. An enable
+      // derived from a register's Q belongs to a different timing path.
+      absl::InlinedVector<Pin, 16> pending{options.data_term};
+      ctx.data_ids.insert(pin_id(options.data_term));
+      while (!pending.empty()) {
+        const auto pin = pending.back();
+        pending.pop_back();
+        for (const auto& edge : pin.out_edges()) {
+          if (!admit_(admit, "clock-gate-data-input")) {
+            return std::nullopt;
+          }
+          const auto node = edge.sink.get_master_node();
+          if (!gu::is_computed_comb_op(gu::type_op_of(node))) {
+            continue;
+          }
+          const auto out = node.get_driver_pin(0);
+          if (!out.is_invalid() && ctx.data_ids.insert(pin_id(out)).second) {
+            pending.push_back(out);
+          }
+        }
+      }
       for (const auto& r : regs) {
-        if (std::ranges::find(r.conj, *ctx.data_id, pin_id) != r.conj.end()) {
+        if (std::ranges::any_of(r.conj, [&](const Pin& p) { return ctx.data_ids.contains(pin_id(p)); })) {
           stats->data_bits += r.bits;
         }
       }

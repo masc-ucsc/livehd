@@ -65,7 +65,8 @@ With independent controls, the `local` trial first tries bypassing only the
 optional predicate of the critical gate. All its physical copies follow the
 same decision. The `bypass` trial removes all optional predicates. If a gate
 is still critical and its path starts at a scalar input, the `short` trial
-leaves that input on the data enable. A final trial disables new gate
+leaves each conjunct driven by that input on the data enable, including
+inverted and compound conditions. A final trial disables new gate
 inference. This gives up to four candidates for one control or five for
 multiple controls before adding leaf trials.
 
@@ -113,8 +114,7 @@ The audit follows every clock pin back to its input port and checks which
 paths still cross the gate. Inspect `far_leaf`, `parent_bits`, `clock_drivers`
 and `restored_checks` in the selection report.
 
-With `--far-leaf` or `--set synth.clock.tree.gate_copies=2`, the search
-can also verify a mapped gate split by PCRS. The copy budget defaults to
+The search verifies PCRS gate splits even at the default copy budget of
 one group per original gate. Each copied enable must have its own timing
 checks. The search checks the recorded donor, shared control nets and
 direct clock connections against the routed design. A copied pin can

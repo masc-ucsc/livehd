@@ -143,9 +143,14 @@ lost-hold counterexample.
    Use `--set synth.clock.data_input=valid_in` to keep a late scalar input on the
    data path during shared enable inference. For `advance and valid_in` the gate
    uses `advance` (including the synchronous reset override), and the data mux
-   holds when `valid_in` is low. Inference excludes that exact input at every
-   gate depth in the selected top. A register enabled only by that input stays
-   on the parent clock. The default is empty. Use `-d clock-data-input` for
+   holds when `valid_in` is low. At every gate depth, inference keeps each
+   conjunct driven combinationally by this input on D. For example, in
+   `advance and (force_in or !valid_in)`, the entire parenthesized term
+   stays on D. Only `advance` and the reset override control the clock.
+   The traversal stays inside the selected top, stops at state and instance
+   boundaries and charges each edge to the preparation budget. With no
+   independent factor the register stays on its parent clock.
+   The default is empty. Use `-d clock-data-input` for
    the bit count. This option does not bypass an explicit gate or infer that
    any required update is optional.
 
