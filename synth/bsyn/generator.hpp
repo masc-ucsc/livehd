@@ -15,6 +15,6 @@ struct Generator_score {
 };
 
 Generator_score measure_generator(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Match_library& cells, const Options& options,
-                                  std::span<const std::string> regions, double reference_area = 0);
+                                  std::span<const std::string> regions, const Score* reference = nullptr);
 bool prefer_generator(const Generator_score& base, const Generator_score& next, const Options& options, std::string& reason);
 }  // namespace livehd::bsyn

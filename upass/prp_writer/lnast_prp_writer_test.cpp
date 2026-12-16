@@ -470,6 +470,21 @@ static std::string round_trip(std::string_view name, std::string_view src, const
   return oss.str();
 }
 
+TEST(LnastPrpWriter, FillRequiresExactDestinationWidth) {
+  const auto output = round_trip("rt_fill", R"prp(
+pub comb rt_fill() -> (full:U9, part:U9, neg:S8, flag:Bool) {
+  full = 0ub?????????
+  part = 0ub????
+  neg = 0b?
+  flag = 0b?
+}
+)prp");
+  EXPECT_NE(output.find("full = 0b?"), std::string::npos) << output;
+  EXPECT_NE(output.find("part = 0ub????"), std::string::npos) << output;
+  EXPECT_NE(output.find("neg = 0b?"), std::string::npos) << output;
+  EXPECT_NE(output.find("flag = 0b?"), std::string::npos) << output;
+}
+
 // ── Test 13: round-trip — comb block with params emits as a lambda ───────────
 // A comb block with parameters is represented as a func_def node in LNAST.
 // write_func_def() now serialises it back as a `comb name(...) -> (...) { body }`
@@ -793,5 +808,5 @@ TEST(LnastPrpWriter, VerilogOriginNilRegisterIsRaw) {
   const auto output = run_and_emit_with_flags(make_nil_reg_lnast(true));
   EXPECT_NE(output.find("reg e"), std::string::npos) << output;
   EXPECT_EQ(output.find("= nil"), std::string::npos) << "a Verilog-origin raw register is not an empty register:\n" << output;
-  EXPECT_NE(output.find("reset_pin=false] = 0sb?"), std::string::npos) << "a raw register is written explicitly:\n" << output;
+  EXPECT_NE(output.find("reset_pin=false] = 0b?"), std::string::npos) << "a raw register is written explicitly:\n" << output;
 }

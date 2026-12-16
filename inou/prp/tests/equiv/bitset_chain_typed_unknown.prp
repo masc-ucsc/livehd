@@ -18,7 +18,7 @@
 //   `out` (unbounded range) may not fit its declared range [0, 2^62-1]
 pub mod bitset_chain_typed_unknown::[timecheck=false](a:U62, b:U2) -> (out:U62@[]) {
   mut out_internal:U62 = 0
-  out_internal = 0sb?
+  out_internal = 0b?
   mut out_internal__w1 = out_internal
   out_internal__w1#[0..=59] = a#[0..=59]
   const t1 = b & 1

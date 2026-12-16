@@ -160,6 +160,14 @@ void Pass_lec::setup() {
                        "unbounded inductive proof (self-certifying) accepts them; a proof persists the pairs as "
                        "entity-keyed pair hints under --workdir. false disables (renamed state stays unmatched)",
                        "true");
+  m.add_label_optional("free_bypass",
+                       "lhd lec only: prove the whole design with a fresh input per implementation optional clock gate per edge. "
+                       "Each input can bypass P, never E. Requires an implementation with optional clock pins.",
+                       "false");
+  m.add_label_optional("state_guards",
+                       "optional induction hints for paired registers, as payload:guard pairs separated by commas. "
+                       "Prove each payload equal when its one-bit guard is set. Guard state and every output stay exact.",
+                       "");
   m.add_label_optional("valid_qualified",
                        "valid-qualified fluid-flop state (default true, owner 2026-12-01): a fluid flop's payload is don't-care while "
                        "its valid is clear, so the inductive step relates each paired payload cut (fflop.v's <cell>.q / "
@@ -314,6 +322,10 @@ void Pass_lec::lec(Eprp_var& var) {
   }
 
   const auto label = [&](std::string_view key, std::string_view fallback) { return var.get(key, fallback); };
+  if (parse_bool(label("free_bypass", "false"))) {
+    livehd::diag::err("pass.lec", "lec-free-bypass", "io").msg("free_bypass requires the lhd lec proof preparation step").fatal();
+    return;
+  }
   auto o = lec::parse_formal_options(label, str_tools::to_i, parse_bool);
   lec::parse_comparison_options(o, label, str_tools::to_i, parse_bool);
   o.match = lec::parse_match_pairs(var.get("match", ""));  // @FILE is a CLI feature

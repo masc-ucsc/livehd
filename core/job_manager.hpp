@@ -16,6 +16,7 @@ struct Host_resources {
   double load = 0;
   uint64_t ram = 0, available = 0, rss = 0;
   uint64_t budget = 0;  // this process's host-wide lhd.ram_max_mb allowance (cost::configured_budget_bytes), 0 = none
+  uint64_t batch_room(uint64_t target_bytes) const;
 };
 Host_resources host_resources();
 uint64_t process_rss(pid_t pid);
@@ -76,6 +77,9 @@ public:
   bool nested() const;
   bool owns_slot() const;
   Job_slot try_acquire(Job_class cls, uint64_t units = 1, uint64_t prediction = 0, bool record_queue = true, unsigned reserve_cpus = 0, unsigned threads = 1);
+  // Reserve a nonblocking group before creating any workers. Detached slots
+  // are attached on their worker threads. Empty means use the serial path.
+  std::vector<Job_slot> try_batch(Job_class cls, unsigned count, uint64_t units, uint64_t bytes_each, uint64_t target_bytes);
   // Blocks until admitted (a counted wait: no wall deadline decides anything;
   // owner rule 2026-12-02). A run stuck here is caught by its process watchdog.
   Job_slot acquire(Job_class cls, uint64_t units = 1, uint64_t prediction = 0);
@@ -110,6 +114,8 @@ private:
   int fd_ = -1;
   Shared* shared_;
   Probe probe_;
+  Job_slot try_admit(const Host_resources& host, Job_class cls, uint64_t units, uint64_t prediction, bool record_queue, unsigned reserve_cpus,
+                     unsigned threads);
   void release(unsigned id, uint64_t generation, uint64_t peak);
   void adopt(unsigned id, uint64_t generation, pid_t pid);
   bool resume(unsigned id, uint64_t generation);

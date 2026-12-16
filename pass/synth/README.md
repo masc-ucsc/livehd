@@ -13,6 +13,33 @@ helpers use `//pass/lec:lec_encode`, which is separate from the relational query
 engine and ABC cone services. The public USYN pass is also independent; the
 full CLI has an [ABC-free build configuration](../../lhd/README.md#abc-free-build).
 
+## Rebuilding a clock choice
+
+[Clock_source](clock_trial.hpp) captures a root occurrence and its callees
+before factoring. It owns the graph bodies needed to reconstruct the
+transition. Its source state table records the parent clock, data, full
+enable, edge, reset, initial value and width. Each call to `build` starts
+from a fresh copy. It factors eligible rising-edge registers on input
+clocks and lets the caller restore selected bits. A whole word stays
+intact when all its bits make the same choice. A mixed word uses the
+state sweep's register splitter, retains every lane and reconnects all
+readers to the assembled word. This path supports plain unsigned words
+up to 1024 bits with known constant initial values or no initialization.
+Unsupported splits and budget refusals discard the private trial.
+Restoration reconnects the complete enable before returning each
+selected register to the parent.
+The last restored sink removes the now-unused inferred gate. Authored
+gates and registers behind them are left alone.
+
+Each trial keeps the original alive and records the common and residual
+terms, selected clock and enable, and a link from each bit to its source
+row and stage and its new Q node and bit. These indices are local to the source and its fresh copy.
+They cannot identify a mapped cell or a physical clone. The API currently
+runs only when called directly. It leaves ordinary synthesis and the
+simulator's own clock inference unchanged. See
+[`clock_gate_smoke`](clock_gate_smoke.cpp) for the two-word bank and the
+lost-hold counterexample.
+
 ## Pipeline
 
 1. **Private copy.** `design_prepare` copies the full definition closure and

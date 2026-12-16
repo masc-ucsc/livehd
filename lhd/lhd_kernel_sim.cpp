@@ -200,6 +200,8 @@ std::vector<livehd::sim::Dut> setup_dut_kernels(Options& opts, Result& res, cons
       request.passes = value;
     } else if (key == "sim.tune.region") {
       request.region = value;
+    } else if (key == "sim.clock.random_bypass") {
+      request.random_bypass = str_tools::parse_bool(value).value_or(false);
     }
   }
   for (auto& [key, value] : sim_tune_codegen_labels(opts, res)) {
@@ -433,18 +435,41 @@ void sim_command(Options& opts, Result& res) {
   bool eval_counts = false;
   bool compile_only = false;
   bool vcd_on = false;
+  std::optional<bool> random_bypass;
+  std::optional<std::string> optional_gates;
   std::string tune_profile = "auto";
   for (const auto& [k, v] : opts.sets) {
     if (k == "sim.compile_only") {
       compile_only = str_tools::parse_bool(v).value_or(false);
     } else if (k == "sim.eval_counts") {
       eval_counts = str_tools::parse_bool(v).value_or(false);
+    } else if (k == "sim.clock.random_bypass") {
+      random_bypass = str_tools::parse_bool(v).value_or(false);
+    } else if (k == "compile.clock.optional_gates") {
+      optional_gates = v;
     } else if (k == "sim.tune.profile") {
       tune_profile = v;
     } else if (k == "sim.dump_bitcode") {
       opts.sim_dump_bitcode = str_tools::parse_bool(v).value_or(false);
     } else if (k == "sim.vcd") {
       vcd_on = !(v == "false" || v == "0" || v == "off" || v.empty());
+    }
+  }
+  // Randomization changes the kernel state layout. A run-only invocation
+  // inherits setup unless it explicitly asks for an incompatible choice.
+  if (run_only && (random_bypass || optional_gates)) {
+    const auto saved = manifest_get(simdir, "optional_gates").value_or("\"off\"");
+    const bool random = saved == "\"random\"";
+    if ((random_bypass && *random_bypass != random)
+        || (optional_gates && (random ? *optional_gates != "keep" : saved != std::format("\"{}\"", *optional_gates)))) {
+      throw Lhd_error{"usage", "--run-only cannot change the optional clock mode", "rerun setup with the requested clock options"};
+    }
+  }
+  if (!run_only && random_bypass.value_or(false)) {
+    if (!optional_gates) {
+      opts.sets.emplace_back("compile.clock.optional_gates", "keep");
+    } else if (*optional_gates != "keep") {
+      throw Lhd_error{"usage", "sim.clock.random_bypass needs the optional gate predicates", "omit compile.clock.optional_gates or set it to keep"};
     }
   }
   // Incremental PGO: sim.tune.profile=on applies only when there is a place to keep the profile (--workdir; a temp
@@ -671,6 +696,7 @@ void sim_command(Options& opts, Result& res) {
     }
     test_count = elaborated_tests.size();
     record_invocation(opts, "sim", simroot, simdir);
+    manifest_put(simdir, "optional_gates", std::format("\"{}\"", random_bypass.value_or(false) ? "random" : optional_gates.value_or("off")));
     res.recipe_steps.push_back(std::format("sim setup: {} test(s) in {}", test_count, simdir));
     setup_outcome.reset();  // the setup passed: clear the marker now, before any test outcome
   }

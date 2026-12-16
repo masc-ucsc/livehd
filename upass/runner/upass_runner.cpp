@@ -2118,6 +2118,16 @@ std::string uPass_runner::resolve_x_fill() {
         f = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), base);
       }
     }
+    // Imported aliases and type parameters can first acquire their width
+    // here. Preserve the signed width explicitly, since folding an all-X
+    // signed Dlop would discard all but its sign bit.
+    if (last_kid && txt == "0b?" && f && f->has_type_spec) {
+      if (f->kind == upass::decl_facts::Num::boolean) {
+        out = "0ub?";
+      } else if (f->bits && (f->kind == upass::decl_facts::Num::unsigned_int || f->kind == upass::decl_facts::Num::signed_int)) {
+        out = (f->kind == upass::decl_facts::Num::signed_int ? "0sb" : "0ub") + std::string(f->bits, '?');
+      }
+    }
     // The declared envelope, as a MASK. Two sources, in precedence order:
     //
     //   1. the exact `int(min,max)` range — the precise bound, so `int(0,5)`
@@ -2142,7 +2152,7 @@ std::string uPass_runner::resolve_x_fill() {
     } else if (f && f->has_type_spec && f->kind == upass::decl_facts::Num::unsigned_int && f->bits > 0) {
       envelope = *Dlop::get_mask_value(static_cast<int>(f->bits));
     }
-    if (last_kid && envelope && !envelope->is_invalid()) {
+    if (out.empty() && last_kid && envelope && !envelope->is_invalid()) {
       const int w = envelope->get_payload_bits();  // uN's max is 2^N-1
       if (w > 0) {
         try {
@@ -7051,7 +7061,7 @@ upass::Kind uPass_runner::value_kind_of(const Lnast_node& v) const {
     if (!txt.empty() && txt.front() == '"') {
       return upass::Kind::string;
     }
-    if (txt == "nil" || txt == "0sb?" || txt == "0ub?") {
+    if (txt == "nil" || txt == "0b?" || txt == "0sb?" || txt == "0ub?") {
       return upass::Kind::unknown;  // nil, or the typeless single unknown bit
     }
     // A string literal rides as `'text'` too (a one-character `'a'` is a
@@ -19561,7 +19571,7 @@ void uPass_runner::detuple_emit_store(std::string_view name, const std::vector<L
 }
 
 bool uPass_runner::detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type, const Lnast_node& value) {
-  if (!value.is_const() || value.get_name() == "nil" || value.get_name() == "0sb?" || value.get_name() == "0ub?") {
+  if (!value.is_const() || value.get_name() == "nil" || value.get_name() == "0b?" || value.get_name() == "0sb?" || value.get_name() == "0ub?") {
     return true;
   }
   const std::string_view text = value.get_name();
@@ -20181,7 +20191,7 @@ bool uPass_runner::detuple_project_init(std::string_view var, const Detuple_tupl
       // A nested field: its leaves come from a nested tuple literal, or from
       // the leaves of an already split tuple variable. `nil` leaves them
       // without a value, like a whole `= nil`.
-      if (entry.is_const() && (entry.get_name() == "nil" || entry.get_name() == "0sb?")) {
+      if (entry.is_const() && (entry.get_name() == "nil" || entry.get_name() == "0b?" || entry.get_name() == "0sb?")) {
         return true;
       }
       if (entry.is_ref()) {
@@ -20649,7 +20659,8 @@ bool uPass_runner::try_detuple_store_impl() {
   auto field_exists
       = [&](std::string_view name) { return std::any_of(split.fields.begin(), split.fields.end(), [&](const auto& field) { return field.name == name; }); };
 
-  if (rest.size() == 1 && rest[0].is_const() && (rest[0].get_name() == "nil" || rest[0].get_name() == "0sb?" || rest[0].get_name() == "0ub?")) {
+  if (rest.size() == 1 && rest[0].is_const()
+      && (rest[0].get_name() == "nil" || rest[0].get_name() == "0b?" || rest[0].get_name() == "0sb?" || rest[0].get_name() == "0ub?")) {
     if (!(split.mode == "wire" || split.mode.starts_with("wire "))) {
       for (const auto& field : split.fields) {
         detuple_emit_store(var + "." + field.name, {rest[0]});

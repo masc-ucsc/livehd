@@ -47,6 +47,11 @@ struct State_sweep_stats {
 std::optional<State_sweep_stats> sweep_unobserved_state(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top,
                                                         Preparation_budget* budget);
 
+// Split a plain unsigned word without dropping any bits. Q readers see a
+// reassembled word. Returns the new one-bit Q pins, low bit first, or an
+// empty vector without changing the graph if the split is unsupported.
+std::vector<hhds::Pin_class> split_register_bits(hhds::Graph& graph, const hhds::Node_class& node);
+
 // For each of `pins` (driver pins of `graph`), which of its declared bits something reads, with the per-bit demand of
 // the sweep above computed on this graph alone (its outputs and instance inputs read in full). No value when the
 // demand could not be computed.

@@ -16,7 +16,7 @@
 //     `unique if`/`match`, failing this compile outright.
 
 pub comb branch_unknown_cond(a:U4) -> (r:U4, s:U4) {
-  mut c:U1 = 0sb?
+  mut c:U1 = 0b?
 
   mut x:U4 = 0
   if c != 0 {

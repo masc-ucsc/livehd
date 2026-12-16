@@ -89,17 +89,28 @@ class Cover_search {
   std::shared_ptr<const Edit> repaired;
   Timer timer;
   std::optional<Score> winner;
+  std::shared_ptr<synth::Cone_plan> critical_cones(const synth::Cone_plan& available, bool cleanup);
 
 public:
   Cover_search(std::unique_ptr<Library> base, std::string name, fast::Report_inputs in, std::shared_ptr<const tmap::Match_library> lib, Options options);
   Cover_search(const Cover_search&) = delete;
   Cover_search& operator=(const Cover_search&) = delete;
   const Score& initial() const { return timer.initial; }
+  // Call before consider(), while the baseline is bound. Null means that the
+  // critical paths could not be attributed to the original partition.
+  struct Cone_trials {
+    std::shared_ptr<const synth::Cone_plan> critical, alternate;
+    std::string alternate_name;
+    bool cleanup_first = false;
+    unsigned prefix = 0, dadda = 0, reverse = 0, clean = 0;
+  };
+  Cone_trials cone_trials(const synth::Cone_plan& available, bool balanced);
   // Two baseline calls plus one trial, a spacing control and publication.
   static unsigned minimum_calls(bool virtual_data) { return virtual_data ? 8 : 6; }
   // wires: what Trial times, see consider.
   enum class Wires { scaled, nominal };
-  bool can_try(Wires wires = Wires::scaled) const;
+  // Reserve the worst case for earlier independent covers awaiting scoring.
+  bool can_try(Wires wires = Wires::scaled, size_t preceding = 0) const;
   // A block a physical generator built: the worst slack through any of its occurrences.
   struct Block {
     float slack = std::numeric_limits<float>::infinity();

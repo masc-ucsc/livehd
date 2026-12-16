@@ -20,7 +20,7 @@ mod tbuf<T>(have:Bool, busy:Bool, v:T) -> (h:T@[], hv:Bool@[], taken:Bool@[]) {
   fluid stage[1] t = x
   t.[retry] = busy
   hv    = t.[valid]
-  h     = if t.[valid] { t } else { 0sb? }
+  h     = if t.[valid] { t } else { 0b? }
   taken = have and not x.[retry]
 }
 

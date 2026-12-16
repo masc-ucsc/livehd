@@ -378,6 +378,8 @@ public:
   // instead (the banked ops are the ones whose operands are a MULTISET).
   static inline constexpr bool is_sink_single_driver(Ntype_op, hhds::Port_id) { return true; }
 
+  static constexpr hhds::Port_id clock_gate_optional_enable_pid = 7;
+
   // Returns the hhds::Port_id for a LiveHD sink name on the given op, or
   // hhds::Port_invalid when the name is not a valid sink for this op.
   // The per-op first-char table is the fast path; same-op sink names that
@@ -385,6 +387,9 @@ public:
   // resolve through that cell type's name2pid map — the
   // first-char slot keeps the first-declared (lowest-pid) name.
   static inline hhds::Port_id get_sink_pid(Ntype_op op, std::string_view str) {
+    if (op == Ntype_op::Clock_cell && str.starts_with('c') && str != "clk_ref") {
+      return str == "clock_gate_optional_enable" ? clock_gate_optional_enable_pid : hhds::Port_invalid;
+    }
     auto c = str.front();
     // Common case speedup
     if (c >= 'a' && c <= 'f') {

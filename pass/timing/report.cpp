@@ -635,6 +635,7 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   s.unsupported = s.constraints.unsupported;
   s.unsupported.insert(s.unsupported.end(), s.bound.unsupported.begin(), s.bound.unsupported.end());
   s.options.setup_corners = 1;
+  s.options.predict_gate_insertion = inputs.predict_gate_insertion;
   s.options.critical_targets = inputs.critical_targets;
   s.wire = inputs.wire;
   if (!inputs.virtual_input_buffer.empty() && inputs.virtual_input_fanout >= 2) {

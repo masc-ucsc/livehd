@@ -761,12 +761,17 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
         return false;
       }
       std::string en = "true";
-      if (auto e = get_driver_of_sink_name(node, "en"); !e.is_invalid()) {
+      for (const auto* name : {"en", "clock_gate_optional_enable"}) {
+        const auto e = get_driver_of_sink_name(node, name);
+        if (e.is_invalid()) {
+          continue;
+        }
         auto o = operand(e);
         if (!o) {
           return false;
         }
-        en = emit(Lnast_ntype::create_ne(), {*o, "0"}, e, false);
+        auto hot = emit(Lnast_ntype::create_ne(), {*o, "0"}, e, false);
+        en = en == "true" ? hot : emit(Lnast_ntype::create_bit_and(), {en, hot}, dpin, false);
       }
       bool invert = false;
       if (auto iv = get_driver_of_sink_name(node, "invert"); iv.is_const()) {

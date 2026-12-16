@@ -617,6 +617,10 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
     {"compile_only",
      "false", Sim_set_option::Kind::boolean,
      "prepare native DUT and testbench objects and stop before running the tests"},
+    {"clock.random_bypass",
+     "false", Sim_set_option::Kind::boolean,
+     "use --seed to vary optional clock bypass per gate and eligible parent edge during simulation. "
+     "Enables compile.clock.optional_gates=keep during setup", Sim_set_option::Stage::codegen},
     {"vcd",
      "false", Sim_set_option::Kind::bool_or_file,
      "false|true|FILE — replay an edge-aligned VCD for each selected test under the workdir", Sim_set_option::Stage::codegen},
@@ -1096,7 +1100,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "synth.fanout.reset_max loads per driver (0 inherits synth.fanout.max), timed and repaired as ordinary data. false: no pcrs (the legacy buffer tree, outside "
      "timing)"},
     {"clock.report", "false", Synth_set_option::Kind::boolean,
-     "write the mapped hierarchy clock structure and RTL feedback to pcrs_clock_structure.json before placement"},
+     "write the mapped hierarchy clock structure and RTL feedback to pcrs_clock_structure.json and include BSYN gate timing in the result"},
     {"clock.tree", "false", Synth_set_option::Kind::boolean, "build the physical PCRS clock for timing and repair, then rebuild it before final legalization"},
     {"clock.tree.retained_reach", "250", Synth_set_option::Kind::file,
      "um: a retained clock sink (one kept on its existing source to see its gate's edge) farther than this from the "
@@ -1148,6 +1152,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "maximum local gate copies to time at existing flop leaves, preserving other leaf groups"},
     {"clock.tree.gate_raise_trials", "0", Synth_set_option::Kind::integer,
      "maximum gated subtrees to try feeding before distribution where all downstream sinks share the gate"},
+    {"clock.tree.gated_leaves", "0", Synth_set_option::Kind::integer,
+     "maximum private integrated gates to fit as local leaves before balancing their parent tree (0 disables)"},
     {"clock.tree.gate_leaf_trials", "0", Synth_set_option::Kind::integer,
      "maximum integrated clock gate outputs to time as direct drivers of local flop groups"},
     {"clock.tree.gate_merge_trials", "0", Synth_set_option::Kind::integer,
@@ -2344,6 +2350,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "let an endpoint that meets its requirement trade slack by the same band when WNS and TNS both improve"},
     {"backsynth.tie", "true", Synth_set_option::Kind::boolean,
      "offer a plan in front of every endpoint as late as the one it was found for, in the same transaction (a bus of equal bits)"},
+    {"backsynth.clock_priority", "false", Synth_set_option::Kind::boolean,
+     "give the worst failing clock gate with setup and hold coverage the first of the existing backward path slots"},
+    {"backsynth.predict_clock", "false", Synth_set_option::Kind::boolean,
+     "reserve downstream clock insertion on ideal-clock BSYN gate setup checks using characterized cell and wire delays"},
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
     {"backsynth.max_area", "0", Synth_set_option::Kind::file, "optional standard-cell Liberty area ceiling (0 disabled)"},
     {"backsynth.replay", "auto", Synth_set_option::Kind::file,
@@ -2362,7 +2372,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "placed run sizes from positions). Only the cells in the window are sized, at most synth.timing.max_cell_percent of "
      "them"},
     {"covers", "auto", Synth_set_option::Kind::file,
-     "auto|false: try alternative mappings when the sized, unplaced design misses timing. BSYN prices covers at any "
+     "auto|full|false: try alternative mappings when the sized, unplaced design misses timing. Auto targets critical "
+     "regions in partitioned direct BSYN. Full compares whole-design recipes. BSYN prices covers at any "
      "design size within its timer budget and optional area limit. Sizer-only comparisons allow up to 100000 timed cells "
      "(20000 for flattening). Each recipe costs another mapping and respects explicit options. Requires synth.design_size"},
     {"fanout.trees", "auto", Synth_set_option::Kind::file,
@@ -2490,6 +2501,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "synth.clock.gate: how many gates may be chained clock -> gate -> gate -> register, each factoring the next shared conjunct "
      "(default 1: pass.lec "
      "cannot prove a mapped cascade of inferred gates yet)"},
+    {"clock.data_input", "", Synth_set_option::Kind::file,
+     "keep this scalar top input as a required data enable when it is a conjunct of an inferred clock predicate"},
     {"clock.icg_fanout", "auto", Synth_set_option::Kind::file,
      "maximum loads per derived clock driver before CTS. auto inherits fanout.clock_max on early realization and "
      "leaves gated clocks whole for late realization. 0 disables early buffering, an explicit cap of at least 2 forces it"},
@@ -2539,6 +2552,7 @@ inline constexpr Synth_set_rename kSynthSetRenames[] = {
     {"clock_gate", "use --set synth.clock.gate"},
     {"clock_gate_min_bits", "use --set synth.clock.gate_min_bits"},
     {"clock_gate_depth", "use --set synth.clock.gate_depth"},
+    {"clock_data_input", "use --set synth.clock.data_input"},
     {"derived_clock", "use --set synth.clock.derived"},
     {"pcrs.clock_report", "use --set synth.clock.report"},
     {"max_fanout", "use --set synth.fanout.max"},

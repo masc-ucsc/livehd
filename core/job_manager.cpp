@@ -186,7 +186,8 @@ Host_resources host_resources() {
     h.available = static_cast<uint64_t>(vm.free_count + vm.inactive_count) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
   }
 #endif
-  h.rss = rss_of(getpid());
+  // Compressed pages disappear from macOS RSS while still charging the process.
+  h.rss = std::max(rss_of(getpid()), livehd::cost::process_footprint_bytes());
   h.budget = livehd::cost::configured_budget_bytes();  // net of the other lhd processes on the host
   return h;
 }
@@ -386,10 +387,13 @@ uint64_t Job_stats::predicted_bytes(uint64_t units) const {
   return static_cast<uint64_t>(std::min<double>(static_cast<double>(UINT64_MAX / 2), (64ull << 20) + std::max<uint64_t>(1, units) * bytes_per_unit));
 }
 Job_slot Job_manager::try_acquire(Job_class cls, uint64_t units, uint64_t prediction, bool record_queue, unsigned reserve_cpus, unsigned threads) {
+  return try_admit(probe_(), cls, units, prediction, record_queue, reserve_cpus, threads);
+}
+Job_slot Job_manager::try_admit(const Host_resources& host, Job_class cls, uint64_t units, uint64_t prediction, bool record_queue, unsigned reserve_cpus,
+                                unsigned threads) {
   if (!threads || threads > slots) {
     return {};
   }
-  const auto host = probe_();
   Lock lock(shared_->lock);
   shared_->reap_dead();
   auto& stat = shared_->stats[static_cast<unsigned>(cls)];
@@ -440,6 +444,41 @@ Job_slot Job_manager::try_acquire(Job_class cls, uint64_t units, uint64_t predic
   }
   return {};
 }
+uint64_t Host_resources::batch_room(uint64_t target_bytes) const {
+  const auto reserve = cost::host_floor_reserve(ram);
+  const auto cap = std::min({ram / 2, budget ? budget : ram, target_bytes ? target_bytes : ram});
+  // The watchdog grants a minimum for forward progress. Speculation has no such exemption.
+  return rss && rss < cap && available > reserve ? std::min(cap - rss, available - reserve) : 0;
+}
+std::vector<Job_slot> Job_manager::try_batch(Job_class cls, unsigned count, uint64_t units, uint64_t bytes_each, uint64_t target_bytes) {
+  if (count < 2 || !bytes_each || owns_slot()) {
+    return {};
+  }
+  auto h = probe_();
+  const auto room = h.batch_room(target_bytes);
+  const auto limit = std::min<uint64_t>(count, room / bytes_each);
+  if (limit < 2) {
+    return {};
+  }
+  // Every slot goes through the same locked reservation table, including
+  // other job classes. A first job may always run alone. Never use that
+  // exception to launch parallel work, or wait while holding a partial set.
+  std::vector<Job_slot> result;
+  h.budget = h.rss + room;  // include other reservations when testing the group's tighter target
+  for (size_t i = 0; i < limit; ++i) {
+    auto slot = try_admit(h, cls, units, bytes_each, false, 0, 1);
+    if (!slot) {
+      break;
+    }
+    slot.detach();
+    result.push_back(std::move(slot));
+  }
+  if (result.size() < 2) {
+    result.clear();
+  }
+  return result;
+}
+
 Job_slot Job_manager::acquire(Job_class cls, uint64_t units, uint64_t prediction) {
   bool queued = false;
   for (;;) {

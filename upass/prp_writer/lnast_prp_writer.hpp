@@ -825,16 +825,17 @@ private:
   // The canonical (Dlop::to_pyrope) spelling of a numeric literal's text; any
   // non-numeric / unparseable text passes through unchanged.
   static std::string canonical_const_text(std::string_view txt);
-  // `0sb?` when this store's value is an all-`?` literal exactly as wide as the
+  // `0b?` when this store's value is an all-`?` literal exactly as wide as the
   // target's DECLARED width, else "" (print the literal). See the definition.
   std::string x_poison_shorthand(Lnast_nid val_nid, std::string_view lhs) const;
   // True when `val_nid` is an all-`?` literal exactly `bits` wide.
   bool is_x_poison_of_width(Lnast_nid val_nid, int bits) const;
-  // Width of an all-`?` literal (0 when it is not one, or is a single bit).
+  // Width of an all-`?` literal (0 for any known payload bit).
   int x_poison_width(Lnast_nid val_nid) const;
   // Names whose EMITTED declaration (port signature or `:T` suffix) states the
-  // width, so a width-taking `0sb?` re-parses to the same value.
-  absl::flat_hash_set<std::string> typed_emitted_;
+  // width, so a width-taking `0b?` re-parses to the same value. Zero denotes
+  // a typed array, eligible only for the importer's whole-array X seed.
+  absl::flat_hash_map<std::string, int> emitted_fill_bits_;
   // ...and, of those, the ones printed `:uN`: N. What the recompile types the
   // name as, which is what a `~` of it flips (user ruling 26) -- unlike
   // port_bits_, which also holds widths the output never prints (a compiler

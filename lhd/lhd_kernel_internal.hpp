@@ -365,6 +365,7 @@ inline constexpr Synth_mapper_label kSynthMapperLabels[] = {
     {"flatten", "flatten"},
     {"clock_gate", "clock.gate", "use --set synth.clock.gate: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
     {"clock_gate_depth", "clock.gate_depth", "use --set synth.clock.gate_depth: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"clock_data_input", "clock.data_input", "use --set synth.clock.data_input for both mappers"},
     {"clock_gate_min_bits", "clock.gate_min_bits", "use --set synth.clock.gate_min_bits: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
     {"derived_clock", "clock.derived", "use --set synth.clock.derived: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
     {"icg_fanout", "clock.icg_fanout", "use --set synth.clock.icg_fanout: one clock fanout cap for either mapper"},
@@ -640,6 +641,7 @@ inline constexpr Set_pass kSetPasses[] = {
     {     "compile.cprop",      "pass.aegraph",   Set_pass::List::common}, // low_lanes, loop_hoist
     {   "compile.aegraph",      "pass.aegraph", Set_pass::List::specific},
     {  "compile.bitwidth",     "pass.bitwidth",      Set_pass::List::all},
+    {     "compile.clock", "pass.enableopt.fills",   Set_pass::List::all},
     {   "compile.bitfuzz",      "pass.bitfuzz",      Set_pass::List::all},
     {    "compile.formal",       "pass.formal", Set_pass::List::specific},
     {       "pass.formal",       "pass.formal",     Set_pass::List::none}, // alias of compile.formal
@@ -819,6 +821,7 @@ std::string       next_log_path(Options& opts, std::string_view method);
 void              mirror_log_to_stderr(const std::string& log_path);
 std::string       map_diag_category(std::string_view category);
 void              setup_diag(const Options& opts, std::string_view step);
+std::string       step_desc(std::string_view method, const Eprp_var::Eprp_dict& labels);
 void              run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict& labels, Options& opts, Result& res);
 // Fluid flop cells (graph/fflop.hpp) -> their fflop.v decomposition, once per graph.
 void              expand_fflop_cells(Eprp_var& var);

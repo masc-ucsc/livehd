@@ -372,6 +372,7 @@ bool read_options(const Eprp_var& var, Options& options) {
     return invalid_option("reg_margin", "`auto` (the mapped DFF's clk->Q + setup) or a non-negative number of ps");
   }
   options.design.max_source_nodes = logical.max_nodes;
+  options.design.clock_data_input = var.get_stage("clock_data_input", "");
   options.design.specialize = std::string(var.get_stage("specialize", "true")) != "false";
   for (const auto& [switch_name, switch_value] : {
            std::pair{    "state_sweep",     &options.design.state_sweep},
@@ -740,6 +741,7 @@ void Pass_usyn::setup() {
                        "false");
   m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16)", "16");
   m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1)", "1");
+  m.add_label_optional("clock_data_input", "top input conjunct to retain as a data enable during gate inference", "");
   m.add_label_optional("merge_registers",
                        "true|false: merge registers that are the same machine on the private copy (default false; the "
                        "synth.merge_registers spelling)",
@@ -1055,7 +1057,9 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   for ([[maybe_unused]] const auto node : top->body().nodes()) {
     ++job_units;
   }
-  auto shared_slot = livehd::Job_manager::global().acquire(livehd::Job_class::usyn_region, job_units);
+  auto& jobs = livehd::Job_manager::global();
+  // A concurrent BSYN cover owns a slot through fanout repair and sizing.
+  auto shared_slot = var.cover_refusal && jobs.owns_slot() ? livehd::Job_slot{} : jobs.acquire(livehd::Job_class::usyn_region, job_units);
   // Explicit whole-design flattening is a single-module output contract.
   // Optional shared-cone partition hints must not recreate module boundaries.
   if (livehd::partition::flatten_is_single_module(top.get(), options.design.flatten)) {
@@ -1334,6 +1338,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
                                                                                                      .clock_gate = d.clock_gate,
                                                                                                      .clock_gate_min_bits = d.clock_gate_min_bits,
                                                                                                      .clock_gate_depth = d.clock_gate_depth,
+                                                                                                     .clock_data_input = d.clock_data_input,
                                                                                                      .top = name});
     mapping.seed_flatten = d.flatten;
     if (!d.auto_sum_adder) {
@@ -1349,6 +1354,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     mapping.seed_sum_min_width = d.prefix_sum_min_width;
     mapping.collect_products = d.collect_products && d.auto_multiplier;
     mapping.seed_regions = d.region_opts;
+    mapping.cone_plan = var.cone_plan;
     mapping.seed_unroll = d.unroll_carry;
     mapping.seed_specialize = d.specialize;
     mapping.admission = [&](std::string_view) { return work.admission(); };

@@ -26,6 +26,22 @@ PRP="$W/prp/$TOP.prp"
 [ -s "$W/out.v" ] || fail "Verilog was not emitted"
 [ -f "$W/diag.jsonl" ] || fail "diagnostics were not emitted"
 
+# Slang seeds a packed temporary before assigning its individual slices.
+# It needs a destination-wide fill, even if the importer used a single X.
+cat >"$W/wild.sv" <<'SV'
+module wild(input logic [7:0] x, input logic sel, output logic [15:0] y);
+  logic [7:0] tmp [2];
+  always_comb begin
+    tmp[0] = x;
+    tmp[1] = ~x;
+    y = {tmp[sel],tmp[~sel]};
+  end
+endmodule
+SV
+"$LHD" compile verilog --top wild --emit-dir "pyrope:$W/wild" --workdir "$W/wildwork" -q -- "$W/wild.sv" \
+  || fail "packed temporary did not round trip"
+grep -q 'mut tmp:U16 = 0b?$' "$W/wild/wild.prp" || fail "partial writes lost their typed fill"
+
 # A declaration initializer and an initial-block assignment are power-on
 # contents, with no invented reset. Both the Pyrope round trip and Verilog
 # output must retain that distinction from reset_q below.
@@ -151,9 +167,9 @@ grep -q 'reg lo:U8:\[initial=42, reset_pin=rst_n, async=false, negreset=true\]' 
 # The guard must stay narrow: a reset is recognized by the SHARED reset-name
 # token test, and its value must be constant. Anything else is ordinary logic,
 # and reclassifying it would put a functional enable on the design's reset pin.
-grep -q 'reg en_q:U8:\[reset_pin=false\] = 0sb?$' "$SP" \
+grep -q 'reg en_q:U8:\[reset_pin=false\] = 0b?$' "$SP" \
   || fail "an enable-guarded register was reclassified as reset-bearing: $(grep 'reg en_q' "$SP")"
-grep -q 'reg dyn:U8:\[reset_pin=false\] = 0sb?$' "$SP" \
+grep -q 'reg dyn:U8:\[reset_pin=false\] = 0b?$' "$SP" \
   || fail "a runtime `if (rst) q <= e` value was treated as a reset value: $(grep 'reg dyn' "$SP")"
 
 # The Migen/LiteX spelling: one process, ordinary body, and an else-less reset

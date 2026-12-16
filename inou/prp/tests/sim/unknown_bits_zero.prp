@@ -13,7 +13,7 @@
 // simulation.
 
 pub mod unknown_bits_zero(a:U64) -> (r:U64@[0]) {
-  mut c:U64 = 0sb?
+  mut c:U64 = 0b?
   r = a ^ c
 }
 

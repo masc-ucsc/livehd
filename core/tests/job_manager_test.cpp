@@ -9,6 +9,52 @@
 using namespace livehd;
 namespace {
 Host_resources roomy() { return {.cpus = 8, .load = 0, .ram = 32ull << 30, .available = 24ull << 30, .rss = 1ull << 20}; }
+TEST(JobManager, ReserveWholeBatchBeforeDispatch) {
+  constexpr uint64_t gib = 1ull << 30;
+  auto host = roomy();
+  host.rss = 2 * gib;
+  host.budget = 7 * gib;
+  Job_manager manager([&] { return host; });
+  manager.configure(8);
+  const auto batch = [&](uint64_t target) { return manager.try_batch(Job_class::usyn_region, 6, 1, 2 * gib, target); };
+  {
+    auto slots = batch(0);
+    ASSERT_EQ(slots.size(), 2u);  // 2 GiB already resident + two more 2 GiB jobs
+    EXPECT_FALSE(manager.owns_slot());
+    EXPECT_FALSE(manager.try_acquire(Job_class::sim_compile, 1, 2 * gib));
+    slots[0].attach();
+    EXPECT_TRUE(manager.owns_slot());
+    EXPECT_TRUE(batch(0).empty());
+  }
+  EXPECT_FALSE(manager.owns_slot());
+  EXPECT_TRUE(batch(5 * gib).empty());  // no speculative launch for a single slot
+  EXPECT_EQ(batch(6 * gib).size(), 2u);
+  {
+    auto held = manager.try_acquire(Job_class::sim_compile, 1, 2 * gib);
+    held.detach();
+    host.budget = 10 * gib;
+    EXPECT_TRUE(batch(6 * gib).empty());  // another class has reserved memory but has yet to allocate it
+    EXPECT_EQ(batch(0).size(), 3u);
+    host.budget = 7 * gib;
+  }
+  host.rss += 2 * gib;  // a previous winner is still resident
+  EXPECT_TRUE(batch(0).empty());
+  host.rss = 2 * gib;
+  host.budget = 0;
+  host.available = 5 * gib;  // leave headroom on a 32 GiB host
+  EXPECT_TRUE(batch(0).empty());
+  host.available = 3 * gib;
+  EXPECT_EQ(host.batch_room(0), 0u);
+  host.available = 24 * gib;
+  EXPECT_EQ(host.batch_room(host.rss), 0u);
+  EXPECT_EQ(host.batch_room(0), 14 * gib);
+  host.load = 8;
+  EXPECT_TRUE(batch(0).empty());
+  EXPECT_EQ(manager.stats()[static_cast<unsigned>(Job_class::usyn_region)].active, 0u);
+  host.load = 0;
+  EXPECT_EQ(batch(0).size(), 6u);
+}
+
 TEST(JobManager, MixedClassesShareOneCeiling) {
   Job_manager manager(roomy);
   manager.configure(2);

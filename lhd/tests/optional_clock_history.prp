@@ -1,0 +1,11 @@
+pub mod top(clk:Clock, rst:Reset) -> (q:Bool@[]) {
+  reg count:U2:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:Bool:[clock_pin=clk, reset_pin=rst] = false
+  reg prev:Bool:[clock_pin=clk, reset_pin=rst] = false
+  if count != 3 {
+    count = (count + 1)#[0..<2]
+  }
+  payload = if count == 3 { true } else { 0b? }
+  prev = payload
+  q = count == 2 and payload and !prev
+}

@@ -71,6 +71,20 @@ struct Gate_leaf_trial : Clock_gate_trial {
   size_t distribution;
   std::string instance;
   bool raised = false;
+  bool planned = false;
+  std::vector<std::pair<size_t, std::string>> siblings;  // same parent, one balanced trial and one cost
+};
+// A private group taken from an existing gate before its parent is fitted.
+// The two locations are compared against the same selected topology.
+struct Gate_partition_trial : Clock_gate_trial {
+  size_t donor = 0, parent = 0;
+  std::string gate, clk, enable, test;
+  std::vector<size_t> members;
+  std::vector<std::pair<std::string, size_t>> inputs;
+  physical::Component cell;
+  std::optional<Clock_bound_violation> bound;
+  double control_ff = 0;
+  bool toward_enable = false, direct_residual = false;
 };
 struct Clock_clone_trial {
   std::string gate, leaf, decision;
@@ -90,6 +104,10 @@ struct Clock_gate_search {
   std::vector<Clock_clone_trial> clone_trials;
   std::vector<Clock_clone> copies;
   std::optional<Clock_score> before_clones;
+  std::vector<Gate_partition_trial> partitions;
+  std::function<bool(Gate_partition_trial&)> locate;
+  std::function<void(const Gate_partition_trial&)> partition;
+  std::function<void()> undo_partition;
   std::vector<Gate_leaf_trial> leaves;
   std::function<std::vector<Gate_leaf_trial>()> leaf_candidates;
   std::function<void(size_t, bool)> direct_leaf;

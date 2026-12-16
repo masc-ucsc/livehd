@@ -8,7 +8,7 @@
 // selector false. Its EQ folds to 1 feeding XOR 1: both operands must remain.
 pub comb rotate_helper::[timecheck=false](`in`:U4, right:U1, rotate:U1) -> (out:U4) {
   mut stages:U12 = 0
-  stages = 0sb?
+  stages = 0b?
   const real_rotate__w1 = rotate
   mut _mux_1:U2 = if real_rotate__w1 == 0 { 0 } else { (4 - real_rotate__w1)#[0..=31]#[0..=2]#[0..=1] }
   mut _mux_2:U2 = if right != 0 { _mux_1 } else { real_rotate__w1 }

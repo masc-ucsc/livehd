@@ -5,7 +5,7 @@
 :pyrope_top: generic_array_xfill_elem
 :lec_top: generic_array_xfill_elem
 */
-// An array filled with `0sb?` as a WHOLE, then built element by element with
+// An array filled with `0b?` as a WHOLE, then built element by element with
 // partial writes and read back: the shape the Verilog->Pyrope writer prints for
 // an unpacked array driven by continuous slice assigns (the golden below;
 // lhdtrack br_ram_flops' `tile_wr_data`). Two silent failures:
@@ -17,8 +17,8 @@
 //    "unresolved reference" (and an element write had no array to land in).
 //  * Under `::[timecheck=false]` (every regenerated-from-Verilog unit, and
 //    generic_array_xfill_elem_1.prp) the streaming SSA versioned the whole
-//    store `w = 0sb?` but left each element store on the raw name `w`, so
-//    the reads (of the version) saw only the `0sb?`: the output was all-X,
+//    store `w = 0b?` but left each element store on the raw name `w`, so
+//    the reads (of the version) saw only the `0b?`: the output was all-X,
 //    no diagnostic (generic_array_xfill_elem_2.prp is that half alone, not
 //    generic).
 //
@@ -27,7 +27,7 @@
 // round-trips it through the regenerated (generic, timecheck=false) Pyrope.
 pub mod generic_array_xfill_elem<Depth=2>(a:U32, b:U32, c:U32) -> (o:U64@[0], p:U32@[0]) {
   mut w:[Depth]U64 = 0
-  w = 0sb?
+  w = 0b?
   mut lo = w[0]
   lo#[0..=31] = a
   w[0] = lo

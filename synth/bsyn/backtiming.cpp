@@ -445,10 +445,96 @@ Cover_search::Cover_search(std::unique_ptr<Library> base, std::string name, fast
     , limits(std::move(options))
     , timer(*baseline->find_io(top)->get_graph(), inputs, *cells, limits, stats) {}
 
-bool Cover_search::can_try(Wires wires) const {
+std::shared_ptr<synth::Cone_plan> Cover_search::critical_cones(const synth::Cone_plan& available, bool cleanup) {
+  if (bound || !std::isfinite(initial().worst) || initial().worst >= 0) {
+    return {};
+  }
+  auto plan = std::make_shared<synth::Cone_plan>();
+  plan->csa_region = available.csa_region;
+  plan->cache_directory = available.cache_directory;
+  const auto& binding = timer.timing.bound();
+  const auto& nl = *binding.netlist;
+  const auto& engine = timer.timing.engine();
+  bool attributed = false;
+  // Use each endpoint's own launch/capture relation. A half-cycle violation
+  // must not disappear behind a longer path with positive slack. Include all
+  // tied endpoints and charge a shared definition only once.
+  for (const auto pin : engine.endpoint_pins()) {
+    const auto slack = engine.endpoint_setup_slack(pin);
+    if (!std::isfinite(slack) || slack >= 0) {
+      continue;
+    }
+    const auto budget = engine.setup_budget_ps(pin);
+    const auto band = std::isfinite(budget) && budget > 0 ? limits.critical_band * budget : 0;
+    if ((!cleanup && slack > initial().worst + band + eps) || !engine.endpoint_path_covers_worst(pin)) {
+      continue;
+    }
+    for (const auto& point : engine.worst_path(pin)) {
+      if (!nl.is_driver(point.pin) || engine.clock_network(point.pin)) {
+        continue;
+      }
+      const auto c = nl.cell_of(point.pin);
+      if (c == fast::no_index || binding.cell_node[c].is_invalid() || nl.types().type(nl.type_of(c)).sequential) {
+        continue;
+      }
+      const auto at = available.regions.find(binding.cell_node[c].get_graph()->get_name());
+      if (at == available.regions.end()) {
+        continue;
+      }
+      attributed |= slack <= initial().worst + eps;
+      const auto& choice = at->second;
+      if (cleanup) {
+        plan->regions.try_emplace(at->first, synth::Cone_choice{.clean = true});
+      } else if (choice.clean || choice.prefix || choice.dadda || choice.reverse) {
+        plan->regions.insert(*at);
+      }
+    }
+  }
+  return attributed ? plan : nullptr;
+}
+
+Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& available, bool balanced) {
+  Cone_trials trials;
+  trials.critical = critical_cones(available, false);
+  if (!trials.critical || trials.critical->regions.empty()) {
+    return trials;
+  }
+  for (const auto& [name, c] : trials.critical->regions) {
+    trials.prefix += c.prefix;
+    trials.dadda += c.dadda;
+    trials.reverse += c.reverse;
+    trials.clean += c.clean;
+  }
+  // A carry tree can offset a faster partial-product reduction. If the
+  // joint change loses, isolate just that reduction with the original carry.
+  if (trials.dadda && (trials.prefix || trials.reverse || trials.clean)) {
+    auto reduction = std::make_shared<synth::Cone_plan>(*trials.critical);
+    std::erase_if(reduction->regions, [](const auto& entry) { return !entry.second.dadda; });
+    for (auto& [name, choice] : reduction->regions) {
+      choice = {.dadda = true};
+    }
+    trials.alternate = std::move(reduction);
+    trials.alternate_name = "cones_dadda";
+  } else if (balanced && (trials.clean || (trials.reverse && trials.prefix))) {
+    // In mixed control logic, try cleanup on failing paths with the
+    // original arithmetic networks before abandoning the search.
+    auto cleanup = critical_cones(available, true);
+    if (cleanup && (cleanup->regions.size() != trials.clean || trials.critical->regions.size() != trials.clean)) {
+      trials.alternate = std::move(cleanup);
+      trials.alternate_name = "cones_clean";
+      // A path crossing both control and operators may be limited by the
+      // surrounding logic. Try simplifying it before paying for wider trees.
+      trials.cleanup_first = trials.clean && (trials.prefix || trials.reverse);
+    }
+  }
+  return trials;
+}
+
+bool Cover_search::can_try(Wires wires, size_t preceding) const {
   // One candidate, at most one stretched control, then bind and verify
   // the selected graph. Virtual trees can need a second spacing pass.
-  return stats.calls + minimum_calls(bool(inputs.virtual_data_limits)) - 2 + (wires == Wires::nominal ? 1 : 0) <= limits.calls;
+  const size_t reserved = preceding * (inputs.virtual_data_limits ? 3 : 2);
+  return stats.calls + reserved + minimum_calls(bool(inputs.virtual_data_limits)) - 2 + (wires == Wires::nominal ? 1 : 0) <= limits.calls;
 }
 
 namespace {

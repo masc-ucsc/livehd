@@ -1710,4 +1710,47 @@ Clock_tree plan_clock_tree(const std::vector<Clock_sink>& sinks, const std::vect
 std::vector<Clock_branch> plan_clock_leaves(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers, const Clock_limits& limits) {
   return plan(sinks, drivers, limits, {}, nullptr, Plan_depth::leaves).branches;
 }
+std::vector<Clock_branch> plan_gated_leaves(const std::vector<Clock_sink>& sinks, const Clock_driver& gate, Clock_limits limits, size_t source_fanout) {
+  if (sinks.empty() || gate.arcs.empty() || gate.input_ff <= 0 || gate.input.empty() || gate.output.empty() || limits.leaf_drive_steps) {
+    return {};
+  }
+  limits.fanout = std::min(limits.fanout, source_fanout);
+  if (gate.max_fanout) {
+    limits.fanout = std::min(limits.fanout, gate.max_fanout);
+  }
+  if (limits.fanout < 2) {
+    return {};
+  }
+  std::map<std::tuple<Name, Name, double, double>, std::vector<size_t>> groups;
+  for (size_t i = 0; i < sinks.size(); ++i) {
+    const auto& s = sinks[i];
+    if (s.macro || !s.coupled_group.empty() || s.drive_steps || s.separate_leaf || s.leaf_delay_ps || s.cap_ff <= 0 || !std::isfinite(s.tail_lo_ps())
+        || !std::isfinite(s.tail_hi_ps())) {
+      return {};
+    }
+    groups[{s.chunk, s.leaf_class, s.tail_lo_ps(), s.tail_hi_ps()}].push_back(i);
+  }
+  std::vector<Clock_branch> leaves;
+  try {
+    for (const auto& [key, members] : groups) {
+      std::vector<Clock_sink> local;
+      local.reserve(members.size());
+      for (auto i : members) {
+        local.push_back(sinks[i]);
+      }
+      for (auto& branch : plan_clock_leaves(local, {gate}, limits)) {
+        for (auto& child : branch.children) {
+          child = members.at(child);
+        }
+        leaves.push_back(std::move(branch));
+      }
+    }
+  } catch (const Clock_infeasible&) {
+    return {};
+  } catch (const Clock_drive_unavailable&) {
+    return {};
+  }
+  return leaves;
+}
+
 }  // namespace livehd::pcrs

@@ -146,6 +146,8 @@ search alone selects the direct balanced seed.
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
+| `clock_priority` | Default `false`. Offer the first path slot to the worst failing checked gate control. Keep the same path count and work and timing budgets. |
+| `predict_clock` | Default `false`. Reserve the predicted clock branch delay on ideal-clock gate checks during BSYN timing. See [gate controls](#gate-controls). |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
 | `critical_band_percent` | Protect 5% of each endpoint’s setup budget above WNS by default (range 0–100). Allow trades beyond the band when both WNS and TNS improve. Zero disables these trades. `strict=true` takes precedence. |
@@ -156,6 +158,31 @@ search alone selects the direct balanced seed.
 | `quadratic_percent` | Quadratic share of unplaced wire delay, 40 by default. A length ratio s scales wire C by s and delay by s × (1 + 0.4 × (s − 1)). |
 | `def` | Optional prior placement DEF with `synth.lef`. Use matching pin positions and 15 inverse-fanout-weighted sweeps for missing cells. Estimate displacement along each axis from changes in local area. |
 | `replay` | `auto` (default) selects `adaptive` for incremental BSYN searches. `off` skips replay. `only` tries cached edits without searching. `recover` retries a failed replay without one changed color at a time. `resume` also allows new edits. `adaptive` shortens that search after a stable replay. |
+
+## Gate controls
+
+With `--set synth.clock.report=true`, read `qor.bsyn.clock_controls` in
+`--result-json`. Each integrated clock gate (ICG) control or recognized gating
+latch data pin has a seed and selected snapshot. Missing checks stay visible.
+Rank is one plus the number of strictly worse finite setup endpoints. Depth
+counts combinational drivers on the measured path. Crossings count changes
+of hierarchy context. Fanout counts sinks of the control net. The minimum
+record gives the early data transition and capture edge. Times are in ps.
+
+A visit means the scheduler reached the path. An eligible visit found a
+driver in an editable region. Limited visits hit a work or window limit.
+Trials count measured proposals rooted on the current path, including
+shared drivers edited for another reader. A trial can affect several
+controls. Rejections count failed comparisons and acceptances count
+installed winning transactions. Cached edits appear under `replayed`.
+
+Either clock option requires a consistent closing edge and clock pin, setup
+and hold tables for both transitions, and finite setup and hold slack on
+every variable gate control. An incomplete check disables backward window
+search and replay with `budget_reason=incomplete_clock_checks`. This check
+runs on the mapped seed after cover selection. Changing either option
+selects a separate edit cache. The ordinary standalone timing report
+continues to use the design's clock constraints.
 
 ## Trading slack outside the critical band
 
@@ -249,12 +276,81 @@ reference area for the whole run. That area includes the estimated virtual
 buffers and excludes macros. If its WNS is negative, `synth.covers` evaluates
 alternative mappings with the same BSYN timer at any design size. This
 includes flattening when the hierarchy is open and multiple regions exist.
-Each alternative requires mapping and sizing the design again. The call
-budget bounds BSYN timing evaluations only. Set `synth.covers=false` to
+The call budget bounds BSYN timing evaluations only. Set `synth.covers=false` to
 skip these alternatives while retaining local backward edits. A cover 20% larger than the
 reference pays 1.20× wire capacitance and 1.296× wire delay at the default
 quadratic share. If it wins, the next edit and replay still use the original
 area. The selected cover never resets the scale.
+
+### Choosing regions with the baseline timer
+
+For a partitioned direct BSYN seed, `synth.covers=auto` follows the worst
+setup trace at each failing endpoint within `synth.backsynth.critical_band_percent`
+of WNS. The percentage uses each endpoint's setup budget. All occurrences
+of a shared definition vote for the same change. A trace through any one
+occurrence can select it. The unit of remapping is a region, so other logic
+in that region can also change. There is no claim of optimality inside a color.
+
+One trial combines the applicable changes on those paths. Automatic carries
+try prefix, products try Dadda and variable shifts reverse their stages.
+Other critical regions can try cleanup of the balanced seed. Source, region
+and command-line pins still apply. If a product combination loses, the
+alternate tries just the reduction. For mixed control and arithmetic with
+no product trial, try cleanup on failing paths first, with the original
+operators. The first win ends the local logic search. Register-file generation
+requires a lowered array. Meeting timing still permits the existing area
+recovery search. See the [PicoRV32 and operator measurements](cone_selection.md).
+
+With an incremental workdir, unaffected regions come from the independent
+baseline cache after the usual structural and binding checks. Each trial
+owns its changed regions and sizing journal. The first trial can replay the
+baseline sizes on unchanged cells. The driver still prepares and stitches
+the hierarchy, checks shared loads, and times the assembled result. Selection
+uses measured slack and area with global wire scaling. A cold region outside
+the request is a heuristic choice for reuse, not a proven area minimum.
+
+Use `synth.covers=full` for the original whole-design recipe comparison.
+This is also the fallback for an indivisible design or a worst path with
+no usable region binding. The [region regression](cone_selection_smoke.py)
+changes the late inputs without changing the RTL to test a warm decision.
+
+### Whole-design control
+
+Independent whole-design recipes can map and size concurrently for
+unplaced direct BSYN seeds. The job manager admits workers
+within `lhd.jobs` and the available memory. Each worker owns its input
+hierarchy, trial netlist, generator scratch space and cache. The coordinator
+reserves timer calls for the earlier trials, including a possible virtual
+tree correction and spacing control. It scores in recipe order. Ware plans
+depend on the incumbent, so they follow this group. Depth recovery,
+explicit DEF feedback and pair packing keep their own paths.
+
+BSYN reserves memory for a whole group before starting any workers. The
+estimate is one measured baseline peak per worker, plus the current process
+footprint and outstanding reservations. The group must fit the shared
+`lhd.ram_budget_mb` target (8192 MiB by default, 0 disables that target),
+the current `lhd.ram_max_mb` allowance and the job manager's half-RAM cap.
+It must also leave 10% of host RAM available. If fewer than two trials fit,
+the coordinator runs the next recipe serially. It scores each group and
+releases losers before admitting another group. Checks at graph copies,
+sizing and timing boundaries can cancel a group and retry serially if the
+estimate was low. Memory can grow between checks. The soft target limits
+concurrency and does not reject a design. `--stats` reports group widths.
+
+The selected graph is the one measured before SRAM timing substitution.
+The coordinator publishes it with its seed bindings, mapping report, color
+index and sizing results. A cold winner's report now shows its original
+cache misses. A deferred repair can keep a second candidate until the
+repair decision. A larger generator candidate must win at nominal timing
+before it receives a second timing evaluation for area-induced spacing.
+Generator and cover timers can see different SRAM models. Each checks
+endpoint coverage in its own context.
+
+In `--bench`, `pass.tmap.covers` records elapsed time for concurrent work.
+The trace shows the individual recipes and their nested operations as
+worker slices. Their durations overlap. The serial comparisons appear
+under `pass.tmap.backcover` and copying a winning alternative under
+`pass.tmap.publish_cover`. The sizing counters include all workers.
 
 Each alternative must preserve setup and hold floors, endpoint coverage,
 physical fanout limits and TNS against the first cover. Area growth must

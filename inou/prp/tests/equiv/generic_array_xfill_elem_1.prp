@@ -8,7 +8,7 @@
 // the whole-array version: `o` came out all-X.
 pub mod generic_array_xfill_elem<Depth=2>::[timecheck=false](a:U32, b:U32, c:U32) -> (o:U64@[0], p:U32@[0]) {
   mut w:[Depth]U64 = 0
-  w = 0sb?
+  w = 0b?
   mut lo = w[0]
   lo#[0..=31] = a
   w[0] = lo

@@ -396,13 +396,14 @@ constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id 
       //
       // `div`/`invert` are COMPTIME: like Flop's `posclk` and Memory's `bits`
       // they are ordinary sink pins that must be driven by an Nconst. Unset
-      // means the identity default (div=1, invert=false); `en` unset means
-      // always-enabled, which canonicalization then removes outright.
+      // means the identity default (div=1, invert=false). Either runtime
+      // enable defaults to one. Only the optional term may be bypassed.
       switch (pid) {
         case 2 : return "clk_ref";  // runtime  x 1 -- the reference clock
         case 3 : return "div";      // comptime x 1 -- 2^N divide; v1 refuses != 1
         case 4 : return "en";       // runtime  x 1 -- sampled AT clk_ref's active edge
         case 6 : return "invert";   // comptime x 1 -- output is the opposite edge
+        case clock_gate_optional_enable_pid: return "clock_gate_optional_enable";  // sampled with en, absent means one
         default: return "invalid";
       }
       break;

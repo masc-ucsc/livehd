@@ -514,6 +514,9 @@ struct Lec_options {
   // choice of guarded cut (a wrong guess only costs the proof). BMC compares
   // outputs, never state, so it is unaffected.
   bool valid_qualified = false;
+  // Explicit induction hints (payload state, one-bit guard state). Guard
+  // state stays exact. A failed guess cannot excuse an output mismatch.
+  std::vector<std::pair<std::string, std::string>> state_guards;
   // Valid-qualified TOP outputs (formal.lec.valid_outputs=payload:valid,...):
   // each listed payload output is compared only in cycles where its valid
   // output is non-zero (both sides encode it as `valid ? payload : 0`; the
@@ -786,6 +789,19 @@ inline std::string lec_options_range_error(const Lec_options& o) {
 
   if (is_sampled(o.effort) && o.phase != "after_reset") {
     return "sampled effort presets require formal.phase=after_reset";
+  }
+  if (!o.state_guards.empty()) {
+    absl::flat_hash_set<std::string_view> payloads;
+    for (const auto& [payload, guard] : o.state_guards) {
+      if (payload.empty() || guard.empty() || guard.contains(':') || !payloads.insert(payload).second) {
+        return "formal.lec.state_guards expects comma-separated payload:guard pairs with distinct payloads";
+      }
+    }
+    for (const auto& [payload, guard] : o.state_guards) {
+      if (payloads.contains(guard)) {
+        return "formal.lec.state_guards requires an exact guard, but '" + guard + "' is itself a payload";
+      }
+    }
   }
   if (o.bound < 0 || o.bound > kLecMaxUnroll) {
     return "formal.bound out of range (0.." + std::to_string(kLecMaxUnroll) + "), got " + std::to_string(o.bound);

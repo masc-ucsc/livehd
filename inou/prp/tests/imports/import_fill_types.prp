@@ -1,0 +1,30 @@
+/*
+:name: import_fill_types
+:type: simulation
+*/
+const pack = import("lib_fill_types")
+
+pub mod import_fill_types(en:Bool, d:U137) -> (a:pack.Wide@[0], b:pack.Wide@[0], c:pack.Offset@[0], wide:S145@[0]) {
+  a = 0b?
+  b = if en { d } else { 0b? }
+  mut delta:pack.Offset = 0b?
+  c = delta
+  wide = delta
+}
+
+test import_fill_types.high_bits {
+  mut dut = import_fill_types
+  tick 2 {
+    dut.en = clock == 1
+    dut.d = 42
+    step
+    assert(dut.a#[65..=136] != 0 and dut.a#[65..=136] != 0xffffffffffffffffff)
+    assert(dut.c#[65..=136] != 0 and dut.c#[65..=136] != 0xffffffffffffffffff)
+    assert(dut.wide == dut.c)
+    if clock == 1 {
+      assert(dut.b == 42)
+    } else {
+      assert(dut.b#[65..=136] != 0 and dut.b#[65..=136] != 0xffffffffffffffffff)
+    }
+  }
+}

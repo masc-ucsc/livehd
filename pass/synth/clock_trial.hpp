@@ -1,0 +1,53 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+
+#include "clock_gate.hpp"
+#include "source_state.hpp"
+
+namespace livehd::synth {
+
+// Index into the immutable pre-inference state table. The original full
+// enable includes any reset qualifiers stripped during factoring.
+struct Factored_enable {
+  uint32_t source = 0;
+  std::vector<Source_signal> common, residual;
+  Source_signal selected_clock, selected_enable;
+  bool restored = false;
+};
+
+struct Clock_bit {
+  uint32_t control, stage, bit;
+  uint64_t selected_node;  // trial flop Q, port 0
+  uint32_t selected_bit;
+};
+
+class Clock_source;
+struct Clock_trial {
+  std::shared_ptr<const Clock_source> origin;
+  hhds::GraphLibrary library;
+  std::shared_ptr<hhds::Graph> root;
+  std::vector<Factored_enable> controls;
+  std::vector<Clock_bit> bits;
+};
+
+// One root occurrence. Rebuild from this owned closure for each alternative,
+// even after the client has mapped or discarded an earlier trial. No pin
+// from the mutable trial is used to resolve a later request.
+class Clock_source : public std::enable_shared_from_this<Clock_source> {
+  hhds::GraphLibrary library;
+  std::shared_ptr<hhds::Graph> root;
+  Source_state_table table;
+  Clock_source() = default;
+
+public:
+  using Restore = std::function<bool(const Source_state&, const Factored_enable&, uint32_t bit)>;
+  static std::shared_ptr<const Clock_source> capture(const hhds::Graph& graph);
+  [[nodiscard]] const Source_state_table& states() const { return table; }
+  // Select bits after factoring. A mixed word splits only when the entire
+  // transition can be preserved. The callback sees
+  // original source data, clock, reset and enable, plus the proposed split.
+  [[nodiscard]] std::unique_ptr<Clock_trial> build(uint32_t min_bits, const Restore& restore = {}, const clock_gate::Admit& admit = {},
+                                                   std::string_view data_input = {}) const;
+};
+
+}  // namespace livehd::synth

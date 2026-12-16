@@ -27,6 +27,8 @@ struct Options {
   bool price_copies = true;
   // Offer a proposal in front of every endpoint as late as its own, in one transaction.
   bool tie = true;
+  bool clock_report = false;    // capture seed and selected clock-control checks
+  bool clock_priority = false;  // give the worst failing, fully checked control the first path slot
   std::string cache_directory;
   std::shared_ptr<const Placement> placement;
   Replay replay = Replay::off;

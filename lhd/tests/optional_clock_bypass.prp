@@ -1,0 +1,32 @@
+pub mod lane(advance:Bool, allow:Bool, clk:Clock, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[], valid:Bool@[]) {
+  const parent = Clock(clock_pin=clk, enable=allow)
+  reg full:Bool:[clock_pin=parent, reset_pin=rst] = false
+  reg hi:U8:[clock_pin=parent, reset_pin=rst] = 0
+  reg lo:U8:[clock_pin=parent, reset_pin=rst] = 0
+  if advance {
+    full = valid_in
+    hi = if valid_in { d#[8..<16] } else { 0b? }
+    lo = if valid_in { d#[0..<8] } else { 0b? }
+  }
+  valid = full
+  q = (hi << 8) | lo
+}
+pub mod top(advance:Bool, allow:Bool, clk:Clock, d:U16, rst:Reset, valid_in:Bool) -> (other:U16@[], q:U16@[], valid:Bool@[]) {
+  mut a = lane::[name=left](advance, allow, clk, d, rst, valid_in)
+  mut b = lane::[name=right](advance, allow, clk, d, rst, valid_in)
+  q = a.q
+  other = b.q
+  valid = a.valid
+}
+test top.choices {
+  mut dut = top
+  tick 64 {
+    dut.rst = clock == 0 or clock == 32
+    dut.allow = clock#[0..<3] != 3
+    dut.advance = clock#[0..<3] != 4
+    dut.valid_in = clock#[0..<3] == 1 or clock#[0..<3] == 6
+    dut.d = (clock + 1)*257
+    step
+    assert(dut.q#[0..<8] == dut.q#[8..<16])
+  }
+}

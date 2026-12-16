@@ -1,10 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "clock_gate.hpp"
+#include "clock_trial.hpp"
 #include "gtest/gtest.h"
 #include "hhds/graph.hpp"
 #include "latch_contract.hpp"
@@ -121,6 +123,205 @@ void expect_equivalent(const std::function<void(Fixture&)>& build, uint32_t min_
   options.work_budget = 20;
   const auto result = livehd::lec::prove_equal(ref.graph.get(), impl.graph.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << " " << result.witness;
+}
+
+TEST(ClockGate, LateRequiredInputStaysOnDataAtEveryDepth) {
+  Fixture ref;
+  const auto ab = ref.bit(Ntype_op::And, {ref.in("a"), ref.in("b")});
+  for (int i = 0; i < 3; ++i) {
+    auto reg = ref.reg(i == 2 ? ref.in("b") : ab, ref.in("clk"), true);
+    ref.out(i == 0 ? "q0" : i == 1 ? "q1" : "q2", reg);
+  }
+  ref.tie_unused_outputs();
+  auto original = synth::Clock_source::capture(*ref.graph);
+  ASSERT_TRUE(original);
+  const auto short_gate = original->build(8, {}, {}, "b");
+  ASSERT_TRUE(short_gate);
+  ASSERT_EQ(short_gate->controls.size(), 2u);
+  for (const auto& control : short_gate->controls) {
+    ASSERT_EQ(control.common.size(), 1u);
+    ASSERT_EQ(control.residual.size(), 1u);
+    EXPECT_EQ(control.common.front().port, ref.in("a").get_port_id());
+    EXPECT_EQ(control.residual.front().port, ref.in("b").get_port_id());
+    EXPECT_EQ(control.selected_enable.port, ref.in("b").get_port_id());
+  }
+  EXPECT_FALSE(original->build(8, {}, {}, "missing"));
+  EXPECT_FALSE(original->build(8, {}, {}, "d"));
+  const auto prove = [&](const auto& graph, bool equivalent) {
+    lec::Lec_options opts;
+    opts.engine = equivalent ? "ind" : "bmc";
+    opts.cones = "false";
+    opts.work_budget = 20;
+    const auto result = lec::prove_equal(ref.graph.get(), graph.get(), opts);
+    EXPECT_EQ(result.verdict, equivalent ? lec::Verdict::Proven : lec::Verdict::Refuted) << result.detail;
+    if (equivalent) {
+      EXPECT_FALSE(result.bounded);
+    } else {
+      EXPECT_FALSE(result.witness.empty());
+    }
+  };
+  prove(short_gate->root, true);
+  const auto partial = original->build(8, [](const auto&, const auto&, uint32_t bit) { return bit >= 4; }, {}, "b");
+  ASSERT_TRUE(partial);
+  prove(partial->root, true);
+  // Multi-level inference must not gather the residual back into a child
+  // clock. A register whose only enable is b stays on the parent.
+  auto impl = original->build(0);
+  ASSERT_TRUE(impl);
+  auto late = impl->root->get_input_pin("b");
+  auto stats = infer_clock_gates({&impl->root, 1}, {.min_bits = 8, .depth = 3, .data_term = late});
+  ASSERT_TRUE(stats);
+  EXPECT_EQ(stats->gates, 1u);
+  EXPECT_EQ(stats->bits, 16u);
+  EXPECT_EQ(stats->data_bits, 24u);
+  prove(impl->root, true);
+  for (auto reg : impl->root->body().nodes()) {
+    if (gu::type_op_of(reg) != Ntype_op::Flop) {
+      continue;
+    }
+    EXPECT_EQ(gu::get_driver_of_sink_name(reg, "enable"), late);
+    const auto clk = gu::get_driver_of_sink_name(reg, "clock_pin");
+    EXPECT_EQ(gu::is_graph_input_pin(clk), reg.get_name() == "r2");
+    if (reg.get_name() == "r0") {
+      gu::setup_sink_by_name(reg, "enable").del_sink();
+    }
+  }
+  prove(impl->root, false);
+}
+
+TEST(ClockGate, RestoreHalfBankFromOriginalTransition) {
+  Fixture ref;
+  auto ab = ref.bit(Ntype_op::And, {ref.in("a"), ref.in("b")});
+  auto ac = ref.bit(Ntype_op::And, {ref.in("a"), ref.in("c")});
+  const auto lo = ref.reg(ab, ref.in("clk"), true);
+  const auto hi = ref.reg(ac, ref.in("clk"), true);
+  ref.out("q0", lo);
+  ref.out("q1", hi);
+  ref.tie_unused_outputs();
+  auto original = synth::Clock_source::capture(*ref.graph);
+  ASSERT_TRUE(original);
+  const auto prove = [&](const synth::Clock_trial& trial, lec::Verdict expected = lec::Verdict::Proven) {
+    lec::Lec_options options;
+    options.engine = expected == lec::Verdict::Proven ? "ind" : "bmc";
+    options.cones = "false";
+    options.work_budget = 20;
+    const auto result = lec::prove_equal(ref.graph.get(), trial.root.get(), options);
+    EXPECT_EQ(result.verdict, expected) << result.detail << " " << result.witness;
+    if (expected == lec::Verdict::Proven) {
+      EXPECT_FALSE(result.bounded) << result.detail;
+    } else {
+      EXPECT_FALSE(result.witness.empty()) << result.detail;
+    }
+    EXPECT_TRUE(result.unmatched_ref.empty());
+    EXPECT_TRUE(result.unmatched_impl.empty());
+  };
+  const auto all = original->build(16);
+  ASSERT_TRUE(all);
+  ASSERT_EQ(all->controls.size(), 2U);
+  EXPECT_EQ(all->controls.front().selected_clock.node, all->controls.back().selected_clock.node);
+  EXPECT_NE(all->controls.front().selected_clock.node, ref.in("clk").get_master_node().get_debug_nid());
+  prove(*all);
+
+  const auto high = [&](const auto& state, const auto&, uint32_t) { return state.node == hi.get_debug_nid(); };
+  const auto mixed = original->build(16, high);
+  ASSERT_TRUE(mixed);
+  ASSERT_EQ(mixed->bits.size(), 16U);
+  unsigned gated = 0, restored = 0;
+  for (const auto& bit : mixed->bits) {
+    const auto& split = mixed->controls.at(bit.control);
+    const auto& source = mixed->origin->states().sources.at(split.source);
+    EXPECT_EQ(bit.stage, 0U);
+    EXPECT_LT(bit.bit, 8U);
+    EXPECT_TRUE(source.reset.present && source.initial.constant);
+    EXPECT_EQ(source.data.port, ref.in("d").get_port_id());
+    ASSERT_EQ(split.common.size(), 1U);
+    EXPECT_EQ(split.common.front().port, ref.in("a").get_port_id());
+    ASSERT_EQ(split.residual.size(), 1U);
+    if (split.restored) {
+      ++restored;
+      EXPECT_EQ(source.node, hi.get_debug_nid());
+      EXPECT_EQ(split.residual.front().port, ref.in("c").get_port_id());
+      EXPECT_EQ(split.selected_clock.node, source.clock.node);
+      EXPECT_EQ(split.selected_clock.port, source.clock.port);
+      EXPECT_EQ(split.selected_enable.node, source.enable.node);
+      EXPECT_EQ(split.selected_enable.port, source.enable.port);
+    } else {
+      ++gated;
+      EXPECT_EQ(source.node, lo.get_debug_nid());
+      EXPECT_NE(split.selected_clock.node, source.clock.node);
+      EXPECT_EQ(split.selected_enable.port, ref.in("b").get_port_id());
+    }
+  }
+  EXPECT_EQ(gated, 8U);
+  EXPECT_EQ(restored, 8U);
+  prove(*mixed);
+
+  // Split each word. The even and odd bits have different controls, but
+  // every bit still belongs to exactly one source and has its original D.
+  const auto odd = [](const auto&, const auto&, uint32_t bit) { return bit % 2 != 0; };
+  const auto stripes = original->build(16, odd);
+  ASSERT_TRUE(stripes);
+  ASSERT_EQ(stripes->controls.size(), 4U);
+  ASSERT_EQ(stripes->bits.size(), 16U);
+  std::set<uint64_t> registers;
+  for (const auto& bit : stripes->bits) {
+    const auto& split = stripes->controls.at(bit.control);
+    EXPECT_EQ(split.restored, bit.bit % 2 != 0);
+    EXPECT_EQ(bit.selected_bit, 0U);
+    EXPECT_TRUE(registers.insert(bit.selected_node).second);
+    const auto& state = original->states().sources.at(split.source);
+    EXPECT_EQ(split.selected_clock.node == state.clock.node, split.restored);
+    if (split.restored) {
+      EXPECT_EQ(split.selected_enable.node, state.enable.node);
+    }
+  }
+  prove(*stripes);
+  EXPECT_FALSE(original->build(16, odd, [](auto stage, auto) { return stage != "clock-gate-split"; }));
+
+  // Losing the functional hold when opening the gate must be observable.
+  for (auto node : mixed->root->body().nodes()) {
+    if (node.get_debug_nid() == hi.get_debug_nid()) {
+      gu::setup_sink_by_name(node, "enable").del_sink();
+    }
+  }
+  prove(*mixed, lec::Verdict::Refuted);
+  // Rebuild after a previous result loses its enable.
+  const auto fresh = original->build(16, high);
+  ASSERT_TRUE(fresh);
+  prove(*fresh);
+  const auto plain = original->build(16, [](const auto&, const auto&, uint32_t) { return true; });
+  ASSERT_TRUE(plain);
+  for (auto node : plain->root->body().nodes()) {
+    EXPECT_NE(gu::type_op_of(node), Ntype_op::Clock_cell);
+  }
+  prove(*plain);
+  EXPECT_FALSE(original->build(16, {}, [](auto stage, auto) { return stage != "clock-gate-create"; }));
+  EXPECT_EQ(ref.count(Ntype_op::Clock_cell), 0U);
+}
+
+TEST(ClockGate, RestorationLeavesExplicitGatesOnTheirOwnParents) {
+  Fixture f;
+  for (auto port : {"q0", "q1"}) {
+    const auto gate = f.gate(f.in("clk"), f.in("a"));
+    f.out(port, f.reg(f.in("a"), gate));
+  }
+  f.tie_unused_outputs();
+  const auto source = synth::Clock_source::capture(*f.graph);
+  ASSERT_TRUE(source);
+  const auto trial = source->build(8, [](const auto&, const auto&, uint32_t) { return true; });
+  ASSERT_TRUE(trial);
+  EXPECT_TRUE(trial->controls.empty());
+  unsigned gates = 0, flops = 0;
+  for (auto node : trial->root->body().nodes()) {
+    gates += gu::type_op_of(node) == Ntype_op::Clock_cell;
+    if (gu::type_op_of(node) == Ntype_op::Flop) {
+      ++flops;
+      EXPECT_EQ(gu::type_op_of(gu::get_driver_of_sink_name(node, "clock_pin").get_master_node()), Ntype_op::Clock_cell);
+      EXPECT_EQ(gu::get_driver_of_sink_name(node, "enable"), trial->root->get_input_pin("a"));
+    }
+  }
+  EXPECT_EQ(gates, 2U);
+  EXPECT_EQ(flops, 2U);
 }
 
 TEST(ClockGate, DeMorganMappedIcgPreservesClockAndLatchPolarity) {

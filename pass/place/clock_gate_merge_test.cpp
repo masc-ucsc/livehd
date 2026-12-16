@@ -840,6 +840,67 @@ TEST_F(ClockGateMerge, RaisingASharedGateRemovesUngatedDistributionAheadOfIt) {
     }
   }
 }
+TEST_F(ClockGateMerge, PlansPrivateGatesBeforeBalancingParent) {
+  opts.clock_balance = true;
+  const auto baseline = build(pair(), 10, 0);
+  EXPECT_TRUE(baseline.report["gate_leaf_trials"].Empty());
+  opts.clock_gated_leaves = 2;
+  const auto local = build(pair(), 10, 0);
+  const auto& trials = local.report["gate_leaf_trials"];
+  ASSERT_EQ(trials.Size(), 1u);
+  EXPECT_EQ(trials[0]["gates"].Size(), 2u);
+  for (const auto& trial : trials.GetArray()) {
+    EXPECT_STREQ(trial["operation"].GetString(), "planned_gate_leaf");
+    ASSERT_STREQ(trial["decision"].GetString(), "accepted");
+  }
+  EXPECT_LT(local.buffers.size(), baseline.buffers.size());
+  std::set<std::string> direct;
+  for (const auto& network : local.report["networks"].GetArray()) {
+    if (!network.HasMember("gate_leaf_sinks")) {
+      continue;
+    }
+    const auto& arrivals = network["estimated_direct_sink_arrivals_ps"];
+    ASSERT_EQ(arrivals.MemberCount(), 4u);
+    for (const auto& pin : network["gate_leaf_sinks"].GetArray()) {
+      EXPECT_TRUE(direct.emplace(pin.GetString()).second);
+      EXPECT_GE(arrivals[pin.GetString()].GetDouble(), 0.);
+    }
+  }
+  ASSERT_EQ(direct.size(), 8u);
+  for (auto node : local.placed.graph->body().nodes()) {
+    if (!node.get_name().starts_with("r")) {
+      continue;
+    }
+    const auto gate = node.get_sink_pin("CLK").get_driver_pin().get_master_node().get_name();
+    ASSERT_TRUE(gate == "a" || gate == "b");
+    const auto& nets = local.placed.floorplan.nets;
+    const auto net = std::ranges::find(nets, gate == "a" ? "g0" : "g1", &physical::Net::name);
+    ASSERT_NE(net, nets.end());
+    EXPECT_EQ(net->connections.size(), 5u);
+    EXPECT_TRUE(direct.contains(std::string(node.get_name()) + ":CLK"));
+    EXPECT_NE(std::ranges::find(net->connections, physical::Connection{std::string(node.get_name()), "CLK"}), net->connections.end());
+  }
+
+  const auto locked = build(pair(), 10, 0, .001);
+  ASSERT_EQ(locked.report["gate_leaf_trials"].Size(), 1u);
+  for (const auto& trial : locked.report["gate_leaf_trials"].GetArray()) {
+    EXPECT_STREQ(trial["decision"].GetString(), "clock_offset");
+  }
+  EXPECT_EQ(locked.buffers, baseline.buffers);
+  EXPECT_EQ(locked.placed.floorplan.nets, baseline.placed.floorplan.nets);
+  auto fixed = pair();
+  for (auto& cell : fixed.components) {
+    if (cell.name == "a" || cell.name == "b") {
+      cell.place.status = physical::Status::FIXED;
+    }
+  }
+  const auto protected_gates = build(std::move(fixed), 10, 0);
+  EXPECT_TRUE(protected_gates.report["gate_leaf_trials"].Empty());
+  opts.clock_source_fanout = 2;
+  const auto distant = build(pair(), 10, 0);
+  EXPECT_TRUE(distant.report["gate_leaf_trials"].Empty());
+}
+
 TEST_F(ClockGateMerge, GateDirectlyDrivesFlopsAfterMergeWhenArrivalAndElectricalLimitsAllowIt) {
   opts.clock_gate_leaf_trials = 1;
   auto run = build(pair(), 10, 2);
@@ -915,6 +976,79 @@ TEST_F(ClockGateMerge, DefaultClockCapBoundsTheGateAndAllTreeStages) {
     }
   }
   EXPECT_GT(clocks, 4u);
+}
+
+TEST_F(ClockGateMerge, PartitionsDistantPrivateSinksBeforeParentFit) {
+  opts.clock_balance = true;
+  opts.clock_source_fanout = opts.clock_leaf_fanout = 4;
+  auto fp = pair();
+  auto& net = *std::ranges::find(fp.nets, "g0", &physical::Net::name);
+  for (int i = 4; i < 8; ++i) {
+    const auto name = "r" + std::to_string(i);
+    net.connections.push_back({name, "CLK"});
+    auto& flop = *std::ranges::find(fp.components, name, &physical::Component::name);
+    flop.place.x += 138 * 460;
+    flop.place.y += 10 * 2720;
+  }
+  std::erase_if(fp.components, [](const auto& c) { return c.name == "b"; });
+  std::erase_if(fp.nets, [](const auto& n) { return n.name == "g1"; });
+  for (auto& n : fp.nets) {
+    std::erase_if(n.connections, [](const auto& pin) { return pin.instance == "b"; });
+  }
+  const auto baseline = build(fp, 10, 0, 1, copy_sdc);
+  opts.clock_gated_leaves = 1;
+  auto run = build(fp, 10, 0, 1, copy_sdc);
+  const auto trials = run.report["gate_partition_trials"].GetArray();
+  ASSERT_EQ(trials.Size(), 2u);
+  const auto winner = std::ranges::find_if(trials, [](const auto& t) { return std::string_view(t["decision"].GetString()) == "accepted"; });
+  ASSERT_NE(winner, trials.end()) << trials[0]["decision"].GetString() << " " << trials[1]["decision"].GetString();
+  const std::string copy = (*winner)["copy"].GetString();
+  EXPECT_TRUE((*winner)["direct_residual"].GetBool());
+  EXPECT_GT((*winner)["control_load_ff"].GetDouble(), 0);
+  EXPECT_LT(run.buffers.size(), baseline.buffers.size());
+  std::map<std::string, hhds::Node_class> nodes;
+  for (auto node : run.placed.graph->body().nodes()) {
+    nodes.emplace(node.get_name(), node);
+  }
+  ASSERT_TRUE(nodes.contains(copy));
+  for (const auto& pin : {"CLK", "GATE"}) {
+    EXPECT_EQ(nodes.at(copy).get_sink_pin(pin).get_driver_pin(), nodes.at("a").get_sink_pin(pin).get_driver_pin());
+  }
+  std::set<std::string> members;
+  for (const auto& network : run.report["networks"].GetArray()) {
+    if (!network.HasMember("gate_leaf_sinks")) {
+      continue;
+    }
+    const std::string name = network["source_instance"].GetString();
+    const auto& nets = run.placed.floorplan.nets;
+    const auto found = std::ranges::find(nets, network["source_net"].GetString(), &physical::Net::name);
+    ASSERT_NE(found, nets.end());
+    ASSERT_EQ(found->connections.size(), 5u);
+    EXPECT_EQ(network["estimated_direct_sink_arrivals_ps"].MemberCount(), 4u);
+    EXPECT_TRUE(network["branches"].Empty());
+    for (const auto& sink : network["gate_leaf_sinks"].GetArray()) {
+      const std::string label = sink.GetString();
+      const auto flop = label.substr(0, label.find(':'));
+      EXPECT_TRUE(members.emplace(label).second);
+      EXPECT_EQ(name, flop < "r4" ? "a" : copy);
+      EXPECT_EQ(nodes.at(flop).get_sink_pin("CLK").get_driver_pin().get_master_node().get_name(), name);
+      EXPECT_NE(std::ranges::find(found->connections, physical::Connection{flop, "CLK"}), found->connections.end());
+    }
+  }
+  EXPECT_EQ(members.size(), 8u);
+  const auto locked = build(fp, 10, 0, 0, copy_sdc);
+  for (const auto& t : locked.report["gate_partition_trials"].GetArray()) {
+    EXPECT_STREQ(t["decision"].GetString(), "clock_offset");
+  }
+  EXPECT_EQ(locked.placed.floorplan.nets, baseline.placed.floorplan.nets);
+  EXPECT_EQ(locked.placed.floorplan.components, baseline.placed.floorplan.components);
+  auto& obstacle = fp.blockages.emplace_back();
+  obstacle.rectangles.push_back({0, 0, 138000, 54400});
+  const auto blocked = build(fp, 10, 0, 1, copy_sdc);
+  for (const auto& t : blocked.report["gate_partition_trials"].GetArray()) {
+    EXPECT_STREQ(t["decision"].GetString(), "no_gate_site");
+  }
+  EXPECT_EQ(blocked.placed.floorplan.nets, baseline.placed.floorplan.nets);
 }
 
 TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
@@ -1091,6 +1225,38 @@ TEST_F(ClockGateMerge, ElectricallyLimitedCopyUsesOnlyAnEquivalentAllowedGateMas
     }
   }
   EXPECT_EQ(measured, (std::set<std::string>{old, good}));
+  // Before parent construction the same equivalence filter applies. There
+  // are more than two groups, so the donor needs a residual tree. Its
+  // full fanout must survive every rejected location and drive.
+  opts.clock_gate_clone_trials = 0;
+  opts.clock_balance = true;
+  opts.clock_gated_leaves = 1;
+  const auto partition_masters = [&]() {
+    const auto run = build(fp, 10, 0, 0, copy_sdc);
+    std::set<std::string> masters;
+    for (const auto& t : run.report["gate_partition_trials"].GetArray()) {
+      EXPECT_FALSE(t["direct_residual"].GetBool());
+      EXPECT_STRNE(t["master"].GetString(), wrong.c_str());
+      if (t.HasMember("setup_ps")) {
+        EXPECT_STREQ(t["decision"].GetString(), "clock_offset");
+        EXPECT_TRUE(t.HasMember("limiting_pin"));
+        masters.emplace(t["master"].GetString());
+      }
+    }
+    for (const auto& network : run.report["networks"].GetArray()) {
+      if (std::string_view(network["source_instance"].GetString()) == "a") {
+        EXPECT_EQ(network["sinks"].GetUint(), 28u);
+        EXPECT_FALSE(network["branches"].Empty());
+      }
+    }
+    return masters;
+  };
+  EXPECT_EQ(partition_masters(), (std::set<std::string>{old, good}));
+  opts.runtime_policy = std::make_shared<Mutation_policy>();
+  opts.runtime_policy->no_sizing = true;
+  EXPECT_EQ(partition_masters(), (std::set<std::string>{old}));
+  opts.runtime_policy->no_resynthesis = true;
+  EXPECT_TRUE(partition_masters().empty());
 }
 TEST_F(ClockGateMerge, UnrelatedInternalExceptionRemainsEffectiveAndReferencedGatesSurvive) {
   auto unrelated = build(pair(), 10, 2, .05, "set_false_path -to [get_pins r0/D]\n");

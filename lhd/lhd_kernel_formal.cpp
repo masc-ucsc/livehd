@@ -1182,19 +1182,24 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
   for (const auto& [payload, valid] : o.valid_outputs) {
     vo_pairs.push_back(payload + ":" + valid);
   }
+  std::vector<std::string> guard_pairs;
+  for (const auto& [payload, guard] : o.state_guards) {
+    guard_pairs.push_back(payload + ":" + guard);
+  }
   // ignore_memory / trust / mem_match / ignore_assumes / unobserved_outputs change WHAT is claimed
   // (a boxed memory, an assumed-equal leaf, a memory pairing, dropped design
   // assumptions), so a verdict obtained under one setting must never replay
   // under another.
   return std::format(
       "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
-      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}]",
+      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}]",
       dref.h0, dref.h1, dimpl.h0, dimpl.h1, o.engine, o.gold_x, o.bound, o.decompose, o.phase, o.reset_cycles, o.reset, sorted_join(match_pairs),
       sorted_join(um_pairs), sorted_join(o.collapse), o.assume_check ? 1 : 0, o.design_assumes ? 1 : 0, o.assumption_key, o.solver,
       sorted_join(o.ignore_memory), sorted_join(o.trust), sorted_join(mem_pairs), o.ignore_assumes ? 1 : 0, o.profile, o.portfolio,
       sorted_join(o.unobserved_outputs),  // a block proven with a port left out must not replay where it is read
       o.valid_qualified ? 1 : 0,
-      sorted_join(vo_pairs));  // a payload compared only under its valid is a weaker claim
+      sorted_join(vo_pairs),  // a payload output compared only under its valid is a weaker claim
+      sorted_join(guard_pairs));
 }
 
 // Fluid-flop verification constructs proof shells after inlining cell models and wiring valid qualifiers.
@@ -2883,6 +2888,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     o.unobserved_outputs = unobserved;
     if (name != top_key) {
       o.valid_outputs.clear();  // formal.lec.valid_outputs names the TOP's ports only
+      o.state_guards.clear();
     }
     if (budget_on && name != top_key) {
       // Each def gets the elapsed wall allowance left when dispatched.
@@ -5641,6 +5647,93 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   }
 }
 
+// Thread one unconstrained input per optional gate occurrence out to the
+// proof boundary. A definition gets a port once, but two instances of it
+// must see independent choices. Only the top reference needs dummy ports.
+static size_t expose_clock_choices(hhds::Graph& ref, hhds::Graph& impl, const std::vector<hhds::Graph*>& ref_defs,
+                                   const std::function<bool(const hhds::Graph*)>& is_boxed) {
+  namespace gu = livehd::graph_util;
+  using Ports = std::vector<hhds::Port_id>;
+  absl::flat_hash_set<hhds::Graph*> shared(ref_defs.begin(), ref_defs.end());
+  shared.insert(&ref);
+  std::map<hhds::Graph*, Ports> ports;
+  absl::flat_hash_set<hhds::Graph*> active;
+  auto expose = [&](auto&& self, hhds::Graph& g) -> const Ports& {
+    if (active.contains(&g)) {
+      throw Lhd_error{"config", "recursive hierarchy in optional clock proof", ""};
+    }
+    auto [it, fresh] = ports.try_emplace(&g);
+    auto& result = it->second;
+    if (!fresh || is_boxed(&g)) {
+      return result;
+    }
+    active.insert(&g);
+    const auto io = g.get_io();
+    const auto peer = &g == &impl ? ref.get_io() : nullptr;
+    hhds::Port_id pid = 1;
+    size_t suffix = 0;
+    auto input = [&]() {
+      if (shared.contains(&g) || !io || io == peer) {
+        throw Lhd_error{"config", std::format("optional clock proof needs a private implementation of '{}'", g.get_name()), ""};
+      }
+      while (pid != hhds::Port_invalid && (io->has_pin_with_port_id(pid) || (peer && peer->has_pin_with_port_id(pid)))) {
+        ++pid;
+      }
+      if (pid == hhds::Port_invalid) {
+        throw Lhd_error{"config", std::format("no free clock choice port in '{}'", g.get_name()), ""};
+      }
+      std::string name;
+      do {
+        name = std::format("__lhd_free_bypass_{}", suffix++);
+      } while (io->has_input(name) || io->has_output(name) || (peer && (peer->has_input(name) || peer->has_output(name))));
+      auto declare = [&](hhds::Graph& graph) {
+        auto decl = graph.get_io();
+        decl->add_input(name, pid);
+        decl->set_bits(name, 1);
+        decl->set_unsign(name, true);
+        auto pin = graph.get_input_pin(name);
+        gu::set_ubits(pin, 1);
+        return pin;
+      };
+      if (peer) {
+        declare(ref);
+      }
+      auto pin = declare(g);
+      result.push_back(pid++);
+      return pin;
+    };
+    std::vector<hhds::Node_class> sites;
+    for (auto node : g.body().nodes()) {
+      const auto op = gu::type_op_of(node);
+      if (op == Ntype_op::Sub || (op == Ntype_op::Clock_cell && !gu::get_driver_of_sink_name(node, "clock_gate_optional_enable").is_invalid())) {
+        sites.push_back(node);
+      }
+    }
+    for (auto node : sites) {
+      if (gu::type_op_of(node) == Ntype_op::Sub) {
+        if (auto child = node.get_subnode_graph()) {
+          for (auto port : self(self, *child)) {
+            input().connect_sink(node.create_sink_pin(port));
+          }
+        }
+        continue;
+      }
+      const auto p = gu::get_driver_of_sink_name(node, "clock_gate_optional_enable");
+      const auto either = gu::create_typed_node(g, Ntype_op::Or, 1);
+      p.connect_sink(gu::setup_sink_by_name(either, "as"));
+      input().connect_sink(gu::setup_sink_by_name(either, "as"));
+      auto out = either.get_driver_pin(0);
+      gu::set_ubits(out, 1);
+      auto sink = gu::setup_sink_by_name(node, "clock_gate_optional_enable");
+      sink.del_sink();
+      out.connect_sink(sink);
+    }
+    active.erase(&g);
+    return result;
+  };
+  return expose(expose, impl).size();
+}
+
 void lec_command(Options& opts, Result& res) {
   // Whether the USER passed --workdir (captured before load_side_graphs' first
   // workdir() call fabricates a scratch temp dir): the lecfail witness testbench
@@ -5661,6 +5754,7 @@ void lec_command(Options& opts, Result& res) {
   // lgyosys is a debug comparison request: native Slang/default LEC always
   // runs first, followed by the independent lgcheck oracle.
   const auto label = formal_labels(opts);
+  const bool free_bypass = setting_enabled(label("free_bypass", "false"));
   // ONE loud watchdog per process (owner rule 2026-12-02): a livelock guard that FAILS the run naming the
   // stage and the work counters; it never decides a verdict.
   livehd::Work_watchdog::arm("formal.watchdog_s", std::atoll(label("watchdog_s", "86400").c_str()));
@@ -5686,11 +5780,14 @@ void lec_command(Options& opts, Result& res) {
     throw Lhd_error{"usage", error.what(), "choose quick-check, test, long-check, verify, or proof"};
   }
   if (!effort_explicit
-      && (requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc") || formal_boolean(label("cross", "false"))
-          || label("phase", "after_reset") != "after_reset")) {
+      && (free_bypass || requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc")
+          || formal_boolean(label("cross", "false")) || label("phase", "after_reset") != "after_reset")) {
     effort = livehd::lec::Effort::Legacy;
   }
   const bool sampled_effort = livehd::lec::is_sampled(effort);
+  if (free_bypass && (sampled_effort || yosys_comparison || formal_boolean(label("cross", "false")))) {
+    throw Lhd_error{"usage", "formal.lec.free_bypass requires native proof preparation", "use formal.effort=proof without external cross-checking"};
+  }
   if (sampled_effort && (requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc"))) {
     throw Lhd_error{"usage", "sampled effort presets require cvc5 and engine=auto or bmc", "use formal.effort=verify for proof engines"};
   }
@@ -5719,6 +5816,7 @@ void lec_command(Options& opts, Result& res) {
   }
 
   const bool assume_check = o.assume_check;
+  std::unique_ptr<hhds::GraphLibrary> private_impl;
   Eprp_var ref_var;
   Eprp_var impl_var;
   // pass.formal is still a compile pipeline stage with compile.formal.* labels.
@@ -5730,6 +5828,20 @@ void lec_command(Options& opts, Result& res) {
   }
   load_side_graphs(opts, res, opts.ref_kind, opts.ref_path, "ref", ref_var);
   load_side_graphs(opts, res, opts.impl_kind, opts.impl_path, "impl", impl_var);
+  // The singleton hands both sides the same bodies for --ref lg:X --impl
+  // lg:X. The reference needs its X arms back and only the implementation
+  // gets the choice inputs. Keep the two rewrites strictly independent.
+  if (free_bypass && opts.ref_kind == "lg" && opts.impl_kind == "lg" && fs::equivalent(opts.ref_path, opts.impl_path)) {
+    private_impl = std::make_unique<hhds::GraphLibrary>();
+    for (auto& graph : impl_var.graphs) {
+      const auto existing = private_impl->find_io(graph->get_name());
+      auto copy = existing ? existing->get_graph() : livehd::copy_with_callees(*private_impl, *graph);
+      if (!copy) {
+        throw Lhd_error{"config", std::format("cannot copy '{}' for optional clock proof", graph->get_name()), ""};
+      }
+      graph = std::move(copy);
+    }
+  }
   // formal.lec.fflop (default true): a fluid-flop candidate (graph/fflop.hpp: a
   // fluid-flop module family, or "fluid" in its def or instance name) whose def
   // lhd lec proves equivalent to fflop.v (pass/lec/fflop_verify) becomes one
@@ -6272,6 +6384,14 @@ void lec_command(Options& opts, Result& res) {
     // `formal.phase_sched` (the default) the encoder's READ-ONLY four-microstep
     // schedule takes the design instead, which composes across hierarchy
     // because it rewrites nothing; only without it is a decline a refusal.
+    if (free_bypass) {
+      const auto count = expose_clock_choices(*ref_g, *impl_g, ref_defs, is_boxed);
+      if (!count) {
+        throw Lhd_error{"usage", "formal.lec.free_bypass found no optional implementation clock gates",
+                        "compile the implementation with compile.clock.optional_gates=keep"};
+      }
+      res.recipe_steps.emplace_back(std::format("pass.lec free_bypass:{} independent clock choices", count));
+    }
     const auto tb = livehd::single_edge::prepare_time_base(sub_lib, ref_g.get(), ref_defs, impl_g.get(), impl_defs, o.phase_sched, is_boxed, run_work_end);
     for (const auto& step : tb.recipe_steps) {
       res.recipe_steps.push_back(step);
@@ -6482,7 +6602,7 @@ void lec_command(Options& opts, Result& res) {
   }
   if (sampled_verdict) {
     // The sampled verdict stands.
-  } else if (label("hier", "true") != "false" && label("hier", "true") != "0") {
+  } else if (!free_bypass && label("hier", "true") != "false" && label("hier", "true") != "0") {
     // Bottom-up: LEC every def leaves-first under `auto`, collapsing proven
     // children. The driver emits a per-def progress line itself; the TOP def's
     // verdict drives the exit policy below (like the single-design path).
@@ -6986,7 +7106,11 @@ void lec_command(Options& opts, Result& res) {
     // A one-sided box (an undefined cell) has no source to replay at all.
     const bool on_box = !o.trust.empty() || r.witness.find("bbin:") != std::string::npos || r.witness.find("bbox:") != std::string::npos
                         || livehd::lec::one_sided_box_counterexample(r);
-    if (simfail && lec_single_edge_slots > 1) {
+    if (simfail && free_bypass) {
+      livehd::diag::outcome("pass.lec", "simfail-skip", "io")
+          .msg("formal.simfail testbench not generated: the witness includes free optional clock inputs private to the proof")
+          .emit();
+    } else if (simfail && lec_single_edge_slots > 1) {
       // Same reason as the verify half: the generator
       // re-emits the un-normalized sides and drives the trace at the reported
       // index, which after normalization counts SUB-steps. A replay that runs

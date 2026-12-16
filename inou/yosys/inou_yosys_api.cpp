@@ -12,6 +12,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -440,6 +441,11 @@ void Inou_yosys_api::do_tolg(Eprp_var& var) {
 
   auto& lib = livehd::Hhds_graph_library::instance(path);
 
+  // Parallel cover trials have private scripts and libraries, but embedded
+  // Yosys shares its pass state and yosys2lg resets the built-gid list on
+  // every call. Keep setup, execution and consumption of that list together.
+  static std::mutex import_mutex;
+  const std::lock_guard lock(import_mutex);
   Yosys::yosys_setup();
 
   call_yosys(vars);

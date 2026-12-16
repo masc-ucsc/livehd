@@ -1,0 +1,29 @@
+/*
+:name: tuple_fill_arms
+:type: simulation
+*/
+type Pair = (lo:U137, flag:Bool)
+
+pub mod tuple_fill_arms(en:Bool, payload:Pair) -> (elt:Pair@[0], tag:U8@[0]) {
+  elt = if en { payload } else { 0b? }
+  tag = match en {
+    true { if en { 4 } else { 0b? } }
+    else { 0b? }
+  }
+}
+
+test tuple_fill_arms.select {
+  mut dut = tuple_fill_arms
+  tick 2 {
+    dut.en = clock == 1
+    dut.payload.lo = 5
+    dut.payload.flag = true
+    step
+    if clock == 1 {
+      assert(dut.elt.lo == 5 and dut.elt.flag)
+      assert(dut.tag == 4)
+    } else {
+      assert(dut.elt.lo#[65..=136] != 0 and dut.elt.lo#[65..=136] != 0xffffffffffffffffff)
+    }
+  }
+}

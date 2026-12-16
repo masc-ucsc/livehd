@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "hhds/graph.hpp"
 
@@ -18,6 +19,11 @@ enum class Leaf_kind { none, latch, flop };
 
 // Optional work admission (synthesis' Preparation_budget): false stops the pass, which then returns no value. Empty admits all.
 using Admit = std::function<bool(std::string_view stage, uint64_t work)>;
+
+// Resolve only the X arms that reach a register input. Bypass keeps the
+// known load and the original required controls, without adding a cell.
+enum class Fill_mode { Off, Keep, Bypass };
+void translate_fills(hhds::Graph& graph, Fill_mode mode);
 
 struct Clock_gate_options {
   // Inference is off at 0. A group of registers is gated only when the bits it clocks reach this many: an ICG is a latch and an
@@ -33,6 +39,9 @@ struct Clock_gate_options {
   // mapped CASCADE of inferred gates cannot be proven yet, and a cascade adds clock latency a CTS has to balance. The netlists
   // are right (iverilog agrees on random stimulus); the proof is what is missing.
   uint32_t depth = 1;
+  // A late conjunct on this private graph must remain a data enable at
+  // every level. It can neither select a group nor join another factor.
+  hhds::Pin_class data_term{};
 };
 
 struct Clock_gate_stats {
@@ -43,6 +52,7 @@ struct Clock_gate_stats {
   uint64_t collapsed = 0;   // existing Clock_cells removed because an earlier gate in the chain already checks their enable
   uint64_t duplicates = 0;  // existing Clock_cells merged with an identical sibling
   uint64_t redundant = 0;   // register enable conjuncts dropped because the gated clock already implies them
+  uint64_t data_bits = 0;   // bits retaining the selected data term, including those left on the parent clock
 };
 
 // Clock gating on a consumer's PRIVATE copy of the design (synth.clock.gate for the mappers, the simulator's own preparation), in
@@ -67,6 +77,17 @@ struct Clock_gate_stats {
 // Returns no value when the budget refused.
 std::optional<Clock_gate_stats> infer_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions, const Clock_gate_options& options,
                                                   const Admit& admit = {});
+
+// On a private copy, factor only flops clocked directly by an input port.
+// Keep authored clocks fixed. The caller consumes these handles before
+// any other optimization can delete the original enable cone.
+struct Parent_move {
+  hhds::Node_class reg;
+  hhds::Pin_class parent, enable, gated;
+  std::vector<hhds::Pin_class> common, residual;
+};
+[[nodiscard]] std::optional<std::vector<Parent_move>> factor_input_clocks(const std::shared_ptr<hhds::Graph>& graph, uint32_t min_bits, const Admit& admit = {},
+                                                                          std::string_view data_input = {});
 
 // Step 1 alone, for any caller that wants the existing gates tidied (no gate is created).
 std::optional<Clock_gate_stats> collapse_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions, const Admit& admit = {});

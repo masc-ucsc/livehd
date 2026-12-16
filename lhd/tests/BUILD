@@ -1853,6 +1853,85 @@ sh_test(
     ],
 )
 
+sh_test(
+    name = "clock_gate_competition",
+    size = "small",
+    srcs = ["clock_gate_competition.py"],
+    data = [
+        "clock_gate_priority.v",
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "clock_gate_priority",
+    size = "small",
+    srcs = ["clock_gate_priority.py"],
+    data = [
+        "clock_gate_priority.v",
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "optional_clock_bypass",
+    size = "small",
+    srcs = ["optional_clock_bypass.py"],
+    data = [
+        "optional_clock_bypass.prp",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "clock_suggest",
+    size = "small",
+    srcs = ["clock_suggest.py"],
+    data = [
+        "//:scripts/clock_suggest.py",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "optional_clock_proof",
+    size = "small",
+    srcs = ["optional_clock_proof.py"],
+    data = [
+        "optional_clock_bypass.prp",
+        "optional_clock_history.prp",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "clock_gated_leaves",
+    size = "small",
+    srcs = ["clock_gated_leaves.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//inou/prp:equiv_tests",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "optional_clock_gate",
+    size = "small",
+    srcs = ["optional_clock_gate.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//inou/prp:equiv_tests",
+        "//lhd",
+    ],
+)
+
 # synth.clock.derived: registers on a clock computed inside their region map to
 # DFF cells driven by the mapped clock logic; the default keeps them native.
 sh_test(

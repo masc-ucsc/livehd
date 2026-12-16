@@ -51,6 +51,30 @@ just the directory orientation.
 > Per-pin `bits`/`sign` are HHDS attributes today; native storage is
 > future work.
 
+## Clock gates
+
+`Clock_cell` keeps the original clock on `clk_ref` (port 2) and the
+required one-bit enable E on `en` (port 4). The one-bit
+`clock_gate_optional_enable` P (port 7) describes a choice permitted by
+the source. Each absent enable means true. An applied gate passes E AND P,
+while bypass passes E. Both modes preserve the original edge, required
+holds and any remaining flop write enable. A false P alone cannot prove
+that a clock never ticks.
+
+`latch_contract::Icg_cone` stores required guards first and optional
+guards last. Use `required_enables()` and `optional_enables()` when
+roles matter. The whole `enables` list describes the applied gate.
+An AND in an ordinary enable carries no permission to bypass a term.
+Keep E and P separate when merging gates, even when their products match.
+
+For a flop with an optional clock, Verilog emission and reference-side
+proof preparation restore the unknown data arm and retain the required
+clock. Implementation-side proof uses the actual gate. See
+[enableopt](../pass/enableopt/README.md#optional-clock-gates) for the
+opt-in translation and supported shapes. Verification can also choose
+independently per gate and edge in [simulation](../sim/README.md#optional-clock-gates)
+and [LEC](../pass/lec/lec.md#optional-clock-choices).
+
 ## Hotmux ports
 
 `Hotmux` uses contiguous `(control, value)` pairs: `p0/p1`, `p2/p3`,

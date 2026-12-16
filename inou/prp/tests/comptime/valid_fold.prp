@@ -6,7 +6,7 @@
 */
 // `.[valid]` folds at compile time wherever the value is static
 // (docs 04-variables "Optional"): a known value is valid, `nil` is not, and
-// unknown bits (`0sb?`) are still a valid value.
+// unknown bits (`0b?`) are still a valid value.
 const k = 3
 cassert(k.[valid])
 cassert(7.[valid])
@@ -16,7 +16,7 @@ cassert(not v1.[valid])
 mut v2:U32 = 0                   // v2 is valid
 cassert(v2.[valid])
 
-v2 = 0sb?                        // poison data, still valid
+v2 = 0b?                        // poison data, still valid
 cassert(v2.[valid])
 
 mut b:S8 = nil

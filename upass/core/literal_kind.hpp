@@ -13,7 +13,7 @@ inline Kind literal_kind(std::string_view text, const Dlop& value) {
   if (text == "true" || text == "false") {
     return Kind::boolean;
   }
-  if (text == "0sb?" || text == "0ub?") {
+  if (text == "0b?" || text == "0sb?" || text == "0ub?") {
     return Kind::unknown;
   }
   if (value.is_string() || text.starts_with('"')) {

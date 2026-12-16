@@ -492,6 +492,7 @@ Pin pin(const Group& group, const Group& library, const Units& units, const Scop
   }
   result.max_capacitance_ff = number(group, "max_capacitance", units.cap);
   result.max_transition_ps = number(group, "max_transition", units.time);
+  result.min_pulse_ps = {number(group, "min_pulse_width_high", units.time), number(group, "min_pulse_width_low", units.time)};
   if (!result.max_transition_ps) {
     result.max_transition_ps = number(library, "default_max_transition", units.time);
   }

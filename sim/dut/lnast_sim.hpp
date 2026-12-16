@@ -30,6 +30,7 @@ struct Sim_request {
   std::string region = "auto";              // sim.tune.region: off | on | auto
   std::vector<std::string> observed_cells;  // paths relative to each DUT
   bool prune_dead = false;                  // drop registers no output can see (nothing observes internal state)
+  bool random_bypass = false;               // one seeded, checkpointed choice per optional clock group
 };
 
 struct Sim_emitted {

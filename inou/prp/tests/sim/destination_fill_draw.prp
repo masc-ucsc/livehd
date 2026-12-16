@@ -1,0 +1,47 @@
+/*
+:name: destination_fill_draw
+:type: simulation
+*/
+
+// A one-bit signed X repeated by sign extension fails the high-word
+// checks. A zero-extended signed draw fails the widening check.
+comb generic_draw<W>(d:Unsigned(bits=W), en:Bool, s:Signed(bits=W)) -> (y:Unsigned(bits=W), z:Signed(bits=W)) {
+  y = if en { d } else { 0b? }
+  z = if en { s } else { 0b? }
+}
+
+pub mod destination_fill_draw(en:Bool, data:U137, value:S137) -> (gy:U137@[0], gz:S137@[0], wide:S145@[0], y:U137@[0], z:S137@[0]) {
+  const sample = generic_draw<W=137>(d=data, en, s=value)
+  gy = sample.y
+  gz = sample.z
+  y = if en { data } else { 0b? }
+  mut signed_data:S137 = if en { value } else { 0b? }
+  z = signed_data
+  wide = signed_data
+}
+
+test destination_fill_draw.independent {
+  mut dut = destination_fill_draw
+  mut first:S137 = 0
+  tick 3 {
+    dut.en = clock == 2
+    dut.data = 5
+    dut.value = -1
+    step
+    assert(dut.wide == dut.z)
+    if clock == 2 {
+      assert(dut.y == 5 and dut.z == -1)
+      assert(dut.gy == 5 and dut.gz == -1)
+    } else {
+      assert(dut.y#[65..=136] != 0 and dut.y#[65..=136] != 0xffffffffffffffffff)
+      assert(dut.z#[65..=136] != 0 and dut.z#[65..=136] != 0xffffffffffffffffff)
+      assert(dut.gy#[65..=136] != 0 and dut.gy#[65..=136] != 0xffffffffffffffffff)
+      assert(dut.gz#[65..=136] != 0 and dut.gz#[65..=136] != 0xffffffffffffffffff)
+      if clock == 0 {
+        first = dut.z
+      } else {
+        assert(first == dut.z)
+      }
+    }
+  }
+}

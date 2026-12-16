@@ -1,0 +1,81 @@
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Check critical region selection, assembly, sizing reuse and warm publication."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+root = Path(os.environ["TEST_TMPDIR"])
+lib = "inou/lefdef/tests/data/sky130hd.lib"
+sdc = root / "m.sdc"
+sdc.write_text("""create_clock -name clk -period 0.1 [get_ports clk]
+set_input_delay -clock clk 0 [get_ports {a* b*}]
+set_output_delay -clock clk 0 [all_outputs]
+""")
+
+
+def run(*args):
+    proc = subprocess.run(["lhd/lhd", *args], capture_output=True, text=True)
+    assert proc.returncode == 0, (args, proc.stderr[-1500:], proc.stdout[-1000:])
+    return proc.stdout
+
+
+def design(name, expression):
+    rtl = root / (name + ".v")
+    rtl.write_text(f"""module m(input clk, input [19:0] a,b, input [7:0] a1,b1, input [15:0] a2,b2,
+                  output reg [19:0] y, output reg [7:0] z, output reg [15:0] w);
+      always @(posedge clk) begin y<={expression}; z<=a1+b1; w<=a2<<b2[3:0]; end
+    endmodule
+    """)
+    return rtl
+
+
+def synth(rtl, mode="auto", *opts):
+    work = root / (rtl.stem + "-" + mode)
+    result = work / "r.json"
+    log = run("synth", rtl, "--top", "m", "--stats", "--workdir", work, "--result-json", result,
+              "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn", "--set", "synth.partition=fine",
+              "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}", "--set", f"synth.covers={mode}",
+              "--set", "synth.backsynth.rounds=0", *(x for flag in opts for x in ("--set", flag)))
+    data = json.loads(result.read_text())
+    if mode == "auto":
+        assert "critical cones:" in log and "cover group:" not in log, log
+        assert all(p["name"] != "pass.tmap.covers" for p in data["phases"])
+    incr = json.loads((work / "synth/qor.json").read_text())["incremental"]
+    return log, incr, (work / "m.v").read_bytes()
+
+
+add = design("add", "a+b")
+log, cold, net = synth(add)
+assert re.search(r"critical cones: 1/\d+ regions, 1 prefix, 0 dadda, 0 reverse", log), log
+assert "cones kept" in log and cold["misses"] == 1 and cold["hits"] > 0, (cold, log)
+assert re.search(r"sizing scope: [1-9]\d* reused", log), log
+log, warm, again = synth(add)
+assert warm["misses"] == 0 and net == again, (log, warm)
+run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
+run("lec", "--ref", f"verilog:{add}", "--impl", f"lg:{root}/add-auto/synth/net", "--lib", f"lg:{root}/cells",
+    "--top", "m", "--set", "formal.effort=proof", "--workdir", root / "proof", "--result-json", root / "proof.json")
+proof = json.loads((root / "proof.json").read_text())["lec"]
+assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
+
+# The same workdir and RTL with a different late input must choose a different
+# operation, even when all of the independent baseline bodies are cache hits.
+original = sdc.read_text()
+sdc.write_text(original + "set_input_delay -clock clk 2 [get_ports {a2* b2*}]\n")
+log, _, shifted = synth(add)
+assert "0 prefix, 0 dadda, 1 reverse" in log and shifted != net, log
+sdc.write_text(original)
+log, _, _ = synth(add)
+assert "1 prefix, 0 dadda, 0 reverse" in log, log
+
+log, _, _ = synth(add, "full")
+assert "critical cones:" not in log and "backward cover reverse" in log
+log, _, _ = synth(add, "auto", "synth.adder=rca")
+assert "0 prefix" in log and "0 reverse" in log, log
+
+mac = design("mac", "a[7:0]*b[7:0]+a")
+log, _, _ = synth(mac)
+assert "1 dadda" in log and "backward cover cones_dadda " in log and "cones_dadda kept" in log, log
+log, _, _ = synth(mac, "auto", "synth.multiplier=tdm")
+assert "0 dadda" in log and "cones_dadda" not in log, log

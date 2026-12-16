@@ -1,0 +1,6 @@
+/*
+:name: fill_arithmetic
+:type: error
+:error: needs a typed destination
+*/
+mut t:U8 = 0b? + 1 // locate_error_here

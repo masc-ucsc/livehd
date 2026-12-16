@@ -35,7 +35,26 @@ synth() {
   local reader=()
   case "$in" in *.v) reader=(--reader slang) ;; esac
   "$LHD" synth -d pass.abc,pass.usyn "$in" ${reader[@]+"${reader[@]}"} --top "$top" --workdir "$W/$tag" --set synth.liberty="$LIB" --set synth.timing=false \
-    --set lhd.incremental=false "$@" --emit-dir lg:"$W/net_$tag" >"$W/$tag.log" 2>&1 || fail "$tag: synth failed: $(tail -5 "$W/$tag.log")"
+    --set lhd.incremental=false --set synth.clock.report=true "$@" --emit-dir lg:"$W/net_$tag" >"$W/$tag.log" 2>&1 || fail "$tag: synth failed: $(tail -5 "$W/$tag.log")"
+}
+check_share() {
+  # A tied-open ICG passes sequential LEC with the entire enable left on D.
+  # Check every mapped control and fanout as well as the functional proof.
+  python3 - "$W/$1/synth/pcrs_clock_structure.json" <<'PY' || fail "$1: unexpected mapped gate controls"
+import json
+import sys
+from pathlib import Path
+
+report = json.loads(Path(sys.argv[1]).read_text())
+functions = report["gating_functions"]
+assert len(functions) == 3 and report["flop_clock_pins"] == 32, report
+for f in functions:
+    assert f["root"] == "clk" and len(f["gates"]) == 1, f
+    assert f["enable"]["kind"] == "wire", f
+assert sorted(f["enable"]["pin"] for f in functions if f["flop_clock_pins"] == 8) == ["en_a", "en_c"], functions
+shared, = (f for f in functions if f["flop_clock_pins"] == 16)
+assert shared["enable"]["pin"] not in {"rst", "en_a", "en_b", "en_c"}, shared
+PY
 }
 prove() {  # prove <tag> <top>
   "$LHD" lec --impl lg:"$W/net_$1" --ref lg:"$W/$1/synth/lg" --lib lg:"$W/models" --top "$2.$2" --set formal.effort=proof \
@@ -51,6 +70,7 @@ grep -q "clock gating inferred 3 gate(s) over 4 register(s) (32 bit(s); 2 enable
   || fail "expected 3 gates over 4 registers: $(grep -h 'clock gating' "$W/on.log" | head -2)"
 grep -q "spelled 3 clock gate(s)" "$W/on.log" || fail "the three gates must reach the mapper as clk & latch: $(grep -h 'spelled' "$W/on.log")"
 prove off clock_gate_share
+check_share on
 prove on clock_gate_share
 echo "ok: shared enables -> 3 gates, mapped netlist proven"
 
@@ -69,6 +89,7 @@ echo "ok: the cascade collapses to two gates and proves"
 # ---- 4. native USYN ----------------------------------------------------------------------------------------------------------
 synth usyn "$SHARE" clock_gate_share --set synth.clock.gate=true --set synth.clock.gate_min_bits=8 --set synth.mapper=usyn
 grep -q "clock gating inferred 3 gate(s) over 4 register(s)" "$W/usyn.log" || fail "usyn: expected 3 gates: $(grep -h 'clock gating' "$W/usyn.log" | head -2)"
+check_share usyn
 prove usyn clock_gate_share
 echo "ok: usyn"
 

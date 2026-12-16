@@ -1,0 +1,37 @@
+/*
+:name: destination_fill
+:type: parsing lnast comptime
+:verifier_pass: 12
+:verifier_fail: 0
+*/
+
+// The type comes from the store, including through expression temporaries.
+mut a:U137 = 0b?
+cassert("{a#[129..=136]:b}" == "????????")
+mut b:U8 = 0
+b = if true { 0b? } else { 1 }
+cassert("{b:b}" == "????????")
+mut c:S7 = 0b?
+cassert("{c#[0..=6]:b}" == "???????")
+mut d:Bool = 0b?
+cassert("{d:b}" == "?")
+mut f:U11 = match 1 {
+  0 { 2 }
+  else { 0b? }
+}
+cassert("{f:b}" == "???????????")
+type Pair = (lo:U4, flag:Bool)
+mut x:Pair = 0b?
+cassert("{x.lo:b}" == "????")
+cassert("{x.flag:b}" == "?")
+mut short:U8 = 0ub????
+cassert(short#[4..=7] == 0)
+mut nested:(item:(payload:U9, valid:Bool), tag:S3) = 0b?
+cassert("{nested.item.payload:b}" == "?????????")
+x.lo = 1
+x.lo = 0b?
+cassert("{x.lo:b}" == "????")
+mut elems:[2]U12 = 0
+elems[1] = 0b?
+cassert("{elems[1]:b}" == "????????????")
+cassert(elems[0] == 0)

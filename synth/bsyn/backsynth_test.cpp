@@ -28,6 +28,11 @@ TEST(Backsynth, GeneratorRequiresBothNominalAndWholeDesignSpacing) {
   next.nominal.endpoints.at("critical").setup = -1;
   next.scaled = next.nominal;
   std::string why;
+  auto unpriced = next;
+  unpriced.scaled.reset();
+  EXPECT_FALSE(prefer_generator(seed, unpriced, {}, why));
+  unpriced.nominal.area = seed.nominal.area;
+  EXPECT_TRUE(prefer_generator(seed, unpriced, {}, why));
   EXPECT_TRUE(prefer_generator(seed, next, {}, why));
   next.scaled->endpoints.at("sibling").setup = -0.1f;
   EXPECT_FALSE(prefer_generator(seed, next, {}, why));

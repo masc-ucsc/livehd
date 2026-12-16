@@ -167,6 +167,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   std::unique_ptr<bsyn::Backseed> seed;
   Subject ordinary;
   if (base_.backsynth_seed != "off") {
+    const std::string_view mode = ctx.options.clean_seed ? "clean" : std::string_view(base_.backsynth_seed);
     std::string reason = "missing mapped state snapshot";
     usyn::Budget work{usyn::unlimited_work};
     work.admission = [&] { return admitted("backseed"); };
@@ -181,7 +182,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
                  : region_options.adder == Adder::sklansky                         ? usyn::Chain_prefix::sklansky
                                                                                    : usyn::Chain_prefix::ripple;
       }
-      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), base_.backsynth_seed, work, reason, chains);
+      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains);
     }
     if (!seed) {
       resume();
@@ -189,7 +190,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       return std::nullopt;
     }
     livehd::diag::stat("pass.tmap", "backseed", "progress")
-        .msg("region {} seed {} nodes {} chains {} taps {} import {:.3f} ms balance {:.3f} ms cleanup {:.3f} ms", ctx.rb.module_name, base_.backsynth_seed,
+        .msg("region {} seed {} nodes {} chains {} taps {} import {:.3f} ms balance {:.3f} ms cleanup {:.3f} ms", ctx.rb.module_name, mode,
              seed->literals.size(), seed->chains, seed->chain_taps, seed->import_ms, seed->balance_ms, seed->cleanup_ms)
         .emit();
   } else {

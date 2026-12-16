@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Detect accidental coupling between instances or between successive edges."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+root = Path(os.environ["TEST_TMPDIR"])
+lhd = Path("lhd/lhd").resolve()
+tests = Path("lhd/tests")
+
+
+def run(label, *args, expected=0):
+    report = root / (label + ".json")
+    cmd = [lhd, *args, "--top", "top", "--workdir", root / "work", "--result-json", report]
+    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    assert proc.returncode == expected, (label, proc.stderr[-1200:], proc.stdout[-1200:])
+    return json.loads(report.read_text())
+
+
+def compile_modes(name, source):
+    path = root / (name + ".prp")
+    path.write_text(source)
+    for mode in ("off", "keep", "bypass"):
+        run(name + mode, "compile", path, "--set", "compile.clock.optional_gates=" + mode, "--emit-dir", "lg:" + name + mode)
+
+
+def compare(name, ref, choices, verdict):
+    cmd = ["lec", "--ref", "lg:" + name + ref, "--impl", "lg:" + name + "keep", "--set", "formal.effort=proof"]
+    if choices:
+        cmd += ["--set", "formal.lec.free_bypass=true"]
+    if ref == "bypass":
+        cmd += ["--set", "formal.lec.hier=false", "--set", "formal.lec.engine=bmc"]
+    result = run(f"{name}_{ref}_{choices}", *cmd, expected=10 if verdict == "refuted-cex" else 0)
+    lec = result["lec"]
+    assert lec["verdict"] == verdict, lec
+    if verdict == "proven-bounded":
+        assert lec["bound"] >= 6
+    if choices:
+        assert any(f"free_bypass:{choices} " in step for step in result["recipe"]), result
+    return result.get("error", {}).get("hint", "")
+
+
+dual = (tests / "optional_clock_bypass.prp").read_text().split("test top.choices", 1)[0]
+compile_modes("dual", dual)
+compare("dual", "off", 2, "proven-full")
+compare("dual", "keep", 2, "proven-full")
+
+# Ensure reset reaches both lanes even when the parent blocks. Two fixed
+# decisions give identical words. A different choice in each lane can
+# expose a difference on the first invalid advance.
+pair = dual.replace("enable=allow)", "enable=allow or rst)")
+pair = pair.replace("q = a.q\n  other = b.q", "q = a.q ^ b.q\n  other = 0")
+compile_modes("pair", pair)
+compare("pair", "bypass", 0, "proven-bounded")
+witness = compare("pair", "bypass", 2, "refuted-cex")
+inputs = {(step, gate): value for step, gate, value in re.findall(r"s(\d+)\.__lhd_free_bypass_(\d+)=(\d)", witness)}
+assert any(value != inputs.get((step, "1"), value) for (step, gate), value in inputs.items() if gate == "0"), witness
+
+# On edge two the payload can rise only if the first edge held and the
+# second loaded. Coupling the two choices hides this counterexample.
+compile_modes("history", (tests / "optional_clock_history.prp").read_text())
+compare("history", "bypass", 0, "proven-bounded")
+witness = compare("history", "bypass", 1, "refuted-cex")
+assert "s1.__lhd_free_bypass_0=0" in witness and "s2.__lhd_free_bypass_0=1" in witness, witness

@@ -273,6 +273,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
                                    .clock_gate = options.clock_gate,
                                    .clock_gate_min_bits = options.clock_gate_min_bits,
                                    .clock_gate_depth = options.clock_gate_depth,
+                                   .clock_data_input = options.clock_data_input,
                                    .top = top->get_name()};
   // Merge only guarded-accumulation chains (Reassoc_trees::guarded): a plain
   // expanded chain maps well as written, but the chain the guard rewrite

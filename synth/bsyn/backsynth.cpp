@@ -9,6 +9,7 @@
 #include <set>
 
 #include "backcache.hpp"
+#include "backcontrol.hpp"
 #include "backcross.hpp"
 #include "backedit.hpp"
 #include "diag.hpp"
@@ -927,7 +928,7 @@ public:
     }
   }
 
-  Requests run(double area, const std::set<uint32_t>* restrict_to = nullptr) {
+  Requests run(double area, const std::set<uint32_t>* restrict_to = nullptr, Control_audit* controls = nullptr) {
     auto endpoints = engine.endpoint_pins();
     if (restrict_to) {
       std::erase_if(endpoints, [&](auto pin) { return !restrict_to->contains(pin); });
@@ -944,6 +945,18 @@ public:
         }
       }
     }
+    // Preserve the original order for tied lanes and their slack cutoffs.
+    // Only the bounded path walk gets a different first endpoint.
+    auto promoted = none;
+    if (!restrict_to && timer.options.clock_priority) {
+      auto first = std::ranges::find_if(endpoints, [&](auto pin) {
+        return engine.endpoint_setup_slack(pin) < 0 && clock_control(nl, pin) && std::isfinite(engine.hold_slack(pin));
+      });
+      if (first != endpoints.end() && first != endpoints.begin()) {
+        promoted = *first;
+        std::rotate(endpoints.begin(), first, first + 1);
+      }
+    }
     std::set<std::pair<uint32_t, uint32_t>> crossed;
     unsigned paths = 0;
     for (auto ep : endpoints) {
@@ -956,6 +969,8 @@ public:
       uint32_t group = 0;
       static_cast<void>(engine.slack(ep, group));
       const auto trace = engine.worst_path(ep);
+      const bool observe = controls && clock_control(nl, ep);
+      bool editable = false;
       if (timer.options.tie) {
         auto& chain = chains[ep];
         chain.clear();
@@ -1018,6 +1033,9 @@ public:
           }
         }
         previous = c;
+        if (observe && !editable && eligible(c)) {
+          editable = seeds.regions.empty() || seeds.regions.contains(std::string(b.cell_node[c].get_graph()->get_name()));
+        }
         if (!searching) {
           continue;
         }
@@ -1048,6 +1066,9 @@ public:
         for (size_t k = 1; k <= std::min<size_t>(path.size(), 5); ++k) {
           sharing(std::span(path).last(k), point.transition, group);
         }
+      }
+      if (observe) {
+        controls->visit(ep, ep == promoted, editable, !searching || !work.available() || timer.stats.windows >= 512);
       }
       at_endpoint = none;
     }
@@ -1249,6 +1270,15 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   std::vector<Edit> installed;
   auto* current = &seed;
   Timer timer(*root(seed, top), inputs, cells, options, stats);
+  Control_audit controls;
+  controls.capture(timer, true);
+  // A new clock-directed trial cannot be judged by setup alone. A shared
+  // load change can move a gate even when the edited root is on a data path.
+  if ((options.clock_priority || inputs.predict_gate_insertion) && !clock_checks_complete(timer)) {
+    options.replay = Replay::off;
+    options.rounds = 0;
+    stats.budget_reason = "incomplete_clock_checks";
+  }
   // A replan that changes virtual buffer area needs a second timing
   // evaluation for global spacing. Explicit area controls use one call.
   const unsigned rebind_calls = inputs.virtual_data_limits && !options.placement ? 2 : 1;
@@ -1285,7 +1315,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       std::erase_if(pairs, [&](const auto& p) { return !options.available(p); });
     }
   }
-  Cache cache(options, top, seeds, inputs.liberty_text);
+  Cache cache(options, top, seeds, inputs.liberty_text, inputs.predict_gate_insertion);
   unsigned revision = 0;
   if (options.replay != Replay::off) {
     Replay_timing previous;
@@ -1430,6 +1460,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     }
     if (ok) {
       stats.replayed = static_cast<unsigned>(installed.size());
+      controls.capture(timer, false);
     } else if (kept || stats.retries) {
       stats.reverted = true;
       installed.clear();
@@ -1483,7 +1514,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       break;
     }
     auto round_work = work.slice(usyn::unlimited_work, options.rounds - round);
-    auto batch = Scheduler(timer, seeds, pairs, round_work, area_price).run(incumbent.area);
+    auto batch = Scheduler(timer, seeds, pairs, round_work, area_price).run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr);
     work.absorb(round_work);
     // Check the first successful journal against a newly bound hierarchy
     // before relying on its ordering in this revision.
@@ -1526,6 +1557,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
       }
       ++stats.trials;
+      controls.edits(edit, others, Control_audit::Event::trial);
       stats.boundary.timed += edit.cross.has_value();
       auto result = timer.measure(*root(*scratch, top), 0, Timer::Loads::defer);
       livehd::diag::info("pass.tmap", "backward-trial", "time")
@@ -1540,6 +1572,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       // A rejected group must leave the lead eligible for a separate trial.
       const auto reject = [&]() -> std::optional<Score> {
         ++stats.rejected;
+        controls.edits(edit, others, Control_audit::Event::rejected);
         if (!others.empty()) {
           return {};
         }
@@ -1618,6 +1651,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
           .emit();
     }
     incumbent = std::move(check);
+    controls.edits(chosen.front(), std::span(chosen).subspan(1), Control_audit::Event::accepted);
+    controls.capture(timer, false);
     for (auto& edit : chosen) {
       edit.transaction = revision++;
       ++stats.commits;
@@ -1711,6 +1746,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid,
       stats.anchors, stats.journaled, stats.call_limit, stats.budget_reason, stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted,
       stats.retries, stats.stored);
+  if (options.clock_report) {
+    stats.report_json.pop_back();
+    stats.report_json += R"(,"clock_controls":)" + controls.json() + "}";
+  }
   return stats;
 }
 }  // namespace livehd::bsyn

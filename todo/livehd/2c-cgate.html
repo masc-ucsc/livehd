@@ -17,7 +17,7 @@ code, td { overflow-wrap: anywhere; }
 <a href="#cts">CTS references</a><a href="#checks">Acceptance</a></nav>
 <main>
 <h1><strong class="item-id">2c-cgate</strong> Timing-aware clock gating</h1>
-<p><span class="status">Draft</span> Write an optional hold in the source as <code>0b?</code> (<code>'x</code> in Verilog)
+<p><span class="status">In progress</span> Write an optional hold in the source as <code>0b?</code> (<code>'x</code> in Verilog)
 and translate it once into a second, optional enable on LGraph’s <code>Clock_cell</code>. Keep ordinary flops unchanged. Let BSYN optimize both controls and PCRS drop the optional term
 on a late leaf while preserving every required update and hold.</p>
 
@@ -95,7 +95,8 @@ on a late leaf while preserving every required update and hold.</p>
 <li id="A"><strong>A — Add the optional input to Clock_cell and translate <code>0b?</code> into it.</strong>
   <ul>
   <li>Implement the <a href="#node">two-input contract</a> and test it with hand-built graphs first.
-  Check old graphs, sink lookup and persistence, constant enables and all four input combinations.
+  Check gates without P, sink lookup and current-build persistence, constant enables and all four input combinations.
+  Regenerate earlier LGraph and LNAST saves from source. Backward compatibility with those saves is out of scope.
   Then add the <a href="#translate">translation from <code>0b?</code></a> and the
   <a href="#verify">verification modes</a>. Land B’s constant-enable fix first.
   Test a shared signal with different roles on two registers and two module occurrences.</li>
@@ -212,8 +213,272 @@ on a late leaf while preserving every required update and hold.</p>
 </li>
 </ul>
 
-<h2>Subtasks — landed</h2>
-<p>None yet.</p>
+<h2 id="progress">Verified locally on 2026-12-15</h2>
+<p>These results use local parser, formatter and HLOP overrides. The published dependency pins still
+need updating. The commands, build hashes, logs and per-design results are under
+<code>repros/2c-cgate/</code> in the working checkout.</p>
+<ul>
+<li><strong>Fill.</strong> The exact <code>0b?</code> spelling takes its type from the store through
+<code>if</code> and <code>match</code> arms. Tests cover nested tuple fields, Bool, signed and unsigned
+values, dynamic choice between arms, generic and imported widths, independent high bits at 137 bits
+and signed widening to 145 bits. Untyped expressions and other bare binary spellings are rejected.
+The writer uses the short spelling for full-width typed values and raw registers.</li>
+<li><strong>Source proof.</strong> Both
+<a href="../../inou/prp/tests/equiv/fill_payload_1.prp">loading on advance</a> and
+<a href="../../inou/prp/tests/equiv/fill_payload_2.prp">an explicit gate</a> proved
+<code>proven-full</code> against <a href="../../inou/prp/tests/equiv/fill_payload.prp">one source</a>.
+<a href="../../inou/prp/tests/equiv/fill_payload_3.prp">Removing the required hold</a> produced
+a counterexample. These three variants are hand-written controls.</li>
+<li><strong>Migration.</strong> The hand-kept <code>lhdsuite</code> edits cover 6,955 short fills and 1,193 full-width
+runs in 129 files. Nine tops proved fully against the earlier Pyrope sources, including the three
+Gemmini sizes, RocketTile, PicoRV32, Minion, Mini16 CtrlBlock and two FreeList tops. No tracked
+<code>lhdtrack</code> <code>pyrope2</code> source needed conversion. Independent RTL checks of the
+hand-kept versions passed for PicoRV32 and Gemmini 4×4 with its memory trusted. RocketTile had
+extra interface ports, four proofs timed out and two FreeList tops lacked matching RTL.</li>
+<li><strong>Generated sources.</strong> Regenerated 50 <code>lhdtrack</code> cases and nine
+<code>lhdsuite</code> tops with full RTL proofs. The three Gemmini sizes used trusted memory
+modules. Ibex passed after the writer moved a shared condition outside its folded branch. Minion and
+Mini16 exhausted time or proof budgets. Other generated trees still need review. Keep the
+stricter signed-literal range check deferred until migration is complete.</li>
+<li><strong>B, reset-only sharing.</strong> Both BSYN and USYN now map <code>en_a | rst</code> on the
+16-bit group. The 8-bit gates still use <code>en_a</code> and <code>en_c</code>. All six mapped comparisons
+(before and after, including BSYN with inference off) proved fully. Unplaced BSYN setup slack
+went from +898.9 to +901.8 ps. The separate late <code>cg_chain</code> control stayed at −160.5 ps.
+Activity and routed qualification of the sharing fix remain open.</li>
+<li><strong>A, fixed choices.</strong> <code>Clock_cell</code> port 7 carries the optional guard.
+<a href="../../pass/enableopt/README.md#optional-clock-gates">The compile option</a> defaults
+to <code>off</code>. Both <code>keep</code> and <code>bypass</code> matched the source in full
+sequential proofs before and after BSYN mapping. The
+<a href="../../lhd/tests/optional_clock_gate.py">end-to-end test</a> covers native simulation,
+Slang reimport, a negative plain-load reference and mode changes in one workdir. One 32-bit
+group mapped to a nonconstant gate. Raising the minimum to 33 bypassed it and the mapped
+proof still passed. Reverting the minimum restored the gate.</li>
+<li><strong>A, split bank.</strong> A
+<a href="../../inou/prp/tests/equiv/fill_bank.prp">two-lane reference</a> admits a
+<a href="../../inou/prp/tests/equiv/fill_bank_1.prp">fixed half-bank bypass</a> and
+<a href="../../inou/prp/tests/equiv/fill_bank_2.prp">two independent choices on every edge</a>.
+A <a href="../../inou/prp/tests/equiv/fill_bank_3.prp">missing required update</a> is refuted.
+These probes supply explicit verification inputs. Tracking the original bits through physical edits remains open.</li>
+<li><strong>A, restoring a word.</strong> A
+<a href="../../pass/synth/README.md#rebuilding-a-clock-choice">private synthesis trial</a>
+captures one root and its callees before factoring. Two 8-bit words share a term, keep different
+residuals and have synchronous reset. Induction proved the factored bank, the high word restored
+to its original clock and full enable, a fresh rebuild and both words restored. Disconnecting
+the restored enable produced a counterexample. The
+<a href="../../pass/synth/clock_gate_smoke.cpp">graph test</a> also checks that two authored
+gates remain separate. Restoring odd bits in both words also passed full induction. Each of
+the 16 new flops maps to a unique source bit. The split uses the state sweep’s register splitter
+and keeps all lanes. Unsupported splits discard the private trial. See
+<code>repros/2c-cgate/stripe3.log</code>. Tracking multiple occurrences through mapping, caches
+and physical copies remains open.</li>
+<li><strong>A, free choices.</strong> <a href="../../pass/lec/lec.md#optional-clock-choices"><code>formal.lec.free_bypass=true</code></a>
+adds one free input per optional implementation gate occurrence. One 32-bit group and two
+instances of a split 16-bit group proved fully against their fill sources and against the same
+saved graph with reference-side unknowns restored. The
+<a href="../../lhd/tests/optional_clock_proof.py">negative controls</a> agree for six cycles in
+the two fixed modes. Independent choices expose a difference between instances at step 2 and
+a hold followed by a load at step 3. This checks the gates before mapping.</li>
+<li><strong>B, priority decode.</strong> A <a href="../../lhd/tests/clock_gate_priority.v">16-stage decoder</a>
+drives a data observer and a 32-bit gate. With a 2 ns clock and 1.95 ns input delay on
+<code>late</code>, the gate ranked first. The seed path crossed 34 logic cells. BSYN tried
+edits at 13 cells on that path, exchanged two NAND inputs and split the shared load.
+The optimization timer moved from −1785.0 to −1775.9 ps. Final standalone setup was
+−1775.3 ps. Both seed and final mapped graphs proved fully at each of two input delays.
+See <code>repros/2c-cgate/deep3/</code>.</li>
+<li><strong>B, gate timing.</strong> <a href="../../synth/bsyn/README.md#gate-controls">Gate reports</a>
+now identify the check and the path on the seed and selected design. The priority decoder’s hold
+slack went from +433.8 to +433.7 ps. With <code>synth.backsynth.predict_clock=true</code>, the
+<a href="../../pass/timing/README.md#gate-control-deadlines">existing branch estimate</a> moved
+the seed deadline 367.7 ps earlier and left hold unchanged. The predicted setup slack went from
+−2152.7 to −2143.7 ps. Missing and opposite-edge hold checks stopped backward trials.
+The estimate still needs calibration against placed clocks and future buffers.</li>
+<li><strong>B, small controls.</strong> In the late <code>cg_chain</code> case BSYN saw the
+two-cell gate path first. It rejected four trials on that path out of 33 design-wide. Setup
+held at −160.5 ps, or −364.0 ps with the 203.5 ps reserve. Hold was +439.9 ps. The ordinary
+chain and sharing controls passed timing. All nine mapped designs proved fully.
+See <code>repros/2c-cgate/small4/</code>.</li>
+<li><strong>C, offline analysis.</strong> The
+<a href="../../scripts/clock_suggest.py">analysis command</a> uses the elaborated clock, reset,
+data and enable to propose edits for direct input loads in a standalone Pyrope module.
+A <a href="../../pass/lec/lec.md">state guard</a> lets induction relate the payload while
+its flag is set. The flag and all outputs must still match every cycle. The ordinary-name
+32-bit stalled payload and mixed guard both proved fully against the original with translation
+off, keep, bypass, free bypass and arbitrary fresh data. The four-edge sample has one
+opportunity per word outside stalls and reset. An escaping payload passed only bypass.
+Two one-bit edits each passed all five checks, but together failed keep, free and arbitrary
+data. The diff retains only the first edit. The
+<a href="../../lhd/tests/clock_suggest.py">regression</a> checks repeat analysis, equal-data
+holds, generated source, cache isolation and stale inputs, activity and diff.
+See <code>repros/2c-cgate/suggestions/summary.txt</code> and the run directories there.
+Still open are hierarchical and imported source, broader control expressions, and cost
+measurements before considering any inline recognition.</li>
+<li><strong>D, priority and balancing.</strong> With
+<a href="../../lhd/tests/clock_gate_competition.py">16 competing data endpoints</a>, the gate
+ranked 17th. Default search skipped it. <code>synth.backsynth.clock_priority=true</code> gave it
+a turn within the same budget. All 22 gate-path trials were rejected (23 with prediction).
+The ten mapped variants proved fully. In one workdir each new option required a fresh search.
+Repeated settings replayed two edits in 19 calls versus 61 cold. Removing hold blocked replay.
+All 13 comparisons proved fully. An equivalent balanced source reduced the measured path from
+34 to four cells. With prediction off, selected setup improved from −1775.9 to −289.1 ps
+and mapped area rose from 2254.7 to 2311.0. Both timed 100 of 100 endpoints. Both balanced
+variants proved fully against the serial source. BSYN did not discover the balanced form.
+See <code>repros/2c-cgate/ctrl4/</code>, <code>cache4/</code> and <code>tree4/</code>.</li>
+<li><strong>E, existing integrated gates.</strong>
+<a href="../../pass/place/pcrs/README.md"><code>synth.clock.tree.gated_leaves=N</code></a>
+defaults to zero. Prediction and final planning use the same gate drive model and grouping.
+A trial fits compatible groups on the same parent together, keeps the selected balancing policy
+and checks all proposed controls. Testing two siblings separately lost area to padding.
+Together they drove eight private flops with the parent buffer retained.
+The <a href="../../pass/place/clock_gate_merge_test.cpp">physical test</a> checks timing rejection,
+fixed gates and graph, DEF and report connectivity. The
+<a href="../../pass/place/pcrs/clock_tree_test.cpp">partition test</a> separates distant groups,
+homes and arrival bands.</li>
+<li><strong>E, physical copies.</strong> Each eligible multi-group gate can now send its farthest group
+to a local copy. The trial refits the residual distribution and the parent before branch placement.
+It compares sites near the group and toward the enable driver, checks the added enable and test
+loads and tests only equivalent drives. On two distant four-flop groups, the
+<a href="../../pass/place/clock_gate_merge_test.cpp">physical test</a> checks every pin against
+the graph, floorplan and report. A zero offset allowance and an entirely blocked floorplan
+both restore the original connections. Multiple new copies of a single donor in one pass
+and changes across chunk boundaries remain outside this search.</li>
+<li><strong>F, matched alternatives.</strong> With a 2 ns clock and a 1.95 ns input,
+all 24 independently built designs passed full sequential proof and detailed routing.
+Early clock construction on eight bits gave −95 ps setup with both inputs and +987 ps
+with the optional input removed. A required late term moved to data behind the early gate
+gave +108 ps setup and +126 ps hold. At 32 bits this choice failed both checks.
+After global routing, eight bits had only +1.4 ps hold, below the 10 ps reserve.
+See <code>repros/2c-cgate/f5_*/</code>. These are source-level comparisons.
+Automatic selection, partial restoration by location and rollback remain open.</li>
+<li><strong>F, two independent banks.</strong> Four hand-built choices per design exercised
+independent optional controls with one late input. All 16 routed cases passed full sequential proof.
+With eight bits per bank and early construction, bypassing only the late control changed setup
+from −5.9 to +757.4 ps. Bypassing both gave +953.8 ps. Removing the required hold on the
+bypassed bank produced a counterexample at <code>payload1</code> after one step.
+These tests vary input constraints. They do not isolate physical distance.
+See <code>repros/2c-cgate/bank7_8_early/</code> and <code>bank_modes.py</code>.</li>
+<li><strong>Clock chains.</strong> A mapped negative control exposed a false proof when
+inline gate recognition dropped a materialized parent gate. The matcher now retains that
+parent and checks the sampling window against it. Replaying nine frozen mapped graphs gave
+six full proofs and three counterexamples. A single 32-bit reference also proved against
+the two halves with per-bit source names. Without bit correspondence, two separately named
+16-bit registers reached only six cycles.</li>
+<li><strong>Replay.</strong> The explicit-input bank test resumed all three modes from checkpoint
+32 for a cycle 35 request. A separate <a href="../../lhd/tests/optional_clock_bypass.py">native test</a>
+uses <a href="../../sim/README.md#optional-clock-gates"><code>sim.clock.random_bypass=true</code></a>.
+Two instances each share one decision across two 8-bit registers. Of 30 invalid advances per instance,
+keep loaded none, bypass loaded all and seed 1729 loaded 17 and 14. Seed 17 loaded 15 and 20.
+All valid reads matched across 64 cycles. The seeded replay reproduced every sample, including
+the choice state. Source and current-build LGraph inputs passed. See <code>repros/2c-cgate/random4/</code>.</li>
+</ul>
+<p>Matched unplaced Sky130HD runs on <code>fill_payload</code> used a 2 ns period. All three
+timed 67 of 67 reported endpoints with zero TNS. See <code>repros/2c-cgate/gates6/</code>.</p>
+<table>
+<thead><tr><th>Optional mode</th><th>Gated flop pins</th><th>Cell area</th><th>Worst setup (ps)</th></tr></thead>
+<tbody>
+<tr><td>Off</td><td>33</td><td>1237.437</td><td>+1212.852</td></tr>
+<tr><td>Keep</td><td>32</td><td>1004.714</td><td>+1153.269</td></tr>
+<tr><td>Bypass</td><td>33</td><td>970.931</td><td>+1295.139</td></tr>
+</tbody></table>
+<p>Off and bypass still allow required-enable inference. A second comparison through detailed
+routing disabled reset pipelining in every row. It kept the same clock and I/O timing. With the
+default 5% hold repair area cap, only the ungated control met hold. The last four columns use
+an experimental 80% cap. Area includes repair cells. All eight emitted graphs proved fully.
+Final DEF checks found no off-row or overlapping cells and the router reported zero unrouted
+nets and zero findings. See <code>repros/2c-cgate/fixed8/</code> and <code>fixed80b/</code>.</p>
+<table>
+<thead><tr><th>Mode</th><th>Flop pin edges in 64 cycles</th><th>Hold ps at 5%</th>
+<th>Setup ps at 80%</th><th>Hold ps at 80%</th><th>Area µm²</th><th>Wire µm</th></tr></thead>
+<tbody>
+<tr><td>No inference</td><td>2112</td><td>+55.1</td><td>+872.8</td><td>+55.1</td><td>1584.0</td><td>4576.7</td></tr>
+<tr><td>Off</td><td>1650</td><td>−153.3</td><td>+671.4</td><td>+18.0</td><td>1507.7</td><td>3703.4</td></tr>
+<tr><td>Keep</td><td>896</td><td>−280.7</td><td>+654.0</td><td>+27.4</td><td>1477.7</td><td>3553.2</td></tr>
+<tr><td>Bypass</td><td>1650</td><td>−271.3</td><td>+653.3</td><td>+33.0</td><td>1466.4</td><td>3843.5</td></tr>
+</tbody></table>
+<p>Edge counts evaluate the routed clock logic on a deterministic stimulus. Power, pulse
+integrity and full timing coverage remain unqualified. Trials on other control forms,
+multiple copies per donor and verified physical fallback remain open.</p>
+<p><strong>Reuse and regression.</strong> All twelve emitted designs in the 80% cold and
+warm comparison proved fully. The first repeat hit the compile and mapping caches but changed
+the placement. For keep, setup moved from +654.0 to +646.9 ps. The third run hit the physical
+cache and reproduced the second run’s DEF in all four modes. The later physical cache fix below addresses this first-repeat miss. With local dependency overrides,
+<code>bazel test -c opt --config=all //...</code> passed 4,530 of 4,530 tests in 334.1 s
+(4,428 executed, 102 cached). The repeat added the priority decoder test (0.8 s)
+and passed 4,531 of 4,531 with the prior 4,530 cached. Four focused debug graph tests
+also passed earlier. The check with gate timing and priority passed 4,532 of 4,532 in 312.8 s
+(4,173 executed). See <code>repros/2c-cgate/all6.log</code>, <code>all7.log</code> and <code>all8.log</code>.</p>
+
+<p><strong>Regression with restoration.</strong> One mixed memory and arithmetic test crashed
+when parallel cover trials entered embedded Yosys together. Five of eight high-concurrency
+replays failed. The <a href="../../inou/yosys/inou_yosys_api.cpp">importer</a> now keeps setup,
+execution and result collection together. All 20 repeats passed and proved fully. Up to five
+cover trials ran concurrently. With local Pyrope and HLOP overrides, the final optimized suite
+passed 4,533 of 4,533 in 312.6 s (4,201 executed, 332 cached). See
+<code>repros/2c-cgate/cover.txt</code> and <code>all10.log</code>.</p>
+
+<p><strong>Regression after source analysis and bit restoration.</strong> With local dependency
+overrides the optimized suite passed 4,534 of 4,534 in 348.7 s (4,203 executed, 331 cached).
+The slowest test was <code>lhd_formal_verify_core_test</code> at 50.6 s. See
+<code>repros/2c-cgate/all11.log</code>. This run precedes the PCRS planner changes.</p>
+
+<p><strong>Routed gated leaves.</strong> All nine combinations below proved fully and routed with
+zero opens and findings. The table groups identical rows. Clock load is an estimate from
+PCRS pin and wire capacitance, weighted by observed clock events on the routed design.
+All gated branches opened on 26 of 64 cycles. This omits data, enable logic and internal power.
+The topology changes the buffer load while preserving the number of flop clock edges.
+See <code>repros/2c-cgate/leaf5.txt</code> and <code>load5.txt</code>.</p>
+<table>
+<thead><tr><th>Bits</th><th>Choice</th><th>Setup ps</th><th>Hold ps</th><th>Area µm²</th>
+<th>Wire µm</th><th>Weighted clock load fF</th></tr></thead>
+<tbody>
+<tr><td>4</td><td>Buffered or late trial</td><td>957.3</td><td>10.6</td><td>215.2</td><td>352.3</td><td>16.71</td></tr>
+<tr><td>4</td><td>Planned</td><td>1053.7</td><td>63.1</td><td>196.4</td><td>310.5</td><td>15.57</td></tr>
+<tr><td>8</td><td>Buffered</td><td>833.3</td><td>48.5</td><td>377.9</td><td>700.3</td><td>21.04</td></tr>
+<tr><td>8</td><td>Late trial or planned</td><td>931.5</td><td>65.2</td><td>340.3</td><td>620.9</td><td>20.01</td></tr>
+<tr><td>32</td><td>All three, gate retained above buffers</td><td>654.0</td><td>27.4</td><td>1477.7</td><td>3553.2</td><td>51.95</td></tr>
+</tbody></table>
+<p><strong>Routed copies.</strong> The next comparison covered 36 designs with the same compiler,
+including buffered and late direct-drive controls. All passed full sequential proof, row and
+overlap checks, and detailed routing with no opens or findings. Five of twelve planned designs
+accepted a copy. The default 5% clock displacement limit rejected the 16-bit split at
+<code>payload[8]:CLK</code>. With an explicit 20% limit, early construction chose a site near
+the flops at 10 and 12 bits and toward the enable driver at 16 bits. At 24 and 32 bits
+the residual tree needed buffers and the split worsened a hold check, so PCRS kept the
+original tree. See <code>repros/2c-cgate/partition7.csv</code> for every row, load,
+timing limit, route time and proof.</p>
+<table>
+<thead><tr><th>16 bits, 20% limit</th><th>Setup ps</th><th>Hold ps</th><th>Area µm²</th>
+<th>Wire µm</th><th>Weighted clock load fF</th><th>Hold cells added</th></tr></thead>
+<tbody>
+<tr><td>Early, buffered</td><td>725.4</td><td>15.3</td><td>729.4</td><td>1463.5</td><td>32.82</td><td>50</td></tr>
+<tr><td>Early, split</td><td>858.0</td><td>12.7</td><td>649.4</td><td>1268.2</td><td>34.12</td><td>27</td></tr>
+<tr><td>After global routing, buffered</td><td>682.2</td><td>55.4</td><td>797.0</td><td>1715.1</td><td>34.72</td><td>68</td></tr>
+<tr><td>After global routing, split</td><td>856.8</td><td>10.6</td><td>668.1</td><td>1370.1</td><td>36.32</td><td>32</td></tr>
+</tbody></table>
+<p>Each row delivered 480 flop clock edges in 64 cycles. Both splits improved setup and
+reduced area but increased estimated clock load and left less hold slack. The
+<a href="../../lhd/tests/clock_gated_leaves.py">routed regression</a> checks the actual two
+GCLK nets, two byte-identical warm DEFs and a cache miss with rollback to one gate on
+tightening the bound. It proves the resulting netlist on every run.</p>
+<p><strong>Physical reuse.</strong> The first warm compilation restored identical graph bodies
+without the library ownership ledger. The <a href="../../lhd/physical_cache.cpp">physical identity</a>
+now excludes that top-level ledger. Both warm repeats in each original 32-bit mode hit the
+physical cache and produced byte-identical routed DEF. All twelve netlists proved fully.
+The <a href="../../lhd/tests/clock_gated_leaves.py">four-bit regression</a> also changes the
+planner budget. Inverting a one-bit guard caused a miss, a full proof against the new input and
+a counterexample against the old input. Reverting the edit made the same choice but changed
+placement slightly. See <code>repros/2c-cgate/fixed5cache/</code> and <code>leaf5_invert.txt</code>.</p>
+
+<p><strong>Regression with physical copies.</strong> The optimized
+<code>bazel test -c opt --config=all //...</code> run with local dependency overrides
+passed all 4,535 tests in 350.2 s (4,234 executed, 301 cached). The slowest was
+<code>lhd_formal_verify_core_test</code> at 36.6 s. See <code>repros/2c-cgate/all13.log</code>.</p>
+<p><strong>Regression after gated leaf planning and cache repair.</strong>
+<code>bazel test -c opt --config=all //...</code> with local parser, formatter grammar
+and HLOP overrides passed 4,535 of 4,535 in 293.1 s (4,218 executed, 317 cached).
+The slowest test was <code>lhd_formal_budget_mine_test</code> at 30.1 s. See
+<code>repros/2c-cgate/all12.log</code>. The fallback comparison is in
+<code>repros/2c-cgate/fallback5.csv</code>. Only nine of its 24 proved rows
+met both nonnegative routed setup and the 10 ps hold reserve.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
@@ -228,7 +493,7 @@ bypass optional gating    effective_enable = E
 verification model        effective_enable = E &amp; (P | bypass)</code></pre>
 <p><code>E</code> is the required enable, currently spelled <code>en</code> on the node.
 <code>P</code> is an additional permission to pass the edge. Both are one bit and an absent input
-means one. An existing graph therefore behaves identically. Sample the selected expression at the
+means one. A required-only gate retains its behavior. Sample the selected expression at the
 original safe phase. Only verification needs a variable <code>bypass</code>. Physical synthesis
 chooses statically and emits no bypass mux.</p>
 <table>
@@ -259,7 +524,7 @@ clock and test obligations permit it.</li>
 and <code>en</code> to 4. <a href="../../graph/cell.hpp">get_sink_pid</a> maps names starting
 with c directly to 2. Reserve a new ID and resolve <code>clock_gate_optional_enable</code>
 by exact name before that shortcut, or use <code>optional_en</code> internally with a typed
-accessor. Test distinct round trips in debug and optimized builds. Keep old IDs stable.</li>
+accessor. Test distinct round trips in debug and optimized builds.</li>
 </ul>
 
 <h3 id="verify">Simulation and LEC</h3>

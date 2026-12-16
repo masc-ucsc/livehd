@@ -144,7 +144,15 @@ protected:
   // `node` is null.
   void attach_loc(const Lnast_nid& idx, const TSNode& node);
 
-  // Reject a bare-`0b…` binary literal: Pyrope requires an explicit sign on
+  // Resolve the destination before lowering expression arms to untyped temporaries.
+  bool has_fill_ = false;
+  TSNode retain_fill_type(TSNode type);
+  TSNode resolve_fill_type(TSNode type, TSNode literal);
+  TSNode fill_target_type(TSNode lhs, TSNode literal);
+  Lnast_node destination_fill(TSNode literal);
+  Lnast_node fill_value(TSNode type, TSNode literal, unsigned depth);
+
+  // Except for the exact fill, reject a bare-`0b…` binary literal: Pyrope requires an explicit sign on
   // binary constants (`0ub…` unsigned / `0sb…` signed). `text` is the literal
   // source text; `node` anchors the diagnostic span. No-op for any other text.
   void check_binary_literal_sign(std::string_view text, const TSNode& node) const;
@@ -911,6 +919,7 @@ protected:
     Bind_kind                            kind;
     std::optional<int64_t>               int_value;
     std::optional<std::pair<Dlop, Dlop>> range;
+    TSNode fill_type{};
     bool                                 typed{false};  // declared with a type (`range` is its folded integer bounds)
     bool                                 fold_const{false};
     bool                                 replayable{false};
@@ -953,6 +962,7 @@ protected:
     // The `type`/`enum` names declared in this scope (check_signature_shadow).
     absl::flat_hash_set<std::string>              types;
 
+    absl::flat_hash_map<std::string, TSNode> fill_aliases;
     // The scalar INTEGER type aliases of this scope (`type Nib = u4`, `type W
     // = unsigned(bits=N)`) -> their (max, min) when it folds here; an enum
     // level type spelled through one is an integer level (int_type_of).

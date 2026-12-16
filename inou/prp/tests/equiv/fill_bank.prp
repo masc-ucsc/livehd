@@ -1,0 +1,17 @@
+/*
+:name: fill_bank
+:lec_set: formal.effort=proof
+*/
+// The bank has two separately clockable halves. Bypass inputs are free at each edge.
+pub mod top(advance:Bool, bypass_hi:Bool, bypass_lo:Bool, clk:Clock, d:U32, rst:Reset, valid_in:Bool) -> (q:U32@[], valid:Bool@[]) {
+  reg full:Bool:[clock_pin=clk, reset_pin=rst] = false
+  reg hi:U16:[clock_pin=clk, reset_pin=rst] = 0
+  reg lo:U16:[clock_pin=clk, reset_pin=rst] = 0
+  if advance {
+    full = valid_in
+    hi = if valid_in { d#[16..<32] } else { 0b? }
+    lo = if valid_in { d#[0..<16] } else { 0b? }
+  }
+  valid = full
+  q = (hi << 16) | lo
+}

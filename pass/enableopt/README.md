@@ -18,7 +18,78 @@ second bitwidth re-infers annotations. Initialization, reset polarity/priority,
 clock behavior and pipeline depth are preserved. Feedback-to-enable extraction
 is restricted to private, single-stage flop regions.
 
+## Optional clock gates
+
+`compile.clock.optional_gates=off` is the default and leaves the data
+choice in the graph. With `keep` or `bypass`, the common compile recipe
+runs `pass.enableopt.fills` once after the second fold and bitwidth pass.
+At that point both Pyrope and Slang can expose a mux at the flop input.
+
+For a whole-word unknown mux arm, both modes connect the other arm
+to this flop's D pin. Other users of the mux retain their original value.
+Nested choices contribute one condition per mux. A mixed pattern or
+zero-extended short unknown is insufficient permission to gate a word.
+
+* `bypass` uses the selected data with the existing clock and write enable.
+  On a saved LGraph it also removes the optional guard from existing gates,
+  retaining the required enable and parent clock.
+* `keep` shares a [Clock_cell](../../graph/README.md#clock-gates) across
+  compatible positive-edge flops on the same clock. A synchronous reset
+  opens the optional gate. Unsupported flop clocks use the bypass behavior.
+  Synthesis checks the group size after required-enable factoring and
+  bypasses the optional guard below `synth.clock.gate_min_bits`.
+
+Use `-d optional-clock` to inspect matching. The end-to-end test
+`bazel test -c opt --config=all //lhd/tests:optional_clock_gate` covers
+mode changes in one workdir, native simulation, Verilog round trips
+and source and mapped proofs. See [native random bypass](../../sim/README.md#optional-clock-gates)
+for per-edge choices and checkpoint replay.
+
 Validation: `bazel test -c dbg //pass/enableopt:enableopt_test
 //pass/cprop:cprop_test //pass/lec:query_test` (one command). The tests include
 2048-deep private hold chains, shared enable clauses across 1024 registers,
 pipeline restrictions, and transition equivalence.
+
+## Offline clock suggestions
+
+Run this explicitly on a standalone Pyrope module. Synthesis never runs
+the search. Use the same compiler for analysis and for checking a report.
+
+```sh
+python3 scripts/clock_suggest.py bank.prp --top top --workdir review
+python3 scripts/clock_suggest.py bank.prp --top top --workdir review --check
+```
+
+The command prints the report and diff paths. Each analysis has a fresh
+run directory with a proposed copy, individual and joint proof commands,
+logs and witnesses. The input stays untouched. Review the diff relative
+to the source directory. Repeat the analysis on the proposed copy to
+check for a second diff. Use `--check` with the original arguments to
+detect a changed source, compiler, tool, activity file, diff, proposed
+copy or proof result. A freshness check does not reprove the result.
+
+For direct writes from an input, the elaborated clock, enable and reset
+identify candidate one-bit state on the same domain. The analysis tries
+its incoming value as the write condition. In a mixed guard it keeps the
+advance condition and proposes a `0b?` arm for invalid cycles.
+`--compare-data` also tries a required hold on equal data. If supplied,
+`--activity FILE.csv` provides input and old register values just before
+each rising edge. Use signal names as headers and integer values.
+Suppressed word edges count opportunities only on advances outside
+reset. Missing columns produce a null estimate. This estimate ignores
+mapping, gate sharing and clock tree costs.
+
+The command checks each edit against the original and repeats that
+comparison with all earlier accepted edits. It requires unbounded
+equivalence of all outputs after reset with translation off, bypassed
+and kept. A fill also requires a proof with independent bypass choices
+and a separate comparison with an arbitrary new input word per edit on
+each edge. A state guard is an induction hint. No output is hidden.
+Bounded, failed and inconclusive attempts produce no corresponding edit.
+
+The first implementation handles unambiguous scalar or integer registers
+with simple assignments and direct positive clock and reset inputs.
+Use `--generated` for generated source without a recognizable header.
+Ambiguous bindings, generated modules and pre-existing unknown arms
+can produce occurrence-bound records for review only. Unsupported source
+shapes may yield no candidate. Imports require separate dependency tracking.

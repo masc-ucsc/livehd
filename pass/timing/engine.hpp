@@ -55,6 +55,7 @@ struct Clock {
   bool propagated = false;
   uint32_t master = no_index; // Generated clock whose physical insertion starts
                               // on this master.
+  std::optional<float> high_ps{};  // SDC waveform, default half-period
 };
 struct Input_delay {
   std::string port, clock; // an empty clock is the first one
@@ -221,6 +222,9 @@ struct Options {
   // Random variation (R14): at an endpoint the arrival grows by margin[corner]
   // / sqrt(logic depth) of itself.
   std::vector<float> depth_margin;
+  // Pre-CTS only. Reserve the delay from a gate to its receiving
+  // registers on setup. Never credit this estimate to hold.
+  bool predict_gate_insertion = false;
 };
 
 struct Clock_report {
@@ -426,6 +430,24 @@ public:
   }
   [[nodiscard]] Clock_edge clock_edge(uint32_t pin, size_t corner,
                                       unsigned transition, bool early) const;
+  [[nodiscard]] float gate_insertion_ps(uint32_t clock_pin, size_t corner,
+                                        unsigned transition) const;
+  struct Gate_checks {
+    unsigned setup_edges = 0, hold_edges = 0;
+    float reserve_ps = 0;
+    bool complete = false;
+  };
+  // One closing edge with both data transitions at each active corner.
+  [[nodiscard]] Gate_checks gate_checks(uint32_t pin) const;
+  struct Pulse_check {
+    std::array<float, 2> width_ps{};
+    std::array<std::optional<float>, 2> minimum_ps{};
+    bool supported = false;
+  };
+  // Conservative full-open pulse at a propagated sink, including skew
+  // between rising and falling insertion. Each Liberty limit is optional.
+  [[nodiscard]] Pulse_check pulse_check(uint32_t pin, size_t corner) const;
+  [[nodiscard]] bool case_fixed(uint32_t pin) const { return fixed(pin); }
   // Slack of the setup check at an endpoint, excluding requirements propagated
   // back from downstream endpoints.
   [[nodiscard]] float endpoint_setup_slack(uint32_t pin) const {
@@ -441,7 +463,12 @@ public:
   struct Hold_path {
     float slack_ps = std::numeric_limits<float>::infinity();
     uint32_t launch = no_index, capture = no_index;
+    float arrival_ps = std::numeric_limits<float>::infinity();
+    unsigned transition = 0;
+    bool falling = false;
   };
+  // The evaluated minimum check, without materializing extra launch origins.
+  [[nodiscard]] Hold_path hold_check(uint32_t pin) const;
   // Pins responsible for the evaluated minimum check, after common-path credit.
   // An external capture or a conservative untracked launch has no physical pin.
   [[nodiscard]] Hold_path worst_hold_path(uint32_t endpoint);
@@ -608,6 +635,8 @@ private:
   std::vector<uint64_t> case_rows_;
   bool cases_dirty_ = false;
   void mark_clock_network();
+  void predict_gate_insertion();
+  std::unordered_map<size_t, float> gate_insertion_;
   void trace_generated_clock_logic();
   [[nodiscard]] uint32_t waveform_domain(uint32_t pin) const;
   void propagate_clocks(std::span<const uint32_t> dirty = {});

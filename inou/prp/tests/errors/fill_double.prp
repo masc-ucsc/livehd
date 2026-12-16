@@ -1,0 +1,6 @@
+/*
+:name: fill_double
+:type: error
+:error: binary literal .* is missing its sign.*0ub.*0sb
+*/
+mut t:U8 = 0b?? // locate_error_here

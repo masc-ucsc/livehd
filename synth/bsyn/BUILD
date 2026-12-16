@@ -54,8 +54,8 @@ cc_test(
 
 cc_library(
     name = "bsyn",
-    srcs = ["backcache.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "generator.cpp", "geometry.cpp"],
-    hdrs = ["backcache.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "generator.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],
+    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "generator.cpp", "geometry.cpp"],
+    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "generator.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -104,6 +104,20 @@ py_test(
 py_test(
     name = "architecture_smoke",
     srcs = ["architecture_smoke.py"],
+    data = ["//inou/lefdef:test_data", "//lhd"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "cone_selection_smoke",
+    srcs = ["cone_selection_smoke.py"],
+    data = ["//inou/lefdef:test_data", "//lhd"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "cover_smoke",
+    srcs = ["cover_smoke.py"],
     data = ["//inou/lefdef:test_data", "//lhd"],
     legacy_create_init = 0,
 )

@@ -76,6 +76,9 @@ namespace {
 // `0sb?` mean the same; a literal with any known digit (`0ub0?`) is a
 // (partly unknown) reset value.
 [[nodiscard]] bool is_dont_care_init(std::string_view t) {
+  if (t == "0b?") {
+    return true;
+  }
   if ((!t.starts_with("0sb") && !t.starts_with("0ub")) || t.size() == 3) {
     return false;
   }
@@ -3606,7 +3609,20 @@ private:
 
   [[nodiscard]] Val leaf(const Lnast_nid& nid) {
     if (Lnast_ntype::is_const(lnast_->get_type(nid))) {
-      auto c = Dlop::from_pyrope(lnast_->get_name(nid));
+      const auto text = lnast_->get_name(nid);
+      // A signed all-X pattern collapses to a single '?' in Dlop's canonical
+      // spelling. Draw the payload bits independently, then extend just the
+      // high bit on wider reads. Keep the width explicit in the graph.
+      if (text.starts_with("0sb") && text.size() > 4 && text.find_first_not_of('?', 3) == std::string_view::npos) {
+        const auto bits = static_cast<int32_t>(text.size() - 3);
+        auto sext = make_node(Ntype_op::Sext);
+        setup_sink_by_name(sext, "a").connect_driver(create_const(*g_, *Dlop::unknown(bits)));
+        setup_sink_by_name(sext, "b").connect_driver(create_const(*g_, *Dlop::create_integer(bits)));
+        auto out = sext.create_driver_pin(0);
+        set_sbits(out, bits);
+        return {out, bits};
+      }
+      auto c = Dlop::from_pyrope(text);
       if (c->is_invalid()) {
         error_at(nid, "upass.tolg: malformed constant literal '{}'", lnast_->get_name(nid));
       }
@@ -5642,7 +5658,7 @@ private:
         error_here(
             "upass.tolg: reg '{}' has a non-nil initializer but "
             "`reset_pin=false` — drop the init or the override (the raw register with no reset is "
-            "`reset_pin=false` with `= 0sb?`)",
+            "`reset_pin=false` with `= 0b?`)",
             name);
         return;
       }
@@ -7175,8 +7191,10 @@ private:
       if (gu::type_op_of(cell) != Ntype_op::Clock_cell) {
         break;
       }
-      if (const auto e = gu::get_driver_of_sink_name(cell, "en"); !e.is_invalid()) {
-        en = and2(en, nonzero1(e));
+      for (const auto* name : {"en", "clock_gate_optional_enable"}) {
+        if (const auto e = gu::get_driver_of_sink_name(cell, name); !e.is_invalid()) {
+          en = and2(en, nonzero1(e));
+        }
       }
       clk = gu::get_driver_of_sink_name(cell, "clk_ref");
     }
@@ -10382,6 +10400,34 @@ private:
         set_ubits(dout, mr.bits);  // __memory data is raw bits — unsigned
         record(lnast_->get_name(dst), dout, mr.bits);
         return;
+      }
+      // SSA distributes a tuple-valued branch over output leaves. For a
+      // literal arm, including a typed fill, the tuple_get must bind now:
+      // its consumer is the store in this arm, before the deferred reads.
+      if (literal_tuple_temps_.contains(src_name)) {
+        auto field = src;
+        auto key = idx;
+        while (!key.is_invalid() && Lnast_ntype::is_const(lnast_->get_type(key)) && Lnast_ntype::is_ref(lnast_->get_type(field))) {
+          const auto tuple = tuple_recs_.find(lnast_->get_name(field));
+          if (tuple == tuple_recs_.end()) {
+            break;
+          }
+          const auto member = tuple->second.named.find(lnast_->get_name(key));
+          if (member == tuple->second.named.end()) {
+            break;
+          }
+          field = member->second;
+          key = lnast_->get_sibling_next(key);
+        }
+        if (key.is_invalid() && Lnast_ntype::is_const(lnast_->get_type(field))) {
+          const auto value = leaf(field);
+          record(lnast_->get_name(dst), value.pin, value.mw);
+          const std::string name{canon_io_name(lnast_->get_name(dst))};
+          if (auto pv = valid_of_leaf(field); !pv.is_invalid() && vld_demand_.tracked(name)) {
+            record(vld_key(name), pv, 1);
+          }
+          return;
+        }
       }
       // A single-field read (`src.field`) of a name that is not yet a known
       // memory / Sub result. It may be a forward reference to a call result
@@ -14403,6 +14449,10 @@ private:
       int low = l->to_just_i64(), high = h->to_just_i64();
       if (high <= low) {
         bind_result(lnast_->get_name(dst), create_const(*g_, *Dlop::create_integer(0)), 1);
+        return;
+      }
+      if (Lnast_ntype::is_const(lnast_->get_type(val)) && lnast_->get_name(val) == "0b?" && low == 0) {
+        bind_result(lnast_->get_name(dst), create_const(*g_, *Dlop::unknown(high)), high);
         return;
       }
       auto out = make_node(Ntype_op::Get_mask);

@@ -154,6 +154,16 @@ public:
     return arc_tables_[arc.tables + (corner * 3 + group) * 2 + transition];
   }
   [[nodiscard]] float lookup(uint32_t table, const Query& query) const;
+  // Pulse checks share the NLDM pool but are not propagation arcs.
+  struct Pulse_limits {
+    std::array<std::optional<float>, 2> scalar{};
+    std::array<std::vector<uint32_t>, 2> tables{};
+    bool supported = true;
+  };
+  [[nodiscard]] const Pulse_limits* pulse_limits(uint32_t type, uint32_t local, size_t corner) const {
+    const auto found = pulse_.find((types_[type].first_pin + local) * corners() + corner);
+    return found == pulse_.end() ? nullptr : &found->second;
+  }
 
   [[nodiscard]] std::optional<uint64_t> condition_truth(uint32_t index) const { return condition_truths_[index]; }
   [[nodiscard]] const std::string& condition(uint32_t index) const { return conditions_[index]; }
@@ -187,6 +197,7 @@ private:
   };
   std::vector<Pin_cap> caps_;
   std::vector<float> max_cap_, max_tran_;
+  std::unordered_map<size_t, Pulse_limits> pulse_;
   std::vector<Pooled_table> tables_;
   std::vector<Axis> axes_;
   std::vector<float> axis_values_, values_;

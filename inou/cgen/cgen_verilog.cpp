@@ -2504,7 +2504,14 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
           // the sign-bit POSITION (see upass_tolg's lower_sext) -- hence keep-1.
           // The int overload is hlop-internal; the public one takes the position
           // as a Dlop (same idiom as upass/bitwidth/wrap_sat.hpp).
-          final_expr = const_to_verilog(*const_of(a_dpin).sext_op(*Dlop::create_integer(static_cast<int>(keep) - 1)));
+          const auto& value = const_of(a_dpin);
+          // A signed X pattern must explicitly retain every independent bit
+          // below the sign. Canonicalizing first can collapse it to 1'sb?.
+          if (keep > 0 && keep <= value.get_signed_bits() && value.unknown_bit_test(static_cast<int>(keep) - 1)) {
+            final_expr = const_to_verilog(value, static_cast<int>(keep), false);
+          } else {
+            final_expr = const_to_verilog(*value.sext_op(*Dlop::create_integer(static_cast<int>(keep) - 1)));
+          }
         } else if (keep <= 0) {
           final_expr = lhs;
         } else if (decl > 0 && keep > decl) {
@@ -3498,6 +3505,20 @@ void Cgen_verilog::create_clock_cells(std::shared_ptr<File_output> fout, hhds::G
     }
 
     const auto dpin = node.get_driver_pin(0);
+    // Optional gates reappear as an unknown data arm at each receiving
+    // flop. Only the required term belongs on the emitted clock. Other
+    // sinks would not get that arm, so refuse them here.
+    if (!get_driver(find_sink_pin(node, "clock_gate_optional_enable")).is_invalid()) {
+      for (const auto& edge : dpin.out_edges()) {
+        if (invert || is_graph_output_pin(edge.sink) || type_op_of(edge.sink.get_master_node()) != Ntype_op::Flop
+            || edge.sink.get_port_id() != Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")) {
+          livehd::diag::err("inou.cgen", "optional-clock-sink", "unsupported")
+              .msg("Optional clock gate `{}` requires plain positive-edge flop sinks", debug_name(node))
+              .fatal();
+          return;
+        }
+      }
+    }
     auto oit = pin2var.find(dpin.get_class_index());
     auto lit = clock_latch_vars_.find(node.get_class_index());
     I(oit != pin2var.end() && lit != clock_latch_vars_.end());
@@ -3506,6 +3527,10 @@ void Cgen_verilog::create_clock_cells(std::shared_ptr<File_output> fout, hhds::G
     const auto en_expr = en_pin.is_invalid() ? std::string{"1'b1"} : get_expression(en_pin);
 
     note_src(fout, node);
+    if ((en_pin.is_invalid() || en_pin.is_known_true()) && !get_driver(find_sink_pin(node, "clock_gate_optional_enable")).is_invalid()) {
+      fout->append(absl::StrCat("assign ", oit->second, " = ", clk_expr, ";\n"));
+      continue;
+    }
     fout->append("always_latch begin\n");
     fout->append(absl::StrCat("  if (", invert ? "" : "!", clk_expr, ") ", lit->second, " <= ", en_expr, ";\n"));
     fout->append("end\n");
@@ -3747,7 +3772,8 @@ void Cgen_verilog::create_registers(std::shared_ptr<File_output> fout, hhds::Gra
     // back, and tests/equiv/mclk_derived failed on exactly that. create_locals'
     // THIRD pass now force-declares every clock_pin driver, so the pin is in
     // pin2var by the time we get here and get_expression yields a net name.
-    std::string clock = get_expression(get_driver(clock_sink));
+    const auto clock_driver = get_driver(clock_sink);
+    std::string clock = get_expression(clock_driver);
 
     std::string reset_async;
     std::string reset;
@@ -3858,13 +3884,27 @@ void Cgen_verilog::create_registers(std::shared_ptr<File_output> fout, hhds::Gra
       fout->append("initial ", name, " = ", reset_initial, ";\n");
     }
 
+    std::string data = name_next;
+    if (!clock_driver.is_invalid() && !clock_driver.is_const() && !is_graph_input_pin(clock_driver)
+        && type_op_of(clock_driver.get_master_node()) == Ntype_op::Clock_cell) {
+      const auto optional = get_driver(find_sink_pin(clock_driver.get_master_node(), "clock_gate_optional_enable"));
+      if (!optional.is_invalid()) {
+        if (depth > 1 || edge != "posedge") {
+          livehd::diag::err("inou.cgen", "optional-clock-flop", "unsupported")
+              .msg("Flop `{}` on an optional gate must have one positive-edge stage", debug_name(node))
+              .fatal();
+          return;
+        }
+        data = absl::StrCat("(", get_expression(optional), ") ? ", name_next, " : 'x");
+      }
+    }
     if (depth <= 1) {
       // Depth 1 (or unset): today's single-flop emission, plus the optional
       // enable gate.
       fout->append("always @(", edge, " ", clock, reset_async, " ) begin\n");
 
       const std::string update
-          = enable.empty() ? absl::StrCat(name, " <= ", name_next, ";\n") : absl::StrCat("if (", enable, ") begin\n", name, " <= ", name_next, ";\nend\n");
+          = enable.empty() ? absl::StrCat(name, " <= ", data, ";\n") : absl::StrCat("if (", enable, ") begin\n", name, " <= ", data, ";\nend\n");
       if (reset.empty()) {
         fout->append(update);
       } else {

@@ -2131,7 +2131,10 @@ uint8_t values_with_root(const Pin& p, const Pin& root, bool level, int depth, c
       }
       const bool invert = !inv.is_invalid() && !inv.is_known_false();
       const auto en = sink_driver_hier(n, "en");
-      const uint8_t ev = en.is_invalid() ? kCan1 : values_with_root(en, root, level, depth + 1, assume);
+      uint8_t ev = en.is_invalid() ? kCan1 : values_with_root(en, root, level, depth + 1, assume);
+      if (const auto optional = sink_driver_hier(n, "clock_gate_optional_enable"); !optional.is_invalid()) {
+        ev = and_vals(ev, values_with_root(optional, root, level, depth + 1, assume));
+      }
       const uint8_t rv = values_with_root(sink_driver_hier(n, "clk_ref"), root, level, depth + 1, assume);
       return invert ? or_vals(rv, flip_vals(ev)) : and_vals(rv, ev);
     }
@@ -2222,7 +2225,7 @@ bool gated_latch_masked_off_impl(const Node& latch, const std::function<bool(con
       return -1;  // an And without G is ordinary logic: follow it
     }
     if (op == Ntype_op::Clock_cell) {
-      if (sink.get_port_id() != en_pid) {
+      if (sink.get_port_id() != en_pid && sink.get_port_id() != Ntype::clock_gate_optional_enable_pid) {
         return 0;
       }
       const auto inv = sink_driver_hier(sn, "invert");
@@ -3019,7 +3022,11 @@ void absorb_chain(Icg_cone& outer_cone, const Icg_cone& inner, bool outer_invert
   outer_cone.clock = inner.clock;
   outer_cone.clock_inverted = inner.clock_inverted != outer_inverted;
   outer_cone.div = inner.div;  // v1 refuses div != 1 at every lowering
-  outer_cone.enables.insert(outer_cone.enables.end(), inner.enables.begin(), inner.enables.end());
+  const auto required = inner.required_enables();
+  const auto optional = inner.optional_enables();
+  outer_cone.enables.insert(outer_cone.enables.end() - outer_cone.optional_count, required.begin(), required.end());
+  outer_cone.enables.insert(outer_cone.enables.end(), optional.begin(), optional.end());
+  outer_cone.optional_count += optional.size();
 }
 }  // namespace
 
@@ -3118,7 +3125,9 @@ std::optional<Icg_cone> resolve_icg_depth(const hhds::Pin_class& clock_pin, cons
         continue;
       }
     }
-    icg.enables.push_back(drv);
+    // The other operand may already have contributed an optional suffix.
+    // A structural AND operand is required regardless of traversal order.
+    icg.enables.insert(icg.enables.end() - icg.optional_count, drv);
   }
   // EXACTLY ONE clock operand, and at least one non-constant enable. Zero clock
   // operands means we could not tell which is the clock; more than one means the
@@ -3135,6 +3144,26 @@ std::optional<Icg_cone> resolve_icg_depth(const hhds::Pin_class& clock_pin, cons
 
 // ---------------------------------------------------------------------------
 // Clock_cell: recognition and materialization.
+
+hhds::Pin_class clock_cell_enable(hhds::Graph& graph, const hhds::Node_class& cell, Optional_gate_mode mode) {
+  const auto required = gu::get_driver_of_sink_name(cell, "en");
+  if (mode == Optional_gate_mode::Bypass) {
+    return required;
+  }
+  const auto optional = gu::get_driver_of_sink_name(cell, "clock_gate_optional_enable");
+  if (optional.is_invalid() || const_is(optional, 1) || required == optional || (!required.is_invalid() && const_is(required, 0))) {
+    return required;
+  }
+  if (required.is_invalid() || const_is(required, 1) || const_is(optional, 0)) {
+    return optional;
+  }
+  auto conjunction = gu::create_typed_node(graph, Ntype_op::And, 1);
+  required.connect_sink(gu::setup_sink_pid(conjunction, 0));
+  optional.connect_sink(gu::setup_sink_pid(conjunction, 0));
+  auto result = conjunction.create_driver_pin(0);
+  gu::set_ubits(result, 1);
+  return result;
+}
 
 std::optional<Icg_cone> clock_cell_cone(const hhds::Node_class& n, const Design_clocks& clocks) {
   if (gu::type_op_of(n) != Ntype_op::Clock_cell) {
@@ -3160,6 +3189,10 @@ std::optional<Icg_cone> clock_cell_cone(const hhds::Node_class& n, const Design_
   }
   if (const auto en = gu::get_driver_of_sink_name(n, "en"); !en.is_invalid() && !const_is(en, 1)) {
     c.enables.push_back(en);
+  }
+  if (const auto optional = gu::get_driver_of_sink_name(n, "clock_gate_optional_enable"); !optional.is_invalid()) {
+    c.enables.push_back(optional);
+    c.optional_count = 1;
   }
   (void)clocks;  // clock identity is structural here: clk_ref IS the reference by construction
   return c;
@@ -3459,7 +3492,7 @@ namespace {
 // `abort` reports a shape that rules the WHOLE def out (an inverted clock
 // port, a polarity-flipped latch operand, an operand that is neither). The
 // result leaves `out` unset.
-std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort) {
+std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort, bool allow_parent_cell = false) {
   inner = peel_width_mask(inner);  // see the helper: `(value & 1)` is a width mask, not the gate
   if (inner.is_invalid() || inner.is_const() || gu::is_graph_input_pin(inner)) {
     return std::nullopt;
@@ -3467,6 +3500,9 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
   // The CANONICAL cell: a Pyrope `Clock(clock_pin=clk, enable=en)` body is
   // one Clock_cell on a clock input port, the enable already its `en`.
   if (const auto cell = inner.get_master_node(); gu::type_op_of(cell) == Ntype_op::Clock_cell) {
+    if (!gu::get_driver_of_sink_name(cell, "clock_gate_optional_enable").is_invalid()) {
+      return std::nullopt;  // the single-enable wrapper match cannot represent both roles
+    }
     const auto ref = gu::get_driver_of_sink_name(cell, "clk_ref");
     const auto en = gu::get_driver_of_sink_name(cell, "en");
     const auto div = gu::get_driver_of_sink_name(cell, "div");
@@ -3481,7 +3517,7 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
     }
     return std::nullopt;
   }
-  const Phase op_ph = resolve_phase(inner);
+  const Phase op_ph = resolve_phase(inner, /*stop_at_clock_cell=*/true);
   if (op_ph.net.is_invalid() || gu::is_graph_input_pin(op_ph.net) || op_ph.net.is_const()) {
     return std::nullopt;
   }
@@ -3505,13 +3541,18 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
     if (drv.is_invalid() || drv.is_const()) {
       continue;  // a width mask, not an operand
     }
-    const Phase ph = resolve_phase(drv);
+    // The immediate parent supplies BOTH the clock operand and the latch
+    // window. Walking through it to the root here would silently discard
+    // its enable when the inline gate becomes a Clock_cell. A definition
+    // match still has to bind to an actual input port.
+    const Phase ph = resolve_phase(drv, /*stop_at_clock_cell=*/true);
     // The operand POLARITIES are part of the shape, and the match result
     // carries neither: `clk & L` / `clk | ~L` gate the reference edges with
     // enable L, while `clk & ~L` (enable ~L) or `~clk & L` (the falling edge)
     // are different gates. Accepting them dropped the inversion, so a design
     // whose gate enable was inverted came back PROVEN against the original.
-    if (!ph.net.is_invalid() && gu::is_graph_input_pin(ph.net)) {
+    if (!ph.net.is_invalid()
+        && (gu::is_graph_input_pin(ph.net) || (allow_parent_cell && !ph.net.is_const() && gu::type_op_of(ph.net.get_master_node()) == Ntype_op::Clock_cell))) {
       if (ph.inverted != op_ph.inverted) {
         abort = true;
         return std::nullopt;
@@ -3563,7 +3604,7 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
     if (pin.is_invalid() || depth > 16) {
       return false;
     }
-    const auto phase = resolve_phase(pin);
+    const auto phase = resolve_phase(pin, /*stop_at_clock_cell=*/true);
     if (!phase.net.is_invalid() && phase.net.get_class_index() == clk_port.get_class_index() && phase.inverted == (gate_op == Ntype_op::And)) {
       saw_clock = true;
       return true;
@@ -4207,12 +4248,12 @@ int materialize_inline_clock_gates(hhds::Graph* g, std::string_view from_pass) {
       chain.push_back(dn.get_class_index());
       if (dop == Ntype_op::And || dop == Ntype_op::Or) {
         bool abort = false;
-        auto m = match_icg_driver(d, abort);
+        auto m = match_icg_driver(d, abort, /*allow_parent_cell=*/true);
         if (livehd::debug::env<"LHD_SIM_CLK_DEBUG">() != nullptr) {
           std::fprintf(stderr, "[icgdbg] %s: inline gate %s match=%d abort=%d clk_input=%d\n", std::string{g->get_name()}.c_str(), gu::debug_name(dn).c_str(),
                        m.has_value() ? 1 : 0, abort ? 1 : 0, m.has_value() && gu::is_graph_input_pin(m->clk_in) ? 1 : 0);
         }
-        if (m && !abort && gu::is_graph_input_pin(m->clk_in)) {
+        if (m && !abort) {
           hits.push_back({sink, driver, dn, *m});
           path_nodes.insert(chain.begin(), chain.end());
         }

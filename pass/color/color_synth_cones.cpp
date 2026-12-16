@@ -438,7 +438,7 @@ struct Cones {
 
   [[nodiscard]] uint8_t infrastructure_role(uint32_t n, uint32_t pid) const {
     const auto o = static_cast<Ntype_op>(op[n]);
-    if ((is_register(n) && pid == 2) || (o == Ntype_op::Clock_cell && (pid == 2 || pid == 4))
+    if ((is_register(n) && pid == 2) || (o == Ntype_op::Clock_cell && (pid == 2 || pid == 4 || pid == Ntype::clock_gate_optional_enable_pid))
         || (o == Ntype_op::Memory && pid % Ntype::Memory_port_stride == 2)) {
       return 1;
     }

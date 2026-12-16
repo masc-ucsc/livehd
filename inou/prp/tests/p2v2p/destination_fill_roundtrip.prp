@@ -1,0 +1,8 @@
+// Keep each bit of a signed fill independent, then sign-extend a wider read.
+// The partial unsigned pattern retains its known upper zeros after re-emission.
+pub comb destination_fill_roundtrip(en:Bool, value:S73) -> (full:S73, short:U8, wide:S81) {
+  mut payload:S73 = if en { value } else { 0b? }
+  full = payload
+  wide = payload
+  short = 0ub????
+}

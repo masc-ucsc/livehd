@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -206,14 +207,25 @@ struct Occurrence_control_root {
 struct Icg_cone {
   hhds::Pin_class clock;                 // the clock operand, resolved to its root
   bool clock_inverted = false;           // `~clk & en` gates the FALLING edge
-  std::vector<hhds::Pin_class> enables;  // the remaining operands (constants excluded)
+  // In applied mode all guards participate. The optional suffix preserves
+  // roles even when one pin occurs in both positions or gates are nested.
+  std::vector<hhds::Pin_class> enables;
   // 2^N clock division. v1 only ever produces 1; a `Clock_cell` carrying any
   // other value is refused BY NAME at every lowering rather than approximated,
   // because a divider's INITIAL PHASE has to become part of its identity or two
   // 180-degrees-apart div-by-2s compare equal -- the clock-blindness
   // false-PROVEN class these guards exist to stop.
   int div = 1;
+  size_t optional_count = 0;
+  [[nodiscard]] std::span<const hhds::Pin_class> required_enables() const { return std::span(enables).first(enables.size() - optional_count); }
+  [[nodiscard]] std::span<const hhds::Pin_class> optional_enables() const { return std::span(enables).last(optional_count); }
 };
+
+// Physical and proof lowering call this only after choosing a concrete mode.
+// An invalid return means an always-open gate. Never replace a required
+// enable by an optional one in bypass mode.
+enum class Optional_gate_mode { Apply, Bypass };
+[[nodiscard]] hhds::Pin_class clock_cell_enable(hhds::Graph& graph, const hhds::Node_class& cell, Optional_gate_mode mode);
 
 // Decode `clock_pin`'s driver as an ICG cone, or nullopt when it is not one.
 //
@@ -239,7 +251,7 @@ struct Icg_cone {
 
 // Read a materialized `Clock_cell` node back into a cone. `clk_ref` becomes
 // `clock` (resolved to its root, folding any inversion into `clock_inverted`),
-// `en` becomes the single enable. Returns nullopt when `n` is not a Clock_cell.
+// The required and optional guards retain their roles. Returns nullopt for other cells.
 [[nodiscard]] std::optional<Icg_cone> clock_cell_cone(const hhds::Node_class& n, const Design_clocks& clocks);
 
 // THE shared recognizer. Resolves `clock_pin`'s driver to a clock operation via

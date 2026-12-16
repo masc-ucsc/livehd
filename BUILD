@@ -12,6 +12,7 @@ exports_files([
     "MODULE.bazel",
     ".bazelrc",
     ".bazelversion",
+    "scripts/clock_suggest.py",
     "scripts/macro_seed.py",
 ])
 

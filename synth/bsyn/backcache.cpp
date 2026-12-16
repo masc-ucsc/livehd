@@ -85,7 +85,7 @@ std::string_view Replay_timing::compare(const Replay_timing& now) const {
   return "stable";
 }
 
-Cache::Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty) {
+Cache::Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty, bool predict_clock) {
   if (options.cache_directory.empty()) {
     return;
   }
@@ -94,6 +94,12 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   identity = std::format("bs6 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} repair={} band={}/{}", kBsynSrcSalt, usyn::kUsynSrcSalt,
                          tmap::kTmapSrcSalt, fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies, options.repair,
                          options.strict ? 0.0 : options.critical_band, !options.strict && options.band_passing);
+  if (options.clock_priority) {
+    identity += " clock_priority";
+  }
+  if (predict_clock) {
+    identity += " predict_clock";
+  }
   file = fs::path(options.cache_directory) / std::format("{:016x}.edits", fnv1a64(identity));
 }
 

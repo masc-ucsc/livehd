@@ -22,7 +22,7 @@ pub mod tuple_loop_valid(clock:Clock, reset:Reset, v:U1, a:U4, b:U4) -> (ov:U1@[
   }
   const live = tok.[valid]
   ov = if live { 1 } else { 0 }
-  oa = if live { tok.a } else { 0sb? }
+  oa = if live { tok.a } else { 0b? }
 }
 
 test tuple_loop_valid.two_stages {

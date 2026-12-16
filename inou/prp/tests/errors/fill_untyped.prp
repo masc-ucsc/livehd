@@ -1,0 +1,6 @@
+/*
+:name: fill_untyped
+:type: error
+:error: needs a typed destination
+*/
+mut t = 0b? // locate_error_here

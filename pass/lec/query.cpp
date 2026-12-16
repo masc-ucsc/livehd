@@ -9247,7 +9247,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   absl::flat_hash_set<std::string> vq_guards;                 // the valid cut keys used as guards
   std::vector<cvc5::Term> vq_guard_terms;                     // their shared current-state symbols (case-split below)
   Io_name_map<Val> vq_side_shared;
-  if (opts.valid_qualified && opts.assumptions == nullptr) {
+  if ((opts.valid_qualified || !opts.state_guards.empty()) && opts.assumptions == nullptr) {
+    // The driver may propose the same relation for ordinary registers.
+    // Resolve hints with the same canonicalization as the encoder. Only
+    // use a guard shared by both sides, and never qualify a guard itself.
+    absl::flat_hash_map<std::string, std::string> hints;
+    absl::flat_hash_set<std::string> exact;
+    for (const auto& [payload, guard] : opts.state_guards) {
+      const auto g = eff(guard);
+      exact.insert(g);
+      hints.try_emplace(eff(payload), g);
+    }
     // (payload suffix, valid suffix) in the canonical ('.' -> '_') key: fflop.v
     // names (the Fflop expansion) and the Pyrope ___fflop_* mod's main entry.
     static constexpr std::pair<std::string_view, std::string_view> kRoles[] = {
@@ -9261,13 +9271,29 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (!ind_side[1].contains(key) || ind_bitblast.contains(key)) {
         continue;
       }
+      if (exact.contains(key)) {
+        continue;
+      }
       std::string vkey;
-      for (const auto& [ps, vs] : kRoles) {
-        if (key.size() > ps.size() && std::string_view(key).ends_with(ps)) {
-          std::string cand = key.substr(0, key.size() - ps.size()) + std::string(vs);
-          if (ind_side[0].contains(cand) && ind_side[1].contains(cand)) {
-            vkey = std::move(cand);
-            break;
+      if (auto hint = hints.find(key); hint != hints.end()) {
+        vkey = hint->second;
+        if (!ind_side[0].contains(vkey) || !ind_side[1].contains(vkey) || ind_side[1].at(key) != w || state_windows.contains(key)) {
+          continue;
+        }
+        const auto ref_guard = ind_shared[0]->find(vkey);
+        const auto impl_guard = ind_shared[1]->find(vkey);
+        if (ref_guard == ind_shared[0]->end() || impl_guard == ind_shared[1]->end() || ref_guard->second.term != impl_guard->second.term
+            || !ref_guard->second.x_mask.isNull() || !impl_guard->second.x_mask.isNull()) {
+          continue;
+        }
+      } else if (opts.valid_qualified) {
+        for (const auto& [ps, vs] : kRoles) {
+          if (key.size() > ps.size() && std::string_view(key).ends_with(ps)) {
+            std::string cand = key.substr(0, key.size() - ps.size()) + std::string(vs);
+            if (ind_side[0].contains(cand) && ind_side[1].contains(cand) && !hints.contains(cand)) {
+              vkey = std::move(cand);
+              break;
+            }
           }
         }
       }
@@ -9298,8 +9324,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       ind_shared[1] = &vq_side_shared;
       std::sort(names.begin(), names.end());
-      res.detail += "; valid-qualified state: " + std::to_string(vq_valid_of.size()) + " fluid-flop payload cut(s) related only where their valid is set {"
-                    + join_capped(names) + "}";
+      res.detail += "; valid-qualified state: " + std::to_string(vq_valid_of.size()) + (hints.empty() ? " fluid-flop" : "")
+                    + " payload cut(s) related only where their valid is set {" + join_capped(names) + "}";
     }
   }
   Encoded re = enc.encode(ref, ind_shared[0], "", &shared_mems);
@@ -13116,7 +13142,7 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
     // When the qualification was applied and the result is not an unbounded proof
     // (and not a refutation: BMC never qualifies state), re-solve once with full
     // equality and keep the better verdict, so the option only adds proofs.
-    const bool qualified = opts.valid_qualified && first.detail.find("valid-qualified state:") != std::string::npos;
+    const bool qualified = (opts.valid_qualified || !opts.state_guards.empty()) && first.detail.find("valid-qualified state:") != std::string::npos;
     const bool full = first.verdict == Verdict::Proven && !first.bounded;
     const bool expired = opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end;
     // Only a run that finished without an unbounded proof earns it: a timed-out or
@@ -13125,6 +13151,7 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
         && !first.ind_budget_killed && !is_sampled(opts.effort)) {
       Lec_options strict = opts;
       strict.valid_qualified = false;
+      strict.state_guards.clear();
       Query_result second = prove_equal_unchecked(ref, impl, strict, sub_lib);
       const auto rank = [](const Query_result& r) {
         if (r.verdict == Verdict::Refuted) {

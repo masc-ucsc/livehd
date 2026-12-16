@@ -7,19 +7,27 @@
 
 namespace livehd::bsyn {
 
+namespace {
+bool nominal_win(const Score& base, const Score& next, const Options& options) {
+  return base.endpoints.size() == next.endpoints.size() && accept(base, base, next, base, base, options);
+}
+}  // namespace
+
 Generator_score measure_generator(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Match_library& cells, const Options& options,
-                                  std::span<const std::string> regions, double reference_area) {
+                                  std::span<const std::string> regions, const Score* reference) {
   Stats stats;
   Timer timer(top, inputs, cells, options, stats);
   Generator_score result;
   result.nominal = std::move(timer.initial);
   result.nominal.loads.clear();
-  if (reference_area > 0) {
+  if (reference) {
     // Each seed gets an independent nominal rebind. Also charge the
     // candidate for any global increase in spacing over the incumbent.
     const double area = result.nominal.area;
-    if (area > reference_area) {
-      result.scaled = timer.measure(top, area * (area / reference_area), Timer::Loads::defer);
+    // Spacing can veto a nominal win, never rescue a nominal loss.
+    // Use the generator's own timing context for both decisions.
+    if (reference->area > 0 && area > reference->area && nominal_win(*reference, result.nominal, options)) {
+      result.scaled = timer.measure(top, area * (area / reference->area), Timer::Loads::defer);
     }
     return result;
   }
@@ -74,8 +82,8 @@ bool prefer_generator(const Generator_score& base, const Generator_score& next, 
   const auto& b = next.nominal;
   // Compare the design that will actually be published, even if area
   // shrank and scaling alone could have turned a loss into a gain.
-  const bool nominal = a.endpoints.size() == b.endpoints.size() && accept(a, a, b, a, a, options);
-  const bool scaled = !next.scaled || accept(a, a, *next.scaled, a, a, options);
+  const bool nominal = nominal_win(a, b, options);
+  const bool scaled = next.scaled ? accept(a, a, *next.scaled, a, a, options) : a.area <= 0 || b.area <= a.area;
   const bool keep = nominal && scaled;
   reason = std::format("region={} stages={} tdm->csa {} WNS={:.3f}->{:.3f} TNS={:.3f}->{:.3f} area={:.4f}->{:.4f} electrical={}->{} fanout={}->{}", base.region,
                        base.stages,
@@ -84,7 +92,7 @@ bool prefer_generator(const Generator_score& base, const Generator_score& next, 
                                   : "spacing-rejected",
                        a.worst, b.worst, a.total, b.total, a.area, b.area, a.violations, b.violations, a.over, b.over);
   if (!keep) {
-    const auto& score = nominal ? *next.scaled : b;
+    const auto& score = nominal && next.scaled ? *next.scaled : b;
     unsigned missing = 0, setup = 0, hold = 0, new_failures = 0;
     float largest_loss = 0;
     std::string_view worst_endpoint;

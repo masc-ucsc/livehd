@@ -2030,14 +2030,22 @@ void Lnast_prp_writer::write_module() {
       // breaks that: the `const` lands inside the first arm, and the other arm's
       // write plus every later read are then out of scope ("assignment to
       // undeclared variable 't_mux_31_0'" on recompile). Seed those at the
-      // function top like any other cross-scope `mut`. Single-def temps keep the
-      // in-place `const` (the overwhelmingly common shape).
+      // function top like any other cross-scope `mut`.
       for (const auto& [nm, cnt] : def_count) {
-        if (cnt < 2 || !is_tmp(nm)) {
+        if (!is_tmp(nm)) {
           continue;
         }
         if (bool_inline_.count(nm) != 0u || value_inline_.count(nm) != 0u || declared_.count(nm) != 0u || top_decl.count(nm) != 0u
             || nonmut_decl.count(nm) != 0u) {
+          continue;
+        }
+        if (cnt < 2) {
+          // CSE can reuse a folded branch's condition after the branch.
+          // Only a Boolean may take the false seed here. Other temporaries
+          // include range expressions belonging to a rolled loop.
+          if (cnt == 1 && nested_def.contains(nm) && bool_names_.contains(nm) && !scope_contained(nm)) {
+            need.try_emplace(nm);
+          }
           continue;
         }
         // Written more than once, so decl_prefix must not call it `const` — a
@@ -3982,8 +3990,9 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
         // A non-nil initializer: a constant, or a ref (a memory's tuple
         // initializer `= (1, 2, 3, 4)` rides a tmp) -- either needs a reset.
         const auto init = lnast->get_sibling_next(mode);
-        const bool has_init
-            = !init.is_invalid() && (!Lnast_ntype::is_const(lnast->get_type(init)) || (lnast->get_name(init) != "nil" && lnast->get_name(init) != "0sb?"));
+        const bool has_init = !init.is_invalid()
+                              && (!Lnast_ntype::is_const(lnast->get_type(init))
+                                  || (lnast->get_name(init) != "nil" && lnast->get_name(init) != "0sb?" && lnast->get_name(init) != "0b?"));
         regs.emplace_back(lnast->get_name(tgt), has_init);
       }
     }
@@ -4478,6 +4487,7 @@ void Lnast_prp_writer::write_if_chain(bool continuation) {
       declared_.insert(lhs);
       s += lhs;
       if (!mi.decl_type.empty()) {
+        note_emitted_type(lhs, mi.decl_type);
         s += ":" + mi.decl_type;
       }
       s += " = ";
@@ -4800,7 +4810,8 @@ void Lnast_prp_writer::write_declare() {
           print(type_suffix);
         }
         print(" = ");
-        print(render_value(val, /*operand_ctx=*/false));
+        const auto fill = x_poison_shorthand(val, lhs);
+        print(fill.empty() ? render_value(val, /*operand_ctx=*/false) : fill);
         return;
       }
     }
@@ -4892,7 +4903,7 @@ void Lnast_prp_writer::write_declare() {
   // Owner ruling R-C (2026-11-29): a register with no initializer (a value-less
   // declare, or a Verilog-origin unit's `nil` "no reset" sentinel) is the raw
   // register, and a bare `reg x:T` is now the error reg-needs-init: spell it
-  // `reg x:T:[reset_pin=false] = 0sb?`. One that names a reset pin but no
+  // `reg x:T:[reset_pin=false] = 0b?`. One that names a reset pin but no
   // value resets to 0 (tolg: a nil initial value is 0), so it is written `= 0`.
   const bool is_reg_kw = kw == "reg" || kw.starts_with("reg ");
   const bool raw_reg = is_reg_kw && (!has_value || (nil_value && !nil_empty_reg));
@@ -4900,7 +4911,7 @@ void Lnast_prp_writer::write_declare() {
   const bool has_rp = it != folded_attrs_.end() && it->second.find("reset_pin=") != std::string::npos;
   const bool rp_named = has_rp && it->second.find("reset_pin=false") == std::string::npos;
   // `initial=` beside `reset_pin=false` is a power-on value (tolg): `= nil`
-  // keeps it the only value (`= 0sb?` would be a second, contradicting one).
+  // keeps it the only value (`= 0b?` would be a second, contradicting one).
   const bool has_initial = it != folded_attrs_.end() && it->second.find("initial=") != std::string::npos;
   if (raw_reg && !has_rp) {
     extra_attr = extra_attr.empty() ? std::string{"reset_pin=false"} : extra_attr + ", reset_pin=false";
@@ -4922,7 +4933,7 @@ void Lnast_prp_writer::write_declare() {
   if (wire_as_const || (kw == "wire" && !has_value)) {
     print(" = nil");  // a forward declaration: the body store is its one bind
   } else if (raw_reg) {
-    print(has_initial ? " = nil" : rp_named ? " = 0" : " = 0sb?");  // see raw_reg: never the bare (error) form
+    print(has_initial ? " = nil" : rp_named ? " = 0" : type_suffix.empty() ? " = 0sb?" : " = 0b?");  // see raw_reg: never the bare (error) form
   } else if (nil_empty_reg) {
     print(" = nil");  // an empty register (see nil_value): not the bare raw form
   } else if (has_value && !nil_value) {
@@ -4930,7 +4941,7 @@ void Lnast_prp_writer::write_declare() {
     if (current_ntype() == Lnast_ntype::Lnast_ntype_tuple_add) {
       write_tuple_literal(raw_bits);  // memory init: a bare tuple_add (no LHS child)
     } else if (auto sh = x_poison_shorthand(cur, lhs); !sh.empty()) {
-      print(sh);  // the declared width is right here: `mut x:u48 = 0sb?`
+      print(sh);  // the declared width is right here: `mut x:u48 = 0b?`
     } else if (type_suffix.empty() && current_ntype() == Lnast_ntype::Lnast_ntype_const && current_text() == "0" && bool_names_.contains(std::string(lhs))) {
       print("false");  // a seed of a boolean-valued name (see bool_names_)
     } else {
@@ -5389,8 +5400,8 @@ std::optional<int> Lnast_prp_writer::known_unsigned_bits(Lnast_nid n, int walk_d
 }
 
 // `x = 0ub????…` (every bit unknown) where `x` is DECLARED exactly that wide is
-// the width-taking wildcard spelled the long way: emit `0sb?`. upass fills it
-// back to the identical value on re-parse (uPass_runner::resolve_x_fill), so
+// the destination-sized fill spelled the long way. Emit `0b?`. The front end
+// restores the width on re-parse (Prp2lnast::destination_fill), so
 // this is a pure spelling change — and one that keeps a 1027-bit poison from
 // putting 1027 `?` on a line. Only when the width is DECLARED (a port or a `uN`
 // declare, both of which the writer emits with their type): without one the
@@ -5400,8 +5411,8 @@ int Lnast_prp_writer::x_poison_width(Lnast_nid val_nid) const {
     return 0;
   }
   const auto txt = lnast->get_name(val_nid);
-  if (txt.size() < 4 || txt[0] != '0' || txt[1] != 'u' || txt[2] != 'b') {
-    return 0;  // `0ub…`: an UNSIGNED all-unknown pattern (a signed one does not fill)
+  if (txt.size() < 4 || txt[0] != '0' || (txt[1] != 'u' && txt[1] != 's') || txt[2] != 'b') {
+    return 0;
   }
   int w = 0;
   for (const char c : txt.substr(3)) {
@@ -5412,27 +5423,30 @@ int Lnast_prp_writer::x_poison_width(Lnast_nid val_nid) const {
       ++w;
       continue;
     }
-    if (c == '0' && w == 0) {
+    if (c == '0' && w == 0 && txt[1] == 'u') {
       continue;  // to_pyrope's leading sign digit
     }
     return 0;  // a KNOWN bit: not an all-unknown poison
   }
-  return w > 1 ? w : 0;
+  return w;
 }
 
 bool Lnast_prp_writer::is_x_poison_of_width(Lnast_nid val_nid, int bits) const { return bits > 1 && x_poison_width(val_nid) == bits; }
 
 std::string Lnast_prp_writer::x_poison_shorthand(Lnast_nid val_nid, std::string_view lhs) const {
-  const std::string nm(lhs);
-  auto it = port_bits_.find(nm);
-  if (it == port_bits_.end() || !is_x_poison_of_width(val_nid, it->second)) {
+  const auto it = emitted_fill_bits_.find(lhs);
+  if (it == emitted_fill_bits_.end()) {
     return {};
   }
-  // The wildcard fills from the DECLARED width, so it may only replace the
-  // literal when the emitted source still states that width — a port's
-  // signature, or a `:uN` on the declaration. Otherwise the literal IS the
-  // width and has to stay.
-  return typed_emitted_.count(nm) != 0 ? std::string("0sb?") : std::string{};
+  // Slang seeds partial writes and arrays with an unsized X. Only the
+  // Verilog importer owns that convention. A Pyrope signed digit has a sign.
+  if (lnast->is_verilog_origin() && !val_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(val_nid)) && lnast->get_name(val_nid) == "0sb?") {
+    return "0b?";
+  }
+  if (it->second <= 0 || x_poison_width(val_nid) != it->second) {
+    return {};
+  }
+  return "0b?";
 }
 
 std::optional<std::string> Lnast_prp_writer::const_lane_value(Lnast_nid n, int64_t bits) const {
@@ -5508,13 +5522,19 @@ void Lnast_prp_writer::note_port_width(std::string_view name, std::string_view t
 }
 
 void Lnast_prp_writer::note_emitted_type(std::string_view name, std::string_view type_txt, int alias_ubits) {
-  typed_emitted_.insert(std::string(name));
   int w = alias_ubits;
-  if (type_txt.size() >= 2 && type_txt.front() == 'U' && type_txt.size() <= 7
+  if (type_txt.size() >= 2 && (type_txt.front() == 'U' || type_txt.front() == 'S') && type_txt.size() <= 7
       && std::all_of(type_txt.begin() + 1, type_txt.end(), [](unsigned char c) { return c >= '0' && c <= '9'; })) {
     w = std::stoi(std::string(type_txt.substr(1)));
   }
-  if (w > 0) {
+  // A signed destination also supplies a fill width. Keep unsigned-only
+  // bitwise rewrites separate from this table.
+  if (w > 0 || type_txt == "Bool" || type_txt.starts_with("[")) {
+    emitted_fill_bits_.insert_or_assign(std::string(name), type_txt == "Bool" ? 1 : w);
+  } else {
+    emitted_fill_bits_.erase(std::string(name));
+  }
+  if (w > 0 && (alias_ubits > 0 || type_txt.starts_with("U"))) {
     emitted_ubits_.insert_or_assign(std::string(name), w);
   } else {
     emitted_ubits_.erase(std::string(name));
@@ -5902,7 +5922,7 @@ void Lnast_prp_writer::write_store() {
       print(tit->second);
     } else if (auto pit = port_bits_.find(lhs); pit != port_bits_.end() && is_x_poison_of_width(val_nid, pit->second)) {
       // This declaring store's value is a full-width x poison, which is about to
-      // print as the `0sb?` wildcard — so the DECLARE has to carry the width the
+      // print as the `0b?` wildcard — so the DECLARE has to carry the width the
       // literal used to state, or the re-parse would fill a 1-bit unknown.
       note_emitted_type(lhs, std::format("U{}", pit->second));
       print(std::format(":U{}", pit->second));
@@ -5939,11 +5959,11 @@ void Lnast_prp_writer::write_store() {
   }
   print(" = ");
   // An all-`?` poison whose width IS the target's declared width re-compacts to
-  // the wildcard it came from: `x:u48 = 0sb?` says the same thing as 48 `?`, and
+  // the wildcard it came from: `x:u48 = 0b?` says the same thing as 48 `?`, and
   // the re-parse fills it back to the identical value (the declared width is
   // right there in the emitted `mut x:u48`). Without a declared width the long
   // literal IS the width, so it stays.
-  if (auto sh = x_poison_shorthand(cur, lhs); !sh.empty()) {
+  if (auto sh = scalar ? x_poison_shorthand(cur, lhs) : std::string{}; !sh.empty()) {
     print(sh);
   } else {
     print(render_value(cur, /*operand_ctx=*/false));  // cursor sits on the value (last child)
@@ -7631,13 +7651,24 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
 }
 
 std::string Lnast_prp_writer::render_mux_expr(const Mux_info& mi) {
+  const auto arm = [&](Lnast_nid def) {
+    if (Lnast_ntype::is_store(lnast->get_type(def))) {
+      const auto val = lnast->get_sibling_next(lnast->get_child(def));
+      if (!val.is_invalid() && lnast->is_last_child(val)) {
+        if (auto fill = x_poison_shorthand(val, strip_prefix(mi.lhs)); !fill.empty()) {
+          return fill;
+        }
+      }
+    }
+    return render_def_rhs(def, /*operand_ctx=*/false);
+  };
   std::string s;
   for (size_t k = 0; k < mi.arms.size(); ++k) {
     s += (k == 0 ? (mi.unique ? "unique if " : "if ") : " elif ");
     s += render_value(mi.arms[k].cond, /*operand_ctx=*/false);
-    s += " { " + render_def_rhs(mi.arms[k].def, /*operand_ctx=*/false) + " }";
+    s += " { " + arm(mi.arms[k].def) + " }";
   }
-  s += " else { " + render_def_rhs(mi.else_def, /*operand_ctx=*/false) + " }";
+  s += " else { " + arm(mi.else_def) + " }";
   return s;
 }
 

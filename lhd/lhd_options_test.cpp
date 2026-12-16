@@ -588,10 +588,10 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
   const auto has    = [&](std::string_view name) {
     return std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
   };
-  for (const auto* name :
-       {"synth.clock.gate", "synth.clock.gate_min_bits", "synth.clock.gate_depth", "synth.clock.derived", "synth.clock.icg_fanout", "synth.clock.icg_input_min",
-        "synth.clock.report", "synth.fanout.max", "synth.fanout.reset_max", "synth.fanout.clock_max", "synth.fanout.trees", "synth.clock.tree",
-        "synth.clock.tree.leaf_fanout", "synth.clock.tree.layers", "synth.clock.gate_flatten", "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
+  for (const auto* name : {"synth.clock.gate", "synth.clock.gate_min_bits", "synth.clock.gate_depth", "synth.clock.data_input", "synth.clock.derived",
+                           "synth.clock.icg_fanout", "synth.clock.icg_input_min", "synth.clock.report", "synth.fanout.max", "synth.fanout.reset_max",
+                           "synth.fanout.clock_max", "synth.fanout.trees", "synth.clock.tree", "synth.clock.tree.leaf_fanout", "synth.clock.tree.layers",
+                           "synth.clock.gate_flatten", "synth.clock.quadratic_seed", "synth.clock.route_stage"}) {
     EXPECT_TRUE(has(name)) << name;
   }
   // The reset distribution stays with pcrs; the domino options stay where they are (experimental).
@@ -599,20 +599,21 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     EXPECT_TRUE(has(name)) << name;
   }
   for (const auto& [old_name, now] : std::vector<std::pair<std::string_view, std::string_view>>{
-           {         "clock_gate",          "synth.clock.gate"},
-           {"clock_gate_min_bits", "synth.clock.gate_min_bits"},
-           {   "clock_gate_depth",    "synth.clock.gate_depth"},
-           {      "derived_clock",       "synth.clock.derived"},
-           {  "pcrs.clock_report",        "synth.clock.report"},
-           {         "max_fanout",          "synth.fanout.max"},
-           {       "fanout_trees",        "synth.fanout.trees"},
-           {"place.pcrs.clock", "synth.clock.tree"},
-           {"place.pcrs.clock_layers", "synth.clock.tree.layers"},
-           {"place.pcrs.leaf_fanout", "synth.clock.tree.leaf_fanout"},
-           {"place.pcrs.after_gr", "synth.clock.tree.after_gr"},
-           {"place.clock_gate_flatten", "synth.clock.gate_flatten"},
-           {"place.quadratic_seed_clock", "synth.clock.quadratic_seed"},
-           {"route.clock_stage", "synth.clock.route_stage"},
+           {                "clock_gate",                 "synth.clock.gate"},
+           {       "clock_gate_min_bits",        "synth.clock.gate_min_bits"},
+           {          "clock_gate_depth",           "synth.clock.gate_depth"},
+           {          "clock_data_input",           "synth.clock.data_input"},
+           {             "derived_clock",              "synth.clock.derived"},
+           {         "pcrs.clock_report",               "synth.clock.report"},
+           {                "max_fanout",                 "synth.fanout.max"},
+           {              "fanout_trees",               "synth.fanout.trees"},
+           {          "place.pcrs.clock",                 "synth.clock.tree"},
+           {   "place.pcrs.clock_layers",          "synth.clock.tree.layers"},
+           {    "place.pcrs.leaf_fanout",     "synth.clock.tree.leaf_fanout"},
+           {       "place.pcrs.after_gr",        "synth.clock.tree.after_gr"},
+           {  "place.clock_gate_flatten",         "synth.clock.gate_flatten"},
+           {"place.quadratic_seed_clock",       "synth.clock.quadratic_seed"},
+           {         "route.clock_stage",          "synth.clock.route_stage"},
            {"route.clock_trunk_discount", "synth.clock.route_trunk_discount"},
   }) {
     EXPECT_FALSE(has("synth." + std::string(old_name))) << old_name;

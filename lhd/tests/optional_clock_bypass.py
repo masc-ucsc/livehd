@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Check gate-local choices against every native state sample, including replay."""
+import json
+import os
+from pathlib import Path
+import subprocess
+
+root = Path(os.environ["TEST_TMPDIR"])
+work = root / "sim_work"
+source = "lhd/tests/optional_clock_bypass.prp"
+random_mode = ["--set", "sim.clock.random_bypass=true"]
+instances = ("left", "right")
+data = [f"dut.{instance}.{reg}" for instance in instances for reg in ("hi", "lo", "full")]
+
+
+def run(tag, *args, seed=1729, probes=data, error=None, inputs=(source,)):
+    report = root / (tag + ".json")
+    cmd = ["lhd/lhd", "sim", *inputs, "--workdir", work, "--result-json", report, "--seed", str(seed),
+           "--set", "sim.init_zero=true", "--set", "sim.checkpoint_every=8", "--set", "sim.checkpoint_max=0",
+           "--probe", ",".join(probes), "--probe-from", "0", "--probe-to", "63", *args]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if error:
+        assert proc.returncode and error in proc.stderr + proc.stdout + report.read_text(), (cmd, proc.stderr)
+        return
+    assert proc.returncode == 0, (tag, proc.stderr, proc.stdout[-400:])
+    result = json.loads(report.read_text())
+    if "--setup-only" in args:
+        return
+    test, = result["tests"]
+    assert test["status"] == "pass" and test["sim_cycles"] == 64, test
+    if "--restart-cycle" in args:
+        assert "restarted from checkpoint cycle 32" in proc.stderr, proc.stderr
+    rows = result["debug"]["probe"]["rows"]
+    assert [r["cycle"] for r in rows] == list(range(64))
+    return rows
+
+
+def streams():
+    desc, = (work / "sim").glob("*.dut.json")
+    return ["dut." + f["name"] for f in json.loads(desc.read_text())["fields"] if ".__lhd_bypass_" in f["name"]]
+
+
+def check(rows, mode, choices=None):
+    observable = []
+    for instance in instances:
+        prefix = "dut." + instance + "."
+        q = valid = 0
+        holds = loads = 0
+        for i, row in enumerate(rows):
+            allowed = i % 8 != 3
+            advance = i % 8 != 4
+            bypass = mode == "bypass"
+            if choices and i:
+                key = choices[instance]
+                prev = rows[i - 1][key]
+                # The parent edge clocks the stream, even when advance is low.
+                assert row[key] == ((1664525 * prev + 1013904223) % (1 << 32) if allowed else prev)
+                bypass = bool(prev >> 31)
+            if i in (0, 32):
+                valid = q = 0
+            elif allowed and advance:
+                valid = int(i % 8 in (1, 6))
+                if valid or bypass:
+                    q = i + 1
+                if not valid:
+                    loads += int(bypass)
+                    holds += int(not bypass)
+            assert row[prefix + "full"] == valid, (i, row)
+            assert row[prefix + "hi"] == row[prefix + "lo"] == q, (i, q, row)
+            observable.append((valid, q if valid else None))
+        if choices:
+            assert holds and loads
+    return observable
+
+
+run("setup", "--setup-only", *random_mode)
+keys = streams()
+assert len(keys) == 2, keys
+choice = {key.split(".")[1]: key for key in keys}
+assert set(choice) == set(instances)
+first = run("first", "--run-only", probes=data + keys)
+expected = check(first, "random", choice)
+assert any(row["dut.left.hi"] != row["dut.right.hi"] for row in first)
+assert run("replay", "--run-only", "--restart-cycle", "35", "--set", "lhd.jobs=3", probes=data + keys) == first
+second = run("new_seed", "--run-only", seed=17, probes=data + keys)
+assert check(second, "random", choice) == expected
+assert any(a["dut.left.hi"] != b["dut.left.hi"] for a, b in zip(first, second))
+run("wrong_setup", "--run-only", "--set", "sim.clock.random_bypass=false", error="cannot change the optional clock mode")
+
+# Switching modes in the same workdir must invalidate the private kernels.
+for mode in ("keep", "bypass"):
+    fixed = run(mode, "--set", "compile.clock.optional_gates=" + mode)
+    assert not streams()
+    assert check(fixed, mode) == expected
+assert run("again", *random_mode, probes=data + keys) == first
+run("conflict", *random_mode, "--set", "compile.clock.optional_gates=bypass", error="needs the optional gate predicates")
+
+# With a saved DUT there is no X arm left on D. The mode must act on the
+# existing P pin without losing the required parent or modifying the input.
+body, test = Path(source).read_text().split("test top.choices", 1)
+design = root / "banks.prp"
+bench = root / "bench.prp"
+design.write_text(body)
+bench.write_text('const top = import("lg:banks.top")\ntest top.choices' + test)
+library = "lg:" + str(root / "banks")
+subprocess.run(["lhd/lhd", "compile", design, "--top", "top", "--set", "compile.clock.optional_gates=keep",
+                "--emit-dir", library, "--workdir", root / "compile"], check=True)
+inputs = (library, bench)
+for mode in ("bypass", "keep"):
+    fixed = run("import_" + mode, "--set", "compile.clock.optional_gates=" + mode, inputs=inputs)
+    assert check(fixed, mode) == expected
+run("import_setup", "--setup-only", *random_mode, inputs=inputs)
+keys = streams()
+assert len(keys) == 2, keys
+choice = {key.split(".")[1]: key for key in keys}
+imported = run("import_random", "--run-only", probes=data + keys, inputs=inputs)
+assert check(imported, "random", choice) == expected

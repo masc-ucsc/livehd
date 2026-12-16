@@ -31,6 +31,42 @@ fail() {
 }
 
 if section emit; then
+# With LG and Pyrope requested together, CSE shares the condition inside
+# a folded branch with a second mux outside it. Its declaration must reach
+# both reads, including when the nested mux has a hoisted typed seed.
+mkdir -p "$W/shared"
+cat >"$W/shared/scope.sv" <<'SV'
+module scope #(parameter SPECIAL = 0)(input logic [1:0] op, input logic [7:0] a, b, output logic [7:0] result);
+  logic select_a;
+  logic [7:0] operand;
+  wire sel = SPECIAL && op[1];
+  always_comb begin
+    case (op)
+      1: select_a = 1'b1;
+      default: select_a = 1'b0;
+    endcase
+  end
+  always_comb begin
+    if (sel) begin
+      operand = 8'hff;
+    end else begin
+      operand = select_a ? a : b;
+    end
+    result = select_a ? operand + 8'd1 : operand;
+  end
+endmodule
+SV
+"$LHD" compile verilog --top scope --emit-dir lg:"$W/shared/lg" --emit-dir pyrope:"$W/shared/gen" \
+  --workdir "$W/shared/w" -q -- "$W/shared/scope.sv" || fail "shared select escaped its declaration scope"
+"$LHD" lec --top scope --ref lg:"$W/shared/lg" --impl pyrope:"$W/shared/gen/scope.prp" \
+  --set formal.effort=proof --workdir "$W/shared/proof" --result-json "$W/shared/result.json" -q \
+  || fail "shared select round trip changed the result"
+python3 - "$W/shared/result.json" <<'PY' || fail "shared select needs a full proof"
+import json, sys
+lec = json.load(open(sys.argv[1]))["lec"]
+assert lec["verdict"] == "proven-full" and not lec["bounded"]
+PY
+
 "$LHD" compile "$PRP" --emit-dir pyrope:"$W/out/" \
    --set upass.verifier_pass=7 --set upass.verifier_fail=0 \
   --workdir "$W/w" -q 2>/dev/null \

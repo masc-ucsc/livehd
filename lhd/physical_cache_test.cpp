@@ -91,6 +91,19 @@ TEST_F(PhysicalCache, LateDependenciesKeyTheGeneration) {
   EXPECT_EQ(changed.reason(), "technology or timing inputs changed");
 }
 
+TEST_F(PhysicalCache, OwnerLedgerDoesNotChangeTheCompiledGraph) {
+  const auto digest = physical_design_digest(root / "compiled");
+  write("compiled/lhd_owners.json", "design roots at cold publish");
+  EXPECT_EQ(physical_design_digest(root / "compiled"), digest);
+  cache().publish(root / "net", root / "place");
+  fs::remove(root / "compiled/lhd_owners.json");
+  auto warm = cache();
+  EXPECT_TRUE(warm.restore(root / "restored/net", root / "restored/place")) << warm.reason();
+  write("compiled/graph/lhd_owners.json", "unexpected nested file");
+  EXPECT_NE(physical_design_digest(root / "compiled"), digest);
+  EXPECT_FALSE(cache().restore(root / "changed/net", root / "changed/place"));
+}
+
 TEST_F(PhysicalCache, RejectsEditedDesignAttributesOptionsAndTimingBytes) {
   cache().publish(root / "net", root / "place");
   EXPECT_FALSE(cache("different physical options").restore(root / "restored/net", root / "restored/place"));

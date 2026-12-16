@@ -46,6 +46,24 @@ combinational-loop cuts. Timing downstream of a cut is approximate.
 
 Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value.
 
+### Gate control deadlines
+
+`Engine::gate_checks` checks the enabled Liberty arcs for a single common
+closing edge and capture pin. A finite minimum slack by itself can hide a
+missing transition or a hold check on a different edge. `hold_check` reads
+the evaluated minimum check without rebuilding launch origins.
+
+BSYN can request `Options::predict_gate_insertion` on ideal clocks. Taking
+balanced leaf arrival as zero, the gate must close early by the largest
+delay from its clock input to a receiving clock pin. The estimate uses the
+existing marked clock branches, characterized delays, loads, output slew
+and wire delay for each transition and corner. A recognized noninverting
+discrete fork applies its branch estimate to the latch check. Propagated
+clocks and scheduled pin latencies take precedence. An ambiguous traversal
+or missing delay table gives zero reserve. No future buffers are assumed.
+Only the setup requirement moves. Hold gets no credit for the prediction.
+See [BSYN gate controls](../../synth/bsyn/README.md#gate-controls).
+
 ## Setup targets
 
 `synth.timing.targets=true` attaches occurrence-specific optimization targets to

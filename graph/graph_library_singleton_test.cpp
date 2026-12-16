@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "gtest/gtest.h"
+#include "node_util.hpp"
 
 namespace {
 using Registry = livehd::Hhds_graph_library;
@@ -18,6 +19,48 @@ protected:
   }
   void TearDown() override { std::filesystem::remove_all(path); }
 };
+
+TEST_F(GraphLibrarySingleton, ClockCellPinIdsSurviveReload) {
+  namespace gu = livehd::graph_util;
+  constexpr auto op = Ntype_op::Clock_cell;
+  EXPECT_EQ(Ntype::get_sink_pid(op, "clk_ref"), 2);
+  EXPECT_EQ(Ntype::get_sink_pid(op, "div"), 3);
+  EXPECT_EQ(Ntype::get_sink_pid(op, "en"), 4);
+  EXPECT_EQ(Ntype::get_sink_pid(op, "invert"), 6);
+  EXPECT_EQ(Ntype::get_sink_pid(op, "clock_gate_optional_enable"), 7);
+  EXPECT_EQ(Ntype::get_sink_pid(op, "clock_gate_optional_enable_extra"), hhds::Port_invalid);
+  EXPECT_EQ(Ntype::get_sink_name(op, 7), "clock_gate_optional_enable");
+  {
+    Registry::Scoped_instance scope(path);
+    auto io = Registry::instance(path).create_io("cell");
+    io->add_input("parent", 1);
+    io->add_input("required", 2);
+    io->add_input("optional", 3);
+    io->add_output("out", 4);
+    auto graph = io->create_graph();
+    auto cell = gu::create_typed_node(*graph, op);
+    graph->get_input_pin("parent").connect_sink(gu::setup_sink_by_name(cell, "clk_ref"));
+    graph->get_input_pin("required").connect_sink(gu::setup_sink_by_name(cell, "en"));
+    graph->get_input_pin("optional").connect_sink(gu::setup_sink_by_name(cell, "clock_gate_optional_enable"));
+    cell.create_driver_pin(0).connect_sink(graph->get_output_pin("out"));
+    Registry::save(path);
+  }
+  Registry::Scoped_instance scope(path);
+  const auto io = Registry::instance(path).find_io("cell");
+  ASSERT_TRUE(io);
+  const auto graph = io->get_graph();
+  ASSERT_TRUE(graph);
+  unsigned count = 0;
+  for (const auto& n : graph->body().nodes()) {
+    if (gu::type_op_of(n) == op) {
+      ++count;
+      EXPECT_EQ(gu::get_driver_of_sink_name(n, "clk_ref"), graph->get_input_pin("parent"));
+      EXPECT_EQ(gu::get_driver_of_sink_name(n, "en"), graph->get_input_pin("required"));
+      EXPECT_EQ(gu::get_driver_of_sink_name(n, "clock_gate_optional_enable"), graph->get_input_pin("optional"));
+    }
+  }
+  EXPECT_EQ(count, 1u);
+}
 
 TEST_F(GraphLibrarySingleton, RepeatedScopesReleaseBodiesAndLeaveDiskUntouched) {
   const auto count = Registry::registered_instances();

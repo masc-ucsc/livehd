@@ -37,10 +37,10 @@ pub mod xbar::[timecheck=false](arb_can_grant:U2, arb_grant:U2, clk:Clock, pop_r
   mut demuxed_rd_data_valid:U2 = 0
   mut demuxed_rd_data:U64 = 0
   mut pop_rd_addr_fifo_id:U1 = 0
-  demuxed_rd_addr_ready = 0sb?
+  demuxed_rd_addr_ready = 0b?
   pop_rd_addr_valid = 0ub?
-  pop_rd_addr = 0sb?
-  arb_request = 0sb?
+  pop_rd_addr = 0b?
+  arb_request = 0b?
   arb_enable_priority_update = 0ub?
   mut pop_rd_addr_valid__w1 = pop_rd_addr_valid
   mut pop_rd_addr_fifo_id__w1 = pop_rd_addr_fifo_id
@@ -102,7 +102,7 @@ pub mod top::[timecheck=false](arb_can_grant:U2, arb_grant:U2, bypass_data_unsta
   wire empty1:U1 = nil
   wire rdy0:U1 = nil
   wire rdy1:U1 = nil
-  pop_data = 0sb?
+  pop_data = 0b?
   mut `pop_empty__bpo.e0` = Unsigned(ram_empty.e0 != 0 and empty0 != 0)
   mut fifo_ram_rd_addr__w1 = fifo_ram_rd_addr
   mut `pop_empty__bpo.e1` = Unsigned(ram_empty.e1 != 0 and empty1 != 0)

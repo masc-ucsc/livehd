@@ -115,6 +115,8 @@ struct Source_state_table {
 
 // An expanded memory module's structural memory_module attribute overrides the
 // default logic scope. Names never imply memory or opaque-state exclusions.
+Source_signal source_signal(hhds::Pin_class pin);
+Source_state_table inspect_source_state(hhds::Graph& graph);
 Source_state_table inspect_source_state(const partition::Region_body& region, const Clock_gates& clocks, State_scope scope = State_scope::logic);
 // All diagnostics use the snapshotted span, including locationless input.
 // CMOS has no DOMINO-only clock/storage restriction.

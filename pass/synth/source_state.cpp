@@ -12,8 +12,7 @@
 
 namespace livehd::synth {
 namespace gu = graph_util;
-namespace {
-Source_signal snapshot(hhds::Pin_class pin) {
+Source_signal source_signal(hhds::Pin_class pin) {
   Source_signal out;
   if (pin.is_invalid()) {
     return out;
@@ -28,7 +27,6 @@ Source_signal snapshot(hhds::Pin_class pin) {
   }
   return out;
 }
-}  // namespace
 
 bool mark_preroute_cones(std::span<const hhds::Pin_class> roots, std::span<const hhds::Pin_class> cuts, const std::function<bool()>& admit) {
   absl::flat_hash_set<hhds::Pin_class> boundaries(cuts.begin(), cuts.end());
@@ -71,8 +69,8 @@ Source_state_table inspect_source_state(const partition::Region_body& rb, const 
   for (size_t i = 0; i < clocks.gates.size(); ++i) {
     gate_latches.emplace(clocks.gates[i].latch, static_cast<int32_t>(i));
     const auto& gate = clocks.gates[i];
-    table.clocks.push_back(
-        {snapshot(gate.gclk), snapshot(gate.clk_src), snapshot(gate.en_drv), gate.latch.get_debug_nid(), gate.parent, gate.name, node_span(rb, gate.latch)});
+    table.clocks.push_back({source_signal(gate.gclk), source_signal(gate.clk_src), source_signal(gate.en_drv), gate.latch.get_debug_nid(), gate.parent,
+                            gate.name, node_span(rb, gate.latch)});
   }
   for (const auto& n : rb.nodes) {
     const auto op = gu::type_op_of(n);
@@ -90,7 +88,7 @@ Source_state_table inspect_source_state(const partition::Region_body& rb, const 
       s.role = n.get_subnode_graph() ? State_role::hierarchy : State_role::opaque;
     } else {
       const auto q = n.get_driver_pin(0);
-      s.q = snapshot(q);
+      s.q = source_signal(q);
       s.name = q.is_invalid() ? std::string{} : gu::wire_name(q);
       if (s.name.empty()) {
         s.name = std::format("{}__state{}", rb.module_name, s.node);
@@ -98,14 +96,14 @@ Source_state_table inspect_source_state(const partition::Region_body& rb, const 
       s.bits = q.is_invalid() ? 0 : static_cast<uint32_t>(std::max(1, gu::bits_of(q)));
       s.width_known = !q.is_invalid() && gu::bits_of(q) > 0;
       s.stages = op == Ntype_op::Flop ? static_cast<uint32_t>(pipeline_depth(n)) : 1;
-      s.data = snapshot(gu::get_driver_of_sink_name(n, "din"));
-      s.enable = snapshot(gu::get_driver_of_sink_name(n, "enable"));
-      s.reset = snapshot(gu::get_driver_of_sink_name(n, "reset_pin"));
-      s.initial = snapshot(gu::get_driver_of_sink_name(n, "initial"));
+      s.data = source_signal(gu::get_driver_of_sink_name(n, "din"));
+      s.enable = source_signal(gu::get_driver_of_sink_name(n, "enable"));
+      s.reset = source_signal(gu::get_driver_of_sink_name(n, "reset_pin"));
+      s.initial = source_signal(gu::get_driver_of_sink_name(n, "initial"));
       auto clock = gu::get_driver_of_sink_name(n, op == Ntype_op::Flop ? "clock_pin" : "enable");
-      s.clock = snapshot(clock);
+      s.clock = source_signal(clock);
       const auto root = clock_root(clock, boundaries);
-      s.clock_root = snapshot(root);
+      s.clock_root = source_signal(root);
       if (auto gate = clocks.by_output.find(root); gate != clocks.by_output.end()) {
         s.icg = gate->second;
       }
@@ -159,6 +157,31 @@ bool validate_state_target(const Source_state_table& table, State_target target,
   return valid;
 }
 
+namespace {
+Source_state_table inspect_definition(hhds::Graph& graph, std::vector<std::shared_ptr<hhds::Graph>>* pending) {
+  std::vector<hhds::Node_class> nodes;
+  for (auto node : graph.body().nodes()) {
+    nodes.push_back(node);
+    if (pending && gu::type_op_of(node) == Ntype_op::Sub) {
+      if (auto child = node.get_subnode_graph()) {
+        pending->push_back(std::move(child));
+      }
+    }
+  }
+  partition::Region_body rb;
+  rb.src = &graph;
+  rb.module_name = graph.get_name();
+  rb.nodes = nodes;
+  for (auto pin : graph.get_input_node().out_pins()) {
+    rb.inputs.push_back({{}, pin, gu::bits_of(pin), !gu::is_unsign(pin)});
+  }
+  return inspect_source_state(rb, analyze_clock_gates(rb));
+}
+
+}  // namespace
+
+Source_state_table inspect_source_state(hhds::Graph& graph) { return inspect_definition(graph, nullptr); }
+
 bool validate_source_design(std::span<const std::shared_ptr<hhds::Graph>> roots, State_target target, std::string_view pass) {
   if (target == State_target::cmos) {
     return true;
@@ -172,23 +195,7 @@ bool validate_source_design(std::span<const std::shared_ptr<hhds::Graph>> roots,
     if (!graph || !visited.insert(graph.get()).second) {
       continue;
     }
-    std::vector<hhds::Node_class> nodes;
-    for (auto node : graph->body().nodes()) {
-      nodes.push_back(node);
-      if (gu::type_op_of(node) == Ntype_op::Sub) {
-        if (auto child = node.get_subnode_graph()) {
-          pending.push_back(std::move(child));
-        }
-      }
-    }
-    partition::Region_body rb;
-    rb.src = graph.get();
-    rb.module_name = graph->get_name();
-    rb.nodes = nodes;
-    for (auto pin : graph->get_input_node().out_pins()) {
-      rb.inputs.push_back({{}, pin, gu::bits_of(pin), !gu::is_unsign(pin)});
-    }
-    const auto table = inspect_source_state(rb, analyze_clock_gates(rb));
+    const auto table = inspect_definition(*graph, &pending);
     valid = validate_state_target(table, target, pass) && valid;
   }
   return valid;

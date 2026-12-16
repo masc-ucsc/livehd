@@ -4,11 +4,11 @@
 */
 // The streaming-SSA half alone: NOT generic, but `::[timecheck=false]`. Each
 // element store stayed on the raw array name while the reads used the version
-// the whole `w = 0sb?` store minted, so `o` came out all-X and LEC against the
+// the whole `w = 0b?` store minted, so `o` came out all-X and LEC against the
 // Verilog golden REFUTED.
 pub mod generic_array_xfill_elem::[timecheck=false](a:U32, b:U32, c:U32) -> (o:U64@[0], p:U32@[0]) {
   mut w:[2]U64 = 0
-  w = 0sb?
+  w = 0b?
   mut lo = w[0]
   lo#[0..=31] = a
   w[0] = lo

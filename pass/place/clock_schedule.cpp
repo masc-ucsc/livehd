@@ -789,7 +789,8 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       }
     }
   }
-  double area = gates && (!gates->candidates.empty() || !gates->leaves.empty() || gates->leaf_candidates) ? gates->clock_area() : 0;
+  double area
+      = gates && (!gates->candidates.empty() || !gates->leaves.empty() || !gates->partitions.empty() || gates->leaf_candidates) ? gates->clock_area() : 0;
   double switched = area > 0 ? gates->switched_cap() : 0;
   const auto gate_cost = [&](Clock_gate_trial& event, const Measurement& trial) {
     event.saved_area_um2 = area - gates->clock_area();
@@ -869,8 +870,16 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   if (gates && !gates->leaves.empty()) {
     gates->before_leaves = current.score;
     for (auto& leaf : gates->leaves) {
-      gates->direct_leaf(leaf.distribution, true);
+      const auto select = [&](bool enable) {
+        gates->direct_leaf(leaf.distribution, enable);
+        for (const auto& sibling : leaf.siblings) {
+          gates->direct_leaf(sibling.first, enable);
+        }
+      };
+      select(true);
       try {
+        // Keep the selected balancing policy. Forcing rejected padding
+        // back into this trial charges the gate for an unrelated edit.
         auto trial = evaluate(out.schedule);
         gate_cost(leaf, trial);
         leaf.score = trial.score;
@@ -886,7 +895,92 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       } catch (const pcrs::Clock_infeasible&) {
         leaf.decision = "infeasible_clock_tree";
       }
-      gates->direct_leaf(leaf.distribution, false);
+      select(false);
+    }
+  }
+  constexpr double eps = slack_epsilon_ps;
+  if (gates && !gates->partitions.empty()) {
+    // A new CK inherits the original gate's permitted displacement. Every
+    // new control must independently meet setup and the full hold reserve.
+    auto remaining = std::span(gates->partitions);
+    while (!remaining.empty()) {
+      const auto& group = remaining.front();
+      const auto next = std::ranges::find_if(remaining, [&](const auto& edit) { return edit.donor != group.donor; });
+      auto choices = remaining.first(next - remaining.begin());
+      remaining = remaining.subspan(choices.size());
+      const auto old_clk = group.gate + ":" + group.clk;
+      const auto copy_clk = group.cell.name.str() + ":" + group.clk;
+      if (!current.constraints_supported() || !original_arrivals.contains(old_clk) || original_arrivals.contains(copy_clk)) {
+        for (auto& edit : choices) {
+          edit.decision = !current.constraints_supported()       ? "unsupported_constraints"
+                          : original_arrivals.contains(copy_clk) ? "partition_name_in_use"
+                                                                 : "missing_gate_clock";
+        }
+        continue;
+      }
+      auto reference = original_arrivals.at(old_clk);
+      original_arrivals.emplace(copy_clk, reference);
+      std::vector<std::string> added;
+      for (const auto& pin : {group.enable, group.test}) {
+        if (!pin.empty()) {
+          const auto label = group.cell.name.str() + ":" + pin;
+          added.push_back(label);
+          current.setup_pins.emplace(label, 0);
+          current.hold_pins.emplace(label, hold_margin_ps);
+        }
+      }
+      Gate_partition_trial* best = nullptr;
+      std::optional<Measurement> selected;
+      std::set<std::tuple<Name, int64_t, int64_t>> sites;
+      for (auto& candidate : choices) {
+        if (!gates->locate(candidate)) {
+          continue;
+        }
+        if (!sites.emplace(candidate.cell.macro, candidate.cell.place.x, candidate.cell.place.y).second) {
+          candidate.decision = "same_site";
+          continue;
+        }
+        gates->partition(candidate);
+        try {
+          auto trial = evaluate(out.schedule);
+          gate_cost(candidate, trial);
+          candidate.score = trial.score;
+          candidate.decision = gate_edit_decision(current, trial, original_arrivals, candidate, period_fraction, hold_margin_ps, &candidate.bound);
+          if (candidate.decision == "lower_ranked") {
+            const auto& a = current.score;
+            const auto& b = trial.score;
+            const bool faster = (b.setup > a.setup + eps || b.hold > a.hold + eps) && b.setup + eps >= a.setup && b.hold + eps >= a.hold;
+            // A copy may reduce the clock load but turn its control into
+            // the new limiting endpoint. Keep the incumbent in that case.
+            const bool control_regression = std::ranges::any_of(
+                candidate.controls, [&](const auto& pin) { return trial.setup_pins.at(pin) + eps < a.setup || trial.hold_pins.at(pin) + eps < a.hold; });
+            if (control_regression) {
+              candidate.decision = "control_critical_path";
+            } else if (candidate.cost_gain <= 1e-9 && !faster) {
+              candidate.decision = "no_area_or_timing_gain";
+            } else if (!best || std::tie(b.setup, b.hold, candidate.cost_gain) > std::tie(selected->score.setup, selected->score.hold, best->cost_gain)) {
+              best = &candidate;
+              selected = std::move(trial);
+            }
+          }
+        } catch (const pcrs::Clock_infeasible&) {
+          candidate.decision = "infeasible_clock_tree";
+        }
+        gates->undo_partition();
+      }
+      if (best) {
+        gates->partition(*best);
+        best->decision = "accepted";
+        area -= best->saved_area_um2;
+        switched -= best->saved_switched_ff;
+        current = std::move(*selected);
+      } else {
+        original_arrivals.erase(copy_clk);
+        for (const auto& pin : added) {
+          current.setup_pins.erase(pin);
+          current.hold_pins.erase(pin);
+        }
+      }
     }
   }
   if (!current.constraints_supported()) {
@@ -905,7 +999,6 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   }
   out.baseline = out.selected = current.score;
   out.skew_stop = !rounds ? "no_rounds_requested" : "slack_met";
-  constexpr double eps = slack_epsilon_ps;
   for (unsigned round = 0; round < rounds && (current.score.setup < 0 || current.score.hold < 0); ++round) {
     // Only a selected layout supplies the path graph for the next search round.
     // Rejected trials need slacks and bounds, never every launch/capture trace.

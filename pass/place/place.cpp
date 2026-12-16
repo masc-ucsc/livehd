@@ -579,6 +579,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text(std::format("clock-domains:{}:{}:{}:{}:{}:{}:{}", o.clock_source_fork, o.clock_balance, o.clock_gate_merge_trials, o.clock_gate_leaf_trials,
                               o.clock_gate_clone_trials, o.clock_leaf_fanout, o.clock_leaf_radius_um),
                   h);
+    if (o.clock_gated_leaves) {
+      h = hash_text(std::format("clock-gated-leaves-v1:{}", o.clock_gated_leaves), h);
+    }
     if (o.clock_hold_batch) {  // absent at the default, so existing identities stay valid
       h = hash_text(std::format("clock-hold-batch:{}", o.clock_hold_target_ps), h);
     }
@@ -1871,7 +1874,17 @@ Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Opt
       auto limits = model.limits;
       limits.leaf_drive_steps = target.first;
       try {
-        for (const auto& branch : pcrs::plan_clock_leaves(domain.sinks, model.drivers, limits)) {
+        std::vector<pcrs::Clock_branch> leaves;
+        if (gate >= 0 && domain.sinks.size() == pins.size() && !v.discrete_gate_nets.contains(root)) {
+          const auto driver = model.gate_drivers.find(v.cells.at(gate).macro);
+          if (driver != model.gate_drivers.end()) {
+            leaves = pcrs::plan_gated_leaves(domain.sinks, driver->second, limits, options.clock_source_fanout);
+          }
+        }
+        if (leaves.empty()) {
+          leaves = pcrs::plan_clock_leaves(domain.sinks, model.drivers, limits);
+        }
+        for (const auto& branch : leaves) {
           std::vector<int> members;
           for (auto child : branch.children) {
             members.push_back(domain.nodes[child]);

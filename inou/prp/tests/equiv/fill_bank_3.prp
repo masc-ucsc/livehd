@@ -1,0 +1,19 @@
+/*
+:name: fill_bank_3
+:lec_expect: refuted
+*/
+// The high half can suppress a required update when bypass_hi is false.
+pub mod top(advance:Bool, bypass_hi:Bool, bypass_lo:Bool, clk:Clock, d:U32, rst:Reset, valid_in:Bool) -> (q:U32@[], valid:Bool@[]) {
+  reg full:Bool:[clock_pin=clk, reset_pin=rst] = false
+  const high = Clock(clock_pin=clk, enable=rst or (valid_in and bypass_hi))
+  const low = Clock(clock_pin=clk, enable=rst or valid_in or bypass_lo)
+  reg hi:U16:[clock_pin=high, reset_pin=rst] = 0
+  reg lo:U16:[clock_pin=low, reset_pin=rst] = 0
+  if advance {
+    full = valid_in
+    hi = d#[16..<32]
+    lo = d#[0..<16]
+  }
+  valid = full
+  q = (hi << 16) | lo
+}

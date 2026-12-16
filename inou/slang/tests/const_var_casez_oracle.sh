@@ -112,7 +112,7 @@ if grep -n 'latch' "$W/prp/lead1.prp"; then
   cat "$W/prp/lead1.prp" >&2
   exit 1
 fi
-if grep -n '?' "$W/prp/consts.prp" | grep -v '= 0sb?$'; then
+if grep -n '?' "$W/prp/consts.prp" | grep -v '= 0b?$'; then
   echo "FAIL: a package const variable still reads as ?" >&2
   cat "$W/prp/consts.prp" >&2
   exit 1

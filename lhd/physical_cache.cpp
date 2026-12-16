@@ -77,6 +77,15 @@ Inventory inventory(const fs::path& directory) {
   return result;
 }
 
+// The compile cache materializes the graph closure without the library's
+// ownership ledger. That ledger describes which designs may prune a module,
+// never the module's logic. Keep the artifact and dependency inventories exact.
+Inventory compiled_inventory(const fs::path& directory) {
+  auto files = inventory(directory);
+  files.erase("lhd_owners.json");
+  return files;
+}
+
 Inventory dependencies(const std::vector<std::string>& paths) {
   Inventory result;
   for (const auto& path : paths) {
@@ -126,7 +135,7 @@ void copy_tree(const fs::path& source, const fs::path& destination) {
 std::string physical_design_digest(const fs::path& compiled) {
   rapidjson::StringBuffer bytes;
   rapidjson::Writer<rapidjson::StringBuffer> writer(bytes);
-  write_inventory(writer, inventory(compiled));
+  write_inventory(writer, compiled_inventory(compiled));
   llvm::SHA256 hash;
   hash.update(llvm::StringRef(bytes.GetString(), bytes.GetSize()));
   return llvm::toHex(hash.final(), /*LowerCase=*/true);
@@ -152,7 +161,7 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place, const f
       return false;
     }
     reason_ = "compiled design changed";
-    if (!matches(manifest["compiled"], inventory(compiled_))) {
+    if (!matches(manifest["compiled"], compiled_inventory(compiled_))) {
       return false;
     }
     reason_ = "technology or timing inputs changed";
@@ -277,7 +286,7 @@ void Physical_cache::publish(const fs::path& net, const fs::path& place, const f
   writer.Key("descriptor");
   writer.String(descriptor_.c_str());
   writer.Key("compiled");
-  write_inventory(writer, inventory(compiled_));
+  write_inventory(writer, compiled_inventory(compiled_));
   writer.Key("dependencies");
   write_inventory(writer, dependencies(dependencies_));
   writer.Key("artifacts");

@@ -2128,6 +2128,9 @@ void check_known_set_passes(const Options& opts) {
         }
       }
     }
+    if (pass == "compile.clock" && flag == "optional_gates" && value != "off" && value != "keep" && value != "bypass") {
+      throw Lhd_error{"usage", std::format("--set/--config compile.clock.optional_gates expects off|keep|bypass, got '{}'", value), ""};
+    }
     if (pass == "compile.aegraph" && flag == "cost") {
       if (value != "synth" && value != "sim" && value != "auto") {
         throw Lhd_error{"usage", std::format("--set/--config compile.aegraph.cost expects synth|sim|auto, got '{}'", value),
@@ -2407,6 +2410,14 @@ std::vector<std::pair<std::string, std::string>> compile_graph_passes(const Opti
   // infer widths on the resulting graph before coloring or emission.
   cprop(1);
   steps.emplace_back("compile.bitwidth", "pass.bitwidth");
+  // Slang can leave a data mux under a reset-qualified OR until the
+  // second fold. Match once, with final widths, before a consumer sees X.
+  for (const auto& [key, value] : opts.sets) {
+    if (key == "compile.clock.optional_gates" && value != "off") {
+      steps.emplace_back("compile.clock", "pass.enableopt.fills");
+      break;
+    }
+  }
   return steps;
 }
 

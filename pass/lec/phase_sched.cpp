@@ -226,7 +226,11 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
       }
       const bool invert = !inv.is_invalid() && !inv.is_known_false();
       const auto clk_ref = lc::sink_driver_hier(n, "clk_ref");
-      if (auto en = lc::sink_driver_hier(n, "en"); !en.is_invalid() && !en.is_const()) {
+      for (const auto* name : {"en", "clock_gate_optional_enable"}) {
+        const auto en = lc::sink_driver_hier(n, name);
+        if (en.is_invalid() || en.is_known_true()) {
+          continue;
+        }
         if (!set_sample_point(invert, clk_ref)) {
           return ch;
         }

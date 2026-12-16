@@ -6,6 +6,7 @@
 class Pass_enableopt : public Pass {
 protected:
   static void optimize(Eprp_var& var);
+  static void translate_fills(Eprp_var& var);
 
 public:
   Pass_enableopt(const Eprp_var& var);

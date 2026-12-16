@@ -67,6 +67,7 @@ struct State_options {
   bool clock_gate = false;
   uint32_t clock_gate_min_bits = 16;
   uint32_t clock_gate_depth = 1;
+  std::string_view clock_data_input{};
   std::string_view top;  // the definition whose outputs the sweep must keep in full
 };
 std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, std::string_view from_pass,

@@ -25,6 +25,7 @@ struct Parasitics;
 namespace livehd::synth {
 struct Depth_feedback;
 struct Backsynth_seeds;
+struct Cone_plan;
 class Io_store;
 }
 
@@ -73,6 +74,7 @@ public:
   std::shared_ptr<const livehd::synth::Depth_feedback> depth_feedback;
 
   std::shared_ptr<livehd::synth::Backsynth_seeds> backsynth_seeds;
+  std::shared_ptr<const livehd::synth::Cone_plan> cone_plan;
   // Engaged only on the private copy used to price an optional cover.
   // A refused mapping returns its reason here instead of failing the selected design.
   std::optional<std::string> cover_refusal;
@@ -114,6 +116,7 @@ public:
   [[nodiscard]] std::string_view get(std::string_view name, std::string_view default_value = "") const;
 
   void clear() {
+    cone_plan.reset();
     cover_refusal.reset();
     pyrope_type_layouts.reset();
     physical_timing_session.reset();

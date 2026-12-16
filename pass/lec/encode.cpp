@@ -257,7 +257,8 @@ template <typename Pin>
 struct Clock_cell_use {
   Pin cell;     // the cell's output pin; invalid when there is none
   Pin clk_ref;  // reference clock driver
-  Pin en;       // enable driver; invalid => identity (always commits)
+  Pin en;       // required enable, absent means one
+  Pin optional;  // additional guard in the applied implementation
   int div = 1;
   bool invert = false;
 };
@@ -286,6 +287,7 @@ static Clock_cell_use<Pin> clock_cell_on(Pin p) {
               }
               break;
             case 4 : r.en = driver; break;
+            case Ntype::clock_gate_optional_enable_pid: r.optional = driver; break;
             case 6 : r.invert = driver.is_const() && !driver.is_known_false(); break;
             default: break;
           }
@@ -1649,13 +1651,17 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     Term ref_hot = tm_.mkTerm(Kind::DISTINCT, {rv.term, bv_const(tm_, rv.width, 0)});
 
     Term en_hot = tm_.mkBoolean(true);
-    if (!cc.en.is_invalid()) {
+    for (const auto& guard : {cc.en, cc.optional}) {
+      if (guard.is_invalid()) {
+        continue;
+      }
       bool eok = true;
-      Val ev = driver_val(cc.en, eok);
+      Val ev = driver_val(guard, eok);
       if (!eok || ev.term.isNull()) {
         return {};  // enable cone is not encoded yet; the fixpoint retries
       }
-      en_hot = tm_.mkTerm(Kind::DISTINCT, {ev.term, bv_const(tm_, ev.width, 0)});
+      const auto hot = tm_.mkTerm(Kind::DISTINCT, {ev.term, bv_const(tm_, ev.width, 0)});
+      en_hot = tm_.mkTerm(Kind::AND, {en_hot, hot});
     }
     Term wave = cc.invert ? tm_.mkTerm(Kind::OR, {ref_hot, tm_.mkTerm(Kind::NOT, {en_hot})}) : tm_.mkTerm(Kind::AND, {ref_hot, en_hot});
     ok = true;
@@ -2120,6 +2126,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             }
             if (resolve_clk_input(cc.clk_ref).is_invalid()) {
               return fail_unsupported("memory '" + gu::debug_name(node) + "' is clocked by a Clock_cell whose clk_ref is itself derived");
+            }
+            if (!cc.optional.is_invalid()) {
+              return fail_unsupported("memory '" + gu::debug_name(node) + "' cannot use an optional clock gate");
             }
             // invalid => an identity cell: commits every step
             mc.commit_en[mc.clocks.single ? 0 : static_cast<size_t>(raw) / Ntype::Memory_port_stride] = cc.en;
@@ -3162,13 +3171,22 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         }
 
         Term en_hot = tm_.mkBoolean(true);
-        if (auto en = cell_sink("en"); !en.is_invalid()) {
-          bool en_ok = true;
-          Val ev = driver_val(en, en_ok);
-          if (!en_ok || ev.term.isNull()) {
+        bool en_ok = true;
+        for (const auto* name : {"en", "clock_gate_optional_enable"}) {
+          const auto en = cell_sink(name);
+          if (en.is_invalid()) {
             continue;
           }
-          en_hot = tm_.mkTerm(Kind::DISTINCT, {ev.term, bv_const(tm_, ev.width, 0)});
+          Val ev = driver_val(en, en_ok);
+          if (!en_ok || ev.term.isNull()) {
+            en_ok = false;
+            break;
+          }
+          const auto hot = tm_.mkTerm(Kind::DISTINCT, {ev.term, bv_const(tm_, ev.width, 0)});
+          en_hot = tm_.mkTerm(Kind::AND, {en_hot, hot});
+        }
+        if (!en_ok) {
+          continue;
         }
 
         bool active_low = false;
@@ -4647,7 +4665,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         // One encoder step IS that edge, so the commit condition is simply
         // "en held at this step" -- the same term the inline M8 fold produces,
         // now reachable when the gate was INSTANTIATED rather than spelled out.
-        hhds::Occurrence_pin ref_d, en_d, div_d, inv_d;
+        hhds::Occurrence_pin ref_d, en_d, optional_d, div_d, inv_d;
         for (const auto& sink : cn.inp_sorted_pins()) {
           const auto spid = static_cast<int>(sink.get_port_id());
           for (const auto& driver : sink.get_driver_pins()) {
@@ -4655,6 +4673,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               case 2 : ref_d = driver; break;  // clk_ref
               case 3 : div_d = driver; break;  // div
               case 4 : en_d = driver; break;   // en
+              case Ntype::clock_gate_optional_enable_pid: optional_d = driver; break;
               case 6 : inv_d = driver; break;  // invert
               default: break;
             }
@@ -4686,9 +4705,12 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
                                     "(gate of gate must be canonicalized to one cell first)");
         }
         clock_modelled = true;
-        if (!en_d.is_invalid()) {
+        for (const auto& guard : {en_d, optional_d}) {
+          if (guard.is_invalid()) {
+            continue;
+          }
           bool ok2 = true;
-          Val gv = driver_val(en_d, ok2);
+          Val gv = driver_val(guard, ok2);
           if (!ok2 || gv.term.isNull()) {
             return fail_unsupported("flop '" + gu::debug_name(node) + "' is clocked by a Clock_cell whose enable cone has no encodable driver");
           }
@@ -4703,7 +4725,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           // precision, inconsistently with the path beside it. Settle it as one
           // X-policy decision across both folds, not as a Clock_cell special
           // case.
-          commits = tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, gv.width, 0)});
+          const auto hot = tm_.mkTerm(Kind::DISTINCT, {gv.term, bv_const(tm_, gv.width, 0)});
+          commits = commits.isNull() ? hot : tm_.mkTerm(Kind::AND, {commits, hot});
         }
         // MULTI-CLOCK: "en held at this step" is relative to the REFERENCE
         // clock, which is only the whole story when one step IS one reference

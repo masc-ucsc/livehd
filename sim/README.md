@@ -32,6 +32,30 @@ command, which writes the same descriptor (`kernel.dut.json`, through
 
 [`sim/formats`](formats/README.md) lists every simulation file format, native and Lean.
 
+## Optional clock gates
+
+For a register with a whole-word unknown arm, compare the same stimulus
+under these three settings. The [fill pass](../pass/enableopt/README.md#optional-clock-gates)
+describes which registers qualify. All settings are opt-in.
+
+| Setting | Action on an eligible edge |
+| --- | --- |
+| `--set compile.clock.optional_gates=keep` | Apply the optional guard P. |
+| `--set compile.clock.optional_gates=bypass` | Ignore P and use the known data. |
+| `--set sim.clock.random_bypass=true --seed 1729` | Apply P or bypass it, using one seeded choice per gate instance. |
+
+The last setting enables `keep` during setup. The private DUT adds one
+32-bit state word per optional gate on a positive-edge root clock. On each
+edge admitted by the required enable E, all sinks use the high bit of the
+old word for bypass and the stream advances, even if P is high. A stopped
+parent or a combinational settle leaves the word unchanged. Ordinary flop
+enables and reset priority still apply. The seed controls these words even
+with `sim.init_zero=true`. Checkpoints include them.
+
+`--run-only` inherits the setup mode. Rerun setup to change modes. An
+imported LGraph must still contain the unknown arms or optional pins for
+randomization to exercise them. A mapped gate with only E stays required.
+
 ## Native and Lean simulators
 
 `lhd sim` and the Lean simulators (`cert_run`, from the certificate `pass.lean`

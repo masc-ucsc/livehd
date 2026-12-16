@@ -230,6 +230,7 @@ Prp2lnast::Prp2lnast(std::string_view filename, std::string_view module_name, st
   src_filename = std::string(filename);
   src_relpath = livehd::srcloc::workspace_relative(filename);
   prp_file = std::string(source);
+  has_fill_ = source.find("0b?") != std::string_view::npos;
   reads_valid_text_ = -1;
   next_synth_base_ = static_cast<uint32_t>(prp_file.size()) + 1;
 
@@ -512,7 +513,7 @@ Scalar_kind literal_scalar_kind(const Lnast_node& v) {
   if (t == "true" || t == "false") {
     return Scalar_kind::boolean;
   }
-  if (t == "0sb?" || t == "0ub?") {
+  if (t == "0b?" || t == "0sb?" || t == "0ub?") {
     return Scalar_kind::unknown;  // single unknown bit is typeless (bool or int)
   }
   if (!t.empty() && t.front() == '"') {
@@ -3231,6 +3232,7 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
     }
     TSNode tc = child_by_field(ti, "type");
     if (!ts_node_is_null(tc)) {
+      b.fill_type = retain_fill_type(child_by_field(tc, "type"));
       emit_type_spec(ref, tc);
     }
     if (kind == "stage") {
@@ -3257,10 +3259,10 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
 // `x:T` / `x:T:[attrs]` / `x` of the register as written (no initializer).
 // The raw form carries `reset_pin=false` (replacing a named reset); with an
 // `initial=` it is `= nil` (initial= is then the power-on value), else
-// `= 0sb?` (an unknown power-on value).
+// `= 0b?` (an unknown power-on value).
 std::string Prp2lnast::reg_raw_spelling(std::string_view decl) {
   std::string d(trim(decl));
-  const char* init = d.find("initial=") != std::string::npos ? " = nil" : " = 0sb?";
+  const char* init = d.find("initial=") != std::string::npos ? " = nil" : " = 0b?";
   if (const auto rp = d.find("reset_pin="); rp != std::string::npos) {
     auto end = d.find_first_of(",]", rp);
     end = end == std::string::npos ? d.size() : end;
@@ -3637,6 +3639,7 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
       b.replayable = kind_sv == "const" || kind_sv == "mut";
       if (!ts_node_is_null(tc)) {
         b.typed = true;
+        b.fill_type = retain_fill_type(child_by_field(tc, "type"));
         b.range = folded_int_type_range(child_by_field(tc, "type"));
       }
     }
@@ -6905,6 +6908,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
                 TSNode pt = child_by_field(pending_typed, "type");
                 if (!ts_node_is_null(pt)) {
                   pb.typed = true;
+                  pb.fill_type = retain_fill_type(child_by_field(pt, "type"));
                   pb.range = folded_int_type_range(child_by_field(pt, "type"));
                 }
                 if (stream_lambda) {
@@ -8405,6 +8409,9 @@ void Prp2lnast::process_type_statement(TSNode n) {
   if (ts_node_is_null(rhs)) {
     rhs = alias;  // `type Foo = …` form (an expression_type / primitive type)
   }
+  if (has_fill_ && !ts_node_is_null(rhs)) {
+    capture_frames_.back().fill_aliases.insert_or_assign(std::string(trim(get_text(name))), retain_fill_type(rhs));
+  }
   // `type Foo = (…)` lands the tuple inside an `expression_type` wrapper; unwrap
   // to the inner `tuple`. (`type Foo = OtherType` wraps a scalar/identifier type
   // with no field bundle — skipped below since it is not a tuple.)
@@ -9047,6 +9054,7 @@ void Prp2lnast::process_test_statement(TSNode n) {
           auto& pb = note_binding(pname, Bind_kind::runtime);
           if (TSNode pt = child_by_field(pending_typed, "type"); !ts_node_is_null(pt)) {
             pb.typed = true;
+            pb.fill_type = retain_fill_type(child_by_field(pt, "type"));
             pb.range = folded_int_type_range(child_by_field(pt, "type"));
           }
         }
@@ -9303,11 +9311,17 @@ Lnast_node Prp2lnast::expr_to_node(TSNode n) {
       }
     }
     auto txt = trim(get_text(n));
+    if (txt == "0b?") {
+      return destination_fill(n);
+    }
     check_binary_literal_sign(txt, n);
     return constant_text_to_node(txt);
   }
   if (t == "integer_literal" || t == "bool_literal" || t == "unknown_literal" || t == "string_literal") {
     auto txt = trim(get_text(n));
+    if (txt == "0b?") {
+      return destination_fill(n);
+    }
     check_binary_literal_sign(txt, n);
     return constant_text_to_node(txt);
   }
@@ -9536,9 +9550,226 @@ Lnast_node Prp2lnast::interpolated_string_to_node(TSNode n) {
   return ref;
 }
 
+// parse_next recycles top-level syntax after each statement. A later assignment
+// may need the original destination, including tuple labels and nested types.
+TSNode Prp2lnast::retain_fill_type(TSNode type) {
+  if (!has_fill_ || ts_node_is_null(type)) {
+    return {};
+  }
+  if (capture_frames_.size() > 1) {
+    return type;
+  }
+  auto* copy = clone_prp_subtree(retained_arena_, type.a);
+  prpparse::link_parents(copy);
+  return TSNode{copy, type.buf};
+}
+
+TSNode Prp2lnast::resolve_fill_type(TSNode type, TSNode literal) {
+  for (unsigned i = 0; i < 128; ++i) {
+    if (std::string_view(ts_node_type(type)) == "expression_type" && ts_node_named_child_count(type) == 1) {
+      type = ts_node_named_child(type, 0);
+    }
+    if (std::string_view(ts_node_type(type)) != "identifier") {
+      return type;
+    }
+    const auto name = trim(get_text(type));
+    TSNode alias{};
+    for (auto frame = capture_frames_.rbegin(); frame != capture_frames_.rend(); ++frame) {
+      if (const auto at = frame->fill_aliases.find(name); at != frame->fill_aliases.end()) {
+        alias = at->second;
+        break;
+      }
+    }
+    if (ts_node_is_null(alias)) {
+      return type;
+    }
+    type = alias;
+  }
+  report_error(literal, "fill-type-depth", "type", "recursive or excessively nested fill type");
+}
+
+// Follow the lvalue without evaluating its indices. The store itself lowers
+// them exactly once, and each array index selects the element type.
+TSNode Prp2lnast::fill_target_type(TSNode lhs, TSNode literal) {
+  const std::string_view kind(ts_node_type(lhs));
+  if (kind != "dot_expression" && kind != "member_selection") {
+    const auto* binding = find_binding(canonical_escaped_ident(trim(get_text(lhs))));
+    return binding ? binding->fill_type : TSNode{};
+  }
+  auto type = fill_target_type(ts_node_named_child(lhs, 0), literal);
+  for (uint32_t i = 1; i < ts_node_named_child_count(lhs); ++i) {
+    type = resolve_fill_type(type, literal);
+    const auto key = ts_node_named_child(lhs, i);
+    if (kind == "member_selection" && !ts_node_is_null(child_by_field(key, "index"))) {
+      type = child_by_field(type, "base");
+      continue;
+    }
+    TSNode field{};
+    for (auto item : ts_node_named_children(type)) {
+      if (std::string_view(ts_node_type(item)) == "assignment") {
+        item = child_by_field(item, "lvalue");
+      }
+      const auto id = child_by_field(item, "identifier");
+      if (!ts_node_is_null(id) && trim(get_text(id)) == trim(get_text(key))) {
+        field = child_by_field(child_by_field(item, "type"), "type");
+        break;
+      }
+    }
+    type = field;
+  }
+  return type;
+}
+
+Lnast_node Prp2lnast::destination_fill(TSNode literal) {
+  // Only parentheses and the result of an expression arm transmit the
+  // destination. Conditions, patterns and operands never inherit its width.
+  auto value = literal;
+  for (auto parent = ts_node_parent(value); !ts_node_is_null(parent); parent = ts_node_parent(value)) {
+    const std::string_view kind(ts_node_type(parent));
+    if (kind == "paren_group" || kind == "constant") {
+      value = parent;
+      continue;
+    }
+    if (kind == "scope_statement") {
+      const auto count = ts_node_named_child_count(parent);
+      const auto branch = ts_node_parent(parent);
+      const std::string_view expr(ts_node_type(branch));
+      if (!count || !ts_node_eq(ts_node_named_child(parent, count - 1), value) || (expr != "if_expression" && expr != "match_expression")) {
+        break;
+      }
+      value = branch;
+      continue;
+    }
+    if (kind == "arg_list") {
+      // A port default follows its typed_identifier as a sibling.
+      TSNode port{};
+      for (const auto item : ts_node_named_children(parent)) {
+        if (ts_node_eq(item, value)) {
+          if (!ts_node_is_null(port)) {
+            return fill_value(child_by_field(child_by_field(port, "type"), "type"), literal, 0);
+          }
+          break;
+        }
+        if (std::string_view(ts_node_type(item)) == "typed_identifier") {
+          port = item;
+        }
+      }
+      break;
+    }
+    if (kind == "assignment" && ts_node_eq(child_by_field(parent, "rvalue"), value) && trim(get_text(child_by_field(parent, "operator"))) == "=") {
+      const auto lhs = child_by_field(parent, "lvalue");
+      auto tc = child_by_field(lhs, "type");
+      if (ts_node_is_null(tc)) {
+        tc = child_by_field(parent, "type");
+      }
+      auto type = child_by_field(tc, "type");
+      const auto decl = child_by_field(parent, "decl");
+      if (ts_node_is_null(type) && ts_node_is_null(decl)) {
+        type = fill_target_type(lhs, literal);
+      }
+      // A raw register has no reset value. Preserve the spelling through
+      // declaration lowering, including for the named-reset diagnostic.
+      if (!ts_node_is_null(type) && !ts_node_is_null(decl) && decode_decl(decl).kind == "reg" && ts_node_eq(value, literal)) {
+        return Lnast_node::create_const("0b?");
+      }
+      if (!ts_node_is_null(type)) {
+        return fill_value(type, literal, 0);
+      }
+    }
+    break;
+  }
+  report_error(literal, "fill-needs-type", "type", "`0b?` needs a typed destination", "assign it to a typed variable or port, e.g. `mut x:U8 = 0b?`");
+}
+
+Lnast_node Prp2lnast::fill_value(TSNode type, TSNode literal, unsigned depth) {
+  if (depth > 128) {
+    report_error(literal, "fill-type-depth", "type", "recursive or excessively nested fill type");
+  }
+  type = resolve_fill_type(type, literal);
+  const std::string_view kind(ts_node_type(type));
+  if (kind == "tuple") {
+    std::vector<std::pair<std::string, Lnast_node>> fields;
+    for (auto item : ts_node_named_children(type)) {
+      if (std::string_view(ts_node_type(item)) == "assignment") {
+        item = child_by_field(item, "lvalue");
+      }
+      const auto id = child_by_field(item, "identifier");
+      if (ts_node_is_null(id)) {
+        continue;
+      }
+      const auto field_type = child_by_field(child_by_field(item, "type"), "type");
+      fields.emplace_back(canonical_escaped_ident(trim(get_text(id))), fill_value(field_type, literal, depth + 1));
+    }
+    if (!fields.empty()) {
+      auto result = builder.mint_tmp_ref();
+      auto tuple = builder.add_child(Lnast_ntype::create_tuple_add());
+      lnast->add_child(tuple, result);
+      for (const auto& [name, field] : fields) {
+        if (name == "_") {
+          lnast->add_child(tuple, field);
+        } else {
+          auto store = lnast->add_child(tuple, Lnast_ntype::create_store());
+          lnast->add_child(store, Lnast_node::create_ref(name));
+          lnast->add_child(store, field);
+        }
+      }
+      return result;
+    }
+  }
+  if (kind == "bool_type") {
+    return Lnast_node::create_const("0ub?");
+  }
+  if (const auto bounds = folded_int_type_range(type)) {
+    const auto bits = upass::range_bits(bounds->first, bounds->second);
+    if (bits > 0 && bits <= upass::kMaxIntTypeWidth) {
+      return Lnast_node::create_const((bounds->second.is_negative() ? "0sb" : "0ub") + std::string(bits, '?'));
+    }
+  }
+  // A generic bits= constraint is evaluated during specialization. Keep
+  // the width operand until then, even in an untyped if/match temporary.
+  if (kind == "uint_type" || kind == "sint_type") {
+    for (const auto item : ts_node_named_children(child_by_field(type, "constraint"))) {
+      const auto key = child_by_field(item, "lvalue");
+      if (ts_node_is_null(key) || trim(get_text(key)) != "bits") {
+        continue;
+      }
+      const auto width = expr_to_node(child_by_field(item, "rvalue"));
+      const auto bits = builder.mint_tmp_ref();
+      const auto get = builder.add_child(Lnast_ntype::create_get_mask());
+      lnast->add_child(get, bits);
+      lnast->add_child(get, Lnast_node::create_const("0b?"));
+      lnast->add_child(get, Lnast_node::create_const("0"));
+      lnast->add_child(get, width);
+      if (kind == "uint_type") {
+        return bits;
+      }
+      const auto sign = emit_bound_binop(Lnast_ntype::create_minus(), width, Lnast_node::create_const("1"));
+      return emit_bound_binop(Lnast_ntype::create_sext(), bits, sign);
+    }
+  }
+  if (kind == "expression_type" || kind == "dot_expression" || kind == "dot_expression_type" || kind == "identifier" || kind == "function_call_type") {
+    // An imported or generic type is resolved by uPass. Give the fill its
+    // own typed store so that a surrounding mux cannot erase the type.
+    const auto dest = builder.mint_tmp_ref();
+    const auto decl = builder.add_child(Lnast_ntype::create_declare());
+    lnast->add_child(decl, dest);
+    lnast->add_child(decl, Lnast_node::create_ref(trim(get_text(type))));
+    lnast->add_child(decl, Lnast_node::create_const("mut"));
+    const auto store = builder.add_child(Lnast_ntype::create_store());
+    lnast->add_child(store, dest);
+    lnast->add_child(store, Lnast_node::create_const("0b?"));
+    return dest;
+  }
+  if (kind == "array_type") {
+    return Lnast_node::create_const("0b?");
+  }
+  report_error(literal, "fill-needs-width", "type",
+               std::format("`0b?` needs a bounded integer, Bool or typed tuple destination, got `{}`", trim(get_text(type))));
+}
+
 void Prp2lnast::check_binary_literal_sign(std::string_view text, const TSNode& node) const {
-  // Binary literals must carry an explicit sign: `0ub…` (unsigned) or `0sb…`
-  // (signed). The bare `0b…` form is no longer valid — it left the signedness
+  // After destination_fill handles the sole neutral spelling, binary numbers
+  // need an explicit sign. The old bare `0b…` form left the signedness
   // ambiguous. Detect `0` immediately followed by `b`/`B` (skipping an optional
   // leading `-`/`+`); a valid binary has `s`/`u` between the `0` and the `b`.
   size_t i = 0;

@@ -1332,6 +1332,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   Backend_overrides overrides = ware_trial_ ? trial_overrides_ : Backend_overrides{};
   if (!ware_trial_) {
     (void)apply_region_overrides(rb, overrides);
+    if (opts_.configure_region) {
+      opts_.configure_region(rb, opts_);
+    }
   }
   // Resolve and record eligible products even on a hit in the region cache.
   // Coarse coloring keeps operators inline (ware_arith=false). Inline

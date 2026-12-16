@@ -21,6 +21,70 @@
 namespace livehd::single_edge {
 
 namespace {
+// Recover the specification before a normalization can absorb the clock
+// into the flop enable. On an allowed edge with P low, the reference
+// loads X. An E-low edge still holds and reset retains its original priority.
+bool restore_reference_fills(hhds::Graph& graph) {
+  namespace gu = livehd::graph_util;
+  std::vector<hhds::Node_class> cells;
+  for (auto node : graph.body().nodes()) {
+    if (gu::type_op_of(node) == Ntype_op::Clock_cell && !gu::get_driver_of_sink_name(node, "clock_gate_optional_enable").is_invalid()) {
+      cells.push_back(node);
+    }
+  }
+  for (auto cell : cells) {
+    const auto p = gu::get_driver_of_sink_name(cell, "clock_gate_optional_enable");
+    const auto e = gu::get_driver_of_sink_name(cell, "en");
+    const auto ref = gu::get_driver_of_sink_name(cell, "clk_ref");
+    const auto inv = gu::get_driver_of_sink_name(cell, "invert");
+    const auto div = gu::get_driver_of_sink_name(cell, "div");
+    if (ref.is_invalid() || (!inv.is_invalid() && !inv.is_known_false())
+        || (!div.is_invalid() && (!div.is_const() || !gu::const_of(div).is_just_i64() || gu::const_of(div).to_just_i64() != 1))) {
+      return false;
+    }
+    std::vector<hhds::Pin_class> clocks;
+    for (const auto& edge : cell.get_driver_pin(0).out_edges()) {
+      clocks.push_back(edge.sink);
+    }
+    for (auto clock : clocks) {
+      auto flop = clock.get_master_node();
+      if (gu::type_op_of(flop) != Ntype_op::Flop || clock.get_port_id() != Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")) {
+        return false;
+      }
+      const auto polarity = gu::get_driver_of_sink_name(flop, "posclk");
+      const auto q = flop.get_driver_pin(0);
+      const auto d = gu::get_driver_of_sink_name(flop, "din");
+      if (d.is_invalid() || q.is_invalid() || gu::bits_of(q) <= 0 || (!polarity.is_invalid() && !polarity.is_known_true())) {
+        return false;
+      }
+      const int width = gu::bits_of(q);
+      auto mux = gu::create_typed_node(graph, Ntype_op::Mux);
+      p.connect_sink(mux.create_sink_pin(0));
+      gu::create_const(graph, *Dlop::unknown(width)).connect_sink(mux.create_sink_pin(1));
+      d.connect_sink(mux.create_sink_pin(2));
+      auto data = mux.create_driver_pin(0);
+      if (gu::is_unsign(q)) {
+        gu::set_ubits(data, width);
+      } else {
+        gu::set_sbits(data, width);
+      }
+      auto din = gu::setup_sink_by_name(flop, "din");
+      din.del_sink();
+      data.connect_sink(din);
+      if (e.is_invalid() || e.is_known_true()) {
+        clock.del_sink();
+        ref.connect_sink(clock);
+      }
+    }
+    if (!cell.has_out_edges()) {
+      cell.del_node();
+    } else {
+      gu::setup_sink_by_name(cell, "clock_gate_optional_enable").del_sink();
+    }
+  }
+  return true;
+}
+
 // Has the run's wall `deadline` (formal.work_budget) passed? An unset deadline never does.
 [[nodiscard]] bool past(livehd::work_clock::time_point deadline) {
   return deadline != livehd::work_clock::time_point{} && livehd::work_clock::now() >= deadline;
@@ -276,7 +340,7 @@ void expose_clock_outputs(hhds::Graph* graph) {
       continue;  // unsupported flavours remain fail-closed in the encoder
     }
     const bool inverted = !inv.is_invalid() && !gu::const_of(inv).is_known_false();
-    auto en = gu::get_driver_of_sink_name(cell, "en");
+    auto en = livehd::latch_contract::clock_cell_enable(*graph, cell, livehd::latch_contract::Optional_gate_mode::Apply);
     if (en.is_invalid()) {
       en = gu::create_const(*graph, *Dlop::create_integer(1));
     }
@@ -1208,6 +1272,27 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
     }
     return tb.budget_spent;
   };
+
+  // The implementation's concrete gate must survive even if the caller
+  // passed a shared definition to both sides.
+  absl::flat_hash_set<hhds::Graph*> visited(impl_defs.begin(), impl_defs.end());
+  visited.insert(impl);
+  auto restore = [&](hhds::Graph* g) {
+    if (g == nullptr || !visited.insert(g).second || (is_boxed && is_boxed(g))) {
+      return true;
+    }
+    if (stop("optional reference clocks")) {
+      return false;
+    }
+    if (!restore_reference_fills(*g)) {
+      tb.error = std::format("optional clock in '{}' requires direct positive-edge flop sinks", g->get_name());
+      return false;
+    }
+    return true;
+  };
+  if (!restore(ref) || !std::ranges::all_of(ref_defs, restore)) {
+    return tb;
+  }
 
   // Either input may be a mapped netlist. Expand explicit state/clock models
   // symmetrically before collecting cuts, including cells inside retained defs.

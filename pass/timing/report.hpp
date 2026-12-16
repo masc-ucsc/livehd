@@ -87,6 +87,7 @@ struct Report_inputs {
   uint32_t depth_max = 0;
   double fo4_ps = 0;
   std::shared_ptr<Synth_library_cache> library_cache;
+  bool predict_gate_insertion = false;
 };
 // Structural report only, without evaluating STA or inventing a clock.
 std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs);

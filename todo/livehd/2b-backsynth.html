@@ -214,7 +214,16 @@ one edge into neighboring colors. Preserve whole-design timing and fall back on
 a failed replay. The Rocket and PicoRV32 shift edits needed zero full sizing searches.
 Unchanged reruns needed no new sizing trials. <code>--stats</code> reports full, local,
 replay-only and directly reused results.</p>
-<p><strong>Next.</strong> Avoid repeating identical cover competitions before replay.
+<p><strong>Implemented and measured.</strong> The direct BSYN seed uses endpoint
+slack to select regions for joint arithmetic changes and logic cleanup. It reuses
+unaffected mapped regions and sizing decisions. On PicoRV32 at 400 ps, automatic
+selection took 9.16 s versus 16.93 s for the full recipe list, with WNS 0.31 ps
+worse, TNS deficit 3.2% smaller and area 2.05% higher.
+See the <a href="../../synth/bsyn/cone_selection.md">comparison and limitations</a>
+and <a href="../../synth/bsyn/cone_selection_smoke.py">warm timing regression</a>.</p>
+<p><strong>Next.</strong> Select individual operators within a coarse color.
+Measure whether the smaller product-only alternative meets the same slack
+target before paying for a wider carry tree. Avoid repeating identical cover competitions before replay.
 Measure the remaining bind, generator pricing and full timing costs separately.
 Compare local protected joins and selective cleanup of affected colors on more edits.
 Measure full and incremental time, matched endpoint slack, area and equivalence before

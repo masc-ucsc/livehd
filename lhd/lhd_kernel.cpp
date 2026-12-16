@@ -200,8 +200,8 @@ std::vector<Set_option> list_set_options() {
                            "but what a run admits then depends on the other processes (load-dependent results). Default "
                            "false: a fixed per-process ceiling"});
   out.push_back(Set_option{"lhd.ram_budget_mb", "lhd", "8192",
-                           "soft RAM target in MiB that sizes work units (placement chunks); never a refusal -- lhd.ram_max_mb is "
-                           "the limit. 0 = no split by memory"});
+                           "soft RAM target in MiB for placement chunks and concurrent BSYN covers together. "
+                           "0 disables the target. lhd.ram_max_mb remains the limit"});
   out.push_back(Set_option{"lhd.seed", "lhd", "0", "shared RNG seed for every pass that wants determinism (e.g. pass.color mincut); one seed per run"});
   out.push_back(Set_option{"lhd.top", "lhd", "",
                            "top module shared across passes; the canonical form of the --top flag (the flag wins if both are given). "

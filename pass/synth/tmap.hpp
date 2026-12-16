@@ -22,6 +22,7 @@ struct State_options;
 
 struct Depth_feedback;
 struct Backsynth_seeds;
+struct Cone_plan;
 struct Physical_record;  // physical_record.hpp
 
 struct Tmap_options {
@@ -82,6 +83,7 @@ struct Tmap_options {
   partition::Flatten_mode seed_flatten{};
   bool seed_unroll = false, seed_specialize = true;
   std::string backsynth_seed = "off";
+  std::shared_ptr<const Cone_plan> cone_plan;
   // Direct seeds: a chain of one operation that is read at every stage gets a prefix network of the adder
   // architecture. False keeps such chains as written.
   bool seed_prefix = true;

@@ -5,12 +5,12 @@
 :verifier_fail: 0
 */
 
-// An `0sb?` value is a comptime constant like any other — it just has no digit
+// An `0b?` value is a comptime constant like any other — it just has no digit
 // for its unknown bits. Interpolating it is legal at elaboration time; the
 // unknown bits render as `?`.
 
 mut foo:U4 = 0
-foo = 0sb?
+foo = 0b?
 
 cassert("{foo:b}" == "????")
 cputs("foo:{foo:b}")

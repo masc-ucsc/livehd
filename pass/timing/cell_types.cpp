@@ -193,6 +193,35 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         }
         types.max_cap_.push_back(in_corner->max_capacitance_ff ? static_cast<float>(*in_corner->max_capacitance_ff) : infinity);
         types.max_tran_.push_back(in_corner->max_transition_ps ? static_cast<float>(*in_corner->max_transition_ps) : infinity);
+        // A missing corner cannot borrow a pulse check from the first one.
+        if (!cell[k] || !cell[k]->pins.contains(pin_name)) {
+          continue;
+        }
+        const auto slot = types.max_tran_.size() - 1;
+        for (unsigned t = 0; t < 2; ++t) {
+          if (const auto limit = in_corner->min_pulse_ps[t]) {
+            types.pulse_[slot].scalar[t] = static_cast<float>(*limit);
+          }
+        }
+        for (const auto& arc : in_corner->arcs) {
+          if (arc.type != "min_pulse_width") {
+            continue;
+          }
+          auto& pulse = types.pulse_[slot];
+          if (arc.related_pin != pin_name || !arc.when.empty() || !arc.unsupported.empty() || (!arc.constraint[0] && !arc.constraint[1])) {
+            pulse.supported = false;
+            continue;
+          }
+          for (unsigned t = 0; t < 2; ++t) {
+            if (const auto& table = arc.constraint[t]) {
+              if (table->x_variable == lt::Variable::output_load || table->y_variable == lt::Variable::output_load) {
+                pulse.supported = false;
+              } else {
+                pulse.tables[t].push_back(types.add_table(*table));
+              }
+            }
+          }
+        }
       }
     }
     type.pin_count = static_cast<uint16_t>(local.size());
@@ -338,8 +367,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         const auto sort = classify(arc.type);
         entry.kind = sort.kind;
         if (sort.kind == Arc_kind::ignored && sort.why == nullptr) {
-          // min_pulse_width, minimum_period, ...: checks that no arrival or required time depends on. Leaving them
-          // out does not make the timing incomplete.
+          // Pulse checks are stored per corner above. Other checks such as minimum_period do not propagate timing.
           continue;
         }
         if (!arc.unsupported.empty()) {
@@ -509,6 +537,9 @@ size_t Cell_types::bytes() const {
     if (pin.support) {
       total += of(*pin.support);
     }
+  }
+  for (const auto& entry : pulse_) {
+    total += sizeof(entry) + of(entry.second.tables[0]) + of(entry.second.tables[1]);
   }
   return total;
 }

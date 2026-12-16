@@ -234,6 +234,8 @@ enum class Lhd_role : uint8_t { none, mine, other };
 [[nodiscard]] uint64_t host_budget_bytes();
 // min(512 MiB, budget / 4): the allowance never drops below it.
 [[nodiscard]] uint64_t host_floor_bytes(uint64_t budget);
+// Leave this much host memory available when admitting speculative work.
+[[nodiscard]] constexpr uint64_t host_floor_reserve(uint64_t ram) { return ram / 10; }
 // This process's (and its subtree's) share of `budget` given `usage` (see the
 // formula above). Pure.
 [[nodiscard]] uint64_t host_allowance(uint64_t budget, const Host_usage& usage);

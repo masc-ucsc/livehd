@@ -67,8 +67,6 @@ std::mutex& apply_mutex() {
   return *m;
 }
 
-uint64_t host_floor_reserve(uint64_t ram) { return ram / 10; }
-
 #if defined(__APPLE__)
 uint64_t host_available_bytes() {
   static const mach_port_t host = ::mach_host_self();

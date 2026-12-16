@@ -10,6 +10,7 @@ struct Clock_planning_model {
   Net_wire_rc wires;
   Wire_rc leaf_rc, trunk_rc;
   pcrs::Clock_limits limits;
+  std::map<Name, pcrs::Clock_driver> gate_drivers{};
 };
 Clock_planning_model clock_planning_model(const Options&, const liberty::timing::Library&, const physical::Floorplan&, const Net_wire_rc&);
 struct Clock_chunk_homes {

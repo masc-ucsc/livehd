@@ -951,6 +951,65 @@ TEST(PcrsClock, RadiusFailurePeelsOffDistantPinsAndReportsBothLengths) {
   EXPECT_DOUBLE_EQ(metrics.star_wire_um, 20);
 }
 
+TEST(PcrsClock, IntegratedLeafPartitionHonorsHomesArcsAndArrivalBands) {
+  const auto timing = liberty::timing::parse(R"(library(test) {
+    time_unit : "1ps"; capacitive_load_unit(1,ff);
+    cell(gate) {
+      pin(CK) { direction : input; }
+      pin(E) { direction : input; }
+      pin(GCK) { direction : output; function : "CK & E";
+        timing() { related_pin : CK; timing_sense : positive_unate;
+          cell_rise(scalar) { values("5"); } cell_fall(scalar) { values("6"); }
+          rise_transition(scalar) { values("10"); } fall_transition(scalar) { values("19"); }
+        }
+      }
+    }
+  })");
+  Clock_driver gate{"gate", "CK", "GCK", 1, 100, 1, 1, 100, 8};
+  const Clock_limits limits{8, .02, 5, 12};
+  std::vector<Clock_sink> pins;
+  for (int i = 0; i < 8; ++i) {
+    pins.push_back({std::to_string(i), (i % 2 ? 100. : 0.) + i, 0, 1.0});
+  }
+  EXPECT_TRUE(plan_gated_leaves(pins, gate, limits, 8).empty());
+  characterize_clock_driver(gate, timing.cells.at(gate.master));
+  ASSERT_EQ(gate.arcs.size(), 2u);
+  const auto distant = plan_gated_leaves(pins, gate, limits, 8);
+  ASSERT_EQ(distant.size(), 2u);
+  std::set<size_t> seen;
+  for (const auto& leaf : distant) {
+    ASSERT_EQ(leaf.children.size(), 4u);
+    for (const auto child : leaf.children) {
+      EXPECT_EQ(child % 2, leaf.children.front() % 2);
+      EXPECT_TRUE(seen.insert(child).second);
+    }
+  }
+  EXPECT_EQ(seen.size(), pins.size());
+  for (size_t i = 0; i < pins.size(); ++i) {
+    pins[i].x_um = i;
+  }
+  EXPECT_EQ(plan_gated_leaves(pins, gate, limits, 8).size(), 1u);
+  EXPECT_EQ(plan_gated_leaves(pins, gate, limits, 4).size(), 2u);
+  for (size_t i = 0; i < pins.size(); ++i) {
+    pins[i].chunk = i % 2 ? "left" : "right";
+    pins[i].wanted_ps = i >= 4 ? 30 : 0;
+  }
+  const auto partition = plan_gated_leaves(pins, gate, limits, 8);
+  ASSERT_EQ(partition.size(), 4u);
+  for (const auto& group : partition) {
+    ASSERT_EQ(group.children.size(), 2u);
+    const auto& a = pins[group.children[0]];
+    const auto& b = pins[group.children[1]];
+    EXPECT_EQ(a.chunk, b.chunk);
+    EXPECT_EQ(a.wanted_ps, b.wanted_ps);
+  }
+  pins.front().max_slew_ps = 5;
+  EXPECT_TRUE(plan_gated_leaves(pins, gate, limits, 8).empty());
+  pins.front().max_slew_ps = 100;
+  pins.front().coupled_group = Pin_label("fork");
+  EXPECT_TRUE(plan_gated_leaves(pins, gate, limits, 8).empty());
+}
+
 TEST(PcrsClock, ChecksTheLibertyTransitionAtTheSink) {
   const auto timing = liberty::timing::parse(R"(library(test) {
     time_unit : "1ps"; capacitive_load_unit(1,ff);

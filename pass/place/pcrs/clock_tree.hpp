@@ -192,4 +192,8 @@ Clock_tree plan_clock_tree(const std::vector<Clock_sink>& sinks, const std::vect
                            const std::optional<Clock_source>& source = {}, Clock_plan_cache* cache = nullptr);
 // Placement anchors need the fitted leaf groups before any trunk or source is installed.
 std::vector<Clock_branch> plan_clock_leaves(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers, const Clock_limits& limits);
+// One characterized integrated gate, already restricted to its own private
+// sinks. An empty result keeps the incumbent buffer plan. Branch children
+// index the original sink array, including after partitioning by arrival.
+std::vector<Clock_branch> plan_gated_leaves(const std::vector<Clock_sink>& sinks, const Clock_driver& gate, Clock_limits limits, size_t source_fanout);
 }  // namespace livehd::pcrs

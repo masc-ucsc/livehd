@@ -4,7 +4,7 @@
 */
 // An internal mod output that presents
 // a payload beside its own valid (a valid-qualified bundle, boom4 `IssueSlot*`).
-// The `0sb?` guard written here is no longer needed (the valid crosses the
+// The `0b?` guard written here is no longer needed (the valid crosses the
 // call port and `top` commits the payload only under `e.valid`:
 // sim/valid_port_output runs the unguarded form); this test keeps the guarded
 // idiom working. `live and t.f != 0` with `live` false is valid (the cleanup
@@ -13,7 +13,7 @@ mod entry(clk:Clock, rst:Reset, go:U1, x:U8, drop:U1) -> (data:U8@[], busy:U1@[]
   reg t:(a:U8, f:U1) = nil
   const live = t.[valid]
   if go != 0 { t = (a=x, f=x#[0..+1]) } elif drop != 0 { t = nil }
-  data = if live { t.a } else { 0sb? }
+  data = if live { t.a } else { 0b? }
   busy = U1(live and t.f != 0)
   valid = U1(live)
 }

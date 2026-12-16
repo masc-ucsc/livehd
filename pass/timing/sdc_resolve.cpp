@@ -188,6 +188,10 @@ private:
     for (const auto& clock : sdc_.clocks) {
       Clock c{clock.name, "", static_cast<float>(clock.period_ps), clock.uncertainty_ps.value_or(0.f), clock.slew_ps.value_or(0.f), {}, 0};
       c.propagated = clock.propagated;
+      if (clock.waveform_given || clock.generated) {
+        const auto high = clock.fall_ps - clock.rise_ps;
+        c.high_ps = static_cast<float>(high < 0 ? high + clock.period_ps : high);
+      }
       if (clock.generated) {
         c.master = clock_of(clock.master);
         if (c.master == no_index) {

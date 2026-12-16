@@ -48,6 +48,7 @@ struct Pin {
   std::array<std::optional<std::array<double, 2>>, 2> capacitance_range_ff;  // rise/fall, min/max
   std::optional<double> max_capacitance_ff, max_transition_ps;
   std::vector<Arc> arcs;
+  std::array<std::optional<double>, 2> min_pulse_ps{};  // high (opens on rise), low (opens on fall)
   bool operator==(const Pin&) const = default;
 };
 // Internal clock insertion of an abstracted macro for the same input and output edge.

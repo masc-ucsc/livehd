@@ -4591,6 +4591,8 @@ static bool clock_never_ticks(const hhds::Pin_class& clk, int hops = 8) {
   if (node.is_invalid() || type_op_of(node) != Ntype_op::Clock_cell) {
     return false;
   }
+  // Only a required stop is permanent. A false optional input may be
+  // bypassed later, so it cannot justify dropping the clock or its state.
   const auto en = livehd::graph_util::get_driver_of_sink_name(node, "en");
   if (!en.is_invalid() && en.is_const() && const_of(en).is_known_false()) {
     return true;

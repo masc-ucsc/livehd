@@ -15,7 +15,7 @@
 // The stability assert below is the deterministic half of the contract.
 
 pub mod unknown_bits_random(a:U64) -> (r:U64@[0]) {
-  mut c:U64 = 0sb?
+  mut c:U64 = 0b?
   r = a ^ c
 }
 

@@ -63,6 +63,7 @@ struct Design_options {
   bool clock_gate = false;       // infer and collapse clock gates (synth.clock.gate)
   uint32_t clock_gate_min_bits = 16;
   uint32_t clock_gate_depth = 1;
+  std::string clock_data_input{};
   bool unroll_carry = true;  // expand carry-dependent compact loops per ordinal
   partition::Flatten_mode flatten = partition::Flatten_mode::automatic;
   Logical_cache_options cache{};

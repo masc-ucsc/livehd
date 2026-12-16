@@ -62,6 +62,11 @@ inline void parse_comparison_options(Lec_options& o, const auto& label, const au
   str_tools::append_csv_names(o.trust, label("trust", ""));
   o.valid_qualified = boolean(label("valid_qualified", "true"));
   o.valid_outputs = parse_valid_outputs(label("valid_outputs", ""));
+  const auto guards = label("state_guards", "");
+  o.state_guards = parse_valid_outputs(guards);
+  if (!guards.empty() && o.state_guards.size() != 1 + static_cast<size_t>(std::ranges::count(guards, ','))) {
+    o.state_guards.emplace_back();  // surface malformed pairs in lec_options_range_error
+  }
 }
 
 inline bool engine_is_forced(const Lec_options& o) { return o.engine != "auto" || o.portfolio != "auto"; }

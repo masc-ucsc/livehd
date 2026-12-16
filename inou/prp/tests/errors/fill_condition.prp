@@ -1,0 +1,6 @@
+/*
+:name: fill_condition
+:type: error
+:error: needs a typed destination
+*/
+mut t:U8 = if 0b? { 3 } else { 4 } // locate_error_here

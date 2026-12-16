@@ -21,7 +21,7 @@ struct Replay_timing {
 // against both the current boundary and the initial design on every reuse.
 class Cache {
 public:
-  Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty);
+  Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty, bool predict_clock = false);
   std::vector<Edit> load(const tmap::Match_library& cells, const std::vector<tmap::Paired_cell>& pairs, Replay_timing& previous) const;
   void save(const tmap::Match_library& cells, std::span<const Edit> edits, const Replay_timing& published, Stats& stats) const;
 

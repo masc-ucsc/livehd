@@ -18,7 +18,7 @@
 // Found in tmp/chimera vloghammer wideexpr_00093; this is its minimal
 // reduction. The merge is now stamped SIGNED whenever any arm can be negative.
 pub comb signed_mux_arm_sum::[timecheck=false](c:U1, `s1`:S2, `s7`:S8) -> (y:U16) {
-  y = 0ub????????????????
+  y = 0b?
   mut _mux_1:S16 = if c != 0 { -2 } else { `s7`#[0..=7]#sext[0..=7]#[0..=15]#sext[0..=15] }
   y = ((0 - `s1`#[0..=1]#sext[0..=1]) + _mux_1)#[0..=15]
 }

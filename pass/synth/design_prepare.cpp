@@ -11,6 +11,7 @@
 #include "debug_env.hpp"
 #include "diag.hpp"
 #include "flat_state.hpp"
+#include "latch_contract.hpp"
 #include "node_util.hpp"
 #include "pass_partition.hpp"
 #include "reassoc.hpp"
@@ -33,7 +34,7 @@ namespace gu = livehd::graph_util;
 // Pyrope `Clock(clock_pin=, enable=)` lowers to -- reached the netlist as an
 // unmapped native node and the STA refused it. Spell it structurally, on the
 // private copies only. Divided/inverted flavours stay native (no ICG maps them).
-std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_budget* budget) {
+std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_budget* budget, uint32_t min_bits) {
   std::vector<hhds::Node_class> cells;
   for (auto n : g->body().nodes()) {
     if (!admit_preparation(budget, "clock-cell-scan")) {
@@ -49,7 +50,6 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
       return {};
     }
     const auto clk = gu::get_driver_of_sink_name(n, "clk_ref");
-    const auto en = gu::get_driver_of_sink_name(n, "en");
     const auto div = gu::get_driver_of_sink_name(n, "div");
     const auto inv = gu::get_driver_of_sink_name(n, "invert");
     if (clk.is_invalid() || clk.is_const()) {
@@ -65,6 +65,28 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
     if (out.is_invalid()) {
       continue;
     }
+    auto choice = latch_contract::Optional_gate_mode::Apply;
+    if (!gu::get_driver_of_sink_name(n, "clock_gate_optional_enable").is_invalid()) {
+      // Evaluate membership after required-enable factoring. Small groups
+      // keep the known data and E, including any pre-existing parent gate.
+      uint64_t bits = 0;
+      for (auto edge : out.out_edges()) {
+        const auto sink = edge.sink.get_master_node();
+        if (gu::type_op_of(sink) != Ntype_op::Flop || edge.sink.get_port_id() != Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")) {
+          livehd::diag::err("pass.synth", "optional-clock-sink", "unsupported").msg("optional clock gate requires direct flop sinks").emit();
+          return {};
+        }
+        bits += gu::bits_of(sink.get_driver_pin(0));
+      }
+      if (bits == 0) {
+        n.del_node();
+        continue;
+      }
+      if (bits < min_bits) {
+        choice = latch_contract::Optional_gate_mode::Bypass;
+      }
+    }
+    const auto en = latch_contract::clock_cell_enable(*g, n, choice);
     hhds::Pin_class gclk = clk;  // an unset enable is always-on
     if (!en.is_invalid()) {
       auto latch = gu::create_typed_node(*g, Ntype_op::Latch);
@@ -433,12 +455,37 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   // synth.clock.gate: tidy the existing gates and factor the enables registers share into new ones, before the Clock_cells are
   // spelled structurally below. After the carried loops are prepared: registers a loop expansion mints share enables too.
   if (state.clock_gate) {
-    const auto gated = clock_gate::infer_clock_gates(result->definitions, {.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth},
-                                                     [budget](std::string_view stage, uint64_t work) { return admit_preparation(budget, stage, work); });
+    hhds::Pin_class data_term;
+    if (!state.clock_data_input.empty()) {
+      for (const auto& root : result->roots) {
+        if (!root || (!state.top.empty() && root->get_name() != state.top)) {
+          continue;
+        }
+        if (!data_term.is_invalid() || !root->get_io()->has_input(state.clock_data_input) || root->get_io()->get_bits(state.clock_data_input) != 1) {
+          data_term = {};
+          break;
+        }
+        data_term = root->get_input_pin(state.clock_data_input);
+      }
+      if (data_term.is_invalid()) {
+        diag::err(from_pass, "clock-data-input", "syntax")
+            .msg("synth.clock.data_input needs one scalar input on the selected top, got '{}'", state.clock_data_input)
+            .emit();
+        return {};
+      }
+    }
+    const auto gated
+        = clock_gate::infer_clock_gates(result->definitions, {.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth, .data_term = data_term},
+                                        [budget](std::string_view stage, uint64_t work) { return admit_preparation(budget, stage, work); });
     if (!gated) {
       return {};
     }
     result->gating = *gated;
+    if (!data_term.is_invalid()) {
+      diag::stat(from_pass, "clock-data-input", "progress")
+          .msg("kept '{}' on the data enable of {} register bit(s)", state.clock_data_input, gated->data_bits)
+          .emit();
+    }
     if (gated->gates + gated->collapsed + gated->duplicates + gated->redundant > 0) {
       livehd::diag::stat(from_pass, "clock-gated", "progress")
           .msg(
@@ -451,7 +498,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   }
   simplify_latches("before the clock-cell spelling");
   for (const auto& graph : result->definitions) {
-    const auto expanded = expand_plain_clock_cells(graph.get(), budget);
+    const auto expanded = expand_plain_clock_cells(graph.get(), budget, state.clock_gate_min_bits);
     if (!expanded) {
       return {};
     }

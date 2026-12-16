@@ -238,6 +238,17 @@ information.
   compare fflop.v's timing against the other side's real implementation (a
   negedge stage, or a netlist body of mapped cells the check cannot see into).
   `pass.semdiff.fflop` and `lhd pass fflop` use the same check.
+- **Explicit state guards**. Use
+  `--set formal.lec.state_guards=payload:full,other:occupied` to try
+  induction with equality of each payload required only when its paired
+  one-bit state is set. Each guard must remain exact on both sides and
+  cannot itself be a payload. This option leaves every output comparison
+  intact, including cycles where the guard is false. A missing or unsuitable
+  pair contributes no hint. Duplicate payloads and circular pairs are
+  configuration errors. The proof must establish the relation across
+  transitions and from reset. The verifier can retry with exact equality.
+  The cache records the pairs separately from output qualification.
+  The default list is empty. See the [offline source analysis](../enableopt/README.md#offline-clock-suggestions).
 - **Valid-qualified fluid-flop state** (`formal.lec.valid_qualified`, default
   true since 2026-12-01 (owner); `false` restores full payload equality only.
   The weaker relation can also LOSE a proof (an output that reads a payload while
@@ -797,6 +808,7 @@ pointer to the new name.
 | `formal.portfolio` | `auto` or comma-separated `engine:profile` arms | `auto` |
 | `lhd.jobs` | shared ceiling; 0 selects available CPUs, admission also checks load/memory | `0` |
 | `formal.bound` | BMC / induction depth bound `k` | `6` |
+| `formal.lec.free_bypass` | Check [independent optional clock choices](#optional-clock-choices) in one whole-design query. | `false` |
 | `formal.work_budget` | Shared wall deadline in seconds for LEC (`0` disables), including queued arms and retries; property verification retains its default soft accounting unless proof effort is explicit | `120` |
 | `formal.witness` | print the counterexample on `Refuted` (and gate the simfail testbench below) | `true` |
 | `formal.simfail` | with `--workdir`, write a self-contained Pyrope simulation test driving BOTH designs with the counterexample sequence. The filename is derived as `simfail_<resolved-top>.prp` | `true` |
@@ -850,6 +862,32 @@ a native TIMEOUT that lgcheck decides adopts lgcheck's decision (proven, or
 REFUTED-cex); a native REFUTED-cex that lgcheck cannot decide stays REFUTED-cex
 with a warning; a native proof that lgcheck refutes is the DISAGREE internal
 error. Any other non-zero lgcheck exit is undecided, never a disproof.
+
+## Optional clock choices
+
+To check every combination of applied and bypassed optional gates, run
+
+```sh
+lhd compile design.prp --top top --emit-dir lg:source
+lhd compile design.prp --top top --set compile.clock.optional_gates=keep --emit-dir lg:candidate
+lhd lec --ref lg:source --impl lg:candidate --top top --set formal.effort=proof --set formal.lec.free_bypass=true
+```
+
+The reference retains the unknown data arm, including when read from a
+graph with an optional pin. Ordinary implementation checks apply the
+concrete gate. With `free_bypass`, proof preparation gives each occurrence
+of an implementation gate a new primary input and replaces its guard P
+with `P | choice`. The required enable E, flop controls and initialization
+stay in force. All sinks of one gate share that choice. Each step is free
+to choose again. The result recipe records the number of choices.
+
+The proof uses the full hierarchy in one query because the choice ports
+belong only to the implementation's internal definitions. It refuses
+an implementation with no visible optional gates, sampled effort and
+external cross-checking. The counterexample includes the private inputs.
+Automatic simfail replay cannot drive them on the original interface.
+Only `proven-full` establishes equivalence for every execution. See the
+[two-instance and history tests](../../lhd/tests/optional_clock_proof.py).
 
 ## The simfail witness testbench (`lhd lec --workdir DIR`)
 

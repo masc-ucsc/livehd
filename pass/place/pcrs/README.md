@@ -37,6 +37,44 @@ removed gate's timing obligations at the survivor, and rejects a new setup or ho
 Supply a JSON object mapping physical clock-net names to activity fractions in [0, 1] with `synth.clock.tree.gate_activity=FILE`. With activity, PCRS ranks survivors by the normalized gain in area, switched clock capacitance and gating-check slack. Unspecified gated nets use activity 0.5 and ungated nets use 1. Without measured activity, PCRS still checks the cost and breaks ties in favour of saved area. Clock-arrival limits are measured from the original tree across all merges.
 `pcrs_clock.json` records the baseline, each survivor, saved area, timing and decision.
 
+With `synth.clock.tree.gated_leaves=N`, placement prediction and PCRS both partition
+private flop loads with the characterized CK-to-GCLK drive of the existing
+integrated gate. The default budget is zero. Enable physical clock synthesis and
+clock balancing. Placement uses the prediction when leaf pull is active. The
+planner separates chunk homes and arrival targets, checks fanout, capacitance,
+slew and radius, and skips coupled forks, macros and explicit leaf schedules.
+
+PCRS considers up to N movable gates. A single group that fits at its
+current site can use the existing gate as its direct driver. The trial fits eligible siblings on
+the same parent together. A parent sees each gate's CK load and the range
+of arrival times downstream. The trial preserves the selected
+balance policy, including a decision to leave padding out. Timing checks
+compare the complete tree against the incumbent, including enable and
+test endpoints.
+A rejected trial restores the original buffered distributions.
+The `planned_gate_leaf` operation in `pcrs_clock.json` lists the participating
+gates and reports cost once per parent.
+
+For multiple groups, PCRS tries moving the farthest one to a local copy.
+It compares free sites near the flops and toward the enable driver for
+the original gate and permitted, functionally equivalent sizes. The
+residual group can use the original gate directly. Larger residual
+subtrees get fresh buffers. PCRS refits the parent with both CK loads,
+routes the copied controls as data and rechecks all timing endpoints.
+New controls must meet setup and the hold reserve. The CK displacement
+limit uses the donor's original arrival. The cost includes the copy's
+area, its clock loads at the donor's activity and a conservative control
+load estimate from the pin capacitances and added bounding-box wire.
+A timing improvement with neither worst slack regressing can also
+justify a copy. Among surviving sites PCRS ranks setup, hold and cost
+in that order. The no-resynthesis policy disables copying.
+
+The report lists locations, loads, limiting pins and decisions under
+`gate_partition_trials`. The new network names its donor in
+`partitioned_from` and lists the exact flop pins in `gate_leaf_sinks`.
+The graph receives only the selected copies. A rejected trial restores
+the source and parent groups before the next trial.
+
 With `synth.clock.tree.gate_leaf_trials=1`, PCRS also tries using an integrated gate as the leaf driver for a group
 of six flops up to the clock source limit. The existing gate drives the clock pins directly when its characterized fanout, capacitance and
 slew permit the load and propagated timing passes the same endpoint and arrival checks. Trials run after gate merging.

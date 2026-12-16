@@ -1245,6 +1245,18 @@ private:
     if (hi > width || count > kMaxBits || hi - count < kMinSaved) {
       return false;
     }
+    if (!split_lanes(*def.graph, node, m, width, nullptr)) {
+      return false;
+    }
+    ++stats.registers_split;
+    stats.split_bits += static_cast<uint64_t>(count);
+    stats.trimmed_bits += static_cast<uint64_t>(width - count);
+    return true;
+  }
+
+public:
+  static bool split_lanes(hhds::Graph& graph, const hhds::Node_class& node, const Mask& m, int64_t width, std::vector<hhds::Pin_class>* pins) {
+    const auto hi = m.highest() + 1;
     auto q = node.create_driver_pin(0);
     if (!gu::is_unsign(q) && m.test(width - 1)) {
       return false;
@@ -1261,7 +1273,6 @@ private:
         || (din.is_const() && gu::const_of(din).has_unknowns())) {
       return false;
     }
-    auto& graph = *def.graph;
     const std::string base = gu::wire_name(q);
     const auto din_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"));
     const auto initial_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "initial"));
@@ -1337,12 +1348,13 @@ private:
     }
     gu::drop_drivers(node);
     node.del_node();
-    ++stats.registers_split;
-    stats.split_bits += static_cast<uint64_t>(count);
-    stats.trimmed_bits += static_cast<uint64_t>(width - count);
+    if (pins) {
+      *pins = std::move(bit_q);
+    }
     return true;
   }
 
+private:
   static void carry_color(const hhds::Node_class& from, const hhds::Node_class& to) {
     if (gu::has_color(from)) {
       gu::set_color(to, gu::color_of(from));
@@ -1413,6 +1425,17 @@ private:
 };
 
 }  // namespace
+
+std::vector<hhds::Pin_class> split_register_bits(hhds::Graph& graph, const hhds::Node_class& node) {
+  std::vector<hhds::Pin_class> pins;
+  if (gu::type_op_of(node) == Ntype_op::Flop) {
+    const auto width = gu::bits_of(node.get_driver_pin(0));
+    if (width > 1 && width <= 1024) {
+      Sweeper::split_lanes(graph, node, Mask::prefix(width), width, &pins);
+    }
+  }
+  return pins;
+}
 
 std::optional<State_sweep_stats> sweep_unobserved_state(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top,
                                                         Preparation_budget* budget) {

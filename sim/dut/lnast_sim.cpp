@@ -20,6 +20,7 @@
 #include "node_util.hpp"
 #include "occurrence_materialize.hpp"
 #include "pass_lg2lnast.hpp"
+#include "sim_names.hpp"
 #include "upass_aeg.hpp"
 #include "width_validation.hpp"
 
@@ -28,6 +29,70 @@ namespace livehd::lnast_llvm {
 namespace {
 
 namespace fs = std::filesystem;
+namespace gu = livehd::graph_util;
+
+// In the private DUT copy each optional gate gets a single state word. The
+// ordinary state machinery handles per-instance seeding, explicit clock
+// waveforms, checkpoints and replay. A settle never consumes another draw.
+using Names = absl::flat_hash_set<std::string>;
+
+std::string_view local_name(std::string_view path) { return path.substr(path.rfind('.') + 1); }
+
+std::string add_bypass_streams(hhds::Graph& graph, const Names& reserved, Names& streams) {
+  std::vector<hhds::Node_class> gates;
+  for (const auto node : graph.body().nodes()) {
+    if (gu::type_op_of(node) == Ntype_op::Clock_cell && !gu::get_driver_of_sink_name(node, "clock_gate_optional_enable").is_invalid()) {
+      gates.push_back(node);
+    }
+  }
+  for (const auto& gate : gates) {
+    const auto clk = gu::get_driver_of_sink_name(gate, "clk_ref");
+    const auto en = gu::get_driver_of_sink_name(gate, "en");
+    const auto optional = gu::get_driver_of_sink_name(gate, "clock_gate_optional_enable");
+    const auto div = gu::get_driver_of_sink_name(gate, "div");
+    const auto inv = gu::get_driver_of_sink_name(gate, "invert");
+    if (clk.is_invalid() || !gu::is_graph_input_pin(clk) || (!inv.is_invalid() && !(inv.is_const() && inv.is_known_false()))
+        || (!div.is_invalid() && !(div.is_const() && gu::const_of(div).is_just_i64() && gu::const_of(div).to_just_i64() == 1))) {
+      return std::format("{}: random bypass requires a positive-edge optional gate on a root clock", graph.get_name());
+    }
+    auto name = std::format("__lhd_bypass_{}", gate.get_class_index().value);
+    while (reserved.contains(name)) {
+      name += "_";
+    }
+    streams.insert(name);
+    const auto state = gu::create_typed_node(graph, Ntype_op::Flop, 32);
+    const auto q = state.get_driver_pin(0);
+    gu::set_ubits(q, 32);
+    gu::set_pin_name(q, name);
+    clk.connect_sink(gu::setup_sink_by_name(state, "clock_pin"));
+    if (!en.is_invalid()) {
+      en.connect_sink(gu::setup_sink_by_name(state, "enable"));
+    }
+    auto binary = [&](Ntype_op op, const hhds::Pin_class& a, const hhds::Pin_class& b, int bits) {
+      const auto n = gu::create_typed_node(graph, op, bits);
+      a.connect_sink(gu::setup_sink_by_name(n, "as"));
+      b.connect_sink(gu::setup_sink_by_name(n, "as"));
+      const auto out = n.get_driver_pin(0);
+      gu::set_ubits(out, bits);
+      return out;
+    };
+    auto slice = [&](const hhds::Pin_class& src, int lo, int hi) {
+      const auto out = gu::create_get_mask(graph, src, lo, hi).create_driver_pin(0);
+      gu::set_ubits(out, hi - lo);
+      return out;
+    };
+    // Full-period LCG modulo 2^32. Use the high bit of the pre-edge
+    // word and advance on E alone, independently of P and the choice.
+    const auto product = binary(Ntype_op::Mult, q, gu::create_const(graph, *Dlop::create_integer(1664525)), 53);
+    const auto sum = binary(Ntype_op::Sum, product, gu::create_const(graph, *Dlop::create_integer(1013904223)), 54);
+    slice(sum, 0, 32).connect_sink(gu::setup_sink_by_name(state, "din"));
+    const auto pass = binary(Ntype_op::Or, optional, slice(q, 31, 32), 1);
+    auto p = gu::setup_sink_by_name(gate, "clock_gate_optional_enable");
+    p.del_sink();
+    pass.connect_sink(p);
+  }
+  return {};
+}
 
 }  // namespace
 
@@ -204,6 +269,29 @@ Sim_emitted emit_sim(const Sim_request& request) {
   }
 
   lap("expand stateful loops");
+  Names streams;
+  if (request.random_bypass) {
+    Names reserved;
+    for (const auto& g : graphs) {
+      for (const auto node : g->body().nodes()) {
+        const auto name = livehd::sim_names::state(node);
+        if (!name.empty()) {
+          reserved.emplace(local_name(name));
+        }
+      }
+      for (const auto& port : g->get_io()->get_input_pin_decls()) {
+        reserved.insert(port.name);
+      }
+      for (const auto& port : g->get_io()->get_output_pin_decls()) {
+        reserved.insert(port.name);
+      }
+    }
+    for (const auto& g : graphs) {
+      if (auto why = add_bypass_streams(*g, reserved, streams); !why.empty()) {
+        return fail(std::move(why));
+      }
+    }
+  }
   // The DUT root: the named top, else the one definition nothing instantiates (a `%`-named graph
   // is a lowered `test` block, not hardware).
   absl::flat_hash_set<hhds::Gid> instantiated;
@@ -428,6 +516,13 @@ Sim_emitted emit_sim(const Sim_request& request) {
       return fail(gen.why);
     }
     sim::Dut dut = describe_kernels(gen, stem, root);
+    if (!streams.empty()) {
+      for (auto& field : dut.fields) {
+        if (field.kind == sim::Dut_field::reg && streams.contains(local_name(field.name))) {
+          field.fill = 2;  // --seed controls bypass even under sim.init_zero
+        }
+      }
+    }
     if (const auto it = init_programs.find(graph->get_gid()); it != init_programs.end()) {
       dut.sim_init = std::move(it->second);
     }
