@@ -24,7 +24,9 @@ double standard_area(const fast::Bound_graph& bound) {
 }
 constexpr float eps = 0.0001f;
 
-bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr) {
+bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr,
+              std::vector<std::string>* blockers = nullptr) {
+  std::vector<std::string> failed;
   // Pin limit excursions guide resizing and buffering. Their effect on
   // timing is priced in the trial. Do not veto a gain on the global sum.
   if (next.over > ref.over || next.excess > ref.excess || next.cuts > ref.cuts || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported
@@ -59,7 +61,10 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
       if (reason) {
         *reason = std::format("setup {} {:.3f} -> {:.3f} floor {:.3f}", name, e.setup, n.setup, floor);
       }
-      return false;
+      if (!blockers || !std::isfinite(n.setup)) {
+        return false;
+      }
+      failed.push_back(name);
     }
     if (std::isfinite(e.hold) && (!std::isfinite(n.hold) || n.hold + eps < std::min(0.f, e.hold))) {
       if (reason) {
@@ -67,6 +72,10 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
       }
       return false;
     }
+  }
+  if (!failed.empty()) {
+    *blockers = std::move(failed);
+    return false;
   }
   return true;
 }
@@ -536,6 +545,18 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
       trial.keep = true;
       trial.reason = "leading";
       winner = std::move(score);
+    } else if (limits.repair && limits.rounds && !nominal && score.worst > incumbent.worst && score.total >= incumbent.total
+               && (!deferred || score.worst > deferred_slack)) {
+      // A later cover may win outright. Defer even the path trace until then.
+      std::vector<std::string> failed;
+      protects(base, control, score, limits, nullptr, &failed);
+      if (!failed.empty()) {
+        deferred = std::move(bound);
+        deferred_slack = score.worst;
+        deferred_total = score.total;
+        blockers = std::move(failed);
+        trial.deferred = true;
+      }
     }
   }
   trial.blocks = std::move(blocks);
@@ -544,6 +565,6 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
 
 Cover_selection Cover_search::finish() && {
   auto original = winner ? std::move(baseline) : nullptr;
-  return {std::move(timer.initial), std::move(winner), stats.calls, std::move(original)};
+  return {std::move(timer.initial), std::move(winner), stats.calls, std::move(original), stats.work, repair_calls, std::move(repaired)};
 }
 }  // namespace livehd::bsyn

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -72,6 +73,9 @@ public:
   std::shared_ptr<const livehd::synth::Depth_feedback> depth_feedback;
 
   std::shared_ptr<livehd::synth::Backsynth_seeds> backsynth_seeds;
+  // Engaged only on the private copy used to price an optional cover.
+  // A refused mapping returns its reason here instead of failing the selected design.
+  std::optional<std::string> cover_refusal;
 
   // Optional stable ordering for a mixed forest reconstructed from persisted
   // and freshly parsed units. pass.upass applies it after lambda extraction,
@@ -110,6 +114,7 @@ public:
   [[nodiscard]] std::string_view get(std::string_view name, std::string_view default_value = "") const;
 
   void clear() {
+    cover_refusal.reset();
     pyrope_type_layouts.reset();
     physical_timing_session.reset();
     dict.clear();

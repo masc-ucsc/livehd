@@ -2,6 +2,7 @@
 #include "backcache.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <iomanip>
@@ -16,24 +17,93 @@
 namespace livehd::bsyn {
 namespace fs = std::filesystem;
 using hash_util::fnv1a64;
+Replay_timing Replay_timing::capture(Timer& timer, const Score& score) {
+  Replay_timing result;
+  auto& engine = timer.timing.engine();
+  const auto trace = engine.worst_path();
+  if (!std::isfinite(score.worst) || score.unresolved || score.unclocked || score.cuts || score.unsupported || trace.empty()
+      || !engine.endpoint_path_covers_worst(trace.back().pin) || engine.endpoint_setup_slack(trace.back().pin) != score.worst) {
+    return result;
+  }
+  result.worst = score.worst;
+  result.repaired = timer.options.covers && timer.options.covers->repaired;
+  result.constraints = fnv1a64(timer.in.sdc_text);
+  // The score is ordered by endpoint name. Include the finite launch-group
+  // and transition masks so equal counts cannot hide a lost timed check.
+  auto coverage = hash_util::kFnv1a64_offset;
+  for (const auto& [name, e] : score.endpoints) {
+    coverage = fnv1a64(name, coverage);
+    coverage = fnv1a64(std::isfinite(e.setup) ? "S" : "-", coverage);
+    coverage = fnv1a64(std::isfinite(e.hold) ? "H" : "-", coverage);
+    for (size_t i = 0; i < e.arrivals.size(); ++i) {
+      coverage = fnv1a64(std::isfinite(e.arrivals[i]) && std::isfinite(e.required[i]) ? "1" : "0", coverage);
+    }
+    coverage = fnv1a64("|", coverage);
+  }
+  result.coverage = coverage;
+  const auto& bound = timer.timing.bound();
+  const auto& nl = *bound.netlist;
+  auto path = fnv1a64(engine.endpoint_clock(trace.back().pin));
+  for (const auto& point : trace) {
+    const auto cell = nl.cell_of(point.pin);
+    std::string_view name;
+    if (bound.cell_node[cell].is_valid()) {
+      name = bound.name(cell);
+    } else {
+      const auto& ports = nl.ports();
+      const auto it = std::ranges::find(ports, cell, &fast::Port::cell);
+      if (it == ports.end()) {
+        return {};
+      }
+      name = it->name;
+    }
+    if (name.empty()) {
+      return {};
+    }
+    path = fnv1a64(std::format("|{}:{}:{}:{}", name, nl.types().type(nl.type_of(cell)).name, nl.pin_type(point.pin).name, point.transition), path);
+  }
+  result.path = path;
+  return result;
+}
+
+std::string_view Replay_timing::compare(const Replay_timing& now) const {
+  if (!path || !now.path || coverage != now.coverage) {
+    return "coverage";
+  }
+  if (constraints != now.constraints) {
+    return "constraints";
+  }
+  if (repaired != now.repaired) {
+    return "repair_changed";
+  }
+  if (path != now.path) {
+    return "path_changed";
+  }
+  if (now.worst + 0.0001f < worst) {
+    return "wns_loss";
+  }
+  return "stable";
+}
+
 Cache::Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty) {
   if (options.cache_directory.empty()) {
     return;
   }
   // A tie-disabled control must not replay a group recorded by the default search, including unary lanes.
   // Nor may a run with another critical band: its edits fail the other run's acceptance and the replay is lost.
-  identity = std::format("bs5 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} band={}/{}", kBsynSrcSalt, usyn::kUsynSrcSalt, tmap::kTmapSrcSalt,
-                         fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies, options.strict ? 0.0 : options.critical_band,
-                         !options.strict && options.band_passing);
+  identity = std::format("bs6 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} repair={} band={}/{}", kBsynSrcSalt, usyn::kUsynSrcSalt,
+                         tmap::kTmapSrcSalt, fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies, options.repair,
+                         options.strict ? 0.0 : options.critical_band, !options.strict && options.band_passing);
   file = fs::path(options.cache_directory) / std::format("{:016x}.edits", fnv1a64(identity));
 }
 
-void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, Stats& stats) const {
+void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, const Replay_timing& published, Stats& stats) const {
   if (file.empty() || edits.empty()) {
     return;
   }
   std::ostringstream os;
   os << identity << '\n';
+  os << std::format("{} {} {} {} {} {}\n", edits.size(), published.constraints, published.coverage, published.path, published.worst, int(published.repaired));
   for (const auto& edit : edits) {
     const auto& r = edit.request;
     if (edit.support.size() != r.variables || edit.structure.empty()) {
@@ -105,7 +175,7 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
   diag::warn("pass.tmap", "backward-cache-write", "io").msg("cannot write transaction cache {}", file.string()).emit();
 }
 
-std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vector<tmap::Paired_cell>& pairs) const {
+std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vector<tmap::Paired_cell>& pairs, Replay_timing& previous) const {
   std::error_code ec;
   if (file.empty() || fs::file_size(file, ec) > (16u << 20) || ec) {
     return {};
@@ -126,6 +196,13 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
   std::vector<Edit> result;
   std::istringstream is(bytes.substr(identity.size() + 1, split - identity.size()));
   std::string row;
+  size_t stored_count = 0;
+  Replay_timing timing;
+  if (!std::getline(is, row)
+      || !(std::istringstream(row) >> stored_count >> timing.constraints >> timing.coverage >> timing.path >> timing.worst >> timing.repaired)
+      || !std::isfinite(timing.worst)) {
+    return {};
+  }
   while (std::getline(is, row)) {
     std::istringstream line(row);
     Edit edit;
@@ -222,6 +299,10 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
       return {};
     }
     result.push_back(std::move(edit));
+  }
+  // A master that disappeared may have removed a record during decoding.
+  if (result.size() == stored_count) {
+    previous = timing;
   }
   return result;
 }

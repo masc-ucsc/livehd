@@ -7,13 +7,23 @@
 
 namespace livehd::bsyn {
 
+// Compare the previous published graph with a fresh, verified replay. This
+// summary only selects the search budget. It never authorizes an edit.
+struct Replay_timing {
+  uint64_t constraints = 0, coverage = 0, path = 0;
+  float worst = 0;
+  bool repaired = false;
+  static Replay_timing capture(Timer& timer, const Score& score);
+  std::string_view compare(const Replay_timing& now) const;
+};
+
 // A cache stores Boolean edits in dependency order. Timing is re-evaluated
 // against both the current boundary and the initial design on every reuse.
 class Cache {
 public:
   Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty);
-  std::vector<Edit> load(const tmap::Match_library& cells, const std::vector<tmap::Paired_cell>& pairs) const;
-  void save(const tmap::Match_library& cells, std::span<const Edit> edits, Stats& stats) const;
+  std::vector<Edit> load(const tmap::Match_library& cells, const std::vector<tmap::Paired_cell>& pairs, Replay_timing& previous) const;
+  void save(const tmap::Match_library& cells, std::span<const Edit> edits, const Replay_timing& published, Stats& stats) const;
 
 private:
   std::filesystem::path file;

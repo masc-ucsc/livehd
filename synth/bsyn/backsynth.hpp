@@ -9,7 +9,7 @@
 
 namespace livehd::bsyn {
 
-enum class Replay { off, only, recover, resume };
+enum class Replay { off, only, recover, resume, adaptive };
 enum class Mode { sharing, split, upstream };
 struct Cover_selection;
 struct Options {
@@ -19,6 +19,7 @@ struct Options {
   tmap::Design_fanout_options fanout;
   double quadratic = 0.4, max_area = 0;
   bool strict = false;
+  bool repair = false;          // spend at most an eighth of each search budget on a blocked cover
   double critical_band = 0.05;  // fraction of each setup budget protected above WNS, zero disables trades
   bool band_passing = false;    // let an endpoint that meets its requirement trade slack by the same band
   // Charge each reader split its area at the design's measured exchange rate. Drop those whose journaled gain does
@@ -37,6 +38,8 @@ struct Options {
 };
 struct Stats {
   unsigned calls = 0, trials = 0, commits = 0, splits = 0, upstream = 0, paired = 0, windows = 0;
+  unsigned call_limit = 0;  // effective cap including covers, replay and publication
+  std::string budget_reason = "configured";
   unsigned priced_out = 0;  // splits dropped: their expected gain is below the price of their area
   float area_price = 0;     // ps of worst slack for the design's whole area, from one spacing control
   unsigned tied = 0;  // commits that repeated a plan on a tied root in the same transaction
