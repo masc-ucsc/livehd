@@ -60,6 +60,13 @@ public:
     if (body.is_valid()) {
       for (auto node : ln_.depth_preorder(body)) {
         const auto op = ln_.get_type(node);
+        if (N::is_shl(op) && counts_.empty()) {
+          const auto count = ln_.get_last_child(node);
+          if (count.is_valid() && N::is_ref(ln_.get_type(count)) && !environment.contains(ln_.get_name(count))) {
+            const auto zero = *Dlop::create_integer(0);
+            stored_.try_emplace(ln_.get_name(count), bounded_integer(zero, zero));
+          }
+        }
         if (N::is_declare(op) || N::is_type_spec(op)) {
           const auto name = ln_.get_first_child(node);
           if (name.is_valid()) {
@@ -70,6 +77,22 @@ public:
         }
       }
       block(environment, body);
+      // The declared width of a saved shift count can be much wider than
+      // every value stored in it. Retry with the union of ALL its writes,
+      // including the initial zero. A single unconstrained write keeps the
+      // original envelope. Never narrow the allocated local or a parameter.
+      if (counts_.empty() && !wide_counts_.empty()) {
+        Analysis retry(ln_, external_);
+        for (auto name : wide_counts_) {
+          const auto writes = stored_.find(name);
+          if (writes != stored_.end() && writes->second) {
+            retry.counts_.emplace(name, *writes->second);
+          }
+        }
+        if (!retry.counts_.empty()) {
+          return retry.run();
+        }
+      }
     }
     return std::move(result_);
   }
@@ -319,7 +342,20 @@ private:
     const auto second = first.is_invalid() ? first : ln_.get_sibling_next(first);
     if (N::is_declare(op) || N::is_type_spec(op)) {
       assign(values, name, declared_range(ln_, first));
-    } else if (N::is_store(op) && second.is_invalid()) {
+      return;
+    }
+    if (!stored_.empty()) {
+      if (auto it = stored_.find(name); it != stored_.end() && it->second) {
+        const auto decl = declared_.find(name);
+        const auto value = N::is_store(op) && second.is_invalid() ? operand(values, first) : Range{};
+        if (!value || value->is_signed || decl == declared_.end() || decl->second.is_signed || value->max.gt_op(decl->second.max)->is_known_true()) {
+          it->second.reset();
+        } else {
+          it->second = join_integer_ranges(*it->second, *value);
+        }
+      }
+    }
+    if (N::is_store(op) && second.is_invalid()) {
       writes_.insert_or_assign(name, stmt);
       assign(values, name, operand(values, first));
       if (first.is_valid() && N::is_ref(ln_.get_type(first))) {
@@ -373,9 +409,18 @@ private:
     } else if (second.is_valid()) {
       auto range = operand(values, first);
       for (auto input = second; input.is_valid(); input = ln_.get_sibling_next(input)) {
-        const auto other = operand(values, input);
+        auto other = operand(values, input);
+        if (N::is_shl(op) && N::is_ref(ln_.get_type(input))) {
+          const auto count = ln_.get_name(input);
+          if (const auto hit = counts_.find(count); hit != counts_.end() && other && hit->second.max.lt_op(other->max)->is_known_true()) {
+            other = hit->second;
+          }
+        }
         if (range && other) {
           range = integer_transfer(op, *range, *other);
+          if (!range && N::is_shl(op) && N::is_ref(ln_.get_type(input))) {
+            wide_counts_.insert(ln_.get_name(input));
+          }
         } else if (N::is_bit_and(op) && ((range && !range->is_signed) || (other && !other->is_signed))) {
           const auto& bounded = range && !range->is_signed ? *range : *other;
           range = bounded_integer(*Dlop::create_integer(0), bounded.max);
@@ -390,6 +435,9 @@ private:
   const Lnast& ln_;
   const Bound_test_operand& external_;
   std::map<std::string_view, Bounded_integer, std::less<>> declared_;
+  std::map<std::string_view, Bounded_integer, std::less<>> counts_;
+  std::set<std::string_view, std::less<>> wide_counts_;
+  Environment stored_;
   std::map<std::string_view, Lnast_nid, std::less<>> writes_;
   std::map<std::string_view, Lnast_nid, std::less<>> predicates_;
   Environment arrays_;

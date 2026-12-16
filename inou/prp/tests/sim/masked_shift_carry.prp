@@ -1,0 +1,28 @@
+/*
+:name: masked_shift_carry
+:type: simulation
+*/
+
+// A wide saved field can only contain a five-bit index. Check the mask
+// before the next write so the bound must survive both a hold and a tick.
+pub mod masked_shift_carry(clk:Clock, input_id:U64) -> (id:U64@[0]) {
+  id = input_id
+}
+
+test masked_shift_carry.run {
+  mut dut = masked_shift_carry
+  mut saved:U64 = 0
+  mut seen:U64 = 0
+  tick 6 {
+    dut.input_id = 0xffff_ffff_ffff_ffff
+    step
+    if ((1 << saved) & 0x8000_0000) != 0 {
+      assert(clock == 1 or clock == 2)
+    }
+    seen = seen | (1 << saved)
+    if clock == 0 { saved = dut.id & 31 }
+    if clock == 2 { saved = dut.id & 15 }
+    if clock == 4 { saved = 40 }
+  }
+  assert(seen == 0x100_8000_8001)
+}

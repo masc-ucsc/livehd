@@ -62,6 +62,20 @@ test unbounded(n:U8=3) {
   }
   puts("tally={tally}")
 }
+test shift_parameter(n:U64=3) {
+  tick 2 {
+    puts("mask={1 << n}")
+    step
+  }
+}
+test shift_unmasked(n:U64=3) {
+  mut saved:U64 = 0
+  tick 2 {
+    puts("mask={1 << saved}")
+    step
+    if clock == 0 { saved = n } else { saved = n & 31 }
+  }
+}
 )prp";
   }
   Inou_prp::setup();
@@ -135,6 +149,21 @@ test unbounded(n:U8=3) {
   ASSERT_FALSE(rejected.has_value());
   EXPECT_EQ(rejected.error().code, "test-local-needs-type");
   EXPECT_EQ(rejected.error().span.start_line, 27);
+  // A runtime override can exceed the default. A masked write on another
+  // branch cannot bound it either.
+  for (auto name : {"shift_parameter", "shift_unmasked"}) {
+    SCOPED_TRACE(name);
+    const auto shift = std::ranges::find_if(design.lnasts, [&](const auto& unit) { return unit->test_name() == name; });
+    ASSERT_NE(shift, design.lnasts.end());
+    const auto result = emit_elaborated({
+        .roots = {&*shift, 1},
+          .duts = {},
+          .directory = new_dir, .cache_salt = std::nullopt
+    });
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, "testbench-lowering");
+    EXPECT_NE(result.error().message.find("has no bounded range"), std::string::npos) << result.error().message;
+  }
 }
 
 }  // namespace

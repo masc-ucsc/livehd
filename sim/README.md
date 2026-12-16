@@ -98,5 +98,10 @@ design leaves undefined may read differently in each: item 5 of the
 Testbench integer ranges are inferred or bounded at compile time. Integer
 test parameters require explicit types because runtime arguments can override
 their defaults. A local whose range cannot be bounded needs a type annotation.
+A saved unsigned shift count may have a much wider type than its values.
+When a left shift otherwise has no finite bound, the analysis retries with
+the union of every store to that local. This includes initial values,
+holds and conditional updates. An unrestricted write prevents narrowing.
+Runtime parameters always retain their declared bounds.
 The LLVM carrier and native storage widths preserve the value's logical width
 and signedness, including for integers wider than 64 bits.
