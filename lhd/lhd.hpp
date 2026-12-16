@@ -1181,6 +1181,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "JSON map from physical clock net name to the fraction of source cycles toggling (0 to 1) for gate trials"},
     {"clock.tree.leaf_schedule", "", Synth_set_option::Kind::file,
      "JSON map from physical sink pins to unsigned drive steps or objects with steps and delay_ps"},
+    {"clock.tree.rcx", "false", Synth_set_option::Kind::boolean,
+     "use placement RCX for PCRS trials and BSYN clock forecasts without writing SPEF (also enabled by timed RCX export)"},
     {"clock.tree.incremental_trials", "true", Synth_set_option::Kind::boolean, "reuse unchanged clock branches and timing during schedule trials"},
     {"clock.tree.balance", "true", Synth_set_option::Kind::file,
      "balance native clock subtrees toward their effective arrival targets: true (by timing where it can be checked, kept where it cannot), verified (only when timing accepts it) or false"},

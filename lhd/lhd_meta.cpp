@@ -1918,6 +1918,7 @@ int help_command(const Options& opts) {
         "  Compare BSYN implementations of a self-contained .prp, .v or .sv top with one rising-edge clock.\n"
         "  --feedback adds a BSYN trial using the clock arrivals and control loads predicted by PCRS.\n"
         "  --plan-first compares predicted controls before routing the reference and ranked alternatives.\n"
+        "  --rcx uses placement RCX for clock plans and extracts a routed SPEF for each timed candidate.\n"
         "  --pass-limit N bounds BSYN and placement passes including previews and feedback pilots.\n"
         "  --fixed-flops DIR holds flop and port locations from a previous routed trial directory.\n"
         "  --split-optional and --split-bits prove independent word or bit choices for Pyrope optional gates.\n"

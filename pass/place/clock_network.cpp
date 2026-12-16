@@ -17,6 +17,7 @@
 
 #include "clock_model.hpp"
 #include "clock_schedule.hpp"
+#include "core/diag.hpp"
 #include "core/file_utils.hpp"
 #include "core/hash_util.hpp"
 #include "graph_library_singleton.hpp"
@@ -32,6 +33,7 @@
 #include "placement_technology.hpp"
 #include "rapidjson/ostreamwrapper.h"
 #include "rapidjson/writer.h"
+#include "rcx.hpp"
 #include "repair.hpp"
 #include "repair_internal.hpp"
 #include "row_occupancy.hpp"
@@ -1302,6 +1304,32 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
                                            options.rc_pessimism, tech.cells.contents, options.clock_rc_layers(), context);
   clock_wire.clock = Wire_rc(dominant_clock_rc(clock_wire, fp));  // the tree is planned with the clock nets' NDR spacing
   auto [drivers, wires, leaf_rc, trunk_rc, limits, gate_drivers] = clock_planning_model(options, timing, fp, clock_wire);
+  Clock_rc_estimator estimate;
+  size_t rcx_fallbacks = 0;
+  if (options.clock_rcx && (timer || forecast)) {
+    // A common track grid keeps the same frame for all candidates. Recompute signal demand
+    // on each trial, including moved enables and new gate copies. Clock nets retain their
+    // calibrated branch and NDR models in rcx::placed.
+    auto model = options.placement_rcx(wires.signal);
+    try {
+      auto grid = placement_capacity(tech.lef, fp, options.legroute_options);
+      if (grid.layers.empty()) {
+        throw std::invalid_argument("no layer capacities");
+      }
+      estimate = [&, capacity = std::move(grid), early = std::move(model)](const physical::Floorplan& frame, const auto& branches) {
+        physical::Pin_locations pins;
+        auto rc = estimate_floorplan_rc(frame, tech.lef, wires, branches, {}, &pins);
+        auto snapshot = rcx::placed(frame, rc, pins, capacity, early);
+        for (const auto& [reason, count] : snapshot.fallback) {
+          rcx_fallbacks += count;
+        }
+        snapshot.apply(rc, physical::Parasitics::Stage::placement);
+        return rc;
+      };
+    } catch (const std::invalid_argument& e) {
+      diag::warn("synth.rcx", "clock-rcx-capacity", "time").msg("Keeping nominal PCRS capacitance: {}", e.what()).emit();
+    }
+  }
   const double hold_margin_ps = options.clock_skew_hold_margin_ps ? *options.clock_skew_hold_margin_ps : pcrs::clock_stage_delay_ps(drivers, limits);
   limits.leaf_drive_steps = options.clock_leaf_drive_steps;
   if (!fp.rows.empty()) {
@@ -2861,7 +2889,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       reset_follow = reset_follow_sinks(fp, tech, timing, instances, stages);
     }
     useful_skew = choose_clock_schedule(schedule, options.clock_skew_rounds, options.clock_skew_period_fraction, hold_margin_ps, hold_repair, tech.lef, wires,
-                                        std::move(timer), build, resolve_sdc, &gate_search, options.clock_incremental_trials, &reset_follow);
+                                        std::move(timer), build, resolve_sdc, &gate_search, options.clock_incremental_trials, &reset_follow, estimate);
     if (options.clock_hold_area_um2 > 0 && options.mutation_policy().no_buffer_edits) {
       useful_skew->delay_stop = "buffer_edits_disabled";
       useful_skew->after_delays = useful_skew->selected;
@@ -3037,6 +3065,12 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         }
       }
       writer.EndObject();
+    }
+    if (options.clock_rcx) {
+      writer.Key("placement_rcx");
+      writer.Bool(bool(estimate));
+      writer.Key("rcx_fallback_nets_total");
+      writer.Uint64(rcx_fallbacks);
     }
     writer.Key("journal_trials");
     writer.Uint(useful_skew->journal_trials);
@@ -3981,7 +4015,11 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     for (const auto& edit : partitions) {
       forecast->copies.emplace(edit->cell.name.str(), edit->gate);
     }
-    forecast->parasitics = std::make_shared<physical::Parasitics>(estimate_floorplan_rc(fp, tech.lef, wires, branch_rc));
+    const auto before = rcx_fallbacks;
+    forecast->parasitics = std::make_shared<physical::Parasitics>(estimate ? estimate(fp, branch_rc) : estimate_floorplan_rc(fp, tech.lef, wires, branch_rc));
+    if (options.clock_rcx && (!estimate || rcx_fallbacks != before)) {
+      throw std::invalid_argument("incomplete placement RCX for PCRS clock forecast");
+    }
   }
   std::filesystem::rename(pending.path, path);
   return {std::move(buffers), std::move(driver_pins)};

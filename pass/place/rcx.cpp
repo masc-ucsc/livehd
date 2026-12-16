@@ -549,8 +549,19 @@ void Snapshot::apply(ph::Parasitics& rc, ph::Parasitics::Stage stage) const {
   for (size_t i = 0; i < rc.nets.size(); ++i) {
     slots.emplace(rc.nets[i].driver, i);
   }
+  // Only a complete, one-to-one replacement by routed trees can certify the
+  // timing view. Parallel resistors survive in SPEF but are cut in the timer.
+  bool complete = stage == ph::Parasitics::Stage::detailed_route && !nets.empty() && nets.size() == rc.nets.size() && slots.size() == nets.size()
+                  && fallback.empty() && failed.empty() && !rc.has_virtual_buffers();
+  std::vector<bool> seen(complete ? nets.size() : 0);
   for (const auto& net : nets) {
     const auto [it, added] = slots.emplace(net.tree.driver, rc.nets.size());
+    if (complete) {
+      complete = !added && !seen[it->second] && net.parallel.empty();
+      if (complete) {
+        seen[it->second] = true;
+      }
+    }
     if (added) {
       rc.nets.emplace_back();
     }
@@ -560,7 +571,7 @@ void Snapshot::apply(ph::Parasitics& rc, ph::Parasitics::Stage stage) const {
       target.nodes.at(c.node).capacitance_ff += c.ff;
     }
   }
-  rc.approximate = true;
+  rc.approximate = !complete;
   rc.identity.clear();
   rc.stage = stage;
   rc.identity = std::format("rcx:{}:{:016x}", rc.model(), hash_util::fnv1a64(ph::serialize_parasitics(rc)));

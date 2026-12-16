@@ -22,6 +22,11 @@ and translate it once into a second, optional enable on LGraph’s <code>Clock_c
 on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="current">Status on 2026-12-16</h2>
+<p><a href="#clock-rcx">Placement RCX</a> now reaches PCRS trials and
+BSYN clock feedback. The opt-in <code>clock-fallback --rcx</code> search
+checks the delivered metal and saves each candidate’s SPEF. On five
+matched candidates setup prediction improved on average, while hold
+prediction and individual pin errors were mixed.</p>
 <p>After <a href="#small-colors">joining small synthesis colors</a>,
 the half-restored 16-bit bank maps in three regions, down from 20.
 On the new placement two eight-bit gates now meet the default 5%
@@ -2044,6 +2049,62 @@ three affected tests and reused the other available results. The new
 test took 2.6 s optimized and 3.6 s in fastbuild. See
 <code>repros/2c-cgate/source_or/README.md</code>, <code>all58.log</code>
 and <code>all59.log</code>.</p>
+
+<h3 id="clock-rcx">D–G — Timing clock trials with extracted wire loads</h3>
+<p>After pulling through <code>8765f1510</code>, placement RCX ran only
+after PCRS chose a tree. The
+<a href="../../pass/place/pcrs/README.md#clock-trial-timing">trial estimator</a>
+now uses the same layer capacitances and local parallel demand for the
+enable and data wires. Clock branches retain their calibrated routing
+rules. Use <code>synth.clock.tree.rcx=true</code> for planning alone.
+Timed SPEF export also enables the estimator. On the 2 ns bank the
+predicted enable wire load sent to BSYN changed from 0.1325 to 0.0692 fF.
+PCRS predicted −85.82 ps setup at the retained gate, against −86.05 ps
+on detailed RCX. The previous prediction was −86.94 ps.</p>
+<p>The <a href="../../lhd/tests/clock_preview.py">preview fixtures</a>
+give three alternatives on the early 8-bit bank and two on the late
+pair of 12-bit banks. For each alternative both forecasts used the same
+preview DEF and were compared against the same detailed extraction.
+The table shows mean absolute error in ps. The worst slack in each run
+and the individual pin errors answer different questions.</p>
+<table><thead><tr><th>Comparison with detailed RCX</th><th>Samples</th>
+<th>Setup before</th><th>Setup with RCX</th><th>Hold before</th><th>Hold with RCX</th>
+</tr></thead><tbody>
+<tr><td>Worst slack per candidate</td><td>5</td><td>6.66</td><td>6.29</td><td>17.56</td><td>18.11</td></tr>
+<tr><td>Gate checks</td><td>7</td><td>36.70</td><td>46.20</td><td>3.18</td><td>2.79</td></tr>
+<tr><td>All matched endpoints</td><td>151</td><td>54.75</td><td>60.79</td><td>17.82</td><td>19.12</td></tr>
+</tbody></table>
+<p>With <code>lhd synth clock-fallback --plan-first --feedback --rcx</code>,
+the early bank selected <code>short_feedback</code> with 107.76 ps setup
+and 15.00 ps hold. A 20 ps reserve rejected that candidate and selected
+<code>short</code> with 97.30 ps setup and 139.49 ps hold. At 2,000 ps
+no trial qualified and the prior selection survived. A 10 ps tighter clock
+changed the reported timing. Restoring the SDC reproduced the DEF,
+audit and SPEF. On the late pair, bypassing only the second optional
+control improved setup from 440.60 to 1,791.63 ps and hold from 64.74 to
+89.15 ps at the same area. Wire grew from 1,276 to 1,434 µm. Both
+selected designs passed full sequential proof and independent route
+verification with zero setup and hold TNS.</p>
+<p>On the <a href="#unnamed-state">repeated register</a>, the original
+timer, planning-only RCX and detailed RCX each passed ten routes and
+twenty repeats. All six deliberately broken holds were refuted.
+With detailed RCX, keeping both gates suppressed 480 of 1,024 edges
+and reduced the switched-load estimate from 251.17–254.85 to
+167.49–168.07 fF/cycle. Each export rebuilds the physical stages.
+Reusing just the old placement seed changed the delivered metal on a
+repeat. Rebuilding from the same inputs reproduced all ten routed
+DEFs, SPEFs and audits twice. See <code>repros/2c-cgate/rcx/README.md</code>.
+These are small bank results. Accuracy on larger designs and at other
+corners remains open.</p>
+<p>After the additional pull through <code>7025b6c3a</code>, all 90 rows
+reproduced with the SPEF checkpoint fix and the corrected fanout audit.
+A latch proof worker had stalled on a C++ initialization lock inherited
+at fork. With <a href="../../core/debug_env.hpp">atomic publication of
+debug settings</a>, the latch test passed five fresh runs and took 2.0 s
+in the suite. <code>bazel test -c opt --config=all //...</code> passed
+all 4,572 tests, with 4,414 executed and 158 cached. The final log is
+<code>repros/2c-cgate/all97.log</code> and the matching sweep is in
+<code>repros/2c-cgate/rcx/qualified/</code>.</p>
 
 <h3 id="unnamed-state">A, F and G — One unnamed register called twice</h3>
 <p>The <a href="../../lhd/tests/clock_unnamed_graph.cpp">graph fixture</a>

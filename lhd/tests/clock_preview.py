@@ -99,6 +99,40 @@ for repeat in range(2):
     else:
         assert ids == cold
 
+# Compare both scoring paths on the same bank. RCX must reach the search,
+# the forecast and the delivered route. Re-extraction cannot silently start
+# the next placement from the previous candidate's final coordinates.
+nominal = plans["keep"]
+original = read(folder / "preview_keep/pcrs_clock.json")["useful_skew"]
+for run_number, incremental in enumerate(("true", "true", "false")):
+    estimates, routes, extracted = run(
+        root / "rcx", "short_feedback", "--feedback", "--rcx", "--set", "synth.clock.tree.incremental_trials=" + incremental
+    )
+    assert estimates["keep"]["frame_sha256"] == nominal["frame_sha256"]
+    assert estimates["keep"]["setup_ps"] != nominal["setup_ps"]
+    search = read(extracted / "preview_keep/pcrs_clock.json")["useful_skew"]
+    assert search["placement_rcx"] and not search["rcx_fallback_nets_total"]
+    assert search["unbalanced_setup_ps"] != original["unbalanced_setup_ps"]
+    assert bool(search["journal_trials"]) == (incremental == "true")
+    assert all(t["clock_rc"].startswith("rcx:placement_flute:") for t in estimates.values())
+    assert routes["keep"]["reject"] == ["setup"]
+    assert routes["short_feedback"]["hold_ps"] >= 10 and not routes["short_feedback"]["reject"]
+    signatures = {}
+    for name, trial in routes.items():
+        assert not trial["physical_hit"]
+        rc = read(extracted / name / "timing.json")["designs"][0]["parasitics"]
+        assert rc["model"] == "detailed_route_rcx" and not rc["approximate"]
+        assert rc["identity"] == trial["rcx_identity"]
+        spef = (extracted / name / "routed.spef").read_bytes()
+        assert spef.count(b"*D_NET ") == rc["nets"] > 0
+        assert hashlib.sha256(spef).hexdigest() == trial["sha256"]["routed.spef"]
+        signatures[name] = [trial["sha256"][path] for path in ("route/routed.def", "route/clock_audit.json", "routed.spef")]
+    hashes = {k: (v["audit_sha256"], v["clock_rc"]) for k, v in estimates.items()}
+    if not run_number:
+        reference = signatures, hashes
+    else:
+        assert (signatures, hashes) == reference
+
 # Failure must leave the prior generation intact, even when every preview completed.
 plans, trials, _ = run(root, None, "--hold-ps", "2000")
 assert all("hold" in t["reject"] for t in trials.values())

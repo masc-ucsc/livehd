@@ -79,7 +79,8 @@ const Wire_rc& dominant_clock_rc(const Net_wire_rc&, const physical::Floorplan&)
 physical::Parasitics estimate_floorplan_rc(const physical::Floorplan&, const physical::Technology&, const Net_wire_rc&);
 // Optional per-driver calibration for the native leaf and trunk wires in a placement trial.
 physical::Parasitics estimate_floorplan_rc(const physical::Floorplan&, const physical::Technology&, const Net_wire_rc&,
-                                           const std::map<std::string, Wire_rc>& driver_rc, std::optional<std::span<const size_t>> subset = {});
+                                           const std::map<std::string, Wire_rc>& driver_rc, std::optional<std::span<const size_t>> subset = {},
+                                           physical::Pin_locations* pin_locations = nullptr);
 // One net's driver-aware Steiner RC from pin labels and positions in DBU.
 // The driver label must occur in pins, in any position. Pathological large
 // nets exceeding the driver-aware work bound use spatial FLUTE groups and an

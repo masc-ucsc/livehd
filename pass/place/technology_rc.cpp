@@ -840,7 +840,8 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
 }
 
 physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const physical::Technology& tech, const Net_wire_rc& wire,
-                                           const std::map<std::string, Wire_rc>& driver_rc, std::optional<std::span<const size_t>> subset) {
+                                           const std::map<std::string, Wire_rc>& driver_rc, std::optional<std::span<const size_t>> subset,
+                                           physical::Pin_locations* pin_locations) {
   const Floorplan_pins locations(fp, tech);
   physical::Parasitics result;
   result.identity = wire.signal.source;
@@ -860,6 +861,9 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
       const auto [x, y, output] = *pose;
       const auto label = physical::connection_label(conn);
       pins.emplace_back(label, std::pair{x, y});
+      if (pin_locations) {
+        pin_locations->emplace(label, std::pair{x, y});
+      }
       if (output) {
         if (!driver.empty()) {
           throw std::invalid_argument("multiple physical drivers on " + net.name);

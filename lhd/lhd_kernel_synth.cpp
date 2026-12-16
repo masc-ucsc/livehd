@@ -2387,6 +2387,7 @@ livehd::placement::Options placement_options(const Options& opts) {
       throw Lhd_error{"usage", "invalid PCRS skew bounds", "period fraction must be in [0,1] and hold margin must be nonnegative"};
     }
     out.clock_incremental_trials = truthy(synth_set(opts, "clock.tree.incremental_trials", "true"));
+    out.clock_rcx = truthy(synth_set(opts, "clock.tree.rcx", "false"));
     {
       // true: balance, accepted by timing where it can be checked and kept where it cannot; verified: only by timing.
       const auto balance = synth_set(opts, "clock.tree.balance", "true");
@@ -2719,8 +2720,9 @@ livehd::placement::Options placement_options(const Options& opts) {
   }
 
   if (const auto path = synth_set(opts, "route.timing_coupling", "");
-      !path.empty() && (!out.clock_rc_layers().empty() || truthy(synth_set(opts, "route", "false")) || !synth_set(opts, "place.rcx", "").empty()
-                        || !synth_set(opts, "gr.rcx", "").empty() || !synth_set(opts, "rcx", "").empty())) {
+      !path.empty()
+      && (out.clock_rcx || !out.clock_rc_layers().empty() || truthy(synth_set(opts, "route", "false")) || !synth_set(opts, "place.rcx", "").empty()
+          || !synth_set(opts, "gr.rcx", "").empty() || !synth_set(opts, "rcx", "").empty())) {
     try {
       out.clock_coupling = std::make_shared<livehd::placement::Wire_coupling>(livehd::placement::read_wire_coupling(path));
     } catch (const std::exception& e) {
@@ -4790,6 +4792,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto dr_rcx = synth_set(opts, "dr.rcx", "");
   const bool physical_rcx = !place_rcx.empty() || !gr_rcx.empty() || !dr_rcx.empty();
   const bool rcx_timing = run_sta && (physical_rcx || !synth_rcx.empty());
+  place_options.clock_rcx |= rcx_timing;
   if (!synth_rcx.empty() && !mapped_output) {
     throw Lhd_error{"usage", "synth.rcx requires mapped cells", "select a technology mapper"};
   }
@@ -8632,8 +8635,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         fs::remove(clock_sdc_path);
       }
       // A prior provisional placement can perturb the next forecast even
-      // on identical inputs. Rebuild it and isolate each final placement.
-      if (!planning && user_workdir && opts.incremental && !gui_session) {
+      // on identical inputs. Timed SPEF export also rebuilds the route. Reusing only
+      // the previous placement as its seed can change the delivered metal on a repeat.
+      if (!planning && !rcx_timing && user_workdir && opts.incremental && !gui_session) {
         place_options.cache_dir = opts.workdir + "/place_cache";
         if (clock_plan) {
           place_options.cache_dir += "/" + plan_key;
@@ -10842,8 +10846,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           res.qor_json
               = std::format(R"({{"schema_version":1,"kind":"clock_preview","top":"{}","copies":{{{}}},"bsyn":{},)"
-                            R"("clock_audit":{},"setup_summary":{},"clock_feedback":{}}})",
-                            json_escape_min(top), copies, backsynth_report, livehd::timing::fast::clock_audit_json(*timer, feedback),
+                            R"("clock_rc":"{}","clock_audit":{},"setup_summary":{},"clock_feedback":{}}})",
+                            json_escape_min(top), copies, backsynth_report, json_escape_min(clock_estimate.parasitics->identity),
+                            livehd::timing::fast::clock_audit_json(*timer, feedback),
                             livehd::timing::fast::setup_summary_json(*timer->engine(), *timer->bound(), true), prediction.empty() ? "null" : prediction);
           if (clock_trial) {
             res.qor_json.pop_back();
@@ -11868,16 +11873,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         place_options.legroute_options.keep_layer_capacity = true;
         export_rcx(place_rcx, [&] {
           const auto& tech = place_options.technology().lef;
-          early.wire
-              = livehd::placement::technology_wire_rc(tech, place_options.liberty, place_options.tech_rc_file, place_options.resistance_ohm_um,
-                                                      place_options.capacitance_ff_um, place_options.rc_pessimism, place_options.technology().cells.contents);
-          early.cap_scale = std::sqrt(place_options.rc_pessimism);
-          if (place_options.capacitance_ff_um < 0) {
-            early.layers = livehd::placement::technology_route_rc(tech, place_options.liberty, place_options.tech_rc_file);
-          }
-          if (place_options.clock_coupling) {
-            static_cast<livehd::placement::Wire_coupling&>(early.layers) = *place_options.clock_coupling;
-          }
+          early = place_options.placement_rcx(livehd::placement::technology_wire_rc(tech, place_options.liberty, place_options.tech_rc_file,
+                                                                                    place_options.resistance_ohm_um, place_options.capacitance_ff_um,
+                                                                                    place_options.rc_pessimism, place_options.technology().cells.contents));
           livehd::placement::Layer_capacity_grid grid;
           try {
             grid = livehd::placement::placement_capacity(tech, placed.floorplan, place_options.legroute_options);

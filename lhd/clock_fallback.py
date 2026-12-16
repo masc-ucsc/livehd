@@ -801,7 +801,7 @@ def check_propagation(design, audit):
     require(not reported, "unaudited timing endpoints")
 
 
-def audit_bank(folder, qor, trial, allow_copies=False):
+def audit_bank(folder, qor, trial, allow_copies=False, rcx=False):
     """Match a single D per CLK. Never compare extrema of different endpoint sets."""
     route = folder / "route"
     place = qor["place"]
@@ -823,12 +823,21 @@ def audit_bank(folder, qor, trial, allow_copies=False):
     setup = trial["setup_ps"]
     require(math.isclose(setup, finite(rc["wns_ps"]), rel_tol=1e-12), "inconsistent routed setup")
     (design,) = read(folder / "timing.json")["designs"]
+    parasitics = design["parasitics"]
+    if rcx:
+        require(
+            parasitics["model"] == "detailed_route_rcx"
+            and re.fullmatch(r"rcx:detailed_route_rcx:[0-9a-f]{16}", parasitics["identity"]),
+            "missing detailed route RCX",
+        )
+        trial["rcx_identity"] = parasitics["identity"]
+    else:
+        require(parasitics["identity"].endswith(":routed"), "incomplete final timing")
     require(
         design["module"] == qor["top"]
         and design["constraints_complete"]
         and design["timing_cells_complete"]
-        and not design["parasitics"]["approximate"]
-        and design["parasitics"]["identity"].endswith(":routed")
+        and not parasitics["approximate"]
         and not design["unsupported"]
         and not design["opaque_logic_nodes"],
         "incomplete final timing",
@@ -1103,6 +1112,7 @@ class Search:
     def __init__(self, binary, args, root):
         self.binary = binary
         self.args = args
+        self.rcx = getattr(args, "rcx", False)
         self.root = root
         self.run = Path(tempfile.mkdtemp(prefix="run-", dir=root))
         self.report = {
@@ -1173,6 +1183,8 @@ class Search:
             "synth.backsynth.work",
             "synth.backsynth.max_area",
             "synth.clock.tree.after_gr",
+            "synth.clock.tree.rcx",
+            "synth.clock.tree.incremental_trials",
             "synth.clock.tree.gated_leaves",
             "synth.clock.tree.gate_copies",
             "synth.clock.tree.skew_period_fraction",
@@ -1196,6 +1208,10 @@ class Search:
             else:
                 require(key in allowed, f"unsupported clock-fallback setting {key}")
                 self.settings[key] = value
+        if self.rcx:
+            require(self.settings.get("synth.clock.tree.rcx", "true") == "true", "--rcx requires placement RCX")
+            self.settings["synth.clock.tree.rcx"] = "true"
+            self.report["rcx"] = True
         for key in ("synth.liberty", "synth.sdc", "synth.lef"):
             require(key in self.settings, f"missing --set {key}")
             self.settings[key] = ",".join(self.snapshot(file) for file in self.settings[key].split(","))
@@ -1409,6 +1425,9 @@ class Search:
 
     def read_clock_plan(self, folder, trial):
         tree = read(folder / "pcrs_clock.json")
+        if self.rcx:
+            search = tree["useful_skew"]
+            require(search["placement_rcx"] and not search["rcx_fallback_nets_total"], "incomplete PCRS RCX")
         trial["donor_groups"] = max((p["donor_groups"] for p in tree["gate_partition_trials"]), default=0)
         if self.hold_margin is not None:
             margin = finite(tree["useful_skew"]["hold_margin_ps"])
@@ -1484,6 +1503,9 @@ class Search:
                 shutil.copy2(work.parent / "pcrs_clock_structure.json", folder)
                 shutil.copy2(work / "pcrs_clock.json", folder)
                 self.read_clock_plan(folder, trial)
+                if self.rcx:
+                    trial["clock_rc"] = result["qor"]["clock_rc"]
+                    require(trial["clock_rc"].startswith("rcx:placement_flute:"), "missing clock preview RCX")
                 arrivals = preview_bank(result["qor"], trial, read(folder / "pcrs_clock_structure.json"))
                 self.check_corners(trial)
                 shutil.copy2(work / "preview.def", folder)
@@ -1497,6 +1519,8 @@ class Search:
                 trial["risks"], trial["reject"] = trial["reject"], []
                 self.plans[label] = (mode, late, leaf, extra_copies, reprice)
                 return trial
+            if self.rcx:
+                settings["synth.dr.rcx"] = "routed.spef"
             result = self.call(
                 folder, "synth", "synth", *self.rtl, "--top", self.args.top, *flags(settings), "--stats", "--emit-dir", "lg:net"
             )
@@ -1547,7 +1571,9 @@ class Search:
                 for name in ("route/routed.def", "route/clock_audit.json", "timing.json", "pcrs_clock.json", "pcrs_clock_structure.json")
             }
             self.read_clock_plan(folder, trial)
-            arrivals = audit_bank(folder, result["qor"], trial, allow_copies=True)
+            if self.rcx:
+                timed_files["routed.spef"] = digest(folder / "routed.spef")
+            arrivals = audit_bank(folder, result["qor"], trial, allow_copies=True, rcx=self.rcx)
             self.check_corners(trial)
             if self.fixed:
                 require(trial["clock_drivers"].keys() == self.fixed, "changed fixed flop membership")
@@ -1746,6 +1772,7 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--top", required=True)
+    parser.add_argument("--rcx", action="store_true", help="use placement RCX for clock plans and extract a routed SPEF per candidate")
     parser.add_argument("--feedback", action="store_true", help="also try BSYN with a pre-route PCRS clock plan")
     parser.add_argument("--pass-limit", type=int, help="cap BSYN and placement passes across previews, feedback pilots and routes")
     parser.add_argument(

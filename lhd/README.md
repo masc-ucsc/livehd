@@ -175,6 +175,19 @@ reserve during BSYN. Final timing uses the rebuilt physical clock network.
 The standalone setting runs a single candidate. Use `clock-fallback` to
 compare it with other implementations and require proof before selection.
 
+Use `--rcx` on `lhd synth clock-fallback` to estimate signal loads from
+placement track demand in PCRS and BSYN, then extract coupling from the
+delivered metal for every routed candidate. The trial directory includes
+`routed.spef` and the selection report records the routed RC identity.
+The search requires complete extraction, full sequential proof and a
+verified route with the same setup, hold and pulse checks as usual.
+Each run rebuilds placement and routing to regenerate the SPEF. Earlier
+compilation and proof results remain eligible for reuse.
+
+To compare planning alone with the usual routed timer, use
+`--set synth.clock.tree.rcx=true`. This keeps physical result reuse
+available. See the [PCRS timing model](../pass/place/pcrs/README.md#clock-trial-timing).
+
 Use `lhd synth clock-fallback ... --plan-first` to rank alternatives on
 provisional PCRS trees. This mode sets `synth.backsynth.replay=off` and
 rejects other replay policies. It considers optional bypass even when a

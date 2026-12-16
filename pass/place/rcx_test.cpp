@@ -238,9 +238,26 @@ TEST(Rcx, AdjacentMetalPartialOverlap) {
   write_spef(spef, "test", result);
   EXPECT_NE(spef.str().find("*D_NET *1 4\n*CONN\n*P a I"), std::string::npos);
   EXPECT_NE(spef.str().find("*D_NET *3 2\n"), std::string::npos);
+  const auto check_estimated = [&](Snapshot partial) {
+    auto copy = rc;
+    partial.apply(copy, ph::Parasitics::Stage::detailed_route);
+    EXPECT_TRUE(copy.approximate);
+  };
+  auto partial = result;
+  partial.fallback["unrouted"] = 1;
+  check_estimated(partial);
+  partial = result;
+  partial.nets.back() = partial.nets.front();
+  check_estimated(partial);
+  partial.nets.pop_back();
+  check_estimated(partial);
+  partial = result;
+  partial.nets.back().parallel.push_back({0, 1, 5});
+  check_estimated(partial);
   result.apply(rc, ph::Parasitics::Stage::detailed_route);
   const auto replay = ph::deserialize_parasitics_exact(ph::serialize_parasitics(rc));
   EXPECT_EQ(replay.stage, ph::Parasitics::Stage::detailed_route);
+  EXPECT_FALSE(replay.approximate);
   EXPECT_EQ(placement::late::analyze_rc_tree(replay.nets[0], 0).total_cap_ff[0], 4);
   EXPECT_EQ(placement::late::analyze_rc_tree(replay.nets[2], 0).total_cap_ff[0], 2);
 }

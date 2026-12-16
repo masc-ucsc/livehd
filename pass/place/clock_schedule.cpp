@@ -528,7 +528,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
                                             std::unique_ptr<timing::fast::Physical_ranker> ranker,
                                             const std::function<Clock_trial_layout(const Clock_schedule&)>& build,
                                             const std::function<void(Clock_trial_layout&)>& resolve_sdc, Clock_gate_search* gates, bool incremental,
-                                            const Reset_follow* reset_follow) {
+                                            const Reset_follow* reset_follow, const Clock_rc_estimator& estimate) {
   // Keep the previous graph alive through the next bind. The ranker caches the
   // graph address and epoch, and a fresh library can reuse both.
   std::unique_ptr<hhds::GraphLibrary> library;
@@ -537,6 +537,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   timer->propagate_clocks();
   Clock_schedule_result out{initial};
   std::optional<physical::Floorplan> bound_floorplan;
+  std::shared_ptr<const physical::Parasitics> bound_rc;
   std::map<std::string, Wire_rc> bound_branch_rc;
   Clock_pin_binding pin_binding;
   const auto read_measurement = [&](const Clock_trial_layout& layout, bool rank_paths) {
@@ -578,15 +579,31 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           for (auto i : resize) {
             edits.resize(fp.components[i].name.str(), fp.components[i].macro.str());
           }
-          std::vector<size_t> touched_nets;
-          for (size_t i = 0; i < fp.nets.size(); ++i) {
-            if (std::ranges::any_of(fp.nets[i].connections, [&](const auto& pin) { return changed.contains(pin.instance); })) {
-              touched_nets.push_back(i);
+          if (estimate) {
+            // Coupling changes neighboring loads even on nets with no moved pins.
+            // Reprice the complete layout and journal all changes against the last full bind.
+            if (!changed.empty()) {
+              const auto rc = estimate(fp, layout.branch_rc);
+              if (rc.nets.size() != bound_rc->nets.size()) {
+                throw std::invalid_argument("changed PCRS RCX net set");
+              }
+              for (size_t i = 0; i < rc.nets.size(); ++i) {
+                if (rc.nets[i] != bound_rc->nets[i]) {
+                  edits.set_net(rc.nets[i]);
+                }
+              }
             }
-          }
-          const auto rc = estimate_floorplan_rc(fp, tech, wires, layout.branch_rc, std::span<const size_t>(touched_nets));
-          for (const auto& net : rc.nets) {
-            edits.set_net(net);
+          } else {
+            std::vector<size_t> touched_nets;
+            for (size_t i = 0; i < fp.nets.size(); ++i) {
+              if (std::ranges::any_of(fp.nets[i].connections, [&](const auto& pin) { return changed.contains(pin.instance); })) {
+                touched_nets.push_back(i);
+              }
+            }
+            const auto rc = estimate_floorplan_rc(fp, tech, wires, layout.branch_rc, std::span<const size_t>(touched_nets));
+            for (const auto& net : rc.nets) {
+              edits.set_net(net);
+            }
           }
           timer->evaluate_edits();
           auto result = read_measurement(layout, rank_paths);
@@ -605,13 +622,18 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     }
     auto lib = std::make_unique<hhds::GraphLibrary>();
     auto g = physical::mapped_graph(*lib, fp, tech, nullptr, true);
-    auto rc = std::make_shared<physical::Parasitics>(estimate_floorplan_rc(fp, tech, wires, layout.branch_rc));
+    auto rc = std::make_shared<physical::Parasitics>(estimate ? estimate(fp, layout.branch_rc) : estimate_floorplan_rc(fp, tech, wires, layout.branch_rc));
     (void)timer->evaluate(g, rc, {});
     pin_binding.bind(*timer->bound()->netlist);
     graph = std::move(g);
     library = std::move(lib);
-    bound_floorplan = fp;
-    bound_branch_rc = layout.branch_rc;
+    if (incremental) {
+      bound_floorplan = fp;
+      bound_branch_rc = layout.branch_rc;
+      if (estimate) {
+        bound_rc = std::move(rc);
+      }
+    }
     ++out.full_evaluations;
     return read_measurement(layout, rank_paths);
   };

@@ -2,6 +2,7 @@
 #include "placement_technology.hpp"
 
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <set>
 #include <stdexcept>
@@ -9,6 +10,7 @@
 #include "hash_util.hpp"
 #include "pass/liberty/timing_model.hpp"
 #include "place.hpp"
+#include "rcx.hpp"
 
 namespace livehd::placement {
 Technology::Technology(const std::vector<std::string>& paths, const std::string& lib, const std::array<std::string, 2>& ties)
@@ -104,6 +106,19 @@ void Technology::check_clock_sinks(const std::map<std::string, std::string>& ins
       }
     }
   }
+}
+
+rcx::Early_rc Options::placement_rcx(const Wire_rc& signal) const {
+  rcx::Early_rc model;
+  model.wire = signal;
+  model.cap_scale = std::sqrt(rc_pessimism);
+  if (capacitance_ff_um < 0) {
+    model.layers = technology_route_rc(technology().lef, liberty, tech_rc_file);
+  }
+  if (clock_coupling) {
+    static_cast<Wire_coupling&>(model.layers) = *clock_coupling;
+  }
+  return model;
 }
 
 const Technology& Options::technology() const {

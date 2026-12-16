@@ -187,10 +187,11 @@ struct Clock_schedule_result {
   unsigned timed = 0, infeasible = 0, accepted = 0;
   unsigned journal_trials = 0, full_evaluations = 0;
 };
+using Clock_rc_estimator = std::function<physical::Parasitics(const physical::Floorplan&, const std::map<std::string, Wire_rc>&)>;
 Clock_schedule_result choose_clock_schedule(const Clock_schedule&, unsigned rounds, double period_fraction, double hold_margin_ps,
                                             const Hold_repair_options& hold_repair, const physical::Technology&, const Net_wire_rc&,
                                             std::unique_ptr<timing::fast::Physical_ranker>,
                                             const std::function<Clock_trial_layout(const Clock_schedule&)>& build,
                                             const std::function<void(Clock_trial_layout&)>& resolve_sdc, Clock_gate_search* gates = nullptr,
-                                            bool incremental = true, const Reset_follow* reset_follow = nullptr);
+                                            bool incremental = true, const Reset_follow* reset_follow = nullptr, const Clock_rc_estimator& estimate = {});
 }  // namespace livehd::placement

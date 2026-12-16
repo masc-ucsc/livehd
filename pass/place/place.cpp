@@ -628,7 +628,10 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     if (o.clock_max_slew_ps > 0) {  // absent at the default, so existing identities stay valid
       h = hash_text(std::format("clock-max-slew:{}", o.clock_max_slew_ps), h);
     }
-    if (o.uses_clock_coupling()) {
+    if (o.clock_rcx) {
+      h = hash_text("clock-placement-rcx-v1", h);
+    }
+    if (o.uses_clock_coupling() || (o.clock_rcx && o.clock_coupling)) {
       for (const auto& [name, cap] : o.clock_coupling->coupling_ff_um) {
         h = hash_text(std::format("clock-coupling:{}:{}:{}", name, cap.first, cap.second), h);
       }

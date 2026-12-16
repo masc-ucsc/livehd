@@ -37,6 +37,28 @@ removed gate's timing obligations at the survivor, and rejects a new setup or ho
 Supply a JSON object mapping physical clock-net names to activity fractions in [0, 1] with `synth.clock.tree.gate_activity=FILE`. With activity, PCRS ranks survivors by the normalized gain in area, switched clock capacitance and gating-check slack. Unspecified gated nets use activity 0.5 and ungated nets use 1. Without measured activity, PCRS still checks the cost and breaks ties in favour of saved area. Clock-arrival limits are measured from the original tree across all merges.
 `pcrs_clock.json` records the baseline, each survivor, saved area, timing and decision.
 
+### Clock trial timing
+
+`synth.clock.tree.rcx=true` uses [placement RCX](../README.md) to evaluate
+clock schedules and gated leaf edits and to predict BSYN control loads.
+Timed SPEF exports also enable this model. The default without an export
+is false. The model reuses the parent frame’s track capacities and prices
+signal wires from each trial’s pin positions and nearby parallel demand.
+Clock nets keep their calibrated branch and nondefault routing rules.
+For a move or resize, incremental timing compares the new RC trees of
+all nets to the last full evaluation and updates every changed load.
+Changing connectivity always rebuilds the timing graph.
+
+In `pcrs_clock.json`, `useful_skew.placement_rcx` reports whether a grid
+was available. `rcx_fallback_nets_total` counts signal nets that kept
+nominal capacitance because their Steiner geometry could not be recovered,
+summed over trial extractions. The preview reports the RC identity in
+`clock_rc`. Final acceptance uses the delivered route. The
+[`clock-fallback --rcx` search](../../../lhd/README.md) rejects incomplete
+extraction and saves a separate detailed SPEF for each routed trial.
+
+### Gated leaves
+
 With `synth.clock.tree.gated_leaves=N`, placement prediction and PCRS both partition
 private flop loads with the characterized CK-to-GCLK drive of the existing
 integrated gate. The default budget is zero. Enable physical clock synthesis and

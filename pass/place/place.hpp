@@ -45,6 +45,9 @@
 #include "steiner_topology.hpp"
 #include "terminal_legalize.hpp"
 
+namespace livehd::rcx {
+struct Early_rc;
+}
 namespace livehd::placement {
 namespace timeclosure {
 struct Gp_timing_settings;
@@ -64,6 +67,7 @@ inline constexpr double max_net_weight = 100;  // physical net weight ceiling sh
 inline constexpr double default_timing_margin = 0.2;
 struct Technology;
 struct Wire_coupling;
+struct Wire_rc;
 struct Chunk_predictor;
 struct Growth_budget;
 struct Result;
@@ -194,6 +198,7 @@ struct Options {
   mutable std::shared_ptr<const Technology> technology_cache;
   mutable std::shared_ptr<const detail::Resize_library> resize_library_cache;
   const Technology& technology() const;
+  rcx::Early_rc placement_rcx(const Wire_rc& signal) const;
 
   // Experimental native fixed-footprint checkpoint binding; absent preserves
   // the existing flow. Requires the native per-pin timing dependency API.
@@ -519,6 +524,7 @@ struct Options {
   uint8_t clock_balance_bounds = 0;
   bool clock_split_scheduled_leaves = false;  // Initial tree for a balanced manual schedule.
   bool clock_incremental_trials = true;
+  bool clock_rcx = false;                                                                   // placement RCX for timed PCRS trials and the BSYN clock forecast
   std::map<std::string, std::pair<std::optional<double>, double>> clock_arrival_targets{};  // insertion override and wanted arrival, ps
   unsigned clock_source_fanout = 8;                                                         // clock_max also bounds retained pins plus the root buffer
   unsigned clock_leaf_fanout = 8;
