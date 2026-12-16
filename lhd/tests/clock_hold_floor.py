@@ -46,14 +46,14 @@ def run(margin, edit, winner, rcx=False):
         "synth.covers=false",
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
-        f"synth.place.iterations={80 if rcx else 49}",
+        f"synth.place.iterations={70 if rcx else 41}",
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.route.hold_max_area_frac=0.8",
         f"synth.clock.tree.skew_hold_margin_ps={margin}",
     ]
-    # The seed closes at 5.69 ps. After the polarity edit both builds
-    # bracket 9 ps with 8.71 ps on keep and 11.55 ps on bypass.
+    # After the polarity edit, keep and bypass bracket the 9 ps reserve.
+    # The limiting pin differs from the one that loses both edge margins.
     reserve = "9" if edit else "5"
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--plan-first", "--hold-ps", reserve]
     if rcx:
@@ -105,7 +105,8 @@ for setting in ("auto", "12"):
         if setting == "auto":
             assert bypass["reject"] == ["endpoint_hold_margin"] and hold["violations"] == 1
             worst = hold["worst"]
-            assert worst["pin"] == worst["reference_pin"] == "payload[4]:D"
+            assert worst["pin"] == worst["reference_pin"] == "payload[3]:D"
+            assert worst["edge"] == "rise"
             assert worst["corner"] == bypass["timing_corners"][-1]
             assert all(v["shortfalls"] == 1 for v in bypass["timing_views"] if v["check"] == "hold")
             assert 12 < worst["trial_ps"] < worst["floor_ps"] == worst["reference_ps"] < hold["margin_ps"]

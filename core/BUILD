@@ -299,6 +299,7 @@ cc_test(
         "tests/util_smoke.cpp",
         "tests/worker_pool_test.cpp",
     ],
+    tags = ["cpu:8"],  # bench measures eight busy worker threads concurrently
     deps = [
         ":core",
         ":file_name",
