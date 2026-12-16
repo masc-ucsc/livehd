@@ -1360,6 +1360,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     mapping.collect_products = d.collect_products && d.auto_multiplier;
     mapping.seed_regions = d.region_opts;
     mapping.cone_plan = var.cone_plan;
+    mapping.preparation = var.preparation;
     mapping.seed_unroll = d.unroll_carry;
     mapping.seed_specialize = d.specialize;
     mapping.seed_boundary_bits = d.boundary_bits;

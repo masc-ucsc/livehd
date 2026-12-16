@@ -1,0 +1,393 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backtrial.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+
+#include "node_util.hpp"
+
+namespace livehd::bsyn {
+namespace {
+constexpr uint32_t none = fast::no_index;
+}
+
+Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& current)
+    : timer_(timer)
+    , b_(timer.timing.bound())
+    , nl_(*b_.netlist)
+    , engine_(timer.timing.engine())
+    , star_(nl_, timer.in.wire)
+    , seed_(seed)
+    , current_(current)
+    , area_(current.area - current.buffer_area) {
+  for (uint32_t g = 0; g < timer.cells.size(); ++g) {
+    type_.push_back(nl_.types().find(timer.cells.gate(g).name));
+  }
+  const void* last = nullptr;
+  std::vector<uint32_t>* list = nullptr;
+  for (uint32_t c = 0; c < nl_.cells(); ++c) {
+    if (b_.cell_node[c].is_invalid()) {
+      continue;
+    }
+    if (const auto* graph = b_.cell_node[c].get_graph(); graph != last) {
+      last = graph;
+      list = &modules_[std::string(graph->get_name())];
+    }
+    list->push_back(c);
+  }
+  timer.each_endpoint([&](uint32_t pin, const std::string& name) {
+    const auto a = seed.endpoints.find(name), d = current.endpoints.find(name);
+    floors_.push_back({pin, a == seed.endpoints.end() ? nullptr : &a->second, d == current.endpoints.end() ? nullptr : &d->second});
+  });
+  start_ = engine_.mark();
+  engine_.replan_edited_trees(true);
+  saved_.push_back({start_, 0, 0, area_});
+}
+
+Trial_session::~Trial_session() {
+  engine_.group_edits(false);
+  engine_.rollback(start_);
+  engine_.replan_edited_trees(false);
+}
+
+size_t Trial_session::mark() {
+  engine_.group_edits(false);
+  const auto at = engine_.mark();
+  saved_.push_back({at, added_.size(), gone_.size(), area_});
+  return at;
+}
+
+void Trial_session::undo(size_t to) {
+  engine_.group_edits(false);
+  engine_.rollback(to);
+  while (saved_.size() > 1 && saved_.back().mark > to) {
+    saved_.pop_back();
+  }
+  const auto& at = saved_.back();
+  added_.resize(at.added);
+  while (gone_.size() > at.gone) {
+    gone_set_.erase(gone_.back());
+    gone_.pop_back();
+  }
+  area_ = at.area;
+}
+
+Trial_session::Result Trial_session::result() { return {engine_.wns(), engine_.tns(), area_ + engine_.virtual_buffer_area()}; }
+
+bool Trial_session::protects(const Result& next) {
+  engine_.settle();
+  constexpr float eps = 0.0001f;
+  Score now{};
+  now.worst = next.worst;
+  now.total = next.total;
+  for (const auto& floor : floors_) {
+    const float setup = engine_.endpoint_setup_slack(floor.pin);
+    for (const auto& [e, score] : {
+             std::pair{   floor.seed,    &seed_},
+             std::pair{floor.current, &current_}
+    }) {
+      if (e && std::isfinite(e->setup) && (!std::isfinite(setup) || setup + eps < setup_floor(*e, *score, now, timer_.options))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+const std::vector<uint32_t>* Trial_session::named(const std::string& module, std::string_view name) {
+  auto [it, fresh] = names_.try_emplace(module);
+  if (fresh) {
+    if (const auto cells = modules_.find(module); cells != modules_.end()) {
+      for (const auto c : cells->second) {
+        it->second[b_.cell_node[c].get_name()].push_back(c);
+      }
+    }
+  }
+  const auto at = it->second.find(name);
+  return at == it->second.end() ? nullptr : &at->second;
+}
+
+uint32_t Trial_session::find(const std::string& module, std::string_view name, uint32_t context) {
+  if (const auto* cells = named(module, name)) {
+    for (const auto c : *cells) {
+      if (b_.cell_context[c] == context) {
+        return c;
+      }
+    }
+  }
+  return none;
+}
+
+void Trial_session::connect(uint32_t driver, std::vector<uint32_t> sinks) {
+  // The order a fresh binding sums the loads in.
+  std::ranges::sort(sinks);
+  const size_t C = nl_.types().corners();
+  std::vector<float> cap(C, 0.f), delay(sinks.size() * C, 0.f);
+  if (timer_.in.wire.active() && !sinks.empty()) {
+    star_.net(nl_, driver, sinks, cap, delay);
+    const auto [load, wire] = timer_.spacing();
+    for (auto& c : cap) {
+      c = static_cast<float>(c * load);
+    }
+    for (auto& d : delay) {
+      d = static_cast<float>(d * wire);
+    }
+  }
+  engine_.set_net(driver, sinks, cap, delay, delay);
+}
+
+bool Trial_session::apply(const Edit& lead, std::span<const Edit> others, unsigned revision) {
+  const auto at = saved_.back().mark;
+  engine_.group_edits(true);
+  bool ok = false;
+  try {
+    ok = place(lead, revision);
+    for (const auto& edit : others) {
+      ok = ok && place(edit, ++revision);
+    }
+    if (ok) {
+      engine_.settle();
+    }
+  } catch (const std::domain_error&) {  // no place in the order for a pin
+    ok = false;
+  }
+  engine_.group_edits(false);
+  if (!ok) {
+    undo(at);
+  }
+  return ok;
+}
+
+bool Trial_session::place(const Edit& edit, unsigned revision) {
+  const auto* roots = named(edit.module, edit.cone.back().name);
+  if (!roots || roots->empty() || edit.cone.empty()) {
+    return false;
+  }
+  const auto occurrences = *roots;
+  // The pin roles of the cone, from one occurrence: they are the same in all.
+  std::vector<Node> nodes;
+  Pin input;
+  for (size_t i = 0; i < edit.cone.size(); ++i) {
+    auto c = none;
+    if (i + 1 == edit.cone.size()) {
+      c = occurrences.front();
+    } else if (edit.cross) {
+      const auto p = nl_.pin(occurrences.front(), edit.cross->input);
+      const auto net = p == none ? none : nl_.net_of(p);
+      c = net == none || nl_.driver_of(net) == none ? none : nl_.cell_of(nl_.driver_of(net));
+      input = b_.cell_node[occurrences.front()].get_sink_pin(edit.cross->input).get_driver_pin();
+    } else {
+      c = find(edit.module, edit.cone[i].name, b_.cell_context[occurrences.front()]);
+    }
+    if (c == none || c >= b_.cell_node.size() || b_.cell_node[c].is_invalid()) {
+      return false;
+    }
+    nodes.push_back(b_.cell_node[c]);
+  }
+  const auto cut = read_cut(nodes, edit.cone, timer_.cells, input);
+  if (!cut || cut->leaves.size() != edit.request.variables) {
+    return false;
+  }
+  return std::ranges::all_of(occurrences, [&](uint32_t root) { return place(edit, *cut, root, revision); });
+}
+
+bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsigned revision) {
+  const auto& cells = timer_.cells;
+  const auto context = b_.cell_context[root];
+  const auto net_driver = [&](uint32_t pin) {
+    const auto net = pin == none ? none : nl_.net_of(pin);
+    return net == none ? none : nl_.driver_of(net);
+  };
+  const auto variables = edit.request.variables;
+  std::vector<uint32_t> cone, outputs;
+  for (size_t i = 0; i < edit.cone.size(); ++i) {
+    auto c = root;
+    if (i + 1 != edit.cone.size()) {
+      if (edit.cross) {
+        const auto d = net_driver(nl_.pin(root, edit.cross->input));
+        c = d == none ? none : nl_.cell_of(d);
+      } else {
+        c = find(edit.module, edit.cone[i].name, context);
+      }
+    }
+    const auto gate = edit.cone[i].gate;
+    if (c == none || removed(c) || gate >= type_.size() || timer_.gate[nl_.type_of(c)] != gate) {
+      return false;
+    }
+    cone.push_back(c);
+    outputs.push_back(nl_.pin(c, cells.cells().type(gate).output));
+  }
+  // The signals the plan reads: the leaves, then the cone gates it may reuse.
+  std::vector<uint32_t> values(variables, none);
+  for (size_t i = 0; i < cone.size(); ++i) {
+    const auto& names = cells.cells().type(edit.cone[i].gate).inputs;
+    for (size_t j = 0; j < names.size(); ++j) {
+      const auto d = net_driver(nl_.pin(cone[i], names[j]));
+      const auto v = cut.inputs[i][j];
+      if (d == none || (v >= variables && d != outputs[v - variables])) {
+        return false;  // an earlier member of this trial changed the cone
+      }
+      if (v < variables) {
+        if (values[v] != none && values[v] != d) {
+          return false;
+        }
+        values[v] = d;
+      }
+    }
+  }
+  if (std::ranges::find(values, none) != values.end()) {
+    return false;
+  }
+  for (size_t i = variables; i < edit.request.available.size(); ++i) {
+    values.push_back(outputs[i - variables]);
+  }
+
+  struct Join {
+    uint32_t driver;
+    std::vector<uint32_t> sinks;
+    uint32_t tree_of = none;  // the net whose driver this one replaces
+  };
+  std::vector<Join> joins;
+  const auto join = [&](uint32_t driver) -> Join& {
+    auto at = std::ranges::find(joins, driver, &Join::driver);
+    if (at == joins.end()) {
+      joins.push_back({driver, {}});
+      return joins.back();
+    }
+    return *at;
+  };
+  const auto add = [&](uint32_t type, unsigned id) {
+    const auto c = engine_.add_cell(type);
+    area_ += nl_.types().type(type).area;
+    added_.push_back({c, context, revision, std::format("bs{}_{}", revision, id)});
+    return c;
+  };
+  const auto readers = [&](uint32_t output) {
+    const auto net = nl_.net_of(output);
+    const auto sinks = net == none ? std::span<const uint32_t>{} : nl_.sinks_of(net);
+    return std::vector<uint32_t>(sinks.begin(), sinks.end());
+  };
+  for (const auto v : values) {
+    join(v);  // existing drivers are connected before the new cells they feed
+  }
+  if (edit.pair) {
+    const auto& pair = *edit.pair;
+    const auto type = nl_.types().find(pair.name);
+    if (type == none || cone.size() < 2) {
+      return false;
+    }
+    const auto c = add(type, 0);
+    for (size_t k = 0; k < pair.inputs.size(); ++k) {
+      const auto p = nl_.pin(c, pair.inputs[k]);
+      if (p == none) {
+        return false;
+      }
+      join(values[edit.binding.inputs[k]]).sinks.push_back(p);
+    }
+    for (unsigned l = 0; l < 2; ++l) {
+      const auto from = outputs[cone.size() - 1 - (l ^ edit.binding.first)];
+      const auto p = nl_.pin(c, pair.lanes[l].output);
+      if (p == none) {
+        return false;
+      }
+      auto& to = join(p);
+      to.sinks = readers(from);
+      to.tree_of = nl_.net_of(from);
+    }
+  } else {
+    std::vector<uint32_t> moved;
+    for (const auto& move : edit.move) {
+      const auto c = find(edit.module, move.instance, context);
+      const auto p = c == none || removed(c) ? none : nl_.pin(c, move.pin);
+      if (p == none || net_driver(p) != outputs.back()) {
+        return false;
+      }
+      moved.push_back(p);
+    }
+    if (moved.empty()) {
+      moved = readers(outputs.back());
+    }
+    // A step a former member of the transaction built on the same nets (see install).
+    const auto shared = [&](const Step& step) {
+      const Added* best = nullptr;
+      if (!edit.share || !edit.group || edit.group > revision || step.inputs.empty()) {
+        return best;
+      }
+      const auto& names = cells.cells().type(step.gate).inputs;
+      for (const auto& a : added_) {
+        if (a.context != context || a.owner >= revision || a.owner + edit.group < revision || nl_.type_of(a.cell) != type_[step.gate] || removed(a.cell)
+            || (best && best->name <= a.name)) {
+          continue;
+        }
+        bool same = true;
+        for (size_t k = 0; same && k < step.inputs.size(); ++k) {
+          same = net_driver(nl_.pin(a.cell, names[k])) == values[step.inputs[k]];
+        }
+        const auto net = nl_.net_of(nl_.pin(a.cell, cells.cells().type(step.gate).output));
+        if (same && net != none && nl_.sinks_of(net).size() < edit.share) {
+          best = &a;
+        }
+      }
+      return best;
+    };
+    for (unsigned at = 0; at < edit.plan.steps.size(); ++at) {
+      const auto& step = edit.plan.steps[at];
+      if (step.gate >= type_.size() || type_[step.gate] == none) {
+        return false;
+      }
+      const auto& type = cells.cells().type(step.gate);
+      if (at + edit.request.available.size() != edit.plan.output) {
+        if (const auto* built = shared(step)) {
+          values.push_back(nl_.pin(built->cell, type.output));
+          join(values.back());
+          continue;
+        }
+      }
+      const auto c = add(type_[step.gate], at);
+      for (size_t k = 0; k < step.inputs.size(); ++k) {
+        join(values.at(step.inputs[k])).sinks.push_back(nl_.pin(c, type.inputs[k]));
+      }
+      values.push_back(nl_.pin(c, type.output));
+      join(values.back());
+    }
+    auto& to = join(values.at(edit.plan.output));
+    to.sinks.insert(to.sinks.end(), moved.begin(), moved.end());
+    to.tree_of = nl_.net_of(outputs.back());
+  }
+  // Existing drivers first, then the new cells in the order of the plan.
+  for (auto& j : joins) {
+    if (j.sinks.empty()) {
+      continue;
+    }
+    const bool fresh = nl_.net_of(j.driver) == none;
+    auto sinks = readers(j.driver);
+    sinks.insert(sinks.end(), j.sinks.begin(), j.sinks.end());
+    connect(j.driver, std::move(sinks));
+    if (fresh) {
+      engine_.inherit_tree(nl_.net_of(j.driver), j.tree_of != none ? j.tree_of : nl_.net_of(outputs.back()));
+    }
+  }
+  // Release the cone cells that lost their last reader.
+  for (size_t i = cone.size(); i--;) {
+    if ((edit.cross && i == 0 && !edit.cross->writes_source) || !readers(outputs[i]).empty()) {
+      continue;
+    }
+    const auto c = cone[i];
+    for (const auto& name : cells.cells().type(edit.cone[i].gate).inputs) {
+      const auto p = nl_.pin(c, name);
+      const auto d = net_driver(p);
+      if (d == none) {
+        continue;
+      }
+      auto rest = readers(d);
+      std::erase(rest, p);
+      connect(d, std::move(rest));
+    }
+    area_ -= nl_.types().type(nl_.type_of(c)).area;
+    gone_.push_back(c);
+    gone_set_.insert(c);
+  }
+  return true;
+}
+}  // namespace livehd::bsyn

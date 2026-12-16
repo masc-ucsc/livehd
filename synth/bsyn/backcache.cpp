@@ -144,14 +144,21 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
   }
   std::ostringstream os;
   os << identity << '\n';
-  os << std::format("{} {} {} {} {} {}\n", edits.size(), published.constraints, published.coverage, published.path, published.worst, int(published.repaired));
+  // An edit without a canonical support cannot be found again. Leave it out, and with it the later ones that replay
+  // finds bound to its cells: the search can redo them.
+  const auto bindable = [](const Edit& edit) { return edit.support.size() == edit.request.variables && !edit.structure.empty(); };
+  const auto kept = static_cast<size_t>(std::ranges::count_if(edits, bindable));
+  if (!kept) {
+    return;
+  }
+  os << std::format("{} {} {} {} {} {}\n", kept, published.constraints, published.coverage, published.path, published.worst, int(published.repaired));
   for (const auto& edit : edits) {
     const auto& r = edit.request;
-    if (edit.support.size() != r.variables || edit.structure.empty()) {
-      diag::warn("pass.tmap", "backward-cache-binding", "cache")
-          .msg("skipping cache write, missing canonical support for {} transaction {}", edit.module, edit.transaction)
+    if (!bindable(edit)) {
+      diag::info("pass.tmap", "backward-cache-binding", "cache")
+          .msg("not journaled, missing canonical support for {} transaction {}", edit.module, edit.transaction)
           .emit();
-      return;
+      continue;
     }
     os << edit.transaction << ' ' << std::quoted(edit.module) << ' ' << std::quoted(edit.structure) << ' ' << r.variables << ' ' << r.truth << ' '
        << edit.companion << ' ' << edit.upstream << ' ' << edit.group << ' ' << edit.share;
@@ -208,7 +215,7 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
     if (out) {
       fs::rename(tmp, file, ec);
       if (!ec) {
-        stats.stored = static_cast<unsigned>(edits.size());
+        stats.stored = static_cast<unsigned>(kept);
         return;
       }
     }

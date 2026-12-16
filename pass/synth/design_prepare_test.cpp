@@ -74,6 +74,59 @@ TEST(DesignPrepare, CopiesUnlistedCalleesAndOpaquePortsWithoutChangingSources) {
   EXPECT_EQ(prepared->loops.independent, 0U);
   EXPECT_EQ(prepared->loops.carried, 0U);
 }
+TEST(DesignPrepare, MemoReusesAnUnchangedSourceAndGivesPrivateCopies) {
+  hhds::GraphLibrary library;
+  auto opaque = library.create_io("opaque");
+  opaque->add_input("a", 1);
+  opaque->add_output("y", 2);
+  auto io = library.create_io("top");
+  io->add_input("a", 1);
+  io->add_output("y", 2);
+  auto graph = io->create_graph();
+  auto macro = graph_util::create_typed_node(*graph, Ntype_op::Sub);
+  macro.set_subnode(opaque);
+  graph->get_input_pin("a").connect_sink(macro.create_sink_pin(1));
+  macro.create_driver_pin(2).connect_sink(graph->get_output_pin("y"));
+  const std::array sources{graph};
+  Preparation_memo memo;
+  const auto run = [&](bool unroll = true) {
+    auto prepared = memo.prepare(sources, unroll, "test", true, Loop_reassoc::guarded, {});
+    EXPECT_TRUE(prepared);
+    EXPECT_EQ(prepared->roots.size(), 1u);
+    EXPECT_TRUE(prepared->library.find_io("opaque"));
+    EXPECT_EQ(prepared->resolve_graphs.front(), prepared->roots.front());
+    return prepared;
+  };
+  const auto count = [](const hhds::Graph& g) {
+    size_t nodes = 0;
+    for ([[maybe_unused]] const auto node : g.body().nodes()) {
+      ++nodes;
+    }
+    return nodes;
+  };
+  auto first = run();
+  const auto nodes = count(*first->roots[0]);
+  (void)first->roots[0]->create_node();  // a mapping edits its copy
+  auto second = run();
+  EXPECT_EQ(memo.reused(), 1u);
+  EXPECT_NE(second->roots[0], first->roots[0]);
+  EXPECT_EQ(count(*second->roots[0]), nodes);
+  run(false);  // other options
+  EXPECT_EQ(memo.reused(), 1u);
+  run();
+  EXPECT_EQ(memo.reused(), 1u);
+  graph_util::set_color(macro, 7);  // an attribute write leaves the mutation count alone
+  auto colored = run();
+  EXPECT_EQ(memo.reused(), 1u);
+  for (const auto node : colored->roots[0]->body().nodes()) {
+    EXPECT_EQ(graph_util::color_of(node), 7);
+  }
+  (void)graph->create_node();
+  EXPECT_EQ(count(*run()->roots[0]), nodes + 1);
+  EXPECT_EQ(memo.reused(), 1u);
+  run();
+  EXPECT_EQ(memo.reused(), 2u);
+}
 TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy) {
   hhds::GraphLibrary library;
   auto opaque = library.create_io("opaque");

@@ -23,6 +23,7 @@ struct State_options;
 struct Depth_feedback;
 struct Backsynth_seeds;
 struct Cone_plan;
+class Preparation_memo;
 struct Physical_record;  // physical_record.hpp
 
 struct Tmap_options {
@@ -73,6 +74,7 @@ struct Tmap_options {
   // cones and absorbs inverters when area drops (synth.tmap_peephole; pass.usyn and lhd synth turn it on by default).
   bool peephole = false;
   std::shared_ptr<const State_options> seed_state;
+  std::shared_ptr<Preparation_memo> preparation;  // the prepared source of the direct seeds of one command
   // Direct seeds bypass USYN's logical region driver. Carry explicit lowerings
   // to the driver that actually blasts the design, leaving auto choices open.
   Region_opts seed_arithmetic;

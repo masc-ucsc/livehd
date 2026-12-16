@@ -74,4 +74,25 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
                                                 Preparation_budget* budget = nullptr, bool specialize = true,
                                                 Loop_reassoc reassociate_loops = Loop_reassoc::none, const State_options& state = {});
 
+// One command maps the same source several times: generator trials, covers and the published mapping. The preparation
+// proves facts on the flat design and does not depend on the recipe of a cover, so it runs once and each mapping gets a
+// private copy. Not for concurrent use: a worker maps another library and prepares its own.
+class Preparation_memo {
+public:
+  Preparation_memo();
+  ~Preparation_memo();
+  Preparation_memo(const Preparation_memo&) = delete;
+  Preparation_memo& operator=(const Preparation_memo&) = delete;
+  // prepare_design(sources, ...) without a budget. The kept design is reused while the source library, the colors of its
+  // nodes and the options are the same.
+  std::unique_ptr<Prepared_design> prepare(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, std::string_view from_pass,
+                                           bool specialize, Loop_reassoc reassociate_loops, const State_options& state);
+  [[nodiscard]] unsigned reused() const { return reused_; }
+
+private:
+  std::unique_ptr<Prepared_design> kept_;
+  std::string key_;
+  unsigned reused_ = 0;
+};
+
 }  // namespace livehd::synth

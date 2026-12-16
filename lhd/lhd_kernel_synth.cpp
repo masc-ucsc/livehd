@@ -137,6 +137,7 @@
 #include "pass/route/route.hpp"
 #include "pass/semdiff/semdiff.hpp"
 #include "pass/synth/clock_trial.hpp"
+#include "pass/synth/design_prepare.hpp"
 #include "pass/synth/region_qor.hpp"
 #include "pass/synth/sram_macro.hpp"
 #include "pass/timing/physical_rank.hpp"
@@ -6474,6 +6475,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const auto design_inputs = [&](std::string_view what) {
       livehd::timing::fast::Report_inputs in;
       in.library_cache = timing_libraries;
+      in.threads = std::max(1u, livehd::Job_manager::global().ceiling());
       for (const auto path : absl::StrSplit(liberty + "," + resolve_macro_liberty(opts), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
         auto text = livehd::liberty::read_liberty_file(std::string(path));
         if (!text) {
@@ -6546,7 +6548,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (repair_fanout && !result.sized) {
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.fanout");
-        const auto in = design_inputs("design fanout");
+        auto in = design_inputs("design fanout");
+        if (result.worker) {
+          in.threads = 1;  // concurrent covers share the job budget
+        }
         const auto cells = design_cells("design fanout");
         try {
           trees = livehd::tmap::bound_design_fanout(
@@ -6578,6 +6583,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.size");
         auto in = design_inputs("design sizing");
+        if (result.worker) {
+          in.threads = 1;
+        }
         // Only the most critical cells move: those in the window, at most synth.timing.max_cell_percent of them. A
         // clock the design cannot meet puts every cell in violation, and sizing them all spends area off the paths that
         // set the period (crc32 ASAP7 under a 200 ps clock: 61% of the cells were selected).
@@ -6887,6 +6895,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         auto in = trial_inputs(lib);
+        if (initial.worker) {
+          in.threads = 1;
+        }
         return livehd::bsyn::measure_generator(*lib.find_io(top)->get_graph(), in, *cells, limits, regions, reference);
       };
       auto before = measure(base, nullptr, winner);
@@ -6932,6 +6943,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::mutex source_lock;
     std::shared_ptr<hhds::Graph> cover_source;
     std::string baseline_history;
+    // Every mapping below starts from the same colored source: prepare it once. Dropped with the last cover.
+    if (!var.preparation) {
+      var.preparation = std::make_shared<livehd::synth::Preparation_memo>();
+    }
     const auto map_design = [&](const Eprp_var::Eprp_dict& with, const std::string& dir, bool publish, std::string_view cover = {},
                                 Candidate* candidate = nullptr, bool worker = false, std::shared_ptr<const livehd::synth::Cone_plan> cones = {}) {
       Refinement initial;
@@ -6999,6 +7014,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
           measured.graphs = {input.find_io(top)->get_graph()};
+          measured.preparation.reset();
           // The coordinator owns the process-wide log for the entire group.
           // Direct seeds write the mapping report without a provenance archive.
           Mapping_phase phase(res, true, mapper_method);
@@ -7754,6 +7770,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         };
       }
       try {
+        var.preparation.reset();
         auto result = livehd::bsyn::optimize(lib, top, in, *cells, *var.backsynth_seeds, config);
         backsynth_report = std::move(result.report_json);
         auto summary = std::format(
@@ -13462,6 +13479,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     Phase_timer phase(res, "signoff.timing");
     livehd::timing::fast::Report_inputs in;
     in.library_cache = timing_libraries;
+    in.threads = std::max(1u, livehd::Job_manager::global().ceiling());
     if (report_depth) {
       in.report_depth = true;
       in.depth_max = depth_max;

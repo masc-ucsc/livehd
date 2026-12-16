@@ -6,12 +6,14 @@
 #include <charconv>
 #include <cmath>
 #include <format>
+#include <ranges>
 #include <set>
 
 #include "backcache.hpp"
 #include "backcontrol.hpp"
 #include "backcross.hpp"
 #include "backedit.hpp"
+#include "backtrial.hpp"
 #include "diag.hpp"
 #include "graph_library_singleton.hpp"
 #include "node_util.hpp"
@@ -44,6 +46,7 @@ class Scheduler {
   const std::vector<tmap::Paired_cell>& pairs;
   usyn::Budget& work;
   std::optional<float> area_price;
+  bool rank_splits;
   // Incremental scope: the colors the search may edit. Null searches every seeded color.
   const std::set<std::string, std::less<>>* open;
   const fast::Bound_graph& b;
@@ -1028,12 +1031,13 @@ class Scheduler {
 public:
   // `price`: what the worst slack pays for the design growing by its own area, in ps. None: splits are not priced.
   Scheduler(Timer& tm, const synth::Backsynth_seeds& snapshots, const std::vector<tmap::Paired_cell>& masters, usyn::Budget& budget,
-            std::optional<float> price = {}, const std::set<std::string, std::less<>>* scope = nullptr)
+            std::optional<float> price = {}, const std::set<std::string, std::less<>>* scope = nullptr, bool rank = true)
       : timer(tm)
       , seeds(snapshots)
       , pairs(masters)
       , work(budget)
       , area_price(price)
+      , rank_splits(rank)
       , open(scope)
       , b(tm.timing.bound())
       , nl(*b.netlist)
@@ -1263,6 +1267,9 @@ public:
     out.tied.resize(out.sharing.size());
     timer.stats.tie_work += tie.consumed;
     std::stable_sort(out.splits.begin(), out.splits.end(), [](const auto& a, const auto& d) { return a.root.priority < d.root.priority; });
+    if (!rank_splits) {
+      return std::move(out);  // the caller times every proposal
+    }
     // Journal only affected nets, at a fixed design-wide spacing. Rank
     // a bounded pool. A reused definition requires a full hierarchy trial.
     const auto limit = std::min<size_t>(out.splits.size(), area_price ? 64 : 16);
@@ -1437,13 +1444,18 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   const auto admissible = [&](Library& incumbent_graph, const Score& next) {
     const bool same = &incumbent_graph == baseline;
     std::optional<Score> original, previous;
-    if (!options.strict && (next.area > reference.area + 1e-6 || next.area > incumbent.area + 1e-6)) {
-      if (stats.calls + 2 * rebind_calls + (same ? 1 : 2) > options.calls) {
+    // A control differs from the score it stretches only when the wires move.
+    const auto moves = [&](const Score& s) { return timer.geometry || timer.spread(next.area) != timer.spread(s.area); };
+    const bool first_moves = moves(reference), last_moves = !same && moves(incumbent);
+    if (!options.strict && (next.area > reference.area + 1e-6 || next.area > incumbent.area + 1e-6) && (first_moves || last_moves)) {
+      if (stats.calls + 2 * rebind_calls + unsigned(first_moves) + unsigned(last_moves) > options.calls) {
         stats.exhausted = true;
         return false;
       }
-      original = timer.measure(*root(*baseline, top), next.area, Timer::Loads::defer);
-      if (!same) {
+      if (first_moves) {
+        original = timer.measure(*root(*baseline, top), next.area, Timer::Loads::defer);
+      }
+      if (last_moves) {
         previous = timer.measure(*root(incumbent_graph, top), next.area, Timer::Loads::defer);
       }
     }
@@ -1529,26 +1541,38 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
           }
           ++end;
         }
-        const auto apply = [&](size_t stop) -> std::unique_ptr<Library> {
-          auto scratch = std::make_unique<Library>();
-          if (!copy_with_callees(*scratch, *current, top)) {
+        // All records share one private copy. A failed install may have written it: build it again from the members
+        // that did install.
+        const auto fresh = [&] {
+          kept = std::make_unique<Library>();
+          if (!copy_with_callees(*kept, seed, top)) {
             throw std::runtime_error("cannot copy backward replay");
           }
-          for (size_t j = i; j < stop; ++j) {
-            if (!install(*scratch, records[j], cells, records[j].transaction, at->second.get(), source)) {
-              return {};
+          for (const auto& done : installed) {
+            if (!install(*kept, done, cells, done.transaction)) {
+              throw std::runtime_error("backward replay is not repeatable");
             }
           }
-          return scratch;
         };
-        auto scratch = apply(end);
-        if (!scratch && end > i + 1) {
-          // A failed install may have written the scratch graph. Retry this
-          // member alone and let the loop check the others independently.
+        const auto apply = [&](size_t stop) {
+          if (!kept) {
+            fresh();
+          }
+          for (size_t j = i; j < stop; ++j) {
+            if (!install(*kept, records[j], cells, records[j].transaction, at->second.get(), source)) {
+              fresh();
+              return false;
+            }
+          }
+          return true;
+        };
+        bool placed = apply(end);
+        if (!placed && end > i + 1) {
+          // Retry this member alone and let the loop check the others independently.
           end = i + 1;
-          scratch = apply(end);
+          placed = apply(end);
         }
-        if (!scratch) {
+        if (!placed) {
           skip_boundary();
           continue;
         }
@@ -1558,28 +1582,29 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
         i = end - 1;
         revision = records[i].transaction + 1;
-        kept = std::move(scratch);
-        current = kept.get();
       }
       stats.skipped = static_cast<unsigned>(records.size() - installed.size());
-      if (!kept) {
+      if (installed.empty()) {
+        kept.reset();
         return false;
       }
+      current = kept.get();
       // Reserve a fresh rebind (or seed restoration) and publication.
       if (stats.calls + 3 * rebind_calls > options.calls) {
         stats.exhausted = true;
         return false;
       }
-      const auto replay = timer.measure(*root(*kept, top));
+      auto replay = timer.measure(*root(*kept, top));
       // The graph under test is private. The incumbent is the selected seed.
+      const auto calls = stats.calls;
       if (!admissible(seed, replay)) {
         return false;
       }
-      auto rebound = timer.measure(*root(*kept, top));
-      if (rebound != replay) {
+      // A spacing control left the timer on another graph.
+      if (stats.calls != calls && timer.measure(*root(*kept, top)) != replay) {
         return false;
       }
-      incumbent = std::move(rebound);
+      incumbent = std::move(replay);
       return true;
     };
     bool ok = attempt({});
@@ -1694,12 +1719,13 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       && std::isfinite(incumbent.worst) && incumbent.worst < 0
       && stats.calls + 1 + 4 * rebind_calls <= options.calls) {
     constexpr double grown = 0.01;
-    const auto spaced = timer.measure(*root(*current, top), incumbent.area * (1 + grown), Timer::Loads::defer);
+    const double at = timer.spaced();
+    const auto spaced = timer.respace(at * (1 + grown));
     if (std::isfinite(spaced.worst)) {
       area_price = std::max(0.f, incumbent.worst - spaced.worst) / static_cast<float>(grown);
       stats.area_price = *area_price;
     }
-    if (timer.measure(*root(*current, top)) != incumbent) {
+    if (timer.respace(at, Timer::Loads::record) != incumbent) {
       throw std::runtime_error("backward timing changed after the spacing control");
     }
   }
@@ -1709,13 +1735,17 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       break;
     }
     auto round_work = work.slice(usyn::unlimited_work, options.rounds - round);
-    auto batch = Scheduler(timer, seeds, pairs, round_work, area_price, scoped ? &open : nullptr)
+    // Edits are timed in the graph the timer holds, and only where they change it. Measured wires and planned clocks
+    // need a new binding per trial.
+    const bool in_place = !timer.geometry && !inputs.clock_plan && timer.timing.bound().netlist->types().corners() == 1;
+    auto batch = Scheduler(timer, seeds, pairs, round_work, area_price, scoped ? &open : nullptr, !in_place)
                      .run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr);
     work.absorb(round_work);
     // Check the first successful journal against a newly bound hierarchy
     // before relying on its ordering in this revision.
     // A priced rank is already an estimate of the grown design: it orders trials and proves nothing.
-    if (auto check = std::ranges::find_if(batch.splits, [](const auto& split) { return split.rank.has_value(); }); !area_price && check != batch.splits.end()) {
+    if (auto check = std::ranges::find_if(batch.splits, [](const auto& split) { return split.rank.has_value(); });
+        !in_place && !area_price && check != batch.splits.end()) {
       Library fresh;
       if (copy_with_callees(fresh, *current, top) && install(fresh, check->root, cells, revision)) {
         const auto score = timer.measure(*root(fresh, top), incumbent.area, Timer::Loads::defer);
@@ -1801,12 +1831,196 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       chosen.insert(chosen.end(), others.begin(), others.end());
       return result;
     };
+    // The proposals in the order of the request lists. Time each one alone, then add them up by what they leave, in
+    // one netlist: the windows of one color rarely touch those of another, and a round can take all of them.
+    struct Candidate {
+      const Edit* lead;
+      std::span<const Edit> others;
+      Trial_session::Result alone{};
+    };
+    std::vector<Candidate> pool, opaque;
+    std::vector<std::pair<Candidate, Trial_session::Result>> picked;  // with the running result
+    if (in_place) {
+      constexpr size_t pool_limit = 512;
+      constexpr unsigned passes = 3;
+      const auto offer = [&](const Edit& lead, std::span<const Edit> others = {}) {
+        if (pool.size() < pool_limit) {
+          pool.push_back({&lead, others});
+        }
+      };
+      if (!batch.balance.empty()) {
+        offer(batch.balance.front(), std::span(batch.balance).subspan(1));
+      }
+      if (batch.lanes.size() > 1) {
+        offer(batch.lanes.front(), std::span(batch.lanes).subspan(1));
+      }
+      for (size_t i = 0; i < std::max(batch.sharing.size(), batch.splits.size()); ++i) {
+        if (i < batch.sharing.size()) {
+          offer(batch.sharing[i], batch.tied[i]);
+          if (!batch.tied[i].empty()) {
+            offer(batch.sharing[i]);
+          }
+        }
+        if (i < batch.splits.size()) {
+          const auto& split = batch.splits[i];
+          offer(split.root);
+          if (split.chain) {
+            offer(*split.chain);
+          }
+          if (split.reverse) {
+            offer(*split.reverse);
+          }
+        }
+      }
+      Trial_session session(timer, reference, incumbent);
+      const auto start = session.result();
+      const auto left = [&](const Trial_session::Result& next, double from) {
+        return next.worst - area_price.value_or(0.f) * static_cast<float>(std::max(0.0, next.area - from) / incumbent.area);
+      };
+      // The conditions of accept() that an edit of its own has to meet: growth pays in worst slack.
+      const auto gains = [&](const Trial_session::Result& next, const Trial_session::Result& from) {
+        constexpr float eps = 0.0001f;
+        if (!std::isfinite(next.worst) || next.total + eps < from.total || next.worst + eps < from.worst
+            || (options.max_area > 0 && next.area > options.max_area)) {
+          return false;
+        }
+        if (next.area > from.area + 1e-6) {
+          return left(next, from.area) > from.worst + eps;
+        }
+        return next.worst > from.worst + eps || next.total > from.total + eps || next.area < from.area - 1e-6;
+      };
+      for (auto& candidate : pool) {
+        const auto at = session.mark();
+        ++stats.journaled;
+        if (session.apply(*candidate.lead, candidate.others, revision)) {
+          candidate.alone = session.result();
+          session.undo(at);
+          const bool split = !candidate.lead->move.empty();
+          stats.priced_out += split && candidate.alone.worst > start.worst + 0.0001f && left(candidate.alone, start.area) <= start.worst + 0.0001f;
+        } else {
+          session.undo(at);
+          candidate.alone.worst = -inf;
+          opaque.push_back(candidate);
+        }
+      }
+      // An edit that loses slack alone does not earn it back behind another one. One that changes nothing may.
+      std::erase_if(pool, [&](const Candidate& c) { return !(c.alone.worst + 0.0001f >= start.worst && c.alone.total + 0.0001f >= start.total); });
+      std::stable_sort(pool.begin(), pool.end(), [&](const Candidate& a, const Candidate& d) {
+        return std::tuple{left(a.alone, start.area), a.alone.total, -a.alone.area} > std::tuple{left(d.alone, start.area), d.alone.total, -d.alone.area};
+      });
+      auto now = start;
+      unsigned next_revision = revision;
+      for (unsigned pass = 0; pass < passes; ++pass) {
+        const auto before = picked.size();
+        std::erase_if(pool, [&](const Candidate& candidate) {
+          const auto at = session.mark();
+          ++stats.journaled;
+          if (!session.apply(*candidate.lead, candidate.others, next_revision)) {
+            session.undo(at);
+            return true;  // an earlier pick took its window
+          }
+          const auto next = session.result();
+          if (!gains(next, now) || !session.protects(next)) {
+            session.undo(at);
+            return false;
+          }
+          now = next;
+          picked.emplace_back(candidate, next);
+          next_revision += 1 + static_cast<unsigned>(candidate.others.size());
+          return true;
+        });
+        if (picked.size() == before) {
+          break;
+        }
+      }
+    }
+    // Bind and time the picked edits together. The full check also covers hold, the electrical limits and the real
+    // spacing. If it refuses the batch, try shorter prefixes, then go on without the first pick.
+    for (size_t take = picked.size(), tries = 0; take && tries < 6; ++tries) {
+      if (stats.calls + 3 * rebind_calls > options.calls) {
+        stats.exhausted = true;
+        break;
+      }
+      auto scratch = std::make_unique<Library>();
+      if (!copy_with_callees(*scratch, *current, top)) {
+        throw std::runtime_error("cannot copy backward mapping trial");
+      }
+      Batch members;
+      size_t failed = take;
+      for (size_t i = 0; i < take && failed == take; ++i) {
+        const auto& [pick, result] = picked[i];
+        for (size_t j = 0; j <= pick.others.size(); ++j) {
+          auto edit = j ? pick.others[j - 1] : *pick.lead;
+          const auto at = seeds.regions.find(edit.module);
+          const auto from = edit.cross ? seeds.regions.find(edit.cross->source) : seeds.regions.end();
+          const bool known = at != seeds.regions.end() && !edit.support.empty() && (!edit.cross || from != seeds.regions.end());
+          if (!install(*scratch, edit, cells, revision + static_cast<unsigned>(members.size()), known ? at->second.get() : nullptr,
+                       known && edit.cross ? from->second.get() : nullptr, known ? &edit.support : nullptr)) {
+            stats.boundary.invalid += edit.cross.has_value();
+            ++stats.invalid;
+            failed = i;
+            break;
+          }
+          members.push_back(std::move(edit));
+        }
+      }
+      if (failed != take) {
+        picked.erase(picked.begin() + static_cast<std::ptrdiff_t>(failed));
+        take = std::min(take, picked.size());
+        continue;
+      }
+      ++stats.trials;
+      for (size_t i = 0; i < take; ++i) {
+        controls.edits(*picked[i].first.lead, picked[i].first.others, Control_audit::Event::trial);
+        stats.boundary.timed += picked[i].first.lead->cross.has_value();
+      }
+      auto result = timer.measure(*root(*scratch, top), 0, Timer::Loads::defer);
+      const auto& expected = picked[take - 1].second;
+      const bool match = std::abs(expected.worst - result.worst) < 0.001f && std::abs(expected.total - result.total) < 0.001f + 1e-5f * std::abs(result.total);
+      ++(match ? stats.matched : stats.fallback);
+      livehd::diag::info("pass.tmap", "backward-batch", "time")
+          .msg("round {} picks {} edits {} worst {:.4f} -> {:.4f} (in place {:.4f}) TNS {:.4f} -> {:.4f} (in place {:.4f}) area {:.5f} -> {:.5f}", round, take,
+               members.size(), incumbent.worst, result.worst, expected.worst, incumbent.total, result.total, expected.total, incumbent.area, result.area)
+          .emit();
+      bool ok = better(result, incumbent);
+      if (ok) {
+        timer.record_loads(result);
+        ok = admissible(*current, result);
+      }
+      if (ok) {
+        best = std::move(result);
+        winner = std::move(scratch);
+        chosen = std::move(members);
+        balanced = !batch.balance.empty()
+                   && std::ranges::any_of(picked | std::views::take(take), [&](const auto& p) { return p.first.lead == &batch.balance.front(); });
+        break;
+      }
+      ++stats.rejected;
+      for (size_t i = 0; i < take; ++i) {
+        controls.edits(*picked[i].first.lead, picked[i].first.others, Control_audit::Event::rejected);
+      }
+      if (stats.exhausted) {
+        break;
+      }
+      if (take > 1) {
+        take /= 2;
+      } else {
+        picked.erase(picked.begin());
+        take = picked.size();
+      }
+    }
+    // What the session cannot patch still gets a few full trials.
+    if (in_place && !winner) {
+      for (size_t i = 0; i < std::min<size_t>(opaque.size(), 4) && !stats.exhausted; ++i) {
+        trial(*opaque[i].lead, opaque[i].others);
+      }
+    }
     std::optional<Score> split_score;
     const Split* split = nullptr;
     size_t k = 0, j = 0;
     // Interleave late-function requests and reader splits. The upstream
     // allowance never displaces a root from the 24-root shortlist.
-    for (unsigned n = 0; n < 24 && !stats.exhausted; ++n) {
+    for (unsigned n = 0; !in_place && n < 24 && !stats.exhausted; ++n) {
       if (n == 0 && !batch.balance.empty()) {
         trial(batch.balance.front(), std::span(batch.balance).subspan(1));
       } else if (n == unsigned(!batch.balance.empty()) && batch.lanes.size() > 1) {
