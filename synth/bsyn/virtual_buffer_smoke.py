@@ -52,7 +52,8 @@ def synth(virtual=None, replay="off", realize=None):
     assert len(built) == (virtual is not False and realize is not False), result["recipe"]
     if built:
         # The search timed virtual trees. The netlist, its audit and its timing have the cells.
-        assert score["virtual_trees"] > 0 and score["virtual_buffers"] > 0, score
+        assert score["virtual_trees"] == 2 and score["virtual_buffers"] > 0, score
+        assert built[0].startswith("synth.fanout.realized nets=2 ") and " over=0 " in built[0], built
         assert not wide and audit["checked"]["over"] == 0 and "virtual_buffers" not in sta, (wide, audit["checked"])
         assert not any(n["virtual"] for n in audit["nets"] if n["role"] == "data")
     elif virtual is not False:
@@ -84,14 +85,18 @@ def prove(tag):
 
 
 kept = synth(realize=False)
+assert synth(True, realize=False) == kept
+assert synth(True, "only", realize=False) == kept
 prove("virtual")
 cold = synth()
 prove("realized")
 assert cold[0] != kept[0] and cold[1] == kept[1]  # one search, two exports
 assert synth(True) == cold
+assert synth(True, realize=True) == cold
 assert synth(True, "only") == cold
 # Exercise both directions in one workdir. The caches must distinguish the two representations.
 assert synth(False)[0] != cold[0]
+assert synth(realize=False) == kept
 assert synth() == cold
 
 # Placement receives the unexpanded nets. The same case can be costed
