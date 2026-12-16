@@ -102,6 +102,37 @@ void disambiguate_physical_instances(hhds::Graph& graph) {
     node.set_name(name);
   }
 }
+
+void restore_fixed_output_names(hhds::Graph& graph, const std::map<std::string, std::string>& names) {
+  // The timing seed and final frame can visit the same flattened netlist.
+  // Accept an already restored name, but never overwrite an existing cell.
+  absl::flat_hash_map<std::string, unsigned> used;
+  std::map<std::string, Node> sources;
+  for (const auto& [decl, input] : graph.get_io()->decls_in_port_order()) {
+    used[std::string(decl->name)] = 2;  // a port cannot be the restored instance
+  }
+  for (auto node : graph.body().nodes()) {
+    if (node.get_name().empty() || !node.get_subnode_io()) {
+      continue;
+    }
+    const std::string name(node.get_name());
+    ++used[name];
+    if (names.contains(name) && !sources.emplace(name, node).second) {
+      throw std::invalid_argument("ambiguous mapped flop for fixed output: " + name);
+    }
+  }
+  for (const auto& [mapped, fixed] : names) {
+    auto it = sources.find(mapped);
+    if (it == sources.end() && used[fixed] == 1) {
+      continue;
+    }
+    if (it == sources.end() || used[fixed] != 0) {
+      throw std::invalid_argument(std::format("missing or conflicting fixed output: {} -> {}", mapped, fixed));
+    }
+    it->second.set_name(fixed);
+  }
+}
+
 // Fully assigned combinational Verilog regs can retain a Latch declaration
 // after mapping. Like cgen's always_comb emission, an always-open latch with
 // no reset is just its data value. Normalize only the private physical graph.
@@ -399,6 +430,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   h = hash_text(std::to_string(o.technology().content_hash), h);
   if (!o.floorplan.empty()) {
     h = hash_text(file_text(o.floorplan), h);
+  }
+  for (const auto& [mapped, fixed] : o.fixed_output_names) {
+    h = hash_text(std::format("fixed-output:{}:{}:{}:{}", mapped.size(), mapped, fixed.size(), fixed), h);
   }
   h = hash_text("placement-mask-semantics-v2", h);
   const auto mutations = o.mutation_policy();
@@ -5689,6 +5723,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     release_source();  // Nothing below this point may read source or its library.
   }
   remove_transparent_latches(graph);
+  if (!options.fixed_output_names.empty()) {
+    restore_fixed_output_names(graph, options.fixed_output_names);
+  }
   if (options.floorplan.empty()) {
     disambiguate_physical_instances(graph);
   }

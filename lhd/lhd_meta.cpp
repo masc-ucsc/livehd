@@ -628,7 +628,7 @@ int describe_command(const Options& opts) {
   }
   if (name == "synth clock-fallback") {
     print_json_line(
-        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for single-clock Pyrope banks and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
+        R"json({"schema_version":1,"name":"synth clock-fallback","description":"Compare routed clock controls for single-clock Pyrope, Verilog and SystemVerilog banks and publish a fully proved implementation.","examples":["lhd synth clock-fallback bank.prp --top top --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef --set synth.sdc=bank.sdc"]})json");
     return 0;
   }
   if (name == "synth chunk") {
@@ -799,7 +799,7 @@ void print_general_help() {
       "               lhd synth cpu.prp --top Cpu --set synth.liberty=cells.lib --workdir W          # reports in W/synth/, incremental on re-run\n"
       "               lhd synth lg:cpu_lg --top Cpu --set synth.liberty=cells.lib --emit-dir lg:net --stats\n"
       "  route [chunk|repair|verify] def:PLACED --workdir DIR   (native detailed routing)\n"
-      "  synth clock-fallback FILE.prp --top TOP --workdir DIR   (lhd synth clock-fallback --help)\n"
+      "  synth clock-fallback FILE --top TOP --workdir DIR   (lhd synth clock-fallback --help)\n"
       "  synth chunk init | update | plan | list | show | macro | final | move-io | gui   (lhd synth chunk --help)\n"
       "  sim        build + run a native simulation of a Pyrope design's `test` blocks (dynamic verify)\n"
       "               lhd sim foo.prp                  # build + run every test block\n"
@@ -1913,18 +1913,19 @@ int help_command(const Options& opts) {
   }
   if (topic == "synth" && sub == "clock-fallback") {
     std::print(
-        "lhd synth clock-fallback FILE.prp --top TOP --workdir DIR\n"
+        "lhd synth clock-fallback FILE --top TOP --workdir DIR\n"
         "  --set synth.liberty=FILE --set synth.lef=TECH,CELLS --set synth.sdc=FILE\n"
-        "  Compare BSYN implementations of a self-contained Pyrope top with one rising-edge clock.\n"
+        "  Compare BSYN implementations of a self-contained .prp, .v or .sv top with one rising-edge clock.\n"
         "  --feedback adds a BSYN trial using the clock arrivals and control loads predicted by PCRS.\n"
         "  --plan-first compares predicted controls before routing the reference and ranked alternatives.\n"
         "  --pass-limit N bounds BSYN and placement passes including previews and feedback pilots.\n"
         "  --fixed-flops DIR holds flop and port locations from a previous routed trial directory.\n"
-        "  --split-optional proves independent choices and tries bypassing the farthest word of a shared optional gate.\n"
+        "  --split-optional and --split-bits prove independent word or bit choices for Pyrope optional gates.\n"
         "  --far-leaf adds a trial restoring the most distant clock leaf to the parent clock.\n"
         "  Publish a fully proved, timed design under DIR/clock_fallback/selected or leave it unchanged.\n"
         "  Use --set synth.clock.tree.after_gr=true for late clock construction, --hold-ps N for the hold reserve (10 ps).\n"
         "  Add --set synth.clock.tree.skew_hold_margin_ps=auto or a number to protect each endpoint across trials.\n"
+        "  Use --set synth.route.hold_keep_wns=false to allow hold repair to spend positive setup slack.\n"
         "  See lhd/README.md for supported settings and the selection report.\n");
     return 0;
   }

@@ -1108,6 +1108,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "stop at the provisional PCRS tree and report predicted clock checks and the limiting path before routing"},
     {"clock.report", "false", Synth_set_option::Kind::boolean,
      "write the mapped hierarchy clock structure and RTL feedback to pcrs_clock_structure.json and include BSYN gate timing in the result"},
+    {"clock.fixed_outputs", "", Synth_set_option::Kind::file,
+     "fixed flop frame only: JSON map of direct output ports to instance:pin in the seed DEF, requires clock.report"},
     {"clock.tree", "false", Synth_set_option::Kind::boolean, "build the physical PCRS clock for timing and repair, then rebuild it before final legalization"},
     {"clock.tree.retained_reach", "250", Synth_set_option::Kind::file,
      "um: a retained clock sink (one kept on its existing source to see its gate's edge) farther than this from the "

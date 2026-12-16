@@ -4711,6 +4711,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_place = truthy(synth_set(opts, "place", "false"));
   auto place_options = run_place ? placement_options(opts) : livehd::placement::Options{};
+  const auto fixed_outputs = synth_set(opts, "clock.fixed_outputs", "");
+  if (!fixed_outputs.empty() && (place_options.floorplan.empty() || !truthy(synth_set(opts, "clock.report", "false")))) {
+    throw Lhd_error{"usage", "synth.clock.fixed_outputs requires a fixed floorplan and clock report",
+                    "enable synth.place, synth.place.floorplan and synth.clock.report"};
+  }
   place_options.shared_timing_targets = use_critical_targets;
   place_options.timing_window_percent = target_policy.window_percent;
   place_options.timing_max_cell_percent = target_policy.max_cell_percent;
@@ -8114,6 +8119,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       contents += '\n';
     }
     const auto report = livehd::pcrs::clock_census(**found, contents);
+    if (!fixed_outputs.empty()) {
+      try {
+        place_options.fixed_output_names = livehd::pcrs::fixed_output_names(report, fixed_outputs);
+      } catch (const std::invalid_argument& error) {
+        throw Lhd_error{"usage", error.what(), "check synth.clock.fixed_outputs against the seed DEF"};
+      }
+    }
     clock_structure_path = root + "/pcrs_clock_structure.json";
     std::ofstream out(clock_structure_path);
     out << report << '\n';

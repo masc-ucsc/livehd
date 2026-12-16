@@ -168,6 +168,34 @@ def check_placement():
     assert selected.resolve() == saved
 
 
+def check_renamed():
+    # Isolate the buffered trial. Only the register name changes, and
+    # the direct outputs identify all 16 positions in the original DEF.
+    text = source_text.replace("U26", "U16")
+    source.write_text(text)
+    free, _ = run("--pass-limit", "1", "--set", "synth.backsynth.replay=off", iterations=70)
+    seed = free / "keep"
+    source.write_text(text.replace("payload", "renamed"))
+    opts = ["--fixed-flops", seed, "--pass-limit", "1"]
+    folder, report = run(*opts, iterations=70)
+    (trial,) = report["trials"]
+    assert report["selected"] == "buffered" and trial["proof"] == "proven-full"
+    assert trial["physical_aliases"] == {f"renamed[{i}]": f"payload[{i}]" for i in range(16)}
+    assert trial["fixed_frame_sha256"] == report["fixed_flops"]["sha256"]
+    assert trial["route_verify"] == {"complete": True, "unrouted": 0, "violations": {}}
+
+    # A changed output in the seed audit cannot override the routed DEF.
+    audit = seed / "route/clock_audit.json"
+    data = json.loads(audit.read_text())
+    for net in data["signal_nets"]:
+        if "PIN:q[1]" in net:
+            net[net.index("PIN:q[1]")] = "PIN:q[0]"
+    audit.write_text(json.dumps(data))
+    _, rejected = run(*opts, iterations=70, failure=True)
+    assert "wrong DEF connections" in rejected["error"] and not rejected["trials"]
+    assert selected.resolve() == folder / "buffered"
+
+
 def check_arrival():
     # An acceptable predicted shift can exceed the routed bound. The
     # unpartitioned clock must remain available for this first copy too.
@@ -199,6 +227,6 @@ def check_arrival():
 
 
 if __name__ == "__main__":
-    checks = {"placement": check_placement, "arrival": check_arrival}
+    checks = {"placement": check_placement, "arrival": check_arrival, "renamed": check_renamed}
     for case in sys.argv[1:] or checks:
         checks[case]()

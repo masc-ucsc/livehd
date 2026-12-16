@@ -1838,6 +1838,19 @@ sh_test(
     ],
 )
 
+[sh_test(
+    name = "clock_priority_fallback" + suffix,
+    size = "small",
+    srcs = ["clock_priority_fallback.py"],
+    args = args,
+    data = [
+        "clock_gate_priority.v",
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+) for suffix, args in [("", []), ("_policy", ["policy"])]]
+
 sh_test(
     name = "optional_clock_bypass",
     size = "small",
@@ -2032,6 +2045,18 @@ sh_test(
     size = "small",
     srcs = ["clock_fixed_flops.py"],
     args = ["placement"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "clock_fixed_outputs",
+    size = "small",
+    srcs = ["clock_fixed_flops.py"],
+    args = ["renamed"],
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
