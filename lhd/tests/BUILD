@@ -1904,6 +1904,16 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_suggest_shared",
+    size = "small",
+    srcs = ["clock_suggest_shared.py"],
+    data = [
+        "//:scripts/clock_suggest.py",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "optional_clock_proof",
     size = "small",
     srcs = ["optional_clock_proof.py"],

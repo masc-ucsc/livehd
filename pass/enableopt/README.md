@@ -115,6 +115,25 @@ The proof covers the whole design, including readers in other modules.
 If several occurrences share a definition, each gets its own record and
 the definition stays unchanged.
 
+To test individual callers of a shared module, repeat `--prove-occurrence`
+with their top-qualified instance names.
+
+```sh
+python3 scripts/clock_suggest.py entry.prp --top top --workdir review \
+  --prove-occurrence top.left.u --prove-occurrence top.right.u
+```
+
+This mode produces an empty diff and an unchanged `suggested/` tree.
+In a temporary copy the analysis gives each selected path private
+definitions, checks the instance bindings and proves the unedited copy
+equivalent to the original. It matches each write back to the original
+span. A `proven-occurrence` record gives the proposed write for that
+caller only. Applying it to the shared definition could affect other
+callers. Selected edits must also pass together. A counterexample gives
+`rejected` or `rejected-joint`. A bounded proof alone is inconclusive.
+Pass the same occurrence options to `--check` to verify the proof copies,
+including sources used for independent data inputs.
+
 For simple writes, the elaborated clock, enable and reset
 identify candidate one-bit state on the same domain. The analysis tries
 its incoming value as the write condition. In a mixed guard it keeps the
@@ -152,7 +171,8 @@ and a separate comparison with an arbitrary new input word per edit on
 each edge. When several words share a guard, the kept implementation
 can share a gate. The free-bypass proof uses split gates and checks
 that the number of choices equals the number of proposed fills.
-A state guard is an induction hint. No output is hidden.
+A state guard is an induction hint. No output is hidden. Proofs must
+report zero trusted definitions and zero ignored memories.
 Bounded, failed and inconclusive attempts produce no corresponding edit.
 
 The analysis handles unambiguous scalar or integer registers with simple

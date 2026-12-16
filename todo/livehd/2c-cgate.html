@@ -32,6 +32,8 @@ regions improved setup but required more hold repair in both versions.</p>
 mapping, placement and detailed routing on the tested banks. The
 <a href="#source-hierarchy">source analysis</a> runs separately and
 recognizes <a href="#source-alternatives">alternative producers</a>.
+It can now <a href="#shared-calls">prove a proposal for a named call</a>
+while leaving its shared definition unchanged.
 The <a href="#control-recheck">priority comparison</a> closed setup
 on all 16 balanced routes and none of the 16 unbalanced controls.
 The 32 gated bits skipped 1,184 of 2,048 edges in the 64-cycle trace.
@@ -2427,6 +2429,28 @@ The endpoint margin was the only rejection reason in 26 trials,
 including repeats. All 15 focused checks and 4,563 tests in the
 optimized full regression passed. See
 <code>repros/2c-cgate/hold_floor/README.md</code> for costs and scope.</p>
+
+<h3 id="shared-calls">C — Check one caller of a shared module</h3>
+<p>The <a href="../../scripts/clock_suggest.py">offline analysis</a>
+accepts repeated <code>--prove-occurrence top.left.u</code> options.
+It creates private definitions for the selected paths in a proof copy,
+checks all bindings and proves the unchanged copy against the original.
+The report keeps the original source span. The review diff stays empty.
+The <a href="../../lhd/tests/clock_suggest_shared.py">shared-call test</a>
+checks stale inputs, temporary sources and the initial proof.</p>
+<p>On two calls to one 32-bit bank, the masked caller passed all five
+checks. An exposed caller passed only with its gate kept. Masking each
+payload with its own valid flag passed individually and together with
+two independent bypass choices. Using the first valid flag for both
+left the second proof inconclusive at six cycles. In a Boolean pair,
+both edits passed independently and the joint bypass passed, but free
+choices and arbitrary data both gave counterexamples.</p>
+<p>Three repetitions gave identical verdicts. Median wall time for
+the exposed case rose from 0.22 s for listing to 1.38 s for both proofs.
+All four focused tests ran and passed. The full optimized regression
+reported 4,564 cached passes. See
+<code>repros/2c-cgate/shared_site/README.md</code> for measurements
+and proof records.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,
