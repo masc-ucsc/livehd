@@ -446,6 +446,28 @@ def target_control(trial):
     return setup_gate
 
 
+def routed_bypass(reference, previews):
+    """Recover one timing-limited donor that the forecasts did not isolate."""
+    # The fixed-frame buffered control disables gated leaves. It cannot
+    # diagnose a miss in the keep forecast, which permits those leaves.
+    if reference["mode"] != "keep":
+        return None
+    failures = set(reference["reject"])
+    if not failures or not failures <= {"setup", "hold", "endpoint_hold_margin"}:
+        return None
+    if len(reference["controls"]) < 2 or not target_control(reference):
+        return None
+    if "recovery" not in reference and "setup" not in failures:
+        # A passing gate setup path cannot identify an unrelated hold failure.
+        return None
+    bits = group_bits(reference, reference["control"])
+    # A word or bit trial can already cover the entire donor. Compare the
+    # actual sinks, since placement can renumber gates or create copies.
+    if any(sorted(t.get("bypass_bits", [])) == bits for t in previews):
+        return None
+    return bits
+
+
 def corner_id(name):
     # Each command has a private workdir. Match merged and slimmed
     # Liberty artifacts there by content, independent of the trial path.
@@ -1268,8 +1290,10 @@ class Search:
         trial["route_verify"] = route
         require(route["complete"] is True and route["unrouted"] == 0 and route["violations"] == {}, f"failed DEF readback: {route}")
 
-    def attempt(self, mode, late=None, leaf=None, extra_copies=False, reprice=False):
+    def attempt(self, mode, late=None, leaf=None, extra_copies=False, reprice=False, *, routed_bits=None):
         label = mode + "_copies" if extra_copies else mode
+        if routed_bits is not None:
+            label = "routed_local"
         if reprice:
             label += "_feedback"
         feedback = mode == "feedback" or reprice
@@ -1302,7 +1326,7 @@ class Search:
             settings.pop("synth.clock.tree.gate_copies")
         trial = {"mode": label, "late": late, "copy_limit": self.copy_limit if extra_copies else 1, "reject": []}
         if mode == "local":
-            trial["bypass_bits"] = group_bits(self.keep, self.keep["control"])
+            trial["bypass_bits"] = routed_bits if routed_bits is not None else group_bits(self.keep, self.keep["control"])
             regs = sorted({re.sub(r"\[\d+\]$", "", bit) for bit in trial["bypass_bits"]})
             settings["synth.clock.bypass_regs"] = ",".join(regs)
         if mode == "bits":
@@ -1500,16 +1524,29 @@ class Search:
                 continue
             alternatives.append(trial)
         alternatives.sort(key=lambda t: (bool(t["risks"]), -t["setup_ps"]))
-        self.report["route_order"] = [reference] + [t["mode"] for t in alternatives]
+        order = [t["mode"] for t in alternatives]
         incumbent = self.attempt(reference)
-        for index, prediction in enumerate(alternatives):
-            trial = self.attempt(*self.plans[prediction["mode"]])
+        recovery = routed_bypass(incumbent, previews.values()) if self.optional else None
+        if recovery:
+            # Preserve clean forecasts first. Try the newly identified bank
+            # before spending the remaining budget on predicted violations.
+            index = next((i for i, t in enumerate(alternatives) if t["risks"]), len(order))
+            order.insert(index, "routed_local")
+        self.report["route_order"] = [reference, *order]
+        for index, name in enumerate(order):
+            if name == "routed_local":
+                trial = self.attempt("local", routed_bits=recovery)
+            else:
+                trial = self.attempt(*self.plans[name])
             if trial and not trial["reject"] and (incumbent["reject"] or trial["setup_ps"] > incumbent["setup_ps"]):
                 # A preview cannot see routed hold repair. Before accepting a
                 # split word, spend at most one more trial on a faster variant
                 # whose only forecast risk was hold. Never revisit a route.
-                if self.plans[prediction["mode"]][0] in {"word", "bits"}:
-                    for other in alternatives[index + 1 :]:
+                if name in self.plans and self.plans[name][0] in {"word", "bits"}:
+                    for other_name in order[index + 1 :]:
+                        if other_name not in previews:
+                            continue
+                        other = previews[other_name]
                         only_hold = other["risks"] and set(other["risks"]) <= {"hold", "endpoint_hold_margin"}
                         if only_hold and other["setup_ps"] > trial["setup_ps"]:
                             self.report["hold_challenger"] = other["mode"]

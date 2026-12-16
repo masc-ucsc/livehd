@@ -35,7 +35,6 @@ settings = [
     "synth.covers=false",
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.iterations=80",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.route.hold_max_area_frac=0.80",
@@ -43,7 +42,7 @@ settings = [
 ]
 
 
-def search(delay, limit, expected, warm=False, reserve=10):
+def search(delay, limit, expected, warm=False, reserve=10, preview=False):
     sdc.write_text(
         "create_clock -name clk -period 3 [get_ports clk]\n"
         f"set_input_delay -clock clk {delay} [get_ports {{advance rst permit0 permit1}}]\n"
@@ -54,6 +53,9 @@ def search(delay, limit, expected, warm=False, reserve=10):
     link = work / "clock_fallback/selected"
     prior = link.resolve()
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--pass-limit", str(limit)]
+    cmd.extend(["--set", f"synth.place.iterations={84 if preview else 80}"])
+    if preview:
+        cmd.append("--plan-first")
     if reserve != 10:
         cmd.extend(["--hold-ps", str(reserve)])
     proc = subprocess.run(
@@ -66,24 +68,47 @@ def search(delay, limit, expected, warm=False, reserve=10):
     assert link.resolve(strict=True) == (path.parent / expected if expected else prior)
     trials = {t["mode"]: t for t in report["trials"]}
     budget = report["pass_budget"]
-    assert budget["charged"] == limit == len(trials)
-    modes = ["keep", "local", "bypass", "ungated"]
-    assert list(trials) == modes[:limit] and [s["mode"] for s in budget["skipped"]] == modes[limit:]
+    assert budget["charged"] == limit == len(trials) + len(report.get("previews", []))
+    if preview:
+        reference, bypass = report["previews"]
+        assert reference["mode"] == "keep" and not reference["risks"] and reference["hold_ps"] > reserve
+        assert reference["control"] is None and bypass["mode"] == "bypass" and "hold" in bypass["risks"]
+        assert report["route_order"] == ["keep", "routed_local", "bypass"]
+        assert list(trials) == ["keep", "routed_local"]
+        assert budget["skipped"] == [{"mode": "ungated", "preview": True, "passes": 1}]
+    else:
+        modes = ["keep", "local", "bypass", "ungated"]
+        assert list(trials) == modes[:limit] and [s["mode"] for s in budget["skipped"]] == modes[limit:]
     for trial in trials.values():
         assert trial["physical_hit"] == warm and trial["route_verify"]["complete"] and trial["proof"] == "proven-full"
     keep = trials["keep"]
-    assert keep["reject"] == ["hold"] and keep["hold_ps"] < 0 < keep["setup_ps"]
+    assert keep["reject"] == ["hold"] and keep["setup_ps"] > 0
+    if preview:
+        assert 0 < keep["hold_ps"] < reserve
+    else:
+        assert keep["hold_ps"] < 0
     assert keep["worst_path"][-1].startswith("payload1[")
     recovery = keep["recovery"]
     assert recovery["check"] == "hold" and recovery["pin"] == keep["limiting_hold"][1]
     assert recovery["pin"].startswith("payload0[") and recovery["pin"].endswith(":D")
     assert keep["control_origin"][recovery["gate"]] == keep["control"]
-    if "local" in trials:
+    local = "routed_local" if preview else "local"
+    if local in trials:
         bank = sorted(f"payload0[{bit}]" for bit in range(12))
-        assert keep["gate_members"][recovery["gate"]] == trials["local"]["bypass_bits"] == bank
-        assert len(trials["local"]["controls"]) == 2
+        assert keep["gate_members"][recovery["gate"]] == trials[local]["bypass_bits"] == bank
+        assert len(trials[local]["controls"]) == 2
     return trials
 
+
+if sys.argv[1:] == ["preview"]:
+    # There is budget for only one alternative after the two forecasts
+    # and the routed reference. Neither forecast identified bank 0 alone.
+    cold = search(0.432, 4, "routed_local", preview=True)
+    assert cold["routed_local"]["hold_ps"] >= 10
+    warm = search(0.432, 4, "routed_local", preview=True, warm=True)
+    for mode in cold:
+        assert cold[mode]["sha256"]["route/routed.def"] == warm[mode]["sha256"]["route/routed.def"]
+    raise SystemExit(0)
 
 cold = search(0.41, 3, "local")
 assert cold["local"]["hold_ps"] >= 10 and cold["bypass"]["reject"] == ["hold"]
@@ -99,6 +124,7 @@ assert 0 < tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"]
 # A PCRS copy and its data pins must lead to the original BSYN donor.
 for check, pin in (("setup", "a:D"), ("hold", "copy:GATE"), ("endpoint_hold_margin", "a:D")):
     probe = {
+        "mode": "keep",
         "worst_path": ["d", "b:D"],
         "gate_members": {"copy:GATE": ["a"], "other:GATE": ["b"]},
         "control_origin": {"copy:GATE": "donor:GATE", "other:GATE": "other:GATE"},
@@ -110,3 +136,22 @@ for check, pin in (("setup", "a:D"), ("hold", "copy:GATE"), ("endpoint_hold_marg
     }
     assert driver["target_control"](probe) and probe["control"] == "donor:GATE"
     assert probe["recovery"] == {"check": check, "pin": pin, "gate": "copy:GATE"}
+    probe.update(controls=["donor:GATE", "other:GATE"], reject=probe.pop("risks"))
+    assert driver["routed_bypass"](probe, [{"bypass_bits": ["b"]}]) == ["a"]
+    assert driver["routed_bypass"](probe, [{"bypass_bits": ["a"]}]) is None
+    assert driver["routed_bypass"]({**probe, "mode": "buffered"}, []) is None
+    probe["reject"].append("rc_loop_nets")
+    assert driver["routed_bypass"](probe, []) is None
+
+
+# A passing setup path into a gate cannot identify a hold failure on an output.
+unrelated = {
+    "mode": "keep",
+    "controls": ["donor:GATE", "other:GATE"],
+    "worst_path": ["enable", "donor:GATE"],
+    "gate_members": {"donor:GATE": ["a"], "other:GATE": ["b"]},
+    "reject": ["hold"],
+    "limiting_hold": [-2, "out"],
+    "data": ["a:D", "b:D"],
+}
+assert driver["routed_bypass"](unrelated, []) is None

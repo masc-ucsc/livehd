@@ -1936,16 +1936,17 @@ sh_test(
     ],
 ) for suffix, args in [("", []), ("_controls", ["controls"])]]
 
-sh_test(
-    name = "clock_capture",
+[sh_test(
+    name = "clock_capture" + suffix,
     size = "small",
     srcs = ["clock_capture.py"],
+    args = args,
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-)
+) for suffix, args in [("", []), ("_preview", ["preview"])]]
 
 sh_test(
     name = "clock_hold_floor",
@@ -2044,6 +2045,7 @@ sh_test(
     srcs = ["clock_fixed_flops.py"],
     args = ["arrival"],
     data = [
+        "clock_fixed_arrival.def",
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
         "//lhd",

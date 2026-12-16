@@ -172,20 +172,28 @@ def check_arrival():
     # An acceptable predicted shift can exceed the routed bound. The
     # unpartitioned clock must remain available for this first copy too.
     source.write_text(source_text.replace("U26", "U16"))
-    # One fixed frame with a measured 174 ps shift straddles the two limits.
+    # Free placement moves the flops enough to change this decision across
+    # build modes. Replay the same 16-bit parent trial at both periods.
     options.append("synth.clock.tree.gate_copies=2")
     original = sdc.read_text()
-    small, _ = run("--set", "synth.backsynth.replay=off", iterations=70)
+    seed = root / "arrival"
+    route = seed / "route"
+    route.mkdir(parents=True)
+    frame = Path("lhd/tests/clock_fixed_arrival.def").resolve()
+    (route / "routed.def").symlink_to(frame)
+    pins = [{"pin": f"payload[{bit}]:CLK", "clock_pin": True, "gate": False} for bit in range(16)]
+    (route / "clock_audit.json").write_text(json.dumps({"pins": pins, "unclocked_flops": []}))
     options.remove("synth.clock.tree.skew_period_fraction=0.20")
-    for period, winner in ((3.4, "buffered"), (3.6, "keep")):
+    for period, winner in ((3.2, "buffered"), (3.4, "keep")):
         sdc.write_text(original.replace("period 3 ", f"period {period} "))
-        folder, result = run("--fixed-flops", small / "parent", iterations=70)
+        folder, result = run("--fixed-flops", seed, iterations=70)
+        assert (folder / "fixed.def").read_bytes() == frame.read_bytes()
         trials = {t["mode"]: t for t in result["trials"]}
         incumbent, candidate = trials["buffered"], trials["keep"]
         assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2
         assert incumbent["proof"] == candidate["proof"] == "proven-full"
         assert not incumbent["reject"] and candidate["setup_ps"] > incumbent["setup_ps"]
-        assert 170 < candidate["shift_ps"] < 180
+        assert 160 < candidate["shift_ps"] < 170, candidate["shift_ps"]
         assert candidate["reject"] == (["arrival"] if winner == "buffered" else [])
         assert result["selected"] == winner and selected.resolve() == folder / winner
 

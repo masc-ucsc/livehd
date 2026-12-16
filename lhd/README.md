@@ -161,7 +161,20 @@ The reference runs first through routing and proof. Alternatives with no
 predicted timing or displacement issues come first, then the rest, with
 higher projected setup slack first in each group. The search stops at the
 first qualifying improvement or, if the reference fails timing, the first
-qualifying replacement. A winning `--split-optional` word trial gets
+qualifying replacement.
+
+If the routed `keep` reference fails only timing, the failing capture
+pin can identify a gate that the previews missed. For a design with
+multiple independent controls, `route_order` may then include one
+`routed_local` trial without a preview. It bypasses the optional predicate
+for that control, including its physical copies. The search skips it if
+a preview already covered the same bits. It follows the clean forecasts
+and precedes those with predicted violations, so it can use the last
+available pass. It costs one pass and must pass the usual proof, routing
+and timing checks. A `buffered` reference disables gated leaves, so its
+timing does not change the order of trials for trees with gated leaves.
+
+A winning `--split-optional` word trial gets
 one further comparison when a faster forecast failed only the hold check.
 The report names this alternative in `hold_challenger`. The same pass limit
 applies. If the budget is exhausted the attempt appears under
