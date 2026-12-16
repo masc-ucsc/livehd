@@ -116,3 +116,16 @@ check = mismatch["seed"]
 assert check["setup_edge"] == "rise" and check["minimum"]["edge"] == "fall", check
 assert not check["checks_complete"] and blocked["budget_reason"] == "incomplete_clock_checks", blocked
 assert not blocked["trials"] and not blocked["commits"]
+
+# The same wrong edge on both checks is still the opening edge of a
+# latch_posedge ICG. The Liberty function and sequential proof are unchanged.
+wrong_pair = root / "wrong_pair.lib"
+for cell_name in ("dlclkp_1", "sdlclkp_1"):
+    cell = lib_cell(text, "sky130_fd_sc_hd__" + cell_name)
+    text = text.replace(cell, cell.replace('timing_type : "setup_rising"', 'timing_type : "setup_falling"'))
+wrong_pair.write_text(text)
+blocked, mismatch = synth("wrong_pair", priority=True, library=wrong_pair)
+check = mismatch["seed"]
+assert check["setup_edge"] == check["minimum"]["edge"] == "fall", check
+assert not check["checks_complete"] and blocked["budget_reason"] == "incomplete_clock_checks"
+assert not blocked["trials"] and not blocked["commits"]

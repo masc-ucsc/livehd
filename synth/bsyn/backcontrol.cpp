@@ -27,6 +27,13 @@ bool clock_checks_complete(Timer& timer) {
   auto& engine = timer.timing.engine();
   for (uint32_t cell = 0; cell < nl.cells(); ++cell) {
     const auto& type = nl.types().type(nl.type_of(cell));
+    if (nl.types().corners() > 1) {
+      for (const auto& arc : nl.types().arcs(nl.type_of(cell))) {
+        if (engine.borrowed_corners(cell, arc)) {
+          return false;
+        }
+      }
+    }
     if (type.clock_gate && !type.characterized_gate) {
       return false;
     }
@@ -116,7 +123,17 @@ void Control_audit::capture(Timer& timer, bool seed) {
                              edge(end.transition), ps(end.arrival_ps), ps(end.arrival_ps + slack));
         }
       }
-      const auto check = [&](unsigned arcs, bool finite) { return engine.case_fixed(pin) ? "constant" : !arcs ? "missing_arc" : finite ? "timed" : "untimed"; };
+      const auto check = [&](fast::Arc_kind kind, unsigned arcs, bool finite) {
+        if (engine.case_fixed(pin)) {
+          return "constant";
+        }
+        for (const auto& arc : types.arcs_into(type, i)) {
+          if (arc.kind == kind && engine.borrowed_corners(c, arc)) {
+            return "borrowed_arc";
+          }
+        }
+        return !arcs ? "missing_arc" : finite ? "timed" : "untimed";
+      };
       const auto capture = setup_edges == 3 ? "both" : setup_edges ? edge(setup_edges == 2) : "unknown";
       const auto minimum = held ? std::format(R"({{"transition":"{}","edge":"{}","arrival_ps":{},"required_ps":{}}})", edge(hold.transition),
                                               edge(hold.falling), ps(hold.arrival_ps), ps(hold.arrival_ps - hold.slack_ps))
@@ -127,8 +144,9 @@ void Control_audit::capture(Timer& timer, bool seed) {
           master.clock_gate ? "icg"
           : master.latch    ? "latch"
                             : "sampled",
-          escape(master.name), escape(engine.endpoint_clock(pin)), fanout, rank, check(setup_edges, timed), escape(types.corner_name(0)), capture, ps(slack),
-          path, check(hold_edges, held), escape(types.corner_name(types.corners() - 1)), ps(hold.slack_ps), minimum, ps(insertion), complete);
+          escape(master.name), escape(engine.endpoint_clock(pin)), fanout, rank, check(fast::Arc_kind::setup, setup_edges, timed), escape(types.corner_name(0)),
+          capture, ps(slack), path, check(fast::Arc_kind::hold, hold_edges, held), escape(types.corner_name(types.corners() - 1)), ps(hold.slack_ps), minimum,
+          ps(insertion), complete);
       if (seed) {
         record.seed = record.selected;
       }

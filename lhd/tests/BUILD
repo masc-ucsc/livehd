@@ -1904,6 +1904,16 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_suggest_shared",
+    size = "small",
+    srcs = ["clock_suggest_shared.py"],
+    data = [
+        "//:scripts/clock_suggest.py",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "optional_clock_proof",
     size = "small",
     srcs = ["optional_clock_proof.py"],
@@ -1938,10 +1948,33 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "clock_fallback",
+[sh_test(
+    name = "clock_fallback" + suffix,
     size = "small",
     srcs = ["clock_fallback.py"],
+    args = args,
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+) for suffix, args in [("", []), ("_controls", ["controls"])]]
+
+sh_test(
+    name = "clock_capture",
+    size = "small",
+    srcs = ["clock_capture.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "clock_hold_floor",
+    size = "small",
+    srcs = ["clock_hold_floor.py"],
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",

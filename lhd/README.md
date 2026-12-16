@@ -65,8 +65,17 @@ resolver combines files for one operating condition and chooses the
 mapping library for the proof models. In the PCRS preview and routed
 audit, setup needs rise and fall slacks at every active corner. Hold
 needs both transitions at the fastest corner. Both checks use the same
-capture edge. A missing transition or a change in the ordered corners
-disqualifies the comparison. In `selection.json`, `timing_corners` lists
+rising capture edge for this bank. Missing transitions, active arcs
+borrowed from another library view and changes in the ordered corners
+disqualify the comparison. Fallback checks each pulse against the
+source high time and propagated insertion, and compares every early and
+late arrival, slew and source edge with the final timing report.
+The search checks each output, register and gate against the final
+endpoint slacks and reconstructs WNS, TNS and violation counts. Each
+trial records the limiting `setup_corner` and `setup_edge`. A late
+external input can make the faster library limit setup because the
+capture clock also arrives earlier.
+In `selection.json`, `timing_corners` lists
 the active views in timer order, with the mapping view first and hold
 last. The same file serves both roles for a single corner. The trial's
 `corner_files` records the paths. Merged and slimmed files are compared
@@ -74,10 +83,17 @@ by SHA-256 across workdirs.
 
 The first design keeps all enables. When a BSYN gate control ends the worst
 routed setup path, the search tries bypassing the optional condition if present.
+It also tries recovery when a gated data pin fails setup or hold, or a
+gate fails hold. The search follows the limiting pin to its physical
+capture gate and then to the original BSYN control, including through
+PCRS copies. The trial's `recovery` record identifies the check, pin
+and gate. For instance, a hold failure at one bank can trigger a local
+bypass even when the worst setup path ends at another bank's D pin.
+An explicit PCRS endpoint margin can trigger the same comparison.
 With independent controls, the `local` trial first tries bypassing only the
 optional predicate of the critical gate. All its physical copies follow the
-same decision. The `bypass` trial removes all optional predicates. If a gate
-is still critical and its path starts at a scalar input, the `short` trial
+same decision. The `bypass` trial removes all optional predicates. If the
+worst setup path still ends at a gate and starts at a scalar input, the `short` trial
 leaves each conjunct driven by that input on the data enable, including
 inverted and compound conditions. A final trial disables new gate
 inference. This gives up to four candidates for one control or five for
@@ -136,6 +152,11 @@ when the same control and feedback policy have identical provisional DEF
 and clock audit hashes.
 
 The selection report records `previews`, `route_order` and actual `trials`.
+For routed trials, `physical_hit` indicates reuse of the completed
+physical result. On a miss, `placement_seed_reused` tells whether the
+placer started from positions saved by an earlier design. After an
+edit and its reversal, those positions can change the winner. Use a
+fresh workdir for a cold comparison.
 The reference runs first through routing and proof. Alternatives with no
 predicted timing or displacement issues come first, then the rest, with
 higher projected setup slack first in each group. The search stops at the
@@ -328,6 +349,30 @@ and late clock arrival on each edge is 5% of the period by default
 designs the highest routed setup slack wins. An exact tie keeps the earlier
 candidate. The ranking does not estimate power.
 
+To protect each endpoint across fallback alternatives, add
+`--set synth.clock.tree.skew_hold_margin_ps=auto` or specify a
+nonnegative margin in ps. PCRS already uses this setting within its own
+tree search. Passing it explicitly extends that check to the comparison
+between implementations, alongside the absolute `--hold-ps` requirement.
+With `auto`, the comparison reads the delay of the fastest legal buffer
+stage from the PCRS report. Every trial must use the same margin.
+
+An endpoint with less slack than the margin must retain its reference
+slack or improve. All others must stay at or above the margin. The
+comparison tracks each D pin and output and follows each gate's sinks
+to the surviving enables and restored D checks. A new gate copy must
+meet the full margin. A merged control inherits every donor's checks.
+For example, a repair can improve worst hold slack from 4 ps to 8 ps
+and still fail because a different pin dropped from 11 ps to 9 ps
+with a 10 ps margin.
+
+Inspect `pcrs_hold` on each preview and routed trial in `selection.json`
+for the pin slacks, number of comparisons, violations and largest
+shortfall. A preview with `endpoint_hold_margin` is a forecast risk.
+The final decision uses the routed reference and routed checks. A failed
+search leaves the previous selection in place, even after a source edit.
+Check the exit status before using the link.
+
 When sizing or hold repair replaces the routed design, `synth.clock.audit`
 extracts RC again from the delivered metal and pin landings before the final
 timing check. The search compares `rc_extracted_nets` with the final timing
@@ -338,6 +383,24 @@ If a DEF terminal spans several tracks, extraction splits crossing wires
 at their interior landings. Two separate branches contacting the same
 terminal rectangle share an ideal pin connection. Separate shapes or
 layers cannot establish that connection by name alone.
+
+Before selecting a route, the search compares the DEF instances, cell
+types, connected terminal directions and signal pin groups against the
+final timing graph. It runs `lhd route verify` on the exported DEF with
+the saved LEFs, including on physical cache hits. Inspect `route_verify`
+in each trial or open `verify.json` for the independent result. Selection
+requires a complete route, zero unrouted nets and no violations. The
+search also rechecks the mapped netlist, proof and DEF hashes, then
+rechecks the winning directory after the remaining trials have finished.
+
+Clock fallback requires an unbounded proof with empty
+`lec.trusted_definitions` and `lec.ignored_memories` arrays. Missing
+arrays also disqualify a proof. Before publication the search rechecks
+the shared reference graphs and Liberty models, plus the results of the
+free-bypass checks. In `selection.json`, `proof_graphs` records SHA-256
+hashes by graph directory and file. `choice_proofs` records hashes of
+the result files, including the diagnostic when there is no optional
+gate. Both sets of paths start at the directory containing `selection.json`.
 
 The command prints the path of the attempt's `selection.json`. Inspect
 `trials` for rejection reasons, worst paths, arrival shifts and file hashes.

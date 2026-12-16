@@ -167,6 +167,13 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     type.latch = reference.latch;
     type.memory = reference.memory;
     type.clock_gate = reference.clock_gate;
+    if (type.clock_gate && std::ranges::all_of(cell, [&](const auto* view) { return view && view->gate_style == reference.gate_style; })) {
+      if (reference.gate_style.starts_with("latch_posedge")) {
+        type.gate_capture_edges = 1;
+      } else if (reference.gate_style.starts_with("latch_negedge")) {
+        type.gate_capture_edges = 2;
+      }
+    }
 
     // Pins, in the reference corner's order, with their capacitances and limits per corner.
     std::map<std::string, uint16_t> local;
@@ -401,9 +408,8 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         entry.tables = static_cast<uint32_t>(types.arc_tables_.size());
         for (size_t k = 0; k < count; ++k) {
           // The matching arc of corner k: the same key, the same ordinal.
-          const lt::Arc* match = &arc;
+          const lt::Arc* match = k == 0 ? &arc : nullptr;
           if (cell[k] != nullptr && k != 0) {
-            match = nullptr;
             if (const auto found = cell[k]->pins.find(pin_name); found != cell[k]->pins.end()) {
               unsigned seen = 0;
               for (const auto& candidate : found->second.arcs) {
@@ -413,12 +419,15 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
                 }
               }
             }
-            if (match == nullptr || !match->unsupported.empty()) {
+          }
+          if (match == nullptr || !match->unsupported.empty()) {
+            if (cell[k] != nullptr) {
               types.diagnostics_.push_back(std::format("{}: arc {} -> {} is not usable in corner {}: that corner uses {}", cell_name, arc.related_pin, pin_name,
                                                        types.corner_names_[k], types.corner_names_[0]));
-              match = &arc;
             }
-          } else if (cell[k] == nullptr) {
+            if (k < 32) {
+              entry.borrowed_corners |= 1u << k;
+            }
             match = &arc;
           }
           const std::array<const std::array<std::optional<lt::Table>, 2>*, 3> groups{&match->delay, &match->slew, &match->constraint};

@@ -819,6 +819,11 @@ livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::G
   if (si_active()) {
     iterate_si();
   }
+  if (trace_worst_setup_) {
+    const auto trace_start = Steady::now();
+    engine_->trace_worst_setup();
+    stats_.engine_seconds += since(trace_start);
+  }
 
   return detailed_feedback();
 }

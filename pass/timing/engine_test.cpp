@@ -352,6 +352,22 @@ TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
   const auto worst = engine.worst_path();
   ASSERT_FALSE(worst.empty());
   EXPECT_EQ(worst.back().pin, d2);
+  EXPECT_FALSE(engine.endpoint_path_covers_worst(d2));
+  engine.trace_worst_setup();
+  EXPECT_EQ(engine.path_corner(), 1u);
+  EXPECT_TRUE(engine.endpoint_path_covers_worst(d2));
+  const auto traced = engine.worst_path();
+  ASSERT_EQ(traced.size(), path.size());
+  EXPECT_EQ(traced.back().pin, d2);
+  EXPECT_NEAR(engine.required(d2, 1, traced.back().transition) - traced.back().arrival_ps, wns, 1e-2);
+  EXPECT_NEAR(engine.report().clocks[0].hold_wns_ps, -6.0, 1e-3);
+
+  options.setup_corners = 1;
+  fast::Engine first_only(*b.netlist, single_clock(period), options);
+  first_only.evaluate();
+  first_only.trace_worst_setup();
+  EXPECT_EQ(first_only.path_corner(), 0u);
+  EXPECT_TRUE(first_only.endpoint_path_covers_worst(d2));
 }
 
 TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
@@ -2608,6 +2624,41 @@ TEST(FastEngine, PropagatedPulseUsesDutyCycleAndBothInsertionEdges) {
   fast::Engine ideal(*b.netlist, c);
   ideal.evaluate();
   EXPECT_FALSE(ideal.pulse_check(b.pin(ff, "CK"), 0).supported);
+}
+
+TEST(FastEngine, ReferenceTablesEstimateButDoNotCoverActiveChecks) {
+  for (const auto missing : {fast::Arc_kind::setup, fast::Arc_kind::hold}) {
+    Bench b;
+    auto& arcs = b.libraries[1].cells.at("FF").pins.at("D").arcs;
+    const auto kind = missing == fast::Arc_kind::setup ? "setup_rising" : "hold_rising";
+    ASSERT_EQ(std::erase_if(arcs, [&](const auto& a) { return a.type == kind; }), 1u);
+    const lt::Library* libs[] = {&b.libraries[0], &b.libraries[1]};
+    const std::string names[] = {"reference", "other"};
+    b.types = fast::Cell_types::build(libs, names);
+    const auto clk = b.netlist->add_input_port("clk"), data = b.netlist->add_input_port("d"), ff = b.cell("FF");
+    b.link(clk, "o", ff, "CLK");
+    b.link(data, "o", ff, "D");
+    b.netlist->finalize();
+    for (const bool active : {false, true}) {
+      fast::Options opts;
+      if (!active) {
+        if (missing == fast::Arc_kind::setup) {
+          opts.setup_corners = 1;
+        } else {
+          opts.hold_corner = 0;
+        }
+      }
+      fast::Engine timer(*b.netlist, single_clock(200), opts);
+      timer.evaluate();
+      const auto d = b.pin(ff, "D");
+      EXPECT_TRUE(std::isfinite(timer.endpoint_setup_slack(d)));
+      EXPECT_TRUE(std::isfinite(timer.hold_slack(d)));
+      EXPECT_EQ(timer.gate_checks(d).complete, !active);
+      for (const auto& arc : b.types.arcs_into(b.types.find("FF"), b.netlist->local_of(d))) {
+        EXPECT_EQ(timer.borrowed_corners(ff, arc), active && arc.kind == missing ? 2u : 0u);
+      }
+    }
+  }
 }
 
 TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {

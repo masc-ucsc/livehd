@@ -295,6 +295,9 @@ public:
   // Everything: rank, then true required times, the hold walk and check, the
   // electrical checks.
   void evaluate();
+  // After evaluate(), record predecessors in the view limiting setup.
+  void trace_worst_setup();
+  [[nodiscard]] size_t path_corner() const { return options_.path_corner; }
   // Refresh endpoint, hold and electrical reports after a journaled edit.
   void evaluate_edits();
 
@@ -450,6 +453,8 @@ public:
   };
   // One closing edge with both data transitions at each active corner.
   [[nodiscard]] Gate_checks gate_checks(uint32_t pin) const;
+  // Active timing views using the reference corner's arc as an estimate.
+  [[nodiscard]] uint32_t borrowed_corners(uint32_t cell, const Arc& arc) const;
   // Per data transition, with the same launch groups and enabled corners
   // as endpoint scoring. Inactive corners and missing paths give +inf.
   struct Edge_slacks {

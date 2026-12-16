@@ -178,8 +178,9 @@ echo "ok: dropping the scan term from the enable cone REFUTES -- the whole cone 
 # and the gated flop still encodes. That is exactly what unblocks minion, whose
 # `prim_clk_gate` is trusted.
 out="$("$LHD" lec --set formal.effort=proof --impl "lg:$W/lg_icg_dm" --ref "lg:$W/lg_icg" --top dut \
-        --workdir "$W/l3" --set formal.lec.trust=clkgate 2>&1)"
+        --workdir "$W/l3" --set formal.lec.trust=clkgate --result-json "$W/trusted.json" 2>&1)"
 expect_proven "$out" "case 3 (trusted gate, equivalent pair)"
+grep -qF '"trusted_definitions":["clkgate"]' "$W/trusted.json" || fail "case 3: missing trusted gate in the LEC proof scope"
 echo "ok: a TRUSTED clock gate is still recognized -- proving what inlining had to leave unproven"
 
 # Trust must not become a way to lose the gate either.

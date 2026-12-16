@@ -765,8 +765,9 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
       cell.thresholds = levels;
       cell.area = number(group, "area").value_or(0);
       cell.sequential = cell.memory = attr(group, "is_memory_cell") == "true";
-      cell.clock_gate = !attr(group, "clock_gating_integrated_cell").empty();
       auto clock_desc = clock_structure(group);
+      cell.gate_style = clock_desc.gate_style;
+      cell.clock_gate = !cell.gate_style.empty();
       cell.state_clocks = clock_desc.state_clocks;
       if (clocks) {
         const auto [it, inserted] = clocks->try_emplace(cell.name, std::move(clock_desc));

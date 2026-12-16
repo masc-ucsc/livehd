@@ -132,6 +132,7 @@ TEST(CellTypes, ACellOrArcMissingFromACornerUsesTheReference) {
   ASSERT_NE(xorc, fast::no_index);
   const auto& arc = types.arcs_into(xorc, types.find_pin(xorc, "Y"))[0];
   // The slow corner answers with the fast corner's tables.
+  EXPECT_EQ(arc.borrowed_corners, 2u);
   const fast::Query query{10, 10, 0, 0};
   EXPECT_FLOAT_EQ(types.lookup(types.table(arc, 1, 0, 0), query), types.lookup(types.table(arc, 0, 0, 0), query));
   EXPECT_THROW(fast::Cell_types::build({}, {}), std::invalid_argument);

@@ -63,6 +63,9 @@ struct Arc {
   bool falling = false;      // active clock transition of a sequential arc
   uint16_t role = 0;         // Liberty timing_type within this pin
   uint32_t when = no_index;  // index into Cell_types::conditions(); no_index without a `when`
+  // A missing corner can use the reference arc for estimation, but cannot
+  // certify a clock edit. One bit per corner supported by the fast engine.
+  uint32_t borrowed_corners = 0;
 };
 
 struct Clock_shape {
@@ -85,6 +88,7 @@ struct Type {
   bool falling_clock = false;
   // The engine times these cell kinds when their Liberty arcs characterize them.
   bool latch = false, memory = false, clock_gate = false;
+  uint8_t gate_capture_edges = 0;  // bit 0 rising, bit 1 falling, zero for unknown or inconsistent ICG style
   bool characterized_gate = false, characterized_memory = false, characterized_latch = false;
   Clock_shape clock_shape;
   std::vector<uint16_t> logic_inputs, constant_outputs;

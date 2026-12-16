@@ -178,11 +178,13 @@ drivers = {"q0": ["b0:X", "clk"], "q1": ["b1:X", "clk"]}
 trunk = "- clk ( PIN clk ) ( b0 A ) ( b1 A ) ;"
 leaves = "( b0 X ) ( q0 CLK )", "( b1 X ) ( q1 CLK )"
 routed = shorted / "route/routed.def"
-routed.write_text(f"VERSION 5.8 ;\nNETS 3 ;\n{trunk}\n- n0 {leaves[0]} ;\n- n1 {leaves[1]} ;\nEND NETS\n")
-fallback["routed_nets"](shorted, pins, drivers, {"pins": []})
-routed.write_text(f"VERSION 5.8 ;\nNETS 2 ;\n{trunk}\n- n0 {leaves[0]} {leaves[1]} ;\nEND NETS\n")
+header = "VERSION 5.8 ;\nPINS 1 ;\n- clk + NET clk + DIRECTION INPUT ;\nEND PINS\n"
+routed.write_text(f"{header}NETS 3 ;\n{trunk}\n- n0 {leaves[0]} ;\n- n1 {leaves[1]} ;\nEND NETS\n")
+clock_audit = {"pins": [], "instances": [], "signal_nets": [["PIN:clk", "b0:A", "b1:A"], ["b0:X", "q0:CLK"], ["b1:X", "q1:CLK"]]}
+fallback["routed_nets"](shorted, pins, drivers, clock_audit)
+routed.write_text(f"{header}NETS 2 ;\n{trunk}\n- n0 {leaves[0]} {leaves[1]} ;\nEND NETS\n")
 try:
-    fallback["routed_nets"](shorted, pins, drivers, {"pins": []})
+    fallback["routed_nets"](shorted, pins, drivers, clock_audit)
 except ValueError as error:
     assert "multiple DEF clock drivers" in str(error), error
 else:

@@ -4,6 +4,7 @@
 
 #include "attrs.hpp"
 #include "hhds/attrs/name.hpp"
+#include "hhds/attrs/srcid.hpp"
 #include "iassert.hpp"
 
 namespace {
@@ -17,12 +18,21 @@ namespace {
 // attribute registry is not thread-safe on first-touch (two threads
 // racing to register the same tag both find the registry empty and try
 // to insert). Pre-registering before main() keeps the lazy attr() path
-// on the early-return branch. Mirrors the pattern in lnast/lnast.cpp.
+// on the early-return branch. Resolve the cached slots too. Registration
+// alone leaves a function-local static in attr_tag_slot uninitialized.
+// A forked LEC worker can otherwise wait forever on a C++ initialization
+// lock held at fork by a thread that only exists in the parent.
+template <typename Tag>
+void register_graph_attr(std::string_view name) {
+  hhds::register_attr_tag<Tag>(name);
+  (void)hhds::attr_tag_slot<Tag>();
+}
+
 struct Livehd_attr_init {
   Livehd_attr_init() {
-    hhds::register_attr_tag<hhds::attrs::name_t>("hhds::attrs::name");
-    // source provenance rides hhds::attrs::srcid (self-registering)
-#define LIVEHD_REGISTER_ATTR_TAG(tag) hhds::register_attr_tag<livehd::attrs::tag##_t>("livehd::attrs::" #tag);
+    register_graph_attr<hhds::attrs::name_t>("hhds::attrs::name");
+    (void)hhds::attr_tag_slot<hhds::attrs::srcid_t>();  // self-registering
+#define LIVEHD_REGISTER_ATTR_TAG(tag) register_graph_attr<livehd::attrs::tag##_t>("livehd::attrs::" #tag);
     LIVEHD_FOR_EACH_ATTR_TAG(LIVEHD_REGISTER_ATTR_TAG)
 #undef LIVEHD_REGISTER_ATTR_TAG
   }

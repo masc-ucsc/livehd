@@ -1088,6 +1088,18 @@ void write_result(const Options& opts, const Result& res) {
       w.Key("bound");
       w.Int64(res.lec.bound);
     }
+    if (res.lec.verdict == "proven-full" || res.lec.bounded) {
+      const auto write_names = [&](const char* key, const std::vector<std::string>& names) {
+        w.Key(key);
+        w.StartArray();
+        for (const auto& name : names) {
+          w.String(name.c_str());
+        }
+        w.EndArray();
+      };
+      write_names("trusted_definitions", res.lec.trusted_definitions);
+      write_names("ignored_memories", res.lec.ignored_memories);
+    }
     if (!res.lec.unpaired_state.empty()) {
       w.Key("unpaired_state");
       w.StartArray();

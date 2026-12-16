@@ -124,6 +124,9 @@ public:
   [[nodiscard]] livehd::timing::Feedback rank_trees(const std::shared_ptr<hhds::Graph>& graph, const Wire_trees& trees,
                                                     const std::shared_ptr<const physical::Parasitics>& skeleton, const std::set<std::string>& cuts);
 
+  // Trace the actual limiting setup view after the last SI round.
+  void trace_worst_setup() { trace_worst_setup_ = true; }
+
   // The detailed evaluation: everything `rank` does, then true requirements, hold, the electrical limits, and the
   // per-pin arrival, required, slack, hold slack, slew, load and capacitance (`Feedback::dense`), the worst path and
   // the totals, as OpenTimer's detailed physical evaluation returns them.
@@ -222,6 +225,7 @@ private:
   std::vector<std::string> frozen_names_;
   std::unordered_map<std::string, uint32_t> frozen_cells_;
   Options options_;
+  bool trace_worst_setup_ = false;
   std::vector<liberty::timing::Library> libraries_;
   Cell_types types_;
   Sdc_units sdc_units_;

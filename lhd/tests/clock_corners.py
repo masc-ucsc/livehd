@@ -54,7 +54,7 @@ settings = [
 ]
 
 
-def run(scale, warm):
+def run(scale, warm, damage=None, late_data=False):
     def delays(match):
         return match[1] + re.sub(
             r"[-+]?\d+\.\d+(?:[eE][-+]?\d+)?",
@@ -72,6 +72,18 @@ def run(scale, warm):
             other,
         )
     )
+    link = root / "clock_fallback/selected"
+    if damage:
+        previous = link.resolve(strict=True)
+        # A missing fast arc can otherwise inherit a finite value from
+        # the nominal view and pass every slack check.
+        model = fast.read_text()
+        cell = lib_cell(model, "sky130_fd_sc_hd__dlclkp_1")
+        before, after = {
+            "hold": ("hold_rising", "hold_falling"),
+            "delay": ('"combinational"', '"combinational_rise"'),
+        }[damage]
+        fast.write_text(model.replace(cell, cell.replace(before, after)))
     cmd = [
         compiler,
         "synth",
@@ -88,6 +100,29 @@ def run(scale, warm):
     assert proc.stdout.strip(), proc.stderr
     path = Path(proc.stdout.strip())
     report = json.loads(path.read_text())
+    if damage:
+        assert proc.returncode == 1 and report["selected"] is None and link.resolve(strict=True) == previous
+        assert not report["trials"] and f"missing {damage} arc" in report["error"]
+        qor = json.loads((path.parent / "preview_keep/synth.json").read_text())["qor"]
+        (arc,) = qor["clock_audit"]["borrowed_arcs"]
+        assert arc["kind"] == damage and arc["from"].endswith(":CLK")
+        assert arc["to"].endswith(":GATE" if damage == "hold" else ":GCLK")
+        assert Path(arc["corner"]).name == fast.name and arc["to"] in report["error"]
+        stats = qor["bsyn"]
+        assert stats["budget_reason"] == "incomplete_clock_checks" and not stats["trials"] and not stats["commits"]
+        if damage == "hold":
+            (control,) = stats["clock_controls"]
+            assert control["seed"]["hold"] == "borrowed_arc" and not control["seed"]["checks_complete"]
+        return
+    if late_data:
+        assert proc.returncode == 0 and report["selected"] == "keep", (proc.stderr, report)
+        keep = next(t for t in report["trials"] if t["mode"] == "keep")
+        preview = next(t for t in report["previews"] if t["mode"] == "keep")
+        for item in (preview, keep):
+            assert item["worst_path"][-1].endswith(":D") and item["setup_corner"] == report["timing_corners"][1]
+            assert item["setup_ps"] > 0 and item["setup_violations"] == item["hold_violations"] == 0
+        assert keep["physical_hit"] == warm and keep["proof"] == "proven-full"
+        return keep
     assert proc.returncode == 0 and report["selected"] == "bypass", (
         proc.stderr,
         report,
@@ -100,9 +135,12 @@ def run(scale, warm):
         assert item["reject"] in ([], ["setup"]), item
     trials = {t["mode"]: t for t in report["trials"]}
     assert trials["keep"]["reject"] == ["setup"] and not trials["bypass"]["reject"]
+    assert trials["keep"]["setup_violations"] and trials["bypass"]["setup_violations"] == 0
+    assert trials["bypass"]["worst_path"][-1] in trials["bypass"]["outputs"]
     for item in trials.values():
         assert item["physical_hit"] == warm and item["proof"] == "proven-full"
     audit = json.loads((path.parent / "bypass/route/clock_audit.json").read_text())
+    assert not audit["borrowed_arcs"]
     return trials["bypass"], audit
 
 
@@ -148,3 +186,73 @@ except ValueError as error:
     assert "incomplete corners" in str(error), error
 else:
     raise AssertionError("accepted mismatched corner order")
+
+for key, value, message in (
+    ("source_edge", "fall", "wrong source edge"),
+    ("width_ps", 1, "invalid pulse"),
+    ("early_slew_ps", -1, "invalid clock slew"),
+    ("slack_ps", 1, "inconsistent pulse slack"),
+):
+    stale = copy.deepcopy(audit)
+    flop = next(p for p in stale["pins"] if p["clock_pin"] and not p["gate"])
+    flop["corners"][1]["high"][key] = value
+    try:
+        driver["audit_checks"](stale, {})
+    except ValueError as error:
+        assert message in str(error), error
+    else:
+        raise AssertionError(key)
+
+selected = root / "clock_fallback/selected"
+timing = json.loads((selected / "timing.json").read_text())["designs"][0]
+selected_audit = json.loads((selected / "route/clock_audit.json").read_text())
+for field, value in (("arrival", 99), ("slew", 99), ("source_edge", "fall")):
+    stale = copy.deepcopy(timing)
+    stale["propagated_clock_sinks"][-1]["early"]["rise"][field] = value
+    try:
+        driver["check_propagation"](stale, selected_audit)
+    except ValueError as error:
+        assert "changed" in str(error), error
+    else:
+        raise AssertionError(field)
+
+run(0.95, False, damage="hold")
+run(0.95, False, damage="delay")
+
+# A late external input receives less capture clock credit in the faster
+# view. Its setup path must agree in the audit and the final STA report.
+sdc.write_text(
+    sdc.read_text().replace("advance d rst", "advance rst").replace(
+        "1.95 [get_ports valid_in]", "0.3 [get_ports valid_in]\nset_input_delay -clock clk 1.8 [get_ports d]"
+    )
+)
+late = run(0.95, False, late_data=True)
+repeat = run(0.95, True, late_data=True)
+for key in ("setup_ps", "setup_corner", "setup_edge", "worst_path", "hold_ps"):
+    assert late[key] == repeat[key]
+
+timing = json.loads((selected / "timing.json").read_text())["designs"][0]
+audit = json.loads((selected / "route/clock_audit.json").read_text())
+worst = timing["setup_summary"]["worst_setup"]
+pin = next(p for p in audit["pins"] if p["pin"] == worst["endpoint"])
+assert min(pin["corners"][0][f"setup_{edge}_ps"] for edge in ("rise", "fall")) > late["setup_ps"]
+for fault in ("corner", "output", "hold", "tns", "duplicate"):
+    stale, design = copy.deepcopy(audit), copy.deepcopy(timing)
+    if fault == "corner":
+        design["setup_summary"]["worst_setup"]["corner"] = late["corner_files"][0]
+    elif fault == "output":
+        del stale["outputs"][0]["corners"][1]["setup_fall_ps"]
+    elif fault == "hold":
+        design["endpoint_slacks"][0]["hold"] += 0.1
+    elif fault == "tns":
+        stale["domains"][0]["hold_tns_ps"] = -1
+    else:
+        design["endpoint_slacks"].append(design["endpoint_slacks"][0])
+    try:
+        trial = {}
+        driver["audit_checks"](stale, trial)
+        driver["check_setup_path"](stale, design["setup_summary"]["worst_setup"], trial)
+        driver["check_propagation"](design, stale)
+    except ValueError:
+        continue
+    raise AssertionError(f"accepted stale timing for {fault}")

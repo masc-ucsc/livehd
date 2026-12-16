@@ -22,10 +22,18 @@ and translate it once into a second, optional enable on LGraph’s <code>Clock_c
 on a late leaf while preserving every required update and hold.</p>
 
 <h2 id="current">Status on 2026-12-16</h2>
+<p>After <a href="#small-colors">joining small synthesis colors</a>,
+the half-restored 16-bit bank maps in three regions, down from 20.
+On the new placement two eight-bit gates now meet the default 5%
+clock-arrival bound. On the original placement the buffered gate still
+wins. On the <a href="#tracker-colors">Gemmini tracker</a>, joining
+regions improved setup but required more hold repair in both versions.</p>
 <p>The opt-in path runs from a typed fill through simulation, proof,
 mapping, placement and detailed routing on the tested banks. The
 <a href="#source-hierarchy">source analysis</a> runs separately and
 recognizes <a href="#source-alternatives">alternative producers</a>.
+It can now <a href="#shared-calls">prove a proposal for a named call</a>
+while leaving its shared definition unchanged.
 The <a href="#control-recheck">priority comparison</a> closed setup
 on all 16 balanced routes and none of the 16 unbalanced controls.
 The 32 gated bits skipped 1,184 of 2,048 edges in the 64-cycle trace.
@@ -34,8 +42,21 @@ The <a href="#gate-arrival">arrival limits</a> and
 <a href="#tree-audit">clock-tree checks</a> also apply when the search
 leaves only one gate. The <a href="#two-corners">two-corner check</a>
 adds a synthetic faster timing view to the nominal library.
+The <a href="#borrowed-arcs">coverage check</a> now rejects clock
+edits that rely on timing arcs borrowed from another view.
+The preview and final reports now trace the actual
+<a href="#setup-views">limiting setup corner</a>, including when a
+faster clock leaves less time for external data.
 The <a href="#sampled">sampled enable check</a> now uses the falling
-source edge even when the mapped flop uses an inverted clock.</p>
+source edge even when the mapped flop uses an inverted clock.
+The <a href="#handoff">final handoff</a> checks routed data and control
+connections as well as clock branches, including on cache hits.
+It also checks the <a href="#proof-inputs">shared proof inputs</a>
+and rejects proofs that trust definitions or exclude memories.
+Explicitly setting the <a href="#endpoint-hold">PCRS hold margin</a>
+now protects individual pins through fallback as well.
+The direct search follows a <a href="#capture-recovery">failed data
+check</a> to its capture gate even when another bank limits setup.</p>
 <p>Large-design validation now focuses on <code>mixed_soc</code>.
 XiangShan, including Mini16, is outside the remaining scope.
 The <a href="#control-generation">earlier results</a> document which
@@ -2157,6 +2178,320 @@ See <code>repros/2c-cgate/all69.log</code> through <code>all71.log</code>
 and <code>merged/fresh.log</code>. A matched-filter comment edit reused
 67 of 67 ABC regions and the STA result. A local output edit remapped
 one region and reused 66.</p>
+
+<h3 id="published">Validation of the published pins, 2026-12-16</h3>
+<p>At LiveHD <code>9447fe920</code>, pinned by lhdsuite
+<code>3506e98e8</code>, the migration passed full sequential proof
+for all 20 mixed_acc, 490 BoomTile and 2,169 MixedSocTop definitions
+with none trusted. The MixedSocTop proof took 102.09 s wall, 170.66 s
+CPU and 965 MiB peak. The Chisel and guarded Pyrope tracker routes
+each passed unbounded proof, independent DEF verification and 55 pulse
+checks. Worst setup and hold were 3,174.60 and 108.10 ps for Chisel,
+3,215.28 and 113.21 ps for Pyrope. Both needed 75 repair cells.
+The optimized suite passed 4,561 tests in 295.672 s, including 257
+cached results. See <code>repros/2c-cgate/mixed_soc/README.md</code>,
+<code>mixed_soc/proof6.log</code>, <code>mixed_soc/tracker_route6.log</code>
+and <code>all72.log</code>.</p>
+
+<h3 id="handoff">F and G — Verify the delivered routes, 2026-12-16</h3>
+<p>Removing the wires on <code>d[0]</code> left the previous timing and
+clock checks intact. Independent route verification returned success
+with one unrouted net in its report. Conversely, exchanging the names
+of two data inputs left the geometry clean. The
+<a href="../../lhd/clock_fallback.py">search</a> now checks both the
+readback result and the actual cell types, terminal directions and signal
+pin groups against the bound timing graph. Changing the DEF, mapped graph
+or proof after checking it also blocks publication. The
+<a href="../../lhd/tests/clock_fallback.py">regression</a> exercises all
+five faults and checks rollback on physical cache hits.</p>
+<p>For an eight-bit required hold with a late <code>valid_in</code>,
+all three routes passed full sequential proof with zero trust and
+independent geometry checks. The shorter gate restored the late term
+at all eight data pins. Two warm runs matched the cold decision, DEF,
+timing and traces. A one-bit polarity edit invalidated reuse.</p>
+<table><thead><tr><th>Implementation</th><th>Timed nets</th><th>Setup / hold WNS, ps</th>
+<th>Area, µm²</th><th>Skipped edges out of 512</th><th>Estimated switched fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Full enable</td><td>42</td><td>−62.63 / 36.94</td><td>256.50</td><td>304</td><td>80.10</td></tr>
+<tr><td>Shorter enable, selected</td><td>81</td><td>110.12 / 124.35</td><td>402.89</td><td>112</td><td>117.98</td></tr>
+<tr><td>Ungated</td><td>66</td><td>−175.86 / 240.14</td><td>332.82</td><td>0</td><td>114.93</td></tr>
+</tbody></table>
+<p>The 64-cycle mixed trace shows why a clock-edge count alone is
+insufficient. Only the shorter enable met timing. Its estimated switched
+load rose 2.7% over ungated. With every update requested, no gate saved
+an edge. The estimates use settled rises and routed loads and exclude
+glitches and cell internal energy. The ICG has one unspecified pulse
+limit. The cold search took 1.265 s including 0.097 s of independent
+route verification. Four failed warm searches took 0.590–0.635 s each
+and preserved the last selection. All 16 focused tests passed in
+16.819 s. See <code>repros/2c-cgate/handoff/README.md</code> for
+the traces, costs and failure cases.</p>
+<p>The same build completed the six-way comparison for 16 bits,
+early and after global routing, with fixed and free placement.
+All 24 controls, 28 cold fallback trials and 56 warm repeats passed
+unbounded proof without trusted definitions and clean route readback.
+Both warm repeats hit the physical and proof caches. All six winners
+gated all 16 bits and suppressed 608 of 1,024 edges each. BSYN alone
+matched current inference and leaf construction alone matched the
+combined DEF byte for byte. On the fixed parent-restored frame with
+the experimental 20% limit, the second gate improved routed setup
+from 440.25 to 472.89 ps early and 438.33 to 476.16 ps late. It shifted
+arrival by 167.32 and 165.69 ps respectively. At the default 5% of
+3 ns, both searches retained the single buffered gate, including
+both warm repeats. See <code>fixed_early/handoff1/</code> and
+<code>handoff/default1.log</code> under <code>repros/2c-cgate/</code>.
+The optimized <code>bazel test -c opt --config=all //...</code> run
+passed all 4,561 tests in 247.213 s with 4,178 executed and 383 cached
+(<code>repros/2c-cgate/all73.log</code>).</p>
+
+<h3 id="borrowed-arcs">B, D and G — Require actual timing arcs in each active view</h3>
+<p>Changing the fast corner's ICG hold check from rising to falling
+left the reported rising hold slack unchanged at 327.28 ps. The
+timer substituted the nominal arc and fallback published the same
+winner. The <a href="../../pass/timing/engine.cpp">engine</a> now
+keeps track of substituted tables. They remain useful estimates.
+Clock-directed BSYN stops before any edits and the physical audit names
+each missing arc and its corner. An inactive hold view cannot veto a
+valid check. Matching setup and hold checks on the wrong edge of an
+integrated gate also fail coverage.</p>
+<p>The <a href="../../lhd/tests/clock_corners.py">two-view bank</a>
+selected bypass in nine searches across 40%, 50% and 60% duty cycles
+at 2 ns. Setup and hold stayed at 987.39 and 18.79 ps. The minimum
+characterized pulse margins were 302.39, 502.39 and 549.25 ps
+respectively. The ICG high phase has no specified minimum. All 18
+routed alternatives passed full sequential proof with no trusted
+definitions, independent DEF verification and 612 characterized pulse
+checks in total. Both warm repeats matched each cold decision and DEF.
+Changing the waveform invalidated placement while permitting functional
+proof reuse. Removing either the fast hold arc or the clock propagation
+arc stopped all six damaged searches before routing. Each retained the
+previous verified design. This comparison uses a synthetic fast view.</p>
+<p>All 22 focused tests passed in 78.927 s including rebuild.
+See <code>repros/2c-cgate/check_edges/README.md</code> for the original
+failure, matching views and per-waveform costs.</p>
+<p>Without a planning preview, the routed check also rejected each
+missing arc. A 250 ps high pulse at 2 ns passed sequential proof but
+failed 16 pulse-width checks with worst slack −288.99 ps. Each failure
+preserved the previous selection. Restoring the waveform reproduced
+the original DEF byte for byte. See <code>repros/2c-cgate/check_edges/direct1.log</code>.</p>
+<p>On December 16, 2026, <code>bazel test -c opt --config=all //...</code>
+ran out of disk space. Across the initial run and three retries on
+the same code, all 4561 distinct tests passed. The last retry covered
+the remaining 1095 tests. <code>repros/2c-cgate/check_edges/passed.tsv</code>
+identifies the first passing log for each target.</p>
+
+<h3 id="setup-views">B, F and G — Setup limited by the fast view</h3>
+<p>With 1.8 ns input delay on an eight-bit bank at 2 ns, the route
+ranker reported 381.51 ps on <code>payload[4]:D</code>. The final
+report used only the first view and reported 394.49 ps. The preview
+found the right slack but could not trace the path. The
+<a href="../../pass/timing/engine.cpp">timer</a> now retraces the
+limiting setup view after SI for clock qualification. The
+<a href="../../lhd/clock_fallback.py">search</a> checks the limiting
+transition and reconstructs WNS, TNS and violation counts from the
+register, gate and output slacks.</p>
+<p>Both searches kept the full gate. Bypass improved routed setup to
+388.85 ps but missed the 10 ps hold reserve by 0.35 ps. Ungated moved
+the clock by 111.23 ps against a 100 ps limit. All 12 routed results
+including two warm repeats passed unbounded proof without trusted
+definitions and independent route checks. On the mixed trace, keeping
+the gate suppressed 304 of 512 edges with estimated switched load of
+81.73 fF per cycle against 144.24 ungated. On the idle trace the same
+gate suppressed 496 edges but cost 33.94 fF against 33.05 ungated.</p>
+<p>Inverting <code>advance</code> invalidated both proof and physical
+results. After restoring the source, the placement seed from the edit
+changed bypass hold to 10.73 ps and bypass won. Trials now distinguish
+seed reuse from a physical result hit. Both fresh runs agreed and
+unchanged warm repeats matched. This uses a synthetic second view.
+See <code>repros/2c-cgate/setup_views/README.md</code> for the costs
+and the 62 passing focused tests on the pre-merge build.</p>
+
+<h3 id="small-colors">D–G — Baseline after merging the small-color rule</h3>
+<p>Compared <code>aba4d6f5b</code> with <code>5a0e85120</code>,
+which merged <a href="../../pass/color/color_synth.cpp">the new
+partitioner</a> at <code>60fe9f81b</code>. On each build the 16-bit
+required-hold bank passed full sequential proof and route readback for
+24 direct comparisons, 28 cold fallback trials and 56 warm repeats.
+The six searches at the experimental 20% limit kept both gates.
+All 12 free-placement comparison DEFs matched across builds. The
+12 fixed comparisons used a newly generated parent-restored placement
+and changed. Repeating on the original coordinates isolates the effect
+of the partitioner.</p>
+<p>On those original coordinates, only the trial returning eight bits
+to the parent clock changed. Its mapping went from 20 regions to three,
+and mapped setup rose from −190.76 to −33.59 ps. Early and late
+refer to tree construction before and after global routing.</p>
+<table><thead><tr><th>Half restored, original coordinates</th>
+<th>Routed setup before / after, ps</th><th>Hold before / after, ps</th>
+<th>Estimated switched fF/cycle before / after</th></tr></thead>
+<tbody><tr><td>Early</td><td>34.07 / 398.61</td><td>101.59 / 103.04</td><td>194.62 / 197.35</td></tr>
+<tr><td>Late</td><td>51.54 / 393.80</td><td>112.46 / 111.34</td><td>196.90 / 199.92</td></tr></tbody></table>
+<p>At the default 5% limit and 3 ns period, the original placement
+retained the buffered gate at both stages. With the new placement,
+two gates shifted arrivals by 145.18 and 145.19 ps, inside the 150 ps
+limit. Early setup improved from 437.38 to 476.73 ps and hold from
+16.00 to 169.49 ps. Both alternatives suppressed 608 of 1024 edges
+on the matched trace. The second gate increased estimated switched
+load from 146.96 to 152.85 fF/cycle and area from 487.97 to 494.22 µm².
+Both warm repeats matched each default decision and routed DEF.</p>
+<p>In the two-bank comparison only the required parent restoration
+changed. It used five regions instead of 22 and reached 448.61 ps
+setup, up from 203.80 ps. Its 11.60 ps hold still missed the 15 ps
+reserve. Both builds selected the shorter enable. The eight-bit
+two-view trial also retained its timing and all three activity traces.
+All 65 focused tests passed. See <code>repros/2c-cgate/join_small/README.md</code>
+for the matrix, matched placements and timing costs.</p>
+
+<h3 id="tracker-colors">D–G — Tracker timing after the color merge</h3>
+<p>Replayed the two <code>mixed_soc</code> Gemmini tracker graphs
+with the same BSYN settings, Liberty, LEFs and 6 ns clock as the
+published baseline. Both routed implementations passed full sequential
+equivalence against their respective input graphs. Each had 37 timed
+endpoints, zero setup and hold TNS, 55 pulse checks, no electrical or
+pulse violations and clean independent DEF verification.</p>
+<table><thead><tr><th>Implementation</th><th>Regions</th>
+<th>Setup slack, ps</th><th>Hold slack, ps</th>
+<th>Hold repair cells</th><th>Repair area, µm²</th></tr></thead>
+<tbody>
+<tr><td>Chisel before</td><td>11</td><td>3174.60</td><td>108.10</td><td>75</td><td>281.52</td></tr>
+<tr><td>Chisel after</td><td>4</td><td>3314.73</td><td>99.09</td><td>99</td><td>371.61</td></tr>
+<tr><td>Guarded Pyrope before</td><td>13</td><td>3215.28</td><td>113.21</td><td>75</td><td>281.52</td></tr>
+<tr><td>Guarded Pyrope after</td><td>6</td><td>3272.96</td><td>100.55</td><td>115</td><td>431.66</td></tr>
+</tbody></table>
+<p>The Chisel repair pass stopped at 102.14 ps. Final extraction gave
+99.09 ps, below the experimental 100 ps repair target. Check the final
+margin before accepting an edit that requires that reserve. The
+<code>matched_filter</code> ABC baseline went from 67 to 65 regions.
+A comment reused all 65 mappings and STA. The local output edit
+reused 64 mappings and built two, up from one. Delay stayed at 390.85 ps.</p>
+
+<h3 id="proof-inputs">F–G — Proof scope and shared inputs</h3>
+<p>Previously a changed reference, model library or free-bypass
+result could survive the check of the winning directory. On warm
+routes, replacing each of those four inputs separately or reporting a
+trusted definition in the mapped proof used to publish a replacement.
+All five cases now preserve the previous selection. The search checks
+the SHA-256 hashes of all shared graph files and choice results again
+before publication. It requires explicit empty lists of trusted
+definitions and ignored memories in the full proof.</p>
+<p>The two-view bank passed ten free-choice proofs and 21 mapped
+proofs with independent route verification, including ten physical
+cache hits. All 18 activity reports matched the merged baseline byte
+for byte. Inverting the required advance bit invalidated proof and
+physical reuse, changed the winner to bypass and preserved the hold.
+The warm repeat reused both. Restoring the source reused the original
+proof and rerouted from the edited placement.</p>
+<p>During regression a forked LEC worker waited on the first lookup
+of the signed-pin attribute. Initializing the graph attribute slots
+before workers start passed 20 consecutive phase tests and all ten
+focused checks. The optimized <code>bazel test --config=all //...</code>
+rerun passed all 4,562 tests in 297.8 seconds, with 4,464 executed
+and 98 cached.</p>
+<p>On the same build, full sequential equivalence against the saved
+pre-migration graphs passed for all 20 <code>mixed_acc</code>, 490
+<code>BoomTile</code> and 2,169 <code>MixedSocTop</code> definitions
+with no trusted definitions or ignored memories. The last proof took
+220.28 seconds and peaked at 965.64 MiB. Physical results above cover
+the controller only. See <code>repros/2c-cgate/postmerge/README.md</code>
+for measurements and reproduction commands.</p>
+
+<h3 id="endpoint-hold">F–G — Hold margins across implementations</h3>
+<p>Pass <code>--set synth.clock.tree.skew_hold_margin_ps=auto</code>
+or a number to <code>lhd synth clock-fallback</code> to extend the PCRS
+check across trials. The default absolute hold threshold stays at 10 ps.
+The new check also protects each endpoint up to the requested margin
+or its prior slack, whichever is lower. It follows the bits of a split
+or merged gate, checks every restored D pin and gives a new copy the
+full margin. Previews warn about risks. Only routed timing can qualify
+the winner.</p>
+<p>On an eight-bit bank with a 5 ps absolute threshold, inverting
+advance changed the placement. Bypass improved worst hold slack from
+4.03 to 7.86 ps but lowered <code>payload[4]:D</code> from 10.38 to
+8.50 ps. The automatic 114.23 ps margin caught that loss. No other
+candidate met all requirements, so the driver failed and preserved
+the prior selection. An explicit 8 ps margin accepted bypass. Two
+warm repeats reproduced each decision.</p>
+<p>With two timing views and the default absolute threshold, bypass
+met setup at 387.86 ps but lost margin at seven data pins. The
+automatic check selected the original gate at 377.39 ps setup and
+19.15 ps hold. It skipped 304 of 512 clock edges on the mixed trace,
+against 112 for bypass. Estimated switched load fell from 114.61 to
+82.98 fF/cycle. On the busy trace both skipped zero edges and keeping
+the gate cost 1.19 fF/cycle more.</p>
+<p>At fixed positions on 26 bits, independently recomputing 3,108
+hold comparisons across 48 routes reproduced every decision. Before
+global routing, the three-gate alternative raised final worst hold
+slack from 72.76 to 77.00 ps while losing 0.71 ps on one D pin.
+Both early and late construction retained the buffered gate, skipping
+988 of 1,664 clock edges. The fixed experiment used a 20% arrival
+bound. Separate free-placement trials used the default 5% bound with
+and without BSYN feedback. Across 54 searches all 176 routed candidates
+passed full sequential proof and independent route verification.
+The endpoint margin was the only rejection reason in 26 trials,
+including repeats. All 15 focused checks and 4,563 tests in the
+optimized full regression passed. See
+<code>repros/2c-cgate/hold_floor/README.md</code> for costs and scope.</p>
+
+<h3 id="shared-calls">C — Check one caller of a shared module</h3>
+<p>The <a href="../../scripts/clock_suggest.py">offline analysis</a>
+accepts repeated <code>--prove-occurrence top.left.u</code> options.
+It creates private definitions for the selected paths in a proof copy,
+checks all bindings and proves the unchanged copy against the original.
+The report keeps the original source span. The review diff stays empty.
+The <a href="../../lhd/tests/clock_suggest_shared.py">shared-call test</a>
+checks stale inputs, temporary sources and the initial proof.</p>
+<p>On two calls to one 32-bit bank, the masked caller passed all five
+checks. An exposed caller passed only with its gate kept. Masking each
+payload with its own valid flag passed individually and together with
+two independent bypass choices. Using the first valid flag for both
+left the second proof inconclusive at six cycles. In a Boolean pair,
+both edits passed independently and the joint bypass passed, but free
+choices and arbitrary data both gave counterexamples.</p>
+<p>Three repetitions gave identical verdicts. Median wall time for
+the exposed case rose from 0.22 s for listing to 1.38 s for both proofs.
+All four focused tests ran and passed. The full optimized regression
+reported 4,564 cached passes. See
+<code>repros/2c-cgate/shared_site/README.md</code> for measurements
+and proof records.</p>
+
+<h3 id="capture-recovery">F and G — Recover a failing capture branch</h3>
+<p>On <a href="../../lhd/tests/clock_capture.py">two 12-bit banks</a>
+at 3 ns, the direct search stopped after one route because setup
+ended at <code>payload1[4]:D</code>. Hold failed at
+<code>payload0[11]:D</code>. The
+<a href="../../lhd/clock_fallback.py">search</a> now traces a failing
+capture pin back through the physical gate to the BSYN control. A data
+path can trigger a bypass or leaf comparison. Only a setup path into
+the gate identifies a predicate to move back to D.</p>
+<p>With three passes and the default 10 ps hold reserve, bypassing
+only bank 0 won at 420 ps of control input delay. At 380 ps it missed
+the reserve and bypassing both won. The active-low advance condition
+and synchronous reset stayed required. Both early comparisons used
+the same free-placement settings and the old and new reference DEFs
+matched. The mixed trace had 1,536 possible clock edges.</p>
+<table><thead><tr><th>Optional predicate bypassed</th>
+<th>Setup / hold at 420 ps</th><th>Setup / hold at 380 ps</th>
+<th>Edges skipped</th><th>Estimated fF/cycle at 420 ps</th></tr></thead>
+<tbody>
+<tr><td>Neither</td><td>745.36 / −2.64</td><td>745.36 / −42.64</td><td>912</td><td>234.32</td></tr>
+<tr><td>Bank 0</td><td>756.86 / 49.22</td><td>756.86 / 9.22</td><td>624</td><td>288.06</td></tr>
+<tr><td>Both</td><td>749.99 / −12.29</td><td>749.98 / 91.81</td><td>336</td><td>320.57</td></tr>
+</tbody></table>
+<p>Fixing the 24 flops and all ports at their locations from the run
+that bypassed both predicates changed the outcome at 420 ps. Local bypass failed hold
+before and after global routing. Bypassing both passed at 71.30 and
+74.08 ps hold. In a separate free-placement test with late external
+data, bypassing both improved early setup from −14.50 to 0.76 ps
+and late setup from −3.86 to 23.15 ps.</p>
+<p>Across 52 searches including repeats, 100 routes passed unbounded
+sequential proof and independent DEF checks. Two warm repeats matched
+the cold decisions and routed DEFs. Inverting one permit invalidated
+both physical and proof results. A one-pass failure kept the last
+verified selection. Recomputing the timing summaries from 9,964 setup
+and 9,964 hold slacks matched every route. All 18 focused tests and
+4,565 tests in the optimized regression passed. See
+<code>repros/2c-cgate/direct_hold/README.md</code> for the comparisons,
+costs and input traces.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

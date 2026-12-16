@@ -73,6 +73,10 @@ def run(label, after, *args, limit=8):
     assert proc.returncode == 0, proc.stderr
     folder = Path(proc.stdout.strip()).parent
     report = read(folder / "selection.json")
+    for graph in ("models", "ref_off", "ref_keep"):
+        assert report["proof_graphs"][graph] == driver["artifact_hashes"](folder / graph)
+    for name, sha in report["choice_proofs"].items():
+        assert driver["digest"](folder / name) == sha
     assert report["pass_budget"]["charged"] == len(report.get("previews", [])) + len(report["trials"]) <= limit
     assert (root / label / "clock_fallback/selected").resolve() == folder / report["selected"]
     trials = {t["mode"]: t for t in report["trials"]}
@@ -141,6 +145,8 @@ def check_words():
     for warm in (False, True):
         folder, report, trials = run("flat", "false", "--split-optional")
         assert report["selected"] == "word" and report["far_word"]["proof"] == "proven-full"
+        assert report["proof_graphs"]["ref_split"] == driver["artifact_hashes"](folder / "ref_split")
+        assert {"choices.json", "split_choices.json"} <= report["choice_proofs"].keys()
         for label, count in (("choices", 1), ("split_choices", 2)):
             proof = read(folder / (label + ".json"))
             driver["full_proof"](proof)
@@ -179,6 +185,8 @@ def check_subset(label, size):
     # Each scalar needs a free choice even after proving a shared guard.
     folder, report, trials = run(label, "false", "--split-bits")
     proof = read(folder / "bits_choices.json")
+    assert report["proof_graphs"]["ref_bits"] == driver["artifact_hashes"](folder / "ref_bits")
+    assert {"choices.json", "bits_choices.json"} <= report["choice_proofs"].keys()
     driver["full_proof"](proof)
     assert any(f"free_bypass:{size * 2} " in step for step in proof["recipe"])
     assert report["far_bits"]["proof"] == "proven-full"

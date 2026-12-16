@@ -471,12 +471,25 @@ def candidates(text, code, graph, site, compare_data, generated):
             )
 
 
+PROOF_OPTIONS = (
+    "--set",
+    "formal.effort=proof",
+    "--set",
+    "formal.lec.hier=false",
+    "--set",
+    "formal.lec.cones=false",
+)
+
+
 class Analysis:
-    def __init__(self, args, work):
+    def __init__(self, args, work, isolated=None):
         self.args = args
         self.work = work
-        self.root = args.source.parent
-        self.ref, self.graphs = self.compile(work, "reference", args.source, "off")
+        self.entry = isolated or args.source
+        self.root = self.entry.parent
+        self.specialization = None
+        tag = "specialized" if isolated else "reference"
+        self.ref, self.graphs = self.compile(work, tag, self.entry, "off")
         self.sites = hierarchy(self.graphs, self.units, args.top)
         self.modules = {}
         for site in self.sites.values():
@@ -508,7 +521,7 @@ class Analysis:
             sources[rel] = raw.decode()
         if Path(source.name) not in sources:
             raise ValueError(f"missing root source in {inventory}")
-        if source == self.args.source:
+        if source == self.entry:
             self.units, self.sources = units, sources
         elif units != self.units:
             raise ValueError("proposed sources changed the import bindings")
@@ -543,8 +556,18 @@ class Analysis:
             )
             full = (
                 not proc.returncode
+                and report.get("status") == "pass"
                 and proof.get("verdict") == "proven-full"
                 and proof.get("bounded") is False
+                and proof.get("trusted_definitions") == []
+                and proof.get("ignored_memories") == []
+                and isinstance(report.get("recipe"), list)
+                and bool(report["recipe"])
+                and all(
+                    "trusted:0" in step.split()
+                    for step in report["recipe"]
+                    if step.startswith("pass.lec hierarchical ")
+                )
             )
             return {
                 "full": full,
@@ -572,6 +595,81 @@ class Analysis:
         )
         return lg, graph
 
+    def named_call(self, child):
+        parent = self.sites[child.path[:-1]]
+        if not self.modules[parent.definition]:
+            raise ValueError(f"cannot locate module {parent.definition}")
+        code, _ = self.modules[parent.definition]
+        call = rf"\bconst\s+{re.escape(child.path[-1])}\s*=\s*(?P<callee>{IDENT}(?:\.{IDENT})*)\s*\("
+        matches = list(re.finditer(call, code))
+        if len(matches) != 1 or not child.call_src:
+            raise ValueError(f"no unique named call to {child.definition}")
+        match = matches[0]
+        line = code.count("\n", 0, match.start()) + 1
+        if not child.call_src.endswith(f":{line}"):
+            raise ValueError(f"call location mismatch for {child.definition}")
+        return match
+
+    def isolate(self, selected):
+        """Give each selected path its own definitions in the proof copy only."""
+        if any(re.search(r"\blhd_(occ|call)_", text) for text in self.sources.values()):
+            raise ValueError("isolated module name collision")
+        prefixes = {path[:n] for path in selected for n in range(1, len(path) + 1)}
+        redirects, changes = defaultdict(list), defaultdict(list)
+        names = {}
+        for i, path in enumerate(sorted(prefixes)):
+            child, parent = self.sites[path], self.sites[path[:-1]]
+            call = self.named_call(child)
+            callee = f"lhd_occ_{i}"
+            names[path] = callee
+            if child.file != parent.file:
+                unit = child.file.relative_to(parent.file.parent).with_suffix("")
+                callee = f"lhd_call_{i}"
+                alias = f'const {callee} = import("{unit}.{names[path]}")\n'
+                changes[parent.file].append((0, 0, alias))
+            redirects[parent.path].append((*call.span("callee"), callee))
+        for path, name in names.items():
+            site = self.sites[path]
+            module = self.modules[site.definition]
+            if not module:
+                raise ValueError(f"cannot isolate module {site.definition}")
+            code, pos = module
+            body = rewrite(self.sources[site.file][: len(code)], redirects[path])
+            # A same-file caller must see the copy before it uses it.
+            copy = f"\npub mod {name}(" + body[pos:] + "\n"
+            changes[site.file].append((len(code), len(code), copy))
+
+        folder = self.work / "isolated"
+        changes[self.sites[()].file].extend(redirects[()])
+        for rel, text in self.sources.items():
+            target = folder / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(rewrite(text, changes[rel]))
+        isolated = Analysis(self.args, self.work, folder / self.entry.name)
+        if self.units != isolated.units or self.sites.keys() != isolated.sites.keys():
+            raise ValueError("isolation changed imports or instance paths")
+        for path, site in self.sites.items():
+            expected = site.definition
+            if path in names:
+                expected = expected.rpartition(".")[0] + "." + names[path]
+            if isolated.sites[path].definition != expected:
+                raise ValueError(f"unexpected isolated binding at {path}")
+        self.specialization = self.run(
+            self.work,
+            "proof_specialization",
+            "lec",
+            "--ref",
+            self.ref,
+            "--impl",
+            isolated.ref,
+            *PROOF_OPTIONS,
+        )
+        if not self.specialization["full"]:
+            raise ValueError("could not prove the unedited isolated hierarchy")
+        # Compare actual proposals directly against the original hierarchy.
+        isolated.ref = self.ref
+        return isolated
+
     def materialize(self, folder, edits, draws=None):
         changes = defaultdict(list)
         for edit in edits:
@@ -582,19 +680,12 @@ class Analysis:
         for edit, name in (draws or {}).items():
             for level in range(len(edit.site.path) + 1):
                 site = self.sites[edit.site.path[:level]]
-                code, pos = self.modules[site.definition]
+                _, pos = self.modules[site.definition]
                 changes[site.file].append((pos, pos, f"{name}:{edit.dtype}, "))
                 if level == len(edit.site.path):
                     continue
                 child = self.sites[edit.site.path[: level + 1]]
-                call = rf"\bconst\s+{re.escape(child.path[-1])}\s*=\s*{IDENT}(?:\.{IDENT})*\s*\("
-                matches = list(re.finditer(call, code))
-                if len(matches) != 1 or not child.call_src:
-                    raise ValueError(f"no unique named call to {child.definition}")
-                match = matches[0]
-                line = code.count("\n", 0, match.start()) + 1
-                if not child.call_src.endswith(f":{line}"):
-                    raise ValueError(f"call location mismatch for {child.definition}")
+                match = self.named_call(child)
                 changes[site.file].append(
                     (match.end(), match.end(), f"{name}={name}, ")
                 )
@@ -603,7 +694,7 @@ class Analysis:
             target = folder / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(rewrite(text, changes[rel]))
-        return folder / self.args.source.name
+        return folder / self.entry.name
 
     def attempt(self, path, edits, proofs):
         path.mkdir()
@@ -617,14 +708,7 @@ class Analysis:
             for e in fills
             if e.site.signal(e.guard.name) not in payloads
         ]
-        settings = [
-            "--set",
-            "formal.effort=proof",
-            "--set",
-            "formal.lec.hier=false",
-            "--set",
-            "formal.lec.cones=false",
-        ]
+        settings = list(PROOF_OPTIONS)
         if pairs:
             settings.extend(["--set", "formal.lec.state_guards=" + ",".join(pairs)])
 
@@ -699,7 +783,12 @@ class Analysis:
                             f"missing independent input on {site.definition}"
                         )
             compare("arbitrary_data", ref, impl)
-        return all(proof["full"] for proof in proofs.values())
+        if any(p["verdict"] == "refuted-cex" and p["witness"] for p in proofs.values()):
+            return False
+        incomplete = [mode for mode, proof in proofs.items() if not proof["full"]]
+        if incomplete:
+            raise ValueError("missing unbounded proof for " + ", ".join(incomplete))
+        return True
 
     def proposals(self):
         counts = Counter(site.definition for site in self.sites.values())
@@ -720,18 +809,65 @@ class Analysis:
                 self.args.generated or shared,
             )
 
+    def proposal_key(self, edit):
+        return (
+            edit.site.path,
+            edit.reg.name,
+            edit.reg.bits,
+            edit.dtype,
+            edit.guard.name if edit.guard else None,
+            edit.advance,
+            edit.permit,
+            edit.kind,
+            self.sources[edit.site.file][edit.start : edit.stop],
+            edit.after,
+        )
+
     def analyze(self, samples):
         records, accepted = [], []
         previous_fill = any(
             re.search(r"\b0[us]?[bB][01_?]*\?", mask_comments(text), re.IGNORECASE)
             for text in self.sources.values()
         )
+        engine = self
+        selected = set()
+        isolated = defaultdict(list)
+        for name in self.args.prove_occurrence:
+            top, *parts = name.split(".")
+            path = tuple(parts)
+            if (
+                top != self.args.top
+                or not parts
+                or path not in self.sites
+                or path in selected
+            ):
+                raise ValueError(
+                    f"expected a distinct named occurrence below {self.args.top}: {name}"
+                )
+            selected.add(path)
+        if selected and not previous_fill and not self.args.generated:
+            engine = self.isolate(selected)
+            for candidate in engine.proposals():
+                if candidate.site.path in selected:
+                    isolated[engine.proposal_key(candidate)].append(candidate)
         for edit in self.proposals():
             rel = edit.site.file
             row = edit.describe(
                 self.root / rel, self.args.top, self.sources[rel], samples
             )
             records.append(row)
+            if selected:
+                row.update(bound_only=True, status="bound-only")
+                if edit.site.path not in selected or engine is self:
+                    continue
+                matches = isolated[self.proposal_key(edit)]
+                if len(matches) != 1:
+                    row.update(
+                        status="inconclusive", reason="isolated source does not match"
+                    )
+                    continue
+                edit = matches[0]
+                row["isolated_definition"] = edit.site.definition
             if edit.bound_only or previous_fill:
                 # A previous fill in the reference could otherwise mask a
                 # conflicting second edit through asymmetric X refinement.
@@ -747,22 +883,23 @@ class Analysis:
             trial.mkdir()
             try:
                 row["single"] = {}
-                if not self.attempt(trial / "single", [edit], row["single"]):
+                if not engine.attempt(trial / "single", [edit], row["single"]):
                     row["status"] = "rejected"
                     continue
                 if accepted:
                     row["joint"] = {}
-                    if not self.attempt(
+                    if not engine.attempt(
                         trial / "joint", [*accepted, edit], row["joint"]
                     ):
                         row["status"] = "rejected-joint"
                         continue
                 accepted.append(edit)
-                row["status"] = "accepted"
+                row["status"] = "proven-occurrence" if selected else "accepted"
+                row["proposal"] = edit.after
             except ValueError as error:
                 row.update(status="inconclusive", reason=str(error))
         output = self.work / "suggested"
-        self.materialize(output, accepted)
+        self.materialize(output, [] if selected else accepted)
         with (self.work / "suggestion.diff").open("w") as diff:
             for rel, text in sorted(self.sources.items()):
                 updated = (output / rel).read_bytes().decode()
@@ -803,6 +940,13 @@ def main():
         help="also consider an explicit D != Q enable",
     )
     parser.add_argument(
+        "--prove-occurrence",
+        action="append",
+        default=[],
+        metavar="TOP.PATH",
+        help="prove selected named instances in a private copy, without emitting edits (repeatable)",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="check recorded inputs and outputs for staleness",
@@ -824,6 +968,7 @@ def main():
             "top": args.top,
             "generated": args.generated,
             "compare_data": args.compare_data,
+            "prove_occurrence": args.prove_occurrence,
         }
         if args.check:
             previous = json.loads(report.read_text())
@@ -872,15 +1017,21 @@ def main():
             work / "suggestion.diff",
             *(work / "suggested" / rel for rel in analysis.sources),
             *work.glob("candidate_*/*/proof_*.json"),
+            *work.glob("candidate_*/*/src/**/*.prp"),
+            *work.glob("candidate_*/*/*/src/**/*.prp"),
         ]
         result = {
             "tool": "clock_suggest",
             "inputs": inputs,
             "run": str(work),
             "candidates": records,
-            "artifacts": fingerprints(artifacts),
             "scope": "whole design after reset, all outputs every cycle, unbounded proofs only",
         }
+        if analysis.specialization:
+            result["specialization"] = analysis.specialization
+            artifacts.append(work / "proof_specialization.json")
+            artifacts.extend(work / "isolated" / rel for rel in analysis.sources)
+        result["artifacts"] = fingerprints(artifacts)
         temp = work / "report.json"
         temp.write_text(json.dumps(result, indent=2) + "\n")
         temp.replace(report)

@@ -488,7 +488,7 @@ void write_logic_depth(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engi
 }
 
 // Setup evidence for the GUI. Walk all checks for coverage, then trace only the worst path.
-void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, double unit_div) {
+void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, double unit_div, bool include_corner) {
   const auto& constraints = engine.constraints();
   const auto period = constraints.single_full_cycle_period();
   uint32_t worst_endpoint = no_index;
@@ -538,8 +538,13 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
     w.String(pin_label(bound, worst_endpoint).c_str());
     w.Key("slack_ps");
     w.Double(worst_slack);
+    const bool traced = engine.endpoint_path_covers_worst(worst_endpoint);
+    if (include_corner && traced) {
+      w.Key("corner");
+      w.String(bound.netlist->types().corner_name(engine.path_corner()).c_str());
+    }
     w.Key("path");
-    if (engine.endpoint_path_covers_worst(worst_endpoint)) {
+    if (traced) {
       write_setup_path(w, engine, bound, worst_endpoint, unit_div);
     } else {
       w.Null();
@@ -551,10 +556,10 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
 
 }  // namespace
 
-std::string setup_summary_json(const Engine& engine, const Bound_graph& bound) {
+std::string setup_summary_json(const Engine& engine, const Bound_graph& bound, bool include_corner) {
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-  write_setup_summary(writer, engine, bound, 1.0);
+  write_setup_summary(writer, engine, bound, 1.0, include_corner);
   return buffer.GetString();
 }
 
@@ -581,6 +586,8 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
   };
   w.StartObject();
   count("schema_version", 1);
+  w.Key("path_corner");
+  w.String(net.types().corner_name(engine.path_corner()).c_str());
   value("setup_wns_ps", report.wns_ps);
   value("setup_tns_ps", report.tns_ps);
   w.Key("hold_computed");
@@ -624,6 +631,115 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
   }
   for (const auto& item : report.unsupported) {
     w.String(item.c_str());
+  }
+  w.EndArray();
+  // Only report substitutions on instantiated cells in active views.
+  // A library can have unused cells without a corresponding fast view.
+  w.Key("borrowed_arcs");
+  w.StartArray();
+  if (engine.corners() > 1) {
+    for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+      for (const auto& arc : net.types().arcs(net.type_of(cell))) {
+        const auto mask = engine.borrowed_corners(cell, arc);
+        if (!mask) {
+          continue;
+        }
+        for (size_t k = 0; k < engine.corners(); ++k) {
+          if (!(mask & (1u << k))) {
+            continue;
+          }
+          w.StartObject();
+          w.Key("corner");
+          w.String(net.types().corner_name(k).c_str());
+          w.Key("from");
+          w.String(pin_label(bound, net.pin(cell, arc.from)).c_str());
+          w.Key("to");
+          w.String(pin_label(bound, net.pin(cell, arc.to)).c_str());
+          w.Key("kind");
+          w.String(arc.kind == Arc_kind::setup ? "setup" : arc.kind == Arc_kind::hold ? "hold" : "delay");
+          w.EndObject();
+        }
+      }
+    }
+  }
+  w.EndArray();
+  // Describe the graph actually timed, independently of DEF net names and
+  // extracted RC. A geometrically clean route can connect the wrong pins.
+  absl::flat_hash_map<uint32_t, std::string> ports;
+  for (const auto& port : net.ports()) {
+    ports.emplace(port.cell, port.internal ? port.name : "PIN:" + port.name);
+  }
+  w.Key("instances");
+  w.StartArray();
+  for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+    if (!bound.cell_node[cell].is_invalid()) {
+      const auto name = bound.name(cell);
+      w.StartArray();
+      w.String(name.data(), name.size());
+      w.String(net.types().type(net.type_of(cell)).name.c_str());
+      w.EndArray();
+    }
+  }
+  w.EndArray();
+  const auto write_pin = [&](uint32_t pin) {
+    if (const auto it = ports.find(net.cell_of(pin)); it != ports.end()) {
+      w.String(it->second.c_str());
+    } else {
+      w.String(pin_label(bound, pin).c_str());
+    }
+  };
+  w.Key("signal_nets");
+  w.StartArray();
+  for (uint32_t i = 0; i < net.nets(); ++i) {
+    const auto sinks = net.sinks_of(i);
+    if (sinks.empty()) {
+      continue;
+    }
+    w.StartArray();
+    write_pin(net.driver_of(i));
+    for (const auto sink : sinks) {
+      write_pin(sink);
+    }
+    w.EndArray();
+  }
+  w.EndArray();
+  const auto write_slacks = [&](uint32_t pin) {
+    value("setup_ps", engine.endpoint_setup_slack(pin));
+    value("hold_ps", engine.hold_slack(pin));
+    w.Key("corners");
+    w.StartArray();
+    for (size_t k = 0; k < engine.corners(); ++k) {
+      const auto edges = engine.edge_slacks(pin, k);
+      w.StartObject();
+      w.Key("name");
+      w.String(net.types().corner_name(k).c_str());
+      if (edges.setup_corner) {
+        value("setup_rise_ps", edges.setup_ps[0]);
+        value("setup_fall_ps", edges.setup_ps[1]);
+      }
+      if (edges.hold_corner) {
+        value("hold_rise_ps", edges.hold_ps[0]);
+        value("hold_fall_ps", edges.hold_ps[1]);
+      }
+      w.EndObject();
+    }
+    w.EndArray();
+  };
+  w.Key("outputs");
+  w.StartArray();
+  for (const auto& port : net.ports()) {
+    if (port.input || port.internal) {
+      continue;
+    }
+    const auto pin = net.pin(port.cell, 0);
+    if (engine.case_fixed(pin)) {
+      continue;
+    }
+    w.StartObject();
+    w.Key("pin");
+    w.String(port.name.c_str());
+    write_slacks(pin);
+    w.EndObject();
   }
   w.EndArray();
   size_t missing_checks = 0, missing_pulses = 0, bad_pulses = 0, pulses = 0, unspecified = 0;
@@ -671,8 +787,10 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
         if (!propagated) {
           ++missing_pulses;
         } else {
+          const auto& clock = engine.clock_at(pin);
           w.Key("clock");
-          w.String(engine.clock_at(pin).name.c_str());
+          w.String(clock.name.c_str());
+          value("source_high_ps", clock.high_ps.value_or(clock.period_ps * .5f));
           w.Key("clock_drivers");
           w.StartArray();
           for (const auto driver : clock_drivers(bound, engine, pin)) {
@@ -694,6 +812,8 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
               const auto late = engine.clock_edge(pin, k, t, false);
               w.Key(t ? "low" : "high");
               w.StartObject();
+              w.Key("source_edge");
+              w.String(early.inverted != late.inverted ? "mixed" : (t == 0) != early.inverted ? "rise" : "fall");
               value("early_ps", early.arrival);
               value("late_ps", late.arrival);
               value("early_slew_ps", early.slew);
@@ -726,26 +846,7 @@ std::string clock_audit_json(const Physical_ranker& ranker, const Feedback& feed
         missing_checks += !fixed && !check.complete;
         count("setup_edges", check.setup_edges);
         count("hold_edges", check.hold_edges);
-        value("setup_ps", engine.endpoint_setup_slack(pin));
-        value("hold_ps", engine.hold_slack(pin));
-        w.Key("corners");
-        w.StartArray();
-        for (size_t k = 0; k < engine.corners(); ++k) {
-          const auto edges = engine.edge_slacks(pin, k);
-          w.StartObject();
-          w.Key("name");
-          w.String(net.types().corner_name(k).c_str());
-          if (edges.setup_corner) {
-            value("setup_rise_ps", edges.setup_ps[0]);
-            value("setup_fall_ps", edges.setup_ps[1]);
-          }
-          if (edges.hold_corner) {
-            value("hold_rise_ps", edges.hold_ps[0]);
-            value("hold_fall_ps", edges.hold_ps[1]);
-          }
-          w.EndObject();
-        }
-        w.EndArray();
+        write_slacks(pin);
       }
       w.EndObject();
     }
@@ -1279,13 +1380,19 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
     options.liberty_texts.push_back(inputs.hold_liberty_text);
     options.corner_names.push_back(inputs.hold_corner_name);
   }
-  options.engine.setup_corners = 1;
+  // Clock qualification and its route ranker compare setup in both views.
+  if (!inputs.clock_audit) {
+    options.engine.setup_corners = 1;
+  }
   options.engine.critical_targets = inputs.critical_targets;
   options.sdc_text = inputs.sdc_text;
   options.default_constraints = true;
   options.propagate_clocks = inputs.physical_clock_tree;
   options.output_load_ff = inputs.io_load_ff;
   Physical_ranker ranker(std::move(options));
+  if (inputs.clock_audit) {
+    ranker.trace_worst_setup();
+  }
   // Buffers the placement still holds virtual are timed as the trees their realization is expected to build, like
   // the placement's own timing did: the report is the estimate of the realized design, not a direct drive of every load.
   if (placed->has_virtual_buffers()) {
@@ -1509,7 +1616,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   }
   if (placed || propagated || !constraints.clocks.empty()) {
     w.Key("setup_summary");
-    write_setup_summary(w, engine, bound, unit_div);
+    write_setup_summary(w, engine, bound, unit_div, inputs.clock_audit);
   }
   if (inputs.report_depth) {
     w.Key("logic_depth");

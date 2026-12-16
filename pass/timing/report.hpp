@@ -39,7 +39,7 @@ private:
 struct Bound_graph;
 struct Fanout_binding;
 // Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.
-std::string setup_summary_json(const Engine&, const Bound_graph&);
+std::string setup_summary_json(const Engine&, const Bound_graph&, bool include_corner = false);
 // The propagated post-route binding after repair and the corresponding pin feedback.
 std::string clock_audit_json(const Physical_ranker&, const Feedback&);
 
@@ -102,6 +102,7 @@ struct Report_inputs {
   std::string sdc_text;  // empty: no constraint file
   std::optional<Critical_target_policy> critical_targets;
   bool physical_clock_tree = false;
+  bool clock_audit = false;
   float io_load_ff = 0;
   double time_unit_ps = 1000;  // the Liberty time unit the report is written in (ns: 1000)
   physical::Unplaced_wire wire;

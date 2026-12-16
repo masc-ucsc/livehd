@@ -72,6 +72,13 @@ the SAME codes (owner rulings 2026-10-14). Every verdict carries a modifier;
 | REFUTED-vacuous | the check proved nothing, a sign of a problem: a contradictory assume set (it can prune away a real counterexample), nothing to check (both tops expose no output/state with matching names; a verify run with no assert obligation), or a verify assert under an `if`/`match` guard that can never be true (a dead branch). The message names the cause (contradictory scope, nothing to compare, the dead-guard list) and the hint what to fix. There is no PROVEN-vacuous | 7 | `refuted-vacuous` |
 | REFUTED-unexplained | an engine gave up with no reason, or no recognized cause: a LiveHD bug to name | 7 | `refuted-unexplained` |
 
+For full and bounded proofs, `--result-json` lists the definitions the
+caller asked LEC to trust in `lec.trusted_definitions` and memories the
+caller asked it to exclude in `lec.ignored_memories`. Both arrays are
+present even when empty. A full proof with a nonempty list still depends
+on those assumptions. Check both lists before using the verdict to
+authorize a clock change.
+
 The INTERNAL undecided causes of one block (UNCONFIRMED, UNDISCHARGED,
 UNPAIRED: per-block progress records and `lec[hier]` lines may still print
 them) are never a top-level verdict: they only make the hierarchical driver
