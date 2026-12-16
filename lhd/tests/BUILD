@@ -1975,6 +1975,17 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_fixed_flops",
+    size = "small",
+    srcs = ["clock_fixed_flops.py"],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_banks",
     size = "small",
     srcs = ["clock_banks.py"],

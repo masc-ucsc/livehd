@@ -45,8 +45,8 @@ with their defaults.
 
 Use `lhd synth clock-fallback` for a self-contained Pyrope top with a single
 rising-edge clock and one or more register banks. The command runs the BSYN mapper
-and PCRS clock construction through detailed routing. It chooses among
-independently placed designs. Ordinary `lhd synth` has no extra search.
+and PCRS clock construction through detailed routing. By default it
+places each candidate independently. Ordinary `lhd synth` has no extra search.
 
 ```sh
 lhd synth clock-fallback bank.prp --top top --workdir W \
@@ -131,6 +131,41 @@ can lead to at most nine candidates for a single control or eleven for
 multiple controls. A change in
 top-level port names or widths prevents using an older placement as
 a seed when gated leaf planning is enabled.
+
+### Comparing topologies at fixed locations
+
+Pass `--fixed-flops DIR` to `lhd synth clock-fallback` to hold every flop
+and I/O port at its legal position from a previous routed trial. For
+example, run the command above with `--set synth.backsynth.replay=off`
+and then repeat it in a new workdir with
+`--fixed-flops W/clock_fallback/selected`. A specific trial directory
+such as `W/clock_fallback/run-XYZ/keep` works too. Use the same input,
+clock constraints, technology and budgets in both runs.
+
+The command snapshots `route/clock_audit.json` and `route/routed.def`
+from the specified directory. It builds `fixed.def` from the die, rows,
+flop masters, positions and orientations, and port geometry. This reads
+LiveHD's single-line DEF records for register banks. Other cells, nets
+and routes are built afresh. Remapping may renumber the nets at the ports.
+Each trial must match the fixed frame in both `placed.def` and
+`route/routed.def` and have the same set of timed flops. Check
+`fixed_flops` and each trial's `fixed_frame_sha256` in the selection report.
+Fixed comparisons disable BSYN journal replay to prevent a failed route
+from gaining an extra optimization round on each retry. Physical results
+and proof verdicts are still reusable.
+For a cold comparison after editing the source, use a fresh workdir.
+The same interface can reuse placement information for movable cells
+across edits even when the full physical cache misses.
+
+With a positive gated leaf budget, this mode adds one `buffered` trial.
+It keeps the source enables and sets `synth.clock.tree.gated_leaves=0`.
+This routed tree supplies the clock-arrival reference for every candidate,
+including the first `keep` trial. Each gate copy is compared to the clock
+of its original gate. A copy that passes pre-route checks can still miss
+the displacement limit after extraction. The buffered implementation is
+eligible to win and wins exact setup ties.
+
+### Restoring source enables
 
 To bypass a specific group directly, use `lhd synth` with
 `--set compile.clock.optional_gates=keep --set synth.clock.bypass_regs=payload1`.

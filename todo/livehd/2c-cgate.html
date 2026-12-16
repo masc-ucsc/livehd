@@ -585,7 +585,8 @@ second warm times were 1.17 and 0.53 s. Median summed child CPU times were
 1.17 and 0.32 s. Median peak child RSS was 121 and 57 MiB. These small designs
 use the 80% hold repair area allowance. See <code>auto3/runs.csv</code> and
 <code>run_matrix_selection.py</code>. The search reruns full placement and routing.
-This experiment predates the <a href="#feedback">pre-route feedback trial</a>. Fixed-placement comparisons remain open.</p>
+This experiment predates the <a href="#feedback">pre-route feedback trial</a> and the
+<a href="#fixed-flops">fixed-location comparison</a> of required writes.</p>
 
 <p><strong>Replay and proof recovery.</strong> Completed physical cache hits now
 restore the routed coupling pairs. The final audit resets switching windows and
@@ -724,9 +725,10 @@ pairs held all final flop locations fixed. The early pairs moved 25 of 26
 and 28 of 28 flops between alternatives. See
 <code>repros/2c-cgate/copies2/{data,branches,frames,runs}.csv</code>,
 <code>copies2/verified.log</code> and <code>run_gate_copies.py</code>.
-The comparisons cover a single logical gate and the fixture corner. A
-fixed legal layout for early construction and pre-route decisions across
-regions remain open. See the <a href="#independent-banks">independent controls comparison</a> below.</p>
+The comparisons cover a single logical gate and the fixture corner. See the
+<a href="#fixed-flops">fixed-location follow-up</a> for early construction and the
+<a href="#independent-banks">independent controls comparison</a> below.
+Pre-route decisions across regions remain open.</p>
 <p>All 19 focused targets passed. The copy regression took 12.1 s.
 <code>bazel test -c opt --config=all //...</code> passed 4,541 tests
 in 251 s (4,174 executed, 367 cached). See <code>copies2/focused.log</code>
@@ -801,9 +803,9 @@ CPU 1.52 / 0.38 s and peak child RSS 115 / 56 MiB. See
 <code>repros/2c-cgate/multi1/README.md</code>, <code>multi1/data.csv</code>,
 <code>multi1/compare/data.csv</code>, <code>multi1/change.log</code> and
 <code>run_multi.py</code>. The comparison covers flat tops at one corner
-and independently placed alternatives. Fixed legal locations for early
-construction, hierarchical source identities and individual optional choices
-within one donor remain open.</p>
+and independently placed alternatives. The <a href="#fixed-flops">fixed-location
+experiment</a> covers one required bank. Multiple fixed banks, hierarchical
+physical identities and individual optional choices within one donor remain open.</p>
 <p>All 22 focused targets passed. The new regression took 7.3 s.
 <code>bazel test -c opt --config=all //...</code> passed all 4,542 tests
 in 263 s (4,435 executed, 107 cached). See <code>multi1/focused.log</code>
@@ -845,7 +847,7 @@ from 0.59 to 0.76 s, child CPU from 0.54 to 0.69 s and peak RSS from 115 to
 <p>See <code>repros/2c-cgate/feedback2/README.md</code>, <code>feedback2/data.csv</code>
 and <code>feedback2_copies/data.csv</code> for traces, budgets and commands.
 The trial rebuilds the whole design and adds a planning pass. Local updates,
-equal total effort, fixed legal locations and using feedback to choose between
+equal total effort, feedback at fixed locations and using feedback to choose between
 changed predicates before routing remain open.</p>
 <p><code>bazel test -c opt --config=all //...</code> passed all 4,543 tests
 (4,172 executed and 371 cached) in 412 s including the shared build queue.
@@ -948,6 +950,63 @@ in 234 s (4,165 executed). After adding the sticky flag cases to the
 regression, the hierarchy test passed in 6.2 s and the full suite passed
 from cache. See <code>repros/2c-cgate/all28.log</code>,
 <code>hier_suggest/focused_final.log</code> and <code>all29.log</code>.</p>
+
+<h3 id="fixed-flops">E–G — Comparing gated leaves with storage and ports held fixed</h3>
+<p><a href="../../lhd/README.md#comparing-topologies-at-fixed-locations">The fixed-location option</a>
+on <code>lhd synth clock-fallback</code> takes a routed bank as its seed. Each trial
+must reproduce its flop masters, positions, orientations and port geometry after
+placement and after routing. The search disables BSYN journal replay in this mode
+so a failed route cannot buy another optimization round on retry. With leaf planning
+enabled it also routes a buffered reference. Even the first copy must meet the
+arrival bound against that tree, including the original gate clock for its sinks.</p>
+<p>At the default 5% bound the 16-bit bank moved by 166.79 ps after routing.
+At 3.2 ns the extra gate improved setup but exceeded the 160 ps limit. Both early
+and after-global-route searches retained the buffered tree. At 3.4 ns the 170 ps
+limit admitted the copy. Each row below passed full sequential proof, independent
+route verification and both warm repeats. Both topologies suppressed 608 of
+1,024 possible flop edges. The timing gain cost more switched load.</p>
+<table>
+<thead><tr><th>3.4 ns fixed bank</th><th>Setup / hold slack (ps)</th><th>Wire (µm)</th>
+<th>Area (µm²)</th><th>Estimated switched fF/cycle</th></tr></thead>
+<tbody>
+<tr><td>Early, buffered</td><td>835.27 / 24.49</td><td>930.61</td><td>491.72</td><td>150.57</td></tr>
+<tr><td>Early, two gates</td><td>872.06 / 167.63</td><td>980.01</td><td>494.22</td><td>153.42</td></tr>
+<tr><td>After GR, buffered</td><td>839.06 / 24.58</td><td>927.67</td><td>491.72</td><td>150.39</td></tr>
+<tr><td>After GR, two gates</td><td>875.85 / 167.63</td><td>974.18</td><td>494.22</td><td>153.18</td></tr>
+</tbody></table>
+<p>At 3 ns with the experimental 20% bound, 47 of 48 standalone controls passed
+full proof and route readback. Across eight combinations of width, stage and
+placement, BSYN priority and prediction alone matched current inference byte for
+byte in the routed DEF. Leaf planning alone matched the combined DEF. On the
+fixed 16-bit bank early setup rose from 435.27 to 476.80 ps. The fixed 26-bit
+bank rejected both partitions on hold margin. With independent placement after
+global routing, restoring seven bits to the parent clock improved setup from
+432.31 to 475.64 ps and moved all 26 flops. At the early keep locations the same
+choice lost to the buffered tree, 415.46 versus 438.39 ps.</p>
+<p>The 16-, 26- and 28-bit searches completed 118 of 120 cold trials with
+full proof and clean independent route verification. Two fixed 26-bit ungated
+trials ran out of global routing capacity. Both warm repeats reproduced all
+decisions, routed DEFs and clock audits for completed trials. Nine searches
+out of 18 rejected every candidate because extraction cut a loop in the reference.
+The four fixed winners gated 84 of 84 bits and suppressed 3,192 of 5,376
+possible edges. The five independently placed winners gated 105 of 112 bits and
+suppressed 3,990 of 7,168 edges. These counts include repeated configurations.
+Median fixed search wall time was 6.37 s cold and 2.32 s on the second replay.</p>
+<p>Changing the seed or inverting the one-bit validity input caused five physical
+misses each. Inverting validity also caused five proof misses and changed the
+winner to buffered. Reverting the source restored the winning topology. Movable
+cells changed in all five trials after that edit. Fresh workdirs reproduced the
+original five DEFs. Use a fresh workdir to compare cold placement after edits.
+This study covers simple required-write banks, one Sky130HD corner, an 80% hold
+repair area allowance and equal per-trial budgets. Total work varies with the
+number of trials. The 64-cycle load estimate omits glitches, leakage and internal
+power. See <code>repros/2c-cgate/fixed_early/README.md</code> for commands,
+costs, trace breakdowns and rejection evidence.</p>
+<p>All eight focused tests passed. The
+<a href="../../lhd/tests/clock_fixed_flops.py">new regression</a> took 13.6 s.
+<code>bazel test -c opt --config=all //...</code> passed all 4,545 tests in
+270 s (4,165 executed, 380 cached). See <code>fixed_early/final_focused.log</code>
+and <code>repros/2c-cgate/all31.log</code>.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

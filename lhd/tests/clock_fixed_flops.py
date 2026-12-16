@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Compare early PCRS topologies with identical legal storage and port locations."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "lhd/tests")
+from sky130_fixture import seq_library
+
+root = Path(os.environ["TEST_TMPDIR"]).resolve()
+compiler = Path("lhd/lhd").resolve()
+lib, lef = seq_library(root)
+tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+source = root / "fill_payload.prp"
+source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U26, rst:Reset, valid_in:Bool) -> (q:U26@[]) {
+  reg payload:U26:[clock_pin=clk, reset_pin=rst] = 0
+  if advance and valid_in { payload = d }
+  q = payload
+}
+""")
+sdc = root / "signals.sdc"
+sdc.write_text(
+    "create_clock -name clk -period 3 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.55 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+)
+options = [
+    f"synth.liberty={lib}",
+    f"synth.lef={tech},{lef}",
+    f"synth.sdc={sdc}",
+    "synth.covers=false",
+    "synth.clock.gate_min_bits=4",
+    "synth.clock.tree.leaf_pull=1",
+    "synth.place.iterations=80",
+    "synth.place.grid.density=8",
+    "synth.place.pcrs.reset_pipeline=false",
+    "synth.route.hold_max_area_frac=0.80",
+    "synth.clock.tree.skew_period_fraction=0.20",
+]
+
+
+def run(*args, failure=False):
+    cmd = [
+        compiler,
+        "synth",
+        "clock-fallback",
+        source,
+        "--top",
+        "top",
+        "--workdir",
+        root,
+        "--far-leaf",
+        *[item for setting in options for item in ("--set", setting)],
+        *args,
+    ]
+    proc = subprocess.run(cmd, cwd=root, text=True, capture_output=True, check=False)
+    report = Path(proc.stdout.strip())
+    data = json.loads(report.read_text())
+    assert (proc.returncode != 0) == failure, (proc.stderr, data)
+    return report.parent, data
+
+
+def locations(path, fixed):
+    text = path.read_text()
+    cells = dict(re.findall(r"^- (payload\[\d+\]) (.*) ;$", text, re.MULTILINE))
+    ports = dict(re.findall(r"^- (\S+) \+ NET \S+ (.*) ;$", text.split("END COMPONENTS")[1].split("END PINS")[0], re.MULTILINE))
+    assert len(cells) == 26 and len(ports) == 56
+    result = {}
+    for name, pose in {**cells, **ports}.items():
+        assert not fixed or "+ FIXED (" in pose, name
+        result[name] = pose.replace("+ PLACED (", "+ FIXED (")
+    return result
+
+
+free, report = run("--set", "synth.backsynth.replay=off")
+assert "fixed_flops" not in report
+seed = free / "keep"
+reference = locations(seed / "route/routed.def", False)
+assert locations(free / "parent/route/routed.def", False) != reference
+opts = ["--fixed-flops", seed, "--set", "synth.clock.tree.gate_copies=2"]
+cold = None
+for repeat in range(3):
+    folder, result = run(*opts)
+    assert result["selected"] == "buffered" and result["fixed_flops"]["count"] == 26
+    assert locations(folder / "fixed.def", True) == reference
+    assert result["settings"]["synth.backsynth.replay"] == "off"
+    trials = {t["mode"]: t for t in result["trials"]}
+    assert len(trials) == 8 and len(trials["parent"]["gate_members"]) == 2
+    assert len(trials["parent_copies"]["gate_members"]) == 3
+    assert trials["parent_copies"]["parent_bits"] == trials["parent"]["parent_bits"]
+    assert not trials["parent"]["reject"] and not trials["parent_copies"]["reject"]
+    assert trials["ungated"]["reject"] == ["setup"]
+    snapshot = []
+    for mode, t in trials.items():
+        assert t["proof"] == "proven-full" and t["physical_hit"] == bool(repeat), t
+        assert t["fixed_frame_sha256"] == result["fixed_flops"]["sha256"]
+        for name in ("placed.def", "route/routed.def"):
+            assert locations(folder / mode / name, True) == reference
+        snapshot.append((t["gate_members"], t["setup_ps"], t["hold_ps"], t["sha256"]["route/routed.def"]))
+    if repeat:
+        assert snapshot == cold
+    else:
+        cold = snapshot
+
+# Omitting a sink from the seed audit must not qualify a partial placement.
+# Keep the published winner even though the trial itself proved equivalent.
+selected = root / "clock_fallback/selected"
+saved = selected.resolve()
+bad = root / "partial"
+(bad / "route").mkdir(parents=True)
+(bad / "route/routed.def").symlink_to(seed / "route/routed.def")
+audit = json.loads((seed / "route/clock_audit.json").read_text())
+audit["pins"] = [p for p in audit["pins"] if p["pin"] != "payload[0]:CLK"]
+(bad / "route/clock_audit.json").write_text(json.dumps(audit))
+_, result = run("--fixed-flops", bad, failure=True)
+assert result["selected"] is None and "changed fixed flop membership" in result["error"], result
+assert not result["trials"][0]["physical_hit"]
+assert selected.resolve() == saved
+
+# An acceptable predicted shift can exceed the routed bound. The
+# unpartitioned clock must remain available for this first copy too.
+source.write_text(source.read_text().replace("U26", "U16"))
+options.append("synth.clock.tree.gate_copies=2")
+original = sdc.read_text()
+small, _ = run("--set", "synth.backsynth.replay=off")
+options.remove("synth.clock.tree.skew_period_fraction=0.20")
+for period, winner in ((3.2, "buffered"), (3.4, "keep")):
+    sdc.write_text(original.replace("period 3 ", f"period {period} "))
+    folder, result = run("--fixed-flops", small / "parent")
+    trials = {t["mode"]: t for t in result["trials"]}
+    incumbent, candidate = trials["buffered"], trials["keep"]
+    assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2
+    assert incumbent["proof"] == candidate["proof"] == "proven-full"
+    assert not incumbent["reject"] and candidate["setup_ps"] > incumbent["setup_ps"]
+    assert 160 < candidate["shift_ps"] < 170
+    assert candidate["reject"] == (["arrival"] if winner == "buffered" else [])
+    assert result["selected"] == winner and selected.resolve() == folder / winner

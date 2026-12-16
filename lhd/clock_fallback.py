@@ -43,6 +43,51 @@ def full_proof(result):
     require(proof["verdict"] == "proven-full" and proof["bounded"] is False, f"insufficient proof: {proof['verdict']}")
 
 
+def flop_frame(path, flops, *, seed=False):
+    """Project LiveHD's own single-line DEF records onto a fixed placement for topology comparisons."""
+    text = path.read_text()
+    header, sep, body = text.partition("\nCOMPONENTS ")
+    require(sep and flops and "\nROW " in header and "\nDIEAREA " in header and "\nUNITS " in header, f"incomplete frame in {path}")
+    # Rebuild tracks, clock cells, buffers and nets for the new design.
+    lines = [line for line in header.splitlines() if not line.startswith(("TRACKS ", "GCELLGRID "))]
+    require(
+        all(
+            line.startswith(("VERSION ", "DIVIDERCHAR ", "BUSBITCHARS ", "DESIGN ", "UNITS ", "DIEAREA ", "ROW ")) for line in lines
+        ),
+        f"unsupported floorplan in {path}",
+    )
+    components, sep, rest = body.partition("\nEND COMPONENTS\n")
+    require(sep and rest.startswith("PINS ") and "\nEND PINS\n" in rest, f"missing pins in {path}")
+    count, *pins = rest.partition("\nEND PINS\n")[0].splitlines()
+    require(count == f"PINS {len(pins)} ;" and pins, f"incomplete ports in {path}")
+    # Remapping changes generated net numbers. Keep the port, layer and
+    # shape, and let the current netlist supply the actual connections.
+    ports = {}
+    for line in pins:
+        match = re.fullmatch(r"- (\S+) \+ NET \S+ (.+)", line)
+        require(match and match[1] not in ports, f"invalid or duplicate port in {path}: {line}")
+        ports[match[1]] = f"- {match[1]} + NET {match[1]} {match[2]}"
+    cells = {}
+    for line in components.splitlines()[1:]:
+        fields = line.split(maxsplit=2)
+        require(len(fields) == 3 and fields[0] == "-", f"invalid DEF component in {path}")
+        name = fields[1]
+        if name in flops:
+            require(name not in cells, f"duplicate flop {name}")
+            cells[name] = line
+    require(cells.keys() == flops, f"missing flop positions in {path}")
+
+    def fixed(line):
+        if seed:
+            line = line.replace(" + PLACED (", " + FIXED (")
+        require(re.search(r" \+ FIXED \( -?\d+ -?\d+ \) \w+ ;$", line), f"expected fixed position in {path}: {line}")
+        return line
+
+    lines.extend([f"COMPONENTS {len(cells)} ;", *sorted(map(fixed, cells.values())), "END COMPONENTS"])
+    lines.extend([count, *sorted(map(fixed, ports.values())), "END PINS", "END DESIGN"])
+    return "\n".join(lines) + "\n"
+
+
 def far_leaf(folder, trial, minimum):
     """Rank complete leaf nets by the routed placement of driver and ICG."""
     gate = trial["control"].rpartition(":")[0]
@@ -390,7 +435,7 @@ def qualify(trial, arrivals, baseline, original, fraction, reserve):
     shift, pin = max((abs(value - original[key]), key) for key, value in arrivals.items())
     # Match physical controls through their sinks. A merged gate must
     # meet the arrival bound of every bank it now drives.
-    if len(trial["gate_members"]) > 1 or len(baseline["controls"]) > 1:
+    if baseline.get("mode") == "buffered" or len(trial["gate_members"]) > 1 or len(baseline["controls"]) > 1:
         original_gate = {bit: pin.rpartition(":")[0] for pin, bits in baseline["gate_members"].items() for bit in bits}
         for pin_name, bits in trial["gate_members"].items():
             name = pin_name.rpartition(":")[0]
@@ -455,6 +500,8 @@ class Search:
         self.common = {}
         self.baseline = None
         self.original = None
+        self.fixed = None
+        self.keep = None
 
     def snapshot(self, path):
         path = Path(path).resolve(strict=True)
@@ -478,6 +525,7 @@ class Search:
             "synth.lef",
             "synth.sdc",
             "synth.backsynth.clock_balance",
+            "synth.backsynth.replay",
             "synth.clock.tree.after_gr",
             "synth.clock.tree.gated_leaves",
             "synth.clock.tree.gate_copies",
@@ -501,6 +549,24 @@ class Search:
         for key in ("synth.liberty", "synth.sdc", "synth.lef"):
             require(key in self.settings, f"missing --set {key}")
             self.settings[key] = ",".join(self.snapshot(file) for file in self.settings[key].split(","))
+        if self.args.fixed_flops:
+            # A failed route has no physical result to restore. Adaptive
+            # replay would spend another search budget and change the mapped
+            # competitor on each retry. Keep physical and proof reuse.
+            require(
+                self.settings.get("synth.backsynth.replay", "off") == "off", "fixed flop comparisons require backsynth.replay=off"
+            )
+            self.settings["synth.backsynth.replay"] = "off"
+            route = self.args.fixed_flops.resolve(strict=True) / "route"
+            audit = read(Path(self.snapshot(route / "clock_audit.json")))
+            names = [p["pin"].rpartition(":")[0] for p in audit["pins"] if p["clock_pin"] and not p["gate"]]
+            self.fixed = set(names)
+            require(self.fixed and len(self.fixed) == len(names) and not audit["unclocked_flops"], "incomplete seed clock pins")
+            self.frame = flop_frame(Path(self.snapshot(route / "routed.def")), self.fixed, seed=True)
+            frame = self.run / "fixed.def"
+            frame.write_text(self.frame)
+            self.settings["synth.place.floorplan"] = self.snapshot(frame)
+            self.report["fixed_flops"] = {"count": len(names), "sha256": digest(frame)}
         self.copy_limit = int(self.settings.get("synth.clock.tree.gate_copies", 1))
         require(self.copy_limit >= 1, "expected a positive gate copy budget")
         require(
@@ -581,10 +647,12 @@ class Search:
         settings = {
             **self.settings,
             "synth.clock.gate": "false" if mode == "ungated" else "true",
-            "compile.clock.optional_gates": ("keep" if mode in {"keep", "local", "feedback"} else "bypass")
+            "compile.clock.optional_gates": ("keep" if mode in {"buffered", "keep", "local", "feedback"} else "bypass")
             if self.optional
             else "off",
         }
+        if mode == "buffered":
+            settings["synth.clock.tree.gated_leaves"] = "0"
         if mode == "feedback":
             settings["synth.backsynth.clock_feedback"] = "true"
         if late:
@@ -593,7 +661,7 @@ class Search:
             settings.pop("synth.clock.tree.gate_copies")
         trial = {"mode": label, "late": late, "copy_limit": self.copy_limit if extra_copies else 1, "reject": []}
         if mode == "local":
-            trial["bypass_bits"] = group_bits(self.baseline, self.baseline["control"])
+            trial["bypass_bits"] = group_bits(self.keep, self.keep["control"])
             regs = sorted({re.sub(r"\[\d+\]$", "", bit) for bit in trial["bypass_bits"]})
             settings["synth.clock.bypass_regs"] = ",".join(regs)
         if leaf:
@@ -638,13 +706,19 @@ class Search:
                 shutil.copy2(work / "route/si.json", folder / "route")
             for name in ("timing.json", "pcrs_clock_structure.json"):
                 shutil.copy2(work / name, folder)
-            copies = self.args.far_leaf or self.copy_limit > 1
+            copies = bool(self.fixed) or self.args.far_leaf or self.copy_limit > 1
             if copies:
                 shutil.copy2(work / "place/pcrs_clock.json", folder)
                 partitions = read(folder / "pcrs_clock.json")["gate_partition_trials"]
                 trial["donor_groups"] = max((p["donor_groups"] for p in partitions), default=0)
             arrivals = audit_bank(folder, result["qor"], trial, copies)
-            if label == "keep":
+            if self.fixed:
+                require(trial["clock_drivers"].keys() == self.fixed, "changed fixed flop membership")
+                shutil.copy2(work / "place/out.def", folder / "placed.def")
+                for path in (folder / "placed.def", folder / "route/routed.def"):
+                    require(flop_frame(path, self.fixed) == self.frame, f"changed fixed flop or port placement in {path}")
+                trial["fixed_frame_sha256"] = self.report["fixed_flops"]["sha256"]
+            if self.baseline is None:
                 self.baseline, self.original = trial, arrivals
             if mode == "ungated":
                 require(not trial["controls"], "remaining gate on ungated path")
@@ -664,7 +738,7 @@ class Search:
             return trial
         except (KeyError, OSError, ValueError, TypeError) as error:
             trial["reject"].append(str(error))
-            if label == "keep":
+            if self.baseline is None or trial is self.baseline:
                 raise
             return None
         finally:
@@ -672,7 +746,12 @@ class Search:
 
     def search(self):
         self.prepare()
-        keep = self.attempt("keep")
+        if self.fixed and int(self.settings["synth.clock.tree.gated_leaves"]) > 0:
+            # Recheck every topology against the actual routed buffered
+            # tree. Even the first leaf copy can exceed its predicted shift.
+            self.attempt("buffered")
+        self.keep = self.attempt("keep") or self.baseline
+        keep = self.keep
         if self.args.feedback and keep["controls"]:
             self.attempt("feedback")
         if keep["worst_path"][-1] in keep["gate_members"]:
@@ -736,6 +815,7 @@ def main():
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--top", required=True)
     parser.add_argument("--feedback", action="store_true", help="also try BSYN with a pre-route PCRS clock plan")
+    parser.add_argument("--fixed-flops", type=Path, help="hold flop and port locations from a previous routed trial directory")
     parser.add_argument("--far-leaf", action="store_true", help="try restoring the farthest eligible clock leaf to the parent")
     parser.add_argument("--hold-ps", type=float, default=10)
     parser.add_argument("--set", action="append", default=[])
