@@ -6339,11 +6339,16 @@ void lec_command(Options& opts, Result& res) {
       // it runs on every design graph of both sides, never on a --lib model.
       // The cell is spliced first: its latch lives in the shared --lib model,
       // which is never edited.
+      // Collapsed/trusted defs stay opaque, as for the enable prep above.
       int n_lifted = 0;
+      size_t n_cone_cells = 0;
       for (const auto* graphs : {&ref_var.graphs, &impl_var.graphs}) {
         for (const auto& sp : *graphs) {
-          if (sp == nullptr || sub_lib.find(sp->get_gid()) != sub_lib.end()) {
+          if (sp == nullptr || sub_lib.find(sp->get_gid()) != sub_lib.end() || is_boxed(sp.get())) {
             continue;
+          }
+          if (prep_budget_spent("in proof preparation (level-reset latch lifting)")) {
+            return;
           }
           const auto lr = livehd::lec::inline_level_reset_latch_cells(sub_lib, sp.get());
           if (!lr.error.empty()) {
@@ -6351,8 +6356,13 @@ void lec_command(Options& opts, Result& res) {
                             "a --lib model must declare every port of the instance by name and width; nothing was compared");
             return;
           }
+          n_cone_cells += lr.comb_spliced;
           n_lifted += livehd::latch_contract::lift_latch_level_resets(sp.get());
         }
+      }
+      if (n_cone_cells > 0) {
+        res.recipe_steps.emplace_back(
+            std::format("pass.lec phase_sched: inlined {} combinational --lib cell(s) on latch-cell enable/data cones", n_cone_cells));
       }
       if (n_lifted > 0) {
         res.recipe_steps.emplace_back(std::format("pass.lec phase_sched: lifted the level reset of {} latch(es) onto reset_pin", n_lifted));

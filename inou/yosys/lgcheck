@@ -1307,13 +1307,14 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
       bmc_start=4
     fi
   fi
-  # Shared zero initialization: it assumes the two designs encode their
-  # power-on state identically (true for the Q-polarity register state of RTL
-  # and of lhd netlists; a netlist that stores a register inverted without
-  # reset can still false-refute -- the native cvc5 LEC pairs states instead).
-  # An all-X start is not an option: with a reset it manufactures X-pessimism
-  # refutes (above), without one it leaves e.g. a resetless LFSR undefined
-  # forever and the gold X mask hides every difference.
+  # Shared zero initialization SEARCHES for a counterexample: it assumes the
+  # two designs encode their power-on state identically (true for the
+  # Q-polarity register state of RTL and of lhd netlists). A netlist that
+  # stores an unreset register inverted breaks that assumption, so a
+  # zero-init counterexample is only accepted after an X power-on
+  # confirmation (below, after the run), which is Verilog semantics. All-X is
+  # not the search policy: with plain -set-init-undef, X pessimism refutes
+  # (above), and a resetless LFSR stays undefined forever.
   bmc_init="-set-init-zero"
   bmc_defined_outputs=""
   if [ "${RESET_STMT}" = "" ]; then
@@ -1399,10 +1400,16 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
                  ${bmc_confirm_cmds}
                  " \
       2>lgcheck_bmc_x.err >lgcheck_bmc_x.log
-    if ! grep -q "model found: FAIL" lgcheck_bmc_x.log; then
-      bmc_unconfirmed=1
-    else
+    bmc_x_status=$?
+    if grep -q "model found: FAIL" lgcheck_bmc_x.log; then
       cp lgcheck_bmc_x.log lgcheck_bmc.log
+    elif [ "$bmc_x_status" -eq 0 ] && ! grep -q "^ERROR" lgcheck_bmc_x.err \
+      && [ "$(grep -c 'no model found: SUCCESS' lgcheck_bmc_x.log)" -eq "${LGCHECK_BMC_STEPS}" ]; then
+      bmc_unconfirmed="the zero power-on counterexample (lgcheck_bmc.log) does not survive an X power-on (lgcheck_bmc_x.log); it depends on unreset state."
+    else
+      # Neither confirmed nor cleared (budget spent, yosys error): the zero
+      # fill alone is not Verilog semantics, so it is not a refutation either.
+      bmc_unconfirmed="the X power-on confirmation of the zero power-on counterexample (lgcheck_bmc.log) did not complete (yosys status ${bmc_x_status}, see lgcheck_bmc_x.err); not a refutation."
     fi
   fi
   if [ -z "$bmc_unconfirmed" ] && grep -q "model found: FAIL" lgcheck_bmc.log; then
@@ -1425,7 +1432,7 @@ if [[ "${LGCHECK_BMC_STEPS}" =~ ^[0-9]+$ ]] && [ "${LGCHECK_BMC_STEPS}" -gt 0 ];
   # a divergence can first appear at N+1. Keep going to the common
   # INCONCLUSIVE result; only the structural/inductive engines above may exit 0.
   if [ -n "$bmc_unconfirmed" ]; then
-    echo "INFO: the zero power-on counterexample (lgcheck_bmc.log) does not survive an X power-on (lgcheck_bmc_x.log); it depends on unreset state."
+    echo "INFO: ${bmc_unconfirmed}"
   elif [ "$(grep -c 'no model found: SUCCESS' lgcheck_bmc.log)" -eq "${LGCHECK_BMC_STEPS}" ]; then
     echo "BMC: found no counterexample within ${LGCHECK_BMC_STEPS} steps top:${fm_top}; this bounded result is not a proof."
     if [ "$LGCHECK_INDUCT_AFTER_BMC" = 1 ] && [ -z "$bmc_defined_outputs" ]; then

@@ -77,6 +77,7 @@ using Lib_cell_models = absl::flat_hash_map<hhds::Gid, hhds::Graph*>;
 
 struct Lib_cell_prep_result {
   size_t spliced = 0;
+  size_t comb_spliced = 0;  // inline_level_reset_latch_cells: cone cells exposed to match the window
   std::string error;  // non-empty: a splice was refused; the caller must not query
 };
 
@@ -100,7 +101,9 @@ struct Lib_cell_prep_result {
 // sits in `g`'s body where lift_latch_level_resets puts the reset back on
 // reset_pin, which the phase schedule models. The spliced latch is named
 // after its instance (inline_sub_instance name_state) so state pairing keeps
-// its key. Nothing else is touched.
+// its key. To see that shape, the purely combinational --lib cells a few
+// levels up every latch cell's enable and data cones are spliced first
+// (exact, counted in `comb_spliced`) whether or not the latch then matches.
 [[nodiscard]] Lib_cell_prep_result inline_level_reset_latch_cells(const Lib_cell_models& sub_lib, hhds::Graph* g);
 
 }  // namespace livehd::lec

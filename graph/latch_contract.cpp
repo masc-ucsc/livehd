@@ -1689,6 +1689,13 @@ int lift_latch_level_resets(hhds::Graph* g) {
     if (gu::type_op_of(n) != Ntype_op::Latch || !gu::get_driver_of_sink_name(n, "reset_pin").is_invalid()) {
       continue;
     }
+    // The lift drives `initial`, `async` and `negreset`; a latch that already
+    // carries one (a power-on initializer) keeps its form rather than gaining
+    // a second driver.
+    if (!gu::get_driver_of_sink_name(n, "initial").is_invalid() || !gu::get_driver_of_sink_name(n, "async").is_invalid()
+        || !gu::get_driver_of_sink_name(n, "negreset").is_invalid()) {
+      continue;
+    }
     // The WINDOW: `Mux(rst, gate, K)` with K a nonzero constant on the reset arm.
     // resolve_phase walks exactly the identity shapes (1-bit masks, Sext,
     // a one-operand Or, ...) the rest of the pass trusts; an INVERTED result

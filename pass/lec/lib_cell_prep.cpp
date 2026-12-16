@@ -301,6 +301,7 @@ Lib_cell_prep_result inline_level_reset_latch_cells(const Lib_cell_models& sub_l
                                 gu::default_instance_name(inst), model->get_name(), gu::splice_refusal_reason(inst, model));
         return res;
       }
+      ++res.comb_spliced;
     }
   }
   std::vector<hhds::Node_class> todo;
