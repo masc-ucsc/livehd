@@ -832,7 +832,8 @@ CPU 1.52 / 0.38 s and peak child RSS 115 / 56 MiB. See
 and independently placed alternatives. The <a href="#fixed-flops">fixed-location
 experiment</a> covers one required bank. See the
 <a href="#rc-coverage">two-bank repeat</a> for fixed banks. Hierarchical
-physical identities and individual optional choices within one donor remain open.</p>
+physical identities and individual optional choices within one donor are covered in the
+<a href="#split-words">subsequent word-level trial</a> for named banks.</p>
 <p>All 22 focused targets passed. The new regression took 7.3 s.
 <code>bazel test -c opt --config=all //...</code> passed all 4,542 tests
 in 263 s (4,435 executed, 107 cached). See <code>multi1/focused.log</code>
@@ -1295,7 +1296,7 @@ because the input did not move across the child boundary to data. See the
 <code>compile.flatten=true</code> in a separate trial reached all 12 data pins and improved
 setup to 236.08 and 313.99 ps. The 17-bit alternatives still failed setup.
 The current correspondence requires unique state names and one stage. General region
-correspondence and independent optional choices per sink of a merged gate remain open.
+correspondence remains open. See the <a href="#split-words">word-level trial</a> for separate optional choices.
 All 11 focused tests passed. The full optimized regression passed all 4,546 tests in 326 s,
 4,188 executed. See <code>repros/2c-cgate/instance_bits/README.md</code> and
 <code>repros/2c-cgate/all39.log</code>.</p>
@@ -1335,6 +1336,43 @@ The full optimized regression passed all 4,546 tests in 282 s with 4,167 execute
 (<code>repros/2c-cgate/all40.log</code>).
 See <code>repros/2c-cgate/instance_bits/README.md</code>,
 <code>sweep2/data.csv</code>, <code>planned1/data.csv</code> and <code>child_cost.csv</code>.</p>
+
+<h3 id="split-words">A, F and G — Independent optional choices within a group, 2026-12-16</h3>
+<p><code>compile.clock.optional_gates=split</code> gives each translated word its own optional
+gate. All bits of that word still share a decision. Existing gates keep their grouping.
+The <a href="../../lhd/tests/optional_clock_proof.py">proof test</a> exposes a counterexample
+that a shared choice hid. The valid source passes full induction with four independent
+choices across two instances. Native simulation reproduces all four streams after
+<a href="../../lhd/tests/optional_clock_bypass.py">checkpoint restart</a>.</p>
+<p>The new <code>clock-fallback --split-optional</code> trial picks the register containing
+the farthest flop of the limiting donor. It separately proves the independent choices before
+trying to bypass that word. Two calls of the same definition can also bypass separate complete
+groups on a private synthesis copy. The <a href="../../lhd/tests/clock_split_words.py">routed test</a>
+checks that advance still reaches both controls and validity only reaches the remaining group.
+It covers a 16-bit pair at 3 ns with early clock construction, 5% arrival displacement
+and a 10 ps hold reserve. Slack is in ps and active edges cover 64 cycles.</p>
+<table>
+<thead><tr><th>Choice</th><th>Setup / hold</th><th>Shift</th><th>Active edges</th>
+<th>Estimated fF/cycle</th><th>Decision</th></tr></thead>
+<tbody>
+<tr><td>Keep</td><td>390.02 / 38.72</td><td>0</td><td>832</td><td>308.32</td><td>Slower</td></tr>
+<tr><td>Bypass first word</td><td>452.79 / 10.10</td><td>54.28</td><td>1,216</td><td>367.55</td><td>Selected</td></tr>
+<tr><td>Bypass both</td><td>1,660.15 / 9.10</td><td>37.81</td><td>1,600</td><td>436.33</td><td>Hold reserve</td></tr>
+<tr><td>Ungated</td><td>1,877.60 / 347.15</td><td>267.34</td><td>2,048</td><td>578.93</td><td>Arrival limit</td></tr>
+</tbody>
+</table>
+<p>Both the 5% and 20% sweeps covered early and late 8-, 12- and 16-bit pairs and four
+12-bit previews. With 20% allowed all 16 searches chose ungated. All 114 routed trials
+across both sweeps passed full sequential proof with no trust, independent DEF readback
+and checks of every clock opening and payload value. Two warm runs reproduced all
+decisions and physical hashes. The first-improvement preview missed a faster bypass on the
+12-bit pair after global routing. It forecast −4 ps hold but routing achieved +58.28 ps.
+See <code>repros/2c-cgate/split_words/README.md</code>, <code>tight1/data.csv</code>
+and <code>sweep1/data.csv</code>. Pin tracing verified both control roles across 600
+flop bits on all 25 selective trials. All 14 focused tests passed. The full optimized
+regression passed all 4,547 tests in 284 s with 4,289 executed
+(<code>repros/2c-cgate/all41.log</code>). General region correspondence and arbitrary per-bit
+choices within one register remain outside this trial.</p>
 
 <h2 id="node">One optional input on the LGraph clock gate</h2>
 <p><strong>Recommendation.</strong> Put the choice at the shared clock boundary. Ordinary flops,

@@ -18,7 +18,8 @@ void Pass_enableopt::setup() {
 
   register_pass(m1);
   Eprp_method fills("pass.enableopt.fills", "resolve register X arms after folding", &Pass_enableopt::translate_fills);
-  fills.add_label_optional("optional_gates", "register X arms: off preserves X, keep adds optional gates, bypass loads the known arm", "off");
+  fills.add_label_optional(
+      "optional_gates", "register X arms: off preserves X, keep shares optional gates, split gives each word its own gate, bypass loads the known arm", "off");
   register_pass(fills);
 }
 
@@ -37,7 +38,14 @@ void Pass_enableopt::optimize(Eprp_var& var) {
 void Pass_enableopt::translate_fills(Eprp_var& var) {
   namespace cg = livehd::clock_gate;
   const auto value = var.get("optional_gates", "off");
-  const auto mode = value == "keep" ? cg::Fill_mode::Keep : value == "bypass" ? cg::Fill_mode::Bypass : cg::Fill_mode::Off;
+  auto mode = cg::Fill_mode::Off;
+  if (value == "keep") {
+    mode = cg::Fill_mode::Keep;
+  } else if (value == "split") {
+    mode = cg::Fill_mode::Split;
+  } else if (value == "bypass") {
+    mode = cg::Fill_mode::Bypass;
+  }
   livehd::parallel_for_each(var.graphs.size(), std::min<size_t>(var.graphs.size(), 16), [&] {
     return [&](size_t i) {
       if (var.graphs[i]) {

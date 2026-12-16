@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+"""Prove a word split before using a faster partial bypass in a routed bank."""
+
+import json
+import os
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "lhd/tests")
+from sky130_fixture import seq_library
+
+root = Path(os.environ["TEST_TMPDIR"])
+compiler = Path("lhd/lhd").resolve()
+lib, lef = seq_library(root)
+tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+driver = runpy.run_path("lhd/clock_fallback.py")
+source = root / "banks.prp"
+sdc = root / "bank.sdc"
+sdc.write_text("""create_clock -name clk -period 3 [get_ports clk]
+set_input_delay -clock clk 0.55 [get_ports {advance d0 d1 rst}]
+set_input_delay -clock clk 2.45 [get_ports valid_in]
+set_output_delay -clock clk 0.1 [all_outputs]
+""")
+settings = [
+    f"synth.liberty={lib}",
+    f"synth.lef={tech},{lef}",
+    f"synth.sdc={sdc}",
+    "synth.covers=false",
+    "synth.clock.gate_min_bits=4",
+    "synth.clock.tree.leaf_pull=1",
+    "synth.place.iterations=80",
+    "synth.place.grid.density=8",
+    "synth.place.pcrs.reset_pipeline=false",
+    "synth.route.hold_max_area_frac=0.80",
+    "synth.backsynth.replay=off",
+]
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def run(label, after, *args):
+    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", root / label, "--pass-limit", "8", *args]
+    for setting in settings + [f"synth.clock.tree.after_gr={after}"]:
+        cmd.extend(["--set", setting])
+    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    folder = Path(proc.stdout.strip()).parent
+    report = read(folder / "selection.json")
+    assert report["pass_budget"]["charged"] == len(report.get("previews", [])) + len(report["trials"]) <= 8
+    assert (root / label / "clock_fallback/selected").resolve() == folder / report["selected"]
+    trials = {t["mode"]: t for t in report["trials"]}
+    for mode, trial in trials.items():
+        proof = read(folder / mode / "proof.json")
+        driver["full_proof"](proof)
+        assert "trusted:0" in proof["recipe"][-1] and trial["proof"] == "proven-full"
+    return folder, report, trials
+
+
+def check_loads(folder, trial):
+    audit = read(folder / "route/clock_audit.json")
+    (design,) = read(folder / "timing.json")["designs"]
+    clocks = trial["clock_drivers"]
+    gates = trial["gate_members"]
+    nets = driver["routed_nets"](folder, {b: b + ":CLK" for b in clocks}, clocks, audit)
+    assert set(driver["control_loads"](nets, design, clocks, gates, "advance")) == gates.keys()
+    (guarded,) = driver["control_loads"](nets, design, clocks, gates, "valid_in")
+    assert set(gates[guarded]) == clocks.keys() - set(trial["bypass_bits"])
+
+
+flat = """pub mod top(advance:Bool, clk:Clock, d0:U16, d1:U16, rst:Reset, valid_in:Bool) -> (q0:U16@[], q1:U16@[]) {
+  reg payload0:U16:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload1:U16:[clock_pin=clk, reset_pin=rst] = 0
+  if advance {
+    payload0 = if valid_in { d0 } else { 0b? }
+    payload1 = if valid_in { d1 } else { 0b? }
+  }
+  q0 = payload0
+  q1 = payload1
+}
+"""
+source.write_text(flat)
+_, original, baseline = run("flat", "false")
+assert "word" not in baseline and original["selected"] == "keep"
+for warm in (False, True):
+    folder, report, trials = run("flat", "false", "--split-optional")
+    assert report["selected"] == "word" and report["far_word"]["proof"] == "proven-full"
+    for label, count in (("choices", 1), ("split_choices", 2)):
+        proof = read(folder / (label + ".json"))
+        driver["full_proof"](proof)
+        assert any(f"free_bypass:{count} " in step for step in proof["recipe"])
+    word = trials["word"]
+    assert word["physical_hit"] == warm and trials["keep"]["physical_hit"]
+    assert trials["bypass"]["reject"] == ["hold"] and trials["ungated"]["reject"] == ["arrival"]
+    assert word["setup_ps"] > trials["keep"]["setup_ps"] and word["hold_ps"] >= report["hold_ps"]
+    name = report["far_word"]["register"]
+    assert set(word["bypass_bits"]) == {f"{name}[{bit}]" for bit in range(16)}
+    check_loads(folder / "word", word)
+
+# A preview can select the same edit. The routed choice still needs a proof.
+source.write_text(flat.replace("U16", "U12"))
+folder, report, trials = run("plan", "true", "--split-optional", "--plan-first")
+preview = next(t for t in report["previews"] if t["mode"] == "word")
+assert report["selected"] == "word" and trials["word"]["bypass_bits"] == preview["bypass_bits"]
+check_loads(folder / "word", trials["word"])
+
+# Two calls can have separate logical gates even with the same actuals.
+# Bypass the limiting occurrence and keep the other child gated.
+source.write_text("""pub mod bank(advance:Bool, clk:Clock, d:U12, rst:Reset, valid_in:Bool) -> (q:U12@[]) {
+  reg payload:U12:[clock_pin=clk, reset_pin=rst] = 0
+  if advance { payload = if valid_in { d } else { 0b? } }
+  q = payload
+}
+pub mod top(advance:Bool, clk:Clock, d0:U12, d1:U12, rst:Reset, valid_in:Bool) -> (q0:U12@[], q1:U12@[]) {
+  const left = bank(advance=advance, clk=clk, d=d0, rst=rst, valid_in=valid_in)
+  const right = bank(advance=advance, clk=clk, d=d1, rst=rst, valid_in=valid_in)
+  q0 = left.q
+  q1 = right.q
+}
+""")
+folder, report, trials = run("pair", "false", "--split-optional")
+assert "word" not in trials and len(trials["local"]["bypass_bits"]) == 12
+check_loads(folder / "local", trials["local"])

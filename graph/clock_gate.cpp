@@ -858,14 +858,20 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
     if (!reg->reset.is_invalid()) {
       optional = build.either(optional, reg->negreset ? build.negated(reg->reset) : reg->reset);
     }
-    const auto key = std::pair{reg->clk.get_class_index(), optional.get_class_index()};
-    auto [it, fresh] = shared.try_emplace(key);
-    if (fresh) {
-      it->second = build.gate(root, required, optional);
+    Pin selected;
+    if (mode == Fill_mode::Split) {
+      selected = build.gate(root, required, optional);
+    } else {
+      const auto key = std::pair{reg->clk.get_class_index(), optional.get_class_index()};
+      auto [it, fresh] = shared.try_emplace(key);
+      if (fresh) {
+        it->second = build.gate(root, required, optional);
+      }
+      selected = it->second;
     }
     auto clock = gu::setup_sink_by_name(flop, "clock_pin");
     clock.del_sink();
-    it->second.connect_sink(clock);
+    selected.connect_sink(clock);
   }
 }
 

@@ -22,7 +22,9 @@ using Admit = std::function<bool(std::string_view stage, uint64_t work)>;
 
 // Resolve only the X arms that reach a register input. Bypass keeps the
 // known load and the original required controls, without adding a cell.
-enum class Fill_mode { Off, Keep, Bypass };
+// Split retains a distinct optional decision for each translated flop word.
+// Existing Clock_cells keep their original grouping.
+enum class Fill_mode { Off, Keep, Bypass, Split };
 void translate_fills(hhds::Graph& graph, Fill_mode mode);
 // Remove only P on a private graph. Refuse partial groups, other users
 // of the clock and ambiguous or missing source register names.

@@ -150,7 +150,7 @@ TEST(ClockCell, InlineGateKeepsItsImmediateParentAndSamplingWindow) {
 
 TEST(ClockCell, TranslateWholeWordsWithoutChangingRequiredHolds) {
   namespace cg = livehd::clock_gate;
-  for (auto mode : {cg::Fill_mode::Off, cg::Fill_mode::Keep, cg::Fill_mode::Bypass}) {
+  for (auto mode : {cg::Fill_mode::Off, cg::Fill_mode::Keep, cg::Fill_mode::Bypass, cg::Fill_mode::Split}) {
     hhds::GraphLibrary library;
     const auto io = library.create_io("payload");
     int index = 0;
@@ -203,6 +203,21 @@ TEST(ClockCell, TranslateWholeWordsWithoutChangingRequiredHolds) {
       EXPECT_EQ(gu::get_driver_of_sink_name(flop, "din"), mode == cg::Fill_mode::Off ? whole : d);
     }
     const auto gate = gu::get_driver_of_sink_name(a, "clock_pin");
+    if (mode == cg::Fill_mode::Split) {
+      const auto other = gu::get_driver_of_sink_name(b, "clock_pin");
+      ASSERT_NE(other, gate);
+      const auto p = gu::get_driver_of_sink_name(gate.get_master_node(), "clock_gate_optional_enable");
+      ASSERT_FALSE(p.is_invalid());
+      EXPECT_EQ(gu::get_driver_of_sink_name(other.get_master_node(), "clock_gate_optional_enable"), p);
+      const auto name = gu::wire_name(a.get_driver_pin(0));
+      const std::string_view one[]{name};
+      ASSERT_TRUE(cg::bypass_optional_group(*g, one));
+      EXPECT_EQ(gu::get_driver_of_sink_name(a, "clock_pin"), clk);
+      EXPECT_EQ(gu::get_driver_of_sink_name(a, "enable"), advance);
+      EXPECT_EQ(gu::get_driver_of_sink_name(b, "clock_pin"), other);
+      EXPECT_EQ(gu::get_driver_of_sink_name(other.get_master_node(), "clock_gate_optional_enable"), p);
+      continue;
+    }
     EXPECT_EQ(gu::get_driver_of_sink_name(b, "clock_pin"), gate);
     if (mode != cg::Fill_mode::Keep) {
       EXPECT_EQ(gate, clk);

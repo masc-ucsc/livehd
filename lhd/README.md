@@ -70,6 +70,15 @@ inverted and compound conditions. A final trial disables new gate
 inference. This gives up to four candidates for one control or five for
 multiple controls before adding leaf trials.
 
+Add `--split-optional` to try bypassing one register in a shared group.
+The search ranks complete words by their farthest flop's Manhattan
+distance from the critical gate in the DEF. Before trying the `word`
+alternative, it recompiles the source with `compile.clock.optional_gates=split`
+and proves that per-word choices may vary independently on every edge.
+A missing or inconclusive proof disqualifies that alternative. Inspect
+`far_word`, `split_choices.json`, `bypass_bits` and the final mapped proof.
+An existing gate without a separate optional pin cannot be split this way.
+
 Add `--feedback` to compare one more implementation with all enables kept.
 It sets `synth.backsynth.clock_feedback=true` for that trial. The trial uses
 one extra BSYN and placement pass per core size. It stops at the final PCRS
@@ -215,8 +224,13 @@ eligible to win and wins exact setup ties.
 To bypass a specific group directly, use `lhd synth` with
 `--set compile.clock.optional_gates=keep --set synth.clock.bypass_regs=payload1`.
 The comma-separated register names must identify every sink of exactly
-one optional gate in the unmapped top. The original required enable stays in
-force. A partial group, unrelated sink or missing register is an error.
+one optional gate in the unmapped top. Named flop banks in a hierarchy
+use the full occurrence name, for example `left.payload`. This trial
+flattens a private copy. The original required enable stays in force.
+A partial group, unrelated sink or missing register is an error. To give
+each word its own decision, compile the source with
+`compile.clock.optional_gates=split` and select one complete word.
+Use the fallback search for the independent-choice and mapped proofs.
 
 For a separate parent-clock trial, pass
 `--set 'synth.clock.parent_bits=payload[0],payload[3]'` to `lhd synth`.

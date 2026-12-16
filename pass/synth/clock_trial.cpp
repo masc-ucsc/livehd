@@ -29,16 +29,17 @@ std::shared_ptr<const Clock_source> Clock_source::capture(const hhds::Graph& gra
   return result;
 }
 
-std::shared_ptr<const Clock_source> Clock_source::capture_hierarchy(hhds::Graph& graph) {
-  auto result = std::shared_ptr<Clock_source>(new Clock_source);
+namespace {
+std::shared_ptr<hhds::Graph> copy_banks(hhds::GraphLibrary& library, hhds::Graph& graph, Source_state_table& table,
+                                        std::vector<Clock_occurrence>* occurrences) {
   partition::Flat_origin_map origins;
-  result->root = partition::flatten_hierarchy(&graph, &result->library, graph.get_name(), &origins, /*preserve_modules=*/true, {}, {}, /*physical_names=*/true);
-  if (!result->root) {
+  auto root = partition::flatten_hierarchy(&graph, &library, graph.get_name(), &origins, /*preserve_modules=*/true, {}, {}, /*physical_names=*/true);
+  if (!root) {
     return {};
   }
-  result->table = inspect_source_state(*result->root);
-  // Only named flop banks can cross this boundary. Never split an opaque
-  // instance, a storage macro or a pre-existing clock network.
+  table = inspect_source_state(*root);
+  // The optional trial can retain a Clock_cell. The parent trial captures
+  // all state and refuses any pre-existing clock network.
   absl::flat_hash_map<uint64_t, const partition::Flat_origin*> flops;
   for (const auto& [clone, origin] : origins) {
     if (gu::type_op_of(clone) == Ntype_op::Flop) {
@@ -46,7 +47,10 @@ std::shared_ptr<const Clock_source> Clock_source::capture_hierarchy(hhds::Graph&
     }
   }
   absl::flat_hash_set<std::string> names;
-  for (const auto& state : result->table.sources) {
+  for (const auto& state : table.sources) {
+    if (!occurrences && state.role == State_role::icg) {
+      continue;
+    }
     const auto it = flops.find(state.node);
     if (state.role != State_role::register_candidate || it == flops.end() || !names.insert(state.name).second) {
       return {};
@@ -57,9 +61,24 @@ std::shared_ptr<const Clock_source> Clock_source::capture_hierarchy(hhds::Graph&
     if (local.empty() || state.name != std::string(source.occurrence_prefix()) + local) {
       return {};
     }
-    result->occurrences.push_back({std::string(node.get_graph()->get_name()), std::string(source.occurrence_prefix()), node.get_debug_nid()});
+    if (occurrences) {
+      occurrences->push_back({std::string(node.get_graph()->get_name()), std::string(source.occurrence_prefix()), node.get_debug_nid()});
+    }
   }
-  return result;
+  return root;
+}
+}  // namespace
+
+std::shared_ptr<const Clock_source> Clock_source::capture_hierarchy(hhds::Graph& graph) {
+  auto result = std::shared_ptr<Clock_source>(new Clock_source);
+  result->root = copy_banks(result->library, graph, result->table, &result->occurrences);
+  return result->root ? result : nullptr;
+}
+
+std::shared_ptr<hhds::Graph> Clock_source::bypass_occurrence(hhds::GraphLibrary& library, hhds::Graph& graph, std::span<const std::string_view> registers) {
+  Source_state_table table;
+  auto root = copy_banks(library, graph, table, nullptr);
+  return root && clock_gate::bypass_optional_group(*root, registers) ? root : nullptr;
 }
 
 std::unique_ptr<Clock_trial> Clock_source::build(uint32_t min_bits, const Restore& restore, const clock_gate::Admit& admit, std::string_view data_input) const {

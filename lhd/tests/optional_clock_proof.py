@@ -3,9 +3,9 @@
 """Detect accidental coupling between instances or between successive edges."""
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
 root = Path(os.environ["TEST_TMPDIR"])
 lhd = Path("lhd/lhd").resolve()
@@ -15,7 +15,7 @@ tests = Path("lhd/tests")
 def run(label, *args, expected=0):
     report = root / (label + ".json")
     cmd = [lhd, *args, "--top", "top", "--workdir", root / "work", "--result-json", report]
-    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
     assert proc.returncode == expected, (label, proc.stderr[-1200:], proc.stdout[-1200:])
     return json.loads(report.read_text())
 
@@ -27,13 +27,13 @@ def compile_modes(name, source):
         run(name + mode, "compile", path, "--set", "compile.clock.optional_gates=" + mode, "--emit-dir", "lg:" + name + mode)
 
 
-def compare(name, ref, choices, verdict):
-    cmd = ["lec", "--ref", "lg:" + name + ref, "--impl", "lg:" + name + "keep", "--set", "formal.effort=proof"]
+def compare(name, ref, choices, verdict, mode="keep"):
+    cmd = ["lec", "--ref", "lg:" + name + ref, "--impl", "lg:" + name + mode, "--set", "formal.effort=proof"]
     if choices:
         cmd += ["--set", "formal.lec.free_bypass=true"]
     if ref == "bypass":
         cmd += ["--set", "formal.lec.hier=false", "--set", "formal.lec.engine=bmc"]
-    result = run(f"{name}_{ref}_{choices}", *cmd, expected=10 if verdict == "refuted-cex" else 0)
+    result = run(f"{name}_{ref}_{choices}_{mode}", *cmd, expected=10 if verdict == "refuted-cex" else 0)
     lec = result["lec"]
     assert lec["verdict"] == verdict, lec
     if verdict == "proven-bounded":
@@ -65,3 +65,16 @@ compile_modes("history", (tests / "optional_clock_history.prp").read_text())
 compare("history", "bypass", 0, "proven-bounded")
 witness = compare("history", "bypass", 1, "refuted-cex")
 assert "s1.__lhd_free_bypass_0=0" in witness and "s2.__lhd_free_bypass_0=1" in witness, witness
+
+# One shared guard on two words hides this failure when both decisions
+# agree. The two calls of lane must each have two independent choices.
+words = dual.replace("enable=allow)", "enable=allow or rst)")
+words = words.replace("d#[8..<16]", "d#[0..<8]").replace("(hi << 8) | lo", "hi ^ lo")
+compile_modes("words", words)
+run("words_split", "compile", root / "words.prp", "--set", "compile.clock.optional_gates=split", "--emit-dir", "lg:wordssplit")
+compare("words", "bypass", 2, "proven-bounded")
+witness = compare("words", "bypass", 4, "refuted-cex", "split")
+inputs = {(step, gate): value for step, gate, value in re.findall(r"s(\d+)\.__lhd_free_bypass_(\d+)=(\d)", witness)}
+assert any(v != inputs.get((step, str(int(gate) ^ 1)), v) for (step, gate), v in inputs.items()), witness
+run("dual_split", "compile", root / "dual.prp", "--set", "compile.clock.optional_gates=split", "--emit-dir", "lg:dualsplit")
+compare("dual", "off", 4, "proven-full", "split")

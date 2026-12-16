@@ -41,10 +41,13 @@ describes which registers qualify. All settings are opt-in.
 | Setting | Action on an eligible edge |
 | --- | --- |
 | `--set compile.clock.optional_gates=keep` | Apply the optional guard P. |
+| `--set compile.clock.optional_gates=split` | Apply P independently to each translated word. |
 | `--set compile.clock.optional_gates=bypass` | Ignore P and use the known data. |
 | `--set sim.clock.random_bypass=true --seed 1729` | Apply P or bypass it, using one seeded choice per gate instance. |
 
-The last setting enables `keep` during setup. The private DUT adds one
+The last setting enables `keep` during setup unless you specify `split`.
+With `split`, two words using the same optional condition have separate
+random streams. Bits of each word still share one choice. The private DUT adds one
 32-bit state word per optional gate on a positive-edge root clock. On each
 edge admitted by the required enable E, all sinks use the high bit of the
 old word for bypass and the stream advances, even if P is high. A stopped

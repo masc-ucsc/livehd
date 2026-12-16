@@ -21,11 +21,11 @@ is restricted to private, single-stage flop regions.
 ## Optional clock gates
 
 `compile.clock.optional_gates=off` is the default and leaves the data
-choice in the graph. With `keep` or `bypass`, the common compile recipe
+choice in the graph. With `keep`, `split` or `bypass`, the common compile recipe
 runs `pass.enableopt.fills` once after the second fold and bitwidth pass.
 At that point both Pyrope and Slang can expose a mux at the flop input.
 
-For a whole-word unknown mux arm, both modes connect the other arm
+For a whole-word unknown mux arm, all three modes connect the other arm
 to this flop's D pin. Other users of the mux retain their original value.
 Nested choices contribute one condition per mux. A mixed pattern or
 zero-extended short unknown is insufficient permission to gate a word.
@@ -38,6 +38,12 @@ zero-extended short unknown is insufficient permission to gate a word.
   opens the optional gate. Unsupported flop clocks use the bypass behavior.
   Synthesis checks the group size after required-enable factoring and
   bypasses the optional guard below `synth.clock.gate_min_bits`.
+* `split` uses the same guard and required controls as `keep`, with a
+  separate optional gate for each translated register word. The bits of a
+  word stay together. Existing gate groups on a saved graph keep their
+  grouping. To prove independent choices, compile the source with `split`
+  and compare to the original with `formal.lec.free_bypass=true`. A proof
+  that used one shared decision covers only that grouping.
 
 Use `-d optional-clock` to inspect matching. The end-to-end test
 `bazel test -c opt --config=all //lhd/tests:optional_clock_gate` covers

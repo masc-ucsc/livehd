@@ -3,8 +3,8 @@
 """Check gate-local choices against every native state sample, including replay."""
 import json
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 root = Path(os.environ["TEST_TMPDIR"])
 work = root / "sim_work"
@@ -19,7 +19,7 @@ def run(tag, *args, seed=1729, probes=data, error=None, inputs=(source,)):
     cmd = ["lhd/lhd", "sim", *inputs, "--workdir", work, "--result-json", report, "--seed", str(seed),
            "--set", "sim.init_zero=true", "--set", "sim.checkpoint_every=8", "--set", "sim.checkpoint_max=0",
            "--probe", ",".join(probes), "--probe-from", "0", "--probe-to", "63", *args]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if error:
         assert proc.returncode and error in proc.stderr + proc.stdout + report.read_text(), (cmd, proc.stderr)
         return
@@ -116,3 +116,28 @@ assert len(keys) == 2, keys
 choice = {key.split(".")[1]: key for key in keys}
 imported = run("import_random", "--run-only", probes=data + keys, inputs=inputs)
 assert check(imported, "random", choice) == expected
+
+# With independent words only a valid payload must match. A checkpoint
+# preserves every stream and the declared grouping of the setup.
+split = root / "split.prp"
+split.write_text(Path(source).read_text().replace("assert(dut.q#[0..<8] == dut.q#[8..<16])",
+                                                 "if dut.valid { assert(dut.q#[0..<8] == dut.q#[8..<16]) }"))
+mode = ["--set", "compile.clock.optional_gates=split"]
+run("split_setup", "--setup-only", *random_mode, *mode, inputs=(split,))
+keys = streams()
+assert len(set(keys)) == 4, keys
+split_rows = run("split_run", "--run-only", *mode, inputs=(split,), probes=data + keys)
+for instance in instances:
+    prefix = "dut." + instance + "."
+    assert any(row[prefix + "hi"] != row[prefix + "lo"] for row in split_rows)
+    for i, row in enumerate(split_rows):
+        valid, q = expected[64 * instances.index(instance) + i]
+        assert row[prefix + "full"] == valid
+        if valid or i in (0, 32):
+            assert row[prefix + "hi"] == row[prefix + "lo"] == (q if valid else 0)
+        if i % 8 in (3, 4):
+            for reg in ("hi", "lo"):
+                assert row[prefix + reg] == split_rows[i - 1][prefix + reg]
+assert run("split_replay", "--run-only", "--restart-cycle", "35", probes=data + keys, inputs=(split,)) == split_rows
+run("split_mismatch", "--run-only", "--set", "compile.clock.optional_gates=keep", inputs=(split,),
+    error="cannot change the optional clock mode")

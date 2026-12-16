@@ -51,6 +51,10 @@ public:
   using Restore = std::function<bool(const Source_state&, const Factored_enable&, uint32_t bit)>;
   static std::shared_ptr<const Clock_source> capture(const hhds::Graph& graph);
   static std::shared_ptr<const Clock_source> capture_hierarchy(hhds::Graph& graph);
+  // A private occurrence copy can remove P from a complete group without
+  // changing the other calls of a shared definition.
+  [[nodiscard]] static std::shared_ptr<hhds::Graph> bypass_occurrence(hhds::GraphLibrary& library, hhds::Graph& graph,
+                                                                      std::span<const std::string_view> registers);
   [[nodiscard]] const Source_state_table& states() const { return table; }
   [[nodiscard]] const Clock_occurrence& occurrence(uint32_t source) const { return occurrences.at(source); }
   // Select bits after factoring. A mixed word splits only when the entire

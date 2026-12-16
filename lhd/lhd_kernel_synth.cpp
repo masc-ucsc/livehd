@@ -5678,16 +5678,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const std::string top{top_g->get_name()};
   if (const auto regs = synth_set(opts, "clock.bypass_regs", ""); !regs.empty() && !steps_resume) {
-    if (input_mapped || var.graphs.size() != 1 || !synth_set(opts, "clock.parent_bits", "").empty()) {
-      throw Lhd_error{"usage", "synth.clock.bypass_regs requires one unmapped graph without synth.clock.parent_bits", ""};
+    if (input_mapped || !synth_set(opts, "clock.parent_bits", "").empty()) {
+      throw Lhd_error{"usage", "synth.clock.bypass_regs requires unmapped logic without synth.clock.parent_bits", ""};
     }
     bypass_library = std::make_unique<hhds::GraphLibrary>();
-    auto trial = livehd::copy_with_callees(*bypass_library, *top_g);
     const std::vector<std::string_view> names = absl::StrSplit(regs, ',');
-    if (!trial || !livehd::clock_gate::bypass_optional_group(*trial, names)) {
+    const bool hierarchical = var.graphs.size() > 1;
+    auto trial
+        = hierarchical ? livehd::synth::Clock_source::bypass_occurrence(*bypass_library, *top_g, names) : livehd::copy_with_callees(*bypass_library, *top_g);
+    if (!trial || (!hierarchical && !livehd::clock_gate::bypass_optional_group(*trial, names))) {
       throw Lhd_error{"unsupported", "synth.clock.bypass_regs needs all registers of one optional gate", "use compile.clock.optional_gates=keep"};
     }
-    var.graphs.front() = std::move(trial);
+    var.graphs.assign(1, trial);
     res.recipe_steps.emplace_back("synth.clock.bypass_regs=" + regs);
   }
   if (!steps_resume) {

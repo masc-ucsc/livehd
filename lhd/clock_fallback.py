@@ -88,18 +88,7 @@ def flop_frame(path, flops, *, seed=False):
     return "\n".join(lines) + "\n"
 
 
-def far_leaf(placement, trial, minimum):
-    """Rank complete leaf nets by the placement of driver and ICG."""
-    gate = trial["control"].rpartition(":")[0]
-    leaves = {}
-    bank = group_bits(trial, trial["control"])
-    for bit in bank:
-        path = trial["clock_drivers"][bit]
-        driver = path[0].rpartition(":")[0]
-        if driver and driver != gate:
-            leaves.setdefault(driver, []).append(bit)
-    if not leaves:
-        return None
+def component_positions(placement):
     # Only read origins from our own DEF writer. Connectivity comes from
     # the propagated netlist, including changes during routing and repair.
     positions = {}
@@ -112,6 +101,39 @@ def far_leaf(placement, trial, minimum):
             name, x, y = match.groups()
             require(name not in positions, f"duplicate DEF component {name}")
             positions[name] = (int(x), int(y))
+    return positions
+
+
+def far_word(placement, trial):
+    """Select the whole source word containing the donor's most distant load."""
+    bits = group_bits(trial, trial["control"])
+    words = {}
+    for bit in bits:
+        words.setdefault(re.sub(r"\[\d+\]$", "", bit), []).append(bit)
+    if len(words) < 2:
+        return None
+    positions = component_positions(placement)
+    gate = trial["control"].rpartition(":")[0]
+    gx, gy = positions[gate]
+    distance, name = max(
+        (abs(positions[b][0] - gx) + abs(positions[b][1] - gy), name) for name, group in words.items() for b in group
+    )
+    return {"from": trial["mode"], "gate": gate, "register": name, "distance_dbu": distance, "bits": words[name]}
+
+
+def far_leaf(placement, trial, minimum):
+    """Rank complete leaf nets by the placement of driver and ICG."""
+    gate = trial["control"].rpartition(":")[0]
+    leaves = {}
+    bank = group_bits(trial, trial["control"])
+    for bit in bank:
+        path = trial["clock_drivers"][bit]
+        driver = path[0].rpartition(":")[0]
+        if driver and driver != gate:
+            leaves.setdefault(driver, []).append(bit)
+    if not leaves:
+        return None
+    positions = component_positions(placement)
     gx, gy = positions[gate]
     options = []
     for driver, members in leaves.items():
@@ -677,13 +699,22 @@ class Search:
                 "--emit-dir",
                 "lg:ref_" + mode,
             )
-        # Ask the prover about actual optional occurrences, including independent choices on every cycle.
-        result = self.call(
+        result = self.prove_choices("keep", "choices")
+        self.optional = result is not None
+        if self.optional:
+            full_proof(result)
+        self.report["optional"] = self.optional
+        self.report["split_optional"] = self.args.split_optional
+
+    def prove_choices(self, mode, label):
+        # Free choices belong to the actual implementation groups. A proof
+        # for a coupled pair cannot authorize independent decisions.
+        return self.call(
             self.run,
-            "choices",
+            label,
             "lec",
             "--impl",
-            "lg:ref_keep",
+            "lg:ref_" + mode,
             "--ref",
             "lg:ref_off",
             "--top",
@@ -693,10 +724,33 @@ class Search:
             "--set",
             "formal.effort=proof",
         )
-        self.optional = result is not None
-        if self.optional:
-            full_proof(result)
-        self.report["optional"] = self.optional
+
+    def split_word(self, keep):
+        try:
+            base = self.run / ("preview_" + keep["mode"] if self.planning else keep["mode"])
+            candidate = far_word(base / ("preview.def" if self.planning else "route/routed.def"), keep)
+            self.report["far_word"] = candidate
+            if not candidate:
+                return
+            self.call(
+                self.run,
+                "split",
+                "compile",
+                self.source,
+                "--top",
+                self.args.top,
+                "--set",
+                "compile.clock.optional_gates=split",
+                "--emit-dir",
+                "lg:ref_split",
+            )
+            proof = self.prove_choices("split", "split_choices")
+            full_proof(proof)
+            candidate["proof"] = proof["lec"]["verdict"]
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            self.report["split_error"] = str(error)
+            return
+        self.attempt("word", leaf=candidate)
 
     def call(self, folder, label, *args):
         result = folder / (label + ".json")
@@ -765,7 +819,11 @@ class Search:
             trial["bypass_bits"] = group_bits(self.keep, self.keep["control"])
             regs = sorted({re.sub(r"\[\d+\]$", "", bit) for bit in trial["bypass_bits"]})
             settings["synth.clock.bypass_regs"] = ",".join(regs)
-        if leaf:
+        if mode == "word":
+            settings["compile.clock.optional_gates"] = "split"
+            settings["synth.clock.bypass_regs"] = leaf["register"]
+            trial["bypass_bits"] = leaf["bits"]
+        elif leaf:
             trial["parent_bits"] = leaf["bits"]
             settings["synth.clock.parent_bits"] = ",".join(leaf["bits"])
         self.report["previews" if self.planning else "trials"].append(trial)
@@ -875,6 +933,8 @@ class Search:
         if keep["worst_path"][-1] in keep["gate_members"] or (self.planning and keep["controls"]):
             if self.optional and len(keep["controls"]) > 1 and keep["control"]:
                 self.attempt("local")
+            if self.optional and self.args.split_optional and keep["control"]:
+                self.split_word(keep)
             required = self.attempt("bypass") if self.optional else keep
             if required and required["worst_path"][-1] in required["gate_members"]:
                 late = required["worst_path"][0]
@@ -899,6 +959,8 @@ class Search:
             for trial in list(self.report["previews" if self.planning else "trials"]):
                 if trial.get("donor_groups", 0) > 2:
                     leaf = self.report["far_leaf"] if trial["mode"] == "parent" else None
+                    if trial["mode"] == "word":
+                        leaf = self.report["far_word"]
                     self.attempt(trial["mode"], trial["late"], leaf, extra_copies=True)
 
     def plan_first(self):
@@ -912,7 +974,7 @@ class Search:
                 if trial["reject"] or not trial["controls"]:
                     continue
                 mode, late, leaf, copies, _ = self.plans[trial["mode"]]
-                if mode in {"local", "bypass", "short", "parent"}:
+                if mode in {"local", "bypass", "short", "parent", "word"}:
                     self.attempt(mode, late, leaf, copies, reprice=True)
         self.planning = False
         self.baseline, self.original = None, None
@@ -988,6 +1050,11 @@ def main():
         "--plan-first", action="store_true", help="rank predicted controls before routing the reference and alternatives"
     )
     parser.add_argument("--fixed-flops", type=Path, help="hold flop and port locations from a previous routed trial directory")
+    parser.add_argument(
+        "--split-optional",
+        action="store_true",
+        help="prove independent choices and try bypassing the farthest word of a shared optional gate",
+    )
     parser.add_argument("--far-leaf", action="store_true", help="try restoring the farthest eligible clock leaf to the parent")
     parser.add_argument("--hold-ps", type=float, default=10)
     parser.add_argument("--set", action="append", default=[])
