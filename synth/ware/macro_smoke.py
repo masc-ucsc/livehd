@@ -37,7 +37,7 @@ flags = ["synth.mapper=bsyn", "synth.backsynth.rounds=0", "synth.covers=false", 
 
 def placement(kinds=None):
     work = root / ("default" if kinds is None else kinds.replace(",", "_") or "floating")
-    selected = (kinds if kinds is not None else "memory").split(",")
+    selected = ("memory", "add") if kinds in (None, "all") else kinds.split(",")
     banks = 2 if "memory" in selected else 0
     adds = int("add" in selected)
     args = ["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", work, "--stats", "-d", "ware-macro"]
@@ -81,10 +81,13 @@ def read(path):
 
 placement("unknown")
 control, _ = placement("")
-_, default_alignment = placement()
-assert {b["name"] for b in default_alignment["temporary_ware_macros"]} == {"data", "other"}
+_, memory_alignment = placement("memory")
+assert {b["name"] for b in memory_alignment["temporary_ware_macros"]} == {"data", "other"}
 placement("add")
-place, alignment = placement("memory,add")
+place, alignment = placement()
+for kinds in ("all", "memory,add"):
+    _, explicit = placement(kinds)
+    assert {b["name"] for b in explicit["temporary_ware_macros"]} == {b["name"] for b in alignment["temporary_ware_macros"]}
 units, sram, packed = read(place / "macro/out.def")
 _, held, released = read(place / "out.def")
 assert sram == held

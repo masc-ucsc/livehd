@@ -1185,8 +1185,8 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {             "synth.place.legroute.rescue_pops",        "1600000"},
   };
   for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
-           {        "synth.place.utilization",      "0"},
-           {"synth.place.macro.ware_as_macro", "memory"}
+           {        "synth.place.utilization",   "0"},
+           {"synth.place.macro.ware_as_macro", "all"}
   }) {
     const auto found = std::find_if(listed.begin(), listed.end(), [&](const auto& option) { return option.name == key; });
     ASSERT_NE(found, listed.end());

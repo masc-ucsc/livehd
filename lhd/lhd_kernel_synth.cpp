@@ -1962,12 +1962,14 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.convergence_tolerance = number("place.convergence_tolerance", "0.01");
   out.detailed_iterations = integer("place.detailed_iterations", "2");
   out.macro_detailed_place = truthy(synth_set(opts, "place.macro.detailed", "true"));
-  out.ware_as_macro.clear();
-  for (const auto kind : absl::StrSplit(synth_set(opts, "place.macro.ware_as_macro", "memory"), ',', absl::SkipEmpty())) {
-    if (kind != "memory" && kind != "add") {
-      throw Lhd_error{"usage", "invalid synth.place.macro.ware_as_macro", "use memory, add, memory,add or an empty value"};
+  if (const auto kinds = synth_set(opts, "place.macro.ware_as_macro", "all"); kinds != "all") {
+    out.ware_as_macro.clear();
+    for (const auto kind : absl::StrSplit(kinds, ',', absl::SkipEmpty())) {
+      if (kind != "memory" && kind != "add") {
+        throw Lhd_error{"usage", "invalid synth.place.macro.ware_as_macro", "use all, memory, add, memory,add or an empty value"};
+      }
+      out.ware_as_macro.emplace(kind);
     }
-    out.ware_as_macro.emplace(kind);
   }
   out.macro_legalize_cells = truthy(synth_set(opts, "place.macro.legalize_cells", "false"));
   for (const auto item : absl::StrSplit(synth_set(opts, "place.row_patterns", ""), ',', absl::SkipEmpty())) {

@@ -241,7 +241,7 @@ struct Options {
   // TSV (instance, x, y DBU): initial positions of movable cells (a forked region starts from its parent's placement)
   std::string seed_file;
   bool ware_seed = true;
-  std::set<std::string> ware_as_macro{"memory"};
+  std::set<std::string> ware_as_macro{"memory", "add"};
   std::string liberty, tech_rc_file, tracks_file;
   std::array<std::string, 2> tie_masters;  // explicit platform tie-low and tie-high masters
   std::string macro_mode = "none";

@@ -54,10 +54,10 @@ The ABC adapter does not dispatch these generators.
   `-d ware-seed` reports how many occurrence groups it initialized.
 * **synth.place.macro.ware_as_macro** selects which generated blocks to
   group during an existing whole-design macro plan. The default
-  `memory` groups register files. Choose `add` for adders alone,
-  `memory,add` for both, or `--set synth.place.macro.ware_as_macro=`
-  for floating cells. This option leaves the SRAM threshold and
-  the decision to run macro placement unchanged.
+  `all` groups both register files and adders, equivalent to
+  `memory,add`. Choose `memory` or `add` to group just that kind, or
+  `--set synth.place.macro.ware_as_macro=` for floating cells. This option
+  leaves the SRAM threshold and the decision to run macro placement unchanged.
 
   Each zero-halo rectangle encloses the packed LEF footprints. External
   pins retain their offsets inside the packed cells, including pins in
