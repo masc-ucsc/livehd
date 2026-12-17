@@ -73,7 +73,7 @@ def main():
             directory = args.output / case['name'] / arm
             directory.mkdir(parents=True, exist_ok=False)
             settings = {
-                'synth.liberty': ROOT / 'fake.lib', 'synth.lef': ROOT / 'fake.lef', 'synth.sdc': ROOT / 'timing.sdc',
+                'synth.liberty': ROOT / 'fake.lib', 'synth.rcx_rules': '', 'synth.lef': ROOT / 'fake.lef', 'synth.sdc': ROOT / 'timing.sdc',
                 'synth.place': 'true', 'synth.place.fp': 'false', 'synth.place.final': 'true',
                 'synth.place.resize': 'false', 'synth.place.io_resynth': 0, 'synth.place.timing_driven': 'false',
                 'synth.place.snapshots': 'true', 'synth.place.macro.magnet': str(arm == 'on').lower(),

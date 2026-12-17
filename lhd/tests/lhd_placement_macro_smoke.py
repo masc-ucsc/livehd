@@ -45,7 +45,7 @@ module top(input clk,we,input [2:0] a,input [4:0] d,output [4:0] q);
  bank u1(.clk(clk),.we(we),.a(a),.d(mid),.q(q));
 endmodule
 """)
-base=['lhd/lhd','synth',str(source),'--top','top','--workdir',str(root/'W'),'--set',f'synth.liberty={library}','--set',f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}','--set','synth.timing=false','--set','synth.place.timing_driven=false','--set','compile.specialize_modules=true','--set','synth.place=true','--set','synth.place.macro=h2d','--set','synth.place.macro.legalize_cells=true','--set','synth.place.legalize=true','--set','synth.place.utilization=0.1','--set','synth.place.density=0.5','--set','synth.place.halo=0.5','--set','synth.place.iterations=10','--set','synth.place.grid.density=8','--set','synth.place.macro.K=2','--set','synth.place.macro.iters_per_outer=5','--set','synth.place.macro.evals=4','--set','synth.place.macro.seed_sa_evals=4','-q']
+base=['lhd/lhd','synth',str(source),'--top','top','--workdir',str(root/'W'),'--set',f'synth.liberty={library}','--set', 'synth.rcx_rules=', '--set',f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}','--set','synth.timing=false','--set','synth.place.timing_driven=false','--set','compile.specialize_modules=true','--set','synth.place=true','--set','synth.place.macro=h2d','--set','synth.place.macro.legalize_cells=true','--set','synth.place.legalize=true','--set','synth.place.utilization=0.1','--set','synth.place.density=0.5','--set','synth.place.halo=0.5','--set','synth.place.iterations=10','--set','synth.place.grid.density=8','--set','synth.place.macro.K=2','--set','synth.place.macro.iters_per_outer=5','--set','synth.place.macro.evals=4','--set','synth.place.macro.seed_sa_evals=4','-q']
 # Keep shared bank definitions and their colors for the floorplan grouping checks.
 base += ['--set', 'synth.flat_sweep=false']
 # H2D and the older isolated-stage checks pin the old plain controls.
@@ -76,7 +76,7 @@ def check_chunk_stages():
     work = root / 'chunk_stages'
     tech = f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}'
     options = ['--top', 'top',
-               '--set', f'synth.liberty={library}', '--set', tech, '--set', 'synth.flat_sweep=false',
+               '--set', f'synth.liberty={library}', '--set', 'synth.rcx_rules=', '--set', tech, '--set', 'synth.flat_sweep=false',
                '--set', 'compile.specialize_modules=true', '--set', 'synth.timing=false',
                '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.utilization=0.1',
                '--set', 'synth.place.density=0.5', '--set', 'synth.place.halo=0.5',
@@ -628,7 +628,7 @@ def check_macro_seed():
     design.write_text(bank + 'module top' + top)
     clock = root / 'top.sdc'
     clock.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
-    opts = {'synth.liberty': library, 'synth.lef': f'{data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}', 'synth.sdc': clock,
+    opts = {'synth.liberty': library, 'synth.rcx_rules': '', 'synth.lef': f'{data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}', 'synth.sdc': clock,
             'synth.place': 'true', 'synth.place.fp': 'centroid', 'synth.place.iterations': 10, 'synth.place.fp.iterations': 10,
             'synth.place.final.iterations': 10, 'synth.place.grid.density': 8, 'synth.place.halo': 0.5, 'synth.place.utilization': 0.1,
             'synth.place.io_resynth': 0, 'synth.place.resize': 'false', 'synth.place.timing_driven': 'false', 'synth.place.pcrs': 'false',

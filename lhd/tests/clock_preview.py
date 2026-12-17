@@ -20,6 +20,7 @@ source = root / "fill_payload.prp"
 sdc = root / "signals.sdc"
 options = [
     f"synth.liberty={lib}",
+    "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",

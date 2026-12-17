@@ -218,7 +218,7 @@ args = ['lhd/lhd', 'synth', str(rtl), '--top', 'top', '-q']
 # Chunk reuse needs two occurrences of the same mapped definition.
 # The two cores are smaller than the reuse threshold: without it they would dissolve instead of sharing one chunk.
 # The 400 KB worker budget is calibrated to the ABC cover.
-for setting in ('synth.mapper=abc', 'pass.color.reuse_min_ge=0', 'synth.flat_sweep=false', f'synth.liberty={lib}/sky130hd.lib', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
+for setting in ('synth.mapper=abc', 'pass.color.reuse_min_ge=0', 'synth.flat_sweep=false', f'synth.liberty={lib}/sky130hd.lib', 'synth.rcx_rules=', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
                 'compile.specialize_modules=true', 'synth.place=true', 'synth.place.fp=true',
                 'lhd.ram_budget_gb=0.000372529296875', 'synth.place.utilization=0.15', 'synth.place.density=0.5',
                 'synth.place.iterations=12', 'synth.place.grid.density=8', 'synth.place.io_resynth=0',

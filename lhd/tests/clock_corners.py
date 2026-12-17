@@ -43,6 +43,7 @@ gate.write_text(text[: text.index('cell ("')] + icg + "}\n")
 settings = [
     f"synth.liberty={fast},{logic},{gate}",
     f"synth.sdc={sdc}",
+    "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     "synth.covers=false",
     *CLOCK_PLACEMENT,

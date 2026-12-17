@@ -38,7 +38,7 @@ single-height control or `renamed` to repeat with opaque names.
 t=bazel-bin/tech/lhdfake2n/mixed
 bazel-bin/lhd/lhd synth "$t/lane.v" --top lane --workdir "$(mktemp -d)" \
   --set synth.input_mapped=true --set compile.slang.liberty_cells=true \
-  --set synth.liberty="$t/cells.lib" --set synth.lef="$t/tech.lef,$t/cells.lef" \
+  --set synth.liberty="$t/cells.lib" --set synth.rcx_rules="" --set synth.lef="$t/tech.lef,$t/cells.lef" \
   --set synth.sdc="$t/lane.sdc" --set synth.place=true --set synth.place.legalize=true
 ```
 

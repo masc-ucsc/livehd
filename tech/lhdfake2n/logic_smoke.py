@@ -127,6 +127,7 @@ for profile in ["base", "single", "mixed", "renamed"]:
         "--set",
         f"synth.liberty={tech}/cells.lib",
         "--set",
+        "synth.rcx_rules=", "--set",
         f"synth.lef={tech}/tech.lef,{tech}/cells.lef",
         "--set",
         f"synth.sdc={tech}/lane.sdc",

@@ -18,6 +18,8 @@ with_node = no_curve.replace('{', '{\n technology_node_nm : 20;', 1)
 
 
 def run(*settings, warning=False):
+    if any(setting.startswith('lef=') for setting in settings):
+        settings += ('rcx_rules=',)
     report = root / 'result.json'
     diagnostics = root / 'diagnostics.jsonl'
     diagnostics.unlink(missing_ok=True)

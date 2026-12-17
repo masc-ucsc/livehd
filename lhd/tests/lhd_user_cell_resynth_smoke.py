@@ -34,6 +34,7 @@ result = root / 'r.json'
 command = [str(lhd), 'synth', str(source), '--top', 'dut', '-q', '--workdir', str(root / 'w'),
            '--set', 'synth.mapper=abc', '--set', f'synth.liberty={data}/sky130hd.lib', '--set', 'compile.slang.liberty_cells=true',
            '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true',
+           '--set', 'synth.rcx_rules=',
            '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
            '--set', 'synth.place.iterations=20', '--set', 'synth.place.grid.density=8',
            '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.resize=false',

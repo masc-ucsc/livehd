@@ -28,7 +28,7 @@ for seed in ("false", "true"):
     work = root / seed
     work.mkdir()
     flags = ["synth.place.utilization=0.30", "synth.place.macro.ware_as_macro=memory,add", "synth.flatten=false", "synth.place=true", "synth.place.legalize=true", "synth.place.iterations=80",
-             "synth.place.grid.density=8", f"synth.lef={tech}/tech.lef,{tech}/cells.lef", f"synth.ware.seed={seed}"]
+             "synth.place.grid.density=8", "synth.rcx_rules=", f"synth.lef={tech}/tech.lef,{tech}/cells.lef", f"synth.ware.seed={seed}"]
     recipe, _, _, _, _, log = measure("lhd/lhd", work, tech / "cells.lib", "bsyn", "rf", 4, True, verify=True, extra=flags, text=source)
     assert recipe == "register-file-binary", recipe
     assert ("initialized 2 movable ware groups" in log) == (seed == "true"), log[-800:]

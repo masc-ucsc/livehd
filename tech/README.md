@@ -10,12 +10,38 @@ Supply cell functions, pin timing and area through `synth.liberty`. Supply sites
 
 ```sh
 lhd synth chip.v --top chip --workdir work \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef \
   --set synth.sdc=chip.sdc --set synth.place=true --set synth.route=true \
   --set synth.wire_rc=layers.tcl --set synth.dr.spef=chip.spef
 ```
 
-With `synth.wire_rc=auto`, LiveHD derives interconnect estimates from the supplied technology. A file of literal `set_layer_rc` and `set_wire_rc` entries supplies characterized values. Use `synth.rcx_rules=extraction.rules` for calibrated extraction or `synth.route.timing_coupling=layers.json` for a per-layer coupling model. See [parasitic extraction](../pass/place/README.md#parasitic-extraction) for units and stage outputs.
+With `synth.wire_rc=auto`, LiveHD derives interconnect estimates from the supplied technology. A file of literal `set_layer_rc` and `set_wire_rc` entries supplies characterized values. For a separate per-layer coupling model, keep the empty rules setting and add `synth.route.timing_coupling=layers.json`. See [parasitic extraction](../pass/place/README.md#parasitic-extraction) for units and stage outputs.
+
+## Generating RCX rules
+
+A synthesis run with both Liberty and LEF requires an explicit choice, including
+when running just the mapper. Use `--set synth.rcx_rules=""` for the built-in
+estimates or supply a matching deck. To generate a reusable nominal deck once,
+run the following command with your technology files and no RTL.
+
+```sh
+lhd synth --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.wire_rc=layers.tcl --emit rcx-rules:work/derived.rules
+```
+
+Omit `synth.wire_rc` if the LEF already has the layer RC data. The generator
+preserves LEF routing order and uses each layer's preferred pitch, nominal
+width and per-micron RC. It reports skipped layers and needs at least one
+usable layer. The nominal model assigns half of full-occupancy capacitance
+to ground and one quarter to each adjacent track. Coupling falls to zero at
+two pitches. This is an estimate. Prefer a characterized deck when available.
+
+Copy the file wherever you keep technology data. Replace the empty setting
+in the synthesis command above with `--set synth.rcx_rules=work/derived.rules`
+or the new path. Keep the matching LEFs and layer RC file for the via and
+wire models. The generator refuses to overwrite an existing file.
+See the [local synthetic designs](../synth/ware/README.md#checking-rc-estimates)
+for a four-stage comparison.
 
 ## Optional physical policy
 

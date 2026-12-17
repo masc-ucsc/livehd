@@ -60,6 +60,9 @@ void reject_emit_kind(const Options& opts, std::string_view kind, const Lhd_erro
 bool is_pass_semdiff(const Options& opts) { return opts.command == "pass" && !opts.files.empty() && opts.files.front() == "semdiff"; }
 
 void validate_emits(const Options& opts) {
+  if (opts.command != "synth" || find_slot(opts.emit_dirs, "rcx-rules")) {
+    reject_emit_kind(opts, "rcx-rules", {"usage", "RCX rules are a single technology file", "use lhd synth --emit rcx-rules:FILE"});
+  }
   // Kinds with no implementation yet anywhere:
   reject_emit_kind(opts, "graphviz", {"unsupported", "--emit graphviz: is not implemented yet", ""});
   reject_emit_kind(opts, "metadata", {"unsupported", "--emit metadata: is not implemented yet (needs [3c] hashes)", ""});

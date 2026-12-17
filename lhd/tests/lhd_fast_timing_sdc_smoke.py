@@ -141,7 +141,7 @@ def run(engine):
     work = root / engine
     diagnostics = root / f'{engine}.jsonl'
     proc = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'mini', '--workdir', str(work),
-                           '--set', f'synth.liberty={lib}/cells.lib', '--set', f'synth.lef={lib}/tech.lef,{lib}/cells.lef',
+                           '--set', f'synth.liberty={lib}/cells.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={lib}/tech.lef,{lib}/cells.lef',
                            '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', f'synth.timing.engine={engine}',
                            '--set', 'synth.place.timing_profile=true', '--emit', f'diagnostics:{diagnostics}', '-q'],
                           capture_output=True, text=True)

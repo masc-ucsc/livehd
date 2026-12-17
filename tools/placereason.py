@@ -55,7 +55,7 @@ def prepare(args):
     flags = {'synth.input_mapped_def': floorplan, 'synth.place.policy.fast': 'true', 'compile.slang.liberty_cells': 'true',
              'synth.place': 'true', 'synth.place.io_resynth': '0', 'synth.place.resize': 'false',
              'synth.place.resynth': 'false', 'synth.sdc': task / 'constraint.sdc',
-             'synth.lef': ','.join(map(str, lefs)), 'synth.liberty': stdlib,
+             'synth.rcx_rules': '', 'synth.lef': ','.join(map(str, lefs)), 'synth.liberty': stdlib,
              'synth.macro_liberty': ','.join(map(str, macro_libs)), 'synth.place.floorplan': floorplan}
     # The reference detailed-placement template reserves a five-micron halo
     # and builds its own PDN. LiveHD's automatic PDN is a different grid.

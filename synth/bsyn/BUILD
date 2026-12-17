@@ -3,6 +3,8 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 load("//tools:regression.bzl", "cc_test", "py_test")
 
+exports_files(["compare_spef.py"], visibility = ["//synth/ware:__pkg__"])
+
 genrule(
     name = "bsyn_salt",
     srcs = glob(["*.cpp", "*.hpp"], exclude = ["bsyn_salt.hpp", "*_test.cpp", "*_smoke.cpp"]),

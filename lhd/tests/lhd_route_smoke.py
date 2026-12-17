@@ -12,6 +12,7 @@ source.write_text('module dut(input [3:0] a,b,output [3:0] y);assign y=a^b;endmo
 tech = Path('inou/lefdef/tests/data')
 base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
         '--set', f'synth.liberty={tech}/sky130hd.lib',
+        '--set', 'synth.rcx_rules=',
         '--set', f'synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef',
         '--set', 'synth.place.utilization=0.30',
         '--set', 'synth.place=true', '--set', 'synth.timing=false',

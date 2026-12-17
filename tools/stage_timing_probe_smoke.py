@@ -22,6 +22,7 @@ W = root / 'W'
 subprocess.run([lhd, 'synth', str(source), '--top', 'domp', '-q', '--workdir', str(W),
                 '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc',
                 '--set', f'synth.liberty={libdir}/sky130hd.lib',
+                '--set', 'synth.rcx_rules=',
                 '--set', f'synth.lef={libdir}/sky130hd.tlef,{libdir}/sky130hd.lef', '--set', f'synth.sdc={sdc}',
                 '--set', 'pass.usyn.physical=domino_provisional', '--set', 'synth.timing=false',
                 '--set', 'pass.usyn.domino_select=all', '--set', 'synth.place=true',

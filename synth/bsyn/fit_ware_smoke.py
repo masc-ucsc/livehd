@@ -31,7 +31,7 @@ def predict(name, *args):
     work = root / name
     cmd = ["lhd/lhd", "synth", str(source), "--top", "m", "-q", "--workdir", str(work)]
     for flag in ("synth.mapper=bsyn", "synth.memory=flops", "synth.covers=false", "synth.ware.direct=smallest",
-                 f"synth.sdc={sdc}", f"synth.lef={tech}/tech.lef,{tech}/cells.lef",
+                 f"synth.sdc={sdc}", "synth.rcx_rules=", f"synth.lef={tech}/tech.lef,{tech}/cells.lef",
                  f"synth.liberty={tech}/cells.lib", f"synth.map.spef={spef}", *args):
         cmd.extend(["--set", flag])
     subprocess.run(cmd, check=True)

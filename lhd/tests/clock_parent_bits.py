@@ -35,6 +35,7 @@ sdc.write_text(
 )
 options = [
     f"synth.liberty={lib}",
+    "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",

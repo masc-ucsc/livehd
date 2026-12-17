@@ -2720,7 +2720,8 @@ void record_invocation(const Options& opts, std::string_view command, const std:
 }
 
 bool replay_recorded_invocation(Options& opts) {
-  if ((opts.command != "sim" && opts.command != "synth") || !opts.files.empty() || !opts.ins.empty() || !opts.in_dirs.empty()) {
+  if ((opts.command != "sim" && opts.command != "synth") || !opts.files.empty() || !opts.ins.empty() || !opts.in_dirs.empty()
+      || find_slot(opts.emits, "rcx-rules")) {
     return false;
   }
   std::error_code ec;

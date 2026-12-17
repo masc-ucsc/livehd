@@ -38,8 +38,8 @@ namespace {
 // LNAST units of a design); `lg:` is an hhds::GraphLibrary::save directory
 // (the LGraphs of a design). The long spellings stay accepted as aliases.
 const std::vector<std::string_view> kInputKinds{"ln", "lg", "verilog", "pyrope"};
-const std::vector<std::string_view> kOutputKinds{"ln",  "lg",       "verilog",  "pyrope",  "lnast-dump", "isabelle", "lean",
-                                                 "sim", "graphviz", "metadata", "results", "report",     "def",      "diagnostics"};
+const std::vector<std::string_view> kOutputKinds{"ln",       "lg",       "verilog", "pyrope", "lnast-dump", "isabelle",    "lean",     "sim",
+                                                 "graphviz", "metadata", "results", "report", "def",        "diagnostics", "rcx-rules"};
 
 std::string canonical_kind(std::string_view kind) {
   if (kind == "lnast") {

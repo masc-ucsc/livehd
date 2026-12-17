@@ -132,6 +132,7 @@ for name, op in pairs:
     work = root / ("placed_" + name)
     net = root / (name + ".placed.v")
     cmd = ["lhd/lhd", "synth", str(root / (name + ".v")), "--top", "both", "--workdir", str(work), "--set", f"synth.liberty={lib}",
+           "--set", "synth.rcx_rules=",
            "--set", f"synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}", "--set", "synth.place=true", "--set", "synth.place.iterations=20",
            "--set", "synth.place.grid.density=8", "--set", "synth.place.timing_driven=false", "--set", "synth.place.legalize=true",
            "--set", "synth.tmap_pairs=true", "--set", "synth.mapper=usyn", "--set", "pass.usyn.tmap=native", "--set", "synth.covers=false",
@@ -256,7 +257,7 @@ for mixed in (False, True):
         work = root / f"fork_{mixed}_{enabled}"
         net = root / "fork.v"
         report = root / "fork.json"
-        options = [f"synth.liberty={fork}", f"synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}", f"synth.sdc={sdc}",
+        options = [f"synth.liberty={fork}", "synth.rcx_rules=", f"synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}", f"synth.sdc={sdc}",
                    "synth.mapper=usyn", "pass.usyn.tmap=native", "synth.covers=false", f"synth.tmap_pairs={enabled}",
                    "synth.fanout.max=4", "synth.fanout.audit=true", "synth.place=true", "synth.place.utilization=0.30", "synth.route=true",
                    "synth.place.iterations=20", "synth.place.grid.density=8", "synth.place.timing_driven=false", "synth.place.legalize=true",

@@ -23,6 +23,7 @@ echo 'create_clock -name clock -period 100 [get_ports clock]' > "$W/clock.sdc"
 TECH=inou/lefdef/tests/data
 lhd/lhd synth "$W/calls.prp" --top top --workdir "$W/work" \
   --set "synth.liberty=$TECH/sky130hd.lib" \
+  --set synth.rcx_rules="" \
   --set "synth.lef=$TECH/sky130hd.tlef,$TECH/sky130hd.lef" \
   --set "synth.sdc=$W/clock.sdc" \
   --set synth.place=true --set synth.place.mode=full --set synth.place.final=true \

@@ -56,7 +56,7 @@ def place(tag, *extra):
     result = root / f'{tag}.json'
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
                                 f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
-                                '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.place=true', '--set',
+                                '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.place=true', '--set', 'synth.rcx_rules=', '--set',
                                 f'synth.lef={data_dir}/sky130hd.tlef,{data_dir}/sky130hd.lef', '--set',
                                 'synth.place.iterations=40', '--set', 'synth.place.legroute=false', *extra,
                                 '--result-json', str(result)],

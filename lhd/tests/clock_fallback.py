@@ -29,6 +29,7 @@ sdc.write_text(
 options = [
     f"synth.liberty={lib}",
     f"synth.sdc={sdc}",
+    "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     "synth.covers=false",
     *CLOCK_PLACEMENT,

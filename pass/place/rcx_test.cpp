@@ -205,6 +205,34 @@ TEST(Rcx, PlacementOnlyChargesLocalParallelDemand) {
   EXPECT_EQ(busy.nets[0].tree.edges, p.rc.nets[0].edges);
 }
 
+TEST(Rcx, NominalRulesPreserveLayerOrderAndFullOccupancyRc) {
+  ph::Technology tech;
+  tech.routing_layers = {"unused", "signal"};
+  auto& metal = tech.layers["signal"];
+  metal.direction = "VERTICAL";
+  metal.pitch_x = .1;
+  metal.pitch_y = .2;
+  metal.width = .02;
+  tech.layers["unused"] = metal;
+  placement::Route_technology_rc rc;
+  EXPECT_THROW(Rules::nominal(tech, rc), std::invalid_argument);
+  rc.layers["signal"] = {123, .24};
+  std::istringstream input(Rules::nominal(tech, rc));
+  const auto rules = Rules::read(input, tech);
+  ASSERT_EQ(rules.layers.size(), 1);
+  const auto& layer = rules.layers.at("signal");
+  EXPECT_EQ(layer.metal, 2);
+  EXPECT_DOUBLE_EQ(layer.resistance, 123);
+  ASSERT_EQ(layer.substrate.size(), 2);
+  const auto& near = layer.substrate.front();
+  EXPECT_DOUBLE_EQ(near.gap, .08);
+  EXPECT_DOUBLE_EQ(near.mutual, .06);
+  EXPECT_DOUBLE_EQ(2 * (near.mutual + near.ground), .24);
+  EXPECT_DOUBLE_EQ(layer.substrate.back().gap, .18);
+  EXPECT_DOUBLE_EQ(layer.substrate.back().mutual, 0);
+  EXPECT_DOUBLE_EQ(layer.substrate.back().ground, near.ground);
+}
+
 TEST(Rcx, CalibratedSpacingAndShielding) {
   ph::Technology tech;
   tech.routing_layers = {"low", "high"};

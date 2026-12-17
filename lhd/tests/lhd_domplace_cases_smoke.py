@@ -34,6 +34,7 @@ lhd = 'lhd/lhd'
 args = [lhd, 'synth', str(source), '--top', 'domc',
         '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc',
         '--set', f'synth.liberty={libdir}/sky130hd.lib',
+        '--set', 'synth.rcx_rules=',
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{libdir}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '-q',
         '--set', 'pass.usyn.physical=domino_provisional', '--set', 'synth.timing=false',
         '--set', 'synth.place.utilization=0.30',

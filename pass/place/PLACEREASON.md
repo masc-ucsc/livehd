@@ -185,7 +185,7 @@ Choose **Export → Design metadata + exact macro coordinates** on the desired f
 
 ```sh
 lhd synth chip.v design.json --top chip --workdir replay --set synth.place=true \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef,macros.lef
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef,macros.lef
 ```
 
 A completed batch placement writes its macro poses to `synth/place/metadata.json`, even without input metadata. For socket clients, save the records themselves:

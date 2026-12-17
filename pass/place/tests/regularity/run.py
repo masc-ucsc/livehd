@@ -50,7 +50,7 @@ def run(case, args, output):
     command([args.lhd, 'compile', ROOT/'macros.v', '--top', 'REG_MACRO', '--set', 'compile.slang.blackbox_attribute=true', '--set', 'lhd.incremental=false',
              '--emit-dir', f'lg:{directory}/macro_lg', '--workdir', directory/'macro_work', '-q'], directory/'macro.log')
     settings = {
-        'synth.liberty': ROOT/'fake.lib', 'synth.lef': ROOT/'fake.lef', 'synth.sdc': ROOT/'timing.sdc',
+        'synth.liberty': ROOT/'fake.lib', 'synth.rcx_rules': '', 'synth.lef': ROOT/'fake.lef', 'synth.sdc': ROOT/'timing.sdc',
         'synth.place': 'true', 'synth.place.fp': 'true', 'synth.place.final': 'true',
         'synth.place.legalize': 'true',
         'synth.place.resize': 'false', 'synth.place.io_resynth': 0, 'synth.place.timing_driven': 'false',

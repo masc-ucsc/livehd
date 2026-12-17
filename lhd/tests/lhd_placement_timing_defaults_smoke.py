@@ -13,6 +13,7 @@ source.write_text('module dut(input [1:0] a,b, output [1:0] y); assign y=a^b; en
 lib = Path('inou/lefdef/tests/data')
 base = ['lhd/lhd', 'synth', str(source), '--top', 'dut',
         '--set', 'synth.mapper=abc', '--set', f'synth.liberty={lib}/sky130hd.lib',
+        '--set', 'synth.rcx_rules=',
         '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.timing_rounds=1', '-q']
 

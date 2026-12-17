@@ -38,7 +38,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
 
 def run(name, extra=(), success=True, emit=True, lefs=default_lefs):
     result = root / (name + '.json')
-    command = base + ['--set', f'synth.lef={lefs}'] + list(extra) + ['--workdir', str(root / name), '--result-json', str(result)]
+    command = base + ['--set', 'synth.rcx_rules=', '--set', f'synth.lef={lefs}'] + list(extra) + ['--workdir', str(root / name), '--result-json', str(result)]
     if emit:
         command += ['--emit-dir', f'def:{root / name}_def']
     p = subprocess.run(command, capture_output=True, text=True, timeout=180)
@@ -111,6 +111,7 @@ assert refused['error']['class'] == 'usage' and 'synth.place.legalize=true' in r
 
 # Routing needs placement, timing and the clock tree.
 command = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q', '--set', f'synth.liberty={data}/sky130hd.lib',
+           '--set', 'synth.rcx_rules=',
            '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '--set', 'synth.route=true',
            '--result-json', str(root / 'no_place.json')]
 subprocess.run(command, capture_output=True, text=True, timeout=180)
@@ -123,7 +124,7 @@ for flag in ('false', '0'):
 # The GUI pauses before handing wished positions to the router, then shows the delivered placement.
 gui_log = root / 'gui.log'
 with gui_log.open('w') as log:
-    proc = subprocess.Popen(base + ['--set', f'synth.lef={default_lefs}', '--set', 'synth.route=true', '--gui-interactive', '--gui-no-open',
+    proc = subprocess.Popen(base + ['--set', 'synth.rcx_rules=', '--set', f'synth.lef={default_lefs}', '--set', 'synth.route=true', '--gui-interactive', '--gui-no-open',
                                     '--set', 'synth.place.gui.break=route', '--workdir', str(root / 'gui'),
                                     '--result-json', str(root / 'gui.json')], stdout=log, stderr=log)
 try:

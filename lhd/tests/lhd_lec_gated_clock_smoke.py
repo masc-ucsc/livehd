@@ -66,7 +66,7 @@ def synth(name):
     result = work / 'r.json'
     argv = [lhd, 'synth', str(root / f'{name}.v'), '--top', name, '-q', '--workdir', str(work),
             '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc',
-            '--set', f'synth.liberty={root}/seq.lib', '--set', f'synth.lef={libdir}/sky130hd.tlef,{root}/seq.lef',
+            '--set', f'synth.liberty={root}/seq.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={libdir}/sky130hd.tlef,{root}/seq.lef',
             '--set', f'synth.sdc={sdc}', '--set', 'synth.timing=false', '--set', 'compile.slang.liberty_cells=true',
             '--result-json', str(result)]
     completed = subprocess.run(argv, capture_output=True, text=True, timeout=20)

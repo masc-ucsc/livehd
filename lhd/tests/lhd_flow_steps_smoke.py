@@ -26,7 +26,7 @@ sdc = root / 'dut.sdc'
 sdc.write_text('create_clock -name clk -period 3.6 [get_ports clk]\n')
 w = root / 'w'
 full = [lhd, 'synth', str(source), '--top', 'dut', '-q',
-        '--set', f'synth.liberty={data}/cells.lib', '--set', f'synth.lef={data}/tech.lef,{data}/cells.lef',
+        '--set', f'synth.liberty={data}/cells.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={data}/tech.lef,{data}/cells.lef',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80', '--set', 'lhd.steps=light',
         '--workdir', str(w)]

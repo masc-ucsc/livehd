@@ -739,7 +739,7 @@ A <strong>bin</strong> is a uniform legalization tile with usable capacity, befo
 <p><strong>Not done yet.</strong> The handoff to the router is still a file the stage writes and reads inside the command (<code>place/out.def</code>), not an in-memory floorplan. The clock tree is not rebuilt from what the route measured. Legalization happens in the router only; there is no explicit legalization step for a placement-only run that writes a DEF. Where the cells of a dense region cannot be placed, nothing rejects an optimization trial (the legalizer used to).</p>
 <p>This section applies only when the flow stays in LiveHD after placement. <code>lhd route</code> is a separate command: it reads the placed DEF bundle that <code>lhd synth --emit-dir def:DIR</code> wrote, routes every signal net that has no wires yet, and writes the DEF back with <code>ROUTED</code> wiring and the cells it moved. It calls no external tool. A flow that hands the placed DEF to another router skips this stage, and nothing on this page describes that router.</p>
 <pre>./bazel-bin/lhd/lhd synth design.v --top top --workdir W \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef,macros.lef \
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef,macros.lef \
   --set synth.sdc=design.sdc --set synth.place=true --emit-dir def:placed
 
 ./bazel-bin/lhd/lhd route def:placed --workdir R                      # one process, the whole frame
@@ -837,7 +837,7 @@ lhd synth --workdir W --from detail_router.hold_repair --set synth.dr.hold_targe
 <p>Use <code>hints.json</code> for experimental advisory macro-placement metadata. The <a href="placement_regularity.html#placement-hints">hierarchical placement-hint guide</a> includes the typed JSON format, coordinate seeds, regression commands, and limitations. No hints are enabled by default.</p>
 <p>Use the normal mapped synthesis flow with your Liberty, LEF and SDC files. The workdir <code>W</code> keeps the placement and timing caches.</p>
 <pre>./bazel-bin/lhd/lhd synth design.v --top top --workdir W \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef,macros.lef \
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef,macros.lef \
   --set synth.sdc=design.sdc --set synth.place=true</pre>
 <p>Add the switches that you want to the end of that command:</p>
 <pre># Plan color/macro chunks under a 1 GB worker budget and open the FP gate in a GUI run.

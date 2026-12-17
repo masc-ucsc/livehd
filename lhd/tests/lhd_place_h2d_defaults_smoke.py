@@ -16,6 +16,7 @@ lib = Path('inou/lefdef/tests/data')
 
 def run(name, extra):
     command = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.liberty={lib}/sky130hd.lib',
+               '--set', 'synth.rcx_rules=',
                '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true',
                '--set', 'synth.place.macro=h2d', '--set', 'synth.place.iterations=20', '--set', 'synth.place.grid.density=8',
                '--workdir', str(root / name), '--result-json', str(root / f'{name}.json'), '-q'] + extra

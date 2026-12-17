@@ -22,6 +22,7 @@ sdc.write_text('create_clock -name virtual -period 10\n'
 lib = Path('inou/lefdef/tests/data')
 base = ['lhd/lhd', 'synth', str(source), '--top', 'ram', '--workdir', str(root/'W'),
         '--set', f'synth.liberty={lib}/sky130hd.lib',
+        '--set', 'synth.rcx_rules=',
         '--set', f'synth.lef={lib}/sky130hd.tlef,{lib}/sky130hd.lef',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.memory=macro',
         '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.iterations=30',

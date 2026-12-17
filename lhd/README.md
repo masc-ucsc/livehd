@@ -63,7 +63,7 @@ places each candidate independently. Ordinary `lhd synth` has no extra search.
 
 ```sh
 lhd synth clock-fallback bank.prp --top top --workdir W \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef \
   --set synth.sdc=bank.sdc --set synth.clock.gate_min_bits=8
 ```
 
@@ -89,7 +89,7 @@ needs its own free-bypass proof against the original source. In
 ```sh
 lhd synth clock-fallback bank.sv --top bank --workdir W \
   --set synth.clock.fallback.split_optional=true --set synth.clock.fallback.split_bits=true --set synth.dr.spef=winner.spef \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef \
   --set synth.sdc=bank.sdc
 ```
 
@@ -107,7 +107,7 @@ while keeping the default final reserve.
 
 ```sh
 lhd synth clock-fallback bank.sv --top bank --workdir W \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef \
   --set synth.sdc=bank.sdc --set synth.backsynth.clock_balance=true \
   --set synth.dr.hold_keep_wns=false --set synth.dr.hold_target_ps=25
 ```
@@ -228,7 +228,7 @@ delivered metal for every routed candidate. The trial directory includes
 `routed.spef` and the selection report records the routed RC identity.
 Only the verified winner is copied to the requested file. Keep that path
 outside the search directory and separate from the inputs. To use calibrated
-rules, add `--set synth.rcx_rules=extraction.rules`. The search snapshots
+rules, replace the empty value with `--set synth.rcx_rules=extraction.rules`. The search snapshots
 the rules alongside the Liberty, LEF and SDC inputs.
 The search requires complete extraction, full sequential proof and a
 verified route with the same setup, hold and pulse checks as usual.

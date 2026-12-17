@@ -30,6 +30,7 @@ sdc.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
 libdir = Path('inou/lefdef/tests/data')
 padding = 1
 args = ['lhd/lhd', 'synth', str(source), '--top', 'domf', '--set', f'synth.liberty={libdir}/sky130hd.lib',
+        '--set', 'synth.rcx_rules=',
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{libdir}/sky130hd.lef', '--set', f'synth.sdc={sdc}', '-q',
         '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc',
         '--set', 'pass.usyn.physical=domino_provisional', '--set', 'pass.usyn.domino_select=all',

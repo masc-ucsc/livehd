@@ -194,6 +194,43 @@ The sizer does not read them yet.
   maximum input fanout, cell count, area, target, estimated delay, number of
   choices and recorded ports. `-d ware-decline` shows rejected memory pins.
 
+## Checking RC estimates
+
+Generate small Verilog designs with Python alone. Each design has a clock
+constraint and two copies of the same block between registers. The suffix
+selects the bit width. The `logic` block combines a shared select with XOR,
+rotation and AND. The other cases exercise addition, multiplication and an
+eight-word register file with two read ports.
+
+```sh
+python3 synth/ware/rcx.py W --blocks logic8 add8 mul4 rf4
+```
+
+Each subdirectory holds `m.v` (top `m`) and `m.sdc`. Add `--run` to generate
+one nominal deck and run the four stages with the repository's synthetic
+technology. The runner leaves utilization at the synthesis default.
+
+```sh
+bazel build -c opt //lhd:lhd //tech/lhdfake2n:base
+python3 synth/ware/rcx.py W --blocks logic8 add8 mul4 rf4 --run
+```
+
+For another technology pass `--liberty cells.lib --lef tech.lef,cells.lef`
+and optionally `--wire-rc setRC.tcl`. Give `--rcx-rules W/derived.rules` to
+reuse a deck or `--rcx-rules ""` to disable it. Use a fresh workdir for
+each new deck. Without `--blocks`, the runner uses `logic8` and `add8`.
+Use `--mapper bsyn` to exercise backward synthesis.
+
+Each case keeps `map.spef`, `place.spef`, `gr.spef`, `dr.spef`, the synthesis
+reports and `lhd.log`. The [SPEF comparison](../bsyn/compare_spef.py)
+writes per-net errors to `errors.csv` and histograms to `comparison.txt`.
+It matches unique driver and sink sets so physical edits can reduce the
+sample count. Capacitance includes incident coupling. Resistance is the
+largest driver-to-sink path resistance. The sum ratio is prediction over
+DR, while the histograms use DR over prediction. The workdir's `summary.csv`
+splits the totals by block, stage and clock or signal using the routed DEF's
+`USE CLOCK` attribute. A missing group has no matched nets.
+
 ## Fast comparison
 
 ```sh

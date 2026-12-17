@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -10,6 +11,36 @@
 #include "rcx.hpp"
 
 namespace livehd::rcx {
+std::string Rules::nominal(const physical::Technology& tech, const placement::Route_technology_rc& rc) {
+  std::string out = "Extraction Rules for OpenRCX\nDensityModel 0\n";
+  size_t count = 0;
+  for (size_t i = 0; i < tech.routing_layers.size(); ++i) {
+    const auto& name = tech.routing_layers[i];
+    const auto& layer = tech.layers.at(name);
+    const auto it = rc.layers.find(name);
+    if (it == rc.layers.end()) {
+      continue;  // Preserve LEF numbering across uncharacterized layers.
+    }
+    const auto [r, c] = it->second;
+    const double pitch = layer.direction == "VERTICAL" ? layer.pitch_x : layer.pitch_y;
+    const double width = layer.width;
+    if (!(pitch > width && width > 0 && r > 0 && c > 0 && std::isfinite(pitch + r + c))) {
+      continue;
+    }
+    // Effective C at full occupancy: half ground, half split between
+    // adjacent tracks. Each OVER row describes one side, in pF/um.
+    const double side = c / 4000;
+    out += std::format("Metal {} RESOVER 0\nDIST count 1 width {}\n0 0 0 {}\nEND DIST\n", i + 1, width, r / 1000);
+    out += std::format("Metal {} OVER 0\nDIST count 2 width {}\n{} {} {} 0\n{} 0 {} 0\nEND DIST\n", i + 1, width, pitch - width, side, side, 2 * pitch - width,
+                       side);
+    ++count;
+  }
+  if (!count) {
+    throw std::invalid_argument("need LEF routing layers with pitch, width and positive R and C. Supply missing layer RC with --set synth.wire_rc=setRC.tcl");
+  }
+  return out + "END DensityModel 0\n";
+}
+
 Rules Rules::read(std::istream& in, const physical::Technology& tech, const placement::Route_technology_rc* rc) {
   Rules rules;
   std::string line;

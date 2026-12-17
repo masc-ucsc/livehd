@@ -22,6 +22,7 @@ sdc = root / 't.sdc'
 sdc.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
 # No OpenTimer, so synth.place.resize defaults false: nothing rebuilds buffering.
 base = ['lhd/lhd', 'synth', str(source), '--top', 'fan', '--set', f'synth.liberty={libdir}/sky130hd.lib',
+        '--set', 'synth.rcx_rules=',
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{libdir}/sky130hd.lef', '--set', f'synth.sdc={sdc}',
         '--set', 'synth.place=true', '--set', 'synth.timing=false', '--set', 'synth.place.timing_driven=false',
         '--set', 'synth.place.iterations=80', '--set', 'synth.place.grid.density=8', '-q']

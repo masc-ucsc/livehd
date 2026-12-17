@@ -107,6 +107,7 @@ for route in (False, True):
     run("synth", rtl, "--top", "fan", "--workdir", root / name, "--result-json", report, "--stats",
         "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
         "--set", "synth.fanout.max=4", "--set", "synth.fanout.audit=true",
+        "--set", "synth.rcx_rules=",
         "--set", "synth.place=true", "--set", f"synth.lef={lib.with_suffix('.tlef')},{lib.with_suffix('.lef')}",
         "--set", "synth.place.grid.density=8", "--set", "synth.place.iterations=80",
         *(["--set", "synth.route=true", "--set", "lhd.steps=light", "--until", "detail_router.preroute"] if route else []))

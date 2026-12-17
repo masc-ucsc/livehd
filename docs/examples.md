@@ -9,7 +9,7 @@ the technology LEF, and the cell and macro LEFs in that order.
 ```sh
 lhd synth design.sv --top top --workdir W --stats --set synth.liberty=cells.lib
 lhd synth design.sv --top top --workdir P --set synth.liberty=cells.lib \
-    --set synth.place=true --set synth.lef=tech.lef,cells.lef,macros.lef --set synth.sdc=design.sdc
+    --set synth.place=true --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef,macros.lef --set synth.sdc=design.sdc
 ```
 
 ## Compile time and memory

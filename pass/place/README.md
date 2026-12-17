@@ -82,7 +82,7 @@ The filenames are independent. For example, a routed run can save all four.
 
 ```sh
 lhd synth chip.v --top chip --workdir work \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef \
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef \
   --set synth.wire_rc=rc.tcl --set synth.place=true --set synth.route=true \
   --set synth.map.spef=mapped.spef --set synth.place.spef=placed.spef \
   --set synth.gr.spef=global.spef --set synth.dr.spef=routed.spef
@@ -152,12 +152,18 @@ incident coupling once. Fast timing can then adjust that charge using the
 switching windows. The detailed SPEF keeps explicit two-node capacitors.
 Set `synth.timing=false` to request the files without the signoff report.
 
-### Optional extraction deck
+### Choosing an extraction deck
 
-Add `--set synth.rcx_rules=process.rules` to the example above to use
-nominal-width OpenRCX calibration tables. Choose either this option or
-`synth.route.timing_coupling`. The deck uses LEF routing order, starting
-at metal 1. Keep `synth.wire_rc` for the synthesis and early resistance
+When both Liberty and LEF are supplied, explicitly set `synth.rcx_rules`.
+An empty value disables the deck and keeps the default wire estimates and
+SPEF outputs. Use this choice with `synth.route.timing_coupling`.
+Supply `--set synth.rcx_rules=process.rules` to use a nominal-width OpenRCX
+deck. Timing uses the best available RC stage even without a SPEF output.
+To [generate a reusable approximation](../../tech/README.md#generating-rcx-rules),
+run `lhd synth --emit rcx-rules:process.rules` with just the technology inputs.
+
+The deck uses LEF routing order, starting at metal 1.
+Keep `synth.wire_rc` for the synthesis and early resistance
 models and via resistance. Synthesis alone can combine `synth.map.spef` and
 `synth.rcx_rules` with the routing and cell LEFs. The deck calibrates
 [rcpred](../../synth/bsyn/rcpred.md#equation) while cell areas and fanout
@@ -279,7 +285,7 @@ Supply the usual synthesis inputs, Liberty and LEFs once. The project records th
 
 ```sh
 lhd synth chunk init design.v --top top --workdir W --budget 1GiB \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef
 cd W
 lhd synth chunk list
 lhd synth chunk show "$id"
@@ -1729,7 +1735,7 @@ Every native parameter is exposed as `synth.place.macro.<name>`; use
 
 ```sh
 lhd synth design.sv --top top --workdir W \
-  --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef,ram.lef \
+  --set synth.liberty=cells.lib --set synth.rcx_rules="" --set synth.lef=tech.lef,cells.lef,ram.lef \
   --set synth.place=true --set synth.place.density=0.5 \
   --set synth.place.macro=h2d --set synth.place.halo=1
 ```

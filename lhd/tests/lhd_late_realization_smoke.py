@@ -43,6 +43,7 @@ for option in ('synth.mapper=usyn', 'pass.usyn.tmap=native', 'synth.timing.targe
                'synth.place.virtual_buffers.gcell_plan=true', 'synth.clock.tree.after_gr=true',
                'synth.place.pcrs.reset_after_gr=true', 'synth.dr.gcell_repair=true',
                'synth.place.virtual_buffers.history=true', f'synth.sdc={sdc}', f'synth.liberty={root}/cells.lib',
+               'synth.rcx_rules=',
                f'synth.lef=inou/lefdef/tests/data/sky130hd.tlef,{root}/cells.lef'):
     command.extend(['--set', option])
 saw_buffered_output = False

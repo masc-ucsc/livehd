@@ -19,7 +19,7 @@ REG_MACRO a(.D(d),.Q(a_out));
 always @(posedge clk) q <= a_out ^ d;
 endmodule
 ''')
-    settings = {'synth.liberty': fixture / 'fake.lib', 'synth.lef': fixture / 'fake.lef', 'synth.place': 'true',
+    settings = {'synth.liberty': fixture / 'fake.lib', 'synth.rcx_rules': '', 'synth.lef': fixture / 'fake.lef', 'synth.place': 'true',
                 'compile.slang.blackbox_attribute': 'true', 'synth.timing': 'false', 'synth.place.resize': 'false',
                 'synth.place.timing_driven': 'false', 'synth.place.io_resynth': 0, 'synth.place.iterations': 50,
                 'synth.place.final.iterations': 50, 'synth.place.grid.density': 8, 'synth.place.routability': 'false',

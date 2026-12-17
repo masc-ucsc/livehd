@@ -42,6 +42,7 @@ def run(margin, edit, winner, rcx=False):
     settings = [
         f"synth.liberty={lib}",
         f"synth.sdc={sdc}",
+        "synth.rcx_rules=",
         f"synth.lef={tech},{lef}",
         "synth.covers=false",
         *CLOCK_PLACEMENT,

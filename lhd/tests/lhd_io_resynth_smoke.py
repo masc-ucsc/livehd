@@ -26,7 +26,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
 
 def run(name, extra=(), workdir=True, success=True, lef=None, timing=None):
     result = root / (name + '.json')
-    command = base + ['--set', f'synth.lef={data}/sky130hd.tlef,{lef or data / "sky130hd.lef"}'] + list(extra)
+    command = base + ['--set', 'synth.rcx_rules=', '--set', f'synth.lef={data}/sky130hd.tlef,{lef or data / "sky130hd.lef"}'] + list(extra)
     if timing is not None:
         command[command.index(f'synth.sdc={sdc}')] = f'synth.sdc={timing}'
     if workdir:

@@ -1146,7 +1146,7 @@ def search_options(binary, args):
     settings = {}
     for flag in args.set:
         key, sep, value = flag.partition("=")
-        require(key and sep and value, f"expected KEY=VALUE, got {flag}")
+        require(key and sep and (value or key == "synth.rcx_rules"), f"expected KEY=VALUE, got {flag}")
         settings[key] = value
     disabled = settings.get(prefix + "optional_gates") == "false"
     for key, default in defaults.items():
@@ -1288,10 +1288,8 @@ class Search:
         for key in ("synth.liberty", "synth.sdc", "synth.lef"):
             require(key in self.settings, f"missing --set {key}")
             self.settings[key] = ",".join(self.snapshot(file) for file in self.settings[key].split(","))
-        if "synth.rcx_rules" in self.settings:
-            require(self.settings.get("synth.clock.tree.rcx") == "true", "synth.rcx_rules requires placement RCX")
         for key in ("synth.rcx_rules", "synth.route.timing_coupling", "synth.gr.fastroute"):
-            if key in self.settings:
+            if self.settings.get(key):
                 self.settings[key] = self.snapshot(self.settings[key])
         wire = self.settings.get("synth.wire_rc", "auto")
         if wire not in ("auto", "0") and "," not in wire:

@@ -29,7 +29,7 @@ endmodule
 sdc = root / "m.sdc"
 sdc.write_text("create_clock -name clk -period 10 [get_ports clk]\n")
 flags = ["synth.mapper=bsyn", "synth.backsynth.rounds=0", "synth.covers=false", "synth.ware.direct=smallest",
-         f"synth.liberty={tech}/cells.lib", f"synth.lef={tech}/tech.lef,{tech}/cells.lef",
+         f"synth.liberty={tech}/cells.lib", "synth.rcx_rules=", f"synth.lef={tech}/tech.lef,{tech}/cells.lef",
          f"synth.sdc={sdc}", "synth.memory=sram", "synth.place=true",
          "synth.place.policy.fast=true", "synth.place.iterations=60", "synth.place.grid.density=8",
          "synth.place.macro.arrangement_search=false", "synth.place.macro.measure=true", "synth.place.legalize=true", "synth.place.legroute=false"]

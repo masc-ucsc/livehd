@@ -12,6 +12,15 @@
 <h1><strong class="item-id">2r-rcs</strong> Stage-specific RC extraction</h1>
 <p>Export the RC network known at each synthesis stage as SPEF for external timing and power analysis.
 Let callers query the path from a driver to a particular load while accounting for the other loads.</p>
+<h2>Local RC checks</h2>
+<p>With both Liberty and LEF, choose <code>--set synth.rcx_rules=""</code> for built-in estimates
+or supply a deck. <a href="../../tech/README.md#generating-rcx-rules">Generate nominal rules</a>
+once from the technology inputs without synthesizing a design.</p>
+<pre>bazel build -c opt //lhd:lhd //tech/lhdfake2n:base
+python3 synth/ware/rcx.py W --blocks logic8 add8 mul4 rf4 --run</pre>
+<p>The <a href="../../synth/ware/README.md#checking-rc-estimates">synthetic designs</a> exercise
+four SPEF stages with local inputs. Compare matched clock and signal nets separately in
+<code>W/summary.csv</code>. Each block also keeps per-net errors and histograms.</p>
 <h2 id="transfer">Rocket and PicoRV32 on ASAP7 and Sky130 HD</h2>
 <p>The <a href="../../synth/bsyn/rcpred_rocket.md">color and extraction study</a>
 compares matched driver-to-sink resistances, whole-net capacitances and OpenSTA timing.
@@ -181,7 +190,7 @@ annotations. Only four unused complementary tie outputs had no network.</li></ul
 <li><strong>E — External comparisons.</strong> The <a href="../../synth/bsyn/rcpred_rocket.md#independent-detailed-extraction">extraction study</a>
 compares routed nets against OpenRCX on both processes and checks two-terminal Sky130 HD resistance against RustRCX.
 It also records route coverage and timing at 61% and 70% requested utilization on HighTide ASAP7.</li>
-<li><strong>F — Extraction tables.</strong> The optional <code>synth.rcx_rules</code> reader supplies spacing curves
+<li><strong>F — Extraction tables.</strong> A supplied <code>synth.rcx_rules</code> deck provides spacing curves
 for place and GR, and context tables, exposed via pads and cross-layer coupling for DR.</li>
 </ul>
 <p>See the <a href="../../pass/place/README.md">flow instructions</a> and

@@ -27,6 +27,7 @@ set_output_delay -clock clk 0.1 [all_outputs]
 """
 settings = [
     f"synth.liberty={lib}",
+    "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",

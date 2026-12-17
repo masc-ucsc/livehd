@@ -55,6 +55,7 @@ settings = [
     "route=true",
     f"liberty={lib}",
     f"lef={tech},{lef}",
+    "rcx_rules=",
     f"sdc={sdc}",
     "covers=false",
     "place.iterations=80",

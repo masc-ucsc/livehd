@@ -47,6 +47,7 @@ sdc.write_text(
 early = "--early" in sys.argv
 settings = [
     f"synth.liberty={lib}",
+    "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",

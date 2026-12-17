@@ -38,6 +38,7 @@ def synth(source, top, constraints):
     return [lhd, 'synth', str(source), '--top', top,
             '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc',
             '--set', f'synth.liberty={libdir}/sky130hd.lib',
+            '--set', 'synth.rcx_rules=',
             '--set', f'synth.lef={libdir}/sky130hd.tlef,{libdir}/sky130hd.lef', '--set', f'synth.sdc={constraints}',
             '--set', 'synth.place=true', '--set', 'synth.place.timing_driven=false', '--set', 'synth.place.resize=false',
             '--set', 'synth.place.resynth=false', '--set', 'synth.place.iterations=80', '--set', 'synth.place.grid.density=8',

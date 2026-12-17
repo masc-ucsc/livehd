@@ -26,7 +26,7 @@ endmodule
 sdc = root / 'dut.sdc'
 sdc.write_text('create_clock -name clk -period 3.6 [get_ports clk]\n')
 base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
-        '--set', f'synth.liberty={data}/sky130hd.lib', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
+        '--set', f'synth.liberty={data}/sky130hd.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80',
         '--set', 'synth.place.utilization=0.30', '--set', 'synth.place.legroute.plan.dense=false',

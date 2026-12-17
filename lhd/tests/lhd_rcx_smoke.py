@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 
 root = Path(os.environ["TEST_TMPDIR"])
@@ -24,11 +25,15 @@ sdc = root / "chip.sdc"
 sdc.write_text("create_clock -name clk -period 5 [get_ports clk]\n")
 
 
-def run(name, *settings, steps=()):
+def run(name, *settings, steps=(), config=None):
     work = root / name
     cmd = ["lhd/lhd", "synth", str(source), "--top", "chip", "-q", "--workdir", str(work),
            "--set", f"synth.liberty={data}/cells.lib",
            "--set", f"synth.lef={data}/tech.lef,{data}/cells.lef"]
+    if config:
+        cmd.extend(["--config", str(config)])
+    elif not any(setting.removeprefix("lhd.").startswith("synth.rcx_rules=") for setting in settings):
+        cmd.extend(["--set", "synth.rcx_rules="])
     if "synth.timing=false" not in settings:
         cmd.extend(["--set", f"synth.sdc={sdc}"])
     for setting in settings:
@@ -71,7 +76,38 @@ def check(path):
 
 
 syn, untimed, place, gr, dr = [root / (stage + ".spef") for stage in ("syn", "untimed", "place", "gr", "dr")]
+# No design is needed to create the rules. Exercise the actual diagnostic,
+# including shell quoting and the original tech paths from a configuration.
+dest = root / "user's tech"
+cfg = root / "tech.toml"
+cfg.write_text(f'[synth]\nliberty = "{data}/cells.lib"\nlef = "{data}/tech.lef,{data}/cells.lef"\n')
+failure = root / "missing.json"
+missing = subprocess.run(["lhd/lhd", "synth", source, "--workdir", dest, "--config", cfg, "--result-json", failure],
+                         capture_output=True, text=True)
+assert missing.returncode, missing
+error = json.loads(failure.read_text())["error"]
+assert "synth.rcx_rules is required" in error["message"] and 'synth.rcx_rules=""' in error["hint"], error
+generate = shlex.split(next(line for line in error["hint"].splitlines() if " --emit rcx-rules:" in line))
+subprocess.run(generate, check=True)
+derived = dest / "derived.rules"
+assert derived.read_text().startswith("Extraction Rules for OpenRCX\nDensityModel 0\nMetal 1 RESOVER 0")
+assert subprocess.run(generate, capture_output=True).returncode  # preserve an existing file
+override = root / "RC override.tcl"
+override.write_text("set_cmd_units -resistance ohm -capacitance fF\nset_layer_rc -layer M1 -resistance 125 -capacitance 0.4\n")
+override_rules = root / "override.rules"
+subprocess.run([*generate[:-1], f"rcx-rules:{override_rules}", "--set", f"synth.wire_rc={override}"], check=True)
+sections = override_rules.read_text().split("END DIST")
+assert float(sections[0].split()[-1]) == 0.125
+assert [float(c) for c in sections[1].splitlines()[-2].split()[1:3]] == [0.0001, 0.0001]
+copied = root / "copied.rules"
+derived.rename(copied)
+timed = run("implicit", f"synth.rcx_rules={copied}")
+assert timed["parasitics"]["model"] == "rcpred"
+assert timed["parasitics"]["identity"] == run("explicit", f"synth.rcx_rules={copied}", f"synth.map.spef={syn}")["parasitics"]["identity"]
+cfg.write_text('[synth]\nrcx_rules = ""\n')
+disabled = run("disabled", f"synth.map.spef={syn}", config=cfg)
 initial = run("mapped", f"lhd.synth.map.spef={syn}")
+assert disabled["parasitics"]["identity"] == initial["parasitics"]["identity"]
 assert initial["parasitics"]["model"] == "rcpred"
 assert check(syn)[0] == initial["parasitics"]["nets"]
 

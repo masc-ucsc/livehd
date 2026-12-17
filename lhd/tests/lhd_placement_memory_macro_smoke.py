@@ -67,7 +67,7 @@ for mapper in ('abc', 'usyn'):
     report = root / f'{mapper}.json'
     extra = ['--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc'] if mapper == 'usyn' else []
     p = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work),
-                        '--set', f'synth.liberty={liberty}', '--set', f'synth.lef={DATA}/sky130hd.tlef,{cells_lef}',
+                        '--set', f'synth.liberty={liberty}', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={DATA}/sky130hd.tlef,{cells_lef}',
                         '--set', f'synth.sdc={sdc}', '--set', 'synth.memory=macro', '--set', f'synth.mapper={mapper}',
                         '--set', 'compile.slang.liberty_cells=true', '--set', 'synth.timing=false',
                         '--set', 'synth.place.utilization=0.30',

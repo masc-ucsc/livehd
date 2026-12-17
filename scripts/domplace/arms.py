@@ -142,6 +142,8 @@ def common_sets(args, core):
             'synth.place.io_resynth=0', 'synth.timing=false', 'synth.place.stage_timing=true',
             f'synth.place.iterations={args.iterations}', f'synth.place.density={args.density}',
             f'synth.place.grid.density={args.grid_density}']
+    if not any(flag.removeprefix('lhd.').startswith('synth.rcx_rules=') for flag in args.set or []):
+        pins.append('synth.rcx_rules=')
     if args.clock_port:
         pins.append(f'synth.place.stage_timing.clock_port={args.clock_port}')
     if core == 'area':

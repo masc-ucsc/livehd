@@ -40,6 +40,7 @@ def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None)
     ]
     for option in [
         f"synth.liberty={lib}/cells.lib",
+        "synth.rcx_rules=",
         f"synth.lef={lib}/tech.lef,{cells}",
         f"synth.sdc={lib}/lane.sdc",
         "synth.place=true",

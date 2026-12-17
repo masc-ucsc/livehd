@@ -83,6 +83,7 @@ options = [
     "synth.clock.tree.balance=verified",
     f"synth.liberty={lib}",
     f"synth.sdc={sdc}",
+    "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     "synth.place=true",
     "synth.route=true",

@@ -4438,6 +4438,82 @@ static void report_global_route(livehd::placement::Result& placed, const livehd:
   placed.qor = buffer.GetString();
 }
 
+static void generate_rcx_rules(const Options& opts, Result& res, const std::string& path) {
+  setup_diag(opts, "synth");
+  if (!opts.files.empty() || !opts.ins.empty() || !opts.in_dirs.empty() || !opts.raw_args.empty() || !opts.emit_dirs.empty()
+      || std::ranges::any_of(opts.emits, [](const auto& slot) { return slot.kind != "rcx-rules" && slot.kind != "diagnostics" && slot.kind != "results"; })) {
+    throw Lhd_error{"usage", "--emit rcx-rules:FILE is a standalone technology operation", "omit design inputs and design outputs"};
+  }
+  const std::vector<std::string> files = absl::StrSplit(synth_set(opts, "lef", ""), ',', absl::SkipEmpty());
+  if (files.empty()) {
+    throw Lhd_error{"usage", "RCX rules require a routing LEF", "set synth.lef=tech.lef,cells.lef"};
+  }
+  const auto liberty = resolve_liberty(opts);
+  const auto wire = wire_rc_setting(opts);
+  std::string rules;
+  try {
+    const auto tech = livehd::physical::read_lef(files);
+    const auto rc = livehd::placement::technology_route_rc(tech, liberty, wire.file);
+    rules = livehd::rcx::Rules::nominal(tech, rc);
+    std::istringstream check(rules);
+    const auto deck = livehd::rcx::Rules::read(check, tech);
+    std::vector<std::string> missing;
+    for (const auto& layer : tech.routing_layers) {
+      if (!deck.layers.contains(layer)) {
+        missing.push_back(layer);
+      }
+    }
+    if (!missing.empty()) {
+      livehd::diag::warn("synth.rcx", "rcx-partial-rules", "time")
+          .msg("No nominal rules for {}. Check LEF pitch and width and supply missing layer RC with synth.wire_rc before routing on these layers",
+               absl::StrJoin(missing, ","))
+          .emit();
+    }
+  } catch (const std::exception& e) {
+    throw Lhd_error{"config", "cannot generate RCX rules", e.what()};
+  }
+  std::error_code ec;
+  if (const auto parent = fs::path(path).parent_path(); !parent.empty()) {
+    fs::create_directories(parent, ec);
+  }
+  if (ec) {
+    throw Lhd_error{"io", "cannot create output directory for " + path, ec.message()};
+  }
+  if (fs::exists(path, ec) || ec) {
+    throw Lhd_error{"io", "cannot create RCX rules " + path, ec ? ec.message() : "file exists, choose a new output path"};
+  }
+  if (auto error = livehd::file_utils::write_file_atomic(path, rules)) {
+    throw Lhd_error{"io", "cannot write RCX rules " + path, error.message()};
+  }
+  res.inputs.insert(res.inputs.end(), files.begin(), files.end());
+  for (auto file : absl::StrSplit(synth_set(opts, "liberty", ""), ',', absl::SkipEmpty())) {
+    res.inputs.emplace_back(file);
+  }
+  if (!wire.file.empty()) {
+    res.inputs.push_back(wire.file);
+  }
+  res.outputs.push_back(path);
+  res.recipe_steps.emplace_back("generated nominal-width RCX rules " + path);
+}
+
+static void require_rcx_choice(const Options& opts) {
+  const auto lib = synth_set(opts, "liberty", "");
+  const auto lef = synth_set(opts, "lef", "");
+  if (lib.empty() || lef.empty() || std::ranges::any_of(opts.sets, [](const auto& kv) { return kv.first == "synth.rcx_rules"; })) {
+    return;
+  }
+  const auto path = ((opts.workdir_scratch ? fs::path{} : fs::path(opts.workdir)) / "derived.rules").string();
+  auto cmd = std::format("{} synth --set synth.liberty={} --set synth.lef={}", shell_quote(opts.invocation_argv.empty() ? "lhd" : opts.invocation_argv.front()),
+                         shell_quote(lib), shell_quote(lef));
+  if (const auto wire = wire_rc_setting(opts); !wire.file.empty()) {
+    cmd += " --set synth.wire_rc=" + shell_quote(wire.file);
+  }
+  cmd += " --emit rcx-rules:" + shell_quote(path);
+  throw Lhd_error{
+      "usage", "synth.rcx_rules is required with synth.liberty and synth.lef",
+      "Disable rules with --set synth.rcx_rules=\"\" or generate a reusable file with\n" + cmd + "\nThen add --set synth.rcx_rules=" + shell_quote(path)};
+}
+
 void synth_command(Options& opts, Result& res) {
 #ifndef LHD_DEBUG_BUILD
   // Reject a debug invocation before a replay can return a cached result.
@@ -4445,6 +4521,13 @@ void synth_command(Options& opts, Result& res) {
     throw Lhd_error{"usage", "synth.debug_colors is only available in a debug build", "leave synth.debug_colors=false"};
   }
 #endif
+  if (const auto* rules = find_slot(opts.emits, "rcx-rules")) {
+    generate_rcx_rules(opts, res, rules->path);
+    return;
+  }
+  if (!opts.step_list) {
+    require_rcx_choice(opts);
+  }
   const bool preview = truthy(synth_set(opts, "clock.preview", "false"));
   if (preview
       && (opts.workdir.empty() || !opts.emit_dirs.empty() || std::ranges::any_of(opts.emits, [](const auto& slot) { return slot.kind != "diagnostics"; }))) {
@@ -4995,13 +5078,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto gr_rcx = synth_set(opts, "gr.spef", "");
   const auto dr_rcx = synth_set(opts, "dr.spef", "");
   const bool physical_rcx = !place_rcx.empty() || !gr_rcx.empty() || !dr_rcx.empty();
-  const bool rcx_timing = run_sta && (physical_rcx || !synth_rcx.empty());
-  place_options.clock_rcx |= rcx_timing;
   const auto rcx_rules_path = synth_set(opts, "rcx_rules", "");
+  const bool rcx_timing = run_sta && (physical_rcx || !synth_rcx.empty() || (!rcx_rules_path.empty() && mapped_output && synth_set(opts, "spef", "").empty()));
+  place_options.clock_rcx |= rcx_timing;
   const auto fastroute_path = synth_set(opts, "gr.layer_adjustment", "auto") == "auto" ? synth_set(opts, "gr.fastroute", "") : std::string{};
-  if (!rcx_rules_path.empty() && !physical_rcx && synth_rcx.empty() && !(run_place && place_options.clock_rcx)) {
-    throw Lhd_error{"usage", "synth.rcx_rules requires RC extraction", "request mapped, placement, GR or DR SPEF or enable synth.clock.tree.rcx during placement"};
-  }
   if (!rcx_rules_path.empty() && place_options.clock_coupling) {
     throw Lhd_error{"usage", "conflicting extraction profiles", "choose synth.rcx_rules or synth.route.timing_coupling"};
   }
@@ -8476,7 +8556,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       throw Lhd_error{"unsupported", "cannot extract SPEF " + path, error.what()};
     }
   };
-  if (!synth_rcx.empty()) {
+  if (!synth_rcx.empty() || (rcx_timing && !run_place)) {
     export_rcx(synth_rcx, [&] {
       const auto& estimate = wire_estimate();
       if (estimate.reference_area_um2 <= 0 && estimate.fanout_um.empty()) {

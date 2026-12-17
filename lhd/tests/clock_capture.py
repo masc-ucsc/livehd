@@ -30,6 +30,7 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d0:U12, d1:U12, rst:Re
 sdc = root / "signals.sdc"
 settings = [
     f"synth.liberty={lib}",
+    "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",

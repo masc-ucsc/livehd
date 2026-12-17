@@ -28,6 +28,8 @@ struct Rules {
   };
   std::map<std::string, Layer> layers;
   std::optional<bsyn::Wire_profile> signal;
+  // Single-corner nominal-width approximation from per-micron wire RC.
+  static std::string nominal(const physical::Technology&, const placement::Route_technology_rc&);
   static Rules read(std::istream&, const physical::Technology&, const placement::Route_technology_rc* rc = nullptr);
   static Row sample(const Table&, double gap);
   void configure(placement::Route_technology_rc&) const;

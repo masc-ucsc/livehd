@@ -31,6 +31,13 @@ def block(kind, width):
 endmodule
 """
         ins, outs = [("a", 3), ("b", 3), ("c", 3), ("d", width), ("we", 1)], [("y", width), ("z", width)]
+    elif kind == "logic":
+        body = f"""module blk(input clk, input [{width-1}:0] a,b, input select, output [{width-1}:0] y);
+  wire [{width-1}:0] rotated = {{a[{width-2}:0], a[{width-1}]}};
+  assign y = select ? (a ^ b) : (rotated & b);
+endmodule
+"""
+        ins, outs = [("a", width), ("b", width), ("select", 1)], [("y", width)]
     else:
         out = width+1 if kind == "add" else 2*width
         body = f"""module blk(input clk, input [{width-1}:0] a,b, output [{out-1}:0] y);
@@ -197,7 +204,7 @@ def main():
         rtl, sdc = args.work/f"{name}.v", args.work/f"{name}.sdc"
         rtl.write_text(block(kind, int(width)))
         sdc.write_text("create_clock -name clk -period 1 [get_ports clk]\n")
-        sets = {"synth.liberty": args.liberty, "synth.lef": args.lefs, "synth.sdc": sdc, "synth.tech_node_nm": args.node,
+        sets = {"synth.liberty": args.liberty, "synth.rcx_rules": "", "synth.lef": args.lefs, "synth.sdc": sdc, "synth.tech_node_nm": args.node,
                 "synth.mapper": "bsyn", "synth.memory": "flops", "synth.covers": "false", "synth.backsynth.rounds": "0",
                 "synth.ware.direct": "smallest", "synth.ware.seed": "false" if args.free else "true", "synth.flatten": "false",
                 "synth.place": "true", "synth.place.legalize": "true", "synth.place.utilization": args.utilization}

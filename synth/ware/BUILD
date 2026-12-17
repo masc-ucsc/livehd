@@ -5,6 +5,22 @@ load("//tools:regression.bzl", "cc_test", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
+py_test(
+    name = "rcx_smoke",
+    srcs = [
+        "rcx.py",
+        "rcx_smoke.py",
+        "wire_fit.py",
+    ],
+    data = [
+        "//lhd",
+        "//synth/bsyn:compare_spef.py",
+        "//tech/lhdfake2n:base",
+    ],
+    imports = ["."],
+    legacy_create_init = 0,
+)
+
 filegroup(
     name = "sources",
     srcs = glob(

@@ -2501,7 +2501,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.spef", "", Synth_set_option::Kind::file, "PATH -- write placed Steiner RC as SPEF"},
     {"gr.spef", "", Synth_set_option::Kind::file, "PATH -- write global-route GCell RC as SPEF"},
     {"dr.spef", "", Synth_set_option::Kind::file, "PATH -- write detailed-route RC including coupling as SPEF"},
-    {"rcx_rules", "", Synth_set_option::Kind::file, "PATH -- use nominal-width OpenRCX rules for rcpred and physical RCX"},
+    {"rcx_rules", "", Synth_set_option::Kind::file, "PATH -- required with Liberty and LEF. Use --emit rcx-rules:FILE to generate or set empty to disable rules"},
     {"spef", "", Synth_set_option::Kind::file, "PATH -- optional .spef parasitics handed to pass.opentimer"},
     // Lint (W/lint.json from `lhd compile` and `lhd synth`): synth.lint.<check>.enable plus the thresholds of each check.
     {"lint.combloop.enable", "true", Synth_set_option::Kind::boolean, "lint: record combinational loops (comb-loop, comb-loop-through-loop) in lint.json"},

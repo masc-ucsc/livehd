@@ -47,6 +47,7 @@ def search(bits, optional, late=1, fraction=0.20):
     )
     settings = [
         f"synth.liberty={lib}",
+        "synth.rcx_rules=",
         f"synth.lef={tech},{lef}",
         f"synth.sdc={sdc}",
         "synth.covers=false",
