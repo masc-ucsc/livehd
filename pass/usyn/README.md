@@ -51,6 +51,14 @@ Liberty cost modes remain explicit experiments. Shared critical-cone duplication
 is bounded by `balance_dup_limit` (default 0), preserves protected outputs, and
 still requires nonincreasing whole-network cost/depth before acceptance.
 
+In a separate step, `lhd synth` can compare whole-design covers after sizing.
+On short priority and reduction trees, four-input rewrites can increase
+depth. For a native design of at most 128 timed cells with less than a
+quarter of the mapping budget in slack, the cover search can try the
+original tree with NPN4 disabled. It respects an explicit `pass.usyn.npn4`
+setting and skips this trial during arithmetic area recovery. Once timing
+is met, the original tree must reduce area without giving up slack.
+
 `synth.mapper=usyn` selects the register-to-register USYN coloring profile.
 Configure the pass with `pass.usyn.*`; ABC options are not inherited.
 

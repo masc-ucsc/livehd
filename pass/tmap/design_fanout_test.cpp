@@ -612,6 +612,29 @@ TEST(DesignFanout, RealizedVirtualTreesKeepTheCapInAndAcrossRegions) {
   }
 }
 
+TEST(DesignFanout, RealizeElectricalLoadBelowFanoutLimit) {
+  // One port already exceeds the weak inverter's load limit. The timing plan includes a buffer
+  // even though the fanout cap would allow the inverter to drive another fifteen sinks.
+  for (const bool overloaded : {true, false}) {
+    Design d;
+    auto& lib = d.inputs.liberty_text;
+    const auto output = lib.find("pin(Y)", lib.find("cell(INVx1)"));
+    ASSERT_NE(output, std::string::npos);
+    lib.insert(lib.find('{', output) + 1, " max_capacitance : 3; ");
+    d.inputs.io_load_ff = overloaded ? 8 : 1;
+    d.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+    d.inputs.virtual_input_buffer = "BUFx1";
+    d.inputs.virtual_input_fanout = 16;
+    d.inputs.virtual_data_limits = [](const auto& bound, const auto&) { return std::vector<uint32_t>(bound.netlist->nets(), 16); };
+    const auto io = d.reader("top", 1);
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 16, {.realize = true, .color_edges = true});
+    EXPECT_EQ(stats.estimated_buffers, overloaded ? 1u : 0u);
+    EXPECT_EQ(stats.buffers, stats.estimated_buffers);
+    EXPECT_EQ(stats.over, 0u);
+    EXPECT_EQ(Design::widest(*io->get_graph()), 1u);
+  }
+}
+
 TEST(DesignFanout, ANetThroughARegionOfOnlyWiresIsFollowed) {
   // d -> wires -> six readers, and two readers beside it. The region in the middle holds no cell, so the binding has
   // no context for it: its output still stands for six loads.

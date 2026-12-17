@@ -199,8 +199,9 @@ assert not check_partition(folder / "parent", single, 1)[0]["direct_residual"]
 assert single["sha256"]["route/routed.def"] != cold[1]
 
 # A copied pin can end the worst path. Charge its D replacements to that
-# branch, and keep the donor's original controls for the other half.
-folder, trials = search(16, None, False)
+# branch, and keep the donor's original controls for the other half. Mapping
+# the restored muxes with their shared enable lets the parent arm win.
+folder, trials = search(16, None, False, winner="parent")
 assert "pass.place.seed" not in read(folder / "keep/synth.json")["recipe"]
 keep = trials["keep"]
 (copy,) = check_partition(folder / "keep", keep, 1)

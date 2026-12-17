@@ -88,10 +88,22 @@ struct Multirow_failure : std::runtime_error {
 struct Multirow_no_space : Multirow_failure {
   using Multirow_failure::Multirow_failure;
 };
-// Rows a CORE master spans: its height over its SITE height when that is an
-// integer of at least two; zero otherwise.
-size_t multirow_rows(const physical::Technology&, const physical::Macro&);
+// Select the shortest mapped CORE site. Equal pitches break ties in generated
+// band order so the anchor and DEF consumers see the same base on the first row.
+void include_core_site(const physical::Technology&, const physical::Macro&, std::string& base);
+// Count a CORE master's whole rows (at least two), using the declared
+// site when no placement grid is available.
+inline const std::string& multirow_site(const physical::Technology& tech, const physical::Macro& m, const physical::Floorplan& fp) {
+  return fp.rows.empty() ? m.site : physical::placement_site(tech, m, fp.rows.front().site);
+}
+size_t multirow_rows(const physical::Technology&, const physical::Macro&, const std::string& base = {});
+inline size_t multirow_rows(const physical::Technology& tech, const physical::Macro& m, const physical::Floorplan& fp) {
+  return multirow_rows(tech, m, fp.rows.empty() ? m.site : fp.rows.front().site);
+}
 inline bool is_multirow_core(const physical::Technology& tech, const physical::Macro& m) { return multirow_rows(tech, m) != 0; }
+inline bool is_multirow_core(const physical::Technology& tech, const physical::Macro& m, const physical::Floorplan& fp) {
+  return multirow_rows(tech, m, fp) != 0;
+}
 // The lowest row y of each SITE in the frame.
 std::map<std::string, int64_t> first_core_rows(const physical::Floorplan&);
 // The master that may start on fp.rows[start_row] with that row's

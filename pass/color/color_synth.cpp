@@ -98,6 +98,9 @@ private:
   std::vector<uint8_t> control_;            // kClock | kReset when only such pins observe it, directly or through more of it
   std::vector<uint8_t> control_net_;        // its value is a clock or a reset, whoever else reads it
   std::vector<uint8_t> output_;             // an output port of the definition reads it
+  std::vector<uint8_t> enable_;             // combinational fanin of sampled enable pins, including shared data terms
+  std::vector<uint8_t> full_;               // this driver did not fit in its readers' cone
+  uint64_t limit_ = 0;
   size_t walls_ = 0, joins_ = 0;
 
   std::vector<uint32_t> wall_;  // the wall whose color a node is in, kNone outside one
@@ -128,8 +131,17 @@ private:
   }
   void mark_dead(hhds::Graph* g);
   void mark_control();
+  void mark_enables();
+  [[nodiscard]] bool clock_enable(uint32_t i, const Fanin& f) const {
+    return op_[i] == Ntype_op::Clock_cell && (f.pid == 4 || f.pid == Ntype::clock_gate_optional_enable_pid);
+  }
   // Does this input reach `i` as its clock or its reset, and not as a value `i` computes with?
-  [[nodiscard]] uint8_t is_control(uint32_t i, const Fanin& f) const { return control_[i] != 0 ? control_[i] : control_pin(op_[i], f.pid); }
+  [[nodiscard]] uint8_t is_control(uint32_t i, const Fanin& f) const {
+    if (clock_enable(i, f)) {
+      return 0;
+    }
+    return control_[i] != 0 ? control_[i] : control_pin(op_[i], f.pid);
+  }
   [[nodiscard]] bool reads_as_data(uint32_t i, uint32_t driver) const {
     return std::ranges::any_of(fanin(i), [&](const Fanin& f) { return f.node == driver && !is_control(i, f); });
   }
@@ -457,12 +469,65 @@ void Partition::group_walls() {
   }
 }
 
+// Clock inference runs *after* coloring. Follow the original enables as well as explicit gates.
+// A value read by data logic too is often the very predicate we want the enable mapper to see.
+void Partition::mark_enables() {
+  const auto n = static_cast<uint32_t>(size());
+  enable_.assign(n, 0);
+  if (rules_.small_size == 0) {
+    limit_ = UINT64_MAX;  // Structural coloring without size-based packing.
+    return;
+  }
+  uint64_t total = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    if (kind_[i] == Kind::dead || kind_[i] == Kind::copy) {
+      continue;
+    }
+    // The AIG estimate charges the enable/reset mux but no state. Count one unit per stored bit
+    // so a bank of plain registers cannot grow without bound through zero-cost wiring.
+    if (kind_[i] == Kind::reg) {
+      size_[i] = sat_add(size_[i], bits_[i]);
+    }
+    total = sat_add(total, size_[i]);
+    if (kind_[i] != Kind::reg && op_[i] != Ntype_op::Clock_cell) {
+      continue;
+    }
+    const bool gate_latch = op_[i] == Ntype_op::Latch && std::ranges::any_of(out_[i], [&](uint32_t r) { return (control_[r] & kClock) != 0; });
+    for (const auto& f : fanin(i)) {
+      if (f.node != kNone && (f.pid == 4 || (gate_latch && f.pid == 3) || clock_enable(i, f))) {
+        enable_[f.node] = 1;
+      }
+    }
+  }
+  // Quantize in small-color units so small edits usually leave the budget unchanged.
+  constexpr uint64_t step = Synth_rules{}.small_size;
+  limit_ = std::max({rules_.small_size, 2 * step, ((total / 10 + step - 1) / step) * step});
+  for (uint32_t i = n; i-- > 0;) {
+    if (!enable_[i]) {
+      continue;
+    }
+    if (wall_[i] != kNone || ends_path(i) || control_[i] || size_[i] > limit_) {
+      enable_[i] = 0;
+      continue;
+    }
+    for (const auto& f : fanin(i)) {
+      if (f.node < i && !ends_path(f.node)) {
+        enable_[f.node] = 1;
+      }
+    }
+  }
+}
+
 // The output of a data mux ends a cone where other logic reads it: what the mapper makes of the select and the arms does
 // not reach past the chosen value, short of that value having constant bits (which satopt folds). Muxes feeding each
 // other's arms are one selection tree, a register stores the value as it is, and wiring is looked through by its own
 // readers, so none of those is a cut.
 bool Partition::is_cut(uint32_t driver, uint32_t reader) const {
   const auto is_mux = [&](uint32_t i) { return op_[i] == Ntype_op::Mux || op_[i] == Ntype_op::Hotmux; };
+  // A data reader must not claim the shared prefix of an enable before its other terms can join it.
+  if (full_[driver] || size_[driver] > limit_ || size_[reader] > limit_ || (enable_[driver] && !enable_[reader])) {
+    return true;
+  }
   if (control_[driver] != 0 && control_[reader] == 0) {
     return true;  // clock and reset logic ends at the pin
   }
@@ -487,6 +552,8 @@ bool Partition::is_cut(uint32_t driver, uint32_t reader) const {
 void Partition::build_cones() {
   const auto n = static_cast<uint32_t>(size());
   cone_.assign(n, kNone);
+  full_.assign(n, 0);
+  auto cost = size_;
   for (uint32_t i = 0; i < n; ++i) {
     if (wall_[i] != kNone) {
       cone_[i] = wall_[i];
@@ -510,6 +577,15 @@ void Partition::build_cones() {
         break;
       }
       only = c;
+    }
+    if (only != kNone && !control_[i]) {
+      const auto combined = sat_add(cost[only], size_[i]);
+      if (combined > limit_) {
+        full_[i] = 1;
+        only = kNone;
+      } else {
+        cost[only] = combined;
+      }
     }
     cone_[i] = only == kNone ? i : only;
   }
@@ -672,7 +748,8 @@ void Partition::join_overlapping() {
           shared = sat_add(shared, weight[cones[w * 64 + static_cast<size_t>(std::countr_zero(both))]]);
         }
       }
-      if (shared != 0 && shared >= (std::min(total[a], total[b]) + 1) / 2) {
+      // Leave room for one small neighbor. Shared gates are already in both totals.
+      if (shared != 0 && sat_add(total[a], total[b] - shared) <= limit_ - rules_.small_size && shared >= (std::min(total[a], total[b]) + 1) / 2) {
         queue.push({shared, a, b, age[a], age[b]});
       }
     };
@@ -712,6 +789,7 @@ void Partition::join_overlapping() {
     std::vector<const std::vector<uint32_t>*> set(n_cones, nullptr);
     std::deque<std::vector<uint32_t>> kept;
     std::vector<uint32_t> own(n_cones, kNone), all;
+    std::vector<uint64_t> packed(n_cones, 0);
     for (uint32_t e = 0; e < n_ends; ++e) {
       own[ends[e]] = find(cluster, e);
     }
@@ -737,8 +815,14 @@ void Partition::join_overlapping() {
       if (added) {
         kept.push_back(all);
       }
-      color[c] = it->second;
       set[c] = added ? &kept.back() : set[it->second];
+      // Several independent cones can have exactly the same set of readers.
+      // Keep that set for propagation even when it needs more than one color.
+      if (sat_add(packed[it->second], weight[c]) > limit_) {
+        it->second = c;
+      }
+      color[c] = it->second;
+      packed[color[c]] = sat_add(packed[color[c]], weight[c]);
     }
   }
   const auto most_shared = [&](const std::vector<Edge>& edges, uint32_t except) {
@@ -810,8 +894,7 @@ void Partition::join_overlapping() {
   }
 }
 
-// Rule 6. Every small color takes the neighbor it exchanges the most bits with, all of them at once, until none is left
-// with a neighbor. Each choice looks at the colors around one color only, so a remote edit does not change it.
+// Rule 6. Prefer enable paths, then the strongest connections that fit the remaining budget.
 void Partition::join_small() {
   const auto n = static_cast<uint32_t>(size());
   const auto color_at = [&](uint32_t i) { return i == kNone || cone_[i] == kNone || seeded_[i] ? kNone : join_[cone_[i]]; };
@@ -828,11 +911,12 @@ void Partition::join_small() {
   for (uint32_t i = 0; i < n; ++i) {
     into[i] = i;
   }
+  const auto fits = [&](uint32_t a, uint32_t b) { return sat_add(held[a], held[b]) <= limit_; };
   const auto is_small = [&](uint32_t c) { return used[c] && into[c] == c && !fixed[c] && held[c] < rules_.small_size; };
   const auto join = [&](uint32_t a, uint32_t b) {
     a = find(into, a);
     b = find(into, b);
-    if (a == b) {
+    if (a == b || !fits(a, b)) {
       return false;
     }
     if (b < a) {
@@ -843,6 +927,23 @@ void Partition::join_small() {
     ++joins_;
     return true;
   };
+  // Work back from the sampled end first. Union whole neighboring colors, never move a term
+  // out of its existing cone. Recheck capacity at every union, including simultaneous choices below.
+  for (uint32_t i = n; i-- > 0;) {
+    if (!enable_[i]) {
+      continue;
+    }
+    const auto a = color_at(i);
+    if (a == kNone || fixed[a]) {
+      continue;
+    }
+    for (const auto& f : fanin(i)) {
+      const auto b = color_at(f.node);
+      if (b != kNone && !fixed[b] && enable_[f.node]) {
+        join(a, b);
+      }
+    }
+  }
   for (bool joined = true; joined;) {
     joined = false;
     absl::flat_hash_map<std::pair<uint32_t, uint32_t>, uint64_t> bits;  // small color, neighbor -> bits that cross
@@ -858,14 +959,15 @@ void Partition::join_small() {
           continue;
         }
         from = find(into, from);
-        if (from != here) {
+        if (from != here && fits(from, here)) {
           const auto width = std::max<uint64_t>(1, bits_[f.node]);
           for (const auto& [a, b] : {
                    std::pair{here, from},
                    std::pair{from, here}
           }) {
             if (is_small(a)) {
-              bits[{a, b}] += width;
+              // A cut inside a path costs optimization opportunities. A Q boundary already ends it.
+              bits[{a, b}] += width * (ends_path(f.node) ? 1U : 16U);
             }
           }
         }
@@ -882,12 +984,13 @@ void Partition::join_small() {
       joined = (best[c].second != kNone && join(c, best[c].second)) || joined;
     }
   }
-  // The rest touches only walls, ports and the clock and reset colors. It shares nothing, so it costs nothing to map together.
+  // Pack the remaining islands in bounded groups.
   uint32_t rest = kNone;
   for (uint32_t c = 0; c < n; ++c) {
     if (is_small(c)) {
-      rest = rest == kNone ? c : rest;
-      join(rest, c);
+      if (rest == kNone || !join(rest, c)) {
+        rest = c;
+      }
     }
   }
   for (auto& c : join_) {
@@ -897,6 +1000,7 @@ void Partition::join_small() {
 
 void Partition::run() {
   group_walls();
+  mark_enables();
   build_cones();
   join_overlapping();
   join_small();

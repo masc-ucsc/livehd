@@ -20,8 +20,17 @@ using multirow_internal::Refusal;
 using multirow_internal::start_refusal;
 }  // namespace
 
-size_t multirow_rows(const ph::Technology& tech, const ph::Macro& m) {
-  const auto site = tech.sites.find(m.site);
+void include_core_site(const ph::Technology& tech, const ph::Macro& m, std::string& base) {
+  if (m.site.empty() || m.site == base || !m.klass.starts_with("CORE")) {
+    return;
+  }
+  if (base.empty() || std::tie(tech.sites.at(m.site).height, m.site) < std::tie(tech.sites.at(base).height, base)) {
+    base = m.site;
+  }
+}
+
+size_t multirow_rows(const ph::Technology& tech, const ph::Macro& m, const std::string& base) {
+  const auto site = tech.sites.find(ph::placement_site(tech, m, base));
   if (!m.klass.starts_with("CORE") || site == tech.sites.end()) {
     return 0;
   }
@@ -42,11 +51,12 @@ std::optional<std::string> multirow_start_master(const ph::Technology& tech, con
                                                  const Multirow_options& options) {
   const auto& row = fp.rows.at(start_row);
   const auto& m = tech.macros.at(master);
-  const auto k = multirow_rows(tech, m);
+  const auto k = multirow_rows(tech, m, fp);
+  const auto& site_name = multirow_site(tech, m, fp);
   require(k != 0, "multirow start check needs a multi-row CORE master");
-  const auto row_height = std::llround(tech.sites.at(m.site).height * tech.dbu);
-  const auto offset = row.y - first_core_y(fp, options, m.site);
-  if (row.site != m.site || offset % row_height != 0) {
+  const auto row_height = std::llround(tech.sites.at(site_name).height * tech.dbu);
+  const auto offset = row.y - first_core_y(fp, options, site_name);
+  if (row.site != site_name || offset % row_height != 0) {
     return std::nullopt;
   }
   // The orientations of the rows the span covers: the first row segment of
@@ -55,14 +65,14 @@ std::optional<std::string> multirow_start_master(const ph::Technology& tech, con
   std::vector<ph::Orientation> orientations{row.orientation};
   for (size_t h = 1; h < k; ++h) {
     const auto above
-        = std::find_if(fp.rows.begin(), fp.rows.end(), [&](const ph::Row& r) { return r.site == m.site && r.y == row.y + int64_t(h) * row_height; });
+        = std::find_if(fp.rows.begin(), fp.rows.end(), [&](const ph::Row& r) { return r.site == site_name && r.y == row.y + int64_t(h) * row_height; });
     if (above == fp.rows.end()) {
       orientations.clear();  // unknown span: rails are not judged
       break;
     }
     orientations.push_back(above->orientation);
   }
-  const Pg_rail_model rails(tech);
+  const Pg_rail_model rails(tech, fp);
   Refusal refusal = Refusal::none;
   if (orientations.empty()) {
     for (const auto* candidate : {&master, &multirow_internal::rail_twin(options, master)}) {
@@ -86,7 +96,8 @@ bool has_compatible_rows(const ph::Technology& tech, const ph::Floorplan& fp, co
   if (w <= 0 || h <= 0) {
     return false;
   }
-  const auto k = multirow_rows(tech, m);
+  const auto k = multirow_rows(tech, m, fp);
+  const auto& site_name = multirow_site(tech, m, fp);
   for (size_t i = 0; i < fp.rows.size(); ++i) {
     const auto& r = fp.rows[i];
     const auto site = tech.sites.find(r.site);
@@ -112,7 +123,7 @@ bool has_compatible_rows(const ph::Technology& tech, const ph::Floorplan& fp, co
       }
       continue;
     }
-    if (m.site != r.site || w % r.step || !ph::orientation_allowed(m, r.orientation)) {
+    if (site_name != r.site || w % r.step || !ph::orientation_allowed(m, r.orientation)) {
       continue;
     }
     // A cut row can have several segments. Intersect site intervals across the full span.
@@ -144,11 +155,11 @@ Multirow_report anchor_multirow_cells(const ph::Technology& tech, ph::Floorplan&
     const auto& c = fp.components[i];
     const auto master = tech.macros.find(c.macro);
     require(master != tech.macros.end() && c.place.is_valid(), "multirow packing requires known masters and seeded cells");
-    const auto k = multirow_rows(tech, master->second);
+    const auto k = multirow_rows(tech, master->second, fp);
     if (!k || (options.admits && !options.admits(c.macro)) || frame_role(tech, c) != Frame_role::movable) {
       continue;
     }
-    if (c.place.height != int64_t(k) * std::llround(tech.sites.at(master->second.site).height * tech.dbu) || ph::swaps_axes(c.place.orientation)) {
+    if (c.place.height != std::llround(master->second.height * tech.dbu) || ph::swaps_axes(c.place.orientation)) {
       throw std::invalid_argument("multirow cell footprint differs from its LEF rows: " + c.name);
     }
     cells.push_back(i);

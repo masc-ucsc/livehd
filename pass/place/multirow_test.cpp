@@ -148,6 +148,64 @@ TEST(Multirow, MatchingSiteIsRequiredAcrossEveryCoveredBand) {
   EXPECT_NE(diagnostic.find("available: other"), std::string::npos);
 }
 
+TEST(Multirow, DedicatedSitesPreserveTheBaseRailAndEveryCoveredBand) {
+  Fixture f(12, 4);
+  f.pg_rails();
+  f.rails("dom", 0);
+  f.tech.sites["double"] = {1, 2, true};
+  auto& m = f.tech.macros.at("dom");
+  m.site = "double";
+  EXPECT_EQ(multirow_rows(f.tech, m, f.fp), 2u);
+  EXPECT_TRUE(multirow_start_allowed(f.tech, f.fp, 0, "dom", f.options));
+  EXPECT_FALSE(multirow_start_allowed(f.tech, f.fp, 1, "dom", f.options));
+  const auto i = f.cell(3, 1);
+  const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
+  ASSERT_EQ(report.anchors.size(), 1u);
+  EXPECT_EQ(f.at(i).y, 0);
+  expect_legal(f, report);
+
+  f.tech.sites["other"] = f.tech.sites.at("core");
+  f.fp.rows[1].site = f.fp.rows[3].site = "other";
+  EXPECT_FALSE(has_compatible_rows(f.tech, f.fp, "dom", f.options));
+  EXPECT_THROW(check_legality(f.tech, f.fp), std::runtime_error);
+}
+
+TEST(Multirow, DedicatedSitesRequireWholeFootprintsAndPlainCoreRows) {
+  Fixture f(10, 4);
+  f.macro("quad", "CORE", 4, 4);
+  auto& m = f.tech.macros.at("quad");
+  m.site = "stack";
+  auto& site = f.tech.sites["stack"];
+  site = {2, 2, true};
+  EXPECT_EQ(multirow_rows(f.tech, m, f.fp), 4u);
+  EXPECT_TRUE(has_compatible_rows(f.tech, f.fp, "quad"));
+  f.options.occupancy.padding_sites = 1;
+  const auto i = f.cell(0, 0, "quad");
+  const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
+  ASSERT_EQ(report.anchors.size(), 1u);
+  EXPECT_EQ(f.at(i).x, 200);
+  expect_legal(f, report);
+
+  for (const auto& bad : {
+           ph::Site{1.5,   2},
+           ph::Site{  1, 1.5},
+           ph::Site{  1,   3},
+           ph::Site{  3,   2},
+           ph::Site{  1,   0}
+  }) {
+    site = bad;
+    EXPECT_FALSE(has_compatible_rows(f.tech, f.fp, "quad"));
+  }
+  site = {1, 2, true};
+  site.klass = "PAD";
+  EXPECT_FALSE(has_compatible_rows(f.tech, f.fp, "quad"));
+  site.klass = "CORE";
+  site.row_pattern.emplace_back("core", Orientation::N);
+  EXPECT_FALSE(has_compatible_rows(f.tech, f.fp, "quad"));
+  f.tech.sites.erase("stack");
+  EXPECT_FALSE(has_compatible_rows(f.tech, f.fp, "quad"));
+}
+
 TEST(Multirow, RowCountsAndStartChecks) {
   Fixture f;
   f.macro("triple", "CORE", 2, 3);

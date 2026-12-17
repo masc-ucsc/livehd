@@ -1,10 +1,12 @@
 # Synthesis coloring
 
 `lhd pass color synth` (`color_synth.cpp`, the coloring `lhd synth` always
-uses) decides which logic one mapper run sees. A color ends where synthesis
-cannot optimize across anyway. Nothing cuts at a size, so an
-edit changes the color it is in and the few it shares logic with; every other
-region keeps its cached result. The partition has no options.
+uses) decides which logic one mapper run sees. The partition has no options.
+For incremental reuse, ordinary cones and merges target at most a tenth of
+the graph's estimated cost, rounded up in 512-unit steps with a 1024-unit
+floor. Cost includes one unit per stored bit in addition to predicted AIG
+size. This is a heuristic. An indivisible operation, a wall or a dedicated
+clock or reset group may exceed the target.
 
 1. **Walls.** Each memory, stateful instance, adder over 12 bits, multiplier or
    divider from about 12 x 12 bits, and barrel shifter is its own color. A wall
@@ -31,10 +33,12 @@ region keeps its cached result. The partition has no options.
    cell for both, and other clock logic stays with its registers when one color has
    them all. The rest of the clock logic is one color.
 
-6. **Small colors.** A color of less than about 512 gates is not worth a mapper
-   run. It joins the color it exchanges the most bits with, also across a
-   register, and what has no such neighbor becomes one color. Walls (memory,
-   adder, multiplier, shifter) and the clock and reset colors never join.
+6. **Enable and small colors.** Trace register and clock gate enables before
+   packing, including predicates shared with data. Join neighboring colors
+   backwards from the sampled end while they fit. Colors below 512 units then
+   prefer neighbors with the most connected bits, weighting combinational
+   edges 16 times as heavily as register crossings. Pack remaining islands
+   in bounded groups. Walls and clock and reset colors stay fixed.
 
 Nodes that compute the same value under different names (two instances that
 decode one bus) count as one node and get one color, because one mapper run

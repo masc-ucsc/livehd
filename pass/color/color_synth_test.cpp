@@ -531,6 +531,82 @@ TEST(ColorSynth, ASmallColorJoinsItsClosestNeighbor) {
   }
 }
 
+// A stall condition is built a term at a time. Each prefix also selects a different wide result.
+// Cutting the enable at every reader forces the mapper to optimize it in pieces.
+TEST(ColorSynth, SharedEnableStaysTogetherAcrossDataReaders) {
+  for (const char* pin : {"enable", "en", "clock_gate_optional_enable"}) {
+    Net n("enable_taps");
+    n.input("a", 32);
+    n.input("b", 32);
+    n.input("start", 1);
+    constexpr int stages = 8;
+    n.outputs(stages + 1);
+    auto en = n.in("start");
+    std::vector<Pin> terms;
+    std::set<int> data_colors;
+    std::vector<Pin> data;
+    for (int i = 0; i < stages; ++i) {
+      const auto word = n.flop(n.chain(n.in("a"), n.konst(100 + i), 10, 32), 32);
+      const auto match = n.op2(Ntype_op::EQ, 1, word, n.in("b"));
+      en = n.op2(Ntype_op::And, 1, en, match);
+      terms.push_back(en);
+      data.push_back(word);
+      n.out(n.flop(n.mux(en, n.chain(word, n.in("b"), 12, 32), n.in("b"), 32), 32));
+    }
+    if (std::string_view(pin) == "enable") {
+      n.out(n.node(Ntype_op::Flop, 32,
+                   {
+                       {   "din", n.in("a")},
+                       {"enable",        en}
+      }));
+    } else {
+      const auto clock = n.node(Ntype_op::Clock_cell, 1,
+                                {
+                                    {pin, en}
+      });
+      n.out(n.node(Ntype_op::Flop, 32,
+                   {
+                       {"clock_pin",     clock},
+                       {      "din", n.in("a")}
+      }));
+    }
+    n.color({}, 512);
+    for (const auto& p : terms) {
+      EXPECT_EQ(color_of(p), color_of(en));
+    }
+    for (const auto& p : data) {
+      data_colors.insert(color_of(p));
+    }
+    EXPECT_EQ(data_colors.size(), stages);
+  }
+}
+
+// Individually small groups can choose one another simultaneously. The accumulated size must be checked
+// at each union, including when packing islands with no neighbors.
+TEST(ColorSynth, BoundedSmallColorPacking) {
+  for (bool connected : {false, true}) {
+    Net n(connected ? "linked" : "islands");
+    n.input("a", 32);
+    n.outputs(64);
+    std::vector<Pin> words;
+    auto word = n.in("a");
+    for (int i = 0; i < 64; ++i) {
+      word = n.flop(n.chain(connected ? word : n.in("a"), n.konst(100 + i), 2, 32), 32);
+      words.push_back(word);
+      n.out(word);
+    }
+    n.color({}, 512);
+    std::map<int, int> count;
+    for (const auto& p : words) {
+      ++count[color_of(p)];
+    }
+    for (const auto& [id, size] : count) {
+      EXPECT_LE(size, 8) << id;
+    }
+    EXPECT_LT(count.size(), words.size());
+  }
+}
+
 // Walls and the reset color are never joined, and what only touches those is one color.
 TEST(ColorSynth, SmallColorsLeaveWallsAndResetsAlone) {
   Net n("small_walls");

@@ -39,8 +39,8 @@ constexpr uint32_t kNone = fast::no_index;
 constexpr float kSlew = 1.5F;
 constexpr float kMinGain = 0.5F;
 // A planned tree is built as planned when its net is within this fraction of
-// the longest clock period of failing. Past it the fewest cells under the cap
-// do: several such nets share a path, and each may lose a stage delay.
+// the longest clock period of failing or of the worst passing path. Outside
+// that band use the fewest cells under the cap.
 constexpr float kRelaxed = 0.2F;
 
 using Key = std::pair<hhds::Gid, uint64_t>; // a definition pin
@@ -1178,6 +1178,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
       }
       relaxed = kRelaxed * period;
+      if (std::isfinite(session->engine().wns())) {
+        relaxed += std::max(0.f, session->engine().wns());
+      }
     }
     std::vector<bool> primary_clock;
     const auto roles = fanout_roles(bound, binding, cells, gate_of, &primary_clock);
@@ -1248,9 +1251,6 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       const auto root_gate = gate_of[netlist.type_of(netlist.cell_of(driver))];
       const bool branch = root_gate != kNone && cells.cells().is_identity(root_gate);
       const bool boundary = !primary && !branch && !buffered_clock && edge.remote > 1;
-      if (loads < 2 || (!wide && !boundary && (options.realize || !buffer_line || !session || reset || clock))) {
-        continue;
-      }
       net_cap = max_fanout;
       fast::Engine::Planned_tree plan;
       if (options.realize && session && !clock) {
@@ -1267,6 +1267,19 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
       }
       plan_cell = plan.buffer == kNone ? kNone : gate_of[plan.buffer];
+      if (loads < 2 || (!wide && !boundary && (options.realize || !buffer_line || !session || reset || clock))) {
+        // A weak cell can exceed its Liberty load or slew limit below the fanout cap, even driving a single port.
+        // Honor the timing plan on this path instead of leaving the cell to drive the entire load.
+        const auto& node = bound.cell_node[netlist.cell_of(driver)];
+        if (plan_cell != kNone && node.is_valid() && source_it == binding.sources.end()) {
+          const auto root = node.get_driver_pin(netlist.pin_type(driver).name);
+          const Shield shield{root, plan_cell, net_slack};
+          if (auto [at, fresh] = shields.try_emplace(key_of(root), shield); !fresh && net_slack < at->second.slack) {
+            at->second = shield;
+          }
+        }
+        continue;
+      }
       if (plan_cell != kNone) {
         max_fanout = std::clamp(plan.branch, 2U, net_cap);
       }

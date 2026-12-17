@@ -37,6 +37,11 @@ enum class Rail_fit : uint8_t { fit, mismatch, unknown };
 class Pg_rail_model {
 public:
   explicit Pg_rail_model(const physical::Technology& technology) : tech(technology) {}
+  Pg_rail_model(const physical::Technology& technology, const physical::Floorplan& fp) : tech(technology) {
+    if (!fp.rows.empty()) {
+      base = fp.rows.front().site;
+    }
+  }
   // Whether `master` in orientation o, its bottom on the first of `rows` (the
   // orientations of the core rows it spans, bottom up), puts every edge rail
   // on a row edge of its polarity. unknown when the master has no edge rail
@@ -51,6 +56,7 @@ public:
 
 private:
   const physical::Technology& tech;
+  std::string base;
   mutable std::map<std::string, std::vector<Pg_rail>> masters;
   mutable std::map<std::string, std::optional<std::array<Pg_rail, 2>>> sites;
 };

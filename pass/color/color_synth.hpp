@@ -3,10 +3,9 @@
 
 // The synthesis partition: which logic one mapper run sees.
 //
-// A color ends where synthesis cannot optimize across anyway, and nowhere else.
-// No rule cuts at a size, so an edit changes the color it is in
-// and, at most, the ones that color joins; the rest of the design keeps its
-// regions and its cached results.
+// Natural cone boundaries limit the impact of local edits. When packing is
+// enabled, budget about a tenth of the graph per color, rounded up in units
+// of 512 with a two-unit floor. Walls and indivisible operators can exceed it.
 //
 //   1. WALLS. A memory, a stateful instance, an adder wider than 12 bits, a
 //      multiplier or divider from about 12 x 12 bits, and a barrel shifter are
@@ -36,10 +35,9 @@
 //      latch, other clock logic with its registers when one color has them all, and
 //      the rest of it is one color.
 //
-//   6. SMALL COLORS. A color of less than about 512 gates is not worth a mapper run.
-//      It joins the color it exchanges the most bits with, through a register or
-//      not, and what has no such neighbor becomes one color. The walls and the
-//      clock and reset colors stay as they are, whatever their size.
+//   6. PACKING. Gather shared enable terms from the sampled end first. Small
+//      colors prefer combinational neighbors over register crossings. Pack
+//      remaining islands in bounded groups. Walls and clock/reset colors stay fixed.
 //
 // Nodes that compute the same value count as one and get one color, because one
 // mapper run builds them once. Constants, constant wiring and the inversion of
@@ -57,7 +55,7 @@ namespace livehd::color {
 struct Synth_rules {
   uint32_t adder_bits = 12;       // a wider Sum is a wall
   uint64_t operator_size = 1024;  // Mult/Div/shift: predicted size of a wall (a 12 x 12 multiplier)
-  uint64_t small_size = 512;      // a color of a smaller predicted size joins a neighbor; 0: never
+  uint64_t small_size = 512;      // a color of a smaller predicted size joins a neighbor; 0: structural cones only, without size budgeting
   uint32_t shift_stages = 4;      // a shift by fewer select bits is a mux, not a barrel
 };
 

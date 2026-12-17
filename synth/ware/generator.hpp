@@ -19,7 +19,7 @@ struct Stage {
   const tmap::Paired_cell* cell = nullptr;
   unsigned sum = 0;
   bool invert_sum = false, invert_carry = false;
-  bool discrete = false;  // XOR, AND and AO21 in a library without a paired stage
+  bool discrete = false;  // compose a full adder from half adders or single-output gates
 };
 Stage find_stage(std::span<const tmap::Paired_cell> cells, unsigned inputs);
 

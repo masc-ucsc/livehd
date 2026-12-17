@@ -110,6 +110,14 @@ assert auto == synth("adder", add, "synth.adder=brent")[0]
 assert auto != synth("adder", add, "synth.adder=rca")[0]
 assert "backward cover prefix" in synth("adder", add, "synth.adder=auto", covers=True)[2]
 assert "backward cover prefix" not in synth("adder", add, "synth.adder=rca", covers=True)[2]
+# With a delay target the automatic generator runs before cleanup. Whole-design
+# carry trials must still be available on a miss and respect explicit pinning.
+trials = synth("budget", add, "synth.delay=100", covers=True)[2]
+pinned = synth("budget", add, "synth.delay=100", "synth.adder=rca", covers=True)[2]
+for kind in ("brent", "sklansky", "prefix"):
+    assert "backward cover " + kind in trials, trials
+    assert "backward cover " + kind not in pinned, pinned
+
 shift = """module m(input clk, input [15:0] a, input [3:0] b, output reg [15:0] y);
   always @(posedge clk) y<=a<<b;
 endmodule

@@ -24,6 +24,13 @@ The ABC adapter does not dispatch these generators.
   `W/synth/ware_plan.json`. A compatible incremental search tries that plan
   first and can step down a block with spare slack. An unchanged invocation
   may reuse the whole result before reaching this search.
+* Native USYN with automatic covers also tries generated arithmetic after
+  timing closure if the library offers usable paired adders and the design
+  fits the cover search. It keeps that trial only if area falls without
+  losing slack. For small designs with a generated increment or decrement,
+  a prefix shared with the surrounding control can win under the same rule
+  or gain at least 5% of the mapping budget in slack at up to 2% extra
+  area. Without whole-design sizing the mapper prices paired arithmetic locally.
 * With placement, an explicit `synth.delay`, or `synth.covers=false`, automatic
   selection runs inside the mapper. [Local pricing](pricing.cpp) builds trial
   graphs in private libraries, evaluates pin-specific Liberty delay and slew
@@ -32,7 +39,12 @@ The ABC adapter does not dispatch these generators.
   scaled Liberty area otherwise. It charges estimated tree stages for excessive
   fanout or capacitance. The smallest feasible candidate wins. When all
   candidates miss, the least late one wins. An explicit source delay takes
-  precedence over the default budget. Measured port times from a prior
+  precedence over the default budget. For automatic native USYN arithmetic
+  with an SDC and an explicit region delay, local pricing uses at most half
+  the shortest clock period to leave time for logic around the operator.
+  Explicit block plans and source delays take precedence. If the design
+  misses timing, USYN also tries Brent–Kung and lets the balancing and
+  sharing trials optimize through the arithmetic. Measured port times from a prior
   placement can refine local timing on a remap.
 * **smallest** binds the ripple circuit for arithmetic and minimizes estimated
   bank area. **fastest** minimizes local delay. These options force direct
@@ -162,7 +174,12 @@ The sizer does not read them yet.
   `kogge_stone`. `cska` and `cska_variable` skip groups with a common
   propagate. `csla` computes later groups for both carry inputs.
   A grounded FA input supplies the HA function if no legal HA exists.
-  Without a legal FA, an adder can use single-output XOR, AND and
+  With only legal HAs and an OR or NOR, two HAs and the union of their
+  carries supply a full stage. An unsigned one-bit increment or decrement
+  can use a chain of HAs propagating the carry or borrow.
+  Inverting FAs can alternate carry polarity
+  in a ripple chain. Prefix trees can consume complemented HA lanes directly.
+  Without paired stages, an adder can use single-output XOR, AND and
   AND-OR gates or their complemented forms. The generator shares the
   propagate signal across sum and carry. Missing prefix gates leave
   the ripple chain available.

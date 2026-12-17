@@ -36,6 +36,16 @@ choice at `auto` to let each flow choose, or pin a family for a comparison.
 | `synth.barrel` | `log`, `reverse` | Start with log and offer reverse for variable shifts. |
 | `synth.memory` | `flops`, `macro`, `sram`, `sram_fit` | Shared preprocessing uses port eligibility, size and placement mode. Set `synth.memory.max_bits` for the threshold. |
 
+With an explicit delay and SDC, the automatic direct ware generator
+budgets at most half the shortest clock period for an arithmetic block in
+the balanced seed. This leaves time for its inputs and consumers. A fixed
+ware plan keeps its own budget. On a miss with an automatic sum and no
+variable product, the search also offers Brent–Kung and Sklansky and lets
+the cleanup trial see the sum and its consumers together. Memory retains
+its full budget. Multi-region control logic can use critical-cone trials
+even with the automatic generator enabled when there is no carry operation,
+variable shift or memory to extract.
+
 The memory choice precedes seed construction. There is no timing retry
 between flops and SRAM. ABC and USYN retain their own search policies,
 including optional profiling with `synth.tune.profile=on`. A fixed family
@@ -251,8 +261,19 @@ A synthesis-only run builds the trees as its last step, so its netlist has no ne
 over `synth.fanout.max`. Each tree follows the plan it was timed with: the buffer
 strength, the loads per stage and a stage that shields a weak driver. The loads of
 a net in one color are behind one cell of that color, so the driver sees one load
-per reading color. Slots left on a stage go to the most urgent loads. A net with
-more than 20% of the clock period of slack takes the fewest cells under the cap.
+per reading color. Slots left on a stage go to the most urgent loads.
+Keep the plan within 20% of the longest period of either a timing miss
+or the worst passing path. This includes weak cells whose electrical load
+requires a buffer even below the fanout cap. Outside that band use the
+fewest cells under the cap.
+
+A hierarchy can force a different grouping of loads from the virtual plan.
+When synthesis built buffers and design sizing is enabled, a final delay
+pass times the actual loads with up to four sweeps of the critical window.
+If the virtual plan already missed timing, this pass visits at most 256 cells.
+It skips strict or area-capped searches and check-only runs. The
+BSYN selection report describes the virtual design. The final STA report
+describes the emitted netlist.
 `--stats` prints `synth.fanout.realized` with the cells built beside the estimate.
 Set `synth.place.virtual_buffers.realize=false` to write the netlist with virtual
 trees.

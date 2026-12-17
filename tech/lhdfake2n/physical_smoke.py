@@ -154,6 +154,24 @@ def mixed_tracks():
         assert f"( a{i} Y ) ( b{i} A )" in layout
         assert f"( b{i} Y ) ( storage {'ABCD'[i]} )" in layout
 
+    # Identical geometry, with each tall master declaring its own full-height
+    # site. The timing seed, anchor pass and router must still use reed rows.
+    lef = (tech / "tracks/cells.lef").read_text()
+    for span in (2, 3, 4, 6, 8):
+        height = f"{span * 0.028:.3f}"
+        name = f"stack{span}"
+        site = f"SITE {name}\n  CLASS CORE ;\n  SYMMETRY Y ;\n  SIZE 0.048 BY {height} ;\nEND {name}\n"
+        lef = lef.replace("MACRO ", site + "MACRO ", 1)
+        key = f"BY {height} ;\n  SYMMETRY X Y ;\n  SITE reed ;"
+        assert key in lef
+        lef = lef.replace(key, key.replace("SITE reed", f"SITE {name}"))
+    result, _ = run("stacked", "tracks", rtl, mapped + legal + ["synth.route=true", "synth.place.utilization=0.30"], lef=lef)
+    assert "fp_plan.net_weights" in result["recipe"]
+    assert "pass.place.skip_busorder.multirow" in result["recipe"]
+    detailed = result["qor"]["place"]["route"]
+    assert detailed["complete"] and not detailed["findings"] and not detailed["unrouted"], detailed
+    check_sites("tracks", Path(detailed["routed_def"]).read_text(), expected)
+
 
 def rows():
     mixed_tracks()

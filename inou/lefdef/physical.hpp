@@ -458,9 +458,13 @@ struct Row {
   Orientation orientation                        = Orientation::N;
   friend bool operator==(const Row&, const Row&) = default;
 };
+// A plain, taller CORE SITE can describe a stack of whole base sites. Same-height
+// site names and horizontal ROWPATTERNs retain their own placement restrictions.
+const std::string& placement_site(const Technology&, const Macro&, const std::string& base);
 // Return the site orientation at the given origin, including horizontal ROWPATTERN members.
-// An empty master site imposes no name restriction.
-std::optional<Orientation> row_site_at(const Technology&, const Row&, const Macro&, int64_t x, int64_t width, int64_t dbu);
+// An empty master site imposes no name restriction. For a stack, pass the
+// same base site on every row so a cell cannot straddle different site bands.
+std::optional<Orientation> row_site_at(const Technology&, const Row&, const Macro&, int64_t x, int64_t width, int64_t dbu, const std::string& base = {});
 // Component, connection and net names are interned (interned_name.hpp): a design repeats each instance name once
 // per connection, and a hierarchical name is about a hundred characters.
 struct Component {

@@ -22,8 +22,8 @@ std::string_view pg_rail_name(Pg_rail rail) {
   return "none";
 }
 
-std::vector<Pg_rail> master_edge_rails(const ph::Technology& tech, const ph::Macro& m) {
-  const auto site = tech.sites.find(m.site);
+static std::vector<Pg_rail> master_edge_rails(const ph::Technology& tech, const ph::Macro& m, const std::string& site_name) {
+  const auto site = tech.sites.find(site_name);
   if (site == tech.sites.end()) {
     return {};
   }
@@ -57,6 +57,8 @@ std::vector<Pg_rail> master_edge_rails(const ph::Technology& tech, const ph::Mac
   return edges;
 }
 
+std::vector<Pg_rail> master_edge_rails(const ph::Technology& tech, const ph::Macro& m) { return master_edge_rails(tech, m, m.site); }
+
 std::optional<std::array<Pg_rail, 2>> site_row_rails(const ph::Technology& tech, const std::string& site) {
   std::optional<std::array<Pg_rail, 2>> result;
   for (const auto& [name, m] : tech.macros) {
@@ -88,7 +90,8 @@ const std::vector<Pg_rail>& Pg_rail_model::edges(const std::string& master) cons
   auto it = masters.find(master);
   if (it == masters.end()) {
     try {
-      it = masters.emplace(master, master_edge_rails(tech, tech.macros.at(master))).first;
+      const auto& m = tech.macros.at(master);
+      it = masters.emplace(master, master_edge_rails(tech, m, ph::placement_site(tech, m, base))).first;
     } catch (const std::invalid_argument& error) {
       throw std::invalid_argument("LEF master " + master + ": " + error.what());
     }
@@ -109,7 +112,7 @@ Rail_fit Pg_rail_model::fit(const std::string& master, ph::Orientation o, std::s
   if (std::all_of(cell.begin(), cell.end(), [](Pg_rail r) { return r == Pg_rail::none; })) {
     return Rail_fit::unknown;
   }
-  const auto& row = site(tech.macros.at(master).site);
+  const auto& row = site(ph::placement_site(tech, tech.macros.at(master), base));
   if (!row) {
     return Rail_fit::unknown;
   }

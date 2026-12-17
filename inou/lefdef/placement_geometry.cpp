@@ -3,12 +3,30 @@
 #include "physical.hpp"
 
 namespace livehd::physical {
-std::optional<Orientation> row_site_at(const Technology& tech, const Row& row, const Macro& m, int64_t x, int64_t width, int64_t dbu) {
+const std::string& placement_site(const Technology& tech, const Macro& m, const std::string& base) {
+  if (base.empty() || m.site == base || m.site.empty() || !m.klass.starts_with("CORE")) {
+    return m.site;
+  }
+  const auto declared = tech.sites.find(m.site), grid = tech.sites.find(base);
+  const auto plain = [](const Site& s) { return s.row_pattern.empty() && (s.klass.empty() || s.klass == "CORE"); };
+  if (declared == tech.sites.end() || grid == tech.sites.end() || !plain(declared->second) || !plain(grid->second)) {
+    return m.site;
+  }
+  const auto dbu = [&](double um) { return std::llround(um * tech.dbu); };
+  const auto sw = dbu(grid->second.width), rh = dbu(grid->second.height);
+  const auto w = dbu(declared->second.width), h = dbu(declared->second.height);
+  if (sw > 0 && rh > 0 && w > 0 && h > rh && w % sw == 0 && h % rh == 0 && dbu(m.width) % w == 0 && dbu(m.height) % h == 0) {
+    return grid->first;
+  }
+  return m.site;
+}
+
+std::optional<Orientation> row_site_at(const Technology& tech, const Row& row, const Macro& m, int64_t x, int64_t width, int64_t dbu, const std::string& base) {
   if (row.step <= 0 || x < row.x || width <= 0 || x + width > row.x + row.count * row.step) {
     return {};
   }
   const auto phase = (x - row.x) % row.step;
-  if (m.site.empty() || row.site == m.site) {
+  if (m.site.empty() || row.site == placement_site(tech, m, base)) {
     return phase == 0 ? std::optional{row.orientation} : std::nullopt;
   }
   const auto& parent = tech.sites.at(row.site);

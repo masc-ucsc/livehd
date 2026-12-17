@@ -103,10 +103,11 @@ void realize_reset_distribution(Result& placed, const Options& options) {
   std::erase_if(frame.components, [&](const auto& cell) { return retired.contains(cell.name); });
   // The detailed router treats multi-row cells as fixed obstacles. Give each new
   // pipeline flop a legal footprint in all of its rows before handing it over.
-  if (std::ranges::any_of(frame.components, [&](const auto& c) { return owners.contains(c.name.str()) && is_multirow_core(tech, tech.macros.at(c.macro)); })) {
+  if (std::ranges::any_of(frame.components,
+                          [&](const auto& c) { return owners.contains(c.name.str()) && is_multirow_core(tech, tech.macros.at(c.macro), frame); })) {
     auto local = frame;
     for (auto& c : local.components) {
-      if (!owners.contains(c.name.str()) && c.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(c.macro))) {
+      if (!owners.contains(c.name.str()) && c.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(c.macro), frame)) {
         c.place.status = Status::FIXED;
       }
     }
@@ -247,7 +248,7 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
   auto frame = placed;
   // The detailed router uses the anchored poses of multi-row cells as fixed obstacles.
   for (auto& cell : frame.components) {
-    if (cell.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(cell.macro))) {
+    if (cell.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(cell.macro), frame)) {
       cell.place.status = Status::FIXED;
     }
   }

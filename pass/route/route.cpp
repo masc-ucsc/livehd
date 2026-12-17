@@ -11672,7 +11672,7 @@ struct Router {
       for (int64_t dy = 0; legal && dy < h; dy += row_h) {
         const auto band = sites.find(c.place.y + dy);
         legal = band != sites.end() && std::ranges::any_of(band->second, [&](const ph::Row* row) {
-                  const auto o = ph::row_site_at(tech, *row, m, c.place.x, w, out.dbu);
+                  const auto o = ph::row_site_at(tech, *row, m, c.place.x, w, out.dbu, out.rows.front().site);
                   return o && (dy != 0 || c.place.orientation == *o || c.place.orientation == mirrored(*o));
                 });
       }

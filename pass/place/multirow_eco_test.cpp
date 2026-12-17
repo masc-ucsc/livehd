@@ -143,6 +143,22 @@ TEST(MultirowEco, ADownSizeReleasesExactlyTheRoundedSitesInBothRows) {
   }
 }
 
+TEST(MultirowEco, DedicatedDoubleHeightSiteGrowsAcrossBothBaseRows) {
+  Fixture f;
+  f.tech.sites["double"] = {1, 2, true};
+  f.tech.macros.at("dom").site = f.tech.macros.at("dom5").site = "double";
+  const auto d = f.cell(3, 0, "dom");
+  f.cell(6, 1, "tap", Status::FIXED);
+  const auto reference = f.edit({
+      {d, "dom5"}
+  });
+  const auto report = f.run(reference, {d});
+  ASSERT_EQ(report.cells.size(), 1u);
+  EXPECT_EQ(report.cells.front().grown_sites, 4);
+  EXPECT_EQ(f.at(d).place.x, 100);
+  expect_accepted(f, report);
+}
+
 TEST(MultirowEco, EqualWidthVariantsKeepThePoseAndReleaseNothing) {
   Fixture f;
   const auto d = f.cell(4, 0, "dom");

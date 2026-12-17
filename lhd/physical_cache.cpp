@@ -42,6 +42,10 @@ using Inventory = std::map<std::string, std::string>;
 constexpr std::array kOptionalRouteArtifacts{"worst_path.txt", "worst_path_timing.tsv", "rc_fallback.tsv", "clock_audit.json",
                                              "post_size.json", "post_hold.json",        "si.json"};
 constexpr std::array kPlaceArtifacts{"out.def",
+                                     // Area search can restore a different row grid and clock tree
+                                     // than the last trial. Keep its legalizer checkpoints together.
+                                     "final/input.def",
+                                     "final/out.def",
                                      "route_timing.tsv",
                                      "metadata.json",
                                      "macro/metadata.json",

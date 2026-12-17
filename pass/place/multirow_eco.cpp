@@ -80,14 +80,15 @@ Multirow_eco_cell place_edit(const ph::Technology& tech, ph::Floorplan& proposal
                              const Multirow_eco_options& options, std::set<std::string>& displaced) {
   auto& c = proposal.components[edit.cell];
   const auto& m = tech.macros.at(c.macro);
-  const auto k = multirow_rows(tech, m);
+  const auto k = multirow_rows(tech, m, proposal);
+  const auto& site_name = multirow_site(tech, m, proposal);
   const auto step = std::llround(tech.sites.at(m.site).width * tech.dbu);
   const int64_t old_sites = (edit.old_width + step - 1) / step, new_sites = (c.place.width + step - 1) / step;
   Multirow_eco_cell entry;
   entry.name = c.name;
   entry.released_sites = std::max<int64_t>(0, old_sites - new_sites) * int64_t(k);
   entry.grown_sites = std::max<int64_t>(0, new_sites - old_sites) * int64_t(k);
-  const auto row = start_row(proposal, c, m.site);
+  const auto row = start_row(proposal, c, site_name);
   if (c.place.width <= edit.old_width && row) {
     if (const auto master = multirow_start_master(tech, proposal, *row, c.macro, options.anchor)) {
       entry.rail_twin = *master != c.macro;
@@ -101,7 +102,7 @@ Multirow_eco_cell place_edit(const ph::Technology& tech, ph::Floorplan& proposal
   auto scratch = proposal;
   for (size_t i = 0; i < scratch.components.size(); ++i) {
     auto& other = scratch.components[i];
-    if (i != edit.cell && multirow_rows(tech, tech.macros.at(other.macro)) && frame_role(tech, other) == Frame_role::movable) {
+    if (i != edit.cell && multirow_rows(tech, tech.macros.at(other.macro), proposal) && frame_role(tech, other) == Frame_role::movable) {
       other.place.status = ph::Status::FIXED;
       if (const auto it = pending.find(i); it != pending.end()) {
         other.place.width = it->second;
@@ -117,15 +118,15 @@ Multirow_eco_cell place_edit(const ph::Technology& tech, ph::Floorplan& proposal
     }
   }
   const Single_rows singles(scratch, movable);
-  const auto pad = options.anchor.occupancy.padding_sites;
-  const auto overlaps = [&](const Ann_place& p) { return singles.overlapping(padded_rect(tech, {c.name, c.macro, p}, pad)); };
+  const auto overlaps
+      = [&](const Ann_place& p) { return singles.overlapping(padded_rect(tech, {c.name, c.macro, p}, options.anchor.occupancy.padding_sites)); };
   const auto fits = [&](const Ann_place& p) { return packer.grid.fits(p, nullptr, options.anchor.occupancy.max_density); };
 
   // 2-3. Site-aligned x in its own start row, within shift_sites, free of
   // hard occupancy in every row it spans, nearest first, left first on ties.
   std::vector<std::pair<Ann_place, std::string>> candidates;  // pose and the master it needs
   const auto height = c.place.height / int64_t(k);
-  const auto& site = packer.site_rows(m.site, height);
+  const auto& site = packer.site_rows(site_name, height);
   const auto band = (c.place.y - site.origin) / height;
   const auto span = (c.place.y - site.origin) % height ? std::vector<const std::vector<size_t>*>{} : Packer::band_span(site, band, k);
   if (!span.empty()) {
@@ -138,6 +139,7 @@ Multirow_eco_cell place_edit(const ph::Technology& tech, ph::Floorplan& proposal
       if (!master) {
         continue;
       }
+      const int64_t pad = options.anchor.occupancy.padding_sites * (step / start.step);
       const int64_t sites = (c.place.width + start.step - 1) / start.step;
       const double goal = double(c.place.x - start.x) / start.step;
       const int64_t lo = std::ceil(goal - options.bounds.shift_sites), hi = std::floor(goal + options.bounds.shift_sites);
@@ -243,11 +245,11 @@ Multirow_eco_report legalize_multirow_edits(const ph::Technology& tech, ph::Floo
     }
     const auto& c = fp.components[it->second];
     const auto& m = tech.macros.at(c.macro);
-    const auto k = multirow_rows(tech, m);
+    const auto k = multirow_rows(tech, m, fp);
     if (!k || frame_role(tech, c) != Frame_role::movable) {
       throw std::invalid_argument("two-row ECO edits movable multi-row CORE cells only: " + name);
     }
-    if (c.place.height != int64_t(k) * std::llround(tech.sites.at(m.site).height * tech.dbu) || ph::swaps_axes(c.place.orientation)) {
+    if (c.place.height != std::llround(m.height * tech.dbu) || ph::swaps_axes(c.place.orientation)) {
       throw std::invalid_argument("multirow cell footprint differs from its LEF rows: " + name);
     }
     const auto before = old.find(name);

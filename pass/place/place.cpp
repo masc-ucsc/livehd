@@ -3865,7 +3865,7 @@ size_t sync_rail_twins(View& v, const ph::Technology& tech, const Options& optio
   if (options.multirow_templates.empty() || v.fp.rows.empty()) {
     return 0;
   }
-  const Pg_rail_model rails(tech);
+  const Pg_rail_model rails(tech, v.fp);
   const auto rh = std::llround(tech.sites.at(v.fp.rows.front().site).height * tech.dbu);
   size_t switched = 0;
   for (size_t i = 0; i < v.cells.size(); ++i) {
@@ -5080,7 +5080,7 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
         std::optional<Orientation> containing;
         if (band != rows_at_y.end()) {
           for (const auto* row : band->second) {
-            if ((containing = ph::row_site_at(tech, *row, macro, p.x, p.width, fp.dbu))) {
+            if ((containing = ph::row_site_at(tech, *row, macro, p.x, p.width, fp.dbu, fp.rows.front().site))) {
               break;
             }
           }
@@ -5108,7 +5108,7 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
         // never passed unchecked. A library's own multi-row cells keep the
         // legalizer's placement (their rows are its contract, not ours).
         if (!rails) {
-          rails.emplace(tech);
+          rails.emplace(tech, fp);
         }
         std::string why;
         const auto fit = rails->fit(a.macro, p.orientation, spanned, &why);
@@ -5117,8 +5117,8 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
         }
         const auto& edges = rails->edges(a.macro);
         if (fit == Rail_fit::unknown && std::any_of(edges.begin(), edges.end(), [](Pg_rail r) { return r != Pg_rail::none; })) {
-          throw std::runtime_error("cannot check the PG rail parity of multi-row cell " + a.name + ": no one-row CORE cell of site " + macro.site
-                                   + " has distinct rails on both edges");
+          throw std::runtime_error("cannot check the PG rail parity of multi-row cell " + a.name + ": no one-row CORE cell of site "
+                                   + multirow_site(tech, macro, fp) + " has distinct rails on both edges");
         }
       }
     }
@@ -5841,9 +5841,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       if (!macro.has_size) {
         throw std::runtime_error("placed LEF macro has no SIZE: " + name);
       }
-      if (site_name.empty() && macro.klass.starts_with("CORE") && !macro.site.empty()) {
-        site_name = macro.site;
+      if (macro.site != site_name && !macro.site.empty() && macro.klass.starts_with("CORE") && !tech.sites.contains(macro.site)) {
+        throw std::invalid_argument(std::format("master {} requires missing LEF SITE {}", name, macro.site));
       }
+      include_core_site(tech, macro, site_name);
       auto instance = std::string(node.get_name());
       if (instance.empty()) {
         throw std::runtime_error("mapped physical cell has no stable instance name");
@@ -5890,17 +5891,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   if (v.cells.empty()) {
     throw std::runtime_error("placement needs at least one mapped physical cell");
   }
-  if (site_name.empty() && !tech.sites.empty()) {
-    site_name = tech.sites.begin()->first;
-  }
-  if (site_name.empty() || !tech.sites.contains(site_name)) {
-    throw std::runtime_error("mapped cells have no LEF SITE");
-  }
-  const auto& site = tech.sites.at(site_name);
-  const int64_t sw = std::llround(site.width * tech.dbu), rh = std::llround(site.height * tech.dbu);
-  if (sw <= 0 || rh <= 0) {
-    throw std::runtime_error("invalid LEF SITE dimensions");
-  }
   std::optional<ph::Floorplan> imported_frame;
   if (!options.floorplan.empty()) {
     imported_frame = ph::read_def(options.floorplan);
@@ -5945,10 +5935,23 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       }
     }
   }
-  const auto* halo_frame = imported_frame ? &*imported_frame : options.previous.get();
-  const auto row_height = halo_frame && !halo_frame->rows.empty() ? tech.sites.at(halo_frame->rows.front().site).height : site.height;
+  const auto* input_frame = imported_frame ? &*imported_frame : options.previous.get();
+  if (input_frame && !input_frame->rows.empty()) {
+    site_name = input_frame->rows.front().site;
+  }
+  if (site_name.empty() && !tech.sites.empty()) {
+    site_name = tech.sites.begin()->first;
+  }
+  if (site_name.empty() || !tech.sites.contains(site_name)) {
+    throw std::runtime_error("mapped cells have no LEF SITE");
+  }
+  const auto& site = tech.sites.at(site_name);
+  const int64_t sw = std::llround(site.width * tech.dbu), rh = std::llround(site.height * tech.dbu);
+  if (sw <= 0 || rh <= 0) {
+    throw std::runtime_error("invalid LEF SITE dimensions");
+  }
   if (automatic_options) {
-    resolve_macro_halo_in_place(*automatic_options, row_height);
+    resolve_macro_halo_in_place(*automatic_options, site.height);
   }
   const auto [cell_halo_x, cell_halo_y] = effective_halo(options);
   const auto bus_endpoint = [&](Pin pin, int bit) {
@@ -6247,19 +6250,21 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     if (options.route_handoff && c.place.height < rh) {
       continue;
     }
-    const auto s = tech.sites.find(m.site);
+    const auto& row_site = ph::placement_site(tech, m, site_name);
+    const auto& declared = tech.sites.at(m.site);
+    const auto width = std::llround(declared.width * tech.dbu), height = std::llround(declared.height * tech.dbu);
     if (options.floorplan.empty() && !options.previous
-        && (s == tech.sites.end() || std::llround(s->second.width * tech.dbu) != sw || std::llround(s->second.height * tech.dbu) != rh || c.place.width % sw
-            || c.place.height % rh)) {
-      throw std::invalid_argument(std::format("master {} requires site {} and height {} DBU, incompatible with available {} rows ({} x {} DBU)", c.macro,
-                                              m.site, c.place.height, site_name, sw, rh));
+        && ((row_site != site_name && (width != sw || height != rh)) || c.place.width % sw || c.place.height % rh)) {
+      throw std::invalid_argument(
+          std::format("master {} requires site {} ({} x {} DBU) for size {} x {} DBU, incompatible with available {} rows ({} x {} DBU)", c.macro, m.site,
+                      width, height, c.place.width, c.place.height, site_name, sw, rh));
     }
-    auto& need = site_demand[m.site];
+    auto& need = site_demand[row_site];
     if (need.master.empty() || c.place.height / rh > need.span) {
       need.master = c.macro;
       need.span = std::max<int64_t>(1, c.place.height / rh);
     }
-    const int64_t padding = c.place.height > rh ? 2 * options.terminal_legalize_options.padding_sites : 0;
+    const int64_t padding = c.place.height > rh ? 2 * options.terminal_legalize_options.padding_sites * (width / sw) : 0;
     max_width = std::max<int64_t>(max_width, c.place.width + padding * sw);
     need.sites += (c.place.width / sw + padding) * (c.place.height / rh);
     need.flip &= m.symmetry_x;
@@ -6305,7 +6310,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         }
       }
       throw std::runtime_error(std::format("master {} requires {} consecutive {} rows with compatible orientation, rails and access {}; available:{}", master,
-                                           std::max<size_t>(1, multirow_rows(tech, m)), m.site, pattern, available));
+                                           std::max<size_t>(1, multirow_rows(tech, m, frame)), multirow_site(tech, m, frame), pattern, available));
     }
     return true;
   };
@@ -7980,7 +7985,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // refine_regions call refines: it runs once on the timing-driven result, then timing gets a chance to react.
   const bool refine_here = !options.optimization_pending || options.region_refine;
   const bool multiheight = (options.boundarypins.enabled || options.boundarypins.align)
-                           && std::ranges::any_of(v.cells, [&](const auto& c) { return is_multirow_core(tech, tech.macros.at(c.macro)); });
+                           && std::ranges::any_of(v.cells, [&](const auto& c) { return is_multirow_core(tech, tech.macros.at(c.macro), v.fp); });
   const bool boundary_active = !multiheight && options.boundarypins.enabled && options.full && !options.fp_place && refine_here
                                && !(options.placement_area_resume && options.legroute) && options.completed_stage == Placement_stage::final
                                && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only;
@@ -7999,7 +8004,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       continue;
     }
     const auto& master = tech.macros.at(cell.macro);
-    multirow_cells += is_multirow_core(tech, master);
+    multirow_cells += is_multirow_core(tech, master, v.fp);
     // Native placement only knows the uniform lattice. Let the final terminal
     // legalizer pick a compatible row and pattern phase for a restricted site.
     if (options.optimization_pending && !v.fp.rows.empty() && master.klass.starts_with("CORE") && !master.site.empty()
@@ -8353,7 +8358,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       for (const auto& c : v.cells) {
         frame.components.push_back({c.name, c.macro, c.place});
         if (!c.locked && c.place.status != Status::FIXED && c.place.status != Status::LOCKED && livehd::is_provisional_domino_cell(c.macro)
-            && is_multirow_core(tech, tech.macros.at(c.macro)) && (forced.contains(c.name) || eco_dirty(old, c))) {
+            && is_multirow_core(tech, tech.macros.at(c.macro), v.fp) && (forced.contains(c.name) || eco_dirty(old, c))) {
           edited.insert(c.name);
         }
       }

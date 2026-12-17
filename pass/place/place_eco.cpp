@@ -286,7 +286,7 @@ bool legalize_edits(View& v, const ph::Technology& tech, const ph::Floorplan& re
         obstacle.y -= v.halo_y;
         obstacle.width += 2 * v.halo_x;
         obstacle.height += 2 * v.halo_y;
-      } else if (multirow_padding_sites && is_multirow_core(tech, tech.macros.at(c.macro))) {
+      } else if (multirow_padding_sites && is_multirow_core(tech, tech.macros.at(c.macro), v.fp)) {
         const auto padded = padded_rect(tech, {c.name, c.macro, c.place}, multirow_padding_sites);
         obstacle.x = std::llround(padded.xl);
         obstacle.width = std::llround(padded.xh - padded.xl);

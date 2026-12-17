@@ -705,14 +705,14 @@ TEST(Placement, RowLegalityAcceptsOnlyTechnologyPermittedHorizontalMirrors) {
   fp.components[0].place.orientation = Ann_place::Orientation::W;
   EXPECT_THROW(check_legality(tech, fp), std::runtime_error);
 }
-// A two-row copy of a one-row cell in PG rail template t (pg_rails.hpp): the
+// A multi-row copy of a one-row cell in PG rail template t (pg_rails.hpp): the
 // cell's PG shapes restacked so that local row edge e carries the cell's
 // bottom-edge rail when e + t is even and its top-edge rail otherwise. t0 fits
 // starts on N rows, t1 starts on FS rows.
-physical::Macro two_row_template(const physical::Macro& cell, int t) {
+physical::Macro row_template(const physical::Macro& cell, int t, int rows) {
   auto m = cell;
   const auto row = cell.height;
-  m.height *= 2;
+  m.height *= rows;
   for (auto& [name, pin] : m.pins) {
     if (pin.use != "POWER" && pin.use != "GROUND") {
       continue;
@@ -720,7 +720,7 @@ physical::Macro two_row_template(const physical::Macro& cell, int t) {
     std::vector<physical::Shape> shapes;
     for (const auto& s : pin.shapes) {
       const bool top = std::abs((s.rect.yl + s.rect.yh) / 2 - row) < std::abs((s.rect.yl + s.rect.yh) / 2);
-      for (int edge = 0; edge <= 2; ++edge) {
+      for (int edge = 0; edge <= rows; ++edge) {
         if (((edge + t) % 2 == 1) == top) {
           auto copy = s;
           copy.rect = copy.rect.translated(0, edge * row - (top ? row : 0));
@@ -732,6 +732,7 @@ physical::Macro two_row_template(const physical::Macro& cell, int t) {
   }
   return m;
 }
+physical::Macro two_row_template(const physical::Macro& cell, int t) { return row_template(cell, t, 2); }
 TEST(Placement, RowLegalityChecksEveryBandOfTwoRowCells) {
   // A two-row CORE cell (a domino abstract) on the single-height core site is
   // legal at both start parities with the start row's orientation and the
@@ -1228,6 +1229,58 @@ TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
       EXPECT_NE(what.find("multi-row"), std::string::npos) << what;
       EXPECT_NE(what.find(expected), std::string::npos) << what;
     }
+  }
+}
+
+TEST(Placement, DedicatedTallSitesUseTheBaseRowsFromTimingSeedThroughLegalization) {
+  for (const unsigned first : {0u, 2u}) {
+    SCOPED_TRACE(first);
+    Two_row_chain chain("unused_tall", 4,
+                        {
+                            {first, "four_high"},
+                            {    1,  "two_high"}
+    });
+    auto& options = chain.options;
+    const auto base = physical::read_lef(chain.lefs);
+    const auto& inv = base.macros.at("sky130_fd_sc_hd__inv_1");
+    auto two = row_template(inv, 0, 2), four = row_template(inv, 0, 4);
+    two.site = "double_site";
+    four.site = "quad_site";
+    const auto sites = options.output_dir + "_sites.lef";
+    std::ofstream(sites) << R"(VERSION 5.8 ;
+SITE double_site
+ CLASS CORE ; SYMMETRY Y ; SIZE 0.46 BY 5.44 ;
+END double_site
+SITE quad_site
+ CLASS CORE ; SYMMETRY Y ; SIZE 0.46 BY 10.88 ;
+END quad_site
+END LIBRARY
+)";
+    options.lefs.push_back(sites);
+    const auto cells = options.output_dir + "_cells.lef";
+    std::ofstream(cells) << physical::write_lef_macros(
+        {
+            { "two_high",  two},
+            {"four_high", four}
+    },
+        base.dbu);
+    options.lefs.push_back(cells);
+    const auto tech = physical::read_lef(options.lefs);
+    auto seed = options;
+    seed.timing_seed = true;
+    seed.output_dir += "_seed";
+    const auto timed = place(*chain.graph, chain.next_flat(), seed);
+    EXPECT_NE(timed.parasitics, nullptr);
+    const auto placed = place(*chain.graph, chain.next_flat(), options);
+    ASSERT_GE(placed.floorplan.rows.size(), 4u);
+    for (const auto& row : placed.floorplan.rows) {
+      EXPECT_EQ(row.site, "unithd");
+    }
+    EXPECT_NO_THROW(check_legality(tech, placed.floorplan));
+    rapidjson::Document qor;
+    qor.Parse(placed.qor.c_str());
+    ASSERT_TRUE(qor.HasMember("multirow"));
+    EXPECT_EQ(qor["multirow"]["cells"].GetUint64(), 2u);
   }
 }
 

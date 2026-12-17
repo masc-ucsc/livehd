@@ -1850,8 +1850,12 @@ stops the handoff. `synth.drop_init=true` explicitly permits losing a startup
 value and emits `dff-init-dropped` for affected bits. The memory proxy mode
 above remains available for geometry estimates.
 
-Fresh floorplans reserve separate bands for used CORE sites on a common
-placement lattice. Multi-row anchors must fit consecutive rows with legal
+Fresh floorplans use the shortest mapped CORE site for the row pitch.
+An imported frame supplies its own row grid. A plain, taller CORE site
+can span base rows when both its dimensions are whole multiples of the
+base pitches and the cell occupies whole sites of its declared type.
+Equal-height site names keep separate bands. A horizontal ROWPATTERN
+does not describe a vertical stack. Multi-row anchors must fit consecutive rows with legal
 orientations, power rails and access. A technology may supply extra access
 constraints with `--set synth.place.row_patterns=REG=HV,BANK=HVH`. List one
 horizontal or vertical access class per local row, bottom first. The first

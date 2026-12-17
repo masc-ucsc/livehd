@@ -164,7 +164,7 @@ struct Packer {
   Pg_rail_model rail_model;
 
   Packer(const ph::Technology& technology, ph::Floorplan& frame, const Multirow_options& controls)
-      : tech(technology), fp(frame), options(controls), rail_model(technology) {
+      : tech(technology), fp(frame), options(controls), rail_model(technology, frame) {
     auto occupancy = row_occupancy(tech, fp, options.occupancy, "multirow packing", /*hard_exclusions=*/true);
     rows = std::move(occupancy.rows);
     grid = std::move(occupancy.grid);
@@ -236,7 +236,8 @@ struct Packer {
     const auto& m = tech.macros.at(c.macro);
     const auto& gp = c.place;
     const auto row_height = gp.height / int64_t(k);
-    const auto& site = site_rows(m.site, row_height);
+    const auto& site = site_rows(multirow_site(tech, m, fp), row_height);
+    const auto declared_width = std::llround(tech.sites.at(m.site).width * tech.dbu);
     const auto& by_band = site.bands;
     const auto first_y = site.origin;
     const auto dy = [&](int64_t band) { return std::abs(double(first_y + band * row_height - gp.y)); };
@@ -272,7 +273,7 @@ struct Packer {
           ++(refusal == Refusal::symmetry ? tally.symmetry : refusal == Refusal::access ? tally.access : tally.rails);
           continue;
         }
-        const int64_t pad = options.occupancy.padding_sites;
+        const int64_t pad = options.occupancy.padding_sites * (declared_width / start.step);
         const int64_t sites = (gp.width + start.step - 1) / start.step;
         const double goal = options.compact ? 0.0 : double(gp.x - start.x) / start.step;
         // Free sites common to all k rows, as sites of the start row, limited
@@ -333,10 +334,11 @@ struct Packer {
       reason = "every start row is refused: " + std::to_string(tally.symmetry) + " orientations lack LEF SYMMETRY, " + std::to_string(tally.access)
                + " starts miss the row-access template, " + std::to_string(tally.rails) + " starts have the other PG rail parity and no rail twin fits";
     } else {
-      reason = "no " + std::to_string(k) + " consecutive core rows of site " + m.site;
+      const auto& name = multirow_site(tech, m, fp);
+      reason = "no " + std::to_string(k) + " consecutive core rows of site " + name;
       const auto origins = first_core_rows(fp);
-      if (!origins.contains(m.site)) {
-        reason = "multirow packing found no row of the master's site " + m.site + " (needs " + std::to_string(k) + " rows), available:";
+      if (!origins.contains(name)) {
+        reason = "multirow packing found no row of the master's site " + name + " (needs " + std::to_string(k) + " rows), available:";
         for (const auto& origin : origins) {
           reason += " " + origin.first;
         }
@@ -346,7 +348,7 @@ struct Packer {
   }
   void anchor(size_t cell) {
     auto& c = fp.components[cell];
-    const auto k = multirow_rows(tech, tech.macros.at(c.macro));
+    const auto k = multirow_rows(tech, tech.macros.at(c.macro), fp);
     Tally tally;
     auto pose = search(cell, k, !options.compact, tally);
     if (!pose && !options.window_only && !options.compact) {
