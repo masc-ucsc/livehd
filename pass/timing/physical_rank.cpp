@@ -598,7 +598,9 @@ void Physical_ranker::fill_virtual(Wire_model& wire) const {
     if (it == types.end()) {
       it = types.emplace(root.master, netlist.types().find(root.master)).first;
     }
-    wire.net_virtual[net] = {it->second, root.fanout, fallback.allow_repeaters};
+    // A tree recorded from removed inverter pairs has no buffer master of its own. Realization gives it the default
+    // buffer, so time it with that one instead of as a direct drive of every load.
+    wire.net_virtual[net] = {it->second == no_index ? fallback.buffer_type : it->second, root.fanout, fallback.allow_repeaters};
   }
 }
 

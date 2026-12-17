@@ -1068,6 +1068,11 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         continue;
       }
       std::vector<double> sink_ff, sink_slack;
+      // A sink's slack contains the delay of whatever tree the timing assumed for this net. Count its budget from the
+      // source instead, required time minus the arrival at the source, so the shapes compared here start from the same time.
+      const auto* source_time = driver_pin.comp < 0 ? timing.find_label(fp.terminals.at(driver_pin.term).name)
+                                                    : timing.find_label(Pin_label(fp.components.at(driver_pin.comp).name, Name(driver_pin.name)));
+      const bool from_source = source_time && source_time->arrival && std::isfinite(*source_time->arrival);
       for (size_t j = 0; j < net.pins.size(); ++j) {
         if (int(j) == net.driver) {
           continue;
@@ -1077,7 +1082,14 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
             = pin.comp < 0 ? timing.find_rank(fp.terminals.at(pin.term).name) : timing.find_rank(Pin_label(fp.components.at(pin.comp).name, Name(pin.name)));
         double cap = rank ? rank->capacitance_ff : 0.;
         if (drive.critical_sinks) {
-          sink_slack.push_back(rank ? rank->slack * timing.time_unit_ps : std::numeric_limits<double>::infinity());
+          double budget = rank ? rank->slack : std::numeric_limits<double>::infinity();
+          if (from_source) {
+            const auto* sink_time = pin.comp < 0 ? timing.find_label(fp.terminals.at(pin.term).name)
+                                                 : timing.find_label(Pin_label(fp.components.at(pin.comp).name, Name(pin.name)));
+            budget = sink_time && sink_time->required && std::isfinite(budget) ? *sink_time->required - *source_time->arrival
+                                                                               : std::numeric_limits<double>::infinity();
+          }
+          sink_slack.push_back(budget * timing.time_unit_ps);
         }
         if (cap <= 0 && pin.comp >= 0 && drive.pins) {
           const auto it = drive.pins->input_ff.find({fp.components.at(pin.comp).macro, Name(pin.name)});

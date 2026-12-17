@@ -143,3 +143,16 @@ assert early['qor']['place']['route']['unrouted'] == 0, early['qor']['place']['r
 clock = next(i for i, step in enumerate(early['recipe']) if step.startswith('final_plan.clock_tree.buffers='))
 data = next(i for i, step in enumerate(early['recipe']) if step.startswith('global_router.realize_buffers.expanded='))
 assert clock < data and early['qor']['place']['route']['complete'], early['recipe']
+
+# A clock the design misses: the realized buffers are planned again, and a kept plan may only improve the realized timing.
+tight = root / 'tight.sdc'
+tight.write_text(sdc.read_text().replace('-period 10', '-period 0.2'))
+for rounds in (0, 2):  # one workdir: changing the option must not reuse the plan of the previous run
+    replan = [f'synth.sdc={tight}' if arg.startswith('synth.sdc=') else arg for arg in early_clock_command]
+    replan[replan.index('--workdir') + 1] = str(root / 'tight')
+    subprocess.run(replan + ['--set', f'synth.place.virtual_buffers.replan={rounds}', '--until', 'global_router'], check=True)
+    value = json.loads(result.read_text())
+    steps = [step for step in value['recipe'] if step.startswith('global_router.replan_buffers.')]
+    assert len(steps) == (1 if rounds else 0), value['recipe']
+    if rounds:
+        assert 1 <= int(re.search(r'plans=(\d+)', steps[0])[1]) <= 2 * rounds, steps

@@ -2188,6 +2188,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "Keep the sinks that set a critical net's slack off the fanout stages when planning global-route buffer stages."},
     {"place.virtual_buffers.timed_trees", "false", Synth_set_option::Kind::boolean,
      "On a critical net, place and size the global-route buffer stages by each sink's slack with wire RC, when the modeled worst slack of the net improves and no sink arrives later (measured neutral on routed frequency: off by default)."},
+    {"place.virtual_buffers.replan", "0", Synth_set_option::Kind::integer,
+     "Rounds that time the realized late buffers, plan the same global route again with the slack each sink really has (counted and "
+     "slack-timed trees both), and keep the plan with the best realized timing. 0: realize the gate's plan."},
     {"place.virtual_buffers.planned_strengths", "true", Synth_set_option::Kind::boolean,
      "With repeaters and gcell_plan, time each estimated tree with the buffer strength and source shielding the global-route plan will choose."},
     {"place.virtual_buffers.repeaters", "auto", Synth_set_option::Kind::auto_boolean,

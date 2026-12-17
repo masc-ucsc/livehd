@@ -327,6 +327,28 @@ TEST(PhysicalRank, DetailedEvaluationFillsTheFeedback) {
   EXPECT_EQ(fb.path.back(), "ub:D");
 }
 
+TEST(PhysicalRank, VirtualRootWithoutAMasterIsTimedWithTheDefaultBuffer) {
+  Design design;
+  auto wide = std::make_shared<ph::Parasitics>(*rc(0, 0));
+  wide->nets[1].nodes[1].capacitance_ff = 60;  // far over the inverter's 5 fF limit: only a buffer can drive it
+  const auto slack = [&](bool buffered, bool rooted) {
+    fast::Physical_ranker ranker(options());
+    if (buffered) {
+      ranker.set_virtual_default({"BUF", 16, {"BUF"}});
+    }
+    if (rooted) {
+      // What removing a pair of inverters records: the net wants a tree, and no buffer master was there to name.
+      ranker.set_virtual_roots(
+          std::make_shared<std::map<std::string, fast::Physical_ranker::Virtual_root>>(std::map<std::string, fast::Physical_ranker::Virtual_root>{
+              {"inv:Y", {"", 16, {}}}
+      }));
+    }
+    return ranker.evaluate(design.graph, wide, {}).wns.value();
+  };
+  EXPECT_NE(slack(true, false), slack(false, false));
+  EXPECT_DOUBLE_EQ(slack(true, true), slack(true, false));
+}
+
 TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
   const std::set<std::string> no_cuts;
   Design design;

@@ -387,7 +387,7 @@ struct Router {
   // two gcells; read by the heuristic while guide_on
   std::vector<float> guide_dist;
   bool guide_on = false;
-  const char* why = "";
+  const char* search_failure = "";
   double time_ok = 0, time_fail = 0, anchor_slack = -1e30;
   bool leftovers = false;
   double space_slack = -1e30;
@@ -2491,7 +2491,7 @@ struct Router {
   bool stub_fits(size_t l, int plo, int phi, int alo, int ahi, int box_lo, int box_hi, int id, bool trace) const {
     const auto& ly = L[l];
     const int reach = std::max(ly.wide_clear, ly.cs);
-    const int own = std::max(0, ly.wide_clear - ly.e2e) + ly.cs;
+    const int macro_margin = std::max(0, ly.wide_clear - ly.e2e) + ly.cs;
     const int lo = alo - ly.e2e - ly.cs, hi = ahi + ly.e2e + ly.cs;
     auto b = std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - reach - ly.w);
     for (; b != ly.tc.end() && *b <= phi + reach + ly.w; ++b) {
@@ -2505,8 +2505,8 @@ struct Router {
         if (sg.net == id) {
           continue;
         }
-        if ((sg.lo < box_lo - own && std::min(sg.hi, box_lo - own) > lo && sg.lo < hi)
-            || (sg.hi > box_hi + own && sg.hi > lo && std::max(sg.lo, box_hi + own) < hi)) {
+        if ((sg.lo < box_lo - macro_margin && std::min(sg.hi, box_lo - macro_margin) > lo && sg.lo < hi)
+            || (sg.hi > box_hi + macro_margin && sg.hi > lo && std::max(sg.lo, box_hi + macro_margin) < hi)) {
           if (trace) {
             std::cerr << "stub from " << alo << " to " << ahi << " blocked on " << ly.name << " track " << *b << " by " << sg.net << " at " << sg.lo << " to "
                       << sg.hi << '\n';
@@ -3725,7 +3725,7 @@ struct Router {
   // site when a net first needs it, and the cells that come later keep their room.
   std::vector<int> abacus_x;  // plan_rows: each floating cell's Abacus position in its segment (INT32_MIN: none)
   void plan_rows() {
-    struct Seg {
+    struct Row_segment {
       int lo, hi, load = 0;
       std::vector<int> cells;
     };
@@ -3747,7 +3747,7 @@ struct Router {
     }
     std::vector<int> row_of(cinfo.size(), INT32_MIN);
     std::vector<std::set<int>> banned(cinfo.size());
-    std::map<int, std::vector<Seg>> segs;
+    std::map<int, std::vector<Row_segment>> segs;
     std::vector<int> todo = floating;
     // Free row length per bin of a row. A row with room somewhere has none under a cloud of wishes, and a cell sent
     // there is spilled along the row, far from where it wanted to be. Rows are chosen by the room near the cell.
@@ -3838,7 +3838,7 @@ struct Router {
       for (int y : dirty) {
         const auto& v = row_cells[y];
         const auto sp = row_span.at(y);
-        std::vector<Seg> ss;
+        std::vector<Row_segment> ss;
         int at = sp.first;
         for (size_t i = 0; i <= v.size(); ++i) {
           const int end = i < v.size() ? int(fp.components[v[i]].place.x) : sp.second;
@@ -4526,10 +4526,10 @@ struct Router {
     const int home = tile_of(gx, gy);
     auto tile_penalty = site_tile_penalties();
     const auto cost = [&](int x, int y) {
-      const int t = tile_of(x, y);
-      double s = double(std::abs(x - gx) + std::abs(y - gy)) + tile_penalty(t);
+      const int tile = tile_of(x, y);
+      double s = double(std::abs(x - gx) + std::abs(y - gy)) + tile_penalty(tile);
       // after taking the site: the cells placed here, those still waiting here (this one leaves its home tile's list)
-      const int64_t short_of = room_used[t] + w + room_wait[t] - (int(t) == home ? w : 0) - room_cap[t];
+      const int64_t short_of = room_used[tile] + w + room_wait[tile] - (int(tile) == home ? w : 0) - room_cap[tile];
       if (short_of > 0) {
         s += opt.joint_room * double(std::min<int64_t>(short_of, w));
       }
@@ -6210,13 +6210,13 @@ struct Router {
       n.fh = fh;
       pq.push({g + heur(l, x, y), g, id});
     };
-    why = "source-blocked";
+    search_failure = "source-blocked";
     for (const auto& c : src) {
       int fl, fh;
       if (!cand_clearance(ni, c, fl, fh)) {
         continue;
       }
-      why = "no-path";
+      search_failure = "no-path";
       int sx, sy;
       const int a = L[c.L].stops[c.s];
       xy(c.L, c.t, c.s, sx, sy);
@@ -6254,7 +6254,7 @@ struct Router {
         }
         if (--budget < 0) {
           ++stat["budget_exhausted"];
-          why = "budget";
+          search_failure = "budget";
           return false;
         }
         ++expansions;
@@ -7789,7 +7789,7 @@ struct Router {
             }
           }
           if (seeds.empty()) {
-            why = "root-blocked";
+            search_failure = "root-blocked";
             tree_trapped = true;
             ++stat["empty_root_searches_skipped"];
             break;
@@ -7814,7 +7814,7 @@ struct Router {
         stat["guide_heur_searches"] += guide_on;
         const bool found = search(ni, p.cands, w, aim, path, {std::abs(int64_t(p.cx) - ax), std::abs(int64_t(p.cy) - ay)});
         guide_on = false;
-        budget_fails += !found && std::string_view(why) == "budget";
+        budget_fails += !found && std::string_view(search_failure) == "budget";
         hint_on = false;
         corridor_on = false;
         goal_cands.clear();
@@ -7824,8 +7824,8 @@ struct Router {
           stat["corridor_exp"] += expansions - attempt_e0;
           if (found) {
             ++stat["corridor_found"];
-          } else if (std::string_view(why) != "commit") {
-            ++stat[std::string("corridor_failed_") + why];
+          } else if (std::string_view(search_failure) != "commit") {
+            ++stat[std::string("corridor_failed_") + search_failure];
             --attempt;  // the corridor was a try of its own: the connection still gets its attempts
             continue;
           }
@@ -7851,13 +7851,13 @@ struct Router {
             }
           }
           std::cerr << "search-failed k " << k << " pin " << p.name << " (" << p.cx << ' ' << p.cy << ") to " << other.name << " (" << other.cx << ' '
-                    << other.cy << ") why " << why << " attempt " << attempt << " grow " << grow << " hweight " << opt.hweight << " budget " << search_budget
-                    << " marks " << mark.live << " window " << w.xl << ' ' << w.yl << ' ' << w.xh << ' ' << w.yh << " states";
+                    << other.cy << ") why " << search_failure << " attempt " << attempt << " grow " << grow << " hweight " << opt.hweight << " budget "
+                    << search_budget << " marks " << mark.live << " window " << w.xl << ' ' << w.yl << ' ' << w.xh << ' ' << w.yh << " states";
           for (const auto c : cnt) {
             std::cerr << ' ' << c;
           }
           std::cerr << " bbox " << bx0 << ' ' << by0 << ' ' << bx1 << ' ' << by1 << '\n';
-          if (std::string_view(why) == "source-blocked") {
+          if (std::string_view(search_failure) == "source-blocked") {
             std::cerr << "source pin " << p.name << " access candidates " << p.cands.size() << '\n';
             for (const auto& c : p.cands) {
               int fl, fh;
@@ -7936,10 +7936,10 @@ struct Router {
           }
         }
         if (!found) {
-          if (std::string_view(why) == "source-blocked") {
+          if (std::string_view(search_failure) == "source-blocked") {
             break;
           }
-          if (attempt == 0 && std::string_view(why) != "commit") {
+          if (attempt == 0 && std::string_view(search_failure) != "commit") {
             std::vector<int64_t> src_sids;
             pocket_goal.clear();
             for (const auto& c : p.cands) {
@@ -7957,7 +7957,7 @@ struct Router {
               if (!opt.trace.empty() && net.name == opt.trace) {
                 std::cerr << "pocket from " << p.name << ": " << pocket_seen_count() << " states reachable, none on the tree\n";
               }
-              why = "pocket-blocked";
+              search_failure = "pocket-blocked";
               ++stat["pocket_source_aborts"];
               break;
             }
@@ -7968,7 +7968,7 @@ struct Router {
                 }
                 add_history();
               }
-              why = "root-blocked";
+              search_failure = "root-blocked";
               tree_trapped = true;
               ++stat["pocket_tree_aborts"];
               break;
@@ -7982,7 +7982,7 @@ struct Router {
             ++stat["terminal_exact_retries"];
             continue;
           }
-          if (std::string_view(why) == "budget" && hw_steps < 3) {  // greedier before wider
+          if (std::string_view(search_failure) == "budget" && hw_steps < 3) {  // greedier before wider
             ++hw_steps;
             opt.hweight = std::max(1.3, opt.hweight * 1.4);
             ++stat["greedy_retries"];
@@ -8049,7 +8049,7 @@ struct Router {
             ++stat["detour_waived"];
           }
           if (opt.detour_max > 0 && !waived && detour_ratio > cap) {
-            why = "detour";
+            search_failure = "detour";
             ++stat["detour_rejects"];
             stat["detour_rejected_nm"] += walked * 1000 / std::max<int64_t>(1, fp.dbu);
             if (opt.hweight > base_hweight * 1.0001 && hw_steps < 4) {  // a greedy search goes round: once more unweighted
@@ -8113,7 +8113,7 @@ struct Router {
         if (!commit(ni, path, src, dst, undo)) {
           restore(undo);
           ++stat["commit_rejects"];
-          why = "commit";
+          search_failure = "commit";
           // The rejected run is banned, so the next search differs. A rejection is cheap and says nothing about the
           // window or the weight, so it draws on its own allowance instead of the attempts. A long connection crosses
           // more periodic obstacles (power-grid via landings every few microns), so its allowance grows with its span.
@@ -8172,8 +8172,8 @@ struct Router {
         net.failed = true;
         net.fail_pin = order[k];
         net.fail_other = link[k];
-        net.fail_why = why;
-        net.detour_fails += std::string_view(why) == "detour" ? 1 : 0;
+        net.fail_why = search_failure;
+        net.detour_fails += std::string_view(search_failure) == "detour" ? 1 : 0;
         if (tree_trapped) {
           int blamed = !tree_started ? order[0] : link[k];
           if (net.pins[blamed].comp < 0) {
@@ -8189,7 +8189,7 @@ struct Router {
             net.fail_pin = blamed;
             net.fail_other = order[k];
           }
-        } else if (!tree_started && std::string_view(why) == "no-path") {  // was the root reachable at all?
+        } else if (!tree_started && std::string_view(search_failure) == "no-path") {  // was the root reachable at all?
           bool any = false;
           for (const auto& c : net.pins[order[0]].cands) {
             any = any || cand_ok(ni, c);
@@ -9150,9 +9150,9 @@ struct Router {
     // opt.recover_expansion_ratio: the repair passes together may expand this many times the states pass 0 expanded
     // (a deterministic count; locals, so the keep_best copies of the router do not reset them)
     const int64_t first_e0 = expansions;
-    int64_t recover_e0 = -1;
+    int64_t repair_pass_start = -1;
     int64_t recover_cap = INT64_MAX;
-    const auto recover_out = [&] { return recover_e0 >= 0 && expansions - recover_e0 > recover_cap; };
+    const auto recover_out = [&] { return repair_pass_start >= 0 && expansions - repair_pass_start > recover_cap; };
     // opt.post_atomic_stop: the routed count a plain rip-up pass started with, and the nets it started with (unpopped)
     bool post_stop_on = false, post_stop_hit = false;
     int post_stop_start = 0;
@@ -9165,7 +9165,7 @@ struct Router {
       }
       if (pass == 1) {
         const int64_t first = expansions - first_e0;
-        recover_e0 = expansions;
+        repair_pass_start = expansions;
         if (opt.recover_expansion_ratio > 0 && !opt.recovery_only && first > 0 && opt.recover_expansion_after_retry == 0) {
           recover_cap = int64_t(opt.recover_expansion_ratio * double(first));
           stat["recover_expansion_cap"] = recover_cap;
@@ -9176,7 +9176,7 @@ struct Router {
         // limits the passes after it
         const int64_t first = expansions - first_e0;
         if (first > 0) {
-          recover_e0 = expansions;
+          repair_pass_start = expansions;
           recover_cap = int64_t(opt.recover_expansion_ratio * double(first));
           stat["recover_expansion_cap"] = recover_cap;
         }
@@ -10874,7 +10874,7 @@ struct Router {
       std::vector<int64_t> path;
       const Window all{INT32_MIN / 2, INT32_MIN / 2, INT32_MAX / 2, INT32_MAX / 2}, here{pin.cx, pin.cy, pin.cx, pin.cy};
       search(ni, pin.cands, all, here, path);
-      std::cerr << "  reach " << expansions - before << " states (" << why << ")";
+      std::cerr << "  reach " << expansions - before << " states (" << search_failure << ")";
       if (expansions - before < 5000) {  // stamp marks what the search touched
         std::array<int, 8> cnt{};
         int bx0 = INT32_MAX, bx1 = INT32_MIN, by0 = INT32_MAX, by1 = INT32_MIN;
@@ -11017,14 +11017,14 @@ struct Router {
   // way (the setup of a check that has just read it).
   void verify(const std::string& def, ph::Floorplan* routed = nullptr, std::shared_ptr<ph::Floorplan> read = nullptr) {
     const double check_t0 = now_s(), check_c0 = cpu_s();  // vcheck_ms: the verify's own time (not a verify_* finding)
-    const bool full = routed && fp.snapshot_ndr.net_rules.empty() && fp.snapshot_ndr.library_rules.empty();
+    const bool read_full_def = routed && fp.snapshot_ndr.net_rules.empty() && fp.snapshot_ndr.library_rules.empty();
     auto parsed = std::move(read);
     if (!parsed && !routed) {
       parsed = kept_parse(def);  // a round that delivered the same text again
     }
     if (!parsed) {
       drop_parse();  // a kept parse of another text is freed before the new read, not after it
-      parsed = std::make_shared<ph::Floorplan>(read_delivered(def, full));
+      parsed = std::make_shared<ph::Floorplan>(read_delivered(def, read_full_def));
     }
     const ph::Floorplan& out = *parsed;
     // Every finding names its nets and its geometry, so a count can be traced to a place in the layout.
@@ -11083,7 +11083,7 @@ struct Router {
       ph::Rect rect;
     };
     std::vector<Terminal_metal> terminal_metal;
-    const auto add = [&](const ph::Shape& sh, int net, bool routed = false) {
+    const auto add = [&](const ph::Shape& sh, int net, bool from_route = false) {
       for (size_t l = 0; l < L.size(); ++l) {
         const auto& ly = L[l];
         if (ly.name != sh.layer) {
@@ -11095,13 +11095,13 @@ struct Router {
         if (t >= 0 && plo == ly.tc[t] - ly.w / 2) {
           on[l][t].push_back({alo, ahi, net});
         } else {
-          loose.push_back({int(l), sh.rect, net, routed});
+          loose.push_back({int(l), sh.rect, net, from_route});
         }
       }
     };
     int id = 0;
     ph::Route_via_cache vias;  // `out` is not edited below: each via is decoded once for all nets
-    const auto visit = [&](const ph::Net& n, bool special, const auto& consume) {
+    const auto visit_net = [&](const ph::Net& n, bool special, const auto& consume) {
       ph::visit_route_pieces(
           tech, out, n,
           [&](const ph::Shape& sh) {
@@ -11119,7 +11119,7 @@ struct Router {
           special, nullptr, &vias);
     };
     for (const auto& n : out.special_nets) {
-      visit(n, true, [&](const ph::Shape& sh) { add(sh, -1); });
+      visit_net(n, true, [&](const ph::Shape& sh) { add(sh, -1); });
     }
     // The keys view the names in `out`, which outlives both maps.
     std::unordered_map<std::string_view, int> net_id;
@@ -11218,17 +11218,17 @@ struct Router {
           }
         }
       }
-      visit(n, false, [&](const ph::Shape& sh) {
-            add(sh, id, true);
-            if (const int h = hole_of(sh.layer); h >= 0) {
-              contours[size_t(h)].push_back(sh.rect);
-              routed_layers[size_t(h)] = 1;
-            }
-            if (sh.layer == pin_layer && !ph::rect_union_covers(sh.rect, pin_m1)) {  // a via must land inside the pin it reaches
-              ++off_pin;
-              note("v1-off-pin", pin_layer, n.name.str(), int(sh.rect.xl), int(sh.rect.yl), int(sh.rect.xh), int(sh.rect.yh));
-            }
-          });
+      visit_net(n, false, [&](const ph::Shape& sh) {
+        add(sh, id, true);
+        if (const int h = hole_of(sh.layer); h >= 0) {
+          contours[size_t(h)].push_back(sh.rect);
+          routed_layers[size_t(h)] = 1;
+        }
+        if (sh.layer == pin_layer && !ph::rect_union_covers(sh.rect, pin_m1)) {  // a via must land inside the pin it reaches
+          ++off_pin;
+          note("v1-off-pin", pin_layer, n.name.str(), int(sh.rect.xl), int(sh.rect.yl), int(sh.rect.xh), int(sh.rect.yh));
+        }
+      });
       for (size_t h = 0; h < hole_layers.size(); ++h) {
         if (!routed_layers[h]) {
           continue;
@@ -11416,15 +11416,15 @@ struct Router {
                 continue;
               }
               const auto pins = edge_pins.find(p->net);
-              bool own = false;
+              bool overlaps_pin = false;
               if (pins != edge_pins.end()) {
                 for (const auto& e : pins->second) {
                   const int elo = int(std::lround(ly.horiz ? e.r.xl : e.r.yl)), ehi = int(std::lround(ly.horiz ? e.r.xh : e.r.yh));
                   const int ec = int(std::lround(ly.horiz ? e.r.yl + e.r.yh : e.r.xl + e.r.xh)) / 2;
-                  own = own || (e.l == w.l && std::abs(ec - c) <= 1 && p->lo <= ehi && p->hi >= elo);
+                  overlaps_pin = overlaps_pin || (e.l == w.l && std::abs(ec - c) <= 1 && p->lo <= ehi && p->hi >= elo);
                 }
               }
-              if (own) {
+              if (overlaps_pin) {
                 continue;
               }
             }
@@ -11700,10 +11700,10 @@ struct Router {
     });
     stat["verify_cell_edge_spacing"] = cell_edges;
     int64_t pin_spacing = 0;
-    ph::check_routed_pin_rules(tech, out, [&](const ph::Shape& wire, const std::string& net, const std::string& pin_net) {
+    ph::check_routed_pin_rules(tech, out, [&](const ph::Shape& wire, const std::string& net, const std::string& pin_net_name) {
       ++pin_spacing;
       const auto& r = wire.rect;
-      note("pin-spacing", wire.layer, net + " " + pin_net, int(r.xl), int(r.yl), int(r.xh), int(r.yh));
+      note("pin-spacing", wire.layer, net + " " + pin_net_name, int(r.xl), int(r.yl), int(r.xh), int(r.yh));
     });
     stat["verify_min_enclosed_area"] = small_holes;
     stat["verify_pin_spacing"] = pin_spacing;
@@ -11821,7 +11821,7 @@ struct Router {
   // ---------- output ----------
   // The routed DEF is the input DEF with poses replaced and wires added. An in-memory frame is serialized here, once,
   // by the placement DEF writer: the same text a file handoff would have read.
-  void write_def(const std::string& in, const std::string& out, const ph::Floorplan* frame = nullptr) {
+  void write_def(const std::string& in, const std::string& output_path, const ph::Floorplan* frame = nullptr) {
     std::stringstream ss;
     if (frame) {
       ph::write_def(*frame, ss);
@@ -12027,7 +12027,7 @@ struct Router {
     // Read records in the same order as the DEF reader callbacks. Preserve names, comments,
     // properties and unsupported sections verbatim. Only replace the three moved pose fields
     // and insert wires before their record terminator.
-    enum class Section { other, components, nets };
+    enum class Section { other, components, net_list };
     Section section = Section::other;
     size_t cursor = 0, component = 0, net = 0;
     auto next = [&]() -> std::string_view {
@@ -12083,7 +12083,7 @@ struct Router {
           const auto start = cursor;
           const auto count = next();
           if (!count.empty() && count.find_first_not_of("0123456789") == std::string_view::npos && next() == ";") {
-            section = token == "NETS" ? Section::nets : Section::components;
+            section = token == "NETS" ? Section::net_list : Section::components;
             if (grid_needed) {
               replace(token, "GCELLGRID X 0 DO " + std::to_string(int(fp.die.xh) / (10 * site) + 1) + " STEP " + std::to_string(10 * site)
                                  + " ;\nGCELLGRID Y 0 DO " + std::to_string(int(fp.die.yh) / (10 * site) + 1) + " STEP " + std::to_string(10 * site) + " ;\n"
@@ -12135,7 +12135,7 @@ struct Router {
       throw std::runtime_error("DEF output record count differs from parsed floorplan");
     }
     written.reset();
-    std::ofstream out_file(out);
+    std::ofstream out_file(output_path);
     out_file.exceptions(std::ios::failbit | std::ios::badbit);
     if (keep_written) {  // the same bytes, kept for the reads of the file that follow
       size_t size = src.size();
@@ -12156,7 +12156,7 @@ struct Router {
       out_file << text;
       out_file.close();
       written = std::make_shared<const std::string>(std::move(text));
-      written_path = out;
+      written_path = output_path;
       return;
     }
     size_t copied = 0;
@@ -12333,12 +12333,12 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
     };
     if (const auto it = flags.find(a); it != flags.end()) {
       opt.*it->second = true;
-    } else if (const auto it = strings.find(a); it != strings.end()) {
-      opt.*it->second = next();
-    } else if (const auto it = integers.find(a); it != integers.end()) {
-      opt.*it->second = std::stoi(next());
-    } else if (const auto it = numbers.find(a); it != numbers.end()) {
-      opt.*it->second = std::stod(next());
+    } else if (const auto str_it = strings.find(a); str_it != strings.end()) {
+      opt.*str_it->second = next();
+    } else if (const auto int_it = integers.find(a); int_it != integers.end()) {
+      opt.*int_it->second = std::stoi(next());
+    } else if (const auto num_it = numbers.find(a); num_it != numbers.end()) {
+      opt.*num_it->second = std::stod(next());
     } else if (a == "--trunk-min-rows") {
       size_t used = 0;
       const auto value = next();

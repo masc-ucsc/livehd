@@ -2529,6 +2529,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.alternate_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.alternate_trees", "true"));
     out.critical_buffer_sinks = truthy(synth_set(opts, "place.virtual_buffers.critical_sinks", "true"));
     out.timed_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.timed_trees", "false"));
+    out.buffer_replans = static_cast<unsigned>(std::clamp<int64_t>(integer("place.virtual_buffers.replan", "0"), 0, 16));
     out.virtual_planned_strengths = truthy(synth_set(opts, "place.virtual_buffers.planned_strengths", "true"));
     out.plan_global_buffers = truthy(synth_set(opts, "place.virtual_buffers.gcell_plan", "auto"));
     out.virtual_repeater_model = truthy(synth_set(opts, "place.virtual_buffers.repeaters", "auto"));
@@ -12326,7 +12327,81 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             fast_ranker->set_virtual_roots(nullptr);
           }
           livehd::placement::Virtual_expansion stats;
+          // The plan was made with estimated trees. Time the realized ones, plan the same global route again with what
+          // each sink really has left, and keep the plan whose realized timing is best.
+          const unsigned replans = late.plan_global_buffers && placed.buffer_plan && !placed.buffer_plan->buffers.empty() ? place_options.buffer_replans : 0;
+          std::optional<livehd::placement::Result> frame;
+          if (replans) {
+            frame = placed;
+          }
           auto expanded = livehd::placement::expand_virtual_buffers(std::move(placed), late, evaluate, &stats);
+          auto measured = expanded.timing;
+          unsigned plans_tried = 0, plans_kept = 0;
+          // A sink that a plan has helped looks relaxed in its own timing, and the next plan would drop the help.
+          // Every round therefore plans with the worst slack a pin has had.
+          const auto keep_worst_slack = [](livehd::placement::Timing_feedback now, const livehd::placement::Timing_feedback& before) {
+            before.for_each_pin([&](const auto& name, const auto& old) {
+              const auto* pin = now.find_label(name);
+              if (pin && pin->slack && old.slack && *old.slack < *pin->slack) {
+                now.at_pin(std::string(name)).slack = old.slack;
+              }
+            });
+            return now;
+          };
+          for (unsigned round = 0; round < replans && measured && measured->wns.value_or(0) < 0; ++round) {
+            std::optional<livehd::placement::Timing_feedback> next;
+            // Neither tree shape wins on every net chain, so each round realizes both and measures them.
+            for (const bool timed : {place_options.timed_buffer_trees, !place_options.timed_buffer_trees}) {
+              auto guide_options = place_options;
+              guide_options.timed_buffer_trees = timed;
+              guide_options.legroute_repair_passes = 0;  // the cells stay where the accepted verdict has them
+              guide_options.legroute_options.keep_edge_capacity = true;
+              guide_options.legroute_options.retained_guides = frame->buffer_plan;
+              guide_options.legroute_options.rescue_pops = guide_options.legroute_rescue_pops;
+              guide_options.legroute_options.buffer_drive = livehd::placement::global_buffer_drive(guide_options, *frame->graph, &frame->floorplan);
+              livehd::placement::Legroute_plan_report checked;
+              auto trial_frame = *frame;
+              auto plan = livehd::placement::clock_sited_buffer_plan(trial_frame, guide_options, *measured, evaluate, checked);
+              if (checked.overflow_tracks || checked.unrouted || checked.hard_pin_full_gcells || checked.pin_full_gcells || checked.density_full_gcells) {
+                if (opts.stats) {
+                  std::print(stderr, "late buffer plan: replan {} leaves a capacity shortage, discarded\n", round + 1);
+                }
+                continue;
+              }
+              trial_frame.buffer_plan = std::make_shared<livehd::gcell::Hints>(std::move(plan));
+              livehd::placement::Virtual_expansion trial_stats;
+              auto trial = livehd::placement::expand_virtual_buffers(std::move(trial_frame), late, evaluate, &trial_stats);
+              if (!trial.timing) {
+                continue;
+              }
+              if (!next || trial.timing->wns.value_or(0) > next->wns.value_or(0)) {
+                next = trial.timing;
+              }
+              const bool better = livehd::placement::timing_improves(*expanded.timing, *trial.timing);
+              ++plans_tried;
+              plans_kept += better;
+              if (opts.stats) {
+                std::print(
+                    stderr,
+                    "late buffer plan: replan {}: realized setup slack {:.1f} ps (total {:.0f} ps, {} buffers) after {:.1f} ps (total {:.0f} ps, {} buffers): {}\n",
+                    round + 1, trial.timing->wns.value_or(0) * trial.timing->time_unit_ps, trial.timing->tns.value_or(0) * trial.timing->time_unit_ps,
+                    trial_stats.buffers, expanded.timing->wns.value_or(0) * expanded.timing->time_unit_ps,
+                    expanded.timing->tns.value_or(0) * expanded.timing->time_unit_ps, stats.buffers, better ? "kept" : "discarded");
+              }
+              if (better) {
+                std::swap(expanded, trial);
+                stats = trial_stats;
+              }
+              repair_loop_keep.push_back(std::move(trial));  // the timer may still be bound to its graph
+            }
+            if (!next) {
+              break;
+            }
+            measured = keep_worst_slack(std::move(*next), *measured);
+          }
+          if (plans_tried) {
+            res.recipe_steps.emplace_back(std::format("global_router.replan_buffers.plans={}.kept={}", plans_tried, plans_kept));
+          }
           placed = std::move(expanded.placed);
           finalized.timing = expanded.timing ? std::move(expanded.timing) : evaluate(placed);
           realized_roots = std::move(expanded.realized_roots);

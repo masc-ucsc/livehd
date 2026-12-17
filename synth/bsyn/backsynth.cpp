@@ -1927,7 +1927,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       unsigned next_revision = revision;
       // Add the candidates up in order. The lanes look ahead: the next ones are tried on the same state, the first that
       // gains is kept on every lane, and the ones after it are tried again behind it.
-      enum class Outcome : uint8_t { blocked, refused, kept };
+      enum class Outcome : uint8_t { blocked, refused, accepted };
       const size_t lanes = trials.lanes();
       for (unsigned pass = 0; pass < passes; ++pass) {
         const auto before = picked.size();
@@ -1942,14 +1942,14 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
             const auto at = session.mark();
             if (session.apply(*candidate.lead, candidate.others, next_revision)) {
               results[i] = session.result();
-              outcome[i] = gains(results[i], now) && session.protects(results[i]) ? Outcome::kept : Outcome::refused;
+              outcome[i] = gains(results[i], now) && session.protects(results[i]) ? Outcome::accepted : Outcome::refused;
             }
-            if (lanes > 1 || outcome[i] != Outcome::kept) {
+            if (lanes > 1 || outcome[i] != Outcome::accepted) {
               session.undo(at);
             }
           });
           size_t used = 0;
-          while (used < count && outcome[used] != Outcome::kept) {
+          while (used < count && outcome[used] != Outcome::accepted) {
             if (outcome[used] == Outcome::refused) {
               again.push_back(pool[next + used]);
             }

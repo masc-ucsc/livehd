@@ -320,20 +320,20 @@ void Inou_yosys_api::do_tolg(Eprp_var& var) {
     mustache::data declarations{mustache::data::type::list};
     const auto paths = var.get(key);
     const char sep = paths.find('\x1f') != std::string_view::npos ? '\x1f' : ',';
-    for (const auto path : absl::StrSplit(paths, sep, absl::SkipEmpty())) {
+    for (const auto input_path : absl::StrSplit(paths, sep, absl::SkipEmpty())) {
       // Yosys has NO escape inside a quoted argument: next_token() (kernel/io.cc)
       // returns the token WITH its quotes and rewrite_filename() (kernel/yosys.cc)
       // only strips the outer pair -- a `\"` would be opened as a literal part of
       // the path, and a bare `"` would end the token early. Quoting is therefore
       // only safe for spaces; reject the characters it cannot express.
-      if (path.find_first_of("\r\n\"\\") != std::string_view::npos) {
+      if (input_path.find_first_of("\r\n\"\\") != std::string_view::npos) {
         livehd::diag::err("inou.yosys", "bad-option", "io")
-            .msg("{} path contains a newline, quote or backslash, which yosys cannot quote: {}", key, path)
+            .msg("{} path contains a newline, quote or backslash, which yosys cannot quote: {}", key, input_path)
             .hint("rename the file (or symlink it) so the path has none of \\r \\n \" \\")
             .fatal();
         return;
       }
-      declarations << mustache::data{"input", absl::StrCat("\"", path, "\"")};
+      declarations << mustache::data{"input", absl::StrCat("\"", input_path, "\"")};
     }
     vars.set(key, declarations);
   }

@@ -473,7 +473,7 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     if (o.plan_global_buffers) {
       h = hash_text(o.alternate_buffer_trees ? "global-buffer-plan-available-forks-v4" : "global-buffer-plan-routed-tree-v2", h);
       if (o.critical_buffer_sinks) {
-        h = hash_text("global-buffer-plan-critical-sinks-v1", h);
+        h = hash_text("global-buffer-plan-critical-sinks-v2", h);
       }
       if (o.timed_buffer_trees) {
         h = hash_text("global-buffer-plan-timed-trees-v1", h);

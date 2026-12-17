@@ -558,6 +558,7 @@ struct Options {
   bool alternate_buffer_trees = true;
   bool critical_buffer_sinks = true;
   bool timed_buffer_trees = false;        // critical nets: buffers placed and sized by sink slack on the routed tree
+  unsigned buffer_replans = 0;            // rounds that plan the late buffers again with the timing of the realized ones
   bool virtual_planned_strengths = true;  // estimate the trees with the strengths and source shielding of the global plan
   bool clock_after_gr = false;
   bool reset_after_gr = false;
