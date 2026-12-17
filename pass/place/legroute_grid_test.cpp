@@ -10,6 +10,25 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
+TEST(LegrouteGrid, AnchoredLogicSizesColumnsWhenNoSingleRowFlopRemains) {
+  Fixture f;
+  f.tech.macros.at("dff").height = 1.0;
+  f.tech.macros.at("nand").height = .5;
+  const auto ff = f.cell("dff", 0, 0);
+  const auto gate = f.cell("nand", 400, 0);
+  f.fp.components.at(ff).place.status = ph::Status::FIXED;
+  f.fp.components.at(gate).place.status = ph::Status::FIXED;
+  f.net({
+      {gate, "Y"},
+      {  ff, "D"}
+  });
+  Legroute_options options;
+  const auto d = lr::build_design(f.tech, f.fp, f.timing, options);
+  EXPECT_TRUE(d.movable.empty());
+  EXPECT_EQ(d.flop_w, 400);
+  EXPECT_EQ(d.widest, 400);
+}
+
 TEST(LegrouteGrid, LefGeometrySetsCapacityWithAnyProfile) {
   Fixture f;
   f.cell("dff", 0, 0);

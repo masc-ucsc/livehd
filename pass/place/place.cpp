@@ -6349,6 +6349,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       }
       if (site_demand.size() > 1) {
         rows = std::max(rows, band_rows(columns, true).second);
+      } else if (!site_demand.empty() && site_demand.begin()->second.span > 1) {
+        // Even one SITE can mix heights. Reserve the actual occupied sites
+        // including both padding strips across every row of a tall cell.
+        rows = std::max(rows, band_rows(columns, false).second);
       }
       // Keep the same usable core area inside a die margin (ORFS CORE_MARGIN, default 1 um): the edge rails
       // and their vias stay inside the die, so a downstream power grid reaches them, and IO pins on the die
@@ -10646,6 +10650,27 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                         terminal_config);
       return terminal_config;
     };
+    // The plan and the final handoff must use the same packing policy.
+    // Nearest-site anchors can fragment all long runs of free rows. Retry
+    // atomically in height order before asking for more area. Bad sites,
+    // access patterns, rail parity and work limits are not capacity errors.
+    const auto anchor_frame = [&](ph::Floorplan& frame, Multirow_options controls) {
+      try {
+        return anchor_multirow_cells(tech, frame, controls);
+      } catch (const Multirow_no_space&) {
+        controls.compact = true;
+      }
+      try {
+        return anchor_multirow_cells(tech, frame, controls);
+      } catch (const Multirow_no_space& e) {
+        if (!options.allow_increase_area || !options.generated_core) {
+          throw;
+        }
+        const double utilization = options.utilization * options.area_step;
+        std::fprintf(stderr, "%s; placement restarts at utilization %.3f\n", e.what(), utilization);
+        throw Placement_area_restart(utilization, std::min(options.density, utilization + .05));
+      }
+    };
     struct Plan_snapshot {
       dp::Design design;
       std::vector<ph::Terminal> signal_pins;
@@ -10812,7 +10837,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         add_handoff_taps(frame);
       }
       if (multirow_cells) {
-        anchor_multirow_cells(tech, frame, anchor_controls(options, terminal_controls(frame), core_origins));
+        anchor_frame(frame, anchor_controls(options, terminal_controls(frame), core_origins));
       }
       const auto* profile = legroute_power(frame, power);
       // Power-aware IO legalization can change both track and layer. STA,
@@ -12808,7 +12833,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // Anchor the two-row cells first; terminal legalization packs the
       // single-row cells around them as fixed obstacles, then they are released.
       if (multirow_cells) {
-        multirow_report = anchor_multirow_cells(tech, frame, anchor_controls(options, terminal_options, core_origins));
+        multirow_report = anchor_frame(frame, anchor_controls(options, terminal_options, core_origins));
       }
       // A fixed core the optimized netlist fills close to its rows cannot hold every cell with its padding sites
       // (a 4-site gate then needs 6), while it can without them. The legalizer itself never relaxes its padding

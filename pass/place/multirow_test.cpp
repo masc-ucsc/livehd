@@ -106,6 +106,23 @@ std::string failure(Fixture& f) {
 bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
 }  // namespace
 
+TEST(Multirow, CompactRetryPreservesAStackForTheFourRowGate) {
+  Fixture f(6, 4);
+  f.macro("quad", "CORE", 3, 4);
+  f.cell(0, 0);
+  f.cell(3, 0);
+  const auto tall = f.cell(0, 0, "quad");
+  // Placing the two short cells side by side fragments the only four-row run.
+  const auto before = f.fp;
+  EXPECT_THROW(anchor_multirow_cells(f.tech, f.fp, f.options), Multirow_no_space);
+  expect_unchanged(before, f.fp);
+  f.options.compact = true;
+  const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
+  ASSERT_EQ(report.anchors.size(), 3u);
+  EXPECT_EQ(report.anchors.front().component, tall);
+  expect_legal(f, report);
+}
+
 TEST(Multirow, MatchingSiteIsRequiredAcrossEveryCoveredBand) {
   Fixture f(16, 5);
   f.tech.sites["other"] = f.tech.sites.at("core");

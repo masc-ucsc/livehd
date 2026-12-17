@@ -131,7 +131,7 @@ inline std::vector<Interval> intersect(const std::vector<Interval>& a, const std
 inline void require_controls(const ph::Technology& tech, const ph::Floorplan& fp, const Multirow_options& options) {
   const auto& o = options.occupancy;
   require(o.bins_x && o.bins_x <= 1024 && o.bins_y && o.bins_y <= 1024 && std::isfinite(o.max_density) && o.max_density > 0 && o.max_density <= 1
-              && o.padding_sites <= 128 && o.macro_halo_x_dbu >= 0 && o.macro_halo_y_dbu >= 0 && options.work,
+              && o.padding_sites <= 128 && o.macro_halo_x_dbu >= 0 && o.macro_halo_y_dbu >= 0 && options.work && !(options.compact && options.window_only),
           "invalid multirow packing controls");
   require(fp.dbu > 0 && fp.dbu == tech.dbu, "multirow packing requires matching positive DBU units");
 }
@@ -158,6 +158,9 @@ struct Packer {
   std::vector<Row_gaps> rows;
   Capacity_bins grid;
   std::map<std::string, Site_rows> by_site;
+  // Packing only consumes space. A master cannot fit below the first
+  // legal band found for its previous copy in a compact pass.
+  std::map<std::string, int64_t> first_band;
   Pg_rail_model rail_model;
 
   Packer(const ph::Technology& technology, ph::Floorplan& frame, const Multirow_options& controls)
@@ -239,12 +242,15 @@ struct Packer {
     const auto dy = [&](int64_t band) { return std::abs(double(first_y + band * row_height - gp.y)); };
     const auto nearest = std::llround(double(gp.y - first_y) / row_height);
     std::vector<int64_t> order;
-    for (const auto& entry : by_band) {
-      if (!windowed || std::abs(entry.first - nearest) <= options.window_rows) {
-        order.push_back(entry.first);
+    const auto begin_band = options.compact ? by_band.lower_bound(first_band[c.macro]) : by_band.begin();
+    for (auto it = begin_band; it != by_band.end(); ++it) {
+      if (!windowed || std::abs(it->first - nearest) <= options.window_rows) {
+        order.push_back(it->first);
       }
     }
-    std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return dy(a) < dy(b); });
+    if (!options.compact) {
+      std::stable_sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return dy(a) < dy(b); });
+    }
     std::optional<Pose> best;
     const auto better = [&](double cost, int64_t y, int64_t x) { return !best || std::tie(cost, y, x) < std::tie(best->cost, best->place.y, best->place.x); };
     for (const auto band : order) {
@@ -268,7 +274,7 @@ struct Packer {
         }
         const int64_t pad = options.occupancy.padding_sites;
         const int64_t sites = (gp.width + start.step - 1) / start.step;
-        const double goal = double(gp.x - start.x) / start.step;
+        const double goal = options.compact ? 0.0 : double(gp.x - start.x) / start.step;
         // Free sites common to all k rows, as sites of the start row, limited
         // to the window.
         constexpr int64_t unbounded = int64_t(1) << 62;
@@ -301,6 +307,10 @@ struct Packer {
             p.orientation = orientation;
             p.status = ph::Status::FIXED;
             if (grid.fits(p, nullptr, options.occupancy.max_density)) {
+              if (options.compact) {
+                first_band[c.macro] = band;
+                return Pose{p, band, cost, *master};
+              }
               best = Pose{p, band, cost, *master};
               break;
             }
@@ -338,13 +348,16 @@ struct Packer {
     auto& c = fp.components[cell];
     const auto k = multirow_rows(tech, tech.macros.at(c.macro));
     Tally tally;
-    auto pose = search(cell, k, true, tally);
-    if (!pose && !options.window_only) {
+    auto pose = search(cell, k, !options.compact, tally);
+    if (!pose && !options.window_only && !options.compact) {
       ++report.full_core_scans;
       tally = {};
       pose = search(cell, k, false, tally);
     }
     if (!pose) {
+      if (tally.starts > tally.symmetry + tally.access + tally.rails) {
+        throw Multirow_no_space(failure(c, k, tally));
+      }
       throw Multirow_failure(failure(c, k, tally));
     }
     const auto before = c.place;

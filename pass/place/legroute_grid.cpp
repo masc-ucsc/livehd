@@ -83,6 +83,7 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
   Design d{tech, fp, opt};
   const auto row_h = row_height(tech, fp);
   std::unordered_map<std::string_view, int> comp_of, term_of;
+  int64_t anchored_width = 0, anchored_flop = 0;
   d.macro.resize(fp.components.size());
   d.cell.assign(fp.components.size(), -1);
   for (size_t i = 0; i < fp.components.size(); ++i) {
@@ -93,7 +94,14 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     }
     d.macro[i] = &m->second;
     comp_of.emplace(c.name, int(i));
-    if (frame_role(tech, c) != Frame_role::movable) {
+    const auto role = frame_role(tech, c);
+    if (role != Frame_role::movable) {
+      if (role == Frame_role::fixed_logic && c.place.height > row_h) {
+        anchored_width = std::max<int64_t>(anchored_width, c.place.width);
+        if (has_clock_pin(m->second)) {
+          anchored_flop = std::max<int64_t>(anchored_flop, c.place.width);
+        }
+      }
       continue;
     }
     // a two-row cell (a domino master) is a tile tall; taller cells must be anchored (fixed) first
@@ -108,6 +116,13 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     if (has_clock_pin(m->second) && height != 2 * row_h) {  // the tile is two flops wide: single-row flops set it
       d.flop_w = std::max<int64_t>(d.flop_w, width);
     }
+  }
+  // A track-height SITE can leave every logic cell anchored before GR.
+  // Keep the single-row flop reference when available, otherwise use the
+  // anchored logic so a grid column does not collapse to one placement site.
+  if (!d.flop_w) {
+    d.flop_w = anchored_flop;
+    d.widest = std::max<int64_t>(d.widest, anchored_width);
   }
   for (size_t i = 0; i < fp.terminals.size(); ++i) {
     term_of.emplace(fp.terminals[i].name, int(i));

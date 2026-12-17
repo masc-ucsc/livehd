@@ -53,6 +53,8 @@ struct Multirow_options {
   // Start rows and sites searched on each side of the global-placement pose;
   // a cell without a legal pose there searches the whole core.
   unsigned window_rows = 8, window_sites = 256;
+  // Retry fragmented full-core placements by filling rows from the bottom left.
+  bool compact = false;
   bool window_only = false;   // post-GR anchors are bound to their local site window
   uint64_t work = 4'000'000;  // start rows and poses examined across all cells
   // The row-access origin by SITE: y of the first core row. Record it with
@@ -81,6 +83,10 @@ struct Multirow_report {
 // The reason names the cell; the frame is unchanged.
 struct Multirow_failure : std::runtime_error {
   using std::runtime_error::runtime_error;
+};
+// Legal starts exist but none has sufficient free space or bin capacity.
+struct Multirow_no_space : Multirow_failure {
+  using Multirow_failure::Multirow_failure;
 };
 // Rows a CORE master spans: its height over its SITE height when that is an
 // integer of at least two; zero otherwise.

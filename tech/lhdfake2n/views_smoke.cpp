@@ -68,6 +68,8 @@ TEST(LhdFake2n, RoutingTrackHeights) {
   const auto dir = root + "tracks/";
   const auto tech = ph::read_lef({dir + "tech.lef", dir + "cells.lef"});
   const auto& cells = tech.macros;
+  EXPECT_DOUBLE_EQ(cells.at("AND2").height, .056);
+  EXPECT_DOUBLE_EQ(cells.at("XOR2").height, .112);
   EXPECT_DOUBLE_EQ(cells.at("B99").height, .056);
   EXPECT_DOUBLE_EQ(cells.at("B06").height, .224);
   EXPECT_GT(cells.at("B06").width, cells.at("B99").width);

@@ -75,23 +75,32 @@ def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None)
 
 def check_sites(profile, layout, expected):
     lef = (tech / profile / "cells.lef").read_text()
+    pitch = 28 if profile == "tracks" else 168
     rows = {
-        int(y): (site, int(x), orient)
-        for site, x, y, orient in re.findall(
-            r"^ROW \S+ (\w+) (\d+) (\d+) (\w+)", layout, re.MULTILINE
+        int(y): (site, int(x), orient, int(count))
+        for site, x, y, orient, count in re.findall(
+            r"^ROW \S+ (\w+) (\d+) (\d+) (\w+) DO (\d+) BY 1 STEP 48 ", layout, re.MULTILINE
         )
     }
+    occupied = {}
     found = set()
     for name, master, x, y, orient in re.findall(
         r"^- (\S+) (\w+) \+ PLACED \( (\d+) (\d+) \) (\w+)", layout, re.MULTILINE
     ):
         body = lef.split(f"MACRO {master}\n")[1].split("  PIN ")[0]
         site = re.search(r"SITE (\w+)", body)[1]
-        span = round(float(re.search(r"SIZE .* BY (\S+)", body)[1]) / 0.168)
+        width, height = (round(float(v) * 1000) for v in re.search(r"SIZE (\S+) BY (\S+)", body).groups())
+        assert height % pitch == 0 and width % 48 == 0
+        span = height // pitch
         assert orient == rows[int(y)][2]
         for i in range(span):
-            actual, origin, direction = rows[int(y) + i * 168]
+            row = int(y) + i * pitch
+            actual, origin, direction, count = rows[row]
             assert actual == site and (int(x) - origin) % 48 == 0, (name, rows)
+            assert origin <= int(x) and int(x) + width <= origin + 48 * count
+            for col in range(int(x), int(x) + width, 48):
+                assert (row, col) not in occupied, (name, occupied[row, col])
+                occupied[row, col] = name
             if span % 2 == 0:
                 assert direction == ("FS" if i % 2 else "N")
         found.add((name, span))
@@ -111,7 +120,43 @@ def tree(ff="FD", fan=False):
     )
 
 
+def mixed_tracks():
+    # Every height belongs to the same circuit. Only the tie is a single row.
+    rtl = """module blend(input clk, input [3:0] a,b, output [3:0] q, output f);
+    wire ck,t,z;
+    wire [3:0] x,y;
+    B06 clock_driver(.A(clk),.Y(ck));
+    T1 tie1(.Y(t));
+    """
+    for i in range(4):
+        rtl += f"AND2 a{i}(.A(a[{i}]),.B(b[{i}]),.Y(x[{i}]));\n"
+        rtl += f"XOR2 b{i}(.A(x[{i}]),.B(b[{(i+1)%4}]),.Y(y[{i}]));\n"
+    rtl += """BANK4 storage(.A(y[0]),.B(y[1]),.C(y[2]),.D(y[3]),.K(ck),.W(q[0]),.X(q[1]),.Y(q[2]),.Z(q[3]));
+    OR2 o(.A(t),.B(y[1]),.Y(z));
+    FD reg0(.D(z),.K(ck),.Q(f));
+    endmodule
+    """
+    expected = {("tie1", 1), ("storage", 3), ("o", 6), ("reg0", 6), ("clock_driver", 8)}
+    expected.update((f"a{i}", 2) for i in range(4))
+    expected.update((f"b{i}", 4) for i in range(4))
+    result, layout = run("blend", "tracks", rtl, mapped + legal)
+    assert result["qor"]["place"]["cells_legalized"]
+    check_sites("tracks", layout, expected)
+    result, _ = run("blend_route", "tracks", rtl, mapped + legal + ["synth.route=true"])
+    route = result["qor"]["place"]["global_route"]
+    assert route["checkpoint_completed"] and route["verdict"] == "passed", route
+    assert not route["capacity"]["overflow_tracks"] and not route["capacity"]["unrouted"]
+    detailed = result["qor"]["place"]["route"]
+    assert detailed["complete"] and not detailed["findings"] and not detailed["unrouted"], detailed
+    layout = Path(detailed["routed_def"]).read_text()
+    check_sites("tracks", layout, expected)
+    for i in range(4):
+        assert f"( a{i} Y ) ( b{i} A )" in layout
+        assert f"( b{i} Y ) ( storage {'ABCD'[i]} )" in layout
+
+
 def rows():
+    mixed_tracks()
     for profile in ("mixed", "renamed"):
         # Put the tall buffer on the clock, where data buffer removal cannot bypass it.
         rtl = (tech / profile / "lane.v").read_text()

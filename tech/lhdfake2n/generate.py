@@ -28,12 +28,13 @@ class Cell:
 
 def catalog(profile):
     if profile == "tracks":
-        # Quantize in M2 pitches. Ordinary logic keeps its six-track footprint.
+        # Mix short gates and six-track logic on the same M2-pitch site.
         for cell in catalog("tall"):
             if cell.name in ("FD2", "T0F"):
                 continue
-            rows = {"T0": 1, "T1": 1, "B99": 2, "B06": 8, "BANK4": 3}.get(cell.name, 6)
-            yield replace(cell, rows=rows, site="reed", pitch=METALS[1][0])
+            rows = {"T0": 1, "T1": 1, "B99": 2, "AND2": 2, "BANK4": 3, "XOR2": 4, "B06": 8}.get(cell.name, 6)
+            # Leave one full M1 pin column clear of the two rail stubs, even for ties.
+            yield replace(cell, sites=max(2, cell.sites), rows=rows, site="reed", pitch=METALS[1][0])
         return
     mixed = profile == "mixed"
     yield Cell("T0", "", {"Y": "0"}, 1)
@@ -409,7 +410,7 @@ def abstract(cell):
             if pin in cell.inputs
             else w - 36 - SITE * (len(cell.inputs) + len(cell.outputs) - 1 - i)
         )
-        # In the track-height deck the rails are on M2. Use a continuous
+        # In the track-height deck use a continuous
         # M1 landing so that the via enclosure can extend past one pitch.
         spans = (
             [(y + 32, y + row - 32) for y in range(0, h, row)]
@@ -432,9 +433,9 @@ def abstract(cell):
             f"    USE {use} ;",
             "    SHAPE ABUTMENT ;",
             "    PORT",
-            "      LAYER M1 ;" if row == ROW else "      LAYER M2 ;",
+            "      LAYER M1 ;",
         ]
-        # In the tight deck, abutment stubs leave the M2 pin-access columns open.
+        # M1 edge stubs keep both M2 escape tracks usable on a two-row gate.
         edges = [(0, w)] if row == ROW else [(0, 12), (w - 12, w)]
         lines += [
             "        " + rect(left, y - 6, right, y + 6)

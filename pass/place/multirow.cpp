@@ -158,6 +158,11 @@ Multirow_report anchor_multirow_cells(const ph::Technology& tech, ph::Floorplan&
   }
   std::sort(cells.begin(), cells.end(), [&](size_t a, size_t b) {
     const auto &ca = fp.components[a], &cb = fp.components[b];
+    if (options.compact) {
+      // Keep cells of the same height in shelves. Within each size, preserve
+      // the global placement's spatial order instead of the instance names.
+      return std::tie(cb.place.height, cb.place.width, ca.place.y, ca.place.x, a) < std::tie(ca.place.height, ca.place.width, cb.place.y, cb.place.x, b);
+    }
     return std::tie(cb.place.width, ca.name, a) < std::tie(ca.place.width, cb.name, b);
   });
   auto proposal = fp;
