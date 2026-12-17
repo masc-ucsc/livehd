@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 root = Path(os.environ["TEST_TMPDIR"])
 base = Path("inou/prp/tests/abc/test.lib").read_text()
@@ -314,8 +315,66 @@ subprocess.run(["lhd/lhd", "synth", str(source), "--top", "clockenable", "--work
                 "--set", "synth.fanout.audit=true", "--emit", f"verilog:{work}/mapped.v", "-q"], check=True)
 audit = json.loads((work / "synth/fanout.json").read_text())
 assert audit["checked"]["over"] == audit["unresolved"] == 0, audit["checked"]
-assert [(n["role"], n["limit"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 0, 1)]
+assert [(n["role"], n["limit"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 8, 1)]
 assert [(n["limit"], n["loads"]) for n in audit["nets"] if n["kind"] == "icg"] == [(8, 5)]
 for role, limit in [("data", 12), ("reset", 18), ("clock", 8)]:
     stages = [n for n in audit["nets"] if n["kind"] == "buffer" and n["role"] == role]
     assert stages and all(n["limit"] == limit and n["loads"] <= limit for n in stages), (role, stages)
+
+# Same 32 data loads and 33 clock loads, with either four occurrences of a
+# shared definition or a single inlined region. Count pins on every stage.
+branches = root / "branches.v"
+branches.write_text("""module lane(input clk, rst_n, s, input [7:0] d, output reg [7:0] q);
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) q <= 0;
+    else q <= d ^ {8{s}};
+  end
+endmodule
+module branches(input clk, rst_n, a, b, input [31:0] d, output [31:0] q);
+  reg s;
+  always @(posedge clk) s <= a & b;
+  for (genvar i=0; i<4; i=i+1)
+    lane u(clk,rst_n,s,d[8*i+:8],q[8*i+:8]);
+endmodule
+""")
+library = Path("lhd/tests/abc_icg_q.lib")
+caps = {"data": 4, "reset": 6, "clock": 3}
+partitions = []
+for threshold in (0, 500):
+    work = root / f"branches{threshold}"
+    command = ["lhd/lhd", "synth", str(branches), "--top", "branches", "--workdir", str(work),
+               "--set", "synth.timing=false", "--set", "synth.covers=false", "--set", f"color.reuse_min_ge={threshold}",
+               "--set", "synth.fanout.max=4", "--set", "synth.fanout.reset_max=6", "--set", "synth.fanout.clock_max=3",
+               "--result-json", str(root / "result.json"), "-q"]
+    subprocess.run(command + ["--set", f"synth.liberty={library}", "--set", "synth.fanout.audit=true"], check=True)
+    partitions.append(json.loads((root / "result.json").read_text())["qor"]["abc"]["total"]["regions"])
+    audit = json.loads((work / "synth/fanout.json").read_text())
+    assert audit["checked"]["over"] == audit["unresolved"] == audit["multiple_driver"] == audit["undriven"] == 0
+    assert {n["role"] for n in audit["nets"]} == caps.keys()
+    for n in audit["nets"]:
+        assert n["limit"] == caps[n["role"]] and len(n["sinks"]) == n["loads"] <= n["limit"], n
+        if n["crossing"]:
+            assert n["remote"] + n["local"] == n["loads"]
+            assert all(level["loads"] <= level["drivers"] * n["limit"] for level in n["levels"])
+            if n["boundary"] == "driver":
+                assert all(level["context"] == n["context"] for level in n["levels"])
+    assert bool(audit["color_fanout"]["broadcast"]) == (threshold == 0)
+assert partitions[0] > partitions[1] == 1, partitions
+
+# A library with no legal buffer cannot repair this clock. The check must run
+# with reporting disabled and explain the actual offending driver and limit.
+no_buf = root / "no_buffer.lib"
+text = library.read_text()
+no_buf.write_text(text[:text.index("  cell(BUFx1)")] + text[text.index("  cell(NAND2x1)"):])
+failed = subprocess.run(command + ["--set", f"synth.liberty={no_buf}"], capture_output=True)
+assert failed.returncode != 0
+error = json.loads((root / "result.json").read_text())["error"]["message"]
+assert "synthesis color fanout" in error and "clock driver 'clk'" in error and "33 loads" in error and "limit 3" in error, error
+
+# The escape hatch is exclusive to Bazel's debug configuration.
+inspection = subprocess.run(command + ["--set", f"synth.liberty={no_buf}", "--set", "synth.debug_colors=true"], capture_output=True)
+if sys.argv[1:] == ["debug"]:
+    assert inspection.returncode == 0, inspection.stderr
+else:
+    assert inspection.returncode == 2, inspection.stderr
+    assert "only available in a debug build" in json.loads((root / "result.json").read_text())["error"]["message"]

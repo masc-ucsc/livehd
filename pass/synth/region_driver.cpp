@@ -1441,6 +1441,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   absl::flat_hash_set<hhds::Pin_class> primary;
   // The root cap of each port whose net other regions read too (fanout_budget.hpp), 0 = the whole cap.
   std::vector<uint32_t> input_share, output_share;
+  std::vector<bool> broadcast;
   bool shared_net = false;
   if (opts_.virtual_data) {
     recipe += std::format("|virtual_data={}", opts_.post_fanout);
@@ -1451,26 +1452,38 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     }
     primary = primary_fanout_pins(rb, derived_ports_, opts_.primary_input_trees ? &instantiated_ : nullptr, incr_ && rb.pre_body ? &recipe : nullptr,
                                   opts_.cache_numeric_ports);
-    const auto share_of = [&](const hhds::Pin_class& driver) -> uint32_t {
+    const auto share_of = [&](const hhds::Pin_class& driver) -> Fanout_share {
       if (driver.is_invalid() || driver.is_const() || primary.contains(driver)) {
-        return 0;  // a primary input keeps the whole cap: each region is one load of its virtual tree
+        return {};  // a primary input keeps the whole cap: each region is one load of its virtual tree
       }
-      const auto [it, fresh] = fanout_shares_.try_emplace(driver, 0);
+      const auto [it, fresh] = fanout_shares_.try_emplace(std::pair{driver, opts_.post_fanout});
       if (fresh) {
-        it->second = crossing_fanout_share(rb.src, driver, opts_.post_fanout, instances_).cap;
+        it->second = crossing_fanout_share(rb.src, driver, opts_.post_fanout, instances_);
       }
       return it->second;
     };
     std::string shares;
     input_share.resize(rb.inputs.size(), 0);
+    broadcast.resize(rb.inputs.size());
     for (size_t i = 0; i < rb.inputs.size(); ++i) {
-      if ((input_share[i] = share_of(rb.inputs[i].src_driver)) != 0) {
+      const auto share = share_of(rb.inputs[i].src_driver);
+      // One receiving color presents one load. Broadcast inputs keep normal cells:
+      // only the integrated driver can distribute the actual mapped pin loads.
+      broadcast[i] = share.receivers > 1;
+      input_share[i] = share.receivers == 1 ? 1 : share.cap;
+      if (broadcast[i]) {
+        recipe += std::format("|broadcast={}", i);
+      }
+      if (input_share[i] != 0) {
         shares += std::format("i{}:{},", i, input_share[i]);
       }
     }
     output_share.resize(rb.outputs.size(), 0);
     for (size_t o = 0; o < rb.outputs.size(); ++o) {
-      if ((output_share[o] = share_of(rb.outputs[o].src_driver)) != 0) {
+      const auto share = share_of(rb.outputs[o].src_driver);
+      // Reserve one root slot for the boundary in addition to local loads.
+      output_share[o] = share.receivers ? opts_.post_fanout - 1 : share.cap;
+      if (output_share[o] != 0) {
         shares += std::format("o{}:{},", o, output_share[o]);
       }
     }
@@ -1782,7 +1795,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     for (size_t i = 0; i < cells->sources.size() && i < blast.all_pi_order.size(); ++i) {
       const auto origin = blast.all_pi_order[i];
       if (origin.kind == Pi_kind::region_input) {
-        exempt[i] = primary.contains(rb.inputs[blast.pi_order[origin.index].first].src_driver);
+        const auto port = blast.pi_order[origin.index].first;
+        exempt[i] = broadcast[port] || primary.contains(rb.inputs[port].src_driver);
       } else if (origin.kind == Pi_kind::bbox_output) {
         const auto [box, output, bit] = blast.bbox_pi[origin.index];
         exempt[i] = primary.contains(blast.bboxes[box].outs[output].src_pin);

@@ -45,8 +45,9 @@ std::string number(float v) { return std::isfinite(v) ? std::format("{}", v) : "
 
 // Read the actual post-edit connectivity, including the two output pins of a packed cell. Stream
 // details instead of retaining copies of the hierarchical names for every pin of the design.
-Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
-                                 Design_fanout_options options) {
+static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
+                                   Design_fanout_options options) {
+  Fanout_audit result;
   fast::Fanout_binding binding;
   std::optional<fast::Synth_timing> session;
   std::optional<fast::Cell_types> logic_types;
@@ -70,7 +71,9 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
     }
   }
   const auto limits = fanout_limits(bound, data_max);
-  const auto roles = fanout_roles(bound, binding, cells, gates);
+  std::vector<bool> primary_clock;
+  const auto roles = fanout_roles(bound, binding, cells, gates, &primary_clock);
+  result.unresolved = bound.unresolved_sinks;
   Distribution checked;
   std::map<std::string, Distribution> groups;
   std::map<const hhds::Graph*, std::string> origins;
@@ -80,14 +83,16 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
   };
   // Count instances once, including cells whose output has no remaining net.
   size_t buffers = 0, inverters = 0;
-  for (uint32_t c = 0; c < nl.cells(); ++c) {
+  for (uint32_t c = 0; report && c < nl.cells(); ++c) {
     const auto gate = gates[nl.type_of(c)];
     if (gate != fast::no_index) {
       buffers += cells.cells().is_identity(gate);
       inverters += cells.cells().is_inverter(gate);
     }
   }
-  out << std::format(R"({{"schema_version":1,"stage":"mapped","buffers":{},"inverters":{},"nets":[)", buffers, inverters);
+  if (report) {
+    *report << std::format(R"({{"schema_version":1,"stage":"mapped","buffers":{},"inverters":{},"nets":[)", buffers, inverters);
+  }
   bool first = true;
   for (uint32_t n = 0; n < nl.nets(); ++n) {
     const auto driver = nl.driver_of(n);
@@ -105,19 +110,78 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
     const bool clock = roles[n] & attrs::signal_clock;
     const auto clocks = binding.memory_clocks.find(driver);
     const auto count = sinks.size() + (clocks == binding.memory_clocks.end() ? 0 : clocks->second.size());
-    const bool memory_crossing = clocks != binding.memory_clocks.end() && std::ranges::any_of(clocks->second, [&](const auto& pin) {
-      return pin.context != bound.cell_context[c] || pin.color != bound.cell_color[c];
-    });
-    const bool crossing = memory_crossing || std::ranges::any_of(sinks, [&](auto p) {
-      const auto s = nl.cell_of(p);
-      return bound.cell_context[c] != bound.cell_context[s] || bound.cell_color[c] != bound.cell_color[s];
-    });
-    const bool deferred_data = session && inputs.virtual_data_limits ? session->engine().timed_as_tree(n)
-                                                                     : primary && (options.virtual_inputs || !inputs.virtual_input_buffer.empty());
-    const bool deferred = clock ? primary || !options.icg_fanout : deferred_data;
-    const auto limit = clock ? (primary ? 0u : options.icg_fanout) : reset && options.reset_max ? options.reset_max : limits[n];
+    const bool deferred_data = options.virtual_all || inputs.virtual_data_limits
+                               || (primary && (options.virtual_inputs || !inputs.virtual_input_buffer.empty()));
+    const auto limit = clock ? (primary_clock[n] ? options.clock_max : options.icg_fanout) : reset && options.reset_max ? options.reset_max : limits[n];
+    const bool deferred = clock ? !limit : deferred_data;
+    const auto budget = clock && !limit ? options.deferred_clock_max : limit;
+    const auto cap = deferred ? 0u : limit;
+    const auto role = clock ? (reset ? "clock+reset" : "clock") : reset ? "reset" : "data";
+    const auto edge = color_fanout(bound, binding, n);
+    const bool crossing = edge.remote != 0;
+    const auto tree = count && budget >= 2 && (deferred || crossing) ? edge.plan(budget) : std::vector<Color_fanout::Level>{};
+    if (crossing) {
+      result.single += !edge.broadcast;
+      result.broadcast += edge.broadcast;
+    }
+    if (deferred && !tree.empty()) {
+      for (auto& stage : tree) {
+        result.virtual_buffers += stage.drivers;
+      }
+      --result.virtual_buffers;  // the real root
+    }
+    if (cap >= 2 && count > cap) {
+      ++result.over;
+      result.excess += count - cap;
+      if (result.error.empty()) {
+        result.error = std::format("{} driver '{}' (color {}, context {}) has {} loads ({} local, {} remote), limit {}", role, name(driver), edge.source.color,
+                                   edge.source.context, count, edge.local, edge.remote, cap);
+      }
+    }
+    if (result.error.empty() && (edge.local + edge.remote != count || (!tree.empty() && !edge.valid(budget, tree)))) {
+      result.error = std::format("invalid {} fanout tree for '{}' (color {}, context {}, {} loads, limit {})", role, name(driver), edge.source.color,
+                                 edge.source.context, count, budget);
+    }
+    // Independently check the realized boundary, using actual receiver ports from the
+    // binding. Multiple extracts from one port bit still consume one root slot.
+    if (options.color_edges && !primary && cap >= 2 && edge.remote > 1 && result.error.empty()) {
+      const auto buffer = [&](uint32_t pin) {
+        const auto g = gates[nl.type_of(nl.cell_of(pin))];
+        return g != fast::no_index && cells.cells().is_identity(g);
+      };
+      const bool clock_tree = clock && !sinks.empty() && std::ranges::all_of(sinks, buffer);
+      if (!clock_tree && edge.broadcast && !buffer(driver)) {
+        result.error = std::format("broadcast '{}' (color {}, context {}) lacks its driver buffer", name(driver), edge.source.color, edge.source.context);
+      } else if (!clock_tree && !edge.broadcast && !buffer(driver)) {
+        // Buffer outputs are already stages of the realized distribution.
+        // Their physical fanout is checked above, even at a single-color leaf.
+        std::vector<uint32_t> entries;
+        for (const auto sink : sinks) {
+          const auto s = nl.cell_of(sink);
+          if (bound.cell_context[s] != edge.destination.context || bound.cell_color[s] != edge.destination.color) {
+            continue;
+          }
+          if (auto i = binding.entry_of.find(sink); i != binding.entry_of.end()) {
+            entries.push_back(i->second);
+          }
+        }
+        std::sort(entries.begin(), entries.end());
+        // Flat colors have no input port in the binding. The driver bit
+        // itself is the single input to the receiving color.
+        if (edge.source.context == edge.destination.context || std::adjacent_find(entries.begin(), entries.end()) != entries.end()) {
+          result.error = std::format("driver '{}' presents multiple loads on one input bit of color {} (context {})", name(driver), edge.destination.color,
+                                     edge.destination.context);
+        }
+      }
+    }
+    if (!report) {
+      continue;
+    }
+    auto& out = *report;
     const auto id = name(driver);
-    std::string_view kind = primary                                                     ? "input"
+    const bool native_reg = source != binding.sources.end() && !primary && graph_util::type_op_of(source->second.pin.get_master_node()) == Ntype_op::Flop;
+    std::string_view kind = native_reg                                                  ? "register"
+                            : primary                                                   ? "input"
                             : cell.memory || source != binding.sources.end()            ? "memory"
                             : cell.clock_gate                                           ? "icg"
                             : cell.sequential                                           ? "register"
@@ -138,8 +202,6 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
     if (clock || (reset && options.reset_max)) {
       origin = clock ? "clock" : "reset";
     }
-    const auto role = clock ? (reset ? "clock+reset" : "clock") : reset ? "reset" : "data";
-    const auto cap = deferred ? 0u : limit;
     groups[std::format("{}/{}/{}", role, kind, crossing ? "crossing" : "local")].add(id, count, cap);
     if (cap >= 2) {
       checked.add(id, count, cap);
@@ -148,8 +210,23 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
       out << ',';
     }
     first = false;
+    // BSYN can defer the whole design while timing only the nets that actually need a tree.
+    // Keep the timing report's virtual bit distinct from ownership of the pending realization.
+    const bool modeled = !clock && session && inputs.virtual_data_limits ? session->engine().timed_as_tree(n) : deferred;
     out << std::format(R"({{"driver":{},"type":{},"kind":"{}","role":"{}","color":{},"crossing":{},"limit":{},"origin":"{}","virtual":{},"loads":{})",
-                       quote(id), quote(cell.name), kind, role, bound.cell_color[c], crossing, limit, origin, deferred, count);
+                       quote(id), quote(cell.name), kind, role, bound.cell_color[c], crossing, limit, origin, modeled, count);
+    if (crossing || deferred) {
+      out << std::format(R"(,"context":{},"local":{},"remote":{},"boundary":"{}","budget":{},"levels":[)", edge.source.context, edge.local, edge.remote,
+                         edge.broadcast    ? "driver"
+                         : edge.remote > 1 ? "sink"
+                                           : "direct",
+                         budget);
+      for (const auto& level : tree) {
+        out << std::format(R"({}{{"color":{},"context":{},"drivers":{},"loads":{}}})", &level == &tree.front() ? "" : ",", level.owner.color,
+                           level.owner.context, level.drivers, level.loads);
+      }
+      out << ']';
+    }
     if (session) {
       auto& engine = session->engine();
       out << std::format(R"(,"load_ff":{},"slew_ps":{},"slack_ps":{},"electrical":{})", number(engine.net_load_ff(n, 0)),
@@ -162,19 +239,23 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
       const auto st = nl.type_of(s);
       const auto local = nl.local_of(sink);
       const auto ff = std::max(types.pin_cap(st, local, 0, 0), types.pin_cap(st, local, 0, 1));
-      out << std::format(R"({}{{"pin":{},"color":{},"clock":{},"cap_ff":{}}})", sink == sinks.front() ? "" : ",", quote(name(sink)), bound.cell_color[s],
-                         nl.pin_type(sink).clock, number(ff));
+      out << std::format(R"({}{{"pin":{},"color":{},"context":{},"clock":{},"cap_ff":{}}})", sink == sinks.front() ? "" : ",", quote(name(sink)),
+                         bound.cell_color[s], bound.cell_context[s], nl.pin_type(sink).clock, number(ff));
     }
     if (clocks != binding.memory_clocks.end()) {
       bool comma = !sinks.empty();
       for (const auto& pin : clocks->second) {
-        out << std::format(R"({}{{"pin":{},"color":{},"clock":true,"cap_ff":null}})", comma ? "," : "", quote(pin.pin), pin.color);
+        out << std::format(R"({}{{"pin":{},"color":{},"context":{},"clock":true,"cap_ff":null}})", comma ? "," : "", quote(pin.pin), pin.color, pin.context);
         comma = true;
       }
     }
     out << "]}";
   }
-  out << ']';
+  if (!report) {
+    return result;
+  }
+  auto& out = *report;
+  out << std::format(R"(],"color_fanout":{{"single":{},"broadcast":{},"virtual_buffers":{}}})", result.single, result.broadcast, result.virtual_buffers);
   if (session) {
     // Rank paths by their capture checks. A shared driver's slack is the worst
     // across its sinks and cannot tell which endpoints a different cut slowed.
@@ -193,6 +274,17 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast
     out << (key == groups.begin()->first ? "" : ",") << quote(key) << ':' << group.json();
   }
   out << "}}\n";
-  return {checked.over, checked.excess, bound.unresolved_sinks};
+  return result;
+}
+
+Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
+                                 Design_fanout_options options) {
+  return inspect_fanout(&out, top, inputs, cells, data_max, options);
+}
+
+Fanout_audit check_design_fanout(hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
+                                 Design_fanout_options options) {
+  options.timing = false;
+  return inspect_fanout(nullptr, top, inputs, cells, data_max, options);
 }
 }  // namespace livehd::tmap

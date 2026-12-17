@@ -213,7 +213,7 @@ private:
   // Every instance of each instantiated graph: a crossing net's share walk leaves a definition through its ports.
   Instance_index instances_;
   // The root cap each crossing net's driver pin got (crossing_fanout_share), per worker: regions read the same nets.
-  absl::flat_hash_map<hhds::Pin_class, uint32_t> fanout_shares_;
+  absl::flat_hash_map<std::pair<hhds::Pin_class, uint32_t>, Fanout_share> fanout_shares_;
   uint64_t design_state_bits_ = 0;  // register bits under the largest graph (primary-clock fanout)
   // rewrite_trivial_rems scans and rewrites a whole source def. A def is shared
   // by all of its colored Region_body callbacks, so doing it once per region is

@@ -418,14 +418,20 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   immediate sink pins, including individual port bits. A tree input counts
   once on the parent. Look up its output separately for downstream loads.
   The report groups counts by role, driver type and crossings. It lists
-  clock loads and deferred primary trees separately from the enforced
-  limits. Check unresolved, undriven, multiple-driver and opaque counts
+  deferred trees separately from the enforced limits. For crossings,
+  `local` and `remote` count actual pins. `boundary` identifies the
+  virtual buffer owner. `levels` describes the budgeted tree from the
+  leaves up to the root, with the color and instance context of each
+  stage. Use `sinks` for the actual connectivity after realization.
+  Check unresolved, undriven, multiple-driver and opaque counts
   alongside the excess. Timing adds load, slew, slack and electrical
   violations. A placed run records this snapshot before physical edits.
   Compare it with `W/synth/place/fanout.json` and, after detail routing,
   `W/synth/place/fanout_routed.json`. Both count DEF contacts by LEF and
   port direction. Inspect `over`, `excess` and `unresolved` separately.
-  Limit zero on a clock leaves it to the clock policy.
+  A synthesis-only export also checks the primary clock against
+  `synth.fanout.clock_max` (8 by default). A deferred clock has limit
+  zero and retains its virtual budget for CTS.
 
 - **Reset.** `synth.fanout.reset_max` defaults to 18 loads per driver in
   synthesis and placement, independent of the data limit (default 16).
@@ -460,23 +466,30 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   What a net under the cap gains from a buffer depends on its wires, which
   synthesis does not have.
 
-- **Nets that cross regions.** A region bounds only its own loads, so a net
-  that N regions read could leave its driver N times `synth.fanout.max`
-  loads. Every region input is treed (always: the former
-  `synth.boundary_buffer` is retired), and a net read by several regions
-  splits the cap (`fanout_budget.{hpp,cpp}`): each reading group (a color of
-  a graph, or a black-box instance) asks for its readers at word level (a
-  reader's bits over the driver's, through constant slices, sign extensions
-  and concatenations; clock pins are no load), and when the asks exceed the
-  cap every group gets the same water level -- a group under it keeps what it
-  asked for, the rest share what is left, never below one. That level caps
-  the root of the region's tree on that port (`root_caps` of
-  `realize_fanout_trees`; the levels below use the whole cap), the driving
-  region's output root too, and enters the region cache key
-  (`|fshare=`). A net that a primary input drives is not split: its fanout
-  is a virtual tree in which each region is one load. `-d fanout-share`
-  lists every region's shares. The mapper-buffered mode
-  (`synth.fanout.trees=mapper`) does not split.
+- **Nets that cross regions.** Count local pins separately. One remote
+  color contributes one input load, even if several cells read that bit.
+  The receiving color owns the virtual buffer for those cells. With two
+  or more remote colors the driver owns the virtual tree, and each
+  receiver presents ordinary cell pins. Two occurrences of a reused
+  definition are distinct readers. A single remote pin needs no buffer.
+  The mapper reserves a slot at the output for the crossing and includes
+  the input budget and broadcast decision in the region cache key.
+  `-d fanout-share` shows the word-level estimates before mapping.
+
+  Ware already isolates a data input with multiple internal consumers
+  using a real buffer or an inverter pair. Its input is one load. The
+  integrated check still counts the pins behind that stage and includes
+  the clock pins of generated register files. Native memories contribute
+  their external pins, with a shared clock counted once per memory.
+
+  The integrated binding follows each bit through ports and wiring and
+  recomputes ownership from mapped pins. Synthesis checks the selected
+  cover after sizing and packing, even with timing and reporting off.
+  Realized trees must meet the limit on every driver. For deferred trees
+  each level must cover its loads within the role-specific budget.
+  A failed check stops synthesis. Only a Bazel `-c dbg` build accepts
+  `synth.debug_colors=true` to inspect a failing handoff. Its default
+  is false.
 - **Register replication** (`synth.fanout.replicate=N`, default 0,
   `register_replicate.{hpp,cpp}`). A tree adds levels to every reader of a
   net; a register can instead be copied. A flop whose Q loads exceed

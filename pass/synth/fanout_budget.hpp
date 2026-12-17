@@ -1,13 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The share of synth.fanout.max a net that crosses regions leaves to each region that reads it. A region bounds only
-// its own loads: a net read by N regions, each tree capped at max_fanout, leaves its driver up to N * max_fanout loads.
-// The cap is split instead. Each reading group (a color of a graph, or a black-box instance) asks for as many slots as
-// it has readers; when the asks exceed the cap, every group gets the same water level L (a group under it keeps what it
-// asked for, the rest share what is left), and each region's tree root takes at most L loads, so the driver sees about
-// max_fanout. Primary inputs are not split: their fanout is a virtual tree in which each region is one load, and a
-// region trees its share of it under the whole cap.
+// Word-level estimate for independently mapped colors. One remote receiver gets a single input slot.
+// Multiple receivers leave distribution to the driving color. The water level estimates each reader's
+// share before the integrated binding can count actual bit loads.
 #include <cstdint>
 #include <vector>
 
@@ -25,6 +21,7 @@ struct Fanout_share {
   // The most loads a region's tree root on this net may take; 0 = the whole cap (the net fits, one group reads it, a
   // primary input drives it, or the walk gave up).
   uint32_t cap = 0;
+  uint32_t receivers = 0;  // reading groups outside the driver, excluding top outputs
 };
 
 // The share of the net driven by `driver` (a pin of `graph`). A graph input of an instantiated graph is followed to

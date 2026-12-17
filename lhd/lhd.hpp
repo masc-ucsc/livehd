@@ -2285,6 +2285,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"fanout.deadline", "false", Synth_set_option::Kind::boolean,
      "time an unplaced virtual buffer tree with its most urgent loads on the driver, as its realization builds it. false times "
      "every load behind all the levels of a balanced tree"},
+    {"debug_colors", "false", Synth_set_option::Kind::boolean, "debug builds only: allow inspection of a failed synthesis color fanout check"},
     {"fanout.audit", "false", Synth_set_option::Kind::boolean,
      "write mapped driver and sink pins, per-color limits, loads and violations to synth/fanout.json in a named workdir"},
     {"fanout.clock_max", "8", Synth_set_option::Kind::integer,

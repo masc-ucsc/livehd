@@ -101,6 +101,7 @@ exports_files([
     for name in [
         "adder_smoke",
         "cover_smoke",
+        "fanout_smoke",
         "generator_smoke",
         "override_smoke",
         "prefix_smoke",

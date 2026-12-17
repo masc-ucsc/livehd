@@ -3377,6 +3377,10 @@ sh_test(
     name = "lhd_fanmap_smoke",
     size = "small",
     srcs = ["lhd_fanmap_smoke.py"],
+    args = select({
+        "//lhd:debug_build": ["debug"],
+        "//conditions:default": ["release"],
+    }),
     data = [
         "abc_icg_q.lib",
         "//inou/lefdef:test_data",

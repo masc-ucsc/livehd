@@ -8,13 +8,15 @@
 // buffers it, and one small cell drives a hundred pins. This pass sees the design. The mapped hierarchy is bound in
 // place as the timer binds it, and the loads of a net over the cap are grouped by where they sit: the loads next to the
 // driver (already bounded by the region's own tree) and, for every other region the net enters, the loads behind that
-// entry. An entry with two or more loads gets one buffer inside its region, with a balanced tree below it past the cap,
+// entry. A single receiving region with multiple loads gets an input buffer and a bounded tree below it.
+// Broadcasts use driver-side distribution, splitting a physical port locally only if that port alone exceeds the cap.
+// The legacy per-entry repair (color_edges=false) groups every region independently,
 // so the driver sees one pin per region instead of every load. Buffers and inverters are one family of tree cells: when
 // the library's inverter drives a stage of loads faster than its buffer, two levels of a tree are a pair of inverter
 // levels (two stages where two buffers are four), and only a level left over is a buffer.
 //
 // Primary data inputs get one budget per bit across the design unless their trees are explicitly virtual.
-// Leave primary clocks to clock distribution. All occurrences of a region share its entry tree.
+// Primary clocks remain whole until the final export or CTS. All occurrences of a region share its entry tree.
 //
 // A net that enters more regions than the cap is still over it after the entries. When the driver's region hands it
 // out through many uses (ports, or a bus that repeats the net bit after bit, which the parent deals out to the
@@ -26,6 +28,7 @@
 // from positions, so a cross-region net is its to buffer.
 #include <cstdint>
 #include <iosfwd>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -62,11 +65,54 @@ struct Design_fanout_options {
   // The netlist leaves synthesis: build the trees the mapping kept virtual (Report_inputs::virtual_data_limits), the
   // primary inputs' included. The loads keep the order of the slacks the virtual trees gave them.
   bool realize = false;
+  uint32_t clock_max = 0;           // primary clocks at the final handoff. Zero keeps them for CTS.
+  uint32_t deferred_clock_max = 0;  // CTS budget when clocks remain virtual
+  bool color_edges = false;         // plan the boundary of the selected cover, including narrow nets
+  bool virtual_all = false;         // placement owns realization
 };
 
-struct Fanout_audit {
-  size_t over, excess, unresolved;
+// A color is an occurrence. Two instances of one definition can both read the same bit.
+// Local pins always count separately. Only the remote pins move behind the boundary buffer.
+struct Color_fanout {
+  struct Region {
+    uint32_t context;
+    int32_t color;
+    bool operator==(const Region&) const = default;
+  };
+  Region source{}, destination{};
+  size_t local = 0, remote = 0;
+  bool broadcast = false;
+  void add(Region sink) {
+    if (sink == source) {
+      ++local;
+    } else if (remote++ == 0) {
+      destination = sink;
+    } else {
+      broadcast |= sink != destination;
+    }
+  }
+  [[nodiscard]] Region owner() const { return broadcast ? source : destination; }
+  [[nodiscard]] size_t root_loads() const { return local + (remote != 0); }
+  // Each level deals its loads evenly among its drivers, leaves first. The final
+  // level is the real root. Exactly one pin joins the remote tree to the local tree.
+  struct Level {
+    Region owner;
+    size_t drivers, loads;
+  };
+  [[nodiscard]] std::vector<Level> plan(uint32_t cap) const;
+  [[nodiscard]] bool valid(uint32_t cap, const std::vector<Level>& tree) const;
 };
+
+Color_fanout color_fanout(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, uint32_t net);
+
+struct Fanout_audit {
+  size_t over = 0, excess = 0, unresolved = 0;
+  size_t single = 0, broadcast = 0, virtual_buffers = 0;
+  std::string error;
+};
+// Structural check without formatting a pin report or running timing.
+Fanout_audit check_design_fanout(hhds::Graph& top, const timing::fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
+                                 Design_fanout_options options);
 Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const timing::fast::Report_inputs& inputs, const Match_library& cells,
                                   uint32_t data_max, Design_fanout_options options = {});
 
@@ -74,8 +120,8 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const timi
 std::vector<uint32_t> fanout_limits(const timing::fast::Bound_graph& bound, uint32_t design_max);
 
 // Resolve source control annotations across mapped buffer and inverter chains. Indexed by timing net.
-std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding,
-                                  const Match_library& cells, const std::vector<uint32_t>& gate_of);
+std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
+                                  const std::vector<uint32_t>& gate_of, std::vector<bool>* primary_clock = nullptr);
 
 // Per-net caps for the unplaced virtual tree model. Clocks retain their own flow.
 std::vector<uint32_t> virtual_data_limits(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,

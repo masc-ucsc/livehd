@@ -59,8 +59,9 @@ bool is_clock_pin(const hhds::Pin_class& sink) {
 
 struct Walker {
   const Instance_index& instances;
-  // (graph, kind, id): kind 0 = a color of the graph, 1 = a black-box instance (id: its node).
-  absl::flat_hash_map<std::tuple<const hhds::Graph*, int, uint64_t>, uint64_t> asks;
+  // The instance path distinguishes two uses of the same color definition.
+  // Kind 0 is a color, 1 is a black-box instance and 2 is a design output.
+  absl::flat_hash_map<std::tuple<const hhds::Graph*, int, uint64_t, std::vector<hhds::Node_class>>, uint64_t> asks;
   std::vector<hhds::Node_class> stack;  // instances entered on the way down
   size_t visits = 0;
   bool gave_up = false;
@@ -88,7 +89,7 @@ struct Walker {
         const auto child = node.get_subnode_graph();
         const auto in = child ? child->get_input_pin(sink.get_pin_name()) : hhds::Pin_class{};
         if (child == nullptr || in.is_invalid() || in.out_edges().empty()) {
-          ++asks[{graph, 1, static_cast<uint64_t>(node.get_debug_nid())}];  // a black box: one load
+          ++asks[{graph, 1, static_cast<uint64_t>(node.get_debug_nid()), stack}];  // a black box: one load
           continue;
         }
         stack.push_back(node);
@@ -100,7 +101,7 @@ struct Walker {
         readers(graph, node.get_driver_pin(0), depth - 1);
         continue;
       }
-      asks[{graph, 0, static_cast<uint64_t>(static_cast<int64_t>(gu::node_color_of(node)))}] += reader_loads(driver, node);
+      asks[{graph, 0, static_cast<uint64_t>(static_cast<int64_t>(gu::node_color_of(node))), stack}] += reader_loads(driver, node);
     }
   }
 
@@ -116,7 +117,7 @@ struct Walker {
     }
     const auto it = instances.find(graph->get_gid());
     if (it == instances.end() || it->second.size() != 1) {
-      ++asks[{graph, 2, 0}];  // a design output, or a definition with many instances: one load past the port
+      ++asks[{graph, 2, 0, stack}];  // a design output, or a definition with many instances: one load past the port
       return;
     }
     instance = it->second.front();
@@ -180,7 +181,12 @@ Fanout_share crossing_fanout_share(const hhds::Graph* graph, const hhds::Pin_cla
   }
   std::vector<uint64_t> asks;
   asks.reserve(walker.asks.size());
+  const auto source_color = static_cast<uint64_t>(static_cast<int64_t>(gu::node_color_of(pin.get_master_node())));
   for (const auto& [group, loads] : walker.asks) {
+    const auto& [owner, kind, id, path] = group;
+    if (kind != 2 && (kind != 0 || owner != at || id != source_color || !path.empty())) {
+      ++share.receivers;
+    }
     asks.push_back(loads);
     share.loads += loads;
   }

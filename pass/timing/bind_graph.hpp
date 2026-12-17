@@ -82,6 +82,9 @@ struct Fanout_binding {
     uint32_t context;
   };
   absl::flat_hash_map<uint32_t, std::vector<Memory_clock>> memory_clocks;
+  // Index of the input port bit in this occurrence reached through pure wiring.
+  // Multiple extracts of one bit share the index, different ports never do.
+  absl::flat_hash_map<uint32_t, uint32_t> entry_of;  // sink -> input bit
   absl::flat_hash_map<uint32_t, Source> sources;  // driver pin index in the timing netlist
   absl::flat_hash_map<uint32_t, uint8_t> roles;   // same key, attrs::signal_roles
 };

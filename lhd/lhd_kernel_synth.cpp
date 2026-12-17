@@ -4408,6 +4408,12 @@ static void report_global_route(livehd::placement::Result& placed, const livehd:
 }
 
 void synth_command(Options& opts, Result& res) {
+#ifndef LHD_DEBUG_BUILD
+  // Reject a debug invocation before a replay can return a cached result.
+  if (truthy(synth_set(opts, "debug_colors", "false"))) {
+    throw Lhd_error{"usage", "synth.debug_colors is only available in a debug build", "leave synth.debug_colors=false"};
+  }
+#endif
   const bool preview = truthy(synth_set(opts, "clock.preview", "false"));
   if (preview
       && (opts.workdir.empty() || !opts.emit_dirs.empty() || std::ranges::any_of(opts.emits, [](const auto& slot) { return slot.kind != "diagnostics"; }))) {
@@ -6790,9 +6796,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         const auto cells = design_cells("design fanout");
         try {
-          trees = livehd::tmap::bound_design_fanout(
-              livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
-              {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees && !trees_built});
+          trees = livehd::tmap::bound_design_fanout(livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
+                                                    {.reset_max = reset_max,
+                                                     .icg_fanout = icg_fanout,
+                                                     .timing = run_sta,
+                                                     .virtual_inputs = !realize_input_trees && !trees_built,
+                                                     .color_edges = true});
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("design fanout: ") + error.what(), ""};
         }
@@ -7065,7 +7074,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const auto backward_limits = [&] {
       livehd::bsyn::Options config;
       config.max_fanout = design_fanout;
-      config.fanout = {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = true, .virtual_inputs = !realize_input_trees};
+      config.fanout = {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = true, .virtual_inputs = !realize_input_trees, .color_edges = true};
       config.quadratic = timing_percent("backsynth.quadratic_percent", "40") / 100;
       config.strict = truthy(synth_set(opts, "backsynth.strict", "false"));
       config.tie = truthy(synth_set(opts, "backsynth.tie", "true"));
@@ -8065,7 +8074,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       livehd::tmap::Design_fanout_stats built;
       try {
         built = livehd::tmap::bound_design_fanout(livehd::Hhds_graph_library::instance(net_dir), top, in, *cells, design_fanout,
-                                                  {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .realize = true});
+                                                  {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .realize = true, .color_edges = true});
       } catch (const std::exception& error) {
         throw Lhd_error{"unsupported", std::string("fanout trees: ") + error.what(), ""};
       }
@@ -8078,25 +8087,57 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         std::print("synth[stats]: {}\n", summary);
       }
     }
-    if (mapped_output && !domino && truthy(synth_set(opts, "fanout.audit", "false"))) {
-      if (!user_workdir) {
+    // Inspect the winning cover after every topology edit, including replay, sizing and pair packing.
+    // The report is optional. Checking the integrated fanout is part of the handoff.
+    if (mapped_output && !domino) {
+      Phase_timer phase(res, "pass.tmap.fanout.check");
+      const bool report = truthy(synth_set(opts, "fanout.audit", "false"));
+      if (report && !user_workdir) {
         throw Lhd_error{"usage", "synth.fanout.audit needs a named workdir", "use --workdir DIR"};
       }
-      Phase_timer phase(res, "pass.tmap.fanout.audit");
-      const auto path = root + "/fanout.json";
-      std::ofstream out(path);
-      const auto in = design_inputs("fanout audit");
-      const auto cells = design_cells("fanout audit");
-      const auto io = livehd::Hhds_graph_library::instance(net_dir).find_io(top);
-      const auto audit = livehd::tmap::audit_design_fanout(
-          out, *io->get_graph(), in, *cells, design_fanout,
-          {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .virtual_inputs = !realize_input_trees && !trees_built});
-      out.close();
-      if (!out) {
-        throw Lhd_error{"io", "cannot write " + path, "check workdir permissions"};
+      const auto in = design_inputs("fanout check");
+      const auto cells = design_cells("fanout check");
+      auto& library = livehd::Hhds_graph_library::instance(net_dir);
+      const auto io = library.find_io(top);
+      const bool deferred = !realize_input_trees && !trees_built;
+      const auto clock_max = static_cast<uint32_t>(std::stoul(synth_set(opts, "fanout.clock_max", "8")));
+      livehd::tmap::Design_fanout_options policy{.reset_max = reset_max,
+                                                 .icg_fanout = icg_fanout,
+                                                 .timing = false,
+                                                 .virtual_inputs = deferred,
+                                                 .clock_max = deferred ? 0u : clock_max,
+                                                 .deferred_clock_max = clock_max,
+                                                 .color_edges = true,
+                                                 .virtual_all = run_place || (virtual_data && !trees_built)};
+      if (!policy.virtual_all) {
+        const auto final = livehd::tmap::bound_design_fanout(library, top, in, *cells, design_fanout, policy);
+        res.recipe_steps.emplace_back(std::format("synth.fanout.final.buffers={}.entries={}.drivers={}", final.buffers, final.entries, final.drivers));
       }
-      res.outputs.push_back(path);
-      res.recipe_steps.emplace_back(std::format("synth.fanout.audit.over={}.excess={}.unresolved={}", audit.over, audit.excess, audit.unresolved));
+      livehd::tmap::Fanout_audit audit;
+      if (report) {
+        const auto path = root + "/fanout.json";
+        std::ofstream out(path);
+        policy.timing = run_sta;
+        audit = livehd::tmap::audit_design_fanout(out, *io->get_graph(), in, *cells, design_fanout, policy);
+        out.close();
+        if (!out) {
+          throw Lhd_error{"io", "cannot write " + path, "check workdir permissions"};
+        }
+        res.outputs.push_back(path);
+        res.recipe_steps.emplace_back(std::format("synth.fanout.audit.over={}.excess={}.unresolved={}", audit.over, audit.excess, audit.unresolved));
+      } else {
+        audit = livehd::tmap::check_design_fanout(*io->get_graph(), in, *cells, design_fanout, policy);
+      }
+      res.recipe_steps.emplace_back(std::format("synth.fanout.check.single={}.broadcast={}.virtual_buffers={}.over={}.unresolved={}", audit.single,
+                                                audit.broadcast, audit.virtual_buffers, audit.over, audit.unresolved));
+#ifdef LHD_DEBUG_BUILD
+      const bool debug_colors = truthy(synth_set(opts, "debug_colors", "false"));
+#else
+      constexpr bool debug_colors = false;
+#endif
+      if (!audit.error.empty() && !debug_colors) {
+        throw Lhd_error{"internal", "synthesis color fanout: " + audit.error, "inspect the mapped pins with synth.fanout.audit=true"};
+      }
     }
     if (covering) {
       std::error_code cover_ec;

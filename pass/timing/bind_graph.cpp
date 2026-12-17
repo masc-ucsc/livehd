@@ -75,6 +75,7 @@ struct Terminal {
   bool value = false;       // of a constant
   uint32_t pin = no_index;  // the netlist pin that drives
   uint32_t output = no_index;
+  uint32_t entry = no_index;
 
   Terminal() = default;
   Terminal(Kind k, uint32_t p, bool v) : kind(k), value(v), pin(p) {}
@@ -203,7 +204,10 @@ public:
       absl::flat_hash_set<uint32_t> memory_clocks;
       for (const auto sink : node.inp_sorted_pins()) {
         const auto off = sink.get_port_id() % Ntype::Memory_port_stride;
-        if (fanout_ && off == Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin")) {
+        const bool reg = gu::type_op_of(node) == Ntype_op::Flop;
+        const bool clock
+            = reg ? sink.get_port_id() == Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin") : off == Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin");
+        if (fanout_ && clock) {
           const auto drivers = sink.get_driver_pins();
           if (drivers.size() == 1 && !drivers.front().is_const()) {
             const auto source = resolve(ctx, drivers.front(), 0, 0);
@@ -214,7 +218,7 @@ public:
           }
           continue;
         }
-        if (off != 0 && off != 3 && off != 4 && off != 12 && off != 13 && off != 14) {
+        if (!reg && off != 0 && off != 3 && off != 4 && off != 12 && off != 13 && off != 14) {
           continue;
         }
         const auto drivers = sink.get_driver_pins();
@@ -235,7 +239,7 @@ public:
           }
           const auto name = std::format("{}:in_{}[{}]", name_of(ctx, node), sink.get_port_id(), b);
           const auto cell = netlist.add_output_port(name, true);
-          add_port_row(name);
+          add_port_row(name, ctx, gu::node_color_of(node));
           netlist.connect(terminal.pin, netlist.pin(cell, 0u));
         }
       }
@@ -291,9 +295,11 @@ private:
         continue;
       }
       const auto op = gu::type_op_of(node);
-      if (op == Ntype_op::Memory) {
+      // An initialized register may have no Liberty equivalent. Keep its Q bits and runtime
+      // inputs as separate start/end points for the fanout binding, just like a native RAM.
+      if (op == Ntype_op::Memory || (fanout_ && op == Ntype_op::Flop)) {
         memories_.emplace_back(ctx, node);
-        ++out_.memory_nodes;
+        out_.memory_nodes += op == Ntype_op::Memory;
         continue;
       }
       if (op != Ntype_op::Sub) {
@@ -392,13 +398,13 @@ private:
     }
   }
 
-  void add_port_row(const std::string& name) {
+  void add_port_row(const std::string& name, uint32_t ctx = 0, int32_t color = 0) {
     out_.cell_node.emplace_back();
-    out_.cell_context.push_back(0);
+    out_.cell_context.push_back(ctx);
     if (hier_) {
       out_.cell_prefix.push_back(0);
       out_.cell_name.push_back(name);
-      out_.cell_color.push_back(0);
+      out_.cell_color.push_back(color);
     }
   }
 
@@ -479,6 +485,9 @@ private:
     switch (terminal.kind) {
       case Terminal::Kind::driver:
         out_.netlist->connect(terminal.pin, sink);
+        if (fanout_ && terminal.entry != no_index) {
+          fanout_->entry_of.emplace(sink, terminal.entry);
+        }
         if (gu::is_published_clock_driver(drivers.front())) {
           out_.netlist->publish_clock_driver(terminal.pin);
         }
@@ -540,6 +549,9 @@ private:
           if (!drivers.empty()) {
             const auto bit = port_bit(decl->second, b);
             out = bit ? resolve(c.parent, drivers.front(), *bit, depth + 1) : Terminal{Terminal::Kind::constant, no_index, false};
+            if (fanout_ && out.kind == Terminal::Kind::driver) {
+              out.entry = next_entry_++;
+            }
           }
         }
       }
@@ -565,6 +577,7 @@ private:
           if (!drivers.empty()) {
             const auto bit = port_bit(decl->second, b);
             out = bit ? resolve(child->second, drivers.front(), *bit, depth + 1) : Terminal{Terminal::Kind::constant, no_index, false};
+            out.entry = no_index;  // an output alias of another instance is not a local input
             if (regions_ && bit && regions_->regions.contains(child->second)) {
               regions_->outputs.push_back({child->second, decl->second.name, *bit, out.output});
               out.output = static_cast<uint32_t>(regions_->outputs.size() - 1);
@@ -594,7 +607,7 @@ private:
       if (b >= width) {
         // Past the declared width the value extends; a signed pin repeats its top bit.
         out = gu::is_unsign(pin) ? Terminal{Terminal::Kind::constant, no_index, false} : resolve(ctx, pin, width - 1, depth + 1);
-      } else if (op == Ntype_op::Memory) {
+      } else if (op == Ntype_op::Memory || (fanout_ && op == Ntype_op::Flop)) {
         out = {Terminal::Kind::driver, memory_start(ctx, node, pin, b), false};
       } else if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
         const auto range = gu::bit_range(node);
@@ -654,8 +667,13 @@ private:
               seen = true;
             } else if (out.kind != operand.kind || out.pin != operand.pin) {
               throw std::runtime_error("unmapped Boolean operation");
-            } else if (out.output != operand.output) {
-              out.output = Region_binding::ambiguous;
+            } else {
+              if (out.output != operand.output) {
+                out.output = Region_binding::ambiguous;
+              }
+              if (out.entry != operand.entry) {
+                out.entry = no_index;
+              }
             }
           }
           if (out.kind == Terminal::Kind::constant && out.value == dominant) {
@@ -698,7 +716,7 @@ private:
       return found->second;
     }
     const auto cell = out_.netlist->add_input_port(name, true);
-    add_port_row(name);
+    add_port_row(name, ctx, gu::node_color_of(node));
     const auto start = out_.netlist->pin(cell, 0u);
     if (fanout_) {
       fanout_->sources.emplace(start, Fanout_binding::Source{pin, b, std::max(1, gu::bits_of(pin)), ctx, false});
@@ -713,6 +731,7 @@ private:
   const bool hier_;
   absl::flat_hash_map<uint32_t, bool>* constants_;
   Fanout_binding* fanout_;
+  uint32_t next_entry_ = 0;
   Region_binding* regions_;
   std::vector<Context> contexts_;
   std::vector<std::pair<uint32_t, hhds::Node_class>> cells_, memories_;
@@ -748,6 +767,7 @@ Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash
   out.netlist = std::make_unique<Netlist>(types);
   if (fanout) {
     fanout->memory_clocks.clear();
+    fanout->entry_of.clear();
     fanout->sources.clear();
     fanout->roles.clear();
   }

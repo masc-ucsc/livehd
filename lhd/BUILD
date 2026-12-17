@@ -256,6 +256,9 @@ cc_library(
         "//:without_abc": ["LIVEHD_WITH_ABC=0"],
         "//conditions:default": ["LIVEHD_WITH_ABC=1"],
     }) + select({
+        ":debug_build": ["LHD_DEBUG_BUILD=1"],
+        "//conditions:default": [],
+    }) + select({
         # DREAMPlace threads only when it is built with OpenMP; otherwise placement stays serial whatever lhd.jobs is.
         ":dreamplace_openmp": ["LHD_DREAMPLACE_OPENMP=1"],
         "//conditions:default": ["LHD_DREAMPLACE_OPENMP=0"],
@@ -362,6 +365,12 @@ config_setting(
     constraint_values = ["@platforms//os:macos"],
     flag_values = {":macos_test_link": "true"},
     values = {"compilation_mode": "fastbuild"},
+)
+
+config_setting(
+    name = "debug_build",
+    values = {"compilation_mode": "dbg"},
+    visibility = ["//lhd/tests:__pkg__"],
 )
 
 config_setting(

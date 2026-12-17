@@ -61,7 +61,7 @@ struct Design {
   }
   // top: a -> [driver region: one inverter] -> `copies` instances of `region`; every reader output is a top output.
   // With `driven` false the readers take the top input itself.
-  std::shared_ptr<hhds::Graph> top(const std::shared_ptr<hhds::GraphIO>& region, int loads, int copies, bool driven = true) {
+  std::shared_ptr<hhds::Graph> top(const std::shared_ptr<hhds::GraphIO>& region, int loads, int copies, bool driven = true, int hops = 0) {
     auto dio = library.create_io("driver");
     dio->add_input("a", 1);
     dio->add_output("y", 2);
@@ -86,6 +86,20 @@ struct Design {
       d.attr(hhds::attrs::name).set("d");
       source.connect_sink(d.create_sink_pin("a"));
       source = d.create_driver_pin("y");
+    }
+    if (hops) {
+      auto wire = library.create_io("wire");
+      wire->add_input("a", 1);
+      wire->add_output("y", 2);
+      auto body = wire->create_graph();
+      body->get_input_pin("a").connect_sink(body->get_output_pin("y"));
+      for (int i = 0; i < hops; ++i) {
+        auto link = gu::create_typed_node(*g, Ntype_op::Sub);
+        link.set_subnode(wire);
+        link.attr(hhds::attrs::name).set(std::format("link{}", i));
+        source.connect_sink(link.create_sink_pin("a"));
+        source = link.create_driver_pin("y");
+      }
     }
     for (int c = 0; c < copies; ++c) {
       auto r = gu::create_typed_node(*g, Ntype_op::Sub);
@@ -120,6 +134,116 @@ struct Design {
     return most;
   }
 };
+
+TEST(DesignFanout, ColorBoundaryCountsPinsAndChecksEveryLevel) {
+  using Region = tmap::Color_fanout::Region;
+  tmap::Color_fanout edge;
+  edge.source = {1, 7};
+  for (int i = 0; i < 4; ++i) {
+    edge.add(edge.source);
+  }
+  edge.add({2, 8});
+  EXPECT_EQ(edge.root_loads(), 5u);  // includes a single remote pin
+  EXPECT_TRUE(edge.valid(4, edge.plan(4)));
+  for (int i = 0; i < 20; ++i) {
+    edge.add({2, 8});
+  }
+  EXPECT_EQ(edge.root_loads(), 5u);
+  auto tree = edge.plan(4);
+  ASSERT_TRUE(edge.valid(4, tree));
+  ASSERT_EQ(tree.size(), 5u);
+  EXPECT_EQ(tree.front().owner, (Region{2, 8}));
+  tree.front().owner = edge.source;
+  EXPECT_FALSE(edge.valid(4, tree));
+  // Another occurrence, even with the same color number, makes this a broadcast.
+  edge.add({3, 8});
+  tree = edge.plan(4);
+  ASSERT_TRUE(edge.valid(4, tree));
+  for (const auto& level : tree) {
+    EXPECT_EQ(level.owner, edge.source);
+  }
+  tree.front().drivers = 5;  // 22 pins cannot fit
+  EXPECT_FALSE(edge.valid(4, tree));
+  tree = edge.plan(4);
+  tree.back().loads++;
+  EXPECT_FALSE(edge.valid(4, tree));
+  tree = edge.plan(4);
+  tree.front().owner = edge.destination;
+  EXPECT_FALSE(edge.valid(4, tree));
+}
+
+TEST(DesignFanout, OneReaderIsolatesInsideAndBroadcastIsolatesAtDriver) {
+  for (const int copies : {1, 2, 7}) {
+    Design d;
+    const auto reader = d.reader("reader", 3);
+    const auto graph = d.top(reader, 3, copies);
+    const tmap::Design_fanout_options policy{.timing = false, .color_edges = true};
+    const auto before = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
+    EXPECT_EQ(before.over, copies > 1 ? 1u : 0u);
+    EXPECT_FALSE(before.error.empty());
+    EXPECT_EQ(before.broadcast, copies > 1 ? 1u : 0u);
+    auto deferred = policy;
+    deferred.virtual_all = true;
+    const auto planned = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, deferred);
+    EXPECT_TRUE(planned.error.empty()) << planned.error;
+    EXPECT_EQ(planned.virtual_buffers, copies == 1 ? 1u : copies == 2 ? 3u : 9u);
+    const auto result = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy);
+    EXPECT_GT(result.buffers, 0u);
+    EXPECT_EQ(Design::buffers(*reader->get_graph()), copies == 1 ? 1 : 0);
+    EXPECT_EQ(Design::buffers(*d.library.find_io("driver")->get_graph()), copies == 1 ? 0 : 1);
+    const auto after = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
+    EXPECT_TRUE(after.error.empty()) << after.error;
+    EXPECT_EQ(after.unresolved, 0u);
+    EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).buffers, 0u);
+  }
+}
+
+TEST(DesignFanout, FlatColorsReserveOneLoadForTheReceivingColor) {
+  for (const int local : {0, 2, 6}) {
+    Design d;
+    auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    for (int i = 0; i < local + 3; ++i) {
+      io->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(i + 2));
+    }
+    auto graph = io->create_graph();
+    auto source = d.cell(*graph, "INVx1", "source");
+    gu::set_color(source, 1);
+    graph->get_input_pin("a").connect_sink(source.create_sink_pin("A"));
+    auto root = source.create_driver_pin("Y");
+    for (int i = 0; i < local + 3; ++i) {
+      auto load = d.cell(*graph, "INVx1", std::format("load{}", i));
+      gu::set_color(load, i < local ? 1 : 2);
+      root.connect_sink(load.create_sink_pin("A"));
+      load.create_driver_pin("Y").connect_sink(graph->get_output_pin(std::format("y{}", i)));
+    }
+    const tmap::Design_fanout_options policy{.timing = false, .color_edges = true};
+    EXPECT_FALSE(tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy).error.empty());
+    tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy);
+    const auto after = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
+    EXPECT_TRUE(after.error.empty()) << after.error;
+    EXPECT_EQ(after.unresolved, 0u);
+    int remote = 0;
+    for (const auto& edge : root.out_edges()) {
+      remote += gu::node_color_of(edge.sink.get_master_node()) == 2;
+    }
+    EXPECT_EQ(remote, 1);
+    EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).buffers, 0u);
+  }
+}
+
+TEST(DesignFanout, DeepBroadcastCountsBothReadersPastWireOnlyInstances) {
+  Design d;
+  const auto reader = d.reader("reader", 3);
+  const auto graph = d.top(reader, 3, 2, true, 30);
+  const tmap::Design_fanout_options policy{.timing = false, .color_edges = true};
+  EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy).excess, 2u);
+  tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy);
+  const auto after = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
+  EXPECT_TRUE(after.error.empty()) << after.error;
+  EXPECT_EQ(after.unresolved, 0u);
+  EXPECT_EQ(Design::buffers(*reader->get_graph()), 0);
+}
 
 TEST(DesignFanout, ANetUnderTheCapIsUntouched) {
   Design d;

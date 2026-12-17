@@ -139,8 +139,21 @@ TEST(CrossingFanoutShare, SplitsTheCapAcrossReadingColors) {
   Instance_index none;
   const auto share = crossing_fanout_share(f.graph.get(), f.flop.create_driver_pin(0), 16, none);
   EXPECT_EQ(share.groups, 2U);
+  EXPECT_EQ(share.receivers, 2U);
   EXPECT_EQ(share.loads, 64U);
   EXPECT_EQ(share.cap, 8U);
+}
+
+TEST(CrossingFanoutShare, LocalReadersDoNotTurnASingleCrossingIntoABroadcast) {
+  Fixture f(/*tail=*/1);
+  Instance_index none;
+  const auto q = f.flop.create_driver_pin(0);
+  EXPECT_EQ(crossing_fanout_share(f.graph.get(), q, 4, none).receivers, 0U);
+  gu::set_color(f.muxes[0], 2);
+  gu::set_color(f.muxes[1], 2);
+  EXPECT_EQ(crossing_fanout_share(f.graph.get(), q, 4, none).receivers, 1U);
+  gu::set_color(f.muxes[2], 3);
+  EXPECT_EQ(crossing_fanout_share(f.graph.get(), q, 4, none).receivers, 2U);
 }
 
 TEST(RegisterReplicate, OffByDefault) {
