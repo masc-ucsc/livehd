@@ -6,11 +6,13 @@
 #include <charconv>
 #include <format>
 #include <limits>
+#include <map>
 #include <ranges>
 #include <stdexcept>
 
 #include "attr_carry.hpp"
 #include "diag.hpp"
+#include "hash_util.hpp"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
 #include "pricing.hpp"
@@ -1288,14 +1290,18 @@ void Generator::extract(synth::Prepared_design& design) const {
       graphs.push_back(graph);
     }
   }
-  size_t operations = 0;
+  std::map<hhds::Gid, std::pair<uint32_t, size_t>> numbering;  // of a module: its tag, operations so far
   const auto accept = [&](const Node& n) -> std::optional<synth::Direct_ware> {
     const auto op = gu::type_op_of(n);
     if (!supported(n, products, *tech)) {
       return {};
     }
-    // Number every candidate, whatever its recipe, so a name means the same operation under every plan.
-    auto instance = std::format("{}{}_{}", kIdentityPrefix, op == Ntype_op::Mult ? "mult" : "add", operations++);
+    // Number every candidate, whatever its recipe, so a name means the same operation under every plan. Number them per
+    // module: the order of the modules differs between runs, and an edit of one must not rename the operations of others.
+    const auto graph = n.get_graph();
+    const auto module = numbering.try_emplace(graph->get_gid(), static_cast<uint32_t>(hash_util::fnv1a64(graph->get_name())), 0).first;
+    auto& [tag, count] = module->second;
+    auto instance = std::format("{}{}_{:08x}_{}", kIdentityPrefix, op == Ntype_op::Mult ? "mult" : "add", tag, count++);
     const auto pin = direct_pin(n);
     const auto recipe = pin.empty() ? std::string(plan.recipe(instance)) : pin;
     if (recipe == Plan::kLogic) {

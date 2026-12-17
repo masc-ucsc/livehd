@@ -413,6 +413,15 @@ void Engine::store_predecessor(size_t i, Predecessor value) {
   predecessor_[i] = value;
 }
 
+std::unique_ptr<Engine> Engine::replica(Netlist &copy) const {
+  auto options = options_;
+  options.threads = 1;
+  auto out = std::make_unique<Engine>(copy, constraints_, std::move(options));
+  out->set_wire(wire_);
+  out->evaluate();
+  return out;
+}
+
 void Engine::set_wire(Wire_model wire) {
   wire_ = std::move(wire);
   compute_loads();
@@ -3906,7 +3915,7 @@ double Engine::fanout_excess(uint32_t p) const {
 }
 
 Electrical_pin Engine::pin_electrical(uint32_t p) {
-  settle();
+  settle_slack();
   double slew_excess, cap_excess;
   electrical_excess(p, slew_excess, cap_excess);
   const double fanout = fanout_excess(p);
@@ -4248,7 +4257,7 @@ void Engine::push_forward(uint32_t pin) {
 void Engine::push_backward(uint32_t pin) {
   if (!(queued_[pin] & 2u)) {
     queued_[pin] |= 2u;
-    if (grouped_) {
+    if (grouped_ || defer_required_) {
       bwd_group_.push_back(pin);
       return;
     }
@@ -4266,7 +4275,8 @@ void Engine::touch_endpoint(uint32_t pin) {
 }
 
 // The setup slack of an endpoint over the setup corners and both transitions;
-// it is what the report calls the endpoint slack, kept up to date.
+// it is what the report calls the endpoint slack, kept up to date: the own
+// check, without the requirements behind a latch.
 void Engine::refresh_endpoint(size_t e) {
   float worst = inf;
   for (size_t s = 0; s < slots_; ++s) {
@@ -4274,27 +4284,28 @@ void Engine::refresh_endpoint(size_t e) {
       continue;
     }
     for (unsigned t = 0; t < 2; ++t) {
-      const auto at = index(endpoints_[e].pin, s, t);
-      if (arrival_[at] != -inf && required_[at] != inf) {
-        worst = std::min(worst, required_[at] - arrival_[at]);
+      const float arrival = arrival_[index(endpoints_[e].pin, s, t)];
+      const float required = endpoint_seed(e, s, t);
+      if (arrival != -inf && required != inf) {
+        worst = std::min(worst, required - arrival);
       }
     }
   }
   store(endpoint_slack_, e, worst);
 }
 
-void Engine::settle() {
-  if (!fwd_group_.empty() || !bwd_group_.empty()) {
+void Engine::settle() { propagate(true); }
+
+void Engine::settle_slack() { propagate(!defer_required_); }
+
+// Without `backward` the pins whose requirement can change stay queued.
+void Engine::propagate(bool backward) {
+  if (!fwd_group_.empty()) {
     for (const auto pin : fwd_group_) {
       fwd_heap_.emplace_back(key_[pin], pin);
     }
-    for (const auto pin : bwd_group_) {
-      bwd_heap_.emplace_back(key_[pin], pin);
-    }
     std::ranges::make_heap(fwd_heap_, std::greater<>());
-    std::ranges::make_heap(bwd_heap_);
     fwd_group_.clear();
-    bwd_group_.clear();
   }
   // The walk below queues by the final keys.
   struct Ungroup {
@@ -4306,14 +4317,16 @@ void Engine::settle() {
   if (cases_dirty_) {
     refresh_cases(true);
   }
-  if (!dirty_clocks_.empty() || !fwd_heap_.empty() || !bwd_heap_.empty()) {
+  if (!dirty_clocks_.empty() || !fwd_heap_.empty() || !bwd_heap_.empty() ||
+      !bwd_group_.empty()) {
     report_.hold_computed = false;
   }
   if (!dirty_clocks_.empty()) {
     propagate_clocks(dirty_clocks_);
     dirty_clocks_.clear();
   }
-  if (!journal_on_ || (fwd_heap_.empty() && bwd_heap_.empty())) {
+  if (!journal_on_ || (fwd_heap_.empty() && bwd_heap_.empty() &&
+                       bwd_group_.empty() && touched_endpoints_.empty())) {
     return;
   }
   const size_t C = slots_;
@@ -4390,8 +4403,22 @@ void Engine::settle() {
       }
     }
   }
+  for (const auto e : touched_endpoints_) {
+    endpoint_touched_[e] = 0;
+    refresh_endpoint(e);
+  }
+  touched_endpoints_.clear();
+  if (!backward) {
+    return;
+  }
   // Backward: highest position first; a pin whose requirement changes wakes
   // what feeds it.
+  const auto queue = [&](uint32_t pin) {
+    bwd_heap_.emplace_back(key_[pin], pin);
+  };
+  std::ranges::for_each(bwd_group_, queue);
+  bwd_group_.clear();
+  std::ranges::make_heap(bwd_heap_);
   while (!bwd_heap_.empty()) {
     std::pop_heap(bwd_heap_.begin(), bwd_heap_.end());
     const auto [position, p] = bwd_heap_.back();
@@ -4414,10 +4441,11 @@ void Engine::settle() {
     if (!changed) {
       continue;
     }
-    touch_endpoint(p);
     const auto wake = [&](uint32_t pin) {
-      if (key_[pin] < position) {
-        push_backward(pin);
+      if (key_[pin] < position && !(queued_[pin] & 2u)) {
+        queued_[pin] |= 2u;
+        queue(pin);
+        std::push_heap(bwd_heap_.begin(), bwd_heap_.end());
       }
     };
     const auto cell = netlist_.cell_of(p);
@@ -4432,11 +4460,6 @@ void Engine::settle() {
       }
     }
   }
-  for (const auto e : touched_endpoints_) {
-    endpoint_touched_[e] = 0;
-    refresh_endpoint(e);
-  }
-  touched_endpoints_.clear();
 }
 
 float Engine::settled_hold_slack(uint32_t pin) {
@@ -4459,7 +4482,7 @@ size_t Engine::mark() {
 }
 
 bool Engine::preserves_setup(size_t start, double guard) {
-  settle();
+  settle_slack();
   if (!journal_on_ || start > journal_.size()) {
     return false;
   }
@@ -4602,6 +4625,10 @@ void Engine::rollback(size_t to) {
       virtual_undo_.pop_back();
       break;
     }
+    case Undo_kind::key:
+      key_[u.index] = key_undo_.back();
+      key_undo_.pop_back();
+      break;
     }
   }
   if (cases_dirty_ || restore_cases) {
@@ -4620,6 +4647,7 @@ void Engine::accept_edits() {
   journal_.clear();
   clock_undo_.clear();
   virtual_undo_.clear();
+  key_undo_.clear();
 }
 
 void Engine::end_edits() {
@@ -4708,7 +4736,7 @@ void Engine::set_net_wire(uint32_t net, std::span<const float> cap_ff,
 }
 
 float Engine::wns() {
-  settle();
+  settle_slack();
   float worst = inf;
   for (const auto s : endpoint_slack_) {
     worst = std::min(worst, s);
@@ -4717,7 +4745,7 @@ float Engine::wns() {
 }
 
 float Engine::tns() {
-  settle();
+  settle_slack();
   // Double accumulation keeps the float result independent of endpoint
   // order: two bindings of the same netlist must report the same TNS.
   double sum = 0;
@@ -4730,7 +4758,7 @@ float Engine::tns() {
 }
 
 float Engine::tns_below(float limit_ps) {
-  settle();
+  settle_slack();
   double sum = 0;
   for (const auto s : endpoint_slack_) {
     if (s < limit_ps) {
@@ -4742,7 +4770,7 @@ float Engine::tns_below(float limit_ps) {
 
 std::vector<std::pair<uint32_t, float>>
 Engine::failing_endpoints(float below_ps) {
-  settle();
+  settle_slack();
   std::vector<std::pair<uint32_t, float>> out;
   for (size_t e = 0; e < endpoints_.size(); ++e) {
     if (endpoint_slack_[e] < below_ps) {
@@ -4997,7 +5025,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
       return false;
     }
     for (size_t j = 0; j < pins.size(); ++j) {
-      key_[pins[j]] = lo + (j + 1) * step;
+      set_key(pins[j], lo + (j + 1) * step);
     }
     return true;
   };
@@ -5049,7 +5077,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
             "Engine::set_net: no room in the order for a new cell");
       }
       for (size_t j = 0; j < unset.size(); ++j) {
-        key_[unset[j]] = from + (j + 1) * step;
+        set_key(unset[j], from + (j + 1) * step);
       }
     }
     if (key_[sink] <= lo) {
@@ -5068,7 +5096,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
         }
       }
       if (next > lo + 1) {
-        key_[sink] = lo + 1;
+        set_key(sink, lo + 1);
       } else if (!move_idle_cell(sink)) {
         throw std::domain_error("Engine::set_net: a sink would come before its "
                                 "driver in the order");

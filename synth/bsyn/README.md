@@ -330,6 +330,12 @@ This is also the fallback for an indivisible design or a worst path with
 no usable region binding. The [region regression](cone_selection_smoke.py)
 changes the late inputs without changing the RTL to test a warm decision.
 
+An incremental run maps the base and the last winner only. `synth/cover_choice.json`
+in the workdir records the covers that lost, with the WNS and TNS of the
+winner. All covers are tried again when the best one is more than 1% worse
+than that record, when more than 10% of the regions changed since the search, or when
+an option, library or constraint changes. Remove the file to force a search.
+
 ### Whole-design control
 
 Independent whole-design recipes can map and size concurrently for
@@ -490,8 +496,8 @@ ordinary region cache still holds the original mapped bodies. Depth
 recovery and pair packing retain their separate publication steps.
 
 Unplaced incremental BSYN saves a sizing plan under each mapping cache's
-`sizing/` directory. Separate plans cover different ware choices and
-multiplier candidates. A plan records the ordered pin swaps and tree
+`sizing/` directory. Each round of a cover and each multiplier candidate
+has its own plan. A plan records the ordered pin swaps and tree
 edits and the final drive strengths for each definition. The build,
 Liberty, SDC, load, wire model and sizing settings enter the checksum.
 The connection signatures include the resolved virtual fanout limit

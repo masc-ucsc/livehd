@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -280,6 +281,10 @@ class Ramp_curve; // engine.cpp: a precomputed ramp_through_pole
 class Engine {
 public:
   Engine(Netlist &netlist, Constraints constraints, Options options = {});
+  // An evaluated engine over `copy`, a copy of this engine's netlist: the same
+  // constraints, options and wires, so the same state, on one thread. This one
+  // must hold no edit.
+  [[nodiscard]] std::unique_ptr<Engine> replica(Netlist &copy) const;
 
   void set_wire(Wire_model wire);
   // Replace only the crosstalk capacitances of the wire
@@ -546,8 +551,7 @@ public:
   // after the driver in the design's levelized order, a new cell is placed
   // between the driver and the sinks that used to follow it, and a sink that
   // comes before the driver moves behind it when the pins it reaches inside its
-  // cell come later (two inputs of a cell that trade nets; the pin keeps that
-  // place after a rollback, which is still a valid order), a combinational cell
+  // cell come later (two inputs of a cell that trade nets), a combinational cell
   // that drives nothing yet moves behind the driver with all its pins (the
   // inputs of a new cell, in any order); otherwise this throws
   // std::domain_error
@@ -571,6 +575,15 @@ public:
   [[nodiscard]] size_t last_clock_edit_pins() const { return clock_edit_pins_; }
   // Propagate the pending edits; every query below does it first.
   void settle();
+  // On: the slack queries (wns, tns, tns_below, failing_endpoints,
+  // preserves_setup, pin_electrical, endpoint_setup_slack after one of them)
+  // leave the required times for later: no endpoint slack depends on them.
+  // mark(), accept_edits() and settle() complete them, and rollback() drops
+  // them, so a refused trial never walks backward. Until then slack() and
+  // required() are old values: the caller settles before it reads them.
+  void defer_required(bool on) { defer_required_ = on; }
+  // What the slack queries do first.
+  void settle_slack();
   [[nodiscard]] float
   wns(); // worst endpoint slack over the setup corners, +inf without endpoints
   [[nodiscard]] float tns(); // sum of the negative endpoint slacks
@@ -867,7 +880,8 @@ private:
     netlist_edit,
     grow_cells,
     grow_nets,
-    virtual_plan
+    virtual_plan,
+    key
   };
   struct Undo {
     Undo_kind kind;
@@ -885,11 +899,21 @@ private:
   static constexpr uint64_t unset_key = ~uint64_t{0};
   using Heap_entry = std::pair<uint64_t, uint32_t>; // key, pin
   std::vector<uint64_t> key_;
+  std::vector<uint64_t> key_undo_;
+  // Journaled: what an edit can do does not depend on the trials before it.
+  void set_key(uint32_t pin, uint64_t key) {
+    journal_.push_back({Undo_kind::key, 0, 0, pin});
+    key_undo_.push_back(key_[pin]);
+    key_[pin] = key;
+  }
   std::vector<Heap_entry> fwd_heap_, bwd_heap_;
   std::vector<uint32_t> touched_endpoints_;
   std::vector<uint8_t> queued_, endpoint_touched_;
   bool grouped_ = false, replan_edits_ = false;
   std::vector<uint32_t> fwd_group_, bwd_group_; // dirty pins of an open group
+                                                // or deferred
+  bool defer_required_ = false;
+  void propagate(bool backward);
   struct Virtual_undo {
     Wire_model::Virtual_tree options;
     uint8_t levels, isolated;
@@ -905,7 +929,7 @@ private:
   void begin_group() {
     begin_edits();
     if (!grouped_) {
-      settle();
+      settle_slack();
     }
   }
   void begin_edits();

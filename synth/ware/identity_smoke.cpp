@@ -18,7 +18,7 @@ TEST(Ware_identity, Round_trip) {
 
 TEST(Ware_identity, Rejects_other_names) {
   // The last is the instance of a whole block, not one of its cells.
-  for (const auto* name : {"", "u1", "x_mem[3][1]", "_g_", "_g_csa_r3_c17", "_g_csa_r3_cx_4", "_g_csa_r3_c17_", "_g_mult_0"}) {
+  for (const auto* name : {"", "u1", "x_mem[3][1]", "_g_", "_g_csa_r3_c17", "_g_csa_r3_cx_4", "_g_csa_r3_c17_", "_g_mult_0", "_g_add_c1f00c12_3"}) {
     EXPECT_FALSE(identify(name)) << name;
   }
 }

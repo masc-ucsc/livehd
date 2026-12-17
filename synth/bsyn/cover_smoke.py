@@ -65,7 +65,11 @@ for key, body in (
     expected = synth(rtl, 1)
     assert synth(rtl, 4, target=1 / 1024) == expected  # 1 MiB
     assert synth(rtl, 4) == expected
-    assert synth(rtl, 4, warm=True) == expected
+    # Unchanged, the covers that lost are not mapped again: fewer trials and timer calls, the same winner and netlist.
+    again = synth(rtl, 4, warm=True)
+    (n0, k0), (n1, k1) = (re.fullmatch(r"synth\.covers\.tried=(\d+)\.kept=(\S+)", r[0]).groups() for r in (expected, again))
+    assert int(n1) < int(n0) and k0 == k1, (expected[0], again[0])
+    assert again[3] < expected[3] and again[1:3] == expected[1:3] and again[4] == expected[4], (expected[:4], again[:4])
     work = root / f"{key}-4-80-None"
     run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
         "--top", "m", "--set", "formal.effort=proof", "--workdir", root / f"proof-{key}", "--result-json", root / "proof.json")

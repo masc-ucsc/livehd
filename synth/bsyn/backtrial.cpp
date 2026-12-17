@@ -2,9 +2,11 @@
 #include "backtrial.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <format>
 
+#include "core/worker_pool.hpp"
 #include "node_util.hpp"
 
 namespace livehd::bsyn {
@@ -40,14 +42,36 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
     const auto a = seed.endpoints.find(name), d = current.endpoints.find(name);
     floors_.push_back({pin, a == seed.endpoints.end() ? nullptr : &a->second, d == current.endpoints.end() ? nullptr : &d->second});
   });
+  begin();
+}
+
+Trial_session::Trial_session(const Trial_session& from, const fast::Netlist& netlist, fast::Engine& engine, std::mutex& graph)
+    : timer_(from.timer_)
+    , b_(from.b_)
+    , nl_(netlist)
+    , engine_(engine)
+    , star_(nl_, timer_.in.wire)
+    , seed_(from.seed_)
+    , current_(from.current_)
+    , type_(from.type_)
+    , modules_(from.modules_)
+    , floors_(from.floors_)
+    , area_(from.area_)
+    , graph_(&graph) {
+  begin();
+}
+
+void Trial_session::begin() {
   start_ = engine_.mark();
   engine_.replan_edited_trees(true);
+  engine_.defer_required(true);
   saved_.push_back({start_, 0, 0, area_});
 }
 
 Trial_session::~Trial_session() {
   engine_.group_edits(false);
   engine_.rollback(start_);
+  engine_.defer_required(false);
   engine_.replan_edited_trees(false);
 }
 
@@ -76,7 +100,7 @@ void Trial_session::undo(size_t to) {
 Trial_session::Result Trial_session::result() { return {engine_.wns(), engine_.tns(), area_ + engine_.virtual_buffer_area()}; }
 
 bool Trial_session::protects(const Result& next) {
-  engine_.settle();
+  engine_.settle_slack();
   constexpr float eps = 0.0001f;
   Score now{};
   now.worst = next.worst;
@@ -98,6 +122,7 @@ bool Trial_session::protects(const Result& next) {
 const std::vector<uint32_t>* Trial_session::named(const std::string& module, std::string_view name) {
   auto [it, fresh] = names_.try_emplace(module);
   if (fresh) {
+    const auto lock = graph_ ? std::unique_lock(*graph_) : std::unique_lock<std::mutex>();
     if (const auto cells = modules_.find(module); cells != modules_.end()) {
       for (const auto c : cells->second) {
         it->second[b_.cell_node[c].get_name()].push_back(c);
@@ -147,7 +172,7 @@ bool Trial_session::apply(const Edit& lead, std::span<const Edit> others, unsign
       ok = ok && place(edit, ++revision);
     }
     if (ok) {
-      engine_.settle();
+      engine_.settle_slack();
     }
   } catch (const std::domain_error&) {  // no place in the order for a pin
     ok = false;
@@ -166,8 +191,7 @@ bool Trial_session::place(const Edit& edit, unsigned revision) {
   }
   const auto occurrences = *roots;
   // The pin roles of the cone, from one occurrence: they are the same in all.
-  std::vector<Node> nodes;
-  Pin input;
+  std::vector<uint32_t> members;
   for (size_t i = 0; i < edit.cone.size(); ++i) {
     auto c = none;
     if (i + 1 == edit.cone.size()) {
@@ -176,16 +200,30 @@ bool Trial_session::place(const Edit& edit, unsigned revision) {
       const auto p = nl_.pin(occurrences.front(), edit.cross->input);
       const auto net = p == none ? none : nl_.net_of(p);
       c = net == none || nl_.driver_of(net) == none ? none : nl_.cell_of(nl_.driver_of(net));
-      input = b_.cell_node[occurrences.front()].get_sink_pin(edit.cross->input).get_driver_pin();
     } else {
       c = find(edit.module, edit.cone[i].name, b_.cell_context[occurrences.front()]);
     }
-    if (c == none || c >= b_.cell_node.size() || b_.cell_node[c].is_invalid()) {
+    if (c == none || c >= b_.cell_node.size()) {
       return false;
     }
-    nodes.push_back(b_.cell_node[c]);
+    members.push_back(c);
   }
-  const auto cut = read_cut(nodes, edit.cone, timer_.cells, input);
+  std::optional<Cut> cut;
+  {
+    const auto lock = graph_ ? std::unique_lock(*graph_) : std::unique_lock<std::mutex>();
+    std::vector<Node> nodes;
+    for (const auto c : members) {
+      if (b_.cell_node[c].is_invalid()) {
+        return false;
+      }
+      nodes.push_back(b_.cell_node[c]);
+    }
+    Pin input;
+    if (edit.cross && edit.cone.size() > 1) {
+      input = b_.cell_node[occurrences.front()].get_sink_pin(edit.cross->input).get_driver_pin();
+    }
+    cut = read_cut(nodes, edit.cone, timer_.cells, input);
+  }
   if (!cut || cut->leaves.size() != edit.request.variables) {
     return false;
   }
@@ -389,5 +427,52 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     gone_set_.insert(c);
   }
   return true;
+}
+
+Trial_pool::Trial_pool(Timer& timer, const Score& seed, const Score& current, size_t threads) {
+  // The copies come first: a session starts the edits of its engine.
+  auto& engine = timer.timing.engine();
+  std::vector<Lane> copies(std::max<size_t>(threads, 1) - 1);
+  for (auto& lane : copies) {
+    lane.netlist = std::make_unique<fast::Netlist>(*timer.timing.bound().netlist);
+  }
+  run_workers(copies.size(), [&](size_t i) { copies[i].engine = engine.replica(*copies[i].netlist); });
+  lanes_.push_back({nullptr, nullptr, std::make_unique<Trial_session>(timer, seed, current)});
+  for (auto& lane : copies) {
+    if (lane.engine->wns() == engine.wns() && lane.engine->tns() == engine.tns() && lane.engine->virtual_buffer_area() == engine.virtual_buffer_area()) {
+      lanes_.push_back(std::move(lane));
+    }
+  }
+  if (lanes_.size() > 1) {
+    front().share(graph_);
+  }
+  run_workers(lanes_.size() - 1, [&](size_t i) {
+    auto& lane = lanes_[i + 1];
+    lane.session = std::make_unique<Trial_session>(front(), *lane.netlist, *lane.engine, graph_);
+  });
+}
+
+void Trial_pool::each(size_t count, const std::function<void(Trial_session&, size_t)>& work) {
+  const auto used = std::min(lanes_.size(), count);
+  if (used < 2) {
+    for (size_t i = 0; i < count; ++i) {
+      work(front(), i);
+    }
+    return;
+  }
+  std::atomic<size_t> next{0};
+  run_workers(used, [&](size_t lane) {
+    for (size_t i = 0; (i = next.fetch_add(1, std::memory_order_relaxed)) < count;) {
+      work(*lanes_[lane].session, i);
+    }
+  });
+}
+
+void Trial_pool::all(const std::function<void(Trial_session&)>& work) {
+  if (lanes_.size() < 2) {
+    work(front());
+    return;
+  }
+  run_workers(lanes_.size(), [&](size_t lane) { work(*lanes_[lane].session); });
 }
 }  // namespace livehd::bsyn

@@ -664,6 +664,26 @@ TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
   EXPECT_TRUE(engine.preserves_setup(mark, 0.0));
   engine.rollback(mark);
   EXPECT_FLOAT_EQ(engine.settled_slack(endpoint), 55 - 3 - 8 - 12);
+  // The slack of a latch input is its own check, also after an edit behind the latch: an edit session has to agree with
+  // an evaluation of the same wires.
+  const auto behind = b.pin(end, "D");
+  const auto slacks = [&](fast::Engine& timer) {
+    return std::array{timer.wns(), timer.tns(), timer.endpoint_setup_slack(b.pin(low, "D")), timer.endpoint_setup_slack(behind)};
+  };
+  fast::Wire_model wire;
+  wire.sink_delay_ps.assign(b.netlist->pins(), 0.f);
+  wire.sink_delay_ps[behind] = 60.f;
+  fast::Engine fresh(*b.netlist, c);
+  fresh.set_wire(wire);
+  fresh.evaluate();
+  for (const bool defer : {false, true}) {
+    engine.defer_required(defer);
+    engine.set_net_wire(b.netlist->net_of(behind), std::array{0.f}, std::array{behind}, std::array{60.f}, std::array{0.f});
+    EXPECT_EQ(slacks(engine), slacks(fresh)) << defer;
+    EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(low, "D")), 100 - 48 - 2);
+    engine.rollback(mark);
+    EXPECT_FLOAT_EQ(engine.settled_slack(endpoint), 55 - 3 - 8 - 12);
+  }
 }
 
 TEST(FastEngine, LatchBehindClockInverterOpensOnTheOppositePhase) {
@@ -1179,6 +1199,47 @@ TEST(FastEngineEdits, ResizeAgreesWithAFullEvaluationAndRollsBackExactly) {
     expect_same_state(engine, reference_base, pins, "after the full rollback");
     engine.end_edits();
     expect_same_state(engine, reference_base, pins, "after end_edits");
+  }
+}
+
+// With deferred required times every slack query answers the same, a refused edit leaves nothing behind, and the next
+// mark holds the complete state.
+TEST(FastEngineEdits, DeferredRequiredTimesAgreeWithEagerOnes) {
+  for (uint32_t seed : {1u, 7u, 99u}) {
+    Bench a, d;
+    const auto design = build_layered(a, seed, -1);
+    build_layered(d, seed, -1);
+    fast::Engine eager(*a.netlist, layered_constraints()), lazy(*d.netlist, layered_constraints());
+    eager.evaluate();
+    lazy.evaluate();
+    lazy.defer_required(true);
+    const size_t pins = a.netlist->pins();
+    bool stale = false;
+    size_t step = 0;
+    for (const int gate : {3, 17, 22, 38, 5, 30, 11}) {
+      const auto cell = design.gates[gate];
+      const bool is_xor = a.types.type(a.netlist->type_of(cell)).name == "XOR2";
+      const auto type = a.types.find(is_xor ? "XOR2B" : "INV2");
+      const auto m = eager.mark(), n = lazy.mark();
+      expect_same_state(lazy, eager, pins, "at a mark");
+      eager.resize_cell(cell, type);
+      lazy.resize_cell(cell, type);
+      ASSERT_EQ(lazy.wns(), eager.wns());
+      ASSERT_EQ(lazy.tns(), eager.tns());
+      ASSERT_EQ(lazy.tns_below(40), eager.tns_below(40));
+      ASSERT_EQ(lazy.preserves_setup(n, 0.1), eager.preserves_setup(m, 0.1));
+      ASSERT_EQ(lazy.failing_endpoints(1e6f), eager.failing_endpoints(1e6f));
+      for (uint32_t p = 0; p < pins; ++p) {
+        stale = stale || lazy.required(p, 0, 0) != eager.required(p, 0, 0);
+      }
+      if (++step % 3 != 0) {
+        eager.rollback(m);
+        lazy.rollback(n);
+      }
+    }
+    lazy.settle();
+    expect_same_state(lazy, eager, pins, "after settle");
+    EXPECT_TRUE(stale) << "nothing was deferred: the test would prove nothing";
   }
 }
 

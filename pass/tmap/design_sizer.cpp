@@ -807,6 +807,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     auto &engine = session.engine();
     const auto targets = timing::select_critical_targets(
         engine, bound, *inputs.critical_targets);
+    engine.defer_required(true); // most trials are refused
     // Worst slack counts while it is negative: slack past the requirement is
     // not worth area.
     const auto worst = [&] { return std::min(0.f, engine.wns()); };
@@ -1036,6 +1037,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     session.evaluate();
     auto &engine = session.engine();
     const auto arcs = engine.cell_criticality();
+    engine.defer_required(true);
     ++stats.sweeps;
     // Sinks first: a smaller sink is less load for the cells before it.
     std::vector<uint32_t> position(netlist.pins(), 0);
@@ -1170,6 +1172,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
     };
     for (size_t at = 0; at < order.size() && !stats.stopped;) {
+      engine.settle(); // the estimates below read the slack of each cell
       std::vector<Shrink> batch;
       const auto depth = level_of(order[at]);
       for (; at < order.size() && level_of(order[at]) == depth; ++at) {
@@ -1211,6 +1214,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           continue;
         }
         bool clear = true;
+        engine.settle();
         for (const auto c : groups[group]) {
           const auto slack = slack_of(engine, c);
           clear = clear && (arcs.empty() || arcs[c].score < 0) &&

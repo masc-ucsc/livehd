@@ -1874,8 +1874,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
           }
         }
       }
-      Trial_session session(timer, reference, incumbent);
-      const auto start = session.result();
+      // A lane costs an evaluation of the design: a few trials pay for it.
+      Trial_pool trials(timer, reference, incumbent, std::min<size_t>(std::max(1u, inputs.threads), 1 + pool.size() / 8));
+      const auto start = trials.front().result();
       const auto left = [&](const Trial_session::Result& next, double from) {
         return next.worst - area_price.value_or(0.f) * static_cast<float>(std::max(0.0, next.area - from) / incumbent.area);
       };
@@ -1891,27 +1892,31 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
         return next.worst > from.worst + eps || next.total > from.total + eps || next.area < from.area - 1e-6;
       };
-      for (auto& candidate : pool) {
+      std::vector<uint8_t> placed(pool.size());
+      trials.each(pool.size(), [&](Trial_session& session, size_t i) {
+        auto& candidate = pool[i];
         const auto at = session.mark();
-        ++stats.journaled;
-        if (session.apply(*candidate.lead, candidate.others, revision)) {
-          candidate.alone = session.result();
-          session.undo(at);
-          timed.push_back(candidate);
-          controls.edits(*candidate.lead, candidate.others, Control_audit::Event::trial);
-          stats.balance_trials += !batch.balance.empty() && candidate.lead == &batch.balance.front();
-          livehd::diag::info("pass.tmap", "backward-trial", "time")
-              .msg("{} root {} cone {} new {} moved {} worst {:.4f} area {:.5f} TNS {:.4f} edits {} in place", candidate.lead->module,
-                   candidate.lead->cone.back().name, candidate.lead->cone.size(), candidate.lead->plan.steps.size(), candidate.lead->move.size(),
-                   candidate.alone.worst, candidate.alone.area, candidate.alone.total, 1 + candidate.others.size())
-              .emit();
-          const bool split = !candidate.lead->move.empty();
-          stats.priced_out += split && candidate.alone.worst > start.worst + 0.0001f && left(candidate.alone, start.area) <= start.worst + 0.0001f;
-        } else {
-          session.undo(at);
-          candidate.alone.worst = -inf;
+        placed[i] = session.apply(*candidate.lead, candidate.others, revision);
+        candidate.alone = placed[i] ? session.result() : Trial_session::Result{-inf, 0, 0};
+        session.undo(at);
+      });
+      stats.journaled += static_cast<unsigned>(pool.size());
+      for (size_t i = 0; i < pool.size(); ++i) {
+        const auto& candidate = pool[i];
+        if (!placed[i]) {
           opaque.push_back(candidate);
+          continue;
         }
+        timed.push_back(candidate);
+        controls.edits(*candidate.lead, candidate.others, Control_audit::Event::trial);
+        stats.balance_trials += !batch.balance.empty() && candidate.lead == &batch.balance.front();
+        livehd::diag::info("pass.tmap", "backward-trial", "time")
+            .msg("{} root {} cone {} new {} moved {} worst {:.4f} area {:.5f} TNS {:.4f} edits {} in place", candidate.lead->module,
+                 candidate.lead->cone.back().name, candidate.lead->cone.size(), candidate.lead->plan.steps.size(), candidate.lead->move.size(),
+                 candidate.alone.worst, candidate.alone.area, candidate.alone.total, 1 + candidate.others.size())
+            .emit();
+        const bool split = !candidate.lead->move.empty();
+        stats.priced_out += split && candidate.alone.worst > start.worst + 0.0001f && left(candidate.alone, start.area) <= start.worst + 0.0001f;
       }
       // An edit that loses slack alone does not earn it back behind another one. One that changes nothing may.
       std::erase_if(pool, [&](const Candidate& c) { return !(c.alone.worst + 0.0001f >= start.worst && c.alone.total + 0.0001f >= start.total); });
@@ -1920,25 +1925,59 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       });
       auto now = start;
       unsigned next_revision = revision;
+      // Add the candidates up in order. The lanes look ahead: the next ones are tried on the same state, the first that
+      // gains is kept on every lane, and the ones after it are tried again behind it.
+      enum class Outcome : uint8_t { blocked, refused, kept };
+      const size_t lanes = trials.lanes();
       for (unsigned pass = 0; pass < passes; ++pass) {
         const auto before = picked.size();
-        std::erase_if(pool, [&](const Candidate& candidate) {
-          const auto at = session.mark();
-          ++stats.journaled;
-          if (!session.apply(*candidate.lead, candidate.others, next_revision)) {
-            session.undo(at);
-            return true;  // an earlier pick took its window
+        std::vector<Candidate> again;
+        size_t ahead = lanes;
+        for (size_t next = 0; next < pool.size();) {
+          const auto count = std::min(ahead, pool.size() - next);
+          std::vector<Outcome> outcome(count, Outcome::blocked);  // an earlier pick took its window
+          std::vector<Trial_session::Result> results(count);
+          trials.each(count, [&](Trial_session& session, size_t i) {
+            const auto& candidate = pool[next + i];
+            const auto at = session.mark();
+            if (session.apply(*candidate.lead, candidate.others, next_revision)) {
+              results[i] = session.result();
+              outcome[i] = gains(results[i], now) && session.protects(results[i]) ? Outcome::kept : Outcome::refused;
+            }
+            if (lanes > 1 || outcome[i] != Outcome::kept) {
+              session.undo(at);
+            }
+          });
+          size_t used = 0;
+          while (used < count && outcome[used] != Outcome::kept) {
+            if (outcome[used] == Outcome::refused) {
+              again.push_back(pool[next + used]);
+            }
+            ++used;
           }
-          const auto next = session.result();
-          if (!gains(next, now) || !session.protects(next)) {
-            session.undo(at);
-            return false;
+          ahead = std::min(2 * ahead, 8 * lanes);
+          if (used < count) {
+            const auto& candidate = pool[next + used];
+            if (lanes > 1) {
+              trials.all([&](Trial_session& session) {
+                (void)session.mark();
+                if (!session.apply(*candidate.lead, candidate.others, next_revision)) {
+                  throw std::runtime_error("backward trial is not repeatable");
+                }
+              });
+            }
+            now = results[used++];
+            picked.emplace_back(candidate, now);
+            next_revision += 1 + static_cast<unsigned>(candidate.others.size());
+            ahead = lanes;
           }
-          now = next;
-          picked.emplace_back(candidate, next);
-          next_revision += 1 + static_cast<unsigned>(candidate.others.size());
-          return true;
-        });
+          if (lanes == 1) {
+            ahead = 1;
+          }
+          stats.journaled += static_cast<unsigned>(used);
+          next += used;
+        }
+        pool = std::move(again);
         if (picked.size() == before) {
           break;
         }

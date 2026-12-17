@@ -620,6 +620,104 @@ struct Cover_recipe {
   unsigned round = 0;   // cones: which selection of failing regions this is
   std::string seed_cache{};  // the region cache of the round this one extends: its own starts as a copy
 };
+// Which covers lost the last complete search of this design. A small edit rarely changes the winner, so the next run maps
+// and times the winner alone, and searches again when that one no longer reaches the result the search recorded.
+class Cover_memo {
+  std::string path, identity;
+  std::set<std::string> lost;
+  double worst = 0, total = 0;
+  uint64_t edited = 0;  // regions remapped since the search
+  bool active = false;
+  static constexpr uint64_t kEditedShare = 10;  // search again once this fraction (1/N) of the regions changed
+  static constexpr double kNoise = 0.01;        // of the recorded slack, as between two covers
+
+  void store() const {
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    writer.StartObject();
+    writer.Key("key");
+    writer.String(identity.c_str());
+    writer.Key("wns_ps");
+    writer.Double(worst);
+    writer.Key("tns_ps");
+    writer.Double(total);
+    writer.Key("edited");
+    writer.Uint64(edited);
+    writer.Key("lost");
+    writer.StartArray();
+    for (const auto& name : lost) {
+      writer.String(name.c_str());
+    }
+    writer.EndArray();
+    writer.EndObject();
+    if (auto error = livehd::file_utils::write_file_atomic(path, buffer.GetString())) {
+      livehd::diag::warn("synth", "cover-replay", "io").msg("could not store {}", path).emit();
+    }
+  }
+
+public:
+  // An empty file name keeps no record. qor: the mapping report of the baseline, which counts the regions it remapped.
+  Cover_memo(std::string file, std::string key, const std::string& qor) : path(std::move(file)), identity(std::move(key)) {
+    if (path.empty()) {
+      return;
+    }
+    const auto text = livehd::file_utils::read_file(path);
+    const auto report = livehd::file_utils::read_file(qor);
+    if (!text || !report) {
+      return;
+    }
+    rapidjson::Document doc, map;
+    doc.Parse<rapidjson::kParseFullPrecisionFlag>(text->c_str());
+    map.Parse(report->c_str());
+    const auto is = [&](const char* name, auto test) { return doc.HasMember(name) && test(doc[name]); };
+    const auto number = [](const rapidjson::Value& v) { return v.IsNumber(); };
+    const auto string = [](const rapidjson::Value& v) { return v.IsString(); };
+    if (!doc.IsObject() || !is("key", string) || identity != doc["key"].GetString() || !is("wns_ps", number) || !is("tns_ps", number)
+        || !is("edited", [](const auto& v) { return v.IsUint64(); }) || !is("lost", [](const auto& v) { return v.IsArray(); }) || !map.IsObject()
+        || !map.HasMember("incremental") || !map["incremental"].IsObject()) {
+      return;
+    }
+    const auto& cache = map["incremental"];
+    if (!cache.HasMember("hits") || !cache["hits"].IsUint64() || !cache.HasMember("misses") || !cache["misses"].IsUint64()) {
+      return;
+    }
+    const auto misses = cache["misses"].GetUint64();
+    edited = doc["edited"].GetUint64() + misses;
+    if (edited * kEditedShare > cache["hits"].GetUint64() + misses) {
+      return;
+    }
+    for (const auto& name : doc["lost"].GetArray()) {
+      if (name.IsString()) {
+        lost.emplace(name.GetString());
+      }
+    }
+    worst = doc["wns_ps"].GetDouble();
+    total = doc["tns_ps"].GetDouble();
+    active = true;
+  }
+  bool skips(const std::string& name) const { return active && lost.contains(name); }
+  // The best cover so far still reaches what the search recorded.
+  bool holds(double wns, double tns) const { return active && wns >= std::min(worst, 0.) * (1 + kNoise) && tns >= std::min(total, 0.) * (1 + kNoise); }
+  void search() { active = false; }
+  void finish(double wns, double tns, std::set<std::string> losers) {
+    if (path.empty()) {
+      return;
+    }
+    if (!active) {  // a replay keeps the scores of its search: small losses must not add up unseen
+      lost = std::move(losers);
+      worst = wns;
+      total = tns;
+      edited = 0;
+    }
+    store();
+  }
+  void forget() const {
+    if (!path.empty()) {
+      std::error_code ec;
+      fs::remove(path, ec);
+    }
+  }
+};
 // Time complete plans. Each block starts small, or at its last winning
 // recipe, then only a path with negative slack requests a faster circuit.
 // The generic incumbent remains available if the estimate was optimistic.
@@ -659,7 +757,7 @@ public:
       return;
     }
     rapidjson::Document doc;
-    doc.Parse(text->c_str());
+    doc.Parse<rapidjson::kParseFullPrecisionFlag>(text->c_str());  // a budget is part of a block's cache key
     if (!doc.IsObject() || !doc.HasMember("key") || !doc["key"].IsString() || identity != doc["key"].GetString() || !doc.HasMember("blocks")
         || !doc["blocks"].IsArray()) {
       return;
@@ -4399,21 +4497,13 @@ uint64_t file_content_hash(const std::string& path) {
   return hashed ? hash : lh::woothash64(block.data(), 0, 1021);
 }
 
-std::string synth_fingerprint(const Options& opts, const Result& res, bool physical_history = false) {
-  if (res.run_id.empty() || (!physical_history && !opts.raw_args.empty()) || opts.workdir.empty()) {
-    return {};
-  }
-  // Display-only switches (`--stats`) must not make a finished run look new:
-  // re-showing the stats is exactly what a replay is for.
-  Options base = opts;
-  std::erase_if(base.sets, [](const auto& kv) { return kv.first == "lhd.stats"; });
-  std::string buf = compute_run_id(base);
-  buf += std::format("|mapper-defaults:{}:{}", kDefaultSynthMapper, kDefaultUsynTmap);
+// Everything the synthesis options bring in, by content, and the versions of the passes that read it.
+std::string option_identity(std::vector<std::pair<std::string, std::string>> sets) {
+  auto buf = std::format("|mapper-defaults:{}:{}", kDefaultSynthMapper, kDefaultUsynTmap);
   buf += std::format("|salts:{:x}:{:x}:{:x}:{:x}:{:x}", livehd::kCompileSrcSalt, kAbcMapperSalt, livehd::opentimer::kStaSrcSalt, kPhysicalSrcSalt,
                      livehd::domplace::timing::kStageTimingSalt);
   // Every file named by an option (liberty, sdc, ...) is an input whose CONTENT
   // matters; run_id only sees the option text.
-  std::vector<std::pair<std::string, std::string>> sets = opts.sets;
   std::ranges::sort(sets);
   for (const auto& [k, v] : sets) {
     if (spef_output_key(k)) {
@@ -4428,6 +4518,19 @@ std::string synth_fingerprint(const Options& opts, const Result& res, bool physi
       }
     }
   }
+  return buf;
+}
+
+std::string synth_fingerprint(const Options& opts, const Result& res, bool physical_history = false) {
+  if (res.run_id.empty() || (!physical_history && !opts.raw_args.empty()) || opts.workdir.empty()) {
+    return {};
+  }
+  // Display-only switches (`--stats`) must not make a finished run look new:
+  // re-showing the stats is exactly what a replay is for.
+  Options base = opts;
+  std::erase_if(base.sets, [](const auto& kv) { return kv.first == "lhd.stats"; });
+  std::string buf = compute_run_id(base);
+  buf += option_identity(opts.sets);
   return std::format("{:016x}", lh::woothash64(buf.data(), buf.size(), 1021));
 }
 }  // namespace
@@ -7397,13 +7500,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       Refinement initial;
       initial.worker = worker;
       if (bsyn && size_design && user_workdir && opts.incremental && !run_place && !depth_trial && !pack_pairs && with.contains("cache_dir")) {
-        // A cover's publication uses its own region cache. Ware plans share
-        // that directory, so distinguish their sizing decisions explicitly.
-        auto key = lhd::steps::hash_bytes(top);
-        if (with.contains("ware_plan")) {
-          key = lhd::steps::hash_bytes(with.at("ware_plan"), key);
-        }
-        initial.history = std::format("{}/sizing/{:016x}", with.at("cache_dir"), key);
+        // Each cover, and each round of one, has its own directory.
+        initial.history = std::format("{}/sizing/{:016x}", with.at("cache_dir"), lhd::steps::hash_bytes(top));
       }
       Generator_result winner;
       const auto choose = [&](auto& base, const auto& regions, const auto& retry) {
@@ -7723,13 +7821,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           constexpr size_t kNone = std::numeric_limits<size_t>::max();
           size_t best = 0, kept = kNone, deferred = kNone;
           // Each cover has its own region cache and sizing journal, and so does each round of one: both hold one entry per
-          // region, and rounds that shared them would undo each other on every run. Ware rounds share one and depend on
-          // the incumbent.
+          // region, and rounds that shared them would undo each other on every run.
           const bool own_cache = !labels.contains("cache_dir");
-          const auto cache_of = [&](const Cover_recipe& recipe) {
-            const std::string name = recipe.ware ? "ware" : recipe.name;
-            return own_cache ? root + "/cover_cache/" + name : labels.at("cache_dir") + "/cover_" + name;
-          };
+          const auto cache_of
+              = [&](const Cover_recipe& recipe) { return own_cache ? root + "/cover_cache/" + recipe.name : labels.at("cache_dir") + "/cover_" + recipe.name; };
           const double ware_budget = labels.contains("delay") ? livehd::synth::ware_delay_target(labels.at("delay")) : 0;
           Ware_search blocks(has_memory, user_workdir && opts.incremental ? root + "/ware_plan.json" : "",
                              std::format("{}|{}|{}|{}|{}", top, liberty, ware_budget, synth_set(opts, "lef", ""), synth_set(opts, "wire_rc", "auto")),
@@ -7801,7 +7896,46 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               ++job_units;
             }
           }
-          for (size_t i = 0; i < recipes.size() && (search ? search->can_try(ware_wires(recipes[i])) : tried[best].wns < 0); ++i) {
+          auto setting = top;
+          const std::map<std::string, std::string> ordered(labels.begin(), labels.end());  // labels iterates in a random order
+          for (const auto& [key, value] : ordered) {
+            if (key != "out" && key != "qor" && key != "cache_dir" && key != "threads" && key != "stats") {
+              setting += std::format("|{}={}", key, value);
+            }
+          }
+          auto sets = opts.sets;
+          std::erase_if(sets, [](const auto& kv) { return kv.first.starts_with("lhd."); });
+          std::ranges::sort(sets);
+          for (const auto& [key, value] : sets) {
+            setting += std::format("|{}={}", key, value);
+          }
+          setting += option_identity(std::move(sets));
+          Cover_memo memo(search && user_workdir && opts.incremental ? root + "/cover_choice.json" : "",
+                          std::format("{:016x}", lhd::steps::hash_bytes(setting)), qor_path);
+          std::set<std::string> losers;
+          std::vector<size_t> passed;  // covers that lost the recorded search
+          const auto pending = [&](size_t i) {
+            if (i >= recipes.size() && !passed.empty()) {
+              const bool holds = memo.holds(tried[best].wns, tried[best].tns);
+              if (opts.stats) {
+                std::print("synth[stats]: covers: {} lost the recorded search, {}\n", passed.size(), holds ? "skipped" : "tried again");
+              }
+              if (!holds) {
+                for (const auto index : passed) {
+                  auto again = recipes[index];
+                  recipes.push_back(std::move(again));
+                }
+                memo.search();
+              }
+              passed.clear();
+            }
+            return i < recipes.size() && (search ? search->can_try(ware_wires(recipes[i])) : tried[best].wns < 0);
+          };
+          for (size_t i = 0; pending(i); ++i) {
+            if (memo.skips(recipes[i].name)) {
+              passed.push_back(i);
+              continue;
+            }
             if ((!flat_cover && is_flat(recipes[i])) || (met && !recipes[i].ware)
                 || (recipes[i].cones && !recipes[i].ware && recipes[i].round == 0 && best != 0)) {
               continue;
@@ -7830,7 +7964,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (width > 1 && !memory_pressure && ready.empty() && !recipes[i].ware) {
               std::vector<size_t> batch;
               for (size_t j = i; j < recipes.size() && !recipes[j].ware; ++j) {
-                if (!flat_cover && is_flat(recipes[j])) {
+                if (memo.skips(recipes[j].name) || (!flat_cover && is_flat(recipes[j]))) {
                   continue;
                 }
                 if (!search->can_try(Wires::scaled, batch.size())) {
@@ -7884,6 +8018,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
             auto candidate = ready.contains(i) ? std::move(ready.extract(i).mapped()) : prepare(i, false);
+            losers.insert(recipes[i].name);
             if (!candidate) {
               continue;
             }
@@ -7928,12 +8063,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (priced && recipes[i].ware && better) {
               blocks.save(priced->blocks);
             }
-            if (priced && recipes[i].ware && ware_rounds < kWareRounds) {
+            if (priced && recipes[i].ware && ware_rounds < kWareRounds && !(better && memo.holds(priced->wns, priced->tns))) {
               if (auto plan = blocks.next(priced->blocks)) {
                 more_ware = true;
                 auto with_plan = ware_base;
                 with_plan.emplace_back("ware_plan", std::move(*plan));
-                recipes.push_back({std::format("ware{}", ++ware_rounds), std::move(with_plan), true, ware_cones});
+                recipes.push_back({std::format("ware{}", ++ware_rounds), std::move(with_plan), true, ware_cones, 0, cache_of(recipes[i])});
               }
             }
             const bool same_search = (recipes[i].ware && (more_ware || (kept != kNone && recipes[kept].ware))) || recipes[i].round != 0;
@@ -7945,6 +8080,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
             if (better) {
+              losers.erase(recipes[i].name);
               best = tried.size() - 1;
               kept = i;
               if (retain_cover) {
@@ -7973,6 +8109,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               tried.push_back({recipes[kept].name + "+repair", repaired->worst, repaired->total, repaired->area});
             }
             pending_repair.reset();
+          }
+          if (kept != kNone && recipes[kept].ware) {
+            // Whichever round won, the next run starts from its plan under this name: give it the round's regions and sizes.
+            losers.erase("ware");
+            auto first = recipes[kept];
+            first.name = "ware";
+            if (!own_cache && recipes[kept].name != first.name) {
+              std::error_code move_ec;
+              fs::remove_all(cache_of(first), move_ec);
+              fs::rename(cache_of(recipes[kept]), cache_of(first), move_ec);
+              if (!move_ec) {
+                recipes[kept].name = first.name;
+              }
+            }
+          }
+          if (kept != kNone && kept == deferred) {
+            memo.forget();  // the repair needs the covers that lost
+          } else {
+            memo.finish(tried[best].wns, tried[best].tns, std::move(losers));
           }
           std::string report;
           for (const auto& cover : tried) {

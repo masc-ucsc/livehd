@@ -1,6 +1,10 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <functional>
+#include <memory>
+#include <mutex>
+
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "backedit.hpp"
@@ -22,7 +26,12 @@ public:
   };
   // `current` and `seed` supply the endpoint floors accept() will use.
   Trial_session(Timer& timer, const Score& seed, const Score& current);
+  // The same session on a copy of the netlist of `from` and an engine over it. No session that shares the graph may
+  // read it without `graph`.
+  Trial_session(const Trial_session& from, const fast::Netlist& netlist, fast::Engine& engine, std::mutex& graph);
   ~Trial_session();
+  // From here on other sessions read the graph too.
+  void share(std::mutex& graph) { graph_ = &graph; }
   Trial_session(const Trial_session&) = delete;
   Trial_session& operator=(const Trial_session&) = delete;
 
@@ -55,6 +64,7 @@ private:
   uint32_t find(const std::string& module, std::string_view name, uint32_t context);
   const std::vector<uint32_t>* named(const std::string& module, std::string_view name);
   bool removed(uint32_t cell) const { return gone_set_.contains(cell); }
+  void begin();
 
   Timer& timer_;
   const fast::Bound_graph& b_;
@@ -72,5 +82,32 @@ private:
   std::vector<Saved> saved_;
   double area_ = 0;  // standard cells
   size_t start_ = 0;
+  std::mutex* graph_ = nullptr;
+};
+
+// The same trials on several threads. Every lane holds the state of the session it was made from: a trial undoes
+// itself, and the caller repeats a kept edit on all lanes. The result of a trial depends on neither the lane nor the
+// trials before it.
+class Trial_pool {
+public:
+  // At most `threads` lanes. One whose timing is not exactly that of the timer is dropped.
+  Trial_pool(Timer& timer, const Score& seed, const Score& current, size_t threads);
+  Trial_pool(const Trial_pool&) = delete;
+  Trial_pool& operator=(const Trial_pool&) = delete;
+  [[nodiscard]] size_t lanes() const { return lanes_.size(); }
+  Trial_session& front() { return *lanes_.front().session; }
+  // work(session, i) for every i < count, each on one lane.
+  void each(size_t count, const std::function<void(Trial_session&, size_t)>& work);
+  // work(session) on every lane.
+  void all(const std::function<void(Trial_session&)>& work);
+
+private:
+  struct Lane {
+    std::unique_ptr<fast::Netlist> netlist;  // null: the timer's
+    std::unique_ptr<fast::Engine> engine;
+    std::unique_ptr<Trial_session> session;
+  };
+  std::mutex graph_;
+  std::vector<Lane> lanes_;
 };
 }  // namespace livehd::bsyn

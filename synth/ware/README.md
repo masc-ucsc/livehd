@@ -97,7 +97,7 @@ The ABC adapter does not dispatch these generators.
   uses the existing area search and its workdir history.
 * **pass.usyn.ware_plan** sets recipes by hand, as `key=recipe,...`, with recipes
   `auto`, `smallest`, `fastest`, `logic` and the adder recipes below. The key is
-  an instance name such as `_g_mult_0`, `@module` for an operation that is a
+  an instance name such as `_g_mult_5d1c03aa_0`, `@module` for an operation that is a
   whole module, `memory` for all register files, or `*` for the rest.
   `auto@200` prices an individual block against a 200 ps budget.
   `*=carry4` measures one recipe everywhere.
@@ -115,8 +115,9 @@ A generated cell is named `_g_<role>_r<row>_c<column>_<serial>`, for example
 `_g_csa_r3_c17_42`. Roles are `pp` (partial product), `csa` (compression),
 `cpa` (carry chain), `cla` (lookahead), `dec` (decoder), `hold` (storage
 feedback) and `rd<port>` (read path). An operation inside a larger module is an
-instance `_g_add_<n>` or `_g_mult_<n>`, so the path of a cell names its block.
-Operations keep their number under every plan. Storage bits keep
+instance `_g_add_<module>_<n>` or `_g_mult_<module>_<n>`, where `<module>` is a
+hash of the name of the module, so the path of a cell names its block.
+Operations keep their name under every plan and when other modules change. Storage bits keep
 `_mem[row][bit]`, which equivalence checking pairs by name. Names survive
 Verilog and DEF, where attributes do not. [identity.hpp](identity.hpp) writes
 and parses them. The cover search uses them to find the slack of each block.

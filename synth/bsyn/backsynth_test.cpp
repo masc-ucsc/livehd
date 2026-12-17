@@ -1356,6 +1356,34 @@ TEST(Backsynth, InPlaceTrialsMatchAFullBinding) {
     session.undo(at);
     same(session.result(), full(std::span(edits).first(1)));
   }
+  // Every lane of a pool answers as one session does, whatever it timed before.
+  const auto run = [&](size_t threads) {
+    Trial_pool pool(timer, timer.initial, timer.initial, threads);
+    EXPECT_EQ(pool.lanes(), threads);
+    std::vector<std::array<float, 2>> out(24);
+    const auto time = [&](unsigned revision) {
+      pool.each(out.size(), [&](Trial_session& session, size_t i) {
+        const auto at = session.mark();
+        out[i] = {-1, -1};
+        if (session.apply(edits[i % 2], {}, revision)) {
+          out[i] = {session.result().worst, session.result().total};
+        }
+        session.undo(at);
+      });
+      return out;
+    };
+    auto all = time(0);
+    pool.all([&](Trial_session& session) {
+      session.mark();
+      EXPECT_TRUE(session.apply(edits[0], {}, 0));
+      same(session.result(), full(std::span(edits).first(1)));
+    });
+    const auto after = time(1);
+    EXPECT_EQ(after[0][0], -1) << "the kept edit took this window";
+    all.insert(all.end(), after.begin(), after.end());
+    return all;
+  };
+  EXPECT_EQ(run(1), run(3));
   ASSERT_EQ(timer.timing.bound().netlist->pins(), before.size());
   for (uint32_t pin = 0; pin < before.size(); ++pin) {
     EXPECT_EQ(engine.slack(pin), before[pin]);

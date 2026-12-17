@@ -95,3 +95,26 @@ rtl.write_text(rtl.read_text().replace("s0 <= sum;", "s0 <= sum ^ 5'h15;"))
 _, log, _, work = search("auto", 50)
 assert '"code":"ware-replay"' in log, log[-1000:]
 prove("lhd/lhd", root, lib, rtl, work)
+
+# A plan names blocks by module: one more operation in a module must not rename those of another.
+blocks = []
+for extra in ("", "^(b+{a[7:0], a[15:8]})"):
+    rtl = mix / "named.v"
+    rtl.write_text(f"""module a(input [15:0] a, b, output [15:0] y); assign y = (a+b){extra}; endmodule
+    module z(input [15:0] a, b, output [15:0] y); assign y = (a+b)^(b+{{a[3:0], a[15:4]}}); endmodule
+    module m(input clk, input [15:0] a, b, output reg [15:0] y, w);
+      wire [15:0] p, q; a u1(a, b, p); z u2(b, a, q);
+      always @(posedge clk) begin y <= p; w <= q; end
+    endmodule
+    """)
+    work = mix / f"named{len(extra)}"
+    run(["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", work, "--set", f"synth.liberty={lib}", "--set", "synth.mapper=bsyn",
+         "--set", f"synth.sdc={mix}/50.sdc", "--set", "synth.ware.direct=smallest", "--emit", f"verilog:{work}.v"])
+    names = {}
+    for module, number in re.findall(r"\b_g_add_([0-9a-f]{8})_(\d+)\b", work.with_suffix(".v").read_text()):
+        names.setdefault(module, set()).add(number)
+    blocks.append(names)
+before, after = blocks
+assert sum(map(len, after.values())) > sum(map(len, before.values())), blocks
+same = [module for module in after if before.get(module) == after[module]]
+assert len(same) == 1 and len(after[same[0]]) == 2, blocks

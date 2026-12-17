@@ -80,6 +80,26 @@ for _ in range(2):
 assert warm["misses"] == 0 and covers[0] == covers[1], covers
 sdc.write_text(original)
 
+# A cover that lost is not mapped again while the winner still reaches the recorded result. The record is the design's
+# and the constraints': other ones search again, and so does a winner that got worse.
+tried = lambda log: re.search(r"covers: (\d+) mapped and sized, (\S+) kept", log).groups()
+memo = root / "loser-auto/synth/cover_choice.json"
+loser = design("loser", "a+b")
+log, _, net = synth(loser, "auto", "synth.ware.direct=auto")
+first = tried(log)
+lost = json.loads(memo.read_text())["lost"]
+assert lost and "lost the recorded search" not in log, (lost, log)
+log, warm, again = synth(loser, "auto", "synth.ware.direct=auto")
+assert warm["misses"] == 0 and net == again, log
+assert f"covers: {len(lost)} lost the recorded search, skipped" in log or "ware" in lost, log
+assert int(tried(log)[0]) < int(first[0]) and tried(log)[1] == first[1], (first, log)
+record = json.loads(memo.read_text())
+record["wns_ps"] *= 0.5
+memo.write_text(json.dumps(record))
+log, _, again = synth(loser, "auto", "synth.ware.direct=auto")
+assert "lost the recorded search, tried again" in log and net == again, log
+assert json.loads(memo.read_text())["lost"] == lost, memo.read_text()
+
 log, _, _ = synth(add, "full")
 assert "critical cones:" not in log and "backward cover reverse" in log
 log, _, _ = synth(add, "auto", "synth.adder=rca")
