@@ -619,20 +619,33 @@ struct Builder {
               extend(tech, bind_gate(tech, ~(a & (b | c)), 3), ~((a | d) & (b | c)), 3, 0)};
     }
     // Where [low, high) divides: prefixes of every length then share their low parts.
-    std::string_view topology{};
+    enum class Topology { balanced, brent, han_carlson, ladner_fischer, kogge_stone };
+    static Topology topology_of(std::string_view recipe) {
+      if (recipe == "brent") {
+        return Topology::brent;
+      }
+      if (recipe == "han_carlson") {
+        return Topology::han_carlson;
+      }
+      if (recipe == "ladner_fischer") {
+        return Topology::ladner_fischer;
+      }
+      return recipe == "kogge_stone" ? Topology::kogge_stone : Topology::balanced;
+    }
+    Topology topology = Topology::balanced;
     bool inverted_inputs = false;
     size_t middle(size_t low, size_t high) const {
       const auto length = high - low;
       // Dense overlapping prefixes split off a power-of-two upper span.
       // Sparse trees first finish the odd carry locally. Brent-Kung
       // distributes the completed power-of-two subtrees in the down sweep.
-      if (topology == "brent" && !low && !std::has_single_bit(high)) {
+      if (topology == Topology::brent && !low && !std::has_single_bit(high)) {
         return high - (high & -high);
       }
-      if ((topology == "han_carlson" || topology == "ladner_fischer") && !low && (high & 1)) {
+      if ((topology == Topology::han_carlson || topology == Topology::ladner_fischer) && !low && (high & 1)) {
         return high - 1;
       }
-      if (topology == "kogge_stone" || topology == "han_carlson") {
+      if (topology == Topology::kogge_stone || topology == Topology::han_carlson) {
         return high - std::bit_floor(length - 1);
       }
       return low + std::bit_floor(length - 1);
@@ -725,6 +738,7 @@ struct Builder {
       return false;
     }
     Lookahead look{*this, Lookahead::bind(tech), {}};
+    look.topology = Lookahead::topology_of(recipe);
     const unsigned group = look.gates.complete() ? Plan::group(recipe) : 0;
     const auto xor2 = bind_gate(tech, kVar[0] ^ kVar[1], 2);
     const auto xnor2 = bind_gate(tech, ~(kVar[0] ^ kVar[1]), 2);
@@ -875,7 +889,6 @@ struct Builder {
         }
         return bit(in->name, std::min(i, in->bits - 1));
       };
-      look.topology = recipe;
       if (parallel) {
         // One inverting input load per bit. Dual AND/OR leaves use
         // negative operands directly and the two parity inversions cancel.
@@ -896,7 +909,8 @@ struct Builder {
         return true;
       }
       const int boundary = group ? ((count - 1) / group) * group : 0;
-      const bool skip = recipe == "cska" || recipe == "cska_variable";
+      const bool variable_skip = recipe == "cska_variable";
+      const bool skip = recipe == "cska" || variable_skip;
       const bool dual = recipe == "csla";
       // x +/- an unsigned bit starts with that bit as the carry/borrow.
       // Upper columns propagate through x for addition and through ~x for
@@ -969,7 +983,7 @@ struct Builder {
         // Later groups either bypass a propagate run or compute both cases.
         if ((skip || dual) && i == end) {
           begin = i;
-          const auto length = recipe == "cska_variable" ? std::min(8, 2 + std::min(i, count - i) / 3) : 4;
+          const auto length = variable_skip ? std::min(8, 2 + std::min(i, count - i) / 3) : 4;
           end = std::min(count, i + length);
           incoming = {carry, {}};
           skip_all = {};
@@ -1070,7 +1084,6 @@ struct Builder {
       const int width = std::min(out.bits, a.bits + b.bits);
       std::vector<std::vector<Term>> columns(width);
       qor.ware_selected = half.cell ? "paired-product" : "gate-product";
-      look.topology = recipe;
       role = "pp";
       const auto negative = bind_gate(tech, ~and2, 2);
       std::vector<Pin> rhs;
@@ -1941,7 +1954,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   }
   synth::Region_qor q;
   q.module = rb.module_name;
-  q.cache = "generated";
+  q.direct_ware = true;
   q.color = rb.color;
   q.input_nodes = rb.nodes.size();
   q.ware_trials = choices.size();

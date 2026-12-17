@@ -179,6 +179,24 @@ struct Placed {
 };
 }  // namespace
 
+TEST(PhysicalRecord, MorePinsOnPlacedCellsDoNotRepeatHierarchyLookups) {
+  Placed placed;
+  Physical_record record;
+  record.mapped("top__c1", "00ab", {6, 9});
+  size_t lookups = 0;
+  const auto owner = placed.sample.region_of;
+  placed.sample.region_of = [&](std::string_view name) {
+    ++lookups;
+    return owner(name);
+  };
+  ASSERT_EQ(record.measure(placed.sample).ports, 2u);
+  const auto baseline = lookups;
+  lookups = 0;
+  placed.net("select", {"u0.g1_DFF:EN", "u1.g1_DFF:EN"}, 10);
+  EXPECT_EQ(record.measure(placed.sample).ports, 2u);
+  EXPECT_EQ(lookups, baseline);
+}
+
 TEST(PhysicalRecord, PairedOutputsKeepSeparateDeadlinesWithoutACutCover) {
   Placed placed;
   Physical_record record;

@@ -153,7 +153,8 @@ struct Region_qor {
   double ms = 0.0;                 // wall ms this region spent in map_region
   uint64_t peak_rss_kb = 0;        // whole-process high-water after this color; 0 = unavailable/cache hit
   uint64_t color_peak_rss_kb = 0;  // per-color peak growth over its entry RSS baseline
-  const char* cache = "";          // "" (no cache) | hit | miss | generated (direct ware, no lookup)
+  const char* cache = "";          // "" (no cache) | hit | miss
+  bool direct_ware = false;        // generated directly, without a mapped-cache lookup
   bool resynth = true;             // this invocation rebuilt the region (false = incremental cache hit)
   // Partition-boundary refinement (abc_boundary.cpp): how many of this region's
   // port bits cross to another region or a primary IO, how many cells the

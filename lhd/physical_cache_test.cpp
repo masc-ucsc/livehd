@@ -44,6 +44,20 @@ protected:
   }
 };
 
+TEST_F(PhysicalCache, RestoresMeasuredCoverOnlyOnAValidatedHit) {
+  const auto record = root / "mapper/physical_record.json";
+  write(record, "measured");
+  cache().publish(root / "net", root / "place", {}, record);
+  write(record, "remapped");
+  ASSERT_FALSE(cache("changed").restore(root / "restored/net", root / "restored/place", {}, record));
+  std::string value;
+  std::ifstream(record) >> value;
+  EXPECT_EQ(value, "remapped");
+  ASSERT_TRUE(cache().restore(root / "restored/net", root / "restored/place", {}, record));
+  std::ifstream(record) >> value;
+  EXPECT_EQ(value, "measured");
+}
+
 TEST_F(PhysicalCache, RouteReportsBelongToTheRestoredGeneration) {
   for (const auto* file : {"routed.def", "feedback.tsv", "findings.tsv", "stats.json"}) {
     write(fs::path("route") / file, "routed");

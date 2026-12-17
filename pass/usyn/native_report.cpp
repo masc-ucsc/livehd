@@ -597,10 +597,10 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
   uint64_t hits = 0, misses = 0, generated = 0;
   double hit_ms = 0, miss_ms = 0;
   for (const auto& row : design.regions) {
-    if (std::string_view(row.cache) == "generated") {
+    if (row.direct_ware) {
       // Direct ware builds a body without looking up a mapped region.
       ++generated;
-    } else if (std::string_view(row.cache) == "hit") {
+    } else if (!row.resynth) {
       ++hits;
       hit_ms += row.ms;
     } else if (design.cache_enabled) {
@@ -658,7 +658,7 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
     w.Key("module");
     text(w, row.module);
     w.Key("cache");
-    text(w, design.cache_enabled ? row.cache : "disabled");
+    text(w, !design.cache_enabled ? "disabled" : row.direct_ware ? "generated" : row.cache);
     number(w, "gates", row.gates);
     w.Key("budget");
     w.Double(row.budget);

@@ -150,7 +150,7 @@ std::string physical_design_digest(const fs::path& compiled) {
 Physical_cache::Physical_cache(fs::path directory, fs::path compiled, std::string descriptor, std::vector<std::string> dependencies)
     : directory_(std::move(directory)), compiled_(std::move(compiled)), descriptor_(std::move(descriptor)), dependencies_(std::move(dependencies)) {}
 
-bool Physical_cache::restore(const fs::path& net, const fs::path& place, const fs::path& route) {
+bool Physical_cache::restore(const fs::path& net, const fs::path& place, const fs::path& route, const fs::path& record) {
   reason_ = "no completed generation";
   try {
     std::ifstream input(directory_ / "manifest.json");
@@ -200,6 +200,15 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place, const f
       }
       copy_tree(artifacts / "route", route);
     }
+    if (!record.empty() && manifest["artifacts"].HasMember("physical_record.json")
+        && (!fs::is_regular_file(record) || physical_file_digest(record) != manifest["artifacts"]["physical_record.json"].GetString())) {
+      fs::create_directories(record.parent_path());
+      const auto bytes = livehd::file_utils::read_file((artifacts / "physical_record.json").string());
+      if (!bytes || livehd::file_utils::write_file_atomic(record.string(), *bytes)) {
+        reason_ = "cannot restore physical record";
+        return false;
+      }
+    }
     reason_ = "completed repaired state restored";
     return true;
   } catch (const std::exception& error) {
@@ -246,7 +255,7 @@ fs::path Physical_cache::placement_hint(fs::path* clock_report) const {
   }
 }
 
-void Physical_cache::publish(const fs::path& net, const fs::path& place, const fs::path& route) {
+void Physical_cache::publish(const fs::path& net, const fs::path& place, const fs::path& route, const fs::path& record) {
   if (directory_.has_parent_path()) {
     fs::create_directories(directory_.parent_path());
   }
@@ -264,6 +273,9 @@ void Physical_cache::publish(const fs::path& net, const fs::path& place, const f
   const auto& pending = staging.path;
   fs::create_directories(pending / "artifacts/place");
   copy_tree(net, pending / "artifacts/net");
+  if (!record.empty()) {
+    fs::copy_file(record, pending / "artifacts/physical_record.json");
+  }
   if (!route.empty()) {
     fs::create_directories(pending / "artifacts/route");
     for (const auto* file : {"routed.def", "feedback.tsv", "findings.tsv", "stats.json"}) {

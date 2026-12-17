@@ -478,8 +478,10 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     if (qor[r].resynth) {
       peak_rss_kb = std::max(peak_rss_kb, qor[r].peak_rss_kb);
       color_peak_rss_kb = std::max(color_peak_rss_kb, qor[r].color_peak_rss_kb);
+      miss_ms += qor[r].ms;
+    } else {
+      hit_ms += qor[r].ms;
     }
-    (std::string_view{qor[r].cache} == "hit" ? hit_ms : miss_ms) += qor[r].ms;
     if (qor[r].delay >= 0 && (worst < 0 || qor[r].delay > qor[static_cast<size_t>(worst)].delay)) {
       worst = static_cast<int>(r);
     }

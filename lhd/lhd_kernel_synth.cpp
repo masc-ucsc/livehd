@@ -682,7 +682,9 @@ public:
     if (!cache.HasMember("hits") || !cache["hits"].IsUint64() || !cache.HasMember("misses") || !cache["misses"].IsUint64()) {
       return;
     }
-    const auto misses = cache["misses"].GetUint64();
+    // Direct generators bypass the cache but still rebuild their regions.
+    const auto generated = cache.HasMember("generated") && cache["generated"].IsUint64() ? cache["generated"].GetUint64() : 0;
+    const auto misses = cache["misses"].GetUint64() + generated;
     edited = doc["edited"].GetUint64() + misses;
     if (edited * kEditedShare > cache["hits"].GetUint64() + misses) {
       return;
@@ -6551,6 +6553,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
 
   std::unique_ptr<Physical_cache> physical_cache;
+  fs::path measured_record;
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
   // A completed physical replay retains only the last tree, without intermediate guides or coupling nodes.
   if (!planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session && !physical_rcx && !rcx_timing) {
@@ -9347,7 +9350,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (physical_cache && !learn_realization && place_options.chunk_manifest.empty() && !steps_resume && !steps_rerun) {
       Phase_timer phase(res, "physical_cache.lookup");
       const auto restored_net = root + "/repaired_net";
-      restored = physical_cache->restore(restored_net, root + "/place", route_dir);
+      const auto record_path = native_tmap ? livehd::synth::Physical_record::path((fs::path(opts.workdir) / mapper->cache_dir).string()) : std::string{};
+      restored = physical_cache->restore(restored_net, root + "/place", route_dir, record_path);
       if (restored) {
         physical_clock_ready = build_pcrs_clock && fs::is_regular_file(clock_sdc_path);
         for (const auto* suffix : {"/place/macro/metadata.json", "/place/metadata.json"}) {
@@ -14533,10 +14537,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           auto record = livehd::synth::Physical_record::load(directory);
           if (!record.regions.empty()) {
             livehd::synth::Physical_sample sample;
+            absl::flat_hash_map<const hhds::Graph*, std::string_view> modules;
             size_t declared = 0;  // port bits the measured regions declare
             for (const auto& graph : mapped_top->definitions().graphs()) {
-              const auto module = std::string(graph->get_name());
-              const auto entry = record.regions.find(module);
+              const auto entry = record.regions.find(graph->get_name());
               if (entry == record.regions.end()) {
                 continue;
               }
@@ -14544,9 +14548,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (!generated && !graph->get_input_node().attr(livehd::attrs::synth_region).has()) {
                 continue;
               }
-              sample.ports[module] = livehd::synth::region_ports(*graph);
+              const auto& module = entry->first;
+              modules.emplace(graph.get(), module);
+              auto& ports = sample.ports[module];
+              ports = livehd::synth::region_ports(*graph);
               if (generated) {
-                livehd::diag::info("pass.tmap", "ware-record", "progress").msg("{} has {} boundary pins", module, sample.ports[module].size()).emit();
+                livehd::diag::info("pass.tmap", "ware-record", "progress").msg("{} has {} boundary pins", module, ports.size()).emit();
               }
               for (const auto* decls : {&graph->get_io()->get_input_pin_decls(), &graph->get_io()->get_output_pin_decls()}) {
                 for (const auto& decl : *decls) {
@@ -14563,8 +14570,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 placed_names.insert(node.get_name());
               }
             }
+            // Resolve each cell type once, even when a definition occurs many times.
+            absl::flat_hash_map<const hhds::GraphIO*, hhds::Instance_action> actions;
             auto leaf_cells = [&](const hhds::Instance_site& site) {
-              return timing_tech.macros.contains(std::string(site.target_io().get_name())) ? hhds::Instance_action::opaque : hhds::Instance_action::descend;
+              const auto& io = site.target_io();
+              const auto [it, fresh] = actions.try_emplace(&io, hhds::Instance_action::descend);
+              if (fresh && timing_tech.macros.contains(std::string(io.get_name()))) {
+                it->second = hhds::Instance_action::opaque;
+              }
+              return it->second;
             };
             const auto hierarchy = mapped_top->grouped_hierarchy(hhds::Hierarchy_policy{leaf_cells});
             auto* const library = mapped_top->get_io()->get_library();
@@ -14584,14 +14598,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             size_t state_cells = 0;  // registers in the bodies of the measured regions, per occurrence
             absl::flat_hash_map<std::string, Region_cell> owner;
-            absl::flat_hash_set<std::string_view> reported;
+            absl::flat_hash_map<const hhds::GraphIO*, bool> is_state;
+            const bool trace_ware = livehd::diag::enabled("pass.tmap", "ware-record");
+            absl::flat_hash_set<const hhds::Graph*> reported;
             for (const auto& occurrence : hierarchy.nodes()) {
               const auto node = occurrence.base_node();
-              if (!node.get_subnode_io() || node.get_name().empty()) {
+              const auto io = node.get_subnode_io();
+              if (!io || node.get_name().empty()) {
                 continue;
               }
-              const auto module = sample.ports.find(node.get_graph()->get_name());
-              if (module == sample.ports.end()) {
+              const auto module = modules.find(node.get_graph());
+              if (module == modules.end()) {
                 continue;
               }
               auto steps = occurrence.path().steps();
@@ -14604,18 +14621,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
               auto region_path = name;
               name += node.get_name();
-              if (!placed_names.contains(name)) {
+              bool is_placed = placed_names.contains(name);
+              if (!is_placed) {
                 name = livehd::graph_util::logical_hier_name(name, true);
+                is_placed = placed_names.contains(name);
               }
-              const bool state = !cover_gates.empty() && !cover_gates.contains(node.get_subnode_io()->get_name());
+              const auto [kind, fresh] = is_state.try_emplace(io.get(), false);
+              if (fresh) {
+                kind->second = !cover_gates.empty() && !cover_gates.contains(io->get_name());
+              }
+              const bool state = kind->second;
               state_cells += state ? 1 : 0;
-              if (livehd::diag::enabled("pass.tmap", "ware-record") && node.attr(livehd::attrs::ware_slot).has() && reported.insert(module->first).second) {
-                livehd::diag::info("pass.tmap", "ware-record", "progress")
-                    .msg("{} sample {} placed={}", module->first, name, placed_names.contains(name))
-                    .emit();
+              if (trace_ware && node.attr(livehd::attrs::ware_slot).has() && reported.insert(module->first).second) {
+                livehd::diag::info("pass.tmap", "ware-record", "progress").msg("{} sample {} placed={}", module->second, name, is_placed).emit();
               }
-              if (placed_names.contains(name)) {
-                owner.emplace(std::move(name), Region_cell{module->first, std::string(node.get_name()), std::move(region_path), state});
+              if (is_placed) {
+                owner.emplace(std::move(name), Region_cell{module->second, std::string(node.get_name()), std::move(region_path), state});
               }
             }
             const auto timed = evaluate(placed);
@@ -14633,6 +14654,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             };
             const auto measured = record.measure(sample);
             record.save(directory);
+            measured_record = livehd::synth::Physical_record::path(directory);
             res.recipe_steps.emplace_back(std::format("pass.tmap.record.regions={}.roots={}.ports={}", measured.regions, measured.roots, measured.ports));
             if (opts.stats) {
               std::print(
@@ -15449,7 +15471,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           fs::remove(route_dir / "si.json");
         }
       }
-      physical_cache->publish(net_dir, root + "/place", route_dir);
+      physical_cache->publish(net_dir, root + "/place", route_dir, measured_record);
     } catch (const std::exception& error) {
       livehd::diag::warn("synth", "physical-cache-save", "io").msg("cannot retain completed placement: {}", error.what()).emit();
     }

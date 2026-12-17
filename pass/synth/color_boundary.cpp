@@ -18,6 +18,7 @@ namespace gu = livehd::graph_util;
 
 namespace {
 constexpr int kMaxWidth = 1 << 20;
+constexpr hhds::Port_id kShiftAmount = 1;  // b on SHL and SRA
 
 int color_of(const hhds::Node_class& n) { return gu::has_color(n) ? gu::color_of(n) : 0; }
 
@@ -37,13 +38,14 @@ bool data_reader(const hhds::Pin_class& sink) {
   const auto n = sink.get_master_node();
   const auto op = gu::type_op_of(n);
   if (op == Ntype_op::Flop) {
-    return sink == gu::find_sink_pin(n, "din");
+    static const auto din = Ntype::get_sink_pid(Ntype_op::Flop, "din");
+    return sink.get_port_id() == din;
   }
   if (!data_cell(n)) {
     return false;
   }
   if (op == Ntype_op::SHL || op == Ntype_op::SRA) {
-    return sink != gu::find_sink_pin(n, "b");
+    return sink.get_port_id() != kShiftAmount;
   }
   return true;
 }
@@ -178,19 +180,20 @@ hhds::Pin_class copy_link(hhds::Graph& g, const hhds::Pin_class& link, const hhd
 }
 
 void localize_amounts(hhds::Graph& g, Color_boundary_stats& stats) {
-  std::vector<hhds::Node_class> shifts;
+  std::vector<hhds::Pin_class> amounts;
   for (auto node : g.body().nodes()) {
     if (const auto op = gu::type_op_of(node); (op == Ntype_op::SHL || op == Ntype_op::SRA) && color_of(node) != 0) {
-      shifts.push_back(node);
+      // Constant shifts can themselves be links retired below.
+      const auto sink = node.try_get_sink_pin(kShiftAmount);
+      if (!sink.is_invalid() && sink.has_driver() && !sink.get_driver_pin().is_const()) {
+        amounts.push_back(sink);
+      }
     }
   }
   absl::flat_hash_map<std::pair<hhds::Pin_class, int>, hhds::Pin_class> copies;  // one per reading color
-  for (const auto& shift : shifts) {
-    const auto amount = gu::get_driver_of_sink_name(shift, "b");
-    if (amount.is_invalid() || amount.is_const()) {
-      continue;
-    }
-    const int color = color_of(shift);
+  for (auto sink : amounts) {
+    const auto amount = sink.get_driver_pin();
+    const int color = color_of(sink.get_master_node());
     const auto chain = affine_chain(amount);
     if (!chain || std::ranges::all_of(chain->links, [&](const auto& l) { return color_of(l.first) == color; })) {
       continue;
@@ -209,9 +212,17 @@ void localize_amounts(hhds::Graph& g, Color_boundary_stats& stats) {
       }
       from = link;
     }
-    auto sink = gu::find_sink_pin(shift, "b");
     sink.del_sink(amount);
     to.connect_sink(sink);
+    // A boundary mask may have been the last reader of another color's
+    // sum. Leaving the old chain exports the sum even after localization.
+    for (auto it = chain->links.rbegin(); it != chain->links.rend(); ++it) {
+      auto link = it->first;
+      if (link.has_out_edges()) {
+        break;
+      }
+      link.del_node();
+    }
   }
 }
 }  // namespace

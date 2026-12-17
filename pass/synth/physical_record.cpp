@@ -93,20 +93,41 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     relations.push_back({period, slack});
   }
 
-  absl::flat_hash_map<std::string_view, uint32_t> cell_at;
+  // RC names are already interned. Use their identity for lookup only,
+  // keeping the ordered occurrence map below for deterministic slack ties.
+  struct Name_hash {
+    size_t operator()(const Name& name) const noexcept { return absl::Hash<const std::string*>{}(&name.str()); }
+  };
+  struct Cell_index {
+    uint32_t index;
+    bool mapped;
+  };
+  absl::flat_hash_map<Name, Cell_index, Name_hash> cell_at;
   cell_at.reserve(rc.cells.size());
+  // Flattening can shorten just the unambiguous names in an occurrence.
+  using Occurrence_key = std::pair<std::string_view, std::string_view>;
+  absl::flat_hash_map<Occurrence_key, absl::flat_hash_map<std::string_view, Name>> physical_cells;
   for (uint32_t i = 0; i < rc.cells.size(); ++i) {
-    cell_at.emplace(rc.cells[i].name.view(), i);
+    const auto name = rc.cells[i].name;
+    const auto owner = sample.region_of(name.view());
+    cell_at.emplace(name, Cell_index{i, !owner.module.empty()});
+    if (owner.occurrence) {
+      physical_cells[{owner.module, *owner.occurrence}].emplace(owner.cell, name);
+    }
   }
+  const auto is_added = [&](Name name) {
+    const auto at = cell_at.find(name);
+    return at == cell_at.end() ? sample.region_of(name.view()).module.empty() : !at->second.mapped;
+  };
   // A cell with a clock pin is a register of the body, never a root of the cover: an unnamed one is g<k>_<cell> too.
-  absl::flat_hash_set<std::string_view> clocked;
+  absl::flat_hash_set<Name, Name_hash> clocked;
   for (const auto& net : rc.nets) {
     for (const auto& node : net.nodes) {
       if (node.pin.empty() || node.pin.bare() || node.pin == net.driver) {
         continue;
       }
       if (const auto* pin = fb.find_label(node.pin); pin != nullptr && pin->clock) {
-        clocked.insert(node.pin.instance().view());
+        clocked.insert(node.pin.instance());
       }
     }
   }
@@ -117,17 +138,17 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
   struct Added {
     uint32_t inputs = 0, driven = 0, net = 0;
   };
-  absl::flat_hash_map<std::string_view, Added> added;
+  absl::flat_hash_map<Name, Added, Name_hash> added;
   for (uint32_t n = 0; n < rc.nets.size(); ++n) {
     const auto& net = rc.nets[n];
-    if (!net.driver.empty() && !net.driver.bare() && sample.region_of(net.driver.instance().view()).module.empty()) {
-      auto& cell = added[net.driver.instance().view()];
+    if (!net.driver.empty() && !net.driver.bare() && is_added(net.driver.instance())) {
+      auto& cell = added[net.driver.instance()];
       ++cell.driven;
       cell.net = n;
     }
     for (const auto& node : net.nodes) {
-      if (!node.pin.empty() && !node.pin.bare() && node.pin != net.driver && sample.region_of(node.pin.instance().view()).module.empty()) {
-        ++added[node.pin.instance().view()].inputs;
+      if (!node.pin.empty() && !node.pin.bare() && node.pin != net.driver && is_added(node.pin.instance())) {
+        ++added[node.pin.instance()].inputs;
       }
     }
   }
@@ -142,7 +163,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
         if (node.pin.empty() || node.pin.bare() || node.pin == net.driver) {
           continue;
         }
-        if (const auto cell = added.find(node.pin.instance().view()); cell != added.end() && cell->second.inputs == 1 && cell->second.driven == 1) {
+        if (const auto cell = added.find(node.pin.instance()); cell != added.end() && cell->second.inputs == 1 && cell->second.driven == 1) {
           pending.push_back(&rc.nets[cell->second.net]);
         }
       }
@@ -150,7 +171,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     return total;
   };
 
-  absl::flat_hash_map<std::string_view, uint32_t> driven_net;  // by driver instance: one net it drives
+  absl::flat_hash_map<Name, uint32_t, Name_hash> driven_net;  // by driver instance: one net it drives
 
   struct Occurrence {
     std::vector<Root> roots;
@@ -190,33 +211,23 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
   };
   // By region module, then by the path of the instance of the region.
   std::map<std::string_view, std::map<std::string_view, Occurrence>> seen;
-  // Flattening may shorten just the unambiguous names in an occurrence.
-  // Resolve a port's cell using that occurrence and its original body name.
-  std::map<std::pair<std::string_view, std::string_view>, absl::flat_hash_map<std::string_view, std::string_view>> physical_cells;
-  for (const auto& cell : rc.cells) {
-    const auto name = cell.name.view();
-    const auto owner = sample.region_of(name);
-    if (owner.occurrence) {
-      physical_cells[{owner.module, *owner.occurrence}].emplace(owner.cell, name);
-    }
-  }
-  std::map<std::pair<std::string_view, std::string_view>, uint32_t> generated_drivers;
+  absl::flat_hash_map<Pin_label, uint32_t> generated_drivers;
   for (const auto& net : rc.nets) {
     if (net.driver.empty() || net.driver.bare()) {
       continue;
     }
-    const auto instance = net.driver.instance().view();
+    const auto instance = net.driver.instance();
     driven_net.try_emplace(instance, static_cast<uint32_t>(&net - rc.nets.data()));
-    const auto owner = sample.region_of(instance);
+    const auto owner = sample.region_of(instance.view());
     const auto region = owner.module.empty() ? regions.end() : regions.find(owner.module);
     if (region == regions.end() || (!owner.occurrence && !instance.ends_with(owner.cell))) {
       continue;
     }
-    const auto path = owner.occurrence ? *owner.occurrence : instance.substr(0, instance.size() - owner.cell.size());  // of the instance of the region
+    const auto path = owner.occurrence ? *owner.occurrence : instance.view().substr(0, instance.size() - owner.cell.size());  // of the instance of the region
     // A direct cell can drive two ports with different required times.
     // Keep the pin identity even though these cells have no cut literals.
     if (region->second.structure.starts_with("ware/")) {
-      generated_drivers.emplace(std::pair{instance, net.driver.pin().view()}, static_cast<uint32_t>(&net - rc.nets.data()));
+      generated_drivers.emplace(net.driver, static_cast<uint32_t>(&net - rc.nets.data()));
       auto& occurrence = seen[region->first][path];
       if (const auto* pin = fb.find_label(net.driver); pin && pin->slack && !pin->clock) {
         occurrence.slack = std::min(occurrence.slack, static_cast<float>(*pin->slack * ps));
@@ -241,8 +252,8 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     }
     Root root;
     root.literal = region->second.cover[*index];
-    root.x_um = um(rc.cells[at->second].x);
-    root.y_um = um(rc.cells[at->second].y);
+    root.x_um = um(rc.cells[at->second.index].x);
+    root.y_um = um(rc.cells[at->second.index].y);
     root.net_um = length;
     root.wire_ff = wire;
     root.wire_delay_ps = worst_wire(net);
@@ -278,7 +289,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     Region* region;
     std::string_view port;
   };
-  absl::flat_hash_map<std::string, std::vector<Wanted>> wanted;  // by the label of a cell pin an input port enters by
+  absl::flat_hash_map<Pin_label, std::vector<Wanted>> wanted;  // by the label of a cell pin an input port enters by
   for (auto& [module, occurrences] : seen) {
     auto& region = regions.find(module)->second;
     const auto kept = std::min_element(occurrences.begin(), occurrences.end(), [](const auto& a, const auto& b) {
@@ -303,9 +314,10 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     harvest.occurrences += region.occurrences;
     harvest.roots += static_cast<uint32_t>(region.roots.size());
     if (const auto ports = sample.ports.find(module); ports != sample.ports.end()) {
+      const auto names = physical_cells.find({module, kept->first});
       for (const auto& port : ports->second) {
-        std::string cell;
-        if (const auto names = physical_cells.find({module, kept->first}); names != physical_cells.end()) {
+        Name cell;
+        if (names != physical_cells.end()) {
           const auto at = names->second.find(port.cell);
           if (at == names->second.end()) {
             continue;
@@ -315,11 +327,11 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
           cell = std::string(kept->first) + port.cell;
         }
         if (!port.output) {
-          wanted[cell + ":" + port.pin].push_back({&region, port.name});
+          wanted[Pin_label(cell, port.pin)].push_back({&region, port.name});
         } else if (const auto at = cell_at.find(cell); at != cell_at.end()) {
           auto& bit = region.ports[port.name];
-          bit = {um(rc.cells[at->second].x), um(rc.cells[at->second].y)};
-          if (const auto exact = generated_drivers.find({cell, port.pin}); exact != generated_drivers.end()) {
+          bit = {um(rc.cells[at->second.index].x), um(rc.cells[at->second.index].y)};
+          if (const auto exact = generated_drivers.find(Pin_label(cell, port.pin)); exact != generated_drivers.end()) {
             timed(bit, fb.find_label(rc.nets[exact->second].driver), true);
           } else if (const auto net = driven_net.find(cell); net != driven_net.end()) {
             timed(bit, fb.find_label(rc.nets[net->second].driver), true);
@@ -330,19 +342,18 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
   }
   // An input port is where its driver is: the cell, or the terminal, that drives the net into the region.
   if (!wanted.empty()) {
-    absl::flat_hash_map<std::string_view, uint32_t> terminal_at;
+    absl::flat_hash_map<Name, uint32_t, Name_hash> terminal_at;
     for (uint32_t i = 0; i < rc.terminals.size(); ++i) {
-      terminal_at.emplace(rc.terminals[i].name.view(), i);
+      terminal_at.emplace(rc.terminals[i].name, i);
     }
-    std::string label;
     for (const auto& net : rc.nets) {
       std::optional<std::array<float, 2>> from;
       if (net.driver.bare()) {
-        if (const auto at = terminal_at.find(net.driver.pin().view()); at != terminal_at.end()) {
+        if (const auto at = terminal_at.find(net.driver.pin()); at != terminal_at.end()) {
           from = {um(rc.terminals[at->second].x), um(rc.terminals[at->second].y)};
         }
-      } else if (const auto at = cell_at.find(net.driver.instance().view()); at != cell_at.end()) {
-        from = {um(rc.cells[at->second].x), um(rc.cells[at->second].y)};
+      } else if (const auto at = cell_at.find(net.driver.instance()); at != cell_at.end()) {
+        from = {um(rc.cells[at->second.index].x), um(rc.cells[at->second.index].y)};
       }
       if (!from) {
         continue;
@@ -351,8 +362,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
         if (node.pin.empty() || node.pin.bare()) {
           continue;
         }
-        label.assign(node.pin.instance().view()).append(1, ':').append(node.pin.pin().view());
-        if (const auto ports = wanted.find(label); ports != wanted.end()) {
+        if (const auto ports = wanted.find(node.pin); ports != wanted.end()) {
           for (const auto& port : ports->second) {
             const auto [bit, novel] = port.region->ports.try_emplace(std::string(port.port), Port{(*from)[0], (*from)[1]});
             if (novel) {
