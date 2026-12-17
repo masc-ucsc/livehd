@@ -2269,6 +2269,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"unroll_carry", "true", Synth_set_option::Kind::boolean,
      "expand carry-dependent loops before mapping (either mapper). false maps their bodies separately and stitches the "
      "carry connections afterwards, for benchmarking; independent loops always map separately"},
+    {"power_on_reset", "", Synth_set_option::Kind::file,
+     "use a one-bit top input (por or !por_n for active low) to asynchronously load resetless registers' initial values. "
+     "Assert at power-up and release before the first clock. Requires matching clear/preset cells"},
     {"drop_init", "false", Synth_set_option::Kind::boolean,
      "map a resetless register with a power-on `initial` value to a plain DFF cell and drop the value (what Yosys does "
      "for an ASIC), instead of keeping it on a native flop that cannot be placed"},

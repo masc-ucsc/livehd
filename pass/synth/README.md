@@ -371,6 +371,22 @@ function. Both region writers use the transformed bit value when the mapper
 changes a register's encoding. The generated logic model carries the same
 initial value. A reset input alone gives no power-on guarantee.
 
+If the system supplies an external power-on reset, use
+`--set synth.power_on_reset=por` for an active-high input or
+`--set 'synth.power_on_reset=!por_n'` for active low. Name an existing
+one-bit input of the top module. Synthesis forwards it through the hierarchy
+to resetless registers with constant startup values and maps each bit using
+the library's asynchronous clear or preset cells. Registers with a functional
+reset keep their reset. Uninitialized registers, latches and memory images
+are unaffected. The compiled source design stays unchanged.
+
+Assert this input at power-up before observing outputs or clocking the design.
+Meet the cells' minimum pulse width and recovery/removal requirements when
+releasing it before the first clock edge. Reasserting it during operation
+will reset those registers again. For equivalence checking, use a reference
+that models this external asynchronous reset. This option is incompatible
+with `synth.drop_init=true` and pre-mapped inputs.
+
 Without a matching implementation, synthesis preserves the bit in a native
 register and physical handoff diagnoses the register. Explicit
 `synth.drop_init=true` allows mapping to an ordinary FF and reports the

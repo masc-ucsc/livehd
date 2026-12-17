@@ -6287,6 +6287,24 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     flow_steps->stop_after("compile");
   }
   const std::string top{top_g->get_name()};
+  if (const auto por = synth_set(opts, "power_on_reset", ""); !por.empty()) {
+    if (input_mapped || truthy(synth_set(opts, "drop_init", "false"))) {
+      throw Lhd_error{"usage", "synth.power_on_reset requires unmapped logic with synth.drop_init=false", ""};
+    }
+    const bool active_low = por.front() == '!';
+    const auto input = std::string_view(por).substr(active_low ? 1 : 0);
+    const auto io = top_g->get_io();
+    if (!io->has_input(input) || livehd::graph_util::bits_of(top_g->get_input_pin(input), *io, input) != 1) {
+      throw Lhd_error{"usage", std::format("synth.power_on_reset requires a one-bit input on {} (got '{}')", top, input),
+                      "name an existing top-level port, e.g. por or !por_n for active low"};
+    }
+    if (!steps_resume) {
+      const auto count = livehd::synth::bind_power_on_reset(*top_g, input, active_low);
+      livehd::diag::outcome("synth", "power-on-reset", "progress")
+          .msg("bound {} resetless register definition(s) to asynchronous power-on reset {}", count, por)
+          .emit();
+    }
+  }
   if (const auto bits = synth_set(opts, "clock.bypass_bits", ""); !bits.empty() && !steps_resume) {
     if (input_mapped || !synth_set(opts, "clock.parent_bits", "").empty() || !synth_set(opts, "clock.bypass_regs", "").empty()
         || !synth_set(opts, "clock.data_input", "").empty()) {
@@ -9086,8 +9104,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               throw Lhd_error{"unsupported",
                               std::format("register {}.{} has no physical clock sink{}", def->get_name(), node.get_name(),
                                           startup ? " preserving its power-on initialization" : ""),
-                              startup ? "provide a matching livehd_power_on cell or explicitly discard startup values with synth.drop_init=true"
-                                      : "provide a physical register with matching clock and control pins"};
+                              startup ? "provide a matching livehd_power_on cell, name a startup reset with synth.power_on_reset=por, "
+                                        "or explicitly discard startup values with synth.drop_init=true"
+                                      : "provide a physical register with matching clock and control pins, including asynchronous clear/preset when requested"};
             }
           }
         }

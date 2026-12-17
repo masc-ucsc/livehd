@@ -3849,6 +3849,27 @@ sh_test(
     ],
 )
 
+[
+    sh_test(
+        name = "lhd_power_on_reset_" + mapper,
+        size = "small",
+        srcs = ["lhd_power_on_reset_smoke.py"],
+        args = [mapper],
+        data = [
+            "sky130_fixture.py",
+            "sky130hd_dfbbp_1.lef.part",
+            "sky130hd_dfbbp_1.lib.part",
+            "//inou/lefdef:test_data",
+            "//lhd",
+        ],
+        target_compatible_with = select({
+            "//:without_abc": ["@platforms//:incompatible"],
+            "//conditions:default": [],
+        }) if mapper == "abc" else [],
+    )
+    for mapper in ["bsyn", "usyn", "abc", "errors"]
+]
+
 sh_test(
     name = "lhd_placement_reset_tree_smoke",
     size = "small",

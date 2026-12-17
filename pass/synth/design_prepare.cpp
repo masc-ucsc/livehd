@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "design_prepare.hpp"
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <string_view>
@@ -141,6 +142,86 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
 }
 
 }  // namespace
+
+size_t bind_power_on_reset(hhds::Graph& top, std::string_view input, bool active_low) {
+  // A child may already use a port with the same name for unrelated logic.
+  // Add a fresh port only along affected paths, once per shared definition.
+  using Port = std::optional<hhds::Port_id>;
+  absl::flat_hash_map<hhds::Graph*, Port> ports;
+  size_t changed = 0;
+  auto bind = [&](auto&& self, hhds::Graph& graph) -> Port {
+    if (auto [it, fresh] = ports.try_emplace(&graph); !fresh) {
+      return it->second;
+    }
+    std::vector<hhds::Node_class> flops;
+    std::vector<std::pair<hhds::Node_class, hhds::Port_id>> children;
+    for (auto node : graph.body().nodes()) {
+      const auto op = gu::type_op_of(node);
+      if (op == Ntype_op::Sub) {
+        if (auto child = node.get_subnode_graph()) {
+          if (auto port = self(self, *child)) {
+            children.emplace_back(node, *port);
+          }
+        }
+      } else if (op == Ntype_op::Flop && gu::get_driver_of_sink_name(node, "reset_pin").is_invalid()) {
+        const auto init = gu::get_driver_of_sink_name(node, "initial");
+        if (!init.is_const()) {
+          continue;
+        }
+        const auto& value = gu::const_of(init);
+        const auto bits = gu::bits_of(node.get_driver_pin(0));
+        for (int bit = 0; bit < bits; ++bit) {
+          if (!value.unknown_bit_test(bit)) {
+            flops.push_back(node);
+            break;
+          }
+        }
+      }
+    }
+    if (flops.empty() && children.empty()) {
+      return {};
+    }
+    const auto io = graph.get_io();
+    std::string name(input);
+    if (&graph != &top) {
+      name = "__livehd_por";
+      while (io->has_input(name) || io->has_output(name)) {
+        name += '_';
+      }
+      hhds::Port_id last = 0;
+      for (const auto* pins : {&io->get_input_pin_decls(), &io->get_output_pin_decls()}) {
+        for (const auto& pin : *pins) {
+          last = std::max(last, pin.port_id);
+        }
+      }
+      io->add_input(name, last + 1);
+      io->set_bits(name, 1);
+      io->set_unsign(name, true);
+      gu::set_ubits(graph.get_input_pin(name), 1);
+    }
+    const auto reset = graph.get_input_pin(name);
+    for (const auto& [instance, port] : children) {
+      reset.connect_sink(instance.create_sink_pin(port));
+    }
+    for (auto flop : flops) {
+      // With reset_pin connected the same initial literal is the reset value.
+      reset.connect_sink(gu::setup_sink_by_name(flop, "reset_pin"));
+      auto set_control = [&](std::string_view control, bool value) {
+        auto sink = gu::setup_sink_by_name(flop, control);
+        gu::drop_drivers(sink);
+        gu::create_const(graph, *Dlop::create_integer(value)).connect_sink(sink);
+      };
+      set_control("async", true);
+      set_control("negreset", active_low);
+    }
+    changed += flops.size();
+    const auto port = io->get_input_port_id(name);
+    ports[&graph] = port;
+    return port;
+  };
+  bind(bind, top);
+  return changed;
+}
 
 std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, std::string_view from_pass,
                                                 Preparation_budget* budget, bool specialize, Loop_reassoc reassociate_loops, const State_options& state) {

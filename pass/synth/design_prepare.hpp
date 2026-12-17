@@ -16,6 +16,10 @@
 
 namespace livehd::synth {
 
+// Bind constant startup values to a validated scalar input on the in-memory
+// synthesis design. Returns the number of changed register definitions.
+size_t bind_power_on_reset(hhds::Graph& top, std::string_view input, bool active_low);
+
 // Owns the copied definition closure through mapping/read-back. Roots retain
 // the caller's order (including null entries); resolve_graphs starts with those
 // roots so implicit top selection never depends on library hash order.
