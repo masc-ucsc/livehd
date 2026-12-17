@@ -43,7 +43,10 @@ The ABC adapter does not dispatch these generators.
   a prefix shared with the surrounding control can win under the same rule
   or gain at least 5% of the mapping budget in slack at up to 2% extra
   area. Without whole-design sizing the mapper prices paired arithmetic locally.
-* With `synth.covers=false` the mapper selects locally. [Local pricing](pricing.cpp) builds trial
+* With `synth.covers=false` the mapper selects locally. In automatic mode
+  with no explicit delay target or paired adder cells, BSYN keeps arithmetic
+  in its native search. Memory and explicit block choices remain eligible.
+  [Local pricing](pricing.cpp) builds trial
   graphs in private libraries, evaluates pin-specific Liberty delay and slew
   at the downstream load, and adds wire load and delay. Unplaced BSYN uses
   the design's wire-load table or footprint model. Placement can use relative
@@ -204,15 +207,22 @@ The sizer does not read them yet.
   It consumes the available carry phase with XOR or XNOR.
   Without paired stages, an adder can use single-output XOR, AND and
   AND-OR gates or their complemented forms. The generator shares the
-  propagate signal across sum and carry. Missing prefix gates leave
-  the ripple chain available.
+  propagate signal across sum and carry. A missing AOI21 or OAI21
+  does not disable prefix generation. The binder can use a wider
+  equivalent with a neutral input or compose the carry from simpler
+  gates. It matches truth tables, including pin permutation and output
+  phase. A two-input NAND or NOR can implement its dual by inverting
+  both inputs.
 * Two-input products accept signed or unsigned operands of at least
   two bits, including unequal widths and truncated low results. Only
   partial products that can affect the result are generated. A negative
   partial product uses the complemented gate and a Baugh-Wooley bias.
   Dadda compression reduces the columns to two rows with paired cells
   or separate gates. Inverting adders can pass complemented lanes to
-  later compressors. A parallel alternative computes majority and parity
+  later compressors. A hybrid uses paired FA and HA compressors followed
+  by an independent parallel prefix adder. The compressor cells retain
+  both outputs even if the final carry tree uses only single-output
+  gates. A parallel alternative computes majority and parity
   independently, leaving the latest term for the last XOR when a three-input
   XOR is unavailable. On a timed library the generator tries two drive
   choices for this compressor tree. One minimizes each gate's own delay.
@@ -235,6 +245,12 @@ The sizer does not read them yet.
   can also try row or lane clock gates with characterized enable checks
   when clock gating is requested. Read choices include binary mux trees,
   one-hot product reductions and eight-word local groups with a mux above.
+  A four-way mux can consume two address bits at once. Inverting a
+  select line and permuting the data inputs is a separate candidate.
+  Decoded reads can trade address fanout for a shallower tree using
+  three-bit predecoders or a single four-bit decode.
+  The write decoder can absorb the lane enable into a single product
+  or into the last stage of the shared address decode.
   The generator declines independent clocks, bulk updates, runtime initial
   buses and unsupported reset images before RTL lowering.
 * A boundary bit with more than one internal load gets a buffer or two

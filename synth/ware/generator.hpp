@@ -30,7 +30,6 @@ struct Register_file {
   std::vector<std::vector<int>> enable;
   std::string recipe;
   double budget = 0;
-  bool fast = false, binary = false, gated = false, hybrid = false, quad = false;
 };
 
 // The source attribute ::[synth.ware.direct=...] on one operation or memory: "auto", "false", "smallest", "fastest",

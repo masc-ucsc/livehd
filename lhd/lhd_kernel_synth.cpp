@@ -7040,6 +7040,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           auto plan = ware_all ? std::format("*={}", ware_mode) : std::string(local_pairs ? "*=auto,memory=logic" : "*=logic");
           const bool auto_plan = ware_all && ware_mode == "auto" && !labels.contains("ware_plan") && labels.at("ware_direct") == "true";
           local_arithmetic = auto_plan && !bsyn;
+          // With covers disabled there is no native incumbent to compare
+          // against. Without a delay budget or paired cells, leave arithmetic
+          // in the BSYN seed so its own generator can still optimize it.
+          if (auto_plan && bsyn && synth_set(opts, "covers", "auto") == "false" && synth_set(opts, "delay", "").empty() && !paired_arithmetic()) {
+            plan = "*=logic,memory=auto";
+          }
           // An extracted operator has to share its region's deadline with its readers.
           // If the region has a whole clock, leave half for surrounding logic. Keep
           // tighter deadlines, explicit plans, local overrides and memory budgets.

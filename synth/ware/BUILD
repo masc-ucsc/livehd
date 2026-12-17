@@ -109,13 +109,14 @@ exports_files([
             "generator_fixture.py",
             name + ".py",
         ],
-        data = ["//lhd"],
+        data = ["//lhd"] + (["//tech/lhdfake2n:base"] if name == "architecture_smoke" else []),
         deps = ["//tech/lhdfake2n:catalog"],
         imports = ["."],
         legacy_create_init = 0,
     )
     for name in [
         "adder_smoke",
+        "architecture_smoke",
         "cover_smoke",
         "fanout_smoke",
         "generator_smoke",
