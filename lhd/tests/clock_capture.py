@@ -34,28 +34,39 @@ settings = [
     f"synth.sdc={sdc}",
     "synth.covers=false",
     "synth.clock.gate_min_bits=4",
-    "synth.clock.tree.leaf_pull=1",
-    "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.after_gr=false",
 ]
 
 
-def search(delay, limit, expected, warm=False, reserve=10, preview=False):
+def search(delay, limit, expected, warm=False, reserve=10, preview=False, stagger=False):
+    # With both banks in one synthesis region, separate the data arrivals
+    # by 1 ps in the local recovery case to break the setup tie.
+    data = ("set_input_delay -clock clk 2.649 [get_ports d0]\n"
+            "set_input_delay -clock clk 2.65 [get_ports d1]\n" if stagger else
+            "set_input_delay -clock clk 2.65 [get_ports {d0 d1}]\n")
     sdc.write_text(
         "create_clock -name clk -period 3 [get_ports clk]\n"
         f"set_input_delay -clock clk {delay} [get_ports {{advance rst permit0 permit1}}]\n"
-        "set_input_delay -clock clk 2.65 [get_ports {d0 d1}]\n"
+        f"{data}"
         "set_output_delay -clock clk 0.1 [all_outputs]\n"
     )
     work = root / str(delay)
     link = work / "clock_fallback/selected"
     prior = link.resolve()
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", f"synth.clock.fallback.pass_limit={limit}"]
-    cmd.extend(["--set", f"synth.place.iterations={90 if preview else 80}"])
+    cmd.extend(["--set", f"synth.place.iterations={90 if preview else 78}"])
+    # On the joined synthesis region the routed case needs a different
+    # placement from the preview to expose a hold failure on bank 0.
+    cmd.extend(["--set", f"synth.clock.tree.leaf_pull={1 if preview else 1.1}",
+                "--set", f"synth.place.grid.density={8 if preview else 12}"])
     if preview:
         cmd.extend(["--set", "synth.clock.fallback.plan_first=true"])
+    else:
+        # Repair to a small positive target, then apply the independent
+        # 10 or 40 ps reserve when choosing between the routed alternatives.
+        cmd.extend(["--set", "synth.dr.hold_target_ps=2"])
     if reserve != 10:
         cmd.extend(["--set", f"synth.clock.fallback.hold_ps={reserve}"])
     proc = subprocess.run(
@@ -110,15 +121,15 @@ if sys.argv[1:] == ["preview"]:
         assert cold[mode]["sha256"]["route/routed.def"] == warm[mode]["sha256"]["route/routed.def"]
     raise SystemExit(0)
 
-cold = search(0.41, 3, "local")
+cold = search(0.393, 3, "local", stagger=True)
 assert cold["local"]["hold_ps"] >= 10 and cold["bypass"]["reject"] == ["hold"]
-warm = search(0.41, 2, "local", warm=True)
+warm = search(0.393, 2, "local", warm=True, stagger=True)
 for mode, trial in warm.items():
     assert trial["sha256"]["route/routed.def"] == cold[mode]["sha256"]["route/routed.def"]
-search(0.41, 1, None, warm=True)
-# Local hold is positive in both builds, at 9 or 37 ps. The shared
-# bypass has over 90 ps. Only the latter satisfies the tighter reserve.
-tight = search(0.38, 3, "bypass", reserve=40)
+search(0.393, 1, None, warm=True, stagger=True)
+# At the earlier arrival the shared bypass gets routed hold repair.
+# Local hold is positive but only the shared bypass clears the reserve.
+tight = search(0.390, 3, "bypass", reserve=40)
 assert 0 < tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"]
 
 # A PCRS copy and its data pins must lead to the original BSYN donor.
