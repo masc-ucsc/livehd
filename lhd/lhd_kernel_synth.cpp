@@ -2529,7 +2529,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.alternate_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.alternate_trees", "true"));
     out.critical_buffer_sinks = truthy(synth_set(opts, "place.virtual_buffers.critical_sinks", "true"));
     out.timed_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.timed_trees", "false"));
-    out.buffer_replans = static_cast<unsigned>(std::clamp<int64_t>(integer("place.virtual_buffers.replan", "0"), 0, 16));
+    out.buffer_replans = static_cast<unsigned>(std::clamp<int64_t>(integer("place.virtual_buffers.replan", "4"), 0, 16));
     out.virtual_planned_strengths = truthy(synth_set(opts, "place.virtual_buffers.planned_strengths", "true"));
     out.plan_global_buffers = truthy(synth_set(opts, "place.virtual_buffers.gcell_plan", "auto"));
     out.virtual_repeater_model = truthy(synth_set(opts, "place.virtual_buffers.repeaters", "auto"));

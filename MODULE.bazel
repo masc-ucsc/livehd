@@ -194,7 +194,7 @@ http_archive(
 
 git_repository(
     name = "hhds",
-    commit = "ebe25435cccc778ee9148786a38c6a5a1d67d934",
+    commit = "d715b2b410fa2393eaa4a521a38d130650ddb1f7",
     remote = "https://github.com/masc-ucsc/hhds.git",
 )
 # For local co-development swap the git_repository above for:
