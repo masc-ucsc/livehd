@@ -75,7 +75,9 @@ After a macro plan fixes hard macros, the search keeps that frame. Final
 placement releases temporary WARE groups, and routing can redistribute
 cell demand locally. A failed fit before handoff can grow the frame.
 On a design without this handoff the search probes denser targets after
-a pass and backs off after a routing failure. It prefers the smallest
+a pass and backs off after a routing failure. When detailed routing runs,
+any open net or verification finding makes that point fail, even when
+global routing passed. Only passing points can update the memo. The search prefers the smallest
 routed die that meets setup, or the best measured setup WNS if all miss.
 Without timing it uses die area. A changed seed supersedes the saved point.
 

@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// legroute_plan_tool DEF SHARE LEF...: the placement planner's global route (legroute.global) on a placed DEF, for
+// legroute_plan_tool DEF SHARE [--layers LOW:HIGH] LEF...: the placement planner's global route (legroute.global) on a placed DEF, for
 // comparing its capacity model against another router's result on the same placement.
 #include <algorithm>
 #include <cmath>
@@ -17,12 +17,14 @@
 #include "steiner_topology.hpp"
 
 int main(int argc, char** argv) {
-  if (argc < 4) {
-    std::fprintf(stderr, "usage: legroute_plan_tool DEF CAPACITY_SHARE LEF...\n");
+  const bool layers = argc > 3 && std::string_view(argv[3]) == "--layers";
+  const int first_lef = layers ? 5 : 3;
+  if (argc <= first_lef) {
+    std::fprintf(stderr, "usage: legroute_plan_tool DEF CAPACITY_SHARE [--layers LOW:HIGH] LEF...\n");
     return 2;
   }
   namespace ph = livehd::physical;
-  std::vector<std::string> lefs(argv + 3, argv + argc);
+  std::vector<std::string> lefs(argv + first_lef, argv + argc);
   const auto tech = ph::read_lef(lefs);
   auto fp = ph::read_def(argv[1]);
   if (const char* path = std::getenv("TREE_LEDGER")) {
@@ -165,6 +167,9 @@ int main(int argc, char** argv) {
     }
   }
   livehd::placement::Legroute_options lopt;
+  if (layers) {
+    lopt.route_layers = argv[4];
+  }
   const char* pin_spread_def = std::getenv("PIN_SPREAD_DEF");
   lopt.spread_full_pins = pin_spread_def != nullptr;
   if (pin_spread_def && std::ranges::any_of(fp.nets, [](const auto& net) { return !net.wires.empty(); })) {

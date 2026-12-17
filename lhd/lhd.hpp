@@ -2047,6 +2047,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "minimum projected branch span in standard-cell row heights for an ordinary signal to receive an upper-metal discount"},
     {"dr.hi_cost", "1", Synth_set_option::Kind::file,
      "relative upper-metal wire cost; a price advantage over local metal requires lower wire-plus-via delay, and ordinary signals must span trunk_min_rows"},
+    {"clock.route_trunk_spacing", "false", Synth_set_option::Kind::boolean,
+     "protect long upper-metal clock wires by reserving adjacent free tracks during detailed routing"},
     {"clock.route_trunk_discount", "0", Synth_set_option::Kind::file,
      "additional fraction off clock wire cost on a higher layer with better wire-plus-via delay (0 to 1); clocks have no row minimum"},
     {"dr.port_access_retry", "false", Synth_set_option::Kind::boolean, "retry nearby terminals with distinct via approaches before widening the search"},

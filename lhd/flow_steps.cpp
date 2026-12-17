@@ -93,6 +93,7 @@ constexpr Prefix_rule kRules[] = {
     {                      "synth.route.layers",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
     {                        "synth.dr.hi_cost",  true,             "global_router",    Option_class::semantic},
     {                 "synth.dr.trunk_min_rows",  true,             "global_router",    Option_class::semantic},
+    {         "synth.clock.route_trunk_spacing",  true,             "global_router",    Option_class::semantic},
     {        "synth.clock.route_trunk_discount",  true,             "global_router",    Option_class::semantic},
     {                 "synth.clock.route_stage",  true,             "global_router",    Option_class::semantic},
     {                          "synth.dr.hold_", false, "detail_router.hold_repair",    Option_class::semantic},

@@ -40,7 +40,7 @@ cc_library(
     testonly = True,
     hdrs = ["route.hpp", "route_identity.hpp"],
     textual_hdrs = ["route.cpp"],
-    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "//pass/liberty:liberty_dff", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints", "@abseil-cpp//absl/container:inlined_vector"],
+    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:technology_rc", "//pass/liberty:liberty_dff", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints", "@abseil-cpp//absl/container:inlined_vector", "@rapidjson"],
 )
 
 cc_test(

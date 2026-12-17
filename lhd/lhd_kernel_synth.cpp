@@ -1404,6 +1404,7 @@ livehd::routing::Settings synth_route_settings(const Options& opts, std::vector<
   args.insert(args.end(), {"--trunk-min-rows", synth_set(opts, "dr.trunk_min_rows", "32")});
   auto settings = livehd::routing::parse_settings(args);
   settings.abacus = truthy(synth_set(opts, "dr.abacus", "false"));
+  settings.clock_trunk_spacing = truthy(synth_set(opts, "clock.route_trunk_spacing", "false"));
   settings.clock_trunk_discount = placement_number(opts, "clock.route_trunk_discount", "0");
   settings.hi_cost = placement_number(opts, "dr.hi_cost", "1");
   settings.layers = synth_set(opts, "route.layers", "");
@@ -3495,6 +3496,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 // is met, prefer smaller measured area. Without timing use area alone.
 struct Placement_trial {
   double point;
+  bool complete = true;
   double area = std::numeric_limits<double>::infinity();
   std::optional<double> slack;
 
@@ -3510,6 +3512,14 @@ struct Placement_trial {
       return;
     }
     const auto& place = qor["place"];
+    // A completed command can still have unrouted nets or verification findings.
+    // GR-only checkpoints have no detailed-route verdict.
+    if (place.HasMember("route") && place["route"].IsObject()) {
+      const auto& route = place["route"];
+      if (route.HasMember("complete") && route["complete"].IsBool()) {
+        complete = route["complete"].GetBool();
+      }
+    }
     if (place.HasMember("die_area_um2") && place["die_area_um2"].IsNumber()) {
       area = place["die_area_um2"].GetDouble();
     }
@@ -3706,10 +3716,16 @@ static void synth_command_flow(Options& opts, Result& res) {
     }
   };
   for (unsigned restarts = 0;; ++restarts) {
-    bool ok = false;
+    std::optional<Placement_trial> attempt;
     try {
       run_attempt(legroute_area_restarts_used);
-      ok = true;
+      if (!search) {
+        return;
+      }
+      attempt.emplace(cur, res);
+      if (!attempt->complete) {
+        hi = std::min(hi, cur);
+      }
     } catch (const livehd::placement::Placement_area_restart& restart) {
       if (auto* steps = lhd::steps::current()) {
         if (steps->restarting()) {  // the restarted step asked for an earlier one (a larger core re-places)
@@ -3748,13 +3764,11 @@ static void synth_command_flow(Options& opts, Result& res) {
       }
       hi = std::min(hi, cur);  // a failed point
     }
-    if (!search) {
-      return;
-    }
+    const bool ok = attempt && attempt->complete;
     std::string wns = "n/a";
     if (ok) {
       lo = std::max(lo, cur);
-      const Placement_trial trial(cur, res);
+      const auto& trial = *attempt;
       if (trial.slack) {
         wns = std::format("{:.2f}", *trial.slack);
       }
@@ -3766,17 +3780,20 @@ static void synth_command_flow(Options& opts, Result& res) {
                  ok ? "routable" : "not routable", wns.c_str(), winner ? lo : 0., hi);
     // Do not repeat macro planning after its snapped handoff. The cell placer and GR can still
     // redistribute demand within that frame. A cache hit also confirms the remembered winner.
-    if (res.macro_frame_fixed || (dense && !restarts && remembered && res.physical_cache_hit) || restarts + 1 >= limit || hi - lo <= tolerance) {
+    if (res.macro_frame_fixed || (ok && dense && !restarts && remembered && res.physical_cache_hit) || restarts + 1 >= limit || hi - lo <= tolerance) {
       if (!winner) {
         throw Lhd_error{"unsupported", std::format("not routable: no {} between {:.3f} and {:.3f} routes within {} placements", variable, lo, hi, limit),
                         "lower synth.place.area_search.min, raise synth.place.area_restarts or relax the timing target"};
       }
       if (!ok || cur != winner->point) {
-        if (auto* steps = lhd::steps::current(); ok && steps) {
+        if (auto* steps = lhd::steps::current(); attempt && steps) {
           steps->set_attempt(restarts + 1);
         }
         set_point(winner->point, 0, "core search: restore best routed point");
         run_attempt(0);
+        if (!Placement_trial(winner->point, res).complete) {
+          throw Lhd_error{"unroutable", "the restored placement failed detailed routing", "inspect the final routing findings"};
+        }
       }
       if (!opts.workdir.empty()) {
         std::ofstream out(memo);
@@ -3791,7 +3808,7 @@ static void synth_command_flow(Options& opts, Result& res) {
       }
       return;
     }
-    if (auto* steps = lhd::steps::current(); dense && ok && steps) {
+    if (auto* steps = lhd::steps::current(); attempt && steps) {
       steps->set_attempt(restarts + 1);
     }
     cur = std::clamp((lo + hi) / 2, lo, hi);

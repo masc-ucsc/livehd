@@ -75,6 +75,7 @@ inline constexpr Route_setting route_settings[] = {
     {                      "hweight",                              flat_route,  Route_value::number,                                                                           "A-star search heuristic weight."},
     {"layers", flat_route | chunk_route | repair_route | static_cast<int>(Route_mode::verify), Route_value::layer_range, "Inclusive LEF layer range LOW:HIGH for signal wires. Lower layers serve pin and via landings."},
     {"trunk_min_rows", flat_route, Route_value::integer, "Minimum ordinary signal branch span for an upper-metal discount, in standard-cell row heights (default 32)."},
+    {"clock_trunk_spacing", flat_route, Route_value::flag, "Keep adjacent tracks free beside long upper-metal clock wires."},
     {         "clock_trunk_discount",
      flat_route,  Route_value::number,
      "Additional clock wire discount on higher layers with better wire-plus-via delay. Clocks have no row minimum."                                                                                        },

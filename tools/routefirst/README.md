@@ -569,3 +569,31 @@ A centerline audit measured the fraction of routed signal nets spanning the two-
 For eight sampled two-terminal crossings per partition, independent left and right native workers routed to a shared terminal. Replacements that conflicted after assembly rolled back to their control wires. Across M, A, P, O and C, initially estimated slots gave respectively 3, 2, 1, 3 and 6 accepted replacements. Reassigning failed slots using neighboring-wire feedback raised those counts to 7, 3, 6, 4 and 6. Using the actual terminal from a native routed control gave 8, 8, 8, 8 and 7. Production chunking still gives crossing nets to the coordinator.
 
 [NVDLA routing evolution and retained experiment results](https://chatgpt.com/space/page_c10e89cb8eb081919d2328dac8806bdb)
+
+### Measuring pressure after detailed routing
+
+Run `python3 tools/routefirst/rf_pressure.py W/synth/route --output W/pressure.tsv`
+to join a run's final net feedback and geometry findings to its global guides.
+For standalone DR pass the route directory and `--hints path/to/gcell.hints`.
+The JSON summary counts each net once. The TSV counts a net once per tile
+on its global guide. A guide shows the planned corridor. Use the separate
+`failed_pins` and `markers` columns for physical evidence inside the tile.
+Unlocated failures still count in the summary. A missing wire marker has no
+location and can describe a net already counted as unresolved.
+
+* `unresolved` counts failed and unattempted nets. Always check the final
+  verifier for geometry or connectivity findings, including on routed nets.
+* `difficult` counts routed nets that took a retry, repair, or large detour.
+  A detour here is a two-pin route longer than 1.5 times the original pin
+  bounding box half perimeter, with excess length of at least the smaller
+  tile dimension. Cell motion can affect that estimate. The retry and
+  detour columns overlap. A repaired detour contributes once to the fraction.
+* `ordinary` counts the remaining routed nets. Tiles with no guided nets
+  have no fraction. Inspect sample counts before drawing conclusions from
+  percentages, especially near the edge of a block.
+
+Compare several placements of the same design before changing the density
+target. Look for clusters of difficult nets and persistent failed pins.
+When testing a smaller core, compare wire length and extracted setup and
+hold slack on both completed routes. A clean route alone says little about
+the cost of congestion.

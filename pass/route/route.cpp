@@ -11,8 +11,6 @@
 // A wire is legal when it is inserted, so the router never negotiates over shorts.
 #include "route.hpp"
 
-#include "pass/place/technology_rc.hpp"
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -55,8 +53,11 @@
 #include "pass/place/gcell_ledger.hpp"
 #include "pass/place/sat_solver.hpp"
 #include "pass/place/steiner_topology.hpp"
+#include "pass/place/technology_rc.hpp"
 #include "pass/route/route_identity.hpp"
 #include "pass/route/route_tech.hpp"
+#include "rapidjson/stringbuffer.h"
+#include "rapidjson/writer.h"
 
 namespace ph = livehd::physical;
 
@@ -1191,6 +1192,7 @@ struct Router {
   void remove_owner(int id) {
     const int c = -10 - id;
     txn_cell(c);
+    update_cell_pins(c, false);
     const auto& pl = fp.components[c].place;
     const int m = own_margin;
     const int xl = int(pl.x) - m, xh = int(pl.x) + cinfo[c].w + m, yl = int(pl.y) - m, yh = int(pl.y) + row_h + m;
@@ -2674,7 +2676,7 @@ struct Router {
       }
     }
   }
-  void guard_pin_metal(Layer& ly, int plo, int phi, int alo, int ahi, int net) {
+  void guard_pin_metal(Layer& ly, int plo, int phi, int alo, int ahi, int net, bool add) {
     const int half = ly.w / 2, spacing = wide_spacing(ly, std::min(phi - plo, ahi - alo));
     auto track = std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - half - spacing);
     for (; track != ly.tc.end() && *track <= phi + half + spacing; ++track) {
@@ -2684,17 +2686,35 @@ struct Router {
       }
       const int margin = int(std::ceil(std::sqrt(int64_t(spacing) * spacing - int64_t(gap) * gap))) - 1;
       auto& tr = ly.tr[track - ly.tc.begin()];
+      if (!add) {
+        // Remove only this pin's entry. Another pin can have the same clearance window.
+        auto it = std::ranges::find_if(tr.pin_clearance, [&](const Seg& sg) {
+          return sg.net == net && sg.lo == alo - margin && sg.hi == ahi + margin;
+        });
+        if (it != tr.pin_clearance.end()) {
+          tr.pin_clearance.erase(it);
+        }
+        continue;
+      }
       tr.pin_clearance.push_back({alo - margin, ahi + margin, net});
       tr.pin_clearance_sorted = false;
       tr.max_pin_span = std::max(tr.max_pin_span, ahi - alo + 2 * margin);
     }
   }
   void attach_cell(int c) {
+    update_cell_pins(c, true);
+    count_pins(c, 1);
+  }
+  // A room transaction can seat a floating cell and then give the site back. Its connected
+  // pin metal belongs to the nets, so remove_owner (cell obstacles) cannot undo it.
+  void update_cell_pins(int c, bool add) {
     const auto& comp = fp.components[c];
     const auto& m = tech.macros.at(comp.macro.str());
     for (const auto& [ni, pi] : cinfo[c].pins) {
       auto& p = nets[ni].pins[pi];
-      pin_access(p, p.lef);
+      if (add) {
+        pin_access(p, p.lef);
+      }
       const bool macro = m.klass.starts_with("BLOCK");
       for (const auto& sh : m.pins.at(p.lef).access_shapes(p.port)) {
         for (size_t l = 0; l < L.size(); ++l) {
@@ -2704,7 +2724,9 @@ struct Router {
           }
           const auto r = ph::placed_rect(m, comp.place, fp.dbu, sh.rect);
           if (macro) {
-            edge_pin_access(c, ni, pi, l, r);
+            if (add) {
+              edge_pin_access(c, ni, pi, l, r);
+            }
             continue;
           }
           const int plo = int(ly.horiz ? r.yl : r.xl), phi = int(ly.horiz ? r.yh : r.xh);
@@ -2713,17 +2735,24 @@ struct Router {
           if (t2 < 0 || phi - plo != ly.w) {
             // Extra pin rectangles are not routed segments. Reserve their clearance for both vias and track wires.
             if (ly.bump > 0) {
-              pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), ni}, true);
+              pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), ni}, add);
             }
-            guard_pin_metal(ly, plo, phi, alo, ahi, ni);
+            guard_pin_metal(ly, plo, phi, alo, ahi, ni, add);
             continue;
           }
-          block(int(l), t2, alo, ahi, ni);
-          own[ni].push_back({ni, int(l), t2, alo, ahi, pi});
+          if (add) {
+            block(int(l), t2, alo, ahi, ni);
+            own[ni].push_back({ni, int(l), t2, alo, ahi, pi});
+          } else {
+            // Drop the strap from both the track and the list from which rip() would otherwise reinsert it.
+            std::erase_if(ly.tr[t2].s, [&](const Seg& sg) { return sg.net == ni && sg.lo == alo && sg.hi == ahi; });
+          }
         }
       }
+      if (!add) {
+        std::erase_if(own[ni], [&](const auto& strap) { return strap.pin == pi; });
+      }
     }
-    count_pins(c, 1);
   }
   void count_pins(int c, int sign) {
     for (const auto& [ni, pi] : cinfo[c].pins) {
@@ -3342,6 +3371,14 @@ struct Router {
       }
     }
   }
+  // DEF names can contain literal backslashes before bus indices. Escape every external
+  // name as a JSON string so movement and route traces can be replayed losslessly.
+  static std::string anim_name(std::string_view name) {
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    writer.String(name.data(), static_cast<rapidjson::SizeType>(name.size()));
+    return {buffer.GetString(), buffer.GetSize()};
+  }
   void anim_header() {
     if (opt.anim.empty()) {
       return;
@@ -3349,7 +3386,7 @@ struct Router {
     anim_out = std::make_shared<std::ofstream>(opt.anim);
     std::string layers = "[";
     for (size_t l = 0; l < L.size(); ++l) {
-      layers += std::format(R"({}{{"name":"{}","h":{},"w":{}}})", l ? "," : "", L[l].name, L[l].horiz ? 1 : 0, L[l].w);
+      layers += std::format(R"({}{{"name":{},"h":{},"w":{}}})", l ? "," : "", anim_name(L[l].name), L[l].horiz ? 1 : 0, L[l].w);
     }
     layers += "]";
     std::string rows = "[";
@@ -3363,8 +3400,8 @@ struct Router {
                      fp.die.yh, row_h, site, layers, rows));
     for (size_t c = 0; c < cinfo.size(); ++c) {
       const auto& comp = fp.components[c];
-      anim(std::format(R"({{"e":"cdef","c":{},"name":"{}","macro":"{}","x":{},"y":{},"w":{},"h":{},"fixed":{}}})", c, comp.name.str(), comp.macro.str(),
-                       comp.place.x, comp.place.y, cinfo[c].w, row_h, cinfo[c].movable ? 0 : 1));
+      anim(std::format(R"({{"e":"cdef","c":{},"name":{},"macro":{},"x":{},"y":{},"w":{},"h":{},"fixed":{}}})", c, anim_name(comp.name.str()),
+                       anim_name(comp.macro.str()), comp.place.x, comp.place.y, cinfo[c].w, row_h, cinfo[c].movable ? 0 : 1));
     }
     for (size_t ni = 0; ni < nets.size(); ++ni) {
       const auto& net = nets[ni];
@@ -3376,10 +3413,10 @@ struct Router {
         const auto& p = net.pins[k];
         const int ox = p.comp >= 0 ? p.cx - int(fp.components[size_t(p.comp)].place.x) : p.cx;
         const int oy = p.comp >= 0 ? p.cy - int(fp.components[size_t(p.comp)].place.y) : p.cy;
-        pins += std::format(R"({}[{},{},{},"{}"])", k ? "," : "", p.comp, ox, oy, p.name);
+        pins += std::format(R"({}[{},{},{},{}])", k ? "," : "", p.comp, ox, oy, anim_name(p.name));
       }
       pins += "]";
-      anim(std::format(R"({{"e":"ndef","n":{},"name":"{}","pins":{}}})", ni, net.name, pins));
+      anim(std::format(R"({{"e":"ndef","n":{},"name":{},"pins":{}}})", ni, anim_name(net.name), pins));
     }
   }
   void apply_site(int c, int x, int y) {
@@ -4315,6 +4352,8 @@ struct Router {
   // layer (q_long_*), and with gcell hints the nets with a pin whose cell's centre (q_nets_cell_outside_tree) or whose
   // own position (q_nets_pin_outside_tree) is in a gcell its global route does not cross, of q_nets_tree_checked.
   void quality_stats() {
+    // A verification repair can run the router again. These describe the current route only.
+    std::erase_if(stat, [](const auto& item) { return item.first.starts_with("q_"); });
     std::vector<std::array<int64_t, 8>> wl(nets.size());
     for (size_t l = 0; l < L.size() && l < 8; ++l) {
       for (const auto& tk : L[l].tr) {
@@ -6055,6 +6094,7 @@ struct Router {
   // unloaded Elmore delay of this path driven from either end.
   std::array<double, 8> branch_layer_costs(bool clock, std::array<int64_t, 2> span, unsigned sources, unsigned targets) const {
     std::array<double, 8> costs{};
+    std::array<double, 8> clock_delay{};
     std::array<double, 2> best_lower{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
     for (int l = 0; l < int(L.size()); ++l) {
       const auto& layer = L[l];
@@ -6091,8 +6131,22 @@ struct Router {
       }
       if (layer.upper && std::isfinite(best_lower[axis]) && delay < best_lower[axis]) {
         costs[l] = opt.hi_cost * (clock ? 1. - opt.clock_trunk_discount : 1.);
+        if (clock) {
+          clock_delay[l] = delay;
+        }
       }
       best_lower[axis] = std::min(best_lower[axis], delay);
+    }
+    // Equal prices for all improving layers let the first via stack win even on a long clock trunk.
+    // Give the full discount to the fastest characterized layer in each direction. Keep a smaller
+    // discount on the alternatives in proportion to their relative speed if that layer is blocked.
+    if (clock && opt.clock_trunk_discount > 0) {
+      for (size_t l = 0; l < L.size(); ++l) {
+        const double best = best_lower[L[l].horiz ? 0 : 1];
+        if (clock_delay[l] > best) {
+          costs[l] = opt.hi_cost * (1. - opt.clock_trunk_discount * best / clock_delay[l]);
+        }
+      }
     }
     return costs;
   }
@@ -8413,13 +8467,20 @@ struct Router {
       }
     }
   }
-  void after_route(int n) {  // the bookkeeping the main loop does after a net routes
-    auto& net = nets[n];
+  void reserve_spacing(int n) {
+    const auto& net = nets[n];
     if (net.spaced) {
       keep_space(n, 0);
+    } else if (net.clock && opt.clock_trunk_spacing && net.bbox_hp >= opt.space_min_len) {
+      // Leave both local pin-access layers available, including when the signal range starts above layer zero.
+      keep_space(n, first_signal + 2);
     } else if (net.slack <= space_slack && net.bbox_hp >= opt.space_min_len && !net.clock) {
       keep_space(n, std::max(0, opt.space_min_layer));
     }
+  }
+  void after_route(int n) {  // the bookkeeping the main loop does after a net routes
+    auto& net = nets[n];
+    reserve_spacing(n);
     if (net.gr_on) {
       gr_net(n, -1);
       net.gr_on = false;
@@ -9418,11 +9479,7 @@ struct Router {
         ++net.calls;
         if (ok) {
           anim_route(ni, pass == 0 ? "first" : "repair");
-          if (net.spaced) {
-            keep_space(ni, 0);
-          } else if (net.slack <= space_slack && net.bbox_hp >= opt.space_min_len && !net.clock) {
-            keep_space(ni, std::max(0, opt.space_min_layer));
-          }
+          reserve_spacing(ni);
           if (net.gr_on) {  // its real wires now count in the tiles
             gr_net(ni, -1);
             net.gr_on = false;
@@ -10040,10 +10097,7 @@ struct Router {
     if (cinfo[c].clock_sink) {
       ++stat["flop_moves"];
     }
-    for (const auto& [n2, pi] : cinfo[c].pins) {
-      pin_access(nets[n2].pins[pi], nets[n2].pins[pi].lef);
-    }
-    count_pins(c, 1);
+    attach_cell(c);
     cell_grid_update(c, 1);
     if (opt.access_patterns && cinfo[c].shared_tracks) {
       reserve_cell(c);
@@ -10131,10 +10185,7 @@ struct Router {
       for (int k : chain) {
         anim_cell(k, "chain");
         comp_obstacles(k, true);
-        for (const auto& [n2, pi] : cinfo[k].pins) {
-          pin_access(nets[n2].pins[pi], nets[n2].pins[pi].lef);
-        }
-        count_pins(k, 1);
+        attach_cell(k);
         cell_grid_update(k, 1);
         ++cinfo[k].moves;
         ++stat["cell_moves"];
@@ -10255,9 +10306,8 @@ struct Router {
       reindex(ny);
     }
     anim_kind = "recover";
-    apply_site(c, nx, ny);
+    apply_site(c, nx, ny);  // attach_cell accounts for the pins at the new site
     anim_kind = "settle";
-    count_pins(c, 1);
   }
   // Is (x, y) a free site for the settled cell c: inside the row, no other cell over it, no cell still waiting for a
   // site planned between its neighbours there, and the cell's own shapes clear the metal that is there.
@@ -11840,6 +11890,12 @@ struct Router {
       ss << f.rdbuf();
     }
     const std::string src = std::move(ss).str();
+    // Verification can rewrite the DEF after a repair or rollback. Recompute the physical totals
+    // for each emission, just like the per-net wire ledger. Keep cumulative search work intact.
+    std::erase_if(stat, [](const auto& item) {
+      const auto& key = item.first;
+      return key.starts_with("wl_") || key.starts_with("vias_") || key == "unused_pin_straps" || key == "edge_pin_stub_wires" || key == "cells_repositioned";
+    });
     // per-net wires from the tracks
     std::vector<std::string> wires(nets.size());
     for (auto& n : nets) {
@@ -12176,6 +12232,7 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       {              "--agent",               &Settings::agent},
       {          "--align-two",           &Settings::align_two},
       {        "--clock-stage",         &Settings::clock_stage},
+      {"--clock-trunk-spacing", &Settings::clock_trunk_spacing},
       {      "--complex-first",       &Settings::complex_first},
       {       "--gcell-repair",        &Settings::gcell_repair},
       {         "--gcell-bind",          &Settings::gcell_bind},

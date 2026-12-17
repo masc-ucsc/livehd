@@ -108,3 +108,17 @@ py_binary(
     legacy_create_init = 0,
     deps = [":rf_chunks_lib"],
 )
+
+py_binary(
+    name = "rf_pressure",
+    srcs = ["rf_pressure.py"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "rf_pressure_test",
+    size = "small",
+    srcs = ["rf_pressure.py", "rf_pressure_test.py"],
+    imports = ["."],
+    legacy_create_init = 0,
+)

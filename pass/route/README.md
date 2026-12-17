@@ -51,3 +51,27 @@ The optional `synth.dr.verify_repair` rounds can reroute disconnected
 signal wires and signals named in geometry findings. A round must reduce
 the total finding count, preserve existing connections and avoid increasing
 the geometry count. A rejected round restores the DEF and findings report.
+
+## Replaying placement and clock routing
+
+For a placed DEF, give the standalone planner the same signal range as
+detailed routing. For example, run
+`legroute_plan_tool placed.def 1 --layers M2:M7 tech.lef cells.lef`
+and pass `--set route.layers=M2:M7` to `lhd route`. The planner accepts
+the original positional arguments when the layer option is omitted.
+To start DR at the sites of an already legal placement, use
+`--set route.prelegal=false`. Pin access and recovery can still move cells.
+Compare the final DEF with the input to measure displacement.
+
+A nonzero `--set route.clock_trunk_discount=0.35` gives the largest
+discount to the fastest upper layer for each direction. Other layers
+that improve delay get a smaller discount based on estimated wire
+and via delay. The integrated setting is
+`--set synth.clock.route_trunk_discount=0.35`. The default discount is zero.
+
+For additional clock separation, try `--set route.clock_trunk_spacing=true`
+or `--set synth.clock.route_trunk_spacing=true`. After routing a sufficiently
+long clock net, DR reserves available neighboring tracks alongside runs of
+at least eight pitches, starting two layers above the first signal layer.
+Explicit net spacing rules take precedence. This option defaults to false.
+Check extracted hold as well as setup because changes to skew can hurt hold.

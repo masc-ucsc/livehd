@@ -13902,7 +13902,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       terminal.status = status->second;
     }
   }
-  shape_io_perimeter_pins(v.fp, options.buffers_after_gr ? &tech : nullptr);
+  // Apply minimum metal rules throughout a routing handoff, including its macro
+  // plan. A short track stub can end before the first usable via landing.
+  shape_io_perimeter_pins(v.fp, options.buffers_after_gr || options.route_handoff ? &tech : nullptr);
   restore_imported_rows(v.fp, v);
   // The rows the placer used. The handoff rows below are cut under the macros: a view built on them would call every
   // macro's own footprint an excluded area, and refuse to move anything over it.

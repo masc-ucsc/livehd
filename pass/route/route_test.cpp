@@ -315,6 +315,78 @@ TEST(RouteCost, UpperMetalChecksBranchSpanForDataAndWireAndViaRcForBoth) {
   EXPECT_THROW(livehd::routing::parse_settings({"--trunk-min-rows", "0"}), std::invalid_argument);
 }
 
+TEST(RouteTrace, EscapesDefNamesInJson) {
+  EXPECT_EQ(R"("u\\[5\\]/pin")", Router::anim_name(R"(u\[5\]/pin)"));
+  EXPECT_EQ(R"("a\"b\tc")", Router::anim_name("a\"b\tc"));
+}
+
+TEST(RouteCost, ClockDiscountRanksCompetingUpperLayersByBranchDelay) {
+  Router r;
+  r.fp.dbu = r.row_h = 1000;
+  r.opt.clock_trunk_discount = 0.4;
+  r.L.resize(5);
+  r.CL.resize(5);
+  for (int l = 0; l < 5; ++l) {
+    auto& layer = r.L[l];
+    layer.horiz = l % 2 == 0;
+    layer.upper = l >= 2;
+    layer.wire_rc.r = 10 - 2 * l;
+    layer.wire_rc.c = 1;
+    r.CL[l].resistance = 1;
+  }
+  const auto cost = [&](bool clock) { return r.branch_layer_costs(clock, {100000, 0}, 1, 1); };
+  // Local, first upper and top horizontal layers have total resistance 1000, 604 and 208.
+  EXPECT_DOUBLE_EQ(cost(true)[4], 0.6);
+  EXPECT_DOUBLE_EQ(cost(true)[2], 1. - 0.4 * 208. / 604.);
+  EXPECT_DOUBLE_EQ(cost(true)[0], 1.);
+  EXPECT_DOUBLE_EQ(cost(false)[2], 1.);
+  EXPECT_DOUBLE_EQ(cost(false)[4], 1.);
+  r.opt.clock_trunk_discount = 0;
+  EXPECT_DOUBLE_EQ(cost(true)[2], 1.);
+  EXPECT_DOUBLE_EQ(cost(true)[4], 1.);
+  r.opt.clock_trunk_discount = 0.4;
+  r.CL[4].resistance = 1000;
+  EXPECT_DOUBLE_EQ(cost(true)[2], 0.6);
+  EXPECT_DOUBLE_EQ(cost(true)[4], 1.);
+}
+
+TEST(RouteRules, ClockSpacingReservesLongUpperWiresAndKeepsPinAccessFree) {
+  Router r;
+  r.first_signal = 1;
+  r.L.resize(5);
+  r.nets.resize(1);
+  r.touched.resize(1);
+  r.keep_tracks.resize(1);
+  auto& net = r.nets[0];
+  net.clock = true;
+  net.bbox_hp = 10000;
+  for (int l : {1, 2, 3, 4}) {
+    auto& layer = r.L[l];
+    layer.tc = {0, 100, 200};
+    layer.tr.resize(3);
+    layer.pitch = 100;
+    layer.minlen = 1;
+    layer.tr[1].s.push_back({0, l == 4 ? 799 : 800, 0});
+    r.touched[0][l].insert(1);
+  }
+  r.reserve_spacing(0);
+  EXPECT_TRUE(r.keep_tracks[0].empty());
+  r.opt = livehd::routing::parse_settings({"--clock-trunk-spacing"});
+  net.bbox_hp = r.opt.space_min_len - 1;
+  r.reserve_spacing(0);
+  EXPECT_TRUE(r.keep_tracks[0].empty());
+  net.bbox_hp = r.opt.space_min_len;
+  r.reserve_spacing(0);
+  ASSERT_EQ(r.keep_tracks[0].size(), 2u);
+  for (int t : {0, 2}) {
+    EXPECT_TRUE(r.L[1].tr[t].s.empty());
+    EXPECT_TRUE(r.L[2].tr[t].s.empty());
+    ASSERT_EQ(r.L[3].tr[t].s.size(), 1u);
+    EXPECT_EQ(r.L[3].tr[t].s.front().net, Router::keep_of(0));
+    EXPECT_TRUE(r.L[4].tr[t].s.empty());
+  }
+}
+
 TEST(RouteRules, EarlyWindowNeedsRoomForEveryOpenConnectionAndAKnownTrapOnEachNet) {
   auto r = mux_router();
   const std::vector<int> order{net_index(r, "a2"), net_index(r, "s0")};
@@ -688,6 +760,11 @@ END LIBRARY
   ASSERT_EQ(r.own[net].size(), 1u);
   const auto output = (tmp_dir() / "strap_out.def").string();
   r.write_def(def, output);
+  ASSERT_GT(r.nets[net].wire_dbu, 0);
+  const auto first = r.stat;
+  r.quality_stats();
+  r.write_def(def, output);
+  EXPECT_EQ(first, r.stat) << "rewriting a route must not count its wires, vias or quality twice";
   const auto routed = ph::read_def(output);
   EXPECT_TRUE(ph::check_route_connectivity(r.tech, routed, routed.nets.at(0)).connected);
   EXPECT_EQ(text(output).find("met1 ( 21440 4930 0 ) ( 22440 * 0 )"), std::string::npos);
@@ -703,6 +780,30 @@ END LIBRARY
   EXPECT_EQ(r.contact_along(net, pin, contact), strap.hi - r.grid);
   contact.cut = 1;
   EXPECT_EQ(r.contact_along(net, pin, contact), strap.hi);
+
+  // Undoing an attempt to open a site must release the cell's net-owned strap as well
+  // as the cell-owned obstructions. A later rip must not resurrect the old strap.
+  const auto old = strap;
+  const int cell = pin.comp;
+  ASSERT_GE(cell, 0);
+  const auto occupancy = r.tile_pins;
+  r.rip(net);
+  r.unsettle(cell);
+  EXPECT_TRUE(r.own[net].empty());
+  r.rip(net);
+  EXPECT_FALSE(std::ranges::any_of(r.L[old.l].tr[old.t].s, [&](const auto& seg) { return seg.net == net; }));
+  r.apply_site(cell, 20240, 2720);
+  ASSERT_EQ(r.own[net].size(), 1u);
+  EXPECT_EQ(r.tile_pins, occupancy);
+  r.move_cell(cell, 20240, 2720);
+  EXPECT_EQ(r.own[net].size(), 1u);
+  EXPECT_EQ(r.tile_pins, occupancy);
+  const int other = r.nets[net].pins.front().comp;  // driver, with no upper strap
+  ASSERT_NE(other, cell);
+  ASSERT_GE(other, 0);
+  const auto pose = r.fp.components[other].place;
+  r.move_cell(other, int(pose.x), int(pose.y));
+  EXPECT_EQ(r.tile_pins, occupancy);
 }
 
 TEST(RouteRules, WidthViaMapDropsPinLandingsThatNeedAnotherVia) {

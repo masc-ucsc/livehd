@@ -29,6 +29,7 @@ struct Settings {
   std::string order = "short";
   double m2_cost = 1.6, m3_cost = 1.1, via_cost = 40, hi_cost = 1.0, hweight = 1.0, pd_alpha = 0.0;
   double clock_trunk_discount = 0;  // additional upper-metal discount for clocks when it saves wire and via delay
+  bool clock_trunk_spacing = false;  // reserve the neighboring tracks on upper-metal clock runs
   int trunk_min_rows = 32;          // minimum same-direction span for an ordinary signal to earn the upper-metal discount
   std::string layers;  // optional inclusive LOW:HIGH range for signal wires
   std::string wire_rc_file, rc_liberty;
