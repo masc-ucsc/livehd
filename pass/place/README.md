@@ -27,6 +27,49 @@ trees and timing then use the accepted placement. The global route report
 records `local_spread_moves` for this last check. A shortage that cannot
 be repaired still appears in the capacity verdict.
 
+### Searching for a dense routable core
+
+Enable `synth.place.legroute.plan.dense=true` with tile inflation and
+the real verdict. Set `synth.place.utilization=0` for automatic area
+search. It starts from the saved workdir utilization when available and
+limits the search to 80% by default in this mode. Set an explicit
+`synth.place.area_search.max` to explore higher utilization. A positive
+fixed utilization remains an explicit request.
+
+For a GR-only search, append these options to a synthesis command with
+the design, timing and physical inputs. The search refines the interval
+of passing and failing utilizations before stopping at the GR checkpoint.
+The selected utilization and placement density go in `place_search.txt`
+in the workdir.
+
+```sh
+--set synth.place=true --set synth.route=true --until global_router \
+  --set synth.place.legroute.plan.dense=true --set synth.place.utilization=0
+```
+
+The search favors small area. Compare the measured timing of passing
+points as well. The [PicoRV32 trials](../../synth/ware/measurements.md#dense-global-routing)
+show a case where backing off from 80% to 70% improved frequency.
+
+Each placement trial starts with a routing pass at real capacity using
+at most two rip-up rounds and the smaller of the plan and route-sample
+per-net search budgets. The pass considers horizontal and vertical track
+demand, physical pins and the surrounding five-by-five site window.
+Once these fit, no additional placement round is spent on spare capacity.
+For a failing trial, the planner first tries nearby legal destinations.
+During GP it increases the effective area of cells in congested tiles
+within the per-round inflation budget. The local occupancy pressure
+starts by 80% and protects the most timing-critical cells. A tile above
+that level alone cannot fail the route.
+
+A cut with more crossing signals than tracks bounds the current placement.
+Two successive rounds without reducing the excess end that recovery
+attempt. A few unfinished maze searches on a clear grid also return
+control to the full router. The retained placement always gets a fresh
+full-effort capacity check before accepting it or growing the core.
+See `legroute_plan_selection.json` for `dense`, `gate.stop`, `rounds_run`,
+`verdict` and `failure`. The verdict still precedes detailed routing.
+
 ## Parasitic extraction
 
 Request any combination of the four SPEF outputs on a mapped synthesis run.

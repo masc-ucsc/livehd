@@ -1533,6 +1533,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the regular terminal legalizer. Remaining routing overflow is reported (qor.json, legroute_plan_selection.json); "
      "on a fixed die/core it never stops the run. On by default with placement (a two-layer stack routes on both "
      "layers); false turns it off"},
+    {"place.legroute.plan.dense", "false", Synth_set_option::Kind::boolean,
+     "use bounded real-capacity routing to steer local tile spreading, then verify the winner at full effort. "
+     "With utilization=0 search up to 80% unless area_search.max is set"},
     {"place.legroute.plan.history", "false", Synth_set_option::Kind::boolean,
      "stop tile inflation at a previously successful matching placement and congestion map, then recheck real capacity"},
     {"place.legroute.plan.rounds", "2", Synth_set_option::Kind::integer,

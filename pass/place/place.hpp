@@ -344,6 +344,7 @@ struct Options {
   bool legroute = false;
   Legroute_options legroute_options;
   struct Legroute_plan {
+    bool dense = false;  // steer tile inflation with short routes at the verdict capacity
     std::string history_file;  // measured tile round that passed at real capacity
     std::string route_model = "legacy";  // coarse: actual local H/V pressure replaces whole-tree inflation in recovery
     unsigned route_interval = 50, route_net_pops = 2000;

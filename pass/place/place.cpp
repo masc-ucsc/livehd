@@ -900,6 +900,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text(std::format("legroute-plan:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}", p.rounds, p.iterations, p.net_pops, p.max_inflate, p.local_tiles,
                               p.min_iterations, p.timing_interval, p.max_degradation_ps, p.route_model, p.route_interval, p.route_net_pops),
                   h);
+    if (p.dense) {
+      h = hash_text("legroute-dense-v1", h);
+    }
     if (p.inflate == "tile") {
       h = hash_text(std::format("legroute-plan-tile:{}:{}:{}:{}:{}:{}:{}", p.tile_min_congestion, p.tile_exponent, p.tile_max_ratio, p.tile_budget,
                                 p.tile_budget_parts, p.tile_patience, p.tile_rounds),
@@ -10733,6 +10736,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     double tile_added = 0;           // accumulated inflation area
     size_t tile_best = std::numeric_limits<size_t>::max();
     unsigned tile_misses = 0;
+    const bool dense = tile_inflate && options.legroute_verdict_real && options.legroute_plan.dense;
+    size_t best_cut_excess = std::numeric_limits<size_t>::max();
+    unsigned stalled_cuts = 0;
     // plan.accept_hpwl: the best HPWL and residual of the rounds not rejected so far
     double accept_best_hpwl = 0;
     size_t accept_best_residual = 0;
@@ -10849,8 +10855,22 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       Legroute_congestion tile_map;
       gate_cut = {};
       std::optional<flow_trace::Step> route_step(std::in_place, "global_route");
-      const auto plan = legroute_plan(tech, frame, final_gp_timing, lopt, power, profile, options.legroute_plan.net_pops, tile_inflate ? &tile_map : nullptr,
-                                      nullptr, nullptr, tile_inflate ? &gate_cut : nullptr);
+      // Keep the full options in the snapshot for the independent verdict. A short
+      // route measures actual track and pin limits before committing to another GP.
+      auto steer = lopt;
+      unsigned pops = options.legroute_plan.net_pops;
+      if (dense) {
+        steer = real_capacity_options(lopt);
+        steer.global_rounds = std::min(steer.global_rounds, 2u);
+        pops = std::min(pops, options.legroute_plan.route_net_pops);
+        // Only a failed pose uses this soft knee. An isolated busy GCell
+        // does not veto a route that fits the real five-by-five window.
+        if (steer.cell_density_limit > 0) {
+          steer.cell_density_limit = std::min(.8, steer.cell_density_limit);
+        }
+      }
+      const auto plan = legroute_plan(tech, frame, final_gp_timing, steer, power, profile, pops, tile_inflate ? &tile_map : nullptr, nullptr, nullptr,
+                                      tile_inflate ? &gate_cut : nullptr);
       route_step.reset();
       // Where the route does not fit: the cells of the nets under pressure, and the neighbourhood of the hot tiles.
       const auto& fill = plan.component_pressure;
@@ -10877,7 +10897,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           affected_components.push_back(i);
         }
       }
-      plan_residual = plan.residual();
+      const size_t local_excess = plan.pin_full_gcells + plan.density_full_gcells + plan.hard_pin_full_gcells;
+      plan_residual = dense ? plan.unrouted + plan.overflow_tracks + local_excess : plan.residual();
       // local_soft + local_rounds (I-a): the route fits but gcells are over a local limit: up to local_rounds more
       // rounds spread them (bounded; with plan.accept_hpwl a round that inflates the boxes is rejected and stops them)
       // A comfort target can expire. An actual shortage, including the
@@ -10889,7 +10910,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // plan.local_select (with local_soft): the rounds are still ranked (selection, plan.accept_hpwl, patience) by the
       // full residual, the per-gcell terms included; local_soft then only decides when the loop may stop. Without it a
       // compact round with gcells over the local limits wins
-      const bool local_select = options.legroute_options.local_soft && options.legroute_plan.local_select;
+      const bool local_select = !dense && options.legroute_options.local_soft && options.legroute_plan.local_select;
       const size_t select_residual = local_select ? plan.routing_residual() + plan.local_residual() : plan_residual;
       std::fprintf(stderr,
                    "legroute plan %u: %zu signals (%zu timed), %zu unresolved, %zu maze attempts reached the search limit, %zu "
@@ -10951,8 +10972,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         // the round's own fields, then the route's (legroute_plan_json) in the same object
         report << std::format(
             R"({{"backend":"native","global_astar_weight":{},"global_pattern":{},"capacity_share":{},"measure_only":{},"nearby_cells":{},"local_scope":{},"gate_cut":{},)",
-            options.legroute_options.global_astar_weight, options.legroute_options.global_pattern, legroute_capacity_share(options), measure_only, nearby_cells,
-            local_scope, gate_cut_json)
+            options.legroute_options.global_astar_weight, options.legroute_options.global_pattern,
+            dense ? legroute_real_share(lopt, profile) : legroute_capacity_share(options), measure_only, nearby_cells, local_scope, gate_cut_json)
                << legroute_plan_json(plan).substr(1) << '\n';
         if (!report) {
           throw std::runtime_error("cannot write legroute plan report");
@@ -10973,7 +10994,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         };
         bool accepted = false;
         bool hpwl_reject = false;
-        if (tile_inflate && options.legroute_plan.accept_hpwl > 0) {
+        if (tile_inflate && options.legroute_plan.accept_hpwl > 0 && !(dense && !select_residual)) {
           // HPWL in the acceptance (I-a): a round that inflates the boxes more than it clears the residual is rejected
           const double round_hpwl = dp::hpwl(design);
           double rise = 0, fall = 0;
@@ -11041,6 +11062,31 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         if (round == 0) {
           gate_first_residual = plan_residual;
           gate_first_overflow = plan.overflow_tracks;
+        }
+        if (dense && accepted && !select_residual) {
+          gate_stop = "real capacity fits at limited effort";
+          return true;
+        }
+        if (dense && !local_excess && !plan.overflow_tracks && plan.unrouted && plan.unrouted == plan.search_limited
+            && plan.unrouted <= std::max(size_t{1}, plan.signals / 100) && !gate_cut.minimum_overflow) {
+          // A few unfinished maze searches alone do not justify spreading.
+          // Give the retained frame the full route before any area decision.
+          gate_stop = "resolve search limits at full effort";
+          return true;
+        }
+        if (dense && gate_cut.minimum_overflow) {
+          // The cut is a lower bound for this pose, not for other placements.
+          // Allow movement to improve it, but stop spending GP on a plateau.
+          if (gate_cut.minimum_overflow < best_cut_excess) {
+            best_cut_excess = gate_cut.minimum_overflow;
+            stalled_cuts = 0;
+          } else if (++stalled_cuts >= 2) {
+            gate_stop = "no reduction in unavoidable cut overflow";
+            return true;
+          }
+        } else {
+          best_cut_excess = std::numeric_limits<size_t>::max();
+          stalled_cuts = 0;
         }
         if (fit_hit) {
           gate_stop = "matched previous real-capacity fit";
@@ -11635,7 +11681,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       // B5: the one definition of "the global router fails" (legroute_failure); growth is the last resort, so a plan
       // that restarts on a larger core has not failed yet
       bool growth_pending = overflow_left && may_grow;
-      const bool probe = growth_pending && options.legroute_pre_growth && options.legroute_verdict_real;
+      const bool probe = growth_pending && (dense || options.legroute_pre_growth) && options.legroute_verdict_real;
       std::string_view remap_reason = probe ? "already_fits" : "no_trial";
       std::string probe_report = "null";
       const auto comfort_failure = legroute_failure(selected_report, growth_pending, "comfort");
@@ -11948,20 +11994,30 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         std::ofstream report(options.output_dir + "/short_of_tracks.json");
         report << short_json << '\n';
       }
+      // Automatic area search needs a strict pass even for a shortfall
+      // too small to trigger the normal fixed-utilization growth heuristic.
+      const bool failed_point = dense && options.area_search && verdict_report && failure.failed;
       if (!options.output_dir.empty()) {
         std::ofstream report(options.output_dir + "/legroute_plan_selection.json");
         report << std::format(
             R"({{"selected_round":{},"rounds_run":{},"stop_reason":"{}","routing_residual":{},"unresolved_and_overflow":{},"moved_cells":{},"displacement_dbu":{},"overflow_left":{},"outcome":"{}","local_scope":{},"gate":{},)",
             selected, attempts_run, stop_reason, best, selected_report.unrouted + selected_report.overflow_tracks, moved, displacement, overflow_left,
-            !overflow_left ? "fits"
+            failed_point               ? "area_restart"
+            : dense && verdict_report  ? (failure.failed ? "continued_with_overflow" : "fits")
+            : !overflow_left           ? "fits"
             : probe && !growth_pending ? "growth_avoided"
-            : may_grow     ? "area_restart"
-                           : "continued_with_overflow",
+            : may_grow                 ? "area_restart"
+                                       : "continued_with_overflow",
             selected_local_scope, gate_json)
+               << (dense ? std::format(R"("dense":{{"net_pops":{},"global_rounds":{},"minimum_cut_overflow":{}}},)",
+                                       std::min(options.legroute_plan.net_pops, options.legroute_plan.route_net_pops),
+                                       std::min(options.legroute_options.global_rounds, 2u), selected_cut.minimum_overflow)
+                         : "")
                << (learn_gate ? std::format(R"("history_hit":{},)", fit_hit) : "")
-               << std::format(R"("pre_growth":{{"tried":{},"avoided":{},"requested_utilization":{},"seconds":{},"initial":{},"remap_reason":"{}","pressure_cells":{}}},)",
-                              probe, probe && !growth_pending, options.utilization * options.area_step, probe ? verdict_seconds : 0., probe_report,
-                              remap_reason, pressure_cells.size())
+               << std::format(
+                      R"("pre_growth":{{"tried":{},"avoided":{},"requested_utilization":{},"seconds":{},"initial":{},"remap_reason":"{}","pressure_cells":{}}},)",
+                      probe, probe && !growth_pending, options.utilization * options.area_step, probe ? verdict_seconds : 0., probe_report, remap_reason,
+                      pressure_cells.size())
                << "\"short\":" << short_json << ",\"failure\":" << failure.json() << ",\"comfort_failure\":" << comfort_failure.json() << ",\"verdict\":"
                << (verdict_report ? std::format(R"({{"model":"real","seconds":{},"plan":{}}})", verdict_seconds, legroute_plan_json(*verdict_report))
                                   : std::string(R"({"model":"comfort"})"))
@@ -11976,6 +12032,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                                   gate_resumes,    gate_gp_seconds, gate_seconds,   gate_stop.empty() ? stop_reason : gate_stop,
                                   gate_cut_reason, short_json,      failure.json(), comfort_failure.json(),
                                   verdict_seconds};
+      if (failed_point) {
+        Placement_area_restart restart(options.utilization * options.area_step, options.density);
+        restart.routing = true;
+        throw restart;
+      }
       if (!overflow_left || (probe && !growth_pending)) {
         return;
       }

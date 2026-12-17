@@ -1599,6 +1599,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.legroute_plan.timing_interval = integer("place.legroute.plan.timing_interval", "0");
   out.legroute_plan.net_pops = integer("place.legroute.plan.net_pops", "100000");
   out.legroute_plan.max_inflate = number("place.legroute.plan.max_inflate", "1.5");
+  out.legroute_plan.dense = truthy(synth_set(opts, "place.legroute.plan.dense", "false"));
   out.legroute_plan.inflate = synth_set(opts, "place.legroute.plan.inflate", "tile");
   if (out.legroute_plan.inflate != "pressure" && out.legroute_plan.inflate != "tile") {
     throw Lhd_error{"usage", "place.legroute.plan.inflate must be pressure or tile", ""};
@@ -1747,6 +1748,9 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.legroute_verdict_real = verdict == "real";
   } else {
     throw Lhd_error{"usage", "place.legroute.verdict must be real or comfort", ""};
+  }
+  if (out.legroute_plan.dense && (!out.legroute_verdict_real || out.legroute_plan.inflate != "tile")) {
+    throw Lhd_error{"usage", "dense routing feedback needs tile inflation and the real-capacity verdict", "set synth.place.legroute.plan.dense=false"};
   }
   out.legroute_short_demand = number("place.legroute.short_demand", "0.85");
   out.legroute_short_edges = number("place.legroute.short_edges", "0.05");
@@ -3352,6 +3356,11 @@ static void synth_command_flow(Options& opts, Result& res) {
   double lo = search ? std::stod(synth_set(opts, "place.area_search.min", "0.4")) : 0;
   double hi = search ? std::clamp(std::stod(synth_set(opts, "place.area_search.max", "0.99")), lo, .99) : 1;
   double cur = search ? std::clamp(std::stod(synth_set(opts, "place.area_search.start", "0.8")), lo, hi) : 0;
+  const bool dense = search && truthy(synth_set(opts, "place.legroute.plan.dense", "false"));
+  if (dense && std::ranges::none_of(opts.sets, [](const auto& kv) { return kv.first == "synth.place.area_search.max"; })) {
+    hi = std::clamp(.8, lo, hi);
+    cur = std::min(cur, hi);
+  }
   // the search remembers where it landed (workdir/place_search.txt): the next search starts there, bracketed by
   // a tenth, unless a start is given; an incremental run on the same workdir then confirms the core in two or
   // three placements instead of six
@@ -3375,6 +3384,10 @@ static void synth_command_flow(Options& opts, Result& res) {
   const double given = std::stod(synth_set(opts, "place.density", "0.5"));  // the GP density as asked (0: follows)
   const double density_cap = std::stod(synth_set(opts, "place.legalize.bin.max_density", "0.8"));
   if (search) {
+    if (dense) {
+      // The first physical attempt must actually use the bounded, possibly remembered point.
+      opts.sets.emplace_back("synth.place.area_search.start", std::format("{:.17g}", cur));
+    }
     opts.sets.emplace_back("synth.place.area_search", "true");
   }
   // The timed phases of a placement that does not finish (an area retry, a core search point) would be dropped by
@@ -3511,6 +3524,9 @@ static void synth_command_flow(Options& opts, Result& res) {
         std::ofstream out(memo);
         out << "utilization " << std::format("{:.4f}", lo) << "\ndensity " << std::format("{:.17g}", placement_search_density(lo, density_cap)) << '\n';
       }
+      if (auto* steps = lhd::steps::current(); dense && steps && steps->plan().until == "global_router") {
+        steps->stop_after("global_router");
+      }
     };
     if (restarts + 1 >= limit || hi - lo <= tolerance) {
       if (ok) {
@@ -3525,6 +3541,9 @@ static void synth_command_flow(Options& opts, Result& res) {
       run_attempt(0);
       remember();
       return;
+    }
+    if (auto* steps = lhd::steps::current(); dense && ok && steps) {
+      steps->set_attempt(restarts + 1);
     }
     cur = std::clamp((lo + hi) / 2, lo, hi);
     set_point(cur, 0, ok ? "core search: denser" : "core search: sparser");
@@ -12140,6 +12159,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (flow_steps) {
         if (flow_steps->plan().until == legal_entry && !placed.qor.empty()) {
           res.qor_json = std::format(R"({{"schema_version":1,"kind":"synth","top":"{}","place":{}}})", json_escape_min(top), placed.qor);
+        }
+        // A successful GR trial advances the search bracket. Publish the
+        // partial run only after the driver has selected and saved the winner.
+        if (place_options.area_search && place_options.legroute_plan.dense && flow_steps->plan().until == legal_entry && !steps_resume) {
+          return;
         }
         flow_steps->stop_after(legal_entry);  // --until (or --only) global_router: place/out.def is written
       }

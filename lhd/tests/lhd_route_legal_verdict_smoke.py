@@ -88,4 +88,57 @@ for attempt, share in enumerate(['0.8', '0.8', '0.9']):
     elif attempt == 1:
         assert plan['rounds_run'] < cold['rounds_run'], plan['gate']
         assert plan['selected_round'] == cold['selected_round'], plan['gate']
+
+# Even under a very tight comfort budget, a dense solve should stop
+# immediately on a fit. An impossible cut gets bounded feedback and a
+# fresh full route, which still reports the capacity failure.
+for name, share in [('dense_fit', '0.8'), ('dense_cut', '0.05')]:
+    work = root / name
+    command = history_base + ['--workdir', str(work), '--until', 'global_router',
+                              '--set', 'synth.place.legroute.capacity_share=0.05',
+                              '--set', 'synth.place.legroute.plan.dense=true',
+                              '--set', f'synth.place.legroute.real_share={share}']
+    p = subprocess.run(command, capture_output=True, text=True, timeout=180)
+    assert p.returncode == 0, p.stderr[-1500:]
+    plan = json.loads((work / 'synth/place/final/legroute_plan_selection.json').read_text())
+    assert plan['verdict']['model'] == 'real'
+    assert plan['dense']['net_pops'] == 2000 and plan['dense']['global_rounds'] == 2
+    if name == 'dense_fit':
+        assert not plan['failure']['failed'] and plan['outcome'] == 'fits', plan['failure']
+        assert plan['rounds_run'] == 1 and plan['gate']['resumes'] == 0, plan['gate']
+        assert plan['gate']['final_residual'] == 0
+    else:
+        assert plan['failure']['failed'] and plan['dense']['minimum_cut_overflow'] > 0
+        assert 2 < plan['rounds_run'] < 9 and plan['gate']['stop'] == 'no reduction in unavoidable cut overflow', plan['gate']
+
+# Run past the GR checkpoint so the area search can publish its winner.
+# An over-ambitious start is bounded, and an explicit maximum is honored.
+for name, maximum in [('bounded', 0.80), ('manual', 0.65)]:
+    options = ['--set', 'synth.place.legroute.plan.dense=true', '--set', 'synth.place.legroute.real_share=0.8',
+               '--set', 'synth.place.utilization=0', '--set', 'synth.place.area_search.start=0.9']
+    if name == 'manual':
+        options.extend(['--set', f'synth.place.area_search.max={maximum}'])
+    run(name, options)
+    point = (root / name / 'place_search.txt').read_text().split()
+    assert point[0] == 'utilization' and float(point[1]) == maximum, point
+# The GR-only endpoint must refine a passing start, save the selected
+# point and stop before detailed routing, even with area growth disabled.
+search = ['--until', 'global_router', '--set', 'synth.place.legroute.plan.dense=true',
+          '--set', 'synth.place.utilization=0',
+          '--set', 'synth.place.area_search.max=0.7', '--set', 'synth.place.area_search.tolerance=0.03']
+start = ['--set', 'synth.place.area_search.start=0.6']
+trial = run('gr_search', search + start + ['--set', 'synth.place.legroute.real_share=0.8'])
+assert 'detail_router.route' not in trial['recipe']
+assert trial['qor']['place']['global_route']['verdict'] == 'passed'
+point = (root / 'gr_search/place_search.txt').read_text().split()
+assert float(point[1]) == 0.675, point
+
+# Without a forced start, the previous point is rechecked. An impossible
+# search on a fresh workdir must never publish a successful utilization.
+retry = run('gr_search', search + ['--set', 'synth.place.legroute.real_share=0.8'])
+assert retry['qor']['place']['global_route']['verdict'] == 'passed'
+assert (root / 'gr_search/place_search.txt').read_text().split()[1] == point[1]
+fail = run('gr_fail', search + start + ['--set', 'synth.place.legroute.real_share=0.05', '--set', 'synth.place.area_restarts=2'], code=7)
+assert 'not routable' in fail['error']['message'], fail['error']
+assert not (root / 'gr_fail/place_search.txt').exists()
 print('ok')

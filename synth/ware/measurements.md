@@ -432,3 +432,49 @@ the RF rectangles dropped from 75.58% to 0.36% and 0.05%, respectively.
 Only macros require legalization at this stage. At the handoff the
 banks occupy disjoint rectangles and carry no halo. Their cells can
 separate during final placement. The hard SRAMs retain their poses.
+
+## Dense global routing
+
+PicoRV32 uses BSYN at 580 ps, the ASAP7 inputs above and a policy LEF
+with the same staggered tracks, pin limits, 25 µm tap spacing and 25%
+routing reserve as the previous built-in settings. We disabled covers,
+clock gating, timing-driven GP and backsynthesis rounds. Placement used
+the fast policy, 500 iterations, 60 I/O iterations and a density target
+following utilization. We allowed eight feedback rounds of 100 iterations
+each with a timing refresh every 100 iterations. Each point started in
+its own workdir with area restarts disabled and stopped at the global
+router. The two columns in each pair show the default and then
+`synth.place.legroute.plan.dense=true`.
+
+| Utilization | Die µm² | Measurements | Wall seconds | Estimated MHz |
+|---:|---:|---:|---:|---:|
+| 40% | 4684.7 | 5 → 1 | 48.0 → 33.6 | 1330.5 → 1297.9 |
+| 55% | 3445.4 | 5 → 1 | 47.4 → 33.9 | 1466.5 → 1448.0 |
+| 70% | 2729.5 | 5 → 2 | 46.2 → 36.7 | 1567.4 → 1556.8 |
+| 80% | 2404.1 | 5 → 1 | 47.6 → 34.6 | 1432.6 → 1406.2 |
+
+All eight full-capacity checks passed with zero overflow and every net
+connected. None met the 580 ps timing target. Wall times include synthesis
+and placement with concurrent runs on a shared host during regression.
+Frequencies use placement RC at the GR checkpoint. With synthesis at
+`6708dac94`, dense mode saved 21–30% of elapsed time and gave up 0.7–2.5%
+of estimated frequency. At 80% the die was 12% smaller than at 70%.
+
+With `synth.place.legroute.real_share=0.26`, both 40% runs passed.
+At 80% a cut across the placed nets required more tracks than available.
+Dense mode stopped after three measurements when this deficit stalled.
+The final route still failed with 682 tracks of overflow (default 786).
+At 70% there was no such bound. Dense mode reduced overflow from 821 to
+703 tracks but exhausted all nine measurements, taking 58.4 s against
+46.9 s. A decreasing overflow count alone cannot predict success.
+
+For automatic search we restored the normal restart budget and set
+`synth.place.utilization=0`. At standard capacity the first 80% trial
+passed in 24.3 s. At 26% track capacity, 80% and 60% failed, 50%, 55%
+and 57.5% passed, then 58.75% missed by four tracks. A final placement
+confirmed 57.5% and saved it. This took 283 s for seven placements.
+A second invocation in that workdir confirmed 57.5%, rejected 62.5%
+and 60%, then passed at 58.75% in 138 s total. The placement changed
+on replay. A previous result gives a starting point, and a failed
+route at one placement does not prove the die impossible. Host load
+also changed between runs, so compare the attempt counts first.
