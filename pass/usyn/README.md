@@ -941,6 +941,8 @@ automatic generation garbage collection is not implemented. Cache I/O failure
 permits fresh mapping, while process/time refusal aborts publication.
 The technology-map report's `incremental` object gives enablement, hits, misses,
 invalid snapshots and failed stores, separately from native decision reuse.
+Direct ware regions bypass the mapped cache. They count toward `regions` and
+`generated` and contribute neither hits nor misses.
 
 Broader legacy-test migration, advanced endpoint search, and resource admission
 inside individual bulk allocations and helper operations remain pending.

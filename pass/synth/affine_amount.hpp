@@ -150,10 +150,12 @@ inline std::optional<Affine_chain> affine_chain(const hhds::Pin_class& amount) {
           valid = valid && *c > 0 && k <= (int64_t{1} << 40) / *c;
           k *= *c;
         } else if (op == Ntype_op::And) {
-          // Only And(x, -2^k), satopt's proven-low-zero mask (k stored as the
-          // mask's trailing zero count).
-          const int tz = gu::const_of(drv).get_trailing_zeroes();
-          valid = valid && k == 0 && tz > 0 && tz < 40 && *c == -(int64_t{1} << tz);
+          // Boundary proofs use a finite mask. It must agree with -2^tz
+          // across the entire result, since eval only clears the low bits.
+          const auto& mask = gu::const_of(drv);
+          const int tz = mask.get_trailing_zeroes();
+          const auto window = gu::mask_window_of(mask);
+          valid = valid && k == 0 && tz > 0 && tz < 40 && (*c == -(int64_t{1} << tz) || (window && window->second >= gu::bits_of(cur)));
           k = tz;
         } else {
           valid = valid && *c >= 0 && k == 0;

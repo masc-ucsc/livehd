@@ -594,10 +594,13 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
   w.EndObject();
   w.Key("scope");
   text(w, "definition-regions");
-  uint64_t hits = 0, misses = 0;
+  uint64_t hits = 0, misses = 0, generated = 0;
   double hit_ms = 0, miss_ms = 0;
   for (const auto& row : design.regions) {
-    if (std::string_view(row.cache) == "hit") {
+    if (std::string_view(row.cache) == "generated") {
+      // Direct ware builds a body without looking up a mapped region.
+      ++generated;
+    } else if (std::string_view(row.cache) == "hit") {
       ++hits;
       hit_ms += row.ms;
     } else if (design.cache_enabled) {
@@ -612,6 +615,7 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
   flag(w, "enabled", design.cache_enabled);
   number(w, "hits", hits);
   number(w, "misses", misses);
+  number(w, "generated", generated);
   number(w, "regions", design.regions.size());
   number(w, "invalid", design.cache_invalid);
   number(w, "store_failed", design.cache_store_failed);

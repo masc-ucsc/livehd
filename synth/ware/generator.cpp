@@ -1941,6 +1941,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   }
   synth::Region_qor q;
   q.module = rb.module_name;
+  q.cache = "generated";
   q.color = rb.color;
   q.input_nodes = rb.nodes.size();
   q.ware_trials = choices.size();

@@ -42,12 +42,12 @@ settings = [
 ]
 
 
-def search(delay, limit, expected, warm=False, reserve=10, preview=False, stagger=False):
-    # With both banks in one synthesis region, separate the data arrivals
-    # by 1 ps in the local recovery case to break the setup tie.
-    data = ("set_input_delay -clock clk 2.649 [get_ports d0]\n"
-            "set_input_delay -clock clk 2.65 [get_ports d1]\n" if stagger else
-            "set_input_delay -clock clk 2.65 [get_ports {d0 d1}]\n")
+def search(delay, limit, expected, warm=False, reserve=10, preview=False):
+    # Stagger the data arrivals in the routed cases so bank 1 limits
+    # setup while bank 0 needs hold repair.
+    data = ("set_input_delay -clock clk 2.65 [get_ports {d0 d1}]\n" if preview else
+            "set_input_delay -clock clk 2.649 [get_ports d0]\n"
+            "set_input_delay -clock clk 2.65 [get_ports d1]\n")
     sdc.write_text(
         "create_clock -name clk -period 3 [get_ports clk]\n"
         f"set_input_delay -clock clk {delay} [get_ports {{advance rst permit0 permit1}}]\n"
@@ -58,17 +58,16 @@ def search(delay, limit, expected, warm=False, reserve=10, preview=False, stagge
     link = work / "clock_fallback/selected"
     prior = link.resolve()
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", f"synth.clock.fallback.pass_limit={limit}"]
-    cmd.extend(["--set", f"synth.place.iterations={90 if preview else 78}"])
+    cmd.extend(["--set", f"synth.place.iterations={75 if preview else 90}"])
     # On the joined synthesis region the routed case needs a different
     # placement from the preview to expose a hold failure on bank 0.
-    cmd.extend(["--set", f"synth.clock.tree.leaf_pull={1 if preview else 1.1}",
+    cmd.extend(["--set", "synth.clock.tree.leaf_pull=1",
                 "--set", f"synth.place.grid.density={8 if preview else 12}"])
+    # Repair to a small positive target, then apply the independent
+    # 10 or 40 ps reserve when choosing between the routed alternatives.
+    cmd.extend(["--set", "synth.dr.hold_target_ps=2"])
     if preview:
         cmd.extend(["--set", "synth.clock.fallback.plan_first=true"])
-    else:
-        # Repair to a small positive target, then apply the independent
-        # 10 or 40 ps reserve when choosing between the routed alternatives.
-        cmd.extend(["--set", "synth.dr.hold_target_ps=2"])
     if reserve != 10:
         cmd.extend(["--set", f"synth.clock.fallback.hold_ps={reserve}"])
     proc = subprocess.run(
@@ -116,22 +115,22 @@ def search(delay, limit, expected, warm=False, reserve=10, preview=False, stagge
 if sys.argv[1:] == ["preview"]:
     # There is budget for only one alternative after the two forecasts
     # and the routed reference. Neither forecast identified bank 0 alone.
-    cold = search(0.367, 4, "routed_local", preview=True)
+    cold = search(0.358, 4, "routed_local", preview=True)
     assert cold["routed_local"]["hold_ps"] >= 10
-    warm = search(0.367, 4, "routed_local", preview=True, warm=True)
+    warm = search(0.358, 4, "routed_local", preview=True, warm=True)
     for mode in cold:
         assert cold[mode]["sha256"]["route/routed.def"] == warm[mode]["sha256"]["route/routed.def"]
     raise SystemExit(0)
 
-cold = search(0.393, 3, "local", stagger=True)
+cold = search(0.390, 3, "local")
 assert cold["local"]["hold_ps"] >= 10 and cold["bypass"]["reject"] == ["hold"]
-warm = search(0.393, 2, "local", warm=True, stagger=True)
+warm = search(0.390, 2, "local", warm=True)
 for mode, trial in warm.items():
     assert trial["sha256"]["route/routed.def"] == cold[mode]["sha256"]["route/routed.def"]
-search(0.393, 1, None, warm=True, stagger=True)
+search(0.390, 1, None, warm=True)
 # At the earlier arrival the shared bypass gets routed hold repair.
 # Local hold is positive but only the shared bypass clears the reserve.
-tight = search(0.390, 3, "bypass", reserve=40)
+tight = search(0.385, 3, "bypass", reserve=40)
 assert 0 < tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"]
 
 # A PCRS copy and its data pins must lead to the original BSYN donor.

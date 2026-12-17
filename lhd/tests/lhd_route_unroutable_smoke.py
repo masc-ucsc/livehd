@@ -56,6 +56,8 @@ assert legroute['comfort_failure']['failed'] and legroute['verdict_seconds'] > 0
 
 # One restart is available. The real plan fits on the original core despite the steering overflow.
 grow = ['synth.place.legroute.area_restarts=1' if arg == 'synth.place.legroute.area_restarts=0' else arg for arg in base]
+# Keep the adder in the native mapper's cone for both pre-growth remap trials.
+grow += ['--set', 'synth.ware.direct=false']
 kept, _ = run('kept', ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native', '--set', 'synth.place.io_resynth=0',
                        '--set', 'synth.place.legroute.real_share=0.8', '--set', 'synth.place.legroute.pre_growth=true',
                        '--set', 'synth.fanout.audit=true'], options=grow)

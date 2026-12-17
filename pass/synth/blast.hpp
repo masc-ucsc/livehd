@@ -810,7 +810,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     int cw = std::max(a_width, std::max(out_w, 1));  // shift at the wider of the two
     int demand_w = out_w;
     bool sliced_demand = false;
-    // A constant Get_mask is pure wiring. If every in-region consumer only
+    // Constant slices and AND masks are wiring. If every in-region consumer only
     // selects a narrow prefix of this shift, build just the barrel-shifter
     // window that can affect those selected bits. A region output or any
     // other consumer conservatively demands the full result.
@@ -820,7 +820,28 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       bool saw_use = false;
       for (const auto& e : out_pin.out_edges()) {
         auto sink_node = e.sink.get_master_node();
-        if (!region.contains(sink_node) || gu::type_op_of(sink_node) != Ntype_op::Get_mask) {
+        if (!region.contains(sink_node)) {
+          all_slices = false;
+          break;
+        }
+        // mask_unread_color_outputs inserts an AND in the producer's
+        // region when the actual slice is across a color boundary.
+        if (gu::type_op_of(sink_node) == Ntype_op::And) {
+          int hi = out_w;
+          for (const auto& in : sink_node.inp_sorted_pins()) {
+            const auto drv = in.get_driver_pin();
+            if (drv.is_const()) {
+              const auto& mask = gu::const_of(drv);
+              if (!mask.has_unknowns() && !mask.is_negative()) {
+                hi = std::min(hi, mask.get_payload_bits());
+              }
+            }
+          }
+          selected_hi = std::max(selected_hi, hi);
+          saw_use = true;
+          continue;
+        }
+        if (gu::type_op_of(sink_node) != Ntype_op::Get_mask) {
           all_slices = false;
           break;
         }

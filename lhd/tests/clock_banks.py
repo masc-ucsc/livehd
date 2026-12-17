@@ -55,7 +55,7 @@ def search(bits, optional, late=1, fraction=0.20):
         "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
-        "synth.place.iterations=100",
+        "synth.place.iterations=100" if optional else "synth.place.iterations=105",
         "synth.place.grid.density=7",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.dr.hold_max_area_frac=0.80",
@@ -73,8 +73,7 @@ def search(bits, optional, late=1, fraction=0.20):
             "--workdir",
             root,
             "--set", "synth.clock.fallback.far_leaf=true",
-            # The required-enable case has a faster parent trial in
-            # fastbuild, but only 11 ps of hold slack in both builds.
+            # The faster parent trial must also clear the hold reserve.
             *([] if optional else ["--set", "synth.clock.fallback.hold_ps=15"]),
             *[item for setting in settings for item in ("--set", setting)],
         ],

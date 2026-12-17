@@ -32,7 +32,6 @@ options = [
     *CLOCK_PLACEMENT,
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.skew_period_fraction=0.20",
@@ -43,8 +42,8 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def search(late, iterations=80):
-    flags = [*options, f"synth.place.iterations={iterations}", "synth.clock.tree.after_gr=" + str(late).lower()]
+def search(late, density=8):
+    flags = [*options, "synth.place.iterations=80", f"synth.place.grid.density={density}", "synth.clock.tree.after_gr=" + str(late).lower()]
     proc = subprocess.run(
         [
             compiler,
@@ -98,8 +97,8 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U16, rst:Reset, vali
   q = payload
 }
 """)
-# Give the first bank the same placement budget in every arm.
-winner, arms, forecast = search(False, iterations=70)
+# Use a grid where the feedback arm improves on both keep and parent.
+winner, arms, forecast = search(False, density=7)
 assert winner == "feedback" and arms[winner]["setup_ps"] > arms["keep"]["setup_ps"]
 assert len(forecast["sinks"]) == 17 and len(forecast["copies"]) == 1
 donor = next(iter(forecast["copies"].values()))

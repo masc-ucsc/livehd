@@ -78,7 +78,9 @@ def recorded(data):
 def check(record, roots, ports):
     assert record['timing'] == 'fast', record['timing']
     assert len(record['relations']) == 1 and abs(record['relations'][0][0] - 1500) < 1e-3, record['relations']
-    measured = [r for r in record['regions'].values() if r['roots']]
+    # Direct adders have measured boundary ports without mapped cover literals.
+    measured = [r for r in record['regions'].values() if r['roots'] or r['ports']]
+    assert all(r['roots'] or r['structure'].startswith('ware/') for r in measured)
     assert measured and all(r['stage'] == 'final' and r['occurrences'] >= 1 for r in measured), measured
     assert sum(len(r['roots']) for r in measured) == roots and sum(len(r['ports']) for r in measured) == ports
     worst = min(row[9] for r in measured for row in r['roots'] if len(row) == 10)
@@ -112,7 +114,9 @@ assert any(row[7] > 0 for r in measured for row in r['roots'])  # the placement 
 
 # B: nothing changed: the placement is restored and the record stays.
 data = place('warm')
-assert data['qor']['abc']['incremental']['misses'] == 0, data['qor']['abc']['incremental']
+cache = data['qor']['abc']['incremental']
+generated = sum(r['structure'].startswith('ware/') for r in measured)
+assert cache['generated'] == generated and cache['hits'] == cache['regions'] - generated > 0 and cache['misses'] == 0, cache
 assert shard.read_text() == first
 
 
