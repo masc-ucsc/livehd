@@ -25,6 +25,8 @@ sdc.write_text(
     "set_output_delay -clock clk 0.10 [all_outputs]\n"
 )
 settings = [
+    # The fallback policy needs a serial priority path that fails its first physical trial.
+    "compile.aegraph.rules_disable=mux_priority_tree",
     f"synth.liberty={lib}",
     "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",

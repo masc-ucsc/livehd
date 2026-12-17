@@ -52,13 +52,21 @@ assert path[-1]["pin"].endswith(":GATE"), path[-1]
 assert gate["path"]["depth"] <= 20 and gate["setup_ps"] >= 0, gate
 assert stats["selected"]["wns_ps"] >= stats["baseline"]["wns_ps"], stats
 
-# A larger trial has to respect the actual area limit, even on this critical path.
-cap = math.ceil(stats["baseline"]["cell_area"])
+# Exercise each opportunity independently. The reference still has the serial list.
+disable_tree = "compile.aegraph.rules_disable=mux_priority_tree"
+_, early = synth("early", "--set", "synth.covers=false")
+late_stats, late = synth("late", "--set", disable_tree)
+for check in (early, late):
+    assert check["path"]["depth"] <= 20 and check["setup_ps"] >= 0, check
+
+# A larger trial has to respect the original area limit, even on this critical path.
+cap = math.ceil(late_stats["baseline"]["cell_area"])
 capped, _ = synth("capped", "--set", f"synth.backsynth.max_area={cap}")
 assert capped["selected"]["cell_area"] <= cap, capped
 
 run("models", "pass", "liberty", "gensim", lib, "--emit-dir", lg("cells"))
-run("input", "compile", source, "--top", source.stem, "--emit-dir", lg("ref"))
-proof = run("proof", "lec", "--ref", lg("ref"), "--impl", lg("default_lg"), "--lib", lg("cells"),
-            "--top", source.stem, "--set", "formal.effort=proof")
-assert proof["lec"]["verdict"] == "proven-full" and not proof["lec"]["bounded"], proof
+run("input", "compile", source, "--top", source.stem, "--set", disable_tree, "--emit-dir", lg("ref"))
+for tag in ("default", "early", "late"):
+    proof = run("proof_" + tag, "lec", "--ref", lg("ref"), "--impl", lg(tag + "_lg"), "--lib", lg("cells"),
+                "--top", source.stem, "--set", "formal.effort=proof", "--set", disable_tree)
+    assert proof["lec"]["verdict"] == "proven-full" and not proof["lec"]["bounded"], proof

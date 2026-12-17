@@ -1826,6 +1826,18 @@ sh_test(
     ],
 )
 
+[sh_test(
+    name = "chain_depth_" + str(length),
+    size = "small",
+    srcs = ["chain_depth.py"],
+    args = [str(length)],
+    data = [
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+) for length in [50, 75, 100]]
+
 sh_test(
     name = "clock_gate_depth",
     size = "small",

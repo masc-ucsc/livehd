@@ -17,6 +17,7 @@
 //   W      the result width in bits          A      the operand count
 //   Wmax   the widest operand                Wsum   the sum of the operand widths
 //   N      the 64-bit words of the result     Nmax   the 64-bit words of the widest operand (both at least 1)
+//   MuxDepth   consecutive binary mux levels feeding a data arm (zero for a standalone mux)
 //   name   a constant bound by `(k name)`
 //
 // Widths are the driver stamp when there is one, else the range analysis, else the profile's :default-width.
@@ -43,11 +44,12 @@ struct Operand {
   int64_t width = 0;      // bits
   bool is_const = false;  // a fully known constant that fits an int64
   int64_t value = 0;      // valid when is_const
+  uint32_t mux_depth = 0;
 };
 
 // A compiled expression.
 struct Code {
-  enum class Kind : uint8_t { num, W, A, Wmax, Wsum, N, Nmax, bound, call };
+  enum class Kind : uint8_t { num, W, A, Wmax, Wsum, N, Nmax, MuxDepth, bound, call };
   Kind kind = Kind::num;
   int64_t num = 0;  // num: the value; bound: the binding index
   const rt::ex::Builtin* fn = nullptr;

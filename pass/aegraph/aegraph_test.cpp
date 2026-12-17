@@ -403,6 +403,46 @@ TEST(Aegraph, TheSimProfileKeepsTheMuxChainTheSynthProfileFlattens) {
   }
 }
 
+TEST(Aegraph, PriorityMuxDepthUsesDataArmsAndHonorsSharedTaps) {
+  for (const bool sim : {false, true}) {
+    hhds::GraphLibrary lib;
+    auto g = io_graph(lib, sim ? "priority_sim" : "priority_synth", 65, 2);
+    auto root = g->get_input_pin("i0");
+    for (int i = 1; i <= 32; ++i) {
+      auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
+      binop(g, Ntype_op::EQ, g->get_input_pin("i" + std::to_string(i)), konst(g, 0)).connect_sink(mux.create_sink_pin(0));
+      // Alternate the continuation arm. All 32 selects can be active together.
+      root.connect_sink(mux.create_sink_pin(1 + i % 2));
+      g->get_input_pin("i" + std::to_string(i + 32)).connect_sink(mux.create_sink_pin(2 - i % 2));
+      root = mux.create_driver_pin(0);
+      gu::set_ubits(root, 8);
+      if (i == 16) {
+        root.connect_sink(g->get_output_pin("o1"));
+      }
+    }
+    root.connect_sink(g->get_output_pin("o0"));
+    auto options = checked();
+    options.cost = sim ? livehd::aegraph::Options::Cost::sim : livehd::aegraph::Options::Cost::synth;
+    options.stamp_new = true;
+    livehd::aegraph::optimize(g, {}, options);
+    const auto depth = [&](auto&& self, const hhds::Pin_class& pin) -> int {
+      if (pin.is_const() || gu::is_graph_input_pin(pin) || gu::type_op_of(pin.get_master_node()) != Ntype_op::Mux) {
+        return 0;
+      }
+      int d = 0;
+      for (auto s : pin.get_master_node().inp_sorted_pins()) {
+        if (s.get_port_id() != 0) {
+          d = std::max(d, self(self, s.get_driver_pin()));
+        }
+      }
+      return d + 1;
+    };
+    EXPECT_EQ(count_op(g, Ntype_op::Mux), 32u);
+    EXPECT_EQ(depth(depth, out_driver(g, "o1")), sim ? 16 : 5);
+    EXPECT_EQ(depth(depth, out_driver(g, "o0")), sim ? 32 : 10);
+  }
+}
+
 // The subtract bank is a different bank: a-b is not b-a, and neither is a+b.
 TEST(Aegraph, SumBanksStayDistinct) {
   hhds::GraphLibrary lib;

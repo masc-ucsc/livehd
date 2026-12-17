@@ -5,6 +5,7 @@
 // `Mux(s, f, t) = s ? t : f` with banks 0 (selector), 1 (f), 2 (t). A Mux with
 // any other port layout is an n-ary selection and no rule here touches it.
 
+#include "priority_tree.hpp"
 #include "runtime/match.hpp"
 
 using namespace livehd::aegraph;
@@ -17,6 +18,60 @@ namespace {
 [[nodiscard]] bool two_arm(const Root& root) { return root.ops.size() == 3 && root.ops[0].bank == 0 && root.ops[1].bank == 1 && root.ops[2].bank == 2; }
 
 }  // namespace
+
+// A private run of binary muxes is a priority list. Offer a tree over adjacent
+// groups, each carrying its hit predicate and the first matching value. The
+// last group includes the fallback and never needs a hit predicate.
+AEG_NATIVE_RULE(mux_priority_tree, alt, 15, Ntype_op::Mux) {
+  if (!two_arm(root) || ctx.chain_inner(root.cls) || ctx.node_of(root.cls)->rule != kNoRule || root.attrs.has_proven) {
+    return;
+  }
+  const auto child = [&](Class_id id) -> const Enode* {
+    const auto* n = ctx.node_of(id);
+    if (!n || n->op != Ntype_op::Mux || n->n_operands != 3 || n->rule != kNoRule || ctx.eg().attrs_of(*n) != root.attrs || !ctx.single_use(id)) {
+      return nullptr;
+    }
+    const auto ops = ctx.operands_of(*n);
+    return ops[0].bank == 0 && ops[1].bank == 1 && ops[2].bank == 2 ? n : nullptr;
+  };
+  struct Arm {
+    Class_id hit, value;
+    bool negate = false;
+  };
+  absl::InlinedVector<Arm, 8> arms;
+  auto ops = root.ops;
+  for (;;) {
+    const auto* f = child(ops[1].cls);
+    const auto* t = child(ops[2].cls);
+    if ((!f && !t) || (f && t)) {
+      // End of the list or an existing fork. Keep both arms intact.
+      arms.push_back({ops[0].cls, ops[2].cls});
+      arms.push_back({kNoClass, ops[1].cls});
+      break;
+    }
+    arms.push_back({ops[0].cls, ops[t ? 1 : 2].cls, t != nullptr});
+    ops = ctx.operands_of(t ? *t : *f);
+  }
+  if (arms.size() <= kMinPriorityDecisions) {  // includes the fallback
+    return;
+  }
+  const auto leaf = [&](size_t i) {
+    auto a = arms[i];
+    if (a.negate) {
+      const Operand test[] = {{0, a.hit}, {0, ctx.konst(0)}};
+      a.hit = ctx.make(Ntype_op::EQ, test);
+    }
+    return a;
+  };
+  const auto merge = [&](Arm hi, Arm lo, bool) -> Arm {
+    const Operand mux[] = {{0, hi.hit}, {1, lo.value}, {2, hi.value}};
+    const Operand combine[] = {{0, hi.hit}, {0, lo.hit}};
+    const auto value = ctx.make(Ntype_op::Mux, mux);
+    const auto hit = lo.hit == kNoClass ? kNoClass : ctx.make(Ntype_op::Or, combine);
+    return {hit, value};
+  };
+  out.add(priority_tree(arms.size() - 1, leaf, merge).value);
+}
 
 // Mux(s, 1, 0) = EQ(s, 0), and Mux(s, 0, 1) = s for a 0/1 selector (a wider
 // selector must keep the Mux: it reads any nonzero value as true).

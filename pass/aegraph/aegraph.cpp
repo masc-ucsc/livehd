@@ -1032,6 +1032,7 @@ private:
   std::vector<Operand> spec_ops_;           // check=full: the operands build() last saw (final classes)
   std::vector<Class_id> best_;              // per class: the non-union class that realizes it (once unions exist)
   std::vector<uint32_t> cost_;              // per class: the cost of its cheapest realization (compute_best, lazy)
+  std::vector<uint32_t> mux_depth_;         // selected binary mux levels along data arms
   const cost::Profile* profile_ = nullptr;  // the extraction cost profile (opt_.cost)
   static constexpr uint32_t kCostUnset = UINT32_MAX;
   absl::flat_hash_map<std::string, std::pair<int, bool>> input_decls_;  // declared input widths (declared_bits)
@@ -1479,7 +1480,7 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
     return Built{cls, How::merged};
   }
   rep_pin_[raw] = out;
-  if (readers == 1 && flat_chain_op(op)) {
+  if (readers == 1 && (flat_chain_op(op) || op == Ntype_op::Mux)) {
     for (const auto& edge : node.out_edges()) {
       const auto reader = edge.sink.get_master_node();
       if (!reader.is_invalid() && dead_.contains(reader.get_class_index())) {
@@ -1491,7 +1492,21 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
       const bool same = gu::has_color(reader) == attrs.has_color && (!attrs.has_color || gu::color_of(reader) == attrs.color)
                         && gu::has_proven(reader) == attrs.has_proven && (!attrs.has_proven || gu::proven_of(reader) == attrs.proven)
                         && reader.attr(livehd::attrs::synth_policy).has() == (attrs.policy != 0);
-      chain_inner_[raw] = same ? 1 : 0;
+      chain_inner_[raw] = same;
+      if (same && op == Ntype_op::Mux) {
+        // Leave a chain to its parent only along a binary data arm. At a fork
+        // each child has its own list, and a pinned hold mux cannot absorb it.
+        const auto port = edge.sink.get_port_id();
+        const auto other = reader.try_get_sink_pin(port == 1 ? 2 : 1);
+        if ((port != 1 && port != 2) || other.is_invalid() || !reader.try_get_sink_pin(3).is_invalid() || latch_holds_.contains(reader.get_class_index())) {
+          chain_inner_[raw] = false;
+        } else {
+          const auto sibling = other.get_driver_pin();
+          if (!sibling.is_invalid() && !sibling.is_const() && !gu::is_graph_input_pin(sibling) && gu::type_op_of(sibling.get_master_node()) == Ntype_op::Mux) {
+            chain_inner_[raw] = false;
+          }
+        }
+      }
     }
   }
   if (fold.kind == Fold::Kind::value) {
@@ -1872,8 +1887,13 @@ uint32_t Engine::class_cost(Class_id root) {
     }
     absl::InlinedVector<cost::Operand, 8> ops;
     uint64_t sum = 0;
+    const bool binary_mux = n.op == Ntype_op::Mux && n.n_operands == 3;
     for (const auto& o : eg_.operands(n)) {
       cost::Operand operand;
+      if (binary_mux && o.bank != 0) {
+        operand.mux_depth = mux_depth_[best_[o.cls]];
+        mux_depth_[c] = std::max(mux_depth_[c], operand.mux_depth + 1);
+      }
       operand.bank = o.bank;
       operand.width = price_width(o.cls);
       if (const auto* v = eg_.value_of(o.cls); v != nullptr && eg_.cls(o.cls).kind == Egraph::Kind::konst && v->is_just_i64()) {
@@ -1924,6 +1944,7 @@ void Engine::compute_best() {
   std::vector<Class_id> previous;
   for (int pass = 0; pass < 3; ++pass) {
     cost_.assign(n, kCostUnset);
+    mux_depth_.assign(n, 0);
     for (const Class_id c : unions) {
       const auto& cls = eg_.cls(c);
       const auto ca = class_cost(cls.alt_a);

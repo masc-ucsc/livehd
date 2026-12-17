@@ -57,6 +57,9 @@
 (cost synth (Mux _ (k c) _) :when (and (= c 0) (> W 1)) (+ W 1))
 (cost synth (Mux _ (k) _) W :doc "a constant arm turns the mux into one and/or gate per bit")
 (cost synth (Mux _ _ (k)) W)
+;; Beyond four data levels, charge the two serial gates on the path through
+;; each extra mux. This can pay for the shared OR of two group selects.
+(cost synth (Mux _ _ _) :when (>= MuxDepth 4) (+ (* 3 W) 2))
 (cost synth (Mux _ _ _) (* 3 W) :doc "one 2:1 mux per bit")
 (cost synth Mux (* 3 W (max 1 (- A 2))) :doc "n-ary: A - 2 mux layers")
 (cost synth Hotmux (* 2 W (div (+ A 1) 2)) :doc "and-or per arm")

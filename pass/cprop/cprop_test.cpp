@@ -1402,6 +1402,30 @@ TEST(CpropMuxSharing, HotmuxGroupsOnlyEstablishedExclusiveControls) {
   }
 }
 
+TEST(CpropMuxSharing, PriorityWritesEnableIsIndependentOfTheWinningData) {
+  Mux_graph f("priority_writes", 100);
+  auto flop = f.node(Ntype_op::Flop);
+  auto q = flop.create_driver_pin(0);
+  gu::setup_sink_by_name(flop, "clock_pin").connect_driver(f.clock);
+  gu::setup_sink_by_name(flop, "posclk").connect_driver(f.constant(1));
+  auto root = q;
+  for (size_t i = 0; i < f.controls.size(); ++i) {
+    root = f.mux(f.controls[i], root, i % 2 ? f.a : f.b);
+  }
+  root.connect_sink(gu::setup_sink_by_name(flop, "din"));
+  q.connect_sink(f.graph->get_output_pin("out"));
+  livehd::share_mux_regions(*f.graph, true, [&](const auto& p) { return std::ranges::find(f.controls, p) != f.controls.end(); });
+  auto enable = gu::get_driver_of_sink_name(flop, "enable");
+  ASSERT_FALSE(enable.is_invalid());
+  auto n = enable.get_master_node();
+  ASSERT_EQ(gu::type_op_of(n), Ntype_op::Or);
+  auto pending = f.controls;
+  for (const auto& pin : n.inp_pins_snapshot()) {
+    EXPECT_EQ(std::erase(pending, pin.get_driver_pin()), 1U);
+  }
+  EXPECT_TRUE(pending.empty());
+}
+
 TEST(CpropMuxSharing, DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop) {
   for (int variant : {0, 1, 2}) {
     Mux_graph f("distributed_hold_" + std::to_string(variant), 6);

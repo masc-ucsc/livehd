@@ -178,8 +178,9 @@ try a priority tree in the `clean` seed before the mapped window search.
 The tree preserves the last matching assignment even when several requests
 are true. This works with `clock_balance` off. The control report's `seed`
 already includes cover selection. Compare `qor.bsyn.baseline` with
-`qor.bsyn.seed` for the design-wide effect, or run with `synth.covers=false`
-to inspect the original path.
+`qor.bsyn.seed` for the design-wide effect. To inspect the serial path, use
+`--set synth.covers=false --set compile.aegraph.rules_disable=mux_priority_tree`.
+The second setting disables early balancing in both LNAST and LGraph.
 
 Either clock option requires a consistent closing edge and clock pin, setup
 and hold tables for both transitions, and finite setup and hold slack on

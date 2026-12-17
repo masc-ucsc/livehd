@@ -743,6 +743,7 @@ class Mux_sharing {
       return;
     }
 
+    size_t hold_path = absent;
     const livehd::muxctx::Decode condition = [&](const Pin& p) {
       return livehd::muxctx::compute_condition(
           p, [](const Pin& q) -> std::optional<livehd::muxctx::Bool_condition> { return livehd::muxctx::Bool_condition{q, true}; }, boolean_fact);
@@ -788,6 +789,9 @@ class Mux_sharing {
           visits[target.index].path = path;
           visits[target.index].facts = facts;
         } else {
+          if (target.index == hold && reachable) {
+            hold_path = path;
+          }
           groups[target.index].conditions.push_back(reachable ? path_condition(path) : zero);
         }
       }
@@ -803,7 +807,24 @@ class Mux_sharing {
     }
     if (hold != absent) {
       auto en = gu::get_driver_of_sink_name(flop, "enable");
-      auto update = disjunction(controls);
+      Pin update;
+      // A single Q leaf holds iff every literal on its path is true. On a
+      // long path, OR their complements directly so priority decoding only
+      // drives data. Reuse the existing data controls for short decodes.
+      if (groups[hold].conditions.size() == 1 && hold_path != absent && path_nodes[hold_path].depth > 2) {
+        std::vector<Pin> writes;
+        for (auto at = hold_path; at != absent; at = path_nodes[at].parent) {
+          const auto& lit = literals[path_nodes[at].literal];
+          if (lit.positive) {
+            writes.push_back(negate(lit.arms.front()));
+          } else {
+            writes.insert(writes.end(), lit.arms.begin(), lit.arms.end());
+          }
+        }
+        update = disjunction(writes);
+      } else {
+        update = disjunction(controls);
+      }
       if (!en.is_invalid()) {
         update = conjunction(boolean(en), update);
       }

@@ -5,7 +5,7 @@
 // one unit, after the uPass walk and before the post-walk DCE, so the algebra
 // simplifies before lnast.tolg builds the LGraph and less reaches the graph
 // engine. Only a body tolg alone reads (a concrete mod or pipe; a comb's body
-// is inlined and cached as walked, see uPass_runner::run). Three linear sweeps
+// is inlined and cached as walked, see uPass_runner::run). Linear sweeps
 // over the staging tree:
 //
 //   prescan     reads and definitions per name, the value kind (bool, integer)
@@ -28,9 +28,10 @@
 //   write-back  in place only: a reader operand is renamed to an older name of
 //               the same value, or replaced by the constant it holds, and a
 //               statement whose value a rule rewrote is retyped to the result
-//               when that is one statement over named operands. No statement is
-//               created or deleted; the definitions left unread are swept by the
-//               runner's DCE right after.
+//               when that is one statement over named operands.
+//   priority    after the walk, synth can group independent conditional stores
+//               into a tree of selects using fresh temporaries. The runner's
+//               DCE sweeps unread definitions right after.
 
 #include <cstdint>
 #include <string>

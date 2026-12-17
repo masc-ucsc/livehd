@@ -50,11 +50,13 @@ public:
         c.kind = Code::Kind::N;
       } else if (s.text == "Nmax") {
         c.kind = Code::Kind::Nmax;
+      } else if (s.text == "MuxDepth") {
+        c.kind = Code::Kind::MuxDepth;
       } else if (const auto it = std::ranges::find(binds, s.text); it != binds.end()) {
         c.kind = Code::Kind::bound;
         c.num = it - binds.begin();
       } else {
-        err(s.line, "unbound name `" + s.text + "` (W, A, Wmax, Wsum, N, Nmax or a (k name) binder)");
+        err(s.line, "unbound name `" + s.text + "` (W, A, Wmax, Wsum, N, Nmax, MuxDepth or a (k name) binder)");
       }
       return c;
     }
@@ -204,20 +206,22 @@ struct Env {
   int64_t Wsum;
   int64_t N;
   int64_t Nmax;
+  uint32_t mux_depth;
   std::array<int64_t, kMaxBinds> bound;
 };
 
 ex::Num eval(const Code& c, const Env& env) {
   switch (c.kind) {
-    case Code::Kind::num  : return ex::num(c.num);
-    case Code::Kind::W    : return ex::num(env.W);
-    case Code::Kind::A    : return ex::num(env.A);
-    case Code::Kind::Wmax : return ex::num(env.Wmax);
-    case Code::Kind::Wsum : return ex::num(env.Wsum);
-    case Code::Kind::N    : return ex::num(env.N);
-    case Code::Kind::Nmax : return ex::num(env.Nmax);
-    case Code::Kind::bound: return ex::num(env.bound[static_cast<size_t>(c.num)]);
-    case Code::Kind::call : break;
+    case Code::Kind::num     : return ex::num(c.num);
+    case Code::Kind::W       : return ex::num(env.W);
+    case Code::Kind::A       : return ex::num(env.A);
+    case Code::Kind::Wmax    : return ex::num(env.Wmax);
+    case Code::Kind::Wsum    : return ex::num(env.Wsum);
+    case Code::Kind::N       : return ex::num(env.N);
+    case Code::Kind::Nmax    : return ex::num(env.Nmax);
+    case Code::Kind::MuxDepth: return ex::num(env.mux_depth);
+    case Code::Kind::bound   : return ex::num(env.bound[static_cast<size_t>(c.num)]);
+    case Code::Kind::call    : break;
   }
   std::array<ex::Num, 8> vals{};
   const auto n = std::min<size_t>(c.args.size(), vals.size());
@@ -305,6 +309,7 @@ Env make_env(int64_t width, std::span<const Operand> ops) {
   for (const auto& o : ops) {
     env.Wmax = std::max(env.Wmax, o.width);
     env.Wsum += o.width;
+    env.mux_depth = std::max(env.mux_depth, o.mux_depth);
   }
   env.N = std::max<int64_t>(1, (width + 63) / 64);
   env.Nmax = std::max<int64_t>(1, (env.Wmax + 63) / 64);

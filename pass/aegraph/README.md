@@ -265,7 +265,7 @@ constant folds, forwarding and the dead-chain sweep, none of which creates a cel
 `remove_dead_chain` (a node and the fanin only it kept alive), which `replace()` and the final sweep share.
 Tests: `PreflightEngineOnTheDemuxShapeIsStampedAndEquivalent`, `PreflightStampsBoundedNewCellsAndRefusesUnboundedOnes`.
 
-### The 77 rules
+### Rewrite rules
 
 `RULES.md` is the generated table (name, tag, priority, root, proof tier, source
 line, what it does); it is the list. In short:
@@ -274,7 +274,7 @@ line, what it does); it is the list. In short:
 | --- | --- | --- |
 | arith | `mult_pow2_shl`, `not_not`, `xor_bool_one` (30), `not_xor_alt` (5, an `alt` that ties) | `const_fold_bank` (100), `annihilate` (90), `ident_drop` (80), `single_operand` (70), `idempotent`, `xor_pair_cancel`, `sum_cancel` (60), `flatten` (50), `or_absorb`, `and_absorb`, `bool_complement` (40), `cmp_same`, `eq_bool_chain` (30), `and_mask_get_mask` (20) |
 | shift | `shl_shl`, `sra_sra`, `sext_sext`, `sext_getmask` (30) | `shift_zero` (40), `shift_compose` (30, the mixed SHL/SRA cases) |
-| mux | `mux_sel_arm`, `mux_sel_not` (30), the alt `mux_lane_vector` (20) | `mux_bool_const_arms`, `mux_const_arm_logic` (30), `mux_setmask_pair` (35), `mux_setmask_arm` (34), `mux_guard_accumulation` (25, loop bodies only), the alt `mux_oob_sel` (20) |
+| mux | `mux_sel_arm`, `mux_sel_not` (30), the alt `mux_lane_vector` (20) | `mux_bool_const_arms`, `mux_const_arm_logic` (30), `mux_setmask_pair` (35), `mux_setmask_arm` (34), `mux_guard_accumulation` (25, loop bodies only), the alts `mux_oob_sel` (20) and `mux_priority_tree` (15) |
 
 Milestone G adds groups `mask` (window algebra: `getmask_getmask`, `getmask_shl_*`, `getmask_sra`,
 `getmask_fits/above`, `getmask_setmask_*`, `setmask_*`, `concat_*`, `lt_always`..., `ror_bool`, `sext_fits`,
@@ -388,8 +388,24 @@ cost/sim.cost     host instructions of the LLVM backend (inou/cgen/cgen_llvm.cpp
 (profile NAME [:default-width N] [:doc "..."])
 (cost NAME PATTERN [:when GUARD...] PRICE [:doc "..."])      first match wins; the last entry is `_`
 PATTERN := OP | _ | (OP item...)      item := _ | (k) | (k name) | ..
-PRICE, GUARD over: W A Wmax Wsum N Nmax and the (k name) binders, with the rule DSL's builtins
+PRICE, GUARD over: W A Wmax Wsum N Nmax MuxDepth and the (k name) binders, with the rule DSL's builtins
 ```
+
+`mux_priority_tree` groups adjacent decisions in a private chain of at least eight
+binary muxes. Each group supplies a hit predicate and a winning value. The
+higher-priority group wins whenever it hits, including when both groups hit.
+Recursive splits preserve order and give logarithmic data depth. Shared taps,
+existing forks and changes in attributes end a chain. `MuxDepth` counts the
+maximum consecutive binary mux levels below the current mux on its data arms.
+The synth profile charges two extra gates for a variable-data mux above four
+levels. This can pay for the additional group predicates. The sim profile
+keeps the ordinary select cost.
+
+The synth LNAST pass uses the same split for runs of independent conditional
+stores to an initialized scalar. An intervening read of that scalar stops the
+run. Disable both opportunities with `compile.aegraph.rules_disable=mux_priority_tree`.
+An explicit positive `synth.backsynth.max_area` reserves the decision for BSYN
+so the original mapped area remains available for comparison.
 
 `rulegen/cost_model.{hpp,cpp}` is the one implementation: rulegen lints a profile (unknown op or name, a
 missing catch-all, an unreachable entry) and embeds its text in `gen/cost_<name>.gen.cpp`; the engine parses it on first

@@ -27,6 +27,7 @@
 #include "literal_kind.hpp"
 #include "lnast.hpp"
 #include "lnast_ntype.hpp"
+#include "priority_tree.hpp"
 #include "rewriter.hpp"
 #include "runtime/analyses.hpp"
 #include "runtime/match.hpp"
@@ -325,7 +326,8 @@ public:
   [[nodiscard]] int32_t name_id(uint32_t n) const { return names_.id(n); }
   [[nodiscard]] uint32_t prologue_last() const { return prologue_last_; }
   [[nodiscard]] uint64_t edges() const { return edges_; }
-  [[nodiscard]] bool worth_walking() const { return mapped_ != 0 || tmp_stores_ != 0; }
+  [[nodiscard]] bool has_priority_run() const { return ifs_ >= ag::kMinPriorityDecisions; }
+  [[nodiscard]] bool worth_walking() const { return mapped_ != 0 || tmp_stores_ != 0 || has_priority_run(); }
   [[nodiscard]] std::span<const uint32_t> reads_of(uint32_t s) const { return {reads_.data() + stmt_[s].read_begin, stmt_[s].read_end - stmt_[s].read_begin}; }
   // Readers to credit when statement s imports (precount_twins): its group's
   // total for the first member, its own live readers otherwise.
@@ -551,6 +553,7 @@ private:
     if (N::is_stmts(t)) {
       scan_block(nid, opaque, false);
     } else if (N::is_if(t) || N::is_unique_if(t)) {
+      ++ifs_;
       const bool inner = opaque || N::is_unique_if(t);
       const auto saved_if = cur_if_;
       cur_if_ = s;
@@ -1165,6 +1168,7 @@ private:
   uint32_t prologue_last_ = kNone;
   uint64_t edges_ = 0;
   uint32_t mapped_ = 0;
+  uint32_t ifs_ = 0;
   uint32_t tmp_stores_ = 0;
 };
 
@@ -1175,6 +1179,12 @@ private:
 class Tree_rewriter final : public ag::Rewriter {
 public:
   Tree_rewriter(Prescan& pre, Lnast& ln, const ag::Options& options, std::string unit) : Rewriter(options, std::move(unit)), pre_(pre), ln_(ln) {
+    // A priority list is a statement region, outside the one-op importer.
+    if (pre.has_priority_run() && !options.rules_off && livehd::fold_default_cost() == livehd::Fold_cost::synth) {
+      if (auto id = rt::Registry::instance().find("mux_priority_tree"); id && enabled_[*id]) {
+        priority_rule_ = *id;
+      }
+    }
     // The allowlist on top of rules_disable / rules_only.
     const auto& allow = allowed_rule_mask();
     rules_active_ = false;
@@ -1195,6 +1205,9 @@ public:
       if (N::is_stmts(ln_.get_type(c))) {
         walk_block(c);
       }
+    }
+    if (priority_rule_ != rt::kNoRule) {
+      balance_priorities();
     }
     const auto& counts = stats().rule_counts;
     st.rules.assign(counts.size(), {0, 0, 0});
@@ -1359,6 +1372,182 @@ private:
   }
 
   // ---- statements ----
+  rt::Rule_id priority_rule_ = rt::kNoRule;
+  uint32_t temp_serial_ = 0;
+
+  int32_t fresh_temp() {
+    for (;;) {
+      const auto id = ln_.intern_name(std::format("%aeg_priority_{}", ++temp_serial_));
+      const auto before = pre_.num_names();
+      if (pre_.local(id) == before) {
+        return id;
+      }
+    }
+  }
+
+  struct Write {
+    Lnast_nid branch, dst;
+  };
+
+  // The destination has an unconditional initial store. All intervening
+  // statements are private computations independent of that destination.
+  // Keep each RHS at its original position and combine their values at the
+  // final write, after the ordinary walk has finished using statement IDs.
+  void emit_priority_tree(std::span<const Write> writes) {
+    const int32_t dst = ln_.get_name_id(writes.front().dst);
+    const auto block = writes.back().branch;
+    const auto ref = [&](const Lnast_nid& parent, int32_t name) { ln_.set_name_id(ln_.add_child(parent, N::create_ref()), name); };
+    struct Item {
+      int32_t hit, value;
+    };
+    const auto leaf = [&](size_t i) -> Item {
+      if (i == writes.size()) {
+        return {0, dst};
+      }
+      const auto& w = writes[writes.size() - 1 - i];
+      const auto cond = w.branch.first_child();
+      const auto hit = ln_.get_name_id(cond);
+      const auto value = fresh_temp();
+      ln_.set_data(w.branch, N::create_stmts());
+      ln_.set_data(cond, N::create_stmts());
+      ln_.set_name_id(w.dst, value);
+      return {hit, value};
+    };
+    const auto merge = [&](Item hi, Item lo, bool root) -> Item {
+      const auto value = root ? dst : fresh_temp();
+      const auto select = ln_.add_child(block, N::create_if());
+      ln_.set_srcid(select, ln_.get_srcid(block));
+      ref(select, hi.hit);
+      for (auto data : {hi.value, lo.value}) {
+        const auto store = ln_.add_child(ln_.add_child(select, N::create_stmts()), N::create_store());
+        ref(store, value);
+        ref(store, data);
+      }
+      if (!lo.hit) {
+        return {0, value};
+      }
+      const auto hit = fresh_temp();
+      const auto either = ln_.add_child(block, N::create_log_or());
+      ref(either, hit);
+      ref(either, hi.hit);
+      ref(either, lo.hit);
+      return {hit, value};
+    };
+    ag::priority_tree(writes.size(), leaf, merge);
+  }
+
+  // A one-arm conditional store, optionally preceded by its own fixed
+  // bit slice. Never speculate calls, dynamic indexing or state writes.
+  std::optional<Write> priority_write(const Lnast_nid& branch, uint32_t s, uint32_t dst) {
+    const auto cond = branch.first_child();
+    if (cond.is_invalid() || !N::is_ref(ln_.get_type(cond))) {
+      return {};
+    }
+    const auto sel = pre_.local(ln_.get_name_id(cond));
+    const auto body = cond.next_sibling();
+    if (sel == dst || pre_.kind(sel) != Kind::boolean || pre_.info(sel).clock || pre_.info(sel).special || body.is_invalid() || !body.is_last_child()
+        || !N::is_stmts(ln_.get_type(body))) {
+      return {};
+    }
+    auto stmt = body.first_child();
+    if (stmt.is_invalid()) {
+      return {};
+    }
+    uint32_t k = s + 1;
+    if (N::is_get_mask(ln_.get_type(stmt))) {
+      const auto temp = pre_.stmt(k).dst;
+      if (temp == kNone || !pre_.info(temp).tmp || pre_.info(temp).defs != 1 || pre_.info(temp).reads != 1 || pre_.info(temp).special) {
+        return {};
+      }
+      const auto src = stmt.first_child().next_sibling();
+      if (src.is_invalid() || !N::is_ref(ln_.get_type(src)) || ln_.get_name_id(src) == pre_.name_id(dst)) {
+        return {};
+      }
+      for (auto bound = src.next_sibling(); !bound.is_invalid(); bound = bound.next_sibling()) {
+        if (!N::is_const(ln_.get_type(bound))) {
+          return {};
+        }
+      }
+      stmt = stmt.next_sibling();
+      ++k;
+    }
+    if (stmt.is_invalid() || !stmt.is_last_child() || !N::is_store(ln_.get_type(stmt)) || pre_.stmt(k).dst != dst) {
+      return {};
+    }
+    const auto lhs = stmt.first_child();
+    const auto rhs = lhs.next_sibling();
+    if (rhs.is_invalid() || !rhs.is_last_child() || !N::is_ref(ln_.get_type(rhs))) {
+      return {};
+    }
+    const auto value = pre_.local(ln_.get_name_id(rhs));
+    if (value == dst || pre_.info(value).special || pre_.info(value).clock) {
+      return {};
+    }
+    for (auto j = s; j <= k; ++j) {
+      if (pre_.stmt(j).region || pre_.stmt(j).pinned || pre_.time_frozen(j) || std::ranges::find(pre_.reads_of(j), dst) != pre_.reads_of(j).end()) {
+        return {};
+      }
+    }
+    return Write{branch, lhs};
+  }
+
+  void balance_priorities() {
+    auto& counts = stats_.rule_counts[priority_rule_];
+    std::vector<Write> writes;
+    uint32_t dst = kNone;
+    const auto flush = [&] {
+      if (writes.size() >= ag::kMinPriorityDecisions) {
+        ++counts.matched;
+        emit_priority_tree(writes);
+        ++counts.applied;
+        st_->respelled += writes.size();
+      }
+      writes.clear();
+      dst = kNone;
+    };
+    uint32_t s = 0;
+    for (auto block : ln_.children(ln_.get_root())) {
+      if (!N::is_stmts(ln_.get_type(block))) {
+        continue;
+      }
+      for (auto node : ln_.children(block)) {
+        const auto at = s;
+        const auto& stmt = pre_.stmt(at);
+        s = stmt.end;
+        if (pre_.prologue_last() != kNone && at <= pre_.prologue_last()) {
+          continue;
+        }
+        if (dst != kNone && N::is_if(stmt.ltype)) {
+          ++counts.tried;
+          if (auto w = priority_write(node, at, dst)) {
+            writes.push_back(*w);
+            continue;
+          }
+        }
+        // A scalar fold may have renamed an operand since the prescan.
+        if (dst != kNone && is_mapped_op(stmt.ltype) && stmt.dst != kNone && pre_.info(stmt.dst).tmp && pre_.info(stmt.dst).defs == 1
+            && std::ranges::find(pre_.reads_of(at), dst) == pre_.reads_of(at).end()) {
+          bool reads_dst = false;
+          for (auto c : ln_.children(node)) {
+            reads_dst |= N::is_ref(ln_.get_type(c)) && ln_.get_name_id(c) == pre_.name_id(dst);
+          }
+          if (!reads_dst) {
+            continue;
+          }
+        }
+        flush();
+        if (N::is_store(stmt.ltype) && stmt.dst != kNone && !stmt.region && !stmt.pinned && !pre_.time_frozen(at)) {
+          const auto& name = pre_.info(stmt.dst);
+          if (!name.tmp && !name.reg && !name.latch && !name.special && !name.clock && !name.unbounded && name.base == kNone
+              && pre_.kind(stmt.dst) != Kind::unknown) {
+            dst = stmt.dst;
+          }
+        }
+      }
+      flush();
+    }
+  }
+
   void walk_block(const Lnast_nid& block) {
     for (auto c = block.first_child(); !c.is_invalid(); c = c.next_sibling()) {
       walk_stmt(c);

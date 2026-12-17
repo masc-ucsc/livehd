@@ -1275,7 +1275,7 @@ class Search:
             "synth.dr.hold_target_ps",
         }
         for key, value in self.args.settings.items():
-            if key in {"lhd.jobs", "lhd.ram_max_gb", "lhd.incremental"}:
+            if key in {"lhd.jobs", "lhd.ram_max_gb", "lhd.incremental", "compile.aegraph.rules_disable"}:
                 self.common[key] = value
             else:
                 require(key in allowed, f"unsupported clock-fallback setting {key}")

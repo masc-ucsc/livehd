@@ -256,10 +256,38 @@ TEST(TreeAegRules, AllowAndExcludePartitionTheRegistry) {
   }
   EXPECT_EQ(listed.size(), reg.size());
   EXPECT_EQ(upass::aeg::allowed_rules().size(), 55U);
-  EXPECT_EQ(upass::aeg::excluded_rules().size(), 72U);
+  EXPECT_EQ(upass::aeg::excluded_rules().size(), 73U);
 }
 
 // ── b. prescan ───────────────────────────────────────────────────────────────
+
+TEST(TreeAegRules, PriorityWritesRespectIntermediateReadsAndRuleBisection) {
+  for (bool observe : {false, true}) {
+    Tree t;
+    t.in("d");
+    t.out("o");
+    t.out("tap");
+    t.store("o", "d");
+    for (int i = 0; i < 75; ++i) {
+      const auto c = "c" + std::to_string(i);
+      const auto v = "v" + std::to_string(i);
+      t.in(c, Io_kind::boolean);
+      t.in(v);
+      auto [node, th, el] = t.branch(c, false);
+      t.store("o", v, th);
+      if (observe && i == 3) {
+        t.store("tap", "o");
+      }
+    }
+    {
+      Rules_off off;
+      EXPECT_EQ(applied(t.run(), "mux_priority_tree"), 0U);
+    }
+    EXPECT_EQ(applied(t.run(), "mux_priority_tree"), observe ? 0U : 1U);
+    EXPECT_EQ(t.dump().contains("%aeg_priority_"), !observe);
+    EXPECT_EQ(applied(t.run(), "mux_priority_tree"), 0U);
+  }
+}
 
 TEST(TreeAegPrescan, IfExpressionTempIsDefinedInBothArms) {
   Tree t;

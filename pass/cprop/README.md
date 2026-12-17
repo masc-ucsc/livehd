@@ -163,6 +163,10 @@ annotations. Shared source muxes are not counted as removable work.
 Only `enableopt` invokes the state-specific part of the shared region engine.
 Ordinary cprop leaves destination-Q hold regions intact. When a root exclusively feeds a single-stage Flop's `din`, a terminal equal to
 that Flop's `Q` can become an enable: `old_enable & OR(non_hold_conditions)`.
+For a single hold path longer than two decisions the pass computes the same
+enable by ORing the complements of the hold literals. For example, any one
+of a hundred conditional writes enables the register. Only the data selection
+needs to determine which write wins.
 Clock, reset, initialization, and the state width/sign are preserved. Pipeline
 Flops, latches, and shared `din` cones do not receive this enable transformation. Index Muxes and unknown constant operands are also left
 outside the rewrite.

@@ -2323,6 +2323,17 @@ void apply_lhd_settings(Options& opts) {
       rules_disable = value;  // last wins, like every pass flag
     }
   }
+  // A priority tree can increase area before the first mapped baseline exists.
+  // With an explicit ceiling, let BSYN price it against the serial baseline.
+  // Include the effective rule list in the compile cache key and every fold.
+  if (opts.command == "synth" && std::strtod(synth_set(opts, "backsynth.max_area", "0").c_str(), nullptr) > 0
+      && !("+" + rules_disable + "+").contains("+mux_priority_tree+")) {
+    if (!rules_disable.empty()) {
+      rules_disable += '+';
+    }
+    rules_disable += "mux_priority_tree";
+    opts.sets.emplace_back("compile.aegraph.rules_disable", rules_disable);
+  }
   livehd::set_fold_rules_disable(std::move(rules_disable));
 }
 

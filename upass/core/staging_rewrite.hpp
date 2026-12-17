@@ -66,7 +66,7 @@ struct Staging_rewrite_stats {
 };
 
 struct Staging_rewrite_ctx {
-  Lnast& staging;           // edited in place: statements are retyped and operands renamed, never added or removed
+  Lnast& staging;           // edited in place, including new statements for grouped priority writes
   const Lnast_tree_io& io;  // the unit's ports (the staging tree carries none)
   std::string_view unit;
   // The unit's cycle checks run on the post-step body (a mod or pipe without
