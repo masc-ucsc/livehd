@@ -351,7 +351,7 @@ errors before reusing factors across different memory architectures.
 
 ## Temporary RF macros during macro planning
 
-Compare `synth.place.macro.ware_rf=false` and `true`. The first arm
+Compare `synth.place.macro.ware_as_macro=` and `memory`. The first arm
 retains individual cells. The second uses a zero-halo macro for each
 generated register file during macro GP, alignment and legalization. At the end of the stage,
 every movable cell gets its own coordinate and the original connectivity

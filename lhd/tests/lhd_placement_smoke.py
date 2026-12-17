@@ -19,6 +19,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut',
         '--set', f'synth.liberty={libdir}/sky130hd.lib',
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{libdir}/sky130hd.lef',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place.iterations=80', '--set', 'synth.place.legalize=true',
+        '--set', 'synth.place.utilization=0.30',
         '--set', 'synth.place.grid.density=8', '--set', f'synth.mapper={os.environ.get("MAPPER", "abc")}', '--workdir', str(root/'W'), '-q']
 
 def run(name, extra, success=True):

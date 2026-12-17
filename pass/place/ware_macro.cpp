@@ -19,7 +19,7 @@ struct Offset {
 
 bool pack(Bank& b, const View& v, std::vector<Offset>& at) {
   const auto& d = v.design;
-  if (b.constrained || !b.storage || b.members.size() < 2) {
+  if (b.constrained || b.members.size() < 2) {
     return false;
   }
   std::stable_sort(b.members.begin(), b.members.end(),
@@ -77,7 +77,7 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
   if (control.magnet.enabled || control.macro_pull_update || control.movable_update || control.interact || control.macro_motion_observer || control.trial_timing
       || control.route_external || control.route_physical_snapshot || !d.cohesion_groups.empty() || !d.centroid_groups.empty() || !d.order_edges.empty()
       || !d.density_reservations.empty() || (control.legalize && !control.macro_only_legalize)) {
-    diag::stat("pass.place", "ware-macro", "progress").msg("kept individual RF cells for constrained macro planning").emit();
+    diag::stat("pass.place", "ware-macro", "progress").msg("kept individual WARE cells for constrained macro planning").emit();
     return {};
   }
   std::map<std::string_view, Bank> banks;
@@ -100,18 +100,22 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
   std::vector<Offset> at(n);
   std::vector<int> owner(n);
   std::iota(owner.begin(), owner.end(), 0);
-  size_t blocks = 0, cells = 0;
+  size_t memories = 0, adders = 0, cells = 0;
   for (auto& [name, b] : banks) {
-    if (!pack(b, v, at)) {
+    // Only a generated add occurrence is eligible. Multipliers use the
+    // same slot metadata and may contain carry-propagate cells too.
+    const auto leaf = name.substr(name.find_last_of("./") + 1);
+    const bool selected = b.storage ? options.ware_as_macro.contains("memory") : options.ware_as_macro.contains("add") && leaf.starts_with("_g_add_");
+    if (!selected || !pack(b, v, at)) {
       continue;
     }
-    ++blocks;
+    ++(b.storage ? memories : adders);
     cells += b.members.size();
     for (int i : b.members) {
       owner[i] = b.members.front();
     }
   }
-  if (!blocks) {
+  if (!memories && !adders) {
     return {};
   }
   // Retain the original ordering of all other nodes, including terminals.
@@ -166,10 +170,10 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
   compact(model.node_centroid_color);
   compact(model.centroid_node_area);
   model.num_movable -= int(n) - kept;
-  std::vector<int> rf;
+  std::vector<int> temporary;
   std::vector<std::string> names;
   std::vector<std::pair<double, double>> sizes;
-  // RFs have no LEF routing obstruction or halo. Keep their physical
+  // Temporary macros have no LEF routing obstruction or halo. Keep their physical
   // outlines in the native macro solve through snap and legalization.
   const int next_align = model.node_align_class.empty() ? 0 : *std::ranges::max_element(model.node_align_class) + 1;
   const int next_snap = model.node_snap_class.empty() ? 0 : *std::ranges::max_element(model.node_snap_class) + 1;
@@ -180,8 +184,8 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
       continue;
     }
     int j = index[b.members.front()];
-    rf.push_back(j);
-    names.emplace_back(name.empty() ? "_rf" : name);
+    temporary.push_back(j);
+    names.emplace_back(name.empty() ? "_ware" : name);
     sizes.emplace_back(b.width, b.height);
     model.node_macro[j] = 1;
     model.node_halo_x[j] = model.node_halo_y[j] = 0;
@@ -202,9 +206,9 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
     }
   }
   if (v.hierarchy_snap) {
-    const auto snap = hierarchy_macro_classes(names, sizes, std::vector<uint8_t>(rf.size(), 1), int(rf.size()));
-    for (size_t i = 0; i < rf.size(); ++i) {
-      model.node_snap_class[rf[i]] = next_snap + snap[i];
+    const auto snap = hierarchy_macro_classes(names, sizes, std::vector<uint8_t>(temporary.size(), 1), int(temporary.size()));
+    for (size_t i = 0; i < temporary.size(); ++i) {
+      model.node_snap_class[temporary[i]] = next_snap + snap[i];
     }
   }
   for (auto& anchor : model.pair_anchors) {
@@ -232,7 +236,7 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
   }
   model.build_maps();
   diag::stat("pass.place", "ware-macro", "progress")
-      .msg("{} RF blocks, {} cells, {} internal nets, {} movable nodes", blocks, cells, internal, model.num_movable)
+      .msg("{} RF blocks, {} adders, {} cells, {} internal nets, {} movable nodes", memories, adders, cells, internal, model.num_movable)
       .emit();
 
   // All host callbacks see real cells at their translated locations.
@@ -273,7 +277,7 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
       auto delta = control.checkpoint(expand(snapshot), step);
       if (delta.replacement || !delta.node_size_x.empty() || !delta.node_size_y.empty() || !delta.pin_offset_x.empty() || !delta.pin_offset_y.empty()
           || delta.cohesion_groups || delta.pair_anchors || delta.density_reservations) {
-        throw std::invalid_argument("RF macro planning requires fixed topology during macro GP");
+        throw std::invalid_argument("WARE macro planning requires fixed topology during macro GP");
       }
       return delta;
     };
@@ -297,7 +301,7 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
         }
       }
       // Host track alignment can move a real macro over a just-legalized
-      // RF. Preserve all SRAM anchors and resolve only those RF conflicts.
+      // temporary macro. Preserve all SRAM anchors and resolve only those conflicts.
       if (!dp::macros_are_legal(snapshot)) {
         dp::Design frame;
         frame.layout = snapshot.layout;
@@ -320,10 +324,10 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
             frame.node_align_class.push_back(snapshot.node_align_class[j]);
           }
         };
-        for (int j : rf) {
+        for (int j : temporary) {
           append(j);
         }
-        frame.num_movable = int(rf.size());
+        frame.num_movable = int(temporary.size());
         for (int i = 0; i < int(n); ++i) {
           if (d.node_macro[i] || i >= d.num_movable) {
             append(index[i]);
@@ -340,17 +344,17 @@ std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control,
         repair.macro_snap_regular = control.macro_snap_regular;
         repair.macro_snap_options = control.macro_snap_options;
         dreamplace(frame, repair);
-        for (size_t i = 0; i < rf.size(); ++i) {
-          snapshot.node_x[rf[i]] = frame.node_x[i];
-          snapshot.node_y[rf[i]] = frame.node_y[i];
+        for (size_t i = 0; i < temporary.size(); ++i) {
+          snapshot.node_x[temporary[i]] = frame.node_x[i];
+          snapshot.node_y[temporary[i]] = frame.node_y[i];
         }
       }
     };
   }
   auto result = dreamplace(model, reduced);
   // Alignment diagnostics refer to the complete View, never compact ids.
-  for (size_t k = 0; k < rf.size(); ++k) {
-    const int j = rf[k];
+  for (size_t k = 0; k < temporary.size(); ++k) {
+    const int j = temporary[k];
     v.ware_macros.emplace(source[j],
                           View::Ware_macro{names[k], model.node_snap_class.empty() ? -1 : model.node_snap_class[j],
                                            model.node_align_class.empty() ? -1 : model.node_align_class[j], model.node_size_x[j], model.node_size_y[j]});

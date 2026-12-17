@@ -29,12 +29,18 @@ be repaired still appears in the capacity verdict.
 
 ### Searching for a dense routable core
 
-Enable `synth.place.legroute.plan.dense=true` with tile inflation and
-the real verdict. Set `synth.place.utilization=0` for automatic area
-search. It starts from the saved workdir utilization when available and
-limits the search to 80% by default in this mode. Set an explicit
-`synth.place.area_search.max` to explore higher utilization. A positive
-fixed utilization remains an explicit request.
+By default `synth.place.utilization=0` searches for the densest routable
+generated core. The search starts from the saved workdir utilization when
+available. With the default `synth.place.legroute.plan.dense=true` the
+upper bound is 80% unless you set `synth.place.area_search.max`. Set a
+positive utilization to choose the initial core size directly. Imported
+frames, fixed outlines, GUI sessions and flows without legroute or area growth keep
+their existing geometry or nominal 30% utilization.
+
+Dense feedback uses tile inflation and the real capacity verdict. Set
+`synth.place.legroute.plan.dense=false` for the conservative steering
+route. Selecting pressure inflation or the comfort verdict also selects
+conservative steering unless dense feedback is explicitly requested.
 
 For a GR-only search, append these options to a synthesis command with
 the design, timing and physical inputs. The search refines the interval
@@ -43,8 +49,7 @@ The selected utilization and placement density go in `place_search.txt`
 in the workdir.
 
 ```sh
---set synth.place=true --set synth.route=true --until global_router \
-  --set synth.place.legroute.plan.dense=true --set synth.place.utilization=0
+--set synth.place=true --set synth.route=true --until global_router
 ```
 
 The search favors small area. Compare the measured timing of passing

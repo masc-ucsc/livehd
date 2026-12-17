@@ -52,26 +52,32 @@ The ABC adapter does not dispatch these generators.
   the placer can apply relative positions after the quadratic seed. A supplied
   start map, restart, previous placement or fixed cell takes precedence.
   `-d ware-seed` reports how many occurrence groups it initialized.
-* **synth.place.macro.ware_rf** defaults to false. Set it to true to pack
-  each generated register file into a temporary macro during an
-  existing whole-design macro placement. It leaves macro selection and
-  the SRAM threshold alone. The rectangle uses actual LEF dimensions,
-  preserves external pin offsets and omits internal nets from the solver
-  objective. The native macro alignment and snap stages see equal-sized
-  RFs. Macro legalization keeps their rectangles disjoint from one
-  another and from SRAMs. The RFs have zero halo. SRAMs keep their
-  normal halo and routing-track constraints. After track alignment, a
-  conflict triggers a second legalization with SRAMs held in place.
-  At handoff each cell inherits its translated position and can move
-  independently. No RF fence or fixed RF survives. The option applies to
-  batch macro placement with deferred cell legalization. Interactive,
-  H2D, bus untangling and constrained solves that need individual nodes keep the full
-  model. Check `-d ware-macro` for the number of collapsed cells and
-  `W/synth/place/flow.json` for macro and final-stage costs. With snap or
-  alignment on, `macro/alignment.json` records the temporary rectangles
-  in `temporary_rf_macros`. Only actual macros appear in `macro/fixed.def`.
+* **synth.place.macro.ware_as_macro** selects which generated blocks to
+  group during an existing whole-design macro plan. The default
+  `memory` groups register files. Choose `add` for adders alone,
+  `memory,add` for both, or `--set synth.place.macro.ware_as_macro=`
+  for floating cells. This option leaves the SRAM threshold and
+  the decision to run macro placement unchanged.
+
+  Each zero-halo rectangle encloses the packed LEF footprints. External
+  pins retain their offsets inside the packed cells, including pins in
+  the interior. The solver skips purely internal nets. The native macro
+  alignment and snap stages see equal-sized blocks. Macro legalization
+  keeps the rectangles disjoint from one another and from SRAMs. SRAMs
+  retain their normal halo and routing-track constraints. After track
+  alignment, a conflict triggers a second legalization with SRAMs held
+  in place. At handoff each cell inherits its translated position and
+  can move independently during final placement.
+
+  Grouping applies to batch macro placement with deferred cell
+  legalization. Interactive, H2D, bus untangling and constrained solves
+  that need individual nodes keep the full model. Check `-d ware-macro`
+  for block and cell counts and `W/synth/place/flow.json` for macro and
+  final-stage costs. With snap or alignment on, `macro/alignment.json`
+  records the temporary rectangles in `temporary_ware_macros`. Only
+  actual macros appear in `macro/fixed.def`.
 * **synth.place.macro.measure** writes the area and placement-RC setup
-  estimate after the RF cells have their own pin positions. To screen a
+  estimate after the grouped cells have their own pin positions. To screen a
   floorplan without final placement or routing, add
   `--set synth.place.final=false --set synth.place.macro.measure=true`
   to a full placement command with a Liberty file, LEFs, RC and SDC, and

@@ -29,6 +29,7 @@ sdc.write_text('create_clock -name clk -period 3.6 [get_ports clk]\n'
                'set_output_delay -clock clk 0.1 [all_outputs]\n')
 base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
         '--set', f'synth.liberty={data}/sky130hd.lib', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
+        '--set', 'synth.place.utilization=0.30',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80']
 

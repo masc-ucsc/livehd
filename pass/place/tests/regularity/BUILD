@@ -31,10 +31,10 @@ sh_binary(
             "--logic-depth",
             "1" if case in ["mesh_6x6", "ring_32"] else "2",
         ] + (["--tile-bits", "8"] if case in ["mesh_6x6", "ring_32"] else []) + (
-            [] if case == "mesh_2x2" else ["--set", "synth.place.legroute=false"]
+            ["--set", "synth.place.utilization=0.30"] if case == "mesh_2x2" else ["--set", "synth.place.legroute=false"]
         ),
         data = [":fixtures", "generate.py", "render.py", "//lhd:lhd"],
-        # the small mesh keeps the default selections; the larger cases (a whole flow each, 17 to 23 s) run under
+        # the small mesh tests legroute on a fixed utilization; the larger cases (a whole flow each, 17 to 23 s) run under
         # --config=all or --test_tag_filters=pnr-full
         tags = ["placement"] + ([] if case == "mesh_2x2" else ["pnr-full"]),
     )

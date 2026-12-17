@@ -111,6 +111,11 @@ synth() {
   local d="$1" lib="$2" top="$3" src="$4" refv="$5" glec="$6" lgc="$7"
   mkdir -p "$d"
   local in=(--reader slang --top "$top" -- "$src")
+  # The mixed-latch polarity check inspects the direct clock connection.
+  # Give its 24 bits enough clock fanout to avoid inserting a buffer tree.
+  if [[ "$top" == abc_latch_mix && "$MAPPER" == abc && "$lib" == */abc_latch_q.lib ]]; then
+    in=(--set synth.fanout.clock_max=30 "${in[@]}")
+  fi
   [[ "$src" == *.prp ]] && in=(--top "$top" "$src")
   "$LHD" synth --result-json "$d/r.json" --workdir "$d/W" --emit-dir lg:"$d/net" --emit-dir verilog:"$d/netv" \
     --set synth.flat_sweep=false --set synth.mapper="$MAPPER" --set synth.liberty="$lib" "${in[@]}" > "$d/synth.log" 2>&1 \

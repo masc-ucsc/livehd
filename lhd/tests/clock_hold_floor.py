@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import seq_library
+from sky130_fixture import CLOCK_PLACEMENT, seq_library
 
 driver = runpy.run_path("lhd/clock_fallback.py")
 root = Path(os.environ["TEST_TMPDIR"]).resolve()
@@ -44,6 +44,7 @@ def run(margin, edit, winner, rcx=False):
         f"synth.sdc={sdc}",
         f"synth.lef={tech},{lef}",
         "synth.covers=false",
+        *CLOCK_PLACEMENT,
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
         f"synth.place.iterations={70 if rcx else 41}",

@@ -15,7 +15,8 @@ root = Path(os.environ["TEST_TMPDIR"])
 tech = Path("tech/lhdfake2n/base")
 rtl = root / "m.v"
 rtl.write_text("""module m(input clk, input [2:0] a,b,c, input [3:0] d, input we, output [3:0] y,z,
-input [8:0] ra, wa, input [15:0] wd, output reg [15:0] q);
+input [8:0] ra, wa, input [15:0] wd, output reg [15:0] q, input [15:0] lhs, rhs, output [16:0] sum);
+  assign sum = lhs + rhs;
   reg [3:0] data [0:7], other [0:7];
   reg [15:0] big [0:511];
   always @(posedge clk) begin
@@ -34,16 +35,23 @@ flags = ["synth.mapper=bsyn", "synth.backsynth.rounds=0", "synth.covers=false", 
          "synth.place.macro.arrangement_search=false", "synth.place.macro.measure=true", "synth.place.legalize=true", "synth.place.legroute=false"]
 
 
-def placement(group):
-    work = root / ("group" if group else "floating")
+def placement(kinds=None):
+    work = root / ("default" if kinds is None else kinds.replace(",", "_") or "floating")
+    selected = (kinds if kinds is not None else "memory").split(",")
+    banks = 2 if "memory" in selected else 0
+    adds = int("add" in selected)
     args = ["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", work, "--stats", "-d", "ware-macro"]
     for flag in flags:
         args.extend(["--set", flag])
-    if group:
-        args.extend(["--set", "synth.place.macro.ware_rf=true"])
-    run = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if kinds is not None:
+        args.extend(["--set", f"synth.place.macro.ware_as_macro={kinds}"])
+    run = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if kinds == "unknown":
+        assert run.returncode and "invalid synth.place.macro.ware_as_macro" in run.stdout
+        return
     assert run.returncode == 0, run.stderr
-    assert bool(re.search(r"2 RF blocks, [1-9]\d+ cells, [1-9]\d+ internal nets", run.stderr)) == group, run.stderr
+    if banks or adds:
+        assert re.search(rf"{banks} RF blocks, {adds} adders, [1-9]\d+ cells, [1-9]\d+ internal nets", run.stderr), run.stderr
     place = work / "synth/place"
     flow = json.loads((place / "flow.json").read_text())
     assert flow["mode"] == "macro-cells" and flow["fixed_macros"] == 1, flow
@@ -55,7 +63,11 @@ def placement(group):
     assert abs(1e6 / screen["frequency_mhz"] - (10000 - screen["wns_ps"])) < 1e-3, screen
     alignment = json.loads((place / "macro/alignment.json").read_text())
     assert alignment["snap"] and alignment["cell_legalization_s"] == 0
-    assert ("temporary_rf_macros" in alignment) == group
+    assert ("temporary_ware_macros" in alignment) == bool(banks or adds)
+    blocks = alignment.get("temporary_ware_macros", [])
+    assert len(blocks) == banks + adds
+    assert sum(b["name"].startswith("_g_add_") for b in blocks) == adds
+    assert all(b["halo"] == 0 for b in blocks)
     return place, alignment
 
 
@@ -64,11 +76,15 @@ def read(path):
     units, _ = next(rows)
     cells = {(name, master): (x, y) for name, master, x, y, _ in rows}
     sram = next((key, xy) for key, xy in cells.items() if key[0] == "big")
-    return units, sram, {key: xy for key, xy in cells.items() if key[0].startswith(("data._", "other._"))}
+    return units, sram, {key: xy for key, xy in cells.items() if key[0].startswith(("data._", "other._", "_g_add_"))}
 
 
-control, _ = placement(False)
-place, alignment = placement(True)
+placement("unknown")
+control, _ = placement("")
+_, default_alignment = placement()
+assert {b["name"] for b in default_alignment["temporary_ware_macros"]} == {"data", "other"}
+placement("add")
+place, alignment = placement("memory,add")
 units, sram, packed = read(place / "macro/out.def")
 _, held, released = read(place / "out.def")
 assert sram == held
@@ -78,11 +94,12 @@ masters = read_lef([tech / "cells.lef", place.parent / "sram.lef"])
 (_, master), (x, y) = sram
 w, h, _ = masters[master]
 rects = [(x, y, x + round(w * units), y + round(h * units))]
-rf = alignment["temporary_rf_macros"]
+blocks = alignment["temporary_ware_macros"]
+rf = [b for b in blocks if not b["name"].startswith("_g_add_")]
 assert {b["name"] for b in rf} == {"data", "other"}
 for key in ("class", "snap_class"):
     assert rf[0][key] == rf[1][key] >= 0
-for box in rf:
+for box in blocks:
     assert box["halo"] == 0
     bank = box["name"]
     x, y, w, h = (round(box[k] * units) for k in ("x", "y", "width", "height"))
@@ -101,7 +118,7 @@ for box in rf:
         assert row[0][0] == x and sum(row[-1]) <= x + w
         assert all(x + width == following[0] for (x, width), following in zip(row, row[1:])), row
     motions = {(x - released[key][0], y - released[key][1])
-               for key, (x, y) in packed.items() if key[0].startswith(bank + "._mem[")}
+               for key, (x, y) in packed.items() if key[0].startswith(bank + ("." if bank.startswith("_g_add_") else "._mem["))}
     assert len(motions) > 1, (bank, motions)
 
 for a, b in combinations(rects, 2):

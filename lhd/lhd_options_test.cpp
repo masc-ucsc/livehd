@@ -1164,7 +1164,7 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {       "synth.place.legroute.pg_partial_tracks",           "auto"},
       {      "synth.place.legroute.share_from_profile",          "false"},
       {            "synth.place.legroute.plan.inflate",           "tile"},
-      {              "synth.place.legroute.plan.dense",          "false"},
+      {              "synth.place.legroute.plan.dense",           "true"},
       {            "synth.place.legroute.plan.history",          "false"},
       {"synth.place.legroute.plan.tile_min_congestion",           "0.95"},
       {      "synth.place.legroute.plan.tile_exponent",              "2"},
@@ -1184,6 +1184,14 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {            "synth.place.legroute.repair_reach",              "8"},
       {             "synth.place.legroute.rescue_pops",        "1600000"},
   };
+  for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
+           {        "synth.place.utilization",      "0"},
+           {"synth.place.macro.ware_as_macro", "memory"}
+  }) {
+    const auto found = std::find_if(listed.begin(), listed.end(), [&](const auto& option) { return option.name == key; });
+    ASSERT_NE(found, listed.end());
+    EXPECT_EQ(found->default_value, value);
+  }
   size_t count = 0;
   for (const auto& option : listed) {
     count += option.name.starts_with("synth.place.legroute");

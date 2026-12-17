@@ -55,11 +55,13 @@ endmodule
 
 
 def place(tag, *extra):
+    # Compare resynthesis policies on one floorplan. A core search can
+    # restore an earlier winner and report only the physical cache lookup.
     result = root / f'{tag}.json'
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(root / tag),
                                 '--set', f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set',
                                 'pass.usyn.tmap=native', '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.place=true',
-                                '--set', 'synth.place.legalize=true',
+                                '--set', 'synth.place.legalize=true', '--set', 'synth.place.utilization=0.30',
                                 '--set', f'synth.lef={data_dir}/sky130hd.tlef,{lef}', '--set',
                                 'synth.place.iterations=40', *extra, '--result-json', str(result)],
                                capture_output=True, text=True, timeout=240)

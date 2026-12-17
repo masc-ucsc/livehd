@@ -260,6 +260,7 @@ TEST(Placement, LegrouteKeepsItsBestRoundOnAFixedCoreAndReportsTheRemainingOverf
   options.optimization_pending = false;
   options.restart_seed = seed;
   options.legroute = true;
+  options.legroute_plan.dense = false;  // Exercise comfort feedback and the explicit pre-growth probe.
   options.legroute_plan.rounds = 1;
   options.legroute_options.capacity_share = .01;  // every edge rounds down to zero tracks: nothing can be routed
   options.legroute_options.global_rounds = 1;

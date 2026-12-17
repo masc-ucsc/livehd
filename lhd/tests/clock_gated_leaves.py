@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import seq_library
+from sky130_fixture import CLOCK_PLACEMENT, seq_library
 
 root = Path(os.environ["TEST_TMPDIR"])
 compiler = Path("lhd/lhd").resolve()
@@ -62,6 +62,7 @@ work = root / "physical"
 options = [
     "synth.mapper=bsyn",
     "synth.covers=false",
+    *CLOCK_PLACEMENT,
     "synth.clock.report=true",
     "compile.clock.optional_gates=keep",
     "synth.clock.gate_min_bits=4",

@@ -1266,6 +1266,8 @@ class Search:
             "synth.covers",
             "synth.place.iterations",
             "synth.place.grid.density",
+            "synth.place.utilization",
+            "synth.place.legroute.plan.dense",
             "synth.place.pcrs.reset_pipeline",
             "synth.dr.hold_keep_wns",
             "synth.dr.hold_max_area_frac",

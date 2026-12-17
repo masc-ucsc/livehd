@@ -1036,6 +1036,8 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupBypassesInnerModuleBoundaries) {
   const auto clean = remove_synthesis_buffers(*top, flat, options);
   EXPECT_EQ(clean.removed, 1U);
   EXPECT_EQ(clean.boundary, 1U);
+  ASSERT_EQ(clean.virtual_trees.size(), 1U);
+  EXPECT_EQ(clean.virtual_trees.begin()->first, "upstream:Y");
   options.virtual_buffers = false;  // without virtual trees every module boundary keeps its buffer
   hhds::GraphLibrary kept;
   EXPECT_EQ(remove_synthesis_buffers(*top, kept, options).boundary, 2U);

@@ -4,6 +4,10 @@ sequential fragment (sky130hd_seq.{lib,lef}.fragment: ICGs, latches, dfrtp_1)
 or a smoke's own .part files. Run from the runfiles root, like the smokes."""
 from pathlib import Path
 
+# The routed clock trials compare hold margins and winners on one
+# calibrated floorplan. Keep the core and capacity policy fixed across arms.
+CLOCK_PLACEMENT = ("synth.place.utilization=0.30", "synth.place.legroute.plan.dense=false")
+
 DATA = Path('inou/lefdef/tests/data')
 SEQ_LIB = DATA / 'sky130hd_seq.lib.fragment'
 SEQ_LEF = DATA / 'sky130hd_seq.lef.fragment'

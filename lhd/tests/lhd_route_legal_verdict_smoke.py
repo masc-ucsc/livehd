@@ -42,7 +42,8 @@ def run(name, extra=(), code=0):
     return value
 
 
-passes = run('passes', ['--set', 'synth.place.legroute.real_share=0.8'])
+fixed = ['--set', 'synth.place.utilization=0.30']
+passes = run('passes', fixed + ['--set', 'synth.place.legroute.real_share=0.8'])
 assert 'detail_router.route' in passes['recipe'], passes.get('error')
 verdict = json.loads((root / 'passes/synth/route/legal_verdict.json').read_text())
 assert not verdict['legal_frame']['failure']['failed'], verdict['legal_frame']['failure']
@@ -52,7 +53,7 @@ assert verdict['settled'] > 0 and verdict['unsettled'] == 0, verdict
 assert (root / 'passes/synth/route/routed.def').is_file()
 
 # 5% of the tracks at real capacity: the gate frame fails too, but with verdict_frame=legal only the legal frame stops.
-stopped = run('stopped', ['--set', 'synth.place.legroute.real_share=0.05'], code=13)
+stopped = run('stopped', fixed + ['--set', 'synth.place.legroute.real_share=0.05'], code=13)
 assert stopped['status'] == 'fail' and stopped['error']['class'] == 'unroutable', stopped.get('error')
 message = stopped['error']['message']
 assert 'legal frame' in message and 'legal_verdict.json' in message, message
@@ -69,11 +70,11 @@ assert place_qor['route']['stopped'] == 'unroutable' and place_qor['route']['ver
 # Force pressure in the conservative plan. A previous fit can save rounds, but
 # the router must always check the real capacity, even on a hit.
 history = root / 'history'
-history_base = [arg.replace('plan.tile_rounds=1', 'plan.tile_rounds=8') for arg in base]
+history_base = [arg.replace('plan.tile_rounds=1', 'plan.tile_rounds=8') for arg in base] + fixed
 for attempt, share in enumerate(['0.8', '0.8', '0.9']):
     command = history_base + ['--workdir', str(history), '--until', 'global_router',
                               '--set', 'synth.place.legroute.capacity_share=0.05',
-                              '--set', 'synth.place.legroute.plan.history=true',
+                              '--set', 'synth.place.legroute.plan.history=true', '--set', 'synth.place.legroute.plan.dense=false',
                               '--set', f'synth.place.legroute.real_share={share}']
     if attempt == 1:
         # Restart at the same placement. Repeating GP may change the seed.
@@ -96,7 +97,6 @@ for name, share in [('dense_fit', '0.8'), ('dense_cut', '0.05')]:
     work = root / name
     command = history_base + ['--workdir', str(work), '--until', 'global_router',
                               '--set', 'synth.place.legroute.capacity_share=0.05',
-                              '--set', 'synth.place.legroute.plan.dense=true',
                               '--set', f'synth.place.legroute.real_share={share}']
     p = subprocess.run(command, capture_output=True, text=True, timeout=180)
     assert p.returncode == 0, p.stderr[-1500:]
@@ -111,11 +111,11 @@ for name, share in [('dense_fit', '0.8'), ('dense_cut', '0.05')]:
         assert plan['failure']['failed'] and plan['dense']['minimum_cut_overflow'] > 0
         assert 2 < plan['rounds_run'] < 9 and plan['gate']['stop'] == 'no reduction in unavoidable cut overflow', plan['gate']
 
+# Exercise both defaults on a generated core without specifying either option.
 # Run past the GR checkpoint so the area search can publish its winner.
 # An over-ambitious start is bounded, and an explicit maximum is honored.
 for name, maximum in [('bounded', 0.80), ('manual', 0.65)]:
-    options = ['--set', 'synth.place.legroute.plan.dense=true', '--set', 'synth.place.legroute.real_share=0.8',
-               '--set', 'synth.place.utilization=0', '--set', 'synth.place.area_search.start=0.9']
+    options = ['--set', 'synth.place.legroute.real_share=0.8', '--set', 'synth.place.area_search.start=0.9']
     if name == 'manual':
         options.extend(['--set', f'synth.place.area_search.max={maximum}'])
     run(name, options)

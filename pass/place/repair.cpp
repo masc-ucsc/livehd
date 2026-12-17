@@ -2360,6 +2360,23 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     }
     return driver;
   };
+  // The flattening leaves wiring (a single-input OR, a sign extension) where an instance port was: look through it.
+  const auto wiring = [](Node n) {
+    const auto op = gu::type_op_of(n);
+    return (op == Ntype_op::Or || op == Ntype_op::Sext) && n.get_sink_pin(0).get_driver_pins().size() == 1;
+  };
+  const auto through_wiring = [&](Pin p) {
+    for (int depth = 0; depth < 8 && !p.is_const() && wiring(p.get_master_node()); ++depth) {
+      p = p.get_master_node().get_sink_pin(0).get_driver_pins().front();
+    }
+    return p;
+  };
+  // Only named physical drivers can override the default virtual tree.
+  // A wiring node has no pin label and cannot be persisted as an RC root.
+  const auto tree_label = [&](Pin p) {
+    const auto driver = through_wiring(p);
+    return driver.is_const() ? std::string{} : physical_label(driver);
+  };
   // Select before editing: deleting a chain must not turn its later buffers
   // into apparent input boundaries, making the result depend on node order.
   std::vector<Node> remove;
@@ -2386,11 +2403,6 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     // A buffer at a port of its module binds that port for the mapper. In the flattened copy only the design's own
     // ports still have one: with virtual buffer trees, a buffer at the boundary of an inner module is tree buffering
     // like any other and is bypassed.
-    // The flattening leaves wiring (a single-input OR, a sign extension) where an instance port was: look through it.
-    const auto wiring = [](Node n) {
-      const auto op = gu::type_op_of(n);
-      return (op == Ntype_op::Or || op == Ntype_op::Sext) && n.get_sink_pin(0).get_driver_pins().size() == 1;
-    };
     const auto reaches_output = [&](auto&& self, Pin p, int depth) -> bool {
       for (const auto& e : p.out_edges()) {
         const auto m = e.sink.get_master_node();
@@ -2400,13 +2412,8 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       }
       return false;
     };
-    const auto from_input = [&](Pin p) {
-      for (int depth = 0; depth < 8 && !p.is_const() && wiring(p.get_master_node()); ++depth) {
-        p = p.get_master_node().get_sink_pin(0).get_driver_pins().front();
-      }
-      return !p.is_const() && p.get_master_node().is_input_node();
-    };
-    const bool design_port = from_input(drivers.front()) || reaches_output(reaches_output, out, 0);
+    const auto source_pin = through_wiring(drivers.front());
+    const bool design_port = (!source_pin.is_const() && source_pin.get_master_node().is_input_node()) || reaches_output(reaches_output, out, 0);
     if ((original_driver.get_master_node().is_input_node()
          || std::any_of(targets.begin(), targets.end(), [](Pin sink) { return sink.get_master_node().is_output_node(); }))
         && (!options.virtual_buffers || design_port)) {
@@ -2428,10 +2435,11 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     // One virtual node per tree root, recorded before the bypass rewires the loads onto it.
     for (auto node : remove) {
       const auto root = root_of(node);
-      if (root.is_const()) {
+      const auto label = tree_label(root);
+      if (label.empty()) {
         continue;
       }
-      auto& tree = result.virtual_trees[physical_label(root)];
+      auto& tree = result.virtual_trees[label];
       ++tree.buffers;
       tree.loads = static_cast<unsigned>(loads_of(root));
       if (input(node, *buffer(node, cells)) == root || tree.master.empty()) {
@@ -2529,9 +2537,11 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
         first.del_node();
       }
       result.inverter_pairs += static_cast<unsigned>(seconds.size());
-      auto& tree = result.virtual_trees[physical_label(root)];
-      tree.buffers += static_cast<unsigned>(seconds.size()) + (partial ? 0 : 1);
-      tree.loads += rewired;
+      if (auto label = tree_label(root); !label.empty()) {
+        auto& tree = result.virtual_trees[label];
+        tree.buffers += static_cast<unsigned>(seconds.size()) + (partial ? 0 : 1);
+        tree.loads += rewired;
+      }
     }
   }
   if (options.flatten_clock_gates) {

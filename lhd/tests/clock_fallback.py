@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import seq_library
+from sky130_fixture import CLOCK_PLACEMENT, seq_library
 
 root = Path(os.environ["TEST_TMPDIR"])
 compiler = Path("lhd/lhd").resolve()
@@ -31,6 +31,7 @@ options = [
     f"synth.sdc={sdc}",
     f"synth.lef={tech},{lef}",
     "synth.covers=false",
+    *CLOCK_PLACEMENT,
     "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",

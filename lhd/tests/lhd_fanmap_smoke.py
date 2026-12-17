@@ -258,7 +258,7 @@ for mixed in (False, True):
         report = root / "fork.json"
         options = [f"synth.liberty={fork}", f"synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}", f"synth.sdc={sdc}",
                    "synth.mapper=usyn", "pass.usyn.tmap=native", "synth.covers=false", f"synth.tmap_pairs={enabled}",
-                   "synth.fanout.max=4", "synth.fanout.audit=true", "synth.place=true", "synth.route=true",
+                   "synth.fanout.max=4", "synth.fanout.audit=true", "synth.place=true", "synth.place.utilization=0.30", "synth.route=true",
                    "synth.place.iterations=20", "synth.place.grid.density=8", "synth.place.timing_driven=false", "synth.place.legalize=true",
                    "synth.place.io_resynth=0", "synth.place.growth=0", f"synth.place.growth.electrical={0.35 if mixed else 0.10}",
                    f"synth.place.legroute.tile_rows={4 if mixed else 8}", "synth.place.legroute.tile_flops=8"]

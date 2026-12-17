@@ -1134,6 +1134,22 @@ double placement_number(const Options& opts, std::string_view key, std::string_v
   return value;
 }
 
+// Only a generated, growable core can participate in an automatic placement search.
+// A fixed frame or a synthesis-only run still needs a nominal utilization for wire estimates.
+double placement_utilization(const Options& opts) {
+  // Interactive sessions and their replay workers share one immutable frame.
+  const bool interactive = opts.gui || !synth_set(opts, "place.gui.replay", "").empty();
+  const bool searchable = !interactive && truthy(synth_set(opts, "place", "false")) && truthy(synth_set(opts, "place.legroute", "true"))
+                          && truthy(synth_set(opts, "place.allow_increase_area", "true")) && synth_set(opts, "place.floorplan", "").empty()
+                          && synth_set(opts, "place.die", "").empty() && synth_set(opts, "place.core", "").empty();
+  return placement_number(opts, "place.utilization", searchable ? "0" : "0.30");
+}
+
+bool dense_feedback(const Options& opts) {
+  const bool compatible = synth_set(opts, "place.legroute.plan.inflate", "tile") == "tile" && synth_set(opts, "place.legroute.verdict", "real") == "real";
+  return truthy(synth_set(opts, "place.legroute.plan.dense", compatible ? "true" : "false"));
+}
+
 livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const std::string& liberty) {
   livehd::physical::Unplaced_wire wire;
   const auto setting = wire_rc_setting(opts);
@@ -1141,7 +1157,7 @@ livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const s
     wire.length_source = wire.rc_source = "disabled";
     return wire;
   }
-  wire.utilization = placement_number(opts, "place.utilization", "0.30");
+  wire.utilization = placement_utilization(opts);
   if (wire.utilization == 0) {
     wire.utilization = placement_number(opts, "place.area_search.start", "0.8");
   }
@@ -1599,7 +1615,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.legroute_plan.timing_interval = integer("place.legroute.plan.timing_interval", "0");
   out.legroute_plan.net_pops = integer("place.legroute.plan.net_pops", "100000");
   out.legroute_plan.max_inflate = number("place.legroute.plan.max_inflate", "1.5");
-  out.legroute_plan.dense = truthy(synth_set(opts, "place.legroute.plan.dense", "false"));
+  out.legroute_plan.dense = dense_feedback(opts);
   out.legroute_plan.inflate = synth_set(opts, "place.legroute.plan.inflate", "tile");
   if (out.legroute_plan.inflate != "pressure" && out.legroute_plan.inflate != "tile") {
     throw Lhd_error{"usage", "place.legroute.plan.inflate must be pressure or tile", ""};
@@ -1723,7 +1739,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   if (!std::isfinite(out.centroid_strength) || out.centroid_strength < 0) {
     throw Lhd_error{"usage", "synth.place.centroid_strength must be nonnegative", ""};
   }
-  out.utilization = number("place.utilization", "0.30");
+  out.utilization = placement_utilization(opts);
   out.requested_utilization = out.utilization;
   out.allow_increase_area = truthy(synth_set(opts, "place.allow_increase_area", "true"));
   out.area_restarts = integer("place.area_restarts", "12");
@@ -1845,7 +1861,13 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.convergence_tolerance = number("place.convergence_tolerance", "0.01");
   out.detailed_iterations = integer("place.detailed_iterations", "2");
   out.macro_detailed_place = truthy(synth_set(opts, "place.macro.detailed", "true"));
-  out.ware_rf_macro = truthy(synth_set(opts, "place.macro.ware_rf", "false"));
+  out.ware_as_macro.clear();
+  for (const auto kind : absl::StrSplit(synth_set(opts, "place.macro.ware_as_macro", "memory"), ',', absl::SkipEmpty())) {
+    if (kind != "memory" && kind != "add") {
+      throw Lhd_error{"usage", "invalid synth.place.macro.ware_as_macro", "use memory, add, memory,add or an empty value"};
+    }
+    out.ware_as_macro.emplace(kind);
+  }
   out.macro_legalize_cells = truthy(synth_set(opts, "place.macro.legalize_cells", "false"));
   for (const auto item : absl::StrSplit(synth_set(opts, "place.row_patterns", ""), ',', absl::SkipEmpty())) {
     const auto eq = item.find('=');
@@ -3347,7 +3369,9 @@ static void synth_command_flow(Options& opts, Result& res) {
   const Result start = res;
   const double base_cells = std::stod(synth_set(opts, "place.region.max_cells", "10000"));  // the mesh as asked
   const unsigned limit = unsigned(std::max(0.0, std::stod(synth_set(opts, "place.area_restarts", "12"))));
-  const bool search = std::stod(synth_set(opts, "place.utilization", "0.30")) <= 0;
+  // A step restart restores the selected frame and must never run a new bisection.
+  const auto* active_steps = lhd::steps::current();
+  const bool search = truthy(synth_set(opts, "place", "false")) && placement_utilization(opts) <= 0 && !(active_steps && active_steps->restarting());
   // Monotonic area/mesh retries continue the same physical optimizer. The
   // bisection search may shrink the core and intentionally keeps independent solves.
   const auto placement_session
@@ -3356,7 +3380,7 @@ static void synth_command_flow(Options& opts, Result& res) {
   double lo = search ? std::stod(synth_set(opts, "place.area_search.min", "0.4")) : 0;
   double hi = search ? std::clamp(std::stod(synth_set(opts, "place.area_search.max", "0.99")), lo, .99) : 1;
   double cur = search ? std::clamp(std::stod(synth_set(opts, "place.area_search.start", "0.8")), lo, hi) : 0;
-  const bool dense = search && truthy(synth_set(opts, "place.legroute.plan.dense", "false"));
+  const bool dense = search && dense_feedback(opts);
   if (dense && std::ranges::none_of(opts.sets, [](const auto& kv) { return kv.first == "synth.place.area_search.max"; })) {
     hi = std::clamp(.8, lo, hi);
     cur = std::min(cur, hi);
@@ -3365,6 +3389,7 @@ static void synth_command_flow(Options& opts, Result& res) {
   // a tenth, unless a start is given; an incremental run on the same workdir then confirms the core in two or
   // three placements instead of six
   const auto memo = fs::path(opts.workdir) / "place_search.txt";
+  bool remembered = false;
   if (search && !opts.workdir.empty() && fs::exists(memo)
       && std::ranges::none_of(opts.sets, [](const auto& kv) { return kv.first == "synth.place.area_search.start"; })) {
     std::ifstream in(memo);
@@ -3373,6 +3398,7 @@ static void synth_command_flow(Options& opts, Result& res) {
     while (in >> key >> value) {
       if (key == "utilization" && value > 0 && value < 1) {
         cur = std::clamp(value, lo, hi);
+        remembered = cur == value;
         lo = std::max(lo, cur - .1);
         hi = std::min(hi, cur + .1);
         std::fprintf(stderr, "lhd synth: core search starts from the remembered utilization %.4f (%s)\n", cur, memo.c_str());
@@ -3383,6 +3409,7 @@ static void synth_command_flow(Options& opts, Result& res) {
   bool found = false;                                                       // a routable placement exists at lo
   const double given = std::stod(synth_set(opts, "place.density", "0.5"));  // the GP density as asked (0: follows)
   const double density_cap = std::stod(synth_set(opts, "place.legalize.bin.max_density", "0.8"));
+  const auto start_index = opts.sets.size();
   if (search) {
     if (dense) {
       // The first physical attempt must actually use the bounded, possibly remembered point.
@@ -3422,11 +3449,18 @@ static void synth_command_flow(Options& opts, Result& res) {
     res.phase_ms.insert(res.phase_ms.end(), carried_phases.begin(), carried_phases.end());
     const double density = given > 0 && !search ? std::min(given, u + .05) : placement_search_density(u, density_cap);
     const double scale = variant == 1 ? 1.25 : variant == 2 ? .8 : 1.0;
-    opts.sets.emplace_back("synth.place.utilization", std::format("{:.4f}", u));
-    // Four decimal places can round a computed target back up to the hard cap.
-    opts.sets.emplace_back("synth.place.density", std::format("{:.17g}", density));
-    opts.sets.emplace_back("synth.place.region.max_cells", std::format("{}", std::lround(base_cells * scale)));
-    opts.sets.emplace_back("synth.place.mesh_variant", std::format("{}", variant));
+    if (dense && !variant) {
+      // The physical cache key must describe this point, independent of
+      // how many failed points preceded it. A warm search starts here.
+      // Match the four decimal places persisted in place_search.txt.
+      opts.sets[start_index].second = std::format("{:.17g}", std::round(u * 10000) / 10000);
+    } else {
+      opts.sets.emplace_back("synth.place.utilization", std::format("{:.4f}", u));
+      // Four decimal places can round a computed target back up to the hard cap.
+      opts.sets.emplace_back("synth.place.density", std::format("{:.17g}", density));
+      opts.sets.emplace_back("synth.place.region.max_cells", std::format("{}", std::lround(base_cells * scale)));
+      opts.sets.emplace_back("synth.place.mesh_variant", std::format("{}", variant));
+    }
     std::fprintf(stderr, "lhd synth: %s: synth.place.utilization=%.4f density=%.17g region.max_cells=%ld (mesh variant %u)\n", why, u, density,
                  std::lround(base_cells * scale), variant);
   };
@@ -3528,6 +3562,11 @@ static void synth_command_flow(Options& opts, Result& res) {
         steps->stop_after("global_router");
       }
     };
+    // A matching completed physical generation validates the remembered
+    // winner against the design, libraries, constraints and search policy.
+    if (ok && dense && !restarts && remembered && res.physical_cache_hit) {
+      return;
+    }
     if (restarts + 1 >= limit || hi - lo <= tolerance) {
       if (ok) {
         remember();
@@ -4237,14 +4276,6 @@ std::unique_ptr<lhd::steps::Workdir_steps> steps_open(const Options& opts) {
     if (point->rerun) {
       plan.rerun = plan.from;
       plan.from.clear();
-    }
-  }
-  if (!plan.from.empty()) {
-    // every placed entry (150-180) checkpoints the placement session global_router continues
-    // (pass/place/placed_checkpoint.hpp), so a restart there may run to the end
-    if (std::stod(synth_set(opts, "place.utilization", "0.30")) <= 0) {
-      throw Lhd_error{"usage", "a step restart does not support the core search (synth.place.utilization=0)",
-                      "rerun the full flow, or give the utilization the search found"};
     }
   }
   if (!plan.from.empty() && !plan.until.empty() && st::find(plan.until)->ordinal < st::find(plan.from)->ordinal) {
@@ -8681,6 +8712,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
         q.Accept(writer);
         place_qor = buffer.GetString();
+        res.physical_cache_hit = true;
         res.recipe_steps.emplace_back("physical_cache.lookup");
         res.outputs.push_back(net_dir);
       }
@@ -10581,6 +10613,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           if (std::ranges::find(kStepsAreaKeys, std::string_view(kv.first)) != std::end(kStepsAreaKeys)) {
             area_sets.push_back(kv);
           }
+        }
+        if (place_options.area_search) {
+          area_sets.emplace_back("synth.place.utilization", std::format("{:.17g}", place_options.utilization));
+          area_sets.emplace_back("synth.place.density", std::format("{:.17g}", place_options.density));
         }
         pairs("area_sets", area_sets);
         if (outcome) {

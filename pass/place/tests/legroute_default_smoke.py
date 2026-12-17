@@ -23,7 +23,7 @@ endmodule
                 'compile.slang.blackbox_attribute': 'true', 'synth.timing': 'false', 'synth.place.resize': 'false',
                 'synth.place.timing_driven': 'false', 'synth.place.io_resynth': 0, 'synth.place.iterations': 50,
                 'synth.place.final.iterations': 50, 'synth.place.grid.density': 8, 'synth.place.routability': 'false',
-                'lhd.jobs': 1}
+                'synth.place.utilization': 0.30, 'lhd.jobs': 1}
 
     def run(label, extra=()):
         result = root / (label + '.json')

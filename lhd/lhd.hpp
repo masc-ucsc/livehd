@@ -284,6 +284,7 @@ struct Result {
   std::string status = "pass";  // pass|fail
   std::string run_id;           // content hash (deterministic, never wall clock)
   int         exit_code = 0;
+  bool        physical_cache_hit = false;  // restored the complete physical generation
 
   std::vector<std::string> inputs;
   std::vector<std::string> outputs;
@@ -894,9 +895,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place", "false", Synth_set_option::Kind::boolean, "place mapped cells with native DREAMPlace before final STA"},
     {"lef", "", Synth_set_option::Kind::file, "comma-separated LEF files, technology first, then cells and macros (required for placement)"},
     {"place.mode", "full", Synth_set_option::Kind::file, "full: legalize/detail and emit DEF; gp: approximate global placement, no DEF"},
-    {"place.utilization", "0.30", Synth_set_option::Kind::file,
-     "cell area / generated core area, in (0,1); 0 with legroute: bisection search for the densest core that routes, "
-     "from area_search.start between area_search.min and area_search.max, at most area_restarts placements"},
+    {"place.utilization", "0", Synth_set_option::Kind::file,
+     "cell area / generated core area, in (0,1). Default 0 searches generated cores with legroute enabled for the densest routable core, "
+     "from area_search.start between area_search.min and area_search.max, at most area_restarts placements. "
+     "Without core search, the implicit estimate is 0.30"},
     {"place.area_search", "false", Synth_set_option::Kind::boolean, "INTERNAL: core search state, set by the driver: failures go back to the search"},
     {"place.area_search.start", "0.8", Synth_set_option::Kind::file, "core search: the first utilization tried"},
     {"place.area_search.min", "0.4", Synth_set_option::Kind::file, "core search: the lowest utilization considered"},
@@ -1533,7 +1535,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the regular terminal legalizer. Remaining routing overflow is reported (qor.json, legroute_plan_selection.json); "
      "on a fixed die/core it never stops the run. On by default with placement (a two-layer stack routes on both "
      "layers); false turns it off"},
-    {"place.legroute.plan.dense", "false", Synth_set_option::Kind::boolean,
+    {"place.legroute.plan.dense", "true", Synth_set_option::Kind::boolean,
      "use bounded real-capacity routing to steer local tile spreading, then verify the winner at full effort. "
      "With utilization=0 search up to 80% unless area_search.max is set"},
     {"place.legroute.plan.history", "false", Synth_set_option::Kind::boolean,
@@ -1799,8 +1801,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "extra routing/local spreading protection from incident timing weights, [0,1]; 0 off, 1 inverse-weight response"},
     {"place.macro.detailed", "true", Synth_set_option::Kind::boolean,
      "run detailed cell placement in the movable-macro stage when cell legalization is enabled"},
-    {"place.macro.ware_rf", "false", Synth_set_option::Kind::boolean,
-     "during an existing macro plan, group each generated register file as a zero-halo macro for alignment and legalization. Release its cells for final placement"},
+    {"place.macro.ware_as_macro", "memory", Synth_set_option::Kind::file,
+     "comma-separated WARE kinds (memory,add) to group as zero-halo macros during macro placement only. Empty disables grouping"},
     {"place.macro.legalize_cells", "false", Synth_set_option::Kind::boolean,
      "opt in to native cell legalization (including Abacus) in the whole-design macro stage; default legalizes hard macros only"},
     {"place.final.timing_start", "200", Synth_set_option::Kind::integer,

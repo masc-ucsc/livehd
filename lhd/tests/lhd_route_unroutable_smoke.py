@@ -29,6 +29,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
         '--set', f'synth.liberty={data}/sky130hd.lib', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80',
+        '--set', 'synth.place.utilization=0.30', '--set', 'synth.place.legroute.plan.dense=false',
         # the impossible demand for the steering route: 5% of the tracks, no core growth, one gate round
         '--set', 'synth.place.legroute.capacity_share=0.05', '--set', 'synth.place.legroute.area_restarts=0',
         '--set', 'synth.place.legroute.plan.tile_rounds=1']

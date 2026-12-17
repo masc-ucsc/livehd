@@ -306,6 +306,7 @@ def capacity():
             f"synth.place.legroute.{k}={share}"
             for k in ("capacity_share", "real_share")
         ]
+        options += ["synth.place.utilization=0.30", "synth.place.legroute.plan.dense=false"]
         if fan:
             options += ["synth.fanout.max=4", "synth.place.growth=1"]
         result, layout = run(

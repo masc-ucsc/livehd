@@ -830,8 +830,8 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (o.pg_channel_max_ir_drop_v) {
     h = hash_text(std::format("pg-channel-max-ir-drop-v:{}", *o.pg_channel_max_ir_drop_v), h);
   }
-  if (o.ware_rf_macro) {
-    h = hash_text("macro-ware-rf-legal-v1", h);
+  for (const auto& kind : o.ware_as_macro) {
+    h = hash_text("macro-ware-v2:" + kind, h);
   }
   if (!o.macro_legalize_cells) {
     h = hash_text("macro-legalize-cells:false", h);
@@ -12256,7 +12256,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         }
         ph::write_def(frame, options.output_dir + "/start.def");
       }
-      if (options.ware_rf_macro && seed_macro_stage && defer_macro_cells && !options.gui && !live_session && !macro_active && !options.macro_untangle_rounds) {
+      if (!options.ware_as_macro.empty() && seed_macro_stage && defer_macro_cells && !options.gui && !live_session && !macro_active
+          && !options.macro_untangle_rounds) {
         if (auto grouped = place_ware_macros(v, control, options)) {
           return std::move(*grouped);
         }
@@ -14315,24 +14316,24 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       return found == v.ware_macros.end() ? v.cells.at(i).name.c_str() : found->second.name.c_str();
     };
     if (!v.ware_macros.empty()) {
-      json.Key("temporary_rf_macros");
+      json.Key("temporary_ware_macros");
       json.StartArray();
-      for (const auto& [i, rf] : v.ware_macros) {
+      for (const auto& [i, block] : v.ware_macros) {
         json.StartObject();
         json.Key("name");
-        json.String(rf.name.c_str());
+        json.String(block.name.c_str());
         json.Key("class");
-        json.Int(rf.align_class);
+        json.Int(block.align_class);
         json.Key("snap_class");
-        json.Int(rf.snap_class);
+        json.Int(block.snap_class);
         json.Key("x");
         json.Double(v.design.node_x[i] / tech.dbu);
         json.Key("y");
         json.Double(v.design.node_y[i] / tech.dbu);
         json.Key("width");
-        json.Double(rf.width / tech.dbu);
+        json.Double(block.width / tech.dbu);
         json.Key("height");
-        json.Double(rf.height / tech.dbu);
+        json.Double(block.height / tech.dbu);
         json.Key("halo");
         json.Double(0);
         json.EndObject();

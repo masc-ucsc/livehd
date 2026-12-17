@@ -241,7 +241,7 @@ struct Options {
   // TSV (instance, x, y DBU): initial positions of movable cells (a forked region starts from its parent's placement)
   std::string seed_file;
   bool ware_seed = true;
-  bool ware_rf_macro = false;
+  std::set<std::string> ware_as_macro{"memory"};
   std::string liberty, tech_rc_file, tracks_file;
   std::array<std::string, 2> tie_masters;  // explicit platform tie-low and tie-high masters
   std::string macro_mode = "none";
@@ -344,7 +344,7 @@ struct Options {
   bool legroute = false;
   Legroute_options legroute_options;
   struct Legroute_plan {
-    bool dense = false;  // steer tile inflation with short routes at the verdict capacity
+    bool dense = true;  // steer tile inflation with short routes at the verdict capacity
     std::string history_file;  // measured tile round that passed at real capacity
     std::string route_model = "legacy";  // coarse: actual local H/V pressure replaces whole-tree inflation in recovery
     unsigned route_interval = 50, route_net_pops = 2000;
