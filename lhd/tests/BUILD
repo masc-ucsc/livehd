@@ -1827,6 +1827,18 @@ sh_test(
 )
 
 sh_test(
+    name = "clock_gate_depth",
+    size = "small",
+    srcs = ["clock_gate_depth.py"],
+    data = [
+        "clock_gate_depth.v",
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_gate_priority",
     size = "small",
     srcs = ["clock_gate_priority.py"],

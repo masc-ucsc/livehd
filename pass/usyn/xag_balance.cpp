@@ -422,6 +422,23 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
   }
 }
 
+namespace {
+// One complementary literal suffices to prove that the products cannot both be true.
+bool disjoint_products(const Xag& graph, Xsignal a, Xsignal b) {
+  const auto& x = graph.node(a.id);
+  const auto& y = graph.node(b.id);
+  if (a.inverted || b.inverted || x.kind != Xag::Kind::and_gate || y.kind != Xag::Kind::and_gate) {
+    return false;
+  }
+  for (auto literal : x.inputs) {
+    if (y.inputs[0] == ~literal || y.inputs[1] == ~literal) {
+      return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
 std::optional<Mux_match> match_mux(const Xag& graph, Id id) {
   if (id >= graph.size()) {
     return std::nullopt;
@@ -441,6 +458,20 @@ std::optional<Mux_match> match_mux(const Xag& graph, Id id) {
         const auto s = an.inputs[ai], ns = bn.inputs[bi];
         if (s.id == ns.id && s.inverted != ns.inverted && s.id != 0) {
           return Mux_match{s, an.inputs[1 - ai], bn.inputs[1 - bi], true, 1, 1};
+        }
+      }
+    }
+    // Balancing can regroup s ? v : (mask & rest) into
+    // (s & v) | ((~s & mask) & rest). The pass condition excludes the
+    // entire other product, so it can select rest directly. Keep the
+    // product intact as the default, including when both products are 0.
+    for (int side = 0; side < 2; ++side) {
+      const auto& product = graph.node(x.inputs[side].id);
+      const auto other = ~x.inputs[1 - side];
+      for (int i = 0; i < 2; ++i) {
+        const auto pass = product.inputs[i];
+        if (disjoint_products(graph, pass, other)) {
+          return Mux_match{pass, product.inputs[1 - i], other, true, 1, 1};
         }
       }
     }
@@ -663,12 +694,13 @@ Mux_balance_result mux_round(const Xag& source, std::span<const Xsignal> outputs
     struct Item {
       Xsignal condition, value;
       uint32_t arrival;
-      bool last = false;  // holds the default: its condition is unused
+      bool last = false;   // holds the default: its condition is unused
+      bool gated = false;  // value already implies condition
     };
     std::vector<Item> items;
     for (const auto& [c, v] : found->second.arms) {
       const auto tc = translated(c), tv = translated(v);
-      items.push_back({tc, tv, std::max(level(tc), level(tv))});
+      items.push_back({tc, tv, std::max(level(tc), level(tv)), false, disjoint_products(candidate, ~tc, tv)});
     }
     if (rebuilt) {
       const auto tf = translated(found->second.fallback);
@@ -697,8 +729,10 @@ Mux_balance_result mux_round(const Xag& source, std::span<const Xsignal> outputs
       const auto& lo = items[best + 1];
       const bool last = lo.last;
       const auto c = last ? hi.condition : candidate.lor(hi.condition, lo.condition);
-      const auto v = mux2(hi.condition, hi.value, lo.value);
-      items[best] = {c, v, last ? level(v) : std::max(level(c), level(v)), last};
+      // A masked arm already includes its select. If the low group is also
+      // zero when unselected, the merged value implies the merged condition.
+      const auto v = hi.gated ? candidate.lor(hi.value, candidate.land(~hi.condition, lo.value)) : mux2(hi.condition, hi.value, lo.value);
+      items[best] = {c, v, last ? level(v) : std::max(level(c), level(v)), last, lo.gated};
       items.erase(items.begin() + static_cast<std::ptrdiff_t>(best) + 1);
     }
     if (!work.spend(3) || candidate.size() + 3 > max_nodes) {

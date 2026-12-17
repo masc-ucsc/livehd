@@ -142,6 +142,10 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
       options.sat_sweep = true;
       options.mux_balance = mode != "no_mux";
       options.mux_balance_per_chain = true;
+      // A priority tree can add one group-select OR per three-AND mux. Allow that
+      // full third (rounded up) in the trial seed. BSYN checks mapped area and
+      // timing when comparing covers, including the original balanced seed.
+      options.mux_balance_area_pct = 34;
       options.resubstitute = mode != "no_resub";
       auto search = work.slice(200000000);
       auto cleaned = usyn::clean_cmos_expansion(logic, options, search);

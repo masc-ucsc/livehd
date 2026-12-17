@@ -403,6 +403,29 @@ TEST(XagMuxBalance, ThreeArmChainsAreExactWhateverTheirOrientation) {
   }
 }
 
+TEST(XagMuxBalance, MaskedFallbackPreservesPriority) {
+  Xag g;
+  auto enable = g.input("start");
+  for (int i = 0; i < 100; ++i) {
+    const auto suffix = std::to_string(i);
+    const auto s = g.input("s" + suffix), v = g.input("v" + suffix), mask = g.input("mask" + suffix);
+    const auto pass = g.land(~s, mask);
+    enable = g.lor(g.land(s, v), g.land(pass, enable));
+    if (i == 3) {
+      // Exhaustively check every priority and mask combination on the short prefix.
+      Budget work{10000000};
+      equivalent_mux(g, std::array{enable}, balance_mux_chains(g, std::array{enable}, work, 2000000, 3, 256, true));
+    }
+  }
+  Budget work{10000000};
+  const auto result = balance_mux_chains(g, std::array{enable}, work, 2000000, 3, 256, true);
+  ASSERT_EQ(result.status, Status::feasible);
+  EXPECT_EQ(result.chains, 1U);
+  EXPECT_EQ(result.arms, 100U);
+  EXPECT_LE(result.graph.node(result.outputs.at(0).id).level, 16U);
+  EXPECT_LE(result.graph.size(), g.size() + result.arms);  // at most one additional group select per arm
+}
+
 TEST(XagMuxBalance, LongChainBecomesLogarithmicAndStaysExact) {
   Xag g;
   auto root = priority_chain(g, 12);

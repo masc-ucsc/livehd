@@ -172,6 +172,15 @@ shared drivers edited for another reader. A trial can affect several
 controls. Rejections count failed comparisons and acceptances count
 installed winning transactions. Cached edits appear under `replayed`.
 
+BSYN ranks timed enables with data endpoints by setup slack. For a long
+sequence of conditional assignments, the synthesis-only cover search can
+try a priority tree in the `clean` seed before the mapped window search.
+The tree preserves the last matching assignment even when several requests
+are true. This works with `clock_balance` off. The control report's `seed`
+already includes cover selection. Compare `qor.bsyn.baseline` with
+`qor.bsyn.seed` for the design-wide effect, or run with `synth.covers=false`
+to inspect the original path.
+
 Either clock option requires a consistent closing edge and clock pin, setup
 and hold tables for both transitions, and finite setup and hold slack on
 every variable gate control. Both checks must match the closing edge of
@@ -400,6 +409,13 @@ settings when building the blast. The following recipes change the direct seed.
 | `sklansky` | Try a Sklansky carry network when a sum feeds a product and the adder is automatic. |
 | `prefix` | Try prefix for an automatic carry network when a sum, comparison or product is present. Shared chains follow it (Kogge-Stone). |
 | `reverse` | Reverse the stage order of automatic variable shifts. |
+
+The BSYN cleanup trial allows 34% estimated Boolean cost growth for mux
+balancing. A priority tree can need one extra group-select OR per
+three-AND mux. Each rebuilt chain must get shallower and no output may
+get deeper. The cover comparison still checks the mapped design's timing,
+endpoint coverage and `synth.backsynth.max_area`. The standalone USYN
+setting `pass.usyn.mux_balance_area_pct` keeps its own default.
 
 The window search then starts from the kept seed. A design that meets its
 target publishes the seed it asked for. So an explicit `seed=balanced` can
