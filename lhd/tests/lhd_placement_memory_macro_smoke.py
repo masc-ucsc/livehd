@@ -62,25 +62,37 @@ endmodule
 ''')
 sdc = root / 'clock.sdc'
 sdc.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
-for mapper in ('abc', 'usyn'):
-    work = root / f'W_{mapper}'
-    report = root / f'{mapper}.json'
+for case in ('abc', 'usyn', 'seeded'):
+    mapper = 'abc' if case == 'seeded' else case
+    work = root / f'W_{case}'
+    report = root / f'{case}.json'
     extra = ['--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc'] if mapper == 'usyn' else []
+    if case == 'seeded':
+        extra += ['--set', 'synth.place.density=0.45', '--set', 'synth.place.area_search.max=0.55', '--set', 'synth.place.halo=0.5']
+    else:
+        extra += ['--set', 'synth.place.utilization=0.30']
     p = subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work),
                         '--set', f'synth.liberty={liberty}', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={DATA}/sky130hd.tlef,{cells_lef}',
                         '--set', f'synth.sdc={sdc}', '--set', 'synth.memory=macro', '--set', f'synth.mapper={mapper}',
                         '--set', 'compile.slang.liberty_cells=true', '--set', 'synth.timing=false',
-                        '--set', 'synth.place.utilization=0.30',
                         '--set', 'synth.place=true', '--set', 'synth.place.legalize=true', '--set', 'synth.place.timing_driven=false',
                         '--set', 'synth.place.iterations=40', '--set', 'synth.place.grid.density=8',
-                        '--emit-dir', f'def:{root}/{mapper}_def', '--result-json', str(report), '-q'] + extra,
+                        '--emit-dir', f'def:{root}/{case}_def', '--result-json', str(report), '-q'] + extra,
                        capture_output=True, text=True, timeout=20)
     assert report.is_file(), (mapper, p.returncode, p.stdout[-2000:], p.stderr[-2000:])
     data = json.loads(report.read_text())
     assert p.returncode == 0, (mapper, data.get('error'))
     place = data['qor']['place']
     assert place['legal'] and place['estimated_macros'] == 1, (mapper, place)
-    text = (root / f'{mapper}_def' / 'out.def').read_text()
+    assert place['hard_macro_area_um2'] > 0
+    free_area = place['core_area_um2'] - place['hard_macro_area_um2']
+    assert abs(place['cell_density'] - place['cell_area_um2'] / free_area) < 1e-9
+    if case == 'seeded':
+        # The first snapped frame is final. Continuing the density sweep would move fixed SRAMs.
+        assert json.loads((work / 'synth/place/flow.json').read_text())['fixed_macros'] >= 1
+        assert float((work / 'place_search.txt').read_text().split()[3]) == 0.45
+        assert p.stderr.count('core search: density ') == 1, p.stderr[-2000:]
+    text = (root / f'{case}_def' / 'out.def').read_text()
     placed = re.search(r'^- (\S*u_ram\S*) blk_ram \+ (\w+) \( (-?\d+) (-?\d+) \)', text, re.M)
     assert placed, (mapper, 'the BLOCK macro is placed')
 print('memory proxy beside a movable LEF macro: placed under abc and usyn')

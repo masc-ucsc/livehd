@@ -52,8 +52,28 @@ in the workdir.
 --set synth.place=true --set synth.route=true --until global_router
 ```
 
-The search favors small area. Compare the measured timing of passing
-points as well. The [PicoRV32 trials](../../synth/ware/measurements.md#dense-global-routing)
+Set `synth.place.density=0.60` to start with a soft target of 60% in
+the rows available to cells. Automatic placement sizes the first core for
+the hard macros with their spacing plus cell area divided by the target.
+The overall utilization ceiling can require a larger core. A positive
+`synth.place.utilization` selects a particular starting size instead of
+searching. Explicit die and core coordinates fix the outline. For a
+generated outline, `synth.place.aspect` controls width divided by height.
+
+After a macro plan fixes hard macros, the search keeps that frame. Final
+placement releases temporary WARE groups, and routing can redistribute
+cell demand locally. A failed fit before handoff can grow the frame.
+On a design without this handoff the search probes denser targets after
+a pass and backs off after a routing failure. It prefers the smallest
+routed die that meets setup, or the best measured setup WNS if all miss.
+Without timing it uses die area. A changed seed supersedes the saved point.
+
+In placement QoR, `gp_target_density` is the working target for that stage.
+`cell_density` is physical cell area divided by core area minus hard macro
+area. Generated RFs and adders count as cells. Virtual fillers and halos
+do not count as physical area.
+
+The [PicoRV32 trials](../../synth/ware/measurements.md#dense-global-routing)
 show a case where backing off from 80% to 70% improved frequency.
 
 Each placement trial starts with a routing pass at real capacity using

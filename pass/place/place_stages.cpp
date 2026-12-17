@@ -532,6 +532,9 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   const auto staged_halo = resolved_macro_halo(options, tech.sites.at(macro.floorplan.rows.front().site).height);
   int fixed_macros = 0;
   auto cell_options = final_input(macro, macro_options.output_dir, fixed_macros);
+  if (fixed_macros && options.on_macro_handoff) {
+    options.on_macro_handoff();
+  }
   flow_trace::stage("final_plan");
   auto result = place_single((macro.fp_resized_cells || macro.fp_repair_edits) ? *macro.graph : source, library, cell_options, release_source);
   result.fp_resized_cells = macro.fp_resized_cells;

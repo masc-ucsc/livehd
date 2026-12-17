@@ -7,6 +7,7 @@ legal frame passes and the flow routes (route/legal_verdict.json reports both fr
 frame fails, the gate's verdict is only reported, and the flow stops before pass 0 with error class unroutable."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 
@@ -39,6 +40,7 @@ def run(name, extra=(), code=0):
     p = subprocess.run(command, capture_output=True, text=True, timeout=180)
     value = json.loads(result.read_text() if result.exists() else p.stdout)
     assert p.returncode == code, (name, p.returncode, value.get('error'), p.stderr[-3000:])
+    (root / (name + '.log')).write_text(p.stderr)
     return value
 
 
@@ -133,6 +135,29 @@ assert trial['qor']['place']['global_route']['verdict'] == 'passed'
 point = (root / 'gr_search/place_search.txt').read_text().split()
 assert float(point[1]) == 0.675, point
 
+# Explicit cell density seeds the first trial, including the literal 0.5. With
+# the same workdir, changing the seed must override the previous winner.
+for target in (0.5, 0.6):
+    opts = ['--until', 'global_router', '--set', 'synth.place.legroute.real_share=0.8',
+            '--set', 'synth.place.area_restarts=1', '--set', f'synth.place.density={target}',
+            '--set', 'synth.place.aspect=1.4']
+    placed = run('seed', opts)['qor']['place']
+    gp = json.loads((root / 'seed/synth/place/gp_history.json').read_text())
+    assert gp['target_density'] == target, gp['target_density']
+    assert placed['global_route']['verdict'] == 'passed'
+    point_seed = (root / 'seed/place_search.txt').read_text().split()
+    assert float(point_seed[3]) == target and float(point_seed[5]) == target, point_seed
+    rows = [line.split() for line in (root / 'seed/synth/place/out.def').read_text().splitlines() if line.startswith('ROW ')]
+    width = int(rows[0][7]) * int(rows[0][11])
+    height = len(rows) * (int(rows[1][4]) - int(rows[0][4]))
+    assert abs(width - 1.4 * height) <= 1.4 * (int(rows[1][4]) - int(rows[0][4])), (width, height)
+
+# An explicit outline owns its geometry even with the explicit automatic default.
+frame = run('frame', ['--until', 'global_router', '--set', 'synth.place.utilization=0',
+                       '--set', 'synth.place.density=0.6', '--set', 'synth.place.die=0,0,90,70'])
+assert frame['qor']['place']['gp_target_density'] == 0.6
+assert not (root / 'frame/place_search.txt').exists()
+
 # Without a forced start, the previous point is rechecked. An impossible
 # search on a fresh workdir must never publish a successful utilization.
 retry = run('gr_search', search + ['--set', 'synth.place.legroute.real_share=0.8'])
@@ -141,4 +166,16 @@ assert (root / 'gr_search/place_search.txt').read_text().split()[1] == point[1]
 fail = run('gr_fail', search + start + ['--set', 'synth.place.legroute.real_share=0.05', '--set', 'synth.place.area_restarts=2'], code=7)
 assert 'not routable' in fail['error']['message'], fail['error']
 assert not (root / 'gr_fail/place_search.txt').exists()
+# Missing setup on every point is not a routing failure. Restore the least
+# negative measured WNS and keep its target in the restart memo.
+sdc.write_text('create_clock -name clk -period 0.25 [get_ports clk]\n')
+trial = run('timing', ['--until', 'global_router', '--set', 'synth.place.legroute.real_share=0.8',
+                       '--set', 'synth.place.density=0.55', '--set', 'synth.place.area_restarts=3'])
+sweep = (root / 'timing.log').read_text()
+points = [(float(wns), float(d)) for d, wns in re.findall(r'core search: density ([0-9.]+) routable; WNS (-?[0-9.]+) ps', sweep)]
+assert len(points) >= 2 and max(points)[0] < 0, (points, sweep[-800:])
+selected = float((root / 'timing/place_search.txt').read_text().split()[3])
+actual = trial['qor']['place']['global_route']['wns_ps']
+assert abs(actual - max(points)[0]) < 0.01, (actual, points)
+assert any(abs(d - selected) < 0.0001 and abs(wns - actual) < 0.01 for wns, d in points), (selected, actual, points)
 print('ok')

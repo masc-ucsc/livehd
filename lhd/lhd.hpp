@@ -284,6 +284,7 @@ struct Result {
   std::string status = "pass";  // pass|fail
   std::string run_id;           // content hash (deterministic, never wall clock)
   int         exit_code = 0;
+  bool        macro_frame_fixed = false;  // final GP and routing may move cells but cannot reopen macro placement
   bool        physical_cache_hit = false;  // restored the complete physical generation
 
   std::vector<std::string> inputs;
@@ -896,7 +897,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"lef", "", Synth_set_option::Kind::file, "comma-separated LEF files, technology first, then cells and macros (required for placement)"},
     {"place.mode", "full", Synth_set_option::Kind::file, "full: legalize/detail and emit DEF; gp: approximate global placement, no DEF"},
     {"place.utilization", "0", Synth_set_option::Kind::file,
-     "cell area / generated core area, in (0,1). Default 0 searches generated cores with legroute enabled for the densest routable core, "
+     "total cell and hard macro area / generated core area, in (0,1). Default 0 searches growable cores with legroute enabled, "
      "from area_search.start between area_search.min and area_search.max, at most area_restarts placements. "
      "Without core search, the implicit estimate is 0.30"},
     {"place.area_search", "false", Synth_set_option::Kind::boolean, "INTERNAL: core search state, set by the driver: failures go back to the search"},
@@ -983,7 +984,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "wall seconds the placement work of one run may take before the run FAILS (exit 124) with an error naming the "
      "stage and its counters (work steps, SAT conflict limit). A livelock guard only: no placement step stops early or "
      "changes a result on elapsed time; 0 is off"},
-    {"place.density", "0.5", Synth_set_option::Kind::file, "global-placement target density, at least utilization; 0: utilization + 0.05"},
+    {"place.density", "0.5", Synth_set_option::Kind::file,
+     "soft standard-cell density after macro reservations. With automatic utilization, a positive value seeds the search; omitted or 0 follows utilization"},
     {"place.snapshots", "false", Synth_set_option::Kind::boolean, "save physical GP coordinates before legalization"},
     {"place.gui.break", "", Synth_set_option::Kind::file,
      "--gui: comma-separated locations where the flow stops every time it reaches them, like the socket's break command: fp, "

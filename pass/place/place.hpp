@@ -699,6 +699,8 @@ struct Options {
   // place.utilization=0: the driver bisects the utilization; placement never retries in place, every failure goes
   // back to the driver as a failed point
   bool area_search = false;
+  // Notify the outer search only after the winning plan has fixed physical macros.
+  std::function<void()> on_macro_handoff;
   // place.area=auto: an imported (fixed) core places in the smallest region that still routes (area_fit.hpp)
   Area_fit_options area_fit;
   // the region mesh to place with (1: regions a quarter larger, 2: a fifth smaller); the driver scales

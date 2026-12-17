@@ -6155,16 +6155,22 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   const auto must_pad_x = std::max(v.halo_x, (v.pdn_ladder.back().channel_x + 1) / 2);
   const auto must_pad_y = std::max(v.halo_y, (v.pdn_ladder.back().channel_y + 1) / 2);
   auto must_width = max_width, must_height = max_height;
+  int64_t cell_width = 0, cell_height = 0, padded_width = 0, padded_height = 0;
   for (const auto& c : v.cells) {
     if (ph::hard_macro(tech.macros.at(c.macro))) {
       must_width = std::max(must_width, c.place.width + 2 * must_pad_x);
       must_height = std::max(must_height, c.place.height + 2 * must_pad_y);
-      max_width = std::max(max_width, c.place.width + 2 * pad_x);
-      max_height = std::max(max_height, c.place.height + 2 * pad_y);
+      padded_width = std::max(padded_width, c.place.width + 2 * pad_x);
+      padded_height = std::max(padded_height, c.place.height + 2 * pad_y);
       occupancy_area += double(c.place.width + 2 * pad_x) * (c.place.height + 2 * pad_y) - double(c.place.width) * c.place.height;
       macro_area += double(c.place.width) * c.place.height;
+    } else {
+      cell_width = std::max(cell_width, c.place.width);
+      cell_height = std::max(cell_height, c.place.height);
     }
   }
+  max_width = std::max(max_width, padded_width);
+  max_height = std::max(max_height, padded_height);
   auto env = environment_key(options, tech);
   if (options.cohesion > 0 || v.align_macros) {
     uint64_t membership = hash_util::kFnv1a64_offset;
@@ -6331,6 +6337,16 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       const double core_area = std::max(area / options.utilization, (occupancy_area - std_area) * macro_growth + std_area / options.density);
       columns = std::max<int64_t>(std::ceil(std::sqrt(core_area * options.aspect) / sw), (max_width + sw - 1) / sw);
       rows = std::max<int64_t>({2, static_cast<int64_t>(std::ceil(core_area / (columns * sw * rh))), (max_height + rh - 1) / rh});
+      // A centered macro can split the remaining area into four strips, none of
+      // which fits a cell. Before fixing its pose leave at least one whole row
+      // stack above or below the halo, even when its edge falls between rows.
+      if (options.area_search && padded_width && columns * sw - padded_width < 2 * cell_width) {
+        const int64_t stack = (cell_height + rh - 1) / rh;
+        // Side strips narrower than the widest cell cannot carry arbitrary
+        // demand. Budget whole rows for the cells and one split boundary row.
+        const int64_t demand = std::ceil(std_area / (double(columns) * sw * rh * options.density));
+        rows = std::max(rows, (padded_height + rh - 1) / rh + std::max(2 * stack, demand + 1));
+      }
       if (site_demand.size() > 1) {
         rows = std::max(rows, band_rows(columns, true).second);
       }
@@ -14668,6 +14684,23 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     json.AddMember("technology_snapshot", technology_statistics, allocator);
     json.AddMember("gp_iterations", metrics.iterations, allocator);
     json.AddMember("gp_target_density", control.target_density, allocator);
+    // Report actual footprints separately from the soft GP target. WARE groups
+    // are ordinary physical cells here. Neither halos nor virtual fillers count.
+    const auto& layout = v.design.layout;
+    const double core_area = (layout.xh - layout.xl) * (layout.yh - layout.yl);
+    const auto& die = v.fp.die;
+    json.AddMember("die_area_um2", (die.xh - die.xl) * (die.yh - die.yl) / tech.dbu / tech.dbu, allocator);
+    double cell_footprint = 0, hard_footprint = 0;
+    for (const auto& c : v.cells) {
+      auto& total = ph::hard_macro(tech.macros.at(c.macro)) ? hard_footprint : cell_footprint;
+      total += double(c.place.width) * c.place.height;
+    }
+    json.AddMember("core_area_um2", core_area / tech.dbu / tech.dbu, allocator);
+    json.AddMember("hard_macro_area_um2", hard_footprint / tech.dbu / tech.dbu, allocator);
+    json.AddMember("cell_area_um2", cell_footprint / tech.dbu / tech.dbu, allocator);
+    if (core_area > hard_footprint) {
+      json.AddMember("cell_density", cell_footprint / (core_area - hard_footprint), allocator);
+    }
     json.AddMember("gp_overflow_floor", cache.hit ? rapidjson::Value() : rapidjson::Value(metrics.overflow_floor), allocator);
     json.AddMember("gp_density_ready_iteration", metrics.density_iteration, allocator);
     json.AddMember("gp_continuation_iteration", metrics.continuation_deadline, allocator);

@@ -1142,7 +1142,8 @@ double placement_utilization(const Options& opts) {
   const bool searchable = !interactive && truthy(synth_set(opts, "place", "false")) && truthy(synth_set(opts, "place.legroute", "true"))
                           && truthy(synth_set(opts, "place.allow_increase_area", "true")) && synth_set(opts, "place.floorplan", "").empty()
                           && synth_set(opts, "place.die", "").empty() && synth_set(opts, "place.core", "").empty();
-  return placement_number(opts, "place.utilization", searchable ? "0" : "0.30");
+  const double utilization = placement_number(opts, "place.utilization", "0");
+  return !searchable && utilization == 0 ? 0.30 : utilization;
 }
 
 bool dense_feedback(const Options& opts) {
@@ -1839,7 +1840,7 @@ livehd::placement::Options placement_options(const Options& opts) {
                  out.generated_core ? "a generated core is sized by synth.place.utilization (0: the routability search)"
                                     : "synth.place.die/core frames place in the whole core");
   }
-  out.density = number("place.density", "0.5");
+  out.density = number("place.density", out.utilization == 0 ? "0" : "0.5");
   // utilization 0: the driver searches for the core by bisection (synth_command); this run is its first point
   if (out.utilization <= 0) {
     if (!out.legroute || !out.allow_increase_area || !out.generated_core) {
@@ -1851,8 +1852,10 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.area_search = true;
     out.utilization = number("place.area_search.start", "0.8");
     out.requested_utilization = out.utilization;
-    out.density = placement_search_density(out.utilization, terminal.max_density);
-  } else if (out.density <= 0) {
+  } else if (out.area_search) {
+    out.requested_utilization = number("place.area_search.start", "0.8");
+  }
+  if (out.density <= 0) {
     out.density = out.legroute ? placement_search_density(out.utilization, terminal.max_density) : std::min(1.0, out.utilization + .05);
   }
   out.iterations = integer("place.iterations", "1500");
@@ -3357,14 +3360,43 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                         std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan = {});
 }  // namespace
 
+// Rank completed trials at the latest available routing stage. Once setup
+// is met, prefer smaller measured area. Without timing use area alone.
+struct Placement_trial {
+  double point;
+  double area = std::numeric_limits<double>::infinity();
+  std::optional<double> slack;
+
+  auto rank() const {
+    const double score = slack ? std::min(0., *slack) : -std::numeric_limits<double>::infinity();
+    return std::tuple{score, -area, point};
+  }
+
+  Placement_trial(double p, const Result& result) : point(p) {
+    rapidjson::Document qor;
+    qor.Parse(result.qor_json.c_str());
+    if (!qor.IsObject() || !qor.HasMember("place") || !qor["place"].IsObject()) {
+      return;
+    }
+    const auto& place = qor["place"];
+    if (place.HasMember("die_area_um2") && place["die_area_um2"].IsNumber()) {
+      area = place["die_area_um2"].GetDouble();
+    }
+    for (const auto* stage : {"route", "global_route"}) {
+      if (place.HasMember(stage) && place[stage].IsObject() && place[stage].HasMember("wns_ps") && place[stage]["wns_ps"].IsNumber()) {
+        slack = place[stage]["wns_ps"].GetDouble();
+        return;
+      }
+    }
+  }
+};
+
 // legroute can ask for a larger core (its plan rounds leave routing overflow, or the cells do not legalize, on a
 // generated core): the whole command runs again at another utilization (synthesis reuses its ABC cache).
 // With a utilization given, each restart lowers it as legroute asks, at most area_restarts times.
-// With synth.place.utilization=0 the utilization is searched by bisection: the first point is area_search.start; a
-// routable placement raises the lower bound and the next point is the middle of what is left above it, a failure
-// lowers the upper bound and the next point is the middle below; it stops after area_restarts placements or when
-// the bounds are area_search.tolerance apart, and the placement kept is routable (the best point placed once more
-// when the last try failed).
+// With automatic utilization, bisect the cell density if seeded, otherwise the utilization.
+// Routability sets the bounds. Setup slack and measured die area choose the winner among
+// passing points. Restore it if it was not the last trial.
 static void synth_command_flow(Options& opts, Result& res) {
   const Result start = res;
   const double base_cells = std::stod(synth_set(opts, "place.region.max_cells", "10000"));  // the mesh as asked
@@ -3385,6 +3417,31 @@ static void synth_command_flow(Options& opts, Result& res) {
     hi = std::clamp(.8, lo, hi);
     cur = std::min(cur, hi);
   }
+  const double given = placement_number(opts, "place.density", search ? "0" : "0.5");
+  const double density_cap = placement_number(opts, "place.legalize.bin.max_density", "0.8");
+  // A supplied density searches cell space directly. Keep utilization as a ceiling on the entire
+  // frame, so the hard macros and halos do not dilute the requested density of the remaining rows.
+  const bool seeded = search && given > 0;
+  const double utilization_cap = cur;
+  if (seeded) {
+    if (given > 1 || density_cap <= 0 || density_cap > 1) {
+      throw Lhd_error{"usage", "invalid placement density or bin cap", "use a fraction in (0,1]"};
+    }
+    hi = std::nextafter(density_cap, 0.0);
+    lo = std::min({lo, hi, given});
+    cur = std::min(given, hi);
+  }
+  const double initial_density = cur;
+  // A failed seed may mean that even the hard macros cannot fit side by side. Grow
+  // their share too, as for a fixed-utilization retry, until a legal handoff exists.
+  const auto utilization_at = [&](double point) { return seeded ? utilization_cap * std::min(1., point / initial_density) : point; };
+  const auto density_at = [&](double point) {
+    if (seeded) {
+      return point;
+    }
+    return given > 0 && !search ? std::min(given, point + .05) : placement_search_density(point, density_cap);
+  };
+  const char* variable = seeded ? "density" : "utilization";
   // the search remembers where it landed (workdir/place_search.txt): the next search starts there, bracketed by
   // a tenth, unless a start is given; an incremental run on the same workdir then confirms the core in two or
   // three placements instead of six
@@ -3394,26 +3451,33 @@ static void synth_command_flow(Options& opts, Result& res) {
       && std::ranges::none_of(opts.sets, [](const auto& kv) { return kv.first == "synth.place.area_search.start"; })) {
     std::ifstream in(memo);
     std::string key;
-    double value = 0;
+    double value = 0, previous = 0, seed = 0;
     while (in >> key >> value) {
-      if (key == "utilization" && value > 0 && value < 1) {
-        cur = std::clamp(value, lo, hi);
-        remembered = cur == value;
-        lo = std::max(lo, cur - .1);
-        hi = std::min(hi, cur + .1);
-        std::fprintf(stderr, "lhd synth: core search starts from the remembered utilization %.4f (%s)\n", cur, memo.c_str());
+      if (key == variable) {
+        previous = value;
+      } else if (key == "seed") {
+        seed = value;
       }
+    }
+    if (previous > 0 && previous < 1 && seed == given) {
+      cur = std::clamp(previous, lo, hi);
+      remembered = cur == previous;
+      lo = std::max(lo, cur - .1);
+      hi = std::min(hi, cur + .1);
+      std::fprintf(stderr, "lhd synth: core search starts from the remembered %s %.4f (%s)\n", variable, cur, memo.c_str());
     }
   }
   const double tolerance = std::stod(synth_set(opts, "place.area_search.tolerance", "0.02"));
-  bool found = false;                                                       // a routable placement exists at lo
-  const double given = std::stod(synth_set(opts, "place.density", "0.5"));  // the GP density as asked (0: follows)
-  const double density_cap = std::stod(synth_set(opts, "place.legalize.bin.max_density", "0.8"));
+  std::optional<Placement_trial> winner;
   const auto start_index = opts.sets.size();
   if (search) {
-    if (dense) {
-      // The first physical attempt must actually use the bounded, possibly remembered point.
-      opts.sets.emplace_back("synth.place.area_search.start", std::format("{:.17g}", cur));
+    if (dense || seeded) {
+      // Update trial keys in place so a warm run has the same cache and step identities.
+      opts.sets.emplace_back("synth.place.area_search.start", std::format("{:.17g}", seeded ? utilization_cap : cur));
+      if (seeded) {
+        opts.sets.emplace_back("synth.place.density", std::format("{:.17g}", cur));
+        opts.sets.emplace_back("synth.place.utilization", std::format("{:.17g}", utilization_at(cur)));
+      }
     }
     opts.sets.emplace_back("synth.place.area_search", "true");
   }
@@ -3424,8 +3488,9 @@ static void synth_command_flow(Options& opts, Result& res) {
   std::vector<std::pair<size_t, double>> carried_cpu;  // (index in carried_phases, CPU ms)
   unsigned attempts_carried = 0;
 
-  // the next placement: its utilization, the GP target density following it, and the region mesh variant
-  const auto set_point = [&](double u, unsigned variant, const char* why) {
+  // Change just this trial's size, GP target and region mesh variant.
+  const auto set_point = [&](double point, unsigned variant, const char* why) {
+    const double u = utilization_at(point);
     {
       const size_t first = std::min(res.phase_ms.size(), start.phase_ms.size() + carried_phases.size());
       std::vector<double> cpu(res.phase_ms.size(), -1);
@@ -3447,13 +3512,18 @@ static void synth_command_flow(Options& opts, Result& res) {
       res.phase_cpu_ms.emplace_back(res.phase_ms.size() + i, cpu_ms);
     }
     res.phase_ms.insert(res.phase_ms.end(), carried_phases.begin(), carried_phases.end());
-    const double density = given > 0 && !search ? std::min(given, u + .05) : placement_search_density(u, density_cap);
+    const double density = density_at(point);
     const double scale = variant == 1 ? 1.25 : variant == 2 ? .8 : 1.0;
-    if (dense && !variant) {
+    if ((dense || seeded) && !variant) {
       // The physical cache key must describe this point, independent of
       // how many failed points preceded it. A warm search starts here.
       // Match the four decimal places persisted in place_search.txt.
-      opts.sets[start_index].second = std::format("{:.17g}", std::round(u * 10000) / 10000);
+      if (seeded) {
+        opts.sets[start_index + 1].second = std::format("{:.17g}", density);
+        opts.sets[start_index + 2].second = std::format("{:.17g}", u);
+      } else {
+        opts.sets[start_index].second = std::format("{:.17g}", std::round(u * 10000) / 10000);
+      }
     } else {
       opts.sets.emplace_back("synth.place.utilization", std::format("{:.4f}", u));
       // Four decimal places can round a computed target back up to the hard cap.
@@ -3538,6 +3608,9 @@ static void synth_command_flow(Options& opts, Result& res) {
         set_point(restart.utilization, restart.mesh_variant, "restarting for routability");
         continue;
       }
+      if (res.macro_frame_fixed) {
+        throw Lhd_error{"unsupported", "not routable with the fixed macro plan", "retry with a lower synth.place.density or a larger core"};
+      }
       if (restart.mesh_variant > 0) {  // the same point with another region mesh
         set_point(cur, restart.mesh_variant, "the same point with another region mesh");
         continue;
@@ -3547,38 +3620,44 @@ static void synth_command_flow(Options& opts, Result& res) {
     if (!search) {
       return;
     }
+    std::string wns = "n/a";
     if (ok) {
       lo = std::max(lo, cur);
-      found = true;
+      const Placement_trial trial(cur, res);
+      if (trial.slack) {
+        wns = std::format("{:.2f}", *trial.slack);
+      }
+      if (!winner || trial.rank() > winner->rank()) {
+        winner = trial;
+      }
     }
-    std::fprintf(stderr, "lhd synth: core search: utilization %.4f %s; routable up to %.4f, fails from %.4f\n", cur, ok ? "routable" : "not routable",
-                 found ? lo : 0.0, hi);
-    const auto remember = [&] {  // where the search landed, for the next run on this workdir
+    std::fprintf(stderr, "lhd synth: core search: %s %.4f %s; WNS %s ps, routable up to %.4f, upper bound %.4f\n", variable, cur,
+                 ok ? "routable" : "not routable", wns.c_str(), winner ? lo : 0., hi);
+    // Do not repeat macro planning after its snapped handoff. The cell placer and GR can still
+    // redistribute demand within that frame. A cache hit also confirms the remembered winner.
+    if (res.macro_frame_fixed || (dense && !restarts && remembered && res.physical_cache_hit) || restarts + 1 >= limit || hi - lo <= tolerance) {
+      if (!winner) {
+        throw Lhd_error{"unsupported", std::format("not routable: no {} between {:.3f} and {:.3f} routes within {} placements", variable, lo, hi, limit),
+                        "lower synth.place.area_search.min, raise synth.place.area_restarts or relax the timing target"};
+      }
+      if (!ok || cur != winner->point) {
+        if (auto* steps = lhd::steps::current(); ok && steps) {
+          steps->set_attempt(restarts + 1);
+        }
+        set_point(winner->point, 0, "core search: restore best routed point");
+        run_attempt(0);
+      }
       if (!opts.workdir.empty()) {
         std::ofstream out(memo);
-        out << "utilization " << std::format("{:.4f}", lo) << "\ndensity " << std::format("{:.17g}", placement_search_density(lo, density_cap)) << '\n';
+        out << "utilization " << std::format("{:.4f}", utilization_at(winner->point)) << "\ndensity " << std::format("{:.17g}", density_at(winner->point))
+            << '\n';
+        if (seeded) {
+          out << "seed " << std::format("{:.17g}", given) << '\n';
+        }
       }
       if (auto* steps = lhd::steps::current(); dense && steps && steps->plan().until == "global_router") {
         steps->stop_after("global_router");
       }
-    };
-    // A matching completed physical generation validates the remembered
-    // winner against the design, libraries, constraints and search policy.
-    if (ok && dense && !restarts && remembered && res.physical_cache_hit) {
-      return;
-    }
-    if (restarts + 1 >= limit || hi - lo <= tolerance) {
-      if (ok) {
-        remember();
-        return;  // the placement kept is this routable one
-      }
-      if (!found) {
-        throw Lhd_error{"unsupported", std::format("not routable: no utilization between {:.3f} and {:.3f} routes within {} placements", lo, hi, limit),
-                        "lower synth.place.area_search.min, raise synth.place.area_restarts or relax the timing target"};
-      }
-      set_point(lo, 0, "core search: the best routable point placed once more");  // the last try failed
-      run_attempt(0);
-      remember();
       return;
     }
     if (auto* steps = lhd::steps::current(); dense && ok && steps) {
@@ -3635,8 +3714,9 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
       const auto flag = std::string_view(k).substr(6);
       const auto it = std::ranges::find_if(kSynthSetOptions, [&](const auto& o) { return o.name == flag; });
       // Keep mapper-specific defaults in the manifest, including across a change to a BSYN default.
-      if (flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.generator" && flag != "backsynth.critical_band_percent"
-          && it != std::end(kSynthSetOptions) && it->default_value == v) {
+      // An explicit 0.5 seeds automatic placement, while an omitted target follows utilization.
+      if (flag != "place.density" && flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.generator"
+          && flag != "backsynth.critical_band_percent" && it != std::end(kSynthSetOptions) && it->default_value == v) {
         continue;
       }
     }
@@ -4421,6 +4501,13 @@ static void report_global_route(livehd::placement::Result& placed, const livehd:
     summary.AddMember("power_grid_budget", pg, a);
     summary.AddMember("congestion_is_estimate", !pg || untied != 0, a);
   }
+  // Realizing buffers or clocks can invalidate a passing plan. Do not let
+  // the outer search rank or save a point that failed its capacity recheck.
+  if (failed && changed && options.area_search && options.legroute_plan.dense) {
+    livehd::placement::Placement_area_restart restart(options.utilization * options.area_step, options.density);
+    restart.routing = true;
+    throw restart;
+  }
   summary.AddMember("verdict", rapidjson::Value(!checked ? "not_checked" : failed ? "failed" : "passed", a), a);
   summary.AddMember("reason", rapidjson::Value(blocked ? "realization_blocked" : failed ? "capacity_failure" : !checked ? "no_real_plan" : "complete", a), a);
   if (timing && timing->wns && std::isfinite(*timing->wns)) {
@@ -5026,6 +5113,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_place = truthy(synth_set(opts, "place", "false"));
   auto place_options = run_place ? placement_options(opts) : livehd::placement::Options{};
+  if (place_options.area_search) {
+    place_options.on_macro_handoff = [&res] { res.macro_frame_fixed = true; };
+  }
   const auto fixed_outputs = synth_set(opts, "clock.fixed_outputs", "");
   if (!fixed_outputs.empty() && (place_options.floorplan.empty() || !truthy(synth_set(opts, "clock.report", "false")))) {
     throw Lhd_error{"usage", "synth.clock.fixed_outputs requires a fixed floorplan and clock report",
