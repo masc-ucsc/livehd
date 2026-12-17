@@ -42,7 +42,7 @@ struct Design {
   // A copy, not a reference: callers pass temporaries (build_design(..., {})), which a reference would outlive.
   Legroute_options opt;
   std::vector<const physical::Macro*> macro;  // per component
-  std::vector<int> movable;                   // component ids of movable cells (one row, or two rows: a tile's height)
+  std::vector<int> movable;                   // component ids of movable cells, including multi-row CORE cells
   std::vector<int> cell;                      // component -> movable index, -1 otherwise
   std::vector<Net> nets;
   int64_t flop_w = 0, widest = 0;  // widest single-row flop and widest movable cell (DBU)

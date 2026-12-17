@@ -47,7 +47,7 @@ def prove(lhd, root, lib, rtl, work):
         raise RuntimeError(result)
 
 
-def measure(lhd, root, lib, mapper, kind, width, direct, node="auto", verify=False, extra=(), text=None, period=1):
+def measure(lhd, root, lib, mapper, kind, width, direct, node="auto", verify=False, extra=(), text=None, period=1, search=False):
     stem = f"{mapper}_{kind}{width}_{int(direct)}"
     work = root / stem
     rtl = root / (stem + ".v")
@@ -62,9 +62,11 @@ set_output_delay -clock clk 0 [all_outputs]
     args = [lhd, "synth", rtl, "--top", "m", "--workdir", work, "--result-json", report,
             "--stats", "-d", "ware-direct,ware-seed", "--emit", f"verilog:{root}/{stem}.mapped.v"]
     settings = [f"synth.liberty={lib}", f"synth.sdc={sdc}", f"synth.tech_node_nm={node}", f"synth.mapper={mapper}",
-                "pass.usyn.tmap=native", "synth.memory=flops", "synth.covers=false", f"synth.ware.direct={'smallest' if direct else 'false'}"]
-    if mapper == "bsyn":
-        settings.append("synth.backsynth.rounds=0")
+                "pass.usyn.tmap=native", "synth.memory=flops", f"synth.ware.direct={'smallest' if direct else 'false'}"]
+    if not search:
+        settings.append("synth.covers=false")
+        if mapper == "bsyn":
+            settings.append("synth.backsynth.rounds=0")
     # An extra setting replaces the default of the same key.
     pinned = {setting.split("=", 1)[0] for setting in extra}
     for setting in [*(s for s in settings if s.split("=", 1)[0] not in pinned), *extra]:
@@ -72,11 +74,20 @@ set_output_delay -clock clk 0 [all_outputs]
     start = time.monotonic()
     log = run(args)
     seconds = time.monotonic() - start
-    data = json.loads(report.read_text())["qor"]["sta"]["designs"][0]
+    result = json.loads(report.read_text())
+    data = result["qor"]["sta"]["designs"][0]
     if not data["timing_cells_complete"] or not data["constraints_complete"]:
         raise RuntimeError(f"Incomplete STA for {stem}")
     recipes = [json.loads(line)["message"].split()[1] for line in log.splitlines() if '"code":"ware-direct"' in line]
     recipe = "+".join(recipes) or ("fallback" if direct else "generic")
+    # Diagnostics include discarded trials. Report the published choice.
+    if search and direct:
+        for step in result["recipe"]:
+            if step.startswith(("synth.ware.fastest kept=", "synth.ware.smallest kept=", "synth.ware.auto kept=")):
+                if "kept=bsyn" in step:
+                    recipe = "bsyn"
+            elif step.startswith("synth.covers.tried="):
+                recipe = step.split(".kept=")[1]
     if verify and direct:
         prove(lhd, root, lib, rtl, work)
     summary = data["setup_summary"]
@@ -94,10 +105,12 @@ def main():
     parser.add_argument("--widths", type=int, nargs="+", default=[4, 8])
     parser.add_argument("--recipes", nargs="+", default=[""], help="direct recipes, e.g. smallest auto fastest or explicit prefix families")
     parser.add_argument("--set", action="append", default=[], help="extra option for every run, as key=value")
+    parser.add_argument("--search", action="store_true", help="use normal BSYN optimization and compare the published ware objectives")
     parser.add_argument("--prove", action="store_true", help="require full RTL equivalence on the direct arm")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        print("block,bits,recipe,cells,area,period_ps,wall_s,delta_period_pct")
+        header = "block,bits,recipe,cells,area,period_ps,wall_s,delta_period_pct"
+        print(header + (",objective,delta_area_pct" if args.search else ""))
         for kind in args.blocks:
             for width in args.widths:
                 for index, choice in enumerate((None, *args.recipes)):
@@ -105,11 +118,17 @@ def main():
                     root = Path(tmp) / f"{kind}_{width}_{index}"
                     root.mkdir()
                     plan = [f"pass.usyn.ware_plan=*={choice}"] if choice else []
+                    if args.search and choice in ("smallest", "fastest", "auto"):
+                        plan = [f"synth.ware.direct={choice}"]
                     recipe, cells, area, period, elapsed, _ = measure(args.lhd, root, args.liberty, args.mapper, kind, width,
-                                                                     choice is not None, args.node, args.prove, [*plan, *args.set], period=args.period)
+                                                                     choice is not None, args.node, args.prove, [*plan, *args.set], period=args.period, search=args.search)
                     if choice is None:
-                        base = period
-                    print(f"{kind},{width},{recipe},{cells},{area:.3f},{period:.2f},{elapsed:.3f},{100*(period/base-1):+.1f}", flush=True)
+                        base, base_area = period, area
+                    row = f"{kind},{width},{recipe},{cells},{area:.3f},{period:.2f},{elapsed:.3f},{100*(period/base-1):+.1f}"
+                    if args.search:
+                        objective = "false" if choice is None else choice or "smallest"
+                        row += f",{objective},{100*(area/base_area-1):+.1f}"
+                    print(row, flush=True)
 
 
 if __name__ == "__main__":

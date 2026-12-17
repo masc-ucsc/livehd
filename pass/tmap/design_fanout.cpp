@@ -1178,7 +1178,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
       }
       relaxed = kRelaxed * period;
-      if (std::isfinite(session->engine().wns())) {
+      if (!options.area_priority && std::isfinite(session->engine().wns())) {
         relaxed += std::max(0.f, session->engine().wns());
       }
     }

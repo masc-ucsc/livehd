@@ -62,6 +62,7 @@ cc_test(
             "//conditions:default": ["abc"],
         }),
         data = [":base", ":mixed", ":renamed", ":single", ":tall", ":tracks", "//lhd"],
+        deps = [":catalog"] if case == "rows" else [],
     )
     for case in ["rows", "clocks", "startup", "capacity"]
 ]

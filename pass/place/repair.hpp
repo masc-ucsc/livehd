@@ -68,6 +68,8 @@ struct Repair_result {
 // timer that misjudges a wide net (no slew limit seen) cannot leave it unbuffered. Later repair may resize or
 // rebuild these trees on timing like any other.
 void refresh_changed_parasitics(Result& placed, const physical::Floorplan& before, const Options& options);
+// Pack appended multi-row cells near their post-GR seeds. Existing anchors keep their sites.
+Multirow_report anchor_late_multirow_cells(const physical::Technology&, Result&, const Options&, size_t first_new);
 void sync_signal_terminal_nets(physical::Floorplan& frame);
 Legroute_options::Buffer_drive global_buffer_drive(const Options& options, hhds::Graph& graph, const physical::Floorplan* frame = nullptr);
 void add_fork_drives(const Options& options, Legroute_options::Buffer_drive& drive);

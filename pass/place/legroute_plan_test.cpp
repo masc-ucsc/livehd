@@ -271,6 +271,32 @@ TEST(LegroutePlan, ANetThatReachesAClockGateEnableIsBufferedLikeData) {
   EXPECT_EQ(trees(false), 0u) << "without the liberty's word the pin spelling decides, as before";
 }
 
+TEST(LegroutePlan, RemeasuresThreeRowBuffersOnTheOriginalGrid) {
+  Fixture f;
+  auto& buffer = f.tech.macros["buf"] = f.tech.macros.at("inv");
+  buffer.height = .75;
+  std::vector<std::pair<size_t, std::string>> pins{
+      {f.cell("dff", 0, 1000), "Q"}
+  };
+  for (int i = 0; i < 5; ++i) {
+    pins.emplace_back(f.cell("inv", 800 + i * 800, 1000), "A");
+  }
+  f.net(pins);
+  Legroute_options opt;
+  opt.clock_charge = false;
+  opt.keep_edge_capacity = true;
+  opt.buffer_drive = {"buf", "A", "Y", 2, 10000};
+  opt.buffer_drive.max_cells = 100;
+  gcell::Hints hints;
+  const auto plan = legroute_buffer_verdict(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, &hints);
+  ASSERT_EQ(hints.buffers.size(), 1u);
+  const auto& tree = hints.buffers.begin()->second;
+  ASSERT_FALSE(tree.instances.empty());
+  EXPECT_EQ(hints.tile_h, 1000);
+  EXPECT_EQ(plan.unrouted, 0u);
+  EXPECT_EQ(f.fp.components.size(), 6u);
+}
+
 TEST(LegroutePlan, GcellsOnlyThePlannedBufferStagesFillAreNotThePlacedCellsResidual) {
   // The limit is searched for: the cells alone stay under it everywhere, a planned stage puts a gcell over it.
   bool found = false;

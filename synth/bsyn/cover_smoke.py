@@ -76,3 +76,50 @@ for key, body in (
     proof = json.loads((root / "proof.json").read_text())["lec"]
     assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
     assert synth(rtl, 1, calls=8) == synth(rtl, 4, calls=8)
+
+
+# The same control cone with two deadlines. In a named workdir automatic
+# replay must not bring delay edits into a relaxed cover, or the reverse.
+rtl = root / "control.v"
+rtl.write_text("""module m(input clk, input [15:0] a, b, output reg [15:0] y);
+  always @(posedge clk) y <= (a[0] ? b : a) ^ {16{b[1] & a[2]}};
+endmodule
+""")
+
+
+def control(period, jobs, *settings):
+    clock = root / f"control-{period}.sdc"
+    clock.write_text(sdc.read_text().replace("-period 0.1 ", f"-period {period} "))
+    out = root / "control.json"
+    work = root / "control"
+    log = run("synth", rtl, "--top", "m", "--workdir", work, "--stats", "--result-json", out,
+              "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={clock}",
+              "--set", "synth.fanout.max=4", "--set", "synth.fanout.audit=true", "--set", f"lhd.jobs={jobs}",
+              "--set", "synth.backsynth.prove=true", *settings)
+    data = json.loads(out.read_text())
+    score = data["qor"]["bsyn"]
+    assert json.loads((work / "synth/fanout.json").read_text())["checked"]["over"] == 0
+    if period == 100 and not settings:
+        assert "synth.backsynth.objective=area" in data["recipe"], log
+        assert score["windows"] == score["commits"] == score["replayed"] == 0, score
+        assert score["selected"]["cell_area"] <= score["baseline"]["cell_area"] + 1e-6
+        assert data["qor"]["sta"]["designs"][0]["setup_summary"]["worst_setup"]["slack_ps"] > 0
+    else:
+        assert "synth.backsynth.objective=area" not in data["recipe"], log
+        if period == 3:
+            # Plenty of relative slack, but less than 64 inverter delays.
+            assert score["baseline"]["wns_ps"] > 0.6 * 3000 and score["windows"] > 0, score
+    return data["qor"]["sta"]["designs"][0]["area"]
+
+
+control(0.1, 1)
+fast = control(3, 1)
+small = control(100, 1)
+assert small < fast, (small, fast)
+assert control(100, 4) == small
+control(100, 1, "--set", "synth.backsynth.rounds=1")
+assert control(100, 1) == small
+run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{root}/control/synth/net", "--lib", f"lg:{root}/cells",
+    "--top", "m", "--set", "formal.effort=proof", "--workdir", root / "proof-control", "--result-json", root / "proof.json")
+proof = json.loads((root / "proof.json").read_text())["lec"]
+assert proof["verdict"] == "proven-full" and not proof["bounded"], proof

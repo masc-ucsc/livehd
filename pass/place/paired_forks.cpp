@@ -59,7 +59,8 @@ bool try_fork(Result& trial, const Options& options, const tmap::Paired_cell& pa
   const auto& other = b.component->place;
   // Floating global buffers will be assigned sites by routing. A premeasured pair may use
   // the combined footprint in its tile. Never widen a cell that already owns a legal site.
-  const double extra = !trial.cells_legal && trial.buffer_plan && !b.inverted ? tech.macros.at(b.cell->name).width : 0;
+  const bool floating = !trial.cells_legal && trial.buffer_plan && !b.inverted && !is_multirow_core(tech, macro, trial.floorplan);
+  const double extra = floating ? tech.macros.at(b.cell->name).width : 0;
   if (!fits(tech.macros.at(a.cell->name), macro, pair, extra) || (!required && a.cell->area + b.cell->area <= pair.area)
       || gu::node_color_of(a.node) != gu::node_color_of(b.node) || std::abs(pose.x - other.x) + std::abs(pose.y - other.y) > 2 * (pose.width + pose.height)) {
     return false;

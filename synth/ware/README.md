@@ -7,23 +7,35 @@ the generic flow. Use the following command to inspect BSYN selection.
 ```sh
 bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   --set synth.mapper=bsyn --set synth.liberty=cells.lib --set synth.sdc=top.sdc \
-  -d ware-direct
+  -d ware-direct,ware-window
 ```
 
 For native USYN use `--set synth.mapper=usyn --set pass.usyn.tmap=native`.
 The ABC adapter does not dispatch these generators.
 
-* **auto** lets BSYN time complete covers when a whole-design search is
-  available. The generic incumbent competes with a generated plan starting
-  at `smallest`. Blocks on failing paths progress through local budget
-  selection, `fastest` and finally `logic`. The search subtracts the observed
-  setup deficit from the local target for the next automatic trial. A memory-only trial can retain a
-  good bank while returning arithmetic to the mapper. The cover budget limits
-  the search to at most six generated rounds. A winning generated trial saves
-  its block keys, objectives, period-derived target and measured slack in
-  `W/synth/ware_plan.json`. A compatible incremental search tries that plan
-  first and can step down a block with spare slack. An unchanged invocation
-  may reuse the whole result before reaching this search.
+* **auto** starts with a native BSYN reference, including logic shared
+  across operator boundaries. For the ware trial, BSYN maps the surrounding
+  logic with provisional minimum-area implementations at the block ports.
+  The assembled timer measures the latest arriving input and earliest
+  required output of each occurrence, separately per launch group. The
+  narrowest interval sets the local budget for a failing block. This works
+  with an explicit mapping delay and before placement. A missing window
+  falls back to the mapping target adjusted by the setup deficit.
+  Passing blocks keep their compact implementation. The search can advance
+  a failing block to `fastest` and then `logic`. A memory-only trial can
+  retain a good bank while returning arithmetic to the mapper.
+  Under [relaxed setup](../bsyn/README.md#relaxed-setup), BSYN also tries
+  generated arithmetic with the register file mapped as logic. The cover
+  budget limits the search to at most six generated rounds. When an
+  unplaced generated cover closes setup and enough timing calls remain,
+  BSYN keeps the native alternative through final sizing and fanout
+  realization. If both meet setup, the smaller design wins. The final
+  decision is in the `synth.ware.auto` recipe entry. A leading
+  generated trial saves its block keys, objectives, arrival, required time,
+  local budget and measured slack in `W/synth/ware_plan.json`. A compatible
+  incremental search tries that plan first and can step down a block with
+  spare slack. An unchanged invocation can reuse the whole result.
+  Use `-d ware-window` to inspect the intervals of individual trials.
 * Native USYN with automatic covers also tries generated arithmetic after
   timing closure if the library offers usable paired adders and the design
   fits the cover search. It keeps that trial only if area falls without
@@ -31,11 +43,11 @@ The ABC adapter does not dispatch these generators.
   a prefix shared with the surrounding control can win under the same rule
   or gain at least 5% of the mapping budget in slack at up to 2% extra
   area. Without whole-design sizing the mapper prices paired arithmetic locally.
-* With placement, an explicit `synth.delay`, or `synth.covers=false`, automatic
-  selection runs inside the mapper. [Local pricing](pricing.cpp) builds trial
+* With `synth.covers=false` the mapper selects locally. [Local pricing](pricing.cpp) builds trial
   graphs in private libraries, evaluates pin-specific Liberty delay and slew
-  at the downstream load, and adds wire load and delay from relative slot
-  spans. The physical estimate uses `synth.lef` dimensions when available and
+  at the downstream load, and adds wire load and delay. Unplaced BSYN uses
+  the design's wire-load table or footprint model. Placement can use relative
+  slot spans and measured port times. The physical estimate uses `synth.lef` dimensions when available and
   scaled Liberty area otherwise. It charges estimated tree stages for excessive
   fanout or capacitance. The smallest feasible candidate wins. When all
   candidates miss, the least late one wins. An explicit source delay takes
@@ -46,12 +58,20 @@ The ABC adapter does not dispatch these generators.
   misses timing, USYN also tries Brent–Kung and lets the balancing and
   sharing trials optimize through the arithmetic. Measured port times from a prior
   placement can refine local timing on a remap.
-* **smallest** binds the ripple circuit for arithmetic and minimizes estimated
-  bank area. **fastest** minimizes local delay. These options force direct
-  generation on supported shapes. They do not compare against generic logic.
-  To measure the local choices alone, also set `synth.covers=false` and
-  `synth.backsynth.rounds=0`. Explicit arithmetic choices and BSYN seed
-  proofs keep their existing mapping paths. Use LEC to verify a direct result.
+* **smallest** minimizes area and **fastest** maximizes setup slack,
+  even for a clock that both alternatives meet. With timed BSYN covers
+  the driver compares the native implementation against the generated
+  contender after backward optimization and synthesis fanout realization.
+  The reference gets its ordinary search budget. The contender uses the
+  remaining calls and work credits. If too few calls remain the reference
+  wins. `--stats` reports the decision, both areas and both slacks.
+  The explicit area objective can trade setup for area. Use `auto` to
+  require closure on a previously passing design. Source pins, explicit
+  arithmetic choices and seed proofs keep their own paths.
+  For isolated generator measurements set `synth.covers=false` and
+  `synth.backsynth.rounds=0`. The local area recipe uses ripple arithmetic
+  and the least-area feasible bank. Local speed pricing evaluates the
+  generated candidates only.
 * **false** keeps the generic mapping for every block without its own attribute.
 * **::[synth.ware.direct=auto|false|smallest|fastest]** sets the same choice
   for one block: an addition, a product or a memory (in Verilog,
@@ -179,6 +199,9 @@ The sizer does not read them yet.
   can use a chain of HAs propagating the carry or borrow.
   Inverting FAs can alternate carry polarity
   in a ripple chain. Prefix trees can consume complemented HA lanes directly.
+  The parallel prefix candidate computes parity separately from carry.
+  Inverted operands give it generate and propagate using NOR and NAND.
+  It consumes the available carry phase with XOR or XNOR.
   Without paired stages, an adder can use single-output XOR, AND and
   AND-OR gates or their complemented forms. The generator shares the
   propagate signal across sum and carry. Missing prefix gates leave
@@ -188,7 +211,14 @@ The sizer does not read them yet.
   partial products that can affect the result are generated. A negative
   partial product uses the complemented gate and a Baugh-Wooley bias.
   Dadda compression reduces the columns to two rows with paired cells
-  or separate gates. Automatic timing compares ripple, grouped and
+  or separate gates. Inverting adders can pass complemented lanes to
+  later compressors. A parallel alternative computes majority and parity
+  independently, leaving the latest term for the last XOR when a three-input
+  XOR is unavailable. On a timed library the generator tries two drive
+  choices for this compressor tree. One minimizes each gate's own delay.
+  The other also charges its input capacitance to an upstream inverter.
+  Pricing the resulting circuits under their actual fanouts lets the
+  library decide whether extra drive helps. Automatic timing compares ripple, grouped and
   prefix final adders. The result keeps its sign for wider consumers.
   Constants, repeated operands and explicit multiplier selections stay
   with the generic mapper unless a source attribute takes precedence.
@@ -254,12 +284,15 @@ splits the totals by block, stage and clock or signal using the routed DEF's
 ```sh
 bazel test -c opt --config=all //synth/ware:all
 python3 synth/ware/compare.py "$LIB" --node 130 --blocks add --widths 4 8 --prove
+python3 synth/ware/compare.py "$LIB" --node 130 --period 4 --search --recipes smallest fastest auto --prove
 python3 synth/ware/compare.py "$LIB" --node 130 --mapper usyn --blocks mul rf --prove
 ```
 
 Supply the process node of the selected library. Use `--period` in the
 Liberty time unit to sweep a timing objective with `--recipes auto`. The script prints paired
-generic and direct results. A fallback has its own label. Positive period
+generic and direct results. Use `--search` to include normal synthesis
+optimization, report the published choice and show the area delta. Without
+it the script compares isolated generator recipes. A fallback has its own label. Positive period
 change means slower. `--prove` requires a full, unbounded LEC verdict for
 each direct arm. Tests use repository fixtures, including synthetic cells
 with unfamiliar names, negative phases and a forbidden master.

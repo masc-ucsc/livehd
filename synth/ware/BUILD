@@ -123,6 +123,7 @@ exports_files([
         "prefix_smoke",
         "product_smoke",
         "recipe_smoke",
+        "timing_smoke",
     ]
 ]
 

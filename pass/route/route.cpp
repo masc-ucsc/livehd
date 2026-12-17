@@ -2917,11 +2917,11 @@ struct Router {
     for (const auto& c : fp.components) {
       used.insert(c.macro.str());
     }
-    // Prefer instantiated masters, then single-height flops, then the narrowest footprint.
+    // Prefer instantiated masters, then the fewest whole rows, then the narrowest footprint.
     std::optional<std::tuple<bool, int, int>> reference;
     for (const auto& [name, m] : tech.macros) {
       const int h = int(std::llround(m.height * fp.dbu)), w = int(std::llround(m.width * fp.dbu));
-      if (!m.klass.starts_with("CORE") || m.virtual_proxy || w <= 0 || (h != single_h && h != 2 * single_h)) {
+      if (!m.klass.starts_with("CORE") || m.virtual_proxy || w <= 0 || h <= 0 || h % single_h != 0) {
         continue;
       }
       const bool instantiated = used.contains(name);

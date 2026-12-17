@@ -36,15 +36,13 @@ choice at `auto` to let each flow choose, or pin a family for a comparison.
 | `synth.barrel` | `log`, `reverse` | Start with log and offer reverse for variable shifts. |
 | `synth.memory` | `flops`, `macro`, `sram`, `sram_fit` | Shared preprocessing uses port eligibility, size and placement mode. Set `synth.memory.max_bits` for the threshold. |
 
-With an explicit delay and SDC, the automatic direct ware generator
-budgets at most half the shortest clock period for an arithmetic block in
-the balanced seed. This leaves time for its inputs and consumers. A fixed
-ware plan keeps its own budget. On a miss with an automatic sum and no
-variable product, the search also offers Brent–Kung and Sklansky and lets
-the cleanup trial see the sum and its consumers together. Memory retains
-its full budget. Multi-region control logic can use critical-cone trials
-even with the automatic generator enabled when there is no carry operation,
-variable shift or memory to extract.
+With an SDC, automatic [ware](../ware/README.md) selection times the mapped
+logic around each provisional block. A late block gets its measured input
+arrival to output requirement interval, including when `synth.delay` is
+explicit or placement follows synthesis. The assembled design verifies the
+result. A fixed ware plan or source delay retains its own budget. On an
+explicit-delay miss with an automatic sum and no variable product, BSYN
+also offers Brent–Kung and Sklansky. Disabling covers keeps local pricing.
 
 The memory choice precedes seed construction. There is no timing retry
 between flops and SRAM. ABC and USYN retain their own search policies,
@@ -268,7 +266,7 @@ requires a buffer even below the fanout cap. Outside that band use the
 fewest cells under the cap.
 
 A hierarchy can force a different grouping of loads from the virtual plan.
-When synthesis built buffers and design sizing is enabled, a final delay
+Outside [relaxed setup](#relaxed-setup), when synthesis built buffers and design sizing is enabled, a final delay
 pass times the actual loads with up to four sweeps of the critical window.
 If the virtual plan already missed timing, this pass visits at most 256 cells.
 It skips strict or area-capped searches and check-only runs. The
@@ -328,6 +326,35 @@ skip these alternatives while retaining local backward edits. A cover 20% larger
 reference pays 1.20× wire capacitance and 1.296× wire delay at the default
 quadratic share. If it wins, the next edit and replay still use the original
 area. The selected cover never resets the scale.
+
+### Relaxed setup
+
+For the default direct balanced search, BSYN switches to area when the
+initial sized cover has worst setup slack of at least 60% of the longest
+finite clock period and at least 64 fanout-of-four inverter delays in
+the target library. The first check protects slower paths and clock-gate
+checks. The second keeps short paths on fast clocks in timing search.
+Look for `synth.backsynth.objective=area` in the result recipe. This
+requires unplaced synthesis, design sizing and a cover timing budget.
+Explicit round counts, replay-only and resume modes, pinned diagnostic
+seeds and placed searches keep their requested behavior.
+
+Up to 100,000 cells, BSYN compares the original cover with direct raw and
+cleaned XAGs and a compact balanced alternative with native peephole
+rewrites when enabled. Automatic carry choices include ripple. Explicit
+architecture settings remain in force. When automatic ware trials are
+pending BSYN reserves their timer calls before trying extra area covers. For a mixed design, the search
+can keep generated arithmetic and map the register file as logic, as
+well as try the reverse. Each area challenger must meet setup
+with nominal wires and pass the existing hold and coverage checks.
+The comparison includes estimated virtual tree area.
+
+Once the area winner is selected, BSYN skips delay windows and keeps
+adaptive replay separate from delay journals. Relaxed nets can take
+minimum trees. Final area sweeps may shrink cells in the critical window
+while retaining the slack guard, electrical checks and fanout limits.
+Mandatory entry buffers restored at handoff can be downsized without
+further rewiring. Use final STA for realized area and setup.
 
 ### Choosing regions with the baseline timer
 

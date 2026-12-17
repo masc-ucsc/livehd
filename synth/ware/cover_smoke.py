@@ -39,7 +39,7 @@ log = run(["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", bank / "work", "-
            "--set", f"synth.sdc={sdc}", "--set", "synth.mapper=bsyn", "--set", "synth.memory=flops",
            "--set", "synth.backsynth.calls=9", "--stats", "-d", "ware-direct",
            "--result-json", bank / "report.json"])
-assert "register-file-binary" in log and "covers: 2 mapped and sized" in log, log[-1000:]
+assert "register-file-onehot1" in log and "covers: 2 mapped and sized" in log, log[-1000:]
 prove("lhd/lhd", root, lib, rtl, bank / "work")
 
 # One failing chain next to relaxed blocks. Each block gets its own recipe, the slow period is met with less area than

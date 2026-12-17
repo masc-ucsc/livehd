@@ -30,7 +30,7 @@ for seed in ("false", "true"):
     flags = ["synth.place.utilization=0.30", "synth.flatten=false", "synth.place=true", "synth.place.legalize=true", "synth.place.iterations=80",
              "synth.place.grid.density=8", "synth.rcx_rules=", f"synth.lef={tech}/tech.lef,{tech}/cells.lef", f"synth.ware.seed={seed}"]
     recipe, _, _, _, _, log = measure("lhd/lhd", work, tech / "cells.lib", "bsyn", "rf", 4, True, verify=True, extra=flags, text=source)
-    assert recipe == "register-file-binary", recipe
+    assert recipe == "register-file-binary-mux4", recipe
     assert ("initialized 2 movable ware groups" in log) == (seed == "true"), log[-800:]
     place = json.loads((work / "bsyn_rf4_1.json").read_text())["qor"]["place"]
     assert place["legal"], place
@@ -50,6 +50,6 @@ for seed in ("false", "true"):
     edited = source.replace("z=v^d", "z=v|d")
     recipe, _, _, _, _, log = measure("lhd/lhd", work, tech / "cells.lib", "bsyn", "rf", 4, True,
                                       verify=True, extra=[*flags, "synth.ware.direct=auto"], text=edited)
-    assert recipe == "register-file-binary", recipe
+    assert recipe == "register-file-binary-mux4", recipe
     measured = [int(line.split("measured_ports=")[1].split('"')[0]) for line in log.splitlines() if '"code":"ware-direct"' in line]
     assert measured and all(count > 0 for count in measured), log[-800:]

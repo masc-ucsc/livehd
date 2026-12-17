@@ -21,6 +21,7 @@ class Physical_session;
 }
 namespace livehd::physical {
 struct Parasitics;
+struct Unplaced_wire;
 }
 namespace livehd::synth {
 struct Depth_feedback;
@@ -74,6 +75,8 @@ public:
   std::function<bool(hhds::GraphLibrary&, const std::vector<std::string>&, const Try_multiplier&)> choose_multiplier;
   std::shared_ptr<const livehd::synth::Depth_feedback> depth_feedback;
 
+  // Share the resolved unplaced Liberty wire model across BSYN ware trials.
+  std::shared_ptr<const livehd::physical::Unplaced_wire> ware_wire;
   std::shared_ptr<livehd::synth::Backsynth_seeds> backsynth_seeds;
   std::shared_ptr<const livehd::synth::Cone_plan> cone_plan;
   // The source prepared once for every mapping of one command. Never shared with a concurrent worker.

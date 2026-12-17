@@ -141,12 +141,14 @@ class RouteTest(unittest.TestCase):
                     f"END {name}\n")
 
         masters = (clocked("compact", "0.216", "0.270") + clocked("square", "0.432", "0.270")
-                   + clocked("tall", "0.648", "0.540") + clocked("plain", "0.324", "0.270", clock=False))
+                   + clocked("tall", "0.648", "0.540") + clocked("triple", "0.648", "0.810")
+                   + clocked("plain", "0.324", "0.270", clock=False))
         frame = self.frame().replace("( 720 720 )", "( 2160 2160 )")
         stats = self.run_router(frame)
         self.assertEqual((stats["gcell_width_dbu"], stats["gcell_height_dbu"]), (1080, 1080))
         (self.root / "cells.lef").write_text(CELLS.replace("END LIBRARY", masters + "END LIBRARY"))
-        for name, width, height, total in [(None, 612, 270, 8), ("square", 1080, 270, 8), ("tall", 1296, 540, 4)]:
+        for name, width, height, total in [(None, 612, 270, 8), ("square", 1080, 270, 8), ("tall", 1296, 540, 4),
+                                           ("triple", 1296, 810, 2)]:
             with self.subTest(master=name):
                 design = (frame.replace("COMPONENTS 0 ;", f"COMPONENTS 1 ;\n- u {name} + FIXED ( 0 270 ) N ;")
                           if name else frame)

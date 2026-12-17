@@ -183,7 +183,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     output->backsynth_seeds = std::make_shared<synth::Backsynth_seeds>();
     options.backsynth_seeds = output->backsynth_seeds;
   }
-  options.peephole = request.peephole && (request.backsynth_seed == "off" || request.backsynth_seed == "native");
+  options.peephole = request.peephole;
   // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
   // counterpart yet: sizing against the boundary is step 6 of the plan. Those request fields are not read.
   options.region_hook_recipe

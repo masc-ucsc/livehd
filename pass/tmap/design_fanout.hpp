@@ -69,6 +69,7 @@ struct Design_fanout_options {
   uint32_t deferred_clock_max = 0;  // CTS budget when clocks remain virtual
   bool color_edges = false;         // plan the boundary of the selected cover, including narrow nets
   bool virtual_all = false;         // placement owns realization
+  bool area_priority = false;       // allow slack-rich nets to use minimum trees even on the worst path
 };
 
 // A color is an occurrence. Two instances of one definition can both read the same bit.

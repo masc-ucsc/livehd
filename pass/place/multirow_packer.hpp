@@ -242,10 +242,17 @@ struct Packer {
     const auto first_y = site.origin;
     const auto dy = [&](int64_t band) { return std::abs(double(first_y + band * row_height - gp.y)); };
     const auto nearest = std::llround(double(gp.y - first_y) / row_height);
+    const bool fit = windowed && options.fit_window;
+    const auto within_rows = [&](int64_t band) {
+      if (fit) {
+        return 2 * dy(band) + gp.height <= options.window_rows * row_height;
+      }
+      return std::abs(band - nearest) <= options.window_rows;
+    };
     std::vector<int64_t> order;
     const auto begin_band = options.compact ? by_band.lower_bound(first_band[c.macro]) : by_band.begin();
     for (auto it = begin_band; it != by_band.end(); ++it) {
-      if (!windowed || std::abs(it->first - nearest) <= options.window_rows) {
+      if (!windowed || within_rows(it->first)) {
         order.push_back(it->first);
       }
     }
@@ -279,14 +286,15 @@ struct Packer {
         // Free sites common to all k rows, as sites of the start row, limited
         // to the window.
         constexpr int64_t unbounded = int64_t(1) << 62;
-        const int64_t reach_lo = windowed ? int64_t(std::ceil(goal - options.window_sites)) - pad : -unbounded;
-        const int64_t reach_hi = windowed ? int64_t(std::floor(goal + options.window_sites)) + sites + pad : unbounded;
+        const double reach = fit ? (double(options.window_sites) - sites) / 2 : options.window_sites;
+        const int64_t reach_lo = windowed ? int64_t(std::ceil(goal - reach)) - pad : -unbounded;
+        const int64_t reach_hi = windowed ? int64_t(std::floor(goal + reach)) + sites + pad : unbounded;
         for (const auto& [lo, hi] : common_gaps(start, span, reach_lo, reach_hi)) {
           // The cell starts at site j and occupies [j - pad, j + sites + pad).
           int64_t first = lo + pad, last = hi - sites - pad;
           if (windowed) {
-            first = std::max<int64_t>(first, std::ceil(goal - options.window_sites));
-            last = std::min<int64_t>(last, std::floor(goal + options.window_sites));
+            first = std::max(first, reach_lo + pad);
+            last = std::min(last, reach_hi - sites - pad);
           }
           if (last < first) {
             continue;

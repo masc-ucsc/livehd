@@ -15,7 +15,7 @@
 #include "row_occupancy.hpp"
 
 namespace livehd::placement {
-// Anchor prepass for movable multi-row CORE cells (two-row domino masters).
+// Anchor prepass for movable multi-row CORE cells.
 // Terminal legalization packs only single-row cells, but reserves a FIXED
 // multi-row CORE cell in every row it overlaps. The packer gives each
 // multi-row cell one site-aligned x interval that is free in all of its
@@ -53,6 +53,8 @@ struct Multirow_options {
   // Start rows and sites searched on each side of the global-placement pose;
   // a cell without a legal pose there searches the whole core.
   unsigned window_rows = 8, window_sites = 256;
+  // For a seed centred on a gcell these are the full gcell dimensions. Try to keep the entire footprint inside it.
+  bool fit_window = false;
   // Retry fragmented full-core placements by filling rows from the bottom left.
   bool compact = false;
   bool window_only = false;   // post-GR anchors are bound to their local site window

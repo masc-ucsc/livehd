@@ -18,6 +18,17 @@ density window and pin capacity continue to drive GP even when the
 optional comfort rounds end. Timing, congestion and the global routes
 are measured again within the existing round, progress and area budgets.
 
+LegRoute accepts movable CORE cells spanning any whole number of placement
+rows. A cell's centre determines its pin tile. Physical density counts the
+area in each tile the cell overlaps. Single-tile move proposals require
+room for the whole footprint.
+
+When a planned buffer spans multiple rows, placement first looks for a
+common run of free sites inside its assigned GCell. If none fits, it uses
+the nearest legal pose across the core and updates the buffer's tile.
+Timing and routing use the resulting pin positions. The detailed router
+keeps the multi-row poses and assigns sites to the single-row cells.
+
 Clock, reset and buffer edits can create a new shortage after the virtual
 plan has passed. On the pre-legal frame the planner tries bounded moves
 again. Fixed cells and endpoints with existing wiring stay put. Only a
@@ -1382,7 +1393,7 @@ a number or `[x, y]`, and its `"halo"` also accepts `[x, y]`.
 
 After track alignment, the default macro legalizer checks whether a movable macro's halo leaves less than one usable row (top/bottom) or site (left/right) opposite a placed perimeter signal pin. It tries an inward move that preserves the routing phase, sizing local buffer space from the number of pins facing the macro. It skips blocked moves and keeps fixed macros and the selected power-grid alignment. This screens a common source of post-CTS placement failures; detailed placement and routing still require downstream checks.
 
-Final placement automatically anchors standard cells that span whole consecutive rows of their LEF site. The detailed router keeps those poses and seats the remaining movable cells. The macro stage leaves multi-row cell positions provisional. The default bus-order refinement and LegRoute's placement refinement rounds are skipped when movable multi-row cells need anchoring.
+Final placement automatically anchors standard cells that span whole consecutive placement rows. The macro stage leaves multi-row cell positions provisional. When movable multi-row cells need anchoring, placement skips the default bus-order refinement. LegRoute can still run its planning rounds for late buffer realization.
 
 The `legalize` gate, edit mode and the terminal repair trials need legal cell sites: add `--set synth.place.legalize=true`. Without it (the default) the session lists them as unavailable. Pre-routing (`synth.place.preroute`, `synth.place.satlegalize.route`) requires it too.
 

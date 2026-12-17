@@ -63,7 +63,11 @@ int64_t row_height(const ph::Technology& tech, const ph::Floorplan& fp) {
   if (site == tech.sites.end()) {
     throw std::invalid_argument("legroute: unknown row site " + fp.rows.front().site);
   }
-  return std::llround(site->second.height * fp.dbu);
+  const auto height = std::llround(site->second.height * fp.dbu);
+  if (height <= 0) {
+    throw std::invalid_argument("legroute: nonpositive row height for site " + fp.rows.front().site);
+  }
+  return height;
 }
 }  // namespace
 
@@ -104,16 +108,18 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
       }
       continue;
     }
-    // a two-row cell (a domino master) is a tile tall; taller cells must be anchored (fixed) first
+    // Provisional cells, including newly staged buffers, can span any whole number of rows.
+    // The planner splits density across tiles and proposes single-tile moves only where the footprint fits.
     const auto height = std::llround(m->second.height * fp.dbu);
-    if (height > row_h && height != 2 * row_h) {
-      throw std::invalid_argument("legroute: multi-row cell " + c.name + " must be anchored (fixed) first");
+    if (height <= 0 || height % row_h != 0) {
+      throw std::invalid_argument("legroute: cell " + c.name + " (" + c.macro + ") height " + std::to_string(height)
+                                  + " DBU must be a positive multiple of row height " + std::to_string(row_h) + " DBU");
     }
     d.cell[i] = int(d.movable.size());
     d.movable.push_back(int(i));
     const auto width = std::llround(m->second.width * fp.dbu);
     d.widest = std::max<int64_t>(d.widest, width);
-    if (has_clock_pin(m->second) && height != 2 * row_h) {  // the tile is two flops wide: single-row flops set it
+    if (height == row_h && has_clock_pin(m->second)) {
       d.flop_w = std::max<int64_t>(d.flop_w, width);
     }
   }

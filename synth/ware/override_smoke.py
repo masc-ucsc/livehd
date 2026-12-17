@@ -11,21 +11,21 @@ from generator_fixture import check, root
 sync = source("rf", 4).replace("output [3:0] y,z", "output reg [3:0] y,z")
 sync = sync.replace("assign y=data[b];", "always @(posedge clk) y<=data[b];")
 sync = sync.replace("assign z=data[c];", "always @(posedge clk) z<=data[c];")
-check("bsyn", "rf", "register-file-binary", rtl=sync)
+check("bsyn", "rf", "register-file-onehot1", rtl=sync)
 
 # Two independent half-word write ports cannot share a whole-word enable.
 masked = source("rf", 4).replace("if(we) data[a]<=d;",
                                  "begin if(we) data[a][1:0]<=d[1:0]; if(d[0]) data[a][3:2]<=d[3:2]; end")
-check("bsyn", "rf", "register-file-binary", rtl=masked)
+check("bsyn", "rf", "register-file-onehot1", rtl=masked)
 
 # A source attribute decides for its own block and wins over synth.ware.direct.
 for mapper in ("usyn", "bsyn"):
     for pin, option, expected in (("false", "synth.ware.direct=smallest", "fallback"),
-                                  ("fastest", "synth.ware.direct=false", "register-file-binary"),
-                                  ("auto", "synth.ware.direct=false", "register-file-binary")):
+                                  ("fastest", "synth.ware.direct=false", "register-file-onehot1"),
+                                  ("auto", "synth.ware.direct=false", "register-file-onehot1")):
         pinned = source("rf", 4).replace("  reg [3:0] data", f'  (* \\synth.ware.direct = "{pin}" *) reg [3:0] data')
         check(mapper, "rf", expected, option, rtl=pinned)
-    check(mapper, "add", "paired-add-carry2", "synth.ware.direct=fastest")
+    check(mapper, "add", "parallel-add-kogge_stone", "synth.ware.direct=fastest")
 rtl = root / "invalid.v"
 rtl.write_text(source("add", 4))
 refused = subprocess.run(["lhd/lhd", "synth", rtl, "--top", "m", "--set", "synth.ware.direct=true"],

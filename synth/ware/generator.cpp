@@ -105,9 +105,11 @@ constexpr auto mux2 = (~kVar[2] & kVar[0]) | (kVar[2] & kVar[1]);
 
 // Prefer positive phases before spending a cell on the result. Inputs to
 // the mux are (held data, new data, select) in this truth table only.
+constexpr auto mux4 = (~kVar[5] & ((~kVar[4] & kVar[0]) | (kVar[4] & kVar[1]))) | (kVar[5] & ((~kVar[4] & kVar[2]) | (kVar[4] & kVar[3])));
 struct Binding {
   const tmap::Match* match = nullptr;
   bool invert = false;
+  int tie = -1;  // last logical input, before permutation
 };
 Binding bind_gate(const tmap::Match_library& tech, uint64_t truth, unsigned n) {
   for (bool invert : {false, true}) {
@@ -118,6 +120,25 @@ Binding bind_gate(const tmap::Match_library& tech, uint64_t truth, unsigned n) {
     }
   }
   return {};
+}
+// Consider a wider cell with a neutral last input. The truth lookup
+// supplies the physical pin permutation, including the pin for the tie.
+// An asymmetric two-input gate can be slower than its wider equivalent.
+Binding extend(const tmap::Match_library& tech, Binding base, uint64_t wider, unsigned n, int tie) {
+  auto alt = bind_gate(tech, wider, n + 1);
+  if (!alt.match) {
+    return base;
+  }
+  alt.tie = tie;
+  const auto cost = [&](Binding b) {
+    const auto& gate = tech.gate(b.match->gate);
+    float worst = 0;
+    for (unsigned i = 0; i < n; ++i) {
+      worst = std::max(worst, gate.delay[b.match->leaf_pin[i]]);
+    }
+    return worst + (b.invert ? tech.gate(tech.inverter()).delay[0] : 0);
+  };
+  return !base.match || (tech.timed() && cost(alt) < cost(base)) ? alt : base;
 }
 }  // namespace
 
@@ -161,8 +182,8 @@ Generator::Generator(std::shared_ptr<const tmap::Match_library> library, std::op
       full.discrete = true;  // Two half adders and the OR of their mutually exclusive carries.
     } else if (!full.cell) {
       half = {};
-      full.discrete
-          = bind_gate(*tech, kVar[0] ^ kVar[1], 2).match && bind_gate(*tech, and2, 2).match && bind_gate(*tech, kVar[0] | (kVar[1] & kVar[2]), 3).match;
+      full.discrete = bind_gate(*tech, kVar[0] ^ kVar[1], 2).match && bind_gate(*tech, and2, 2).match
+                      && (bind_gate(*tech, kVar[0] | (kVar[1] & kVar[2]), 3).match || bind_gate(*tech, kVar[0] | kVar[1], 2).match);
     }
   }
 }
@@ -411,6 +432,28 @@ struct Builder {
   synth::Region_qor& qor;
   unsigned row = 0, column = 0;
   std::string_view role = "ware";
+  bool parallel = false, strong = false, paired_tree = false, size_inputs = false;
+  // A minimum-area gate can be particularly slow into a prefix branch.
+  // Sizes have identical truth tables in physical pin order.
+  uint32_t drive(uint32_t base, unsigned fanout = 0) const {
+    if (!(parallel || (size_inputs && fanout)) || !tech.timed()) {
+      return base;
+    }
+    const auto cost = [&](uint32_t id) {
+      const auto& g = tech.gate(id);
+      float worst = 0;
+      for (unsigned pin = 0; pin < g.pins; ++pin) {
+        const float delay = fanout ? g.loaded_delay(pin, tech.reference_slew_ps(), tech.reference_load_ff() * fanout / 4) : g.delay[pin];
+        // A larger drive also loads the preceding stage. Use an
+        // inverter at reference slew as a common upstream driver.
+        const auto& inv = tech.gate(tech.inverter());
+        worst = std::max(worst, (strong || fanout) ? delay : delay + inv.loaded_delay(0, tech.reference_slew_ps(), g.cap[pin]));
+      }
+      return worst;
+    };
+    auto sizes = tech.sizes(base);
+    return sizes.size() < 2 ? base : std::ranges::min(sizes, {}, cost);
+  }
   Node cell(const std::shared_ptr<hhds::GraphIO>& io, double area, std::string name = {}) {
     auto n = gu::create_typed_node(graph, Ntype_op::Sub);
     n.set_subnode(io);
@@ -461,7 +504,7 @@ struct Builder {
         column = input.column;
         Pin root;
         if (auto id = tech.buffer()) {
-          const auto& type = tech.cells().type(*id);
+          const auto& type = tech.cells().type(drive(*id, sinks.size()));
           const auto desc = synth::declare_cell(library, type);
           auto n = cell(desc.io, type.area);
           signal.connect_sink(n.create_sink_pin(desc.input_names.front()));
@@ -513,12 +556,16 @@ struct Builder {
   }
   Pin gate(Binding binding, std::initializer_list<Pin> inputs) { return gate_range(binding, inputs); }
   Pin gate_range(Binding binding, std::span<const Pin> inputs) {
-    const auto& type = tech.cells().type(binding.match->gate);
+    const auto& type = tech.cells().type(drive(binding.match->gate));
     const auto desc = synth::declare_cell(library, type);
     auto n = cell(desc.io, type.area);
     unsigned i = 0;
     for (auto p : inputs) {
       p.connect_sink(n.create_sink_pin(desc.input_names[binding.match->leaf_pin[i++]]));
+    }
+    if (binding.tie >= 0) {
+      auto fixed = gu::create_const(graph, *Dlop::create_integer(binding.tie));
+      fixed.connect_sink(n.create_sink_pin(desc.input_names[binding.match->leaf_pin[i]]));
     }
     auto out = pin(n, desc.output_name);
     return binding.invert ? inv(out) : out;
@@ -541,7 +588,7 @@ struct Builder {
     Builder& build;
     struct Gates {
       Binding nand, nor, aoi, oai;
-      [[nodiscard]] bool complete() const { return nand.match && nor.match && aoi.match && oai.match; }
+      [[nodiscard]] bool complete() const { return nand.match && nor.match; }
     } gates;
     std::vector<std::pair<Pin, Pin>> columns;  // the second is invalid in a column with one bit
     unsigned first = 0;                        // product columns below the final carry chain are already complete
@@ -549,10 +596,14 @@ struct Builder {
 
     static Gates bind(const tmap::Match_library& tech) {
       const auto a = kVar[0], b = kVar[1], c = kVar[2];
-      return {bind_gate(tech, ~(a & b), 2), bind_gate(tech, ~(a | b), 2), bind_gate(tech, ~(a | (b & c)), 3), bind_gate(tech, ~(a & (b | c)), 3)};
+      const auto d = kVar[3];
+      return {extend(tech, bind_gate(tech, ~(a & b), 2), ~(a & b & c), 2, 1), extend(tech, bind_gate(tech, ~(a | b), 2), ~(a | b | c), 2, 0),
+              extend(tech, bind_gate(tech, ~(a | (b & c)), 3), ~((a & d) | (b & c)), 3, 1),
+              extend(tech, bind_gate(tech, ~(a & (b | c)), 3), ~((a | d) & (b | c)), 3, 0)};
     }
     // Where [low, high) divides: prefixes of every length then share their low parts.
     std::string_view topology{};
+    bool inverted_inputs = false;
     size_t middle(size_t low, size_t high) const {
       const auto length = high - low;
       // Dense overlapping prefixes split off a power-of-two upper span.
@@ -588,7 +639,11 @@ struct Builder {
           out.pos = a;
         } else {
           build.column = first + low;
-          out.neg = build.gate(gates.nor, {a, b});
+          if (inverted_inputs) {
+            out.pos = build.gate(gates.nand, {a, b});
+          } else {
+            out.neg = build.gate(gates.nor, {a, b});
+          }
         }
         return out;
       }
@@ -613,7 +668,11 @@ struct Builder {
         const auto [a, b] = columns[low];
         if (!b.is_invalid()) {
           build.column = first + low;
-          out.neg = build.gate(gates.nand, {a, b});
+          if (inverted_inputs) {
+            out.pos = build.gate(gates.nor, {a, b});
+          } else {
+            out.neg = build.gate(gates.nand, {a, b});
+          }
         }
         return out;
       }
@@ -625,6 +684,16 @@ struct Builder {
       }
       auto& through = propagate(mid, high);
       const bool direct = upper.none() ? positive_is_cheaper({&through, &lower}) : positive_is_cheaper({&upper, &through, &lower});
+      // The prefix recurrence is G_hi | (P_hi & G_lo). If no
+      // compound gate implements the preferred phase, use two ordinary
+      // gates and keep the resulting phase for the next level.
+      if (!upper.none() && !(direct ? gates.aoi : gates.oai).match) {
+        auto term = build.gate(direct ? gates.nand : gates.nor, {build.read(through, !direct), build.read(lower, !direct)});
+        build.row = std::bit_width(high - low - 1) + 1;
+        build.column = first + high - 1;
+        (direct ? out.pos : out.neg) = build.gate(direct ? gates.nand : gates.nor, {build.read(upper, direct), term});
+        return out;
+      }
       const auto p = build.read(through, !direct), l = build.read(lower, !direct);
       const auto g = upper.none() ? Pin{} : build.read(upper, !direct);
       build.row = std::bit_width(high - low - 1) + 1;
@@ -640,6 +709,33 @@ struct Builder {
     }
     Lookahead look{*this, Lookahead::bind(tech), {}};
     const unsigned group = look.gates.complete() ? Plan::group(recipe) : 0;
+    const auto xor2 = bind_gate(tech, kVar[0] ^ kVar[1], 2);
+    const auto xnor2 = bind_gate(tech, ~(kVar[0] ^ kVar[1]), 2);
+    // Keep parity off the carry path. A carry tree can use A|B for
+    // propagation and start both AND and OR before the XOR is ready.
+    // The final XOR/XNOR consumes whichever carry phase the tree supplies.
+    const auto parallel_sum = [&](std::vector<Pin>& bits, bool export_carry) {
+      for (size_t i = 0; i < look.columns.size(); ++i) {
+        role = "cla";
+        auto* cin = i ? &look.generate(0, i) : nullptr;
+        role = "cpa";
+        column = look.first + i;
+        row = 0;
+        const auto& [x, y] = look.columns[i];
+        auto parity = y.is_invalid() ? x : gate(xor2, {x, y});
+        if (cin && !cin->none()) {
+          row = std::bit_width(look.columns.size()) + 2;
+          parity = cin->pos.is_invalid() ? gate(xnor2, {parity, cin->neg}) : gate(xor2, {parity, cin->pos});
+        }
+        bits.push_back(parity);
+      }
+      if (export_carry) {
+        role = "cla";
+        auto& carry = look.generate(0, look.columns.size());
+        return carry.none() ? gu::create_const(graph, *Dlop::create_integer(0)) : read(carry, false);
+      }
+      return Pin{};
+    };
     // Add one or two bits per column, from `column` on, with the pins of the result in `bits`. The carry out of the last
     // column is returned. Groups after the first take their carry from the lookahead tree.
     const auto carry_chain = [&](auto& compress, std::vector<std::pair<Pin, Pin>> pairs, std::vector<Pin>& bits) {
@@ -647,6 +743,9 @@ struct Builder {
       const auto chain_row = row;
       look.first = first;
       look.columns = std::move(pairs);
+      if (parallel && !look.columns.empty()) {
+        return parallel_sum(bits, first + look.columns.size() < size_t(rb.outputs.front().bits));
+      }
       Pin carry;
       for (size_t i = 0; i < look.columns.size(); ++i) {
         if (group && i && i % group == 0) {
@@ -686,7 +785,6 @@ struct Builder {
         return false;
       }
     }
-    const auto xor2 = bind_gate(tech, kVar[0] ^ kVar[1], 2);
     const auto generate = bind_gate(tech, and2, 2);
     const auto combine = bind_gate(tech, kVar[0] | (kVar[1] & kVar[2]), 3);
     const auto carry_or = bind_gate(tech, kVar[0] | kVar[1], 2);
@@ -728,7 +826,7 @@ struct Builder {
       if (need_carry) {
         carry = gate(generate, {x, y});
         if (three) {
-          carry = gate(combine, {carry, propagate, z});
+          carry = combine.match ? gate(combine, {carry, propagate, z}) : gate(carry_or, {carry, gate(generate, {propagate, z})});
         }
       }
       return std::pair{sum, carry};
@@ -761,6 +859,25 @@ struct Builder {
         return bit(in->name, std::min(i, in->bits - 1));
       };
       look.topology = recipe;
+      if (parallel) {
+        // One inverting input load per bit. Dual AND/OR leaves use
+        // negative operands directly and the two parity inversions cancel.
+        look.inverted_inputs = true;
+        role = "input";
+        for (int i = 0; i < count; ++i) {
+          column = i;
+          auto x = inv(operand(operands[0], i));
+          auto y = inv(operand(operands[1], i));
+          look.columns.emplace_back(x, y);
+        }
+        auto last = parallel_sum(bits, export_carry);
+        if (export_carry) {
+          bits.push_back(last);
+        }
+        qor.ware_selected = "parallel-add-" + std::string(recipe);
+        publish(out.name, bits, out.sign);
+        return true;
+      }
       const int boundary = group ? ((count - 1) / group) * group : 0;
       const bool skip = recipe == "cska" || recipe == "cska_variable";
       const bool dual = recipe == "csla";
@@ -785,11 +902,10 @@ struct Builder {
         auto y = gate(nand, {high, control.pos});
         return gate(nand, {x, y});
       };
-      const auto xnor2 = bind_gate(tech, ~(kVar[0] ^ kVar[1]), 2);
       const bool phased_prefix = group == 1 && half.cell && xor2.match && xnor2.match && (half.invert_sum || half.invert_carry);
       const bool phased_ripple = !group && !skip && !dual && half.invert_carry && full.cell && full.invert_sum && full.invert_carry;
       bool negative_carry = false;
-      Pin sign_complement, parallel, skip_all;
+      Pin sign_complement, speculative, skip_all;
       Phased incoming;
       int begin = 0, end = std::min(4, count);
       for (int i = 0; i < count; ++i) {
@@ -842,16 +958,16 @@ struct Builder {
           skip_all = {};
           if (dual) {
             carry = gu::create_const(graph, *Dlop::create_integer(0));
-            parallel = gu::create_const(graph, *Dlop::create_integer(1));
+            speculative = gu::create_const(graph, *Dlop::create_integer(1));
           }
         }
         if (begin && dual) {
           auto [lo, c0] = compress(x, y, carry);
           row = 1;
-          auto [hi, c1] = compress(x, y, parallel);
+          auto [hi, c1] = compress(x, y, speculative);
           row = 2;
           bits.push_back(select(lo, hi, incoming));
-          parallel = c1;
+          speculative = c1;
           carry = i + 1 == end && (end < count || export_carry) ? select(c0, c1, incoming) : c0;
           continue;
         }
@@ -931,7 +1047,9 @@ struct Builder {
       struct Term {
         Pin pin;
         unsigned level;
+        bool negative = false;
       };
+      const auto phased = [&](const Term& term, bool negative = false) { return term.negative == negative ? term.pin : inv(term.pin); };
       const int width = std::min(out.bits, a.bits + b.bits);
       std::vector<std::vector<Term>> columns(width);
       qor.ware_selected = half.cell ? "paired-product" : "gate-product";
@@ -973,6 +1091,14 @@ struct Builder {
         }
       }
       role = "csa";
+      const auto majority = bind_gate(tech, (kVar[0] & kVar[1]) | (kVar[2] & (kVar[0] | kVar[1])), 3);
+      const auto parity3 = bind_gate(tech, kVar[0] ^ kVar[1] ^ kVar[2], 3);
+      const bool split = parallel && !paired_tree;
+      if (paired_tree) {
+        qor.ware_selected = "paired-product-parallel";
+      } else if (split) {
+        qor.ware_selected = strong ? "parallel-product-strong" : "parallel-product";
+      }
       // Plan the column heights backward from two: 2, 3, 4, 6, 9, ... Each stage only reduces what is over its height,
       // counting the carries that arrive in the same stage, so the depth grows with the logarithm of the width. Without
       // half adders a carry into a column of two costs one more stage per column.
@@ -996,11 +1122,34 @@ struct Builder {
             const bool two = in.size() - j + reduced.size() == target + 1;
             const auto level = in.at(j + (two ? 1 : 2)).level + 1;
             const bool keep_carry = column + 1 < columns.size();
-            auto [sum, carry] = compress(in[j].pin, in[j + 1].pin, two ? Pin{} : in[j + 2].pin, keep_carry);
+            // Both majority and three-input parity complement when all
+            // three inputs complement. Keep each lane in its native phase
+            // until a consumer really needs an inverter. A half adder
+            // still needs positive operands (its carry is an AND).
+            const auto& stage = two ? half : full;
+            const bool negative_inputs = !two && !split && stage.cell && in[j].negative + in[j + 1].negative + in[j + 2].negative >= 2;
+            auto x = phased(in[j], negative_inputs);
+            auto y = phased(in[j + 1], negative_inputs);
+            auto z = two ? Pin{} : phased(in[j + 2], negative_inputs);
+            if (split) {
+              // Majority and parity can start independently. In a pair
+              // of XORs, leave the last arriving bit for the second one.
+              auto sum = two ? gate(xor2, {x, y}) : parity3.match ? gate(parity3, {x, y, z}) : gate(xor2, {gate(xor2, {x, y}), z});
+              reduced.push_back({sum, level + (!two && !parity3.match)});
+              if (keep_carry) {
+                auto co = two              ? gate(generate, {x, y})
+                          : majority.match ? gate(majority, {x, y, z})
+                                           : gate(carry_or, {gate(generate, {x, y}), gate(generate, {gate(carry_or, {x, y}), z})});
+                next[column + 1].push_back({co, level});
+              }
+              j += two ? 2 : 3;
+              continue;
+            }
+            auto [sum, carry] = stage.cell ? raw_pair(x, y, z) : compress(x, y, z, keep_carry);
             j += two ? 2 : 3;
-            reduced.push_back({sum, level});
+            reduced.push_back({sum, level + (paired_tree && !two), negative_inputs != stage.invert_sum});
             if (keep_carry) {
-              next[column + 1].push_back({carry, level});
+              next[column + 1].push_back({carry, level, negative_inputs != stage.invert_carry});
             }
           }
           reduced.insert(reduced.end(), in.begin() + j, in.end());
@@ -1010,13 +1159,16 @@ struct Builder {
       ++row;
       column = 0;
       while (column < columns.size() && columns[column].size() == 1) {
-        bits.push_back(columns[column++].front().pin);
+        bits.push_back(phased(columns[column++].front()));
       }
       // The top column holds only the carry of the one below it when compression left it empty.
       std::vector<std::pair<Pin, Pin>> pairs;
       for (size_t i = column; i < columns.size() && !columns[i].empty(); ++i) {
-        pairs.emplace_back(columns[i][0].pin, columns[i].size() == 2 ? columns[i][1].pin : Pin{});
+        column = i;
+        auto x = phased(columns[i][0]);
+        pairs.emplace_back(x, columns[i].size() == 2 ? phased(columns[i][1]) : Pin{});
       }
+      column = bits.size();
       const auto carry = carry_chain(compress, std::move(pairs), bits);
       if (bits.size() < columns.size()) {
         bits.push_back(carry);
@@ -1065,8 +1217,10 @@ struct Builder {
   void regfile(const Register_file& spec, const liberty::Dff_cell& ff, const std::array<std::optional<liberty::Dff_cell>, 2>& async,
                const std::optional<liberty::Icg_cell>& icg) {
     const auto land = bind_gate(tech, and2, 2), lor = bind_gate(tech, kVar[0] | kVar[1], 2);
+    const auto mux_four = bind_gate(tech, mux4, 6);
     const auto mux = bind_gate(tech, mux2, 3), nmux = bind_gate(tech, ~mux2, 3);
     const auto nand = bind_gate(tech, ~and2, 2);
+    const auto read_nand = spec.fast ? extend(tech, nand, ~(and2 & kVar[2]), 2, 1) : nand;
     constexpr auto pairs = and2 | (kVar[2] & kVar[3]);
     const auto ao = bind_gate(tech, pairs, 4), aoi = bind_gate(tech, ~pairs, 4);
     const auto wide = bind_gate(tech, ~(pairs | (kVar[4] & kVar[5])), 6);
@@ -1112,14 +1266,39 @@ struct Builder {
       for (int i = 0; i < spec.address; ++i) {
         addresses[w].push_back(bit(std::format("wr_addr_{}", w), i));
       }
-      auto selected = decode_rows(addresses[w], spec.rows, land);
+      // A word select can include the write enable in the decoder.
+      // Try one level for short addresses. On wider banks or libraries
+      // without such a cell, share the factored decoder across lanes.
+      uint64_t mask = kVar[0];
+      for (int j = 1; j <= spec.address && j < 6; ++j) {
+        mask &= kVar[j];
+      }
+      const auto flat = spec.address < 6 && spec.lanes == 1 && spec.enable[w].front() >= 0 ? bind_gate(tech, mask, spec.address + 1) : Binding{};
+      std::vector<Pin> selected, low;
+      if (flat.match && !flat.invert) {
+        for (auto a : addresses[w]) {
+          low.push_back(inv(a));
+        }
+      } else {
+        selected = decode_rows(addresses[w], spec.rows, land);
+      }
       for (auto idx : spec.enable[w]) {
         enables[w].push_back(idx < 0 ? constant(idx == -1) : bit(std::format("wr_enable_{}", w), idx));
       }
       for (int r = 0; r < spec.rows; ++r) {
         row = r;
         for (int lane = 0; lane < spec.lanes; ++lane) {
-          auto active = gate(land, {selected[r], enables[w][lane]});
+          Pin active;
+          if (low.empty()) {
+            active = gate(land, {selected[r], enables[w][lane]});
+          } else {
+            std::array<Pin, 6> terms;
+            for (int j = 0; j < spec.address; ++j) {
+              terms[j] = ((r >> j) & 1) ? addresses[w][j] : low[j];
+            }
+            terms[spec.address] = enables[w][lane];
+            active = gate_range(flat, std::span(terms).first(spec.address + 1));
+          }
           select[w].push_back({active, {}});
         }
       }
@@ -1228,8 +1407,8 @@ struct Builder {
       reductions[0][n] = bind_gate(tech, ~any, n);
       reductions[1][n] = bind_gate(tech, ~all, n);
     }
-    const bool onehot = !spec.binary && aoi.match && reductions[0][2].match;
-    const unsigned group = wide.match && !wide.invert && (!spec.fast || !aoi.match) ? 3 : 2;
+    const bool onehot = !spec.binary;
+    const unsigned group = wide.match && !wide.invert && (!spec.fast || !aoi.match) ? 3 : aoi.match ? 2 : 1;
     for (int port = 0; port < spec.reads; ++port) {
       const auto read_role = std::format("rd{}", port);
       role = read_role;
@@ -1288,10 +1467,10 @@ struct Builder {
               row = base + j + 1;
               if (j + 2 < slice.size() && group == 3) {
                 level.push_back(gate(wide, {slice[j], decoded[j], slice[j + 1], decoded[j + 1], slice[j + 2], decoded[j + 2]}));
-              } else if (j + 1 < slice.size()) {
+              } else if (j + 1 < slice.size() && aoi.match) {
                 level.push_back(gate(aoi, {slice[j], decoded[j], slice[j + 1], decoded[j + 1]}));
               } else {
-                level.push_back(gate(nand, {slice[j], decoded[j]}));
+                level.push_back(gate(read_nand, {slice[j], decoded[j]}));
               }
             }
             bool negative = true;
@@ -1307,7 +1486,13 @@ struct Builder {
                 while (n > 1 && !reductions[negative][n].match) {
                   --n;
                 }
-                next.push_back(n == 1 ? inv(level[j]) : gate_range(reductions[negative][n], std::span(level).subspan(j, n)));
+                if (n == 1 && j + 1 < level.size()) {
+                  // A NAND-only basis implements NOR via De Morgan.
+                  next.push_back(gate(land, {inv(level[j]), inv(level[j + 1])}));
+                  n = 2;
+                } else {
+                  next.push_back(n == 1 ? inv(level[j]) : gate_range(reductions[negative][n], std::span(level).subspan(j, n)));
+                }
                 j += n;
               }
               pitch *= width;
@@ -1320,6 +1505,18 @@ struct Builder {
           words = v;
         }
         for (int j = onehot ? local_bits : 0; j < spec.address; ++j) {
+          if (spec.quad && j + 1 < spec.address) {
+            // Consume two address bits. Repeat the last word in an
+            // incomplete group only for addresses outside the array.
+            for (size_t k = 0; k < words.size(); k += 4) {
+              row = (k + 1) << j;
+              auto word = [&](size_t x) { return words[std::min(k + x, words.size() - 1)]; };
+              words[k / 4] = gate(mux_four, {word(0), word(1), word(2), word(3), addr[j], addr[j + 1]});
+            }
+            words.resize((words.size() + 3) / 4);
+            ++j;
+            continue;
+          }
           for (size_t k = 0; k < words.size(); k += 2) {
             row = (k + 1) << j;
             words[k / 2] = k + 1 < words.size() ? choose(words[k], words[k + 1], controls[j]) : words[k];
@@ -1348,6 +1545,9 @@ struct Builder {
       publish(std::format("rd_dout_{}", port), bits);
     }
     qor.ware_selected = onehot ? std::format("register-file-onehot{}", group) : "register-file-binary";
+    if (spec.quad) {
+      qor.ware_selected += "-mux4";
+    }
     if (spec.hybrid) {
       qor.ware_selected += "-mux";
     }
@@ -1514,20 +1714,24 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   }
   struct Candidate {
     std::string kind;
-    bool fast = false, binary = false, gated = false, hybrid = false;
+    bool fast = false, binary = false, gated = false, hybrid = false, quad = false, parallel = false, strong = false, paired_tree = false;
   };
   std::vector<Candidate> choices;
   if (bank) {
     auto& spec = memory->second;
+    // Select a read network independently of the write and storage
+    // implementation. A native AOI22 or MUX2 is an optimization, not
+    // a prerequisite for a decoded read or a binary selector.
+    choices.push_back({.kind = recipe, .binary = true});
+    if (spec.address >= 2 && bind_gate(*tech, mux4, 6).match) {
+      choices.push_back({.kind = recipe, .binary = true, .quad = true});
+    }
     choices.push_back({recipe});
-    if (bind_gate(*tech, and2 | (kVar[2] & kVar[3]), 4).match) {
-      choices.push_back({recipe, true});
-      if (spec.address > 3 && bind_gate(*tech, kVar[0] | kVar[1], 2).match) {
-        choices.push_back({.kind = recipe, .hybrid = true});
-      }
-      if (bind_gate(*tech, mux2, 3).match) {
-        choices.push_back({recipe, false, true});
-      }
+    if (bind_gate(*tech, and2 | (kVar[2] & kVar[3]), 4).match || bind_gate(*tech, ~(and2 & kVar[2] & kVar[3] & kVar[4] & kVar[5]), 6).match) {
+      choices.push_back({.kind = recipe, .fast = true});
+    }
+    if (spec.address > 3) {
+      choices.push_back({.kind = recipe, .hybrid = true});
     }
     if (icg && spec.writes == 1 && !spec.async && unsigned(spec.bits / spec.lanes) >= options->seed_state->clock_gate_min_bits) {
       bool uniform = true;
@@ -1547,6 +1751,28 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
     }
   } else if ((recipe == "auto" || recipe == Plan::kFastest) && Builder::Lookahead::bind(*tech).complete()) {
     const bool sum = gu::type_op_of(rb.outputs.front().src_driver.get_master_node()) == Ntype_op::Sum;
+    const bool plain = sum && rb.inputs.size() == 2 && rb.inputs[0].bits == rb.inputs[1].bits && rb.inputs[0].bits >= 2
+                       && rb.outputs.front().bits <= rb.inputs[0].bits + int(!rb.inputs[0].sign && !rb.inputs[1].sign)
+                       && std::ranges::all_of(rb.outputs.front().src_driver.get_master_node().inp_pins_snapshot(),
+                                              [](auto pin) { return Ntype::sink_bank(Ntype_op::Sum, pin.get_port_id()) == 0; });
+    const auto xor2 = bind_gate(*tech, kVar[0] ^ kVar[1], 2);
+    const auto xnor2 = bind_gate(*tech, ~(kVar[0] ^ kVar[1]), 2);
+    const bool split = xor2.match && xnor2.match && (!sum || plain);
+    if (split) {
+      choices.push_back({.kind = "kogge_stone", .parallel = true});
+      if (sum) {
+        choices.push_back({.kind = "han_carlson", .parallel = true});
+      } else {
+        if (tech->timed()) {
+          choices.push_back({.kind = "kogge_stone", .parallel = true, .strong = true});
+        }
+        if (half.cell) {
+          // Keep hardware compressors even when the fastest final sum
+          // uses independent XOR and carry planes.
+          choices.push_back({.kind = "kogge_stone", .parallel = true, .paired_tree = true});
+        }
+      }
+    }
     choices.push_back({"ripple"});
     for (auto group : {8, 4, 2}) {
       if (rb.outputs.front().bits > group + 1) {
@@ -1568,11 +1794,16 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
     choices.push_back({recipe});
   }
   const auto emit = [&](Builder& builder, const Candidate& choice) {
+    builder.parallel = choice.parallel;
+    builder.strong = choice.strong;
+    builder.paired_tree = choice.paired_tree;
+    builder.size_inputs = recipe == Plan::kFastest || (recipe == "auto" && target > 0);
     if (bank) {
       auto& spec = memory->second;
       spec.fast = choice.fast;
       spec.binary = choice.binary;
       spec.hybrid = choice.hybrid;
+      spec.quad = choice.quad;
       spec.gated = choice.gated;
       builder.regfile(spec, *flop, reset_flops, icg);
     } else if (!builder.arithmetic(rb, half, full, products, choice.kind)) {
@@ -1606,6 +1837,11 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
       }
       builder.isolate();
       auto score = price(*body, *tech, env, budget > 0 ? profile : nullptr, trial.area, budget, builder.ports);
+      if (diag::enabled("pass.tmap", "ware-price")) {
+        diag::info("pass.tmap", "ware-price", "progress")
+            .msg("{} {} delay={:.2f} area={:.3f}", rb.module_name, trial.ware_selected, score.delay, score.area)
+            .emit();
+      }
       if (!i || score.better_than(selected, fastest)) {
         selected = score;
         best = i;

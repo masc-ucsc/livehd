@@ -10,6 +10,40 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
+TEST(LegrouteGrid, MovableWholeRowSpansKeepTheSingleRowFlopReference) {
+  for (int rows : {2, 3, 4, 5, 6, 8}) {
+    SCOPED_TRACE(rows);
+    Fixture f;
+    auto& tall = f.tech.macros["tall"] = f.tech.macros.at("dff");
+    tall.height = rows * .25;
+    tall.width = .6;
+    f.cell("dff", 0, 0);
+    f.cell("tall", 800, 0);
+    f.cell("tall", 1600, 0);
+    f.fp.components.back().place.status = ph::Status::FIXED;
+    Legroute_options opt;
+    opt.tile_rows = 3;
+    const auto d = lr::build_design(f.tech, f.fp, f.timing, opt);
+    EXPECT_EQ(d.movable, (std::vector<int>{0, 1}));
+    EXPECT_EQ(d.flop_w, 400);
+    EXPECT_EQ(d.widest, 600);
+    const auto g = lr::build_grid(d, {});
+    EXPECT_EQ(g.tile_w, 800);
+    EXPECT_EQ(g.tile_h, 750);
+    for (int r = 0; r < 3; ++r) {
+      EXPECT_EQ(g.placeable_sites[g.tile(1, r)], 48);
+      EXPECT_EQ(g.placeable_sites[g.tile(2, r)], 48 - 12 * std::clamp(rows - 3 * r, 0, 3));
+    }
+  }
+}
+
+TEST(LegrouteGrid, RejectsFractionalRowSpans) {
+  Fixture f;
+  f.tech.macros.at("inv").height = .625;
+  f.cell("inv", 0, 0);
+  EXPECT_THROW(lr::build_design(f.tech, f.fp, f.timing, {}), std::invalid_argument);
+}
+
 TEST(LegrouteGrid, AnchoredLogicSizesColumnsWhenNoSingleRowFlopRemains) {
   Fixture f;
   f.tech.macros.at("dff").height = 1.0;

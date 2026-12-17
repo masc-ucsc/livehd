@@ -15,4 +15,6 @@ for kind, family in (("add", "paired-add"), ("mul", "paired-product")):
             assert not re.search(r"_g_cla_r\d+_c0_", net)
     check("bsyn", kind, "fallback", "pass.usyn.ware_plan=*=logic")
 check("bsyn", "rf", "fallback", "pass.usyn.ware_plan=memory=logic")
-check("bsyn", "add", "paired-add", "pass.usyn.ware_plan=*=carry1", library=no_lookahead)
+# With neither AOI nor OAI, the requested carry tree still exists.
+net = check("bsyn", "add", "paired-add-carry1", "pass.usyn.ware_plan=*=carry1", library=no_lookahead)
+assert "_g_cla_" in net

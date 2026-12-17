@@ -1037,6 +1037,10 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     session.evaluate();
     auto &engine = session.engine();
     const auto arcs = engine.cell_criticality();
+    const auto can_shrink = [&](uint32_t c) {
+      const auto slack = slack_of(engine, c);
+      return (options.area_priority || arcs.empty() || arcs[c].score < 0) && std::isfinite(slack) && slack > guard;
+    };
     engine.defer_required(true);
     ++stats.sweeps;
     // Sinks first: a smaller sink is less load for the cells before it.
@@ -1073,9 +1077,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         if (!free) {
           break;
         }
-        const auto slack = slack_of(engine, c);
-        free = (arcs.empty() || arcs[c].score < 0) && std::isfinite(slack) &&
-               slack > guard;
+        free = can_shrink(c);
       }
       if (free) {
         order.push_back(group);
@@ -1216,9 +1218,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         bool clear = true;
         engine.settle();
         for (const auto c : groups[group]) {
-          const auto slack = slack_of(engine, c);
-          clear = clear && (arcs.empty() || arcs[c].score < 0) &&
-                  std::isfinite(slack) && slack > guard;
+          clear = clear && can_shrink(c);
         }
         if (!clear || !admitted()) {
           continue;
@@ -1235,7 +1235,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         // Nor may it cost the worst slack: a buffer that shields a load of the
         // worst path from a slow net stays (picorv32: the same area saved
         // either way, 771 against 855 ps worst path).
-        const float area_wns = engine.wns();
+        // For area recovery the slack guard already protects the worst path.
+        const float area_wns = options.area_priority ? std::min(engine.wns(), guard) : engine.wns();
         const auto mark = engine.mark();
         if (!dissolve(engine, group)) {
           engine.rollback(mark);

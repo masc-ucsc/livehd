@@ -26,6 +26,7 @@
 #include "attrs.hpp"
 #include "core/debug_env.hpp"
 #include "core/diag.hpp"
+#include "custom_cells.hpp"
 #include "graph_library_singleton.hpp"
 #include "growth_budget.hpp"
 #include "handoff_rows.hpp"
@@ -3097,6 +3098,29 @@ static void install_realized_trees(Result& placed, const Options& options, const
     const auto at = label.rfind(':');
     return at == std::string::npos ? physical::Connection{"PIN", label} : physical::Connection{label.substr(0, at), label.substr(at + 1)};
   };
+  // Branches start at gcell centres. Give tall buffers legal sites together before computing pin locations and RC.
+  size_t component = frame.components.size();
+  for (const auto& tree : trees) {
+    for (const auto& name : tree.buffers) {
+      const auto node = index.nodes.at(name);
+      frame.components.push_back({name, std::string(node.get_subnode_io()->get_name()), node.attr(attrs::place).get()});
+    }
+  }
+  const auto packed = anchor_late_multirow_cells(tech, placed, options, component);
+  release_multirow_anchors(frame, packed);
+  // A full tile can displace a buffer. Keep its binding consistent with the pose used to recheck routing.
+  const bool update_tiles = packed.full_core_scans && options.plan_global_buffers && placed.buffer_plan && !placed.buffer_plan->empty();
+  if (update_tiles && placed.buffer_plan.use_count() > 1) {
+    placed.buffer_plan = std::make_shared<gcell::Hints>(*placed.buffer_plan);
+  }
+  for (const auto& anchor : packed.anchors) {
+    const auto& c = frame.components[anchor.component];
+    auto node = index.nodes.at(c.name.str());
+    if (node.get_subnode_io()->get_name() != c.macro.view()) {
+      change_custom_declaration(node, c.macro.str());
+    }
+    node.attr(attrs::place).set(c.place);
+  }
   for (const auto& tree : trees) {
     const auto original = def_nets.at(tree.driver);
     std::set<Pin_label> expected{tree.driver};
@@ -3108,12 +3132,18 @@ static void install_realized_trees(Result& placed, const Options& options, const
       throw std::runtime_error("GR buffer tree differs from physical endpoints: " + tree.driver);
     }
     std::vector<std::string> inputs, outputs;
-    for (const auto& name : tree.buffers) {
-      const auto node = index.nodes.at(name);
-      const auto master = std::string(node.get_subnode_io()->get_name());
-      const Ann_place pose = node.attr(attrs::place).get();
+    auto* assignment = update_tiles ? &placed.buffer_plan->buffers.at(tree.driver) : nullptr;
+    for (size_t i = 0; i < tree.buffers.size(); ++i) {
+      const auto& name = tree.buffers[i];
+      const auto& buffer = frame.components.at(component++);
+      const auto& master = buffer.macro.str();
+      const auto& pose = buffer.place;
       const auto& macro = tech.macros.at(master);
-      frame.components.push_back({name, master, pose});
+      if (assignment && is_multirow_core(tech, macro, frame)) {
+        const auto tile = placed.buffer_plan->gcell_of(pose.x + pose.width / 2, pose.y + pose.height / 2);
+        assignment->topology.branches.at(i).tile = tile;
+        placed.buffer_plan->cells[name] = tile;
+      }
       rc.cells.push_back({name, pose.x, pose.y, unsigned(pose.orientation), master, pose.width, pose.height});
       const auto& cell = cells.at(master);
       inputs.push_back(physical::connection_label(name, cell.inputs.front()));
@@ -3165,7 +3195,7 @@ static void install_realized_trees(Result& placed, const Options& options, const
   }
   sync_signal_terminal_nets(frame);
   placed.preroute_design.reset();  // its CSR referred to unsplit nets
-  placed.cells_legal = false;      // the detailed router assigns sites to the floating buffers
+  placed.cells_legal = false;      // the detailed router assigns sites to the remaining single-row cells
 }
 
 static Repair_result expand_buffer_plans(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats,

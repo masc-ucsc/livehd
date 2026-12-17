@@ -348,6 +348,10 @@ TEST(Backsynth, UnnamedStateKeepsItsEndpointAcrossCovers) {
   const auto base = endpoints({"latch_31", "u.flop_7", "u.flop_12", "count_3"});
   EXPECT_EQ(base, (std::vector<std::string>{"count_3:D", "latch#0:D", "u.flop#0:D", "u.flop#1:D"}));
   EXPECT_EQ(endpoints({"latch_40", "u.flop_9", "u.flop_100", "count_3"}), base);
+  EXPECT_EQ(endpoints({"__flat___sub_20.push_credit[0]"}), endpoints({"__flat___sub_38.push_credit[0]"}));
+  EXPECT_EQ(endpoints({"a.__flat___sub_20.flag", "b.__flat___sub_40.flag"}), endpoints({"a.flag", "b.flag"}));
+  EXPECT_EQ(endpoints({"__flat___sub_20.flag", "__flat___sub_40.flag"}),
+            (std::vector<std::string>{"__flat___sub_20.flag:D", "__flat___sub_40.flag:D"}));
 }
 
 TEST(Backsynth, RepairOnlyTheBlockedCoverThatCanStillWin) {

@@ -653,6 +653,23 @@ TEST(Multirow, OrderIsWidestFirstThenByNameRegardlessOfInputOrder) {
   EXPECT_EQ(placed[0].at("c0").x, 700);  // dom
 }
 
+TEST(Multirow, ThreeRowBufferPrefersTheWholeFootprintInsideItsGcell) {
+  Fixture f(12, 8);
+  f.macro("buf", "CORE", 2, 3);
+  f.options.fit_window = true;
+  f.options.window_sites = 12;
+  f.options.window_rows = 4;
+  // The nearest free start at y=2 leaves the tile. Sliding two sites instead keeps all three rows inside.
+  f.cell(5, 1, "tap", Status::FIXED);
+  f.cell(6, 1, "tap", Status::FIXED);
+  const auto c = f.cell(5, .5, "buf");
+  const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
+  EXPECT_EQ(report.full_core_scans, 0u);
+  EXPECT_EQ(f.at(c).x, 300);
+  EXPECT_EQ(f.at(c).y, 0);
+  expect_legal(f, report);
+}
+
 TEST(Multirow, AnEmptyWindowFallsBackToTheWholeCore) {
   Fixture f(40, 2);
   f.macro("big", "BLOCK", 30, 2);

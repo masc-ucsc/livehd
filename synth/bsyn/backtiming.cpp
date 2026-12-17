@@ -8,6 +8,7 @@
 #include <map>
 #include <stdexcept>
 
+#include "backcontrol.hpp"
 #include "node_util.hpp"
 #include "pass/synth/physical_record.hpp"
 #include "synth/ware/identity.hpp"
@@ -278,6 +279,31 @@ void Timer::each_endpoint(const std::function<void(uint32_t, const std::string&)
     size_t rank = 0;
     for (const auto& [id, name] : members) {
       *name = std::format("{}#{}", base, rank++);
+    }
+  }
+  // Extraction can renumber transparent region wrappers. Compare the logical register only when
+  // it identifies one physical cell. Repeated leaves keep their full paths and all endpoint guards.
+  if (std::ranges::any_of(pins, [&](auto pin) {
+        const auto c = nl.cell_of(pin);
+        return b.cell_node[c].is_valid() && b.name(c).contains(graph_util::transparent_instance_prefix);
+      })) {
+    std::map<std::string, uint32_t> owners;
+    for (const auto pin : pins) {
+      const auto c = nl.cell_of(pin);
+      if (!b.cell_node[c].is_valid()) {
+        continue;
+      }
+      const auto at = renamed.find(c);
+      const auto name = at == renamed.end() ? std::string_view(b.name(c)) : std::string_view(at->second);
+      auto [owner, fresh] = owners.try_emplace(graph_util::logical_hier_name(name), c);
+      if (!fresh && owner->second != c) {
+        owner->second = fast::no_index;
+      }
+    }
+    for (const auto& [name, c] : owners) {
+      if (c != fast::no_index && b.name(c).contains(graph_util::transparent_instance_prefix)) {
+        renamed[c] = name;
+      }
     }
   }
   for (const auto pin : pins) {
@@ -670,6 +696,22 @@ Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& avai
   return trials;
 }
 
+bool Cover_search::relaxed_setup() {
+  // Compare the worst actual setup slack (including clock controls) with
+  // the longest period so a short unrelated clock cannot trigger recovery.
+  float period = 0;
+  for (const auto& clock : timer.timing.engine().constraints().clocks) {
+    if (std::isfinite(clock.period_ps)) {
+      period = std::max(period, clock.period_ps);
+    }
+  }
+  // A tiny logic cone can have plenty of slack even on a fast clock.
+  // Gate recovery on absolute headroom too, in units of the library's
+  // reference inverter driving four copies of itself.
+  const float fo4 = cells->gate(cells->inverter()).delay[0];
+  return cells->timed() && fo4 > 0 && period > 0 && std::isfinite(initial().worst) && initial().worst >= std::max(64 * fo4, 0.6F * period);
+}
+
 bool Cover_search::can_try(Wires wires, size_t preceding) const {
   // One candidate, at most one stretched control, then bind and verify
   // the selected graph. Virtual trees can need a second spacing pass.
@@ -683,7 +725,16 @@ std::map<std::string, Cover_search::Block> block_slack(fast::Synth_timing& timin
   const auto& bound = timing.bound();
   const auto& nl = *bound.netlist;
   auto& engine = timing.engine();
+  struct Window {
+    float arrival = -std::numeric_limits<float>::infinity(), required = std::numeric_limits<float>::infinity();
+  };
+  struct Instance {
+    Cover_search::Block* block;
+    std::vector<Window> windows;
+  };
   std::map<std::string, Cover_search::Block> blocks;
+  std::map<std::string, Instance, std::less<>> instances;
+  std::vector<Instance*> owner(nl.cells());
   for (uint32_t c = 0; c < nl.cells(); ++c) {
     if (!bound.cell_node[c].is_valid()) {
       continue;
@@ -693,29 +744,94 @@ std::map<std::string, Cover_search::Block> block_slack(fast::Synth_timing& timin
     if (!id) {
       continue;
     }
-    std::string key;
-    auto path = name.substr(0, name.rfind(ware::kIdentityPrefix));
-    if (const auto at = path.rfind(ware::kIdentityPrefix); at != std::string_view::npos) {
-      path.remove_prefix(at);
-      key = path.substr(0, path.find('.'));
-    } else {
-      key = std::format("@{}", bound.cell_node[c].get_graph()->get_name());
+    auto path = name.substr(0, name.find_last_of("./") + 1);
+    auto it = instances.find(path);
+    if (it == instances.end()) {
+      const auto at = path.rfind(ware::kIdentityPrefix);
+      const auto key = at == std::string_view::npos ? std::format("@{}", bound.cell_node[c].get_graph()->get_name())
+                                                    : std::string(path.substr(at, path.find_first_of("./", at) - at));
+      it = instances.emplace(path, Instance{&blocks[key], std::vector<Window>(engine.groups())}).first;
     }
-    auto& block = blocks[key];
-    block.storage |= id->role == "hold";
+    owner[c] = &it->second;
+    owner[c]->block->storage |= id->role == "hold";
+  }
+  if (instances.empty()) {
+    return blocks;
+  }
+  // Measure on the inside of each boundary. Arrival includes the incoming
+  // wire, required time already accounts for the load and downstream logic.
+  // A shared definition can have an early, tight use and a late, loose use.
+  for (uint32_t c = 0; c < nl.cells(); ++c) {
+    auto* instance = owner[c];
+    if (!instance) {
+      continue;
+    }
+    const auto outside = [&](uint32_t p) { return p != fast::no_index && owner[nl.cell_of(p)] != instance; };
     for (auto pin = nl.first_pin(c); pin < nl.first_pin(c) + nl.types().type(nl.type_of(c)).pin_count; ++pin) {
-      if (nl.is_driver(pin)) {
+      const auto net = nl.net_of(pin);
+      const bool output = nl.is_driver(pin);
+      if (output) {
         if (const auto slack = engine.slack(pin); std::isfinite(slack)) {
-          block.slack = std::min(block.slack, slack);
+          instance->block->slack = std::min(instance->block->slack, slack);
         }
+      }
+      if (net == fast::no_index || engine.clock_network(pin) || !(output ? std::ranges::any_of(nl.sinks_of(net), outside) : outside(nl.driver_of(net)))) {
+        continue;
+      }
+      for (size_t group = 0; group < engine.groups(); ++group) {
+        auto& w = instance->windows[group];
+        for (unsigned t = 0; t < 2; ++t) {
+          const float time = output ? engine.required(pin, 0, t, group) : engine.arrival(pin, 0, t, group);
+          if (std::isfinite(time)) {
+            if (output) {
+              w.required = std::min(w.required, time);
+            } else {
+              w.arrival = std::max(w.arrival, time);
+            }
+          }
+        }
+      }
+    }
+  }
+  for (auto& [path, instance] : instances) {
+    for (const auto& w : instance.windows) {
+      auto& block = *instance.block;
+      if (w.required - w.arrival < block.window_ps) {
+        block.window_ps = w.required - w.arrival;
+        block.arrival_ps = w.arrival;
+        block.required_ps = w.required;
       }
     }
   }
   return blocks;
 }
+// A generated bank can replace feedback muxes with clock gates. The
+// ordinary guards below still match every original endpoint by name. Only
+// additional, fully checked enables with passing setup and hold are legal.
+bool added_bank_checks(Timer& timer, const Score& base, const Score& score, const Score& nominal) {
+  if (score.endpoints.size() <= base.endpoints.size() || !clock_checks_complete(timer)) {
+    return false;
+  }
+  const auto& bound = timer.timing.bound();
+  const auto& nl = *bound.netlist;
+  size_t extra = 0;
+  timer.each_endpoint([&](uint32_t pin, const std::string& name) {
+    if (base.endpoints.contains(name) || !clock_control(nl, pin)) {
+      return;
+    }
+    const auto id = ware::identify(bound.name(nl.cell_of(pin)));
+    const auto passes = [&](const Score& timed) {
+      const auto it = timed.endpoints.find(name);
+      return it != timed.endpoints.end() && std::isfinite(it->second.setup) && it->second.setup >= 0 && std::isfinite(it->second.hold) && it->second.hold >= 0;
+    };
+    // A tied test-enable pin on the same gate has no timing check.
+    extra += id && id->role == "hold" && (timer.timing.engine().case_fixed(pin) || (passes(score) && passes(nominal)));
+  });
+  return base.endpoints.size() + extra == score.endpoints.size();
+}
 }  // namespace
 
-Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, Wires wires) {
+Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, Wires wires, std::optional<Score>* displaced) {
   if (!can_try(wires)) {
     throw std::logic_error("no timing budget for another cover");
   }
@@ -746,7 +862,7 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
   const auto& ranked = met ? *nominal : adjusted ? *adjusted : score;
   std::optional<Score> stretched;
   Trial trial{score.worst, score.total, score.area, false, "timing or coverage"};
-  if (score.endpoints.size() != base.endpoints.size()) {
+  if (score.endpoints.size() != base.endpoints.size() && !(nominal && !blocks.empty() && added_bank_checks(timer, base, score, *nominal))) {
     trial.reason = "endpoint count";
   } else if (met && (!std::isfinite(nominal->worst) || nominal->worst < 0 || nominal->total < 0)) {
     trial.reason = std::format("misses by {:.3f} ps with the wires of the report", -nominal->worst);
@@ -770,6 +886,9 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
     if (accept(reference, reference, ranked, control, control, limits, &trial.reason)) {
       trial.keep = true;
       trial.reason = "leading";
+      if (displaced) {
+        *displaced = std::move(winner);
+      }
       winner = std::move(score);
     } else if (limits.repair && limits.rounds && !nominal && score.worst > incumbent.worst && score.total >= incumbent.total
                && (!deferred || score.worst > deferred_slack)) {

@@ -54,6 +54,7 @@ struct Design_size_options {
   // Private to a mapping recipe and generator candidate. Empty for a cold, nonincremental run.
   std::string history;
   bool cross_boundary = false;
+  bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard
 };
 
 struct Design_size_stats {

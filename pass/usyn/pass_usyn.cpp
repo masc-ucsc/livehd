@@ -306,6 +306,10 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!flag("backsynth_prove", mapping.prove_seed, "false")) {
     return false;
   }
+  bool area_cover = false;
+  if (!flag("backsynth_area", area_cover, "false")) {
+    return false;
+  }
   mapping.backsynth_seed = var.get_stage("backsynth_seed", "off");
   const auto& seed_mode = mapping.backsynth_seed;
   if (seed_mode != "off"
@@ -322,6 +326,9 @@ bool read_options(const Eprp_var& var, Options& options) {
   } else {
     return invalid_option("tmap_peephole", "true|false");
   }
+  // Delay search needs the pre-rewrite cuts. A direct area trial
+  // publishes the mapped cover without further timing-driven edits.
+  mapping.peephole &= seed_mode == "off" || seed_mode == "native" || (area_cover && seed_mode != "usyn");
   if (!read("io_load", "-1", mapping.io_load) || !std::isfinite(mapping.io_load)) {
     return invalid_option("io_load", "a load in fF; negative = one typical input pin of the library");
   }
@@ -352,6 +359,7 @@ bool read_options(const Eprp_var& var, Options& options) {
   }
   mapping.ware_plan = std::string(var.get_stage("ware_plan", ""));
   auto& env = mapping.ware_env;
+  env.wire = var.ware_wire;
   env.budget_ps = mapping.delay_ps;
   env.fanout = mapping.max_fanout;
   if (!read("ware_cap", "0", env.cap_ff_um) || !read("ware_res", "0", env.res_ohm_um) || !read("ware_scale", "1", env.area_scale)
@@ -987,6 +995,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("depth_max", "Native logic depth goal in gates (0 off)", "0");
   m.add_label_optional("depth_protect", "Protect per-output required times during native recovery", "false");
   m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables distribution cost", "0");
+  m.add_label_optional("backsynth_area", "Permit native peephole cleanup on direct BSYN area covers", "false");
   m.add_label_optional("backsynth_prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
   m.add_label_optional("backsynth_seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");
   m.add_label_optional("backsynth_prefix",
@@ -1364,7 +1373,6 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   }
   options.mapping.feedback = var.depth_feedback;
   if (options.mapping.backsynth_seed != "off") {
-    options.mapping.peephole &= options.mapping.backsynth_seed == "native";
     if (options.physical != "none" || options.mapping.choices.limit) {
       livehd::diag::err("pass.usyn", "backsynth-mode", "unsupported").msg("direct XAG seeds require CMOS without depth choices").emit();
       return;

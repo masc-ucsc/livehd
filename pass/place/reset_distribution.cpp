@@ -1,8 +1,70 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include <span>
+
 #include "place_internal.hpp"
 
 // Reset distribution after placement, and the global-route hints and verdict of a placed frame.
 namespace livehd::placement {
+// The detailed router keeps these poses. Reserve them only in the working copy.
+static void reserve_multirow_anchors(const ph::Technology& tech, ph::Floorplan& frame, size_t count) {
+  for (size_t i = 0; i < count; ++i) {
+    auto& c = frame.components[i];
+    if (c.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(c.macro), frame)) {
+      c.place.status = Status::FIXED;
+    }
+  }
+}
+
+Multirow_report anchor_late_multirow_cells(const ph::Technology& tech, Result& placed, const Options& options, size_t first_new) {
+  auto& frame = placed.floorplan;
+  const auto added = std::span(frame.components).subspan(first_new);
+  if (std::ranges::none_of(added, [&](const auto& c) { return is_multirow_core(tech, tech.macros.at(c.macro), frame); })) {
+    return {};
+  }
+  auto local = frame;
+  reserve_multirow_anchors(tech, local, first_new);
+  // Already routed endpoints must keep their sites even if the DEF still says PLACED.
+  std::set<Name> wired;
+  for (const auto& net : frame.nets) {
+    if (!net.wires.empty()) {
+      for (const auto& pin : net.connections) {
+        wired.insert(pin.instance);
+      }
+    }
+  }
+  for (auto& c : std::span(local.components).first(first_new)) {
+    if (c.place.status == Status::PLACED && wired.contains(c.name)) {
+      c.place.status = Status::FIXED;
+    }
+  }
+  Multirow_options anchors;
+  anchors.access = options.row_access ? &*options.row_access : nullptr;
+  anchors.templates = &options.multirow_templates;
+  anchors.occupancy.padding_sites = 0;
+  anchors.occupancy.max_density = 1;
+  // Reset flops stay in their local window. Signal buffers get a fresh capacity and routing check at their legal sites.
+  anchors.window_only = !options.realizing_buffers;
+  if (!frame.rows.empty()) {
+    const auto& row = frame.rows.front();
+    const auto& site = tech.sites.at(row.site);
+    const auto row_height = std::llround(site.height * frame.dbu);
+    if (row_height <= 0 || row.step <= 0) {
+      throw std::invalid_argument("late multirow placement requires positive row and site pitches");
+    }
+    std::tie(anchors.occupancy.macro_halo_x_dbu, anchors.occupancy.macro_halo_y_dbu) = placement_cell_halo(options, site, frame.dbu);
+    if (placed.buffer_plan && !placed.buffer_plan->empty()) {
+      anchors.fit_window = options.realizing_buffers && options.plan_global_buffers;
+      anchors.window_rows = placed.buffer_plan->tile_h / row_height;
+      anchors.window_sites = placed.buffer_plan->tile_w / row.step;
+    }
+  }
+  auto packed = anchor_multirow_cells(tech, local, anchors);
+  for (const auto& anchor : packed.anchors) {
+    frame.components[anchor.component] = local.components[anchor.component];
+  }
+  return packed;
+}
+
 void realize_reset_distribution(Result& placed, const Options& options) {
   if (!placed.stable_global_route || !pcrs_active(options) || !options.reset_fanout) {
     return;
@@ -61,7 +123,8 @@ void realize_reset_distribution(Result& placed, const Options& options) {
       retired.emplace(n.get_name());
     }
   }
-  std::erase_if(frame.components, [&](const auto& cell) { return owners.contains(cell.name.str()); });
+  std::erase_if(frame.components, [&](const auto& cell) { return owners.contains(cell.name.str()) || retired.contains(cell.name); });
+  const size_t first_new = frame.components.size();
   for (const auto& [name, owner] : owners) {
     if (!nodes.contains(name)) {
       continue;
@@ -100,40 +163,15 @@ void realize_reset_distribution(Result& placed, const Options& options) {
       }
     }
   }
-  std::erase_if(frame.components, [&](const auto& cell) { return retired.contains(cell.name); });
-  // The detailed router treats multi-row cells as fixed obstacles. Give each new
-  // pipeline flop a legal footprint in all of its rows before handing it over.
-  if (std::ranges::any_of(frame.components,
-                          [&](const auto& c) { return owners.contains(c.name.str()) && is_multirow_core(tech, tech.macros.at(c.macro), frame); })) {
-    auto local = frame;
-    for (auto& c : local.components) {
-      if (!owners.contains(c.name.str()) && c.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(c.macro), frame)) {
-        c.place.status = Status::FIXED;
-      }
+  const auto packed = anchor_late_multirow_cells(tech, placed, options, first_new);
+  for (const auto& anchor : packed.anchors) {
+    const auto& moved = frame.components[anchor.component];
+    auto& node = nodes.at(moved.name);
+    if (masters.at(moved.name) != moved.macro) {
+      change_custom_declaration(node, moved.macro.str());
+      masters.at(moved.name) = moved.macro;
     }
-    Multirow_options anchors;
-    anchors.access = options.row_access ? &*options.row_access : nullptr;
-    anchors.templates = &options.multirow_templates;
-    anchors.occupancy.padding_sites = 0;
-    anchors.occupancy.max_density = 1;
-    anchors.window_only = true;
-    if (placed.buffer_plan && !placed.buffer_plan->empty()) {
-      const auto& grid = *placed.buffer_plan;
-      anchors.window_rows = grid.tile_h / std::llround(tech.sites.at(frame.rows.front().site).height * frame.dbu);
-      anchors.window_sites = grid.tile_w / frame.rows.front().step;
-    }
-    const auto packed = anchor_multirow_cells(tech, local, anchors);
-    for (const auto& anchor : packed.anchors) {
-      const auto& legal = local.components[anchor.component];
-      auto& moved = frame.components[anchor.component];
-      auto& node = nodes.at(moved.name);
-      if (legal.macro != moved.macro) {
-        change_custom_declaration(node, legal.macro.str());
-        masters.at(moved.name) = legal.macro;
-      }
-      moved = legal;
-      node.attr(attrs::place).set(moved.place);
-    }
+    node.attr(attrs::place).set(moved.place);
   }
   for (auto& supply : frame.special_nets) {
     std::erase_if(supply.connections, [&](const auto& pin) { return retired.contains(pin.instance); });
@@ -246,12 +284,7 @@ void realize_reset_distribution(Result& placed, const Options& options) {
 gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report, const Timing_feedback& timing) {
   const auto& tech = options.technology().lef;
   auto frame = placed;
-  // The detailed router uses the anchored poses of multi-row cells as fixed obstacles.
-  for (auto& cell : frame.components) {
-    if (cell.place.status == Status::PLACED && is_multirow_core(tech, tech.macros.at(cell.macro), frame)) {
-      cell.place.status = Status::FIXED;
-    }
-  }
+  reserve_multirow_anchors(tech, frame, frame.components.size());
   auto lopt = options.legroute_options;
   lopt.capacity_share = legroute_capacity_share(options);
   if (lopt.keep_edge_capacity) {
@@ -287,6 +320,7 @@ void place_impl::budget_planned_grid(const ph::Technology& tech, const ph::Floor
 Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const Options& options) {
   const auto& tech = options.technology().lef;
   auto frame = placed;
+  reserve_multirow_anchors(tech, frame, frame.components.size());
   auto lopt = options.legroute_options;
   lopt.capacity_share = legroute_capacity_share(options);
   // the gate's macro halo (place(): macro_halo of the effective halo, on the row site and height)

@@ -73,8 +73,8 @@ def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None)
     return result, (work / "synth/place/out.def").read_text()
 
 
-def check_sites(profile, layout, expected):
-    lef = (tech / profile / "cells.lef").read_text()
+def check_sites(profile, layout, expected, *, lef=None):
+    lef = lef or (tech / profile / "cells.lef").read_text()
     pitch = 28 if profile == "tracks" else 168
     rows = {
         int(y): (site, int(x), orient, int(count))
@@ -173,8 +173,36 @@ def mixed_tracks():
     check_sites("tracks", Path(detailed["routed_def"]).read_text(), expected)
 
 
+def late_buffers():
+    from dataclasses import replace
+    from tech.lhdfake2n.generate import LEF, abstract, catalog
+
+    # The mapped data path starts with no buffers. Several branches of the same tree share a gcell.
+    cells = [replace(c, rows=3) if c.outputs == {"Y": "A"} else c for c in catalog("base")]
+    lef = "\n".join([LEF, *map(abstract, cells), "END LIBRARY", ""])
+    result, _ = run(
+        "three_row_buffers", "base", tree(fan=True),
+        mapped + [
+            "synth.place.utilization=0.30", "synth.place.legroute.plan.dense=false",
+            "synth.fanout.max=4", "synth.place.growth=1", "synth.route=true",
+            "synth.place.legroute.plan.tile_rounds=1",
+        ],
+        lef=lef,
+    )
+    place = result["qor"]["place"]
+    route = place["global_route"]
+    assert route["verdict"] == "passed" and route["rechecked_after_edits"], route
+    detailed = place["route"]
+    assert detailed["complete"] and not detailed["findings"] and not detailed["unrouted"], detailed
+    layout = Path(detailed["routed_def"]).read_text()
+    buffers = set(re.findall(r"^- (__gr_buffer_\S+) \w+ \+ PLACED", layout, re.MULTILINE))
+    assert len(buffers) == route["inserted_buffers"] > 1, route
+    check_sites("base", layout, {(name, 3) for name in buffers}, lef=lef)
+
+
 def rows():
     mixed_tracks()
+    late_buffers()
     for profile in ("mixed", "renamed"):
         # Put the tall buffer on the clock, where data buffer removal cannot bypass it.
         rtl = (tech / profile / "lane.v").read_text()

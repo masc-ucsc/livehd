@@ -244,7 +244,7 @@ against the source and the run's artifacts). The routing steps are `rf_route`, w
 - Congestion gcells are four single placement rows high. The router uses Liberty
   to identify single-bit flops and their LEF footprints to choose a width. With
   LEF alone it uses clock and data pins as a proxy. It prefers instantiated
-  masters, then single-height flops, then the narrowest footprint. The width is
+  masters, then flops spanning the fewest whole rows, then the narrowest footprint. The width is
   the nearest to square that fits two such flops across, in multiples of the
   lowest vertical routing pitch. If the pitch is too coarse, it rounds up to
   fit the pair. Without a reference flop it rounds the square width to that

@@ -2323,9 +2323,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"depth.max", "0", Synth_set_option::Kind::integer, "native tmap logic depth goal in gates (0 off). Also protects timing during area recovery"},
     {"depth.protect", "false", Synth_set_option::Kind::boolean, "native tmap: protect each endpoint through area recovery and peephole even with depth.max=0"},
     {"ware.direct", kDefaultWareDirect, Synth_set_option::Kind::file,
-     "auto|false|smallest|fastest: generated register files, adders and products. smallest binds every eligible block with its "
-     "smallest circuit, fastest with its fastest one. auto times whole-design covers and moves only blocks on failing paths to "
-     "faster circuits; it also runs when the design meets timing, to save area. false keeps the generic mapping"},
+     "auto|false|smallest|fastest: generated register files, adders and products. smallest and fastest optimize area and delay, "
+     "respectively. Timed BSYN search keeps the better final implementation against generic BSYN. auto uses timing "
+     "through surrounding logic to select each block. false keeps the generic mapping"},
     {"ware.seed", "true", Synth_set_option::Kind::boolean, "initialize movable generated cells in relative row and bit order"},
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},

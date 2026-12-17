@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "node_util.hpp"
+#include "wire_estimate.hpp"
 
 namespace livehd::ware {
 namespace gu = graph_util;
@@ -35,6 +36,7 @@ Price price(hhds::Graph& graph, const tmap::Match_library& tech, const synth::Wa
   struct Element {
     const Cell* cell;
     unsigned x, y;
+    double area;
   };
   std::unordered_map<hhds::Nid, Element> elements;
   double pitch = 0, height = 0;
@@ -49,9 +51,10 @@ Price price(hhds::Graph& graph, const tmap::Match_library& tech, const synth::Wa
       continue;
     }
     const auto slot = n.attr(attrs::ware_slot).get();
-    elements.emplace(n.get_debug_nid(), Element{&it->second, unsigned(slot), unsigned(slot >> 32)});
     const auto m = env.masters.find(name);
-    const auto side = std::sqrt(it->second.area * env.area_scale);
+    const double footprint = m == env.masters.end() ? it->second.area * env.area_scale : m->second.first * m->second.second;
+    elements.emplace(n.get_debug_nid(), Element{&it->second, unsigned(slot), unsigned(slot >> 32), footprint});
+    const auto side = std::sqrt(footprint);
     pitch = std::max(pitch, width[slot] += m == env.masters.end() ? side : m->second.first);
     height = std::max(height, m == env.masters.end() ? side : m->second.second);
   }
@@ -83,22 +86,24 @@ Price price(hhds::Graph& graph, const tmap::Match_library& tech, const synth::Wa
     if (at == elements.end()) {
       return {time_of(driver, 0), tech.reference_slew_ps()};
     }
-    auto [model, x, y] = at->second;
+    auto [model, x, y, footprint] = at->second;
     const auto out = model->pins.find(std::string(driver.get_pin_name()));
     if (out == model->pins.end()) {
       return {};
     }
     auto xmin = x, xmax = x, ymin = y, ymax = y;
     double load = 0;
-    unsigned fanout = 0;
+    unsigned fanout = 0, terminals = 0;
     for (auto e : driver.out_edges()) {
       ++fanout;
       auto dest = elements.find(e.sink.get_master_node().get_debug_nid());
       if (dest == elements.end()) {
+        ++terminals;
         load += tech.reference_load_ff();
         continue;
       }
       const auto& sink = dest->second;
+      footprint += sink.area;
       xmin = std::min(xmin, sink.x);
       xmax = std::max(xmax, sink.x);
       ymin = std::min(ymin, sink.y);
@@ -111,9 +116,20 @@ Price price(hhds::Graph& graph, const tmap::Match_library& tech, const synth::Wa
     }
     // Lump the bounding span at the driver, and price a balanced tree
     // for overload. Leave its realization to the design fanout pass.
-    const auto length = pitch * (xmax - xmin) + height * (ymax - ymin);
+    double length = pitch * (xmax - xmin) + height * (ymax - ymin);
+    if (env.wire && !profile && fanout) {
+      // Price unplaced candidates on the same fanout table or footprint
+      // estimate as design timing. A crowded compressor slot must not set
+      // the pitch of every other column in an unplaced product.
+      auto region = physical::endpoint_footprint(footprint, fanout + 1 - terminals, terminals, env.wire->reference_area_um2);
+      if (env.wire->spread) {
+        region = physical::spread_footprint(region, fanout, area * env.area_scale);
+      }
+      length = env.wire->length(fanout, region);
+    }
     const auto wire = env.cap_ff_um * length;
-    const double flight = 0.001 * env.res_ohm_um * length * (load + 0.5 * wire);
+    const double wire_branches = env.wire && !profile ? std::max(1u, fanout) : 1;
+    const double flight = 0.001 * env.res_ohm_um * length * (load + 0.5 * wire) / (wire_branches * wire_branches);
     load += wire;
     double tree = 0;
     if (auto buffer = tech.buffer(); buffer && fanout > 1) {

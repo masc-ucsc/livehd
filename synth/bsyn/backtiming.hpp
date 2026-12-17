@@ -111,6 +111,7 @@ public:
   Cover_search(const Cover_search&) = delete;
   Cover_search& operator=(const Cover_search&) = delete;
   const Score& initial() const { return timer.initial; }
+  bool relaxed_setup();
   // Call before consider(), while the baseline is bound. Null means that the
   // critical paths could not be attributed to the original partition.
   struct Cone_trials {
@@ -130,6 +131,10 @@ public:
   struct Block {
     float slack = std::numeric_limits<float>::infinity();
     bool storage = false;
+    // Tightest interval between an external input arrival and an external
+    // output requirement, paired within one occurrence and launch group.
+    float window_ps = std::numeric_limits<float>::infinity();
+    float arrival_ps = 0, required_ps = 0;
   };
   struct Trial {
     float wns, tns;
@@ -143,7 +148,9 @@ public:
   // times the candidate with the wires of the base, as the report does, for a cover that mostly gives back area: hold
   // is compared there, since a shorter input wire alone moves it, and a base that meets its constraints has no slack to
   // gain, so the smaller cover that still meets them with those wires is better.
-  Trial consider(std::unique_ptr<Library> candidate, Wires wires = Wires::scaled);
+  // Optionally retain the displaced score for a final comparison after sizing.
+  Trial consider(std::unique_ptr<Library> candidate, Wires wires = Wires::scaled, std::optional<Score>* displaced = nullptr);
+  void restore(std::optional<Score> previous) { winner = std::move(previous); }
   // Call right after consider() kept the cover of `applied`. The paths that fail now can cross regions the first
   // selection left out, since they were not near the worst path then: `applied` plus those, or null when the worst path
   // holds none.

@@ -59,7 +59,9 @@ real capacity independently of the step status.
   circuit in `tracks` mixes one-, two-, three-, four-, six- and eight-row
   cells, checks every occupied site for overlaps and verifies the AND2 to
   XOR2 to BANK4 connections in the detailed route. Both routing stages
-  must connect every net with zero overflow or routing findings.
+  must connect every net with zero overflow or routing findings. A separate
+  fanout tree exercises three-row buffers inserted after global routing
+  and checks every occupied site in the routed DEF.
 - `clocks_smoke` follows inverter paths from all 32 sinks to the clock
   input. It checks a single-size library, a missing site, a forbidden
   master and a tree with both two-row and eight-row buffers. In `tall`,

@@ -13,6 +13,10 @@
 #include "lnet.hpp"
 #include "region_qor.hpp"
 
+namespace livehd::physical {
+struct Unplaced_wire;
+}
+
 namespace livehd::partition {
 enum class Flatten_mode;
 }
@@ -28,6 +32,7 @@ class Preparation_memo;
 struct Physical_record;  // physical_record.hpp
 
 struct Ware_environment {
+  std::shared_ptr<const physical::Unplaced_wire> wire;
   double budget_ps = 0, cap_ff_um = 0, res_ohm_um = 0, area_scale = 1;
   unsigned fanout = 0;
   std::shared_ptr<const Physical_record> placement;  // measured boundary times of generated regions
