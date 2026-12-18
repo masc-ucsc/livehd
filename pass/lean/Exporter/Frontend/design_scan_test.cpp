@@ -16,6 +16,7 @@
 #include "design_io_meta.hpp"
 #include "emit_dcert.hpp"
 #include "emit_design_cert.hpp"
+#include "graph_access.hpp"
 #include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
 #include "lean_format.hpp"
@@ -27,6 +28,11 @@ namespace lean_export {
 namespace {
 using livehd::graph_util::create_typed_node;
 using livehd::graph_util::set_bits;
+
+struct Memory_info_result {
+  bool is_rom = false;
+  std::vector<std::string> entries;
+};
 
 // A Memory node as pass.bitwidth leaves it: every port address proven inside
 // [0, size) (Bitwidth::check_mem_address). pass.lean writes no certificate for a
@@ -876,6 +882,62 @@ TEST(DesignScan, SynchronousRomRetainsContentsAndEnable) {
   EXPECT_TRUE(cert.memories.empty());
   EXPECT_EQ(cert.sources[0].rom_contents, (std::vector<std::string>{"1", "2", "3"}));
   EXPECT_EQ(cert.nodes.back().op.kind, Operation::MuxBool);
+}
+
+Memory_info_result preload_rom_entries(std::string_view lgdb, int64_t bits, int64_t size, const std::string& hex) {
+  const auto dir = std::filesystem::path(LIVEHD_TEST_RUNTIME_DIR) / "preload" / lgdb;
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  std::filesystem::create_directories(dir, ec);
+  const auto file = std::filesystem::absolute(dir / "rom.hex");
+  std::ofstream(file) << hex;
+  auto& lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
+  auto io = lib.create_io("preload_rom");
+  int address_bits = 1;
+  while ((int64_t{1} << address_bits) < size) {
+    ++address_bits;
+  }
+  io->add_input("address", 1);
+  io->set_bits("address", address_bits);
+  io->add_input("enable", 2);
+  io->set_bits("enable", 1);
+  io->add_output("data", 1);
+  io->set_bits("data", static_cast<int>(bits));
+  auto g = io->create_graph();
+  auto memory = create_proven_memory(*g);
+  set_bits(memory.create_driver_pin(0), static_cast<int>(bits));
+  auto sink = [&](std::string_view name) { return memory.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name)); };
+  auto policy = [&](std::string_view name, int64_t value) { livehd::graph_util::create_const(*g, *Dlop::create_integer(value)).connect_sink(sink(name)); };
+  policy("bits", bits);
+  policy("size", size);
+  policy("type", 1);
+  policy("rdport", 1);
+  livehd::graph_util::create_const(*g, *Dlop::create_string("@readmemh:1:" + file.string())).connect_sink(sink("initial"));
+  g->get_input_pin("address").connect_sink(sink("addr"));
+  g->get_input_pin("enable").connect_sink(sink("enable"));
+  memory.create_driver_pin(0).connect_sink(g->get_output_pin("data"));
+  lean_pass::LeanCtx ctx;
+  ctx.g = &*g;
+  const auto info = lean_pass::parse_memory_info(ctx, memory);
+  return {info.is_rom, info.rom_contents};
+}
+
+TEST(DesignScanMemoryPreload, EntriesComeFromTheFileWordsPastOneDlop) {
+  constexpr int64_t size = int64_t{1} << 16;
+  const auto got = preload_rom_entries("lgdb_scan_preload_wide", 32, size, "00000001\n00000002\n@8000\n0000dead\n@8000\n0000beef\n@ffff\ncafef00d\n");
+  EXPECT_TRUE(got.is_rom);
+  ASSERT_EQ(got.entries.size(), static_cast<size_t>(size));
+  EXPECT_EQ(got.entries[0], "1");
+  EXPECT_EQ(got.entries[1], "2");
+  EXPECT_EQ(got.entries[0x8000], std::to_string(0xbeef)) << "a later word for one address replaces an earlier one";
+  EXPECT_EQ(got.entries[0xffff], std::to_string(0xcafef00dU)) << "the last entry is the file's";
+  EXPECT_EQ(std::count(got.entries.begin(), got.entries.end(), "0"), size - 4) << "every entry the file does not name is 0";
+}
+
+TEST(DesignScanMemoryPreload, SmallFileEqualsLiteralInitializer) {
+  const auto got = preload_rom_entries("lgdb_scan_preload_small", 8, 3, "01\n02\n03\n");
+  EXPECT_TRUE(got.is_rom);
+  EXPECT_EQ(got.entries, (std::vector<std::string>{"1", "2", "3"})) << "SynchronousRomRetainsContentsAndEnable's literal 0x030201";
 }
 
 // The same ROM WITHOUT pass.bitwidth's address proof (what `--set

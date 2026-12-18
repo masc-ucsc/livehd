@@ -449,9 +449,9 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
   if (init_is_contents) {
     // A FILE PRELOAD: `initial` is a constant STRING, the memory image command
     // (`$readmemh`/`$readmemb`, Pyrope's readmem; graph/node_util.hpp
-    // memory_image_of). The file is read HERE, at export, into the same packed
-    // constant a literal initializer gives, so everything below treats the two
-    // alike.
+    // memory_image_of). The file is read HERE, at export, one word per entry; a
+    // literal initializer is unpacked from its constant. Both fill the same
+    // `rom_contents`.
     const auto image = livehd::graph_util::memory_image_of(node);
     // A memory with NO write port is an immutable table (`memConst`). One WITH
     // write ports is RAM WITH INITIAL CONTENTS: the same words, read below in
@@ -485,6 +485,7 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
     // is opened as written: an SV filename keeps runtime-cwd semantics (the
     // slang reader records it unresolved), so a relative one is relative to the
     // directory `lhd` runs in.
+    std::vector<std::string> file_words(image ? static_cast<size_t>(mi.size) : 0, "0");
     const Dlop iv = [&]() -> Dlop {
       if (!image) {
         return pin_const_value(mi.init_pin);
@@ -496,18 +497,15 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
         fatal(ctx, memory_policy_summary(mi) + ". `init` is a FILE PRELOAD that cannot be read (" + ex.what()
                        + "; a relative path is opened from the directory `lhd` runs in).");
       }
-      auto packed = Dlop::create_integer(0);
       for (const auto& w : words) {
         const auto entry = Dlop::from_pyrope("0ub" + w.binary);
         if (entry->has_unknowns()) {
           fatal(ctx, memory_policy_summary(mi) + ". the file preload `" + image->path + "` has X/Z digits at entry " + std::to_string(w.address)
                          + "; the strict certificate rejects four-valued contents.");
         }
-        const auto at = Dlop::create_integer(static_cast<int64_t>(w.address) * static_cast<int64_t>(mi.bits));
-        const auto keep = Dlop::get_mask_value(static_cast<int>(mi.bits))->shl_op(*at)->not_op();
-        packed = packed->and_op(*keep)->or_op(*entry->shl_op(*at));  // a later word for one address wins
+        file_words[w.address] = w.binary;
       }
-      return *packed;
+      return *Dlop::create_integer(0);
     }();
     if (iv.has_unknowns()) {
       fatal(ctx, memory_policy_summary(mi) + ". `init` has X/Z bits; the strict certificate rejects four-valued contents.");
@@ -520,7 +518,8 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
     const auto mask = Dlop::get_mask_value(static_cast<int>(mi.bits));
     mi.rom_contents.reserve(static_cast<size_t>(mi.size));
     for (uint64_t i = 0; i < mi.size; ++i) {
-      auto entry = iv.sra_op(*Dlop::create_integer(static_cast<int64_t>(i) * static_cast<int64_t>(mi.bits)))->and_op(*mask);
+      auto entry = image ? Dlop::from_pyrope("0ub" + file_words[i])
+                         : iv.sra_op(*Dlop::create_integer(static_cast<int64_t>(i) * static_cast<int64_t>(mi.bits)))->and_op(*mask);
       if (entry->is_known_zero()) {
         mi.rom_contents.emplace_back("0");
       } else if (entry->is_just_i64()) {
@@ -535,7 +534,15 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
     // means what the DesignCert says -- it cannot know whether this C++ unpacked
     // the table correctly, so a wrong extraction would be PROVED CORRECT against
     // the wrong contents.  Checked over every entry, not sampled.
-    {
+    if (image) {
+      for (uint64_t i = 0; i < mi.size; ++i) {
+        if (!Dlop::from_pyrope(mi.rom_contents[i])->is_known_eq(*Dlop::from_pyrope("0ub" + file_words[i]))) {
+          fatal(ctx, memory_policy_summary(mi) + ". INTERNAL: entry " + std::to_string(i)
+                         + " of the file preload does not read back as the word in the file. Refusing rather than emitting "
+                           "contents that would be proved correct against the wrong ones.");
+        }
+      }
+    } else {
       auto repacked = Dlop::create_integer(0);
       for (uint64_t i = 0; i < mi.size; ++i) {
         auto entry = iv.sra_op(*Dlop::create_integer(static_cast<int64_t>(i) * static_cast<int64_t>(mi.bits)))->and_op(*mask);
