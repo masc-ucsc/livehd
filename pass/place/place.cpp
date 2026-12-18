@@ -29,6 +29,18 @@ void check_geometry(const ph::Technology&, const ph::Floorplan&, double, double,
 void check_geometry(const ph::Technology&, const ph::Floorplan&, const Options&);
 }  // namespace
 namespace place_impl {
+void set_macro_state(metadata::Bundle& out, const std::string& hint_design, const ph::Technology& tech, const ph::Floorplan& fp) {
+  // Use exactly the handoff's names, orientations and integer lower-lefts, including when the solver skipped GP.
+  std::vector<Macro_pose> poses;
+  for (const auto& c : fp.components) {
+    if (ph::hard_macro(tech.macros.at(c.macro)) && ph::placement_mask(c, tech) == ph::Placement_mask::none) {
+      poses.push_back({c.name.str(), c.macro.str(), ph::orientation_name(c.place.orientation), double(c.place.x) / tech.dbu, double(c.place.y) / tech.dbu});
+    }
+  }
+  out.erase_selected("livehd.placement.state", hint_design);
+  out.replace(macro_state(hint_design, poses));
+}
+
 void check_fixed_and_macro_legality(const ph::Technology& tech, const ph::Floorplan& fp, const Options& options) {
   auto frame = fp;
   std::erase_if(frame.components, [&](const auto& cell) {
@@ -504,6 +516,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
       h);
   if (o.core_margin != -1) {
     h = hash_text(std::format("core-margin:{}", o.core_margin), h);
+  }
+  if (o.channel_refine) {
+    h = hash_text("channel-refine-v1", h);
   }
   if (o.cell_halo) {
     h = hash_text(std::format("cell-halo:{}:{}:{}", o.cell_halo->first, o.cell_halo->second, o.cell_stage), h);
@@ -11747,6 +11762,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         verdict_options.repair_moves = options.legroute_repair_passes > 0 ? options.legroute_repair_moves : 0;
         verdict_options.repair_reach = options.legroute_repair_reach;
         verdict_options.rescue_pops = options.legroute_rescue_pops;
+        verdict_options.extend_repair = options.channel_refine;
         if (options.buffers_after_gr) {
           verdict_options.keep_edge_capacity = true;
           // With the clock already built this verdict's plan is the one realized: a starved tree is funded
@@ -11789,8 +11805,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           const auto& r = *verdict_report;
           // A few conflicting tracks need not prevent a local pin or density repair. Price the changed pin
           // accesses against the retained trees and adopt this extra trial only if the whole real verdict passes.
-          const bool mixed = r.overflow_tracks != 0 && result.buffer_plan && r.overflow_tracks <= options.legroute_repair_passes;
-          if ((r.overflow_tracks && !mixed) || r.unrouted || r.hard_pin_full_gcells || (!r.pin_full_gcells && !r.density_full_gcells) || r.repairs.empty()) {
+          const bool limited = options.channel_refine && result.buffer_plan && r.only_search_cutoffs() && !r.overflow_tracks;
+          const bool mixed = limited || (r.overflow_tracks != 0 && result.buffer_plan && r.overflow_tracks <= options.legroute_repair_passes);
+          if ((r.overflow_tracks && !mixed) || (r.unrouted && !limited) || r.hard_pin_full_gcells || (!r.pin_full_gcells && !r.density_full_gcells)
+              || r.repairs.empty()) {
             break;
           }
           if (!repair_step) {
@@ -14637,15 +14655,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       placement_hints->note_centroids(centroid_stage->last);
       placement_hints->append_results(out, v.design);
     }
-    // Use exactly the handoff's names, orientations and integer lower-lefts, including when the solver skipped GP.
-    std::vector<Macro_pose> poses;
-    for (const auto& c : v.fp.components) {
-      if (ph::hard_macro(tech.macros.at(c.macro)) && ph::placement_mask(c, tech) == ph::Placement_mask::none) {
-        poses.push_back({c.name.str(), c.macro.str(), ph::orientation_name(c.place.orientation), double(c.place.x) / tech.dbu, double(c.place.y) / tech.dbu});
-      }
-    }
-    out.erase_selected("livehd.placement.state", hint_design);
-    out.replace(macro_state(hint_design, poses));
+    set_macro_state(out, hint_design, tech, v.fp);
     if (options.chunk_predictor) {
       options.chunk_predictor->append_evidence(out);
     }

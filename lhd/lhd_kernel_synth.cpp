@@ -2372,6 +2372,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     }
     *target = value;
   }
+  out.channel_refine = truthy(synth_set(opts, "place.channel_refine", "true"));
   const auto cell_halo = synth_set(opts, "place.cell_halo", "");
   if (!cell_halo.empty()) {
     out.cell_halo = parse_halo(cell_halo, "place.cell_halo");
@@ -11022,6 +11023,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         w.Double(place_options.utilization);
         w.Key("density");
         w.Double(place_options.density);
+        if (place_options.channel_refine && place_options.cell_halo) {
+          w.Key("channel_halo");
+          w.StartArray();
+          w.Double(place_options.cell_halo->first);
+          w.Double(place_options.cell_halo->second);
+          w.EndArray();
+        }
         w.Key("placement_area_resume");
         w.Bool(place_options.placement_area_resume);
         w.Key("legroute_area_restarts_used");
@@ -11215,6 +11223,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto& area = s["area"];
           place_options.utilization = area["utilization"].GetDouble();
           place_options.density = area["density"].GetDouble();
+          if (place_options.channel_refine && area.HasMember("channel_halo")) {
+            const auto& halo = area["channel_halo"];
+            place_options.cell_halo = std::pair{halo[0].GetDouble(), halo[1].GetDouble()};
+          }
           place_options.placement_area_resume = area["placement_area_resume"].GetBool();
           place_options.legroute_area_restarts_used = area["legroute_area_restarts_used"].GetUint();
           place_options.mesh_variant = area["mesh_variant"].GetUint();
@@ -11762,6 +11774,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 seed_library.reset();
                 prepared_libraries.clear();
               });
+              if (placed.channel_halo) {
+                place_options.cell_halo = placed.channel_halo;
+              }
               break;
             } catch (const livehd::placement::Placement_area_restart& restart) {
               // routability needs a larger core (legroute on a generated core): place again
@@ -13643,6 +13658,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           if (name == "leftover_tube") {
             return "2";
           }
+          if (name == "verify_repair") {
+            return "3";
+          }
           if (name == "elastic_moves") {
             return "4";
           }
@@ -13654,7 +13672,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (truthy(synth_set(opts, "dr.retry_failed_branch", "false"))) {
           args.emplace_back("--retry-failed-branch");
         }
-        if (truthy(synth_set(opts, "dr.access_patterns", "false"))) {
+        if (truthy(synth_set(opts, "dr.access_patterns", "true"))) {
           args.emplace_back("--access-patterns");
         }
         for (const char* flag : {"upper_wide_pads", "guide_heur", "search_closed"}) {

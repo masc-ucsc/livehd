@@ -1933,7 +1933,10 @@ static size_t spread_congested_tiles(Result& placed, const Options& options, Leg
   size_t moves = 0;
   const auto local_shortage = [](const auto& r) { return r.pin_full_gcells + r.density_full_gcells; };
   for (unsigned pass = 0; pass < options.legroute_repair_passes && local_shortage(report) && !report.repairs.empty(); ++pass) {
-    if (report.unrouted || report.overflow_tracks || report.hard_pin_full_gcells) {
+    // A search cutoff can coexist with a repairable local shortage. The trial
+    // below still has to connect every net and strictly reduce that shortage.
+    const bool limited = options.channel_refine && report.only_search_cutoffs();
+    if ((report.unrouted && !limited) || report.overflow_tracks || report.hard_pin_full_gcells) {
       break;
     }
     // The measured plan excludes its generated cells from repairs. Multi-row cells and every routed
@@ -1982,6 +1985,7 @@ gcell::Hints clock_sited_buffer_plan(Result& placed, const Options& options, con
   auto guides = options;
   guides.legroute_options.repair_moves = options.legroute_repair_passes ? options.legroute_repair_moves : 0;
   guides.legroute_options.repair_reach = options.legroute_repair_reach;
+  guides.legroute_options.extend_repair = options.channel_refine;
   guides.legroute_options.fund_deferred_tree = true;
   auto hints = global_route_hints(placed.floorplan, guides, &report, clock_timing);
   spread_congested_tiles(placed, guides, report, [&](const Result& next, Legroute_plan_report& trial) {
@@ -1997,6 +2001,7 @@ Legroute_plan_report realized_frame_plan(Result& placed, const Options& options,
   const bool can_move = !placed.cells_legal && placed.graph && placed.parasitics && options.legroute_repair_passes;
   check.legroute_options.repair_moves = can_move ? options.legroute_repair_moves : 0;
   check.legroute_options.repair_reach = options.legroute_repair_reach;
+  check.legroute_options.extend_repair = options.channel_refine;
   auto report = frame_verdict_plan(placed.floorplan, check);
   moves = spread_congested_tiles(placed, check, report, [&](const Result& next, Legroute_plan_report& trial) {
     trial = frame_verdict_plan(next.floorplan, check);

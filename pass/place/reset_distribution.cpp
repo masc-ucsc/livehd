@@ -287,6 +287,14 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
   reserve_multirow_anchors(tech, frame, frame.components.size());
   auto lopt = options.legroute_options;
   lopt.capacity_share = legroute_capacity_share(options);
+  if (options.channel_refine) {
+    lopt.rescue_pops = std::max(lopt.rescue_pops, size_t(options.legroute_rescue_pops));
+  }
+  // A refreshed plan after clock siting or buffer sizing sees the same
+  // available rows as the final placement and the realized-frame check.
+  if ((options.cell_halo || options.channel_refine) && !frame.rows.empty()) {
+    std::tie(lopt.macro_halo_x_dbu, lopt.macro_halo_y_dbu) = placement_cell_halo(options, tech.sites.at(frame.rows.front().site), frame.dbu);
+  }
   if (lopt.keep_edge_capacity) {
     lopt = real_capacity_options(lopt);
   }
@@ -323,10 +331,14 @@ Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const
   reserve_multirow_anchors(tech, frame, frame.components.size());
   auto lopt = options.legroute_options;
   lopt.capacity_share = legroute_capacity_share(options);
+  if (options.channel_refine) {
+    lopt.rescue_pops = std::max(lopt.rescue_pops, size_t(options.legroute_rescue_pops));
+  }
   // the gate's macro halo (place(): macro_halo of the effective halo, on the row site and height)
   const auto rows = row_gaps(tech, frame, "legroute verdict");
   if (!rows.empty()) {
-    const auto [hx, hy] = effective_halo(options, resolved_macro_halo(options, double(rows.front().height) / tech.dbu));
+    const auto macro = resolved_macro_halo(options, double(rows.front().height) / tech.dbu);
+    const auto [hx, hy] = options.cell_halo.value_or(macro);
     lopt.macro_halo_x_dbu = macro_halo(hx, tech.dbu, rows.front().step);
     lopt.macro_halo_y_dbu = macro_halo(hy, tech.dbu, rows.front().height);
   }

@@ -530,13 +530,49 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   search_macro_arrangements(source, options, macro_options, final_input, macro, macro_library);
   const auto macro_end = std::chrono::steady_clock::now();
   const auto staged_halo = resolved_macro_halo(options, tech.sites.at(macro.floorplan.rows.front().site).height);
+  Channel_refinement channels;
+  if (options.channel_refine) {
+    rapidjson::Document report;
+    report.Parse(macro.qor.c_str());
+    const bool pdn = report.IsObject() && report.HasMember("macro_pdn") && report["macro_pdn"].HasMember("active") && report["macro_pdn"]["active"].GetBool();
+    const bool authored = options.metadata
+                          && (!options.metadata->select("livehd.placement.state", source.get_name()).empty()
+                              || !options.metadata->select("livehd.placement.hints", source.get_name()).empty()
+                              || !options.metadata->select("livehd.placement.chunk_guidance", source.get_name()).empty()
+                              || !options.metadata->select("livehd.placement.chunk_plan", source.get_name()).empty());
+    // A single automatically generated home spans the core. Multiple homes
+    // can constrain macro origins independently of the row bounds.
+    bool fenced = false;
+    if (macro.accepted_chunk_plan) {
+      rapidjson::Document plan;
+      plan.Parse(macro.accepted_chunk_plan->c_str());
+      fenced = !plan.IsObject() || !plan.HasMember("chunks") || !plan["chunks"].IsArray() || plan["chunks"].Size() != 1;
+    }
+    channels = refine_channels(tech, macro.floorplan, options, !pdn && !authored && !fenced && !macro_options.macro_legalize_cells);
+    if (channels.moved) {
+      // Keep the GP snapshot (and its QoR) available for comparison. The
+      // published macro DEF must match the frame handed to the cell solve.
+      const auto path = macro_options.output_dir + "/out.def";
+      fs::rename(path, macro_options.output_dir + "/before_channels.def");
+      ph::write_def(macro.floorplan, path);
+      const auto state_path = macro_options.output_dir + "/metadata.json";
+      auto state = metadata::Bundle::read(state_path);
+      set_macro_state(state, std::string(source.get_name()), tech, macro.floorplan);
+      state.write(state_path);
+    }
+  }
   int fixed_macros = 0;
   auto cell_options = final_input(macro, macro_options.output_dir, fixed_macros);
+  if (channels.cell_halo) {
+    cell_options.cell_halo = channels.cell_halo;
+    cell_options = final_cell_options(cell_options);
+  }
   if (fixed_macros && options.on_macro_handoff) {
     options.on_macro_handoff();
   }
   flow_trace::stage("final_plan");
   auto result = place_single((macro.fp_resized_cells || macro.fp_repair_edits) ? *macro.graph : source, library, cell_options, release_source);
+  result.channel_halo = channels.cell_halo;
   result.fp_resized_cells = macro.fp_resized_cells;
   result.fp_repair_edits = macro.fp_repair_edits;
   {
@@ -598,10 +634,14 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
         return q["hpwl_um"].GetDouble();
       }(),
       seconds(start, macro_end), seconds(macro_end, end));
-  if (options.cell_halo) {
+  if (options.channel_refine) {
     text.pop_back();
-    text += std::format(R"(,"macro_halo_um":[{},{}],"cell_halo_um":[{},{}]}})", staged_halo.first, staged_halo.second, options.cell_halo->first,
-                        options.cell_halo->second);
+    text += std::format(R"(,"channel_moves":{},"channel_displacement_dbu":{}}})", channels.moved, channels.displacement_dbu);
+  }
+  if (cell_options.cell_halo) {
+    text.pop_back();
+    text += std::format(R"(,"macro_halo_um":[{},{}],"cell_halo_um":[{},{}]}})", staged_halo.first, staged_halo.second, cell_options.cell_halo->first,
+                        cell_options.cell_halo->second);
   }
   std::ofstream out(options.output_dir + "/flow.json");
   if (!(out << text << '\n')) {

@@ -27,10 +27,10 @@ Under `<workdir>/synth/route/`, check these files in order.
 
 ## Pin access and recovery
 
-For failures concentrated at cell inputs sharing routing tracks, try
-`--set synth.dr.access_patterns=true` or the standalone equivalent
-`--set route.access_patterns=true`. This reserves compatible escapes for
-the pins of a cell as it takes its site. The option defaults to false.
+The synthesis flow reserves compatible escapes for pins sharing routing
+tracks when a cell takes its site. Use `--set synth.dr.access_patterns=false`
+to disable the extra reservations. Standalone routing enables this behavior
+with `--set route.access_patterns=true` (off by default).
 Technologies with wide landing pads or single-track pins can already
 require reservations. Compare completed routes at the same placement,
 including the cost in search expansions, routed timing and wire length.
@@ -47,7 +47,8 @@ initially keep their endpoint cells at the input sites. A subsequent
 repair can move a cell after ripping its incident routes. Check the
 resulting DEF for opens as well as missing nets.
 
-The optional `synth.dr.verify_repair` rounds can reroute disconnected
+The synthesis flow runs up to three verification repair rounds by default.
+Set `synth.dr.verify_repair=0` to disable them. They can reroute disconnected
 signal wires and signals named in geometry findings. A round must reduce
 the total finding count, preserve existing connections and avoid increasing
 the geometry count. A rejected round restores the DEF and findings report.

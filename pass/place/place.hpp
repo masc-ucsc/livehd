@@ -732,6 +732,7 @@ struct Options {
   double halo_x = -1, halo_y = -1;
   // Unset preserves the macro halo for cells. Applied only after the macro frame is fixed.
   std::optional<std::pair<double, double>> cell_halo;
+  bool channel_refine = true;  // Adaptive clearance applies only when the user did not set cell_halo.
   // macro.channel: minimum clear spacing between two macro bodies, {x, y} microns rounded up to the manufacturing
   // grid only. Unset (auto) derives it from the technology: the largest minimum metal spacing of the routing layers
   // the macros obstruct, at least one manufacturing grid. Two macros keep max(channel, 2 * halo) per axis.
@@ -885,7 +886,16 @@ struct Macro_gp_timing {
   std::shared_ptr<physical::Parasitics> parasitics;
   physical::Pin_locations pin_locations;
 };
+struct Channel_refinement {
+  unsigned moved = 0;
+  int64_t displacement_dbu = 0;
+  std::optional<std::pair<double, double>> cell_halo;
+};
+// At the macro-to-cell boundary, before planner-selected poses are frozen.
+Channel_refinement refine_channels(const physical::Technology&, physical::Floorplan&, const Options&, bool permit_moves);
+
 struct Result {
+  std::optional<std::pair<double, double>> channel_halo;
   std::shared_ptr<const std::string> accepted_chunk_plan;
   // For a supervised repair worker only. Captures immutable geometry from this
   // candidate. Publishing takes the accepted Result's graph/RC after final legalization.

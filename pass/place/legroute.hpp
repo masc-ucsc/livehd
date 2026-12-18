@@ -120,6 +120,7 @@ struct Legroute_options {
   // and stays within both capacities (its own pins per site, and the 5 x 5 cell density of every gcell around it).
   // Nothing is moved here; 0: no proposal (the gate's rounds; only the verdict plan asks for one).
   unsigned repair_moves = 0, repair_reach = 8;
+  bool extend_repair = false;  // Last resort for a trapped cell: search out to eight times the local radius.
   // The final rescue of the global route (lr::global_route rescue_pops): a net still without a route because its maze
   // ran out of the per-net pops is searched once more with this many pops. 0: none (the gate's rounds; the verdict
   // plan asks for it, place.legroute.rescue_pops).
@@ -311,6 +312,10 @@ struct Legroute_plan_report {
     // that took its cells: an unbuffered 512-sink net is a path of several clock periods.
     std::vector<size_t> starved_nets;
   } buffer_demand;
+  // The aggregate search counter also includes nets that later connected.
+  bool only_search_cutoffs() const {
+    return unrouted && failures.size() == unrouted && std::ranges::all_of(failures, [](const auto& f) { return f.search_limited && !f.topology_disconnected; });
+  }
   size_t routing_residual() const { return unrouted + overflow_tracks + overflow_edges + maze_excess; }
   size_t local_residual() const { return hard_pin_excess + density_gcells + internal_pin_gcells + external_pin_gcells; }
   // The per-gcell excess that moving the cells can relieve. A planned buffer stage is not placed yet: its realization

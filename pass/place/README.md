@@ -1685,6 +1685,25 @@ features off. `macro.channel=auto`, `halo=auto` and `area=fixed` are unchanged.
 Anchor sub-options apply only after enabling anchors; their controls are
 listed below.
 
+By default `synth.place.channel_refine=true` enables a bounded adjustment
+at the start of final placement. Set it to false to disable this step and
+the extended GR recovery described below. A planner-selected macro
+can translate by up to one halo on a single axis when provisional cell
+demand in a narrow channel justifies the displacement. Pin track phase,
+macro spacing, fixed and locked poses are preserved. The placer checks
+the resulting frame and discards illegal proposals. Where space remains
+tight it can trim the inherited cell clearance per axis by at most a
+quarter, rounded conservatively to sites and rows. An explicit cell halo
+always wins. The selected clearance follows the placement through buffer
+realization and checkpoint reload. `flow.json` records accepted movement
+and any separate cell clearance.
+
+With this option a local GR repair that has exhausted its normal search
+can try up to eight times the configured reach. A search cutoff alongside
+a local shortage permits a tentative repair only when all unresolved
+nets reached their search limit. The new route must connect every net.
+Physical disconnections and hard pin shortages still block this repair.
+
 `synth.place.cell_halo=H` or `X,Y` optionally selects a separate clearance for
 standard cells around fixed macros during final cell placement and subsequent
 placed-design repair. Its default is empty: inherit `synth.place.halo` exactly.

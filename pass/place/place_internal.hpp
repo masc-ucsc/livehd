@@ -148,6 +148,7 @@ using Status = ph::Status;
 
 hhds::Pin_class one_bit_of(hhds::Graph& graph, const hhds::Pin_class& bus, int bit);                                                                // place.cpp
 int route_grid_bins(int auxiliary_bins, int density_bins);                                                                                          // place.cpp
+void set_macro_state(metadata::Bundle& out, const std::string& hint_design, const ph::Technology& tech, const ph::Floorplan& fp);
 void check_fixed_and_macro_legality(const ph::Technology& tech, const ph::Floorplan& fp, const Options& options);                                   // place.cpp
 void require_single_row_cell_legalization(const dp::Design& design, std::string_view stage = "placement");                                          // place.cpp
 uint64_t hash_text(std::string_view text, uint64_t hash = hash_util::kFnv1a64_offset);                                                              // place.cpp

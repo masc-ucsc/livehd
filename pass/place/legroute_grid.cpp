@@ -20,6 +20,19 @@ namespace livehd::placement {
 namespace ph = livehd::physical;
 namespace lr {
 namespace {
+// DEF gives the origin and orientation but omits the placed dimensions. Resolve
+// fixed footprints locally so planning never changes the caller's floorplan.
+ph::Component fixed_footprint(ph::Component c, const ph::Macro& master, int64_t dbu) {
+  const bool swap = ph::swaps_axes(c.place.orientation);
+  if (!c.place.width) {
+    c.place.width = std::llround((swap ? master.height : master.width) * dbu);
+  }
+  if (!c.place.height) {
+    c.place.height = std::llround((swap ? master.width : master.height) * dbu);
+  }
+  return c;
+}
+
 bool has_clock_pin(const ph::Macro& m) {
   return std::any_of(m.pins.begin(), m.pins.end(), [](const auto& p) { return p.second.use == "CLOCK"; });
 }
@@ -100,10 +113,14 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     comp_of.emplace(c.name, int(i));
     const auto role = frame_role(tech, c);
     if (role != Frame_role::movable) {
-      if (role == Frame_role::fixed_logic && c.place.height > row_h) {
-        anchored_width = std::max<int64_t>(anchored_width, c.place.width);
+      if (role == Frame_role::fixed_logic) {
+        const auto body = fixed_footprint(c, m->second, fp.dbu).place;
+        if (body.height <= row_h) {
+          continue;
+        }
+        anchored_width = std::max<int64_t>(anchored_width, body.width);
         if (has_clock_pin(m->second)) {
-          anchored_flop = std::max<int64_t>(anchored_flop, c.place.width);
+          anchored_flop = std::max<int64_t>(anchored_flop, body.width);
         }
       }
       continue;
@@ -366,14 +383,16 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   std::vector<ph::Rect> fixed_logic;
   for (size_t i = 0; i < fp.components.size(); ++i) {
     const auto& c = fp.components[i];
-    switch (frame_role(tech, c)) {
-      case Frame_role::obstacle:
-        for (const auto& piece : obstacle_rects(tech, c, d.opt.macro_halo_x_dbu, d.opt.macro_halo_y_dbu)) {
+    const auto role = frame_role(tech, c);
+    if (role == Frame_role::obstacle || role == Frame_role::fixed_logic) {
+      const auto fixed = fixed_footprint(c, *d.macro[i], fp.dbu);
+      if (role == Frame_role::obstacle) {
+        for (const auto& piece : obstacle_rects(tech, fixed, d.opt.macro_halo_x_dbu, d.opt.macro_halo_y_dbu)) {
           reserve_gaps(rows, piece);
         }
-        break;
-      case Frame_role::fixed_logic: fixed_logic.push_back(padded_rect(tech, c, 0)); break;
-      default                     : break;
+      } else {
+        fixed_logic.push_back(padded_rect(tech, fixed, 0));
+      }
     }
   }
   int64_t xh = std::numeric_limits<int64_t>::min(), yh = xh;
@@ -405,10 +424,10 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   for (const auto& c : fp.components) {
     if (associated.contains(c.name.view())
         || ((c.place.status == ph::Status::FIXED || c.place.status == ph::Status::LOCKED) && ph::hard_macro(tech.macros.at(c.macro)))) {
-      row_frame.components.push_back(c);
+      row_frame.components.push_back(fixed_footprint(c, tech.macros.at(c.macro), fp.dbu));
     }
     if (ph::placement_mask(c, tech) == ph::Placement_mask::hard) {
-      row_frame.blockages.push_back({false, {}, obstacle_rects(tech, c, 0, 0)});
+      row_frame.blockages.push_back({false, {}, obstacle_rects(tech, fixed_footprint(c, tech.macros.at(c.macro), fp.dbu), 0, 0)});
     }
   }
   std::vector<ph::Rect> routing_gaps;

@@ -1155,7 +1155,7 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     if (!graph) {
       throw std::runtime_error("cannot clone placed graph for wirelength resynthesis");
     }
-    auto trial_options = options;
+    auto trial_options = final_cell_options(options);
     // Trial legalization must not update the live optimizer, GUI or
     // retained layout that a routability-driven area retry will resume.
     trial_options.placement_session.reset();

@@ -416,6 +416,101 @@ void Buffer_repair::fork_trial(bool mixed, unsigned left_loads, bool accessible)
   EXPECT_EQ(outputs, (std::set<std::string>{"X", "Z"}));
 }
 
+TEST(ChannelRefinement, KeepsUserPosesAndAdaptsOnlyInheritedCellClearance) {
+  Legroute_test_frame f(240, 40);
+  auto& ram = f.tech.macros["ram"];
+  ram.width = 1;
+  ram.height = 2;
+  ram.klass = "BLOCK";
+  const auto a = f.cell("ram", 2000, 2000);
+  const auto b = f.cell("ram", 5000, 2000);
+  f.fp.components[a].place.status = ph::Status::LOCKED;
+  f.fp.components[b].place.status = ph::Status::FIXED;
+  f.cell("inv", 3800, 2500);
+  const auto initial = f.fp.components;
+  Options opt;
+  opt.halo_x = opt.halo_y = 1;
+  EXPECT_TRUE(opt.channel_refine);
+  opt.channel_refine = false;
+  EXPECT_FALSE(refine_channels(f.tech, f.fp, opt, true).cell_halo);
+  opt.channel_refine = true;
+  const auto adaptive = refine_channels(f.tech, f.fp, opt, true);
+  EXPECT_EQ(adaptive.moved, 0u);
+  ASSERT_TRUE(adaptive.cell_halo);
+  EXPECT_DOUBLE_EQ(adaptive.cell_halo->first, .75);
+  EXPECT_DOUBLE_EQ(adaptive.cell_halo->second, 1.);
+  opt.cell_halo = std::pair{.95, 1.};
+  EXPECT_FALSE(refine_channels(f.tech, f.fp, opt, true).cell_halo);
+  EXPECT_EQ(f.fp.components, initial);
+  f.fp.components[b].place.status = ph::Status::PLACED;
+  EXPECT_EQ(refine_channels(f.tech, f.fp, opt, false).moved, 0u);
+  opt.macro_pdn = "off";
+  opt.fp_chunks = true;  // A single auto-generated home spans the core.
+  const auto shifted = refine_channels(f.tech, f.fp, opt, true);
+  EXPECT_FALSE(shifted.cell_halo);
+  EXPECT_EQ(shifted.moved, 1u);
+  EXPECT_EQ(f.fp.components[a], initial[a]);
+  EXPECT_EQ(f.fp.components[2], initial[2]);
+  EXPECT_GT(f.fp.components[b].place.x, 5000);
+  EXPECT_LE(f.fp.components[b].place.x, 6000);
+  EXPECT_EQ(f.fp.components[b].place.y, 2000);
+  EXPECT_EQ(f.fp.components[b].place.x - 5000, shifted.displacement_dbu);
+}
+
+TEST(ChannelRefinement, NoDemandOrAmpleRoomLeavesThePlanAlone) {
+  Legroute_test_frame f(240, 40);
+  auto& ram = f.tech.macros["ram"];
+  ram.width = 1;
+  ram.height = 2;
+  ram.klass = "BLOCK";
+  f.cell("ram", 2000, 2000);
+  const auto b = f.cell("ram", 5000, 2000);
+  Options opt;
+  opt.halo_x = opt.halo_y = 1;
+  opt.channel_refine = true;
+  EXPECT_EQ(refine_channels(f.tech, f.fp, opt, true).moved, 0u);
+  f.fp.components[b].place.x = 8500;
+  f.cell("inv", 3800, 2500);
+  const auto open = refine_channels(f.tech, f.fp, opt, true);
+  EXPECT_EQ(open.moved, 0u);
+  EXPECT_FALSE(open.cell_halo);
+}
+
+TEST_F(Buffer_repair, RealizedFrameKeepsFinalCellClearance) {
+  Legroute_test_frame f(64, 8);
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 1.;
+  ram.height = 2.;
+  const auto id = f.cell("ram", 0, 0);
+  f.fp.components[id].place.status = ph::Status::FIXED;
+  f.net({
+      {f.cell("inv", 1050, 500), "Y"},
+      {f.cell("inv", 1300, 500), "A"}
+  });
+  auto tech = std::make_shared<Technology>(options.lefs, options.liberty, options.tie_masters);
+  tech->lef = f.tech;
+  options.technology_cache = tech;
+  options.legroute_options.tile_rows = 2;
+  options.legroute_options.tile_flops = 1;
+  options.halo_x = .35;
+  Result placed;
+  placed.floorplan = f.fp;
+  placed.cells_legal = true;
+  size_t moves = 0;
+  const auto inherited = realized_frame_plan(placed, options, moves);
+  options.cell_halo = std::pair{.05, 0.};
+  const auto initial = frame_verdict_plan(placed.floorplan, final_cell_options(options));
+  const auto checked = realized_frame_plan(placed, options, moves);
+  EXPECT_GT(inherited.density_peak, initial.density_peak);
+  EXPECT_DOUBLE_EQ(checked.density_peak, initial.density_peak);
+  Legroute_plan_report refreshed;
+  global_route_hints(placed.floorplan, options, &refreshed, {});
+  EXPECT_DOUBLE_EQ(refreshed.density_peak, initial.density_peak);
+  EXPECT_EQ(moves, 0u);
+  EXPECT_EQ(placed.floorplan.components, f.fp.components);
+}
+
 TEST_F(Buffer_repair, RealizedPinsSpreadLocallyAndRefreshRC) {
   Legroute_test_frame f(64, 8);
   for (int i = 0; i < 8; ++i) {
@@ -756,6 +851,61 @@ TEST_F(Buffer_repair, WirelengthMovesOrCopiesOneRootOnAPrivatePlacement) {
       EXPECT_EQ(inversions, (decl.name == "y" || decl.name == "out4") ? 0U : 1U);
     }
   }
+}
+
+TEST_F(Buffer_repair, WirelengthTrialKeepsFixedMacroAndCellHalo) {
+  const auto root = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
+  graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "macro", graph->get_input_pin("a")));
+  for (unsigned i = 0; i < 4; ++i) {
+    const auto name = std::format("out{}", i);
+    graph->get_io()->add_output(name, i + 1);
+    graph->get_io()->set_bits(name, 1);
+    graph->get_output_pin(name).connect_driver(gate("sky130_fd_sc_hd__buf_1", std::format("load{}", i), root));
+  }
+  enable_floorplan();  // The inv_1 is a BLOCK. Only the root buffer tree is a resynthesis target.
+  options.fp_resize = false;
+  auto trees = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
+  (*trees)["root:X"] = {"sky130_fd_sc_hd__buf_1", 4, 1};
+  options.virtual_buffer_trees = trees;
+  auto initial = place(*graph, flat, options);
+  const auto macro = [](const Result& r) {
+    for (const auto& c : r.floorplan.components) {
+      if (c.name == "macro") {
+        return c.place;
+      }
+    }
+    throw std::runtime_error("missing fixed macro");
+  };
+  const auto fixed = macro(initial);
+  ASSERT_EQ(fixed.status, Ann_place::Status::FIXED);
+  for (auto& [pin, xy] : initial.pin_locations) {
+    const std::string name = pin;
+    xy = {name.starts_with("macro:") || name.starts_with("out") || name.starts_with("load") ? 100000. : 0., 0.};
+  }
+  options.fp_place = false;
+  options.cell_halo = std::pair{0., 0.};
+  bool observed = false;
+  const auto evaluate = [&](const Result& r) {
+    Timing_feedback t;
+    t.wns = 100;
+    t.tns = 0;
+    for (const auto& [pin, xy] : r.pin_locations) {
+      t.pin(std::string(pin)).slack = 100;
+    }
+    rapidjson::Document q;
+    q.Parse(r.qor.c_str());
+    if (q.IsObject() && q.HasMember("cell_halo")) {
+      observed = true;
+      EXPECT_TRUE(q["cell_halo"]["active"].GetBool());
+      EXPECT_EQ(q["halo"]["x_um"].GetDouble(), 0);
+      EXPECT_EQ(q["macro_halo"]["x_um"].GetDouble(), .46);
+      EXPECT_EQ(macro(r), fixed);
+    }
+    return t;
+  };
+  Virtual_expansion stats;
+  const auto r = wirelength_resynthesize(initial, options, evaluate, evaluate, stats);
+  EXPECT_TRUE(observed) << r.report;
 }
 
 // The upstream cell carries a region scope that nothing needs any more. Flattening the trial again keeps its name (only

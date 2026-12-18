@@ -1061,6 +1061,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "collapse pass after the edge snap that slides macros or aligned macro columns/rows into dead pockets, notches "
      "and corners within a 2% macro-net HPWL budget); or key=value,... (metric, collapse, narrow=um|auto, pocket=, "
      "cells=, hpwl=, move_hpwl=, moves=, grid=)"},
+    {"place.channel_refine", "true", Synth_set_option::Kind::boolean,
+     "refine crowded channels at the macro handoff, adapt inherited cell halos, and retry limited GR repairs"},
     {"place.cell_halo", "", Synth_set_option::Kind::file,
      "optional final-cell clearance around fixed macros: H or X,Y microns; empty inherits place.halo; "
      "each axis must not exceed place.halo; macro placement and macro-to-macro spacing retain place.halo"},
@@ -2079,7 +2081,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with pin-window trials and joint checks, gather alternatives for placed endpoints within this setup/hold slack margin and select by a wire-RC delay proxy (0 disables)"},
     {"dr.pocket_rip", "0", Synth_set_option::Kind::integer,
      "try rerouting up to this many wires that bound a trapped pin's reachable region before moving its cell"},
-    {"dr.access_patterns", "false", Synth_set_option::Kind::boolean,
+    {"dr.access_patterns", "true", Synth_set_option::Kind::boolean,
      "reserve joint pin escapes on shared-track cells during detailed routing, in addition to reservations required by the technology"},
     {"dr.shared_pin_first", "0", Synth_set_option::Kind::integer,
      "route data nets with at least this many sinks on shared-track cells ahead of other data nets"},
@@ -2102,7 +2104,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "its gcell; the cell's own nets are ripped and routed again after the failed net, kept only when it routes and none "
      "is lost (never a foreign net, never a cell with a critical routed net); 0: off"},
     {"dr.elastic_moves", "4", Synth_set_option::Kind::file, "with dr.elastic: free sites tried per failed net, nearest first"},
-    {"dr.verify_repair", "0", Synth_set_option::Kind::file,
+    {"dr.verify_repair", "3", Synth_set_option::Kind::file,
      "with route: rounds of rerouting disconnected signal wires and signal nets with geometry violations after verification. "
      "Keep a round only when total findings drop, geometry violations do not increase and no connection is lost. 0 disables repair"},
     {"dr.via_reduce", "2", Synth_set_option::Kind::file,

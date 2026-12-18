@@ -15,6 +15,42 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
+TEST(LegroutePlan, DefReplayRetainsFixedSiteDemand) {
+  Fixture f;
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 1;
+  ram.height = 2;
+  const auto id = f.cell("ram", 2000, 1000);
+  auto& body = f.fp.components[id].place;
+  body.status = ph::Status::FIXED;
+  body.orientation = ph::Orientation::E;
+  std::swap(body.width, body.height);
+  const auto fixed = f.cell("inv", 500, 500);
+  f.fp.components[fixed].place.status = ph::Status::FIXED;
+  f.net({
+      {f.cell("inv",  100,  500), "Y"},
+      {f.cell("inv", 8000, 2500), "A"}
+  });
+  f.fp.design = "replay";
+  std::ostringstream text;
+  ph::write_def(f.fp, text);
+  auto replay = ph::read_def_text(text.str(), "replay.def");
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.macro_halo_x_dbu = 100;
+  const auto capacity = [&](ph::Floorplan& frame) {
+    gcell::Hints hints;
+    legroute_plan(f.tech, frame, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &hints);
+    return hints.site_capacity;
+  };
+  const auto original = capacity(f.fp);
+  ASSERT_FALSE(original.empty());
+  const auto before = replay.components;
+  EXPECT_EQ(capacity(replay), original);
+  EXPECT_EQ(replay.components, before);
+}
+
 TEST(LegroutePlan, ExtractionRetainsAccessTilesWithoutDetailedRouteRepair) {
   Fixture f;
   f.net({
@@ -531,6 +567,49 @@ TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
   EXPECT_EQ(after.density_full_gcells, 0u);
   EXPECT_LE(after.density_peak, 1.0 + 1e-6);
   EXPECT_TRUE(after.repairs.empty());
+}
+
+TEST(LegroutePlan, ExtendedRepairLeavesAnOverfullWindowOnlyWhenNecessary) {
+  Fixture f(200, 4);
+  for (int i = 0; i < 24; ++i) {
+    f.cell("inv", 0, 0);
+  }
+  f.net({
+      {0, "Y"},
+      {1, "A"}
+  });
+  Legroute_options opt;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
+  opt.repair_reach = 1;
+  opt.repair_moves = 1000;
+  // Each column holds four inverters. A 5-column window containing the source needs 24 slots but has 20.
+  const auto local = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_GT(local.density_full_gcells, 0u);
+  EXPECT_TRUE(local.repairs.empty());
+  opt.extend_repair = true;
+  const auto extended = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_FALSE(extended.repairs.empty());
+  EXPECT_GE(extended.repairs.front().x, 5 * extended.tile_width_dbu);
+  for (const auto& move : extended.repairs) {
+    auto& p = f.fp.components[move.component].place;
+    p.x = move.x;
+    p.y = move.y;
+  }
+  EXPECT_EQ(legroute_plan(f.tech, f.fp, f.timing, opt).density_full_gcells, 0u);
+}
+
+TEST(LegroutePlan, ClassifiesOnlyUnresolvedNetsForRepair) {
+  Legroute_plan_report report;
+  report.search_limited = 3;
+  EXPECT_FALSE(report.only_search_cutoffs());
+  report.unrouted = 1;
+  report.failures.resize(1);
+  report.failures.front().search_limited = true;
+  EXPECT_TRUE(report.only_search_cutoffs());
+  report.failures.front().topology_disconnected = true;
+  EXPECT_FALSE(report.only_search_cutoffs());
 }
 
 TEST(LegroutePlan, TreeReportKeepsEveryPinOfASingleTileNet) {

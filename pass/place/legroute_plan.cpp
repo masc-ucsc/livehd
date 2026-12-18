@@ -208,8 +208,12 @@ std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design&
     int best = -1;
     int64_t best_x = 0, best_y = 0, best_distance = INT64_MAX;
     // within reach first; a cell with no destination there (a sliver of free rows between two macro halos, whose
-    // nearest whole free gcells are past the macros) looks once more within four times the reach
-    for (int r = reach; best < 0 && r <= 4 * reach; r *= 4) {
+    // nearest whole free gcells are past the macros) tries 4x, then optionally 8x in a tight channel.
+    for (int scale : {1, 4, 8}) {
+      if (best >= 0 || (scale == 8 && !d.opt.extend_repair)) {
+        break;
+      }
+      const int r = int(std::min<int64_t>(std::max(g.rows, g.cols), int64_t(scale) * reach));
       for (int y = std::max(0, row - r); y <= std::min(g.rows - 1, row + r); ++y) {
         for (int x = std::max(0, col - r); x <= std::min(g.cols - 1, col + r); ++x) {
           const int t = g.tile(x, y);
@@ -767,7 +771,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       state.overlap = overlap_sites;
       out.repairs = repair_full_gcells(d, g, std::move(state), options.repair_moves, int(std::max(1u, options.repair_reach)), &out.repair_left);
       std::fprintf(stderr,
-                   "legroute plan: local repair proposes %zu cell moves (within %u gcells) for %zu gcells over a real pin "
+                   "legroute plan: local repair proposes %zu cell moves (base reach %u gcells) for %zu gcells over a real pin "
                    "capacity and %zu over a real density; %zu gcells left over by its own count\n",
                    out.repairs.size(), std::max(1u, options.repair_reach), out.pin_full_gcells, out.density_full_gcells, out.repair_left);
     }
