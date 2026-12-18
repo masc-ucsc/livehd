@@ -33,6 +33,7 @@ struct Shape {
   uint64_t bits = 0, size = 0, wensize = 1;
   std::vector<bool> read_sync;  // per read port, in port order
   int writes = 0;
+  bool gateable_clock = true;
   std::string refuse;  // why the memory has no macro realization
 };
 
@@ -62,7 +63,13 @@ Shape shape_of(const hhds::Node_class& memory) {
           s.refuse = "forwarding between ports";
         }
         break;
-      case 10: rdport[pid / Ntype::Memory_port_stride] = static_cast<int>(cst().value_or(1)); break;
+      case 6 : s.gateable_clock &= cst() == 1; break;
+      case 10: {
+        const auto kind = cst();
+        s.gateable_clock &= kind == Ntype::Memory_rdport_write || kind == Ntype::Memory_rdport_async || kind == Ntype::Memory_rdport_sync;
+        rdport[pid / Ntype::Memory_port_stride] = static_cast<int>(kind.value_or(Ntype::Memory_rdport_async));
+        break;
+      }
       case 11:
         if (!cst() || *cst() != 0) {
           s.refuse = "power-on contents";
@@ -453,7 +460,18 @@ Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& inpu
     const auto g = geometry_of(tech, shape.bits, shape.size, rd + shape.writes, in_bits, out_bits, clocks);
     result.liberties.emplace_back(name, liberty_of(name, pins, shape, g, tech, sync_out));
     result.lef += lef_of(name, pins, g, tech);
-    result.macros.push_back({name, shape.bits, shape.size, rd, shape.writes, g.w, g.h});
+    auto& macro = result.macros.emplace_back(Sram_macro{name, shape.bits, shape.size, rd, shape.writes, g.w, g.h, {}});
+    // Capture port timing before deleting the body. Async reads remain live with the clock stopped.
+    if (shape.gateable_clock) {
+      for (int w = 0; w < shape.writes; ++w) {
+        macro.clock_enables.push_back(std::format("wr_enable_{}", w));
+      }
+      for (int r = 0; r < rd; ++r) {
+        if (shape.read_sync[r]) {
+          macro.clock_enables.push_back(std::format("rd_enable_{}", r));
+        }
+      }
+    }
 
     // the module becomes the macro: no body, the same pins; a synchronous read is a registered boundary
     auto* lib = io->get_library();

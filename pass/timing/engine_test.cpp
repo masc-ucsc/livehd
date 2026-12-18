@@ -66,6 +66,38 @@ fast::Constraints single_clock(double period) {
 }
 }  // namespace
 
+TEST(FastEngine, ReorderedBroadcastRemovalAndRollback) {
+  Bench b;
+  auto& nl = *b.netlist;
+  const auto driver = b.port_pin(nl.add_input_port("in"));
+  for (unsigned i = 0; i < 160; ++i) {
+    nl.connect(driver, b.port_pin(nl.add_output_port("out" + std::to_string(i))));
+  }
+  nl.finalize();
+  const auto net = nl.net_of(driver);
+  const auto mark = nl.edit_mark();
+  const std::vector<uint32_t> original(nl.sinks_of(net).begin(), nl.sinks_of(net).end());
+  for (bool reverse : {false, true}) {
+    auto sinks = original;
+    sinks.erase(sinks.begin() + 23, sinks.begin() + 47);
+    if (reverse) {
+      std::ranges::reverse(sinks);
+    }
+    std::vector<uint32_t> removed;
+    EXPECT_EQ(nl.set_net_sinks(driver, sinks, nullptr, &removed), net);
+    EXPECT_EQ(removed, std::vector<uint32_t>(original.begin() + 23, original.begin() + 47));
+    for (auto pin : removed) {
+      EXPECT_EQ(nl.net_of(pin), fast::no_index);
+    }
+    EXPECT_TRUE(std::ranges::equal(nl.sinks_of(net), sinks));
+    nl.edit_rollback(mark);
+    EXPECT_TRUE(std::ranges::equal(nl.sinks_of(net), original));
+    for (auto pin : original) {
+      EXPECT_EQ(nl.net_of(pin), net);
+    }
+  }
+}
+
 TEST(FastEngine, UntimedDepthPrioritizesTheLongestChain) {
   fast::Depth_score base;
   base.endpoints["first.D"].depth[0] = 30;

@@ -74,6 +74,31 @@ run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib",
 lec = json.loads(report.read_text())["lec"]
 assert lec["verdict"] == "proven-full" and not lec["bounded"], lec
 
+# The extra round sees the finished netlist and shares the timer call ceiling.
+assert "cell_choices" not in search
+# A budget that the index alone uses up searches nothing and says so.
+run(*args, "--set", "synth.backsynth.cell_work=1000", "--set", "synth.backsynth.replay=off",
+    "--result-json", root / "starved.json")
+starved = json.loads((root / "starved.json").read_text())["qor"]["bsyn"]["cell_choices"]
+assert starved["exhausted"] and not starved["windows"] and not starved["commits"], starved
+assert starved["stop"] == "work" and not starved["paths"], starved
+run(*args, "--set", "synth.backsynth.cell_work=1000000", "--set", "synth.backsynth.replay=off",
+    "--result-json", root / "choices.json")
+extra = json.loads((root / "choices.json").read_text())["qor"]["bsyn"]
+choices = extra["cell_choices"]
+assert 0 < choices["work"] <= 1000000 and choices["calls"] + extra["calls"] <= 80, extra
+assert not choices["exhausted"], choices
+# The rounds end when no traced path gains, with credits to spare. Every path was selected as a whole.
+assert choices["stop"] == "converged" and choices["rounds"] >= 1 and choices["paths"] > 0, choices
+assert not choices["interrupted"] and choices["candidates"] > 0, choices
+assert choices["delay_after_ps"] <= choices["delay_before_ps"], choices
+assert choices["selected"]["cell_area"] <= choices["seed"]["cell_area"] + 1e-6, choices
+for key in ("wns_ps", "tns_ps"):
+    assert choices["selected"][key] >= choices["seed"][key], choices
+run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
+    "--top", "alu", "--set", "formal.effort=proof", "--workdir", root / "choices-proof", "--result-json", report)
+assert json.loads(report.read_text())["lec"]["verdict"] == "proven-full"
+
 
 # Direct seeds build the arithmetic before the window search. Switch carry
 # networks in the same workdir to catch both dropped flags and stale reuse.

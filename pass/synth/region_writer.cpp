@@ -415,6 +415,17 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // wired in pass 2c once their driving cones resolve. Const inputs are wired now.
   struct Bbox_recon {
     hhds::Node_class node;
+    // An earlier region can have mapped a Liberty cell that this region instantiates explicitly.
+    // Its named ports may have different IDs (e.g. an ICG's unused test pin leaves a gap).
+    std::vector<std::pair<int, int>> input_ids;
+    hhds::Pin_class sink(int pid) {
+      for (auto [src, dst] : input_ids) {
+        if (src == pid) {
+          return node.create_sink_pin(dst);
+        }
+      }
+      return node.create_sink_pin(pid);
+    }
     std::vector<hhds::Pin_class> out_pin;               // [out idx] -> reconstructed full-width driver
     std::vector<std::vector<hhds::Pin_class>> out_bit;  // [out idx][bit] -> body driver
     std::vector<std::vector<hhds::Pin_class>> in_bit;   // [in idx][bit] -> body driver (filled pass 3)
@@ -597,12 +608,25 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       continue;
     }
     auto nn = gu::create_typed_node(*body, bb.op);
+    std::map<int, int> output_ids;
     if (bb.op == Ntype_op::Sub) {
       if (auto child = bb.node.get_subnode_io()) {
         // A def with a body was partitioned children-first; a body-less black
         // box (e.g. a liberty cell when re-mapping an already-mapped netlist)
         // is cloned as an IO-only decl so the instance stays opaque.
         if (auto out_child = livehd::partition::resolve_or_clone_subdef(outlib_, bb.node)) {
+          if (!child->has_graph() && child != out_child) {
+            for (const auto& p : child->get_input_pin_decls()) {
+              if (out_child->has_input(p.name) && out_child->get_input_port_id(p.name) != p.port_id) {
+                br.input_ids.emplace_back(p.port_id, out_child->get_input_port_id(p.name));
+              }
+            }
+            for (const auto& p : child->get_output_pin_decls()) {
+              if (out_child->has_output(p.name) && out_child->get_output_port_id(p.name) != p.port_id) {
+                output_ids.emplace(p.port_id, out_child->get_output_port_id(p.name));
+              }
+            }
+          }
           if (auto loop = bb.node.subnode_loop()) {
             nn.set_subnode(out_child, *loop);
           } else {
@@ -636,7 +660,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     br.out_bit.resize(bb.outs.size());
     for (size_t oi = 0; oi < bb.outs.size(); ++oi) {
       const auto& o = bb.outs[oi];
-      auto dp = nn.create_driver_pin(o.port_id);
+      auto id = output_ids.find(o.port_id);
+      auto dp = nn.create_driver_pin(id == output_ids.end() ? o.port_id : id->second);
       gu::set_bits(dp, o.bits);
       if (o.sign) {
         gu::set_sign(dp);
@@ -677,8 +702,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     if (bb.op == Ntype_op::Sub) {
       if (auto sio = nn.get_subnode_io()) {
         absl::flat_hash_set<int> made;
-        for (const auto& o : bb.outs) {
-          made.insert(o.port_id);
+        for (const auto& pin : br.out_pin) {
+          made.insert(pin.get_port_id());
         }
         for (const auto& d : sio->get_output_pin_decls()) {
           if (!made.insert(static_cast<int>(d.port_id)).second) {
@@ -698,13 +723,13 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       }
     }
     for (const auto& [pid, cdrv] : bb.const_ins) {
-      gu::create_const(*body, gu::const_of(cdrv)).connect_sink(nn.create_sink_pin(pid));
+      gu::create_const(*body, gu::const_of(cdrv)).connect_sink(br.sink(pid));
     }
     // flop boundary: control pins straight from a region input reconnect to the
     // body input pin directly (the clock/reset never enters the AIG).
     for (const auto& [pid, src_drv] : bb.native_ins) {
       if (auto it = region_in_name.find(src_drv); it != region_in_name.end()) {
-        body->get_input_pin(it->second).connect_sink(nn.create_sink_pin(pid));
+        body->get_input_pin(it->second).connect_sink(br.sink(pid));
       }
     }
     br.in_bit.resize(bb.ins.size());
@@ -730,7 +755,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         if (bboxes[bi].latch.map) {
           latch_d_bus(bbox_recon[bi], it->second);  // a latch cell's D from another native boundary
         } else {
-          it->second.connect_sink(bbox_recon[bi].node.create_sink_pin(pid));
+          it->second.connect_sink(bbox_recon[bi].sink(pid));
         }
       }
     }
@@ -748,7 +773,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       auto fitted = fit.create_driver_pin(0);
       gu::set_bits(fitted, bits);
       sign ? gu::set_sign(fitted) : gu::set_unsign(fitted);
-      fitted.connect_sink(bbox_recon[bi].node.create_sink_pin(pid));
+      fitted.connect_sink(bbox_recon[bi].sink(pid));
     }
   }
   for (size_t po = 0; po < rb.outputs.size(); ++po) {
@@ -2031,7 +2056,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     }
     for (size_t ii = 0; ii < bb.ins.size(); ++ii) {
       int w = bb.ins[ii].bits;
-      auto sink = br.node.create_sink_pin(bb.ins[ii].port_id);
+      auto sink = br.sink(bb.ins[ii].port_id);
       auto& dbit = br.in_bit[ii];
       const Bbox_input_key cache_key{bb.ins[ii].drv, w, bb.ins[ii].sign};
       if (auto it = reassembled_bbox_input.find(cache_key); it != reassembled_bbox_input.end()) {

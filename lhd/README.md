@@ -33,9 +33,23 @@ an SRAM. Data signals with more than 32 destination edges are high fanout, and
 those with more than 128 are very high fanout. Clock and reset nets are
 excluded.
 
+The `missing-clock-gate` check flags registers **wider than**
+`synth.clock.gate_min_bits` (default 4) with neither a write condition that
+inference can move onto the clock nor a clock gate with a nonconstant
+required or optional enable. It follows clock connections across module
+ports and reports each register once per definition. A Liberty clock gate
+instantiated by name counts through the pins `synth.liberty` declares for it.
+A tied-high enable alone provides no gating. The finding gives the register name, width,
+threshold and reason, including `unsupported-edge` when automatic gating
+cannot use the register's clock edge. This checks the compiled graph before
+mapping. It does not predict whether a gate meets timing or how often it closes.
+The mapper can still group narrower registers sharing an enable once their
+combined width reaches the threshold.
+
 Each check has a `synth.lint.<check>.enable` switch (default `true`) and its
-thresholds are `synth.lint.<check>.<knob>` options, accepted by both
-`lhd compile` and `lhd synth`. The checks are `combloop`, `fanout`
+own thresholds are `synth.lint.<check>.<knob>` options, accepted by both
+`lhd compile` and `lhd synth`. The checks are `clock_gate` (uses the shared
+threshold above), `combloop`, `fanout`
 (`edges`, `very_high_edges`), `multiport` (`ports`, `heavy_ports`, `bits`),
 `memsize` (`entries`, `wide_bits`, `wide_entries`) and `memreset`
 (`bits`, `width`, `max_ports`). `lhd list options synth.lint` lists them
@@ -60,6 +74,11 @@ Use `lhd synth clock-fallback` for a self-contained Pyrope, Verilog or SystemVer
 top with a single rising-edge clock and one or more register banks. The command runs the BSYN mapper
 and PCRS clock construction through detailed routing. By default it
 places each candidate independently. Ordinary `lhd synth` has no extra search.
+
+The default minimum is 4 register bits sharing an enable. To compare
+clock controls under fixed fanout limits, pass `synth.fanout.max`,
+`synth.fanout.reset_max` and `synth.fanout.clock_max` with `--set`.
+The search uses the same limits for every candidate.
 
 ```sh
 lhd synth clock-fallback bank.prp --top top --workdir W \

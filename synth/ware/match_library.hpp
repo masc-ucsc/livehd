@@ -34,6 +34,7 @@ struct Gate {
   double area = 0;
   uint64_t truth = 0;  // over its pins, in pin order
   uint8_t pins = 0;
+  std::optional<double> max_fanout;  // Liberty output limit, including default_max_fanout
   // Pin-to-output delay at the library reference point (ps), or 1 per pin when the library has no tables.
   std::array<float, kMaxGatePins> delay{};
   std::array<float, kMaxGatePins> cap{};  // input capacitance, fF

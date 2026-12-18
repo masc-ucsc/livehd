@@ -153,13 +153,43 @@ lost-hold counterexample.
    Without an ICG it disables inference because gated flops would stay native and uncounted.
    `synth.clock.gate_min_bits` defaults to 4 bits across the group, so two 2-bit registers can share a gate.
    `synth.clock.gate_depth` defaults to 1. The minimum is a size threshold. Check timing and area on the mapped design.
-   The algorithm in `graph/clock_gate.hpp` groups registers on one clock whose enables share a conjunct.
+   Within each clock and synchronous reset domain, single-level inference first groups registers with the same complete
+   write condition. Smaller groups can join a gate for one of their terms or share a common factor with each other.
+   With multiple levels, inference starts with the term covering the most bits and repeats inside each group.
    The mappers implement the shared `Clock_cell` as `clk & latch(en)` and map it onto the Liberty ICG.
    Each register keeps any remaining enable terms on the data path. A register with a synchronous reset sits behind
-   `common | reset`, because the reset wins over the enable. The user's own Clock_cells in a row collapse: a gate whose enable the gates
+   `common | reset`, because the reset wins over the enable. Inference ignores the inactive reset term even through
+   one-bit width adapters, so a reset qualifier cannot make that gate permanently open.
+   USYN's domino profile keeps the enable on the register for synchronous resets. Folding that gate back
+   to a root-clock enable would let the reset take effect while the original clock was stopped.
+   ABC and USYN repeat inference on the new flop banks created by memory lowering, before partitioning.
+   This step leaves native memories and directly generated implementations alone. It skips trials with
+   `synth.clock.data_input` because the lowered module ports no longer identify the selected top input.
+   Use `-d clock-gated-memory` for the additional inferred gates and register bits.
+
+   **Generated SRAM clocks.** After mapping, `lhd synth` also tries an ICG at each eligible generated SRAM,
+   including register files. Its request is the OR of all write-mask lanes and all synchronous read enables.
+   Each port retains its own enable. Asynchronous reads remain live even while the array clock is stopped.
+   A missing or asserted constant enable on a clocked port requires every edge. An unchanged read address
+   alone cannot justify suppressing a synchronous read after a write to that row.
+
+   The trial uses the fast timer with the design SDC, generated macro Liberty and pre-placement wire estimate.
+   It considers arrays with negative setup slack when their slack is better than the design's worst slack.
+   A path through an array that ties for worst slack rules it out. The trial times the mapped gates and their
+   enable logic again, rolling back edits that make the array or ICG critical, worsen setup WNS or TNS,
+   introduce or deepen a setup violation at any endpoint, fail an ICG hold check or exceed the data fanout cap.
+   When the timer identifies an offending bank, the trial removes its gate and rechecks the remaining banks together.
+   A shared definition must pass in all its occurrences. Placement and routing still need their own timing checks.
+   The trial skips existing gated clocks, mixed or falling edges, protected clock trials and runs without
+   constrained fast timing. `synth.clock.gate=false` disables it. `synth.clock.gate_min_bits` counts storage bits.
+   Use `-d sram-clock` for each instance's slack and the trial's WNS and TNS. When a trial runs, `qor.sram_clock` records the number of
+   candidate and gated instances and the added cell area. The STA area includes the accepted gates.
+
+   The user's own Clock_cells in a row collapse: a gate whose enable the gates
    above already check is that gate, and one with something new becomes a single gate from the root clock (pass.lec proves the single
-   level and not a cascade of inline gates). `lhd_clock_gate_test.sh` proves the mapped netlists; picorv32: 15 gates over 77 registers,
-   -3% area after ABC. The simulator runs the same inference on its private copy of each module (default on, `LHD_SIM_NOCLOCKGATE=1` opts out; `LHD_SIM_CLOCKGATE_MIN_BITS`/`_MIN_CONE`, both 16, tune it): `min_cone` withholds a gate whose registers' exclusive next-state cone is smaller, since a register fed from a port has nothing to skip. Work that feeds only flops of one plain `Clock_cell` is owned by it (`Color_plan::Version_site::gate_owner`; the cell's version is ordered first and coarsening never mixes owners), so the color scheduler wraps such a color in `if (<cell activation slot>)` and keeps its dirty bit while the gate is closed.
+   level and not a cascade of inline gates). `lhd_clock_gate_test.sh` checks the mapped gate controls and proves
+   the mapped register and memory fixtures against their sources.
+   The simulator runs inference on its private copy of each module (default on, `LHD_SIM_NOCLOCKGATE=1` opts out; `LHD_SIM_CLOCKGATE_MIN_BITS`/`_MIN_CONE`, both 16, tune it): `min_cone` withholds a gate whose registers' exclusive next-state cone is smaller, since a register fed from a port has nothing to skip. Work that feeds only flops of one plain `Clock_cell` is owned by it (`Color_plan::Version_site::gate_owner`; the cell's version is ordered first and coarsening never mixes owners), so the color scheduler wraps such a color in `if (<cell activation slot>)` and keeps its dirty bit while the gate is closed.
 
    Use `--set synth.clock.data_input=valid_in` to keep a late scalar input on the
    data path during shared enable inference. For `advance and valid_in` the gate

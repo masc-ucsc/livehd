@@ -10,12 +10,13 @@
 namespace livehd::bsyn {
 
 enum class Replay { off, only, recover, resume, adaptive };
-enum class Mode { sharing, split, upstream };
+enum class Mode { sharing, split, upstream, cells };
 struct Cover_selection;
 struct Options {
   Mode mode = Mode::sharing;
   unsigned calls = 80, rounds = 4, max_fanout = 0;
   uint64_t work = 4000000;
+  uint64_t cell_work = 0;
   tmap::Design_fanout_options fanout;
   double quadratic = 0.4, max_area = 0;
   double respace = 0.01;  // area change, as a fraction, below which the wires keep their length
@@ -52,6 +53,10 @@ struct Stats {
   unsigned priced_out = 0;  // splits dropped: their expected gain is below the price of their area
   float area_price = 0;     // ps of worst slack for the design's whole area, from one spacing control
   unsigned tied = 0;  // commits that repeated a plan on a tied root in the same transaction
+  // The cell round: traced paths selected as a whole, the plans they offered, the selections the work cut short,
+  // the stages that merged near ties, and the sized forms compared.
+  unsigned paths = 0, path_plans = 0, path_interrupted = 0, path_thinned = 0, cell_rounds = 0;
+  uint64_t path_candidates = 0;
   struct Boundary_stats {
     unsigned edges = 0, ineligible = 0, limited = 0, repeated = 0, nested = 0, packed = 0, ports = 0, wiring = 0;
     double search_wire_delta_ff = 0;

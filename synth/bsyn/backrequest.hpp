@@ -1,5 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <limits>
+#include <map>
+
 #include "backwire.hpp"
 #include "match_library.hpp"
 #include "paired_cells.hpp"
@@ -41,6 +44,18 @@ struct Plan {
 };
 std::vector<Plan> solve(const Request& request, const tmap::Match_library& cells, usyn::Budget& work, size_t limit);
 bool verify(const Request& request, const tmap::Match_library& cells, const Plan& plan);
+// Positive-phase bindings on up to three leaves. The two cells may share leaves. The index names the forms and
+// ranks none of them: what a form is worth depends on the strengths and on its neighbours (backpath.hpp).
+class Cell_choices {
+  const tmap::Match_library& lib;
+  std::map<uint64_t, std::vector<std::vector<Step>>> bindings;
+
+public:
+  Cell_choices(const tmap::Match_library& cells, usyn::Budget& work);
+  // Every binding of a function, at the smallest strength of its cells. An input below 3 is a leaf, 3 the first step.
+  std::span<const std::vector<Step>> forms(uint64_t truth) const;
+};
+
 struct Pair_binding {
   std::vector<unsigned> inputs;
   unsigned first;

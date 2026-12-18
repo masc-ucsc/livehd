@@ -1,0 +1,140 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backpath.hpp"
+
+#include "gtest/gtest.h"
+#include "test_library.hpp"
+
+namespace livehd::bsyn {
+namespace {
+uint32_t named(const tmap::Match_library& lib, std::string_view name) {
+  for (uint32_t id = 0; id < lib.size(); ++id) {
+    if (lib.gate(id).name == name) {
+      return id;
+    }
+  }
+  throw std::runtime_error("no test cell");
+}
+
+// A strong inverter in front of a weak one that drives 40 fF. Swapping the two strengths keeps the area and is 105 ps
+// faster, yet each half alone is refused: the first slows its stage, the second grows the path.
+TEST(Backpath, StrengthMovesAlongThePathAtEqualArea) {
+  const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
+  const auto x1 = named(lib, "INVx1"), x2 = named(lib, "INVx2"), x4 = named(lib, "INVx4");
+  std::vector<Path_window> windows(2);
+  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.arrival = 0, .slew = 5, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
+  windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
+  usyn::Budget work{1000};
+  const auto found = select_path(windows, lib, work);
+  ASSERT_TRUE(found.complete);
+  EXPECT_NEAR(found.arrival, 10 + 4 * 0.25f + 10 + 4 * 40, 0.01);  // x4 at 1 fF, x1 at 40 fF
+  ASSERT_FALSE(found.plans.empty());
+  const auto& best = found.plans.front();
+  EXPECT_LE(best.area, 1e-9);
+  // x2 then x4 uses one unit more than x4 then x1. With the area held, x1 then x4 is the fastest.
+  ASSERT_EQ(best.choices.size(), 2u);
+  EXPECT_EQ(best.choices[0].steps.front().gate, x1);
+  EXPECT_EQ(best.choices[1].steps.front().gate, x4);
+  EXPECT_NEAR(best.arrival, 10 + 4 * 4 + 10 + 1 * 40, 0.01);
+  for (const auto& plan : found.plans) {
+    EXPECT_LE(plan.area, 1e-9);
+    EXPECT_LE(plan.arrival, found.arrival + 1e-3);
+  }
+  // The smallest plan that is no slower than the present cells gives area back.
+  EXPECT_LT(found.plans.back().area, -1e-9);
+  static_cast<void>(x2);
+}
+
+TEST(Backpath, ReportsAnInterruptedSelectionWithoutAPartialPlan) {
+  const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
+  const auto x1 = named(lib, "INVx1"), x4 = named(lib, "INVx4");
+  std::vector<Path_window> windows(2);
+  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = 5, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
+  windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
+  usyn::Budget work{1};  // one credit a window
+  const auto found = select_path(windows, lib, work);
+  EXPECT_FALSE(found.complete);
+  EXPECT_TRUE(found.plans.empty());
+}
+
+// The second stage is a NAND2 whose late input sits on the slow pin. A swap of its pins alone is the whole gain.
+TEST(Backpath, FormsCompeteWithThePresentCell) {
+  const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
+  const auto inv = named(lib, "INVx1"), nand = named(lib, "NAND2x1");
+  usyn::Budget index{1000000};
+  const Cell_choices choices(lib, index);
+  const auto forms = choices.forms(~(tmap::kVar[0] & tmap::kVar[1]));
+  ASSERT_FALSE(forms.empty());
+  std::vector<Path_window> windows(2);
+  windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{inv, {0}}}, .retired = 1, .load = 1};
+  // Leaf 0 is early and off the path. Leaf 1 comes from the inverter and reads pin B, 20 ps slower than pin A.
+  windows[1] = {
+      .first = 1,
+      .last = 1,
+      .from = 1,
+      .leaves = {{.arrival = -100, .slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}},
+      .forms = forms,
+      .kept = {{nand, {0, 1}}},
+      .retired = 2,
+      .load = 1
+  };
+  usyn::Budget work{100000};
+  const auto found = select_path(windows, lib, work);
+  ASSERT_TRUE(found.complete);
+  ASSERT_FALSE(found.plans.empty());
+  const auto& best = found.plans.front();
+  EXPECT_NEAR(found.arrival - best.arrival, 20, 0.01);
+  ASSERT_EQ(best.choices.size(), 1u);
+  EXPECT_EQ(best.choices.front().window, 1u);
+  EXPECT_EQ(best.choices.front().steps, (std::vector<Step>{
+                                            {nand, {1, 0}}
+  }));
+}
+
+// A NOR2 in front of an AOI21 on the same two operands competes with the library XOR. Which one wins is a matter
+// of the load: nothing ranks the forms before it is known.
+TEST(Backpath, OverlappingCellsCompeteWithNativeXorAtActualLoad) {
+  auto text = tmap::test::sized_library();
+  using tmap::test::timed_cell;
+  text.insert(text.rfind('}'), timed_cell("NOR2", 1, 1, {"A", "B"}, {4, 4}, 1, "!(A|B)")
+                                   + timed_cell("AOI21", 1, 1, {"A", "B", "C"}, {5, 5, 5}, 1, "!((A&B)|C)")
+                                   + timed_cell("XOR2", 2, 1, {"A", "B"}, {5, 5}, 4, "A^B"));
+  const auto lib = tmap::test::timed_library_of(text);
+  const auto native = named(lib, "XOR2");
+  usyn::Budget index{1000000};
+  const Cell_choices choices(lib, index);
+  const auto forms = choices.forms(tmap::kVar[0] ^ tmap::kVar[1]);
+  ASSERT_FALSE(forms.empty());
+  for (const float load : {1.f, 10.f}) {
+    SCOPED_TRACE(load);
+    std::vector<Path_window> windows(1);
+    windows[0] = {
+        .first = 0,
+        .last = 0,
+        .from = -1,
+        .leaves = {{.slew = 1, .load = 1, .own = 1}, {.slew = 1, .load = 1, .own = 1}},
+        .forms = forms,
+        .kept = {{native, {0, 1}}},
+        .retired = 2,
+        .load = load
+    };
+    usyn::Budget work{1000};
+    const auto found = select_path(windows, lib, work);
+    ASSERT_TRUE(found.complete);
+    if (load < 5) {
+      EXPECT_NEAR(found.arrival, 9, 0.01);
+      EXPECT_TRUE(found.plans.empty());  // 5 + 4 * 1 against 4 + 1 + 5 + 1
+      continue;
+    }
+    ASSERT_FALSE(found.plans.empty());
+    const auto& best = found.plans.front();
+    ASSERT_EQ(best.choices.size(), 1u);
+    ASSERT_EQ(best.choices.front().steps.size(), 2u);
+    EXPECT_EQ(lib.gate(best.choices.front().steps.front().gate).name, "NOR2");
+    EXPECT_EQ(lib.gate(best.choices.front().steps.back().gate).name, "AOI21");
+    EXPECT_NEAR(best.arrival, 20, 0.01);
+    EXPECT_NEAR(found.arrival, 45, 0.01);
+    EXPECT_LE(best.area, 1e-9);
+  }
+}
+}  // namespace
+}  // namespace livehd::bsyn

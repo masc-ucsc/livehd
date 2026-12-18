@@ -940,6 +940,18 @@ private:
   void push_forward(uint32_t pin);
   void push_backward(uint32_t pin);
   void refresh_endpoint(size_t endpoint);
+  // Sums and minima of endpoint_slack_ by block. A trial moves a few
+  // endpoints, and the design totals that judge it read the others from
+  // here. Each block is totalled alone and in endpoint order, so a total
+  // does not depend on the edits that came before it.
+  static constexpr size_t slack_block = 64;
+  std::vector<double> slack_sum_;
+  std::vector<float> slack_min_;
+  std::vector<uint32_t> slack_stale_;  // blocks to total again
+  std::vector<uint8_t> slack_is_stale_;
+  bool slack_all_stale_ = true;
+  void stale_slack(size_t endpoint);
+  void total_slack();
   void touch_endpoint(uint32_t pin);
   [[nodiscard]] size_t endpoint_of(uint32_t pin) const;
   template <class T> void store(std::vector<T> &v, size_t i, T value);

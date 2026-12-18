@@ -941,6 +941,7 @@ void Engine::prepare() {
                                }),
                    endpoints_.end());
   endpoint_slack_.assign(endpoints_.size(), inf);
+  slack_all_stale_ = true;
   endpoint_path_slack_.assign(endpoints_.size(), inf);
   endpoint_path_transition_.assign(endpoints_.size(), 0);
   endpoint_path_group_.assign(endpoints_.size(), 0);
@@ -2969,6 +2970,7 @@ void Engine::measure_endpoints() {
   const size_t C = corners_,
                clocks = std::max<size_t>(1, constraints_.clocks.size());
   std::fill(clock_wns_.begin(), clock_wns_.end(), inf);
+  slack_all_stale_ = true;
   std::vector<float> corner_wns(C, inf), corner_tns(C, 0.f),
       clock_tns(clocks, 0.f), clock_wns(clocks, inf);
   std::vector<size_t> clock_endpoints(clocks, 0);
@@ -4298,6 +4300,50 @@ void Engine::refresh_endpoint(size_t e) {
     }
   }
   store(endpoint_slack_, e, worst);
+  stale_slack(e);
+}
+
+void Engine::stale_slack(size_t e) {
+  const size_t block = e / slack_block;
+  if (slack_all_stale_ || block >= slack_is_stale_.size()) {
+    slack_all_stale_ = true;
+  } else if (!slack_is_stale_[block]) {
+    slack_is_stale_[block] = 1;
+    slack_stale_.push_back(static_cast<uint32_t>(block));
+  }
+}
+
+void Engine::total_slack() {
+  const size_t blocks = (endpoint_slack_.size() + slack_block - 1) / slack_block;
+  const auto total = [&](size_t block) {
+    double sum = 0;
+    float worst = inf;
+    const size_t end = std::min(endpoint_slack_.size(), (block + 1) * slack_block);
+    for (size_t e = block * slack_block; e < end; ++e) {
+      const float s = endpoint_slack_[e];
+      worst = std::min(worst, s);
+      if (s < 0) {
+        sum += s;
+      }
+    }
+    slack_sum_[block] = sum;
+    slack_min_[block] = worst;
+  };
+  if (slack_all_stale_ || slack_sum_.size() != blocks) {
+    slack_sum_.assign(blocks, 0);
+    slack_min_.assign(blocks, inf);
+    slack_is_stale_.assign(blocks, 0);
+    for (size_t block = 0; block < blocks; ++block) {
+      total(block);
+    }
+    slack_all_stale_ = false;
+  } else {
+    for (const auto block : slack_stale_) {
+      total(block);
+      slack_is_stale_[block] = 0;
+    }
+  }
+  slack_stale_.clear();
 }
 
 void Engine::settle() { propagate(true); }
@@ -4589,6 +4635,7 @@ void Engine::rollback(size_t to) {
       break;
     case Undo_kind::endpoint_slack:
       endpoint_slack_[u.index] = bits_to_float(u.old_bits);
+      stale_slack(u.index);
       break;
     case Undo_kind::early_load:
       early_load_[u.index] = bits_to_float(u.old_bits);
@@ -4672,9 +4719,21 @@ void Engine::resize_cell(uint32_t cell, uint32_t type) {
   }
   netlist_.retype(cell, type); // throws, unchanged, for another interface
   const auto rows = cell < case_rows_.size() ? case_rows_[cell] : ~uint64_t{0};
-  const bool cases = rows != ~uint64_t{0} ||
-                     !types_.type(old).constant_outputs.empty() ||
-                     !types_.type(type).constant_outputs.empty();
+  // Another strength of the same function fixes the same pins: the case
+  // values of the design stand, and a sizing trial pays for no rebuild.
+  const auto same_logic = [&] {
+    const auto &a = types_.type(old), &b = types_.type(type);
+    if (a.pin_count != b.pin_count || a.logic_inputs != b.logic_inputs || a.constant_outputs != b.constant_outputs) {
+      return false;
+    }
+    for (uint32_t local = 0; local < a.pin_count; ++local) {
+      if (types_.pin(old, local).function != types_.pin(type, local).function) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const bool cases = (rows != ~uint64_t{0} || !types_.type(old).constant_outputs.empty() || !types_.type(type).constant_outputs.empty()) && !same_logic();
   cases_dirty_ = cases_dirty_ || cases;
   journal_.push_back(
       {Undo_kind::cell_type, static_cast<uint8_t>(cases), old, cell});
@@ -4743,8 +4802,9 @@ void Engine::set_net_wire(uint32_t net, std::span<const float> cap_ff,
 
 float Engine::wns() {
   settle_slack();
+  total_slack();
   float worst = inf;
-  for (const auto s : endpoint_slack_) {
+  for (const auto s : slack_min_) {
     worst = std::min(worst, s);
   }
   return worst;
@@ -4752,13 +4812,12 @@ float Engine::wns() {
 
 float Engine::tns() {
   settle_slack();
+  total_slack();
   // Double accumulation keeps the float result independent of endpoint
   // order: two bindings of the same netlist must report the same TNS.
   double sum = 0;
-  for (const auto s : endpoint_slack_) {
-    if (s < 0) {
-      sum += s;
-    }
+  for (const auto s : slack_sum_) {
+    sum += s;
   }
   return static_cast<float>(sum);
 }
@@ -5110,15 +5169,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
     }
   }
   const size_t nets_before = netlist_.nets();
-  std::vector<uint32_t>
-      removed; // the pins that are on the net now and are not listed
-  if (const auto old_net = netlist_.net_of(driver); old_net != no_index) {
-    for (const auto sink : netlist_.sinks_of(old_net)) {
-      if (std::find(sinks.begin(), sinks.end(), sink) == sinks.end()) {
-        removed.push_back(sink);
-      }
-    }
-  }
+  std::vector<uint32_t> removed;
   cases_dirty_ = fixed(driver) || std::ranges::any_of(sinks, [&](uint32_t p) {
                    return fixed(p);
                  });
@@ -5126,7 +5177,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
                       static_cast<uint8_t>(cases_dirty_), 0,
                       netlist_.edit_mark()});
   std::vector<uint32_t> touched;
-  const auto net = netlist_.set_net_sinks(driver, sinks, &touched);
+  const auto net = netlist_.set_net_sinks(driver, sinks, &touched, &removed);
   if (netlist_.nets() != nets_before) {
     journal_.push_back({Undo_kind::grow_nets, 0, 0, nets_before});
     load_.resize(netlist_.nets() * C, 0.f);

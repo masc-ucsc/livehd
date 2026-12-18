@@ -992,6 +992,16 @@ one *virtual node* instead of keeping wide trees whole
   timed trial. New cells are legalized by the single-cell ECO and the result is
   re-timed; `virtual_buffers/report.json` records roots, expanded nets, buffers,
   and the displacement figures below.
+- **Sizing at global-route realization.** With placement sizing enabled,
+  the real split nets supply the load for each new stage and its driver.
+  A leaf can be bypassed together with a change in parent drive strength
+  when the combined fanout fits the driving region and the Liberty cell.
+  A stage that needs to stay can take a stronger master. The trial refreshes
+  pin locations and RC on changed nets and checks timing, electrical limits,
+  growth and route capacity before replacing the original plan. The recipe
+  records accepted changes under `global_router.realize_buffers.resized`
+  and `bypassed`. A plan that already packed shared forks keeps its measured
+  topology.
 - **Shared forks.** With `synth.tmap_pairs=true`, two same-source branches on one tile can
   share a two-output buffer. The planner keeps the two original branches available.
   Realization can also pair a buffer with an existing inverter. Each output retains its

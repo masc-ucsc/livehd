@@ -123,6 +123,10 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
                                                        register_file = true;  // a lowered array, not an SRAM macro
                                                        return generator && generator->claim(name, memory, source);
                                                      });
+    if (!cells.icg_ladder.empty()
+        && !synth::gate_memory_modules(modules, request.memory_gate_min_bits, request.memory_gate_depth, "pass.usyn.tmap", request.admission)) {
+      return {Tmap_status::refused, {}, "lowered memory clock gating refused"};
+    }
     prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
   }
   auto output = std::make_unique<synth::Mapped_design>();

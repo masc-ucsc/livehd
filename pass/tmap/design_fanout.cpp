@@ -43,6 +43,53 @@ constexpr float kMinGain = 0.5F;
 // that band use the fewest cells under the cap.
 constexpr float kRelaxed = 0.2F;
 
+// Even a single port can cost more to drive directly than through a buffer. Price the source into each
+// buffer input and propagate its transition into the buffer. Include launch arcs for exposed register Qs.
+uint32_t load_shield(const fast::Netlist& nl, const fast::Engine& engine, const Match_library& cells, uint32_t driver, uint32_t buffer) {
+  const auto& types = nl.types();
+  const auto c = nl.cell_of(driver);
+  const auto net = nl.net_of(driver);
+  const float load = engine.net_load_ff(net, 0);
+  if (types.corners() != 1 || !cells.timed() || load <= cells.reference_load_ff()) {
+    return kNone;
+  }
+  const auto delay = [&](float cap, const Gate* stage) {
+    float worst = 0;
+    for (const auto& arc : types.arcs_into(nl.type_of(c), nl.local_of(driver))) {
+      if (arc.kind != fast::Arc_kind::combinational && arc.kind != fast::Arc_kind::launch) {
+        continue;
+      }
+      const auto pin = nl.pin(c, arc.from);
+      const auto slew = std::max(engine.slew(pin, 0, 0), engine.slew(pin, 0, 1));
+      const fast::Query q{std::isfinite(slew) ? slew : cells.reference_slew_ps(), cap};
+      for (unsigned t = 0; t < 2; ++t) {
+        const auto d = types.table(arc, 0, 0, t), s = types.table(arc, 0, 1, t);
+        if (d == kNone || s == kNone) {
+          continue;
+        }
+        worst = std::max(worst, types.lookup(d, q) + (stage ? stage->loaded_delay(0, types.lookup(s, q), load) : 0.f));
+      }
+    }
+    return worst;
+  };
+  auto best = kNone;
+  const auto direct = delay(load, nullptr);
+  float fastest = direct;
+  for (auto id : cells.sizes(buffer)) {
+    const auto& stage = cells.gate(id);
+    if (stage.cap[0] >= load || stage.arcs[0].delay.empty() || (stage.max_fanout && nl.sinks_of(net).size() > *stage.max_fanout)) {
+      continue;
+    }
+    const auto buffered = delay(stage.cap[0], &stage);
+    // The sizer rechecks the realized branch. Use its 0.05 ps improvement threshold here too.
+    if (buffered < fastest && direct - buffered > 0.05f) {
+      best = id;
+      fastest = buffered;
+    }
+  }
+  return best;
+}
+
 using Key = std::pair<hhds::Gid, uint64_t>; // a definition pin
 
 Key key_of(const hhds::Pin_class &pin) {
@@ -1197,6 +1244,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     };
     const auto limits = fanout_limits(bound, data_max);
     float relaxed = std::numeric_limits<float>::infinity();
+    float shield_limit = 0;
     if (session && options.realize) {
       float period = 0;
       for (const auto& clock : session->engine().constraints().clocks) {
@@ -1205,6 +1253,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
       }
       relaxed = kRelaxed * period;
+      // Optional isolation follows the actual worst path even when setup is failing.
+      shield_limit = session->engine().wns() + std::min(relaxed, period * options.shield_window);
       if (!options.area_priority && std::isfinite(session->engine().wns())) {
         relaxed += std::max(0.f, session->engine().wns());
       }
@@ -1264,6 +1314,28 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       const auto clock_pins = binding.memory_clocks.find(driver);
       const size_t loads = sinks.size() + (clock_pins == binding.memory_clocks.end() ? 0 : clock_pins->second.size());
+      fast::Engine::Planned_tree plan;
+      const bool realize_data = options.realize && session && !clock && !reset;
+      if (options.realize && session && !clock) {
+        plan = session->engine().planned_tree(net);
+      }
+      if (realize_data) {
+        // Bound the actual branch cells as well as the driving color. The
+        // timer checks SDC fanout separately from each master's Liberty limit.
+        const auto limit = [&](uint32_t gate) {
+          if (gate != kNone && cells.gate(gate).max_fanout) {
+            max_fanout = static_cast<uint32_t>(std::clamp(*cells.gate(gate).max_fanout, 2., double(max_fanout)));
+          }
+        };
+        limit(*buffer);
+        if (plan.buffer != kNone) {
+          limit(gate_of[plan.buffer]);
+        }
+        const auto sdc = session->engine().constraints().max_fanout;
+        if (sdc >= 2 && sdc < max_fanout) {
+          max_fanout = static_cast<uint32_t>(sdc);
+        }
+      }
       const bool wide = loads > max_fanout;
       const auto edge = options.color_edges && loads >= 2 ? color_fanout(bound, binding, net) : Color_fanout{};
       // Top ports have no producing color. An existing clock distribution stage also
@@ -1279,27 +1351,34 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       const bool branch = root_gate != kNone && cells.cells().is_identity(root_gate);
       const bool boundary = !buffered_clock && edge.needs_buffer(primary, branch);
       net_cap = max_fanout;
-      fast::Engine::Planned_tree plan;
-      if (options.realize && session && !clock) {
-        plan = session->engine().planned_tree(net);
-      }
       // A net far from critical takes the fewest cells the cap allows.
       float net_slack = std::numeric_limits<float>::infinity();
       if (plan.buffer != kNone) {
         for (const auto sink : sinks) {
           net_slack = std::min(net_slack, session->engine().slack(sink));
         }
-        // An under-cap crossing already has the minimum one stage.
-        // Keep its load-specific strength even on a relaxed path.
-        if (net_slack > relaxed && (!boundary || wide)) {
+        // Below the cap a planned stage protects a weak output or isolates
+        // a crossing. Slack alone cannot waive an electrical limit.
+        if (net_slack > relaxed && wide) {
           plan = {};
         }
       }
       plan_cell = plan.buffer == kNone ? kNone : gate_of[plan.buffer];
+      const bool weak_root = realize_data && root_gate != kNone && cells.gate(root_gate).max_fanout && loads > *cells.gate(root_gate).max_fanout;
+      if (weak_root && plan_cell == kNone && !wide && !boundary) {
+        plan_cell = *buffer;
+      }
       if (loads < 2 || (!wide && !boundary && (options.realize || !buffer_line || !session || reset || clock))) {
         // A weak cell can exceed its Liberty load or slew limit below the fanout cap, even driving a single port.
         // Honor the timing plan on this path instead of leaving the cell to drive the entire load.
         const auto& node = bound.cell_node[netlist.cell_of(driver)];
+        if (realize_data && options.shield_window > 0 && !options.area_priority && !branch && plan_cell == kNone && node.is_valid()
+            && source_it == binding.sources.end() && !sinks.empty()) {
+          net_slack = session->engine().slack(driver);
+          if (net_slack <= shield_limit) {
+            plan_cell = load_shield(netlist, session->engine(), cells, driver, *buffer);
+          }
+        }
         if (plan_cell != kNone && node.is_valid() && source_it == binding.sources.end()) {
           const auto root = node.get_driver_pin(netlist.pin_type(driver).name);
           const Shield shield{root, plan_cell, net_slack};
@@ -1492,10 +1571,13 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       opaque_share = seen_opaque == 0 ? 1 : std::max<uint64_t>(1, (unseen + seen_opaque - 1) / seen_opaque);
       dry = false;
       left_over = false;
-      if (walk() > net_cap || left_over) {
+      const auto kept = walk();
+      if (kept > net_cap || left_over) {
         ++stats.over;
       }
-      if (plan.isolated && plan_cell != kNone && !bus) {
+      // The tree can already leave a weak root within its own Liberty limit.
+      const bool over_root = weak_root && kept > *cells.gate(root_gate).max_fanout;
+      if (((plan.isolated && plan_cell != kNone) || over_root) && !bus) {
         if (auto [at, fresh] = shields.try_emplace(driver_key, Shield{root, plan_cell, net_slack}); !fresh && net_slack < at->second.slack) {
           at->second = {root, plan_cell, net_slack};
         }
@@ -1525,6 +1607,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     gu::set_bits(output, 1);
     gu::set_unsign(output);
     gu::add_signal_roles(output, gu::signal_roles_of(source));
+    if (options.realize) {
+      const auto id = node.get_definition_index();
+      stats.realized_cells.emplace_back(id.gid, id.value);
+    }
     ++stats.buffers;
     stats.inverters += inverting ? 1U : 0U;
     stats.tree_area += cells.cells().type(gate).area;

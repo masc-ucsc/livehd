@@ -390,7 +390,7 @@ def capacity():
     route = result["qor"]["place"]["global_route"]
     assert route["untied_loads"] == 1 and route["timing_excludes_ties"]
     for label, share, fan in [
-        ("edge", "0.06", False),
+        ("edge", "0.05", False),
         ("blocked", "0.05", True),
         ("rechecked", "0.8", True),
     ]:

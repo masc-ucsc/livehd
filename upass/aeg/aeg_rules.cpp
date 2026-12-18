@@ -81,7 +81,7 @@ constexpr std::string_view kNotImp = "matches a Mux, Set_mask, Concat or Rem nod
 constexpr std::string_view kRange = "post-bitwidth range guard (upass README invariant #6)";
 constexpr std::string_view kLaneFits = "lane/fits native: guard reads widths the tree does not seed; pending audit";
 
-constexpr std::array<Excluded_rule, 73> kExcluded = {
+constexpr std::array<Excluded_rule, 77> kExcluded = {
     {
      {"or_factor_common", kAlt},
      {"or_consensus", kAlt},
@@ -143,12 +143,16 @@ constexpr std::array<Excluded_rule, 73> kExcluded = {
      {"mux_sel_not", kNotImp},
      {"mux_bool_const_arms", kNotImp},
      {"mux_const_arm_logic", kNotImp},
+     {"gt_masked_limit", kNotImp},
+     {"sub_limited_excess", kNotImp},
      {"div_pow2", kRange},
      {"rem_pow2", kRange},
      {"div_shl_pow2", kRange},
      {"concat_single_fits", kRange},
      {"concat_zero_top", kRange},
      {"sext_fits", kRange},
+     {"gt_positive_difference_zero", kRange},
+     {"sra_cancel_index_offset", kRange},
      {"getmask_fits", kLaneFits},
      {"getmask_lane", kLaneFits},
      {"sra_lane", kLaneFits},

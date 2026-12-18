@@ -5,16 +5,19 @@
 #include <charconv>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string_view>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "clock_gate.hpp"
 #include "diag.hpp"
 #include "file_utils.hpp"
 #include "latch_contract.hpp"
 #include "lhd.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "liberty_dff.hpp"
 #include "node_util.hpp"
 #include "option_text.hpp"
 #include "rapidjson/stringbuffer.h"
@@ -32,6 +35,8 @@ using Span = livehd::diag::Span;
 // The `synth.lint.<check>.*` options (kSynthSetOptions holds the defaults; check_known_set_passes validated the values).
 struct Settings {
   bool combloop;
+  bool clock_gate;
+  uint64_t gate_min_bits;
   bool fanout;
   uint64_t fanout_edges;
   uint64_t fanout_very_high_edges;
@@ -57,14 +62,16 @@ std::string lint_value(const Options& opts, std::string_view flag) {
 
 Settings settings_of(const Options& opts) {
   const auto boolean = [&](std::string_view flag) { return str_tools::parse_bool(lint_value(opts, flag)).value_or(true); };
-  const auto integer = [&](std::string_view flag) {
-    const auto value = lint_value(opts, flag);
+  const auto number = [](std::string_view value) {
     uint64_t parsed = 0;
     std::from_chars(value.data(), value.data() + value.size(), parsed);
     return parsed;
   };
+  const auto integer = [&](std::string_view flag) { return number(lint_value(opts, flag)); };
   Settings s;
   s.combloop = boolean("combloop.enable");
+  s.clock_gate = boolean("clock_gate.enable");
+  s.gate_min_bits = number(synth_set(opts, "clock.gate_min_bits", kDefaultClockGateMinBits));
   s.fanout = boolean("fanout.enable");
   s.fanout_edges = integer("fanout.edges");
   s.fanout_very_high_edges = integer("fanout.very_high_edges");
@@ -321,13 +328,139 @@ void for_each_inversion(const Pin& control, Fn&& fn) {
   }
 }
 
-void check_graphs(Writer& json, const Settings& settings, std::span<const hhds::Graph* const> roots) {
+// One finding per definition. A register on a port clock is covered only if every
+// caller gates that port. Keep the results local to this lint run and graph.
+using Callers = absl::flat_hash_map<const hhds::Graph*, std::vector<Node>>;
+using Pin_key = std::pair<const hhds::Graph*, Pin>;
+struct Clock_gating {
+  const Options& opts;
+  const Callers& callers;
+  absl::flat_hash_map<const hhds::Graph*, livehd::latch_contract::Design_clocks> clocks;
+  absl::flat_hash_map<Pin_key, bool> gated, dynamic;
+  std::optional<std::vector<livehd::liberty::Icg_cell>> library;  // read when the first clock leaves a cell without a body
+
+  enum class Signal { Clock, Enable };
+
+  bool usable(const Pin& pin, Signal signal) {
+    if (pin.is_invalid() || pin.is_const()) {
+      return false;
+    }
+    auto& cache = signal == Signal::Clock ? gated : dynamic;
+    const Pin_key key{pin.get_graph(), pin};
+    // A recursive or unresolved clock connection cannot establish coverage.
+    const auto [it, fresh] = cache.try_emplace(key, false);
+    if (!fresh) {
+      return it->second;
+    }
+    const bool result = inspect(pin, signal);
+    cache[key] = result;  // recursion may have grown the table
+    return result;
+  }
+
+  bool inspect(const Pin& pin, Signal signal) {
+    namespace lc = livehd::latch_contract;
+    const auto root = lc::control_root(pin, /*stop_at_clock_cell=*/true).net;
+    if (root.is_invalid() || root.is_const()) {
+      return false;
+    }
+    if (gu::is_graph_input_pin(root)) {
+      const auto parents = callers.find(root.get_graph());
+      if (parents == callers.end()) {
+        return signal == Signal::Enable;
+      }
+      return std::ranges::all_of(parents->second, [&](const Node& instance) {
+        const auto sink = instance.try_get_sink_pin(root.get_port_id());
+        return !sink.is_invalid() && usable(sink.get_driver_pin(), signal);
+      });
+    }
+    if (signal == Signal::Enable) {
+      return true;
+    }
+    const auto& domain = clocks.try_emplace(root.get_graph(), root.get_graph()).first->second;
+    if (const auto cone = lc::clock_op_of(root, domain)) {
+      // Both required and optional enables count, including those of upstream cells.
+      return std::ranges::any_of(cone->enables, [&](const Pin& en) { return usable(en, Signal::Enable); }) || usable(cone->clock, Signal::Clock);
+    }
+    // A gate with an internal enable expression (e.g. enable | scanmode)
+    // cannot re-root that expression in the caller. Inspect its body instead.
+    const auto node = root.get_master_node();
+    if (gu::type_op_of(node) == Ntype_op::Sub) {
+      if (const auto body = node.get_subnode_graph()) {
+        const auto out = body->get_output_node().try_get_sink_pin(root.get_port_id());
+        if (const auto inner = out.is_invalid() ? Pin{} : out.get_driver_pin(); !inner.is_invalid()) {
+          return usable(inner, Signal::Clock);
+        }
+      }
+      return library_gate(node, root);
+    }
+    return false;
+  }
+
+  // A Liberty clock gate instantiated by name has no body. The library names its pins.
+  bool library_gate(const Node& instance, const Pin& out) {
+    const auto io = instance.get_subnode_io();
+    if (!io) {
+      return false;
+    }
+    if (!library) {
+      library.emplace();
+      try {
+        *library = livehd::liberty::scan_icg_cells(resolve_liberty(opts));
+      } catch (const Lhd_error&) {  // mapping reports a missing or unreadable library
+      } catch (const std::exception&) {
+      }
+    }
+    const auto cell = std::ranges::find(*library, io->get_name(), &livehd::liberty::Icg_cell::name);
+    if (cell == library->end() || !io->has_output(cell->out_pin) || io->get_output_port_id(cell->out_pin) != out.get_port_id()) {
+      return false;
+    }
+    const auto driver = [&](const std::string& name) {
+      const auto sink = name.empty() || !io->has_input(name) ? Pin{} : instance.try_get_sink_pin(io->get_input_port_id(name));
+      return sink.is_invalid() ? Pin{} : sink.get_driver_pin();
+    };
+    // A test pin tied high holds the gate open.
+    const auto test = driver(cell->test_pin);
+    const bool open = !test.is_invalid() && test.is_const() && !test.is_known_false();
+    return (!open && usable(driver(cell->en_pin), Signal::Enable)) || usable(driver(cell->clk_pin), Signal::Clock);
+  }
+};
+
+void check_clock_gate(Writer& json, const Settings& settings, Clock_gating& gating, const Node& node, std::string_view module) {
+  const auto q = node.get_driver_pin(0);
+  const auto width = gu::bits_of(q);
+  if (width <= 0 || static_cast<uint64_t>(width) <= settings.gate_min_bits) {
+    return;
+  }
+  using Signal = Clock_gating::Signal;
+  if (gating.usable(gu::get_driver_of_sink_name(node, "clock_pin"), Signal::Clock)) {
+    return;
+  }
+  std::string_view reason;
+  const auto terms = livehd::clock_gate::inferable_enable_terms(node, reason);
+  if (std::ranges::any_of(terms, [&](const Pin& term) { return gating.usable(term, Signal::Enable); })) {
+    return;
+  }
+  const auto name = gu::wire_name(q);
+  const bool edge = reason == "unsupported-edge";
+  const auto message = edge ? "uses a clock edge that automatic gating cannot handle" : "has no usable clock-gating enable";
+  const auto suggestion = edge ? "Review gating at the clock source with a gate compatible with this edge"
+                               : "If the register can hold its value, guard its write or supply a required or optional enable on its clock gate";
+  begin_issue(json, "missing-clock-gate", std::format("Register '{}' ({} bits) {}", name, width, message), suggestion, gu::source_span_of(node), module);
+  field(json, "reason", reason.empty() ? "constant-enable" : reason);
+  field(json, "node", name);
+  json.Key("width_bits");
+  json.Uint64(width);
+  json.Key("gate_min_bits");
+  json.Uint64(settings.gate_min_bits);
+  json.EndObject();
+}
+
+void check_graphs(Writer& json, const Options& opts, const Settings& settings, std::span<const hhds::Graph* const> roots) {
   std::vector<const hhds::Graph*> definitions(roots.begin(), roots.end());
   absl::flat_hash_set<const hhds::Graph*> seen(roots.begin(), roots.end());
-  absl::flat_hash_map<const hhds::Graph*, std::vector<Node>> callers;
+  Callers callers;
   // Pin equality is local to its graph (it compares only the pin id), so key by graph too: otherwise the
   // same port of two modules (every module's input `reset` at one port id) is one entry.
-  using Pin_key = std::pair<const hhds::Graph*, Pin>;
   const auto key_of = [](const Pin& pin) { return Pin_key{pin.get_graph(), pin}; };
   absl::flat_hash_set<Pin_key> controls;
   std::vector<Pin> pending;
@@ -398,6 +531,7 @@ void check_graphs(Writer& json, const Settings& settings, std::span<const hhds::
       }
     }
   }
+  Clock_gating gating{opts, callers, {}, {}, {}, {}};
   for (const auto* graph : definitions) {
     const auto module = graph->get_name();
     const auto scan_drivers = [&](const Node& node) {
@@ -409,7 +543,10 @@ void check_graphs(Writer& json, const Settings& settings, std::span<const hhds::
     };
     scan_drivers(graph->get_input_node());
     for (const auto node : graph->body().nodes()) {
-      if (gu::type_op_of(node) == Ntype_op::Memory) {
+      const auto op = gu::type_op_of(node);
+      if (settings.clock_gate && (op == Ntype_op::Flop || op == Ntype_op::Fflop)) {
+        check_clock_gate(json, settings, gating, node, module);
+      } else if (op == Ntype_op::Memory) {
         check_memory(json, settings, node, module,
                      [&](const Pin& pin) { return controls.contains(key_of(pin)) || (gu::signal_roles_of(pin) & livehd::attrs::signal_reset); });
       }
@@ -450,7 +587,7 @@ void write_synth_lint(const Options& opts, Result& result, std::span<const hhds:
     json.EndObject();
   }
   if (!roots.empty()) {
-    check_graphs(json, settings, roots);
+    check_graphs(json, opts, settings, roots);
   }
   json.EndArray();
   json.EndObject();

@@ -150,6 +150,7 @@ search alone selects the direct balanced seed.
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
+| `cell_work` | Defaults to zero. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, and the rounds repeat until no path gains. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and measurements](cell_choices_asap7.md). |
 | `clock_priority` | Default `false`. Offer the first path slot to the worst failing checked gate control. Keep the same path count and work and timing budgets. |
 | `predict_clock` | Default `false`. Reserve the predicted clock branch delay on ideal-clock gate checks during BSYN timing. See [gate controls](#gate-controls). |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
@@ -269,13 +270,36 @@ or the worst passing path. This includes weak cells whose electrical load
 requires a buffer even below the fanout cap. Outside that band use the
 fewest cells under the cap.
 
+For the direct balanced seed with a delay objective, a load below the cap can
+still dominate a path. Within `synth.timing.window_percent` of the worst
+slack (capped at 20% of the longest period), BSYN compares the direct delay
+of a data driver with the delay through each available buffer strength.
+It uses the Liberty arcs for combinational outputs and register launches,
+including the transition at the buffer input. The estimated saving must exceed
+0.05 ps. This optional step requires single-corner timing,
+design sizing and a nonzero critical window and cell budget.
+
 A hierarchy can force a different grouping of loads from the virtual plan.
-Outside [relaxed setup](#relaxed-setup), when synthesis built buffers and design sizing is enabled, a final delay
-pass times the actual loads with up to four sweeps of the critical window.
-If the virtual plan already missed timing, this pass visits at most 256 cells.
-It skips strict or area-capped searches and check-only runs. The
-BSYN selection report describes the virtual design. The final STA report
-describes the emitted netlist.
+With design sizing enabled, realization first sizes the new stages and their
+drivers on the actual loads, including paths outside the critical window.
+It tries removing a local buffer and changing its driver strength together.
+The combined load must fit the fanout, capacitance and transition limits
+in every occurrence, including the changed load on the driver's inputs.
+Required color isolation stays in place. A relaxed timing target still
+requires electrical protection. The final timing check includes hold.
+
+Outside [relaxed setup](#relaxed-setup), up to four critical-window sweeps
+follow. For the direct balanced delay objective, when all endpoints pass,
+removing a branch must preserve each affected endpoint's margin up to its
+setup budget. The sizer can still improve worst slack by changing drive
+strengths. If the ordinary window is empty, it ranks drivers relative to
+the worst passing slack, subject to `synth.timing.max_cell_percent`. A
+change can improve one of several tied outputs if it reduces the total
+delay excess in that window while preserving worst slack.
+If the virtual plan already missed timing, these sweeps visit at most
+256 cells. Strict, area-capped, check-only and search-off runs skip the
+post-realization sizing step. The BSYN selection report describes the virtual
+design. The final STA report describes the emitted netlist.
 `--stats` prints `synth.fanout.realized` with the cells built beside the estimate.
 Set `synth.place.virtual_buffers.realize=false` to write the netlist with virtual
 trees.

@@ -2,6 +2,7 @@
 #include "clock_gate.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <map>
 #include <optional>
@@ -81,6 +82,13 @@ bool const_known_true(const Pin& p) {
   return p.is_const() && !gu::const_of(p).has_unknowns() && gu::const_of(p).is_numeric() && !gu::const_of(p).is_known_zero();
 }
 
+// A one-bit sign extension or low-bit slice cannot change a one-bit reset condition. Stop before a wider
+// source: testing its low bit is not the same as testing the whole value for zero.
+Pin reset_source(const Pin& p) {
+  const auto source = clock_source(p);
+  return one_bit(source) ? source : p;
+}
+
 // EQ(x, 0) is logical negation. A bitwise Not does not carry the same unlimited-integer meaning.
 bool logical_complements(const Pin& a, const Pin& b) {
   const auto negates = [](const Pin& value, const Pin& other) {
@@ -89,7 +97,8 @@ bool logical_complements(const Pin& a, const Pin& b) {
     }
     const auto inputs = gu::inp_sink_drivers(value.get_master_node());
     return inputs.size() == 2
-           && ((inputs[0].driver == other && inputs[1].driver.is_known_false()) || (inputs[1].driver == other && inputs[0].driver.is_known_false()));
+           && ((inputs[1].driver.is_known_false() && reset_source(inputs[0].driver) == other)
+               || (inputs[0].driver.is_known_false() && reset_source(inputs[1].driver) == other));
   };
   return negates(a, b) || negates(b, a);
 }
@@ -397,7 +406,11 @@ std::optional<Reg> eligible(const Node& node, std::string_view* reason = nullptr
   // factor would produce reset_active | !reset_active. Only moved registers
   // are rewritten, and their gate always includes reset_active.
   if (!r.reset.is_invalid()) {
-    std::erase_if(r.conj, [&](const Pin& p) { return r.negreset ? p == r.reset : logical_complements(p, r.reset); });
+    const auto source = reset_source(r.reset);
+    std::erase_if(r.conj, [&](const Pin& p) {
+      const auto term = reset_source(p);
+      return r.negreset ? term == source : logical_complements(term, source);
+    });
   }
   return r;
 }
@@ -691,6 +704,92 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
     }
     regs = std::move(rest);
   }
+}
+
+// With only one gating level, a popular qualifier (e.g. resetn) can otherwise consume the whole domain,
+// leaving the actual write predicates on D. Group complete enables before looking for common factors.
+void gate_domain(Context& ctx, std::vector<Reg*>& regs, Pin reset_active) {
+  const auto clk = regs.front()->clk;
+  if (ctx.options.depth == 1 && ctx.options.min_cone == 0 && regs.size() > 1) {
+    struct Bank {
+      std::vector<Reg*> regs;
+      Pin_sequence terms;
+      uint64_t bits = 0;
+    };
+    // The conjuncts are already sorted and unique. Visit banks in first-register order, independent of hash order.
+    absl::flat_hash_map<Pin_sequence, size_t> indices;
+    std::vector<Bank> banks;
+    for (auto* r : regs) {
+      Pin_sequence terms;
+      for (const auto& p : r->conj) {
+        if (ctx.data_ids.empty() || !ctx.data_ids.contains(pin_id(p))) {
+          terms.push_back(p.get_class_index());
+        }
+      }
+      if (terms.empty()) {
+        continue;
+      }
+      const auto [it, fresh] = indices.try_emplace(terms, banks.size());
+      if (fresh) {
+        banks.emplace_back().terms = std::move(terms);
+      }
+      auto& bank = banks[it->second];
+      bank.regs.push_back(r);
+      bank.bits += r->bits;
+    }
+    // A small a & b & c word can ride an existing gate for a part of its enable, keeping the rest on D.
+    // Joining cannot weaken that gate, and avoids a second gate for the part when several such words
+    // remain. The part with the most terms stops the clock most often, so a & b goes before a alone.
+    // A very wide enable looks at its single terms only.
+    constexpr size_t searched_terms = 8;
+    for (size_t at = 0; at < banks.size(); ++at) {
+      if (banks[at].bits >= ctx.options.min_bits) {
+        continue;
+      }
+      const auto& terms = banks[at].terms;
+      size_t target = banks.size(), target_terms = 0;
+      const auto consider = [&](const Pin_sequence& part) {
+        const auto it = indices.find(part);
+        if (it != indices.end() && banks[it->second].bits >= ctx.options.min_bits && part.size() > target_terms) {
+          target = it->second;
+          target_terms = part.size();
+        }
+      };
+      if (terms.size() <= searched_terms) {
+        for (uint32_t mask = 1; mask + 1 < (uint32_t{1} << terms.size()); ++mask) {  // the proper parts
+          if (static_cast<size_t>(std::popcount(mask)) <= target_terms) {
+            continue;
+          }
+          Pin_sequence part;
+          for (size_t i = 0; i < terms.size(); ++i) {
+            if (mask >> i & 1u) {
+              part.push_back(terms[i]);
+            }
+          }
+          consider(part);
+        }
+      } else {
+        for (const auto& term : terms) {
+          consider(Pin_sequence{term});
+        }
+      }
+      if (target != banks.size()) {
+        auto& regs_of = banks[target].regs;
+        regs_of.insert(regs_of.end(), banks[at].regs.begin(), banks[at].regs.end());
+      }
+    }
+    for (auto& bank : banks) {
+      if (bank.bits >= ctx.options.min_bits) {
+        gate_level(ctx, std::move(bank.regs), clk, reset_active, 0);
+        if (ctx.refused) {
+          return;
+        }
+      }
+    }
+    std::erase_if(regs, [](const Reg* r) { return r->moved; });
+  }
+  // Smaller banks can still share a factor. Multi-level and cone-based inference start with the broadest factor.
+  gate_level(ctx, std::move(regs), clk, reset_active, 0);
 }
 
 struct Fill_path {
@@ -1228,6 +1327,17 @@ void translate_fills(hhds::Graph& graph, Fill_mode mode) {
   }
 }
 
+std::vector<Pin> inferable_enable_terms(const Node& reg, std::string_view& reason) {
+  reason = {};
+  if (auto candidate = eligible(reg, &reason)) {
+    if (candidate->conj.empty()) {
+      reason = "no-write-enable";
+    }
+    return std::move(candidate->conj);
+  }
+  return {};
+}
+
 std::optional<Clock_gate_stats> collapse_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions, const Admit& admit) {
   Clock_gate_stats stats;
   for (const auto& graph : definitions) {
@@ -1298,6 +1408,9 @@ static std::optional<Clock_gate_stats> factor(std::span<const std::shared_ptr<hh
         return std::nullopt;
       }
       if (auto r = eligible(node); r && !r->conj.empty() && (!moves || gu::is_graph_input_pin(r->clk))) {
+        if (!options.gate_sync_reset && !r->reset.is_invalid()) {
+          continue;
+        }
         regs.push_back(std::move(*r));
       }
     }
@@ -1378,7 +1491,7 @@ static std::optional<Clock_gate_stats> factor(std::span<const std::shared_ptr<hh
       if (!group.front()->reset.is_invalid()) {
         reset_active = group.front()->negreset ? build.negated(group.front()->reset) : group.front()->reset;
       }
-      gate_level(ctx, group, group.front()->clk, reset_active, 0);
+      gate_domain(ctx, group, reset_active);
       if (ctx.refused) {
         return std::nullopt;
       }

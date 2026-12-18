@@ -39,6 +39,7 @@
 namespace livehd::tmap {
 
 struct Design_fanout_stats {
+  std::vector<std::pair<hhds::Gid, hhds::Nid>> realized_cells;  // definition nodes added by virtual data realization
   uint32_t nets = 0;     // nets of the design over the cap with loads outside the driver's region
   uint32_t entries = 0;  // region entries that got a buffer
   uint32_t buffers = 0;  // tree cells added: buffers and inverters
@@ -70,6 +71,7 @@ struct Design_fanout_options {
   bool color_edges = false;         // plan the boundary of the selected cover, including narrow nets
   bool virtual_all = false;         // placement owns realization
   bool area_priority = false;       // allow slack-rich nets to use minimum trees even on the worst path
+  float shield_window = 0;         // fraction of a period above worst slack for optional data isolation
 };
 
 // A color is an occurrence. Two instances of one definition can both read the same bit.

@@ -9,6 +9,7 @@
 
 #include "cell.hpp"
 #include "cell_netlist.hpp"
+#include "design_fanout.hpp"
 #include "gtest/gtest.h"
 #include "hhds/attrs/name.hpp"
 #include "hhds/graph.hpp"
@@ -456,6 +457,19 @@ TEST(DesignSizer, ResetCapPreventsDissolvingABuffer) {
   EXPECT_TRUE(has(*g, "t0_"));
 }
 
+// The loads of a clock net answer to the clock caps (the stages under a gate, the leaves), which are not the
+// data cap: the sizer hands no load to a clock net, however much room the data cap would leave.
+TEST(DesignSizer, AClockNetTakesNoLoadFromADissolvedBuffer) {
+  for (const uint32_t reset_max : {0u, 8u}) {
+    Design d(2000);
+    const auto g = buffered(d);
+    gu::add_signal_roles(g->get_input_pin("a"), attrs::signal_clock);
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16, .reset_max = reset_max});
+    EXPECT_EQ(stats.dissolved, 0u) << reset_max;
+    EXPECT_TRUE(has(*g, "t0_")) << reset_max;
+  }
+}
+
 TEST(DesignSizer, AReceiverAbsorbsALoneInverterWithItsTwin) {
   // a -> INV -> XOR2.A, b -> XOR2.B: the XOR2 becomes an XNOR2 reading a, and the inverter goes.
   const std::string gates
@@ -580,6 +594,109 @@ TEST(DesignSizer, ReopenOnlyTheFirstCellAcrossAChangedBoundary) {
       EXPECT_EQ(stats.searched, edit ? (cross ? 3u : 2u) : 6u);
       EXPECT_EQ(stats.upsized, 1u);
       EXPECT_GE(stats.wns_after_ps, 0);
+    }
+  }
+}
+
+TEST(DesignSizer, PassingPathSizingRespectsSelectionCeiling) {
+  for (const bool enabled : {false, true}) {
+    Design d(1000);
+    d.inputs.critical_targets->max_cell_percent = enabled ? 100 : 0;
+    const auto graph = d.chain("INVx1", "INVx1");
+    const auto stats
+        = tmap::size_design(d.library, "top", d.inputs, d.cells, {.area_sweeps = 0, .max_fanout = 16, .setup_guard = 0, .size_passing_path = true});
+    EXPECT_GT(stats.wns_before_ps, 0);
+    EXPECT_EQ(stats.wns_after_ps > stats.wns_before_ps, enabled);
+    EXPECT_EQ(cell_of(*graph, "g1_"), enabled ? "INVx4" : "INVx1");
+  }
+}
+
+TEST(DesignSizer, TiedPassingOutputsImproveTogether) {
+  Design d(1000);
+  const auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_output("y", 2);
+  top->add_output("z", 3);
+  const auto graph = top->create_graph();
+  for (const auto* name : {"y", "z"}) {
+    const auto inv = d.cell(*graph, "INVx1", std::string(name) + "_INVx1");
+    graph->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
+    inv.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+  }
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.area_sweeps = 0, .max_fanout = 16, .setup_guard = 0, .size_passing_path = true});
+  EXPECT_GT(stats.wns_after_ps, stats.wns_before_ps);
+  EXPECT_EQ(cell_of(*graph, "y_"), "INVx4");
+  EXPECT_EQ(cell_of(*graph, "z_"), "INVx4");
+}
+
+TEST(DesignSizer, KeepFastOutputIsolationWhenSetupAlreadyPasses) {
+  for (const bool area : {false, true}) {
+    Design d(200, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+    d.inputs.io_load_ff = 12;
+    d.inputs.sdc_text += "set_output_delay -clock v 0 [all_outputs]\n";
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    const auto graph = io->create_graph();
+    const auto inv = d.cell(*graph, "INVx1", "g0_INVx1");
+    graph->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
+    inv.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+    const auto built = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 16,
+                                                 {.realize = true, .color_edges = true, .area_priority = area, .shield_window = 0.1f});
+    ASSERT_EQ(built.buffers, area ? 0u : 1u);
+    if (!area) {
+      const auto sized
+          = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                              {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = 16, .realized_cells = built.realized_cells, .size_passing_path = true});
+      EXPECT_GT(sized.wns_before_ps, 0);
+      EXPECT_GE(sized.wns_after_ps, sized.wns_before_ps);
+      EXPECT_TRUE(has(*graph, "xf"));
+    }
+  }
+}
+
+TEST(DesignSizer, RealizationCombinesDriverSizingAndBypassBeforeAnySweep) {
+  for (const std::string_view scenario : {"fanout", "load", "liberty", "boundary"}) {
+    SCOPED_TRACE(scenario);
+    const unsigned cap = scenario == "fanout" ? 2 : 4;
+    Design d(2000);
+    auto& lib = d.inputs.liberty_text;
+    lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(INVx1)"))) + 1, scenario == "liberty" ? " max_fanout : 2; " : " max_capacitance : 2; ");
+    d.cells = tmap::test::timed_library_of(lib);
+    d.inputs.io_load_ff = 1;
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "INVx1", "g0_INVx1");
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    const auto out = root.create_driver_pin("Y");
+    for (int i = 0; i < 4; ++i) {
+      const auto name = std::format("y{}", i);
+      io->add_output(name, i + 2);
+      const auto sink = d.cell(*graph, "INVx1", std::format("r{}", i));
+      if (scenario == "boundary") {
+        gu::set_color(sink, 7);
+      }
+      out.connect_sink(sink.create_sink_pin("A"));
+      sink.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+    }
+    auto virtuals = d.inputs;
+    virtuals.virtual_input_buffer = "BUFx1";
+    virtuals.virtual_input_fanout = cap;
+    virtuals.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, cap, 0); };
+    const auto built = tmap::bound_design_fanout(d.library, "top", virtuals, d.cells, cap, {.realize = true, .color_edges = true});
+    ASSERT_GT(built.buffers, 0u);
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells,
+                                         {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = unsigned(cap), .realized_cells = built.realized_cells});
+    EXPECT_EQ(sized.sweeps, 0u);
+    EXPECT_EQ(timing::fast::Synth_timing(*graph, d.inputs).engine().report().capacitance_violations, 0u);
+    EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, cap, {.color_edges = true}).over, 0u);
+    if (scenario == "load" || scenario == "liberty") {
+      EXPECT_EQ(cell_of(*graph, "g0_"), "INVx2");
+      EXPECT_FALSE(has(*graph, "xf"));
+      EXPECT_EQ(sized.dissolved, built.buffers);
+    } else {
+      EXPECT_TRUE(has(*graph, "xf"));
     }
   }
 }

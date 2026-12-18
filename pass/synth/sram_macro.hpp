@@ -83,6 +83,8 @@ struct Sram_macro {
   uint64_t bits = 0, size = 0;
   int read_ports = 0, write_ports = 0;
   double width_um = 0, height_um = 0;
+  // The runtime ports that can require a rising edge. Empty if the clock cannot be gated.
+  std::vector<std::string> clock_enables;
 };
 
 struct Sram_result {

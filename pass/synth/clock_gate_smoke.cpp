@@ -12,6 +12,7 @@
 #include "latch_contract.hpp"
 #include "node_util.hpp"
 #include "query.hpp"
+#include "sram_macro.hpp"
 
 namespace livehd::clock_gate {
 namespace {
@@ -123,6 +124,42 @@ void expect_equivalent(const std::function<void(Fixture&)>& build, uint32_t min_
   options.work_budget = 20;
   const auto result = livehd::lec::prove_equal(ref.graph.get(), impl.graph.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << " " << result.witness;
+}
+
+TEST(ClockGate, SramClockUsesOnlyClockedPorts) {
+  // Same shared clock, one write, an asynchronous read and a synchronous read. The port
+  // ordinals must survive deleting the macro's body, including the unused async enable.
+  for (const int polarity : {0, 1, Ntype::Memory_posclk_mixed}) {
+    Fixture f;
+    auto mem = gu::create_typed_node(*f.graph, Ntype_op::Memory);
+    const auto constant = [&](int value) { return gu::create_const(*f.graph, *Dlop::create_integer(value)); };
+    const auto connect = [&](int port, const char* field, const hhds::Pin_class& value) {
+      value.connect_sink(mem.create_sink_pin(port * Ntype::Memory_port_stride + Ntype::get_sink_pid(Ntype_op::Memory, field)));
+    };
+    connect(0, "bits", constant(8));
+    connect(0, "size", constant(2));
+    connect(0, "posclk", constant(polarity));
+    connect(0, "clock_pin", f.in("clk"));
+    connect(0, "type", constant(Ntype::Memory_type_mixed));
+    connect(0, "din", f.in("d"));
+    for (int port = 0; port < 3; ++port) {
+      connect(port, "rdport", constant(port));
+      connect(port, "addr", f.in("rst"));
+      connect(port, "enable", f.in(port == 0 ? "a" : port == 1 ? "b" : "c"));
+      if (port != 0) {
+        auto pin = mem.create_driver_pin(port);
+        gu::set_ubits(pin, 8);
+        pin.connect_sink(f.graph->get_output_pin(port == 1 ? "q0" : "q1"));
+      }
+    }
+    auto result = livehd::synth::macro_memories({f.graph}, {});
+    ASSERT_EQ(result.macros.size(), 1u);
+    if (polarity == 1) {
+      EXPECT_EQ(result.macros.front().clock_enables, (std::vector<std::string>{"wr_enable_0", "rd_enable_1"}));
+    } else {
+      EXPECT_TRUE(result.macros.front().clock_enables.empty());
+    }
+  }
 }
 
 TEST(ClockGate, LateBusBitFollowsNestedSlices) {
@@ -506,6 +543,79 @@ TEST(ClockGate, DeMorganMappedIcgPreservesClockAndLatchPolarity) {
   }
 }
 
+TEST(ClockGate, CompleteEnablesTakePriorityOverABroadQualifier) {
+  Fixture f;
+  const auto ab = f.bit(Ntype_op::And, {f.in("a"), f.in("b")});
+  const auto ba = f.bit(Ntype_op::And, {f.in("b"), f.in("a")});
+  const auto ac = f.bit(Ntype_op::And, {f.in("a"), f.in("c")});
+  auto lo = f.reg(ab, f.in("clk"), false, 4);
+  auto hi = f.reg(ba, f.in("clk"), false, 4);
+  auto other = f.reg(ac, f.in("clk"));
+  const auto stats = infer(f, 8, 1);
+  ASSERT_TRUE(stats);
+  EXPECT_EQ(stats->gates, 2U);
+  EXPECT_EQ(stats->enables, 3U);
+  const auto clk = gu::get_driver_of_sink_name(lo, "clock_pin");
+  EXPECT_EQ(clk, gu::get_driver_of_sink_name(hi, "clock_pin"));
+  EXPECT_NE(clk, gu::get_driver_of_sink_name(other, "clock_pin"));
+  for (auto reg : {lo, hi, other}) {
+    EXPECT_TRUE(gu::get_driver_of_sink_name(reg, "enable").is_invalid());
+  }
+}
+
+TEST(ClockGate, NarrowWordCanStillUseACompleteSingleTermGate) {
+  Fixture f;
+  auto narrow = f.reg(f.bit(Ntype_op::And, {f.in("a"), f.in("b")}), f.in("clk"), false, 2);
+  auto bank = f.reg(f.in("a"), f.in("clk"));
+  const auto stats = infer(f, 4, 1);
+  ASSERT_TRUE(stats);
+  EXPECT_EQ(stats->gates, 1U);
+  EXPECT_EQ(stats->bits, 10U);
+  EXPECT_EQ(gu::get_driver_of_sink_name(narrow, "clock_pin"), gu::get_driver_of_sink_name(bank, "clock_pin"));
+  EXPECT_EQ(gu::get_driver_of_sink_name(narrow, "enable"), f.in("b"));
+  EXPECT_TRUE(gu::get_driver_of_sink_name(bank, "enable").is_invalid());
+}
+
+// A narrow a & b & c word joins the gate of a & b, not the weaker gate of a, and keeps only c on D. Without a
+// gate for a alone it still finds a & b: no single term of its enable has a gate of its own.
+TEST(ClockGate, NarrowWordRidesTheCompleteGateWithTheMostOfItsEnable) {
+  for (const bool with_single : {true, false}) {
+    SCOPED_TRACE(with_single);
+    const auto build = [&](Fixture& f, hhds::Node_class* regs) {
+      const auto ab = f.bit(Ntype_op::And, {f.in("a"), f.in("b")});
+      regs[0] = f.reg(f.bit(Ntype_op::And, {ab, f.in("c")}), f.in("clk"), false, 2);
+      regs[1] = f.reg(ab, f.in("clk"));
+      f.out("q0", regs[0]);
+      f.out("q1", regs[1]);
+      if (with_single) {
+        regs[2] = f.reg(f.in("a"), f.in("clk"));
+        f.out("q2", regs[2]);
+      }
+    };
+    Fixture f;
+    hhds::Node_class regs[3];
+    build(f, regs);
+    const auto stats = infer(f, 4, 1);
+    ASSERT_TRUE(stats);
+    EXPECT_EQ(stats->gates, with_single ? 2U : 1U);
+    EXPECT_EQ(stats->bits, with_single ? 18U : 10U);
+    const auto clock = [](const hhds::Node_class& reg) { return gu::get_driver_of_sink_name(reg, "clock_pin"); };
+    EXPECT_EQ(clock(regs[0]), clock(regs[1]));
+    EXPECT_EQ(gu::get_driver_of_sink_name(regs[0], "enable"), f.in("c"));
+    EXPECT_TRUE(gu::get_driver_of_sink_name(regs[1], "enable").is_invalid());
+    if (with_single) {
+      EXPECT_NE(clock(regs[0]), clock(regs[2]));
+      EXPECT_TRUE(gu::get_driver_of_sink_name(regs[2], "enable").is_invalid());
+    }
+    expect_equivalent(
+        [&](Fixture& g) {
+          hhds::Node_class unused[3];
+          build(g, unused);
+        },
+        4, 1);
+  }
+}
+
 TEST(ClockGate, RegistersSharingAnEnableConjunctMoveOntoOneGate) {
   Fixture f;
   auto ab = f.bit(Ntype_op::And, {f.in("a"), f.in("b")});
@@ -516,7 +626,8 @@ TEST(ClockGate, RegistersSharingAnEnableConjunctMoveOntoOneGate) {
   f.out("q0", r0);
   f.out("q1", r1);
   f.out("q2", r2);
-  const auto stats = infer(f, 8, 1);
+  // Each complete enable is below the minimum, but the common factor clears it.
+  const auto stats = infer(f, 16, 1);
   ASSERT_TRUE(stats);
   EXPECT_EQ(stats->gates, 1U);
   EXPECT_EQ(stats->registers, 3U);
@@ -644,6 +755,43 @@ TEST(ClockGate, ResetOnlyInactivityDoesNotInferAnAlwaysOpenGate) {
         expect_equivalent(build, 8, 1);
       }
     }
+  }
+}
+
+TEST(ClockGate, OneBitAdaptersDoNotHideInactiveSynchronousReset) {
+  for (bool active_low : {false, true}) {
+    const auto build = [&](Fixture& f) {
+      auto ext = gu::create_typed_node(*f.graph, Ntype_op::Sext);
+      f.in("rst").connect_sink(gu::setup_sink_by_name(ext, "a"));
+      gu::create_const(*f.graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(ext, "b"));
+      auto adapted = ext.create_driver_pin(0);
+      gu::set_sbits(adapted, 1);
+      const auto zero = gu::create_const(*f.graph, *Dlop::create_integer(0));
+      const auto inactive = active_low ? adapted : f.bit(Ntype_op::EQ, {adapted, zero});
+      const auto write = f.bit(Ntype_op::And, {inactive, f.in("a")});
+      for (auto en : {inactive, write}) {
+        auto reg = f.reg(en, f.in("clk"), true);
+        gu::create_const(*f.graph, *Dlop::create_integer(active_low)).connect_sink(gu::setup_sink_by_name(reg, "negreset"));
+        f.out(en == inactive ? "q0" : "q1", reg);
+      }
+    };
+    Fixture f;
+    build(f);
+    const auto stats = infer(f, 8, 1);
+    ASSERT_TRUE(stats);
+    EXPECT_EQ(stats->gates, 1U);
+    EXPECT_EQ(stats->bits, 8U);
+    EXPECT_EQ(stats->enables, 1U);
+    for (auto node : f.graph->body().nodes()) {
+      if (gu::type_op_of(node) == Ntype_op::Clock_cell) {
+        const auto en = gu::get_driver_of_sink_name(node, "en");
+        ASSERT_EQ(gu::type_op_of(en.get_master_node()), Ntype_op::Or);
+        const auto terms = gu::inp_drivers_of(en.get_master_node(), "as");
+        ASSERT_EQ(terms.size(), 2U);
+        EXPECT_TRUE(terms[0] == f.in("a") || terms[1] == f.in("a"));
+      }
+    }
+    expect_equivalent(build, 8, 1);
   }
 }
 

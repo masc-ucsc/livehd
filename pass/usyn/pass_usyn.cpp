@@ -431,6 +431,11 @@ bool read_options(const Eprp_var& var, Options& options) {
       return invalid_option(name, "a positive 32-bit whole number");
     }
   }
+  // Lowered array ports no longer identify the top input that a data-only trial protects.
+  if (options.design.clock_gate && options.design.clock_data_input.empty()) {
+    mapping.memory_gate_min_bits = options.design.clock_gate_min_bits;
+    mapping.memory_gate_depth = options.design.clock_gate_depth;
+  }
   {
     const auto text = std::string(var.get_stage("unroll_carry", "true"));
     if (text != "true" && text != "false") {

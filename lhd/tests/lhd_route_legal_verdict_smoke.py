@@ -169,19 +169,19 @@ assert (root / 'gr_search/place_search.txt').read_text().split()[1] == point[1]
 fail = run('gr_fail', search + start + ['--set', 'synth.place.legroute.real_share=0.05', '--set', 'synth.place.area_restarts=2'], code=7)
 assert 'not routable' in fail['error']['message'], fail['error']
 assert not (root / 'gr_fail/place_search.txt').exists()
-# With no guide margin on two layers, GR fits at 74% but DR leaves an open.
+# With no guide margin on two layers, GR fits at 80% but DR leaves an open.
 # A full search must try a larger frame before saving a successful point.
 feedback = ['--set', 'synth.place.legroute.real_share=0.95',
-            '--set', 'synth.place.area_search.start=0.74', '--set', 'synth.place.area_search.min=0.56',
+            '--set', 'synth.place.area_search.start=0.80', '--set', 'synth.place.area_search.min=0.56',
             '--set', 'synth.dr.gcell_margin=0', '--set', 'synth.dr.gcell_cell_margin=0',
             '--set', 'synth.dr.gcell_repair=false',
             '--set', 'synth.place.area_restarts=2', '--set', 'synth.route.layers=met1:met2']
 trial = run('dr_feedback', feedback)
 trace = (root / 'dr_feedback.log').read_text()
-assert 'core search: utilization 0.7400 not routable' in trace, trace[-1400:]
-assert 'core search: utilization 0.6500 routable' in trace, trace[-1400:]
+assert 'core search: utilization 0.8000 not routable' in trace, trace[-1400:]
+assert 'core search: utilization 0.6800 routable' in trace, trace[-1400:]
 assert trial['qor']['place']['route']['complete']
-assert (root / 'dr_feedback/place_search.txt').read_text().split()[1] == '0.6500'
+assert (root / 'dr_feedback/place_search.txt').read_text().split()[1] == '0.6800'
 
 # Missing setup on every point is not a routing failure. Restore the least
 # negative measured WNS and keep its target in the restart memo.

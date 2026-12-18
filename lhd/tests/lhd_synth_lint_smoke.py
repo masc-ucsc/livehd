@@ -9,15 +9,16 @@ import tempfile
 
 lhd = Path("lhd/lhd").resolve()
 library = Path("inou/prp/tests/abc/test.lib").resolve()
+icg_library = Path("lhd/tests/abc_icg_q.lib").resolve()
 
 
-def lint(root, name, rtl, expected_exit=0, *, command="compile", sets=(), tag=""):
-    source = root / (name + ".sv")
+def lint(root, name, rtl, expected_exit=0, *, command="compile", sets=(), tag="", suffix=".sv", cells=library):
+    source = root / (name + suffix)
     source.write_text(rtl)
     work = root / f"{name}-{command}{tag}"
     options = [arg for key in sets for arg in ("--set", key)]
     if command == "synth":
-        options += ["--until", "compile", "--set", f"synth.liberty={library}", "--set", "synth.timing=false"]
+        options += ["--until", "compile", "--set", f"synth.liberty={cells}", "--set", "synth.timing=false"]
     result = subprocess.run(
         [lhd, command, source, "--top", name, "--workdir", work, "--diag-fmt", "pretty", "-q", *options],
         capture_output=True, text=True, timeout=20,
@@ -52,6 +53,107 @@ endmodule
     assert len(hops) >= 3 and hops[0] == hops[-1], loops
     # Each check has a synth.lint.<check>.enable switch; the loop still fails the compile.
     assert lint(root, "mloop", loop_rtl, expected_exit=6, sets=["synth.lint.combloop.enable=false"], tag="-off") == []
+
+    # Gate inference runs later on a private copy. Its usable write enables
+    # already count here, including a negated enable and an explicit self-hold.
+    banks = """module banks(input clk, rst, en, input [7:0] d,
+  output reg [7:0] plain, held, self_q, reset_q, load_q, fill_q,
+  output reg [4:0] five, output reg [3:0] four);
+  always @(posedge clk) begin
+    plain <= d;
+    if (en) held <= d;
+    if (!en) self_q <= d; else self_q <= self_q;
+    if (rst) reset_q <= 0; else reset_q <= d;
+    if (rst) load_q <= 0; else if (en) load_q <= d;
+    fill_q <= en ? d : 'x;
+    five <= d[4:0];
+    four <= d[3:0];
+  end
+endmodule
+"""
+    for command in ("compile", "synth"):
+        def missing(*sets):
+            issues = lint(root, "banks", banks, sets=sets, command=command)
+            assert all(i["code"] == "missing-clock-gate" and i["module"] == "banks" for i in issues), issues
+            return sorted((i["node"], i["width_bits"], i["gate_min_bits"]) for i in issues)
+
+        assert missing() == [("fill_q", 8, 4), ("five", 5, 4), ("plain", 8, 4), ("reset_q", 8, 4)]
+        assert missing("compile.clock.optional_gates=keep", "synth.clock.gate_min_bits=5") == [
+            ("plain", 8, 5), ("reset_q", 8, 5)]
+        assert missing("compile.clock.optional_gates=bypass", "synth.clock.gate_min_bits=7") == [
+            ("fill_q", 8, 7), ("plain", 8, 7), ("reset_q", 8, 7)]
+        assert missing("synth.clock.gate_min_bits=8") == []
+        assert missing("synth.lint.clock_gate.enable=false") == []
+
+    # An authored gate can be a sibling of the register's module. A second
+    # instance on a plain clock must still produce one source-level finding.
+    gated = """module bank(input c, input [7:0] d, output reg [7:0] q);
+  always @(posedge c) q <= d;
+endmodule
+module icg(input clk_i, en, scan, output clk_o);
+  reg held;
+  always_latch if (!clk_i) held <= en | scan;
+  assign clk_o = held & clk_i;
+endmodule
+module gated(input clk, en, scan, input [7:0] d, output [7:0] q, r);
+  wire g;
+  icg gate(clk, en, scan, g);
+  bank a(g, d, q);
+  bank b(g, ~d, r);
+endmodule
+"""
+    assert lint(root, "gated", gated) == []
+    mixed = lint(root, "gated", gated.replace("bank b(g,", "bank b(clk,"))
+    assert [(i["code"], i["node"]) for i in mixed] == [("missing-clock-gate", "q")], mixed
+
+    # A Liberty clock gate instantiated by name has no body. The library names its
+    # pins. A gate tied open or a cell that is no clock gate covers nothing.
+    cell = """module libgate(input clk, en, input [7:0] d, output reg [7:0] q);
+  wire g;
+  DLCLKPx1 gate(.CLK(clk), .GATE(en), .GCLK(g));
+  always @(posedge g) q <= d;
+endmodule
+"""
+    assert lint(root, "libgate", cell, command="synth", cells=icg_library) == []
+    tied = cell.replace(".GATE(en)", ".GATE(1'b1)")
+    buffered = cell.replace("DLCLKPx1 gate(.CLK(clk), .GATE(en), .GCLK(g))", "BUFx1 gate(.A(clk), .Y(g))")
+    assert tied != cell and buffered != cell
+    for tag, uncovered in (("-tied", tied), ("-buffer", buffered)):
+        found = lint(root, "libgate", uncovered, command="synth", cells=icg_library, tag=tag)
+        assert [(i["code"], i["node"]) for i in found] == [("missing-clock-gate", "q")], found
+
+    # A port tied high is not a usable enable. A falling-edge register can
+    # already have a write condition that inference cannot put on the clock.
+    limited = """module enabled(input clk, en, input [7:0] d, output reg [7:0] q);
+  always @(posedge clk) if (en) q <= d;
+endmodule
+module limited(input clk, en, input [7:0] d, output [7:0] q, output reg [7:0] falling);
+  enabled u(clk, 1'b1, d, q);
+  always @(negedge clk) if (en) falling <= d;
+endmodule
+"""
+    # Specialization removes the tied enable altogether. Without specialization
+    # the check has to follow the binding from the child port to its caller.
+    found = lint(root, "limited", limited)
+    assert {i["node"]: i["reason"] for i in found} == {"q": "no-write-enable", "falling": "unsupported-edge"}, found
+    found = lint(root, "limited", limited, sets=["compile.specialize_modules=false"])
+    assert {i["node"]: i["reason"] for i in found} == {"q": "constant-enable", "falling": "unsupported-edge"}, found
+
+    # Clock_cell required enable, including the always-open case.
+    clocked = """pub mod clocked(clk:Clock, rst:Reset, en:Bool, d:U8) -> (q:U8@[], r:U8@[]) {
+  const gc = Clock(clock_pin=clk, enable=en)
+  const tc = Clock(clock_pin=clk, enable=true)
+  reg authored:U8:[clock_pin=gc, reset_pin=rst] = 0
+  reg forced:U8:[clock_pin=tc, reset_pin=rst] = 0
+  authored = d
+  forced = d
+  q = authored
+  r = forced
+}
+"""
+    for command in ("compile", "synth"):
+        found = lint(root, "clocked", clocked, command=command, suffix=".prp")
+        assert [(i["code"], i["node"], i["line"]) for i in found] == [("missing-clock-gate", "forced", 5)], found
 
     # Three distinct reads plus a write to wide, one read plus a write to narrow.
     # The two other arrays are exactly on the two size boundaries.

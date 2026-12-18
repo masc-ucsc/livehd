@@ -99,7 +99,7 @@ void Netlist::set_edited_sinks(uint32_t net, std::vector<uint32_t> sinks) {
   edited_[net] = std::move(sinks);
 }
 
-uint32_t Netlist::set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks, std::vector<uint32_t>* touched) {
+uint32_t Netlist::set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks, std::vector<uint32_t>* touched, std::vector<uint32_t>* removed) {
   if (driver >= pins() || (pin_net_[driver] != no_index && net_driver_[pin_net_[driver]] != driver)) {
     throw std::invalid_argument("Netlist::set_net_sinks: the driver pin is a sink of a net");
   }
@@ -116,10 +116,28 @@ uint32_t Netlist::set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks
     edit_log_.push_back({Edit::Kind::net_created, net, 0, false, {}});
     set_pin_net(driver, net);
   }
-  // The former sinks that are not listed lose the net.
-  const std::vector<uint32_t> old(sinks_of(net).begin(), sinks_of(net).end());
+  // Most sizing edits keep the order except for a small interval. Skip the
+  // unchanged ends and bound membership checks on a reordered broadcast.
+  auto old = sinks_of(net);
+  auto changed = sinks;
+  while (!old.empty() && !changed.empty() && old.front() == changed.front()) {
+    old = old.subspan(1);
+    changed = changed.subspan(1);
+  }
+  while (!old.empty() && !changed.empty() && old.back() == changed.back()) {
+    old = old.first(old.size() - 1);
+    changed = changed.first(changed.size() - 1);
+  }
+  std::vector<uint32_t> sorted;
+  if (changed.size() > 64 && old.size() > 16) {
+    sorted.assign(changed.begin(), changed.end());
+    std::ranges::sort(sorted);
+  }
   for (const auto sink : old) {
-    if (std::find(sinks.begin(), sinks.end(), sink) == sinks.end()) {
+    if (sorted.empty() ? std::ranges::find(changed, sink) == changed.end() : !std::ranges::binary_search(sorted, sink)) {
+      if (removed) {
+        removed->push_back(sink);
+      }
       set_pin_net(sink, no_index);
     }
   }

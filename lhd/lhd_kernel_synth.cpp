@@ -152,6 +152,7 @@
 #include "rapidjson/writer.h"
 #include "report.hpp"
 #include "satopt_stages.hpp"
+#include "sram_clock_gate.hpp"
 #include "synth/bsyn/backsynth.hpp"
 #include "synth/bsyn/generator.hpp"
 #include "synth/bsyn/wire_profile.hpp"
@@ -4595,7 +4596,7 @@ std::string synth_fingerprint(const Options& opts, const Result& res, bool physi
 // be written even if no real-capacity route exists.
 static void report_global_route(livehd::placement::Result& placed, const livehd::placement::Options& options, std::optional<livehd::timing::Feedback>& timing,
                                 const livehd::placement::Evaluate& evaluate, const std::vector<std::string>& planned, const std::vector<std::string>& inserted,
-                                unsigned buffers, bool blocked, bool changed) {
+                                unsigned buffers, unsigned bypassed, bool blocked, bool changed) {
   rapidjson::Document q;
   q.Parse(placed.qor.c_str());
   if (!q.IsObject()) {
@@ -4614,12 +4615,13 @@ static void report_global_route(livehd::placement::Result& placed, const livehd:
   summary.AddMember("planned_trees", roots(planned), a);
   summary.AddMember("inserted_trees", roots(inserted), a);
   summary.AddMember("inserted_buffers", buffers, a);
-  const char* status = options.hold_buffers        ? "virtual"
-                       : !options.buffers_after_gr ? "disabled"
-                       : blocked                   ? "blocked"
-                       : buffers                   ? "inserted"
-                       : planned.empty()           ? "none_needed"
-                                                   : "not_inserted";
+  summary.AddMember("bypassed_buffers", bypassed, a);
+  const char* status = options.hold_buffers          ? "virtual"
+                       : !options.buffers_after_gr   ? "disabled"
+                       : blocked                     ? "blocked"
+                       : buffers                     ? "inserted"
+                       : planned.empty() || bypassed ? "none_needed"
+                                                     : "not_inserted";
   summary.AddMember("buffer_realization", rapidjson::Value(status, a), a);
   const auto untied = q.HasMember("untied_loads") ? q["untied_loads"].GetUint64() : 0;
   summary.AddMember("untied_loads", untied, a);
@@ -7516,6 +7518,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       };
       read_back("backsynth.work", config.work);
+      read_back("backsynth.cell_work", config.cell_work);
       read_back("backsynth.rounds", config.rounds);
       read_back("backsynth.max_area", config.max_area);
       config.critical_band = timing_percent("backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent) / 100;
@@ -8619,6 +8622,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                  full_sizes.load(), local_sizes.load(), replay_sizes.load(), generator_reuses.load());
     }
     std::string generated_report, generated_summary, generated_trees;
+    std::optional<livehd::bsyn::Options> final_cells;
     unsigned comparison_calls = 0;
     uint64_t comparison_work = 0;
     if (backsearch != "off") {
@@ -8767,6 +8771,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           return summary;
         };
         auto result = livehd::bsyn::optimize(lib, top, in, *cells, *var.backsynth_seeds, config);
+        // Price overlapping cuts on the finished netlist. A generated alternative
+        // can win after fanout realization, and its cells need not have XAG seeds.
+        if (config.cell_work && config.rounds && !run_place && !config.placement && config.replay != livehd::bsyn::Replay::only
+            && config.replay != livehd::bsyn::Replay::recover && result.calls + 4 <= config.calls) {
+          final_cells = backward_limits();
+          final_cells->mode = livehd::bsyn::Mode::cells;
+          final_cells->work = config.cell_work;
+          final_cells->calls -= result.calls;
+          final_cells->rounds = 64;  // a ceiling: the rounds end when no path gains
+          final_cells->strict = true;
+          final_cells->prepare_timing = config.prepare_timing;
+        }
         backsynth_report = std::move(result.report_json);
         auto summary = describe(result, labels.at("backsynth_seed"));
         res.recipe_steps.push_back(summary);
@@ -8805,11 +8821,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         Phase_timer phase(res, "pass.tmap.realize");
         const auto in = design_inputs("fanout trees");
         const auto cells = design_cells("fanout trees");
+        const auto limits = backward_limits();
+        const bool resize = size_design && backsearch != "check" && backsearch != "off" && !limits.strict && limits.max_area == 0;
+        const bool speed = bsyn && resize && !area_priority && backseed == "balanced" && target_policy.window_percent > 0 && target_policy.max_cell_percent > 0;
         livehd::tmap::Design_fanout_stats built;
         try {
-          built = livehd::tmap::bound_design_fanout(
-              livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
-              {.reset_max = reset_max, .icg_fanout = icg_fanout, .timing = run_sta, .realize = true, .color_edges = true, .area_priority = area_priority});
+          built = livehd::tmap::bound_design_fanout(livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
+                                                    {.reset_max = reset_max,
+                                                     .icg_fanout = icg_fanout,
+                                                     .timing = run_sta,
+                                                     .realize = true,
+                                                     .color_edges = true,
+                                                     .area_priority = area_priority,
+                                                     .shield_window = speed ? static_cast<float>(target_policy.window_percent / 100) : 0.f});
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("fanout trees: ") + error.what(), ""};
         }
@@ -8826,14 +8850,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         // A hierarchy can force a different branch count or load distribution from the virtual plan.
         // Let the sizer see the actual tree before publishing the netlist.
-        const auto limits = backward_limits();
-        if (size_design && (built.buffers || area_priority) && backsearch != "check" && backsearch != "off" && !limits.strict && limits.max_area == 0) {
+        if (resize && (built.buffers || area_priority || (speed && built.estimated_wns_ps >= 0))) {
           auto actual = design_inputs("realized fanout");
           actual.critical_targets = target_policy;
           livehd::tmap::Design_size_options sizing;
           sizing.max_fanout = design_fanout;
           sizing.reset_max = reset_max;
           sizing.cross_boundary = true;
+          sizing.realized_cells = built.realized_cells;
+          sizing.size_passing_path = speed;
           sizing.area_priority = area_priority;
           sizing.delay_sweeps = area_priority && built.estimated_wns_ps >= 0 ? 0 : 4;
           sizing.area_sweeps = area_priority ? 2 : 0;
@@ -8846,8 +8871,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           const auto sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, actual, *cells, sizing);
           if (publish && opts.stats) {
-            std::print("synth[stats]: realized sizing: {} trials WNS {:.2f} -> {:.2f} ps TNS {:.2f} -> {:.2f} ps\n", sized.trials, sized.wns_before_ps,
-                       sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps);
+            std::print("synth[stats]: realized sizing: {} trials up={} removed={} WNS {:.2f} -> {:.2f} ps TNS {:.2f} -> {:.2f} ps\n", sized.trials,
+                       sized.upsized, sized.removed, sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps);
           }
         }
         return summary;
@@ -8959,6 +8984,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       if (!final_step.empty()) {
         res.recipe_steps.push_back(final_step);
+      }
+      if (final_cells && (!comparison_calls || comparison_calls + 4 <= backward_limits().calls)) {
+        Phase_timer cell_phase(res, "pass.tmap.cell_choices");
+        if (comparison_calls) {
+          final_cells->calls = backward_limits().calls - comparison_calls;
+        }
+        hhds::GraphLibrary timing_copy;
+        if (!livehd::copy_with_callees(timing_copy, library, top)) {
+          throw Lhd_error{"internal", "cannot prepare final cell timing copy", top};
+        }
+        auto actual = trial_inputs(timing_copy);
+        final_cells->fanout = policy;
+        auto result = livehd::bsyn::optimize(library, top, actual, *cells, {}, *final_cells);
+        backsynth_report.pop_back();
+        backsynth_report += R"(,"cell_choices":)" + result.report_json + "}";
+        res.recipe_steps.emplace_back(std::format("synth.backsynth.cells.trials={}.commits={}", result.trials, result.commits));
       }
       const auto io = library.find_io(top);
       livehd::tmap::Fanout_audit audit;
@@ -9181,6 +9222,35 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (net.graphs.empty()) {
     throw Lhd_error{"internal", mapper_method + " produced an empty netlist library", ""};
   }
+  const auto read_timing_inputs = [&](livehd::timing::fast::Report_inputs& in) {
+    const auto read_corner = [&](const std::string& corner) {
+      std::string result;
+      for (const auto path : absl::StrSplit(corner + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
+        auto text = livehd::liberty::read_liberty_file(std::string(path));
+        if (!text) {
+          throw Lhd_error{"io", "the timing report cannot read " + std::string(path), ""};
+        }
+        result += *text + "\n";
+      }
+      return result;
+    };
+    in.liberty_text = read_corner(liberty);
+    in.corner_name = liberty;
+    if (!liberty_hold.empty()) {
+      in.hold_liberty_text = read_corner(liberty_hold);
+      in.hold_corner_name = liberty_hold;
+    }
+    if (!sdc.empty()) {
+      auto text = livehd::file_utils::read_file(sdc);
+      if (!text) {
+        throw Lhd_error{"io", "the timing report cannot read " + sdc, ""};
+      }
+      in.sdc_text = std::move(*text);
+    }
+    in.io_load_ff = static_cast<float>(std::max(0.0, std::strtod(resolve_io_load(opts, liberty).c_str(), nullptr)));
+    in.time_unit_ps = liberty_sdc_units(liberty).time_ps;
+  };
+  Sram_gate_result sram_gates;
   if (const auto memory_mode = effective_memory_mode(opts); mapped_output && (memory_mode == "sram" || memory_mode == "sram_fit")) {
     const auto tech = sram_tech(true);
     const auto sram = livehd::synth::macro_memories(net.graphs, tech);
@@ -9207,6 +9277,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       std::ofstream(lef_path) << "VERSION 5.7 ;\nBUSBITCHARS \"[]\" ;\n" << sram.lef << "END LIBRARY\n";
       sram_liberty_path = lib_path;
+      if (fast_sta && !sdc.empty() && !input_mapped && !clock_trial && !domino && (run_place || !rcx_timing) && synth_set(opts, "clock.gate", "true") == "true"
+          && synth_set(opts, "clock.data_input", "").empty()) {
+        const auto io = net.graphs.front()->get_io()->get_library()->find_io(top);
+        const auto selection = livehd::liberty::resolve_dff_cells(liberty, "");
+        if (io && io->get_graph() && !selection.icg_ladder.empty()) {
+          Phase_timer phase(res, "synth.sram_clock");
+          livehd::timing::fast::Report_inputs in;
+          in.library_cache = timing_libraries;
+          in.threads = std::max(1u, livehd::Job_manager::global().ceiling());
+          read_timing_inputs(in);
+          in.wire = wire_estimate();
+          add_virtual_inputs(in);
+          std::string why;
+          const auto cells = livehd::tmap::shared_match_library(usyn_liberty, why);
+          const auto minimum = std::strtoul(synth_set(opts, "clock.gate_min_bits", kDefaultClockGateMinBits).c_str(), nullptr, 10);
+          const auto fanout = std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10);
+          sram_gates = gate_srams(*io->get_graph(), sram.macros, in, selection.icg_ladder.front(), cells.get(), static_cast<uint32_t>(minimum),
+                                  static_cast<uint32_t>(fanout));
+          if (sram_gates.gated) {
+            io->get_library()->save(net_dir);
+          }
+        }
+      }
       if (run_place) {
         place_options.lefs.push_back(lef_path);
       }
@@ -12782,11 +12875,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             planned_roots.push_back(driver);
           }
         }
-        unsigned inserted_buffers = 0;
+        unsigned inserted_buffers = 0, bypassed_buffers = 0;
         if (place_options.buffers_after_gr && placed.stable_global_route) {
           Phase_timer realization_phase(res, "global_router.realize_buffers");
           auto late = place_options;
           late.realizing_buffers = true;
+          if (!sizing_enabled) {
+            late.runtime_policy = std::make_shared<livehd::placement::Mutation_policy>(late.mutation_policy());
+            late.runtime_policy->no_sizing = true;
+          }
           std::optional<livehd::timing::Feedback> predicted;
           const auto direct = placed.parasitics;
           if (virtual_debug || (late.virtual_repeater_model && timing_engine == "fast")) {
@@ -12877,6 +12974,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           finalized.timing = expanded.timing ? std::move(expanded.timing) : evaluate(placed);
           realized_roots = std::move(expanded.realized_roots);
           inserted_buffers = stats.buffers;
+          bypassed_buffers = stats.bypassed;
+          if (stats.resized || stats.bypassed) {
+            res.recipe_steps.emplace_back(std::format("global_router.realize_buffers.resized={}.bypassed={}", stats.resized, stats.bypassed));
+          }
           if (predicted) {
             std::ofstream correlation(late.output_dir + "/virtual_tree_correlation.tsv");
             correlation.exceptions(std::ios::failbit | std::ios::badbit);
@@ -12945,8 +13046,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           repair_loop_keep.push_back(std::move(polished));
           res.recipe_steps.emplace_back("global_router.resize_polish");
         }
-        report_global_route(placed, place_options, finalized.timing, evaluate, planned_roots, realized_roots, inserted_buffers, late_gate_blocked,
-                            inserted_buffers || place_options.clock_after_gr || place_options.reset_after_gr);
+        report_global_route(placed, place_options, finalized.timing, evaluate, planned_roots, realized_roots, inserted_buffers, bypassed_buffers,
+                            late_gate_blocked, inserted_buffers || bypassed_buffers || place_options.clock_after_gr || place_options.reset_after_gr);
         {
           // Report tie cells placed far from their single load. Each needs a long wire to carry a constant.
           const auto& fp = placed.floorplan;
@@ -15058,32 +15159,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (use_critical_targets) {
       in.critical_targets = target_policy;
     }
-    const auto read_corner = [&](const std::string& corner) {
-      std::string result;
-      for (const auto path : absl::StrSplit(corner + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
-        auto text = livehd::liberty::read_liberty_file(std::string(path));
-        if (!text) {
-          throw Lhd_error{"io", "the timing report cannot read " + std::string(path), ""};
-        }
-        result += *text + "\n";
-      }
-      return result;
-    };
-    in.liberty_text = read_corner(liberty);
-    in.corner_name = liberty;
-    if (!liberty_hold.empty()) {
-      in.hold_liberty_text = read_corner(liberty_hold);
-      in.hold_corner_name = liberty_hold;
-    }
-    if (!sdc.empty()) {
-      auto text = livehd::file_utils::read_file(sdc);
-      if (!text) {
-        throw Lhd_error{"io", "the timing report cannot read " + sdc, ""};
-      }
-      in.sdc_text = std::move(*text);
-    }
-    in.io_load_ff = static_cast<float>(std::max(0.0, std::strtod(resolve_io_load(opts, liberty).c_str(), nullptr)));
-    in.time_unit_ps = liberty_sdc_units(liberty).time_ps;
+    read_timing_inputs(in);
     const auto graph = net.graphs.front();
     auto* lib = graph->get_io()->get_library();
     // The placed RC: this run's placement, else the one persisted on the placed graph (a placement-cache hit);
@@ -15440,6 +15516,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                              abc_qor.empty() ? std::string{"null"} : abc_qor, sta_qor.empty() ? std::string{} : std::format(R"(,"sta":{})", sta_qor),
                              timing_target.empty() ? std::string{} : std::format(R"(,"timing_target":{})", timing_target),
                              mapper_qor.empty() ? std::string{} : std::format(R"(,"{}":{})", mapper->report, mapper_qor));
+  if (sram_gates.candidates) {
+    res.qor_json.pop_back();
+    res.qor_json
+        += std::format(R"(,"sram_clock":{{"candidates":{},"gated":{},"added_area":{}}}}})", sram_gates.candidates, sram_gates.gated, sram_gates.added_area);
+  }
   if (clock_plan) {
     res.qor_json.pop_back();
     res.qor_json += R"(,"clock_feedback":)" + prediction + "}";

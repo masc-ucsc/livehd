@@ -535,7 +535,7 @@ TEST(ColorSynth, ASmallColorJoinsItsClosestNeighbor) {
 // Cutting the enable at every reader forces the mapper to optimize it in pieces.
 TEST(ColorSynth, SharedEnableStaysTogetherAcrossDataReaders) {
   for (const char* pin : {"enable", "en", "clock_gate_optional_enable"}) {
-    Net n("enable_taps");
+    Net n(std::string("enable_taps_") + pin);
     n.input("a", 32);
     n.input("b", 32);
     n.input("start", 1);

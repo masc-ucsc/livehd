@@ -4626,5 +4626,84 @@ TEST_F(Buffer_repair, RejectsAllDegradationsWithoutChangingThePlacedGraph) {
   EXPECT_TRUE(repaired.libraries.empty());
   equivalent(repaired.placed);
 }
+
+TEST_F(Buffer_repair, GlobalRealizationSizesDriverAndRetiresOnlyLegalBranches) {
+  add_allowed_buffer_variant();
+  const std::string small = "sky130_fd_sc_hd__buf_1", large = "sky130_fd_sc_hd__buf_2";
+  auto root = gate(small, "root", graph->get_input_pin("a"));
+  root.get_master_node().attr(attrs::synth_region_id).set(7);
+  for (unsigned i = 0; i < 4; ++i) {
+    const auto port = i ? std::format("out{}", i) : "y";
+    if (i) {
+      graph->get_io()->add_output(port, i);
+      graph->get_io()->set_bits(port, 1);
+    }
+    graph->get_output_pin(port).connect_driver(gate("sky130_fd_sc_hd__inv_1", std::format("read{}", i), root));
+  }
+  options.utilization = .2;
+  auto placed = place(*graph, flat, options);
+  options.virtual_buffers = options.buffers_after_gr = options.realizing_buffers = options.plan_global_buffers = true;
+  options.virtual_buffer_fanout = 4;
+  options.legroute_options.tile_rows = 8;
+  options.legroute_options.retained_tile_width = 20000;
+  placed.buffer_plan = std::make_shared<gcell::Hints>(global_route_hints(placed.floorplan, options));
+  auto& plan = placed.buffer_plan->buffers["root:X"];
+  plan.master = small;
+  plan.instances = {"branch"};
+  plan.sinks = {"read0:A", "read1:A", "read2:A", "read3:A"};
+  plan.topology.root = {-1, 3};
+  plan.topology.branches = {
+      {0, {0, 1, 2}}
+  };
+  for (const std::string_view policy : {"cap", "hold", "upstream", "overload", "accept"}) {
+    SCOPED_TRACE(policy);
+    const bool overloaded = policy == "overload";
+    const bool tight = policy == "cap" || overloaded;
+    options.region_fanout[7] = tight ? 3 : 4;
+    unsigned trials = 0;
+    const auto evaluate = [&](const Result& state) {
+      Timing_feedback feedback;
+      const bool branch = count(state, "branch") != 0;
+      feedback.delay = 10;
+      feedback.area = state.floorplan.components.size();
+      feedback.hold_wns = 1;
+      feedback.pin("root:X").load_ff = branch ? 50 : 150;
+      if (branch) {
+        feedback.pin("branch:X").load_ff = overloaded ? 150 : 105;
+        if (overloaded) {
+          const bool weak = std::ranges::any_of(state.floorplan.components, [&](const auto& c) { return c.name == "branch" && c.macro == small; });
+          feedback.pin("branch:X").violations = feedback.violations = weak;
+          trials += !weak;
+        }
+      } else if (state.graph != placed.graph) {
+        ++trials;
+        feedback.hold_wns = policy == "hold" ? -1 : 1;
+        feedback.violations = policy == "upstream";
+      }
+      return feedback;
+    };
+    Virtual_expansion stats;
+    auto result = expand_virtual_buffers(placed, options, evaluate, &stats);
+    EXPECT_EQ(trials, policy == "cap" ? 0u : 1u);
+    equivalent(result.placed);
+    EXPECT_EQ(result.timing->violations, 0u);
+    const bool accepted = policy == "accept";
+    EXPECT_EQ(stats.bypassed, accepted);
+    EXPECT_EQ(stats.resized, accepted || overloaded);
+    EXPECT_EQ(stats.buffers, !accepted);
+    EXPECT_EQ(result.realized_roots.empty(), accepted);
+    EXPECT_EQ(count(result.placed, "branch"), !accepted);
+    EXPECT_EQ(result.placed.pin_locations.contains("branch:X"), !accepted);
+    for (const auto& component : result.placed.floorplan.components) {
+      if (component.name == "root") {
+        EXPECT_EQ(component.macro, accepted ? large : small);
+      } else if (component.name == "branch") {
+        EXPECT_EQ(component.macro, overloaded ? large : small);
+      }
+    }
+    EXPECT_EQ(write_def_fanout(result.placed.floorplan, result.placed, options, options.output_dir + "/sized_fanout.json", false), 0u);
+    EXPECT_EQ(placed.buffer_plan->buffers.size(), 1u);
+  }
+}
 }  // namespace
 }  // namespace livehd::placement

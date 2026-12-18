@@ -76,6 +76,8 @@ struct Tmap_options {
   bool ware_over_adder = false, ware_over_multiplier = false;
   std::string memory = "false";
   uint64_t memory_max_bits = 1024;  // the `auto` storage threshold; 0: no limit
+  // Applies to newly lowered flop banks in both logical and direct mapping. Zero disables late inference.
+  uint32_t memory_gate_min_bits = 0, memory_gate_depth = 1;
   std::string boundary_drive;       // empty: smallest buffer; `none`: ideal driver
   float io_load = -1.0f;            // fF on primary outputs; <0: typical input pin
   int boundary_rounds = 1;          // exact re-size rounds, 1..64

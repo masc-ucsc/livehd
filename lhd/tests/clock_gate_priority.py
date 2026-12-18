@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, "lhd/tests")
 from sky130_fixture import lib_cell, seq_library
 
+# Exercise one shared priority gate. A 16-bit minimum keeps the four 8-bit lane selects on D.
 root = Path(os.environ["TEST_TMPDIR"])
 lib, _ = seq_library(root)
 source = Path("lhd/tests/clock_gate_priority.v")
@@ -43,7 +44,7 @@ for tag, rounds in (("seed", 0), ("search", 4)):
     result, log = run(tag, "synth", source, "--reader", "slang", "--top", source.stem,
                       "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}", "--set", "synth.mapper=bsyn",
                       "--set", f"synth.backsynth.rounds={rounds}", "--set", "synth.covers=false",
-                      "--set", "synth.clock.gate=true", "--set", "synth.clock.gate_min_bits=8",
+                      "--set", "synth.clock.gate=true", "--set", "synth.clock.gate_min_bits=16",
                       "--set", "synth.clock.report=true", "--set", "lhd.incremental=false",
                       "--stats", "--emit-dir", mapped, "-d", "backward-trial")
     reports = root / tag / "synth"
@@ -87,7 +88,7 @@ for tag, rounds in (("seed", 0), ("search", 4)):
 def reuse(tag, priority, predict, balance=False, library=lib, cap=0):
     result, _ = run(tag, "synth", source, "--reader", "slang", "--top", source.stem,
                     "--set", f"synth.liberty={library}", "--set", f"synth.sdc={sdc}", "--set", "synth.mapper=bsyn",
-                    "--set", "synth.covers=false", "--set", "synth.clock.gate=true", "--set", "synth.clock.gate_min_bits=8",
+                    "--set", "synth.covers=false", "--set", "synth.clock.gate=true", "--set", "synth.clock.gate_min_bits=16",
                     "--set", "synth.clock.report=true", "--set", "lhd.incremental=true",
                     "--set", "synth.backsynth.clock_priority=" + str(priority).lower(),
                     "--set", "synth.backsynth.clock_balance=" + str(balance).lower(),

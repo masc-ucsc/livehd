@@ -449,7 +449,54 @@ absl::flat_hash_set<hhds::Port_id> phase_read_inputs(hhds::GraphIO& io) {
 // A flop inside instance bodies (`stack`, innermost last) commits on the rise of
 // its clock root; that root is a body input, so follow it out through each
 // instance: the net it reaches must be a graph input of the top (the clock), not
-// an inverter or other logic.
+// an inverter or other logic. A clock tree buffer on the way is a wire: the
+// realized netlist reaches its flops through them.
+hhds::Pin_class before_buffers(hhds::Pin_class p) {
+  for (int hops = 0; hops < 64 && !p.is_invalid() && !p.is_const() && !gu::is_graph_input_pin(p); ++hops) {
+    auto n = p.get_master_node();
+    if (gu::type_op_of(n) != Ntype_op::Sub) {
+      break;
+    }
+    auto io = n.get_subnode_io();
+    auto body = io ? flat_body(*io) : nullptr;
+    if (!body) {
+      break;
+    }
+    hhds::Pin_class inner;
+    for (const auto& decl : io->get_output_pin_decls()) {
+      if (decl.port_id == p.get_port_id()) {
+        inner = body->get_output_pin(decl.name).get_driver_pin();
+      }
+    }
+    // The cell model declares one unsigned bit: the window of bit 0 is that wire.
+    while (!inner.is_invalid() && !inner.is_const() && !gu::is_graph_input_pin(inner)) {
+      const auto m = inner.get_master_node();
+      if (gu::type_op_of(m) != Ntype_op::Get_mask) {
+        break;
+      }
+      const auto lo = gu::get_driver_of_sink_name(m, "lo");
+      if (lo.is_invalid() || !lo.is_const() || !gu::const_of(lo).is_known_zero()) {
+        break;
+      }
+      inner = gu::get_driver_of_sink_name(m, "a");
+    }
+    if (inner.is_invalid() || inner.is_const() || !gu::is_graph_input_pin(inner)) {
+      break;  // the cell computes its output
+    }
+    hhds::Pin_class outside;
+    for (auto s : n.inp_sorted_pins()) {
+      if (s.get_port_id() == inner.get_port_id()) {
+        outside = s.get_driver_pin();
+      }
+    }
+    if (outside.is_invalid()) {
+      break;
+    }
+    p = outside;
+  }
+  return p;
+}
+
 bool clock_uninverted(const hhds::Node_class& n, const std::vector<hhds::Node_class>& stack) {
   if (stack.empty()) {
     return true;
@@ -463,7 +510,7 @@ bool clock_uninverted(const hhds::Node_class& n, const std::vector<hhds::Node_cl
     hhds::Pin_class drv;
     for (auto s : stack[k].inp_sorted_pins()) {
       if (s.get_port_id() == pid) {
-        drv = s.get_driver_pin();
+        drv = before_buffers(s.get_driver_pin());
       }
     }
     if (drv.is_invalid() || !gu::is_graph_input_pin(drv)) {
@@ -671,6 +718,9 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
       } else if ((*verify)(*io, d, &why2)) {
         todo.emplace_back(inst, d);
         continue;
+      }
+      if (livehd::debug::env<"LHD_FFLOP_VERIFY_LOG">() != nullptr) {
+        std::fprintf(stderr, "fflop candidate %s in %s: %s\n", who.c_str(), std::string(g.get_name()).c_str(), why2.c_str());
       }
       phase_refused.emplace_back(who, why2);
     }

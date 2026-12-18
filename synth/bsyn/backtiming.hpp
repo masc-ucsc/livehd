@@ -24,6 +24,7 @@ struct Score {
   std::map<std::string, Endpoint> endpoints;
   std::map<std::string, float> loads;
   size_t over = 0, excess = 0, violations = 0, cuts = 0, unresolved = 0, unsupported = 0, unclocked = 0;
+  float max_arrival = 0;  // final cell search guards the reported maximum as well as setup slack
   bool operator==(const Score&) const = default;
 };
 // Setup floor before the independent spacing allowance, also used to explain a rejected generator.

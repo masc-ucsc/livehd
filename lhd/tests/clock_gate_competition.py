@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, "lhd/tests")
 from sky130_fixture import lib_cell, seq_library
 
+# Exercise one shared priority gate. A 16-bit minimum keeps the four 8-bit lane selects on D.
 root = Path(os.environ["TEST_TMPDIR"])
 lib, _ = seq_library(root)
 top = "clock_gate_priority"
@@ -44,7 +45,7 @@ def synth(tag, priority=False, predict=False, library=lib, balance=False):
     result = run(tag, "synth", source, "--reader", "slang", "--top", top,
                  "--set", f"synth.liberty={library}", "--set", f"synth.sdc={sdc}",
                  "--set", "synth.mapper=bsyn", "--set", "synth.covers=false", "--set", "synth.clock.gate=true",
-                 "--set", "synth.clock.gate_min_bits=8", "--set", "synth.clock.report=true",
+                 "--set", "synth.clock.gate_min_bits=16", "--set", "synth.clock.report=true",
                  "--set", "synth.backsynth.clock_balance=" + str(balance).lower(),
                  "--set", "synth.backsynth.clock_priority=" + str(priority).lower(),
                  "--set", "synth.backsynth.predict_clock=" + str(predict).lower(),

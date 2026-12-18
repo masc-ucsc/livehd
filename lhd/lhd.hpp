@@ -1881,7 +1881,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.macro.seed_method", "", Synth_set_option::Kind::file,
      "macro arrangement: free, color-quadratic, or hierarchy-spread (default: trained workdir state if present, otherwise free)"},
     {"place.macro.seed_state", "", Synth_set_option::Kind::file, "replay a measured memory arrangement at the macro stage from a placement state JSON file"},
-    {"place.macro.measure", "false", Synth_set_option::Kind::boolean, "report macro handoff area, WNS, TNS and estimated single-clock MHz in macro_handoff.json"},
+    {"place.macro.measure", "false", Synth_set_option::Kind::boolean,
+     "report macro handoff area, WNS, TNS and estimated single-clock MHz in macro_handoff.json"},
     {"place.macro.arrangement_search", "auto", Synth_set_option::Kind::file,
      "macro plan tries the generator arrangements beside its own and keeps the best timed one: auto (two or more hard macros, constrained timing), true, false"},
     {"place.macro.arrangement_search.candidates", "color-quadratic,hierarchy-spread", Synth_set_option::Kind::file,
@@ -1939,8 +1940,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "and better setup; route/post_size.json. Off by default (the last user-approved value)"},
     {"dr.post_size_rounds", "2", Synth_set_option::Kind::file,
      "with dr.post_size: sizing rounds at most (each routes the batch, then at most three more router calls to repair it)"},
-    {"dr.post_size_target_ps", "0", Synth_set_option::Kind::integer,
-     "with dr.post_size: target routed setup slack in picoseconds for candidate selection"},
+    {"dr.post_size_target_ps", "0", Synth_set_option::Kind::integer, "with dr.post_size: target routed setup slack in picoseconds for candidate selection"},
     {"dr.post_size_cells", "100", Synth_set_option::Kind::file, "with dr.post_size: cells resized per round at most, by gain per touched net"},
     {"dr.hold_repair", "true", Synth_set_option::Kind::boolean,
      "with route: repair hold after the route on the routed RC: chains of the smallest buffer between failing "
@@ -1964,8 +1964,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "the frequency the design reaches does not change; false: only the margin"},
     {"dr.hold_max_area_frac", "0.05", Synth_set_option::Kind::file,
      "with dr.hold_repair: the delay cells add at most this share of the placed standard-cell area (0: no cap)"},
-    {"dr.hold_setup_tolerance_ps", "1", Synth_set_option::Kind::file,
-     "with dr.hold_repair: setup WNS (ps) a round may lose below its floor and still be kept"},
+    {"dr.hold_setup_tolerance_ps", "1", Synth_set_option::Kind::file, "with dr.hold_repair: setup WNS (ps) a round may lose below its floor and still be kept"},
     {"dr.hold_on_incomplete", "false", Synth_set_option::Kind::boolean,
      "with dr.hold_repair: repair hold also when the route left nets unrouted; false skips the repair then "
      "(route/post_hold.json: route incomplete), since such a route fails anyway and the repair only spends router calls"},
@@ -1993,8 +1992,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"dr.sat_repair", "12", Synth_set_option::Kind::file,
      "with route: in a repair pass that starts with few leftovers (route.sat_left), a SAT solver picks one of several routes "
      "for up to this many small nets around a failed pin (0: off)"},
-    {"dr.joint_rows", "2", Synth_set_option::Kind::integer,
-     "with route: legalize while routing gives a cell a site within this many rows of its placed row"},
+    {"dr.joint_rows", "2", Synth_set_option::Kind::integer, "with route: legalize while routing gives a cell a site within this many rows of its placed row"},
     {"dr.atomic", "1", Synth_set_option::Kind::file,
      "with route: recovery 2 as transactions. Each repair of a failed net (slide its cell, move it to one of the nearest free "
      "sites, reserve its pins, rip what closes it in) runs with its whole rip-up chain and is kept only when more nets are "
@@ -2345,6 +2343,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
     {"backsynth.calls", "80", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
     {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "backward search rounds, each installing one verified batch of edits"},
+    {"backsynth.cell_work", "0", Synth_set_option::Kind::integer,
+     "credits for final BSYN rounds that select the cell form, pin order and strength of every stage of a path together (0 = off)"},
     {"backsynth.work", "4000000", Synth_set_option::Kind::integer, "independent search work credits"},
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
     {"backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent, Synth_set_option::Kind::file,
@@ -2491,7 +2491,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "(an ICG: a latch and an AND, or the library's integrated cell) carrying the shared part, keeping only the rest as their own "
      "enable; existing Clock_cells are collapsed (a gate in a row whose enable the gates above already check is removed, equal "
      "gates merge). The common part is the safe one to gate: pushing it back into per-register enables later is the easy "
-     "direction"},
+     "direction. For generated SRAMs with constrained fast timing, try gating off-critical accesses while preserving "
+     "worst and total negative setup slack"},
     {"clock.gate_min_bits", kDefaultClockGateMinBits, Synth_set_option::Kind::integer,
      "minimum total register bits sharing an inferred clock gate. Any remaining enable terms stay on the data path"},
     {"clock.gate_depth", "1", Synth_set_option::Kind::integer,
@@ -2516,10 +2517,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.spef", "", Synth_set_option::Kind::file, "PATH -- write placed Steiner RC as SPEF"},
     {"gr.spef", "", Synth_set_option::Kind::file, "PATH -- write global-route GCell RC as SPEF"},
     {"dr.spef", "", Synth_set_option::Kind::file, "PATH -- write detailed-route RC including coupling as SPEF"},
-    {"rcx_rules", "", Synth_set_option::Kind::file, "PATH -- required with Liberty and LEF. Use --emit rcx-rules:FILE to generate or set empty to disable rules"},
+    {"rcx_rules", "", Synth_set_option::Kind::file,
+     "PATH -- required with Liberty and LEF. Use --emit rcx-rules:FILE to generate or set empty to disable rules"},
     {"spef", "", Synth_set_option::Kind::file, "PATH -- optional .spef parasitics handed to pass.opentimer"},
     // Lint (W/lint.json from `lhd compile` and `lhd synth`): synth.lint.<check>.enable plus the thresholds of each check.
     {"lint.combloop.enable", "true", Synth_set_option::Kind::boolean, "lint: record combinational loops (comb-loop, comb-loop-through-loop) in lint.json"},
+    {"lint.clock_gate.enable", "true", Synth_set_option::Kind::boolean,
+     "lint: report registers wider than synth.clock.gate_min_bits without a usable write enable or a required or optional clock gate"},
     {"lint.fanout.enable", "true", Synth_set_option::Kind::boolean,
      "lint: report data signals with high fanout (high-fanout, very-high-fanout); clock and reset nets never count"},
     {"lint.fanout.edges", "32", Synth_set_option::Kind::integer, "lint: a data signal driving more than this many destination edges is high-fanout"},

@@ -82,6 +82,7 @@ Physical_size global_buffer_plan_size(const gcell::Buffer_assignments& plans, co
 struct Virtual_expansion {
   unsigned roots = 0, expanded = 0, fixed = 0, buffers = 0, skipped = 0, failed = 0, wide = 0,
            unrecorded = 0;                       // fixed: the timer-independent tree
+  unsigned resized = 0, bypassed = 0;            // local sizing at global-route realization
   unsigned paired_buffers = 0;  // two output nets sharing one physical master
   unsigned placed_buffers = 0, moved_cells = 0;  // legalized new buffers; existing cells legalization moved
   double buffer_mean_um = 0, buffer_max_um = 0;  // new buffer: planned position to legal site

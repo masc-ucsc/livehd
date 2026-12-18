@@ -1985,6 +1985,23 @@ sh_test(
     ],
 ) for suffix, args in [("", []), ("_controls", ["controls"])]]
 
+# The fixtures below name the winner of a close race between routed clock
+# implementations (a hold reserve met by a few ps, a setup gain of one cell).
+# The placer reaches them with single-precision sums, and clang rounds those
+# differently by optimization level: -O0 fuses a*b+c in the body of a
+# dot-product loop, -O2 vectorizes the same loop with a separate multiply.
+# The placement then differs by a database unit and another arm wins, so the
+# named winners hold for the -c opt build they were measured on.
+config_setting(
+    name = "opt_numerics",
+    values = {"compilation_mode": "opt"},
+)
+
+_OPT_NUMERICS = select({
+    ":opt_numerics": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
 [sh_test(
     name = "clock_capture" + suffix,
     size = "small",
@@ -1995,6 +2012,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
+    target_compatible_with = _OPT_NUMERICS,
 ) for suffix, args in [("", []), ("_preview", ["preview"])]]
 
 sh_test(
@@ -2146,6 +2164,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
+    target_compatible_with = _OPT_NUMERICS,
 )
 
 [sh_test(
@@ -2158,6 +2177,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
+    target_compatible_with = _OPT_NUMERICS if case == "words" else [],
 ) for case in ["words", "preview", "banks", "bits", "slang", "verilog"]]
 
 sh_test(
@@ -2180,6 +2200,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
+    target_compatible_with = _OPT_NUMERICS,
 )
 
 sh_test(
@@ -4205,7 +4226,20 @@ sh_test(
     size = "small",
     srcs = ["lhd_synth_lint_smoke.py"],
     data = [
+        "abc_icg_q.lib",
         "//inou/prp:abc_tests",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "sram_clock_gate",
+    size = "small",
+    srcs = ["sram_clock_gate.py"],
+    data = [
+        "abc_icg_q.lib",
+        "sky130_fixture.py",
+        "//inou/lefdef:test_data",
         "//lhd",
     ],
 )

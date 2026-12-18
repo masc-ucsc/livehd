@@ -66,8 +66,8 @@ public:
   uint32_t append_cell(uint32_t type);
   // Make the net driven by `driver` have exactly `sinks` (a net is made when the driver has none). A sink that
   // was on another net leaves it, and a former sink that is not listed has no net. The nets that lost a sink
-  // other than the returned one are appended to `touched`. A pin is either a driver or a sink.
-  uint32_t set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks, std::vector<uint32_t>* touched);
+  // other than the returned one are appended to `touched`. Detached sinks are appended to `removed` in their original order.
+  uint32_t set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks, std::vector<uint32_t>* touched, std::vector<uint32_t>* removed = nullptr);
   // Keep the edits made so far as the netlist: the nets go back into the compact arrays (sinks in pin order) and the
   // pins are put in dependency order again, since an edit can leave order() behind (a sink moved to a net whose
   // driver comes later). Earlier marks are void, and no engine may be alive over the netlist.

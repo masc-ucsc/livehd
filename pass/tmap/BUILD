@@ -265,6 +265,7 @@ cc_test(
     ],
     copts = COPTS,
     deps = [
+        ":design_fanout",
         ":design_sizer",
         ":mapper",
         "//core",

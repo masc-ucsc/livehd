@@ -52,6 +52,26 @@ TEST(Backsynth, GeneratorRequiresBothNominalAndWholeDesignSpacing) {
   EXPECT_FALSE(prefer_generator(seed, next, {}, why));
 }
 
+TEST(Backsynth, FinalCellSearchGuardsArrivalIndependentlyOfSlack) {
+  Score seed{};
+  seed.worst = -5;
+  seed.total = -7;
+  seed.area = 100;
+  seed.max_arrival = 403;
+  Score next = seed;
+  next.worst = -4;
+  const Options options{.mode = Mode::cells, .strict = true};
+  EXPECT_TRUE(accept(seed, seed, next, seed, seed, options));
+  next.max_arrival += 0.1f;
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, options));
+  next.max_arrival = seed.max_arrival;
+  next.area += 1;
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, options));
+  next.area = seed.area;
+  ++next.violations;
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, options));
+}
+
 TEST(Backsynth, SpacingAndHold) {
   Score seed{};
   seed.worst = -5;
@@ -249,6 +269,20 @@ std::string fold_library() {
   text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {25, 25}, 1, "A&B") + timed_cell("OR2", 1, 1, {"A", "B"}, {25, 25}, 1, "A|B")
                                    + timed_cell("AO21", 2, 1, {"A", "B", "C"}, {5, 5, 5}, 1, "(A&B)|C"));
   return text;
+}
+
+TEST(Backsynth, FinalCellChoicesUsePublishedWireScaleEvenWhenAreaShrinks) {
+  Fixture f(1);
+  f.make("out", "INVx2", {f.top->get_input_pin("a")}).connect_sink(f.top->get_output_pin("y0"));
+  f.inputs.wire.cap_ff_um = 1;
+  f.inputs.wire.fanout_um[1] = 1;
+  const Options options{.mode = Mode::cells};
+  Stats counts;
+  Timer timer(*f.top, f.inputs, f.cells, options, counts);
+  ASSERT_GT(timer.initial.wire_cap_ff, 0);
+  const auto measured = timer.measure(*f.top, timer.initial.area / 2);
+  EXPECT_DOUBLE_EQ(measured.wire_cap_ff, timer.initial.wire_cap_ff);
+  EXPECT_EQ(measured.worst, timer.initial.worst);
 }
 
 TEST(Backsynth, CoversRetainOriginalWireScaleThroughPublication) {

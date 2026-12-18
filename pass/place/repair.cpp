@@ -3198,6 +3198,256 @@ static void install_realized_trees(Result& placed, const Options& options, const
   placed.cells_legal = false;      // the detailed router assigns sites to the remaining single-row cells
 }
 
+// Use the RC of the split nets, including the actual pin loads. Select only
+// adjacent stages here. One transaction checks all their changed input loads,
+// clock margins and routing capacity before publishing the physical frame.
+static void size_realized_trees(Repair_result& result, const Options& options, const Evaluate& evaluate, const Inventory& cells, const Apply_index& index,
+                                const std::vector<Realized_tree>& trees, const std::set<std::string>& protected_names, Virtual_expansion& stats) {
+  const auto& placed = result.placed;
+  const auto& before = *result.timing;
+  if (!before.has_pins() || before.ranking_only || options.mutation_policy().no_sizing || !placed.buffer_plan || placed.buffer_plan->empty()) {
+    return;
+  }
+  const auto& tech = options.technology().lef;
+  const auto limits = owner_limits(options, *placed.graph);
+  std::map<std::string, const Buffer*> sizes;
+  std::set<std::string> bypass;  // only newly inserted identity leaves
+  std::map<std::string, std::vector<const Buffer*>> ladders;
+  std::optional<std::map<std::string, double>> widths;
+  for (const auto& tree : trees) {
+    const auto owner = Pin_label(tree.driver).instance().str();
+    unsigned cap = options.virtual_buffer_fanout;
+    if (options.virtual_buffer_route_fanout) {
+      cap = std::min(cap, options.virtual_buffer_route_fanout);
+    }
+    if (limits && limits->contains(owner)) {
+      cap = std::min(cap, limits->at(owner));
+    }
+    const auto stage = [&](const std::string& name, const std::vector<Buffer_tree::Load>& loads, bool root) {
+      const auto found = index.nodes.find(name);
+      if (found == index.nodes.end() || fixed(found->second) || found->second.attr(attrs::user_cell).has() || protected_names.contains(name)) {
+        return;
+      }
+      const auto* from = combinational(found->second, cells);
+      if (!from || from->resistance_ohm <= 0) {
+        return;
+      }
+      const auto driver = physical_label(output(found->second, *from));
+      const auto* pin = before.find_label(driver);
+      if (!pin || !pin->load_ff || pin->clock) {
+        return;
+      }
+      if (root && std::ranges::any_of(from->inputs, [&](const auto& input_name) {
+            const auto drivers = found->second.get_sink_pin(input_name).get_driver_pins();
+            return drivers.size() != 1 || gu::bits_of(drivers.front()) != 1;
+          })) {
+        return;
+      }
+      const auto& macro = tech.macros.at(from->name);
+      auto [at, fresh] = ladders.try_emplace(from->name);
+      if (fresh) {
+        const auto truth = liberty::cell_truth(*from);
+        for (const auto& [master, candidate] : cells) {
+          if (candidate.inputs == from->inputs && candidate.output == from->output && candidate.footprint == from->footprint && candidate.resistance_ohm > 0
+              && tech.macros.at(master).height == macro.height && liberty::cell_truth(candidate) == truth && !matches_dont_use(master, options)) {
+            at->second.push_back(&candidate);
+          }
+        }
+        std::ranges::sort(at->second, [](const auto* a, const auto* b) { return std::tie(a->area, a->name) < std::tie(b->area, b->name); });
+      }
+      const auto fits = [&](const Buffer& cell, double ff, size_t count) {
+        if (count > cap || (cell.max_fanout && count > *cell.max_fanout) || (cell.max_capacitance_ff && ff > *cell.max_capacitance_ff)) {
+          return false;
+        }
+        const double slew = 2.2e-3 * cell.resistance_ohm * ff;
+        if (cell.max_transition_ps && slew > *cell.max_transition_ps) {
+          return false;
+        }
+        const auto& to = tech.macros.at(cell.name);
+        if (root && to.width > macro.width) {
+          if (!widths) {
+            widths = gcell_resize_widths(placed.floorplan, options, *placed.buffer_plan);
+          }
+          return widths->contains(name) && std::llround(to.width * tech.dbu) <= widths->at(name);
+        }
+        return true;
+      };
+      const Buffer* selected = from;
+      double ff = *pin->load_ff;
+      size_t count = loads.size();
+      // A leaf can move up only with all the other loads of its parent.
+      for (const auto& load : loads) {
+        if (!load.buffer) {
+          continue;
+        }
+        const auto& branch = tree.tree.buffers.at(load.index);
+        if (branch.loads.empty() || count - 1 + branch.loads.size() > cap || std::ranges::any_of(branch.loads, [](const auto& edge) { return edge.buffer; })) {
+          continue;
+        }
+        const auto& child = tree.buffers.at(load.index);
+        const auto node = index.nodes.at(child);
+        const auto* buf = buffer(node, cells);
+        if (!buf || fixed(node) || buf->input_capacitance_ff.empty()) {
+          continue;
+        }
+        const auto* out = before.find_label(physical_label(output(node, *buf)));
+        if (!out || !out->load_ff || out->clock) {
+          continue;
+        }
+        const double merged = std::max(0., ff - buf->input_capacitance_ff.front()) + *out->load_ff;
+        const auto fanout = count - 1 + branch.loads.size();
+        for (const auto* to : at->second) {
+          if (to->area > selected->area + buf->area || !fits(*to, merged, fanout)
+              || drive_cost(*to, merged) > drive_cost(*selected, ff) + drive_cost(*buf, *out->load_ff)) {
+            continue;
+          }
+          bypass.insert(child);
+          sizes.erase(child);
+          selected = to;
+          ff = merged;
+          count = fanout;
+          break;
+        }
+      }
+      if (selected == from && (pin->violations || drive_stress(*from, *pin, before.time_unit_ps) > 1 || !fits(*from, ff, count))) {
+        for (const auto* to : at->second) {
+          if (to->resistance_ohm < from->resistance_ohm && fits(*to, ff, count)) {
+            selected = to;
+            break;
+          }
+        }
+      }
+      if (selected != from) {
+        sizes[name] = selected;
+      }
+    };
+    for (size_t i = 0; i < tree.buffers.size(); ++i) {
+      stage(tree.buffers[i], tree.tree.buffers[i].loads, false);
+    }
+    stage(owner, tree.tree.root, true);
+  }
+  if (sizes.empty() && bypass.empty()) {
+    return;
+  }
+  auto trial = placed;
+  trial.fp_library = std::make_shared<hhds::GraphLibrary>();
+  trial.graph = copy_with_callees(*trial.fp_library, *placed.graph);
+  if (!trial.graph) {
+    throw std::runtime_error("could not clone realized buffer trees for sizing");
+  }
+  auto& frame = trial.floorplan;
+  Node_index nodes;
+  for (auto n : trial.graph->body().nodes()) {
+    if (!n.get_name().empty()) {
+      nodes.emplace(std::string(n.get_name()), n);
+    }
+  }
+  // Only newly inserted identity leaves are removed. Each output net's
+  // contacts replace its single input on the parent net.
+  std::map<std::string, std::vector<physical::Connection>> contacts;
+  for (const auto& name : bypass) {
+    auto n = nodes.at(name);
+    const auto* cell = buffer(n, cells);
+    const auto front = input(n, *cell);
+    const auto out = output(n, *cell);
+    gu::carry_preroute_exclusion(out, front);
+    for (auto sink : sinks(out)) {
+      sink.del_sink(out);
+      front.connect_sink(sink);
+    }
+    trial.net_weights.erase(physical_label(out));
+    n.del_node();
+  }
+  std::erase_if(frame.nets, [&](const auto& net) {
+    if (net.connections.empty() || !bypass.contains(net.connections.front().instance.str())) {
+      return false;
+    }
+    const auto& source = net.connections.front();
+    const auto& cell = *buffer(index.nodes.at(source.instance.str()), cells);
+    if (source.pin != cell.output) {
+      return false;
+    }
+    contacts[source.instance.str()].assign(net.connections.begin() + 1, net.connections.end());
+    return true;
+  });
+  if (contacts.size() != bypass.size()) {
+    return;
+  }
+  for (auto& net : frame.nets) {
+    std::vector<physical::Connection> added;
+    std::erase_if(net.connections, [&](const auto& contact) {
+      const auto it = contacts.find(contact.instance.str());
+      if (it == contacts.end()) {
+        return false;
+      }
+      added.insert(added.end(), it->second.begin(), it->second.end());
+      return true;
+    });
+    net.connections.insert(net.connections.end(), added.begin(), added.end());
+  }
+  for (auto& net : frame.special_nets) {
+    std::erase_if(net.connections, [&](const auto& contact) { return bypass.contains(contact.instance.str()); });
+  }
+  std::erase_if(frame.components, [&](const auto& c) { return bypass.contains(c.name.str()); });
+  for (auto& c : frame.components) {
+    if (const auto it = sizes.find(c.name.str()); it != sizes.end()) {
+      auto node = nodes.at(it->first);
+      change_master(node, *combinational(node, cells), *it->second);
+      c.macro = it->second->name;
+      c.place.width = std::llround(tech.macros.at(c.macro).width * tech.dbu);
+      node.attr(attrs::place).set(c.place);
+    }
+  }
+  if (!growth_admissible(*trial.graph, options)) {
+    return;
+  }
+  sync_signal_terminal_nets(frame);
+  refresh_changed_parasitics(trial, placed.floorplan, options);
+  auto score = evaluate(trial);
+  auto refused = timing_refusals(before, score);
+  if (!bypass.empty()) {
+    std::erase(refused, "no_improvement");
+  }
+  if (!refused.empty() || score.violations > before.violations || score.electrical_excess > before.electrical_excess + 1e-6
+      || (before.hold_wns && (!score.hold_wns || *score.hold_wns < std::min(0., *before.hold_wns)))) {
+    return;
+  }
+  bool legal = true;
+  score.for_each_pin([&](const auto& label, const auto& pin) {
+    const auto* prior = before.find_label(label);
+    if (prior && (pin.violations > prior->violations || pin.electrical_excess > prior->electrical_excess + 1e-6)) {
+      legal = false;
+    }
+  });
+  if (!legal) {
+    return;
+  }
+  auto check = options;
+  auto& route = check.legroute_options;
+  route.keep_edge_capacity = true;
+  route.retained_tile_width = placed.buffer_plan->tile_w;
+  route.retained_guides.reset();
+  route.buffer_drive = {};
+  Legroute_plan_report report;
+  auto hints = global_route_hints(frame, check, &report, score);
+  if (legroute_failure(report, false, "real").failed) {
+    return;
+  }
+  trial.buffer_plan = std::make_shared<gcell::Hints>(std::move(hints));
+  result.placed = std::move(trial);
+  result.timing = std::move(score);
+  stats.buffers -= bypass.size();
+  stats.bypassed = bypass.size();
+  stats.resized = sizes.size();
+  result.realized_roots.clear();
+  for (const auto& tree : trees) {
+    if (std::ranges::any_of(tree.buffers, [&](const auto& name) { return !bypass.contains(name); })) {
+      result.realized_roots.push_back(tree.driver);
+    }
+  }
+  stats.expanded = result.realized_roots.size();
+}
+
 static Repair_result expand_buffer_plans(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats,
                                          const Timing_feedback* fallback_timing = nullptr) {
   const bool shared_only = fallback_timing != nullptr;
@@ -3492,6 +3742,9 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
         }
       }
       st.buffers -= merged_new;
+    }
+    if (!shared_only && !st.paired_buffers && options.buffers_after_gr) {
+      size_realized_trees(result, realization_options ? *realization_options : options, evaluate, cells, index, realized, protected_names, st);
     }
     return result;
   }

@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -19,6 +20,11 @@ namespace livehd::synth {
 // Bind constant startup values to a validated scalar input on the in-memory
 // synthesis design. Returns the number of changed register definitions.
 size_t bind_power_on_reset(hhds::Graph& top, std::string_view input, bool active_low);
+
+// A memory lowered during mapping was still opaque at prepare_design time. Process just the new definitions,
+// never the already prepared parent. Zero min_bits disables inference. A refusal discards the private mapping.
+[[nodiscard]] bool gate_memory_modules(std::span<const std::shared_ptr<hhds::Graph>> modules, uint32_t min_bits, uint32_t depth, std::string_view from_pass,
+                                       const std::function<bool(std::string_view)>& admission = {});
 
 // Owns the copied definition closure through mapping/read-back. Roots retain
 // the caller's order (including null entries); resolve_graphs starts with those
@@ -71,6 +77,7 @@ struct State_options {
   bool clock_gate = false;
   uint32_t clock_gate_min_bits = 4;
   uint32_t clock_gate_depth = 1;
+  bool gate_sync_reset = true;
   std::string_view clock_data_input{};
   std::string_view top;  // the definition whose outputs the sweep must keep in full
 };

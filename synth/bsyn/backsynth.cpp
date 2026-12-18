@@ -2,6 +2,7 @@
 #include "backsynth.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <charconv>
 #include <cmath>
@@ -13,8 +14,10 @@
 #include "backcontrol.hpp"
 #include "backcross.hpp"
 #include "backedit.hpp"
+#include "backpath.hpp"
 #include "backtrial.hpp"
 #include "core/json_util.hpp"
+#include "core/worker_pool.hpp"
 #include "diag.hpp"
 #include "graph_library_singleton.hpp"
 #include "node_util.hpp"
@@ -55,6 +58,15 @@ class Scheduler {
   fast::Engine& engine;
   const tmap::Match_library& cells;
   Requests out;
+  const Cell_choices* choices = nullptr;
+  std::vector<std::shared_ptr<Path_arcs>>* arcs = nullptr;  // one per lane of the selections
+  struct Built {
+    Edit edit;
+    Path_window window;
+  };
+  std::vector<std::vector<Built>> waiting;  // the cell round: the windows of each path that waits for its selection
+  std::vector<uint32_t> limits;
+  std::vector<uint8_t> clocked;  // nets of the clock network  // per net, the readers it may have (the cell round)
   std::map<std::pair<hhds::Gid, hhds::Nid>, std::vector<uint32_t>> occurrences;
   std::set<std::pair<std::string, std::string>> visited;
   // Where a proposal's window sits on the traced path, to find the same window in front of a tied endpoint.
@@ -543,9 +555,9 @@ class Scheduler {
     edit->origin = origin(path);
     auto budget = work.slice(60000);
     auto& r = edit->request;
-    auto choices = solve(r, cells, budget, engine.slack(output(path.back())) < 0 ? 6 : 2);
+    const auto plans = solve(r, cells, budget, engine.slack(output(path.back())) < 0 ? 6 : 2);
     work.absorb(budget);
-    for (const auto& choice : choices) {
+    for (const auto& choice : plans) {
       // Avoid rebuilding an identical root under another name.
       if (choice.steps.size() == 1 && choice.steps.front().gate == gate(path.back())) {
         auto cut = read_cut({b.cell_node[path.back()]}, {edit->cone.back()}, cells);
@@ -562,6 +574,211 @@ class Scheduler {
       timer.stats.boundary.plans += candidate.cross.has_value();
       out.sharing.push_back(std::move(candidate));
     }
+  }
+
+  // The cell round. Every stage of a traced path competes at once, in every form and strength (backpath.hpp): the
+  // choice for one stage is made with the choices in front of it and behind it, and the timer sees it as one
+  // transaction. A stage that an earlier path of the round has offered stands as it is.
+  bool select(std::span<const uint32_t> run, std::span<const unsigned> transitions, unsigned group) {
+    std::vector<Built> built;
+    std::vector<uint8_t> fixed(run.size());
+    bool fresh = false;
+    const auto key = [&](uint32_t c) { return std::pair{std::string(b.cell_node[c].get_graph()->get_name()), std::string(b.cell_node[c].get_name())}; };
+    for (size_t i = 0; i < run.size(); ++i) {
+      const auto c = run[i];
+      fixed[i] = cells.cells().is_identity(gate(c)) || !seeded(c) || visited.contains(key(c));
+      fresh |= !fixed[i];
+    }
+    if (!fresh) {
+      return false;
+    }
+    for (size_t i = 0; i < run.size(); ++i) {
+      for (size_t k = 1; k <= std::min<size_t>(i + 1, 3); ++k) {
+        const auto cone = run.subspan(i + 1 - k, k);
+        if (k > 1 && (fixed[i + 1 - k] || b.cell_context[cone.front()] != b.cell_context[cone.back()])) {
+          break;
+        }
+        Cut cut;
+        auto edit = window(cone, transitions[i], group, false, &cut);
+        const auto variables = edit ? edit->request.variables : 0;
+        bool ok = edit && !edit->cross && variables <= tmap::kMaxGatePins && edit->request.available.size() >= variables;
+        Path_window w;
+        w.first = static_cast<unsigned>(i + 1 - k);
+        w.last = static_cast<unsigned>(i);
+        // The cone cells that go away with the root: the ones nothing else reads.
+        std::vector<uint8_t> dies(k);
+        for (size_t j = k; ok && j--;) {
+          const auto sinks = nl.sinks_of(nl.net_of(output(cone[j])));
+          dies[j] = j + 1 == k || std::ranges::all_of(sinks, [&](uint32_t sink) {
+                      const auto at = std::ranges::find(cone, nl.cell_of(sink));
+                      return at != cone.end() && dies[static_cast<size_t>(at - cone.begin())];
+                    });
+          w.retired += dies[j] ? cells.gate(gate(cone[j])).area : 0;
+        }
+        w.leaves.resize(variables);
+        std::vector<uint32_t> nets(variables, none);
+        std::vector<unsigned> mine(variables);  // pins of the retiring cells on each leaf
+        for (size_t j = 0; ok && j < k; ++j) {
+          const auto& type = cells.cells().type(gate(cone[j]));
+          const auto& g = cells.gate(gate(cone[j]));
+          for (size_t pin = 0; pin < cut.inputs[j].size(); ++pin) {
+            const auto ref = cut.inputs[j][pin];
+            if (ref >= variables) {
+              continue;
+            }
+            const auto net = nl.net_of(nl.pin(cone[j], type.inputs[pin]));
+            auto& leaf = w.leaves[ref];
+            nets[ref] = net;
+            leaf.own += dies[j] ? g.cap[pin] : 0;
+            mine[ref] += dies[j];
+            if (w.first && nl.driver_of(net) == output(run[w.first - 1])) {
+              w.from = static_cast<int>(ref);
+            }
+          }
+        }
+        for (unsigned ref = 0; ok && ref < variables; ++ref) {
+          auto& leaf = w.leaves[ref];
+          const auto net = nets[ref];
+          if (net == none) {
+            ok = false;
+            break;
+          }
+          const auto& value = edit->request.available[ref];
+          leaf.arrival = value.arrival;
+          leaf.slew = value.slew;
+          leaf.wire = value.wire;
+          leaf.load = engine.net_load_ff(net, 0);
+          const auto driver = nl.cell_of(nl.driver_of(net));
+          if (const auto id = gate(driver); id != none) {
+            const auto& g = cells.gate(id);
+            for (unsigned pin = 0; pin < g.pins; ++pin) {
+              leaf.slope = std::max(leaf.slope, g.loaded_delay(pin, value.slew, leaf.load + 1) - g.loaded_delay(pin, value.slew, leaf.load));
+            }
+          } else {
+            leaf.slope = 0.4f * value.slew / std::max(leaf.load, 0.5f);  // a register or a port: from its transition
+          }
+          const auto limit = net < limits.size() ? limits[net] : 0;
+          const auto count = nl.sinks_of(net).size();
+          const bool tree = timer.in.virtual_data_limits && engine.timed_as_tree(net);
+          leaf.room = net < clocked.size() && clocked[net]    ? mine[ref]
+                      : limit >= 2 && count <= limit && !tree ? limit - static_cast<unsigned>(count) + mine[ref]
+                                                              : ~0u;
+        }
+        ok = ok && (!w.first || w.from >= 0);
+        if (!ok) {
+          if (k > 1) {
+            continue;
+          }
+          // The model cannot follow this stage: each side of it is a path of its own.
+          const bool before = select(run.first(i), transitions.first(i), group);
+          const bool after = select(run.subspan(i + 1), transitions.subspan(i + 1), group);
+          return before || after;
+        }
+        w.load = edit->request.load;
+        w.readers = static_cast<unsigned>(nl.sinks_of(nl.net_of(output(cone.back()))).size());
+        if (k == 1) {
+          w.kept = {
+              Step{gate(cone.front()), cut.inputs.front()}
+          };
+          w.sized = !fixed[i];
+        }
+        if (!fixed[i] && variables >= 2 && variables <= 3 && edit->request.high.empty()) {
+          w.forms = choices->forms(edit->request.truth);
+        }
+        if (k > 1 && w.forms.empty()) {
+          continue;
+        }
+        timer.stats.windows += !fixed[i];
+        built.push_back({std::move(*edit), std::move(w)});
+      }
+    }
+    // One credit a window: the work is a ceiling on the paths looked at, and a path is never looked at in part.
+    if (!work.spend(built.size())) {
+      ++timer.stats.path_interrupted;
+      return true;
+    }
+    for (const auto c : run) {
+      visited.insert(key(c));
+    }
+    waiting.push_back(std::move(built));
+    return true;
+  }
+
+  // Select every traced path of the round, side by side: a selection reads nothing that another one writes.
+  void selections() {
+    std::vector<Path_selection> found(waiting.size());
+    const auto lanes = std::min<size_t>({std::max<size_t>(1, timer.in.threads), std::max<size_t>(1, arcs ? arcs->size() : 1), waiting.size()});
+    std::atomic<size_t> next{0};
+    const auto lane = [&](size_t at) {
+      usyn::Budget paid{usyn::unlimited_work};  // select() has charged the windows
+      for (size_t i = 0; (i = next.fetch_add(1, std::memory_order_relaxed)) < waiting.size();) {
+        std::vector<Path_window> windows;
+        for (const auto& item : waiting[i]) {
+          windows.push_back(item.window);
+        }
+        found[i] = select_path(windows, cells, paid, 3, arcs ? (*arcs)[at].get() : nullptr);
+      }
+    };
+    if (lanes < 2) {
+      lane(0);
+    } else {
+      run_workers(lanes, lane);
+    }
+    for (size_t path = 0; path < waiting.size(); ++path) {
+      const auto& built = waiting[path];
+      const auto& selection = found[path];
+      ++timer.stats.paths;
+      timer.stats.path_candidates += selection.candidates;
+      timer.stats.path_thinned += selection.thinned;
+      const auto make = [&](const Path_choice& choice, const Path_plan& plan) {
+        auto edit = built[choice.window].edit;
+        const auto variables = edit.request.variables;
+        const auto base = static_cast<unsigned>(edit.request.available.size());
+        edit.plan.steps = choice.steps;
+        for (auto& step : edit.plan.steps) {
+          for (auto& input : step.inputs) {
+            input = input < variables ? input : base + (input - variables);
+          }
+          edit.plan.area += cells.gate(step.gate).area;
+        }
+        edit.plan.output = base + static_cast<unsigned>(choice.steps.size()) - 1;
+        edit.plan.arrival = plan.arrival;
+        edit.priority = plan.arrival - selection.arrival;
+        if (!verify(edit.request, cells, edit.plan)) {
+          throw std::logic_error("path cell choice failed cut verification");
+        }
+        return edit;
+      };
+      std::vector<std::pair<unsigned, std::vector<Step>>> alone;
+      for (const auto& plan : selection.plans) {
+        Batch members;
+        for (const auto& choice : plan.choices) {
+          members.push_back(make(choice, plan));
+        }
+        out.sharing.push_back(std::move(members.front()));
+        out.tied.emplace_back(std::make_move_iterator(members.begin() + 1), std::make_move_iterator(members.end()));
+        ++timer.stats.path_plans;
+        alone.emplace_back(plan.choices.front().window, plan.choices.front().steps);  // offered with its transaction
+        // Each change of the fastest plan also stands for itself: the rest of the design may refuse the others.
+        for (size_t i = 1; &plan == &selection.plans.front() && i < plan.choices.size(); ++i) {
+          std::pair single{plan.choices[i].window, plan.choices[i].steps};
+          if (std::ranges::find(alone, single) == alone.end()) {
+            alone.push_back(std::move(single));
+            out.sharing.push_back(make(plan.choices[i], plan));
+            out.tied.emplace_back();
+          }
+        }
+      }
+      for (const auto& plan : selection.singles) {
+        std::pair single{plan.choices.front().window, plan.choices.front().steps};
+        if (std::ranges::find(alone, single) == alone.end()) {
+          alone.push_back(std::move(single));
+          out.sharing.push_back(make(plan.choices.front(), plan));
+          out.tied.emplace_back();
+        }
+      }
+    }
+    waiting.clear();
   }
 
   // A traced path enters just one branch of a sum of products. Expose
@@ -612,7 +829,7 @@ class Scheduler {
   // Visit the entire worst path before recursive factoring can spend the
   // round on its launch end. A high-load stage (including a unary cell)
   // may only need another strength of exactly the same function.
-  void drive(uint32_t c, unsigned t, unsigned group, Batch& choices) {
+  void drive(uint32_t c, unsigned t, unsigned group, Batch& proposals) {
     const auto id = gate(c);
     const auto sizes = cells.sizes(id);
     if (sizes.size() < 2 || !work.spend(sizes.size() * cells.gate(id).pins)) {
@@ -647,7 +864,7 @@ class Scheduler {
       edit->plan.output = r.variables;
       edit->priority = engine.slack(output(c)) + fastest - original;
       edit->origin = origin(std::array{c});
-      choices.push_back(std::move(*edit));
+      proposals.push_back(std::move(*edit));
     }
   }
 
@@ -1063,7 +1280,22 @@ public:
     }
   }
 
-  Requests run(double area, const std::set<uint32_t>* restrict_to = nullptr, Control_audit* controls = nullptr) {
+  Requests run(double area, const std::set<uint32_t>* restrict_to = nullptr, Control_audit* controls = nullptr, const Cell_choices* alternatives = nullptr,
+               std::vector<std::shared_ptr<Path_arcs>>* tables = nullptr) {
+    choices = alternatives;
+    arcs = tables;
+    if (choices) {
+      // The caps the export check holds every net to: a reset net has its own, and a clock net takes no load here.
+      limits = tmap::fanout_limits(b, timer.options.max_fanout);
+      const auto roles = tmap::fanout_roles(b, timer.fanout, cells, timer.gate);
+      clocked.assign(limits.size(), 0);
+      for (size_t net = 0; net < limits.size() && net < roles.size(); ++net) {
+        clocked[net] = (roles[net] & attrs::signal_clock) != 0;
+        if (!clocked[net] && (roles[net] & attrs::signal_reset) && timer.options.fanout.reset_max) {
+          limits[net] = timer.options.fanout.reset_max;
+        }
+      }
+    }
     auto endpoints = engine.endpoint_pins();
     if (restrict_to) {
       std::erase_if(endpoints, [&](auto pin) { return !restrict_to->contains(pin); });
@@ -1092,7 +1324,9 @@ public:
       endpoints = std::move(touched);
     }
     if (!restrict_to && timer.options.tie) {
-      lanes(endpoints);
+      if (!choices) {
+        lanes(endpoints);
+      }
       for (auto ep : endpoints) {
         if (ranked.size() >= 128) {
           break;
@@ -1115,17 +1349,46 @@ public:
       }
     }
     std::set<std::pair<uint32_t, uint32_t>> crossed;
-    unsigned paths = 0;
+    unsigned paths = 0, traced = 0;
     for (auto ep : endpoints) {
       if (!std::isfinite(engine.endpoint_setup_slack(ep))) {
         continue;
       }
-      if (paths++ >= 12) {
+      // The cell round counts the paths that bring a stage no earlier path has offered.
+      if (choices ? paths >= 32 || traced++ >= 1024 || !work.available() : paths++ >= 12) {
         break;
       }
       uint32_t group = 0;
       static_cast<void>(engine.slack(ep, group));
       const auto trace = engine.worst_path(ep);
+      if (choices) {
+        std::vector<uint32_t> run;
+        std::vector<unsigned> transitions;
+        bool fresh = false;
+        const auto flush = [&] {
+          fresh = (!run.empty() && select(run, transitions, group)) || fresh;
+          run.clear();
+          transitions.clear();
+        };
+        for (const auto& point : trace) {
+          if (!nl.is_driver(point.pin)) {
+            continue;
+          }
+          const auto c = nl.cell_of(point.pin);
+          if (!eligible(c) || output(c) != point.pin) {
+            flush();
+            continue;
+          }
+          run.push_back(c);
+          transitions.push_back(point.transition);
+        }
+        flush();
+        paths += fresh;
+        if (controls && clock_control(nl, ep)) {
+          controls->visit(ep, false, fresh, !work.available());
+        }
+        continue;
+      }
       const bool observe = controls && clock_control(nl, ep);
       bool editable = false;
       if (timer.options.tie) {
@@ -1144,7 +1407,7 @@ public:
       // Keep counting distinct boundary edges after the search credits
       // run out. These traces must not enqueue more requests.
       bool searching = work.available() && timer.stats.windows < 512;
-      if (searching && paths == 1 && engine.endpoint_setup_slack(ep) < 0) {
+      if (!choices && searching && paths == 1 && engine.endpoint_setup_slack(ep) < 0) {
         if (!restrict_to && timer.options.clock_balance && clock_control(nl, ep)) {
           balance_control(trace, group);
         }
@@ -1180,7 +1443,7 @@ public:
         at_stage = stage++;
         at_transition = point.transition;
         auto c = nl.cell_of(point.pin);
-        if (!restrict_to && previous != none && b.cell_context[previous] != b.cell_context[c] && crossed.emplace(previous, c).second) {
+        if (!choices && !restrict_to && previous != none && b.cell_context[previous] != b.cell_context[c] && crossed.emplace(previous, c).second) {
           auto& counters = timer.stats.boundary;
           ++counters.edges;
           if (!eligible(previous) || !eligible(c)) {
@@ -1201,7 +1464,9 @@ public:
         if (!searching) {
           continue;
         }
-        if (!eligible(c)) {
+        // The final netlist already has its mandatory distribution buffers.
+        // Do not fold one into the adjacent logic, even for an equivalent cut.
+        if (!eligible(c) || (choices && cells.cells().is_identity(gate(c)))) {
           path.clear();
           continue;
         }
@@ -1220,6 +1485,12 @@ public:
           searching = false;
           continue;
         }
+        if (choices) {
+          for (size_t k = 1; k <= std::min<size_t>(path.size(), 3); ++k) {
+            sharing(std::span(path).last(k), point.transition, group);
+          }
+          continue;
+        }
         if (!restrict_to) {
           splits(c, path.size() > 1 ? path[path.size() - 2] : none, point.transition, group);
         }
@@ -1235,6 +1506,10 @@ public:
       at_endpoint = none;
     }
     at_endpoint = none;
+    if (choices) {
+      selections();
+      return std::move(out);  // transactions of whole paths, already with their members
+    }
     std::stable_sort(out.sharing.begin(), out.sharing.end(), [](const auto& a, const auto& d) { return a.priority < d.priority; });
     // A divisor can recur in several nested cuts. Give other roots
     // a turn before spending the shortlist on near-identical bindings.
@@ -1478,7 +1753,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   stats.tns_before = incumbent.total;
   stats.area_before = incumbent.area;
   std::vector<tmap::Paired_cell> pairs;
-  if ((options.rounds || options.replay != Replay::off) && options.calls > 2) {
+  if (options.mode != Mode::cells && (options.rounds || options.replay != Replay::off) && options.calls > 2) {
     auto timing = liberty::timing::parse(inputs.liberty_text);
     pairs = tmap::paired_cells(inputs.liberty_text, &timing, true);
     if (options.available) {
@@ -1726,9 +2001,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // One exchange rate between area and time for this design: the slack lost when the same netlist is spaced for 1%
   // more area. Every copy is charged its own area at that rate before it may spend a trial.
   std::optional<float> area_price;
-  if (search && options.price_copies && !timer.geometry && options.mode != Mode::sharing && options.rounds && incumbent.area > 0
-      && std::isfinite(incumbent.worst) && incumbent.worst < 0
-      && stats.calls + 1 + 4 * rebind_calls <= options.calls) {
+  if (search && options.price_copies && !timer.geometry && (options.mode == Mode::split || options.mode == Mode::upstream) && options.rounds
+      && incumbent.area > 0 && std::isfinite(incumbent.worst) && incumbent.worst < 0 && stats.calls + 1 + 4 * rebind_calls <= options.calls) {
     constexpr double grown = 0.01;
     const double at = timer.spaced();
     const auto spaced = timer.respace(at * (1 + grown));
@@ -1740,18 +2014,38 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       throw std::runtime_error("backward timing changed after the spacing control");
     }
   }
+  const bool cells_only = options.mode == Mode::cells;
+  bool cells_cut = false;
+  std::optional<Cell_choices> choices;
+  std::vector<std::shared_ptr<Path_arcs>> arcs;
+  for (unsigned lane = 0; cells_only && lane < std::max(1u, inputs.threads); ++lane) {
+    arcs.push_back(path_arcs(cells));
+  }
+  std::string_view cells_stop = "rounds";
   for (unsigned round = 0; search && (!scoped || !open.empty()) && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
     if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
       stats.exhausted = true;
+      cells_stop = work.available() ? "calls" : "work";
       break;
     }
-    auto round_work = work.slice(usyn::unlimited_work, options.rounds - round);
+    // The cell rounds end when no path gains. Their credits are one ceiling for all of them, not a share per round.
+    auto round_work = work.slice(usyn::unlimited_work, cells_only ? 1 : options.rounds - round);
+    if (cells_only && !choices) {
+      choices.emplace(cells, round_work);
+    }
+    stats.cell_rounds += cells_only;
     // Edits are timed in the graph the timer holds, and only where they change it. Measured wires and planned clocks
     // need a new binding per trial.
     const bool in_place = !timer.geometry && !inputs.clock_plan && timer.timing.bound().netlist->types().corners() == 1;
     auto batch = Scheduler(timer, seeds, pairs, round_work, area_price, scoped ? &open : nullptr, !in_place)
-                     .run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr);
+                     .run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr, choices ? &*choices : nullptr, &arcs);
     work.absorb(round_work);
+    // The single cell round has no later round to notice that its credits ran out on the index or the windows.
+    cells_cut |= cells_only && (round_work.exhausted || !work.available());
+    if (cells_only && batch.sharing.empty()) {
+      cells_stop = cells_cut ? "work" : "converged";
+      break;
+    }
     // Check the first successful journal against a newly bound hierarchy
     // before relying on its ordering in this revision.
     // A priced rank is already an estimate of the grown design: it orders trials and proves nothing.
@@ -1768,6 +2062,11 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
       }
     }
+    // Shared leaves can create a new cross-color broadcast. Reject that
+    // proposal on the private graph before it reaches the published netlist.
+    const auto legal = [&](Library& candidate) {
+      return !cells_only || tmap::check_design_fanout(*root(candidate, top), inputs, cells, options.max_fanout, options.fanout).error.empty();
+    };
     Score best = incumbent;
     std::unique_ptr<Library> winner;
     Batch chosen;
@@ -1832,7 +2131,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       // Ranking and guards need the engine's actual loads, but only an
       // installable result needs a named snapshot for the rebind check.
       timer.record_loads(result);
-      if (!admissible(*current, result)) {
+      if (!admissible(*current, result) || !legal(*scratch)) {
         return reject();
       }
       best = result;
@@ -1853,8 +2152,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     std::vector<std::pair<Candidate, Trial_session::Result>> picked;  // with the running result
     std::vector<Candidate> timed;                                     // every proposal the session timed
     if (in_place) {
-      constexpr size_t pool_limit = 512;
-      constexpr unsigned passes = 3;
+      const size_t pool_limit = cells_only ? 4096 : 512;
+      // A cell transaction that moves no endpoint yet can do so behind another one: its trials are in place.
+      const unsigned passes = cells_only ? 16 : 3;
       const auto offer = [&](const Edit& lead, std::span<const Edit> others = {}) {
         if (pool.size() < pool_limit) {
           pool.push_back({&lead, others});
@@ -1898,7 +2198,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
           return false;
         }
         if (next.area > from.area + 1e-6) {
-          return left(next, from.area) > from.worst + eps;
+          return !cells_only && left(next, from.area) > from.worst + eps;
         }
         return next.worst > from.worst + eps || next.total > from.total + eps || next.area < from.area - 1e-6;
       };
@@ -2043,7 +2343,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       bool ok = better(result, incumbent);
       if (ok) {
         timer.record_loads(result);
-        ok = admissible(*current, result);
+        ok = admissible(*current, result) && legal(*scratch);
       }
       if (ok) {
         best = std::move(result);
@@ -2111,6 +2411,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
     }
     if (!winner) {
+      cells_stop = stats.exhausted ? "calls" : "converged";
       break;
     }
     auto check = timer.measure(*root(*winner, top));
@@ -2194,7 +2495,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   if (journal) {
     cache.save_regions(entry.regions);
   }
-  stats.exhausted |= work.exhausted;
+  stats.exhausted |= work.exhausted || cells_cut;
   stats.work = work.consumed;
   stats.after = incumbent.worst;
   stats.tns_after = incumbent.total;
@@ -2230,6 +2531,18 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid,
       stats.anchors, stats.journaled, stats.call_limit, stats.budget_reason, stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted,
       stats.retries, stats.stored, stats.open_colors, stats.colors, stats.reopened);
+  if (cells_only) {
+    unsigned compound = 0, reordered = 0;
+    for (const auto& edit : installed) {
+      compound += edit.plan.steps.size() == 2;
+      reordered += edit.cone.size() == 1 && edit.plan.steps.size() == 1 && edit.cone.front().gate == edit.plan.steps.front().gate;
+    }
+    stats.report_json.pop_back();
+    stats.report_json += std::format(
+        R"(,"two_cell":{},"pin_swaps":{},"delay_before_ps":{},"delay_after_ps":{},"rounds":{},"stop":"{}","paths":{},"plans":{},"candidates":{},"merged_stages":{},"interrupted":{}}})",
+        compound, reordered, timer.initial.max_arrival, incumbent.max_arrival, stats.cell_rounds, cells_stop, stats.paths, stats.path_plans,
+        stats.path_candidates, stats.path_thinned, stats.path_interrupted);
+  }
   if (options.clock_balance) {
     stats.report_json.pop_back();
     stats.report_json += std::format(R"(,"clock_balance_trials":{},"clock_balance_commits":{}}})", stats.balance_trials, stats.balance_commits);

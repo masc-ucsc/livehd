@@ -49,6 +49,8 @@ struct Clock_gate_options {
   // enable at every level. Stop at state and instance boundaries.
   hhds::Pin_class data_term{};
   std::optional<int> data_bit{};
+  // A mapper that folds gates back onto a root clock may require a separate synchronous reset pin.
+  bool gate_sync_reset = true;
 
   // Accept an exact scalar port or one indexed bit of a top-level bus.
   [[nodiscard]] bool select_data_input(hhds::Graph& graph, std::string_view input);
@@ -65,6 +67,10 @@ struct Clock_gate_stats {
   uint64_t data_bits = 0;   // bits retaining the selected data term, including those left on the parent clock
 };
 
+// Read-only, before grouping. Return just the write conditions inference can move,
+// excluding e.g. an inactive synchronous reset that would leave the gate always open.
+[[nodiscard]] std::vector<hhds::Pin_class> inferable_enable_terms(const hhds::Node_class& reg, std::string_view& reason);
+
 // Clock gating on a consumer's PRIVATE copy of the design (synth.clock.gate for the mappers, the simulator's own preparation), in
 // two steps per definition:
 //
@@ -75,8 +81,9 @@ struct Clock_gate_stats {
 //     are one gate. A register on a gated clock drops the enable conjuncts the gates above it already imply.
 //  2. INFER gates. Registers on one clock with the same reset behavior whose enables share a conjunct (an enable is the AND of
 //     its 1-bit operands) move onto a Clock_cell whose enable is the shared part, keeping only what is left of their own enable.
-//     The shared part is chosen greedily by bits covered, then recursively inside each group up to `depth` levels. Factoring the
-//     COMMON part into the gate is always safe; pushing it back into per-register enables later is the easy direction.
+//     Single-level synthesis groups complete eligible enables first. A word below the minimum joins the complete gate that carries
+//     the most of its own enable and keeps the rest on D. Common terms of what is left are factored by bits covered.
+//     Multi-level and cone-based inference start with the broadest term and recurse up to `depth` levels.
 //
 // A register with a synchronous reset sits behind `common | reset_active`, because the reset wins over the enable and a stopped
 // clock would never load it. Negative-edge registers, pipelined registers and registers with a multi-bit enable are left alone.

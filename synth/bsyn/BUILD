@@ -55,6 +55,22 @@ cc_test(
 )
 
 cc_library(
+    name = "backpath",
+    srcs = ["backpath.cpp"],
+    hdrs = ["backpath.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    deps = [":backrequest", "//pass/tmap:mapper", "//pass/usyn:usyn_logic", "@abseil-cpp//absl/container:flat_hash_map"],
+)
+
+cc_test(
+    name = "backpath_test",
+    srcs = ["backpath_test.cpp"],
+    copts = COPTS,
+    deps = [":backpath", "//pass/tmap:mapper", "//pass/tmap:test_library", "@googletest//:gtest_main"],
+)
+
+cc_library(
     name = "wire_profile",
     srcs = ["wire_profile.cpp"],
     hdrs = ["wire_profile.hpp"],
@@ -79,6 +95,7 @@ cc_library(
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        ":backpath",
         ":backrequest",
         ":backseed",
         "//core",

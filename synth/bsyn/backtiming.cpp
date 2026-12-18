@@ -158,6 +158,11 @@ bool better(const Score& a, const Score& b) { return std::tuple{a.worst, a.total
 
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
             std::string* reason) {
+  if (options.mode == Mode::cells
+      && (next.max_arrival > current.max_arrival || next.worst < current.worst || next.total < current.total || next.area > current.area + 1e-6
+          || next.violations > current.violations)) {
+    return false;
+  }
   if (!std::isfinite(next.worst) || !std::isfinite(next.total) || (options.max_area > 0 && next.area > options.max_area)) {
     return false;
   }
@@ -214,7 +219,9 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
 }
 
 double Timer::spread(double area) const {
-  if (reference <= 0) {
+  // Final cell choices must pass at the wire scale used by the published STA.
+  // Do not credit a smaller design with hypothetical shorter wires here.
+  if (options.mode == Mode::cells || reference <= 0) {
     return 1;
   }
   const double ratio = area / reference;
@@ -326,6 +333,15 @@ Score Timer::capture(Loads loads) {
     throw std::runtime_error("backward timing requires hold analysis");
   }
   Score s{};
+  if (options.mode == Mode::cells) {
+    for (auto pin : e.endpoint_pins()) {
+      for (size_t corner = 0; corner < e.corners(); ++corner) {
+        for (unsigned edge = 0; edge < 2; ++edge) {
+          s.max_arrival = std::max(s.max_arrival, e.arrival(pin, corner, edge));
+        }
+      }
+    }
+  }
   s.worst = e.wns();
   s.total = e.tns();
   s.area = standard_area(b);

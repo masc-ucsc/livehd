@@ -50,6 +50,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   if (!memory_mode) {
     return {Tmap_status::invalid, {}, "technology-mapping memory mode must be false|true|auto, got " + request.memory};
   }
+  const auto cells = liberty::resolve_dff_cells(request.library, {});
   std::vector<synth::Memory_row> memory_table;
   if (*memory_mode != synth::Memory_fold::Never) {
     // prune_reads as pass.abc does by default (memory_prune_reads): the write-enable lanes and address bits the
@@ -57,6 +58,10 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     // every write port may write every lane of its enable vector, and the per-lane write muxes stay (gemmini's
     // 16-write-port mem_64x128 mapped ~4x the area of pass.abc's).
     const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, &memory_table, true);
+    if (!cells.icg_ladder.empty()
+        && !synth::gate_memory_modules(modules, request.memory_gate_min_bits, request.memory_gate_depth, "pass.usyn.tmap", request.admission)) {
+      return {Tmap_status::refused, {}, "lowered memory clock gating refused"};
+    }
     prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
     for (const auto& row : memory_table) {
       std::println("[pass.usyn.tmap] memory {}.{}: {} x {} bits, {} port(s) -> {} ({})", row.graph, row.name, row.size, row.bits, row.ports, row.realization,
@@ -115,7 +120,6 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     return result;
   };
   // Provider identity and library data never enter the native USYN cache.
-  const auto cells = liberty::resolve_dff_cells(options.library, options.dff_cell);
   std::unique_ptr<synth::Tmap_cache> cache;
   output->cache_enabled = !request.cache_directory.empty();
   if (output->cache_enabled) {

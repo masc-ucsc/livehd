@@ -33,6 +33,7 @@
 // (Report_inputs::critical_targets) nothing is selected and nothing changes: there is no second selector.
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -54,7 +55,9 @@ struct Design_size_options {
   // Private to a mapping recipe and generator candidate. Empty for a cold, nonincremental run.
   std::string history;
   bool cross_boundary = false;
+  std::span<const std::pair<hhds::Gid, hhds::Nid>> realized_cells{};  // newly realized tree stages, before normal sweeps
   bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard
+  bool size_passing_path = false;  // direct BSYN delay objective after tree realization
 };
 
 struct Design_size_stats {

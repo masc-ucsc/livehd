@@ -1278,6 +1278,11 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   if (map_register) {
     dff_sel = livehd::liberty::resolve_dff_cells(opts.library, opts.dff_cell);
   }
+  // As in USYN, leave these new banks alone when a top-level input must stay on D.
+  if (!dff_sel.icg_ladder.empty() && var.get("clock_gate", "false") == "true" && var.get("clock_data_input", "").empty()
+      && !livehd::synth::gate_memory_modules(memory_modules, clock_gate_min_bits, clock_gate_depth, "pass.abc")) {
+    return;
+  }
   // Liberty cells marked `dont_use : true` never reach ABC (its reader skips
   // them, and the register pick above never names one). Say so once per
   // synthesis -- a drive strength or buffer class missing from the netlist is

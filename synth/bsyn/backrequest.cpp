@@ -42,7 +42,8 @@ class Search {
   const unsigned base;
   const size_t limit;
 
-  void price(Plan& plan) const {
+public:
+  void price(Plan& plan, bool propagate = false) const {
     const size_t n = base + plan.steps.size();
     std::vector<float> slews(n, lib.reference_slew_ps()), loads(n);
     loads[plan.output] = r.load;
@@ -54,6 +55,22 @@ class Search {
       plan.area += g.area;
       for (unsigned k = 0; k < g.pins; ++k) {
         loads[step.inputs[k]] += g.cap[k];
+      }
+    }
+    if (propagate && plan.steps.size() == 2) {
+      const auto& first = plan.steps.front();
+      const auto& gate = lib.gate(first.gate);
+      float slew = 0;
+      for (unsigned pin = 0; pin < gate.pins; ++pin) {
+        liberty::timing::Query query;
+        query.input_slew_ps = slews[first.inputs[pin]];
+        query.output_load_ff = loads[base];
+        for (const auto& table : gate.arcs[pin].slew) {
+          slew = std::max(slew, static_cast<float>(table.lookup(query)));
+        }
+      }
+      if (slew > 0) {
+        slews[base] = slew;
       }
     }
     std::vector<unsigned> stages(n, 1);
@@ -81,6 +98,7 @@ class Search {
     plan.deadlines.resize(base);
   }
 
+private:
   unsigned append(Plan& plan, const Step& step) const {
     const auto it = std::ranges::find(plan.steps, step);
     const auto ref = base + static_cast<unsigned>(it - plan.steps.begin());
@@ -386,6 +404,69 @@ std::vector<Plan> solve(const Request& r, const tmap::Match_library& cells, usyn
     }
   }
   return plans;
+}
+
+// Enumerate pin orders once per search, before pricing them at individual loads.
+// Index 3 is the inner cell. A leaf may feed both cells, so e.g. a NOR2 feeding
+// an AOI21 on the same two operands competes directly with a library XOR.
+Cell_choices::Cell_choices(const tmap::Match_library& cells, usyn::Budget& work) : lib(cells) {
+  struct Binding {
+    Step step;
+    uint64_t truth;
+    unsigned mask;
+  };
+  std::vector<Binding> inner, outer;
+  for (uint32_t id = 0; id < lib.size(); ++id) {
+    const auto& g = lib.gate(id);
+    if (g.pins > 4 || lib.sizes(id).front() != id) {
+      continue;
+    }
+    std::array<unsigned, 4> pins{0, 1, 2, 3};
+    do {
+      if (!std::is_sorted(pins.begin() + g.pins, pins.end())) {
+        continue;
+      }
+      if (!work.spend(64)) {
+        return;
+      }
+      Step step{
+          id, {pins.begin(), pins.begin() + g.pins}
+      };
+      unsigned mask = 0;
+      for (auto pin : step.inputs) {
+        mask |= 1u << pin;
+      }
+      auto truth = compose(g.truth, step.inputs, tmap::kVar);
+      if (mask & 8) {
+        outer.push_back({step, truth, mask ^ 8});
+      } else {
+        inner.push_back({step, truth, mask});
+        bindings[truth].push_back({step});
+      }
+    } while (std::next_permutation(pins.begin(), pins.end()));
+  }
+  for (const auto& last : outer) {
+    auto lo = cofactor(last.truth, 3, false), hi = cofactor(last.truth, 3, true);
+    for (const auto& first : inner) {
+      if (!work.spend()) {
+        return;
+      }
+      const auto mask = first.mask | last.mask;
+      if (mask != 3 && mask != 7) {
+        continue;
+      }
+      const auto truth = (first.truth & hi) | (~first.truth & lo);
+      if (truth == first.truth || !tmap::depends_on(truth, 0) || !tmap::depends_on(truth, 1) || (mask == 7 && !tmap::depends_on(truth, 2))) {
+        continue;
+      }
+      bindings[truth].push_back({first.step, last.step});
+    }
+  }
+}
+
+std::span<const std::vector<Step>> Cell_choices::forms(uint64_t truth) const {
+  const auto found = bindings.find(truth);
+  return found == bindings.end() ? std::span<const std::vector<Step>>{} : std::span<const std::vector<Step>>{found->second};
 }
 
 std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, usyn::Budget& work) {

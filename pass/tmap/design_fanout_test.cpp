@@ -679,6 +679,46 @@ TEST(DesignFanout, RealizeElectricalLoadBelowFanoutLimit) {
   }
 }
 
+TEST(DesignFanout, AWideNetShieldsItsDriverOnlyAboveItsLibertyLimit) {
+  // Nine loads under a cap of three leave the inverter with three branch buffers. Its Liberty limit adds a stage
+  // only when those three are over it.
+  for (const unsigned limit : {4u, 2u}) {
+    SCOPED_TRACE(limit);
+    Design d;
+    auto& lib = d.inputs.liberty_text;
+    const auto output = lib.find("pin(Y)", lib.find("cell(INVx1)"));
+    ASSERT_NE(output, std::string::npos);
+    lib.insert(lib.find('{', output) + 1, std::format(" max_fanout : {}; ", limit));
+    d.cells = tmap::test::timed_library_of(lib);
+    d.inputs.virtual_input_buffer = "BUFx1";
+    d.inputs.virtual_input_fanout = 3;
+    d.inputs.virtual_data_limits
+        = [](const auto& bound, const auto&) { return timing::fast::Report_inputs::Data_limits{.caps = std::vector<uint32_t>(bound.netlist->nets(), 3)}; };
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    for (int i = 0; i < 9; ++i) {
+      io->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(i + 2));
+    }
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "INVx1", "g0_INVx1");
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    const auto out = root.create_driver_pin("Y");
+    for (int i = 0; i < 9; ++i) {
+      const auto sink = d.cell(*graph, "INVx1", std::format("r{}", i));
+      out.connect_sink(sink.create_sink_pin("A"));
+      sink.create_driver_pin("Y").connect_sink(graph->get_output_pin(std::format("y{}", i)));
+    }
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 3, {.realize = true, .color_edges = true});
+    EXPECT_EQ(stats.over, 0u);
+    EXPECT_EQ(stats.buffers, limit < 3 ? 4u : 3u);
+    size_t kept = 0;
+    for ([[maybe_unused]] const auto& edge : out.out_edges()) {
+      ++kept;
+    }
+    EXPECT_EQ(kept, limit < 3 ? 1u : 3u);
+  }
+}
+
 TEST(DesignFanout, ANetThroughARegionOfOnlyWiresIsFollowed) {
   // d -> wires -> six readers, and two readers beside it. The region in the middle holds no cell, so the binding has
   // no context for it: its output still stands for six loads.
