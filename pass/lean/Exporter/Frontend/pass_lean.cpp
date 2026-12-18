@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "certificate_ir.hpp"
+#include "comb_array_lower.hpp"
 #include "design_io_meta.hpp"
 #include "design_scan.hpp"
 #include "diag.hpp"
@@ -72,7 +73,9 @@ void Pass_lean::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) const 
   hhds::GraphLibrary loop_scratch;
   const auto realized = lean_export::realize_rolled_loops_copy(graph, loop_scratch);
   hhds::GraphLibrary reduction_scratch;
-  const auto lowered = livehd::graph_util::lower_counted_reductions_copy(realized, reduction_scratch);
+  const auto reduced = livehd::graph_util::lower_counted_reductions_copy(realized, reduction_scratch);
+  hhds::GraphLibrary array_scratch;
+  const auto lowered = lean_export::lower_comb_arrays_copy(reduced, array_scratch);
   const auto design = lean_export::scan_design(*lowered, {strict, max_width, max_nodes});
   const auto certificate = lean_export::build_certificate(design, {});
   const auto raw_name = top.empty() ? design.name : top;

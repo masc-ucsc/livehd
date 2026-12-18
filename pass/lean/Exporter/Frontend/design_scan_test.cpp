@@ -8,11 +8,14 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <numeric>
+#include <random>
 #include <set>
 #include <sstream>
 #include <tuple>
 
 #include "certificate_ir.hpp"
+#include "comb_array_lower.hpp"
 #include "design_io_meta.hpp"
 #include "emit_dcert.hpp"
 #include "emit_design_cert.hpp"
@@ -21,6 +24,7 @@
 #include "gtest/gtest.h"
 #include "lean_format.hpp"
 #include "loop_realize.hpp"
+#include "memory_ports.hpp"
 #include "node_util.hpp"
 #include "reduce_lower.hpp"
 
@@ -4968,6 +4972,444 @@ TEST(LoopRealize, NestedRolledLoopsAreRealizedLevelByLevel) {
   EXPECT_EQ(loop_body_only({parent, outer_body, inner->get_graph()}), (std::vector<bool>{false, true, true}));
   // A body whose parent is not in the set is a design in its own right.
   EXPECT_EQ(loop_body_only({inner->get_graph()}), (std::vector<bool>{false}));
+}
+
+struct ArrFix {
+  std::shared_ptr<hhds::Graph> g;
+  hhds::Node_class mem;
+  hhds::Pin_class sink(const char* name, int block) const {
+    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name) + block * Ntype::Memory_port_stride);
+  }
+  void redrive(const char* name, int block, const hhds::Pin_class& driver) const {
+    auto s = sink(name, block);
+    s.del_sink();
+    driver.connect_sink(s);
+  }
+  hhds::Pin_class konst(int64_t v) const { return livehd::graph_util::create_const(*g, *Dlop::create_integer(v)); }
+};
+
+ArrFix build_array(hhds::GraphLibrary& lib, const std::string& mod, int64_t fwd = 15, bool with_update = true, int entry_bits = 8) {
+  auto io = lib.create_io(mod);
+  int p = 0;
+  const auto in = [&](const std::string& n, int bits) {
+    io->add_input(n, p++);
+    io->set_bits(n, bits);
+    io->set_unsign(n, true);
+  };
+  const auto out = [&](const std::string& n, int bits) {
+    io->add_output(n, p++);
+    io->set_bits(n, bits);
+    io->set_unsign(n, true);
+  };
+  for (int k = 0; k < 2; ++k) {
+    const auto s = std::to_string(k);
+    in("we" + s, 1);
+    in("wa" + s, 2);
+    in("d" + s, entry_bits);
+    in("ra" + s, 2);
+  }
+  in("upd", 4 * entry_bits);
+  in("wide", 4);
+  in("upd40", 40);
+  out("dout0", entry_bits);
+  out("dout1", entry_bits);
+  out("all", 4 * entry_bits);
+
+  ArrFix f;
+  f.g = io->create_graph();
+  auto* g = f.g.get();
+  f.mem = create_proven_memory(*g);
+  f.konst(entry_bits).connect_sink(f.sink("bits", 0));
+  f.konst(4).connect_sink(f.sink("size", 0));
+  f.konst(Ntype::Memory_type_array).connect_sink(f.sink("type", 0));
+  if (fwd >= 0) {
+    f.konst(fwd).connect_sink(f.sink("fwd", 0));
+  }
+  if (with_update) {
+    g->get_input_pin("upd").connect_sink(f.sink("update", 0));
+  }
+  for (int k = 0; k < 2; ++k) {
+    const auto s = std::to_string(k);
+    g->get_input_pin("wa" + s).connect_sink(f.sink("addr", k));
+    g->get_input_pin("d" + s).connect_sink(f.sink("din", k));
+    g->get_input_pin("we" + s).connect_sink(f.sink("enable", k));
+    f.konst(Ntype::Memory_rdport_write).connect_sink(f.sink("rdport", k));
+    g->get_input_pin("ra" + s).connect_sink(f.sink("addr", 2 + k));
+    f.konst(1).connect_sink(f.sink("enable", 2 + k));
+    f.konst(Ntype::Memory_rdport_async).connect_sink(f.sink("rdport", 2 + k));
+    auto dout = f.mem.create_driver_pin(livehd::graph_util::memory_read_output(2, k));
+    set_bits(dout, entry_bits);
+    livehd::graph_util::set_unsign(dout);
+    dout.connect_sink(g->get_output_pin("dout" + s));
+  }
+  auto all = f.mem.create_driver_pin(Ntype::Memory_readall_pid);
+  set_bits(all, 4 * entry_bits);
+  livehd::graph_util::set_unsign(all);
+  all.connect_sink(g->get_output_pin("all"));
+  return f;
+}
+
+std::map<Ntype_op, int> graph_ops(const hhds::Graph& g) {
+  std::map<Ntype_op, int> ops;
+  for (auto node : const_cast<hhds::Graph&>(g).body().nodes()) {
+    ++ops[livehd::graph_util::type_op_of(node)];
+  }
+  return ops;
+}
+
+void expect_array_refusal(const std::shared_ptr<hhds::Graph>& g, std::string_view needle) {
+  hhds::GraphLibrary scratch;
+  try {
+    (void)lower_comb_arrays_copy(g, scratch);
+    ADD_FAILURE() << "expected the lowering to refuse, mentioning: " << needle;
+  } catch (const std::exception& e) {
+    const std::string what = e.what();
+    EXPECT_NE(what.find(std::string(needle)), std::string::npos) << "refused, but not for the expected reason: " << what;
+    EXPECT_NE(what.find("combinational array (type=2)"), std::string::npos) << what;
+  }
+}
+
+hhds::Pin_class signed_copy(ArrFix& f, const hhds::Pin_class& src, int bits) {
+  auto n = create_typed_node(*f.g, Ntype_op::Or);
+  src.connect_sink(livehd::graph_util::setup_sink_by_name(n, "as"));
+  auto o = n.create_driver_pin(0);
+  livehd::graph_util::set_sbits(o, bits);
+  return o;
+}
+
+TEST(CombArrayLower, LowersEveryAccessIntoCertificateOps) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_comb_array_lower");
+  auto f = build_array(lib, "comb_array_lower");
+  expect_refusal(*f.g, "COMBINATIONAL array");
+  hhds::GraphLibrary scratch;
+  size_t lowered = 0;
+  const auto low = lower_comb_arrays_copy(f.g, scratch, &lowered);
+  EXPECT_EQ(lowered, 1u);
+  ASSERT_NE(low.get(), f.g.get()) << "a graph with a combinational array must be copied";
+  EXPECT_EQ(graph_ops(*f.g)[Ntype_op::Memory], 1) << "the caller's graph is untouched";
+  auto ops = graph_ops(*low);
+  EXPECT_EQ(ops[Ntype_op::Memory], 0) << "no Memory cell is left";
+  EXPECT_EQ(ops[Ntype_op::EQ], 2 * (1 + 4) + 2 * 4);
+  EXPECT_EQ(ops[Ntype_op::Mux], 2 * 4 * 2 + 2 * 4);
+  EXPECT_EQ(ops[Ntype_op::Get_mask], 4 + 2);
+  EXPECT_EQ(ops[Ntype_op::SHL], 3);
+  EXPECT_EQ(ops[Ntype_op::Or], 1);
+  EXPECT_EQ(ops[Ntype_op::Sext], 0);
+  DesignScan design;
+  try {
+    design = scan_design(*low, {});
+  } catch (const std::exception& e) {
+    FAIL() << "the lowered graph was refused: " << e.what();
+  }
+  EXPECT_TRUE(design.memories.empty());
+  EXPECT_EQ(design.outputs.size(), 3u);
+}
+
+TEST(CombArrayLower, ZeroBaseAndNoMatrix) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_comb_array_zero_base");
+  auto f = build_array(lib, "comb_array_zero_base", -1, false);
+  hhds::GraphLibrary scratch;
+  const auto low = lower_comb_arrays_copy(f.g, scratch);
+  auto ops = graph_ops(*low);
+  EXPECT_EQ(ops[Ntype_op::Memory], 0);
+  EXPECT_EQ(ops[Ntype_op::Get_mask], 2) << "only each write's data";
+  EXPECT_NO_THROW((void)scan_design(*low, {}));
+}
+
+TEST(CombArrayLower, SignedReadsAreSignExtended) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_comb_array_signed_read");
+  auto f = build_array(lib, "comb_array_signed_read");
+  for (int k = 0; k < 2; ++k) {
+    livehd::graph_util::set_sbits(f.mem.create_driver_pin(livehd::graph_util::memory_read_output(2, k)), 8);
+  }
+  hhds::GraphLibrary scratch;
+  const auto low = lower_comb_arrays_copy(f.g, scratch);
+  EXPECT_EQ(graph_ops(*low)[Ntype_op::Sext], 2);
+  int seen = 0;
+  for (auto node : low->body().nodes()) {
+    if (livehd::graph_util::type_op_of(node) != Ntype_op::Sext) {
+      continue;
+    }
+    const auto b = livehd::graph_util::get_driver_of_sink_name(node, "b");
+    ASSERT_FALSE(b.is_invalid());
+    const Dlop* v = b.const_value();
+    ASSERT_NE(v, nullptr);
+    ASSERT_TRUE(v->is_just_i64());
+    EXPECT_EQ(v->to_just_i64(), 8);
+    ++seen;
+  }
+  EXPECT_EQ(seen, 2);
+  EXPECT_NO_THROW((void)scan_design(*low, {}));
+}
+
+int mux_hops_to_base(hhds::Graph& g, const char* out) {
+  auto drivers = g.get_output_pin(out).get_driver_pins();
+  int hops = 0;
+  while (drivers.size() == 1 && livehd::graph_util::type_op_of(drivers.front().get_master_node()) == Ntype_op::Mux) {
+    ++hops;
+    hhds::Pin_class next;
+    for (auto sink : drivers.front().get_master_node().inp_sorted_pins()) {
+      if (sink.get_port_id() == 2) {
+        next = sink;
+      }
+    }
+    if (next.is_invalid()) {
+      return -1;
+    }
+    drivers = next.get_driver_pins();
+  }
+  return drivers.size() == 1 && livehd::graph_util::type_op_of(drivers.front().get_master_node()) == Ntype_op::Get_mask ? hops : -1;
+}
+
+TEST(CombArrayLower, ReadsSeeTheirPrefixOfWrites) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_comb_array_prefix");
+  auto f = build_array(lib, "comb_array_prefix", 0b1101);
+  hhds::GraphLibrary scratch;
+  const auto low = lower_comb_arrays_copy(f.g, scratch);
+  auto ops = graph_ops(*low);
+  EXPECT_EQ(ops[Ntype_op::Memory], 0);
+  EXPECT_EQ(ops[Ntype_op::Mux], 2 * 4 * 2 + 2 * 4);
+  EXPECT_EQ(mux_hops_to_base(*low, "dout0"), 1 + 1) << "read 0: its chain, then write 0's Mux";
+  EXPECT_EQ(mux_hops_to_base(*low, "dout1"), 1 + 2) << "read 1: its chain, then both writes' Muxes";
+  EXPECT_NO_THROW((void)scan_design(*low, {}));
+
+  auto& lib2 = livehd::Hhds_graph_library::instance("lgdb_comb_array_prefix_all");
+  auto all = build_array(lib2, "comb_array_prefix_all");
+  hhds::GraphLibrary scratch2;
+  const auto low2 = lower_comb_arrays_copy(all.g, scratch2);
+  EXPECT_EQ(mux_hops_to_base(*low2, "dout0"), 1 + 2);
+  EXPECT_EQ(mux_hops_to_base(*low2, "dout1"), 1 + 2);
+}
+
+uint64_t value_of(const hhds::Pin_class& pin, const std::map<std::string, uint64_t>& in) {
+  if (pin.is_invalid()) {
+    ADD_FAILURE() << "an input has no driver";
+    return 0;
+  }
+  if (const Dlop* v = pin.const_value(); v != nullptr) {
+    return static_cast<uint64_t>(v->to_just_i64());
+  }
+  if (livehd::graph_util::is_graph_input_pin(pin)) {
+    return in.at(std::string(livehd::graph_util::pin_name_of(pin)));
+  }
+  const auto node = pin.get_master_node();
+  const auto op = livehd::graph_util::type_op_of(node);
+  std::vector<uint64_t> v;
+  for (auto sink : node.inp_sorted_pins()) {
+    for (const auto& d : sink.get_driver_pins()) {
+      v.push_back(value_of(d, in));
+    }
+  }
+  const auto named = [&](std::string_view name) { return value_of(livehd::graph_util::get_driver_of_sink_name(node, name), in); };
+  if ((op == Ntype_op::Mux && v.size() != 3) || (op == Ntype_op::EQ && v.size() != 2)) {
+    ADD_FAILURE() << Ntype::get_name(op) << " is left with " << v.size() << " input(s)";
+    return 0;
+  }
+  switch (op) {
+    case Ntype_op::Mux     : return v[0] != 0 ? v[2] : v[1];
+    case Ntype_op::EQ      : return v[0] == v[1] ? 1 : 0;
+    case Ntype_op::Or      : return std::accumulate(v.begin(), v.end(), uint64_t{0}, std::bit_or<>());
+    case Ntype_op::SHL     : return named("a") << named("b");
+    case Ntype_op::Get_mask: {
+      const auto lo = named("lo");
+      return (named("a") >> lo) & ((uint64_t{1} << (named("hi") - lo)) - 1);
+    }
+    default: ADD_FAILURE() << "no value for " << Ntype::get_name(op); return 0;
+  }
+}
+
+// Lowers a four-entry array and compares it with a plain one, in the order write 0, read 0, write 1, read 1. When `own` names a pin ("addr", "din"
+// or "enable") and a port, read 0 drives that pin.
+void expect_array_values(const std::string& mod, int entry_bits, const char* own = nullptr, int own_port = 0) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + mod);
+  auto f = build_array(lib, mod, 0b1101, true, entry_bits);
+  if (own != nullptr) {
+    f.redrive(own, own_port, f.mem.create_driver_pin(livehd::graph_util::memory_read_output(2, 0)));
+  }
+  hhds::GraphLibrary scratch;
+  const auto low = lower_comb_arrays_copy(f.g, scratch);
+  EXPECT_NO_THROW((void)scan_design(*low, {}));
+  const auto out = [&](const char* name, const std::map<std::string, uint64_t>& in) {
+    const auto drivers = low->get_output_pin(name).get_driver_pins();
+    return drivers.size() == 1 ? value_of(drivers.front(), in) : ~uint64_t{0};
+  };
+  const uint64_t mask = (uint64_t{1} << entry_bits) - 1;
+  std::mt19937 rng(7);
+  for (int n = 0; n < 200; ++n) {
+    std::map<std::string, uint64_t> in{
+        {"upd", rng() & ((uint64_t{1} << (4 * entry_bits)) - 1)}
+    };
+    std::vector<uint64_t> entry(4);
+    for (int i = 0; i < 4; ++i) {
+      entry[i] = (in["upd"] >> (entry_bits * i)) & mask;
+    }
+    for (const auto* k : {"0", "1"}) {
+      const auto s = std::string(k);
+      in["we" + s] = rng() % 2;
+      in["wa" + s] = rng() % 4;
+      in["d" + s] = rng() & mask;
+      in["ra" + s] = rng() % 4;
+    }
+    uint64_t read0 = 0;
+    const auto operand = [&](const char* name, int port, const char* input) {
+      return own != nullptr && port == own_port && std::string_view(own) == name ? read0 : in[input];
+    };
+    if (in["we0"] != 0) {
+      entry[in["wa0"]] = in["d0"];
+    }
+    read0 = entry[in["ra0"]];
+    if (operand("enable", 1, "we1") != 0) {
+      entry[operand("addr", 1, "wa1")] = operand("din", 1, "d1");
+    }
+    ASSERT_EQ(out("dout0", in), read0) << "vector " << n;
+    ASSERT_EQ(out("dout1", in), entry[operand("addr", 3, "ra1")]) << "vector " << n;
+    ASSERT_EQ(out("all", in), entry[0] | entry[1] << entry_bits | entry[2] << (2 * entry_bits) | entry[3] << (3 * entry_bits)) << "vector " << n;
+  }
+}
+
+TEST(CombArrayLower, ReadsReturnWhatAPlainArrayHolds) { expect_array_values("comb_array_values", 8); }
+
+TEST(CombArrayLower, AnOwnReadCanDriveAReadAddress) { expect_array_values("comb_array_own_raddr", 2, "addr", 3); }
+
+TEST(CombArrayLower, AnOwnReadCanDriveAWriteAddress) { expect_array_values("comb_array_own_waddr", 2, "addr", 1); }
+
+TEST(CombArrayLower, AnOwnReadCanDriveWriteData) { expect_array_values("comb_array_own_din", 2, "din", 1); }
+
+TEST(CombArrayLower, AnOwnReadCanDriveAWriteEnable) { expect_array_values("comb_array_own_enable", 2, "enable", 1); }
+
+TEST(CombArrayLower, AReadThatNeedsItselfIsALoop) {
+  const auto looped = [](const std::string& mod, const char* name, int port) {
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + mod);
+    auto f = build_array(lib, mod, 15, true, 2);
+    f.redrive(name, port, f.mem.create_driver_pin(livehd::graph_util::memory_read_output(2, 0)));
+    hhds::GraphLibrary scratch;
+    const auto low = lower_comb_arrays_copy(f.g, scratch);
+    expect_refusal(*low, "combinational cycle");
+  };
+  looped("comb_array_loop_raddr", "addr", 2);
+  looped("comb_array_loop_waddr", "addr", 1);
+  looped("comb_array_loop_din", "din", 1);
+  looped("comb_array_loop_enable", "enable", 1);
+}
+
+TEST(CombArrayLower, GraphWithoutArrayIsNotCopied) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_comb_array_none");
+  auto f = build_mem(lib, "no_comb_array", false, 0);
+  hhds::GraphLibrary scratch;
+  size_t lowered = 7;
+  const auto same = lower_comb_arrays_copy(f.g, scratch, &lowered);
+  EXPECT_EQ(same.get(), f.g.get());
+  EXPECT_EQ(lowered, 0u);
+}
+
+TEST(CombArrayLower, RefusesWhatItDoesNotCover) {
+  int n = 0;
+  const auto fresh = [&](int64_t fwd = 15, bool with_update = true) {
+    const auto mod = "comb_array_refuse_" + std::to_string(n++);
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + mod);
+    return build_array(lib, mod, fwd, with_update);
+  };
+  {
+    auto f = fresh();
+    f.konst(1).connect_sink(f.sink("reset", 0));
+    expect_array_refusal(f.g, "has a `reset`");
+  }
+  {
+    auto f = fresh();
+    f.konst(1).connect_sink(f.sink("update_enable", 0));
+    expect_array_refusal(f.g, "`update_enable`");
+  }
+  {
+    auto f = fresh();
+    f.konst(2).connect_sink(f.sink("wensize", 0));
+    expect_array_refusal(f.g, "byte-enable lanes");
+  }
+  {
+    auto f = fresh();
+    f.konst(1).connect_sink(f.sink("undef", 0));
+    expect_array_refusal(f.g, "`undef` matrix");
+  }
+  {
+    auto f = fresh();
+    f.redrive("rdport", 2, f.konst(Ntype::Memory_rdport_sync));
+    expect_array_refusal(f.g, "synchronous read");
+  }
+  {
+    auto f = fresh();
+    f.redrive("rdport", 2, f.g->get_input_pin("we0"));
+    expect_array_refusal(f.g, "`rdport` is not a known constant");
+  }
+  {
+    auto f = fresh();
+    f.redrive("rdport", 2, f.konst(3));
+    expect_array_refusal(f.g, "unknown `rdport` kind");
+  }
+  {
+    auto f = fresh(0b1110);
+    expect_array_refusal(f.g, "not a prefix of the writes");
+  }
+  {
+    auto f = fresh();
+    f.redrive("fwd", 0, f.g->get_input_pin("we0"));
+    expect_array_refusal(f.g, "forwarding matrix is not a known constant");
+  }
+  {
+    auto f = fresh();
+    f.redrive("addr", 0, signed_copy(f, f.g->get_input_pin("wa0"), 2));
+    expect_array_refusal(f.g, "address is signed");
+  }
+  {
+    auto f = fresh();
+    f.redrive("addr", 1, f.g->get_input_pin("wide"));
+    expect_array_refusal(f.g, "position width");
+  }
+  {
+    auto f = fresh();
+    f.redrive("addr", 0, f.konst(-1));
+    expect_array_refusal(f.g, "constant address is negative");
+  }
+  {
+    auto f = fresh();
+    f.sink("enable", 1).del_sink();
+    expect_array_refusal(f.g, "has no data or no enable");
+  }
+  {
+    auto f = fresh();
+    auto own = f.mem.create_driver_pin(livehd::graph_util::memory_read_output(2, 0));
+    set_bits(own, 0);
+    f.redrive("din", 1, own);
+    expect_array_refusal(f.g, "own output, which has no declared width");
+  }
+  {
+    auto f = fresh();
+    f.redrive("update", 0, signed_copy(f, f.g->get_input_pin("upd"), 32));
+    expect_array_refusal(f.g, "`update` bus is signed");
+  }
+  {
+    auto f = fresh();
+    f.redrive("update", 0, f.g->get_input_pin("upd40"));
+    expect_array_refusal(f.g, "wider than the array");
+  }
+  {
+    auto f = fresh(15, false);
+    f.konst(-1).connect_sink(f.sink("initial", 0));
+    expect_array_refusal(f.g, "`initial` contents are not");
+  }
+  {
+    auto f = fresh(15, false);
+    f.redrive("initial", 0, f.g->get_input_pin("upd"));
+    expect_array_refusal(f.g, "runtime value");
+  }
+  {
+    auto f = fresh();
+    livehd::graph_util::set_sbits(f.mem.create_driver_pin(Ntype::Memory_readall_pid), 32);
+    expect_array_refusal(f.g, "read_all output is signed");
+  }
+  {
+    auto f = fresh();
+    set_bits(f.mem.create_driver_pin(Ntype::Memory_readall_pid), 16);
+    expect_array_refusal(f.g, "read_all output is narrower");
+  }
 }
 }  // namespace
 }  // namespace lean_export
