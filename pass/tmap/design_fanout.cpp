@@ -389,8 +389,8 @@ std::vector<uint8_t> fanout_roles(const fast::Bound_graph& bound, const fast::Fa
   return roles;
 }
 
-std::vector<uint32_t> virtual_data_limits(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells,
-                                          uint32_t data_max, uint32_t reset_max) {
+fast::Report_inputs::Data_limits virtual_data_limits(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells,
+                                                     uint32_t data_max, uint32_t reset_max) {
   const auto& types = bound.netlist->types();
   std::vector<uint32_t> gates(types.types(), kNone);
   for (uint32_t g = 0; g < cells.size(); ++g) {
@@ -398,16 +398,43 @@ std::vector<uint32_t> virtual_data_limits(const fast::Bound_graph& bound, const 
       gates[t] = g;
     }
   }
-  auto limits = fanout_limits(bound, data_max);
+  fast::Report_inputs::Data_limits result;
+  const auto& nl = *bound.netlist;
+  result.caps = fanout_limits(bound, data_max);
+  result.boundary.resize(nl.nets());
   const auto roles = fanout_roles(bound, binding, cells, gates);
-  for (size_t i = 0; i < limits.size(); ++i) {
-    if (roles[i] & attrs::signal_clock) {
-      limits[i] = 0;
-    } else if (reset_max && (roles[i] & attrs::signal_reset)) {
-      limits[i] = reset_max;
+  for (uint32_t net = 0; net < nl.nets(); ++net) {
+    auto& cap = result.caps[net];
+    if (roles[net] & attrs::signal_clock) {
+      cap = 0;
+      continue;
+    }
+    if (reset_max && (roles[net] & attrs::signal_reset)) {
+      cap = reset_max;
+    }
+    const auto driver = nl.driver_of(net);
+    if (cap < 2 || driver == kNone || nl.sinks_of(net).size() < 2) {
+      continue;
+    }
+    const auto source = binding.sources.find(driver);
+    const auto gate = gates[nl.type_of(nl.cell_of(driver))];
+    const auto edge = color_fanout(bound, binding, net);
+    if (!edge.needs_buffer(source != binding.sources.end() && source->second.primary, gate != kNone && cells.cells().is_identity(gate))) {
+      continue;
+    }
+    result.boundary[net] = true;
+    // A broadcast is shielded at the driver. A single receiver isolates
+    // only its remote pins. A wide local side still needs the full tree.
+    if (!edge.broadcast && edge.local && edge.local < cap) {
+      result.local.resize(nl.pins());
+      for (const auto pin : nl.sinks_of(net)) {
+        const auto c = nl.cell_of(pin);
+        result.local[pin] = (bound.cell_node[c].is_invalid() && !types.type(nl.type_of(c)).memory) || bound.cell_context[c] != edge.destination.context
+                            || bound.cell_color[c] != edge.destination.color;
+      }
     }
   }
-  return limits;
+  return result;
 }
 
 Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string_view top, const fast::Report_inputs& inputs, const Match_library& cells,
@@ -1250,7 +1277,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       // second tree in that receiver on the next pass. Still bound every stage.
       const auto root_gate = gate_of[netlist.type_of(netlist.cell_of(driver))];
       const bool branch = root_gate != kNone && cells.cells().is_identity(root_gate);
-      const bool boundary = !primary && !branch && !buffered_clock && edge.remote > 1;
+      const bool boundary = !buffered_clock && edge.needs_buffer(primary, branch);
       net_cap = max_fanout;
       fast::Engine::Planned_tree plan;
       if (options.realize && session && !clock) {
@@ -1262,7 +1289,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         for (const auto sink : sinks) {
           net_slack = std::min(net_slack, session->engine().slack(sink));
         }
-        if (net_slack > relaxed) {
+        // An under-cap crossing already has the minimum one stage.
+        // Keep its load-specific strength even on a relaxed path.
+        if (net_slack > relaxed && (!boundary || wide)) {
           plan = {};
         }
       }

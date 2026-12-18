@@ -410,7 +410,7 @@ struct Options {
   bool resize_pin_swap = false, resize_clone = false, resize_area_recovery = false;
   // What-if handle of the timer behind fp_evaluate/evaluate (required by engine=new).
   livehd::timing::Whatif* whatif = nullptr;
-  // The CLI resolves synth.fanout.reset_max (default 18, zero inherits the data cap)
+  // The CLI resolves synth.fanout.reset_max (zero inherits the data cap)
   // before placement. A zero here disables the tree for direct callers. `reset_pins`
   // adds reset pins missing from Liberty by LEF macro, including domino storage RST.
   unsigned reset_fanout = 0;
@@ -569,10 +569,10 @@ struct Options {
   // of it, the reports included, uses the virtual-tree model. realize=true restores the expansion after GP.
   bool hold_buffers = false;
   bool preparing_buffers() const { return (buffers_after_gr || hold_buffers) && !realizing_buffers; }
-  bool buffer_repair_allowed() const { return !preparing_buffers() && !mutation_policy().no_buffer_edits; }
+  bool buffer_repair_allowed() const { return virtual_buffer_fanout && !preparing_buffers() && !mutation_policy().no_buffer_edits; }
   bool pair_virtual_buffers = false;  // compare two-output forks after realizing the ordinary plan
   std::map<uint32_t, unsigned> region_fanout;  // mapped region id -> tighter data limit, retained through flattening
-  unsigned virtual_buffer_fanout = 16;  // synth.fanout.max
+  unsigned virtual_buffer_fanout = 16;  // synth.fanout.max, zero keeps data nets flat
   // loads above which a recorded tree is realized whatever its driver can carry (routability); 0: drive limits only
   unsigned virtual_buffer_route_fanout = 0;
   std::shared_ptr<const std::map<std::string, Virtual_buffer>> virtual_buffer_trees;

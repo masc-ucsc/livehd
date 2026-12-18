@@ -312,13 +312,13 @@ endmodule
 work = root / "clockenable"
 subprocess.run(["lhd/lhd", "synth", str(source), "--top", "clockenable", "--workdir", str(work),
                 "--set", "synth.liberty=lhd/tests/abc_icg_q.lib", "--set", "synth.timing=false", "--set", "synth.covers=false",
-                "--set", "synth.fanout.max=12", "--set", "synth.place.virtual_buffers.realize=true",
+                "--set", "synth.place.virtual_buffers.realize=true",
                 "--set", "synth.fanout.audit=true", "--emit", f"verilog:{work}/mapped.v", "-q"], check=True)
 audit = json.loads((work / "synth/fanout.json").read_text())
 assert audit["checked"]["over"] == audit["unresolved"] == 0, audit["checked"]
-assert [(n["role"], n["limit"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 8, 1)]
-assert [(n["limit"], n["loads"]) for n in audit["nets"] if n["kind"] == "icg"] == [(8, 5)]
-for role, limit in [("data", 12), ("reset", 18), ("clock", 8)]:
+assert [(n["role"], n["limit"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 12, 1)]
+assert [(n["limit"], n["loads"]) for n in audit["nets"] if n["kind"] == "icg"] == [(12, 4)]
+for role, limit in [("data", 24), ("reset", 32), ("clock", 12)]:
     stages = [n for n in audit["nets"] if n["kind"] == "buffer" and n["role"] == role]
     assert stages and all(n["limit"] == limit and n["loads"] <= limit for n in stages), (role, stages)
 
@@ -340,11 +340,12 @@ endmodule
 """)
 library = Path("lhd/tests/abc_icg_q.lib")
 caps = {"data": 4, "reset": 6, "clock": 3}
+# Keep gate inference fixed so only the reuse threshold changes the partition.
 partitions = []
 for threshold in (0, 500):
     work = root / f"branches{threshold}"
     command = ["lhd/lhd", "synth", str(branches), "--top", "branches", "--workdir", str(work),
-               "--set", "synth.timing=false", "--set", "synth.covers=false", "--set", f"color.reuse_min_ge={threshold}",
+               "--set", "synth.timing=false", "--set", "synth.covers=false", "--set", "synth.clock.gate_min_bits=16", "--set", f"color.reuse_min_ge={threshold}",
                "--set", "synth.fanout.max=4", "--set", "synth.fanout.reset_max=6", "--set", "synth.fanout.clock_max=3",
                "--result-json", str(root / "result.json"), "-q"]
     subprocess.run(command + ["--set", f"synth.liberty={library}", "--set", "synth.fanout.audit=true"], check=True)

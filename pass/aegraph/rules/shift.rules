@@ -37,3 +37,12 @@
   => (Get_mask x (k lo) (k hi))
   :example (Get_mask (Sext $x 8) 2 6)
   :doc "Sext(x, b) keeps x's low b bits unchanged, so a window that ends at or below bit b reads x directly.")
+
+;; A dynamic select in a padded bus can skip both the padding and the
+;; index increment. SHL keeps all bits and SRA divides with floor.
+(simplify sra_cancel_index_offset 40
+  (SRA (SHL x (k c)) (Sum i (k c)))
+  :when (> c 0) (<= c 268435456) (range i 0 (- 268435456 c))
+  => (SRA x i)
+  :example (SRA (SHL $x 1) (Sum (Get_mask $i 0 3) 1))
+  :doc "Cancel a common offset between left padding and a dynamic right shift.")

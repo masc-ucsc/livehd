@@ -829,9 +829,14 @@ struct Mapper {
   std::string_view report;
 };
 inline constexpr std::string_view kDefaultSynthMapper = "usyn";
+inline constexpr std::string_view kDefaultFanoutMax = "24";
+inline constexpr std::string_view kDefaultFanoutResetMax = "32";
+inline constexpr std::string_view kDefaultFanoutClockMax = "12";
+inline constexpr std::string_view kDefaultClockGateMinBits = "4";
 inline constexpr std::string_view kDefaultUsynTmap = "native";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";
 inline constexpr std::string_view kDefaultWareDirect = "auto";
+inline constexpr std::string_view kDefaultTimingWindowPercent = "10";
 inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
 inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";
@@ -1825,7 +1830,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "cells. false packs the endpoints together, several times short of placement on wide nets. Applies to cell footprint lengths, not to "
      "a Liberty fanout curve"},
     {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},
-    {"timing.window_percent", "10", Synth_set_option::Kind::file,
+    {"timing.window_percent", kDefaultTimingWindowPercent, Synth_set_option::Kind::file,
      "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},
     {"timing.max_cell_percent", "10", Synth_set_option::Kind::file,
      "maximum percent of timed editable mapped combinational occurrences to target, and of timed nets the placed "
@@ -2290,19 +2295,19 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"boundary_rounds", "1", Synth_set_option::Kind::integer,
      "rounds of the exact boundary re-size: each round sizes every region under the loads and drivers as they stand plus "
      "the budgets the previous round propagated across the hierarchy (a path through k regions needs k rounds), 1..64"},
-    {"fanout.max", "16", Synth_set_option::Kind::integer,
+    {"fanout.max", kDefaultFanoutMax, Synth_set_option::Kind::integer,
      "maximum cell and register data loads per driver: the synthesis fanout trees (any mapped driver, logic gates "
-     "included), the virtual buffer trees and their realization, including primary inputs. 0 disables synthesis data "
-     "trees and keeps 16 for placement. Reset has its own limit (fanout.reset_max, default 18)"},
+     "included), the virtual buffer trees and their realization, including primary inputs. 0 leaves data nets flat "
+     "through synthesis and placement. Reset has its own limit (fanout.reset_max)"},
     {"fanout.deadline", "false", Synth_set_option::Kind::boolean,
      "time an unplaced virtual buffer tree with its most urgent loads on the driver, as its realization builds it. false times "
      "every load behind all the levels of a balanced tree"},
     {"debug_colors", "false", Synth_set_option::Kind::boolean, "debug builds only: allow inspection of a failed synthesis color fanout check"},
     {"fanout.audit", "false", Synth_set_option::Kind::boolean,
      "write mapped driver and sink pins, per-color limits, loads and violations to synth/fanout.json in a named workdir"},
-    {"fanout.clock_max", "8", Synth_set_option::Kind::integer,
+    {"fanout.clock_max", kDefaultFanoutClockMax, Synth_set_option::Kind::integer,
      "maximum clock loads per stage (2 to 30). Inherited by early gated-clock trees and PCRS leaf and trunk stages"},
-    {"fanout.reset_max", "18", Synth_set_option::Kind::integer,
+    {"fanout.reset_max", kDefaultFanoutResetMax, Synth_set_option::Kind::integer,
      "maximum loads per reset driver in mapped synthesis and placement, including PCRS stages. 0 follows fanout.max, "
      "otherwise at least 2. Leaves the data and clock limits unchanged"},
     {"fanout.replicate", "0", Synth_set_option::Kind::integer,
@@ -2327,7 +2332,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"ware.direct", kDefaultWareDirect, Synth_set_option::Kind::file,
      "auto|false|smallest|fastest: generated register files, adders and products. smallest and fastest optimize area and delay, "
      "respectively. Timed BSYN search keeps the better final implementation against generic BSYN. auto uses timing "
-     "through surrounding logic to select each block. false keeps the generic mapping"},
+     "through surrounding logic to select each block and tries faster recipes inside timing.window_percent. false keeps the generic mapping"},
     {"ware.seed", "true", Synth_set_option::Kind::boolean, "initialize movable generated cells in relative row and bit order"},
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},
@@ -2487,8 +2492,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "enable; existing Clock_cells are collapsed (a gate in a row whose enable the gates above already check is removed, equal "
      "gates merge). The common part is the safe one to gate: pushing it back into per-register enables later is the easy "
      "direction"},
-    {"clock.gate_min_bits", "16", Synth_set_option::Kind::integer,
-     "minimum register bits per inferred clock gate. Each covered bit saves one enable mux"},
+    {"clock.gate_min_bits", kDefaultClockGateMinBits, Synth_set_option::Kind::integer,
+     "minimum total register bits sharing an inferred clock gate. Any remaining enable terms stay on the data path"},
     {"clock.gate_depth", "1", Synth_set_option::Kind::integer,
      "synth.clock.gate: how many gates may be chained clock -> gate -> gate -> register, each factoring the next shared conjunct "
      "(default 1: pass.lec "

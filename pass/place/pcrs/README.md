@@ -183,7 +183,7 @@ The graph and the DEF passed to final legalization contain the same clock connec
 
 Balancing (`synth.clock.tree.balance`, on by default) inserts physical clock buffers on early arms. The planner propagates downstream insertion through integrated and recognized discrete clock gates and characterized clock buffers and inverters. A retained phase pin contributes its downstream delay even when it remains on the existing clock source. A `synth.clock.tree.arrival_targets` JSON object can assign a pin an internal `insertion_ps` and a relative `wanted_ps`. Setting only `wanted_ps` preserves the internal delay from Liberty. Set `insertion_ps` to zero to override it explicitly. Within each chunk the balanced planner groups ordinary pins by downstream plus internal delay minus the requested arrival. The requested range within an ordinary group is at most half the shortest characterized buffer stage. When multiple arrival bands compete in a chunk, ordinary pins can share a leaf only when their modeled pin-to-pin wire-delay spread also fits that window. A coupled phase fork retains one leaf. Leaf fitting still enforces electrical and geometric limits. Explicitly isolated sinks keep dedicated leaves. Different explicit drive requests on a shared balanced leaf split only that leaf. Pins in the same discrete gate fork must request compatible drives. The provisional placement anchors use the same arrival groups. The reported target skew measures the spread of effective arrivals across buffered and retained pins, including downstream and internal insertion and each pin’s requested arrival offset. The scheduler checks a balanced candidate against the nominal tree and keeps the nominal tree when an endpoint, electrical or offset bound fails. If the nominal timing check is unsupported, the scheduler skips the balanced trial. The clock manifest lists the SDC, clock-phase or gate-check reason under `useful_skew.unsupported_checks`.
 
-`synth.fanout.clock_max` (default 8, range 2–30) limits the clock source, including each ICG output.
+`synth.fanout.clock_max` (default 12, range 2–30) limits the clock source, including each ICG output.
 Retained pins and the root buffer input share that budget. PCRS moves excess retained pins into the tree,
 respecting tighter Liberty limits. The leaf limit `synth.clock.tree.leaf_fanout=auto` inherits the clock cap.
 An explicit value from 2 to 30 sets the leaf size independently. Trunks inherit the leaf limit unless
@@ -242,7 +242,7 @@ call**: the previous buffers, inverters and pass flops are stripped, the loads a
   design behaves as before after a longer reset. N is a timing choice (0 is a plain buffer tree). Both polarities of a
   domain share N; an inverter in front of the tree (or the parity of an inverting-Q flop family) keeps each sink's
   polarity. Asynchronous reset pins are served the same way: the reset is registered to the clock edge.
-* **Fanout.** Each reset tree driver is limited by `synth.fanout.reset_max` (default 18). Zero inherits `synth.fanout.max`. Level sizes follow
+* **Fanout.** Each reset tree driver is limited by `synth.fanout.reset_max` (default 32). Zero inherits `synth.fanout.max`. Level sizes follow
   from the sink count: `ceil(sinks/f)` leaf flops, `ceil(that/f)` above, and a buffer tree in front of level 1 if needed.
   Sinks cluster by placement when positions are known (recursive bisection), else by instance name (source hierarchy):
   the placer passes the positions of the placement a call starts from, and the first such call rebuilds every tree

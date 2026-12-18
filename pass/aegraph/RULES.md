@@ -24,10 +24,13 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `annihilate` | simplify | 90 | Mult, And, Or | generic | native-unverified | arith.cpp:105 | x * 0 = 0, x & 0 = 0, x \| -1 = -1 for EVERY x (a '?' or unknown x included). |
 | `ident_drop` | simplify | 80 | Sum, Mult, And, Or, Xor | generic | native-unverified | arith.cpp:116 | Sum(x, 0) = x, Mult(x, 1) = x, And(x, -1) = x, Or/Xor(x, 0) = x. |
 | `single_operand` | simplify | 70 | Sum, Mult, And, Or, Xor | generic | native-unverified | arith.cpp:132 | A one-operand bank is its operand (a lone SUBTRACTED Sum operand is a negation). |
+| `sub_limited_excess` | simplify | 65 | Sum | +bits | bv-swept | arith.rules:269 | Subtracting a gated, limited excess selects x, the floor y, or x-k without feeding a variable subtractor from another subtractor. |
 | `idempotent` | simplify | 60 | And, Or | generic | native-unverified | arith.cpp:144 | And(x, x, y) = And(x, y); Or likewise. One '?' literal has one value at all its uses, so a repeated literal is a repeated operand too. |
 | `sum_cancel` | simplify | 60 | Sum | generic | native-unverified | arith.cpp:180 | Sum(x, y) - x = y: an operand in both banks cancels against itself. An e-node keeps its operands sorted by (bank, class), so the added run and the subtracted run pair up in one merge: linear in the arity, which a flattened +/- chain makes as wide as the chain (a scan of the subtracted bank per added operand was quadratic there). |
 | `xor_pair_cancel` | simplify | 60 | Xor | generic | native-unverified | arith.cpp:157 | Xor(x, x, y) = y: pairs cancel, the parity of each operand survives. |
+| `gt_positive_difference_zero` | simplify | 55 | GT | +bits | bv-swept | arith.rules:290 | Testing a positive difference for nonzero needs just the original comparison, independent of the subtractor. |
 | `flatten` | simplify | 50 | Sum, Mult, And, Or, Xor | generic | native-unverified | arith.cpp:225 | And(And(a, b), c) = And(a, b, c) when the inner cell has no other reader (absorbing a shared cell would only copy its operands). A SUBTRACTED inner Sum flips the banks of what it brings in. An aegraph never frees an e-node, so flattening a k-long chain one link at a time would leave O(k^2) dead operands behind (a 900-wide Or cost 400k pool entries). Instead a link whose only reader is a cell of the same op (Ctx::chain_inner) leaves the work to that reader, and the top of the chain absorbs every single-use link below it in ONE firing: linear, and a wide chain ends as one banked cell, as in classic cprop. |
+| `gt_masked_limit` | simplify | 45 | GT | +bits | bv-swept | arith.rules:259 | A masked, upper-limited unsigned value cannot exceed the original value. |
 | `and_cover_complement` | simplify | 43 | And | generic | bv-swept | arith.rules:164 | x & ((x == 0) \| y \| ...) can drop the comparison: when x is zero the outer AND already returns zero. |
 | `and_combine_complements` | simplify | 42 | And | +bits | bv-swept | arith.rules:190 | Two Boolean terms with the same operand and opposite control polarities reduce to the common operand. |
 | `or_combine_complements` | simplify | 42 | Or | +bits | bv-swept | arith.rules:170 | Two Boolean terms with the same operand and opposite control polarities reduce to the common operand. |
@@ -162,6 +165,7 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | rule | tag | prio | root | width | proof | source | what it does |
 | --- | --- | ---: | --- | --- | --- | --- | --- |
 | `shift_zero` | simplify | 40 | SHL, SRA | generic | native-unverified | shift.cpp:35 | x << 0 = x >> 0 = x. |
+| `sra_cancel_index_offset` | simplify | 40 | SRA | +bits | bv-swept | shift.rules:43 | Cancel a common offset between left padding and a dynamic right shift. |
 | `getmask_sext_low` | simplify | 30 | Get_mask | generic | bv-swept | shift.rules:34 | Sext(x, b) keeps x's low b bits unchanged, so a window that ends at or below bit b reads x directly. |
 | `sext_getmask` | simplify | 30 | Sext | generic | bv-swept | shift.rules:12 | Sext(Get_mask(y, 0, hi), b) = Sext(y, b) for 1 <= b <= hi: Sext keeps b bits, all inside the low window, so they are y's. |
 | `sext_sext` | simplify | 30 | Sext | generic | bv-swept | shift.rules:5 | Sext(Sext(x, a), b) = Sext(x, min(a, b)). |
@@ -169,7 +173,7 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `shl_shl` | simplify | 30 | SHL | generic | bv-swept | shift.rules:19 | SHL(SHL(x, a), b) = SHL(x, a + b): shifts never drop bits, so chained left shifts add (up to the 2^28 amount cap). |
 | `sra_sra` | simplify | 30 | SRA | generic | bv-swept | shift.rules:26 | SRA(SRA(x, a), b) = SRA(x, a + b): floor division by 2^a then 2^b is floor division by 2^(a+b). |
 
-Total: 128 rules.
+Total: 132 rules.
 
 ## Analyses
 

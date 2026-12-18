@@ -15,6 +15,8 @@ import tempfile
 import time
 from pathlib import Path
 
+DEFAULT_CLOCK_GATE_MIN_BITS = 4
+
 
 def require(ok, message):
     if not ok:
@@ -1420,7 +1422,7 @@ class Search:
         try:
             base = self.run / ("preview_" + keep["mode"] if self.planning else keep["mode"])
             placement = base / ("preview.def" if self.planning else "route/routed.def")
-            minimum = int(self.settings.get("synth.clock.gate_min_bits", 16))
+            minimum = int(self.settings.get("synth.clock.gate_min_bits", DEFAULT_CLOCK_GATE_MIN_BITS))
             candidate = far_bits(placement, keep, minimum) if bits else far_word(placement, keep)
             self.report["far_" + mode] = candidate
             if not candidate:
@@ -1709,7 +1711,7 @@ class Search:
                         placement = self.run / required["mode"] / "route/routed.def"
                         if self.planning:
                             placement = self.run / ("preview_" + required["mode"]) / "preview.def"
-                        leaf = far_leaf(placement, required, int(self.settings.get("synth.clock.gate_min_bits", 16)))
+                        leaf = far_leaf(placement, required, int(self.settings.get("synth.clock.gate_min_bits", DEFAULT_CLOCK_GATE_MIN_BITS)))
                         self.report["far_leaf"] = leaf
                         if leaf:
                             self.attempt("parent", leaf=leaf)

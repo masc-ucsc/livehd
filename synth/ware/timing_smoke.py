@@ -2,6 +2,7 @@
 """Check BSYN's final objectives and the timing left to two equal-width sums."""
 
 import json
+import re
 
 from compare import prove, run
 from generator_fixture import lib, root
@@ -45,3 +46,47 @@ late, early = sorted(plan["blocks"], key=lambda b: b["window_ps"])
 # 800 - 200 input delay - 100 output delay - measured XOR and wire delay.
 assert late["recipe"] == "auto" and 400 < late["target_ps"] < 500, plan
 assert early["recipe"] == "smallest" and 750 < early["window_ps"] <= 800, plan
+
+# The first generated adder misses. Its automatic replacement meets setup
+# inside the window, so fastest deserves a trial even with positive slack.
+rtl.write_text("""module m(input clk, input [31:0] a,b, output reg [31:0] y);
+  reg [31:0] ar,br;
+  always @(posedge clk) begin
+    ar <= a;
+    br <= b;
+    y <= ar + br;
+  end
+endmodule
+""")
+clock.write_text("create_clock -name clk -period 0.35 [get_ports clk]\n")
+
+
+def registered(name, *settings):
+    work = root / name
+    report = root / f"{name}.json"
+    log = run(["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", work, "--result-json", report,
+               "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={clock}",
+               "--stats", "-d", "ware-window", *[arg for setting in settings for arg in ("--set", setting)]])
+    return json.loads(report.read_text()), log
+
+
+defer = "synth.place.virtual_buffers.realize=false"
+auto, log = registered("near", defer)
+slack = float(re.search(r"ware2 _g_add_\S+ slack_ps=([\d.]+)", log)[1])
+assert 0 < slack < 35 and "backward cover ware3 " in log, log[-1500:]
+_, narrow = registered("narrow", defer, "synth.timing.window_percent=1")
+assert "backward cover ware2 " in narrow and "backward cover ware3 " not in narrow, narrow[-1500:]
+# Keep the area objective for two passing covers. Native area in the
+# comparison must include the same data buffers as the standalone run.
+decision, = (s for s in auto["recipe"] if s.startswith("synth.ware.auto "))
+assert "kept=generated" in decision, decision
+native, _ = registered("native", "synth.ware.direct=false")
+built, = (s for s in native["recipe"] if s.startswith("synth.fanout.realized "))
+count, estimate = map(int, re.search(r"buffers=(\d+).*estimated: buffers=(\d+)", built).groups())
+score = native["qor"]["bsyn"]["selected"]
+assert count == estimate == score["virtual_buffers"] > 0 and score["virtual_area"] > 0, (built, score)
+assert abs(float(re.search(r"BSYN area=([\d.]+)", decision)[1]) - score["cell_area"]) < 0.001, (decision, score)
+estimated_wns = float(re.search(r"WNS=([-\d.]+)", built)[1])
+actual_wns = native["qor"]["sta"]["designs"][0]["wns"] * 1000
+assert abs(estimated_wns - actual_wns) < 2, (built, actual_wns)
+prove("lhd/lhd", root, lib, rtl, root / "near")

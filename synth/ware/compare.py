@@ -47,13 +47,13 @@ def prove(lhd, root, lib, rtl, work):
         raise RuntimeError(result)
 
 
-def measure(lhd, root, lib, mapper, kind, width, direct, node="auto", verify=False, extra=(), text=None, period=1, search=False):
+def measure(lhd, root, lib, mapper, kind, width, direct, node="auto", verify=False, extra=(), text=None, period=1, search=False, ports=None):
     stem = f"{mapper}_{kind}{width}_{int(direct)}"
     work = root / stem
     rtl = root / (stem + ".v")
     rtl.write_text(text or source(kind, width))
     sdc = root / (stem + ".sdc")
-    ports = "a* b* c* d* we" if kind == "rf" else "a* b*"
+    ports = ports or ("a* b* c* d* we" if kind == "rf" else "a* b*")
     sdc.write_text(f"""create_clock -name clk -period {period} [get_ports clk]
 set_input_delay -clock clk 0 [get_ports {{{ports}}}]
 set_output_delay -clock clk 0 [all_outputs]

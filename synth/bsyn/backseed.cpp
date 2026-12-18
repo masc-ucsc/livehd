@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "backseed.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <format>
@@ -12,6 +13,77 @@
 namespace livehd::bsyn {
 
 namespace {
+// Output reductions often differ by one input, but independent balancing
+// buries the common result in different trees. For the compact cover only,
+// reuse that output as one operand. The subsequent balance removes unused
+// nodes and treats the shared result as a boundary.
+void factor_reductions(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budget& work) {
+  using Kind = usyn::Xag::Kind;
+  using Signal = usyn::Xsignal;
+  struct Reduction {
+    size_t index;
+    bool inverted;
+    std::vector<Signal> terms;
+  };
+  constexpr size_t limit = 64;
+  for (auto op : {Kind::xor_gate, Kind::and_gate}) {
+    std::vector<Reduction> rows;
+    for (size_t i = 0; i < roots.size(); ++i) {
+      if (graph.node(roots[i].id).kind != op) {
+        continue;
+      }
+      Reduction row{i, roots[i].inverted, {}};
+      std::vector<Signal> pending{
+          {roots[i].id, false}
+      };
+      while (!pending.empty() && pending.size() + row.terms.size() <= limit) {
+        if (!work.spend()) {
+          return;
+        }
+        auto x = pending.back();
+        pending.pop_back();
+        if (op == Kind::xor_gate) {
+          row.inverted ^= x.inverted;
+          x.inverted = false;
+        }
+        const auto& child = graph.node(x.id);
+        if (child.kind == op && !x.inverted) {
+          pending.insert(pending.end(), child.inputs.begin(), child.inputs.end());
+        } else {
+          row.terms.push_back(x);
+        }
+      }
+      if (pending.empty()) {
+        std::ranges::sort(row.terms);
+        rows.push_back(std::move(row));
+      }
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.terms.size() < b.terms.size(); });
+    std::map<std::vector<Signal>, Signal> known;
+    for (auto& row : rows) {
+      const size_t n = row.terms.size();
+      if (!work.spend(n * n)) {
+        return;
+      }
+      auto& output = roots[row.index];
+      auto value = row.inverted ? ~output : output;
+      auto subset = row.terms;
+      subset.pop_back();
+      for (size_t j = n; j-- > 0;) {
+        if (const auto it = known.find(subset); it != known.end()) {
+          value = op == Kind::xor_gate ? graph.lxor(it->second, row.terms[j]) : graph.land(it->second, row.terms[j]);
+          output = row.inverted ? ~value : value;
+          break;
+        }
+        if (j) {
+          subset[j - 1] = row.terms[j];
+        }
+      }
+      known.try_emplace(std::move(row.terms), value);
+    }
+  }
+}
+
 // A native cover may contain new peephole divisors. Rebuild their exact
 // functions in the same subject, then give every added node an XAG value.
 bool mirror(Backseed& seed) {
@@ -35,7 +107,7 @@ bool mirror(Backseed& seed) {
 }  // namespace
 
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains, std::span<const uint32_t> late) {
+                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains, std::span<const uint32_t> late, bool factor) {
   using Clock = std::chrono::steady_clock;
   using Kind = usyn::Xag::Kind;
   auto start = Clock::now();
@@ -105,6 +177,11 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
     }
     for (const auto& s : logic.state) {
       roots.push_back(s.d);
+    }
+    if (factor && roots.size() > 1 && roots.size() <= 4096) {
+      auto trial = work.slice(2000000);
+      factor_reductions(logic.graph, roots, trial);
+      work.absorb(trial);
     }
     // A shared node is a boundary of the balance. A chain read at every stage is a prefix computation and gets one
     // prefix network for all its stages. Nothing is copied here: copies are timed one at a time on the mapped design.

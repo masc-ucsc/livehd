@@ -572,7 +572,7 @@ sizing line after sizing, area the design area after sizing.
   distributes those entries. Primary inputs have one budget per bit across
   all occurrences. Wiring nodes can split a bus without buffering cold lanes.
   Primary clocks stay whole until CTS. Early realization checks derived clock nets across
-  regions, using buffers only. Reset has a separate limit (`synth.fanout.reset_max`, default 18).
+  regions, using buffers only. Reset has a separate limit (`synth.fanout.reset_max`, default 32).
   When the library's inverter drives a stage of data loads
   faster than its buffer, two levels of such a tree are a pair of inverter
   levels and only a level left over is a buffer; every load stays behind an
@@ -639,7 +639,7 @@ Use `--set synth.fanout.audit=true` with `--workdir W`. For example,
 data drivers to 12 loads and reset drivers to eight. A zero reset
 setting inherits the data limit.
 
-The independent clock limit is `synth.fanout.clock_max=8` (range 2–30).
+The independent clock limit is `synth.fanout.clock_max=12` (range 2–30).
 A synthesis-only export realizes the data, reset and gated-clock branches by default.
 `synth.clock.icg_fanout=auto` inherits the clock limit for every stage downstream
 of an ICG or another derived clock. Zero disables that early tree and a numeric

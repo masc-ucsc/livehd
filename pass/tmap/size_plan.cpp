@@ -88,6 +88,9 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
     const auto net = netlist.net_of(pin);
     if (net < wire.net_virtual.size() && wire.net_virtual[net].buffer_type != no_index) {
       key = combine64(key, wire.net_virtual[net].fanout);
+      if (wire.net_virtual[net].boundary) {
+        key = combine64(key, pin < wire.virtual_local.size() && wire.virtual_local[pin]);
+      }
     }
     return key;
   };

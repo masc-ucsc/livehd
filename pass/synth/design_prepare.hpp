@@ -69,7 +69,7 @@ struct State_options {
   // synth.clock.gate: collapse the existing Clock_cells and gate registers that share enable conjuncts (clock_gate.hpp). The
   // minimum bits a gate must cover and the chain depth are synth.clock.gate_min_bits / synth.clock.gate_depth.
   bool clock_gate = false;
-  uint32_t clock_gate_min_bits = 16;
+  uint32_t clock_gate_min_bits = 4;
   uint32_t clock_gate_depth = 1;
   std::string_view clock_data_input{};
   std::string_view top;  // the definition whose outputs the sweep must keep in full

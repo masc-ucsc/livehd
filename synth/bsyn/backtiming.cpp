@@ -15,12 +15,12 @@
 
 namespace livehd::bsyn {
 namespace {
-double standard_area(const fast::Bound_graph& bound) {
+double standard_area(const fast::Bound_graph& bound, bool combinational_only = false) {
   const auto& nl = *bound.netlist;
   double area = 0;
   for (uint32_t i = 0; i < nl.cells(); ++i) {
     const auto& type = nl.types().type(nl.type_of(i));
-    if (!type.memory && bound.cell_node[i].is_valid()) {
+    if (!type.memory && (!combinational_only || !type.sequential) && bound.cell_node[i].is_valid()) {
       area += type.area;
     }
   }
@@ -773,6 +773,9 @@ std::map<std::string, Cover_search::Block> block_slack(fast::Synth_timing& timin
       if (output) {
         if (const auto slack = engine.slack(pin); std::isfinite(slack)) {
           instance->block->slack = std::min(instance->block->slack, slack);
+          // Use the same per-relation window as sizing. Keep all actual
+          // violations eligible even when the window is disabled or narrow.
+          instance->block->critical |= slack < 0 || engine.criticality(pin) >= 0;
         }
       }
       if (net == fast::no_index || engine.clock_network(pin) || !(output ? std::ranges::any_of(nl.sinks_of(net), outside) : outside(nl.driver_of(net)))) {
@@ -830,6 +833,36 @@ bool added_bank_checks(Timer& timer, const Score& base, const Score& score, cons
   return base.endpoints.size() + extra == score.endpoints.size();
 }
 }  // namespace
+
+std::optional<Cover_search::Logic_cost> Cover_search::native_logic() {
+  const auto& binding = timer.timing.bound();
+  const auto& nl = *binding.netlist;
+  const auto& engine = timer.timing.engine();
+  const auto path = engine.worst_path();
+  if (path.empty() || engine.constraints().clocks.size() != 1) {
+    return {};
+  }
+  const auto flop = [&](uint32_t pin) {
+    const auto c = nl.cell_of(pin);
+    return c != fast::no_index && binding.cell_node[c].is_valid() && nl.types().type(nl.type_of(c)).sequential;
+  };
+  // Charge the native data tree to the logic being replaced. Taking the
+  // latest arrival across all of its branches penalizes a different tree.
+  const auto launch = std::ranges::find_if(path, [&](const auto& p) { return nl.is_driver(p.pin) && flop(p.pin); });
+  if (launch == path.end() || !flop(path.back().pin) || engine.criticality(launch->pin) >= 0) {
+    return {};
+  }
+  const double area = standard_area(binding, true) + initial().buffer_area;
+  // A replacement may change the polarity of the limiting transition.
+  const auto corner = engine.path_corner();
+  const double arrival = std::max(engine.arrival(launch->pin, corner, 0), engine.arrival(launch->pin, corner, 1));
+  const double required = std::min(engine.required(path.back().pin, corner, 0), engine.required(path.back().pin, corner, 1));
+  const double window = required - arrival;
+  if (!std::isfinite(window) || window <= 0 || area <= 0) {
+    return {};
+  }
+  return Logic_cost{area, window};
+}
 
 Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, Wires wires, std::optional<Score>* displaced) {
   if (!can_try(wires)) {

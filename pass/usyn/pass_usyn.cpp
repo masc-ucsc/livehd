@@ -422,11 +422,11 @@ bool read_options(const Eprp_var& var, Options& options) {
     }
     *switch_value = text == "true";
   }
-  for (const auto& [name, value, fallback] : {
-           std::tuple{"clock_gate_min_bits", &options.design.clock_gate_min_bits, 16},
-           std::tuple{   "clock_gate_depth",    &options.design.clock_gate_depth,  1}
+  for (const auto& [name, value] : {
+           std::pair{"clock_gate_min_bits", &options.design.clock_gate_min_bits},
+           std::pair{   "clock_gate_depth",    &options.design.clock_gate_depth}
   }) {
-    const auto text = std::string(var.get_stage(name, std::to_string(fallback)));
+    const auto text = std::string(var.get_stage(name, std::to_string(*value)));
     if (!parse(text, *value) || *value == 0) {
       return invalid_option(name, "a positive 32-bit whole number");
     }
@@ -775,7 +775,7 @@ void Pass_usyn::setup() {
                        "true|false: infer clock gates and collapse existing ones on the private copy (default false; the "
                        "synth.clock.gate spelling; pass/synth/clock_gate.hpp)",
                        "false");
-  m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16)", "16");
+  m.add_label_optional("clock_gate_min_bits", "minimum total register bits sharing an inferred clock gate (synth.clock.gate_min_bits)", "4");
   m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1)", "1");
   m.add_label_optional("clock_data_input", "keep terms driven by this top input on the data enable during gate inference", "");
   m.add_label_optional("boundary_bits",

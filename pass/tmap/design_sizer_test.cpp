@@ -507,7 +507,9 @@ TEST(DesignSizer, ReplayTracksPerNetVirtualFanout) {
     Design d(300);
     d.chain("INVx1", "INVx1");
     d.inputs.virtual_input_buffer = "BUFx1";
-    d.inputs.virtual_data_limits = [limit](const auto& bound, const auto&) { return std::vector<uint32_t>(bound.netlist->nets(), limit); };
+    d.inputs.virtual_data_limits = [limit](const auto& bound, const auto&) {
+      return timing::fast::Report_inputs::Data_limits{.caps = std::vector<uint32_t>(bound.netlist->nets(), limit)};
+    };
     return tmap::size_design(d.library, "top", d.inputs, d.cells, opts);
   };
   EXPECT_EQ(size(8).reused, 0u);

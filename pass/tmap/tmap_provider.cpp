@@ -350,6 +350,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       return {Tmap_status::refused, {}, "unbound generated memory region " + missing};
     }
   }
+  if (output->backsynth_seeds && generated.size() == 1) {
+    output->backsynth_seeds->ware_already_fastest = generated.front().ware_already_fastest;
+  }
   output->regions = mapper.qor();
   output->regions.insert(output->regions.end(), generated.begin(), generated.end());
   output->delay_ps

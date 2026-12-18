@@ -80,6 +80,8 @@ class Generator {
 public:
   Generator(std::shared_ptr<const tmap::Match_library> library, std::optional<liberty::Dff_cell> dff, bool allow_add, bool allow_mult, Plan choices = {},
             const liberty::Dff_selection* cells = nullptr, const synth::Tmap_options* mapping = nullptr);
+  // Screen a single constant sum against a passing native implementation.
+  bool competitive_sum(const hhds::Node_class& node, const synth::Ware_environment& env, double area, double window_ps) const;
   void extract(synth::Prepared_design& design) const;
   // Keep an eligible operation intact on the USYN logical round trip.
   bool defer(const partition::Region_body& region) const;

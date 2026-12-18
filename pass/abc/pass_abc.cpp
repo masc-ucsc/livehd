@@ -116,8 +116,7 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "behind one Clock_cell, and existing Clock_cells in a row whose enable the gates above already check collapse "
                        "(default false; the synth.clock.gate spelling; pass/synth/clock_gate.hpp)",
                        "false");
-  m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16; the synth.clock.gate_min_bits spelling)",
-                       "16");
+  m.add_label_optional("clock_gate_min_bits", "minimum total register bits sharing an inferred clock gate (synth.clock.gate_min_bits)", "4");
   m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1; the synth.clock.gate_depth spelling)", "1");
   m.add_label_optional("clock_data_input", "keep terms driven by this top input on the data enable during gate inference", "");
   m.add_label_optional("merge_registers",
@@ -815,7 +814,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
       return;
     }
   }
-  uint32_t clock_gate_min_bits = 16, clock_gate_depth = 1;
+  uint32_t clock_gate_min_bits = livehd::synth::State_options{}.clock_gate_min_bits, clock_gate_depth = 1;
   for (const auto& [name, value] : {
            std::pair{"clock_gate_min_bits", &clock_gate_min_bits},
            std::pair{   "clock_gate_depth",    &clock_gate_depth}

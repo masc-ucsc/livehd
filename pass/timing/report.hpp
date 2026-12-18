@@ -121,7 +121,12 @@ struct Report_inputs {
   bool virtual_deadline = false;
   // Per-net deferred data fanout. Zero keeps the physical connection
   // (e.g. a clock). Recompute after every hierarchy rebind.
-  std::function<std::vector<uint32_t>(const Bound_graph&, const Fanout_binding&)> virtual_data_limits;
+  struct Data_limits {
+    std::vector<uint32_t> caps;
+    std::vector<uint8_t> boundary;  // [net] mandatory color isolation
+    std::vector<uint8_t> local;     // [pin] remains on the driver
+  };
+  std::function<Data_limits(const Bound_graph&, const Fanout_binding&)> virtual_data_limits;
   std::string hold_corner_name;
   // synth.route.timing_si: the coupling pairs of the routed nets; with them a placed report applies the window-aware
   // Miller correction (Physical_ranker::set_si) as the routed flow timing does. nullptr: none.

@@ -8,16 +8,14 @@
 #include "absl/container/flat_hash_set.h"
 #include "hhds/graph.hpp"
 
-// pass.specialize -- cross-instance constant specialization, on a PRIVATE copy
-// of the design (never the frozen compile output). An instance input tied to
-// a constant gets a specialized callee (`<callee>__k<hash>`, named by content)
-// with the constant folded in by cprop + bitwidth; a constant a callee returns
-// is published to its parent. Native loop descriptors and state instance
-// identity stay intact. Runs after the partitioning is decided: the simulator
-// on its private library before Color_plan, synthesis on the mapper's private
-// copy after pass.color (docs/passes.html).
+// pass.specialize -- cross-instance specialization. Before freeze, compile
+// binds constant inputs and lossless min(output, K) feedback on content-named
+// clones (<callee>__k<hash>). The latter exposes a masked range check to
+// aegraph. Independent users keep the original definition. Simulation,
+// synthesis and LEC all start from this same compile step.
 //
-// The same holds per BIT (bit_facts.hpp): the bits of an input that every
+// After partitioning, the shared-context pass works on private copies and
+// propagates per-bit facts (bit_facts.hpp). The bits of an input that every
 // instance drives with one value and the known bits of an instance's output
 // cross the boundary too, and every body that reads one is folded again, to a
 // fixpoint. This is the global pass that leaves no constant at a boundary;
@@ -49,7 +47,7 @@ struct Options {
   //   1  only the specialization ALL its instances share (the join of their
   //      contexts: a constant input where every instance agrees, the widest
   //      instance width): one copy `<name>__k<hash>`, the original untouched;
-  //   N  one clone per distinct constant binding, at most N per definition.
+  //   N  one clone per distinct constant or feedback binding, at most N per definition.
   int max_versions = 1;
   // After a body is refolded because a constant context reached it, also prove which of its
   // flop bits are constant (pass/sweep sweep_state, the same inductive analysis compile.sweep runs on a

@@ -13,7 +13,7 @@ root = Path(os.environ['TEST_TMPDIR']) / 'buffer_cleanup'
 root.mkdir()
 libdir = Path('inou/lefdef/tests/data')
 source = root / 'fan.v'
-# One internal net with 64 loads: the mapper buffers it (synth.fanout.max=16).
+# One internal net with 64 loads: the mapper buffers it (synth.fanout.max=24).
 source.write_text('module fan(input clk, input a, input b, input [63:0] d, output reg [63:0] q);\n'
                   '  wire e = a ^ b;\n'
                   '  always @(posedge clk) q <= d & {64{e}};\n'
@@ -47,6 +47,14 @@ def cleanup(name):
     path = root / name / 'synth/place/buffer_cleanup.jsonl'
     return json.loads(path.read_text().splitlines()[0]) if path.is_file() else None
 
+
+run('uncapped', ['--set', 'synth.fanout.max=0', '--set', 'synth.fanout.audit=true', '--set', 'synth.place.virtual_buffers.realize=true'])
+assert buffers('uncapped') == 0
+for stage in ('synth', 'synth/place'):
+    audit = json.loads((root / 'uncapped' / stage / 'fanout.json').read_text())
+    data = [n for n in audit['nets'] if n['role'] == 'data']
+    assert max(n['loads'] for n in data) == 64, data
+    assert all(n['limit'] == 0 and not n.get('virtual', False) for n in data), data
 
 run('default', [])
 kept = buffers('default')

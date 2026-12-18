@@ -1199,7 +1199,7 @@ struct Synth_timing::State {
   uint32_t virtual_input_fanout = 16;
   bool virtual_deadline = false;
   std::vector<uint32_t> virtual_input_strengths;
-  std::vector<uint32_t> virtual_data_limits;
+  Report_inputs::Data_limits virtual_data_limits;
   std::vector<std::string> unsupported;
   std::unique_ptr<Engine> engine;
 };
@@ -1251,7 +1251,7 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
     fanout = &local;
   }
   s.bound = bind_hier(top, *s.types, nullptr, fanout);
-  s.virtual_data_limits.clear();
+  s.virtual_data_limits = {};
   if (inputs.virtual_data_limits) {
     s.virtual_data_limits = inputs.virtual_data_limits(s.bound, *fanout);
   }
@@ -1310,16 +1310,18 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
         continue;
       }
       const bool primary = netlist.type_of(netlist.cell_of(driver)) == Cell_types::input_port_type;
-      const auto limit = net < s.virtual_data_limits.size() ? s.virtual_data_limits[net] : primary ? s.virtual_input_fanout : 0u;
+      const auto& data = s.virtual_data_limits;
+      const auto limit = net < data.caps.size() ? data.caps[net] : primary ? s.virtual_input_fanout : 0u;
       if (limit < 2) {
         continue;
       }
       if (wire.net_virtual.empty()) {
         wire.net_virtual.assign(netlist.nets(), Wire_model::Virtual_tree{});
+        wire.virtual_local = data.local;
         wire.virtual_strengths = s.virtual_input_strengths;
         wire.virtual_deadline = s.virtual_deadline;
       }
-      wire.net_virtual[net] = {s.virtual_input_type, limit, true};
+      wire.net_virtual[net] = {s.virtual_input_type, limit, true, net < data.boundary.size() && data.boundary[net]};
     }
   }
   if (adjust) {

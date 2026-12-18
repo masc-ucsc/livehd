@@ -149,9 +149,13 @@ lost-hold counterexample.
    twin read-data registers of NVDLA's SRAM wrappers are 528 of partition_a's flops. The
    survivor keeps its own name; the LEC proof of the merged netlist is a bounded one (the
    twin has no counterpart left to pair), see `//lhd/tests:lhd_state_sweep_test`.
-   **Clock gating** (`synth.clock.gate`, default true under `lhd synth` when the Liberty has an ICG cell, else forced off: gated flops would stay native and uncounted; `synth.clock.gate_min_bits` 16, `synth.clock.gate_depth` 1; the algorithm is `graph/clock_gate.hpp`, shared with the simulator).
-   Registers on one clock whose enables share a conjunct move behind one `Clock_cell` (an ICG: the mappers spell it `clk & latch(en)`
-   and map it onto the Liberty's integrated cell), keeping only the rest of their enable; a register with a synchronous reset sits behind
+   **Clock gating.** `lhd synth` enables `synth.clock.gate` by default when the Liberty has an integrated clock gate (ICG).
+   Without an ICG it disables inference because gated flops would stay native and uncounted.
+   `synth.clock.gate_min_bits` defaults to 4 bits across the group, so two 2-bit registers can share a gate.
+   `synth.clock.gate_depth` defaults to 1. The minimum is a size threshold. Check timing and area on the mapped design.
+   The algorithm in `graph/clock_gate.hpp` groups registers on one clock whose enables share a conjunct.
+   The mappers implement the shared `Clock_cell` as `clk & latch(en)` and map it onto the Liberty ICG.
+   Each register keeps any remaining enable terms on the data path. A register with a synchronous reset sits behind
    `common | reset`, because the reset wins over the enable. The user's own Clock_cells in a row collapse: a gate whose enable the gates
    above already check is that gate, and one with something new becomes a single gate from the root clock (pass.lec proves the single
    level and not a cascade of inline gates). `lhd_clock_gate_test.sh` proves the mapped netlists; picorv32: 15 gates over 77 registers,
@@ -395,6 +399,10 @@ number of affected bits with diagnostic `dff-init-dropped`. The
 
 ## Fanout buffering and placement
 
+`synth.fanout.max` defaults to 24 data loads per driver. Set it to zero
+to keep data nets flat through synthesis and placement, including primary
+inputs. Clock and reset limits remain independent.
+
 With `synth.fanout.trees=auto` (the default, `post` inside the mappers) the
 mapper builds no fanout tree: synthesis does, after each region is mapped
 (`fanout_trees.{hpp,cpp}`). A flow that stops at synthesis gets a fully mapped
@@ -446,14 +454,14 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   `W/synth/place/fanout_routed.json`. Both count DEF contacts by LEF and
   port direction. Inspect `over`, `excess` and `unresolved` separately.
   A synthesis-only export also checks the primary clock against
-  `synth.fanout.clock_max` (8 by default). A deferred clock has limit
+  `synth.fanout.clock_max` (12 by default). A deferred clock has limit
   zero and retains its virtual budget for CTS.
 
-- **Reset.** `synth.fanout.reset_max` defaults to 18 loads per driver in
-  synthesis and placement, independent of the data limit (default 16).
+- **Reset.** `synth.fanout.reset_max` defaults to 32 loads per driver in
+  synthesis and placement, independent of the data limit.
   Set it to at least two for a different cap or to zero to inherit
-  `synth.fanout.max`. With both at zero, synthesis omits the trees and
-  placement retains its limit of 16. Register reset annotations follow the
+  `synth.fanout.max`. With both at zero, data and reset nets stay flat
+  through placement. Register reset annotations follow the
   signal through ports, buffers and inverters even when the reset becomes
   data logic. A timing exception alone does not identify a reset or waive
   its limit. Clock distribution uses the clock options.

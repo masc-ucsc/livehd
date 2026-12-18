@@ -92,6 +92,7 @@ struct Color_fanout {
       broadcast |= sink != destination;
     }
   }
+  [[nodiscard]] bool needs_buffer(bool primary, bool buffered) const { return remote > 1 && !primary && !buffered; }
   [[nodiscard]] Region owner() const { return broadcast ? source : destination; }
   [[nodiscard]] size_t root_loads() const { return local + (remote != 0); }
   // Each level deals its loads evenly among its drivers, leaves first. The final
@@ -124,9 +125,9 @@ std::vector<uint32_t> fanout_limits(const timing::fast::Bound_graph& bound, uint
 std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
                                   const std::vector<uint32_t>& gate_of, std::vector<bool>* primary_clock = nullptr);
 
-// Per-net caps for the unplaced virtual tree model. Clocks retain their own flow.
-std::vector<uint32_t> virtual_data_limits(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
-                                          uint32_t data_max, uint32_t reset_max);
+// Per-net caps and mandatory color crossings for unplaced timing. Clocks retain their own flow.
+timing::fast::Report_inputs::Data_limits virtual_data_limits(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding,
+                                                             const Match_library& cells, uint32_t data_max, uint32_t reset_max);
 
 // Bound the fanout of the nets of the mapped design `top` of `library` that cross regions, in place. `inputs` are the
 // synthesis report's (the Liberty text is what binds the cells); `cells` is the mapper's view of the same Liberty and

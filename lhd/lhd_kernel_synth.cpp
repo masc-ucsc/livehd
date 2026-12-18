@@ -722,7 +722,7 @@ public:
   }
 };
 // Time complete plans. Each block starts small, or at its last winning
-// recipe, then only a path with negative slack requests a faster circuit.
+// recipe. A failing or near-critical path requests a faster circuit.
 // The generic incumbent remains available if the estimate was optimistic.
 class Ware_search {
 public:
@@ -853,12 +853,15 @@ public:
       livehd::diag::warn("synth", "ware-replay", "io").msg("could not store {}", path).emit();
     }
   }
-  std::optional<std::string> next(const Blocks& blocks, bool area_priority) {
+  std::optional<std::string> next(const Blocks& blocks, bool area_priority, bool already_fastest) {
     bool moved = false, generated = false;
     for (const auto& [key, block] : blocks) {
       auto& recipe = chosen.try_emplace(key, ladder.front()).first->second;
       auto at = std::ranges::find(ladder, recipe);
-      if (block.slack < 0 && recipe != ladder.back()) {
+      if (block.critical && recipe != ladder.back() && (block.slack < 0 || recipe != "fastest")) {
+        if (already_fastest && recipe == "auto" && blocks.size() == 1 && !has_memory) {
+          return {};
+        }
         recipe = *std::next(at);
         // The mapper delay is often a fraction of the clock. Subtracting
         // whole-path lateness from it double-charges the surrounding logic.
@@ -870,7 +873,7 @@ public:
           }
         }
         moved = true;
-      } else if (warm && block.slack > 0 && std::isfinite(block.slack) && at != ladder.begin()) {
+      } else if (warm && !block.critical && block.slack > 0 && std::isfinite(block.slack) && at != ladder.begin()) {
         recipe = *std::prev(at);
         if (recipe == "smallest") {
           budgets.erase(key);
@@ -1454,7 +1457,7 @@ void set_placement_timing_weights(const Options& opts, livehd::placement::Option
 bool virtual_buffers_held(const Options& opts);  // defined at the end of this namespace
 
 uint32_t reset_fanout_override(const Options& opts) {
-  const auto text = synth_set(opts, "fanout.reset_max", "18");
+  const auto text = synth_set(opts, "fanout.reset_max", kDefaultFanoutResetMax);
   uint32_t value = 0;
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
   if (error != std::errc{} || end != text.data() + text.size() || value == 1) {
@@ -2550,9 +2553,11 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.resize_dont_use.emplace_back(pattern);
   }
   {
-    const auto fanout = integer("fanout.max", "16");
+    const auto fanout = integer("fanout.max", kDefaultFanoutMax);
     out.pair_virtual_buffers = truthy(synth_set(opts, "tmap_pairs", "false"));
-    out.virtual_buffer_fanout = fanout >= 2 ? static_cast<unsigned>(fanout) : 16U;
+    if (fanout == 0 || fanout >= 2) {
+      out.virtual_buffer_fanout = static_cast<unsigned>(fanout);
+    }
     const auto reset = reset_fanout_override(opts);
     out.reset_fanout = reset ? reset : out.virtual_buffer_fanout;
     out.reset_after_gr = truthy(synth_set(opts, "place.pcrs.reset_after_gr", "false"));
@@ -2562,11 +2567,12 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.timed_buffer_trees = truthy(synth_set(opts, "place.virtual_buffers.timed_trees", "false"));
     out.buffer_replans = static_cast<unsigned>(std::clamp<int64_t>(integer("place.virtual_buffers.replan", "4"), 0, 16));
     out.virtual_planned_strengths = truthy(synth_set(opts, "place.virtual_buffers.planned_strengths", "true"));
-    out.plan_global_buffers = truthy(synth_set(opts, "place.virtual_buffers.gcell_plan", "auto"));
-    out.virtual_repeater_model = truthy(synth_set(opts, "place.virtual_buffers.repeaters", "auto"));
+    // Keep the after-GR stage for clocks and resets even when data nets stay flat.
+    out.plan_global_buffers = out.virtual_buffer_fanout && truthy(synth_set(opts, "place.virtual_buffers.gcell_plan", "auto"));
+    out.virtual_repeater_model = out.virtual_buffer_fanout && truthy(synth_set(opts, "place.virtual_buffers.repeaters", "auto"));
     out.buffers_after_gr = truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto"));
     out.virtual_buffers = truthy(synth_set(opts, "place.virtual_buffers", "true"));
-    out.hold_buffers = virtual_buffers_held(opts);
+    out.hold_buffers = out.virtual_buffer_fanout && virtual_buffers_held(opts);
     out.virtual_buffer_route_fanout = static_cast<unsigned>(std::max<int64_t>(0, std::stoll(synth_set(opts, "place.virtual_buffers.route_fanout", "0"))));
     out.pcrs = truthy(synth_set(opts, "place.pcrs", "true"));
     // Routing needs the clock tree before it: on unless the frame brings its own.
@@ -2708,7 +2714,7 @@ livehd::placement::Options placement_options(const Options& opts) {
         }
       }
     }
-    out.clock_source_fanout = integer("fanout.clock_max", "8");
+    out.clock_source_fanout = integer("fanout.clock_max", kDefaultFanoutClockMax);
     out.clock_leaf_fanout = integer("clock.tree.leaf_fanout", "auto");
     out.clock_leaf_radius_um = number("clock.tree.leaf_radius_um", "0");
     if (out.clock_leaf_fanout < 2 || out.clock_leaf_fanout > 30 || out.clock_leaf_radius_um < 0) {
@@ -3220,7 +3226,7 @@ std::string synth_set(const Options& opts, std::string_view flag, std::string_vi
       return search == "off" || search == "check" || synth_set(opts, "backsynth.rounds", "4") == "0" ? "off" : "adaptive";
     }
     if (flag == "clock.tree.leaf_fanout") {
-      return synth_set(opts, "fanout.clock_max", "8");
+      return synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax);
     }
     if (flag == "clock.icg_fanout") {
       const auto realize = synth_set(opts, "place.virtual_buffers.realize", "auto");
@@ -3231,7 +3237,7 @@ std::string synth_set(const Options& opts, std::string_view flag, std::string_vi
               || truthy(synth_set(opts, "clock.tree.after_gr", "false")) || truthy(synth_set(opts, "place.virtual_buffers.after_gr", "auto")))) {
         return "0";
       }
-      return realize == "auto" || truthy(realize) ? synth_set(opts, "fanout.clock_max", "8") : "0";
+      return realize == "auto" || truthy(realize) ? synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax) : "0";
     }
     if (flag == "place.virtual_buffers.after_gr") {
       const bool eligible = truthy(synth_set(opts, "route", "false")) && synth_set(opts, "place.mode", "full") == "full"
@@ -3853,7 +3859,7 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
   if (mapper == "bsyn" || synth_set(opts, "backsynth.search", "off") != "off" || synth_set(opts, "backsynth.replay", "off") != "off") {
     given.try_emplace("synth.backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent);
   }
-  given["synth.fanout.clock_max"] = synth_set(opts, "fanout.clock_max", "8");
+  given["synth.fanout.clock_max"] = synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax);
   given["synth.clock.icg_fanout"] = synth_set(opts, "clock.icg_fanout", "auto");
   given["synth.clock.icg_input_min"] = synth_set(opts, "clock.icg_input_min", "off");
   lhd::steps::Option_list out;
@@ -5035,7 +5041,7 @@ std::string density_cause(const std::exception& e) {
 // A clock trial always starts from the compiled transition. Never
 // reconstruct a hold from the residual D cone of an already gated register.
 std::unique_ptr<livehd::synth::Clock_trial> input_clock_trial(const Options& opts, hhds::Graph& graph, std::string_view bits, bool hierarchical) {
-  const auto text = synth_set(opts, "clock.gate_min_bits", "16");
+  const auto text = synth_set(opts, "clock.gate_min_bits", kDefaultClockGateMinBits);
   uint32_t minimum = 0;
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), minimum);
   if (error != std::errc{} || end != text.data() + text.size() || !minimum) {
@@ -5145,7 +5151,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // ---- the synth.* knobs --------------------------------------------------
   // (`pass.abc.library` is refused for every command by check_known_set_passes:
   // synth.liberty is the one spelling, so no two Liberty readers can disagree.)
-  const auto timing_percent = [&](std::string_view key, std::string_view fallback = "10") {
+  const auto timing_percent = [&](std::string_view key, std::string_view fallback) {
     const auto value = synth_set(opts, key, fallback);
     double percent = 0;
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), percent);
@@ -5154,7 +5160,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     return percent;
   };
-  const livehd::timing::fast::Critical_target_policy target_policy{timing_percent("timing.window_percent"), timing_percent("timing.max_cell_percent")};
+  const livehd::timing::fast::Critical_target_policy target_policy{timing_percent("timing.window_percent", kDefaultTimingWindowPercent),
+                                                                   timing_percent("timing.max_cell_percent", "10")};
   const bool use_critical_targets = truthy(synth_set(opts, "timing.targets", "false"));
   if (use_critical_targets && synth_set(opts, "timing.engine", "fast") != "fast") {
     throw Lhd_error{"usage", "synth.timing.targets requires native arc criticality", "set synth.timing.engine=fast"};
@@ -5982,7 +5989,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // input net past synth.fanout.max as that tree.
   const bool fast_sta = run_sta && synth_set(opts, "timing.engine", "fast") == "fast";
   const bool can_defer
-      = fast_sta && synth_set(opts, "fanout.trees", "auto") != "mapper" && std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10) >= 2;
+      = fast_sta && synth_set(opts, "fanout.trees", "auto") != "mapper" && std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10) >= 2;
   const auto realize_opt = synth_set(opts, "place.virtual_buffers.realize", "auto");
   const bool defer_to_place
       = run_place ? place_options.virtual_buffers && place_options.virtual_repeater_model : true;
@@ -6001,7 +6008,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const bool realize_input_trees = !virtual_data && !run_place && (realize_opt == "auto" || truthy(realize_opt));
   const auto timing_libraries = std::make_shared<livehd::timing::fast::Synth_library_cache>();
   const auto add_virtual_inputs = [&](livehd::timing::fast::Report_inputs& in) {
-    const auto fanout = std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10);
+    const auto fanout = std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10);
     if (realize_input_trees || trees_built || fanout < 2 || usyn_liberty.empty()) {
       return;
     }
@@ -6668,7 +6675,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 
   // The synthesis groups as colored.
   const auto write_groups = [&] {
-    const auto ceiling = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10));
+    const auto ceiling = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10));
     const auto overrides = synth_set(opts, "region_opts", "");
     livehd::synth::Region_opts_map cli;
     if (!overrides.empty()) {
@@ -6987,7 +6994,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool infer_gates
         = !clock_trial && synth_set(opts, "clock.gate", "true") == "true" && !livehd::liberty::resolve_dff_cells(liberty, "").icg_ladder.empty();
     labels["clock_gate"] = infer_gates ? "true" : "false";
-    labels["clock_gate_min_bits"] = synth_set(opts, "clock.gate_min_bits", "16");
+    labels["clock_gate_min_bits"] = synth_set(opts, "clock.gate_min_bits", kDefaultClockGateMinBits);
     labels["clock_gate_depth"] = synth_set(opts, "clock.gate_depth", "1");
     if (auto input = synth_set(opts, "clock.data_input", ""); !clock_trial && !input.empty()) {
       labels["clock_data_input"] = input;
@@ -7123,7 +7130,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
 
     // The trees of a net that crosses regions (synth.fanout.trees=post): each region bounded its own loads when it was
     // mapped, and only the design sees their sum. A placed run leaves these nets to the placer's virtual trees.
-    const auto design_fanout = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", "16").c_str(), nullptr, 10));
+    const auto design_fanout = static_cast<uint32_t>(std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10));
     const bool repair_fanout = !run_place && mapped_output && !domino && (design_fanout >= 2 || reset_max >= 2 || icg_fanout >= 2);
     // The synthesis report's view of the mapped hierarchy: the Liberty, the constraints and the wire estimate.
     const auto design_inputs = [&](std::string_view what) {
@@ -7435,6 +7442,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         collect_depth_feedback(lib, session, *depth_feedback, depth_max, run_sta && !sdc.empty(), in.wire);
       }
       auto score = livehd::timing::fast::score_depth(session, depth_max, run_sta && !sdc.empty());
+      // With deferred realization the mapped cells alone omit the trees
+      // whose delay the timer already charged. Real trees are in the graph.
+      if (in.virtual_data_limits) {
+        score.area += session.engine().virtual_buffer_area();
+      }
       score.fanout = fanout_errors;
       return score;
     };
@@ -7724,6 +7736,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     auto direct_labels = requested;
     std::string generated_cover;
     std::vector<Cover_recipe> recipes;
+    std::optional<hhds::Node_class> single_sum;
     bool compare_ware = false, covering = false, flat_cover = false, has_operators = false, has_memory = false, step_sum = false, control_only = false;
     if (const auto covers = synth_set(opts, "covers", "auto"); (size_design && !run_place && covers != "false") || timed_ware) {
       recipes = cover_recipes(mapper_method, labels, native_tmap);
@@ -7739,6 +7752,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             || (native_tmap && mapper_method == "pass.usyn" && ware_mode == "auto" && synth_set(opts, "delay", "").empty() && !labels.contains("ware_plan"));
       if (try_ware || try_product || (local_arithmetic && automatic("adder")) || (direct && (automatic("adder") || automatic("barrel")))) {
         auto& source = livehd::Hhds_graph_library::instance(lg_dir);
+        bool standalone = timed_ware && !explicit_ware && !run_place;
         bool carry = false, shift = false, product = false, preadd = false, accumulate = false, local_sum = false, memory = false;
         for (const auto gid : source.all_gids()) {
           auto graph = source.get_graph(gid);
@@ -7761,6 +7775,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               has_memory |= op == Ntype_op::Memory && labels.contains("memory") && labels.at("memory") != "false";
               has_operators
                   |= (op == Ntype_op::Sum || (op == Ntype_op::Mult && try_product)) && automatic("adder") && !node.attr(livehd::attrs::synth_policy).has();
+              // A whole-design area and register window can only stand in for
+              // the operator when nothing else contributes logic.
+              if (standalone && op != Ntype_op::Flop && op != Ntype_op::Get_mask && op != Ntype_op::Sext && op != Ntype_op::Concat) {
+                standalone = op == Ntype_op::Sum && !single_sum && has_operators && graph->get_name() == top;
+                if (standalone) {
+                  const auto pins = node.inp_pins_snapshot();
+                  standalone = pins.size() == 2 && pins[0].get_driver_pin().is_const() != pins[1].get_driver_pin().is_const();
+                  if (standalone) {
+                    single_sum = node;
+                  }
+                }
+              }
             }
             if (try_product && op == Ntype_op::Mult) {
               const auto attr = node.attr(livehd::attrs::synth_policy);
@@ -7787,6 +7813,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
           }
+        }
+        if (!standalone) {
+          single_sum.reset();
         }
         // No extracted operator needs a whole-design alternative on a pure control path.
         control_only = balanced_arithmetic && !carry && !memory && !shift;
@@ -7917,6 +7946,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             Phase_timer phase(res, "pass.tmap.backcover");
             auto copy = timing_copy(net_dir);
             auto in = trial_inputs(*copy);
+            if ((has_operators || has_memory) && target_policy.window_percent > 0) {
+              in.critical_targets = target_policy;
+            }
             search.emplace(std::move(copy), top, std::move(in), design_cells("backward covers"), limits);
           }
         }
@@ -7944,6 +7976,31 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           });
         }
         const bool met = search && search->initial().worst >= 0;
+        if (met && single_sum && !has_memory && var.ware_wire) {
+          if (auto native = search->native_logic()) {
+            std::string why;
+            if (auto cells = livehd::tmap::shared_match_library(usyn_liberty, why, true)) {
+              const auto& wire = *var.ware_wire;
+              livehd::synth::Ware_environment env;
+              env.wire = var.ware_wire;
+              env.cap_ff_um = wire.cap_ff_um;
+              env.res_ohm_um = wire.res_ohm_um;
+              env.fanout = design_fanout;
+              if (wire.reference_liberty_area > 0) {
+                env.area_scale = wire.reference_area_um2 / wire.reference_liberty_area;
+              }
+              const livehd::ware::Generator probe(std::move(cells), {}, true, false);
+              const bool compete = probe.competitive_sum(*single_sum, env, native->area, native->window_ps);
+              livehd::diag::info("synth", "ware-screen", "progress")
+                  .msg("constant sum native area={:.4f} window_ps={:.2f} try_ware={}", native->area, native->window_ps, compete)
+                  .emit();
+              if (!compete) {
+                std::erase_if(recipes, [](const Cover_recipe& recipe) { return recipe.ware; });
+                has_operators = false;
+              }
+            }
+          }
+        }
         // Compare nominally passing direct covers by area. Keep the original
         // seed in the competition and respect explicit search budgets.
         area_priority = met && retain_cover && backseed == "balanced" && backsearch == "upstream" && (replay_mode == "off" || replay_mode == "adaptive")
@@ -8001,6 +8058,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
         }
+        // A virtual tree can hide the branch structure from the cuts
+        // around a late select. Compare a cover with just the mandatory
+        // regional branches exposed. The assembled design still prices
+        // the remaining loads (including inputs and cross-color nets).
+        if (!met && search && search->initial().trees && retain_cover && small_enough && backseed == "balanced" && backsearch == "upstream"
+            && realize_at_end && synth_set(opts, "backsynth.virtual_buffers", "").empty()) {
+          recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware),
+                         Cover_recipe{"branches", {{"backsynth_seed", "clean"}, {"virtual_data", "false"}, {"fanout_cap_only", "true"}}});
+        }
         const bool recover = met && (area_covers || std::ranges::any_of(recipes, &Cover_recipe::ware));
         const bool try_covers = price_covers ? search && (!met || recover) : small_enough && (base->wns_after_ps < 0 || recover_area);
         if (try_covers) {
@@ -8027,7 +8093,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto cache_of
               = [&](const Cover_recipe& recipe) { return own_cache ? root + "/cover_cache/" + recipe.name : labels.at("cache_dir") + "/cover_" + recipe.name; };
           Ware_search blocks(has_memory, user_workdir && opts.incremental ? root + "/ware_plan.json" : "",
-                             std::format("{}|{}|{}|{}|{}", top, liberty, ware_budget, synth_set(opts, "lef", ""), synth_set(opts, "wire_rc", "auto")),
+                             std::format("{}|{}|{}|{}|{}|{}", top, liberty, ware_budget, synth_set(opts, "lef", ""), synth_set(opts, "wire_rc", "auto"),
+                                         target_policy.window_percent),
                              ware_budget);
           unsigned ware_rounds = 1;
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
@@ -8226,6 +8293,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (!candidate) {
               continue;
             }
+            const bool already_fastest = candidate->seeds && candidate->seeds->ware_already_fastest;
             auto& stats = candidate->refinement.sized;
             std::error_code cover_ec;
             std::optional<livehd::bsyn::Cover_search::Trial> priced;
@@ -8277,14 +8345,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (livehd::diag::enabled("synth", "ware-window")) {
                 for (const auto& [key, block] : priced->blocks) {
                   livehd::diag::info("synth", "ware-window", "progress")
-                      .msg("{} {} slack_ps={:.2f} arrival_ps={:.2f} required_ps={:.2f} window_ps={:.2f}", recipes[i].name, key, block.slack, block.arrival_ps,
-                           block.required_ps, block.window_ps)
+                      .msg("{} {} slack_ps={:.2f} arrival_ps={:.2f} required_ps={:.2f} window_ps={:.2f} critical={}", recipes[i].name, key, block.slack,
+                           block.arrival_ps, block.required_ps, block.window_ps, block.critical)
                       .emit();
                 }
               }
             }
-            if (priced && recipes[i].ware && ware_rounds < kWareRounds && !(better && memo.holds(priced->wns, priced->tns))) {
-              if (auto plan = blocks.next(priced->blocks, area_priority)) {
+            if (priced && recipes[i].ware && ware_rounds < kWareRounds
+                && (!(better && memo.holds(priced->wns, priced->tns)) || std::ranges::any_of(priced->blocks, [](const auto& b) { return b.second.critical; }))) {
+              if (auto plan = blocks.next(priced->blocks, area_priority, already_fastest)) {
                 more_ware = true;
                 auto with_plan = ware_base;
                 with_plan.emplace_back("ware_plan", std::move(*plan));
@@ -8800,7 +8869,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const auto cells = design_cells("fanout check");
       auto& library = livehd::Hhds_graph_library::instance(net_dir);
       const bool deferred = !realize_input_trees && !trees_built;
-      const auto clock_max = static_cast<uint32_t>(std::stoul(synth_set(opts, "fanout.clock_max", "8")));
+      const auto clock_max = static_cast<uint32_t>(std::stoul(synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax)));
       livehd::tmap::Design_fanout_options policy{.reset_max = reset_max,
                                                  .icg_fanout = icg_fanout,
                                                  .timing = false,
@@ -10247,7 +10316,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             "\"clock_gates\":{}}}\n",
             cleaned.removed, cleaned.boundary, cleaned.protected_cells, cleaned.unsupported, cleaned.inverter_pairs, cleaned.virtual_trees.size(),
             cleaned.clock_gates);
-        if (place_options.virtual_buffers) {
+        if (place_options.virtual_buffers && place_options.virtual_buffer_fanout) {
           place_options.virtual_buffer_trees
               = std::make_shared<const std::map<std::string, livehd::placement::Options::Virtual_buffer>>(std::move(cleaned.virtual_trees));
           // Until the expansion realizes them, the fast timer times each overloaded virtual root as the balanced

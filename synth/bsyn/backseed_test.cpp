@@ -9,6 +9,33 @@ namespace livehd::bsyn {
 namespace {
 using synth::Lnet;
 
+TEST(Backseed, CompactReductions) {
+  for (auto op : {Lnet::kXor2, Lnet::kAnd2}) {
+    Lnet net;
+    auto a = net.add_input("a");
+    auto b = net.add_input("b");
+    auto c = net.add_input("c");
+    auto d = net.add_input("d");
+    auto ab = net.add_lut({a, b}, op);
+    auto bc = net.add_lut({b, c}, op);
+    auto cd = net.add_lut({c, d}, op);
+    auto abc = net.add_lut({a, bc}, op);
+    auto abcd = net.add_lut({ab, cd}, op);
+    net.add_output(abcd, "full");
+    net.add_output(net.add_lut({abc}, Lnet::kNot), "complement");
+    net.add_output(ab, "short");
+    auto lib = tmap::test::library_of(tmap::test::rich_library());
+    usyn::Budget work{usyn::unlimited_work};
+    std::string why;
+    auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, true);
+    ASSERT_TRUE(seed) << why;
+    EXPECT_EQ(seed->subject.nodes.size(), 8u);  // constant, four inputs, three shared gates
+    auto mapped = map(seed->subject, lib, {});
+    ASSERT_TRUE(mapped.ok) << mapped.reason;
+    EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+  }
+}
+
 TEST(Backseed, CompleteBoundary) {
   Lnet net;
   auto a = net.add_input("a");

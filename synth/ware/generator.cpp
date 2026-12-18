@@ -374,49 +374,39 @@ bool only_delay_options(const hhds::Graph& graph) {
   return true;
 }
 
-// Use the same shape check during extraction and after partitioning. A third
-// summand is an unsigned one-bit carry. Subtraction consumes that carry slot.
+// Literals are part of a sum's specialization, not external region ports.
 bool supported(const Node& n, bool products, const tmap::Match_library& tech) {
   const auto op = gu::type_op_of(n);
   if ((op != Ntype_op::Sum && (op != Ntype_op::Mult || !products || !bind_gate(tech, and2, 2).match)) || !unpinned_or_generated(n)) {
     return false;
   }
   const auto edges = n.inp_pins_snapshot();
-  if (edges.size() != 2 && (op != Ntype_op::Sum || edges.size() != 3)) {
+  if (edges.size() < 2 || (op == Ntype_op::Mult && edges.size() != 2)) {
     return false;
   }
   const auto out = n.get_driver_pin(0);
   if (out.is_invalid() || gu::bits_of(out) < 2 || gu::masked_output_width(n) < 2) {
     return false;
   }
-  int negative = 0, carries = 0;
-  for (size_t i = 0; i < edges.size(); ++i) {
-    const auto d = edges[i].get_driver_pin();
-    if (d.is_const() || gu::bits_of(d) < 1) {
-      return false;
-    }
-    for (size_t j = 0; j < i; ++j) {
-      if (d == edges[j].get_driver_pin()) {
+  bool variable = false;
+  for (const auto& sink : edges) {
+    const auto d = sink.get_driver_pin();
+    if (d.is_const()) {
+      if (op != Ntype_op::Sum || gu::const_of(d).has_unknowns()) {
+        return false;
+      }
+    } else {
+      variable = true;
+      if (gu::bits_of(d) < (op == Ntype_op::Sum ? 1 : 2)) {
         return false;
       }
     }
-    if (gu::bits_of(d) == 1 && gu::is_unsign(d)) {
-      ++carries;
-    }
-    if (op == Ntype_op::Sum) {
-      negative += Ntype::sink_bank(op, edges[i].get_port_id()) != 0;
-    } else if (gu::bits_of(d) < 2) {
-      return false;
-    }
   }
-  if (op == Ntype_op::Mult) {
-    return true;
-  }
-  return edges.size() == 2 ? negative <= 1 : carries >= 1 && !negative;
+  return variable && (op == Ntype_op::Sum || edges[0].get_driver_pin() != edges[1].get_driver_pin());
 }
 
 bool eligible(const partition::Region_body& rb, Stage half, Stage full, bool products, const tmap::Match_library& tech) {
-  if ((!full.discrete && (!half.cell || !full.cell)) || rb.outputs.size() != 1 || rb.nodes.size() != 1) {
+  if ((!full.discrete && (!half.cell || !full.cell)) || rb.outputs.size() != 1 || rb.outputs.front().bits < 2 || rb.nodes.size() != 1) {
     return false;
   }
   const auto n = rb.outputs.front().src_driver.get_master_node();
@@ -424,10 +414,11 @@ bool eligible(const partition::Region_body& rb, Stage half, Stage full, bool pro
     return false;
   }
   const auto pins = n.inp_pins_snapshot();
-  return pins.size() == rb.inputs.size()
-         && std::ranges::all_of(
-             pins,
-             [&](const auto& pin) { return std::ranges::find(rb.inputs, pin.get_driver_pin(), &partition::Region_body::Port::src_driver) != rb.inputs.end(); })
+  return std::ranges::all_of(pins,
+                             [&](const auto& pin) {
+                               auto d = pin.get_driver_pin();
+                               return d.is_const() || std::ranges::find(rb.inputs, d, &partition::Region_body::Port::src_driver) != rb.inputs.end();
+                             })
          && only_delay_options(*rb.src);
 }
 
@@ -610,6 +601,7 @@ struct Builder {
     std::vector<std::pair<Pin, Pin>> columns;  // the second is invalid in a column with one bit
     unsigned first = 0;                        // product columns below the final carry chain are already complete
     std::map<std::pair<size_t, size_t>, Phased> generated{}, propagated{};
+    std::vector<uint8_t> constant{};  // active bits, LSB first, for a constant addend
 
     static Gates bind(const tmap::Match_library& tech) {
       const auto a = kVar[0], b = kVar[1], c = kVar[2];
@@ -657,10 +649,120 @@ struct Builder {
       }
       return missing <= 0;
     }
+    enum class Function { generate, transmit, carry_one };
+    // Above a single cell's fan-in, combine the complemented outputs
+    // of whole nibbles in one gate. T of zeros is an AND. G of ones is
+    // an OR, and G for a low one followed by zeros is an AND.
+    bool merge_nibbles(size_t low, size_t high, Function fn, Phased& out) {
+      const auto groups = (high - low) / 4;
+      if ((high - low) % 4 || groups > kVar.size() || fn == Function::carry_one) {
+        return false;
+      }
+      const bool gen = fn == Function::generate;
+      const bool ones = constant[low + 1];
+      if (constant[low] != gen || (!gen && ones)
+          || !std::all_of(constant.begin() + low + 1, constant.begin() + high, [ones](bool bit) { return bit == ones; })) {
+        return false;
+      }
+      uint64_t truth = kVar[0];
+      for (size_t i = 1; i < groups; ++i) {
+        truth = ones ? truth & kVar[i] : truth | kVar[i];
+      }
+      const auto binding = bind_gate(build.tech, ~truth, groups);
+      if (!binding.match || binding.match->neg) {
+        return false;
+      }
+      std::array<Pin, kVar.size()> inputs;
+      for (size_t i = low; i < high; i += 4) {
+        auto& sub = ones || (i == low && gen) ? generate(i, i + 4) : propagate(i, i + 4);
+        inputs[(i - low) / 4] = build.read(sub, true);
+      }
+      build.column = first + high - 1;
+      build.row = 2;
+      (binding.invert ? out.neg : out.pos) = build.gate_range({binding.match}, std::span(inputs).first(groups));
+      return true;
+    }
+
+    // For a fixed addend, each bit folds the incoming carry with x using
+    // AND (zero) or OR (one). Transmit is the AND of just the zero positions.
+    // Try a single Liberty cell before splitting the span, keeping either phase.
+    bool fixed_function(size_t low, size_t high, Function fn, Phased& out) {
+      if (constant.empty()) {
+        return false;
+      }
+      if (high - low > tmap::kMaxGatePins) {
+        return merge_nibbles(low, high, fn, out);
+      }
+      std::array<Pin, tmap::kMaxGatePins> inputs;
+      unsigned n = 0;
+      bool all_and = true, all_or = true;
+      uint64_t truth = kVar[0];
+      for (auto i = low; i < high; ++i) {
+        const bool one = constant[i];
+        // A fixed carry stays fixed until a bit differs from it.
+        const bool unchanged = !n && one == (fn == Function::carry_one);
+        if (fn == Function::transmit ? one : unchanged) {
+          continue;
+        }
+        if (n) {
+          all_and &= !one;
+          all_or &= one;
+          if (n < kVar.size()) {
+            truth = one ? truth | kVar[n] : truth & kVar[n];
+          }
+        }
+        inputs[n++] = columns[i].first;
+      }
+      if (!n) {
+        return true;  // empty G is zero, empty T or carry_one is one
+      }
+      if (n == 1) {
+        out.pos = inputs.front();
+        return true;
+      }
+      // The grouped index above six inputs represents a wide AND by
+      // singleton groups and a wide OR by its De Morgan dual.
+      unsigned neg = 0;
+      if (n > kVar.size()) {
+        if (!all_and && !all_or) {
+          return false;
+        }
+        const uint64_t groups = ((uint64_t{1} << (4 * n)) - 1) / 15;
+        truth = all_or ? ~groups : groups;
+        neg = all_or ? (1u << n) - 1 : 0;
+      }
+      // Both phases feed the next prefix cell, XOR/XNOR or mux directly.
+      // Compare the native gates: a NAND8 can be much faster than an AND8.
+      Binding best;
+      double cost = std::numeric_limits<double>::infinity();
+      for (bool invert : {false, true}) {
+        for (const auto& match : build.tech.matches(invert ? ~truth : truth, n)) {
+          if (match.neg != neg) {
+            continue;
+          }
+          const auto& gate = build.tech.gate(match.gate);
+          const double score = build.tech.timed() ? *std::max_element(gate.delay.begin(), gate.delay.begin() + n) : gate.area;
+          if (score < cost) {
+            best = {&match, invert};
+            cost = score;
+          }
+        }
+      }
+      if (!best.match) {
+        return false;
+      }
+      build.column = first + high - 1;
+      build.row = 1;
+      auto native = *best.match;
+      native.neg = 0;
+      (best.invert ? out.neg : out.pos) = build.gate_range({&native}, std::span(inputs).first(n));
+      return true;
+    }
+
     Phased& propagate(size_t low, size_t high) {
       auto [at, fresh] = propagated.try_emplace({low, high});
       auto& out = at->second;
-      if (!fresh) {
+      if (!fresh || fixed_function(low, high, Function::transmit, out)) {
         return out;
       }
       if (high == low + 1) {
@@ -680,6 +782,10 @@ struct Builder {
       const auto mid = middle(low, high);
       auto& upper = propagate(mid, high);
       auto& lower = propagate(low, mid);
+      // An absent propagate is the identity (the column adds a fixed one).
+      if (upper.none() || lower.none()) {
+        return out = upper.none() ? lower : upper;
+      }
       const bool direct = positive_is_cheaper({&upper, &lower});
       const auto u = build.read(upper, !direct), l = build.read(lower, !direct);
       build.row = std::bit_width(high - low - 1) + 1;
@@ -691,7 +797,7 @@ struct Builder {
     Phased& generate(size_t low, size_t high) {
       auto [at, fresh] = generated.try_emplace({low, high});
       auto& out = at->second;
-      if (!fresh) {
+      if (!fresh || fixed_function(low, high, Function::generate, out)) {
         return out;
       }
       if (high == low + 1) {
@@ -713,6 +819,15 @@ struct Builder {
         return out = upper;
       }
       auto& through = propagate(mid, high);
+      if (through.none()) {
+        // x + 1 passes every incoming carry and generates a carry when x is set.
+        const bool direct = positive_is_cheaper({&upper, &lower});
+        const auto u = build.read(upper, !direct), l = build.read(lower, !direct);
+        build.row = std::bit_width(high - low - 1) + 1;
+        build.column = first + high - 1;
+        (direct ? out.neg : out.pos) = build.gate(direct ? gates.nor : gates.nand, {u, l});
+        return out;
+      }
       const bool direct = upper.none() ? positive_is_cheaper({&through, &lower}) : positive_is_cheaper({&upper, &through, &lower});
       // The prefix recurrence is G_hi | (P_hi & G_lo). If no
       // compound gate implements the preferred phase, use two ordinary
@@ -732,7 +847,138 @@ struct Builder {
       result = upper.none() ? build.gate(direct ? gates.nand : gates.nor, {p, l}) : build.gate(direct ? gates.aoi : gates.oai, {g, p, l});
       return out;
     }
+
+    // Compute local carry assuming a one at the group boundary. When no
+    // cell implements it directly, reuse the group's G and T for G | T.
+    Phased carry_one(size_t low, size_t high) {
+      Phased result;
+      if (fixed_function(low, high, Function::carry_one, result)) {
+        return result;
+      }
+      auto& t = propagate(low, high);
+      auto& g = generate(low, high);
+      if (t.none() || g.none()) {
+        return t;
+      }
+      result.neg = build.gate(gates.nor, {build.read(g, false), build.read(t, false)});
+      return result;
+    }
+
+    // Balanced splits of a multiple of four stay on group boundaries.
+    // Only group carries cross a select block. Local sums for both possible
+    // carries depend exclusively on the four data bits and the constant.
+    Pin constant_sum(std::vector<Pin>& bits, bool export_carry, Binding xor2, Binding xnor2, Binding mux) {
+      const size_t stride = mux.match ? 4 : 1;
+      for (size_t base = 0; base < columns.size(); base += stride) {
+        build.role = "cla";
+        const auto cin = base ? generate(0, base) : Phased{};
+        for (auto i = base; i < std::min(base + stride, columns.size()); ++i) {
+          const auto x = columns[i].first;
+          const auto parity = [&](const Phased& c, bool high = false) {
+            build.role = "cpa";
+            build.row = 2;
+            build.column = first + i;
+            if (c.none()) {
+              return constant[i] != high ? build.inv(x) : x;
+            }
+            const bool neg = c.pos.is_invalid();
+            return build.gate(constant[i] != neg ? xnor2 : xor2, {x, neg ? c.neg : c.pos});
+          };
+          if (i == base) {
+            bits.push_back(parity(cin));
+            continue;
+          }
+          build.role = "cla";
+          auto lo = parity(generate(base, i));
+          if (cin.none()) {
+            bits.push_back(lo);
+            continue;
+          }
+          build.role = "cla";
+          auto hi = parity(carry_one(base, i), true);
+          build.row = 3;
+          bits.push_back(cin.pos.is_invalid() ? build.gate(mux, {hi, lo, cin.neg}) : build.gate(mux, {lo, hi, cin.pos}));
+        }
+      }
+      if (export_carry && !columns.empty()) {
+        build.role = "cla";
+        return build.read(generate(0, columns.size()), false);
+      }
+      return {};
+    }
   };
+  struct Term {
+    Pin pin;
+    unsigned level;
+    bool negative = false;
+  };
+  using Columns = std::vector<std::vector<Term>>;
+  struct Sum_columns {
+    Columns data;
+    Pin carry;
+    bool borrow;
+  };
+  Pin phased(const Term& term, bool negative = false) { return term.negative == negative ? term.pin : inv(term.pin); }
+  Pin literal(bool one) { return gu::create_const(graph, *Dlop::create_integer(one)); }
+
+  Sum_columns sum_columns(const partition::Region_body& rb, bool scalar_step) {
+    const auto& out = rb.outputs.front();
+    Columns columns(out.bits);
+    std::vector<int64_t> bias(out.bits);
+    const auto pins = out.src_driver.get_master_node().inp_pins_snapshot();
+    Pin carry;
+    bool borrow = false;
+    for (const auto& sink : pins) {
+      const auto d = sink.get_driver_pin();
+      const bool subtract = Ntype::sink_bank(Ntype_op::Sum, sink.get_port_id()) != 0;
+      if (d.is_const()) {
+        const auto& value = gu::const_of(d);
+        const int width = gu::bits_of(d);
+        for (int i = 0; i < out.bits; ++i) {
+          const int index = width && i >= width ? (gu::is_unsign(d) ? -1 : width - 1) : i;
+          if (index >= 0 && value.bit_test(index)) {
+            bias[i] += subtract ? -1 : 1;
+          }
+        }
+        continue;
+      }
+      const auto& in = *std::ranges::find(rb.inputs, d, &partition::Region_body::Port::src_driver);
+      // x +/- an unsigned bit starts with that bit as carry or borrow.
+      if (in.bits == 1 && !in.sign && pins.size() == 2 && rb.inputs.size() == 2 && scalar_step) {
+        const auto& other = pins.front() == sink ? pins.back() : pins.front();
+        if (!Ntype::sink_bank(Ntype_op::Sum, other.get_port_id()) && gu::bits_of(other.get_driver_pin()) >= out.bits) {
+          borrow = subtract;
+          carry = bit(in.name, 0);
+          continue;
+        }
+      }
+      // A negative-weight bit contributes ~x - 1 at its own weight.
+      // This also handles narrow signed operands without a replicated sign bus.
+      for (int i = 0; i < std::min(in.bits, out.bits); ++i) {
+        column = i;
+        const bool negative = subtract != (in.sign && i == in.bits - 1 && i + 1 < out.bits);
+        columns[i].push_back({bit(in.name, i), 0, negative});
+        bias[i] -= negative;
+      }
+    }
+    // Normalize the combined constant modulo the output width, including
+    // negative corrections. A third low bit is a free carry-in.
+    for (int i = 0; i < out.bits; ++i) {
+      const bool one = bias[i] & 1;
+      if (i + 1 < out.bits) {
+        bias[i + 1] += (bias[i] - one) / 2;
+      }
+      if (one) {
+        columns[i].push_back({literal(true), 0});
+      }
+    }
+    if (columns[0].size() == 3 && columns[1].size() <= 2) {
+      carry = phased(columns[0].back());
+      columns[0].pop_back();
+    }
+    return {std::move(columns), carry, borrow};
+  }
+
   bool arithmetic(const partition::Region_body& rb, Stage half, Stage full, bool products, std::string_view recipe) {
     if (recipe == Plan::kLogic || !eligible(rb, half, full, products, tech)) {
       return false;
@@ -804,8 +1050,6 @@ struct Builder {
       return carry;
     };
     const auto& out = rb.outputs.front();
-    const auto& a = rb.inputs[0];
-    const auto& b = rb.inputs[1];
     std::shared_ptr<hhds::GraphIO> ha, fa;
     if (half.cell) {
       ha = tmap::declare_pair(library, *half.cell);
@@ -862,33 +1106,123 @@ struct Builder {
       }
       return std::pair{sum, carry};
     };
-    std::vector<Pin> bits;
-    if (gu::type_op_of(out.src_driver.get_master_node()) == Ntype_op::Sum) {
-      qor.ware_selected = half.cell ? "paired-add" : "gate-add";
-      const auto op = out.src_driver.get_master_node();
-      std::vector<const partition::Region_body::Port*> operands;
-      const partition::Region_body::Port* subtract = nullptr;
-      Pin carry;
-      for (const auto& sink : op.inp_sorted_pins()) {
-        auto& in = *std::ranges::find(rb.inputs, sink.get_driver_pin(), &partition::Region_body::Port::src_driver);
-        if (rb.inputs.size() == 3 && carry.is_invalid() && in.bits == 1 && !in.sign) {
-          carry = bit(in.name, 0);
-        } else {
-          operands.push_back(&in);
-          if (Ntype::sink_bank(Ntype_op::Sum, sink.get_port_id())) {
-            subtract = &in;
-          }
-        }
+    // x + 0 + cin propagates through AND, x + 1 + cin through OR.
+    // A fixed carry-in (including the start of a carry-select group) leaves
+    // only a wire or inverter. An absent carry denotes zero.
+    const auto fixed_stage = [&](Pin x, bool one, Pin cin, bool need, bool borrow = false, bool complement = false) -> std::pair<Pin, Pin> {
+      if (cin.is_invalid() || cin.is_const()) {
+        const bool high = !cin.is_invalid() && gu::const_of(cin).bit_test(0);
+        return high == one ? std::pair{x, cin} : std::pair{inv(x), x};
       }
-      const int width = std::max(operands[0]->bits, operands[1]->bits);
-      const bool export_carry = out.bits == width + 1 && !operands[0]->sign && !operands[1]->sign && !subtract;
-      const int count = out.bits - int(export_carry);
-      const auto operand = [&](const auto* in, int i) {
-        if (i >= in->bits && !in->sign) {
-          return gu::create_const(graph, *Dlop::create_integer(in == subtract));
+      if (!need && xor2.match && xnor2.match) {
+        return {gate(one != complement ? xnor2 : xor2, {x, cin}), {}};
+      }
+      if (one && carry_or.match && xnor2.match) {
+        return {gate(xnor2, {x, cin}), gate(carry_or, {x, cin})};
+      }
+      // De Morgan's dual provides OR even with only half adders.
+      auto [s, c] = compress(one || borrow ? inv(x) : x, one ? inv(cin) : cin, {}, need);
+      return {one || borrow ? inv(s) : s, one && need ? inv(c) : c};
+    };
+    const bool sum_op = gu::type_op_of(out.src_driver.get_master_node()) == Ntype_op::Sum;
+    const auto reduce = [&](Columns& columns) {
+      role = "csa";
+      const auto majority = bind_gate(tech, (kVar[0] & kVar[1]) | (kVar[2] & (kVar[0] | kVar[1])), 3);
+      const auto parity3 = bind_gate(tech, kVar[0] ^ kVar[1] ^ kVar[2], 3);
+      const bool split = parallel && !paired_tree;
+      if (paired_tree) {
+        qor.ware_selected = "paired-product-parallel";
+      } else if (split) {
+        qor.ware_selected = strong ? "parallel-product-strong" : "parallel-product";
+      }
+      // Plan the column heights backward from two: 2, 3, 4, 6, 9, ... Each stage only reduces what is over its height,
+      // counting the carries that arrive in the same stage, so the depth grows with the logarithm of the width. Without
+      // half adders a carry into a column of two costs one more stage per column.
+      size_t height = 0;
+      for (const auto& c : columns) {
+        height = std::max(height, c.size());
+      }
+      std::vector<size_t> targets;
+      for (size_t h = 2; h < height; h += h / 2) {
+        targets.push_back(h);
+      }
+      for (const auto target : targets | std::views::reverse) {
+        ++row;
+        Columns next(columns.size());
+        for (column = 0; column < columns.size(); ++column) {
+          auto& in = columns[column];
+          auto& reduced = next[column];
+          std::ranges::stable_sort(in, {}, &Term::level);
+          size_t j = 0;
+          while (in.size() - j + reduced.size() > target) {
+            // An isolated triple at the bottom of a sum can finish this bit here.
+            const bool two = in.size() - j + reduced.size() == target + 1 && !(target == 2 && reduced.empty() && !column);
+            const auto level = in.at(j + (two ? 1 : 2)).level + 1;
+            const bool keep_carry = column + 1 < columns.size();
+            // A correction bit is always one. Fold it before binding a
+            // compressor so narrow signed inputs need no tied adder chain.
+            const size_t end = j + (two ? 2 : 3);
+            if (sum_op && in[end - 1].pin.is_const()) {
+              auto [sum, co] = fixed_stage(phased(in[j]), true, two ? Pin{} : phased(in[j + 1]), keep_carry);
+              reduced.push_back({sum, level});
+              if (keep_carry) {
+                next[column + 1].push_back({co, level});
+              }
+              j = end;
+              continue;
+            }
+            // Both majority and three-input parity complement when all
+            // three inputs complement. Keep each lane in its native phase
+            // until a consumer really needs an inverter. A half adder
+            // still needs positive operands (its carry is an AND).
+            const auto& stage = two ? half : full;
+            const bool negative_inputs = !two && !split && stage.cell && in[j].negative + in[j + 1].negative + in[j + 2].negative >= 2;
+            auto x = phased(in[j], negative_inputs);
+            auto y = phased(in[j + 1], negative_inputs);
+            auto z = two ? Pin{} : phased(in[j + 2], negative_inputs);
+            if (split) {
+              // Majority and parity can start independently. In a pair
+              // of XORs, leave the last arriving bit for the second one.
+              auto sum = two ? gate(xor2, {x, y}) : parity3.match ? gate(parity3, {x, y, z}) : gate(xor2, {gate(xor2, {x, y}), z});
+              reduced.push_back({sum, level + !two});
+              if (keep_carry) {
+                auto co = two              ? gate(generate, {x, y})
+                          : majority.match ? gate(majority, {x, y, z})
+                                           : gate(carry_or, {gate(generate, {x, y}), gate(generate, {gate(carry_or, {x, y}), z})});
+                next[column + 1].push_back({co, level});
+              }
+              j += two ? 2 : 3;
+              continue;
+            }
+            auto [sum, carry] = stage.cell ? raw_pair(x, y, z) : compress(x, y, z, keep_carry);
+            j += two ? 2 : 3;
+            reduced.push_back({sum, level + (paired_tree && !two), negative_inputs != stage.invert_sum});
+            if (keep_carry) {
+              next[column + 1].push_back({carry, level, negative_inputs != stage.invert_carry});
+            }
+          }
+          reduced.insert(reduced.end(), in.begin() + j, in.end());
         }
-        return bit(in->name, std::min(i, in->bits - 1));
-      };
+        columns.swap(next);
+      }
+    };
+    std::vector<Pin> bits;
+    if (sum_op) {
+      qor.ware_selected = half.cell ? "paired-add" : "gate-add";
+      const bool variable_skip = recipe == "cska_variable";
+      const bool skip = recipe == "cska" || variable_skip;
+      const bool dual = recipe == "csla";
+      auto [columns, carry, borrow] = sum_columns(rb, half.cell && !skip && !dual);
+      if (std::ranges::any_of(columns, [](const auto& c) { return c.size() > 2; })) {
+        reduce(columns);
+      }
+      int count = out.bits;
+      while (count && (columns[count - 1].empty() || (columns[count - 1].size() == 1 && columns[count - 1][0].pin.is_const()))) {
+        --count;
+      }
+      const bool export_carry = count < out.bits;
+      row = 0;
+      role = "cpa";
       if (parallel) {
         // One inverting input load per bit. Dual AND/OR leaves use
         // negative operands directly and the two parity inversions cancel.
@@ -896,8 +1230,8 @@ struct Builder {
         role = "input";
         for (int i = 0; i < count; ++i) {
           column = i;
-          auto x = inv(operand(operands[0], i));
-          auto y = inv(operand(operands[1], i));
+          auto x = inv(columns[i][0].pin);
+          auto y = inv(columns[i][1].pin);
           look.columns.emplace_back(x, y);
         }
         auto last = parallel_sum(bits, export_carry);
@@ -909,23 +1243,44 @@ struct Builder {
         return true;
       }
       const int boundary = group ? ((count - 1) / group) * group : 0;
-      const bool variable_skip = recipe == "cska_variable";
-      const bool skip = recipe == "cska" || variable_skip;
-      const bool dual = recipe == "csla";
-      // x +/- an unsigned bit starts with that bit as the carry/borrow.
-      // Upper columns propagate through x for addition and through ~x for
-      // subtraction. They never generate a carry or borrow on their own.
-      const auto scalar = operands[0]->bits == 1 ? operands[0] : operands[1];
-      const bool step = half.cell && rb.inputs.size() == 2 && width > 1 && count <= width && scalar->bits == 1 && !scalar->sign
-                        && (!subtract || subtract == scalar) && !skip && !dual;
-      if (step) {
-        carry = bit(scalar->name, 0);
-      } else if (subtract) {
-        carry = gu::create_const(graph, *Dlop::create_integer(1));
-      }
       const auto mux = bind_gate(tech, mux2, 3);
+      const auto finish = [&](Pin last) {
+        for (int i = count; i < out.bits; ++i) {
+          column = i;
+          const bool one = !columns[i].empty();
+          bits.push_back(last.is_invalid() ? literal(one) : one ? inv(last) : last);
+          if (!one) {
+            last = {};
+          }
+        }
+      };
+      // Only one variable operand: every live column is x or x+1.
+      // Keep the low wires out of both the prefix and speculative sums.
+      if ((dual || recipe == "carry1" || recipe == "sklansky") && look.gates.complete() && xor2.match && xnor2.match && (!dual || mux.match)
+          && rb.inputs.size() == 1 && carry.is_invalid()
+          && std::ranges::all_of(columns | std::views::take(count), [](const auto& c) { return c.size() == 1 || c[1].pin.is_const(); })) {
+        for (int i = 0; i < count; ++i) {
+          column = i;
+          auto x = phased(columns[i][0]);
+          const bool one = columns[i].size() == 2;
+          if (!one && look.constant.empty()) {
+            bits.push_back(x);
+            continue;
+          }
+          look.constant.push_back(one);
+          look.columns.emplace_back(x, Pin{});
+        }
+        look.first = bits.size();
+        finish(look.constant_sum(bits, export_carry, xor2, xnor2, dual ? mux : Binding{}));
+        qor.ware_selected = dual ? "constant-add-csla" : "constant-add-prefix";
+        publish(out.name, bits, out.sign);
+        return true;
+      }
       const auto nand = bind_gate(tech, ~and2, 2);
       const auto select = [&](Pin low, Pin high, Phased& control) {
+        if (control.pos.is_const()) {
+          return gu::const_of(control.pos).bit_test(0) ? high : low;
+        }
         if (mux.match) {
           return gate(mux, {low, high, control.pos});
         }
@@ -934,68 +1289,45 @@ struct Builder {
         return gate(nand, {x, y});
       };
       const bool phased_prefix = group == 1 && half.cell && xor2.match && xnor2.match && (half.invert_sum || half.invert_carry);
-      const bool phased_ripple = !group && !skip && !dual && half.invert_carry && full.cell && full.invert_sum && full.invert_carry;
+      const bool phased_ripple = !group && !skip && !dual && half.invert_carry && full.cell && full.invert_sum && full.invert_carry
+                                 && std::ranges::all_of(columns | std::views::take(count),
+                                                        [](const auto& c) { return c.size() == 2 && !c.front().pin.is_const() && !c.back().pin.is_const(); });
       bool negative_carry = false;
-      Pin sign_complement, speculative, skip_all;
+      Pin speculative, skip_all;
       Phased incoming;
       int begin = 0, end = std::min(4, count);
       for (int i = 0; i < count; ++i) {
         column = i;
         row = 0;
         role = "cpa";
-        if (step) {
-          auto x = operand(operands[0] == scalar ? operands[1] : operands[0], i);
-          look.columns.emplace_back(x, Pin{});
-          auto& prop = look.propagated[{i, i + 1}];
-          (subtract ? prop.neg : prop.pos) = x;
-          if (group && i && i % group == 0) {
-            role = "cla";
-            carry = read(look.generate(0, i), false);
-            column = i;
-            row = std::bit_width(unsigned(count)) + 2;
-            role = "cpa";
-          }
-          const bool need_next = i + 1 < count ? !group || (i + 1) % group != 0 || !i : export_carry;
-          if (!need_next && xor2.match) {
-            bits.push_back(gate(xor2, {x, carry}));
-          } else {
-            auto [s, c] = compress(subtract ? inv(x) : x, carry, {}, need_next);
-            bits.push_back(subtract ? inv(s) : s);
-            carry = c;
-            if (!i) {
-              look.generated[{0, 1}].pos = carry;
-            }
-          }
-          continue;
+        auto& terms = columns[i];
+        if (terms.front().pin.is_const()) {
+          std::swap(terms.front(), terms.back());
         }
-        auto x = operand(operands[0], i), y = operand(operands[1], i);
-        if (subtract) {
-          if (operands[0] == subtract) {
-            std::swap(x, y);
-          }
-          if (i < subtract->bits) {
-            sign_complement = y = inv(y);
-          } else if (subtract->sign) {
-            y = sign_complement;
-          }
-        }
+        auto x = phased(terms[0]);
+        const bool fixed = terms.size() == 1 || terms[1].pin.is_const();
+        const bool one = fixed && terms.size() == 2;
+        auto y = fixed ? Pin{} : phased(terms[1]);
+        const auto stage = [&](Pin cin, bool need = true, bool complement = false) {
+          return fixed ? fixed_stage(x, one, cin, need, borrow, complement) : compress(x, y, cin, need);
+        };
         // The first group has no incoming bit to skip or speculate on.
         // Later groups either bypass a propagate run or compute both cases.
         if ((skip || dual) && i == end) {
-          begin = i;
+          begin = carry.is_invalid() ? 0 : i;
           const auto length = variable_skip ? std::min(8, 2 + std::min(i, count - i) / 3) : 4;
           end = std::min(count, i + length);
-          incoming = {carry, {}};
+          incoming = {carry.is_invalid() ? literal(false) : carry, {}};
           skip_all = {};
-          if (dual) {
+          if (begin && dual) {
             carry = gu::create_const(graph, *Dlop::create_integer(0));
             speculative = gu::create_const(graph, *Dlop::create_integer(1));
           }
         }
         if (begin && dual) {
-          auto [lo, c0] = compress(x, y, carry);
+          auto [lo, c0] = stage(carry);
           row = 1;
-          auto [hi, c1] = compress(x, y, speculative);
+          auto [hi, c1] = stage(speculative);
           row = 2;
           bits.push_back(select(lo, hi, incoming));
           speculative = c1;
@@ -1004,7 +1336,7 @@ struct Builder {
         }
         if (begin && skip && (end < count || export_carry)) {
           row = 1;
-          auto p = xor2.match ? gate(xor2, {x, y}) : compress(x, y, {}, false).first;
+          auto p = fixed ? (one ? inv(x) : x) : xor2.match ? gate(xor2, {x, y}) : compress(x, y, {}, false).first;
           skip_all = i == begin ? p : gate(bind_gate(tech, and2, 2), {skip_all, p});
           row = 0;
         }
@@ -1012,27 +1344,35 @@ struct Builder {
         // inverting full adders alternate the phase on the carry wire and invert
         // the two parallel operands instead of inserting an inverter at every stage.
         if (phased_ripple) {
-          const auto& stage = carry.is_invalid() ? half : full;
+          const auto& pair = carry.is_invalid() ? half : full;
           auto [s, c] = raw_pair(negative_carry ? inv(x) : x, negative_carry ? inv(y) : y, carry);
-          bits.push_back(stage.invert_sum != negative_carry ? inv(s) : s);
-          negative_carry ^= stage.invert_carry;
+          bits.push_back(pair.invert_sum != negative_carry ? inv(s) : s);
+          negative_carry ^= pair.invert_carry;
           carry = c;
           continue;
         }
         look.columns.emplace_back(x, y);
-        const bool prefix_bit = i < boundary && (i || carry.is_invalid()) && group == 1;
+        if (one) {
+          look.generated[{i, i + 1}].pos = x;
+          look.propagated[{i, i + 1}] = {};
+        } else if (borrow) {
+          look.propagated[{i, i + 1}].neg = x;
+        }
+        const bool need = i + 1 < count ? !fixed || !group || (i + 1) % group != 0 || !i : export_carry;
+        const bool prefix_bit = !fixed && i < boundary && (i || carry.is_invalid()) && group == 1;
         bool complement = false;
-        const bool final_sum = phased_prefix && i && i == count - 1 && !export_carry;
+        const bool final_sum = !fixed && phased_prefix && i && i == count - 1 && !export_carry;
         if (group && i && i % group == 0) {
           role = "cla";
           auto& cin = look.generate(0, i);
-          complement = ((phased_prefix && prefix_bit) || final_sum) && cin.pos.is_invalid();
-          carry = read(cin, complement);
+          const bool absorb = (phased_prefix && prefix_bit) || final_sum || (fixed && !need && xor2.match && xnor2.match);
+          complement = absorb && cin.pos.is_invalid();
+          carry = cin.none() ? Pin{} : read(cin, complement);
           column = i;
           row = std::bit_width(unsigned(count)) + 2;
           role = "cpa";
         }
-        if (final_sum) {
+        if (final_sum && !carry.is_invalid()) {
           // Compute the last propagate in parallel with the tree. Only the sum
           // is observed, so an XOR can finish it without another carry stage.
           bits.push_back(gate(complement ? xnor2 : xor2, {gate(xor2, {x, y}), carry}));
@@ -1053,13 +1393,13 @@ struct Builder {
             bits.push_back(xor2.match ? gate(complement != negative ? xnor2 : xor2, {p, carry}) : compress(p, carry).first);
           }
         } else {
-          auto [sum, next] = compress(x, y, carry, i + 1 < count || export_carry);
+          auto [sum, next] = stage(carry, need, complement);
           bits.push_back(sum);
           carry = next;
           if (begin && skip && i + 1 == end && (end < count || export_carry)) {
             row = 2;
             Phased propagate{skip_all, {}};
-            carry = select(next, incoming.pos, propagate);
+            carry = select(next.is_invalid() ? literal(false) : next, incoming.pos, propagate);
           }
           if (!i) {
             look.generated[{0, 1}].pos = carry;
@@ -1069,20 +1409,17 @@ struct Builder {
       if (skip || dual) {
         qor.ware_selected += "-" + std::string(recipe);
       }
-      if (export_carry) {
-        bits.push_back(negative_carry ? inv(carry) : carry);
+      if (export_carry && negative_carry) {
+        carry = inv(carry);
       }
+      finish(carry);
     } else {
       // Reduce only columns that can reach a live output bit. A wider result
       // extends the product once, after reduction, rather than extending each row.
-      struct Term {
-        Pin pin;
-        unsigned level;
-        bool negative = false;
-      };
-      const auto phased = [&](const Term& term, bool negative = false) { return term.negative == negative ? term.pin : inv(term.pin); };
+      const auto& a = rb.inputs[0];
+      const auto& b = rb.inputs[1];
       const int width = std::min(out.bits, a.bits + b.bits);
-      std::vector<std::vector<Term>> columns(width);
+      Columns columns(width);
       qor.ware_selected = half.cell ? "paired-product" : "gate-product";
       role = "pp";
       const auto negative = bind_gate(tech, ~and2, 2);
@@ -1120,72 +1457,7 @@ struct Builder {
           }
         }
       }
-      role = "csa";
-      const auto majority = bind_gate(tech, (kVar[0] & kVar[1]) | (kVar[2] & (kVar[0] | kVar[1])), 3);
-      const auto parity3 = bind_gate(tech, kVar[0] ^ kVar[1] ^ kVar[2], 3);
-      const bool split = parallel && !paired_tree;
-      if (paired_tree) {
-        qor.ware_selected = "paired-product-parallel";
-      } else if (split) {
-        qor.ware_selected = strong ? "parallel-product-strong" : "parallel-product";
-      }
-      // Plan the column heights backward from two: 2, 3, 4, 6, 9, ... Each stage only reduces what is over its height,
-      // counting the carries that arrive in the same stage, so the depth grows with the logarithm of the width. Without
-      // half adders a carry into a column of two costs one more stage per column.
-      size_t height = 0;
-      for (const auto& c : columns) {
-        height = std::max(height, c.size());
-      }
-      std::vector<size_t> targets;
-      for (size_t h = 2; h < height; h += h / 2) {
-        targets.push_back(h);
-      }
-      for (const auto target : targets | std::views::reverse) {
-        ++row;
-        std::vector<std::vector<Term>> next(columns.size());
-        for (column = 0; column < columns.size(); ++column) {
-          auto& in = columns[column];
-          auto& reduced = next[column];
-          std::ranges::stable_sort(in, {}, &Term::level);
-          size_t j = 0;
-          while (in.size() - j + reduced.size() > target) {
-            const bool two = in.size() - j + reduced.size() == target + 1;
-            const auto level = in.at(j + (two ? 1 : 2)).level + 1;
-            const bool keep_carry = column + 1 < columns.size();
-            // Both majority and three-input parity complement when all
-            // three inputs complement. Keep each lane in its native phase
-            // until a consumer really needs an inverter. A half adder
-            // still needs positive operands (its carry is an AND).
-            const auto& stage = two ? half : full;
-            const bool negative_inputs = !two && !split && stage.cell && in[j].negative + in[j + 1].negative + in[j + 2].negative >= 2;
-            auto x = phased(in[j], negative_inputs);
-            auto y = phased(in[j + 1], negative_inputs);
-            auto z = two ? Pin{} : phased(in[j + 2], negative_inputs);
-            if (split) {
-              // Majority and parity can start independently. In a pair
-              // of XORs, leave the last arriving bit for the second one.
-              auto sum = two ? gate(xor2, {x, y}) : parity3.match ? gate(parity3, {x, y, z}) : gate(xor2, {gate(xor2, {x, y}), z});
-              reduced.push_back({sum, level + !two});
-              if (keep_carry) {
-                auto co = two              ? gate(generate, {x, y})
-                          : majority.match ? gate(majority, {x, y, z})
-                                           : gate(carry_or, {gate(generate, {x, y}), gate(generate, {gate(carry_or, {x, y}), z})});
-                next[column + 1].push_back({co, level});
-              }
-              j += two ? 2 : 3;
-              continue;
-            }
-            auto [sum, carry] = stage.cell ? raw_pair(x, y, z) : compress(x, y, z, keep_carry);
-            j += two ? 2 : 3;
-            reduced.push_back({sum, level + (paired_tree && !two), negative_inputs != stage.invert_sum});
-            if (keep_carry) {
-              next[column + 1].push_back({carry, level, negative_inputs != stage.invert_carry});
-            }
-          }
-          reduced.insert(reduced.end(), in.begin() + j, in.end());
-        }
-        columns.swap(next);
-      }
+      reduce(columns);
       ++row;
       column = 0;
       while (column < columns.size() && columns[column].size() == 1) {
@@ -1647,7 +1919,70 @@ struct Builder {
     }
   }
 };
+
+std::vector<std::string> arithmetic_recipes(const tmap::Match_library& tech, bool sum, int width) {
+  std::vector<std::string> kinds;
+  kinds.push_back("ripple");
+  for (auto group : {8, 4, 2}) {
+    if (width > group + 1) {
+      kinds.push_back(std::format("carry{}", group));
+    }
+  }
+  kinds.push_back("carry1");
+  if (sum && width > 9 && bind_gate(tech, and2, 2).match) {
+    for (const char* kind : {"cska", "cska_variable", "csla"}) {
+      kinds.push_back(kind);
+    }
+  }
+  if (width > 5) {
+    for (const char* prefix : {"brent", "han_carlson", "ladner_fischer", "kogge_stone"}) {
+      kinds.push_back(prefix);
+    }
+  }
+  return kinds;
+}
 }  // namespace
+
+bool Generator::competitive_sum(const Node& node, const synth::Ware_environment& env, double area, double window_ps) const {
+  const auto pins = node.inp_pins_snapshot();
+  if (pins.size() != 2 || pins[0].get_driver_pin().is_const() == pins[1].get_driver_pin().is_const() || !tech->timing() || !supported(node, false, *tech)
+      || !Builder::Lookahead::bind(*tech).complete()) {
+    return true;
+  }
+  const auto x = (pins.front().get_driver_pin().is_const() ? pins.back() : pins.front()).get_driver_pin();
+  const auto y = node.get_driver_pin(0);
+  const int width = std::min(gu::bits_of(y), int(gu::masked_output_width(node)));
+  partition::Region_body rb;
+  rb.src = node.get_graph();
+  rb.nodes = std::span(&node, 1);
+  rb.inputs.push_back({"x", x, gu::bits_of(x), !gu::is_unsign(x)});
+  rb.outputs.push_back({"y", y, width, !gu::is_unsign(y)});
+  // The mapper tries minimum-area ripple first. Stop as soon as any
+  // implementation could save area within the native setup window.
+  for (const auto& kind : arithmetic_recipes(*tech, true, width)) {
+    hhds::GraphLibrary scratch;
+    auto io = scratch.create_io("sum");
+    auto body = io->create_graph();
+    io->add_input("x", 1);
+    io->add_output("y", 2);
+    gu::set_ubits(body->get_input_pin("x"), gu::bits_of(x));
+    synth::Region_qor trial;
+    Builder builder{*body, scratch, *tech, trial};
+    builder.size_inputs = kind != Plan::kRipple;
+    if (!builder.arithmetic(rb, half, full, false, kind)) {
+      return true;
+    }
+    builder.isolate();
+    if (trial.area >= area) {
+      continue;
+    }
+    const auto score = price(*body, *tech, env, nullptr, trial.area, window_ps, builder.ports);
+    if (score.area < area && score.delay <= window_ps) {
+      return true;
+    }
+  }
+  return false;
+}
 
 void Generator::extract(synth::Prepared_design& design) const {
   if (!full.cell && !full.discrete) {
@@ -1698,7 +2033,14 @@ bool Generator::defer(const partition::Region_body& rb) const {
   auto n = gu::create_typed_node(*rb.body, gu::type_op_of(original));
   gu::carry_node_attrs(original, n);
   for (auto p : original.inp_sorted_pins()) {
-    const auto& input = *std::ranges::find(rb.inputs, p.get_driver_pin(), &partition::Region_body::Port::src_driver);
+    const auto d = p.get_driver_pin();
+    if (d.is_const()) {
+      auto value = gu::create_const(*rb.body, gu::const_of(d));
+      gu::carry_pin_attrs(d, value);
+      value.connect_sink(n.create_sink_pin(p.get_port_id()));
+      continue;
+    }
+    const auto& input = *std::ranges::find(rb.inputs, d, &partition::Region_body::Port::src_driver);
     rb.body->get_input_pin(input.name).connect_sink(n.create_sink_pin(p.get_port_id()));
   }
   auto y = n.create_driver_pin(0);
@@ -1861,10 +2203,10 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
     }
   } else if ((recipe == "auto" || recipe == Plan::kFastest) && Builder::Lookahead::bind(*tech).complete()) {
     const bool sum = gu::type_op_of(rb.outputs.front().src_driver.get_master_node()) == Ntype_op::Sum;
-    const bool plain = sum && rb.inputs.size() == 2 && rb.inputs[0].bits == rb.inputs[1].bits && rb.inputs[0].bits >= 2
+    const auto pins = rb.outputs.front().src_driver.get_master_node().inp_pins_snapshot();
+    const bool plain = sum && pins.size() == 2 && rb.inputs.size() == 2 && rb.inputs[0].bits == rb.inputs[1].bits && rb.inputs[0].bits >= 2
                        && rb.outputs.front().bits <= rb.inputs[0].bits + int(!rb.inputs[0].sign && !rb.inputs[1].sign)
-                       && std::ranges::all_of(rb.outputs.front().src_driver.get_master_node().inp_pins_snapshot(),
-                                              [](auto pin) { return Ntype::sink_bank(Ntype_op::Sum, pin.get_port_id()) == 0; });
+                       && std::ranges::all_of(pins, [](auto pin) { return Ntype::sink_bank(Ntype_op::Sum, pin.get_port_id()) == 0; });
     const auto xor2 = bind_gate(*tech, kVar[0] ^ kVar[1], 2);
     const auto xnor2 = bind_gate(*tech, ~(kVar[0] ^ kVar[1]), 2);
     const bool split = xor2.match && xnor2.match && (!sum || plain);
@@ -1883,22 +2225,8 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
         }
       }
     }
-    choices.push_back({"ripple"});
-    for (auto group : {8, 4, 2}) {
-      if (rb.outputs.front().bits > group + 1) {
-        choices.push_back({std::format("carry{}", group)});
-      }
-    }
-    choices.push_back({"carry1"});
-    if (sum && rb.outputs.front().bits > 9 && bind_gate(*tech, and2, 2).match) {
-      for (const char* kind : {"cska", "cska_variable", "csla"}) {
-        choices.push_back({kind});
-      }
-    }
-    if (rb.outputs.front().bits > 5) {
-      for (const char* prefix : {"brent", "han_carlson", "ladner_fischer", "kogge_stone"}) {
-        choices.push_back({prefix});
-      }
+    for (auto& kind : arithmetic_recipes(*tech, sum, rb.outputs.front().bits)) {
+      choices.push_back({std::move(kind)});
     }
   } else {
     choices.push_back({recipe});
@@ -1918,7 +2246,8 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   const bool fastest = recipe == Plan::kFastest;
   const double budget = recipe == "auto" ? target : 0;
   size_t best = 0;
-  Price selected;
+  Price selected, quickest;
+  size_t fastest_index = 0;
   if (choices.size() > 1) {
     // Price the same cell graphs we can actually emit. Candidate libraries
     // are private, so even rejected pin declarations cannot escape.
@@ -1946,6 +2275,10 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
             .msg("{} {} delay={:.2f} area={:.3f}", rb.module_name, trial.ware_selected, score.delay, score.area)
             .emit();
       }
+      if (!i || score.better_than(quickest, true)) {
+        quickest = score;
+        fastest_index = i;
+      }
       if (!i || score.better_than(selected, fastest)) {
         selected = score;
         best = i;
@@ -1958,6 +2291,8 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   q.color = rb.color;
   q.input_nodes = rb.nodes.size();
   q.ware_trials = choices.size();
+  // A fastest retry uses identical input sizing, but ignores the port profile.
+  q.ware_already_fastest = !bank && !profile && recipe == "auto" && budget > 0 && choices.size() > 1 && best == fastest_index;
   q.budget = target;
   Builder builder{*rb.body, *rb.body->get_io()->get_library(), *tech, q};
   if (!emit(builder, choices[best])) {

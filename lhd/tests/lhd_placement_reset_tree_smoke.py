@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check inherited and explicit reset-tree caps with synth.place.pcrs=false (the pre-pcrs path, still used for the domino storage resets): every
-flat reset net gets a buffer tree before placement (default 18); reset repair stays rejected, and reset nets keep
+flat reset net gets a buffer tree before placement (default 32); reset repair stays rejected, and reset nets keep
 their pre-CTS placement exclusion. The default pcrs tree is covered by lhd_placement_pcrs_smoke."""
 import json
 import os
@@ -68,15 +68,19 @@ subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'dut', '--workdir', st
                 '--set', 'synth.place.virtual_buffers.realize=true', '--set', 'synth.fanout.audit=true', '-q'], check=True)
 audit = json.loads((mapped / 'synth/fanout.json').read_text())
 reset = [n for n in audit['nets'] if n['role'] == 'reset']
-assert len(reset) >= 4 and all(n['limit'] == 18 and n['loads'] <= 18 for n in reset), reset
+assert len(reset) >= 3 and all(n['limit'] == 32 and n['loads'] <= 32 for n in reset), reset
 
-# Reset defaults to 18 independently of the 16-load data limit.
+# Reset defaults to 32 independently of the 24-load data limit.
 default = run('default', [])
 info = default['qor']['place']['reset_tree']
 # nets/sinks/added describe the last placement call; a flow that places twice built the tree in the first one.
-assert info['fanout'] == 18 and info['buffers'] >= 3, info
+assert info['fanout'] == 32 and info['buffers'] >= 2, info
 loads, buffers = reset_loads('default')
-assert loads <= 18 and buffers == info['buffers'], (loads, buffers, info)
+assert loads <= 32 and buffers == info['buffers'], (loads, buffers, info)
+
+# With both limits disabled, the 48 reset pins stay on the same net.
+run('uncapped', ['--set', 'synth.fanout.max=0', '--set', 'synth.fanout.reset_max=0'])
+assert reset_loads('uncapped') == (48, 0), reset_loads('uncapped')
 
 frozen = run('frozen', ['--set', 'synth.fanout.reset_max=8', '--set', 'synth.place.policy.no_buffer_edits=true'])
 info = frozen['qor']['place']['reset_tree']
@@ -185,7 +189,7 @@ assert treed['qor']['place']['reset_tree']['buffers'] > 0 and reset_loads('dual_
 # Retired placement-only spelling should point to the shared reset option.
 refused = run('retired_cap', ['--set', 'synth.place.reset_fanout=8'], False)
 assert 'synth.fanout.reset_max' in json.dumps(refused['error']), refused['error']
-print('placement: the legacy reset tree bounds the flat reset net by synth.fanout.reset_max (18), LEC-proven, reset repair retired')
+print('placement: the legacy reset tree bounds the flat reset net by synth.fanout.reset_max (32), LEC-proven, reset repair retired')
 
 # A registered synchronous reset loses its reset-pin connection during mapping.
 # Synthesis role metadata must keep its Q network excluded automatically, even

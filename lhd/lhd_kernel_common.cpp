@@ -1475,6 +1475,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
     }
   }
   // Use the same effective cap in both mappers, the design-wide sweep and the restart manifest.
+  labels.try_emplace("max_fanout", synth_set(opts, "fanout.max", kDefaultFanoutMax));
   labels.try_emplace("icg_fanout", synth_set(opts, "clock.icg_fanout", "auto"));
   // The shared clock fraction applies when an SDC actually defines a clock.
   // Explicit mapper budgets win; an explicit fraction without a clock is an

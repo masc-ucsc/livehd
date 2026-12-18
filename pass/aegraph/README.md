@@ -222,6 +222,15 @@ values, the lane layout is checked window by window against `Get_mask`, and the 
 values; it also fails when `analyses.decl` and the `AEG_ANALYSIS` registry disagree
 (`LHD_AEG_FUZZ_SEED`, `LHD_AEG_ANALYSES_GRAPHS`, `LHD_AEG_ANALYSES_VERBOSE=1` for per-analysis counts).
 
+### Feedback across an instance boundary
+
+With `compile.specialize_modules`, compile can bind `min(output, K)` on a clone when an unsigned
+input feeds a masked comparison against that same output. It checks the slice width and output
+independence first. The usual per-definition version budget applies. This exposes the expression to
+`gt_masked_limit` and `sub_limited_excess` before coloring. A previous extraction can express a gate as
+a mux or a bit mask, so the binding recognizes both. Simulation, synthesis and LEC share these rules.
+Disabling `gt_masked_limit` also disables the feedback binding.
+
 ### Every fold site runs the engine (`livehd::fold_body`)
 
 Every place that folds a graph body outside the two compile slots goes through `livehd::fold_body`
@@ -232,7 +241,7 @@ ONCE per command (`apply_lhd_settings`, the `fold_engine` library, no dependency
 
 | site (`LHD_FOLD_BODY_LOG` name) | where | cost | low_lanes | bitwidth after |
 | --- | --- | --- | --- | --- |
-| `specialize.constants`, `specialize.refold` | `pass/specialize` (sim and synth private copies) | compile | no | yes |
+| `specialize.constants`, `specialize.refold` | `pass/specialize` (common compile step and private copies) | compile | no | yes |
 | `cgen.sim.refold` | `inou/cgen/cgen_sim.cpp`, after a small loop is spliced flat (`sim.unroll_sites`) | sim | no | yes |
 | `synth.state_sweep` | `pass/synth/state_sweep.cpp` (refold after constant registers go) | synth | no | yes |
 | `synth.loop_cleanup` | `pass/synth/loop_cleanup.cpp` (guard scope: the cells the expansion minted; the false-cycle cutter only, the engine's guard rule is whole-body) | synth | yes | yes |

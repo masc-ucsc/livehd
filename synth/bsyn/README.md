@@ -86,6 +86,10 @@ still apply when generating the individual operations.
   precompute their response to a late input. Sibling branches can form a
   single seven- to nine-input cut. A window can retain a shared value, split
   readers or duplicate a full buffer or inverter when adding a reader.
+  When a driver exceeds its fanout cap, the split sizes include the cap
+  itself and the excess above it. The excess counts fixed sinks outside
+  the editable occurrence. This lets a cut remove a tree stage even when
+  an even split would leave both drivers overloaded.
   A definition change affects all its occurrences.
 * The scheduler tries up to 24 candidates per round plus both orientations
   of one upstream request. One slot can test a group of up to 16 unary
@@ -279,11 +283,16 @@ trees.
 Explicit mapper-built or synthesis-only realized trees take precedence over
 the implicit default.
 
-* The native mapper keeps the fanout hint for cost estimation. It skips
+* The native mapper keeps the fanout hint for cost estimation. It normally skips
   regional data tree construction. The assembled design supplies the
   actual consumers across colors, including primary inputs, and the
   driver region's fanout limit. Resets use their own limit. Clocks
   continue through the clock flow.
+* When the balanced seed misses setup with virtual trees, synthesis-only
+  upstream search can also time a `branches` cover. It exposes mandatory
+  regional fanout branches in a cleaned seed so that cuts can see them.
+  The assembled timer still charges for the remaining virtual trees.
+  An explicit `synth.backsynth.virtual_buffers` setting suppresses this trial.
 * The fast timer decides which nets need buffering from fanout, load,
   estimated slew and long wire delay. It selects a characterized buffer
   strength, considers shielding the source, and times each sink through
@@ -341,7 +350,10 @@ seeds and placed searches keep their requested behavior.
 
 Up to 100,000 cells, BSYN compares the original cover with direct raw and
 cleaned XAGs and a compact balanced alternative with native peephole
-rewrites when enabled. Automatic carry choices include ripple. Explicit
+rewrites when enabled. Before balancing, the compact cover can reuse
+an AND or XOR reduction across outputs that differ by one operand.
+This trades depth for area, so the result still has to meet setup.
+Automatic carry choices include ripple. Explicit
 architecture settings remain in force. When automatic ware trials are
 pending BSYN reserves their timer calls before trying extra area covers. For a mixed design, the search
 can keep generated arithmetic and map the register file as logic, as

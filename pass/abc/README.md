@@ -300,7 +300,7 @@ surrounding data logic is still mapped.
 so a region input, a polarity inverter or a mapped reset cone may drive every asynchronous flop
 of a region on one net. Synthesis-only runs bound it after hierarchy read-back.
 For placement, `pass.pcrs` (pass/place/pcrs/README.md) strips and rebuilds reset
-distribution under `synth.fanout.reset_max` (default 18, zero inherits `synth.fanout.max`).
+distribution under `synth.fanout.reset_max` (default 32, zero inherits `synth.fanout.max`).
 Placement can pipeline the tree
 (`synth.place.pcrs.reset_pipeline`).
 
@@ -327,7 +327,7 @@ DFF / clear / preset cells instead, clocked by the mapped clock logic: the clock
 net crosses ABC as one PO per net (`__dclk<n>`, after the latch-cell POs), the
 read-back wires every cell's clock pin to that mapped net in pass 2b and the
 clock fanout tree buffers it like an ICG output. As with USYN, early realization uses
-`synth.clock.icg_fanout=auto` to inherit `synth.fanout.clock_max` (default 8).
+`synth.clock.icg_fanout=auto` to inherit `synth.fanout.clock_max` (default 12).
 When PCRS will build the tree, automatic mode leaves the gated sinks together for placement.
 An explicit zero defers gated clocks, and a value of at least two forces early buffering.
 The primary clock stays whole unless a numeric `synth.clock.icg_input_min` is supplied. It needs a DFF cell and a flow

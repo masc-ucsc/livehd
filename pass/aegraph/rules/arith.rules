@@ -253,3 +253,44 @@
   => (EQ x y)
   :example (Or (And (LT $x 0) (LT $y 0)) (And (EQ (LT $x 0) 0) (EQ (LT $y 0) 0)))
   :doc "Both Boolean inputs have the same polarity.")
+
+;; Masking a nonnegative word can only clear bits. The selected word is
+;; either the low bits of x or a nonnegative constant no greater than x.
+(simplify gt_masked_limit 45
+  (GT (And gate (Mux (LT x (k k)) (k k) (Get_mask x 0 (k n)))) x)
+  :when (nonneg x) (>= k 0) (> n 0)
+  => 0
+  :example (GT (And $gate (Mux (LT (Get_mask $x 0 5) 4) 4 (Get_mask (Get_mask $x 0 5) 0 3))) (Get_mask $x 0 5))
+  :doc "A masked, upper-limited unsigned value cannot exceed the original value.")
+
+;; x - (en ? min(max(x-y,0), k) : 0). The low windows are exact in the
+;; arms that read them: x-y <= x when x>y>=0, and a<k fits n bits. Share
+;; the existing difference while computing x-k in parallel.
+(simplify sub_limited_excess 65
+  (Sum (as x)
+       (bs (And (Sext en 1)
+                (Mux (LT (And (Sext (GT x y) 1) (Get_mask (Sum (as x) (bs y)) 0 (k m))) (k k))
+                     (k k)
+                     (Get_mask (And (Sext (GT x y) 1) (Get_mask (Sum (as x) (bs y)) 0 (k m))) 0 (k n))))))
+  :when (bool01 en) (fits x m) (nonneg y) (> m 0) (> n 0) (<= n 62) (> k 0) (<= k (mask_of n))
+  => (Mux (And en (GT x y)) x
+          (Mux (LT (Sum (as x) (bs y)) (k k)) (Sum (as x) (bs (k k))) y))
+  :example
+    (Sum (as (Get_mask $x 0 5))
+         (bs (And (Sext (GT $e 0) 1)
+                  (Mux (LT (And (Sext (GT (Get_mask $x 0 5) (Get_mask $y 0 5)) 1)
+                                (Get_mask (Sum (as (Get_mask $x 0 5)) (bs (Get_mask $y 0 5))) 0 5)) 4)
+                       4
+                       (Get_mask (And (Sext (GT (Get_mask $x 0 5) (Get_mask $y 0 5)) 1)
+                                      (Get_mask (Sum (as (Get_mask $x 0 5)) (bs (Get_mask $y 0 5))) 0 5)) 0 3)))))
+  :doc "Subtracting a gated, limited excess selects x, the floor y, or x-k without feeding a variable subtractor from another subtractor.")
+
+;; When x > y >= 0, the positive difference is in [1,x]. Its low m bits
+;; cannot wrap to zero if x fits. Otherwise the mask already clears it.
+(simplify gt_positive_difference_zero 55
+  (GT (And (Sext (GT x y) 1) (Get_mask (Sum (as x) (bs y)) 0 (k m))) 0)
+  :when (> m 0) (fits x m) (nonneg y)
+  => (GT x y)
+  :example (GT (And (Sext (GT (Get_mask $x 0 6) (Get_mask $y 0 6)) 1)
+                    (Get_mask (Sum (as (Get_mask $x 0 6)) (bs (Get_mask $y 0 6))) 0 6)) 0)
+  :doc "Testing a positive difference for nonzero needs just the original comparison, independent of the subtractor.")

@@ -179,8 +179,10 @@ struct Wire_model {
         no_index; // a Cell_types index; no_index: an ordinary net
     uint32_t fanout = 16;
     bool allow_repeaters = false;
+    bool boundary = false;  // remote loads share one mandatory isolation stage
   };
   std::vector<Virtual_tree> net_virtual; // [net]; empty: no virtual nets
+  std::vector<uint8_t> virtual_local; // [pin] local loads bypass receiver isolation
   // Time each tree with its most urgent sinks on the root, as the realization
   // builds it: evaluate() times the balanced trees, orders the sinks of each by
   // their required times, and times the design again.

@@ -18,24 +18,42 @@ The ABC adapter does not dispatch these generators.
   logic with provisional minimum-area implementations at the block ports.
   The assembled timer measures the latest arriving input and earliest
   required output of each occurrence, separately per launch group. The
-  narrowest interval sets the local budget for a failing block. This works
-  with an explicit mapping delay and before placement. A missing window
-  falls back to the mapping target adjusted by the setup deficit.
-  Passing blocks keep their compact implementation. The search can advance
-  a failing block to `fastest` and then `logic`. A memory-only trial can
+  narrowest interval sets the local budget for a timing trial. This works
+  with an explicit mapping delay and before placement. A missing interval
+  falls back to the mapping target adjusted by the measured slack.
+  A setup violation or a path inside `synth.timing.window_percent` (10% by
+  default) advances the affected block from `smallest` to `auto`, then to
+  `fastest` if it remains critical. A failing `fastest` block can return to
+  `logic`. The window uses each launch and capture relation, even when
+  `synth.timing.targets` is off. Set the window to zero to advance only on
+  violations. The window controls which alternatives run. A memory-only trial can
   retain a good bank while returning arithmetic to the mapper.
   Under [relaxed setup](../bsyn/README.md#relaxed-setup), BSYN also tries
   generated arithmetic with the register file mapped as logic. The cover
   budget limits the search to at most six generated rounds. When an
   unplaced generated cover closes setup and enough timing calls remain,
   BSYN keeps the native alternative through final sizing and fanout
-  realization. If both meet setup, the smaller design wins. The final
+  realization. Both designs pay the estimated area and delay of deferred
+  data buffers, including isolation for multiple loads across a color
+  boundary below the fanout cap. After realization the timer uses the
+  physical cells. If both meet setup, the smaller design wins. The final
   decision is in the `synth.ware.auto` recipe entry. A leading
   generated trial saves its block keys, objectives, arrival, required time,
   local budget and measured slack in `W/synth/ware_plan.json`. A compatible
   incremental search tries that plan first and can step down a block with
   spare slack. An unchanged invocation can reuse the whole result.
   Use `-d ware-window` to inspect the intervals of individual trials.
+
+  For an unplaced, single-clock design whose only logic is a registered
+  sum with one literal and one variable, a passing native cover outside
+  the critical window can avoid the whole-design ware trial. The mapper
+  prices the generated circuits locally against the native combinational
+  area (including virtual data buffers) and the time from launch Q to
+  capture D. It stops at the first predicted area saving that fits.
+  `-d ware-screen` reports this decision. Explicit recipes, mixed logic,
+  multiple variable operands and missing timing data bypass the screen.
+  When a single generated arithmetic block already selected its fastest
+  candidate under `auto`, the search skips the identical `fastest` retry.
 * Native USYN with automatic covers also tries generated arithmetic after
   timing closure if the library offers usable paired adders and the design
   fits the cover search. It keeps that trial only if area falls without
@@ -189,8 +207,25 @@ The sizer does not read them yet.
 
 ### Supported circuits
 
-* Sums may truncate or retain carry, extend unequal signed or unsigned
-  operands, subtract one operand or accept an unsigned one-bit carry-in.
+* A single LGraph `Sum` can add and subtract any number of operands, each
+  with its own width and signedness. The generator keeps only bits that
+  reach the output. It combines known literals and the corrections for
+  negative bit weights modulo the output width. Unknown literals stay
+  with the mapper. A narrow operand contributes only its own columns.
+  For `x + constant`, bits below the first set bit pass through. The
+  first set bit inverts x and starts the carry. Higher fixed bits use
+  AND or OR for the carry and XOR or XNOR for the sum.
+  For a single variable plus a constant, `carry1` and `sklansky` try
+  wide prefix gates. With a mux and prefix gates, `csla` starts four-bit
+  groups at the first set bit. It computes carries between groups with
+  a prefix tree. Within each group the first bit uses XOR or XNOR with
+  the incoming carry. The other bits select between two local sums.
+  Both variants match group functions in either phase, merge uniform
+  runs with wide gates when available, and split unmatched functions.
+  The reported names are `constant-add-prefix` and `constant-add-csla`.
+  Multi-input sums share the product generator's carry-save reduction
+  and finish with one carry-propagating adder. An unsigned one-bit
+  third input can feed the carry-in directly.
   `ripple` (`rca`) uses a chain of paired stages. `carryN` gets a prefix
   carry every N bits. The one-bit prefix schedules are `brent`,
   `han_carlson`, `ladner_fischer`, `sklansky` (also `carry1`) and

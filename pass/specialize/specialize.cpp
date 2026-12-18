@@ -2,6 +2,7 @@
 #include "specialize.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <deque>
 #include <format>
@@ -18,6 +19,7 @@
 #include "bit_facts.hpp"
 #include "bitwidth.hpp"
 #include "fold_body.hpp"
+#include "fold_engine.hpp"
 #include "hash_util.hpp"
 #include "inline_sub.hpp"
 #include "node_util.hpp"
@@ -366,7 +368,143 @@ std::shared_ptr<hhds::Graph> copy_specialized_body(std::vector<std::shared_ptr<h
   return graph;
 }
 
-// max_versions > 1: one content-named clone per distinct constant binding, at
+// Do not introduce a combinational cycle. Stop at registers and decline
+// opaque or large cones instead of computing a design-wide dependency map.
+bool independent_output(const hhds::Pin_class& pin, const hhds::Pin_class& input, unsigned& budget) {
+  if (budget == 0 || pin == input) {
+    return false;
+  }
+  --budget;
+  if (pin.is_const() || gu::is_graph_input_pin(pin)) {
+    return true;
+  }
+  const auto node = pin.get_master_node();
+  if (gu::type_op_of(node) == Ntype_op::Flop) {
+    return true;
+  }
+  if (!gu::is_computed_comb_op(gu::type_op_of(node)) || gu::is_type_sub(node)) {
+    return false;
+  }
+  for (const auto& sink : node.inp_sorted_pins()) {
+    if (!independent_output(sink.get_driver_pin(), input, budget)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Only duplicate a limit if it exposes a redundant range check in the callee:
+// (mask & min(x, k)) > x. Leave unrelated feedback and its fanout alone.
+bool checks_limit(const hhds::Pin_class& input, const hhds::Pin_class& x) {
+  for (const auto& edge : input.out_edges()) {
+    const auto mask = edge.sink.get_master_node();
+    // mux_gate_word gives the same class two spellings. Accept either
+    // extraction from the previous aegraph slot.
+    if (gu::type_op_of(mask) == Ntype_op::Mux && edge.sink.get_port_id() == 2 && mask.inp_sorted_pins().size() == 3) {
+      const auto off = mask.get_sink_pin(1).get_driver_pin();
+      if (!off.is_const() || !gu::const_of(off).is_known_zero()) {
+        continue;
+      }
+    } else if (gu::type_op_of(mask) != Ntype_op::And || mask.inp_sorted_pins().size() != 2) {
+      continue;
+    }
+    for (const auto& use : mask.out_edges()) {
+      const auto cmp = use.sink.get_master_node();
+      if (gu::type_op_of(cmp) == Ntype_op::GT && use.sink.get_port_id() == 0 && cmp.inp_sorted_pins().size() == 2
+          && cmp.get_sink_pin(1).get_driver_pin() == x) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// A caller can feed min(output, K) back into the same instance. Bind this
+// expression on a private clone just like a constant. The original body
+// remains usable independently, or by callers with a different limit.
+struct Feedback_limit {
+  std::string input;
+  std::string output;
+  unsigned bits;
+  int64_t cap;
+};
+
+std::optional<Feedback_limit> feedback_limit(const hhds::Node_class& call, const hhds::Pin_class& driver, const hhds::GraphIO::DeclaredIoPin& port,
+                                             const hhds::Graph& body) {
+  if (!port.unsign || port.loop_break || port.bits == 0 || port.bits > 62) {
+    return {};
+  }
+  const auto mux = driver.get_master_node();
+  if (gu::type_op_of(mux) != Ntype_op::Mux || mux.inp_sorted_pins().size() != 3 || call.subnode_loop()) {
+    return {};
+  }
+  const auto sel = mux.get_sink_pin(0).get_driver_pin();
+  const auto k = mux.get_sink_pin(1).get_driver_pin();
+  auto x = mux.get_sink_pin(2).get_driver_pin();
+  if (sel.is_invalid() || k.is_invalid() || x.is_invalid() || !k.is_const() || sel.is_const() || x.is_const()) {
+    return {};
+  }
+  const auto& v = gu::const_of(k);
+  if (!v.is_integer() || v.has_unknowns() || !v.is_just_i64() || v.to_just_i64() <= 0
+      || std::bit_width(static_cast<uint64_t>(v.to_just_i64())) > static_cast<int>(port.bits)) {
+    return {};
+  }
+  if (gu::type_op_of(x.get_master_node()) == Ntype_op::Get_mask) {
+    // Only values through k-1 reach this arm. A narrower slice must still hold every one.
+    const auto range = gu::bit_range(x.get_master_node());
+    if (!range || range->first != 0 || std::bit_width(static_cast<uint64_t>(v.to_just_i64() - 1)) > range->second) {
+      return {};
+    }
+    x = gu::get_driver_of_sink_name(x.get_master_node(), "a");
+  }
+  const auto cmp = sel.get_master_node();
+  if (x.is_invalid() || x.is_const() || x.get_master_node() != call || gu::type_op_of(cmp) != Ntype_op::LT) {
+    return {};
+  }
+  const auto a = gu::inp_drivers_of(cmp, "as"), b = gu::inp_drivers_of(cmp, "bs");
+  if (a.size() != 1 || b.size() != 1 || a.front() != x || b.front() != k) {
+    return {};
+  }
+  for (const auto& out : body.get_io()->get_output_pin_decls()) {
+    if (out.port_id != x.get_port_id() || out.loop_break || !out.unsign || !out.bits) {
+      continue;
+    }
+    const auto output = body.get_output_pin(out.name);
+    if (output.is_invalid()) {
+      return {};
+    }
+    const auto value = output.get_driver_pin();
+    const auto input = body.get_input_pin(port.name);
+    unsigned budget = 64;
+    if (value.is_invalid() || value.is_const() || !gu::is_unsign(value) || gu::bits_of(value) <= 0 || static_cast<unsigned>(gu::bits_of(value)) > out.bits
+        || !checks_limit(input, value) || !independent_output(value, input, budget)) {
+      return {};
+    }
+    return Feedback_limit{port.name, out.name, port.bits, v.to_just_i64()};
+  }
+  return {};
+}
+
+void localize_limit(hhds::Graph& body, const Feedback_limit& limit) {
+  const auto input = body.get_input_pin(limit.input);
+  const auto x = body.get_output_pin(limit.output).get_driver_pin();
+  auto k = gu::create_const(body, *Dlop::create_integer(limit.cap));
+  auto cmp = gu::create_typed_node(body, Ntype_op::LT);
+  x.connect_sink(gu::setup_sink_pid(cmp, 0));
+  k.connect_sink(gu::setup_sink_pid(cmp, 1));
+  auto mux = gu::create_typed_node(body, Ntype_op::Mux);
+  cmp.create_driver_pin(0).connect_sink(gu::setup_sink_pid(mux, 0));
+  k.connect_sink(gu::setup_sink_pid(mux, 1));
+  gu::fit_to_port(body, x, limit.bits, false).connect_sink(gu::setup_sink_pid(mux, 2));
+  const auto value = mux.create_driver_pin(0);
+  const auto readers = gu::Edge_vec(input.out_edges().begin(), input.out_edges().end());
+  for (const auto& e : readers) {
+    e.sink.del_sink(input);
+    value.connect_sink(e.sink);
+  }
+}
+
+// max_versions > 1: one content-named clone per distinct binding, at
 // most `max_versions` per callee (a further binding leaves that instance on the
 // shared definition).
 int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const Options& options) {
@@ -395,6 +533,8 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
     state_free_memo[g] = ok;
     return ok;
   };
+  const auto disabled = "+" + livehd::fold_rules_disable() + "+";
+  const bool expose_limits = !disabled.contains("+group:arith+") && !disabled.contains("+gt_masked_limit+");
   std::map<std::string, std::shared_ptr<hhds::Graph>> specializations;
   std::set<const hhds::Graph*> pending_refold;
   // The nodes each input graph held before this pass (only for inherit_colors).
@@ -449,6 +589,7 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
           continue;
         }
         std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> constants;
+        std::optional<Feedback_limit> limit;
         std::string key(io->get_name());
         const auto loop = node.subnode_loop();
         const bool nonnegative = nonnegative_index(loop, *io);
@@ -476,6 +617,14 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
             continue;
           }
           for (const auto& driver : sink.get_driver_pins()) {
+            // Bind one feedback expression at a time. Another pass over the
+            // clone rechecks independence before binding any further input.
+            if (expose_limits && !limit && !driver.is_const()) {
+              limit = feedback_limit(node, driver, port, *body);
+              if (limit) {
+                key += std::format(":limit{}={}:{}:{}", port.port_id, limit->output.size(), limit->output, limit->cap);
+              }
+            }
             if (!driver.is_const() || gu::const_of(driver).has_unknowns()) {
               continue;
             }
@@ -484,8 +633,9 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
           }
         }
         const bool fold_index = nonnegative && !zero_index_shifts(*body, *loop->index_input).empty();
+        const bool bind = !constants.empty() || fold_index || limit.has_value();
         bool in_budget = true;
-        if (!constants.empty() || fold_index) {
+        if (bind) {
           // over the version budget: this instance keeps the shared definition
           auto& seen = versions[std::string{io->get_name()}];
           in_budget = seen.contains(key) || std::cmp_less(seen.size(), options.max_versions);
@@ -493,7 +643,7 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
             seen.insert(key);
           }
         }
-        if ((!constants.empty() || fold_index) && in_budget) {
+        if (bind && in_budget) {
           if (auto found = specializations.find(key); found != specializations.end()) {
             body = found->second;
           } else {
@@ -502,6 +652,9 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
             // keyed on module names keeps hitting.
             const auto name = std::format("{}__k{:016x}", io->get_name(), livehd::hash_util::fnv1a64(key));
             auto specialized = copy_specialized_body(graphs, body, io, name);
+            if (limit) {
+              localize_limit(*specialized, *limit);
+            }
             for (const auto& [pid, value] : constants) {
               const auto constant = gu::create_const(*specialized, gu::const_of(value));
               for (const auto& port : io->get_input_pin_decls()) {
@@ -1286,8 +1439,8 @@ int specialize_constants(std::vector<std::shared_ptr<hhds::Graph>>& graphs, cons
   if (options.max_versions == 1) {
     return specialize_shared(graphs, options);
   }
-  // One clone per distinct constant binding: the compile pipeline's mode, on the design every flow starts from. It
-  // carries whole constants only. The per-bit facts belong to the shared mode above, which each flow runs on its own
+  // Compile binds whole constants and checked feedback limits before the design forks into individual flows.
+  // The per-bit facts belong to the shared mode above, which each flow runs on its own
   // private copy once its partition is chosen (the simulator before its color plan, synthesis after pass.color): a
   // partly constant argument (`{16'b0, x}`) is common, and a renamed copy of every definition that takes one would
   // change the names of the compiled design itself (state matching, LEC pairing and the simulator's per-definition

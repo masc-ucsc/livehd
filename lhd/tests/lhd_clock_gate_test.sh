@@ -79,6 +79,33 @@ synth big "$SHARE" clock_gate_share --set synth.clock.gate=true --set synth.cloc
 grep -q "clock gating inferred [1-9]" "$W/big.log" && fail "clock_gate_min_bits=64 must infer nothing"
 echo "ok: clock_gate_min_bits"
 
+# The default counts bits across a shared enable. Two 2-bit words qualify together, a separate 3-bit word does not.
+cat >"$W/gate_min.v" <<'RTL'
+module gate_min(input clk, load, small_load, input [6:0] d, output reg [1:0] lo, hi, output reg [2:0] other);
+  always @(posedge clk) begin
+    if (load) lo <= d[1:0];
+    if (load) hi <= d[3:2]; else hi <= hi;
+    if (small_load) other <= d[6:4];
+  end
+endmodule
+RTL
+for mapper in abc usyn; do
+  tag="minimum_$mapper"
+  synth "$tag" "$W/gate_min.v" gate_min --set "synth.mapper=$mapper"
+  python3 - "$W/$tag/synth/pcrs_clock_structure.json" <<'PY' || fail "$mapper: expected one shared four-bit gate"
+import json
+import sys
+from pathlib import Path
+
+report = json.loads(Path(sys.argv[1]).read_text())
+gate, = report["gating_functions"]
+assert report["flop_clock_pins"] == 7 and gate["flop_clock_pins"] == 4, report
+assert len(gate["gates"]) == 1 and gate["enable"]["pin"] == "load", gate
+PY
+  prove "$tag" gate_min
+done
+echo "ok: default four-bit threshold and shared enable"
+
 # ---- 3. a cascade of user gates collapses ------------------------------------------------------------------------------------
 synth chain "$CHAIN" cg_chain
 grep -q "collapsed 2 gate(s)" "$W/chain.log" || fail "the cascade must collapse by 2 gates: $(grep -h 'clock gating' "$W/chain.log" | head -2)"

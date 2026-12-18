@@ -54,7 +54,7 @@ ABC mapping. Custom ABC mapping scripts still require <code>pass.abc.tmap=abc</c
 placed boundary, before buffer realization. The <a href="../../lhd/tests/lhd_color_resynth_smoke.py">color test</a>
 checks the 4% and 5% thresholds, two native proofs per run and the final <code>io_resynth</code> report.
 The native path uses measured arrivals and required times without the ABC feedback cache.</td></tr>
-<tr><td><code>synth.fanout.reset_max=18</code></td><td>Reset defaults to 18 loads per driver and data to 16. Zero inherits the data setting.
+<tr><td><code>synth.fanout.reset_max=32</code></td><td>Reset defaults to 32 loads per driver and data to 24. Zero inherits the data setting.
 Reset roles follow port aliases and inversion. Clocks retain their own distribution policy.</td></tr>
 <tr><td><code>::[synth.color="lane",synth.fanout.max=8]</code></td><td>One pin applies to the driving color.
 <code>synth_groups.json</code> reports the effective limit and source. A source pin wins over
@@ -516,8 +516,8 @@ placement uses 16). Identify intentionally virtual outputs in reports.</p>
 
 <h3 id="reset">Give reset its own maximum fanout</h3>
 <p><code>synth.fanout.reset_max</code> controls synthesis and physical reset distribution.
-The default is 18 loads per driver, independent of the data limit. Zero inherits the data setting.
-<a href="../../lhd/lhd_kernel_synth.cpp">Placement</a> keeps the existing fallback of 16 when
+The default is 32 loads per driver, independent of the data limit. Zero inherits the data setting.
+<a href="../../lhd/lhd_kernel_synth.cpp">Placement</a> leaves data and reset nets flat when
 both settings are zero. Clock trees and the ICG fanout rule remain separate.</p>
 <p>Check reset timing where reset feeds logic. A placed run may pipeline it
 (<code>synth.place.pcrs.reset_pipeline</code>) and realize it last, so the limit applies to each stage.

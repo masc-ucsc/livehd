@@ -198,6 +198,33 @@ TEST(DesignFanout, OneReaderIsolatesInsideAndBroadcastIsolatesAtDriver) {
   }
 }
 
+TEST(DesignFanout, VirtualBoundaryMatchesRealizedDelayAndAreaBelowCap) {
+  for (const auto& [loads, copies] : {std::pair{1, 1}, {3, 1}, {2, 2}}) {
+    Design d;
+    d.inputs.sdc_text = "create_clock -name v -period 1\nset_input_delay -clock v 0 [all_inputs]\nset_output_delay -clock v 0 [all_outputs]\n";
+    const auto graph = d.top(d.reader("reader", loads), loads, copies);
+    const auto direct = timing::fast::Synth_timing(*graph, d.inputs).engine().wns();
+    auto in = d.inputs;
+    in.virtual_input_buffer = "BUFx1";
+    in.virtual_deadline = true;
+    in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 16, 0); };
+    const auto expected = loads * copies > 1 ? 1u : 0u;
+    const auto estimate = timing::fast::Synth_timing(*graph, in).engine().wns();
+    if (expected) {
+      EXPECT_LT(estimate, direct);
+    } else {
+      EXPECT_EQ(estimate, direct);
+    }
+    const auto built = tmap::bound_design_fanout(d.library, "top", in, d.cells, 16, {.realize = true, .color_edges = true});
+    EXPECT_EQ(built.buffers, expected);
+    EXPECT_EQ(built.estimated_buffers, built.buffers);
+    EXPECT_DOUBLE_EQ(built.estimated_tree_area, built.tree_area);
+    EXPECT_FLOAT_EQ(estimate, timing::fast::Synth_timing(*graph, d.inputs).engine().wns());
+    // Rebinding with the virtual model must not charge the physical stage a second time.
+    EXPECT_EQ(timing::fast::Synth_timing(*graph, in).engine().virtual_buffer_count(), 0u);
+  }
+}
+
 TEST(DesignFanout, FlatColorsReserveOneLoadForTheReceivingColor) {
   for (const int local : {0, 2, 6}) {
     Design d;
@@ -219,6 +246,21 @@ TEST(DesignFanout, FlatColorsReserveOneLoadForTheReceivingColor) {
     }
     const tmap::Design_fanout_options policy{.timing = false, .color_edges = true};
     EXPECT_FALSE(tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy).error.empty());
+    if (local == 2) {
+      // Only the three remote loads go through the entry. The driver
+      // still sees both local loads and one buffer input.
+      auto in = d.inputs;
+      in.virtual_input_buffer = "BUFx1";
+      in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 4, 0); };
+      timing::fast::Synth_timing session(*graph, in);
+      auto& engine = session.engine();
+      EXPECT_EQ(engine.virtual_buffer_count(), 1u);
+      for (uint32_t net = 0; net < engine.wire().net_virtual.size(); ++net) {
+        if (engine.timed_as_tree(net)) {
+          EXPECT_FLOAT_EQ(engine.net_load_ff(net, 0), 3.f);
+        }
+      }
+    }
     tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy);
     const auto after = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
     EXPECT_TRUE(after.error.empty()) << after.error;
@@ -589,7 +631,8 @@ TEST(DesignFanout, RealizedVirtualTreesKeepTheCapInAndAcrossRegions) {
       d.inputs.sdc_text = std::format("create_clock -name v -period {}\nset_output_delay -clock v 0 [all_outputs]\n", period);
       d.inputs.virtual_input_buffer = "BUFx1";
       d.inputs.virtual_input_fanout = 4;
-      d.inputs.virtual_data_limits = [](const auto& bound, const auto&) { return std::vector<uint32_t>(bound.netlist->nets(), 4); };
+      d.inputs.virtual_data_limits
+          = [](const auto& bound, const auto&) { return timing::fast::Report_inputs::Data_limits{.caps = std::vector<uint32_t>(bound.netlist->nets(), 4)}; };
       const auto region = d.reader("reader", 7);
       const auto top = d.top(region, 7, 6, driven);
       EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4).buffers, 0u);  // stays virtual
@@ -625,7 +668,8 @@ TEST(DesignFanout, RealizeElectricalLoadBelowFanoutLimit) {
     d.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
     d.inputs.virtual_input_buffer = "BUFx1";
     d.inputs.virtual_input_fanout = 16;
-    d.inputs.virtual_data_limits = [](const auto& bound, const auto&) { return std::vector<uint32_t>(bound.netlist->nets(), 16); };
+    d.inputs.virtual_data_limits
+        = [](const auto& bound, const auto&) { return timing::fast::Report_inputs::Data_limits{.caps = std::vector<uint32_t>(bound.netlist->nets(), 16)}; };
     const auto io = d.reader("top", 1);
     const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 16, {.realize = true, .color_edges = true});
     EXPECT_EQ(stats.estimated_buffers, overloaded ? 1u : 0u);

@@ -1019,6 +1019,16 @@ class Scheduler {
       }
     };
     std::set<unsigned> sizes{1, static_cast<unsigned>(readers.size() / 2), static_cast<unsigned>(readers.size() - 1)};
+    // A balanced split can leave both drivers behind trees. Try moving just
+    // enough urgent readers to eliminate a stage on either side. The original
+    // driver's load includes sinks outside this editable occurrence.
+    const unsigned cap = timer.options.max_fanout;
+    if (cap >= 2 && sinks.size() > cap) {
+      sizes.insert(cap);
+      if (sinks.size() - cap <= readers.size()) {
+        sizes.insert(static_cast<unsigned>(sinks.size() - cap));
+      }
+    }
     for (unsigned n : sizes) {
       if (n && n <= readers.size()) {
         offer(n, false);

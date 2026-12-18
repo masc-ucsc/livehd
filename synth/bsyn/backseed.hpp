@@ -50,7 +50,7 @@ Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& 
 // of each region input (empty: none): the balance puts a late input near the output.
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
                                          usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains = usyn::Chain_prefix::ripple,
-                                         std::span<const uint32_t> late = {});
+                                         std::span<const uint32_t> late = {}, bool factor = false);
 
 }  // namespace livehd::bsyn
 
@@ -72,6 +72,7 @@ struct Cone_plan {
 // borrowed handles into the private region writer survive the mapping call.
 struct Backsynth_seeds {
   Cone_plan available;
+  bool ware_already_fastest = false;
   std::mutex mutex;
   std::string recipe;
   std::map<std::string, std::unique_ptr<const bsyn::Backseed>> regions;

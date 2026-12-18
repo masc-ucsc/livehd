@@ -197,7 +197,9 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
           }
         }
       }
-      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains, late);
+      // The compact area cover can trade depth for shared reductions.
+      const bool factor = mode == "balanced" && base_.peephole && !base_.backsynth_prefix;
+      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains, late, factor);
     }
     if (!seed) {
       resume();

@@ -113,7 +113,7 @@ static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const
     const bool deferred_data = options.virtual_all || inputs.virtual_data_limits
                                || (primary && (options.virtual_inputs || !inputs.virtual_input_buffer.empty()));
     const auto limit = clock ? (primary_clock[n] ? options.clock_max : options.icg_fanout) : reset && options.reset_max ? options.reset_max : limits[n];
-    const bool deferred = clock ? !limit : deferred_data;
+    const bool deferred = clock ? !limit : limit && deferred_data;
     const auto budget = clock && !limit ? options.deferred_clock_max : limit;
     const auto cap = deferred ? 0u : limit;
     const auto role = clock ? (reset ? "clock+reset" : "clock") : reset ? "reset" : "data";

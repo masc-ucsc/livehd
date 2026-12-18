@@ -131,11 +131,17 @@ public:
   struct Block {
     float slack = std::numeric_limits<float>::infinity();
     bool storage = false;
+    bool critical = false;  // any occurrence in its setup relation’s timing window
     // Tightest interval between an external input arrival and an external
     // output requirement, paired within one occurrence and launch group.
     float window_ps = std::numeric_limits<float>::infinity();
     float arrival_ps = 0, required_ps = 0;
   };
+  // Before the first trial, treat the native combinational logic as one block.
+  struct Logic_cost {
+    double area, window_ps;
+  };
+  std::optional<Logic_cost> native_logic();
   struct Trial {
     float wns, tns;
     double area;

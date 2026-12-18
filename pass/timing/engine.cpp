@@ -1833,7 +1833,7 @@ void Engine::compute_loads() {
 void Engine::plan_virtual_trees() {
   virtual_count_ = 0;
   virtual_area_ = 0;
-  virt_kept_.clear();
+  virt_kept_ = wire_.virtual_local;
   virt_kept_count_ = 0;
   virt_ordered_ = false;
   if (wire_.net_virtual.empty()) {
@@ -1926,7 +1926,8 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
   // The global planner also splits high-fanout primary inputs and strong
   // drivers that meet their Liberty limits. Use the same discrete fanout
   // threshold for them.
-  bool over = replan || (vt.allow_repeaters && sinks > fanout);
+  const bool boundary = vt.boundary && sinks > 1;
+  bool over = boundary || replan || (vt.allow_repeaters && sinks > fanout);
   for (size_t k = 0; !port_driver && k < C && !over; ++k) {
     const float load = load_[net * C + k];
     const float cap_lim = types_.max_capacitance(dtype, dlocal, k);
@@ -1980,10 +1981,15 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
   if (!over && !repeaters) {
     return {};
   }
-  const auto tree = Virtual_tree::plan(static_cast<double>(sinks), fanout, vt.allow_repeaters, repeaters, max_virtual_levels);
+  // A color crossing has one entry even below the cap. Branch below
+  // that buffer, never at the source, and charge its input only once.
+  const auto tree = Virtual_tree::plan(static_cast<double>(sinks), fanout, vt.allow_repeaters && !boundary, repeaters, max_virtual_levels);
   const auto levels = tree.levels;
   const auto stage_load = [&](size_t k, float cin, size_t j) {
     const float wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * C + k];
+    if (boundary && j == 0) {
+      return cin + kept_cap[k] + wire_cap / (levels + 1);
+    }
     return tree.load(j, cin, sink_cap[k], wire_cap) + (j == 0 ? kept_cap[k] : 0.f);
   };
   const auto input_cap
@@ -2039,7 +2045,7 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
       const float cap_lim = types_.max_capacitance(type, arc->to, 0);
       for (unsigned shield = 0; shield < 2; ++shield) {
         // A sink kept on the root reads the source itself: no shield then.
-        if (shield && (!select || !darc || kept != 0 || levels >= max_virtual_levels)) {
+        if (shield && (boundary || !select || !darc || kept != 0 || levels >= max_virtual_levels)) {
           break;
         }
         float slew = 10.f, delay = 0;
@@ -2113,7 +2119,7 @@ bool Engine::order_virtual_trees() {
     return false;
   }
   virt_ordered_ = true;
-  virt_kept_.assign(netlist_.pins(), 0);
+  virt_kept_.resize(netlist_.pins(), 0);
   struct Load {
     float slack;
     uint32_t pin;
@@ -2122,8 +2128,8 @@ bool Engine::order_virtual_trees() {
   bool changed = false;
   const auto nets = std::min<size_t>(netlist_.nets(), wire_.net_virtual.size());
   for (uint32_t net = 0; net < nets; ++net) {
-    if (!virtual_net(net)) {
-      continue;
+    if (!virtual_net(net) || wire_.net_virtual[net].boundary) {
+      continue;  // deadline ordering cannot bypass a mandatory stage
     }
     loads.clear();
     for (const auto sink : netlist_.sinks_of(net)) {

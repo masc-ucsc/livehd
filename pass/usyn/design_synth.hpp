@@ -61,7 +61,7 @@ struct Design_options {
   bool merge_registers = false;  // merge duplicate registers (synth.merge_registers)
   bool flat_sweep = false;       // private cross-instance constant-state sweep
   bool clock_gate = false;       // infer and collapse clock gates (synth.clock.gate)
-  uint32_t clock_gate_min_bits = 16;
+  uint32_t clock_gate_min_bits = 4;
   uint32_t clock_gate_depth = 1;
   std::string clock_data_input{};
   bool unroll_carry = true;  // expand carry-dependent compact loops per ordinal

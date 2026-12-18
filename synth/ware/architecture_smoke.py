@@ -2,6 +2,7 @@
 """Check generated architectures and prove the actual bound netlists."""
 
 import os
+import re
 from pathlib import Path
 
 from compare import measure
@@ -38,3 +39,51 @@ recipe, net = generate("rf", 8, """module m(input clk, input [3:0] a,b,c, input 
 endmodule
 """)
 assert recipe.startswith("register-file-binary-mux4") and "MUX4 _g_rd" in net, recipe
+
+
+def constant(width, expr, plan, extra_bit=False):
+    rtl = f"module m(input clk, input [{width-1}:0] a, output [{width-1+int(extra_bit)}:0] y); assign y={expr}; endmodule"
+    result = measure("lhd/lhd", root, lib, "bsyn", "add", width, True, node="2", verify=True, ports="a*",
+                     extra=[f"pass.usyn.ware_plan=*={plan}"], text=rtl)
+    assert result[0] == ("constant-add-csla" if plan == "csla" else "constant-add-prefix"), result[:5]
+    return (root / f"bsyn_add{width}_1.mapped.v").read_text()
+
+
+# Twelve low wires, then five groups. The first group has no incoming
+# carry. Each subsequent group uses one XOR/XNOR and three muxes.
+net = constant(32, "a+4096", "csla")
+assert net.count("MUX2 _g_cpa_") == 12
+assert min(map(int, re.findall(r"_g_(?:cpa|cla|input)_r\d+_c(\d+)_", net))) == 12
+assert "NAND8 _g_cla_" in net
+
+# Exercise each possible nibble, a partial last group and carry-out.
+constant(64, "a+64'hfedcba9876543201", "csla", True)
+constant(19, "a+19'h19c54", "csla", True)
+net = constant(32, "a-1", "carry1")
+assert "NOR8 _g_cla_" in net and "MUX2 _g_cpa_" not in net
+
+
+def registered_sum(period_ps, mode="auto", value=4096):
+    work = root / f"sum_{period_ps}_{mode}_{value}"
+    work.mkdir()
+    rtl = f"""module m(input clk, input [31:0] a, output reg [31:0] y);
+      reg [31:0] ar;
+      always @(posedge clk) begin ar <= a; y <= ar + 32'd{value}; end
+    endmodule"""
+    result = measure("lhd/lhd", work, lib, "bsyn", "add", 32, mode != "false", verify=True, ports="a*",
+                     extra=[f"synth.ware.direct={mode}", f"synth.delay={period_ps}"],
+                     text=rtl, period=period_ps / 1000, search=True)
+    return result[2:4], result[-1].count('"code":"ware-direct"')
+
+
+# A passing BSYN prefix can rule out the generated cover. An explicit
+# choice still runs, and at a loose clock ripple saves area.
+native, _ = registered_sum(125, "false")
+assert registered_sum(125) == (native, 0)
+assert registered_sum(125, "fastest")[1] == 1
+(area, delay), trials = registered_sum(275)
+assert trials == 1 and area < native[0] and delay < 275
+# A tight auto budget already chose the fastest local circuit.
+assert registered_sum(65)[1] == 2
+# The native tree's late branches must not eat the replacement's budget.
+assert registered_sum(275, value=0x12345678)[1] > 0

@@ -520,14 +520,15 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     return labels;
   };
   for (const auto* method : {"pass.usyn", "pass.abc"}) {
-    EXPECT_EQ(merged({}, method).at("icg_fanout"), "8");
+    EXPECT_EQ(merged({}, method).at("max_fanout"), "24");
+    EXPECT_EQ(merged({}, method).at("icg_fanout"), "12");
     EXPECT_EQ(merged(
                   {
                       {"synth.place", "false"}
     },
                   method)
                   .at("icg_fanout"),
-              "8");
+              "12");
     EXPECT_EQ(merged(
                   {
                       {"synth.place", "true"}
@@ -557,7 +558,7 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     },
                   method)
                   .at("icg_fanout"),
-              "8");
+              "12");
     EXPECT_EQ(merged(
                   {
                       {                        "synth.place", "true"},
@@ -672,11 +673,11 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     EXPECT_EQ(merged(
                   {
                       {"synth.clock.icg_fanout", "auto"},
-                      {      "synth.fanout.max",   "12"}
+                      {      "synth.fanout.max",   "16"}
     },
                   method)
                   .at("icg_fanout"),
-              "8");
+              "12");
     EXPECT_EQ(merged(
                   {
                       {"synth.fanout.clock_max",  "6"},
@@ -731,7 +732,7 @@ TEST(LhdOptions, AdaptiveReplayFollowsIncrementalBsynSearch) {
 
 TEST(LhdOptions, ClockLeafFanoutInheritsTheClockCap) {
   lhd::Options opts;
-  EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "8");
+  EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "12");
   opts.sets.emplace_back("synth.fanout.clock_max", "5");
   EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "5");
   opts.sets.emplace_back("synth.clock.tree.leaf_fanout", "3");
@@ -988,8 +989,9 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                        "compile.specialize_modules",  "true"},
            {                                  "synth.area_relax",   "100"},
            {                                    "synth.boundary", "false"},
-           {                                  "synth.fanout.max",    "16"},
-           {                            "synth.fanout.reset_max",    "18"},
+           {                                  "synth.fanout.max",    "24"},
+           {                            "synth.fanout.reset_max",    "32"},
+           {                            "synth.fanout.clock_max",    "12"},
            {                                  "synth.delay_frac",   "0.4"},
            {                   "synth.place.pcrs.reset_pipeline",  "true"},
            {                                  "synth.place.pcrs",  "true"},

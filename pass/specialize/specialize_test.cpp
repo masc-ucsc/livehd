@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "absl/container/flat_hash_set.h"
@@ -256,6 +257,93 @@ struct Bits_design {
     return n;
   }
 };
+
+// One stateful body, two callers. Both feed back (y < k ? y[hi-1:0] : k).
+// A two-bit slice is exact for k=4 because the mux takes it only for y<4.
+TEST(SpecializeBits, LocalizeLosslessFeedbackPerBinding) {
+  for (const auto& [other_k, hi, use_mux, copies_expected] : {
+           std::tuple{4, 2, false, 1},
+           {3, 2, false, 2},
+           {4, 1, false, 0},
+           {4, 2,  true, 1}
+  }) {
+    Bits_design d(/*stateful=*/true);
+    auto& child = *d.child;
+    auto& parent = *d.parent;
+    const auto a = child.get_input_pin("a");
+    const auto y = child.get_output_pin("y");
+    auto old = y.get_driver_pin();
+    y.del_sink(old);
+    // Return the registered value, and consume the feedback in a guarded update.
+    hhds::Node_class flop;
+    for (auto n : child.body().nodes()) {
+      if (gu::type_op_of(n) == Ntype_op::Flop) {
+        flop = n;
+      }
+    }
+    const auto q = flop.get_driver_pin(0);
+    q.connect_sink(y);
+    auto mask = gu::create_typed_node(child, use_mux ? Ntype_op::Mux : Ntype_op::And);
+    if (use_mux) {
+      auto enable = gu::create_get_mask(child, q, 0, 1).create_driver_pin(0);
+      gu::set_ubits(enable, 1);
+      enable.connect_sink(gu::setup_sink_pid(mask, 0));
+      gu::create_const(child, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_pid(mask, 1));
+      a.connect_sink(gu::setup_sink_pid(mask, 2));
+    } else {
+      a.connect_sink(gu::setup_sink_by_name(mask, "as"));
+      q.connect_sink(gu::setup_sink_by_name(mask, "as"));
+    }
+    auto gt = gu::create_typed_node(child, Ntype_op::GT);
+    mask.create_driver_pin(0).connect_sink(gu::setup_sink_pid(gt, 0));
+    q.connect_sink(gu::setup_sink_pid(gt, 1));
+    auto din = gu::find_sink_pin(flop, "din");
+    din.del_sink(din.get_driver_pin());
+    auto mux = gu::create_typed_node(child, Ntype_op::Mux);
+    gt.create_driver_pin(0).connect_sink(gu::setup_sink_pid(mux, 0));
+    a.connect_sink(gu::setup_sink_pid(mux, 1));
+    q.connect_sink(gu::setup_sink_pid(mux, 2));
+    mux.create_driver_pin(0).connect_sink(din);
+
+    const auto feedback = [&](hhds::Node_class call, int k) {
+      const auto x = call.get_driver_pin(3);
+      const auto limit = gu::create_const(parent, *Dlop::create_integer(k));
+      auto lt = gu::create_typed_node(parent, Ntype_op::LT);
+      x.connect_sink(gu::setup_sink_pid(lt, 0));
+      limit.connect_sink(gu::setup_sink_pid(lt, 1));
+      auto pick = gu::create_typed_node(parent, Ntype_op::Mux);
+      lt.create_driver_pin(0).connect_sink(gu::setup_sink_pid(pick, 0));
+      limit.connect_sink(gu::setup_sink_pid(pick, 1));
+      gu::create_get_mask(parent, x, 0, hi).create_driver_pin(0).connect_sink(gu::setup_sink_pid(pick, 2));
+      auto sink = call.get_sink_pin(1);
+      sink.del_sink(sink.get_driver_pin());
+      const auto value = pick.create_driver_pin(0);
+      gu::set_ubits(value, 3);
+      value.connect_sink(sink);
+    };
+    feedback(d.first, 4);
+    feedback(d.second, other_k);
+    const int copies = livehd::specialize::specialize_constants(d.graphs, {.max_versions = 64});
+    EXPECT_EQ(copies, copies_expected);
+    EXPECT_TRUE(a.has_sink());  // the original definition is still valid as an independent top
+    const auto first = d.first.get_subnode_graph();
+    const auto second = d.second.get_subnode_graph();
+    if (hi == 1) {
+      EXPECT_EQ(first, d.child);
+      EXPECT_EQ(second, d.child);
+      continue;
+    }
+    EXPECT_NE(first, d.child);
+    EXPECT_NE(second, d.child);
+    EXPECT_EQ(first == second, other_k == 4);
+    for (const auto& copy : {first, second}) {
+      EXPECT_FALSE(copy->get_input_pin("a").has_sink());
+      EXPECT_EQ(d.count(*copy, Ntype_op::GT), 0u);
+      EXPECT_EQ(d.count(*copy, Ntype_op::LT), 1u);
+      EXPECT_EQ(d.count(*copy, Ntype_op::Flop), 1u);
+    }
+  }
+}
 
 TEST(SpecializeBits, SharedModeCarriesTheBitsEveryInstanceAgreesOn) {
   Bits_design d(/*stateful=*/false);

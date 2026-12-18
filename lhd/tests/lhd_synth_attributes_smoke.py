@@ -54,7 +54,7 @@ def check_caps(definitions, expected):
     assert (pinned["cla"]["fanout_max"], pinned["cla"]["fanout_origin"]) == expected, pinned
     return pinned["brent"]["color"], pinned["cla"]["color"]
 
-lane_id, other_id = check_caps(members, (16, "design"))
+lane_id, other_id = check_caps(members, (24, "design"))
 cold = {r["module"]: r["gates"] for r in rows}
 warm, _ = synth("guided", guided)
 assert {r["module"]: r["gates"] for r in warm["qor"]["abc"]["regions"]} == cold
@@ -71,7 +71,7 @@ for mapper in (["synth.mapper=abc"], ["synth.mapper=usyn", "pass.usyn.tmap=nativ
     check_caps(json.loads((work / "guided/synth/synth_groups.json").read_text())["definitions"], (6, "cli"))
     audit = json.loads((work / "guided/synth/fanout.json").read_text())
     owners = {(n["color"], n["limit"], n["origin"]) for n in audit["nets"]}
-    assert owners == {(0, 16, "design"), (lane_id, 8, "source"), (other_id, 6, "cli")}, owners
+    assert owners == {(0, 24, "design"), (lane_id, 8, "source"), (other_id, 6, "cli")}, owners
     assert all(n["loads"] <= n["limit"] for n in audit["nets"]), audit["checked"]
 
 conflicting = work / "conflict.prp"
@@ -394,7 +394,7 @@ plain_sum  = merged_sum("msum_plain", "")
 pinned_sum = merged_sum("msum_pin", ',synth.adder="brent"')
 global_sum = merged_sum("msum_global", "", "synth.adder=brent")
 assert pinned_sum == global_sum != plain_sum, (plain_sum, pinned_sum, global_sum)
-# A primary clock net is ideal in a timer: it gets a buffer tree (synth.clock.icg_fanout, default 8)
+# A primary clock net is ideal in a timer: it gets a buffer tree (synth.clock.icg_fanout, default 12)
 # only once the design has synth.clock.icg_input_min register bits, never below.
 wide = work / "wide_clk.prp"
 wide.write_text('''pub mod wide_clk::[timecheck=false](clk:Clock, d:U200, rst:Reset) -> (q:U200@[]) {

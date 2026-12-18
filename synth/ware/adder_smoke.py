@@ -56,3 +56,39 @@ for recipe, op, high in (("ripple", "+", 8), ("brent", "+", 8), ("carry2", "-", 
                      extra=[f"pass.usyn.ware_plan=*={recipe}"])
     net = (root / "usyn_add8_1.mapped.v").read_text()
     assert "two " in net and "three " not in net, result[:5]
+
+
+def check_sum(inputs, expr, width, recipe="ripple", library=lib, mapper="bsyn"):
+    rtl = f"module m(input clk, {inputs}, output [{width-1}:0] y); assign y={expr}; endmodule"
+    result = measure("lhd/lhd", root, library, mapper, "add", width, True, verify=True, text=rtl, ports="a*",
+                     extra=[f"pass.usyn.ware_plan=*={recipe}"])
+    # A single Sum must reach the generator, including when the RTL has several operators.
+    assert result[0].startswith(("paired-add", "gate-add")) and "+" not in result[0], result[:5]
+    return (root / f"{mapper}_add{width}_1.mapped.v").read_text()
+
+
+# The bottom five bits pass through and bit five only needs an inverter.
+net = check_sum("input [7:0] a", "a+32", 9)
+assert net.count("two _g_cpa_") == 2 and "three " not in net
+for expr, recipe in (("a-1", "brent"), ("125-a", "carry2"), ("a+173", "kogge_stone"), ("a+32", "cska"), ("a+32", "csla")):
+    net = check_sum("input [7:0] a", expr, 10, recipe, mapper="usyn")
+    assert "three " not in net
+check_sum("input [71:0] a", "a+72'hf00000000000000040", 73, "brent", single)
+
+# Two extracted sums with the same port shapes need distinct constant specializations.
+rtl = "module m(input clk, input [7:0] a,b, output [8:0] y,z); assign y=a+17; assign z=b+33; endmodule"
+result = measure("lhd/lhd", root, lib, "bsyn", "add", 8, True, verify=True, text=rtl)
+assert result[0].count("paired-add") == 2, result[:5]
+assert (root / "bsyn_add8_1.mapped.v").read_text().count("module __ware_sum_") == 2
+
+# Only the overlapping columns need full adders. A third live row needs one
+# carry-save stage, and four unequal rows exercise multiple reduction levels.
+net = check_sum("input [15:0] a, input [4:0] a1", "a+a1", 17)
+assert net.count("three _g_cpa_") == 4 and net.count("two _g_cpa_") == 12
+net = check_sum("input [7:0] a,a1,a2", "a+a1+a2", 10, "brent")
+assert net.count("three _g_csa_") == 8
+net = check_sum("input signed [7:0] a, input signed [5:0] a1,a2, input signed [3:0] a3",
+                "a-a1+a2-a3+13", 11, "carry2", single)
+assert "_g_csa_" in net
+# The low triple is already complete. There is no carry into the last XOR.
+check_sum("input [1:0] a,a1,a2", "a+a1+a2", 2, "brent", negative)
