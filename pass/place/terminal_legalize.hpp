@@ -10,6 +10,7 @@
 #include "capacity_bins.hpp"
 #include "core/timing_feedback.hpp"
 #include "inou/lefdef/physical.hpp"
+#include "macro_halo.hpp"
 #include "prects_networks.hpp"
 #include "row_occupancy.hpp"
 #include "satlegalize.hpp"
@@ -63,6 +64,7 @@ struct Terminal_legalize_options {
   unsigned sat_conflicts = kTerminalSatConflicts, sat_rounds = kTerminalSatRounds;
   std::string backend = "cadical";
   int64_t macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
+  gcell::Macro_halos macro_halos{};
   // Zero disables that alignment stage, without disabling critical-cell locks.
   unsigned critical_pair_limit = 256, local_pair_limit = 0;
 

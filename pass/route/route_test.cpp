@@ -194,6 +194,53 @@ TEST(ChunkBoundary, MeasuresCopperCutAndSpacingAcrossTheRegionUnion) {
   EXPECT_FALSE(partial.contains(via("small", 60)));
 }
 
+TEST(CongestionGcell, OnlySignalRoutingCanTransferIntoEmptyReserve) {
+  auto r = mux_router();
+  auto h = std::make_shared<livehd::gcell::Hints>();
+  h->cols = 2;
+  h->rows = 1;
+  h->tile_w = 15180;
+  h->tile_h = 10880;
+  h->site_capacity = {50, 0};
+  h->edge_capacity = {2, 0, 0, 0};
+  h->cells["u0"] = 0;
+  r.hints = h;
+  r.opt.gcell_repair = true;
+  r.opt.prelegal = true;
+  r.cinfo[0].movable = true;
+  const int sites = (r.cinfo[0].w + r.site - 1) / r.site;
+  ASSERT_GT(sites, 1);
+  const auto try_site = [&] {
+    r.hints_bind();
+    return r.global_site(0, 15640, 0, false);
+  };
+  EXPECT_FALSE(try_site());  // old hints
+  h->dr_site_capacity = {50, sites};
+  r.opt.legalize_only = true;
+  EXPECT_FALSE(try_site());
+  r.opt.legalize_only = false;
+  r.opt.macro_halo_x = 460;
+  EXPECT_FALSE(try_site());
+  r.opt.macro_halo_x = 0;
+  h->dr_site_capacity[1] = sites - 1;
+  EXPECT_FALSE(try_site());
+  h->dr_site_capacity[1] = sites;
+  ASSERT_TRUE(try_site());
+  EXPECT_EQ(r.global_sites[1], 0);
+  r.global_pins[1] = sites;
+  EXPECT_FALSE(r.global_site(0, 15640, 0, false));
+  r.global_pins[1] = 0;
+  EXPECT_TRUE(r.global_site(0, 15640, 0, true));
+  EXPECT_EQ(r.global_sites[0], 0);
+  EXPECT_EQ(r.global_sites[1], sites);
+  EXPECT_EQ(r.stat["gcell_reserve_transfers"], 1);
+  EXPECT_EQ(h->site_capacity[1], 0);
+  h->dr_site_capacity.pop_back();
+  EXPECT_THROW(r.hints_bind(), std::invalid_argument);
+  h->dr_site_capacity = {49, sites};
+  EXPECT_THROW(r.hints_bind(), std::invalid_argument);
+}
+
 TEST(RouteCost, GlobalEdgeCostsUseThePhysicalTileOnEachLayer) {
   auto r = mux_router();
   auto hints = std::make_shared<livehd::gcell::Hints>();
@@ -1767,6 +1814,31 @@ std::vector<std::string> n45_macro_lefs() {
     std::ofstream(out) << lef;
   }
   return {out.string()};
+}
+
+TEST(CongestionGcell, SignalRowsOpenOnlyTheHaloAndKeepLiveBlockages) {
+  const std::string comps = "COMPONENTS 2 ;\n- m0 SRAM + FIXED ( 9120 0 ) N ;\n- u0 INV_X1 + PLACED ( 1520 2800 ) FS ;\nEND COMPONENTS\n";
+  auto fp = ph::read_def_text(n45_frame(comps, "NETS 1 ;\n- q ( m0 rd ) ( u0 A ) ;\nEND NETS\n"), "live.def");
+  fp.blockages.push_back({false, {}, {{8360, 0, 8740, 2800}}});
+  const auto closed = [&](bool clock, int x) {
+    Router r;
+    r.fp = fp;
+    r.tech = ph::read_lef(n45_macro_lefs());
+    if (clock) {
+      r.opt.clock_stage = true;
+      r.opt.macro_halo_x = 380;
+      r.opt.macro_halos["m0"] = {1520, 0, 380, 0};
+    }
+    r.site_obstacles();
+    return std::ranges::any_of(r.gap_width, [&](const auto& entry) {
+      const auto& p = r.fp.components[entry.first].place;
+      return p.y == 0 && p.x <= x && x < p.x + entry.second;
+    });
+  };
+  EXPECT_TRUE(closed(true, 7980));
+  EXPECT_FALSE(closed(false, 7980));
+  EXPECT_TRUE(closed(false, 8360));
+  EXPECT_TRUE(closed(false, 9120));
 }
 
 // The run-length spacing as the LEF states it, and the macro pin of a block with a full obstruction is reached: the

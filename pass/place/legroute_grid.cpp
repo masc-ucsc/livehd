@@ -380,15 +380,37 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       throw std::invalid_argument("legroute requires one row site");
     }
   }
-  std::vector<ph::Rect> fixed_logic;
+  std::vector<ph::Rect> fixed_logic, halos, buffer_exclusions;
+  const bool keep_physical = d.opt.keep_edge_capacity && (d.opt.macro_halo_x_dbu || d.opt.macro_halo_y_dbu || !d.opt.macro_halos.empty());
   for (size_t i = 0; i < fp.components.size(); ++i) {
     const auto& c = fp.components[i];
     const auto role = frame_role(tech, c);
     if (role == Frame_role::obstacle || role == Frame_role::fixed_logic) {
       const auto fixed = fixed_footprint(c, *d.macro[i], fp.dbu);
       if (role == Frame_role::obstacle) {
-        for (const auto& piece : obstacle_rects(tech, fixed, d.opt.macro_halo_x_dbu, d.opt.macro_halo_y_dbu)) {
-          reserve_gaps(rows, piece);
+        const bool macro = ph::hard_macro(*d.macro[i]) && ph::placement_mask(fixed, tech) == ph::Placement_mask::none;
+        const auto margin = d.opt.macro_halos.find(c.name.view());
+        const bool oriented = macro && margin != d.opt.macro_halos.end();
+        auto pieces = obstacle_rects(tech, fixed, oriented ? 0 : d.opt.macro_halo_x_dbu, oriented ? 0 : d.opt.macro_halo_y_dbu);
+        if (oriented) {
+          for (auto& piece : pieces) {
+            piece = margin->second.expand(piece);
+          }
+        }
+        if (macro && keep_physical) {
+          for (const auto& piece : obstacle_rects(tech, fixed, 0, 0)) {
+            reserve_gaps(rows, piece);
+          }
+        }
+        for (const auto& piece : pieces) {
+          if (macro && d.opt.buffer_drive.fanout) {
+            buffer_exclusions.push_back(piece);
+          }
+          if (macro && keep_physical) {
+            halos.push_back(piece);
+          } else {
+            reserve_gaps(rows, piece);
+          }
         }
       } else {
         fixed_logic.push_back(padded_rect(tech, fixed, 0));
@@ -453,9 +475,9 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   g.rows = (prow + int(g.rows_per_tile) - 1) / int(g.rows_per_tile);
   // Free sites per tile after fixed bodies and hard blockages. A movable cell's own sites are not subtracted:
   // its area is the load this capacity is compared with.
-  const auto count_sites = [&] {
+  const auto count_sites = [&](const auto& gaps) {
     std::vector<int64_t> sites(g.size(), 0);
-    for (const auto& r : rows) {
+    for (const auto& r : gaps) {
       const auto k = (r.y - g.y0) / g.row_h;
       const auto offset = (r.x - g.x0) / g.site;
       for (auto [lo, hi] : r.free) {
@@ -467,13 +489,60 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     }
     return sites;
   };
+  // Count the physical row union once, before applying the placement halos. Adding a halo's
+  // area back would double count overlapping halos, missing rows, fixed cells and blockages.
+  if (!halos.empty()) {
+    if (fixed_logic.empty()) {
+      g.dr_placeable_sites = count_sites(rows);
+    } else {
+      auto physical_rows = rows;
+      for (const auto& rect : fixed_logic) {
+        reserve_gaps(physical_rows, rect);
+      }
+      g.dr_placeable_sites = count_sites(physical_rows);
+    }
+    for (const auto& rect : halos) {
+      reserve_gaps(rows, rect);
+    }
+  }
   if (!fixed_logic.empty()) {
-    g.logic_sites = count_sites();
+    g.logic_sites = count_sites(rows);
     for (const auto& rect : fixed_logic) {
       reserve_gaps(rows, rect);
     }
   }
-  g.placeable_sites = count_sites();
+  g.placeable_sites = count_sites(rows);
+  if (!buffer_exclusions.empty()) {
+    // Stage sizing follows tree selection. Reserve enough room at each candidate
+    // center for whichever characterized master the tree can choose.
+    int64_t width = 1, height = 1;
+    const auto include = [&](const std::string& name) {
+      if (auto m = tech.macros.find(name); m != tech.macros.end()) {
+        width = std::max<int64_t>(width, std::llround(m->second.width * g.dbu));
+        height = std::max<int64_t>(height, std::llround(m->second.height * g.dbu));
+      }
+    };
+    const auto& drive = d.opt.buffer_drive;
+    include(drive.master);
+    for (const auto& strength : drive.strengths) {
+      include(strength.master);
+    }
+    for (const auto& fork : drive.forks) {
+      include(fork.master);
+    }
+    g.blocked_buffer_centers.assign(g.size(), false);
+    for (const auto& rect : buffer_exclusions) {
+      // Integer centers with origin center - size/2, including odd widths.
+      const ph::Rect b{rect.xl - (width - 1) / 2, rect.yl - (height - 1) / 2, rect.xh + width / 2, rect.yh + height / 2};
+      for (int r = g.row_of(b.yl); r <= g.row_of(b.yh); ++r) {
+        for (int c = g.col_of(b.xl); c <= g.col_of(b.xh); ++c) {
+          if (g.cx(c) >= b.xl && g.cx(c) < b.xh && g.cy(r) >= b.yl && g.cy(r) < b.yh) {
+            g.blocked_buffer_centers[g.tile(c, r)] = true;
+          }
+        }
+      }
+    }
+  }
   const auto pitch_um = [](const ph::Layer& layer, bool horiz) {
     const double preferred = horiz ? layer.pitch_y : layer.pitch_x;
     return preferred > 0 ? preferred : (horiz ? layer.pitch_x : layer.pitch_y);

@@ -6,6 +6,7 @@ wire) and one plan at real capacity on that legal placement decides. A tiny desi
 legal frame passes and the flow routes (route/legal_verdict.json reports both frames); with 5% of the tracks the legal
 frame fails, the gate's verdict is only reported, and the flow stops before pass 0 with error class unroutable."""
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -25,7 +26,7 @@ endmodule
 ''')
 sdc = root / 'dut.sdc'
 sdc.write_text('create_clock -name clk -period 3.6 [get_ports clk]\n')
-base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
+base = ['lhd/lhd', 'synth', str(source), '--top', 'dut',
         '--set', f'synth.liberty={data}/sky130hd.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80',
@@ -105,6 +106,7 @@ for name, share in [('dense_fit', '0.8'), ('dense_cut', '0.05')]:
     plan = json.loads((work / 'synth/place/final/legroute_plan_selection.json').read_text())
     assert plan['verdict']['model'] == 'real'
     assert plan['dense']['net_pops'] == 2000 and plan['dense']['global_rounds'] == 2
+    assert ('--set synth.place.calibrate=true --until global_router' in p.stderr) == (name == 'dense_cut'), p.stderr[-1200:]
     if name == 'dense_fit':
         assert not plan['failure']['failed'] and plan['outcome'] == 'fits', plan['failure']
         assert plan['rounds_run'] == 1 and plan['gate']['resumes'] == 0, plan['gate']
@@ -183,6 +185,28 @@ assert failure and 'global route passes' in first, trace[-1400:]
 assert 'core search: utilization 0.6700 routable' in retry, trace[-1400:]
 assert trial['qor']['place']['route']['complete']
 assert (root / 'dr_feedback/place_search.txt').read_text().split()[1] == '0.6700'
+
+# A failed checkpoint can still produce a DEF or a successful exit code.
+# Warn once at the final verdict, preserving the primary error and its hint.
+hint = '--set synth.place.calibrate=true --until global_router'
+for case in ['gr_fail', 'stopped']:
+    log = (root / (case + '.log')).read_text()
+    assert log.count(hint) == 1, log[-1200:]
+assert hint not in trace and hint not in (root / 'passes.log').read_text()
+floor = search + ['--set', 'synth.place.area_search.start=0.26', '--set', 'synth.place.legroute.real_share=0.05',
+                  '--set', 'synth.place.area_restarts=2']
+run('floor', floor, code=7)
+floor_log = (root / 'floor.log').read_text()
+assert 'utilization 0.2600 not routable' in floor_log and 'utilization 0.2500 not routable' in floor_log, floor_log[-1200:]
+run('calibrated_fail', floor + ['--set', 'synth.place.calibrate=true'], code=7)
+assert hint not in (root / 'calibrated_fail.log').read_text()
+# Pin a single attempt just below the hard bin cap, as in the first trial.
+single = feedback + ['--set', 'synth.place.utilization=0.78', '--set', f'synth.place.density={math.nextafter(0.8, 0.0)}']
+incomplete = run('dr_open', single)
+assert not incomplete['qor']['place']['route']['complete']
+assert (root / 'dr_open.log').read_text().count(hint) == 1
+run('dr_checkpoint', single + ['--until', 'detail_router.route'])
+assert (root / 'dr_checkpoint.log').read_text().count(hint) == 1
 
 # Missing setup on every point is not a routing failure. Restore the least
 # negative measured WNS and keep its target in the restart memo.

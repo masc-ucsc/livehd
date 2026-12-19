@@ -1437,6 +1437,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     hints->rows = g.rows;
     if (options.keep_edge_capacity) {
       hints->site_capacity.assign(g.placeable_sites.begin(), g.placeable_sites.end());
+      if (!g.dr_placeable_sites.empty() && g.dr_placeable_sites != g.placeable_sites) {
+        hints->dr_site_capacity.assign(g.dr_placeable_sites.begin(), g.dr_placeable_sites.end());
+      }
       hints->edge_capacity.resize(2 * g.size());
       for (size_t t = 0; t < g.size(); ++t) {
         if (g.col(t) + 1 < g.cols) {

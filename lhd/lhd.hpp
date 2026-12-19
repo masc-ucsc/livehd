@@ -284,7 +284,8 @@ struct Result {
   std::string status = "pass";  // pass|fail
   std::string run_id;           // content hash (deterministic, never wall clock)
   int         exit_code = 0;
-  bool        macro_frame_fixed = false;  // final GP and routing may move cells but cannot reopen macro placement
+  bool routing_failed = false;             // a completed GR or DR checkpoint can still report failure
+  bool macro_handoff = false;              // generated macro plan handed to this attempt’s final placement
   bool        physical_cache_hit = false;  // restored the complete physical generation
 
   std::vector<std::string> inputs;
@@ -905,9 +906,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "total cell and hard macro area / generated core area, in (0,1). Default 0 searches growable cores with legroute enabled, "
      "from area_search.start between area_search.min and area_search.max, at most area_restarts placements. "
      "Without core search, the implicit estimate is 0.30"},
+    {"place.calibrate", "false", Synth_set_option::Kind::boolean,
+     "learn per-color routing pressure and setup vs area in the workdir. Use --until global_router for a GR probe"},
+    {"place.calibrate.area_um2", "0", Synth_set_option::Kind::file,
+     "soft die area budget in square microns. Within budget, optimize setup even after meeting the clock (0 disables)"},
+    {"place.calibrate.extra", "0", Synth_set_option::Kind::integer,
+     "additional neighboring targets after a successful calibration point, bounded by place.area_restarts"},
     {"place.area_search", "false", Synth_set_option::Kind::boolean, "INTERNAL: core search state, set by the driver: failures go back to the search"},
     {"place.area_search.start", "0.8", Synth_set_option::Kind::file, "core search: the first utilization tried"},
-    {"place.area_search.min", "0.4", Synth_set_option::Kind::file, "core search: the lowest utilization considered"},
+    {"place.area_search.min", "0.25", Synth_set_option::Kind::file, "core search: the lowest utilization considered"},
     {"place.area_search.max", "0.99", Synth_set_option::Kind::file, "core search: the highest utilization considered"},
     {"place.area_search.tolerance", "0.02", Synth_set_option::Kind::file, "core search: stop when the routable and failing utilizations are this close"},
     {"place.area", "fixed", Synth_set_option::Kind::file,

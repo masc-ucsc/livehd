@@ -58,11 +58,12 @@ def search(delay, limit, expected, warm=False, reserve=10, preview=False):
     link = work / "clock_fallback/selected"
     prior = link.resolve()
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", f"synth.clock.fallback.pass_limit={limit}"]
-    cmd.extend(["--set", f"synth.place.iterations={75 if preview else 90}"])
-    # On the joined synthesis region the routed case needs a different
-    # placement from the preview to expose a hold failure on bank 0.
+    cmd.extend(["--set", f"synth.place.iterations={86 if preview else 90}"])
+    # Keep the same grid across every arm of a comparison. The tight
+    # reserve case needs a layout where only full bypass clears 40 ps.
+    grid = 8 if preview else 13 if reserve == 40 else 12
     cmd.extend(["--set", "synth.clock.tree.leaf_pull=1",
-                "--set", f"synth.place.grid.density={8 if preview else 12}"])
+                "--set", f"synth.place.grid.density={grid}"])
     # Repair to a small positive target, then apply the independent
     # 10 or 40 ps reserve when choosing between the routed alternatives.
     cmd.extend(["--set", "synth.dr.hold_target_ps=2"])

@@ -4,6 +4,23 @@ The integrated flow runs with `lhd synth --set synth.place=true --set synth.rout
 Use `lhd route` to replay a particular DEF. Preserve the LEFs, layer range,
 timing inputs and global guides when comparing routing strategies.
 
+## Macro halo reserves
+
+With GCell repair enabled, `gcell.hints` carries the global placement budget
+in `site_capacity`. When placement reserves exclude physical sites, the
+optional `dr_site_capacity` gives the total supply after releasing them.
+Only signal DR uses this second budget. The initial cell charges still come
+from the global plan. A transfer checks both sites and pins. Overlapping
+halos, fixed cells, row gaps and hard blockages never add duplicate sites.
+The guide's routing edge capacities still apply.
+
+In `route/stats.json`, `gcell_reserve_sites` counts additional sites across
+`gcell_reserve_tiles` tiles. `gcell_reserve_transfers` counts moves that
+borrowed the extra capacity, including moves later undone. The final
+`q_gcell_reserve_sites_used` counts site charges above the global budget
+up to the released capacity in each tile. These are tile-level accounting
+figures. Check the DEF for individual cell footprints.
+
 ## Checking a result
 
 Use `--result-json` and inspect `qor.place.route.complete` after a successful

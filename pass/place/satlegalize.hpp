@@ -14,6 +14,7 @@
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/routing_rules.hpp"
 #include "inou/lefdef/tech_profile.hpp"
+#include "macro_halo.hpp"
 #include "prects_networks.hpp"
 #include "rapidjson/document.h"
 
@@ -56,6 +57,7 @@ struct Satlegalize_options {
   std::shared_ptr<const Satlegalize_route_grid> routing;
   // Placement caller supplies the active, rounded physical macro keepout.
   int64_t macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
+  gcell::Macro_halos macro_halos{};
 };
 struct Satlegalize_alignment {
   size_t first = 0, second = 0;

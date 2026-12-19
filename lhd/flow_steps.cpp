@@ -119,6 +119,9 @@ constexpr Prefix_rule kRules[] = {
     {        "synth.place.legroute.rescue_pops",  true,             "global_router",    Option_class::semantic},
     {      "synth.place.legroute.verdict_frame",  true,       "detail_router.route",    Option_class::semantic},
     // the unplaced wire estimate of technology mapping (pass.tmap.size, inside pass.abc) sizes its die with these
+    {                   "synth.place.calibrate",  true,                  "pass.abc",    Option_class::semantic},
+    {          "synth.place.calibrate.area_um2",  true,                  "pass.abc",    Option_class::semantic},
+    {             "synth.place.calibrate.extra",  true,                  "pass.abc",    Option_class::semantic},
     {                 "synth.place.utilization",  true,                  "pass.abc",    Option_class::semantic},
     {           "synth.place.area_search.start",  true,                  "pass.abc",    Option_class::semantic},
     // a windowed macro move applied to the state entering the final clock tree

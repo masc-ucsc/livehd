@@ -13,6 +13,121 @@ Channel_box box(const Ann_place& p) {
   };
 }
 int64_t gap(const Channel_box& a, const Channel_box& b, int axis) { return std::max(a.lo[axis] - b.hi[axis], b.lo[axis] - a.hi[axis]); }
+// Project each signal net onto its two center lines. Index by transverse coordinate
+// so a macro only examines lines in its own band. Count a bypass only when the
+// net spans both opposite faces, charging the nearer of the two parallel sides.
+struct Span {
+  int64_t across, lo, hi;
+};
+using Spans = std::array<std::vector<Span>, 2>;
+Spans signal_spans(const ph::Floorplan& fp) {
+  using Point = std::array<int64_t, 2>;
+  absl::flat_hash_map<std::string_view, Point> cells, pins;
+  cells.reserve(fp.components.size());
+  for (const auto& c : fp.components) {
+    const auto& p = c.place;
+    if (p.status != Status::UNPLACED) {
+      cells.emplace(c.name.view(), Point{p.x + p.width / 2, p.y + p.height / 2});
+    }
+  }
+  for (const auto& t : fp.terminals) {
+    if (t.status != Status::UNPLACED) {
+      pins.emplace(t.name, Point{t.x, t.y});
+    }
+  }
+  Spans spans;
+  for (const auto& net : fp.nets) {
+    if (!ph::unrouted_signal(net)) {
+      continue;
+    }
+    Point lo{INT64_MAX, INT64_MAX}, hi{INT64_MIN, INT64_MIN};
+    for (const auto& c : net.connections) {
+      const bool io = c.instance == "PIN";
+      const auto& endpoints = io ? pins : cells;
+      const auto it = endpoints.find(io ? c.pin.view() : c.instance.view());
+      if (it == endpoints.end()) {
+        continue;
+      }
+      for (int i : {0, 1}) {
+        lo[i] = std::min(lo[i], it->second[i]);
+        hi[i] = std::max(hi[i], it->second[i]);
+      }
+    }
+    for (int i : {0, 1}) {
+      if (hi[i] > lo[i]) {
+        spans[i].push_back({std::midpoint(lo[1 - i], hi[1 - i]), lo[i], hi[i]});
+      }
+    }
+  }
+  for (auto& axis : spans) {
+    std::ranges::sort(axis, {}, &Span::across);
+  }
+  return spans;
+}
+std::array<unsigned, 4> bypass_counts(const Spans& spans, const Channel_box& b) {
+  std::array<unsigned, 4> counts{};
+  for (int i : {0, 1}) {
+    const auto j = 1 - i;
+    const auto mid = std::midpoint(b.lo[j], b.hi[j]);
+    auto it = std::ranges::lower_bound(spans[i], b.lo[j], {}, &Span::across);
+    for (; it != spans[i].end() && it->across < b.hi[j]; ++it) {
+      if (it->lo < b.lo[i] && it->hi > b.hi[i]) {
+        ++counts[j + 2 * (it->across >= mid)];
+      }
+    }
+  }
+  return counts;
+}
+
+gcell::Macro_halo pin_clearance(const ph::Macro& m, ph::Orientation orientation, int64_t dbu, int64_t site, int64_t row_h,
+                                const std::array<unsigned, 4>& bypass, const std::array<double, 2>& tracks, const gcell::Macro_halo& full) {
+  if (m.virtual_proxy) {
+    return full;
+  }
+  const double width = ph::swaps_axes(orientation) ? m.height : m.width;
+  const double height = ph::swaps_axes(orientation) ? m.width : m.height;
+  std::array<unsigned, 4> access{};
+  bool signal = false;
+  for (const auto& [name, pin] : m.pins) {
+    if (pin.use == "POWER" || pin.use == "GROUND") {
+      continue;
+    }
+    if (pin.shapes.empty()) {
+      return full;
+    }
+    signal = true;
+    std::array<bool, 4> sides{};
+    for (const auto& shape : pin.shapes) {
+      const auto r = ph::orient_rect(shape.rect.translated(m.origin_x, m.origin_y), m.width, m.height, orientation);
+      const std::array<double, 4> distance = {r.xl, r.yl, width - r.xh, height - r.yh};
+      // At a corner keep both exits. An interior port keeps its nearest side(s).
+      const double near = *std::min_element(distance.begin(), distance.end()) + double(row_h) / dbu;
+      for (size_t i = 0; i < access.size(); ++i) {
+        sides[i] |= distance[i] <= near;
+      }
+    }
+    for (size_t i = 0; i < sides.size(); ++i) {
+      access[i] += sides[i];
+    }
+  }
+  if (!signal) {
+    return full;
+  }
+  const auto clearance = [&](int edge, double length, int64_t pitch) {
+    // The automatic halo is ten rows. Keep at least three quarters on a quiet side,
+    // up to 85% along edges a hundred rows long where detours cost more.
+    const auto base = .75 + .10 * std::clamp(length * dbu / (100. * row_h), 0., 1.);
+    // Allow two pins per halo width, leaving half a width for the turns at
+    // the corners. Multiple shapes of one port count once per side.
+    const double half = 5. * row_h;
+    const auto pins = access[edge] * half / std::max(1., length * dbu - half);
+    const auto bypass_load = bypass[edge] / std::max(1., tracks[edge % 2]);
+    const auto fraction = base + (1. - base) * std::min(1., pins + bypass_load);
+    return int64_t(std::ceil(10. * row_h * fraction / pitch - 1e-9)) * pitch;
+  };
+  return gcell::Macro_halo{clearance(0, height, site), clearance(1, width, row_h), clearance(2, height, site), clearance(3, width, row_h)};
+}
+
 struct Channel {
   size_t left, right;
   int axis;
@@ -39,13 +154,6 @@ Channel_refinement refine_channels(const ph::Technology& tech, ph::Floorplan& fr
   // to actual sites rather than treating a sub-site gap as usable area.
   const int64_t target[] = {5 * rh, 4 * rh};
   const int64_t origin[] = {frame.rows.front().x, frame.rows.front().y};
-  const auto usable = [&](const Channel_box& a, const Channel_box& b, int axis) {
-    const auto step = pitch[axis];
-    const auto l = a.hi[axis] + clearance[axis] - origin[axis];
-    const auto r = b.lo[axis] - clearance[axis] - origin[axis];
-    return (r / step - (l + step - 1) / step) * step;
-  };
-
   std::vector<size_t> ids;
   std::vector<Channel_box> boxes;
   for (size_t i = 0; i < frame.components.size(); ++i) {
@@ -63,6 +171,48 @@ Channel_refinement refine_channels(const ph::Technology& tech, ph::Floorplan& fr
     ids.push_back(i);
     boxes.push_back(box(c.place));
   }
+  const gcell::Macro_halo full{cx, cy, cx, cy};
+  std::vector<gcell::Macro_halo> margins(ids.size(), full);
+  if (!ids.empty() && !options.cell_halo && options.halo_x == -1 && options.halo_y == -1 && tech.overlap_layers.empty()) {
+    const auto spans = signal_spans(frame);
+    std::array<double, 2> tracks{};
+    for (const auto& name : tech.routing_layers) {
+      const auto& layer = tech.layers.at(name);
+      if (layer.direction == "VERTICAL" && layer.pitch_x > 0) {
+        tracks[0] += halo.first / layer.pitch_x;
+      } else if (layer.direction == "HORIZONTAL" && layer.pitch_y > 0) {
+        tracks[1] += halo.second / layer.pitch_y;
+      }
+    }
+    auto x = cx, y = cy;
+    for (size_t i = 0; i < ids.size(); ++i) {
+      const auto& c = frame.components[ids[i]];
+      const auto counts = bypass_counts(spans, boxes[i]);
+      auto& m = margins[i];
+      m = pin_clearance(tech.macros.at(c.macro), c.place.orientation, frame.dbu, sw, rh, counts, tracks, full);
+      // A previously difficult macro escape may reclaim the rest of the
+      // automatic halo. Explicit clearances and the macro plan stay intact.
+      if (options.calibration && options.calibration->escapes.contains(c.name.str())) {
+        m = full;
+      }
+      result.macro_halos.emplace(c.name.str(), m);
+      result.bypass_nets.emplace(c.name.str(), counts);
+      x = std::min({x, m.left, m.right});
+      y = std::min({y, m.bottom, m.top});
+    }
+    // The native solver charges this symmetric minimum plus the remaining
+    // placement-only exclusions on the fixed frame.
+    result.cell_halo = std::pair{std::min(halo.first, double(x) / frame.dbu), std::min(halo.second, double(y) / frame.dbu)};
+  }
+  const auto usable = [&](const Channel& ch) {
+    const auto axis = ch.axis;
+    const auto step = pitch[axis];
+    const auto& left = margins[ch.left];
+    const auto& right = margins[ch.right];
+    const auto l = boxes[ch.left].hi[axis] + (axis ? left.top : left.right) - origin[axis];
+    const auto r = boxes[ch.right].lo[axis] - (axis ? right.bottom : right.left) - origin[axis];
+    return (r / step - (l + step - 1) / step) * step;
+  };
   if (ids.size() < 2) {
     return result;
   }
@@ -135,7 +285,7 @@ Channel_refinement refine_channels(const ph::Technology& tech, ph::Floorplan& fr
       double cost = 0;
       for (auto k : neighbors[i]) {
         const auto& c = channels[k];
-        const auto width = usable(boxes[c.left], boxes[c.right], c.axis);
+        const auto width = usable(c);
         cost += (1 + c.pressure) * std::max<int64_t>(0, target[c.axis] - width);
       }
       return cost;
@@ -144,7 +294,7 @@ Channel_refinement refine_channels(const ph::Technology& tech, ph::Floorplan& fr
       const auto& c = frame.components[ids[i]];
       if (c.place.status != Status::PLACED || !std::ranges::any_of(neighbors[i], [&](size_t k) {
             const auto& ch = channels[k];
-            return ch.pressure > 0 && usable(boxes[ch.left], boxes[ch.right], ch.axis) < target[ch.axis];
+            return ch.pressure > 0 && usable(ch) < target[ch.axis];
           })) {
         continue;
       }
@@ -208,18 +358,19 @@ Channel_refinement refine_channels(const ph::Technology& tech, ph::Floorplan& fr
           p.x = original[i].lo[0];
           p.y = original[i].lo[1];
         }
-        result = {};
+        result.moved = 0;
+        result.displacement_dbu = 0;
         boxes = original;
       }
     }
   }
-  if (!options.cell_halo) {
+  if (!options.cell_halo && result.macro_halos.empty()) {
     // Only the final cell exclusion can shrink. Keep at least three
     // quarters of the original halo, rounded up to a site or row.
     int64_t adjusted[] = {pad[0], pad[1]};
     for (const auto& c : channels) {
       const auto a = c.axis;
-      const auto missing = target[a] - usable(boxes[c.left], boxes[c.right], a);
+      const auto missing = target[a] - usable(c);
       if (missing > 0) {
         const auto step = pitch[a];
         const auto shrink = std::min(pad[a] / 4 / step, (missing + 2 * step - 1) / (2 * step));

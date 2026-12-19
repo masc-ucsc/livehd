@@ -346,10 +346,7 @@ ph::Rect obstacle_bounds(const ph::Technology& tech, const ph::Component& cell, 
   auto box = bounds(cell.place);
   const auto macro = tech.macros.find(cell.macro);
   if (mask == ph::Placement_mask::none && (macro == tech.macros.end() || !macro->second.klass.starts_with("CORE"))) {
-    box.xl -= options.macro_halo_x_dbu;
-    box.xh += options.macro_halo_x_dbu;
-    box.yl -= options.macro_halo_y_dbu;
-    box.yh += options.macro_halo_y_dbu;
+    return gcell::margin_for(options.macro_halos, cell.name.view(), options.macro_halo_x_dbu, options.macro_halo_y_dbu).expand(box);
   }
   return box;
 }

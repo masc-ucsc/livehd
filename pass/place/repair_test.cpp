@@ -416,6 +416,59 @@ void Buffer_repair::fork_trial(bool mixed, unsigned left_loads, bool accessible)
   EXPECT_EQ(outputs, (std::set<std::string>{"X", "Z"}));
 }
 
+TEST(ChannelRefinement, AutomaticHaloUsesOrientedSignalPinsAndLocalBypassDemand) {
+  Legroute_test_frame f(600, 100);
+  auto& ram = f.tech.macros["ram"];
+  ram.width = 4;
+  ram.height = 2;
+  ram.klass = "BLOCK";
+  ram.pins["A"] = {"INPUT", "SIGNAL", {{"M3", {0., .9, .1, 1.1}}}};
+  ram.pins["VDD"] = {"INOUT", "POWER", {{"M3", {0., 0., 4., 2.}}}};
+  const auto a = f.cell("ram", 3000, 4000);
+  const auto b = f.cell("ram", 14000, 4000);
+  const auto c = f.cell("ram", 3000, 15000);
+  auto& rotated = f.fp.components[c].place;
+  rotated.orientation = ph::Orientation::E;
+  std::swap(rotated.width, rotated.height);
+  for (int i = 0; i < 80; ++i) {
+    // The ends straddle only the first memory and pass nearer its bottom face.
+    f.net({
+        {f.cell("inv",  100, 4250), "Y"},
+        {f.cell("inv", 9000, 4250), "A"}
+    });
+  }
+  f.net(
+      {
+          {f.cell("inv",  100, 5500), "Y"},
+          {f.cell("inv", 9000, 5500), "A"}
+  },
+      1, "POWER");
+  const auto initial = f.fp.components;
+  Options opt;
+  const auto trial = refine_channels(f.tech, f.fp, opt, false);
+  ASSERT_EQ(trial.macro_halos.size(), 3u);
+  const auto& busy = trial.macro_halos.at(initial[a].name.str());
+  const auto& quiet = trial.macro_halos.at(initial[b].name.str());
+  const auto& turn = trial.macro_halos.at(initial[c].name.str());
+  EXPECT_EQ(busy.left, 2500);
+  EXPECT_EQ(quiet.left, 2500);
+  EXPECT_LT(quiet.right, quiet.left);
+  EXPECT_GE(quiet.right, 1875);
+  EXPECT_EQ(busy.top, quiet.top);
+  EXPECT_GT(busy.bottom, quiet.bottom);
+  EXPECT_LE(busy.bottom, 2500);
+  EXPECT_EQ(turn.top, 2500);
+  EXPECT_LT(turn.left, turn.top);
+  EXPECT_LT(turn.bottom, turn.top);
+  EXPECT_EQ(trial.bypass_nets.at(initial[a].name.str()), (std::array<unsigned, 4>{0, 80, 0, 0}));
+  EXPECT_EQ(f.fp.components, initial);
+  opt.cell_halo = std::pair{.5, 1.};
+  EXPECT_TRUE(refine_channels(f.tech, f.fp, opt, false).macro_halos.empty());
+  opt.cell_halo.reset();
+  opt.halo_x = opt.halo_y = 2.5;
+  EXPECT_TRUE(refine_channels(f.tech, f.fp, opt, false).macro_halos.empty());
+}
+
 TEST(ChannelRefinement, KeepsUserPosesAndAdaptsOnlyInheritedCellClearance) {
   Legroute_test_frame f(240, 40);
   auto& ram = f.tech.macros["ram"];

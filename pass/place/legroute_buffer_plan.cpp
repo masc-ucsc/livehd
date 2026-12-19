@@ -256,7 +256,7 @@ struct Fork_room {
   }
   bool has_pins(int tile) const {
     const auto used = pins.find(tile);
-    return g.placeable_sites[tile] > 0 && (used == pins.end() ? 0 : used->second) + 2 <= room.free_pins[tile];
+    return g.buffer_site(tile) && g.placeable_sites[tile] > 0 && (used == pins.end() ? 0 : used->second) + 2 <= room.free_pins[tile];
   }
   bool reserve(int tile, double area) {
     if (!has_pins(tile) || area > area_left(tile) + 1e-9) {
@@ -363,6 +363,9 @@ std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<co
   Buffer_fit out;
   std::optional<Fork_room> forks;
   std::function<bool(int)> reserve;
+  if (!regroup && !g.blocked_buffer_centers.empty()) {
+    reserve = [&](int t) { return g.buffer_site(t); };
+  }
   if (regroup) {
     forks.emplace(g, room, double(g.dbu) * g.dbu / (double(g.site) * g.row_h));
     reserve = [&](int t) { return forks->stages < remaining && (forks->stages + 1) * base_area <= area_budget + 1e-9 && forks->reserve(t, base_area); };
@@ -531,6 +534,7 @@ std::optional<Buffer_fit> fit(const Grid& g, const Global_net& net, std::span<co
   const double unit = g.tile_w * double(g.tile_h) / (g.site * double(g.row_h));
   const double buffer_sites = base_area * g.dbu * g.dbu / (double(g.site) * g.row_h);
   for (auto [t, sites] : out.sites) {
+    out.capacity_fit &= g.buffer_site(t);
     if (!room.window_sites.empty()) {
       out.capacity_fit &= g.placeable_sites.at(t) > 0 && out.pins[t] <= room.free_pins[t];
       for (int r = std::max(0, g.row(t) - 2); r <= std::min(g.rows - 1, g.row(t) + 2); ++r) {
@@ -621,7 +625,7 @@ std::optional<gcell::Timed_tree> timed_tree(const Grid& g, const Global_net& net
     strengths.push_back({s.input_ff, s.intrinsic_ps, s.resistance_ohm, s.max_cap_ff, s.fanout});
   }
   // Without the verdict's density windows a tree is not held to the placement's room (see fit()).
-  const auto site = [&](int t) { return room.window_sites.empty() || (g.placeable_sites[t] > 0 && room.free_pins[t] >= 2); };
+  const auto site = [&](int t) { return g.buffer_site(t) && (room.window_sites.empty() || (g.placeable_sites[t] > 0 && room.free_pins[t] >= 2)); };
   return gcell::timed_buffer_tree(edges, net.pin_tile, sinks, strengths, source_ohm, drive.fanout, stub(0), {drive.wire_ohm_dbu, drive.wire_cap_ff_dbu}, g.cols,
                                   g.tile_w, g.tile_h, drive.timed_buffer_cost_ps, site);
 }

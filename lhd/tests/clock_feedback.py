@@ -98,7 +98,7 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U16, rst:Reset, vali
 }
 """)
 # Use a grid where the feedback arm improves on both keep and parent.
-winner, arms, forecast = search(False, density=7)
+winner, arms, forecast = search(False, density=9)
 assert winner == "feedback" and arms[winner]["setup_ps"] > arms["keep"]["setup_ps"]
 assert len(forecast["sinks"]) == 17 and len(forecast["copies"]) == 1
 donor = next(iter(forecast["copies"].values()))

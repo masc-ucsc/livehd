@@ -565,14 +565,16 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   auto cell_options = final_input(macro, macro_options.output_dir, fixed_macros);
   if (channels.cell_halo) {
     cell_options.cell_halo = channels.cell_halo;
+    cell_options.legroute_options.macro_halos = channels.macro_halos;
     cell_options = final_cell_options(cell_options);
   }
   if (fixed_macros && options.on_macro_handoff) {
-    options.on_macro_handoff();
+    options.on_macro_handoff(cell_options);
   }
   flow_trace::stage("final_plan");
   auto result = place_single((macro.fp_resized_cells || macro.fp_repair_edits) ? *macro.graph : source, library, cell_options, release_source);
   result.channel_halo = channels.cell_halo;
+  result.macro_halos = channels.macro_halos;
   result.fp_resized_cells = macro.fp_resized_cells;
   result.fp_repair_edits = macro.fp_repair_edits;
   {
@@ -637,6 +639,31 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   if (options.channel_refine) {
     text.pop_back();
     text += std::format(R"(,"channel_moves":{},"channel_displacement_dbu":{}}})", channels.moved, channels.displacement_dbu);
+    if (!channels.macro_halos.empty()) {
+      rapidjson::StringBuffer buffer;
+      rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
+      w.StartObject();
+      for (const auto& [name, h] : channels.macro_halos) {
+        w.Key(name.c_str());
+        w.StartObject();
+        w.Key("halo_dbu");
+        w.StartArray();
+        for (auto side : {h.left, h.bottom, h.right, h.top}) {
+          w.Int64(side);
+        }
+        w.EndArray();
+        w.Key("bypass_nets");
+        w.StartArray();
+        for (auto n : channels.bypass_nets.at(name)) {
+          w.Uint(n);
+        }
+        w.EndArray();
+        w.EndObject();
+      }
+      w.EndObject();
+      text.pop_back();
+      text += std::format(R"(,"macro_halos":{}}})", buffer.GetString());
+    }
   }
   if (cell_options.cell_halo) {
     text.pop_back();

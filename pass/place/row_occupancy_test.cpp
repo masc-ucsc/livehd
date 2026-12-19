@@ -187,6 +187,26 @@ TEST(RowOccupancy, FrameRolesAndReservedRectangles) {
   EXPECT_THROW(padded_rect(tech, fixed, 1), std::invalid_argument);
 }
 
+TEST(RowOccupancy, TerminalRowsRespectEachSideOfAMacroReserve) {
+  const auto tech = technology();
+  ph::Floorplan fp;
+  fp.dbu = 100;
+  fp.die = {0, 0, 1000, 500};
+  for (int y = 0; y < 5; ++y) {
+    fp.rows.push_back({"r" + std::to_string(y), "site", 0, y * 100, 10, 100, ph::Orientation::N});
+  }
+  fp.components = {component("m", "BLOCK", ph::Status::FIXED)};
+  Occupancy_controls controls;
+  controls.bins_x = controls.bins_y = 1;
+  controls.macro_halos["m"] = {100, 0, 200, 100};
+  const auto occupancy = row_occupancy(tech, fp, controls, "owner", false);
+  ASSERT_EQ(occupancy.rows.size(), 5);
+  EXPECT_EQ(text(occupancy.rows[0].free), "0-10");
+  EXPECT_EQ(text(occupancy.rows[1].free), "0-2 7-10");
+  EXPECT_EQ(text(occupancy.rows[3].free), "0-2 7-10");
+  EXPECT_EQ(text(occupancy.rows[4].free), "0-10");
+}
+
 TEST(RowOccupancy, ObstaclesTakeCapacityWhileFixedLogicAndBlockagesTakeSites) {
   const auto tech = technology();
   ph::Floorplan fp;

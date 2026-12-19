@@ -57,6 +57,7 @@
 #include <map>
 #include <mutex>
 #include <new>
+#include <numeric>
 #include <optional>
 #include <regex>
 #include <set>
@@ -1407,6 +1408,9 @@ livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const s
 livehd::routing::Settings synth_route_settings(const Options& opts, std::vector<std::string> args, const livehd::placement::Options& placement) {
   args.insert(args.end(), {"--trunk-min-rows", synth_set(opts, "dr.trunk_min_rows", "32")});
   auto settings = livehd::routing::parse_settings(args);
+  if (settings.clock_stage) {
+    settings.macro_halos = placement.legroute_options.macro_halos;
+  }
   settings.abacus = truthy(synth_set(opts, "dr.abacus", "false"));
   settings.clock_trunk_spacing = truthy(synth_set(opts, "clock.route_trunk_spacing", "false"));
   settings.clock_trunk_discount = placement_number(opts, "clock.route_trunk_discount", "0");
@@ -3495,10 +3499,45 @@ struct Adder_trials {
   }
 };
 
+std::string synth_fingerprint(const Options& opts, const Result& res, bool physical_history);
+
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
                         unsigned legroute_area_restarts_used, livehd::timing::fast::Clock_plan* forecast = nullptr,
-                        std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan = {});
+                        std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan = {},
+                        const std::shared_ptr<livehd::placement::Calibration>& area_feedback = {});
 }  // namespace
+
+// A cached checkpoint carries the same verdict as the original run.
+// The delivered detailed route takes precedence over the GR estimate.
+static bool routing_failed(const rapidjson::Value& place, bool require_dr = false) {
+  if (!place.IsObject()) {
+    return require_dr;
+  }
+  if (place.HasMember("route") && place["route"].IsObject()) {
+    const auto& route = place["route"];
+    for (const auto* key : {"unrouted", "findings"}) {
+      if (route.HasMember(key) && route[key].IsNumber() && route[key].GetDouble() != 0) {
+        return true;
+      }
+    }
+    if (route.HasMember("complete") && route["complete"].IsBool()) {
+      return !route["complete"].GetBool();
+    }
+  }
+  if (require_dr) {
+    return true;  // A GR-only result cannot certify detailed routing.
+  }
+  if (place.HasMember("global_route") && place["global_route"].IsObject() && place["global_route"].HasMember("verdict")) {
+    return place["global_route"]["verdict"] == "failed";
+  }
+  // With timing disabled there is no global_route summary. The placement
+  // gate still records the real-capacity verdict, even on a zero exit.
+  if (place.HasMember("legroute") && place["legroute"].IsObject() && place["legroute"].HasMember("failure")) {
+    const auto& verdict = place["legroute"]["failure"];
+    return verdict.IsObject() && verdict.HasMember("failed") && verdict["failed"].IsTrue();
+  }
+  return false;
+}
 
 // Rank completed trials at the latest available routing stage. Once setup
 // is met, prefer smaller measured area. Without timing use area alone.
@@ -3513,21 +3552,14 @@ struct Placement_trial {
     return std::tuple{score, -area, point};
   }
 
-  Placement_trial(double p, const Result& result) : point(p) {
+  Placement_trial(double p, const Result& result, bool require_dr = false) : point(p), complete(!require_dr) {
     rapidjson::Document qor;
     qor.Parse(result.qor_json.c_str());
     if (!qor.IsObject() || !qor.HasMember("place") || !qor["place"].IsObject()) {
       return;
     }
     const auto& place = qor["place"];
-    // A completed command can still have unrouted nets or verification findings.
-    // GR-only checkpoints have no detailed-route verdict.
-    if (place.HasMember("route") && place["route"].IsObject()) {
-      const auto& route = place["route"];
-      if (route.HasMember("complete") && route["complete"].IsBool()) {
-        complete = route["complete"].GetBool();
-      }
-    }
+    complete = !routing_failed(place, require_dr);
     if (place.HasMember("die_area_um2") && place["die_area_um2"].IsNumber()) {
       area = place["die_area_um2"].GetDouble();
     }
@@ -3540,6 +3572,24 @@ struct Placement_trial {
   }
 };
 
+// Only diagnose a terminal failure. A failed search point can be followed
+// by a clean route, and a GR verdict can be superseded by a legal-frame DR.
+static void suggest_calibration(const Options& opts) {
+  if (!truthy(synth_set(opts, "place.calibrate", "false"))) {
+    livehd::diag::warn("lhd.synth", "placement-calibration", "unsupported")
+        .msg("Placement or routing failed. A calibration run may help choose density and pin spacing.")
+        .hint(
+            "Rerun lhd synth with the same inputs and --workdir W --set synth.place=true "
+            "--set synth.place.calibrate=true --until global_router, then repeat in the same workdir without --until global_router.")
+        .emit();
+  }
+}
+
+[[noreturn]] static void fail_physical(const Options& opts, Lhd_error error) {
+  suggest_calibration(opts);
+  throw error;
+}
+
 // legroute can ask for a larger core (its plan rounds leave routing overflow, or the cells do not legalize, on a
 // generated core): the whole command runs again at another utilization (synthesis reuses its ABC cache).
 // With a utilization given, each restart lowers it as legroute asks, at most area_restarts times.
@@ -3551,14 +3601,14 @@ static void synth_command_flow(Options& opts, Result& res) {
   const double base_cells = std::stod(synth_set(opts, "place.region.max_cells", "10000"));  // the mesh as asked
   const unsigned limit = unsigned(std::max(0.0, std::stod(synth_set(opts, "place.area_restarts", "12"))));
   // A step restart restores the selected frame and must never run a new bisection.
-  const auto* active_steps = lhd::steps::current();
+  auto* active_steps = lhd::steps::current();
   const bool search = truthy(synth_set(opts, "place", "false")) && placement_utilization(opts) <= 0 && !(active_steps && active_steps->restarting());
   // Monotonic area/mesh retries continue the same physical optimizer. The
   // bisection search may shrink the core and intentionally keeps independent solves.
   const auto placement_session
       = !search && truthy(synth_set(opts, "place.legroute", "true")) ? std::make_shared<livehd::placement::Placement_session>() : nullptr;
   bool placement_area_resume = false;
-  double lo = search ? std::stod(synth_set(opts, "place.area_search.min", "0.4")) : 0;
+  double lo = search ? std::stod(synth_set(opts, "place.area_search.min", "0.25")) : 0;
   double hi = search ? std::clamp(std::stod(synth_set(opts, "place.area_search.max", "0.99")), lo, .99) : 1;
   double cur = search ? std::clamp(std::stod(synth_set(opts, "place.area_search.start", "0.8")), lo, hi) : 0;
   const bool dense = search && dense_feedback(opts);
@@ -3595,8 +3645,52 @@ static void synth_command_flow(Options& opts, Result& res) {
   // a tenth, unless a start is given; an incremental run on the same workdir then confirms the core in two or
   // three placements instead of six
   const auto memo = fs::path(opts.workdir) / "place_search.txt";
+  using Calibration = livehd::placement::Calibration;
+  std::shared_ptr<Calibration> calibration;
+  const auto profile = fs::path(opts.workdir) / "place_calibration.json";
+  std::string identity;
+  const bool gr_probe = active_steps && active_steps->plan().until == "global_router";
+  const bool detailed = truthy(synth_set(opts, "route", "false")) && !gr_probe;
+  const double lower = lo, upper = hi;
+  unsigned extra = 0;
+  if (truthy(synth_set(opts, "place.calibrate", "false")) && !(active_steps && active_steps->restarting())) {
+    if (!truthy(synth_set(opts, "place", "false")) || opts.workdir.empty() || opts.workdir_scratch) {
+      throw Lhd_error{"usage", "placement calibration needs synth.place=true and a named --workdir", ""};
+    }
+    const double budget = placement_number(opts, "place.calibrate.extra", "0");
+    if (budget < 0 || budget > 32 || budget != std::trunc(budget)) {
+      throw Lhd_error{"usage", "synth.place.calibrate.extra must be an integer from 0 to 32", ""};
+    }
+    extra = static_cast<unsigned>(budget);
+    calibration = std::make_shared<Calibration>();
+    calibration->area_limit = placement_number(opts, "place.calibrate.area_um2", "0");
+    if (calibration->area_limit < 0) {
+      throw Lhd_error{"usage", "synth.place.calibrate.area_um2 must be nonnegative", ""};
+    }
+    Options base = opts;
+    std::erase_if(base.sets, [](const auto& kv) { return kv.first == "synth.place.calibrate.extra"; });
+    identity = synth_fingerprint(base, res, true);
+    if (opts.incremental && !identity.empty()) {
+      calibration->load(profile, identity);
+      if (search) {
+        cur = calibration->seed(lo, hi, detailed).value_or(cur);
+      }
+    }
+    if (!search) {
+      cur = placement_utilization(opts);
+    }
+  }
+  // Ordinary macro searches share pressure only within this invocation.
+  // A named calibration additionally persists observations across runs.
+  auto area_feedback = calibration;
+  if (search && !area_feedback) {
+    area_feedback = std::make_shared<Calibration>();
+  }
+  if (search) {
+    area_feedback->initial_utilization = utilization_cap;
+  }
   bool remembered = false;
-  if (search && !opts.workdir.empty() && fs::exists(memo)
+  if (!calibration && search && !opts.workdir.empty() && fs::exists(memo)
       && std::ranges::none_of(opts.sets, [](const auto& kv) { return kv.first == "synth.place.area_search.start"; })) {
     std::ifstream in(memo);
     std::string key;
@@ -3620,7 +3714,7 @@ static void synth_command_flow(Options& opts, Result& res) {
   std::optional<Placement_trial> winner;
   const auto start_index = opts.sets.size();
   if (search) {
-    if (dense || seeded) {
+    if (dense || seeded || calibration) {
       // Update trial keys in place so a warm run has the same cache and step identities.
       opts.sets.emplace_back("synth.place.area_search.start", std::format("{:.17g}", seeded ? utilization_cap : cur));
       if (seeded) {
@@ -3663,7 +3757,7 @@ static void synth_command_flow(Options& opts, Result& res) {
     res.phase_ms.insert(res.phase_ms.end(), carried_phases.begin(), carried_phases.end());
     const double density = density_at(point);
     const double scale = variant == 1 ? 1.25 : variant == 2 ? .8 : 1.0;
-    if ((dense || seeded) && !variant) {
+    if ((dense || seeded || calibration) && !variant) {
       // The physical cache key must describe this point, independent of
       // how many failed points preceded it. A warm search starts here.
       // Match the four decimal places persisted in place_search.txt.
@@ -3686,9 +3780,32 @@ static void synth_command_flow(Options& opts, Result& res) {
   // routing growths already taken: each restart rebuilds the placement options, so the count of core growths the
   // plan's leftover overflow asked for (capped by synth.place.legroute.area_restarts) is carried here
   unsigned legroute_area_restarts_used = 0;
+  const auto point = [&](const Placement_trial& trial) { return Calibration::Point{trial.point, detailed, trial.complete, trial.area, trial.slack}; };
+  const bool automatic_pins = calibration && search && synth_set(opts, "place.fp.pin_adjust", "").empty()
+                              && synth_set(opts, "place.macro.pin_adjust", "").empty() && synth_set(opts, "place.floorplan", "").empty();
+  const auto record = [&](const std::optional<Placement_trial>& trial) {
+    if (area_feedback && !winner && (!trial || !trial->complete) && area_feedback->measured) {
+      // Freeze the advice after the first success so the winner can be restored.
+      area_feedback->prior = area_feedback->observed;
+      area_feedback->escapes = area_feedback->stressed;
+    }
+    if (!calibration) {
+      return;
+    }
+    calibration->history.push_back(trial ? point(*trial) : Calibration::Point{cur, detailed, false, 0, {}});
+    calibration->history.back().tight = calibration->tight();
+    if (automatic_pins && !winner && trial && !trial->complete && calibration->port_limited()) {
+      calibration->planned_pins = true;
+    }
+    calibration->save(profile, identity);
+    res.outputs.push_back(profile.string());
+  };
   const auto run_attempt = [&](unsigned growths) {
+    if (area_feedback) {
+      area_feedback->begin();
+    }
     if (!truthy(synth_set(opts, "backsynth.clock_feedback", "false"))) {
-      synth_command_once(opts, res, placement_session, placement_area_resume, growths);
+      synth_command_once(opts, res, placement_session, placement_area_resume, growths, nullptr, {}, area_feedback);
       return;
     }
     if (opts.workdir.empty() || lhd::steps::current()) {
@@ -3715,7 +3832,7 @@ static void synth_command_flow(Options& opts, Result& res) {
         throw Lhd_error{"unsupported", "PCRS could not produce a clock prediction before routing", ""};
       }
     }
-    synth_command_once(opts, res, nullptr, false, growths, nullptr, std::move(plan));
+    synth_command_once(opts, res, nullptr, false, growths, nullptr, std::move(plan), area_feedback);
     // The pilot is a second BSYN search, even when the final placement
     // hits its cache. Keep its counters separate from the selected map.
     if (!pilot_bsyn.empty() && !res.qor_json.empty()) {
@@ -3727,10 +3844,27 @@ static void synth_command_flow(Options& opts, Result& res) {
     std::optional<Placement_trial> attempt;
     try {
       run_attempt(legroute_area_restarts_used);
-      if (!search) {
+      if (!search && !calibration) {
         return;
       }
-      attempt.emplace(cur, res);
+      attempt.emplace(cur, res, calibration && detailed);
+      const bool used_plan = calibration && calibration->planned_pins;
+      record(attempt);
+      // Retain the same frame target once when DR blamed boundary access.
+      // This consumes a normal retry. A later failure resumes area search.
+      if (automatic_pins && !used_plan && calibration->planned_pins && restarts + 1 < limit) {
+        if (active_steps) {
+          active_steps->set_attempt(restarts + 1);
+        }
+        set_point(cur, 0, "calibration retry with planned pins");
+        continue;
+      }
+      if (!search) {
+        if (gr_probe) {
+          active_steps->stop_after("global_router");
+        }
+        return;
+      }
       if (!attempt->complete) {
         hi = std::min(hi, cur);
       }
@@ -3742,10 +3876,11 @@ static void synth_command_flow(Options& opts, Result& res) {
         }
         steps->set_attempt(restarts + 1);
       }
+      record(std::nullopt);
       if (!search) {  // the utilization legroute asks for
         if (restarts >= limit) {
-          throw Lhd_error{"unsupported", std::format("not routable: legroute asked for a larger core after {} restarts", restarts),
-                          "lower synth.place.utilization, raise synth.place.area_restarts or relax the timing target"};
+          fail_physical(opts, {"unsupported", std::format("not routable: legroute asked for a larger core after {} restarts", restarts),
+                               "lower synth.place.utilization, raise synth.place.area_restarts or relax the timing target"});
         }
         if (placement_session) {
           std::fprintf(stderr,
@@ -3760,13 +3895,11 @@ static void synth_command_flow(Options& opts, Result& res) {
         if (restart.routing) {
           ++legroute_area_restarts_used;
         }
-        set_point(restart.utilization, restart.mesh_variant, "restarting for routability");
+        cur = restart.utilization;
+        set_point(cur, restart.mesh_variant, "restarting for routability");
         continue;
       }
-      if (res.macro_frame_fixed) {
-        throw Lhd_error{"unsupported", "not routable with the fixed macro plan", "retry with a lower synth.place.density or a larger core"};
-      }
-      if (restart.mesh_variant > 0) {  // the same point with another region mesh
+      if (restart.mesh_variant > 0 && restarts + 1 < limit) {  // the same point with another region mesh
         set_point(cur, restart.mesh_variant, "the same point with another region mesh");
         continue;
       }
@@ -3780,27 +3913,44 @@ static void synth_command_flow(Options& opts, Result& res) {
       if (trial.slack) {
         wns = std::format("{:.2f}", *trial.slack);
       }
-      if (!winner || trial.rank() > winner->rank()) {
+      if (!winner || (calibration ? calibration->prefer(point(trial), point(*winner)) : trial.rank() > winner->rank())) {
         winner = trial;
       }
     }
     std::fprintf(stderr, "lhd synth: core search: %s %.4f %s; WNS %s ps, routable up to %.4f, upper bound %.4f\n", variable, cur,
                  ok ? "routable" : "not routable", wns.c_str(), winner ? lo : 0., hi);
-    // Do not repeat macro planning after its snapped handoff. The cell placer and GR can still
-    // redistribute demand within that frame. A cache hit also confirms the remembered winner.
-    if (res.macro_frame_fixed || (ok && dense && !restarts && remembered && res.physical_cache_hit) || restarts + 1 >= limit || hi - lo <= tolerance) {
+    // A macro handoff fixes poses for one trial, not the next generated
+    // frame. Give a failed warm start the entire allowed range again.
+    if (!winner && !ok && remembered) {
+      lo = lower;
+      remembered = false;
+    }
+    // Try the lower bound itself before declaring the range infeasible.
+    // A midpoint-only search can stop just above a routable minimum.
+    std::optional<double> probe;
+    if (calibration && winner && extra && restarts + 1 < limit) {
+      probe = calibration->neighbor(winner->point, lower, upper, tolerance, detailed);
+      --extra;
+    }
+    const bool stop = !winner       ? hi <= lo + 1e-6
+                      : calibration ? !probe
+                                    : res.macro_handoff || (ok && dense && !restarts && remembered && res.physical_cache_hit) || hi - lo <= tolerance;
+    if (stop || restarts + 1 >= limit) {
       if (!winner) {
-        throw Lhd_error{"unsupported", std::format("not routable: no {} between {:.3f} and {:.3f} routes within {} placements", variable, lo, hi, limit),
-                        "lower synth.place.area_search.min, raise synth.place.area_restarts or relax the timing target"};
+        fail_physical(opts, {"unsupported", std::format("not routable: no {} between {:.3f} and {:.3f} routes within {} placements", variable, lo, hi, limit),
+                             "lower synth.place.area_search.min, raise synth.place.area_restarts or relax the timing target"});
       }
       if (!ok || cur != winner->point) {
         if (auto* steps = lhd::steps::current(); attempt && steps) {
           steps->set_attempt(restarts + 1);
         }
-        set_point(winner->point, 0, "core search: restore best routed point");
+        cur = winner->point;
+        set_point(cur, 0, "core search: restore best routed point");
         run_attempt(0);
-        if (!Placement_trial(winner->point, res).complete) {
-          throw Lhd_error{"unroutable", "the restored placement failed detailed routing", "inspect the final routing findings"};
+        const Placement_trial restored(cur, res, calibration && detailed);
+        record(restored);
+        if (!restored.complete) {
+          fail_physical(opts, {"unroutable", "the restored placement failed detailed routing", "inspect the final routing findings"});
         }
       }
       if (!opts.workdir.empty()) {
@@ -3811,7 +3961,7 @@ static void synth_command_flow(Options& opts, Result& res) {
           out << "seed " << std::format("{:.17g}", given) << '\n';
         }
       }
-      if (auto* steps = lhd::steps::current(); dense && steps && steps->plan().until == "global_router") {
+      if (auto* steps = lhd::steps::current(); (dense || calibration) && steps && steps->plan().until == "global_router") {
         steps->stop_after("global_router");
       }
       return;
@@ -3819,8 +3969,13 @@ static void synth_command_flow(Options& opts, Result& res) {
     if (auto* steps = lhd::steps::current(); attempt && steps) {
       steps->set_attempt(restarts + 1);
     }
-    cur = std::clamp((lo + hi) / 2, lo, hi);
-    set_point(cur, 0, ok ? "core search: denser" : "core search: sparser");
+    const bool replan = res.macro_handoff && !winner;
+    cur = probe.value_or(!winner && hi - lo <= tolerance ? lo : std::midpoint(lo, hi));
+    if (replan) {
+      area_feedback->replanning = true;
+      std::fprintf(stderr, "lhd synth: replanning generated macros at %s %.4f with %zu measured colors\n", variable, cur, area_feedback->prior.size());
+    }
+    set_point(cur, 0, probe ? "calibration neighbor" : ok ? "core search: denser" : "core search: sparser");
   }
 }
 
@@ -4868,8 +5023,9 @@ void synth_command(Options& opts, Result& res) {
     }
     return key;
   };
-  if (!truthy(synth_set(opts, "place.virtual_buffers.history", "false")) && synth_set(opts, "place.chunk.run", "flow") == "flow" && !step_plan && opts.replayed
-      && !fingerprint.empty() && opts.incremental && opts.emits.empty() && opts.emit_dirs.empty()) {
+  if (!truthy(synth_set(opts, "place.calibrate", "false")) && !truthy(synth_set(opts, "place.virtual_buffers.history", "false"))
+      && synth_set(opts, "place.chunk.run", "flow") == "flow" && !step_plan && opts.replayed && !fingerprint.empty() && opts.incremental && opts.emits.empty()
+      && opts.emit_dirs.empty()) {
     std::error_code ec;
     if (const auto entry = manifest_get(root, "synth");
         entry && fs::exists(root + "/qor.json", ec) && fs::exists(root + "/net", ec) && fs::is_regular_file(lint_path, ec)
@@ -4896,6 +5052,9 @@ void synth_command(Options& opts, Result& res) {
         if (audit) {
           res.outputs.push_back(audit_path);
         }
+        if (doc["qor"].HasMember("place") && routing_failed(doc["qor"]["place"])) {
+          suggest_calibration(opts);
+        }
         res.recipe_steps.push_back(std::format("synth: up to date, nothing re-run ({})", root));
         return;
       }
@@ -4917,6 +5076,9 @@ void synth_command(Options& opts, Result& res) {
         res.steps_json = steps->summary_json({});
       }
       throw;
+    }
+    if (res.routing_failed) {
+      suggest_calibration(opts);
     }
     if (steps) {
       steps->close(stopped_after.empty());
@@ -5138,7 +5300,11 @@ std::string clock_sources_json(const livehd::synth::Clock_trial& trial) {
 
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session, bool placement_area_resume,
                         unsigned legroute_area_restarts_used, livehd::timing::fast::Clock_plan* forecast,
-                        std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan) {
+                        std::shared_ptr<const livehd::timing::fast::Clock_plan> clock_plan,
+                        const std::shared_ptr<livehd::placement::Calibration>& area_feedback) {
+  // An ordinary first attempt keeps physical replay and avoids building a
+  // per-cell profile unless it hands a macro frame to final placement.
+  const auto calibration = area_feedback && (area_feedback->replanning || truthy(synth_set(opts, "place.calibrate", "false"))) ? area_feedback : nullptr;
   const auto prediction = clock_plan ? clock_plan->json() : std::string{};
   const auto plan_key = clock_plan ? std::format("clock_{:016x}", livehd::hash_util::fnv1a64(prediction)) : std::string{};
   const double gui_invocation_start_s = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -5276,8 +5442,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const bool run_place = truthy(synth_set(opts, "place", "false"));
   auto place_options = run_place ? placement_options(opts) : livehd::placement::Options{};
+  place_options.calibration = calibration;
+  if (calibration && calibration->planned_pins) {
+    place_options.fp_pin_adjust = false;
+    place_options.macro_pin_adjust = false;
+  }
   if (place_options.area_search) {
-    place_options.on_macro_handoff = [&res] { res.macro_frame_fixed = true; };
+    if (area_feedback && area_feedback->initial_utilization > 0) {
+      place_options.requested_utilization = area_feedback->initial_utilization;
+    }
+    place_options.on_macro_handoff = [&res, area_feedback](livehd::placement::Options& cells) {
+      res.macro_handoff = true;
+      cells.calibration = area_feedback;
+    };
   }
   const auto fixed_outputs = synth_set(opts, "clock.fixed_outputs", "");
   if (!fixed_outputs.empty() && (place_options.floorplan.empty() || !truthy(synth_set(opts, "clock.report", "false")))) {
@@ -6583,7 +6760,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   fs::path measured_record;
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
   // A completed physical replay retains only the last tree, without intermediate guides or coupling nodes.
-  if (!planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session && !physical_rcx && !rcx_timing) {
+  if (!calibration && !planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session && !physical_rcx && !rcx_timing) {
     auto dependencies = place_options.lefs;
     std::string libraries = sta_liberty + "," + resolve_macro_liberty(opts);
     std::replace(libraries.begin(), libraries.end(), ',', ' ');
@@ -9829,7 +10006,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       // trials use only the physical cache and its validated DEF hint above.
       const bool gate_trials = place_options.clock_gated_leaves || place_options.clock_gate_raise_trials || place_options.clock_gate_merge_trials
                                || place_options.clock_gate_clone_trials || place_options.clock_gate_leaf_trials;
-      if (!planning && !rcx_timing && !clock_audit && !gate_trials && user_workdir && opts.incremental && !gui_session) {
+      if (!calibration && !planning && !rcx_timing && !clock_audit && !gate_trials && user_workdir && opts.incremental && !gui_session) {
         place_options.cache_dir = opts.workdir + "/place_cache";
         if (clock_plan) {
           place_options.cache_dir += "/" + plan_key;
@@ -10537,7 +10714,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             break;
           } catch (const std::exception& e) {
             if (!density_failure(e, seed_options) || too_dense >= seed_options.area_restarts) {
-              throw Lhd_error{"unsupported", std::string("timing seed placement failed: ") + e.what(), "see " + seed_log};
+              fail_physical(opts, {"unsupported", std::string("timing seed placement failed: ") + e.what(), "see " + seed_log});
             }
             if (seed_options.area_search) {  // the driver's search takes the failed point
               throw livehd::placement::Placement_area_restart(seed_options.utilization * seed_options.area_step,
@@ -11025,6 +11202,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         w.Key("density");
         w.Double(place_options.density);
         if (place_options.channel_refine && place_options.cell_halo) {
+          w.Key("macro_halos");
+          w.StartObject();
+          for (const auto& [name, margin] : place_options.legroute_options.macro_halos) {
+            w.Key(name.c_str());
+            w.StartArray();
+            for (auto side : {margin.left, margin.bottom, margin.right, margin.top}) {
+              w.Int64(side);
+            }
+            w.EndArray();
+          }
+          w.EndObject();
           w.Key("channel_halo");
           w.StartArray();
           w.Double(place_options.cell_halo->first);
@@ -11225,6 +11413,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           place_options.utilization = area["utilization"].GetDouble();
           place_options.density = area["density"].GetDouble();
           if (place_options.channel_refine && area.HasMember("channel_halo")) {
+            auto& halos = place_options.legroute_options.macro_halos;
+            halos.clear();
+            if (area.HasMember("macro_halos")) {
+              for (const auto& m : area["macro_halos"].GetObject()) {
+                const auto& v = m.value;
+                halos[m.name.GetString()] = {v[0].GetInt64(), v[1].GetInt64(), v[2].GetInt64(), v[3].GetInt64()};
+              }
+            }
             const auto& halo = area["channel_halo"];
             place_options.cell_halo = std::pair{halo[0].GetDouble(), halo[1].GetDouble()};
           }
@@ -11777,6 +11973,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               });
               if (placed.channel_halo) {
                 place_options.cell_halo = placed.channel_halo;
+                place_options.legroute_options.macro_halos = placed.macro_halos;
               }
               break;
             } catch (const livehd::placement::Placement_area_restart& restart) {
@@ -11840,7 +12037,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         } catch (const livehd::placement::Placement_area_restart&) {
           throw;  // the whole command runs again at another utilization (synth_command)
         } catch (const std::exception& e) {
-          throw Lhd_error{"unsupported", std::string("placement failed: ") + e.what(), "see " + log};
+          fail_physical(opts, {"unsupported", std::string("placement failed: ") + e.what(), "see " + log});
         }
       }
       phase_step.clear();
@@ -12352,7 +12549,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             std::fprintf(stderr, "lhd synth: %s%s; placement optimization requests utilization %.3f\n", e.what(), density_cause(e).c_str(), utilization);
             throw livehd::placement::Placement_area_restart(utilization, std::min(place_options.density, utilization + .05));
           }
-          throw Lhd_error{"unsupported", std::string("placement optimization failed: ") + e.what(), "see " + phase_log};
+          fail_physical(opts, {"unsupported", std::string("placement optimization failed: ") + e.what(), "see " + phase_log});
         }
         phase_step.clear();
         phase_log.clear();
@@ -12510,7 +12707,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             throw;  // a generated core grows (synth_command)
           } catch (const livehd::placement::Terminal_legalize_unfit& e) {
             if (!color_area) {
-              throw Lhd_error{"unsupported", std::string("final legalization failed: ") + e.what(), "see the final placement diagnostic in " + final_log};
+              fail_physical(opts, {"unsupported", std::string("final legalization failed: ") + e.what(), "see the final placement diagnostic in " + final_log});
             }
             unfit = e.what();
             return false;
@@ -12523,7 +12720,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                            utilization);
               throw livehd::placement::Placement_area_restart(utilization, std::min(place_options.density, utilization + .05));
             }
-            throw Lhd_error{"unsupported", std::string("final legalization failed: ") + e.what(), "see the final placement diagnostic in " + final_log};
+            fail_physical(opts, {"unsupported", std::string("final legalization failed: ") + e.what(), "see the final placement diagnostic in " + final_log});
           }
         };
         const auto shrink = [&](livehd::placement::Color_request::Goal goal) {
@@ -12558,7 +12755,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         place_options.terminal_unfit_keeps_padding = false;
         if (!fits) {
-          throw Lhd_error{"unsupported", "final legalization failed: " + unfit, "see the final placement diagnostic in " + final_log};
+          fail_physical(opts, {"unsupported", "final legalization failed: " + unfit, "see the final placement diagnostic in " + final_log});
         }
         // The clock stage: on the frame the final solve made (rows, taps, power grid)
         // the router sites only the clocked cells and routes only the clock nets. Those cells go back into the frame
@@ -12600,7 +12797,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // A failed gate still publishes its placement, QoR and detailed failure through the normal route stop.
         late_gate_blocked = place_options.buffers_after_gr && !finalized.placed.stable_global_route;
         if (planning && place_options.clock_after_gr && late_gate_blocked) {
-          throw Lhd_error{"unsupported", "provisional PCRS clock blocked by global routing capacity", ""};
+          fail_physical(opts, {"unsupported", "provisional PCRS clock blocked by global routing capacity", ""});
         }
         if (place_options.clock_after_gr && !late_gate_blocked) {
           placed = std::move(finalized.placed);
@@ -12681,7 +12878,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           try {
             cres = livehd::routing::route_frame(creq, synth_route_settings(opts, cargs, place_options));
           } catch (const std::exception& e) {
-            throw Lhd_error{"unsupported", std::string("clock stage routing failed: ") + e.what(), "see " + route_dir.string()};
+            fail_physical(opts, {"unsupported", std::string("clock stage routing failed: ") + e.what(), "see " + route_dir.string()});
           }
           std::ofstream(route_dir / "clock_stats.json") << cres.stats << '\n';
           clock_stubs = std::move(cres.edge_stubs);
@@ -12774,8 +12971,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               place_options.placement_session = std::make_shared<livehd::placement::Placement_session>();
             }
             if (!finalize({})) {
-              throw Lhd_error{"unsupported", "final legalization around the fixed clock failed: " + unfit,
-                              "see the final placement diagnostic in " + final_log};
+              fail_physical(
+                  opts, {"unsupported", "final legalization around the fixed clock failed: " + unfit, "see the final placement diagnostic in " + final_log});
             }
           }
           // The clock wires were routed against the power grid of the first solve; the second must build the same one.
@@ -12878,7 +13075,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                 checked.overflow_tracks, checked.unrouted, checked.hard_pin_full_gcells, checked.pin_full_gcells, checked.density_full_gcells);
               // The same stop as the gate's, and the same debugging way past it: every net must still have a global route.
               if (!place_options.legroute_continue_on_failure || checked.unrouted) {
-                throw Lhd_error{"unsupported", shortage, final_log};
+                fail_physical(opts, {"unsupported", shortage, final_log});
               }
               std::fprintf(stderr, "lhd synth: %s; synth.place.legroute.continue_on_failure: realizing and routing it anyway (debugging)\n", shortage.c_str());
             }
@@ -13227,10 +13424,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         });
       };
       // With GCell binding reuse the exact handoff below, including retained routes.
-      if (!gr_rcx.empty() && (!run_route || !truthy(synth_set(opts, "dr.gcell_bind", "true")) || (flow_steps && flow_steps->plan().until == legal_entry))) {
+      if (calibration) {
+        place_options.legroute_options.keep_edge_capacity = true;
+        for (const auto& pin : route_pin_slack) {
+          const auto colon = pin.pin.rfind(':');
+          if (colon != std::string::npos && pin.slack_ps < 0) {
+            calibration->critical_cells.insert(pin.pin.substr(0, colon));
+          }
+        }
+      }
+      const bool gr_only = !run_route || !truthy(synth_set(opts, "dr.gcell_bind", "true")) || (flow_steps && flow_steps->plan().until == legal_entry);
+      if (gr_only && (!gr_rcx.empty() || calibration)) {
         livehd::placement::Legroute_plan_report global;
         const auto hints = livehd::placement::global_route_hints(placed.floorplan, place_options, &global);
-        export_gr(hints, global.capacity_grid);
+        if (calibration) {
+          calibration->observe(placed.floorplan, hints);
+        }
+        if (!gr_rcx.empty()) {
+          export_gr(hints, global.capacity_grid);
+        }
       }
       const bool audit_def = truthy(synth_set(opts, "fanout.audit", "false"));
       const auto recount = [&](const livehd::physical::Floorplan& frame, bool routed) {
@@ -13244,11 +13456,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       if (flow_steps) {
         if (flow_steps->plan().until == legal_entry && !placed.qor.empty()) {
+          rapidjson::Document checkpoint;
+          checkpoint.Parse(placed.qor.c_str());
+          res.routing_failed = routing_failed(checkpoint);
           res.qor_json = std::format(R"({{"schema_version":1,"kind":"synth","top":"{}","place":{}}})", json_escape_min(top), placed.qor);
         }
         // A successful GR trial advances the search bracket. Publish the
         // partial run only after the driver has selected and saved the winner.
-        if (place_options.area_search && place_options.legroute_plan.dense && flow_steps->plan().until == legal_entry && !steps_resume) {
+        if ((calibration || (place_options.area_search && place_options.legroute_plan.dense)) && flow_steps->plan().until == legal_entry && !steps_resume) {
           return;
         }
         flow_steps->stop_after(legal_entry);  // --until (or --only) global_router: place/out.def is written
@@ -13355,7 +13570,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           preroute_library = placed.fp_library;
           net.graphs = {placed.graph};
         } catch (const std::exception& error) {
-          throw Lhd_error{"unsupported", std::string("pre-routing failed: ") + error.what(), "see " + preroute_log};
+          fail_physical(opts, {"unsupported", std::string("pre-routing failed: ") + error.what(), "see " + preroute_log});
         }
         res.recipe_steps.emplace_back("detail_router.preroute");
         res.outputs.push_back(root + "/place/preroute.json");
@@ -13460,7 +13675,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
       if (late_gate_blocked && !route_stopped_short) {
-        throw Lhd_error{"unroutable", "late realization requires a connected real-capacity global route", place_options.output_dir + "/final/legroute_plan_selection.json"};
+        fail_physical(opts, {"unroutable", "late realization requires a connected real-capacity global route",
+                             place_options.output_dir + "/final/legroute_plan_selection.json"});
       }
       if (run_route && !route_stopped_short) {
         Phase_timer phase(res, "detail_router.route");
@@ -13731,11 +13947,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           livehd::physical::Floorplan legal;
           std::map<std::string, int64_t> legal_stats;
           try {
-            legal_stats = livehd::routing::legalize_frame(request, synth_route_settings(opts, args, place_options), legal);
+            auto legal_settings = synth_route_settings(opts, args, place_options);
+            if (place_options.cell_halo && !placed.floorplan.rows.empty()) {
+              const auto& site = place_options.technology().lef.sites.at(placed.floorplan.rows.front().site);
+              std::tie(legal_settings.macro_halo_x, legal_settings.macro_halo_y)
+                  = livehd::placement::placement_cell_halo(place_options, site, placed.floorplan.dbu);
+              legal_settings.macro_halos = place_options.legroute_options.macro_halos;
+            }
+            legal_stats = livehd::routing::legalize_frame(request, legal_settings, legal);
           } catch (const std::invalid_argument& e) {
             throw Lhd_error{"usage", e.what(), "see lhd describe route"};
           } catch (const std::runtime_error& e) {
-            throw Lhd_error{"unsupported", std::string("legalization for the verdict failed: ") + e.what(), "see " + route_dir.string()};
+            fail_physical(opts, {"unsupported", std::string("legalization for the verdict failed: ") + e.what(), "see " + route_dir.string()});
           }
           const double legalize_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - verdict_start).count();
           const auto gate_plan = livehd::placement::frame_verdict_plan(placed.floorplan, place_options);
@@ -13895,8 +14118,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           } catch (const livehd::routing::Watchdog_error& e) {
             throw Lhd_error{"internal", e.what(), "a livelock or a bug: see " + route_dir.string() + "; synth.dr.watchdog_s"};
           } catch (const std::runtime_error& e) {
-            throw Lhd_error{"unsupported", std::string("routing failed: ") + e.what(), "see " + route_dir.string()};
+            fail_physical(opts, {"unsupported", std::string("routing failed: ") + e.what(), "see " + route_dir.string()});
           }
+        }
+        if (!legal_stop) {
+          res.routing_failed = !result.blocked_pins.empty() || !result.findings.empty();
+        }
+        if ((calibration || (res.macro_handoff && area_feedback && res.routing_failed)) && request.gcell_hints) {
+          area_feedback->observe(placed.floorplan, *request.gcell_hints, legal_stop ? fs::path{} : route_dir / "feedback.tsv");
         }
         std::ofstream(route_dir / "stats.json") << result.stats << '\n';
         std::optional<livehd::rcx::Snapshot> extracted;
@@ -15440,6 +15669,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if (run_place) {
     rapidjson::Document placement, timing;
     placement.Parse(place_qor.c_str());
+    res.routing_failed = routing_failed(placement);
     timing.Parse(sta_qor.c_str());
     auto& allocator = placement.GetAllocator();
     if (placement.IsObject()) {
@@ -15637,7 +15867,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   emit_verilog_outputs(opts, res, net);
   if (unroutable_stop) {
     // after every output of the placement is written, and before the physical cache keeps it
-    throw *unroutable_stop;
+    fail_physical(opts, *unroutable_stop);
   }
   livehd::placement::flow_trace::leave();
   if (clock_audit) {

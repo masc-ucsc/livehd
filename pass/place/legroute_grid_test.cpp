@@ -10,6 +10,35 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
+TEST(LegrouteGrid, BufferCentersAvoidPartialMacroTiles) {
+  Fixture f;
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 1;
+  ram.height = 2;
+  const auto id = f.cell("ram", 3000, 1000);
+  f.fp.components[id].place.status = ph::Status::FIXED;
+  Legroute_options opt;
+  opt.tile_rows = 1;
+  opt.retained_tile_width = 500;
+  opt.buffer_drive.fanout = 4;
+  opt.macro_halos["c0"] = {300, 0, 100, 0};
+  const auto g = lr::build_grid(lr::build_design(f.tech, f.fp, f.timing, opt), {});
+  const int left = g.tile_of(2750, 1100), right = g.tile_of(4250, 1100);
+  ASSERT_GT(g.placeable_sites[left], 0);
+  EXPECT_FALSE(g.buffer_site(left));
+  EXPECT_TRUE(g.buffer_site(right));
+  EXPECT_FALSE(g.buffer_site(g.tile_of(3250, 1100)));
+  EXPECT_TRUE(g.dr_placeable_sites.empty());
+  // The center is clear by 150 DBU, but a 400 DBU buffer straddles the reserve.
+  f.tech.macros["wide"] = f.tech.macros.at("dff");
+  f.tech.macros["wide"].width = .4;
+  opt.buffer_drive.master = "wide";
+  const auto wide = lr::build_grid(lr::build_design(f.tech, f.fp, f.timing, opt), {});
+  EXPECT_FALSE(wide.buffer_site(right));
+  EXPECT_TRUE(wide.buffer_site(wide.tile_of(4750, 1100)));
+}
+
 TEST(LegrouteGrid, MovableWholeRowSpansKeepTheSingleRowFlopReference) {
   for (int rows : {2, 3, 4, 5, 6, 8}) {
     SCOPED_TRACE(rows);
