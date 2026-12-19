@@ -49,7 +49,7 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
 
 Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_model& wire, const Report_inputs& in, const Design_size_options& options,
                      bool replay) {
-  if (!options.realized_cells.empty() || options.history.empty() || options.admit || options.setup_guard >= 0 || groups.empty()) {
+  if (options.size_passing_path || !options.realized_cells.empty() || options.history.empty() || options.admit || options.setup_guard >= 0 || groups.empty()) {
     return;
   }
   path = options.history;
@@ -89,6 +89,7 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
     if (net < wire.net_virtual.size() && wire.net_virtual[net].buffer_type != no_index) {
       key = combine64(key, wire.net_virtual[net].fanout);
       if (wire.net_virtual[net].boundary) {
+        key = combine64(key, wire.net_virtual[net].boundary);
         key = combine64(key, pin < wire.virtual_local.size() && wire.virtual_local[pin]);
       }
     }

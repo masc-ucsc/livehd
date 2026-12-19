@@ -222,6 +222,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   options.max_fanout = base_.post_fanout != 0 ? 0 : ctx.options.region_fanout.limit(base_.max_fanout);  // synthesis builds the trees after mapping
   options.size = base_.sizing;
   options.post_fanout = ctx.options.post_fanout;
+  options.virtual_data = ctx.options.virtual_data;
   options.depth_max = base_.depth_max;
   options.depth_protect = base_.depth_protect;
   options.choices = base_.choices;

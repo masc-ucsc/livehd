@@ -35,6 +35,7 @@ struct Gate {
   uint64_t truth = 0;  // over its pins, in pin order
   uint8_t pins = 0;
   std::optional<double> max_fanout;  // Liberty output limit, including default_max_fanout
+  std::optional<double> max_capacitance_ff;
   // Pin-to-output delay at the library reference point (ps), or 1 per pin when the library has no tables.
   std::array<float, kMaxGatePins> delay{};
   std::array<float, kMaxGatePins> cap{};  // input capacitance, fF
@@ -91,6 +92,8 @@ public:
   [[nodiscard]] std::span<const uint32_t> sizes(uint32_t gate) const { return size_lists_[size_list_[gate]]; }
   [[nodiscard]] uint32_t inverter() const { return inverter_; }
   [[nodiscard]] std::optional<uint32_t> buffer() const { return buffer_; }
+  // Until design timing selects a strength, budget the largest area in its eligible family.
+  [[nodiscard]] double buffer_area_bound() const { return buffer_ ? gate(sizes(*buffer_).back()).area : 0; }
   [[nodiscard]] bool has_grouped() const { return grouped_; }
   // False: the library realizes no two-input XOR in either phase; the mapper lowers XOR nodes to ANDs.
   [[nodiscard]] bool maps_xor() const { return maps_xor_; }

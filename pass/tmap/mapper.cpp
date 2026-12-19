@@ -332,8 +332,8 @@ public:
       : g_(subject), lib_(library), opt_(options), inv_(library.gate(library.inverter())) {
     wire_price_ = options.wire_cost * inv_.area / 100.0;
     branch_cap_ = options.post_fanout ? options.post_fanout : options.max_fanout;
-    if (wire_price_ && library.buffer()) {
-      branch_price_ = library.gate(*library.buffer()).area + wire_price_;
+    if (branch_cap_ >= 2 && library.buffer() && (options.post_fanout || wire_price_)) {
+      branch_price_ = (options.post_fanout ? library.buffer_area_bound() : library.gate(*library.buffer()).area) + wire_price_;
     }
   }
 
@@ -390,10 +390,69 @@ private:
   double wire_price_ = 0, branch_price_ = 0;
   uint32_t branch_cap_ = 0;
 
-  // One new single-output buffer consumes one slot on its parent and creates at most cap-1 new ones.
-  // Charge a step only on crossing a threshold. The reference counts include direct outputs and both phases.
-  [[nodiscard]] double branch_cost(uint32_t readers) const {
-    return branch_cap_ >= 2 && readers > branch_cap_ && (readers - branch_cap_ - 1) % (branch_cap_ - 1) == 0 ? branch_price_ : 0;
+  // Cover trials repeatedly visit the same fanouts. Cache the complete price, including partially filled stages.
+  std::vector<double> tree_prices_;
+  [[nodiscard]] double tree_area(uint32_t readers, const Gate* driver) {
+    if (!branch_price_ || readers < 2) {
+      return 0;
+    }
+    if (readers <= branch_cap_) {
+      if (!opt_.virtual_data) {
+        return 0;
+      }
+      // Reserve the entry stage of a potential color crossing. A local driver can also
+      // need a tree below the cap if it exceeds its Liberty limit at typical pin load.
+      if (!driver) {
+        return branch_price_;
+      }
+      const bool shield
+          = (driver->max_fanout && readers > *driver->max_fanout)
+            || (driver->max_capacitance_ff && *driver->max_capacitance_ff > 0 && readers * lib_.reference_load_ff() / 4 > *driver->max_capacitance_ff);
+      if (!shield) {
+        // An inverter used for distribution already pays for one logic cell. Reserve only
+        // the strength increment, so changing polarity cannot buy a free fanout stage.
+        if (driver == &inv_) {
+          const auto largest = lib_.gate(lib_.sizes(lib_.inverter()).back()).area;
+          return std::max(largest, lib_.buffer_area_bound()) - inv_.area;
+        }
+        return 0;
+      }
+    }
+    if (readers >= tree_prices_.size()) {
+      tree_prices_.resize(static_cast<size_t>(readers) + 1);
+    }
+    auto& price = tree_prices_[readers];
+    if (!price) {
+      size_t count = 0;
+      if (opt_.post_fanout) {
+        count = timing::fast::Virtual_tree::buffer_budget(readers, branch_cap_);
+      } else {
+        // buffer_fanout packs whole groups at the cap, including the final partial group.
+        for (auto loads = readers; loads > branch_cap_;) {
+          loads = 1 + (loads - 1) / branch_cap_;
+          count += loads;
+        }
+      }
+      price = count * branch_price_;
+    }
+    return price;
+  }
+  [[nodiscard]] double branch_cost(uint32_t leaf) {
+    const auto readers = refs_[leaf];
+    if (!opt_.virtual_data && readers <= branch_cap_) {
+      return 0;
+    }
+    const auto& impl = impl_[leaf];
+    const Gate* gate = impl.kind == Kind::gate ? &lib_.gate(impl.match->gate) : impl.kind == Kind::inverter ? &inv_ : nullptr;
+    return tree_area(readers, gate) - tree_area(readers - 1, gate);
+  }
+  // Share the projected tree over its readers in the delay and area-flow rounds. Round fractional
+  // fanout estimates upward so a partially used new stage is never free.
+  [[nodiscard]] float tree_flow(uint32_t v, const Gate* gate) {
+    if (!branch_price_ || !opt_.post_fanout || est_[v] <= 1) {
+      return 0;
+    }
+    return static_cast<float>(tree_area(static_cast<uint32_t>(std::ceil(est_[v])), gate) / est_[v]);
   }
   [[nodiscard]] double gate_cost(const Gate& gate) const {
     if (wire_price_ == 0) {
@@ -444,7 +503,7 @@ private:
         if (refs_[leaf]++ == 0) {
           stack_.push_back(leaf);
         } else if (branch_price_) {
-          area += branch_cost(refs_[leaf]);
+          area += branch_cost(leaf);
         }
       });
     }
@@ -499,8 +558,7 @@ private:
     }
     return flow / est;
   }
-  // The area a match would add to the cover as it stands.
-  [[nodiscard]] float match_exact(const Cut& cut, const Match& match) {
+  double acquire_match(const Cut& cut, const Match& match) {
     double area = gate_cost(lib_.gate(match.gate));
     const unsigned pins = pins_of(cut, match);
     for (unsigned i = 0; i < pins; ++i) {
@@ -508,15 +566,23 @@ private:
       if (refs_[leaf]++ == 0) {
         area += acquire(leaf);
       } else if (branch_price_) {
-        area += branch_cost(refs_[leaf]);
+        area += branch_cost(leaf);
       }
     }
-    for (unsigned i = 0; i < pins; ++i) {
+    return area;
+  }
+  void release_match(const Cut& cut, const Match& match) {
+    for (unsigned i = 0; i < pins_of(cut, match); ++i) {
       const auto leaf = leaf_lit(cut, match, i);
       if (--refs_[leaf] == 0) {
         release(leaf);
       }
     }
+  }
+  // The area a match would add to the cover as it stands.
+  [[nodiscard]] float match_exact(const Cut& cut, const Match& match) {
+    const auto area = acquire_match(cut, match);
+    release_match(cut, match);
     return static_cast<float>(area);
   }
 
@@ -569,7 +635,7 @@ private:
     if (opt_.depth_max) {
       depth_[v] = cand.depth;
     }
-    flow_[v] = cand.cost;
+    flow_[v] = cand.cost + tree_flow(v, &lib_.gate(cand.match->gate));
   }
   void set_inverter(uint32_t v) {
     impl_[v] = {Kind::inverter, kNone, nullptr};
@@ -577,7 +643,7 @@ private:
       depth_[v] = depth_[v ^ 1U] + 1;
     }
     arr_[v] = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
-    flow_[v] = (static_cast<float>(inv_.area) + flow_[v ^ 1U]) / est_[v];
+    flow_[v] = (static_cast<float>(inv_.area) + flow_[v ^ 1U]) / est_[v] + tree_flow(v, &inv_);
   }
 
   struct Window {
@@ -827,12 +893,12 @@ bool Mapper::select(uint32_t node, Mode mode) {
     for (unsigned p = 0; p < 2; ++p) {
       const auto v = v0 + p;
       const float inv_arr = real[p ^ 1U].arr + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
-      const float inv_flow = (static_cast<float>(inv_.area) + real[p ^ 1U].cost) / est_[v];
+      const float inv_flow = (static_cast<float>(inv_.area) + flow_[v ^ 1U]) / est_[v] + tree_flow(v, &inv_);
       float g = 0;
       if (mode == Mode::delay) {
         g = real[p].arr - inv_arr;
       } else if (inv_arr <= req_[v] + kEps && real[p ^ 1U].depth + 1 <= limit_of(v)) {
-        g = real[p].feasible ? real[p].cost - inv_flow : kInf;
+        g = real[p].feasible ? flow_[v] - inv_flow : kInf;
       }
       if (g > gain + kEps) {
         gain = g;
@@ -878,7 +944,14 @@ bool Mapper::select_exact(uint32_t node) {
     }
   };
   if (real[0].valid() && real[1].valid()) {
-    offer(2, real[0].feasible && real[1].feasible, (used[0] ? real[0].cost : 0) + (used[1] ? real[1].cost : 0));
+    float area = (used[0] ? real[0].cost : 0) + (used[1] ? real[1].cost : 0);
+    if (branch_price_ && used[0] && used[1]) {
+      // Two phases can cross a branching threshold together even when neither does alone.
+      acquire_match(cuts_[real[0].cut], *real[0].match);
+      area = real[0].cost + match_exact(cuts_[real[1].cut], *real[1].match);
+      release_match(cuts_[real[0].cut], *real[0].match);
+    }
+    offer(2, real[0].feasible && real[1].feasible, area);
   }
   auto drivers = real;
   for (unsigned p = 0; p < 2; ++p) {
@@ -894,7 +967,11 @@ bool Mapper::select_exact(uint32_t node) {
       base = best_real(node, p ^ 1U, Mode::exact, std::min(latest, req_[driver]), preceding(limit_of(inv)));
     }
     const bool feasible = base.feasible && base.arr + wire_delay(driver) + pin_delay(inv, inv_, 0) <= req_[inv] + kEps && base.depth + 1 <= limit_of(inv);
-    offer(static_cast<int>(p), feasible, ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area : 0));
+    // Sharing a polarity adds one physical reader of the other phase, even when the inverter already existed.
+    const auto& gate = lib_.gate(base.match->gate);
+    const auto extra = used[p] ? tree_area(refs_[driver] + 1, &gate) - tree_area(refs_[driver], &gate) : 0;
+    const auto distribution = used[p] && real[p].valid() ? tree_area(refs_[inv], &inv_) - tree_area(refs_[inv], &lib_.gate(real[p].match->gate)) : 0;
+    offer(static_cast<int>(p), feasible, ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area + static_cast<float>(extra + distribution) : 0));
   }
   for (unsigned p = 0; p < 2; ++p) {
     if (choice == 2 || choice != static_cast<int>(p)) {
@@ -1719,6 +1796,7 @@ Map_result Mapper::run() {
       depth_[v] = opt_.input_depth[i];
     }
     arr_[v] = opt_.arrival.empty() ? 0.0F : static_cast<float>(opt_.arrival[i]);
+    flow_[v] = tree_flow(v, nullptr);
     set_inverter(v + 1);
   }
   const auto is_gate = [&](uint32_t node) { return g_.nodes[node].kind == Subject::Kind::and2 || g_.nodes[node].kind == Subject::Kind::xor2; };
@@ -1769,6 +1847,7 @@ Map_result Mapper::run() {
         est_[v] = std::max(1.0F, (est_[v] + 2.0F * static_cast<float>(refs_[v])) / 3.0F);
       }
       for (const auto source : g_.sources) {
+        flow_[2 * source] = tree_flow(2 * source, nullptr);
         set_inverter(2 * source + 1);
       }
       // The cuts are rebuilt for area, node by node: a node reads the new cuts of its fanins, and until it is

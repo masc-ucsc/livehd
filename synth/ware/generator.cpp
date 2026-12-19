@@ -495,7 +495,7 @@ struct Builder {
   }
   // Wait until the final topology is known. Single consumers (including
   // paired cells) need no isolation. The clock never goes through bit().
-  unsigned isolate() {
+  unsigned isolate(bool estimate = false) {
     role = "input";
     unsigned peak = 0;
     for (auto& [key, input] : ingress) {
@@ -511,7 +511,7 @@ struct Builder {
         if (auto id = tech.buffer()) {
           const auto& type = tech.cells().type(drive(*id, sinks.size()));
           const auto desc = synth::declare_cell(library, type);
-          auto n = cell(desc.io, type.area);
+          auto n = cell(desc.io, estimate ? tech.buffer_area_bound() : type.area);
           signal.connect_sink(n.create_sink_pin(desc.input_names.front()));
           root = pin(n, desc.output_name);
         } else {
@@ -1972,7 +1972,7 @@ bool Generator::competitive_sum(const Node& node, const synth::Ware_environment&
     if (!builder.arithmetic(rb, half, full, false, kind)) {
       return true;
     }
-    builder.isolate();
+    builder.isolate(true);
     if (trial.area >= area) {
       continue;
     }
@@ -2248,9 +2248,11 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   size_t best = 0;
   Price selected, quickest;
   size_t fastest_index = 0;
-  if (choices.size() > 1) {
-    // Price the same cell graphs we can actually emit. Candidate libraries
-    // are private, so even rejected pin declarations cannot escape.
+  const bool deferred = options && options->virtual_data;
+  unsigned peak = 0;
+  if (choices.size() > 1 || deferred) {
+    // Candidate libraries are private. Input stages here model the cost of
+    // isolation for local ranking and never enter the selected region.
     for (size_t i = 0; i < choices.size(); ++i) {
       hhds::GraphLibrary scratch;
       auto io = scratch.create_io(rb.module_name);
@@ -2268,8 +2270,8 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
       if (!emit(builder, choices[i])) {
         return false;
       }
-      builder.isolate();
-      auto score = price(*body, *tech, env, budget > 0 ? profile : nullptr, trial.area, budget, builder.ports);
+      const auto input_fanout = builder.isolate(deferred);
+      auto score = price(*body, *tech, env, budget > 0 || choices.size() == 1 ? profile : nullptr, trial.area, budget, builder.ports);
       if (diag::enabled("pass.tmap", "ware-price")) {
         diag::info("pass.tmap", "ware-price", "progress")
             .msg("{} {} delay={:.2f} area={:.3f}", rb.module_name, trial.ware_selected, score.delay, score.area)
@@ -2282,6 +2284,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
       if (!i || score.better_than(selected, fastest)) {
         selected = score;
         best = i;
+        peak = input_fanout;
       }
     }
   }
@@ -2301,8 +2304,12 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   // Record boundary pins without inventing subject-graph literals for
   // direct cells. The placer measures their arrival and required times.
   q.structure = "ware/" + q.ware_selected;
-  const auto peak = builder.isolate();
-  if (choices.size() == 1) {
+  // Only the local cost model sees isolated inputs in virtual mode. The
+  // assembled timer and the realizer must see every load behind each bit.
+  if (!deferred) {
+    peak = builder.isolate();
+  }
+  if (choices.size() == 1 && !deferred) {
     selected = price(*rb.body, *tech, env, profile, q.area, budget, builder.ports);
   }
   if (bank) {
@@ -2313,8 +2320,8 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
     q.delay_ps = true;
   }
   diag::stat("pass.tmap", "ware-direct", "progress")
-      .msg("{} {} {} cells area {:.4f} input_fanout={} target_ps={:.2f} estimated_ps={:.2f} candidates={} measured_ports={}", q.module, q.ware_selected,
-           q.gates, q.area, peak, target, q.delay, choices.size(), profile ? profile->ports.size() : 0)
+      .msg("{} {} {} cells area {:.4f} input_fanout={} virtual_inputs={} target_ps={:.2f} estimated_ps={:.2f} candidates={} measured_ports={}", q.module,
+           q.ware_selected, q.gates, q.area, peak, deferred, target, q.delay, choices.size(), profile ? profile->ports.size() : 0)
       .emit();
   report.push_back(std::move(q));
   return true;

@@ -75,6 +75,7 @@ struct Map_options {
   // Past this many cell readers a net is driven through a balanced tree of the library buffer. 0: no tree.
   uint32_t max_fanout = 0;
   uint32_t post_fanout = 0;            // cap used to price trees when synthesis realizes them after mapping
+  bool virtual_data = false;           // assembled design selects the tree strengths and input isolation
   std::vector<double> output_load_ff;  // per output, for the final timing; empty: the library reference load
   // Per subject literal: the capacitance of the wire a cell that realizes the literal drives, as a placement of the
   // same logic measured it. It loads that cell in the sizing and in the final timing. Empty,

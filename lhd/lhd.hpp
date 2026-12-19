@@ -2336,7 +2336,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "through surrounding logic to select each block and tries faster recipes inside timing.window_percent. false keeps the generic mapping"},
     {"ware.seed", "true", Synth_set_option::Kind::boolean, "initialize movable generated cells in relative row and bit order"},
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
-     "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads and estimated buffer trees in exact area recovery"},
+     "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads. Post-mapping buffer trees always contribute area"},
     {"backsynth.virtual_buffers", kDefaultBsynVirtualBuffers, Synth_set_option::Kind::boolean,
      "default on for BSYN with fast timing and post-mapping trees. Data buffers stay virtual through synthesis, charged in timing "
      "and area, until placement builds them, or a synthesis-only run writes its netlist (place.virtual_buffers.realize)"},

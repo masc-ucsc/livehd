@@ -123,7 +123,8 @@ struct Report_inputs {
   // (e.g. a clock). Recompute after every hierarchy rebind.
   struct Data_limits {
     std::vector<uint32_t> caps;
-    std::vector<uint8_t> boundary;  // [net] mandatory color isolation
+    std::vector<uint32_t> boundary;  // [net] mandatory isolation cells across definition occurrences
+    std::vector<uint32_t> fanout_by_type;  // Liberty fanout limit of each available drive strength
     std::vector<uint8_t> local;     // [pin] remains on the driver
   };
   std::function<Data_limits(const Bound_graph&, const Fanout_binding&)> virtual_data_limits;

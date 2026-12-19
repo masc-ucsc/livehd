@@ -54,6 +54,7 @@ struct Design_fanout_stats {
   float estimated_wns_ps = 0, estimated_tns_ps = 0;
   double estimated_tree_area = 0;
   size_t estimated_buffers = 0;
+  bool data_chain = false;  // adjacent data stages, even when no new tree is required
   double tree_area = 0;     // of the cells added
   uint32_t bit_splits = 0;  // bus bits read by more instances than the cap, buffered once per group of the bus's uses
 };

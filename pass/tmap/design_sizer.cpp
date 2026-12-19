@@ -150,6 +150,10 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   // and which the export check holds it to: no move here hands it a load.
   const auto clock_net = [&](uint32_t net) { return net < roles.size() && (roles[net] & attrs::signal_clock); };
   const auto fanout_limit = [&](uint32_t net) {
+    const auto sdc = session.engine().constraints().max_fanout;
+    if (options.size_passing_path && sdc >= 1 && sdc < net_limits.at(net) && !(roles[net] & attrs::signal_reset)) {
+      return static_cast<uint32_t>(sdc);
+    }
     return options.reset_max && net < roles.size() && (roles[net] & attrs::signal_reset) && !(roles[net] & attrs::signal_clock) ? options.reset_max
                                                                                                                                 : net_limits.at(net);
   };
@@ -426,6 +430,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   // a buffer, 2: above an inverter pair). Kept in the order the timer took
   // them: a move reads the connections the moves before it left.
   std::vector<bool> dissolved(groups.size());
+  // A primary input has no driver arc to penalize pin capacitance. Preserve
+  // the load budget of a folded branch through the subsequent delay sweeps.
+  std::vector<bool> folded_input(groups.size());
   std::vector<bool> fixed_pins(groups.size()); // a trade was refused
   std::vector<Rewire> rewires;
 
@@ -513,7 +520,11 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   };
   // A later critical-input or area sweep must not undo mandatory isolation
   // and force the export audit to put back an unsized buffer.
-  const auto local_stage = [&](uint32_t c) {
+  const auto primary_net = [&](uint32_t net) {
+    const auto source = binding.sources.find(netlist.driver_of(net));
+    return source != binding.sources.end() && source->second.primary;
+  };
+  const auto local_stage = [&](uint32_t c, bool allow_primary = false) {
     if (!realization) {
       return true;
     }
@@ -525,7 +536,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       return definition_of(other) == definition_of(c) && bound.cell_context[other] == bound.cell_context[c] && bound.cell_color[other] == bound.cell_color[c];
     };
     const auto out = netlist.pin(c, cells.cells().type(gate_of[netlist.type_of(c)]).output);
-    if (!same(netlist.cell_of(netlist.driver_of(net))) || out == kNone || netlist.net_of(out) == kNone) {
+    // A top input has no sending color. Its loads still have to stay within
+    // the same receiver, including in every occurrence of a shared definition.
+    if ((!same(netlist.cell_of(netlist.driver_of(net))) && !(allow_primary && primary_net(net))) || out == kNone || netlist.net_of(out) == kNone) {
       return false;
     }
     return std::ranges::all_of(netlist.sinks_of(netlist.net_of(out)), [&](auto sink) {
@@ -533,7 +546,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       return netlist.type_of(reader) == fast::Cell_types::output_port_type || same(reader);
     });
   };
-  const auto above = [&](uint32_t c, uint32_t pin, unsigned i) -> Above {
+  const auto above = [&](uint32_t c, uint32_t pin, unsigned i, bool primary = false) -> Above {
     const auto net = netlist.net_of(pin);
     if (options.max_fanout < 2 || net == kNone) {
       return {};
@@ -545,11 +558,14 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     const auto first = netlist.cell_of(driver);
     const auto home = definition_of(c);
     const auto kind = tree_kind(first);
-    if (kind == 0 || !local_stage(first) || definition_of(first) != home || bound.cell_context[first] != bound.cell_context[c]
+    if (kind == 0 || !local_stage(first, primary) || definition_of(first) != home || bound.cell_context[first] != bound.cell_context[c]
         || source_of(c, i) != bound.cell_node[first]) {
       return {};
     }
     Above up{input_net(first), 1, first};
+    if (primary && (kind < 0 || !primary_net(up.net))) {
+      return {};
+    }
     if (kind < 0) {
       if (up.net == kNone || netlist.driver_of(up.net) == kNone) {
         return {};
@@ -577,13 +593,12 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   // and joins the one in front, with the wire it had (the estimate has one
   // delay for the sinks of a net). False when an occurrence cannot; the caller
   // rolls back.
-  const auto hoist = [&](fast::Engine &engine, uint32_t group, uint32_t local,
-                         unsigned i, const Above &want) {
+  const auto hoist = [&](fast::Engine& engine, uint32_t group, uint32_t local, unsigned i, const Above& want, bool primary = false) {
     const size_t corners = types.corners();
     const auto &wire = engine.wire();
     for (const auto c : groups[group]) {
       const auto pin = netlist.pin(c, local);
-      const auto up = above(c, pin, i);
+      const auto up = above(c, pin, i, primary);
       if (up.levels != want.levels || up.twin != want.twin) {
         return false;
       }
@@ -636,11 +651,11 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   // a load outside the buffer's own definition occurrence, a net in
   // front that is not driven or would pass the cap. For a newly realized
   // stage disconnect its input too, so the joint trial sees the exact load.
-  const auto dissolve = [&](fast::Engine& engine, uint32_t group, bool local = false) {
+  const auto dissolve = [&](fast::Engine& engine, uint32_t group, bool local = false, bool fold = false) {
     const size_t corners = types.corners();
     const auto &wire = engine.wire();
     for (const auto c : groups[group]) {
-      if (tree_kind(c) != 1 || !local_stage(c)) {
+      if (tree_kind(c) != (fold ? -1 : 1) || !local_stage(c, fold)) {
         return false;
       }
       const auto gate = gate_of[netlist.type_of(c)];
@@ -650,6 +665,15 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       if (from == kNone || to == kNone || netlist.driver_of(to) == kNone || clock_net(to) || netlist.sinks_of(from).empty()
           || netlist.sinks_of(to).size() - 1 + netlist.sinks_of(from).size() > fanout_limit(to)) {
         return false;
+      }
+      // A polarity fold leaves the upstream master unchanged. A buffer
+      // bypass below may instead upsize it as part of the same trial.
+      if (fold) {
+        const auto upstream = gate_of[netlist.type_of(netlist.cell_of(netlist.driver_of(to)))];
+        if (upstream != kNone && cells.gate(upstream).max_fanout
+            && netlist.sinks_of(to).size() - 1 + netlist.sinks_of(from).size() > *cells.gate(upstream).max_fanout) {
+          return false;
+        }
       }
       for (const auto sink : netlist.sinks_of(from)) {
         const auto cell = netlist.cell_of(sink);
@@ -849,12 +873,199 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       return net == kNone || netlist.driver_of(net) == kNone ? kNone : netlist.cell_of(netlist.driver_of(net));
     };
     std::set<uint32_t> touched;
+    const auto data_stage = [&](uint32_t c) {
+      if (!tree_kind(c)) {
+        return false;
+      }
+      const auto gate = gate_of[netlist.type_of(c)];
+      const auto out = netlist.pin(c, cells.cells().type(gate).output);
+      const auto data = [&](uint32_t net) { return net != kNone && !(roles[net] & (attrs::signal_clock | attrs::signal_reset)) && !engine.timed_as_tree(net); };
+      return out != kNone && data(input_net(c)) && data(netlist.net_of(out));
+    };
+    std::vector<uint32_t> branches;
+    std::vector<bool> listed(groups.size());
     for (const auto& key : options.realized_cells) {
-      const auto it = index.find(key);
-      if (it == index.end() || it->second == kNone) {
+      if (const auto it = index.find(key); it != index.end() && it->second != kNone) {
+        branches.push_back(it->second);
+        listed[it->second] = true;
+      }
+    }
+    const bool distribution = options.size_passing_path && inputs.critical_targets->max_cell_percent > 0;
+    if (distribution) {
+      std::vector<uint32_t> stages;
+      for (uint32_t g = 0; g < groups.size(); ++g) {
+        if (std::ranges::all_of(groups[g], data_stage)) {
+          stages.push_back(g);
+        }
+      }
+      // The planner sees a budget per port. The binding now knows how many
+      // slots remain on each input bit across all receivers. Prefer wider forks.
+      const auto readers = [&](uint32_t g) {
+        const auto c = groups[g].front();
+        const auto out = netlist.pin(c, cells.cells().type(gate_of[netlist.type_of(c)]).output);
+        return netlist.sinks_of(netlist.net_of(out)).size();
+      };
+      std::stable_sort(stages.begin(), stages.end(), [&](auto a, auto b) { return readers(a) > readers(b); });
+      for (const auto g : stages) {
+        const auto c = groups[g].front();
+        const auto pin = netlist.pin(c, cells.cells().type(gate_of[netlist.type_of(c)]).inputs.front());
+        const auto up = above(c, pin, 0, true);
+        if (!up.levels || !readers(g) || (readers(g) == 1 && netlist.sinks_of(input_net(c)).size() > 1)) {
+          continue;
+        }
+        // Keep the stage for its other loads. A one-load stage can disappear
+        // through this move only when that is true in every occurrence.
+        const auto mark = engine.mark();
+        const auto wns = engine.wns(), tns = engine.tns();
+        ++stats.trials;
+        engine.group_edits(true);
+        const bool moved = hoist(engine, g, netlist.local_of(pin), 0, up, true);
+        engine.group_edits(false);
+        if (!moved || !engine.preserves_setup(mark, wns >= 0 ? 1 : 0) || electrical(engine, g) || engine.wns() < wns - kTie || engine.tns() < tns - kTie) {
+          engine.rollback(mark);
+          continue;
+        }
+        pending.insert_or_assign(input_key(c, 0), source_of(up.last, 0));
+        rewires.push_back({g, 0, 0, 1});
+        engine.accept_edits();
+      }
+
+      // An inverter feeding only distribution cells can hand the inversion to
+      // each child. Price the composed phase at its actual load. Either every
+      // edge changes polarity together, or none of them does.
+      const auto opposite_drive = [&](uint32_t fork, uint32_t child, size_t count, bool share) {
+        const auto old = netlist.type_of(child);
+        const auto twin = twin_of(old, 0);
+        if (twin == kNone || !cells.timed()) {
+          return kNone;
+        }
+        const auto& ports = cells.cells().type(gate_of[old]);
+        const auto& source = cells.cells().type(gate_of[netlist.type_of(fork)]);
+        const auto input = netlist.pin(fork, source.inputs.front());
+        const auto output = netlist.net_of(netlist.pin(child, ports.output));
+        const auto slew = std::max(engine.slew(input, kCorner, 0), engine.slew(input, kCorner, 1));
+        const auto load = engine.net_load_ff(output, kCorner);
+        const auto budget = types.type(old).area + source.area / count;
+        // Share the input load of the retired driver among its branches.
+        // A child may always keep its existing pin capacitance.
+        const float source_cap = cells.gate(gate_of[netlist.type_of(fork)]).cap[0];
+        const auto limit = std::max(cells.gate(gate_of[old]).cap[0], share ? source_cap / count : source_cap);
+        std::vector<std::pair<uint32_t, float>> choices;
+        float fastest = std::numeric_limits<float>::infinity();
+        for (const auto gate : cells.sizes(gate_of[twin])) {
+          const auto& candidate = cells.cells().type(gate);
+          const auto& timed = cells.gate(gate);
+          if (candidate.inputs != ports.inputs || candidate.output != ports.output || candidate.area > budget + kTie || timed.arcs[0].delay.empty()
+              || (timed.max_fanout && netlist.sinks_of(output).size() > *timed.max_fanout)) {
+            continue;
+          }
+          const auto delay = timed.loaded_delay(0, slew, load);
+          if (const auto type = types.find(candidate.name);
+              type != kNone && types.type(type).pin_count == 2 && timed.cap[0] <= limit + kTie && std::isfinite(delay) && delay >= 0) {
+            choices.emplace_back(type, delay);
+            fastest = std::min(fastest, delay);
+          }
+        }
+        for (const auto& [type, delay] : choices) {
+          if (delay <= 1.2f * fastest) {
+            return type;
+          }
+        }
+        return kNone;
+      };
+      for (const auto g : stages) {
+        const auto c = groups[g].front();
+        if (tree_kind(c) != -1 || !local_stage(c, true) || !readers(g)) {
+          continue;
+        }
+        const auto out = netlist.pin(c, cells.cells().type(gate_of[netlist.type_of(c)]).output);
+        std::vector<uint32_t> children;
+        for (const auto pin : netlist.sinks_of(netlist.net_of(out))) {
+          const auto child = netlist.cell_of(pin);
+          const auto id = group_of(child);
+          const auto local_child = [&](uint32_t member) {
+            if (!data_stage(member) || !local_stage(member)) {
+              return false;
+            }
+            const auto parent = parent_of(member);
+            return parent != kNone && group_of(parent) == g;
+          };
+          if (id == kNone || groups[id].size() != groups[g].size() || !std::ranges::all_of(groups[id], local_child)
+              || source_of(child, 0) != bound.cell_node[c]) {
+            break;
+          }
+          children.push_back(id);
+        }
+        // Leave a plain pair of inverters to the existing two-level
+        // bypass and sizing sweeps, which can retain the stronger inverter.
+        if (children.size() != readers(g) || (children.size() == 1 && tree_kind(groups[children.front()].front()) < 0)) {
+          continue;
+        }
+        // The timer flattens aliases. Only transfer an inversion if every
+        // graph edge that publication will redirect is accounted for.
+        if (children.size() != bound.cell_node[c].out_edges().size()) {
+          continue;
+        }
+        const auto transfer = [&](bool share) {
+          std::vector<uint32_t> replacements;
+          for (const auto id : children) {
+            replacements.push_back(opposite_drive(c, groups[id].front(), children.size(), share));
+          }
+          if (std::ranges::find(replacements, kNone) != replacements.end()) {
+            return false;
+          }
+          const auto mark = engine.mark();
+          const auto wns = engine.wns(), tns = engine.tns();
+          ++stats.trials;
+          engine.group_edits(true);
+          bool ok = dissolve(engine, g, true, true);
+          try {
+            for (size_t i = 0; ok && i < children.size(); ++i) {
+              for (const auto member : groups[children[i]]) {
+                engine.resize_cell(member, replacements[i], true);
+              }
+            }
+          } catch (const std::invalid_argument&) {
+            ok = false;
+          }
+          engine.group_edits(false);
+          if (!ok || !engine.preserves_setup(mark, wns >= 0 ? 1 : 0) || engine.wns() < wns - kTie || engine.tns() < tns - kTie
+              || std::ranges::any_of(children, [&](auto id) { return electrical(engine, id); })) {
+            engine.rollback(mark);
+            return false;
+          }
+          return true;
+        };
+        // Retry a rejected split with the full pin budget per child. The
+        // timer must still accept every load and both transition directions.
+        const bool split = children.size() > 1 && primary_net(input_net(c));
+        if (!transfer(split) && !(split && transfer(false))) {
+          continue;
+        }
+        dissolved[g] = true;
+        rewires.push_back({g, 0, 0, kDissolve});
+        for (const auto id : children) {
+          pending.insert_or_assign(input_key(groups[id].front(), 0), source_of(c, 0));
+          ++stats.flipped;
+          folded_input[id] = primary_net(input_net(groups[id].front()));
+          touched.insert(id);
+        }
+        engine.accept_edits();
+      }
+      // A pre-existing buffer behind either phase can also be paid for
+      // by resizing the driver, just like a newly realized branch.
+      for (const auto g : stages) {
+        const auto c = groups[g].front();
+        const auto parent = parent_of(c);
+        if (!listed[g] && !dissolved[g] && tree_kind(c) > 0 && parent != kNone && data_stage(parent)) {
+          branches.push_back(g);
+        }
+      }
+    }
+    for (const auto branch : branches) {
+      if (dissolved[branch]) {
         continue;
       }
-      const auto branch = it->second;
       if (std::ranges::any_of(groups[branch], [&](auto c) {
             const auto net = input_net(c);
             return net == kNone || (roles[net] & (attrs::signal_clock | attrs::signal_reset));
@@ -1153,6 +1364,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       const auto now = arrival_as(engine, cell, current);
       std::vector<std::pair<float, uint32_t>> faster;
       for (const auto &size : ladders[ladder_of[current]]) {
+        if (folded_input[group] && cells.gate(size.gate).cap[0] > cells.gate(gate_of[current]).cap[0] + kTie) {
+          continue;
+        }
         if (size.type != current) {
           if (const auto gain = now - arrival_as(engine, cell, size.type);
               gain > kGain) {
@@ -1439,6 +1653,75 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   if (stats.searched) {
     session.evaluate();
   }
+  // A stronger driver may replace a whole virtual stage. Do this after
+  // ordinary shrinking so a subsequent area sweep cannot sell the drive
+  // strength back without paying for the tree. Replan the input nets too.
+  if (inputs.virtual_data_limits && stats.searched && !stats.stopped && options.max_fanout >= 2 && session.engine().virtual_buffer_count()) {
+    auto& engine = session.engine();
+    const auto before_direct = engine.report();
+    engine.replan_edited_trees(true);
+    engine.defer_required(true);
+    bool changed = false;
+    std::vector<uint32_t> outputs;
+    for (uint32_t group = 0; group < groups.size(); ++group) {
+      const auto old = netlist.type_of(groups[group].front());
+      if (!plan.active(group) || dissolved[group] || ladder_of[old] == kNone) {
+        continue;
+      }
+      outputs.clear();
+      const auto& port = cells.cells().type(gate_of[old]).output;
+      size_t loads = 0;
+      for (const auto c : groups[group]) {
+        const auto pin = netlist.pin(c, port);
+        const auto net = pin == kNone ? kNone : netlist.net_of(pin);
+        if (net == kNone || net >= engine.wire().net_virtual.size()) {
+          continue;
+        }
+        const auto& vt = engine.wire().net_virtual[net];
+        loads = std::max(loads, netlist.sinks_of(net).size());
+        if (engine.timed_as_tree(net) && !vt.boundary && netlist.sinks_of(net).size() <= vt.fanout) {
+          outputs.push_back(net);
+        }
+      }
+      if (outputs.empty()) {
+        continue;
+      }
+      if (!admitted()) {
+        break;
+      }
+      const auto cost = engine.virtual_buffer_area();
+      const auto count = engine.virtual_buffer_count();
+      const auto wns = engine.wns();
+      const auto tns = engine.tns();
+      for (const auto& size : ladders[ladder_of[old]]) {
+        const auto& gate = cells.gate(size.gate);
+        if (size.type == old || (gate.max_fanout && loads > *gate.max_fanout)) {
+          continue;
+        }
+        const auto mark = engine.mark();
+        if (!attempt(engine, group, old, size.type)) {
+          continue;
+        }
+        const auto extra = (size.area - types.type(old).area) * groups[group].size();
+        if (engine.virtual_buffer_count() < count && engine.virtual_buffer_area() + extra <= cost + 1e-6
+            && std::ranges::none_of(outputs, [&](uint32_t n) { return engine.timed_as_tree(n); }) && engine.preserves_setup(mark, 0)
+            && !electrical(engine, group) && engine.wns() >= wns - kTie && engine.tns() >= tns - kTie) {
+          engine.accept_edits();
+          changed = true;
+          break;
+        }
+        engine.rollback(mark);
+      }
+    }
+    engine.replan_edited_trees(false);
+    engine.defer_required(false);
+    if (changed) {
+      if (!before_realization) {
+        before_realization = before_direct;
+      }
+      session.evaluate();
+    }
+  }
   stats.wns_after_ps = session.engine().wns();
   stats.tns_after_ps = session.engine().tns();
   // Share the final full evaluation with the regular sweeps. It rebuilds
@@ -1460,7 +1743,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       || stats.tns_after_ps < stats.tns_before_ps - std::max(1.f, -stats.tns_before_ps / 1000)) {
     for (uint32_t group = 0; group < groups.size(); ++group) {
       for (const auto c : groups[group]) {
-        netlist.retype(c, original[group]);
+        netlist.retype(c, original[group], true);
       }
     }
     if (plan.reused) {

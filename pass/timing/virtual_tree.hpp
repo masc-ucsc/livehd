@@ -20,6 +20,31 @@ struct Virtual_tree {
     const auto stages = static_cast<double>(count + (branching_root ? 1 : 0));
     return {n, std::min(fanout, std::ceil(std::pow(n, 1. / stages) - 1e-9)), count};
   }
+  // Each additional cell consumes one slot and adds fanout slots. Fill the
+  // shallowest slots first to attain this bound at minimum depth.
+  static size_t packed_buffers(size_t n, size_t fanout) {
+    return n <= fanout ? 0 : (n - 2) / (fanout - 1);
+  }
+
+  // Count complete stages from the leaves up. A partially filled branch still needs a cell.
+  [[nodiscard]] size_t buffers() const {
+    size_t count = 0;
+    double loads = sinks;
+    for (size_t j = 0; j < levels; ++j) {
+      loads = std::ceil(loads / branch);
+      count += static_cast<size_t>(loads);
+    }
+    return count;
+  }
+
+  // Before global sizing the driver may need an extra shield. A color crossing instead
+  // isolates the entry and branches only below it. Budget the more expensive topology.
+  [[nodiscard]] static size_t buffer_budget(size_t n, size_t fanout) {
+    const auto shared = plan(n, fanout, true, 0, 6);
+    const auto isolated = plan(n, fanout, false, 0, 6);
+    return std::max(shared.buffers() + 1, isolated.buffers());
+  }
+
   float load(size_t stage, float cin, double sink_cap, float wire_cap) const {
     const double wire = wire_cap / static_cast<double>(levels + 1);
     const double drivers = std::min(std::pow(branch, static_cast<double>(stage)), std::ceil(sinks / branch));

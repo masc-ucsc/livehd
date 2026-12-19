@@ -999,7 +999,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("depth_adaptive", "Widen priority cuts near timing or depth limits", "false");
   m.add_label_optional("depth_max", "Native logic depth goal in gates (0 off)", "0");
   m.add_label_optional("depth_protect", "Protect per-output required times during native recovery", "false");
-  m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables distribution cost", "0");
+  m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables the wire surcharge only", "0");
   m.add_label_optional("backsynth_area", "Permit native peephole cleanup on direct BSYN area covers", "false");
   m.add_label_optional("backsynth_prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
   m.add_label_optional("backsynth_seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");

@@ -2,7 +2,7 @@
 """Count the real loads of generated banks and adders with a common carry input."""
 import json
 
-from compare import prove, run, source
+from compare import measure, prove, run, source
 from generator_fixture import lib, root
 
 # One carry drives six independent additions. The register file has two read
@@ -40,3 +40,29 @@ for name, text, expected in (("bank", source("rf", 4), "register-file"), ("carry
         if name == "carry":
             assert audit["color_fanout"]["broadcast"]
         prove("lhd/lhd", root, lib, rtl, work)
+
+# A product bit feeds multiple partial products. Its local price includes
+# input isolation, but only realization may put those cells in the netlist.
+for cap, realize in ((3, False), (3, True), (24, False), (24, True)):
+    recipe, _, _, _, _, log = measure(
+        "lhd/lhd", root, lib, "bsyn", "mul", 4, True, verify=True,
+        extra=[f"synth.fanout.max={cap}", "synth.fanout.audit=true",
+               f"synth.place.virtual_buffers.realize={str(realize).lower()}"])
+    assert "product" in recipe and "virtual_inputs=true" in log, log[-1200:]
+    net = (root / "bsyn_mul4_1.mapped.v").read_text()
+    assert "_g_input_" not in net
+    qor = json.loads((root / "bsyn_mul4_1.json").read_text())["qor"]
+    # All eight input bits have four loads. The entry cost is present even
+    # when no net exceeds the cap.
+    assert qor["bsyn"]["selected"]["virtual_buffers"] >= 8
+    audit = json.loads((root / "bsyn_mul4_1/synth/fanout.json").read_text())
+    data = [n for n in audit["nets"] if n["role"] == "data"]
+    if realize:
+        assert "B17 " in net and all(n["loads"] <= cap and not n["virtual"] for n in data)
+    else:
+        assert "B17 " not in net and any(n["virtual"] and n["loads"] == 4 for n in data)
+
+# Timing pressure must not switch an alternative cover to early regional trees.
+_, _, _, _, _, log = measure("lhd/lhd", root, lib, "bsyn", "mul", 4, False, search=True, period=0.001,
+                             extra=["synth.fanout.max=3"])
+assert "synth.fanout.realized" in log and "backward cover branches " not in log, log

@@ -1318,10 +1318,11 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
       if (wire.net_virtual.empty()) {
         wire.net_virtual.assign(netlist.nets(), Wire_model::Virtual_tree{});
         wire.virtual_local = data.local;
+        wire.virtual_fanout = data.fanout_by_type;
         wire.virtual_strengths = s.virtual_input_strengths;
         wire.virtual_deadline = s.virtual_deadline;
       }
-      wire.net_virtual[net] = {s.virtual_input_type, limit, true, net < data.boundary.size() && data.boundary[net]};
+      wire.net_virtual[net] = {s.virtual_input_type, limit, true, net < data.boundary.size() ? data.boundary[net] : 0u};
     }
   }
   if (adjust) {

@@ -6,6 +6,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 
 #include "cell.hpp"
 #include "cell_netlist.hpp"
@@ -223,6 +224,70 @@ TEST(DesignFanout, VirtualBoundaryMatchesRealizedDelayAndAreaBelowCap) {
     // Rebinding with the virtual model must not charge the physical stage a second time.
     EXPECT_EQ(timing::fast::Synth_timing(*graph, in).engine().virtual_buffer_count(), 0u);
   }
+}
+
+TEST(DesignFanout, SharedDefinitionChargesEveryDriverAndReceiverOccurrence) {
+  Design d;
+  const auto reader = d.reader("reader", 2);
+  const auto top = d.top(reader, 2, 3);
+  const auto driver = d.library.find_io("driver");
+  // One driver broadcasts to two readers. The other copy drives only one reader.
+  // The shared driver definition gets a shield and the shared reader gets an entry.
+  hhds::Pin_class third;
+  for (auto node : top->body().nodes()) {
+    if (node.get_name() == "r2") {
+      third = node.get_sink_pin("a");
+    }
+  }
+  ASSERT_TRUE(third.is_valid());
+  third.del_sink(third.get_driver_pin());
+  auto second = gu::create_typed_node(*top, Ntype_op::Sub);
+  second.set_subnode(driver);
+  second.attr(hhds::attrs::name).set("second");
+  top->get_input_pin("a").connect_sink(second.create_sink_pin("a"));
+  second.create_driver_pin("y").connect_sink(third);
+
+  auto in = d.inputs;
+  in.virtual_input_buffer = "BUFx1";
+  in.virtual_input_fanout = 16;
+  in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 16, 0); };
+  const auto built = tmap::bound_design_fanout(d.library, "top", in, d.cells, 16, {.realize = true, .color_edges = true});
+  EXPECT_EQ(Design::buffers(*driver->get_graph()), 1);
+  EXPECT_EQ(Design::buffers(*reader->get_graph()), 1);
+  EXPECT_EQ(built.estimated_buffers, 2u + 3u);
+  EXPECT_EQ(timing::fast::Synth_timing(*top, in).engine().virtual_buffer_count(), 0u);
+}
+
+TEST(DesignFanout, LocalReaderLeavesAllSlotsOfTheRemoteEntryAvailable) {
+  Design d;
+  const auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  const auto graph = io->create_graph();
+  auto source = d.cell(*graph, "INVx1", "source");
+  gu::set_color(source, 1);
+  graph->get_input_pin("a").connect_sink(source.create_sink_pin("A"));
+  const auto root = source.create_driver_pin("Y");
+  for (int i = 0; i < 54; ++i) {
+    const auto name = std::format("y{}", i);
+    io->add_output(name, i + 2);
+    auto load = d.cell(*graph, "INVx1", std::format("load{}", i));
+    gu::set_color(load, i == 0 ? 1 : 2);
+    root.connect_sink(load.create_sink_pin("A"));
+    load.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+  }
+  auto in = d.inputs;
+  in.virtual_input_buffer = "BUFx1";
+  in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 24, 0); };
+  const auto stats = tmap::bound_design_fanout(d.library, "top", in, d.cells, 24, {.realize = true, .color_edges = true});
+  EXPECT_EQ(stats.estimated_buffers, 3u);  // one receiver entry and two children for 53 pins
+  EXPECT_EQ(stats.buffers, 3u);
+  unsigned root_loads = 0;
+  for ([[maybe_unused]] const auto& edge : root.out_edges()) {
+    ++root_loads;
+  }
+  EXPECT_EQ(root_loads, 2u);
+  EXPECT_LE(Design::widest(*graph), 24u);
+  EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, 24, {.color_edges = true}).over, 0u);
 }
 
 TEST(DesignFanout, FlatColorsReserveOneLoadForTheReceivingColor) {
@@ -620,6 +685,64 @@ TEST(DesignFanout, PrimaryInputTreesCanStayVirtual) {
   const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
   EXPECT_EQ(stats.nets, 0u);
   EXPECT_EQ(stats.buffers, 0u);
+}
+
+TEST(DesignFanout, PackedAndBalancedPlansReachTheNetlist) {
+  // The single branch on a 24-way root drives two pins at 25 loads, seven
+  // at 30 and nine at 32. At 32 the balanced tree is appreciably faster.
+  // At 30 a 6 fF limit rules out the cheaper topology on electrical grounds.
+  for (const auto& [loads, cap, limited, period, expected] : {
+           std::tuple{24, 24, false,     1,  0},
+           {25, 24, false,     1,  1},
+           {30, 24, false,     1,  1},
+           {30, 24,  true, 10000,  5},
+           {32, 24, false,     1,  6},
+           {32, 24, false, 10000,  1},
+           {50,  4, false,     1, 16}
+  }) {
+    SCOPED_TRACE(std::format("loads={} cap={} limited={}", loads, cap, limited));
+    Design d;
+    if (limited) {
+      auto& lib = d.inputs.liberty_text;
+      lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(BUFx1)"))) + 1, " max_capacitance : 6; ");
+      d.cells = tmap::test::timed_library_of(lib);
+    }
+    d.inputs.sdc_text = std::format("create_clock -name v -period {}\nset_output_delay -clock v 0 [all_outputs]\n", period);
+    const auto graph = d.reader("top", loads)->get_graph();
+    d.inputs.virtual_input_buffer = "BUFx1";
+    d.inputs.virtual_input_fanout = cap;
+    d.inputs.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, cap, 0); };
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, cap, {.realize = true});
+    EXPECT_EQ(stats.estimated_buffers, unsigned(expected));
+    EXPECT_EQ(stats.buffers, unsigned(expected));
+    EXPECT_LE(Design::widest(*graph), unsigned(cap));
+    EXPECT_EQ(stats.over, 0u);
+    d.inputs.virtual_data_limits = {};
+    d.inputs.virtual_input_buffer.clear();
+    EXPECT_EQ(timing::fast::Synth_timing(*graph, d.inputs).engine().report().capacitance_violations, 0u);
+  }
+}
+
+TEST(DesignFanout, SpendSlackOnRemovingBranchesBeforeDownsizing) {
+  // Five small cells cost ten area units. The one branch of the packed
+  // tree needs a twelve-unit driver to reach the seven remaining pins.
+  for (const auto period : {1, 10000}) {
+    Design d;
+    auto& lib = d.inputs.liberty_text;
+    lib.insert(lib.find('{', lib.find("pin(Y)", lib.find("cell(BUFx1)"))) + 1, " max_capacitance : 6; ");
+    lib.insert(lib.rfind('}'), tmap::test::timed_cell("BUFx2", 12, 2, {"A"}, {50}, 2, "A"));
+    d.cells = tmap::test::timed_library_of(lib);
+    d.inputs.sdc_text = std::format("create_clock -name v -period {}\nset_output_delay -clock v 0 [all_outputs]\n", period);
+    const auto graph = d.reader("top", 30)->get_graph();
+    d.inputs.virtual_input_buffer = "BUFx1";
+    d.inputs.virtual_input_strengths = {"BUFx2"};
+    d.inputs.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 24, 0); };
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 24, {.realize = true});
+    EXPECT_EQ(stats.buffers, period == 1 ? 5u : 1u);
+    EXPECT_EQ(stats.estimated_buffers, stats.buffers);
+    EXPECT_DOUBLE_EQ(stats.tree_area, period == 1 ? 10. : 12.);
+    EXPECT_LE(Design::widest(*graph), 24u);
+  }
 }
 
 TEST(DesignFanout, RealizedVirtualTreesKeepTheCapInAndAcrossRegions) {

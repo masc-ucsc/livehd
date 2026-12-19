@@ -69,8 +69,10 @@ The ABC adapter does not dispatch these generators.
   at the downstream load, and adds wire load and delay. Unplaced BSYN uses
   the design's wire-load table or footprint model. Placement can use relative
   slot spans and measured port times. The physical estimate uses `synth.lef` dimensions when available and
-  scaled Liberty area otherwise. It charges estimated tree stages for excessive
-  fanout or capacitance. The smallest feasible candidate wins. When all
+  scaled Liberty area otherwise. For excessive fanout or capacitance it
+  budgets the larger of the local repair count and the balanced tree
+  with input isolation. Before sizing, virtual stages use the largest
+  eligible Liberty buffer area. The smallest feasible candidate wins. When all
   candidates miss, the least late one wins. An explicit source delay takes
   precedence over the default budget. For automatic native USYN arithmetic
   with an SDC and an explicit region delay, local pricing uses at most half
@@ -288,10 +290,14 @@ The sizer does not read them yet.
   or into the last stage of the shared address decode.
   The generator declines independent clocks, bulk updates, runtime initial
   buses and unsupported reset images before RTL lowering.
-* A boundary bit with more than one internal load gets a buffer or two
-  inverters. Clocks remain with CTS. `-d ware-direct` reports the measured
-  maximum input fanout, cell count, area, target, estimated delay, number of
-  choices and recorded ports. `-d ware-decline` shows rejected memory pins.
+* The local price model isolates a boundary bit with multiple internal loads
+  using a buffer or two inverters. With BSYN virtual data trees the generator
+  leaves those loads connected directly to the bit. Whole-design timing
+  plans the stages and realization builds them. Other flows keep the local
+  isolators. Clocks remain with CTS. `-d ware-direct` reports the maximum
+  input fanout in the isolation model, whether the inputs are virtual,
+  emitted cell count and area, target, estimated delay, number of choices
+  and recorded ports. `-d ware-decline` shows rejected memory pins.
 
 ## Checking RC estimates
 

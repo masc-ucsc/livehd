@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "node_util.hpp"
+#include "pass/timing/virtual_tree.hpp"
 #include "wire_estimate.hpp"
 
 namespace livehd::ware {
@@ -135,15 +136,20 @@ Price price(hhds::Graph& graph, const tmap::Match_library& tech, const synth::Wa
     if (auto buffer = tech.buffer(); buffer && fanout > 1) {
       const auto& buf = tech.gate(*buffer);
       const auto limit = out->second.max_capacitance_ff.value_or(0);
-      unsigned branches = 1;
+      const auto readers = fanout;
+      size_t buffers = 0;
       while ((env.fanout > 1 && fanout > env.fanout) || (limit > 0 && load > limit && fanout > 1)) {
         const auto count = std::min(fanout, std::max(2u, env.fanout));
         tree += buf.loaded_delay(0, tech.reference_slew_ps(), load * count / fanout);
-        fanout = (fanout + count - 1) / count;
-        branches = fanout;
+        fanout = 1 + (fanout - 1) / count;
+        buffers += fanout;
         load = fanout * buf.cap[0];
-        result.area += branches * buf.area;
       }
+      // Keep the electrical repair estimate if it needs more stages than the balanced tree.
+      if (buffers && env.fanout > 1) {
+        buffers = std::max(buffers, timing::fast::Virtual_tree::buffer_budget(readers, env.fanout));
+      }
+      result.area += buffers * tech.buffer_area_bound();
     }
     Arrival answer;
     answer.early = std::numeric_limits<double>::infinity();

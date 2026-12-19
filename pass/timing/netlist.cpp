@@ -52,11 +52,16 @@ uint32_t Netlist::pin(uint32_t cell, std::string_view name) const {
   return local == no_index ? no_index : first_pin_[cell] + local;
 }
 
-void Netlist::retype(uint32_t cell, uint32_t type) {
+void Netlist::retype(uint32_t cell, uint32_t type, bool allow_unary_flip) {
   const auto& from = types_->type(cell_type_[cell]);
   const auto& to = types_->type(type);
+  const auto& a_shape = from.clock_shape;
+  const auto& b_shape = to.clock_shape;
+  const bool unary = allow_unary_flip && from.pin_count == 2 && !from.sequential && !from.latch && !from.clock_gate && !from.memory
+                     && a_shape.kind == liberty::Clock_cell_kind::wire && b_shape.kind == a_shape.kind && a_shape.output == b_shape.output
+                     && a_shape.inputs == b_shape.inputs && a_shape.polarity != b_shape.polarity;
   bool same = from.pin_count == to.pin_count && from.sequential == to.sequential && from.latch == to.latch && from.memory == to.memory
-              && from.clock_gate == to.clock_gate && from.clock_shape == to.clock_shape;
+              && from.clock_gate == to.clock_gate && (unary || a_shape == b_shape);
   for (uint32_t local = 0; same && local < from.pin_count; ++local) {
     const auto& a = types_->pin(cell_type_[cell], local);
     const auto& b = types_->pin(type, local);
@@ -65,8 +70,11 @@ void Netlist::retype(uint32_t cell, uint32_t type) {
   const auto arcs_from = types_->arcs(cell_type_[cell]), arcs_to = types_->arcs(type);
   same = same && arcs_from.size() == arcs_to.size();
   for (size_t i = 0; same && i < arcs_from.size(); ++i) {
+    // Both unate senses have two transition pairs in the timer's arc storage. A non-unate
+    // arc needs four and cannot reuse that storage. Clock and sequential arcs stay exact.
+    const bool flip = unary && arcs_from[i].kind == Arc_kind::combinational && arcs_from[i].sense != Sense::non_unate && arcs_to[i].sense != Sense::non_unate;
     same = arcs_from[i].from == arcs_to[i].from && arcs_from[i].to == arcs_to[i].to && arcs_from[i].kind == arcs_to[i].kind
-           && arcs_from[i].sense == arcs_to[i].sense && arcs_from[i].falling == arcs_to[i].falling;
+           && (arcs_from[i].sense == arcs_to[i].sense || flip) && arcs_from[i].falling == arcs_to[i].falling;
   }
   if (!same) {
     throw std::invalid_argument(std::format("Netlist::retype: {} and {} do not have the same interface", from.name, to.name));

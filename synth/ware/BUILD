@@ -81,6 +81,7 @@ cc_library(
         "//pass/liberty:liberty_dff",
         "//pass/partition:pass_partition",
         "//pass/synth",
+        "//pass/timing:virtual_tree",
         "@hhds//hhds:graph",
     ],
 )

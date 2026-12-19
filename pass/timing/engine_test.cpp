@@ -1328,6 +1328,27 @@ fast::Wire_model fanout_wire(const Bench& b, const Fanout_design& d, std::vector
 }
 }  // namespace
 
+TEST(FastEngineEdits, UnaryPolarityChangeRetimesBothEdgesAndRollsBack) {
+  Bench base, edited, pristine;
+  const auto d = build_fanout(base, "BUF");
+  build_fanout(edited, "INV");
+  build_fanout(pristine, "BUF");
+  fast::Engine engine(*base.netlist, single_clock(400));
+  fast::Engine fresh(*edited.netlist, single_clock(400));
+  fast::Engine reference(*pristine.netlist, single_clock(400));
+  engine.evaluate();
+  fresh.evaluate();
+  reference.evaluate();
+  const auto inv = base.types.find("INV");
+  EXPECT_THROW(engine.resize_cell(d.driver, inv), std::invalid_argument);
+  const auto mark = engine.mark();
+  engine.resize_cell(d.driver, inv, true);
+  engine.settle();
+  expect_same_state(engine, fresh, base.netlist->pins(), "after polarity change");
+  engine.rollback(mark);
+  expect_same_state(engine, reference, base.netlist->pins(), "after polarity rollback");
+}
+
 // The requirement of a virtual tree's driver reads the delays its sinks' arrivals used. A wire on the net into the
 // driver changes the driver's slew, so every one of those delays: the session must agree with a fresh evaluation
 // and roll back exactly.

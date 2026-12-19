@@ -6,6 +6,7 @@
 #include <string>
 
 #include "gtest/gtest.h"
+#include "pass/timing/virtual_tree.hpp"
 #include "test_library.hpp"
 
 namespace livehd::tmap {
@@ -186,6 +187,69 @@ TEST(Mapper, PriceOnlyLiveNetsAndIncludeTheExtraBranchOfARepeatedProduct) {
   const auto full = map(g, lib, options);
   exhaustive(g, full, lib);
   EXPECT_EQ(full.stats.gates, 7U);
+}
+
+TEST(Mapper, VirtualTreeCountsPartialStagesAndReservesRootIsolation) {
+  using timing::fast::Virtual_tree;
+  const auto tree = Virtual_tree::plan(32, 24, true, 0, 6);
+  EXPECT_EQ(tree.buffers(), 6U);
+  EXPECT_EQ(Virtual_tree::buffer_budget(32, 24), 7U);
+  EXPECT_EQ(Virtual_tree::plan(65, 4, true, 0, 6).buffers(), 33U);  // 22 + 8 + 3
+}
+
+TEST(Mapper, VirtualTreesCostAreaWithoutAWirePenalty) {
+  const Compound c{"AO2222", "2222"};
+  auto wide = c.cell();
+  wide.replace(wide.find("1.000000"), 8, "4.500000");
+  const auto lib
+      = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("BUF", 0.25, {"A"}, "A") + test::cell("BUF_STRONG", 1, {"A"}, "A")
+                         + test::cell("AND2", 1, {"A", "B"}, "A&B") + test::cell("OR2", 1, {"A", "B"}, "A|B") + wide + "}");
+  ASSERT_TRUE(lib.buffer());
+  EXPECT_DOUBLE_EQ(lib.gate(*lib.buffer()).area, 0.25);
+  EXPECT_DOUBLE_EQ(lib.buffer_area_bound(), 1);
+  auto g = c.subject(false, true);
+  Map_options options;
+  options.target = 10;
+  const auto check = [&](unsigned gates) {
+    const auto mapped = map(g, lib, options);
+    exhaustive(g, mapped, lib);
+    EXPECT_EQ(mapped.stats.gates, gates);
+    EXPECT_EQ(mapped.stats.buffers, 0U);
+  };
+  // Repeating the shared product inside the wide gate saves 1.5 area. At the cap it is still free.
+  options.post_fanout = 2;
+  check(2);
+  // The third load on A needs two branches. Charging one branch or budgeting minimum strengths would still pick the wide gate.
+  g.outputs.push_back(2 * g.sources.front());
+  check(7);
+  options.post_fanout = 0;
+  check(2);
+  // The assembled design may isolate multi-reader inputs below the cap, once per source.
+  g.outputs.pop_back();
+  options.post_fanout = 24;
+  options.virtual_data = true;
+  check(7);
+}
+
+TEST(Mapper, SharedInverterPaysForDistributionStrengthOnce) {
+  const auto lib
+      = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("INV_STRONG", 3, {"A"}, "!A") + test::cell("BUF", 2, {"A"}, "A")
+                         + test::cell("AND2", 2.5, {"A", "B"}, "A&B") + test::cell("NAND2", 1, {"A", "B"}, "!(A&B)") + "}");
+  Subject g;
+  const auto a = g.add_source(), b = g.add_source();
+  g.outputs.push_back(g.add_and(a, b));
+  Map_options options;
+  options.target = 10;
+  options.post_fanout = 24;
+  options.virtual_data = true;
+  const auto single = map(g, lib, options);
+  exhaustive(g, single, lib);
+  EXPECT_EQ(count_cells(single, lib, "INV"), 1U);
+  g.outputs.push_back(g.outputs.front());
+  const auto shared = map(g, lib, options);
+  exhaustive(g, shared, lib);
+  EXPECT_EQ(count_cells(shared, lib, "AND2"), 1U);
+  EXPECT_EQ(shared.stats.inverters, 0U);
 }
 
 TEST(Mapper, GroupedCellsRespectTimingAndLibraryEligibility) {

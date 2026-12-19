@@ -8063,15 +8063,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
           }
         }
-        // A virtual tree can hide the branch structure from the cuts
-        // around a late select. Compare a cover with just the mandatory
-        // regional branches exposed. The assembled design still prices
-        // the remaining loads (including inputs and cross-color nets).
-        if (!met && search && search->initial().trees && retain_cover && small_enough && backseed == "balanced" && backsearch == "upstream"
-            && realize_at_end && synth_set(opts, "backsynth.virtual_buffers", "").empty()) {
-          recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware),
-                         Cover_recipe{"branches", {{"backsynth_seed", "clean"}, {"virtual_data", "false"}, {"fanout_cap_only", "true"}}});
-        }
         const bool recover = met && (area_covers || std::ranges::any_of(recipes, &Cover_recipe::ware));
         const bool try_covers = price_covers ? search && (!met || recover) : small_enough && (base->wns_after_ps < 0 || recover_area);
         if (try_covers) {
@@ -8852,7 +8843,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         // A hierarchy can force a different branch count or load distribution from the virtual plan.
         // Let the sizer see the actual tree before publishing the netlist.
-        if (resize && (built.buffers || area_priority || (speed && built.estimated_wns_ps >= 0))) {
+        if (resize && (built.buffers || area_priority || (speed && (built.data_chain || built.estimated_wns_ps >= 0)))) {
           auto actual = design_inputs("realized fanout");
           actual.critical_targets = target_policy;
           livehd::tmap::Design_size_options sizing;
@@ -8873,8 +8864,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           const auto sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, actual, *cells, sizing);
           if (publish && opts.stats) {
-            std::print("synth[stats]: realized sizing: {} trials up={} removed={} WNS {:.2f} -> {:.2f} ps TNS {:.2f} -> {:.2f} ps\n", sized.trials,
-                       sized.upsized, sized.removed, sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps);
+            std::print("synth[stats]: realized sizing: {} trials up={} removed={} flipped={} WNS {:.2f} -> {:.2f} ps TNS {:.2f} -> {:.2f} ps\n", sized.trials,
+                       sized.upsized, sized.removed, sized.flipped, sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps);
           }
         }
         return summary;

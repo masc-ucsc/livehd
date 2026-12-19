@@ -1849,6 +1849,7 @@ void Engine::plan_virtual_trees() {
   virt_levels_.assign(netlist_.nets(), 0);
   virt_buffer_.assign(netlist_.nets(), no_index);
   virt_isolated_.assign(netlist_.nets(), 0);
+  virt_packed_.assign(netlist_.nets(), 0);
   virt_cells_.assign(netlist_.nets(), 0);
   virt_branch_.assign(netlist_.nets(), 0);
   virt_delay_.assign(arrival_.size(), std::numeric_limits<float>::quiet_NaN());
@@ -1873,7 +1874,7 @@ void Engine::total_virtual_trees() {
 
 // One net of plan_virtual_trees. A replan keeps the decision that the net is a
 // tree and plans it again around the sinks now kept on its root.
-Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
+Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float spare_ps) {
   const size_t C = corners_, stride = max_virtual_levels + 1;
   const auto& vt = wire_.net_virtual[net];
   if (vt.buffer_type == no_index || vt.buffer_type >= types_.types()) {
@@ -1903,7 +1904,7 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
   }
   // The sinks the tree reaches, and those kept on the root (order_virtual_trees).
   size_t sinks = 0, kept = 0;
-  float sink_cap[32]{}, kept_cap[32]{};
+  float sink_cap[32]{}, kept_cap[32]{}, largest[32]{};
   float far_wire = 0;
   for (const auto sink : netlist_.sinks_of(net)) {
     if (netlist_.untimed(sink)) {
@@ -1913,13 +1914,22 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
     ++(keep ? kept : sinks);
     const auto type = netlist_.type_of(netlist_.cell_of(sink));
     for (size_t k = 0; k < C; ++k) {
-      (keep ? kept_cap : sink_cap)[k] += type == Cell_types::output_port_type ? port_load_[netlist_.cell_of(sink)]
-                                                                              : std::max(types_.pin_cap(type, netlist_.local_of(sink), k, 0),
-                                                                                         types_.pin_cap(type, netlist_.local_of(sink), k, 1));
+      const float cap = type == Cell_types::output_port_type
+                            ? port_load_[netlist_.cell_of(sink)]
+                            : std::max(types_.pin_cap(type, netlist_.local_of(sink), k, 0), types_.pin_cap(type, netlist_.local_of(sink), k, 1));
+      (keep ? kept_cap : sink_cap)[k] += cap;
+      if (!keep) {
+        largest[k] = std::max(largest[k], cap);
+      }
     }
     far_wire = std::max(far_wire, wire_delay(sink, 0));
   }
-  const auto fanout = std::max<uint32_t>(2, vt.fanout);
+  const bool synth = !wire_.virtual_fanout.empty();
+  const auto limit = [&](uint32_t type) { return type < wire_.virtual_fanout.size() && wire_.virtual_fanout[type] ? wire_.virtual_fanout[type] : no_index; };
+  auto fanout = std::max<uint32_t>(2, vt.fanout);
+  if (synth && constraints_.max_fanout >= 2 && constraints_.max_fanout < fanout) {
+    fanout = static_cast<uint32_t>(constraints_.max_fanout);
+  }
   if (sinks == 0 || (!replan && !vt.allow_repeaters && sinks <= fanout)) {
     return {};
   }
@@ -1927,8 +1937,8 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
   // The global planner also splits high-fanout primary inputs and strong
   // drivers that meet their Liberty limits. Use the same discrete fanout
   // threshold for them.
-  const bool boundary = vt.boundary && sinks > 1;
-  bool over = boundary || replan || (vt.allow_repeaters && sinks > fanout);
+  const bool boundary = vt.boundary != 0;
+  bool over = boundary || replan || sinks + kept > limit(dtype) || (vt.allow_repeaters && sinks > fanout);
   for (size_t k = 0; !port_driver && k < C && !over; ++k) {
     const float load = load_[net * C + k];
     const float cap_lim = types_.max_capacitance(dtype, dlocal, k);
@@ -1984,12 +1994,34 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
   }
   // A color crossing has one entry even below the cap. Branch below
   // that buffer, never at the source, and charge its input only once.
-  const auto tree = Virtual_tree::plan(static_cast<double>(sinks), fanout, vt.allow_repeaters && !boundary, repeaters, max_virtual_levels);
+  // A shared module can carry both a driver shield and receiver entries. Every path through
+  // both definitions pays two stages even when this occurrence has little fanout.
+  const auto minimum = vt.boundary > 1 ? std::max<size_t>(2, repeaters) : repeaters;
+  // Under the cap realization places just one cell on a weak output. Its driver
+  // sees one input and the cell drives the full load, even for a single port.
+  const bool single = synth && !boundary && sinks <= fanout && !repeaters && !kept;
+  const auto tree = Virtual_tree::plan(static_cast<double>(sinks), fanout, vt.allow_repeaters && !boundary && !single, minimum, max_virtual_levels);
+  // Local readers of a color crossing share the source with one entry.
+  // They consume no slots on the entry itself, where packing starts.
+  const bool can_pack = synth && sinks > fanout && vt.boundary <= 1 && repeaters <= vt.boundary && (!kept || boundary) && !wire_.virtual_deadline;
+  const auto packed_count = Virtual_tree::packed_buffers(sinks, fanout);
+  const auto balanced_count = tree.buffers();
   const auto levels = tree.levels;
-  const auto stage_load = [&](size_t k, float cin, size_t j) {
+  const auto stage_load = [&](size_t k, float cin, size_t j, bool packed) {
     const float wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * C + k];
-    if (boundary && j == 0) {
+    if ((boundary || single) && j == 0) {
       return cin + kept_cap[k] + wire_cap / (levels + 1);
+    }
+    if (packed) {
+      // Mixed levels can have both pins and children. Bound the heaviest
+      // branch, including a partially filled last cell, before assigning slack order.
+      const auto children = j == levels ? 0U : std::min<size_t>(fanout, packed_count);
+      const auto pins = j == levels && packed_count == 1 ? sinks - fanout + 1 : fanout - children;
+      float load = children * cin + std::min(sink_cap[k], pins * largest[k]);
+      if (j > size_t(boundary) && j < levels) {
+        load = std::max(load, fanout * largest[k]);
+      }
+      return load + wire_cap / (levels + 1);
     }
     return tree.load(j, cin, sink_cap[k], wire_cap) + (j == 0 ? kept_cap[k] : 0.f);
   };
@@ -2001,7 +2033,7 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
   // characterized delays (the source into its load, then every buffer level)
   // add up to the least.
   auto btype = vt.buffer_type;
-  bool isolated = false;
+  bool isolated = false, packed = false;
   // What the chosen tree costs by the same sum: the source into its load, and
   // from the source's input to a sink behind every level.
   Virtual_plan plan{true, 0.f, 0.f, static_cast<uint32_t>(tree.branch)};
@@ -2027,7 +2059,20 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
       }
       return std::pair{delay, out};
     };
-    float best = inf;
+    struct Choice {
+      const Arc* arc = nullptr;
+      uint32_t type = no_index;
+      bool shield = false, packed = false;
+      float source = 0, delay = inf;
+      double area = 0;
+      size_t cells = 0;
+    };
+    Choice fastest, smallest, fewest, fallback;
+    const auto legal = [&](uint32_t cell, uint32_t pin, float load, float slew, size_t count) {
+      const auto cap = types_.max_capacitance(cell, pin, 0);
+      const auto tran = types_.max_transition(cell, pin, 0);
+      return (cap <= 0 || load <= cap) && (tran <= 0 || slew <= tran) && count <= limit(cell);
+    };
     const auto consider = [&](uint32_t type) {
       if (type >= types_.types()) {
         return;
@@ -2043,30 +2088,45 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
         return;
       }
       const float cin = input_cap(type, *arc, 0);
-      const float cap_lim = types_.max_capacitance(type, arc->to, 0);
-      for (unsigned shield = 0; shield < 2; ++shield) {
-        // A sink kept on the root reads the source itself: no shield then.
-        if (shield && (boundary || !select || !darc || kept != 0 || levels >= max_virtual_levels)) {
-          break;
-        }
-        float slew = 10.f, delay = 0;
-        if (darc) {
-          std::tie(delay, slew) = through(*darc, slew, shield ? cin : stage_load(0, cin, 0));
-        }
-        const float source = delay;
-        for (size_t j = shield ? 0 : 1; j <= levels; ++j) {
-          const float load = stage_load(0, cin, j);
-          const auto [d, sl] = through(*arc, slew, load);
-          delay += d + (cap_lim != inf && cap_lim > 0 && load > cap_lim ? 1e6f : 0.f);
-          slew = sl;
-        }
-        if (delay < best) {
-          best = delay;
-          btype = type;
-          barc = arc;
-          isolated = shield != 0;
-          plan.source_ps = source;
-          plan.sink_ps = delay;
+      for (unsigned dense = 0; dense <= unsigned(can_pack); ++dense) {
+        const size_t width = dense ? fanout : static_cast<size_t>(tree.branch);
+        for (unsigned shield = 0; shield < 2; ++shield) {
+          if (shield && (boundary || single || !select || !darc || kept != 0 || levels >= max_virtual_levels)) {
+            break;
+          }
+          float slew = 10.f, delay = 0;
+          bool valid = true;
+          if (darc) {
+            const float load = shield ? cin : stage_load(0, cin, 0, dense);
+            std::tie(delay, slew) = through(*darc, slew, load);
+            valid = !synth || legal(dtype, dlocal, load, slew, kept + (shield || boundary || single ? 1 : width));
+          }
+          const float source = delay;
+          for (size_t j = shield ? 0 : 1; j <= levels; ++j) {
+            const float load = stage_load(0, cin, j, dense);
+            const auto [d, sl] = through(*arc, slew, load);
+            delay += d;
+            slew = sl;
+            const auto cap = types_.max_capacitance(type, arc->to, 0);
+            valid &= synth ? legal(type, arc->to, load, sl, width) : cap <= 0 || load <= cap;
+          }
+          const size_t cells = std::max<size_t>(vt.boundary, shield + (dense ? packed_count + boundary : balanced_count));
+          Choice candidate{arc, type, bool(shield), bool(dense), source, delay, cells * types_.type(type).area, cells};
+          if (!valid) {
+            if (delay < fallback.delay) {
+              fallback = candidate;
+            }
+            continue;
+          }
+          if (!smallest.arc || candidate.area < smallest.area || (candidate.area == smallest.area && delay < smallest.delay)) {
+            smallest = candidate;
+          }
+          if (!fewest.arc || cells < fewest.cells || (cells == fewest.cells && delay < fewest.delay)) {
+            fewest = candidate;
+          }
+          if (candidate.delay < fastest.delay) {
+            fastest = candidate;
+          }
         }
       }
     };
@@ -2076,20 +2136,39 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
         consider(type);
       }
     }
+    // Like the fanout cell selector, cap the delay premium at 20%. A small
+    // area saving only buys the same fraction of that premium.
+    auto pick = fastest.arc ? fastest : fallback;
+    if (synth && smallest.arc && smallest.cells <= fastest.cells && smallest.area < fastest.area
+        && smallest.delay - fastest.delay <= .2 * fastest.delay * (1. - smallest.area / fastest.area)) {
+      pick = smallest;
+    }
+    // Spend measured slack on eliminating cells. Merely downsizing every
+    // stage can spend the same path margin repeatedly and lose area recovery.
+    if (spare_ps > 0 && fewest.arc && fewest.cells < pick.cells && fewest.delay - pick.delay <= spare_ps) {
+      pick = fewest;
+    }
+    if (pick.arc) {
+      barc = pick.arc;
+      btype = pick.type;
+      isolated = pick.shield;
+      packed = pick.packed;
+      plan.source_ps = pick.source;
+      plan.sink_ps = pick.delay;
+      if (packed) {
+        plan.branch = fanout;
+      }
+    }
   }
   const size_t first = isolated ? 1 : 0;
   virt_levels_[net] = static_cast<uint8_t>(levels + first);
   virt_buffer_[net] = btype;
   virt_isolated_[net] = isolated;
-  virt_branch_[net] = static_cast<uint32_t>(tree.branch);
+  virt_branch_[net] = plan.branch;
+  virt_packed_[net] = packed;
   // Count from the leaves back toward the source. A shielding stage
   // and any single-branch repeaters each cost a full cell.
-  size_t count = first, loads = sinks;
-  for (size_t j = 0; j < levels; ++j) {
-    loads = static_cast<size_t>(std::ceil(loads / tree.branch));
-    count += loads;
-  }
-  virt_cells_[net] = static_cast<uint32_t>(count);
+  virt_cells_[net] = std::max(vt.boundary, static_cast<uint32_t>(first + (packed ? packed_count + boundary : balanced_count)));
   for (size_t k = 0; !replan && k < C; ++k) {
     direct_load_[net * C + k] = load_[net * C + k];
   }
@@ -2099,7 +2178,7 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
       virt_stage_load_[(net * C + k) * stride] = cin;
     }
     for (size_t j = 0; j <= levels; ++j) {
-      virt_stage_load_[(net * C + k) * stride + j + first] = stage_load(k, cin, j);
+      virt_stage_load_[(net * C + k) * stride + j + first] = stage_load(k, cin, j, packed);
     }
   }
   return plan;
@@ -2116,10 +2195,47 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan) {
 // the balanced tree. Returns true when a tree changed: the timing is then
 // stale.
 bool Engine::order_virtual_trees() {
-  if (!wire_.virtual_deadline || virt_ordered_ || virt_levels_.empty()) {
+  if (virt_ordered_ || virt_levels_.empty()) {
     return false;
   }
   virt_ordered_ = true;
+  if (!wire_.virtual_deadline) {
+    if (wire_.virtual_fanout.empty()) {
+      return false;
+    }
+    // Recover area on wide nets only after the first timing pass. Leave the
+    // same 20% period window as realization, then retime any changed trees.
+    float guard = 0;
+    for (const auto& clock : constraints_.clocks) {
+      if (std::isfinite(clock.period_ps)) {
+        guard = std::max(guard, .2f * clock.period_ps);
+      }
+    }
+    bool changed = false;
+    for (uint32_t net = 0; net < wire_.net_virtual.size() && net < netlist_.nets(); ++net) {
+      if (!virtual_net(net) || netlist_.sinks_of(net).size() <= wire_.net_virtual[net].fanout) {
+        continue;
+      }
+      float margin = inf;
+      for (const auto sink : netlist_.sinks_of(net)) {
+        margin = std::min(margin, slack(sink));
+      }
+      if (margin <= guard) {
+        continue;
+      }
+      const auto old = planned_tree(net);
+      plan_virtual_tree(net, true, margin - guard);
+      const auto now = planned_tree(net);
+      if (old.buffer != now.buffer || old.packed != now.packed || old.isolated != now.isolated) {
+        compute_net_load(net);
+        changed = true;
+      }
+    }
+    if (changed) {
+      total_virtual_trees();
+    }
+    return changed;
+  }
   virt_kept_.resize(netlist_.pins(), 0);
   struct Load {
     float slack;
@@ -4650,7 +4766,7 @@ void Engine::rollback(size_t to) {
       break;
     case Undo_kind::cell_type:
       restore_cases |= u.aux != 0;
-      netlist_.retype(static_cast<uint32_t>(u.index), u.old_bits);
+      netlist_.retype(static_cast<uint32_t>(u.index), u.old_bits, true);  // the original interface was already checked
       break;
     case Undo_kind::netlist_edit:
       restore_cases |= u.aux != 0;
@@ -4668,6 +4784,7 @@ void Engine::rollback(size_t to) {
       wire_.net_virtual[net] = old.options;
       virt_levels_[net] = old.levels;
       virt_isolated_[net] = old.isolated;
+      virt_packed_[net] = old.packed;
       virt_buffer_[net] = old.buffer;
       virt_cells_[net] = old.cells;
       virt_branch_[net] = old.branch;
@@ -4711,13 +4828,13 @@ void Engine::end_edits() {
   journal_.shrink_to_fit();
 }
 
-void Engine::resize_cell(uint32_t cell, uint32_t type) {
+void Engine::resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip) {
   begin_group();
   const auto old = netlist_.type_of(cell);
   if (old == type) {
     return;
   }
-  netlist_.retype(cell, type); // throws, unchanged, for another interface
+  netlist_.retype(cell, type, allow_unary_flip);  // throws, unchanged, for another interface
   const auto rows = cell < case_rows_.size() ? case_rows_[cell] : ~uint64_t{0};
   // Another strength of the same function fixes the same pins: the case
   // values of the design stand, and a sizing trial pays for no rebuild.
@@ -4757,11 +4874,17 @@ void Engine::resize_cell(uint32_t cell, uint32_t type) {
     }
     // An input pin has another capacitance: the net that drives it has another
     // load.
-    if (const auto net = netlist_.net_of(pin);
-        net != no_index && !netlist_.is_driver(pin)) {
+    const auto net = netlist_.net_of(pin);
+    if (net != no_index && !netlist_.is_driver(pin)) {
       if (compute_net_load(net) || !clock_sources_.empty()) {
         dirty_clock(netlist_.driver_of(net));
         push_forward(netlist_.driver_of(net));
+      }
+    }
+    if (replan_edits_ && net != no_index) {
+      replan_tree(net);
+      if (const auto source = netlist_.driver_of(net); source != no_index) {
+        push_forward(source);
       }
     }
   }
@@ -4944,6 +5067,7 @@ void Engine::grow_virtual(size_t nets) {
   virt_levels_.resize(nets, 0);
   virt_buffer_.resize(nets, no_index);
   virt_isolated_.resize(nets, 0);
+  virt_packed_.resize(nets, 0);
   virt_cells_.resize(nets, 0);
   virt_branch_.resize(nets, 0);
   virt_stage_load_.resize(nets * corners_ * (max_virtual_levels + 1), 0.f);
@@ -4954,7 +5078,7 @@ void Engine::save_virtual(uint32_t net) {
   const size_t C = corners_, stride = max_virtual_levels + 1;
   const auto stage = virt_stage_load_.begin() + static_cast<std::ptrdiff_t>(net * C * stride);
   const auto direct = direct_load_.begin() + static_cast<std::ptrdiff_t>(net * C);
-  virtual_undo_.push_back({wire_.net_virtual[net], virt_levels_[net], virt_isolated_[net], virt_buffer_[net], virt_cells_[net], virt_branch_[net],
+  virtual_undo_.push_back({wire_.net_virtual[net], virt_levels_[net], virt_isolated_[net], virt_packed_[net], virt_buffer_[net], virt_cells_[net], virt_branch_[net],
                            {stage, stage + static_cast<std::ptrdiff_t>(C * stride)}, {direct, direct + static_cast<std::ptrdiff_t>(C)},
                            virtual_count_, virtual_area_});
   journal_.push_back({Undo_kind::virtual_plan, 0, 0, net});

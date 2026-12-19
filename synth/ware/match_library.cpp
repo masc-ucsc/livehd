@@ -163,6 +163,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     gate.name = cell.name;
     gate.area = cell.area;
     gate.max_fanout = cell.max_fanout;
+    gate.max_capacitance_ff = cell.max_capacitance_ff;
     gate.truth = type.truth;
     gate.pins = static_cast<uint8_t>(pins);
     for (unsigned i = 0; i < pins; ++i) {

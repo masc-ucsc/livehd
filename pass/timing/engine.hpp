@@ -179,7 +179,7 @@ struct Wire_model {
         no_index; // a Cell_types index; no_index: an ordinary net
     uint32_t fanout = 16;
     bool allow_repeaters = false;
-    bool boundary = false;  // remote loads share one mandatory isolation stage
+    uint32_t boundary = 0;  // mandatory isolation cells, including shared module entries downstream of a broadcast
   };
   std::vector<Virtual_tree> net_virtual; // [net]; empty: no virtual nets
   std::vector<uint8_t> virtual_local; // [pin] local loads bypass receiver isolation
@@ -199,6 +199,9 @@ struct Wire_model {
   // an `allow_repeaters` net. With them each such tree is timed with its
   // fastest strength, and behind a root stage when that shields a weak source.
   std::vector<uint32_t> virtual_strengths;
+  // Synthesis can realize mixed levels (direct loads beside branches). Indexed by
+  // cell type, zero means no Liberty fanout limit. Empty keeps the placement model.
+  std::vector<uint32_t> virtual_fanout;
 };
 
 struct Critical_target_policy {
@@ -427,11 +430,12 @@ public:
     uint32_t buffer = no_index; // a Cell_types index; no_index: a direct net
     uint32_t branch = 0;        // loads of each stage
     bool isolated = false; // one buffer between the driver and the first stage
+    bool packed = false;  // use spare slots at each depth for direct loads
   };
   [[nodiscard]] Planned_tree planned_tree(uint32_t net) const {
     return virtual_net(net) ? Planned_tree{virt_buffer_[net],
                                            virt_branch_[net],
-                                           virt_isolated_[net] != 0}
+                                           virt_isolated_[net] != 0, virt_packed_[net] != 0}
                             : Planned_tree{};
   }
   // Sinks the deadline order left on the roots of their trees.
@@ -536,7 +540,7 @@ public:
   void end_edits();
   // The same cell with another type of the same interface (Netlist::retype), at
   // the engine's corners.
-  void resize_cell(uint32_t cell, uint32_t type);
+  void resize_cell(uint32_t cell, uint32_t type, bool allow_unary_flip = false);
   // Replace the wire of a net: its capacitance per corner, and for each listed
   // sink pin its delay and slew per corner ([pin][corner]). Sinks not listed
   // keep theirs.
@@ -757,7 +761,7 @@ private:
     float source_ps = 0, sink_ps = 0;  // the source alone; through every level
     uint32_t branch = 0;               // tree cells on the root
   };
-  Virtual_plan plan_virtual_tree(uint32_t net, bool replan);
+  Virtual_plan plan_virtual_tree(uint32_t net, bool replan, float spare_ps = 0);
   void total_virtual_trees();
   bool order_virtual_trees();
   [[nodiscard]] bool virtual_net(uint32_t net) const {
@@ -821,6 +825,7 @@ private:
   std::vector<uint32_t> virt_buffer_;  // [net] the buffer type
   std::vector<uint8_t> virt_isolated_; // [net] 1: the first level sits at the
                                        // root and takes no wire
+  std::vector<uint8_t> virt_packed_;
   std::vector<uint32_t> virt_cells_;   // [net] the cells of its tree
   std::vector<uint32_t> virt_branch_; // [net] loads of each stage
   std::vector<uint8_t> virt_kept_;     // [pin] 1: a sink kept on the root of
@@ -918,7 +923,7 @@ private:
   void propagate(bool backward);
   struct Virtual_undo {
     Wire_model::Virtual_tree options;
-    uint8_t levels, isolated;
+    uint8_t levels, isolated, packed;
     uint32_t buffer, cells, branch;
     std::vector<float> stage_load, direct_load;
     size_t count;

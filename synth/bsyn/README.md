@@ -265,10 +265,31 @@ over `synth.fanout.max`. Each tree follows the plan it was timed with: the buffe
 strength, the loads per stage and a stage that shields a weak driver. The loads of
 a net in one color are behind one cell of that color, so the driver sees one load
 per reading color. Slots left on a stage go to the most urgent loads.
-Keep the plan within 20% of the longest period of either a timing miss
-or the worst passing path. This includes weak cells whose electrical load
-requires a buffer even below the fanout cap. Outside that band use the
-fewest cells under the cap.
+
+Before realization, whole-design sizing checks whether an electrically
+overloaded driver can replace its virtual stage with a different drive
+strength. The timer replans both the output and the nets feeding the new
+cell across all occurrences of the definition. Direct drive must reduce
+the total buffer count, fit the saved area, preserve setup and pass the
+electrical checks. Required color isolation remains in place.
+
+For a wide net with a fanout limit of F, each additional buffer adds
+F−1 slots. For N loads a flat tree needs at least
+`ceil((N−F)/(F−1))` additional buffers. BSYN compares that packed tree
+with a balanced tree and evaluates characterized strengths and optional
+driver isolation. It charges the full area of each cell. Saving a fraction
+of the fastest tree's area allows up to that fraction of a 20% delay
+premium on tight paths. For example, halving the area allows at most 10%
+more estimated delay without increasing the buffer count. After the first
+timing pass, a wide net can spend the slack above 20% of the longest
+period to reduce its buffer count. Among the legal plans using the fewest
+buffers, the timer prefers the fastest. This can select one larger cell
+even when several small cells would use less total area. A changed tree
+triggers a second setup pass. Packed trees give the most urgent loads the
+shallowest free slots.
+A required receiver entry is an extra stage. Weighted hierarchy ports,
+deadline ordering, shared entries and long-wire repeaters can constrain
+the topology. The flat count is a lower bound in those cases.
 
 For the direct balanced seed with a delay objective, a load below the cap can
 still dominate a path. Within `synth.timing.window_percent` of the worst
@@ -287,6 +308,20 @@ The combined load must fit the fanout, capacitance and transition limits
 in every occurrence, including the changed load on the driver's inputs.
 Required color isolation stays in place. A relaxed timing target still
 requires electrical protection. The final timing check includes hold.
+
+For the direct balanced delay objective, existing data buffers and inverters
+also participate in realization. A critical branch can use a spare slot on
+a primary input. When every child can absorb an inversion, the sizer tries
+removing the shared inverter and selecting the opposite polarity for each
+child. For example, an inverter feeding two buffers can become two parallel
+inverters. The first trial uses the smallest compatible strength within 20%
+of the fastest delay for that load, sharing the removed cell's area among
+the children. On a primary input the first trial divides the original
+driver's input capacitance among the children, allowing each child at
+least its old pin capacitance. If that trial fails, a second can use the
+larger of the two original pins on each branch. Later delay sweeps respect
+the accepted pin load. A direct logic load or output on the fork prevents
+this rewrite. The timer checks the whole change before accepting it.
 
 Outside [relaxed setup](#relaxed-setup), up to four critical-window sweeps
 follow. For the direct balanced delay objective, when all endpoints pass,
@@ -307,23 +342,31 @@ trees.
 Explicit mapper-built or synthesis-only realized trees take precedence over
 the implicit default.
 
-* The native mapper keeps the fanout hint for cost estimation. It normally skips
+* The native mapper keeps the fanout hint for cost estimation. It skips
   regional data tree construction. The assembled design supplies the
   actual consumers across colors, including primary inputs, and the
   driver region's fanout limit. Resets use their own limit. Clocks
   continue through the clock flow.
-* When the balanced seed misses setup with virtual trees, synthesis-only
-  upstream search can also time a `branches` cover. It exposes mandatory
-  regional fanout branches in a cleaned seed so that cuts can see them.
-  The assembled timer still charges for the remaining virtual trees.
-  An explicit `synth.backsynth.virtual_buffers` setting suppresses this trial.
+* All candidates keep data trees virtual, including cleaned seeds and
+  generated WARE blocks. WARE prices input isolation in a private model.
+  The assembled graph exposes the consumers of each input bit to the timer.
+  A primary input shared by generated cells can have a virtual entry even
+  below the fanout cap. Inverters used to implement logic remain real cells.
+* Before global timing, native mapping and WARE budget the balanced
+  branches and possible root isolation at the largest eligible buffer
+  area. This applies even with `synth.tmap_wire_cost=0`. The assembled
+  design score uses the timer's planned counts and selected strengths
+  in place of that estimate. When a shared definition needs an entry or
+  a driver shield, the timer charges all its occurrences. A broadcast
+  feeding shared receiver entries can therefore include two stages even
+  below the cap. Reported mapped cell area excludes virtual stages.
 * The fast timer decides which nets need buffering from fanout, load,
   estimated slew and long wire delay. It selects a characterized buffer
   strength, considers shielding the source, and times each sink through
   the estimated stages and its wire share. Global placement and the
   selected global route can change the number, location and strength of
-  the eventual buffers. Synthesis assumes balanced branching. It does
-  not predict the physical grouping of critical and noncritical sinks.
+  the eventual buffers. Synthesis estimates the heaviest branch before it knows
+  the physical grouping of critical and noncritical sinks.
   `synth.fanout.deadline=true` times the most urgent sinks of a tree with a
   failing sink on the driver instead, as the realization leaves them, when no
   passing sink is predicted to fail. It is off by default. It moves the slack

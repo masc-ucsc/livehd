@@ -150,11 +150,22 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    pass: no trial networks, no backtracking.
    With `synth.tmap_wire_cost=N` (0 to 100, default 0), a driven net
    costs N percent of a reference inverter's area plus a term for pin
-   capacitance. The exact round charges a new buffer at each fanout
-   threshold. A cut can repeat part of a shared term when the eliminated
+   capacitance. Independently of that surcharge, post-mapping trees
+   contribute area even at N=0. Area flow shares the projected tree over
+   its readers. Exact recovery charges the difference between the two
+   tree costs when a pin is added. The estimate counts partially filled
+   stages of the timer's balanced tree, reserves room for root isolation,
+   and budgets the largest eligible buffer area until sizing. Virtual
+   region inputs with multiple readers reserve a boundary cell. When an
+   inverter serves multiple readers directly, its distribution cost is
+   the difference between the conservative unary cell area and the area
+   already paid for logic inversion. A local gate can also need a tree
+   below the cap if its Liberty fanout limit
+   or estimated capacitive load requires one.
+   A cut can repeat part of a shared term when the eliminated
    nets outweigh the extra logic and upstream loads. This is a connectivity
    estimate. Measure the repaired, routed result separately. Automatic
-   cover trials include a zero-price control when enabled.
+   cover trials include a zero-wire-surcharge control when enabled.
 6. **Fanout.** Past `pass.usyn.max_fanout` cell readers a net is driven
    through a balanced tree of the library buffer.
 6b. **Peephole** (`synth.tmap_peephole`, on by default since 2026-12-11,
@@ -258,6 +269,13 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      per sweep. A tree cell left without a load is deleted. When every
      endpoint already meets its requirement, the selected cells may still
      move an input up for the worst slack itself: the move costs no area.
+   - *Data tree polarity.* During BSYN balanced delay realization, a buffer
+     preserves the input phase and an inverter reverses it. The sizer can
+     bypass an input buffer on a branch with spare fanout. It can remove an
+     inverter feeding local tree cells by complementing **every** child
+     together. A buffer becomes an inverter and an inverter becomes a buffer.
+     The timer checks the changed rise and fall paths as a single edit.
+     Clock and reset trees and required color isolation stay in place.
    - *How many sweeps.* The window follows the worst path, so each sweep sees
      other cells. Sweeps go on while one gains 0.5% of the total negative slack
      or 1 ps of the worst, up to 12.

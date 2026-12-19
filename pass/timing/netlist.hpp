@@ -55,7 +55,8 @@ public:
   // After finalize: the same cell with another type of the same interface (a resize). The pins keep their
   // indices, so the order and the nets stay valid; it throws when the new type has other pins (names, order),
   // other arc connectivity or another untimed class, and the netlist is then unchanged.
-  void retype(uint32_t cell, uint32_t type);
+  // A fanout edit may exchange a data buffer and inverter when it also compensates the adjacent edge.
+  void retype(uint32_t cell, uint32_t type, bool allow_unary_flip = false);
 
   // ---- What-if topology edits after finalize. They are undone in reverse order by edit_rollback; `order()`
   // does not know the new pins (the engine keeps its own keys for an edited netlist), and the sinks of an

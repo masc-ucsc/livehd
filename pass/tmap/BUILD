@@ -131,6 +131,8 @@ cc_library(
         "//pass/synth",
         "//pass/timing:bind_graph",
         "//pass/timing:timing_report",
+        "//pass/timing:virtual_tree",
+        "@abseil-cpp//absl/container:flat_hash_set",
         "@hhds//hhds:graph",
     ],
 )
@@ -224,6 +226,7 @@ cc_test(
     data = ["//inou/prp:abc_tests"],
     deps = [
         ":mapper",
+        "//pass/timing:virtual_tree",
         "@googletest//:gtest_main",
     ],
 )

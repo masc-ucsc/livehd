@@ -583,7 +583,7 @@ skips any recipe that would override an explicit option.
   combine that change with flattening, balance with duplication or use
   prefix adders. ABC synthesis followed by native mapping tries flattening
   and prefix adders. When `synth.tmap_wire_cost` is positive, both try a
-  zero-price control first. The native mapper skips trials that would
+  control with the wire surcharge disabled first. Virtual buffers still contribute area. The native mapper skips trials that would
   change only ABC's GIA preprocessing or cell delay selector.
 - **ABC cell delays.** The default ABC cover counts every cell as one level
   (`pass.abc.cells=unit`, `pass.usyn.tmap_cells=unit`): the smallest area, and
