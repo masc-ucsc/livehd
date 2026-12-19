@@ -950,15 +950,20 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       session.evaluate();
     }
     auto &engine = session.engine();
-    const auto targets = timing::select_critical_targets(
-        engine, bound, *inputs.critical_targets);
+    // The cell ceiling bounds the cells a sweep changes, not the cells it looks at. Of several paths that are critical
+    // alike (the bits of a shifter, of a mux) the first cells by rank may have no faster size and no pin to trade: a
+    // cut by rank would end the sweep there, with the cells that can gain not visited.
+    const auto& policy = *inputs.critical_targets;
+    auto in_window = policy;
+    in_window.max_cell_percent = policy.max_cell_percent > 0 ? 100 : 0;
+    const auto targets = timing::select_critical_targets(engine, bound, in_window);
+    const auto ceiling = static_cast<size_t>(std::floor(static_cast<double>(targets.population()) * policy.max_cell_percent / 100));
     engine.defer_required(true);  // most trials are refused
     // A passing design may hoist a critical input for free. The BSYN delay objective can
     // also spend area on a faster driver, so compare the actual slack throughout that sweep.
     const bool met = options.max_fanout >= 2 && engine.wns() >= 0 && std::isfinite(engine.wns());
     const bool speed = met && options.size_passing_path;
     const auto worst = [&] { return speed ? engine.wns() : std::min(0.f, engine.wns()); };
-    const auto& policy = *inputs.critical_targets;
     // Improving one of several tied bits changes neither WNS nor TNS. Count progress
     // across the window above the worst passing slack, fixed for this sweep.
     const auto limit = speed ? engine.wns() + guard : 0.f;
@@ -971,7 +976,6 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     std::vector<timing::Critical_target> passing;
     size_t candidates = targets.candidates();
     if (speed && targets.cells().empty() && guard > 0 && policy.max_cell_percent > 0) {
-      const auto cap = static_cast<size_t>(targets.population() * policy.max_cell_percent / 100);
       const auto& order = netlist.order();
       std::vector<std::pair<float, uint32_t>> ranked;
       for (auto it = order.rbegin(); it != order.rend(); ++it) {
@@ -983,8 +987,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       candidates = ranked.size();
       std::stable_sort(ranked.begin(), ranked.end(), [](auto a, auto b) { return a.first < b.first; });
-      for (size_t i = 0; i < std::min(cap, ranked.size()); ++i) {
-        passing.push_back({.node = bound.cell_node[ranked[i].second].get_definition_index()});
+      for (const auto& [slack, c] : ranked) {
+        passing.push_back({.node = bound.cell_node[c].get_definition_index()});
       }
     }
     const auto selected = passing.empty() ? targets.cells() : std::span<const timing::Critical_target>(passing);
@@ -993,18 +997,24 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     if (sweep == 0) {
       stats.population = targets.population();
       stats.candidates = candidates;
-      stats.selected = selected.size();
-      stats.violating = static_cast<size_t>(
-          std::count_if(targets.cells().begin(), targets.cells().end(),
-                        [](const auto &t) { return t.violating(); }));
+      stats.selected = std::min(selected.size(), ceiling);
+      const auto first = targets.cells().first(std::min(targets.cells().size(), ceiling));
+      stats.violating = static_cast<size_t>(std::count_if(first.begin(), first.end(), [](const auto& t) { return t.violating(); }));
     }
     if (plan.reused && !stats.searched) {
       break;
     }
     ++stats.sweeps;
     uint32_t moved = 0;
+    size_t changed = 0;  // cells with a kept move, against the ceiling
+    uint32_t moved_before = 0;
     std::vector<bool> visited(groups.size());
     for (const auto& target : selected) {
+      changed += moved != moved_before;
+      moved_before = moved;
+      if (changed >= ceiling) {
+        break;
+      }
       if (!target.violating() && !met) {
         continue;
       }

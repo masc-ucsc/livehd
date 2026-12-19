@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 
 #include "truth.hpp"
 
@@ -406,67 +409,135 @@ std::vector<Plan> solve(const Request& r, const tmap::Match_library& cells, usyn
   return plans;
 }
 
-// Enumerate pin orders once per search, before pricing them at individual loads.
-// Index 3 is the inner cell. A leaf may feed both cells, so e.g. a NOR2 feeding
-// an AOI21 on the same two operands competes directly with a library XOR.
-Cell_choices::Cell_choices(const tmap::Match_library& cells, usyn::Budget& work) : lib(cells) {
-  struct Binding {
-    Step step;
-    uint64_t truth;
-    unsigned mask;
-  };
-  std::vector<Binding> inner, outer;
+std::array<uint8_t, tmap::kMaxLeaves> pin_groups(uint64_t truth, unsigned pins) {
+  std::array<uint8_t, tmap::kMaxLeaves> group{};
+  for (unsigned pin = 0; pin < tmap::kMaxLeaves; ++pin) {
+    group[pin] = static_cast<uint8_t>(pin);
+  }
+  if (pins > tmap::kMaxLeaves) {
+    return group;
+  }
+  // Trading two pins is a symmetry or not, and the pins it holds for form classes.
+  for (unsigned high = 1; high < pins; ++high) {
+    for (unsigned low = 0; low < high && group[high] == high; ++low) {
+      if (group[low] != low) {
+        continue;
+      }
+      bool same = true;
+      for (unsigned row = 0; same && row < (1u << pins); ++row) {
+        const unsigned a = (row >> low) & 1, d = (row >> high) & 1;
+        const unsigned traded = (row & ~((1u << low) | (1u << high))) | (d << low) | (a << high);
+        same = ((truth >> row) & 1) == ((truth >> traded) & 1);
+      }
+      if (same) {
+        group[high] = static_cast<uint8_t>(low);
+      }
+    }
+  }
+  return group;
+}
+
+// The table of every cell on every choice of leaves. Signals on pins of one group are listed once, in ascending
+// order: which of them is best on which pin is a matter of the arrivals at a window (backpath.hpp).
+Cell_choices::Cell_choices(const tmap::Match_library& cells) : lib(cells) {
+  constexpr unsigned inner = tmap::kMaxLeaves;
+  std::array<uint64_t, tmap::kMaxLeaves + 1> values{};
+  std::copy_n(tmap::kVar.begin(), tmap::kMaxLeaves, values.begin());
   for (uint32_t id = 0; id < lib.size(); ++id) {
     const auto& g = lib.gate(id);
-    if (g.pins > 4 || lib.sizes(id).front() != id) {
-      continue;
+    if (!g.pins || g.pins > tmap::kMaxLeaves || lib.sizes(id).front() != id || lib.cells().is_identity(id)) {
+      continue;  // a buffer is a matter of the load on a net, not a form of a function
     }
-    std::array<unsigned, 4> pins{0, 1, 2, 3};
-    do {
-      if (!std::is_sorted(pins.begin() + g.pins, pins.end())) {
-        continue;
-      }
-      if (!work.spend(64)) {
+    // Pins take distinct leaves; `with` puts the cell in front on one pin.
+    const auto groups = pin_groups(g.truth, g.pins);
+    Step step{id, std::vector<unsigned>(g.pins)};
+    const auto assign = [&](auto&& self, unsigned pin, unsigned used, bool with) -> void {
+      if (pin == g.pins) {
+        if (with && !(used & (1u << inner))) {
+          return;  // the cell in front always feeds the root
+        }
+        if (with) {
+          values[inner] = 0;
+          const auto low = compose(g.truth, step.inputs, values);
+          values[inner] = ~uint64_t{0};
+          const auto high = compose(g.truth, step.inputs, values);
+          if (low != high) {
+            roots_.push_back({step, low, high, static_cast<uint8_t>(used & ((1u << inner) - 1))});
+          }
+        } else {
+          by_mask_[used].push_back(static_cast<uint32_t>(cells_.size()));
+          cells_.push_back({step, compose(g.truth, step.inputs, values), static_cast<uint8_t>(used)});
+        }
         return;
       }
-      Step step{
-          id, {pins.begin(), pins.begin() + g.pins}
-      };
-      unsigned mask = 0;
-      for (auto pin : step.inputs) {
-        mask |= 1u << pin;
+      unsigned least = 0;  // above the signal on the pin before it in its group
+      for (unsigned other = 0; other < pin; ++other) {
+        if (groups[other] == groups[pin]) {
+          least = step.inputs[other] + 1;
+        }
       }
-      auto truth = compose(g.truth, step.inputs, tmap::kVar);
-      if (mask & 8) {
-        outer.push_back({step, truth, mask ^ 8});
-      } else {
-        inner.push_back({step, truth, mask});
-        bindings[truth].push_back({step});
+      for (unsigned leaf = least; leaf <= (with ? inner : inner - 1); ++leaf) {
+        if (!(used & (1u << leaf))) {
+          step.inputs[pin] = leaf;
+          self(self, pin + 1, used | (1u << leaf), with);
+        }
       }
-    } while (std::next_permutation(pins.begin(), pins.end()));
-  }
-  for (const auto& last : outer) {
-    auto lo = cofactor(last.truth, 3, false), hi = cofactor(last.truth, 3, true);
-    for (const auto& first : inner) {
-      if (!work.spend()) {
-        return;
-      }
-      const auto mask = first.mask | last.mask;
-      if (mask != 3 && mask != 7) {
-        continue;
-      }
-      const auto truth = (first.truth & hi) | (~first.truth & lo);
-      if (truth == first.truth || !tmap::depends_on(truth, 0) || !tmap::depends_on(truth, 1) || (mask == 7 && !tmap::depends_on(truth, 2))) {
-        continue;
-      }
-      bindings[truth].push_back({first.step, last.step});
-    }
+    };
+    assign(assign, 0, 0, false);
+    assign(assign, 0, 0, true);
   }
 }
 
-std::span<const std::vector<Step>> Cell_choices::forms(uint64_t truth) const {
-  const auto found = bindings.find(truth);
-  return found == bindings.end() ? std::span<const std::vector<Step>>{} : std::span<const std::vector<Step>>{found->second};
+std::span<const std::vector<Step>> Cell_choices::forms(uint64_t truth, unsigned leaves) const {
+  constexpr unsigned inner = tmap::kMaxLeaves;
+  auto [found, fresh] = bindings.try_emplace(std::pair{truth, leaves});
+  auto& list = found->second;
+  if (!fresh || leaves < 2 || leaves > tmap::kMaxLeaves) {
+    return list;
+  }
+  const unsigned all = (1u << leaves) - 1;
+  for (unsigned leaf = 0; leaf < leaves; ++leaf) {
+    if (!tmap::depends_on(truth, leaf)) {
+      return list;
+    }
+  }
+  for (const auto at : by_mask_[all]) {
+    if (cells_[at].truth == truth) {
+      list.push_back({cells_[at].step});
+    }
+  }
+  for (const auto& root : roots_) {
+    // Where the cell in front does not reach the output, the root alone must already be the function. Elsewhere
+    // the function says what the cell in front has to be.
+    const auto care = root.low ^ root.high;
+    if ((root.mask & ~all) || ((truth ^ root.low) & ~care)) {
+      continue;
+    }
+    const auto want = truth ^ root.low;
+    const unsigned need = all & ~root.mask;
+    // A root that is the function with a leaf on that pin needs no cell in front: whatever stands there only
+    // repeats the leaf where it matters, and the root on the leaf is listed as one cell.
+    bool plain = false;
+    for (unsigned leaf = 0; leaf < leaves; ++leaf) {
+      plain |= !(root.mask & (1u << leaf)) && !((tmap::kVar[leaf] ^ want) & care);
+    }
+    if (plain) {
+      continue;
+    }
+    for (unsigned mask = need; mask <= all; mask = (mask + 1) | need) {
+      for (const auto at : by_mask_[mask]) {
+        const auto& first = cells_[at];
+        // A cell in front that is the function already leaves the root nothing to do but repeat it.
+        if (((first.truth ^ want) & care) || first.truth == truth) {
+          continue;
+        }
+        auto last = root.step;
+        std::ranges::replace(last.inputs, inner, leaves);
+        list.push_back({first.step, std::move(last)});
+      }
+    }
+  }
+  return list;
 }
 
 std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, usyn::Budget& work) {

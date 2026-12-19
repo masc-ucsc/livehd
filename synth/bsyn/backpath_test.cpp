@@ -60,9 +60,8 @@ TEST(Backpath, ReportsAnInterruptedSelectionWithoutAPartialPlan) {
 TEST(Backpath, FormsCompeteWithThePresentCell) {
   const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
   const auto inv = named(lib, "INVx1"), nand = named(lib, "NAND2x1");
-  usyn::Budget index{1000000};
-  const Cell_choices choices(lib, index);
-  const auto forms = choices.forms(~(tmap::kVar[0] & tmap::kVar[1]));
+  const Cell_choices choices(lib);
+  const auto forms = choices.forms(~(tmap::kVar[0] & tmap::kVar[1]), 2);
   ASSERT_FALSE(forms.empty());
   std::vector<Path_window> windows(2);
   windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{inv, {0}}}, .retired = 1, .load = 1};
@@ -100,9 +99,8 @@ TEST(Backpath, OverlappingCellsCompeteWithNativeXorAtActualLoad) {
                                    + timed_cell("XOR2", 2, 1, {"A", "B"}, {5, 5}, 4, "A^B"));
   const auto lib = tmap::test::timed_library_of(text);
   const auto native = named(lib, "XOR2");
-  usyn::Budget index{1000000};
-  const Cell_choices choices(lib, index);
-  const auto forms = choices.forms(tmap::kVar[0] ^ tmap::kVar[1]);
+  const Cell_choices choices(lib);
+  const auto forms = choices.forms(tmap::kVar[0] ^ tmap::kVar[1], 2);
   ASSERT_FALSE(forms.empty());
   for (const float load : {1.f, 10.f}) {
     SCOPED_TRACE(load);
@@ -135,6 +133,138 @@ TEST(Backpath, OverlappingCellsCompeteWithNativeXorAtActualLoad) {
     EXPECT_NEAR(found.arrival, 45, 0.01);
     EXPECT_LE(best.area, 1e-9);
   }
+}
+
+// Pins the function cannot tell apart form a group: the two pins of each product of an AO22, not one of each.
+TEST(Backpath, PinGroupsFollowTheFunction) {
+  using tmap::kVar;
+  const auto all = pin_groups(kVar[0] & kVar[1] & kVar[2] & kVar[3], 4);
+  EXPECT_EQ((std::array<uint8_t, 4>{all[0], all[1], all[2], all[3]}), (std::array<uint8_t, 4>{0, 0, 0, 0}));
+  const auto ao22 = pin_groups((kVar[0] & kVar[1]) | (kVar[2] & kVar[3]), 4);
+  EXPECT_EQ((std::array<uint8_t, 4>{ao22[0], ao22[1], ao22[2], ao22[3]}), (std::array<uint8_t, 4>{0, 0, 2, 2}));
+  const auto aoi21 = pin_groups(~((kVar[0] & kVar[1]) | kVar[2]), 3);
+  EXPECT_EQ((std::array<uint8_t, 3>{aoi21[0], aoi21[1], aoi21[2]}), (std::array<uint8_t, 3>{0, 0, 2}));
+}
+
+std::string wide_library() {
+  auto text = tmap::test::sized_library();
+  using tmap::test::timed_cell;
+  text.insert(text.rfind('}'), timed_cell("AND2", 2, 1, {"A", "B"}, {20, 20}, 4, "A&B") + timed_cell("OR2", 2, 1, {"A", "B"}, {20, 20}, 4, "A|B")
+                                   + timed_cell("AO21", 3, 1, {"A", "B", "C"}, {25, 25, 25}, 4, "(A&B)|C")
+                                   + timed_cell("AO22", 4, 1, {"A", "B", "C", "D"}, {25, 25, 25, 25}, 4, "(A&B)|(C&D)"));
+  return text;
+}
+
+// A function of four leaves names the wide cell and the pairs that make it, once per choice of which signals share
+// a group of pins and never once per order inside a group.
+TEST(Backpath, WideFormsListSignalsPerPinGroup) {
+  const auto lib = tmap::test::timed_library_of(wide_library());
+  const Cell_choices choices(lib);
+  using tmap::kVar;
+  const auto forms = choices.forms((kVar[0] & kVar[1]) | (kVar[2] & kVar[3]), 4);
+  unsigned wide = 0, pairs = 0;
+  for (const auto& form : forms) {
+    if (form.size() == 1) {
+      EXPECT_EQ(lib.gate(form.front().gate).name, "AO22");
+      EXPECT_TRUE(form.front().inputs == (std::vector<unsigned>{0, 1, 2, 3}) || form.front().inputs == (std::vector<unsigned>{2, 3, 0, 1}));
+      ++wide;
+    } else {
+      ASSERT_EQ(form.size(), 2u);
+      EXPECT_EQ(lib.gate(form.front().gate).name, "AND2");
+      EXPECT_EQ(lib.gate(form.back().gate).name, "AO21");
+      EXPECT_EQ(form.back().inputs.back(), 4u);  // the cell in front, after the four leaves
+      ++pairs;
+    }
+  }
+  EXPECT_EQ(wide, 2u);                                       // either product on either pair of pins
+  EXPECT_EQ(pairs, 2u);                                      // either product in front
+  EXPECT_TRUE(choices.forms(kVar[0] & kVar[1], 4).empty());  // not a function of four leaves
+}
+
+// The order inside a group of pins is solved. The latest signal takes the fastest pin, and one order is priced, not six.
+TEST(Backpath, TheLateSignalTakesTheFastPin) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("NAND3", 3, 1, {"A", "B", "C"}, {10, 30, 50}, 4, "!(A&B&C)"));
+  const auto lib = tmap::test::timed_library_of(text);
+  const auto nand3 = named(lib, "NAND3");
+  const Cell_choices choices(lib);
+  using tmap::kVar;
+  const auto forms = choices.forms(~(kVar[0] & kVar[1] & kVar[2]), 3);
+  ASSERT_EQ(forms.size(), 1u);
+  std::vector<Path_window> windows(1);
+  // Leaf 1 is the latest and reads the slowest pin; leaf 0 is the earliest and reads the fastest.
+  windows[0] = {
+      .first = 0,
+      .last = 0,
+      .from = -1,
+      .leaves
+      = {{.arrival = 0, .slew = 5, .load = 1, .own = 1}, {.arrival = 100, .slew = 5, .load = 1, .own = 1}, {.arrival = 50, .slew = 5, .load = 1, .own = 1}},
+      .forms = forms,
+      .kept = {{nand3, {0, 2, 1}}},
+      .retired = 3,
+      .load = 1
+  };
+  usyn::Budget work{1000};
+  const auto found = select_path(windows, lib, work);
+  ASSERT_TRUE(found.complete);
+  EXPECT_NEAR(found.arrival, 100 + 50 + 4, 0.01);
+  ASSERT_FALSE(found.plans.empty());
+  const auto& best = found.plans.front();
+  ASSERT_EQ(best.choices.size(), 1u);
+  EXPECT_EQ(best.choices.front().steps, (std::vector<Step>{
+                                            {nand3, {1, 2, 0}}
+  }));
+  EXPECT_NEAR(best.arrival, 100 + 10 + 4, 0.01);
+  EXPECT_LE(found.candidates, 2u);  // the present cell and the one order
+}
+
+// Two stages and the side cell of the second are one AO22 to a window that holds all three.
+TEST(Backpath, AWindowWithItsSideCellTakesTheWideCell) {
+  const auto lib = tmap::test::timed_library_of(wide_library());
+  const auto and2 = named(lib, "AND2"), or2 = named(lib, "OR2");
+  const Cell_choices choices(lib);
+  using tmap::kVar;
+  std::vector<Path_window> windows(3);
+  windows[0] = {
+      .first = 0,
+      .last = 0,
+      .from = -1,
+      .leaves = {{.slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}},
+      .kept = {{and2, {0, 1}}},
+      .retired = 2,
+      .load = 1
+  };
+  // The OR2 reads the path and the side AND2, which is as late as the path.
+  windows[1] = {
+      .first = 1,
+      .last = 1,
+      .from = 0,
+      .leaves = {{.slew = 5, .load = 1, .own = 1}, {.arrival = 24, .slew = 5, .load = 1, .own = 1}},
+      .kept = {{or2, {0, 1}}},
+      .retired = 2,
+      .load = 1
+  };
+  windows[2] = {
+      .first = 0,
+      .last = 1,
+      .from = -1,
+      .leaves = {{.slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}, {.slew = 5, .load = 1, .own = 1}},
+      .forms = choices.forms((kVar[0] & kVar[1]) | (kVar[2] & kVar[3]), 4),
+      .retired = 6,
+      .load = 1
+  };
+  usyn::Budget work{1000};
+  const auto found = select_path(windows, lib, work);
+  ASSERT_TRUE(found.complete);
+  EXPECT_NEAR(found.arrival, 24 + 24, 0.01);
+  ASSERT_FALSE(found.plans.empty());
+  const auto& best = found.plans.front();
+  ASSERT_EQ(best.choices.size(), 1u);
+  EXPECT_EQ(best.choices.front().window, 2u);
+  ASSERT_EQ(best.choices.front().steps.size(), 1u);
+  EXPECT_EQ(lib.gate(best.choices.front().steps.front().gate).name, "AO22");
+  EXPECT_NEAR(best.arrival, 25 + 4, 0.01);
+  EXPECT_LT(best.area, -1e-9);  // four units for six
 }
 }  // namespace
 }  // namespace livehd::bsyn

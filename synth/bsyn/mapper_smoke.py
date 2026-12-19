@@ -8,7 +8,7 @@ import re
 import subprocess
 
 root = Path(os.environ["TEST_TMPDIR"])
-lib = Path("inou/lefdef/tests/data/sky130hd.lib")
+lib = Path("tech/lhdfake2n/base/cells.lib")
 rtl = root / "alu.v"
 rtl.write_text("""module alu(input clk, input [7:0] a, b, input sel, output reg [7:0] y);
   reg [7:0] operand_q, mix_q;
@@ -76,12 +76,12 @@ assert lec["verdict"] == "proven-full" and not lec["bounded"], lec
 
 # The extra round sees the finished netlist and shares the timer call ceiling.
 assert "cell_choices" not in search
-# A budget that the index alone uses up searches nothing and says so.
-run(*args, "--set", "synth.backsynth.cell_work=1000", "--set", "synth.backsynth.replay=off",
+# A path is selected as a whole or not at all: a budget below its windows changes nothing and says so.
+run(*args, "--set", "synth.backsynth.cell_work=1", "--set", "synth.backsynth.replay=off",
     "--result-json", root / "starved.json")
 starved = json.loads((root / "starved.json").read_text())["qor"]["bsyn"]["cell_choices"]
-assert starved["exhausted"] and not starved["windows"] and not starved["commits"], starved
-assert starved["stop"] == "work" and not starved["paths"], starved
+assert starved["exhausted"] and not starved["commits"], starved
+assert starved["stop"] == "work" and not starved["paths"] and starved["interrupted"], starved
 run(*args, "--set", "synth.backsynth.cell_work=1000000", "--set", "synth.backsynth.replay=off",
     "--result-json", root / "choices.json")
 extra = json.loads((root / "choices.json").read_text())["qor"]["bsyn"]

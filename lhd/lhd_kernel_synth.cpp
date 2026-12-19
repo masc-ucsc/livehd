@@ -7253,8 +7253,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (result.worker) {
           in.threads = 1;
         }
-        // Only the most critical cells move: those in the window, at most synth.timing.max_cell_percent of them. A clock the
-        // design cannot meet puts every cell in violation, and sizing them all spends area off the paths that set the period.
+        // Only the most critical cells move: those in the window, at most synth.timing.max_cell_percent of them in one sweep.
+        // A clock the design cannot meet puts every cell in violation, and sizing them all spends area off the paths that
+        // set the period.
         in.critical_targets = target_policy;
         const auto cells = design_cells("design sizing");
         auto& sized = result.sized.emplace();

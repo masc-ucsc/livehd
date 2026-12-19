@@ -228,9 +228,13 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      immediate boundary cells are open to new choices. Timing still includes every occurrence.
    - *Which cells.* A delay sweep visits the `violating()` cells of
      `Critical_targets`, in rank order. There is no second selector and no
-     option of its own: `synth.timing.window_percent` and
-     `synth.timing.max_cell_percent` bound it. Every sweep starts from a full
-     evaluation and selects again.
+     option of its own: `synth.timing.window_percent` says which cells a
+     sweep looks at and `synth.timing.max_cell_percent` how many of them it
+     may change. The ceiling counts changed cells because the cells that rank
+     first can be ones with no faster size: of the equally late bits of a
+     shifter or a mux, a cut by rank would stop the sweep before it reaches a
+     cell that gains. Every sweep starts from a full evaluation and selects
+     again.
    - *Which size.* A local estimate from the timer's arrivals, slews and loads
      ranks the other drive strengths of the cell. The two it expects to be
      fastest are tried as edits of the timer, and one is kept when it gains

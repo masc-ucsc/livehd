@@ -7,10 +7,12 @@ import re
 import subprocess
 
 root = Path(os.environ["TEST_TMPDIR"])
-lib = "inou/lefdef/tests/data/sky130hd.lib"
+lib = "tech/lhdfake2n/base/cells.lib"
 sdc = root / "m.sdc"
-sdc.write_text("""create_clock -name clk -period 0.1 [get_ports clk]
-set_input_delay -clock clk 0 [get_ports {a* b*}]
+fast_period_ns = 0.01
+guard_period_ns = 0.25
+sdc.write_text(f"""create_clock -name clk -period {fast_period_ns} [get_ports clk]
+set_input_delay -clock clk 0 [get_ports {{a* b*}}]
 set_output_delay -clock clk 0 [all_outputs]
 """)
 
@@ -57,8 +59,8 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
 
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
 for key, body in (
-    ("sum", "input [10:0] a,b, output reg [10:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
-    ("mul", "input [2:0] a,b, output reg y); wire [5:0] p=a*b; always @(posedge clk) y<=p[2];"),
+    ("sum", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),  # not wide enough for its own color
+    ("mul", "input [4:0] a,b, output reg y); wire [9:0] p=a*b; always @(posedge clk) y<=p[4];"),
 ):
     rtl = root / f"{key}.v"
     rtl.write_text(f"module m(input clk, {body} endmodule\n")
@@ -89,7 +91,7 @@ endmodule
 
 def control(period, jobs, *settings):
     clock = root / f"control-{period}.sdc"
-    clock.write_text(sdc.read_text().replace("-period 0.1 ", f"-period {period} "))
+    clock.write_text(sdc.read_text().replace(f"-period {fast_period_ns} ", f"-period {period} "))
     out = root / "control.json"
     work = root / "control"
     log = run("synth", rtl, "--top", "m", "--workdir", work, "--stats", "--result-json", out,
@@ -106,14 +108,14 @@ def control(period, jobs, *settings):
         assert data["qor"]["sta"]["designs"][0]["setup_summary"]["worst_setup"]["slack_ps"] > 0
     else:
         assert "synth.backsynth.objective=area" not in data["recipe"], log
-        if period == 3:
+        if period == guard_period_ns:
             # Plenty of relative slack, but less than 64 inverter delays.
-            assert score["baseline"]["wns_ps"] > 0.6 * 3000 and score["windows"] > 0, score
+            assert score["baseline"]["wns_ps"] > 0.6 * period * 1000 and score["windows"] > 0, score
     return data["qor"]["sta"]["designs"][0]["area"]
 
 
-control(0.1, 1)
-fast = control(3, 1)
+control(fast_period_ns, 1)
+fast = control(guard_period_ns, 1)
 small = control(100, 1)
 assert small < fast, (small, fast)
 assert control(100, 4) == small

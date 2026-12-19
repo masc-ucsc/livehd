@@ -592,104 +592,146 @@ class Scheduler {
     if (!fresh) {
       return false;
     }
-    for (size_t i = 0; i < run.size(); ++i) {
-      for (size_t k = 1; k <= std::min<size_t>(i + 1, 3); ++k) {
-        const auto cone = run.subspan(i + 1 - k, k);
-        if (k > 1 && (fixed[i + 1 - k] || b.cell_context[cone.front()] != b.cell_context[cone.back()])) {
-          break;
-        }
-        Cut cut;
-        auto edit = window(cone, transitions[i], group, false, &cut);
-        const auto variables = edit ? edit->request.variables : 0;
-        bool ok = edit && !edit->cross && variables <= tmap::kMaxGatePins && edit->request.available.size() >= variables;
-        Path_window w;
-        w.first = static_cast<unsigned>(i + 1 - k);
-        w.last = static_cast<unsigned>(i);
-        // The cone cells that go away with the root: the ones nothing else reads.
-        std::vector<uint8_t> dies(k);
-        for (size_t j = k; ok && j--;) {
-          const auto sinks = nl.sinks_of(nl.net_of(output(cone[j])));
-          dies[j] = j + 1 == k || std::ranges::all_of(sinks, [&](uint32_t sink) {
-                      const auto at = std::ranges::find(cone, nl.cell_of(sink));
-                      return at != cone.end() && dies[static_cast<size_t>(at - cone.begin())];
-                    });
-          w.retired += dies[j] ? cells.gate(gate(cone[j])).area : 0;
-        }
-        w.leaves.resize(variables);
-        std::vector<uint32_t> nets(variables, none);
-        std::vector<unsigned> mine(variables);  // pins of the retiring cells on each leaf
-        for (size_t j = 0; ok && j < k; ++j) {
-          const auto& type = cells.cells().type(gate(cone[j]));
-          const auto& g = cells.gate(gate(cone[j]));
-          for (size_t pin = 0; pin < cut.inputs[j].size(); ++pin) {
-            const auto ref = cut.inputs[j][pin];
-            if (ref >= variables) {
-              continue;
-            }
-            const auto net = nl.net_of(nl.pin(cone[j], type.inputs[pin]));
-            auto& leaf = w.leaves[ref];
-            nets[ref] = net;
-            leaf.own += dies[j] ? g.cap[pin] : 0;
-            mine[ref] += dies[j];
-            if (w.first && nl.driver_of(net) == output(run[w.first - 1])) {
-              w.from = static_cast<int>(ref);
-            }
-          }
-        }
-        for (unsigned ref = 0; ok && ref < variables; ++ref) {
-          auto& leaf = w.leaves[ref];
-          const auto net = nets[ref];
-          if (net == none) {
-            ok = false;
-            break;
-          }
-          const auto& value = edit->request.available[ref];
-          leaf.arrival = value.arrival;
-          leaf.slew = value.slew;
-          leaf.wire = value.wire;
-          leaf.load = engine.net_load_ff(net, 0);
-          const auto driver = nl.cell_of(nl.driver_of(net));
-          if (const auto id = gate(driver); id != none) {
-            const auto& g = cells.gate(id);
-            for (unsigned pin = 0; pin < g.pins; ++pin) {
-              leaf.slope = std::max(leaf.slope, g.loaded_delay(pin, value.slew, leaf.load + 1) - g.loaded_delay(pin, value.slew, leaf.load));
-            }
-          } else {
-            leaf.slope = 0.4f * value.slew / std::max(leaf.load, 0.5f);  // a register or a port: from its transition
-          }
-          const auto limit = net < limits.size() ? limits[net] : 0;
-          const auto count = nl.sinks_of(net).size();
-          const bool tree = timer.in.virtual_data_limits && engine.timed_as_tree(net);
-          leaf.room = net < clocked.size() && clocked[net]    ? mine[ref]
-                      : limit >= 2 && count <= limit && !tree ? limit - static_cast<unsigned>(count) + mine[ref]
-                                                              : ~0u;
-        }
-        ok = ok && (!w.first || w.from >= 0);
-        if (!ok) {
-          if (k > 1) {
+    // The side cells a window can take in with its stages: the drivers of their other inputs that nothing else
+    // reads. With them inside, the window sees the leaves a wide cell of the library would read (an AOI22 in place
+    // of a NAND2 behind two NAND2), and the function a simple stage and an inverted pin make together.
+    std::vector<uint32_t> absorbed;
+    const auto side_cells = [&](std::span<const uint32_t> chain) {
+      std::vector<uint32_t> side;
+      for (const auto c : chain) {
+        for (const auto& name : cells.cells().type(gate(c)).inputs) {
+          const auto pin = nl.pin(c, name);
+          const auto net = pin == none ? none : nl.net_of(pin);
+          const auto from = net == none ? none : nl.driver_of(net);
+          const auto d = from == none ? none : nl.cell_of(from);
+          if (d == none || std::ranges::contains(run, d) || std::ranges::contains(side, d) || !eligible(d) || output(d) != from
+              || cells.cells().is_identity(gate(d)) || !seeded(d) || b.cell_context[d] != b.cell_context[chain.back()] || visited.contains(key(d))
+              || side.size() + chain.size() >= 8
+              || !std::ranges::all_of(nl.sinks_of(net), [&](uint32_t sink) { return std::ranges::contains(chain, nl.cell_of(sink)); })) {
             continue;
           }
+          side.push_back(d);
+        }
+      }
+      return side;
+    };
+    // One window: `stages` consecutive stages that end at stage i, behind the side cells it takes in.
+    enum class Made { yes, no, opaque };
+    const auto add = [&](size_t i, size_t stages, std::span<const uint32_t> side) {
+      std::vector<uint32_t> cone(side.begin(), side.end());
+      cone.insert(cone.end(), run.begin() + static_cast<ptrdiff_t>(i + 1 - stages), run.begin() + static_cast<ptrdiff_t>(i + 1));
+      const size_t k = cone.size();
+      Cut cut;
+      auto edit = window(cone, transitions[i], group, false, &cut);
+      const auto variables = edit ? edit->request.variables : 0;
+      bool ok = edit && !edit->cross && variables <= tmap::kMaxGatePins && edit->request.available.size() >= variables;
+      Path_window w;
+      w.first = static_cast<unsigned>(i + 1 - stages);
+      w.last = static_cast<unsigned>(i);
+      // The cone cells that go away with the root: the ones nothing else reads.
+      std::vector<uint8_t> dies(k);
+      for (size_t j = k; ok && j--;) {
+        const auto sinks = nl.sinks_of(nl.net_of(output(cone[j])));
+        dies[j] = j + 1 == k || std::ranges::all_of(sinks, [&](uint32_t sink) {
+                    const auto at = std::ranges::find(cone, nl.cell_of(sink));
+                    return at != cone.end() && dies[static_cast<size_t>(at - cone.begin())];
+                  });
+        w.retired += dies[j] ? cells.gate(gate(cone[j])).area : 0;
+      }
+      w.leaves.resize(variables);
+      std::vector<uint32_t> nets(variables, none);
+      std::vector<unsigned> mine(variables);  // pins of the retiring cells on each leaf
+      for (size_t j = 0; ok && j < k; ++j) {
+        const auto& type = cells.cells().type(gate(cone[j]));
+        const auto& g = cells.gate(gate(cone[j]));
+        for (size_t pin = 0; pin < cut.inputs[j].size(); ++pin) {
+          const auto ref = cut.inputs[j][pin];
+          if (ref >= variables) {
+            continue;
+          }
+          const auto net = nl.net_of(nl.pin(cone[j], type.inputs[pin]));
+          auto& leaf = w.leaves[ref];
+          nets[ref] = net;
+          leaf.own += dies[j] ? g.cap[pin] : 0;
+          mine[ref] += dies[j];
+          if (w.first && nl.driver_of(net) == output(run[w.first - 1])) {
+            w.from = static_cast<int>(ref);
+          }
+        }
+      }
+      for (unsigned ref = 0; ok && ref < variables; ++ref) {
+        auto& leaf = w.leaves[ref];
+        const auto net = nets[ref];
+        if (net == none) {
+          ok = false;
+          break;
+        }
+        const auto& value = edit->request.available[ref];
+        leaf.arrival = value.arrival;
+        leaf.slew = value.slew;
+        leaf.wire = value.wire;
+        leaf.load = engine.net_load_ff(net, 0);
+        const auto driver = nl.cell_of(nl.driver_of(net));
+        if (const auto id = gate(driver); id != none) {
+          const auto& g = cells.gate(id);
+          for (unsigned pin = 0; pin < g.pins; ++pin) {
+            leaf.slope = std::max(leaf.slope, g.loaded_delay(pin, value.slew, leaf.load + 1) - g.loaded_delay(pin, value.slew, leaf.load));
+          }
+        } else {
+          leaf.slope = 0.4f * value.slew / std::max(leaf.load, 0.5f);  // a register or a port: from its transition
+        }
+        const auto limit = net < limits.size() ? limits[net] : 0;
+        const auto count = nl.sinks_of(net).size();
+        const bool tree = timer.in.virtual_data_limits && engine.timed_as_tree(net);
+        leaf.room = net < clocked.size() && clocked[net]    ? mine[ref]
+                    : limit >= 2 && count <= limit && !tree ? limit - static_cast<unsigned>(count) + mine[ref]
+                                                            : ~0u;
+      }
+      ok = ok && (!w.first || w.from >= 0);
+      if (!ok) {
+        return Made::opaque;
+      }
+      w.load = edit->request.load;
+      w.readers = static_cast<unsigned>(nl.sinks_of(nl.net_of(output(cone.back()))).size());
+      const bool alone = stages == 1 && side.empty();
+      if (alone) {
+        w.kept = {
+            Step{gate(cone.front()), cut.inputs.front()}
+        };
+        w.sized = !fixed[i];
+      }
+      if (!fixed[i] && variables >= 2 && variables <= tmap::kMaxLeaves && edit->request.high.empty()) {
+        w.forms = choices->forms(edit->request.truth, variables);
+      }
+      if (!alone && w.forms.empty()) {
+        return Made::no;
+      }
+      timer.stats.windows += !fixed[i];
+      absorbed.insert(absorbed.end(), side.begin(), side.end());
+      built.push_back({std::move(*edit), std::move(w)});
+      return Made::yes;
+    };
+    for (size_t i = 0; i < run.size(); ++i) {
+      for (size_t k = 1; k <= std::min<size_t>(i + 1, 3); ++k) {
+        const auto chain = run.subspan(i + 1 - k, k);
+        if (k > 1 && (fixed[i + 1 - k] || b.cell_context[chain.front()] != b.cell_context[chain.back()])) {
+          break;
+        }
+        if (add(i, k, {}) == Made::opaque && k == 1) {
           // The model cannot follow this stage: each side of it is a path of its own.
           const bool before = select(run.first(i), transitions.first(i), group);
           const bool after = select(run.subspan(i + 1), transitions.subspan(i + 1), group);
           return before || after;
         }
-        w.load = edit->request.load;
-        w.readers = static_cast<unsigned>(nl.sinks_of(nl.net_of(output(cone.back()))).size());
-        if (k == 1) {
-          w.kept = {
-              Step{gate(cone.front()), cut.inputs.front()}
-          };
-          w.sized = !fixed[i];
-        }
-        if (!fixed[i] && variables >= 2 && variables <= 3 && edit->request.high.empty()) {
-          w.forms = choices->forms(edit->request.truth);
-        }
-        if (k > 1 && w.forms.empty()) {
+        if (fixed[i]) {
           continue;
         }
-        timer.stats.windows += !fixed[i];
-        built.push_back({std::move(*edit), std::move(w)});
+        // With every side cell, and where that is more than a cell can read, with those of the last stage alone.
+        if (const auto side = side_cells(chain); !side.empty() && add(i, k, side) != Made::yes && k > 1) {
+          if (const auto near = side_cells(chain.last(1)); !near.empty() && near.size() < side.size()) {
+            add(i, k, near);
+          }
+        }
       }
     }
     // One credit a window: the work is a ceiling on the paths looked at, and a path is never looked at in part.
@@ -698,6 +740,9 @@ class Scheduler {
       return true;
     }
     for (const auto c : run) {
+      visited.insert(key(c));
+    }
+    for (const auto c : absorbed) {
       visited.insert(key(c));
     }
     waiting.push_back(std::move(built));
@@ -2031,7 +2076,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     // The cell rounds end when no path gains. Their credits are one ceiling for all of them, not a share per round.
     auto round_work = work.slice(usyn::unlimited_work, cells_only ? 1 : options.rounds - round);
     if (cells_only && !choices) {
-      choices.emplace(cells, round_work);
+      choices.emplace(cells);
     }
     stats.cell_rounds += cells_only;
     // Edits are timed in the graph the timer holds, and only where they change it. Measured wires and planned clocks
@@ -2533,14 +2578,16 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       stats.retries, stats.stored, stats.open_colors, stats.colors, stats.reopened);
   if (cells_only) {
     unsigned compound = 0, reordered = 0;
+    unsigned wide = 0;
     for (const auto& edit : installed) {
+      wide += edit.request.variables > 3;
       compound += edit.plan.steps.size() == 2;
       reordered += edit.cone.size() == 1 && edit.plan.steps.size() == 1 && edit.cone.front().gate == edit.plan.steps.front().gate;
     }
     stats.report_json.pop_back();
     stats.report_json += std::format(
-        R"(,"two_cell":{},"pin_swaps":{},"delay_before_ps":{},"delay_after_ps":{},"rounds":{},"stop":"{}","paths":{},"plans":{},"candidates":{},"merged_stages":{},"interrupted":{}}})",
-        compound, reordered, timer.initial.max_arrival, incumbent.max_arrival, stats.cell_rounds, cells_stop, stats.paths, stats.path_plans,
+        R"(,"two_cell":{},"wide":{},"pin_swaps":{},"delay_before_ps":{},"delay_after_ps":{},"rounds":{},"stop":"{}","paths":{},"plans":{},"candidates":{},"merged_stages":{},"interrupted":{}}})",
+        compound, wide, reordered, timer.initial.max_arrival, incumbent.max_arrival, stats.cell_rounds, cells_stop, stats.paths, stats.path_plans,
         stats.path_candidates, stats.path_thinned, stats.path_interrupted);
   }
   if (options.clock_balance) {

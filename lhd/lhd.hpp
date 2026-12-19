@@ -1835,8 +1835,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"timing.window_percent", kDefaultTimingWindowPercent, Synth_set_option::Kind::file,
      "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},
     {"timing.max_cell_percent", "10", Synth_set_option::Kind::file,
-     "maximum percent of timed editable mapped combinational occurrences to target, and of timed nets the placed "
-     "global-route buffer planner treats as critical; fewer when fewer are in the window [0,100]"},
+     "maximum percent of timed editable mapped combinational occurrences to target (design sizing looks at every cell in "
+     "the window and changes at most this many in one sweep), and of timed nets the placed global-route buffer planner "
+     "treats as critical; fewer when fewer are in the window [0,100]"},
     {"timing.engine", "fast", Synth_set_option::Kind::file,
      "fast|opentimer|compare: the timing engine of `lhd synth` -- the synthesis timing report (timing.json) and the placement "
      "ranking. fast = the native engine (pass/timing: SDC, placed RC, or the synthesis wire estimate before placement: the "
@@ -2387,7 +2388,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "strength of the cells in the setup window, judged on the real endpoints across region boundaries. auto: after the "
      "native mapper (pass.usyn.tmap=native with synth.timing.targets), and in any synthesis-only run that has an SDC (a "
      "placed run sizes from positions). Only the cells in the window are sized, at most synth.timing.max_cell_percent of "
-     "them"},
+     "them in one sweep"},
     {"covers", "auto", Synth_set_option::Kind::file,
      "auto|full|false: try alternative mappings when the sized, unplaced design misses timing. Auto targets critical "
      "regions in partitioned direct BSYN. Full compares whole-design recipes. BSYN prices covers at any "

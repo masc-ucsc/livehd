@@ -123,6 +123,39 @@ TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
   EXPECT_TRUE(renamed);
 }
 
+TEST(DesignSizer, TheCeilingCountsChangedCellsNotVisitedOnes) {
+  // Eight chains of two buffers (one size in the library: 24 + 420 ps) and two of two inverters (14 + 410 ps) against
+  // 100 ps: every cell is late and inside the window. The buffers rank first and cannot change. With a ceiling of two
+  // of the 20 cells the sweep goes on to the inverters, and changes two of them.
+  Design d(100);
+  d.inputs.critical_targets->max_cell_percent = 10;
+  auto top = d.library.create_io("top");
+  for (int i = 0; i < 10; ++i) {
+    top->add_input(std::format("a{}", i), 1 + i);
+    top->add_output(std::format("y{}", i), 11 + i);
+  }
+  auto g = top->create_graph();
+  for (int i = 0; i < 10; ++i) {
+    const std::string type = i < 8 ? "BUFx1" : "INVx1";
+    const auto u1 = d.cell(*g, type, std::format("c{}a_{}", i, type)), u2 = d.cell(*g, type, std::format("c{}b_{}", i, type));
+    g->get_input_pin(std::format("a{}", i)).connect_sink(u1.create_sink_pin("A"));
+    u1.create_driver_pin("Y").connect_sink(u2.create_sink_pin("A"));
+    u2.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
+  }
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 1, .area_sweeps = 0});
+  EXPECT_EQ(stats.population, 20u);
+  EXPECT_EQ(stats.candidates, 20u);
+  EXPECT_EQ(stats.selected, 2u);
+  EXPECT_EQ(stats.upsized, 2u);
+  EXPECT_NE(cell_of(*g, "c8b_"), "INVx1");
+  EXPECT_NE(cell_of(*g, "c9b_"), "INVx1");
+  EXPECT_EQ(cell_of(*g, "c8a_"), "INVx1");
+  EXPECT_EQ(cell_of(*g, "c9a_"), "INVx1");
+  EXPECT_EQ(cell_of(*g, "c0b_"), "BUFx1");
+  EXPECT_NEAR(stats.wns_after_ps, stats.wns_before_ps, 0.01);  // the buffers still set it
+  EXPECT_GT(stats.tns_after_ps, stats.tns_before_ps + 100);
+}
+
 TEST(DesignSizer, SlackBeyondTheGuardBandIsTradedForArea) {
   // 11 + 110 ps against 480 with a 48 ps guard: x1 would leave 480 - 424 = 56... the last cell at x1 is 14 + 410,
   // at x2 18 + 210. Both clear the guard, so the smallest wins.

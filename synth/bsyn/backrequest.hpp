@@ -44,16 +44,41 @@ struct Plan {
 };
 std::vector<Plan> solve(const Request& request, const tmap::Match_library& cells, usyn::Budget& work, size_t limit);
 bool verify(const Request& request, const tmap::Match_library& cells, const Plan& plan);
-// Positive-phase bindings on up to three leaves. The two cells may share leaves. The index names the forms and
-// ranks none of them: what a form is worth depends on the strengths and on its neighbours (backpath.hpp).
-class Cell_choices {
-  const tmap::Match_library& lib;
-  std::map<uint64_t, std::vector<std::vector<Step>>> bindings;
+// The pins of a cell that its function cannot tell apart: the signals on the pins of one group can trade places.
+// Per pin, the lowest pin of its group. A cell wider than six pins has no groups here.
+std::array<uint8_t, tmap::kMaxLeaves> pin_groups(uint64_t truth, unsigned pins);
 
+// Positive-phase bindings of a function on up to six leaves: one cell of any width, or two cells where the first
+// feeds the second and both may read the same leaves. A binding says which signals go to which group of pins, with
+// the signals of a group in ascending order: the order inside a group is the selection's to solve. The index names
+// the forms and ranks none of them: what a form is worth depends on the strengths and on its neighbours
+// (backpath.hpp). A library with wide cells (AOI22, AO311, a mux) offers them here, to a window that holds the cells
+// they absorb.
+class Cell_choices {
 public:
-  Cell_choices(const tmap::Match_library& cells, usyn::Budget& work);
-  // Every binding of a function, at the smallest strength of its cells. An input below 3 is a leaf, 3 the first step.
-  std::span<const std::vector<Step>> forms(uint64_t truth) const;
+  explicit Cell_choices(const tmap::Match_library& cells);
+  // Every binding of a function that depends on all of its `leaves`, at the smallest strength of its cells. An
+  // input below `leaves` is a leaf, `leaves` is the first step. Found on the first request and kept: the span
+  // stays valid for the life of the index. Not for concurrent callers.
+  std::span<const std::vector<Step>> forms(uint64_t truth, unsigned leaves) const;
+
+private:
+  struct Cell {
+    Step step;  // on leaves
+    uint64_t truth;
+    uint8_t mask;  // the leaves it reads
+  };
+  // A cell that reads leaves and, on one pin, the cell in front (input tmap::kMaxLeaves).
+  struct Root {
+    Step step;
+    uint64_t low, high;  // its function with the cell in front at zero and at one
+    uint8_t mask;
+  };
+  const tmap::Match_library& lib;
+  std::vector<Cell> cells_;
+  std::vector<Root> roots_;
+  std::array<std::vector<uint32_t>, 1u << tmap::kMaxLeaves> by_mask_;  // cells_ by the leaves they read
+  mutable std::map<std::pair<uint64_t, unsigned>, std::vector<std::vector<Step>>> bindings;
 };
 
 struct Pair_binding {

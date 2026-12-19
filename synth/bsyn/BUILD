@@ -126,8 +126,8 @@ py_test(
     name = "mapper_smoke",
     srcs = ["mapper_smoke.py"],
     data = [
-        "//inou/lefdef:test_data",
         "//lhd",
+        "//tech/lhdfake2n:base",
     ],
     legacy_create_init = 0,
 )
@@ -156,7 +156,7 @@ py_test(
 py_test(
     name = "cover_smoke",
     srcs = ["cover_smoke.py"],
-    data = ["//inou/lefdef:test_data", "//lhd"],
+    data = ["//lhd", "//tech/lhdfake2n:base"],
     legacy_create_init = 0,
 )
 

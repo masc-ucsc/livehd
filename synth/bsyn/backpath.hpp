@@ -10,8 +10,8 @@
 namespace livehd::bsyn {
 // Joint choice of cells and drive strengths along one traced path.
 //
-// A stage is a driver cell of the path, launch first. A window replaces up to three consecutive stages with one of
-// its forms at any drive strength. What a form is worth depends on its neighbours: the cell in front slows down with
+// A stage is a driver cell of the path, launch first. A window replaces up to three consecutive stages, and the side
+// cells it takes in with them, with one of its forms at any drive strength. What a form is worth depends on its neighbours: the cell in front slows down with
 // the capacitance the form puts on it, and the form slows down with the load the cells behind present. So a form is
 // never ranked alone at the loads of the moment. Every stage keeps each solution that no other one beats in arrival
 // at both ends of the load range its reader can present, in output slew and in area. The path is chosen at its last
@@ -27,8 +27,8 @@ struct Path_window {
   unsigned first = 0, last = 0;  // the stages it covers
   int from = -1;                 // the leaf that stage first - 1 drives. Required when first > 0.
   std::vector<Path_leaf> leaves;
-  // Pin bindings over the leaves. An input below 3 is a leaf, 3 is the first step (Cell_choices::forms). The last
-  // step is the root. Every strength of every step competes.
+  // Pin bindings over the leaves. An input below the leaf count is a leaf, the others are earlier steps in order
+  // (Cell_choices::forms). The last step is the root. Every strength of every step competes.
   std::span<const std::vector<Step>> forms;
   // The cell of a one-stage window as it is: inputs are leaves. Every stage needs one.
   std::vector<Step> kept;
