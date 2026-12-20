@@ -2125,7 +2125,9 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   }
   if (env.placement) {
     auto it = env.placement->regions.find(rb.module_name);
-    if (it != env.placement->regions.end() && it->second.structure.starts_with("ware/")) {
+    // Mapping alone records the structure. Until placement measures ports, keep using
+    // the unplaced wire estimate, including on a second mapping in the same workdir.
+    if (it != env.placement->regions.end() && it->second.structure.starts_with("ware/") && !it->second.ports.empty()) {
       profile = &it->second;
     }
   }

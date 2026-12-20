@@ -629,8 +629,8 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
         break;
       }
       // A posedge register on an INVERTED clock commits at the fall just like a
-      // negedge one (a mapped `DFF(.CLK(INV(CP)))` is NVDLA's CKLNQD12 sampling
-      // flop). Edge normalization rewrites that into a negedge flop only when
+      // negedge one (a mapped `DFF(.CLK(INV(CP)))` is the sampling flop
+      // of a flop-based clock gate cell). Edge normalization rewrites that into a negedge flop only when
       // it applies; when it declines (a negedge flop inside a retained def on
       // the other side), rejecting here scheduled the flop at the rise.
       if (op == Ntype_op::Flop || op == Ntype_op::Fflop) {

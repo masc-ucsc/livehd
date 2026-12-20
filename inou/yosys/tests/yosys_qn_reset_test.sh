@@ -2,7 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 # lgcheck bounded-check reset/initialization regression.
 #
-# A mapped netlist that stores its state in QN-output flops (ASAP7 DFFHQN, as
+# A mapped netlist that stores its state in QN-output flops (a QN-only flop cell, as
 # pass.abc maps them: the QN pin IS the register, its D pin is fed the
 # complement). The bounded check used to leave the design clock free during
 # the reset window, so a synchronous reset need never happen and the first

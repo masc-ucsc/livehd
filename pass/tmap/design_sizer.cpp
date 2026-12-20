@@ -1279,7 +1279,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     const auto& policy = *inputs.critical_targets;
     auto in_window = policy;
     in_window.max_cell_percent = policy.max_cell_percent > 0 ? 100 : 0;
-    const auto targets = timing::select_critical_targets(engine, bound, in_window);
+    const auto targets = timing::rank_critical_cells(engine, bound, in_window);
     const auto ceiling = static_cast<size_t>(std::floor(static_cast<double>(targets.population()) * policy.max_cell_percent / 100));
     engine.defer_required(true);  // most trials are refused
     // A passing design may hoist a critical input for free. The BSYN delay objective can
@@ -1875,7 +1875,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         }
         // Nor may it cost the worst slack: a buffer that shields a load of the
         // worst path from a slow net stays (picorv32: the same area saved
-        // either way, 771 against 855 ps worst path).
+        // either way, with a clearly shorter worst path when it stays).
         // For area recovery the slack guard already protects the worst path.
         const float area_wns = options.area_priority ? std::min(engine.wns(), area_guard) : engine.wns();
         const auto mark = engine.mark();

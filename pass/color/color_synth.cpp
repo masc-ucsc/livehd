@@ -729,6 +729,20 @@ void Partition::join_overlapping() {
         }
       }
     }
+    // Most pairs touch only a handful of the cloud's words. Keep the
+    // dense bitsets for O(1) probes and enumerate the smaller support.
+    std::vector<std::vector<uint32_t>> active(k);
+    const auto refresh = [&](uint32_t e) {
+      active[e].clear();
+      for (uint32_t w = 0; w < words; ++w) {
+        if (behind[e * words + w]) {
+          active[e].push_back(w);
+        }
+      }
+    };
+    for (uint32_t e = 0; e < k; ++e) {
+      refresh(e);
+    }
     struct Pair {
       uint64_t shared;
       uint32_t a, b, age_a, age_b;  // a < b; stale once either has grown
@@ -741,9 +755,12 @@ void Partition::join_overlapping() {
       if (a > b) {
         std::swap(a, b);
       }
+      if (std::max(total[a], total[b]) > limit_ - rules_.small_size) {
+        return;  // their union cannot fit
+      }
       uint64_t shared = 0;
       const auto *x = &behind[a * words], *y = &behind[b * words];
-      for (size_t w = 0; w < words; ++w) {
+      for (const auto w : active[active[a].size() < active[b].size() ? a : b]) {
         for (auto both = x[w] & y[w]; both != 0; both &= both - 1) {
           shared = sat_add(shared, weight[cones[w * 64 + static_cast<size_t>(std::countr_zero(both))]]);
         }
@@ -767,6 +784,7 @@ void Partition::join_overlapping() {
       for (size_t w = 0; w < words; ++w) {
         behind[top.a * words + w] |= behind[top.b * words + w];
       }
+      refresh(top.a);
       total[top.a] = sat_add(total[top.a], total[top.b] - top.shared);
       merged[top.b] = 1;
       ++age[top.a];

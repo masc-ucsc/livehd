@@ -37,6 +37,8 @@
 struct uPass_function_registry {
   // Module/function name -> its already-extracted body lnast.
   absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> function_registry;
+  // Each proper dotted suffix maps to its unique definition, or null once ambiguous.
+  absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> suffixes;
   // Keys whose bodies can reach themselves (direct/mutual recursion).
   absl::flat_hash_set<std::string> recursive_callees;
   // Keys the runner can fully splice (single output written by name, etc.).
@@ -59,7 +61,7 @@ struct uPass_function_registry {
   // No-op when lnasts.size() == built_count.
   void ensure(const std::vector<std::shared_ptr<Lnast>>& lnasts);
 
-  std::shared_ptr<Lnast> lookup_callee(std::string_view name) const;
+  std::shared_ptr<Lnast> lookup_callee(std::string_view name, std::string_view caller = {}) const;
 };
 
 // Tuple layouts learned by the streaming front end while it walks file-level

@@ -220,7 +220,8 @@ bool read_options(const Eprp_var& var, Options& options) {
   // fallback: a mistyped value would quietly move every mapped netlist.
   auto& mapping = options.mapping;
   const auto invalid_option = [&](std::string_view key, std::string_view hint) {
-    livehd::diag::err("pass.usyn", "invalid-options", "syntax").msg("invalid pass.usyn.{} '{}'", key, var.get_stage(key, "")).hint(hint).emit();
+    const auto prefix = key.starts_with("backsynth.") ? "pass." : "pass.usyn.";
+    livehd::diag::err("pass.usyn", "invalid-options", "syntax").msg("invalid {}{} '{}'", prefix, key, var.get_stage(key, "")).hint(hint).emit();
     return false;
   };
   if (!read("max_fanout", "16", mapping.max_fanout)) {
@@ -303,23 +304,29 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!read("tmap_wire_cost", "0", mapping.wire_cost) || mapping.wire_cost > 100) {
     return invalid_option("tmap_wire_cost", "an integer in [0, 100]");
   }
-  if (!flag("backsynth_prove", mapping.prove_seed, "false")) {
-    return false;
+  if (!flag("backsynth.prove", mapping.prove_seed, "false")) {
+    return invalid_option("backsynth.prove", "true|false");
   }
   bool area_cover = false;
-  if (!flag("backsynth_area", area_cover, "false")) {
-    return false;
+  if (!flag("backsynth.area", area_cover, "false")) {
+    return invalid_option("backsynth.area", "true|false");
   }
-  mapping.backsynth_seed = var.get_stage("backsynth_seed", "off");
+  mapping.backsynth_seed = var.get_stage("backsynth.seed", "off");
   const auto& seed_mode = mapping.backsynth_seed;
   if (seed_mode != "off"
       && (options.tmap != "native"
           || (seed_mode != "native" && seed_mode != "usyn" && seed_mode != "balanced" && seed_mode != "raw" && seed_mode != "clean" && seed_mode != "no_mux"
               && seed_mode != "no_resub"))) {
-    return invalid_option("backsynth_seed", "off or, with native tmap, raw|balanced|clean|no_mux|no_resub|usyn|native");
+    return invalid_option("backsynth.seed", "off or, with native tmap, raw|balanced|clean|no_mux|no_resub|usyn|native");
   }
-  if (!flag("backsynth_prefix", mapping.seed_prefix, "true")) {
-    return invalid_option("backsynth_prefix", "true|false");
+  // Ordinary USYN has no direct seed to compare. Keep explicit topology requests subject to validation.
+  mapping.backsynth_topology = var.get_stage("backsynth.topology", seed_mode == "off" ? "xag" : livehd::synth::kDefaultBsynTopology);
+  if (mapping.backsynth_topology != "xag"
+      && (seed_mode == "off" || (mapping.backsynth_topology != "aig" && mapping.backsynth_topology != "best" && mapping.backsynth_topology != "mixed"))) {
+    return invalid_option("backsynth.topology", "xag or, with a direct seed, aig|best|mixed");
+  }
+  if (!flag("backsynth.prefix", mapping.seed_prefix, "true")) {
+    return invalid_option("backsynth.prefix", "true|false");
   }
   if (const auto v = var.get_stage("tmap_peephole", "true"); v == "true" || v == "false") {
     mapping.peephole = v == "true";
@@ -901,7 +908,10 @@ void Pass_usyn::setup() {
   m.add_label_optional("residual_divisors", "Maximum residual resubstitution divisors", "32");
   m.add_label_optional("residual_inserted", "Maximum inserted nodes in a residual replacement (0..2)", "2");
   m.add_label_optional("residual_depth_slack", "Allowed residual depth increase", "0");
-  m.add_label_optional("flatten", "Hierarchy policy (synth.flatten): true flattens, auto re-inlines what the coloring spans", "auto");
+  m.add_label_optional("flatten",
+                       "internal, set from synth.flatten_debug_only: auto inlines the hierarchy each color spans (dotted instance names), "
+                       "so a `pass.color flat` coloring becomes one region; true (debug/benchmark only) inlines the whole hierarchy first",
+                       "auto");
   m.add_label_optional("delay",
                        "Optional tmap timing BUDGET in ps (0: none), passed to the provider: buffering/sizing target, "
                        "minus reg_margin for flop-bearing regions. Untimed mapping reports logic levels, not ps",
@@ -1000,10 +1010,12 @@ void Pass_usyn::setup() {
   m.add_label_optional("depth_max", "Native logic depth goal in gates (0 off)", "0");
   m.add_label_optional("depth_protect", "Protect per-output required times during native recovery", "false");
   m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables the wire surcharge only", "0");
-  m.add_label_optional("backsynth_area", "Permit native peephole cleanup on direct BSYN area covers", "false");
-  m.add_label_optional("backsynth_prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
-  m.add_label_optional("backsynth_seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");
-  m.add_label_optional("backsynth_prefix",
+  m.add_label_optional("backsynth.area", "Permit native peephole cleanup on direct BSYN area covers", "false");
+  m.add_label_optional("backsynth.prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
+  m.add_label_optional("backsynth.seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");
+  m.add_label_optional("backsynth.topology", "Map a direct seed as xag, optimized aig, best per region, or mixed per output",
+                       livehd::synth::kDefaultBsynTopology);
+  m.add_label_optional("backsynth.prefix",
                        "Direct seeds: a chain of one operation read at every stage (a fixed-priority grant) gets one prefix network of the adder "
                        "architecture. false keeps the chain as written",
                        "true");

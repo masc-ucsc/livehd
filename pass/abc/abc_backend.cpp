@@ -97,9 +97,10 @@ namespace {
 // must preserve the latch correspondence (including the QN encoding).
 //
 // The `{F}` tail is the fanout fix. Without it ABC leaves nets far past the
-// Liberty's characterized load -- dino had 283 nets over 32 sinks and a mapped
-// net with 384 -- and `pass.opentimer` then EXTRAPOLATES off the end of the NLDM
-// table (an `a21oi_1` came out at 3090 ns against a ~0.05 ns intrinsic delay).
+// Liberty's characterized load -- dino had hundreds of nets over 32 sinks and a
+// mapped net with more than ten times that -- and `pass.opentimer` then
+// EXTRAPOLATES off the end of the NLDM table (a small AOI cell came out
+// thousands of times slower than its intrinsic delay).
 // `buffer -N` caps mapped fanout exactly, and `dnsize {B}` area-recovers around
 // the inserted buffers DOWN TO the region's delay budget (`-D <budget>`: a bare
 // `dnsize` would only preserve whatever delay the mapper landed on). The mapper
@@ -109,8 +110,8 @@ namespace {
 // misses the budget, and the unbounded `upsize; dnsize` only when even that
 // does: upsize optimizes for the fastest achievable delay rather than the
 // requested budget. On the 16x32 Bedrock one-hot mux, running it despite
-// meeting 100 ps changed 30.79 um^2 at 52.22 ps into 45.72 um^2 at 46.47 ps --
-// a 48% area increase. These are SCL commands: they need a MAPPED network, so
+// meeting the budget bought about 11% delay for about 48% more area. These
+// are SCL commands: they need a MAPPED network, so
 // they must follow `&put`, and they need `pLibScl`, which `read_lib -s` loads.
 //
 // It cannot fix everything: a net driven by a NATIVE (unblasted) node -- a wide
@@ -525,9 +526,9 @@ synth::Region_plan Abc_backend::plan(const synth::Region_ctx& ctx) {
   // substitutes a recipe.
   // The size tier is for a region with no clock to meet. Its flow only strashes and maps: with a delay budget that
   // leaves every ripple carry and priority chain as written, and the tier's size estimate is a pre-optimization
-  // bound (dino's core color: 213k GE estimated, 14k gates mapped, 1806 ps against 1045 ps with the built-in
-  // flow; coralnpu's: 2.7M estimated, -2.3 ns against +0.2 ns). A region asked to meet a budget runs the built-in
-  // flow, whose choice synthesis is bounded on its own (`-C 500`).
+  // bound (dino's core color was estimated about 15x larger than it mapped, and came out about 1.7x slower than with
+  // the built-in flow; coralnpu's core color missed where the built-in flow met). A region asked to meet a budget runs
+  // the built-in flow, whose choice synthesis is bounded on its own (`-C 500`).
   bool large_tier = false;  // the region runs the size tier's flow
   if (region_.flow.empty() && region_.large_ge && !region_.large_flow.empty() && ctx.input_ge >= region_.large_ge && !(ctx.budget > 0.0f)) {
     region_.flow = resolve_flow(region_.large_flow);

@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "attr_carry.hpp"
@@ -25,6 +26,7 @@
 #include "node_util.hpp"
 #include "pass.hpp"
 #include "source_path.hpp"
+#include "specialize.hpp"
 #include "sram_macro.hpp"
 #include "synth_policy.hpp"
 
@@ -35,6 +37,11 @@ namespace {
 
 struct Scratch {
   fs::path path;
+  // Local to one lowering invocation. Compare the complete generated RTL
+  // (modulo its top name) and the transformations applied after import.
+  using Key = std::tuple<hhds::GraphLibrary*, std::string, std::string, bool, std::string, std::map<std::string, std::vector<bool>>>;
+  std::map<Key, std::shared_ptr<hhds::Graph>> lowered;
+
   Scratch() {
     // The system temporary directory (TMPDIR first), not a hard-coded /tmp: big designs lower many memories and a
     // tmpfs /tmp fills up.
@@ -438,8 +445,8 @@ hhds::Pin_class replicate_enable(hhds::Graph& g, const hhds::Pin_class& cond, co
 // `instances`: every Sub node that instantiates `parent` (prune_reads only). A port the parent drives from one of its
 // own inputs is then read through what each instance drives that input with, so the zeros a parent of `parent`
 // provably feeds still reach the lowering (a usyn region boundary between the enable logic and the memory).
-std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& mem, bool lower, const fs::path& scratch, const fs::path& rtl_dir,
-                                     bool prune_reads, const std::vector<hhds::Node_class>& instances = {}, const Direct_memory& direct = {}) {
+std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& mem, bool lower, Scratch* scratch, const fs::path& rtl_dir, bool prune_reads,
+                                     const std::vector<hhds::Node_class>& instances = {}, const Direct_memory& direct = {}) {
   std::map<int, bool> read;
   std::map<int, std::string> port_names;
   hhds::Pin_class clock;
@@ -503,6 +510,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   std::string reset_input_name;
   std::optional<Dlop> init_const;
   int64_t mem_bits = 0;
+  int64_t mask_width = 0;
+  std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> word_enables;
   // Lazy over `mem`'s own pins: every mutation in this loop lands in the CHILD
   // graph (`body`, `inner`, `io`), never in the parent body being walked.
   for (const auto& in_pin : mem.inp_pins_snapshot()) {
@@ -513,6 +522,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     const bool config = off == 1 || off == 5 || off == 6 || off == 7 || off == 8 || off == 9 || off == 10 || off == 15 || (off == 11 && in_drv.is_const());
     if (off == 1 && in_drv.is_const()) {
       mem_bits = gu::const_of(in_drv).to_just_i64();
+    }
+    if (pid == 8 && in_drv.is_const() && gu::const_of(in_drv).is_just_i64()) {
+      mask_width = gu::const_of(in_drv).to_just_i64();
     }
     if (off == 11 && in_drv.is_const()) {
       init_const = gu::const_of(in_drv);
@@ -565,7 +577,17 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // Specialize constant-address ports without deleting their interface.
       driver = in_drv.is_const() ? gu::create_const(*body, gu::const_of(in_drv)) : input_pins.at(pname);
       if (lanes) {
-        driver = replicate_enable(*body, driver, lanes->lanes, std::max(gu::bits_of(in_drv), 1));
+        const auto width = std::max(gu::bits_of(in_drv), 1);
+        if (width > 1 && pname.starts_with("wr_enable_")) {
+          int ones = 0;
+          while (ones < width && lanes->lanes.bit_test(ones)) {
+            ++ones;
+          }
+          if (ones == width) {
+            word_enables.emplace_back(in_pin.get_port_id(), driver);
+          }
+        }
+        driver = replicate_enable(*body, driver, lanes->lanes, width);
       } else if (prune_reads && lower && !in_drv.is_const() && (off == 0 || off == 3 || off == 4)) {
         // Bits the parent provably drives with 0 (a write-enable lane vector is
         // `cond ? lanes : 0` with a constant lane pattern, an address is
@@ -626,11 +648,34 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   }
 
   const bool generated = lower && direct && observed.empty() && direct(name, inner, mem);
+  std::optional<Scratch::Key> key;
+  bool reused = false;
+  fs::path dir;
   if (lower && !generated) {
+    // One write per word instead of one per lane. Only the private RTL
+    // lowering copy changes, and only if EVERY write mask is a full
+    // replication. A narrower mask zero-extends and must stay partial.
+    // Keep small banks in their original lane topology for mapping quality.
+    // Above 64 conditional writes the per-lane RTL expansion dominates.
+    constexpr int64_t max_lane_writes = 64;
+    if (nw > 0 && mask_width > max_lane_writes / nw && word_enables.size() == static_cast<size_t>(nw) && mem_bits > 0 && mem_bits % mask_width == 0
+        && std::ranges::all_of(word_enables, [&](const auto& e) { return gu::bits_of(inner.get_sink_pin(e.first).get_driver_pin()) == mask_width; })) {
+      for (const auto& [pid, cond] : word_enables) {
+        auto sink = inner.get_sink_pin(pid);
+        auto cat = sink.get_driver_pin().get_master_node();
+        sink.del_sink();
+        cond.connect_sink(sink);
+        cat.del_node();
+      }
+      auto width = inner.get_sink_pin(8);
+      width.del_sink();
+      gu::create_const(*body, *Dlop::create_integer(1)).connect_sink(width);
+      diag::stat("pass.synth", "memory-word-enable", "progress").msg("{}: {} whole-word write ports, {} lanes each", name, nw, mask_width).emit();
+    }
     // Use the SAME emitter as native generation, including shipped wrappers,
     // INIT, byte enables and collision policies. Only this one memory's body
     // is flattened and mapped to flops; no parent logic enters the operation.
-    auto dir = scratch / name;
+    dir = scratch->path / name;
     fs::create_directories(dir);
     Eprp_var emit;
     emit.add(body);
@@ -638,6 +683,23 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
                               {
                                   {"odir", dir.string()}
     });
+    // A repeated array still needs its own module name, storage and
+    // instance wiring. Reuse only the pure RTL-to-graph lowering work.
+    if (auto rtl = file_utils::read_file((dir / (name + ".v")).string())) {
+      if (const auto pos = rtl->find(name); pos != std::string::npos) {
+        rtl->erase(pos, name.size());
+        const auto async = mem.attr(attrs::memory_async_reset);
+        key.emplace(lib, std::move(*rtl), reset_input_name, async.has() && async.get() != 0, init_const ? init_const->to_pyrope() : "", observed);
+        if (auto it = scratch->lowered.find(*key); it != scratch->lowered.end()) {
+          std::vector<std::shared_ptr<hhds::Graph>> copies;
+          auto copy = specialize::clone_definition(copies, it->second, name);
+          copy->get_input_node().attr(attrs::specialization_origin).del();
+          reused = true;
+        }
+      }
+    }
+  }
+  if (lower && !generated && !reused) {
     auto script = dir / "lower.ys";
     {
       // `-keepdc` on the post-memory_map opt keeps EVERY entry's storage flop:
@@ -833,7 +895,10 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       diag::err("pass.abc", "memory-copy", "internal").msg("could not copy lowered memory {}", name).fatal();
     }
     imported.delete_graphio(name);
-  } else {
+    if (key) {
+      scratch->lowered.emplace(std::move(*key), lib->find_io(name)->get_graph());
+    }
+  } else if (!reused) {
     if (!lib->copy_from(native, name)) {
       diag::err("pass.abc", "memory-copy", "internal").msg("could not copy native memory {}", name).fatal();
     }
@@ -908,7 +973,7 @@ std::shared_ptr<hhds::Graph> enclose_native_memory(hhds::Graph& parent, const hh
   if (!gu::has_name(mem)) {
     mem.attr(hhds::attrs::name).set(gu::default_instance_name(mem));
   }
-  return enclose(parent, mem, false, fs::path{}, fs::path{}, false);
+  return enclose(parent, mem, false, nullptr, fs::path{}, false);
 }
 
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold pass_mode,
@@ -1039,7 +1104,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         if (!inline_array) {
           continue;
         }
-        modules.push_back(enclose(*graph, mem, false, fs::path{}, rtl, prune_reads));
+        modules.push_back(enclose(*graph, mem, false, nullptr, rtl, prune_reads));
         continue;
       }
       // The division form never overflows; an unknown `bits` is not oversized.
@@ -1052,7 +1117,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         // or when no macro can realize it.
         const auto why_not = sram_macro_refusal(mem);
         const bool tiny = max_bits && bits && size < (max_bits + bits - 1) / bits;
-        // sram_fit (placed `auto`): only a shape a fakeram flow would generate becomes a macro; a shallow or
+        // sram_fit (placed `auto`): only a shape an SRAM macro generator would produce becomes a macro; a shallow or
         // many-ported array (a register file) is cheaper and placeable as flops.
         const bool shallow = mode == Memory_fold::SramFit && size < kSramFitMinDepth;
         const bool ported = mode == Memory_fold::SramFit && ports > kSramFitMaxPorts;
@@ -1060,8 +1125,8 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         const std::string tag = std::string(memory_fold_name(mode)) + ": ";
         record(map ? "flops" : (inline_array ? "inline-array" : "sram"),
                tiny               ? tag + std::to_string(size * bits) + " bits < macro minimum " + std::to_string(max_bits)
-               : shallow          ? tag + std::to_string(size) + " entries < " + std::to_string(kSramFitMinDepth) + " (no fakeram shape)"
-               : ported           ? tag + std::to_string(ports) + " ports > " + std::to_string(kSramFitMaxPorts) + " (no fakeram shape)"
+               : shallow          ? tag + std::to_string(size) + " entries < " + std::to_string(kSramFitMinDepth) + " (no SRAM macro shape)"
+               : ported           ? tag + std::to_string(ports) + " ports > " + std::to_string(kSramFitMaxPorts) + " (no SRAM macro shape)"
                : !why_not.empty() ? tag + "no macro (" + why_not + ")"
                                   : tag + "becomes a macro");
       } else if (mode == Memory_fold::Auto) {
@@ -1121,7 +1186,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         fs::create_directory_symlink(memory_rtl_dir(), scratch->path / "rtl");
         rtl = scratch->path / "rtl";
       }
-      modules.push_back(enclose(*graph, mem, map, scratch ? scratch->path : fs::path{}, rtl, prune_reads, instances, direct));
+      modules.push_back(enclose(*graph, mem, map, scratch.get(), rtl, prune_reads, instances, direct));
     }
   }
   return modules;

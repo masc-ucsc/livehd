@@ -246,6 +246,28 @@ TEST(Residual, DepthGuardRejectsCheaperButDeeperMux) {
   EXPECT_EQ(relaxed.report.cost_after, 4U);
 }
 
+TEST(Residual, AndOnlySearchDoesNotReintroduceXor) {
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto parity = g.lor(g.land(a, ~b), g.land(~a, b));
+  const auto factor = g.land(g.lor(a, b), g.lor(a, c));
+  const std::array outputs{Residual_output{parity}, Residual_output{factor}};
+  for (bool rewrite : {false, true}) {
+    Residual_options options;
+    options.allow_xor = false;
+    options.rewrite = rewrite;
+    options.resubstitute = !rewrite;
+    Budget work{10000000};
+    const auto result = optimize_residual(g, outputs, options, work);
+    check(g, outputs, result, options);
+    ASSERT_TRUE(result.network);
+    EXPECT_GT(rewrite ? result.report.rewrite_wins : result.report.resub_wins, 0U);
+    for (Id id = 0; id < result.network->graph.size(); ++id) {
+      EXPECT_NE(result.network->graph.node(id).kind, Xag::Kind::xor_gate);
+    }
+  }
+}
+
 TEST(Residual, ResubstitutionReusesAnOutsideDivisorWithoutInsertion) {
   Xag g;
   const auto a = g.input("a"), b = g.input("b");

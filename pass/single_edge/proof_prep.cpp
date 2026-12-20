@@ -386,7 +386,7 @@ void expose_clock_outputs(hhds::Graph* graph) {
 //
 // Substituting the `--lib` model for a body the design carries compared the
 // model instead of the design: an lg: netlist shipped with its own bypassed
-// clock gate (`GCLK = CLK`) or its own `INVx1` spelled `Y = A` PROVED against
+// clock gate (`GCLK = CLK`) or its own inverter cell spelled `Y = A` PROVED against
 // the gated RTL, because the splice silently put the correct library cell in
 // place of the design's broken one. On a Verilog side the own body IS the
 // `--lib` model (lec elaborates the netlist against the emitted models), so
@@ -534,7 +534,7 @@ std::string inline_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds::Gr
   absl::flat_hash_set<hhds::Class_index> seen;
   std::vector<hhds::Node_class> cells;
   // A latch's gate IS its `enable` (its `clock_pin` is reserved and never
-  // driven), so seeding only `clock_pin` left a mapped `INVx1(clk)` on an
+  // driven), so seeding only `clock_pin` left a mapped inverter cell `INV(clk)` on an
   // active-low latch's enable an opaque Sub: the commit-class walk then saw a
   // DATA-gated latch on the netlist side against the source's `!clk`
   // CLOCK-gated one, slotted the two differently, and REFUTED an equivalent
@@ -621,7 +621,7 @@ std::string inline_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds::Gr
 }
 
 // The clock cone of a register can leave its definition: a mapped netlist that
-// keeps NVDLA's clock gate as its own definition (`CKLNQD12`: Q = AND2(CP, qd))
+// keeps a clock gate cell as its own definition (Q = AND2(CP, qd), qd sampled at CP)
 // drives a register in ANOTHER definition through a port. inline_clock_lib_cells
 // walks each graph alone and stops at that port, so the gate's cells stayed
 // opaque Subs, the clock analysis saw an unrelated "derived" root, and the run

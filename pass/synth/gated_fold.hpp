@@ -46,7 +46,7 @@ struct Gated_fold_result {
 
 // The domino gated-clock fold, on the flat source of the design top
 // right before partitioning (Pass_partition's prepare_src seam), so a gate in
-// a preserved definition (`slcg` -> `NV_CLK_gate_power` -> `CKLNQD12`) is seen
+// a preserved definition (`slcg` -> `NV_CLK_gate_power` -> a latch-based clock gate cell) is seen
 // with its consumers. A positive-edge register whose clock is a recognized,
 // glitch-safe clock gate on `domain_clock` keeps its gated clock for the CMOS
 // implementation and gains the gate's cycle-level enable:

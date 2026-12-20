@@ -37,7 +37,7 @@ module abc_derived_clock_neg(input clk, input en, input [3:0] d, output [3:0] q)
   assign q = r;
 endmodule
 
-// NVDLA's CKLNQD12 shape: the gate's enable is held by a NEGEDGE FLOP, `gclk = clk & en_q`
+// A clock-gate shape seen in a large accelerator design: the gate's enable is held by a NEGEDGE FLOP, `gclk = clk & en_q`
 // (not a latch, so no integrated clock-gate cell is equivalent). The flop is an ordinary
 // falling-edge register on the region clock, the AND is mapped logic, and registers on the
 // gate take the mapped net as their clock -- also falling-edge ones.

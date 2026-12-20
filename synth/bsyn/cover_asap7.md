@@ -237,11 +237,11 @@ matching constraints and endpoint populations.
 The production change after the CPU comparison removes both population
 checks for unplaced BSYN pricing. A failing sized baseline with an open
 recipe and sufficient calls can try it at any size. The explicit
-`synth.backsynth.max_area` limit still applies to new candidates. A single
-region or explicit `synth.flatten` still suppresses flat alternatives.
-The 100,000 and 20,000 instance cutoffs remain for flows that use only
-the design sizer to choose a cover. Neither cutoff applied to generator
-selection or local edits.
+`synth.backsynth.max_area` limit still applies to new candidates.
+Sizer-only comparisons retain the 100,000 instance limit, and the
+stepped-sum area recovery keeps its tighter 20,000 instance limit. Flat
+trials have been removed.
+Whole-design flattening is now restricted to explicit debug runs.
 
 The following independent scratch designs exercise the actual CLI above
 the old cutoffs. They use ASAP7 as above, one 10 ps clock, zero I/O delay,

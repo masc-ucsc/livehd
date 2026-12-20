@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# A Liberty bundle is one scalar port per member: a netlist that instantiates a multi-bit cell (ASAP7 DFFHQNV2X: a
+# A Liberty bundle is one scalar port per member: a netlist that instantiates a multi-bit cell (a multi-bit flop: a
 # two-wide ff_bank whose data and outputs are bundles, the member pins stating no direction of their own) binds
 # through the slang reader by its member names, keeps the instance through mapping, and is timed through its
 # clock-to-output and setup arcs. The bundle name itself is not a port.

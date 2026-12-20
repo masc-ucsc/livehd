@@ -62,9 +62,9 @@ void Pass_partition::setup() {
   m.add_label_optional("out", "output graph_library directory (the --emit-dir lg: slot)", "");
   m.add_label_optional("debug_color", "diagnose same-color region interface mismatches", "false");
   m.add_label_optional("flatten",
-                       "auto|true|false whole-design flatten: inline the instance hierarchy and partition the flat "
-                       "design as one def (auto = flatten exactly when the active coloring is `pass.color flat`); a "
-                       "single resulting region is emitted directly under the top name — one output module (synth.flatten)",
+                       "internal, set from synth.flatten_debug_only: auto inlines the hierarchy each color spans (dotted instance names), "
+                       "so a `pass.color flat` coloring becomes one region; true (debug/benchmark only) inlines the whole hierarchy first"
+                       "; a single region is emitted directly under the top name",
                        "auto");
   register_pass(m);
 }

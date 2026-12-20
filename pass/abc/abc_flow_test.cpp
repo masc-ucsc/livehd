@@ -359,7 +359,7 @@ TEST(AbcAreaRelax, SmallSlackIsNotWorthASecondMapping) {
 }
 
 TEST(AbcAreaRelax, RelaxIsBoundedByBothSlackAndCap) {
-  // A relaxed sky130 target (20 ns against ~1.2 ns mapped) has far more slack
+  // A relaxed target (about 16x the mapped delay) has far more slack
   // than ABC will trade, so the cap decides; a tighter one is slack-bound.
   EXPECT_EQ(livehd::abc::area_relax_percent(20000.0f, 1200.0f, 200), 200);
   EXPECT_EQ(livehd::abc::area_relax_percent(200.0f, 100.0f, 200), 100);

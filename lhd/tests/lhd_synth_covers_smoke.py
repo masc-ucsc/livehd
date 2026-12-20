@@ -83,6 +83,7 @@ def check_recipes(mapper, own):
     assert covers, out[-3000:]
     tried = {name: float(wns) for name, wns in re.findall(r'(\w+) wns (-?[\d.]+) ps', covers.group(3))}
     assert len(tried) == int(covers.group(1)) >= 4 and 'base' in tried, tried
+    assert not any(name.startswith('flat') for name in tried), tried
     kept = covers.group(2)
     assert all(tried[kept] >= wns - 0.011 * abs(wns) for wns in tried.values()), (kept, tried)
     assert steps == [f'synth.covers.tried={len(tried)}.kept={kept}'], steps
@@ -94,6 +95,9 @@ def check_recipes(mapper, own):
 
     # B: off.
     _, out, steps = synth(f'{mapper}_off', mapper, 'tight', '--set', 'synth.covers=false')
+    assert not COVERS.search(out) and not steps, (steps, out[-1500:])
+
+    _, out, steps = synth(f'{mapper}_debug', mapper, 'tight', '--set', 'synth.flatten_debug_only=true')
     assert not COVERS.search(out) and not steps, (steps, out[-1500:])
 
     # C: nothing to recover.
@@ -116,7 +120,7 @@ def check_native():
     assert covers, out[-3000:]
     names = re.findall(r'(\w+) wns ', covers.group(3))
     assert names[:2] == ['base', 'unpriced'] and len(names) == len(set(names)), names
-    assert set(names) - {'base', 'unpriced', 'flat_unshared'} == {'unshared', 'balance', 'prefix', 'ware'}, names
+    assert set(names) - {'base', 'unpriced'} == {'unshared', 'balance', 'prefix', 'ware'}, names
     assert steps == [f'synth.covers.tried={len(names)}.kept={covers.group(2)}'], steps
     audit = json.loads((work / 'synth/fanout.json').read_text())
     assert not audit['checked']['over'] and not audit['unresolved'], audit['checked']

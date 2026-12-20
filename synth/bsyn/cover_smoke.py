@@ -30,6 +30,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
               "--emit", f"verilog:{root}/m.v", f"--bench={root}/trace.json", "--set", f"lhd.jobs={jobs}",
               "--set", "synth.mapper=bsyn", "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}",
               "--set", "synth.backsynth.rounds=0", "--set", f"synth.backsynth.calls={calls}",
+              *(["--set", "pass.backsynth.topology=xag"] if rtl.stem == "mul_xag" else []),
               *(["--set", f"lhd.ram_budget_gb={target}"] if target else []))
     assert "PROGRESS pass.abc" not in log, log
     data = json.loads(out.read_text())
@@ -44,7 +45,9 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
     if warm:
         assert report["incremental"]["misses"] == 0, report["incremental"]
     elif calls == 80:
-        assert not choice.endswith(".kept=base"), log
+        # Comparing both topologies up front already finds the winning multiplier.
+        # The XAG-only multiplier and the sum still need to publish a challenger.
+        assert choice.endswith(".kept=base") == (rtl.stem == "mul"), log
         assert report["incremental"]["misses"] > 0  # the actual trial, not a second pass over its cache
         # A busy or small test host can admit fewer jobs than requested.
         groups = [(int(n), int(k)) for n, k in re.findall(r"cover group: (\d+) requested, (\d+) simultaneous", log)]
@@ -58,9 +61,11 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
 
 
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
+multiplier = "input [4:0] a,b, output reg y); wire [9:0] p=a*b; always @(posedge clk) y<=p[4];"
 for key, body in (
     ("sum", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),  # not wide enough for its own color
-    ("mul", "input [4:0] a,b, output reg y); wire [9:0] p=a*b; always @(posedge clk) y<=p[4];"),
+    ("mul", multiplier),
+    ("mul_xag", multiplier),
 ):
     rtl = root / f"{key}.v"
     rtl.write_text(f"module m(input clk, {body} endmodule\n")
@@ -78,6 +83,55 @@ for key, body in (
     proof = json.loads((root / "proof.json").read_text())["lec"]
     assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
     assert synth(rtl, 1, calls=8) == synth(rtl, 4, calls=8)
+
+
+# The pass-through sets WNS independently of the adder. A second mapping used to
+# mistake the trial's empty port record for placement feedback and change the
+# adder from 159 to 208 cells while WNS, TNS and virtual buffers stayed identical.
+rtl = root / "publication.v"
+rtl.write_text("""module m(input clk, input c, output z, input [31:0] a,b, output reg [31:0] y);
+  always @(posedge clk) y <= a+b;
+  assign z = c;
+endmodule
+""")
+clock = root / "publication.sdc"
+clock.write_text("""create_clock -name clk -period 0.14 [get_ports clk]
+set_input_delay -clock clk 0 [all_inputs]
+set_output_delay -clock clk 0 [all_outputs]
+set_output_delay -clock clk 0.13 [get_ports z]
+""")
+for name, mode in (("pairs", "synth.tmap_pairs=true"), ("native", "synth.backsynth.seed=native")):
+    work = root / name
+    result = root / "publication.json"
+    net = root / "publication.vout"
+    previous = None
+    for _ in range(2):
+        log = run("synth", rtl, "--top", "m", "--workdir", work, "--stats", "--result-json", result,
+                  "--emit", f"verilog:{net}", "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}",
+                  "--set", f"synth.sdc={clock}", "--set", "synth.wire_rc=0,0.3", "--set", mode)
+        data = json.loads(result.read_text())
+        choice, = [s for s in data["recipe"] if s.startswith("synth.covers.tried=")]
+        match = re.fullmatch(r"synth\.covers\.tried=(\d+)\.kept=ware\d*", choice)
+        assert match, log
+        trials = int(match[1])
+        phases = [p["name"] for p in data["phases"]]
+        assert phases.count("pass.tmap.publish_cover") == 1 and phases.count("pass.usyn") == trials, log
+        if name == "pairs":
+            assert phases.count("pass.tmap.pairs") == trials, phases
+            assert sum(s.startswith("synth.tmap.pairs.") for s in data["recipe"]) == 1
+        else:
+            report = json.loads((work / "synth/qor.json.usyn.json").read_text())
+            assert (work / "synth/qor.json.provenance/manifest.json").is_file()
+            assert all((work / "synth" / region["artifact"]["path"]).is_file() for region in report["regions"])
+        seed = data["qor"]["bsyn"]["seed"]
+        assert seed["wns_ps"] == 10 and seed["tns_ps"] == 0 and seed["virtual_buffers"] == 0, seed
+        current = seed, net.read_bytes()
+        assert previous is None or previous == current, log
+        previous = current
+    run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
+        "--top", "m", "--set", "formal.effort=proof", "--workdir", work / "proof", "--result-json", root / "proof.json")
+    proof = json.loads((root / "proof.json").read_text())["lec"]
+    assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
 
 
 # The same control cone with two deadlines. In a named workdir automatic

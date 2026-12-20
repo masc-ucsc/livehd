@@ -166,8 +166,8 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "");
   // Fanout cap for anything ABC MAPS. Without it ABC leaves nets far past the
   // Liberty's characterized load and pass.opentimer extrapolates off the end of
-  // the NLDM table -- an `a21oi_1` measured 3090 ns against a ~0.05 ns intrinsic
-  // delay. A cap of 16 bounds the mapped dino fanouts that originally exposed
+  // the NLDM table -- a small AOI cell measured thousands of times slower than
+  // its intrinsic delay. A cap of 16 bounds the mapped dino fanouts that originally exposed
   // the extrapolation. Nets driven by NATIVE (unblasted) nodes never reach ABC
   // and keep their fanout regardless.
   m.add_label_optional("icg_fanout", "maximum loads per derived clock stage (0 defers to CTS, synth.clock.icg_fanout)", "8");
@@ -360,9 +360,9 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "Empty = no user --workdir, or `lhd.incremental=false` = no cache",
                        "");
   m.add_label_optional("flatten",
-                       "auto|true|false whole-design flatten: inline the instance hierarchy and map the flat design as "
-                       "one region (auto = flatten exactly when the active coloring is `pass.color flat`); the result "
-                       "is a single netlist module named after the top (synth.flatten)",
+                       "internal, set from synth.flatten_debug_only: auto inlines the hierarchy each color spans (dotted instance names), "
+                       "so a `pass.color flat` coloring becomes one region; true (debug/benchmark only) inlines the whole hierarchy first"
+                       "; a single region is one netlist module named after the top",
                        "auto");
   m.add_label_optional("region_opts",
                        "per-region option overrides as JSON keyed by color id, e.g. "

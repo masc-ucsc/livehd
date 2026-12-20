@@ -12,7 +12,7 @@
 
 namespace livehd::usyn {
 bool valid_residual_options(const Residual_options& o) {
-  return o.and_cost > 0 && o.xor_cost > 0 && o.max_nodes > 0 && o.windows > 0 && o.rewrite_cuts > 0 && o.rewrite_cuts <= 32 && o.window_nodes > 0
+  return (!o.npn4 || o.allow_xor) && o.and_cost > 0 && o.xor_cost > 0 && o.max_nodes > 0 && o.windows > 0 && o.rewrite_cuts > 0 && o.rewrite_cuts <= 32 && o.window_nodes > 0
          && o.resub_inputs > 0 && o.resub_inputs <= 8 && o.divisors > 0 && o.divisors <= 64 && o.inserted <= 2 && o.window_work > 0 && o.stage_work > 0
          && o.balance_dup_limit <= 1024 && o.sweep_inputs >= 1 && o.sweep_inputs <= 16 && o.p1_sweep_inputs >= 1 && o.p1_sweep_inputs <= 16
          && o.sweep_table_words >= 2 && o.sat_sweep_conflicts >= 1 && o.sat_sweep_calls >= 1 && o.sat_sweep_work >= 1 && o.mux_balance_min_arms >= 2
@@ -477,7 +477,7 @@ private:
       }
     }
     for (const auto& pattern : patterns) {
-      if (pattern.inputs > n) {
+      if (pattern.inputs > n || (!o.allow_xor && std::ranges::any_of(pattern.gates, &Step::xor_gate))) {
         continue;
       }
       std::array<uint32_t, 4> perm{0, 1, 2, 3};
@@ -665,12 +665,14 @@ void Sweep::resub_root(Xsignal root, Budget& work) {
     }
   }
   const auto operation = [&](Xsignal a, Xsignal b, bool xor_gate) { return xor_gate ? g.lxor(a, b) : g.land(a, b); };
+  constexpr bool kinds[] = {false, true};
+  const std::span<const bool> operations(kinds, o.allow_xor ? 2 : 1);
   // All zero/one-node possibilities precede the larger two-node forest.
   // Match truth tables before constructing nodes or touching reference counts.
   if (o.inserted >= 1) {
     for (size_t a = 0; a < literals.size(); ++a) {
       for (size_t b = a; b < literals.size(); ++b) {
-        for (bool xor_gate : {false, true}) {
+        for (bool xor_gate : operations) {
           if (!work.spend(words)) {
             return;
           }
@@ -686,7 +688,7 @@ void Sweep::resub_root(Xsignal root, Budget& work) {
   if (o.inserted >= 2) {
     for (size_t a = 0; a < literals.size(); ++a) {
       for (size_t b = a; b < literals.size(); ++b) {
-        for (bool inner_xor : {false, true}) {
+        for (bool inner_xor : operations) {
           if (!work.spend(words)) {
             return;
           }
@@ -694,7 +696,7 @@ void Sweep::resub_root(Xsignal root, Budget& work) {
           for (bool inverse : {false, true}) {
             const auto inner_bits = inverse ? complement(inner) : inner;
             for (const auto& c : literals) {
-              for (bool outer_xor : {false, true}) {
+              for (bool outer_xor : operations) {
                 if (!work.spend(words)) {
                   return;
                 }

@@ -865,6 +865,11 @@ std::string_view set_pass_method(std::string_view set_name) {
 // options and --set/--config rejects them.
 bool is_kernel_label(std::string_view flag) { return flag == "files" || flag == "path" || flag == "odir"; }
 
+// Direct BSYN settings share the native mapper's stage dictionary with USYN.
+static std::string mapper_label(std::string_view pass, std::string_view flag) {
+  return pass == "pass.backsynth" ? std::format("backsynth.{}", flag) : std::string{flag};
+}
+
 // canonical `<pass>.flag=value` set entries for `pass_name` -> EPRP labels.
 // Keys arrive canonicalized (canonical_set_key, at parse time), so the pass
 // token may itself contain dots (e.g. `pass.abc`); split on the LAST dot so
@@ -880,10 +885,10 @@ void merge_sets(const Options& opts, std::string_view pass_name, Eprp_var::Eprp_
     if (flag == "log") {
       continue;  // `<channel>.log` is a livehd::log channel (apply_log_settings), not a pass label
     }
-    if (pass != pass_name) {
+    if (pass != pass_name && !(pass_name == "pass.usyn" && pass == "pass.backsynth")) {
       continue;
     }
-    labels[flag] = value;
+    labels[mapper_label(pass, flag)] = value;
   }
 }
 
@@ -1378,7 +1383,7 @@ std::optional<Sdc_clock> sdc_single_clock(const std::string& sdc_path) {
 }
 
 std::string flatten_label(const Options& opts) {
-  const auto v = synth_set(opts, "flatten", "false");
+  const auto v = synth_set(opts, "flatten_debug_only", "false");
   return str_tools::parse_bool(v).value_or(false) ? "true" : "auto";
 }
 
@@ -1408,11 +1413,11 @@ std::string effective_memory_mode(const Options& opts) {
   if (mode == "auto") {
     // A placed netlist goes to a physical flow, where a memory left native is a virtual proxy block that no backend
     // can implement (cnn's FIFOs reached the OpenROAD handoff as `__livehd_memory_*`, ODB-0092). So `auto` decides
-    // per memory the way a physical flow does (sram_fit): a memory in a shape a fakeram flow would generate --
+    // per memory the way a physical flow does (sram_fit): a memory in a shape a macro generator would build --
     // more than 4096 bits (ORFS's SYNTH_MEMORY_MAX_BITS default), at least 32 entries, at most 2 ports -- becomes
-    // a generated SRAM macro (Liberty + LEF, bsg_fakeram style; pass/synth/sram_macro.hpp); any other memory
+    // a generated SRAM macro (Liberty + LEF views; pass/synth/sram_macro.hpp); any other memory
     // (small, shallow, a many-ported register file, or one no macro can realize) folds to flops. It used to fold
-    // EVERY memory, so a large array became millions of flops. Explicit macro instances (fakeram cells with a
+    // EVERY memory, so a large array became millions of flops. Explicit macro instances (SRAM macro cells with a
     // Liberty view) are cells and stay macros either way.
     if (const auto place = synth_set(opts, "place", "false"); !place.empty() && place != "false" && place != "0" && place != "off") {
       mode = "sram_fit";
@@ -1461,7 +1466,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   // 3 ports), sram = generated macros (pass/synth/sram_macro.hpp), folding only a memory below the smallest macro or
   // one no macro can realize.
   if (method == "pass.abc" || method == "pass.usyn") {
-    // effective_memory_mode: with placement, `auto` is `sram_fit` (generated macros for fakeram-shaped memories,
+    // effective_memory_mode: with placement, `auto` is `sram_fit` (generated macros for macro-shaped memories,
     // flops for the rest); synth.memory=macro still keeps a memory native on purpose.
     const auto memory = effective_memory_mode(opts);
     if (memory == "flops") {
@@ -1552,14 +1557,13 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   for (const auto& [key, synth_key, def] : {
            std::tuple{   "area_relax",    "area_relax",   "100"},
            std::tuple{     "boundary",      "boundary", "false"},
-           std::tuple{"derived_clock", "clock.derived",  "true"},
-           std::tuple{      "flatten",       "flatten", "false"}
+           std::tuple{"derived_clock", "clock.derived",  "true"}
   }) {
     if (!labels.contains(key)) {
       labels[key] = synth_set(opts, synth_key, def);
     }
   }
-  // A color is always one flat graph: synth.flatten=false still re-inlines a coloring that spans modules (or is one
+  // A color is always one flat graph: synth.flatten_debug_only=false still re-inlines a coloring that spans modules (or is one
   // color), only true forces the whole design into one region. There is no never-flatten mode.
   labels["flatten"] = flatten_label(opts);
   merge_sets(opts, method, labels);
@@ -2098,7 +2102,7 @@ void check_known_set_passes(const Options& opts) {
                       "outputs ride typed slots (--emit/--emit-dir) and inputs are positional; see `lhd help`"};
     }
     const auto* m = Pass::eprp.get_method(method);
-    if (m == nullptr || !m->has_label(flag)) {
+    if (m == nullptr || !m->has_label(mapper_label(pass, flag))) {
       if (auto f2 = renamed_flag(flag); m != nullptr && f2 != flag && m->has_label(f2)) {
         std::string replacement_pass{pass};
         for (const auto& common : kFormalCommonFlags) {

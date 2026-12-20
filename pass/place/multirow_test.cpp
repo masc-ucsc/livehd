@@ -502,7 +502,7 @@ TEST(Multirow, TheDensityCapMovesTheAnchorAndTerminalLegalizationAcceptsIt) {
   EXPECT_TRUE(contains(failure(dense), "exceeds the hard bin density cap"));
 }
 
-// The HighTide lfsr area-driven core (ASAP7, utilization 0.55): 104 sites by
+// A tiny area-driven lfsr core (utilization 0.55): 104 sites by
 // 21 rows, 31 two-row cells 17 sites wide (89% of the cell area), one padding
 // site, cap 0.8. The fitted grid inherited the one-row bin height, so each
 // bin column held one two-row cell per row and packing failed. Bins at least

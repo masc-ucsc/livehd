@@ -3358,8 +3358,13 @@ const uPass_function_registry& uPass_runner::reg() const {
   return registry_ != nullptr ? *registry_ : empty;
 }
 
-std::shared_ptr<Lnast> uPass_function_registry::lookup_callee(std::string_view name) const {
-  return upass::call_resolver::lookup_callee(function_registry, name);
+std::shared_ptr<Lnast> uPass_function_registry::lookup_callee(std::string_view name, std::string_view caller) const {
+  const auto find = [](const auto& index, std::string_view key) -> std::shared_ptr<Lnast> {
+    auto it = index.find(key);
+    return it == index.end() ? nullptr : it->second;
+  };
+  return upass::resolve_lexical_callee(
+      name, caller, [&](std::string_view key) { return find(function_registry, key); }, [&](std::string_view suffix) { return find(suffixes, suffix); });
 }
 
 void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& lnasts) {
@@ -3379,6 +3384,15 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
     std::string name(ln->get_top_module_name());
     if (!function_registry.emplace(name, ln).second) {
       continue;  // duplicate name — the first body wins (as the old rebuild did)
+    }
+
+    // Phase 2 resolves all call sites on every growth. Index even qualified
+    // suffixes (e.g. .inner.f) so misses never scan every registered body.
+    for (auto dot = name.find('.', 1); dot != std::string::npos; dot = name.find('.', dot + 1)) {
+      auto [it, fresh] = suffixes.try_emplace(name.substr(dot), ln);
+      if (!fresh) {
+        it->second.reset();
+      }
     }
 
     // A pre-elaborated import is a black box: registered above so call sites bind
@@ -3596,7 +3610,7 @@ std::shared_ptr<Lnast> uPass_runner::lookup_callee(std::string_view name) const 
   // the scope is the INLINED callee's own unit: a bare `helper(...)` in an
   // imported comb's body is that file's helper, never a same-named one the
   // caller's file defines (inlining the caller's helper is a silent miscompile).
-  return upass::call_resolver::lookup_callee(reg().function_registry, name, lexical_unit());
+  return reg().lookup_callee(name, lexical_unit());
 }
 
 std::string_view uPass_runner::lexical_unit() const {
@@ -3616,7 +3630,7 @@ std::string uPass_runner::frame_portable_func_name(const std::string& name, std:
   if (!here) {
     return name;
   }
-  const auto there = upass::call_resolver::lookup_callee(reg().function_registry, name, callee_unit);
+  const auto there = reg().lookup_callee(name, callee_unit);
   return there == here ? name : std::string(here->get_top_module_name());
 }
 
@@ -3632,7 +3646,7 @@ std::string uPass_runner::frame_portable_callee_name(const std::string& name, co
   }
   const auto root_unit = root_lnast_->get_top_module_name();
   const auto pinned = std::string(callee->get_top_module_name());
-  if (upass::call_resolver::lookup_callee(reg().function_registry, name, root_unit) != callee) {
+  if (reg().lookup_callee(name, root_unit) != callee) {
     return pinned;
   }
   // The registry agrees, but the re-walk also honors a VALUE binding of the
@@ -3649,7 +3663,7 @@ std::string uPass_runner::frame_portable_callee_name(const std::string& name, co
     if (fn.starts_with("ln:")) {
       fn = fn.substr(3);
     }
-    if (fn.empty() || upass::call_resolver::lookup_callee(reg().function_registry, fn, root_unit) != callee) {
+    if (fn.empty() || reg().lookup_callee(fn, root_unit) != callee) {
       return pinned;
     }
   }

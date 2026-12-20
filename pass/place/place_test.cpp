@@ -1039,7 +1039,7 @@ TEST(Placement, AFixedCoreTooDenseForThePaddingLegalizesWithoutIt) {
   EXPECT_NO_THROW(check_legality(physical::read_lef(options.lefs), result.floorplan));
 }
 
-// A chain of sky130 cells (12 by default) in which c1, c5, c9... are a
+// A chain of library cells (12 by default) in which c1, c5, c9... are a
 // two-row copy of inv_1 named `master` in rail template t0, given in its own
 // LEF with its t1 rail twin `master`_t1, for full placement through the
 // terminal legalizer. `variants` instantiates other A/Y masters (by cell
@@ -3572,7 +3572,7 @@ TEST(Placement, MappedBusGraphLegalityRcAndReuse) {
   hhds::GraphLibrary first;
   const auto placed = place(*graph, first, options);
   {
-    // ORFS CORE_MARGIN: 1 um rounds up to whole sky130 sites (460) and rows (2720) on every side of the core.
+    // ORFS CORE_MARGIN: 1 um rounds up to whole sites (460) and rows (2720) on every side of the core.
     auto margin = options;
     margin.core_margin = 1.0;
     margin.cache_dir.clear();
@@ -6157,7 +6157,7 @@ TEST(Placement, MemoryProxyPinsStayOnSignalRoutingLayers) {
   constant(9, 4);
   constant(0, 0);
   mem.create_sink_pin(3).connect_driver(data);
-  // A backside stack listed first in the LEF, as GT2N's: the cells' signal pins are on M1.
+  // A backside stack listed first in the LEF: the cells' signal pins are on M1.
   physical::Technology tech;
   tech.routing_layers = {"BH", "BV", "M1", "M2", "M3"};
   for (const auto& name : tech.routing_layers) {

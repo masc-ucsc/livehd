@@ -2799,11 +2799,41 @@ void Engine::forward_late() {
   sweep(false, [this](uint32_t p) { recompute_arrival(p); });
 }
 
+// During one incremental forward walk the tree plans and loads are fixed.
+// Many sinks share the same wire delay (especially before placement), so
+// they need only one set of table lookups per driver slew and corner.
+// Keep this local to the walk. Edits and rollback need no invalidation,
+// and parallel full sweeps remain independent.
+struct Engine::Tree_delays {
+  struct Entry {
+    uint32_t net;
+    size_t corner;
+    float wire, slew;
+    bool kept;
+    float delay, output;
+  };
+  std::array<Entry, 64> entries;
+  uint64_t valid = 0;
+
+  std::pair<float, float> get(const Engine& engine, uint32_t net, uint32_t sink, size_t k, unsigned t, float wire, float slew) {
+    const auto i = ((net * 5 + k) * 2 + t) % entries.size();
+    const auto bit = uint64_t{1} << i;
+    auto& e = entries[i];
+    const bool kept = sink < engine.virt_kept_.size() && engine.virt_kept_[sink] != 0;
+    if (!(valid & bit) || e.net != net || e.corner != k || e.wire != wire || e.slew != slew || e.kept != kept) {
+      const auto [delay, output] = engine.virtual_sink(net, sink, k, t, slew);
+      e = {net, k, wire, slew, kept, delay, output};
+      valid |= bit;
+    }
+    return {e.delay, e.output};
+  }
+};
+
 // The late arrival, slew, depth and worst predecessor of one pin from its
 // sources, which must be current. A pin the engine does not time keeps its
 // seed.
 // Returns whether a stored arc delay changed.
-bool Engine::recompute_arrival(uint32_t p, bool reuse_arcs) {
+bool Engine::recompute_arrival(uint32_t p, bool reuse_arcs, Tree_delays *trees) {
   bool delay_changed = false;
   const size_t C = corners_, S = slots_;
   if (!virt_delay_.empty() &&
@@ -2874,9 +2904,9 @@ bool Engine::recompute_arrival(uint32_t p, bool reuse_arcs) {
       const float wd = wire_delay(p, k);
       for (unsigned t = 0; t < 2; ++t) {
         const auto from = index(driver, s, t), to = index(p, s, t);
-        const auto [d, sl] =
-            virt ? virtual_sink(net, p, k, t, slew_[from])
-                 : ramp_through_pole(slew_[from], wd, types_.slew_measure(k));
+        const auto [d, sl] = !virt   ? ramp_through_pole(slew_[from], wd, types_.slew_measure(k))
+                             : trees ? trees->get(*this, net, p, k, t, wd, slew_[from])
+                                     : virtual_sink(net, p, k, t, slew_[from]);
         if (!virt_delay_.empty()) {
           store_virtual_delay(
               to, virt ? d : std::numeric_limits<float>::quiet_NaN());
@@ -4690,6 +4720,7 @@ void Engine::propagate(bool backward, uint64_t through) {
   before_.resize(C *
                  6); // arrival, slew, depth of the 2 transitions of every slot
   auto &before = before_;
+  Tree_delays trees;
   // Forward: lowest position first; a pin that changes wakes what it feeds.
   while (!fwd_heap_.empty()) {
     // Wakeups are strictly forward. Once the minimum key passes the
@@ -4711,7 +4742,7 @@ void Engine::propagate(bool backward, uint64_t through) {
         before[n++] = depth_[index(p, k, t)];
       }
     }
-    const bool delay_changed = recompute_arrival(p, reuse_arcs);
+    const bool delay_changed = recompute_arrival(p, reuse_arcs, &trees);
     n = 0;
     bool changed = false;
     bool stable_slew = clock_sources_.empty();

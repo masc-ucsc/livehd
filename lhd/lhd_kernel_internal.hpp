@@ -319,7 +319,7 @@ inline constexpr Synth_mapper_label kSynthMapperLabels[] = {
     {"region_opts", "region_opts"},
     {"area_relax", "area_relax"},
     {"boundary", "boundary"},
-    {"flatten", "flatten"},
+    {"flatten", "flatten_debug_only", "use --set synth.flatten_debug_only=true for a single debug region"},
     {"clock_gate", "clock.gate", "use --set synth.clock.gate: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
     {"clock_gate_depth", "clock.gate_depth", "use --set synth.clock.gate_depth: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
     {"clock_data_input", "clock.data_input", "use --set synth.clock.data_input for both mappers"},
@@ -448,12 +448,15 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
       return "the wall-clock tuning cap was retired (load-dependent results): tuning is bounded by synth.tune.attempts "
              "and synth.tune.patience (counts); drop the setting";
     }
+    if (method == "pass.usyn" && flag.starts_with("backsynth_")) {
+      return "direct seed settings have their own namespace: use --set pass.backsynth.<name> (seed, topology, area, prefix, prove)";
+    }
     if (method == "pass.usyn" && flag == "adder_block") {
       return "use --set synth.block_size: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
     }
   }
   if (method == "pass.partition" && flag == "flatten") {
-    return "use --set synth.flatten=true|false: one whole-design flatten switch for pass.partition, pass.abc and pass.usyn";
+    return "use --set synth.flatten_debug_only=true|false: one whole-design flatten switch for pass.partition, pass.abc and pass.usyn";
   }
   if (method == "pass.opentimer" && flag == "io_load") {
     return "use --set synth.io_load=<fF>|auto: one primary-output load for pass.abc, pass.usyn and pass.opentimer";
@@ -620,6 +623,7 @@ inline constexpr Set_pass kSetPasses[] = {
     {          "pass.abc",             "pass.abc",      Set_pass::List::all},
     {       "pass.satopt",          "pass.satopt",      Set_pass::List::all},
     {         "pass.usyn",            "pass.usyn",      Set_pass::List::all},
+    {    "pass.backsynth",            "pass.usyn",      Set_pass::List::all},
     {      "pass.liberty",         "pass.liberty",      Set_pass::List::all},
     {    "pass.opentimer",       "pass.opentimer",      Set_pass::List::all},
     {            "formal",             "pass.lec",   Set_pass::List::common},
@@ -804,7 +808,7 @@ void              merge_mapper_sets(const Options& opts, std::string_view method
 // synth.io_load as the io_load label every reader shares (pass.abc, pass.usyn, pass.opentimer): an explicit fF value,
 // else auto = 16 input capacitances of `liberty`'s smallest NOT (a 4xFO4 load), else "-1" (each pass's fallback).
 std::string       resolve_io_load(const Options& opts, const std::string& liberty);
-// synth.flatten as the flatten label of pass.partition/abc/usyn: "true" (one region for the whole design) or "auto"
+// synth.flatten_debug_only as the flatten label of pass.partition/abc/usyn: "true" (one region for the whole design) or "auto"
 // (a color graph is always flat: re-inline exactly where the coloring spans modules or is one color).
 std::string       flatten_label(const Options& opts);
 bool mapper_maps_cells(const Options& opts, std::string_view method);

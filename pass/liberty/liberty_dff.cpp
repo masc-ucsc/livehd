@@ -1327,7 +1327,7 @@ void repair_timing(Comb_cell& cell, const std::string& body, const Electrical_un
         continue;
       }
       cell.intrinsic_ps = std::max(cell.intrinsic_ps, std::max(0.0, rows.front().front() * units.time));
-      // The load axis comes from the template (osu018 puts it in variable_1).
+      // The load axis comes from the template (some libraries put it in variable_1).
       // An undeclared template keeps the common variable_2 = load layout.
       std::string load_axis = "index_2";
       if (const auto tmpl = units.templates.find(unquote_trim(args)); tmpl != units.templates.end()) {

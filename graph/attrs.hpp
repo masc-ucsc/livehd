@@ -237,7 +237,7 @@ struct native_comb_boundary_t {
 };
 inline constexpr native_comb_boundary_t native_comb_boundary{};
 
-// Marker on a Liberty cell the DESIGN instantiates by name (an RTL `AND2x2 u0 (...)` or a body-less library cell
+// Marker on a Liberty cell the DESIGN instantiates by name (an RTL `<cell> u0 (...)` or a body-less library cell
 // copied through mapping), as opposed to a cell a mapper chose. SDC constraints and floorplans name these instances
 // and their pins (`create_generated_clock ... [get_pins u/clk_buf/Y]`), so a remapper keeps them as opaque
 // instances with their names: pass.abc's mapped-region import (placement IO resynthesis, boundary refinement)

@@ -1496,6 +1496,36 @@ TEST(FastEngine, PackedBranchRespectsPinWireAndTransitionLimits) {
   }
 }
 
+TEST(FastEngineEdits, RepeatedTreeLoadsMatchFreshTimingAcrossEdits) {
+  Bench base, changed, pristine;
+  const auto setup = [](Bench& b, fast::Engine& engine, const Fanout_design& d) {
+    auto wire = fanout_wire(b, d);
+    for (size_t i = 0; i < d.sinks.size(); ++i) {
+      for (size_t k = 0; k < b.scales.size(); ++k) {
+        wire.sink_delay_ps[d.sinks[i] * b.scales.size() + k] = i < 4 ? 6.f : 9.f;
+      }
+    }
+    engine.set_wire(std::move(wire));
+    engine.evaluate();
+  };
+  const auto d = build_fanout(base, "INV", "BUF");
+  const auto edit = build_fanout(changed, "INV", "INV");
+  const auto orig = build_fanout(pristine, "INV", "BUF");
+  fast::Engine engine(*base.netlist, single_clock(400));
+  fast::Engine fresh(*changed.netlist, single_clock(400));
+  fast::Engine reference(*pristine.netlist, single_clock(400));
+  setup(base, engine, d);
+  setup(changed, fresh, edit);
+  setup(pristine, reference, orig);
+  ASSERT_GT(engine.virtual_tree_nets(), 0u);
+  const auto mark = engine.mark();
+  engine.resize_cell(d.first, base.types.find("INV"), true);
+  engine.settle();
+  expect_same_state(engine, fresh, base.netlist->pins(), "shared tree loads");
+  engine.rollback(mark);
+  expect_same_state(engine, reference, base.netlist->pins(), "restored tree loads");
+}
+
 TEST(FastEngineEdits, UnaryPolarityChangeRetimesBothEdgesAndRollsBack) {
   Bench base, edited, pristine;
   const auto d = build_fanout(base, "BUF");

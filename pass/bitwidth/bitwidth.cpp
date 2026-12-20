@@ -1957,6 +1957,9 @@ std::optional<Bitwidth::Loop_index> Bitwidth::find_loop_index(hhds::Graph* g) {
     library_scanned = true;
     if (const auto io = g->get_io(); io && io->get_library() != nullptr) {
       auto* lib = io->get_library();
+      if (!lib->has_loop_subnodes()) {
+        return std::nullopt;
+      }
       for (const auto other : lib->all_gids()) {
         if (const auto graph = lib->get_graph(other); graph) {
           collect_loop_indices(graph.get());
@@ -1969,7 +1972,7 @@ std::optional<Bitwidth::Loop_index> Bitwidth::find_loop_index(hhds::Graph* g) {
 }
 
 void Bitwidth::collect_loop_indices(hhds::Graph* g) {
-  if (g == nullptr) {
+  if (g == nullptr || !g->has_loop_subnodes()) {
     return;
   }
   for (auto node : g->body().nodes()) {
@@ -2129,6 +2132,8 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
 
   int n_iterations = 0;
   auto gio = g->get_io();
+  // The loop domain belongs to the body and is invariant across ports and rounds.
+  const auto loop_index = gio && !gio->get_input_pin_decls().empty() ? find_loop_index(g) : std::nullopt;
 
   while (discovered_some_backward_nodes_try_again || not_finished) {
     discovered_some_backward_nodes_try_again = false;
@@ -2166,9 +2171,8 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
         // A compact-loop body's index input holds exactly the loop's own
         // induction values, not every value its port width could carry -- and a
         // specialized clone may not declare a width for it at all.
-        const auto li = find_loop_index(g);
-        if (li && li->name == d.name) {
-          bwmap.insert_or_assign(pin.get_class_index(), Bitwidth_range(li->lo, li->hi));
+        if (loop_index && loop_index->name == d.name) {
+          bwmap.insert_or_assign(pin.get_class_index(), Bitwidth_range(loop_index->lo, loop_index->hi));
         } else if (b) {
           Bitwidth_range bw;
           if (unsign) {

@@ -206,7 +206,18 @@ std::vector<Set_option> list_set_options() {
       if (sp.list == Set_pass::List::specific && is_common) {
         continue;
       }
-      out.push_back(Set_option{std::format("{}.{}", sp.set_name, flag), std::string{sp.method}, attr.default_value, attr.help});
+      // The native mapping method owns both namespaces. Only direct seed labels carry the backsynth prefix.
+      std::string_view name = flag;
+      if (sp.method == "pass.usyn") {
+        constexpr std::string_view prefix = "backsynth.";
+        if (name.starts_with(prefix) != (sp.set_name == "pass.backsynth")) {
+          continue;
+        }
+        if (name.starts_with(prefix)) {
+          name.remove_prefix(prefix.size());
+        }
+      }
+      out.push_back(Set_option{std::format("{}.{}", sp.set_name, name), std::string{sp.method}, attr.default_value, attr.help});
     }
   }
   // The `lhd.*` kernel namespace: shared, cross-pass settings the kernel folds

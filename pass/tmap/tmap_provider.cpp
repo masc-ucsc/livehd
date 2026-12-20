@@ -169,6 +169,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.adaptive_cuts = request.adaptive_cuts;
   options.wire_cost = request.wire_cost;
   options.backsynth_seed = request.backsynth_seed;
+  options.backsynth_topology = request.backsynth_topology;
   options.backsynth_prefix = request.seed_prefix;
   options.prove_seed = request.prove_seed;
   const auto* plan = request.cone_plan.get();
@@ -204,6 +205,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     options.backsynth_seeds->recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed,
                                                   static_cast<unsigned>(request.seed_flatten), request.seed_unroll, request.seed_specialize, request.max_fanout,
                                                   request.input_trees, request.post_cap_only, request.icg_fanout, request.reg_margin);
+    if (request.backsynth_topology != "xag") {
+      options.backsynth_seeds->recipe += "|topology=" + request.backsynth_topology;
+    }
     if (request.seed_prefix) {
       options.backsynth_seeds->recipe += "|chains=prefix";
     }

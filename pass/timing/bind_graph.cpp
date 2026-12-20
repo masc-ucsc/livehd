@@ -129,7 +129,9 @@ public:
     }
     // The contexts and their cells.
     contexts_.push_back(Context{&top_, no_index, {}, 0, {}, {}});
+    const auto first_cell = netlist.cells();
     walk(0);
+    const auto past_cell = netlist.cells();
     out_.context_paths.reserve(contexts_.size());
     for (const auto& context : contexts_) {
       out_.context_paths.push_back(context.steps);
@@ -138,8 +140,12 @@ public:
       out_.unsupported.push_back(std::format("{} logic nodes are not mapped to cells: the pins behind them are undriven", out_.unmapped_nodes));
     }
     // The nets: every input pin of every cell, and every output port bit, to its resolved driver.
-    for (const auto& [ctx, node] : cells_) {
-      const auto cell = cell_of_node_.at(Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0});
+    // The walk appends mapped cells in netlist order. Copy each handle
+    // before resolving the inputs, which can append memory port rows and
+    // reallocate the vectors. No second list of occurrences is needed.
+    for (auto cell = first_cell; cell < past_cell; ++cell) {
+      const auto ctx = out_.cell_context[cell];
+      const auto node = out_.cell_node[cell];
       for (const auto sink : node.inp_sorted_pins()) {
         const auto name = declared_name(sink);
         const auto type = netlist.type_of(cell);
@@ -244,6 +250,12 @@ public:
         }
       }
     }
+    // Resolution is finished. Release the per-bit and per-cell tables
+    // before allocating name counts and the finalized pin adjacency.
+    memo_.clear();
+    cell_of_node_.clear();
+    lanes_.clear();
+    input_bit_.clear();
     if (hier_) {
       keep_shared_names_apart();
     }
@@ -349,7 +361,6 @@ private:
       const auto cell = out_.netlist->add_cell(type);
       add_cell_row(ctx, node);
       cell_of_node_.emplace(Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0}, cell);
-      cells_.emplace_back(ctx, node);
       ++out_.mapped_cells;
     }
   }
@@ -734,7 +745,7 @@ private:
   uint32_t next_entry_ = 0;
   Region_binding* regions_;
   std::vector<Context> contexts_;
-  std::vector<std::pair<uint32_t, hhds::Node_class>> cells_, memories_;
+  std::vector<std::pair<uint32_t, hhds::Node_class>> memories_;
   absl::flat_hash_map<hhds::Graph*, Ports> ports_;
   absl::flat_hash_map<std::string, uint32_t> prefix_index_;
   absl::flat_hash_map<Handle_key, uint32_t> cell_of_node_;

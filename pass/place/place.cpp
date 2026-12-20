@@ -7561,7 +7561,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     bool complete_macro_frame = true;
     for (auto& c : v.cells) {
       // The packed proxies move; fixed geometry is their obstacle. A movable
-      // LEF macro (a fakeram) is neither: global placement places it later
+      // LEF macro (a generated SRAM macro) is neither: global placement places it later
       // and aligns it like any macro, so it must not be validated here as if
       // fixed at its unplaced origin.
       if (!packed_memories.contains(&c) && c.place.status != Status::FIXED && c.place.status != Status::LOCKED) {

@@ -120,6 +120,8 @@ bool affine_amounts(const livehd::synth::Affine_chain& chain, int max_bits, std:
 // One flop under analysis.
 struct Flop_info {
   hhds::Node_class node;
+  hhds::Pin_class din;
+  hhds::Pin_class enable;
   int32_t width = 0;
   bool is_signed = false;
   bool has_reset = false;
@@ -754,7 +756,9 @@ struct State_sweeper {
       if (info.width <= 0) {
         continue;
       }
-      if (gu::get_driver_of_sink_name(node, "din").is_invalid() || gu::get_driver_of_sink_name(node, "clock_pin").is_invalid()) {
+      info.din = gu::get_driver_of_sink_name(node, "din");
+      info.enable = gu::get_driver_of_sink_name(node, "enable");
+      if (info.din.is_invalid() || gu::get_driver_of_sink_name(node, "clock_pin").is_invalid()) {
         continue;
       }
       const auto rst = gu::get_driver_of_sink_name(node, "reset_pin");
@@ -816,14 +820,12 @@ struct State_sweeper {
     }
     // The next-state value of bit i of a flop under the current hypothesis.
     const auto next_of = [&](Evaluator& ev, const Flop_info& info, int i) {
-      const auto din = gu::get_driver_of_sink_name(info.node, "din");
-      const auto enable = gu::get_driver_of_sink_name(info.node, "enable");
       const Val hold = info.klass[static_cast<size_t>(i)] == 1 ? Val::one() : Val::zero();
-      Val load = ev.bit(din, i);
-      if (enable.is_invalid()) {
+      Val load = ev.bit(info.din, i);
+      if (info.enable.is_invalid()) {
         return load;
       }
-      const auto en = ev.bit(enable, 0);
+      const auto en = ev.bit(info.enable, 0);
       if (en.is_one()) {
         return load;
       }
@@ -832,52 +834,16 @@ struct State_sweeper {
       }
       return join(load, hold);
     };
-    // Dependents: flop f -> the candidate flops whose next state reads f's Q through combinational logic. A bit that falls out
-    // only invalidates those, so each round re-evaluates the flops downstream of the last round's drops instead of the whole
-    // design (the full re-evaluation per round made a ring of thousands of FIFOs quadratic).
-    std::vector<std::vector<int32_t>> dependents(flops.size());
-    {
-      absl::flat_hash_set<hhds::Class_index> seen;
-      std::vector<hhds::Node_class> stack;
-      for (size_t f = 0; f < flops.size(); ++f) {
-        seen.clear();
-        stack.clear();
-        const auto push_sink = [&](const char* name) {
-          const auto drv = gu::get_driver_of_sink_name(flops[f].node, name);
-          if (!drv.is_invalid() && !drv.is_const() && !gu::is_graph_input_pin(drv)) {
-            stack.push_back(drv.get_master_node());
-          }
-        };
-        push_sink("din");
-        push_sink("enable");
-        while (!stack.empty()) {
-          const auto node = stack.back();
-          stack.pop_back();
-          if (!seen.insert(node.get_class_index()).second) {
-            continue;
-          }
-          if (gu::type_op_of(node) == Ntype_op::Flop) {
-            if (const auto it = flop_of.find(node.get_class_index()); it != flop_of.end()) {
-              dependents[static_cast<size_t>(it->second)].push_back(static_cast<int32_t>(f));
-            }
-            continue;
-          }
-          for (const auto& sink : node.inp_sorted_pins()) {
-            for (const auto& d : sink.get_driver_pins()) {
-              if (!d.is_const() && !gu::is_graph_input_pin(d)) {
-                stack.push_back(d.get_master_node());
-              }
-            }
-          }
-        }
-      }
-    }
+    // Walk forward from all changed Qs together. Reconvergent logic is visited
+    // once per round, without building a potentially quadratic flop-to-flop
+    // relation by tracing every D and enable back through the same cones.
+    const auto din_pid = Ntype::get_sink_pid(Ntype_op::Flop, "din");
+    const auto enable_pid = Ntype::get_sink_pid(Ntype_op::Flop, "enable");
+    absl::flat_hash_set<hhds::Class_index> seen;
+    std::vector<hhds::Node_class> stack;
     const auto fixpoint = [&](std::vector<int32_t> dirty) {
       int rounds = 0;
       std::vector<bool> in_dirty(flops.size(), false);
-      for (const auto f : dirty) {
-        in_dirty[static_cast<size_t>(f)] = true;
-      }
       while (!dirty.empty() && rounds < 100'000) {
         ++rounds;
         std::vector<int32_t> next_dirty;
@@ -909,15 +875,36 @@ struct State_sweeper {
               }
             }
             if (dropped) {
-              for (const auto d : dependents[static_cast<size_t>(f)]) {
-                if (!in_dirty[static_cast<size_t>(d)]) {
-                  in_dirty[static_cast<size_t>(d)] = true;
-                  next_dirty.push_back(d);
-                }
+              next_dirty.push_back(f);
+              stack.push_back(info.node);
+              in_dirty[static_cast<size_t>(f)] = true;  // its own hold value changed
+            }
+          }
+        }
+        seen.clear();
+        while (!stack.empty()) {
+          const auto node = stack.back();
+          stack.pop_back();
+          for (const auto& pin : node.out_sorted_pins()) {
+            for (const auto& edge : pin.out_edges()) {
+              if (gu::is_graph_output_pin(edge.sink)) {
+                continue;
               }
-              if (!in_dirty[static_cast<size_t>(f)]) {  // its own hold value changed
-                in_dirty[static_cast<size_t>(f)] = true;
-                next_dirty.push_back(f);
+              const auto reader = edge.sink.get_master_node();
+              const auto key = reader.get_class_index();
+              if (gu::type_op_of(reader) != Ntype_op::Flop) {
+                if (seen.insert(key).second) {
+                  stack.push_back(reader);
+                }
+                continue;
+              }
+              const auto pid = edge.sink.get_port_id();
+              if (pid != din_pid && pid != enable_pid) {
+                continue;
+              }
+              if (const auto it = flop_of.find(key); it != flop_of.end() && !in_dirty[static_cast<size_t>(it->second)]) {
+                in_dirty[static_cast<size_t>(it->second)] = true;
+                next_dirty.push_back(it->second);
               }
             }
           }

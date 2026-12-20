@@ -6462,7 +6462,7 @@ void lec_command(Options& opts, Result& res) {
     if (o.phase_sched && !tb.applied) {
       // The read-only phase schedule classifies every remaining latch from its
       // enable's STRUCTURE (`clk & en_l` = a clock-role latch). A mapped gate
-      // (`AND2x1(clk, en_l)`) is opaque to it, so one hardware latch would be a
+      // (a two-input AND cell on `clk, en_l`) is opaque to it, so one hardware latch would be a
       // clock-role latch on a side that spells the gate natively (the RTL, a
       // re-read Verilog netlist) and a DATA latch on a side that keeps the cell
       // (an lg: netlist) -- two time bases, and a false REFUTED. Expose the

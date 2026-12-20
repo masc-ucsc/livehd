@@ -239,9 +239,9 @@ Per region (`Region_body` from the partition seam):
    a Liberty buffer, and a gate that drives two or more COs gets a duplicate of
    itself — or, with the built-in flows' `&put -o`, a buffer. Every PI→PO,
    flop-Q→PO, PI→flop-D and blackbox-boundary feed-through bit therefore came
-   back as a real cell: on the lhdtrack corpus (asap7, `syn_lhd_verilog`)
-   20,905 buffers = 4.1% of all cell area against yosys's 4, and 512 of
-   `br_demux_onehot`'s 528 cells (31.26 vs yosys 1.40 µm²) were exactly that.
+   back as a real cell: on the lhdtrack corpus (`syn_lhd_verilog`) these
+   buffers were a visible share of all cell area where yosys had almost none,
+   and nearly all of `br_demux_onehot`'s cells were exactly that.
    Yosys never pays it because its ABC sub-netlist is built per signal, so no
    signal is both PI and PO and no CO shares a driver. The read-back therefore
    treats a single-input non-inverting gate (Mio truth `0xAA..`, the library
@@ -250,13 +250,13 @@ Per region (`Region_body` from the partition seam):
    its input net, no `Sub` is minted, and `get_net_driver` follows the alias
    lazily so a latch-Q driver that only exists after pass 1c still resolves.
    `buffer -N` fanout buffers always feed at least one node, so they are never
-   touched (they matter: `max_fanout=0` took `br_amba_axi_shrinker` from 292
-   to 1146 ps). `gates`/`area` count only the cells minted (the incremental
+   touched (they matter: `max_fanout=0` made `br_amba_axi_shrinker` several
+   times slower). `gates`/`area` count only the cells minted (the incremental
    cache stores that row), and the per-region/total QoR JSON carries the
    `bypassed` count. The region `delay` still includes one buffer on a
    feed-through path — pessimistic by one buffer delay only when that path is
    the region's critical one. `lhd_abc_test.sh` pins the contract on a
-   PI→PO / PI→flop-D / flop-Q→PO / shared-gate→2 PO fixture (no `BUFx1`,
+   PI→PO / PI→flop-D / flop-Q→PO / shared-gate→2 PO fixture (no buffer cell,
    `gates` == the one real cell).
 
 ### Sequential (`register=true`)
@@ -273,18 +273,19 @@ logic and its register maps to a plain DFF cell under the register name
 on D, not a power-on value (cvc5 and lgyosys both prove the folded netlist
 against the `reset_pin`+`initial` source; a plain DFF powers on X exactly like
 the source register's own cgen). Keeping those registers native cost br_delay's
-Pyrope flow 32 native flops that yosys's normalize then mapped to DFFHQNx1 +
-64 INVx1 + 24 extra HB1 (18.196 vs 17.729 um^2, 114.5 vs 102.8 ps on ASAP7),
-and left every reset-cone node native with fanout 77-113 (br_amba_axi_demux
-2045 ps). An **asynchronous-reset** register (`async` pin asserted: tolg's
+Pyrope flow native flops that yosys's normalize then mapped to QN-only flops
+plus two inverters and extra buffers each (larger and slower), and left every
+reset-cone node native with a very high fanout (br_amba_axi_demux was much
+slower). An **asynchronous-reset** register (`async` pin asserted: tolg's
 `sync=false` / `reset_style=async`, slang's `posedge clk or posedge rst`) can
 not fold its reset into D (the event would land only on a clock edge). It maps
 onto the Liberty's **clear/preset flop cells** instead
 (`Dff_selection::areset_ladder`): it still crosses as a latch, with D =
 `en ? din : Q` and the reset left out, and on read-back each bit takes the
 cheapest cell whose asynchronous pin forces that bit's reset value (a clear
-for 0, a preset for 1 -- stated in terms of the output pin, so ASAP7's
-DFFASRHQNx1, whose QN shows IQN, resets a bit to 0 through `SETN`); a dual
+for 0, a preset for 1 -- stated in terms of the output pin, so a QN-only dual
+clear/preset flop, whose QN shows IQN, resets a bit to 0 through its preset
+pin); a dual
 cell's other pin is tied inactive, and the QN D-side inversion works as for
 the plain cell. The pin is wired straight from the region input the reset
 traces to (through 1-bit identities and `Not`s; one shared INV per input when
@@ -310,7 +311,7 @@ gate** (`always_latch if (!clk) en_l = en; assign gclk = clk & en_l;`, minion's
 clock-gate cell** (`Dff_selection::icg_ladder`: a `clock_gating_integrated_cell
 : latch_posedge*` cell whose pins come from its `clock_gate_*_pin` attributes
 and whose gated output is `CLK & <state>`, smallest area first, dont_use
-skipped -- ASAP7 ICGx1, sky130 dlclkp_1; a rung per doubling of clocked bits
+skipped -- a latch-based clock gate cell; a rung per doubling of clocked bits
 past 8), with its test pin tied 0. The blaster recognizes the AND of a region
 input (or of another recognized gate's output: a chain) with a 1-bit latch
 transparent exactly while that clock is low, whose Q feeds only the AND; the
@@ -336,7 +337,7 @@ register takes the inverted mapped clock net, while a multi-bit clock stays nati
 With `synth.clock.derived=false`, unsupported gates keep their registers native
 with the precise `derived-clock-native` reason. Use derived-clock mapping
 when a physical flow follows (placement refuses a native flop) and the Liberty
-has no usable ICG cell, e.g. ASAP7 with `ICG*` dont_use. A register
+has no usable ICG cell, e.g. a library whose clock-gate cells are all dont_use. A register
 clocked by the OUTPUT OF A MODULE INSTANCE in its own region (a clock-gate wrapper
 whose body maps in a child region, next to a flattened sibling block) is also a derived
 clock, but it needs no ABC clock PO: with `synth.clock.derived=true` the instance is a
@@ -355,7 +356,7 @@ region falls back to `<region>__r<n>` 1-bit flops (all LEC-correct).
 native boundary whose Q bits are PIs and whose D crosses as POs) map onto the
 Liberty's own **transparent latch cells** (`Dff_selection::latch_ladder`, read
 from `latch(IQ,IQN) { data_in; enable; [clear; preset] }` groups: per enable
-polarity -- ASAP7 DHLx1 `CLK` / DLLx1 `!CLK`, sky130 dlxtp GATE / dlxtn GATE_N
+polarity -- an active-high enable latch (`CLK`) / an active-low one (`!CLK`)
 -- and per reset value, smallest area first with a same-shaped drive ladder;
 dont_use, isolation, level-shifter and clock-gate cells, and any cell with an
 input beyond data/enable/bare clear-preset, never qualify), one cell per bit
@@ -382,9 +383,9 @@ posedge D-flop in the Liberty — an `ff` group with a bare posedge `clocked_on`
 (a `!CLK` cell is negedge and never qualifies), a `next_state` that is one pin
 or its complement (`D`, `!D`, `D'`), no clear/preset, one D and one CLK input,
 and a Q output (a Q/Q_N cell uses Q) or, failing that, a QN output. Ties break
-on fewest outputs, then non-inverted Q, then name. On ASAP7 that is
-**DFFHQNx1** (0.2916 um^2; its only output is QN and its `next_state` is `!D`,
-i.e. QN(t+1) = !D(t)) over the Q-only DFFHQx4 (0.3645); on sky130 dfxtp_1.
+on fewest outputs, then non-inverted Q, then name. In a library whose smallest
+flop is **QN-only** (its only output is QN and its `next_state` is `!D`, i.e.
+QN(t+1) = !D(t)), that cell wins over a larger Q-only flop.
 `dff_cell=<name>` forces one cell.
 
 For a **QN cell** exactly one inversion per register must live in the mapped
@@ -394,33 +395,33 @@ so it lands on the D side. Under the built-in flow the latch crosses ABC as
 (NAND/NOR/AOI/OAI/XNOR are costed in both phases) and mints an INV only where
 nothing absorbs it (a D fed straight by a port — still cheaper than the
 feed-through buffer it replaces). It perturbs the mapping either way (same
-binary, asap7: br_credit_sender comb 67.0 -> 60.2 um^2, br_arb_rr 14.7 -> 18.0)
-but costs only +52 um^2 of comb over the 10-test set against ~560 um^2 of flop
-savings. That encoding is exact only under combinational transformations (the
+binary: br_credit_sender's comb area went down, br_arb_rr's up) but the added
+comb area over the 10-test set is about a tenth of the flop area it saves. That encoding is exact only under combinational transformations (the
 machine ABC sees is `BO' = ~F(BO,x)`), so it is gated on the built-in flow; a
 user `flow` (or a `large_flow` tier), which may retime, keeps the
 AIG honest and the read-back absorbs the inversion locally: a mapped root
 inverter feeding only that latch is dropped, any other single-fanout root gate
 is swapped for the cheapest Liberty cell computing its complement over the same
-pins (`twin_index_`: AND2x2 -> NAND2xp33, AOI21xp33 -> AO21x1) when that beats
-an inverter, and what remains gets one min-size inverter `<reg>__dinv` on D
-(fanout 1). That path is exact under any flow but costs ~0.03 um^2 per flop on
-ASAP7, which is why it is the fallback. yosys's dfflibmap keeps a Q-side INV
-instead, which survives on ~40% of ASAP7 flops. A reshaped latch count under
+pins (`twin_index_`: an AND cell -> its NAND twin, an AOI cell -> its AO twin)
+when that beats an inverter, and what remains gets one min-size inverter
+`<reg>__dinv` on D (fanout 1). That path is exact under any flow but costs an
+inverter's area per flop, which is why it is the fallback. yosys's dfflibmap
+keeps a Q-side INV instead, which survives on a large share of the flops. A reshaped latch count under
 the AIG-side encoding is a fatal internal diagnostic (unreachable: the built-in
 flow never retimes). A register that keeps a resetless power-on init is rebuilt
 native and never takes either path. `pass.liberty gensim` models a QN cell as
 `Flop(Not(D))` -- the model's state cell holds the QN pin's value, because
 pass/lec shares that state's power-on symbol with the source register (or
 memory entry) it is named after; `Not(Flop(D))` shared the complement and
-refuted every resetless register read before its first write on ASAP7 only.
+refuted every resetless register read before its first write on a QN-only flop.
 
 **Drive ladder**: ABC's `buffer -N` tail never buffers a latch output (a CI),
 so a register's Q fanout is uncapped and the read-back sizes the cell itself
-from the same-shaped Liberty siblings sorted by area (ASAP7 DFFHQNx1/x2/x3):
-Q-net fanout <= 8 -> x1 (the fastest rung there per the NLDM tables, and 97% of
-registers), <= 16 -> x2, above -> x3 — measured br_amba_axi2axil 542 -> 637 ps
-on x1 alone, 574 with the ladder. `abc.json` reports the pick and the per-rung
+from the same-shaped Liberty siblings sorted by area (the x1/x2/x3 drives of
+one flop): Q-net fanout <= 8 -> the first rung (the fastest there per the NLDM
+tables, and nearly every register), <= 16 -> the second, above -> the third —
+measured on br_amba_axi2axil, the weakest rung alone lost clearly more delay
+than the ladder. `abc.json` reports the pick and the per-rung
 instance histogram under `"dff"`; the incremental cache is salted with the
 resolved cell (`name:d:clk:q:inverted`), and `pass/liberty/liberty_dff.*` is
 part of the code salt.
@@ -487,8 +488,8 @@ every session, one per parallel lane, repeated. Now:
 
 The image is the reader's, so the library and the GENLIB are the ones `read_lib -s` builds from the file:
 `abc_scl_test` holds the image of the view equal, byte for byte, to the image of the file, and the loaded session
-equal to a `read_lib -s` one. To hold a PDK library to the same contract (checked this way: ASAP7 NLDM and CCS,
-sky130 hd/hs, gf180, NanGate 15 nm NLDM and CCS):
+equal to a `read_lib -s` one. To hold a PDK library to the same contract (checked this way on several NLDM and CCS
+libraries):
 
 ```
 bazel test --config=all //pass/abc:abc_scl_test --test_env=LHD_ABC_VIEW_LIBS=/abs/a.lib:/abs/b.lib.gz
@@ -505,9 +506,9 @@ drove no load, a PI came from an ideal zero-slew driver, and `buffer -N` never
 treed a PI's fanout. The driver of a net crossing into five regions was sized
 for fanout ONE, every sink region assumed an infinitely strong source, and a
 path through three regions got the whole period three times over. Measured
-before this landed: picorv32's worst region reported 4.2 ns while
-`pass.opentimer` found 9.6 ns on the stitched design; the xs renametable 4.7
-ns against 131 ns. This is the lesson every hierarchical flow (OpenROAD's
+before this landed: picorv32's worst region reported less than half of the
+path `pass.opentimer` found on the stitched design; on the xs renametable the
+worst region saw a small fraction of it. This is the lesson every hierarchical flow (OpenROAD's
 hierarchically linked mode, the commercial tools) settled on: partition
 boundaries need port load annotations and arrival/required budgets, and a net
 crossing a boundary is buffered as a whole net, not as the stub inside one
@@ -587,16 +588,15 @@ region `boundary = {bits, resized, delay_pre, area_pre}` -- the region under
 the exact environment BEFORE the re-size, next to its re-sized `delay`/`area`
 (`delay` now includes the arrivals and downstream delays, so it is the
 whole-path view the region has, not just its own cone). Measured on picorv32
-(sky130, `delay=5000`, at the then-default `boundary_rounds=3`):
-`pass.opentimer` 9.58 -> 8.97 ns (-6.4%) at +0.6%
-area, with the re-size touching 79 cells; the remaining gap to the target is
-mapped logic depth across regions, which sizing cannot buy back. On the xs
-renametable (769 regions, 941k crossing bits, 18.6k cells re-sized) the
-propagated budgets make the worst region report the same 130 ns path the
-whole-design timer finds -- a chain through hundreds of shared `pat_*`
-instances that no sizing shortens (STA 130.9 -> 130.5 ns) -- while the
-estimate, by shrinking the slack the `&nf -R` area recovery trades away,
-costs +4.8% gates / +2.3% area there. What it needs:
+(a relaxed `delay`, at the then-default `boundary_rounds=3`): `pass.opentimer`
+improved by a few percent at a negligible area cost, with the re-size touching
+only a few dozen cells; the remaining gap to the target is mapped logic depth
+across regions, which sizing cannot buy back. On the xs renametable (769
+regions, 941k crossing bits) the propagated budgets make the worst region report
+the same path the whole-design timer finds -- a chain through hundreds of shared
+`pat_*` instances that no sizing shortens -- while the estimate, by shrinking
+the slack the `&nf -R` area recovery trades away, costs a few percent of
+gates and area there. What it needs:
 a Liberty with 2-D NLDM tables (the buffering tail's own gate) for Phase A, and
 a `delay` target on top for Phase B (there is no budget to size to without
 one). Not covered yet: a required time at a primary output or an arrival at a
@@ -604,24 +604,25 @@ primary input (no SDC channel into pass.abc), re-mapping -- not just re-sizing
 -- a region whose propagated budget it cannot meet, and re-picking the DFF
 drive rung from the Q net's total fanout.
 
-### Whole-design flatten (`synth.flatten`, off by default)
+### Flattening is per color; whole-design flatten is debug only
 
-The decomposition is per-def by default: every module reachable from `--top`
-gets its own wrapper + `__c<color>` region modules, and child instances stay
-blackbox boundaries. With `synth.flatten=true` the instance hierarchy is structurally
-inlined first (`pass/partition/flatten.cpp`: child bodies cloned per instance,
-node/wire names prefixed with the dotted instance path, srcids/colors carried)
-and ONE decomposition runs on the flat def. A single resulting region — the
-`pass.color flat` case — is emitted directly under the top's own name and port
-list. Preserved memory and arithmetic ware definitions remain child modules.
-For a single netlist module, do not explore (`synth.tune.profile`) and use a
-design without preserved memory modules. All other
-cross-module `get_mask`/`set_mask` bus-packing glue disappears with the module
-boundaries. STA can flatten preserved implementations for timing; native
-memories and external IP retain their opaque PI/PO cuts. `auto` flattens exactly when
-the active coloring came from `pass.color flat`; a multi-color coloring under
-`flatten=true` still produces the wrapper, with regions spanning the former
-hierarchy.
+Flattening is per color, independent of the module hierarchy. A color may
+span module boundaries: the partitioner inlines exactly the hierarchy that
+color spans (`pass/partition/flatten.cpp`), prefixing node and wire names
+with the dotted instance path, so hierarchical names survive. Distinct colors
+remain separate regions, and reused, loop-body, memory and ware definitions
+stay instances. A coloring local to each definition maps directly in that
+hierarchy. There is no global flatten in normal synthesis.
+
+`synth.flatten_debug_only=true` is for debugging and benchmarking only;
+optimization never selects it. It makes `lhd synth` map one color and turns
+off cover search. A standalone mapper or partition pass inlines the whole
+hierarchy but keeps the existing colors; run `lhd pass color flat` first for
+one region (also debug only). A single region is emitted under the top's name
+and port list. Preserved
+memory and arithmetic ware implementations can still be child modules.
+STA can flatten those implementations for timing. Native memories and
+external IP retain their opaque PI/PO cuts.
 
 ## Options (`--set pass.abc.<flag>=value`)
 
@@ -639,7 +640,7 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `memory_prune_reads` | with a lowered memory, clear at the memory module's output every bit of a read port that no reader observes (all readers are constant `Get_mask` windows of the word, or there is none), and feed constants for the input bits the parent provably drives with 0 (a lane-enable vector of `cond ? K : 0`, a narrow address), so the mapper drops the read-mux and write logic of those bits; the observed bits are unchanged. With it set the memory modules are built before the ware modules, so the shapes that feed a port are still visible | `true` |
 | `ware_zero_bits` | clear, inside an extracted ware shifter, the data-operand bits its parent provably drives with 0 (a lane placed by a constant left shift, a value narrower than its port), when at least an eighth of the operand's bits are, and every provably-zero bit of the shift amount (the five low bits of a word select's `idx * 32`, each a whole barrel stage): the module boundary otherwise hides the constants from the mapper. The cleared-bit pattern is part of the module identity; the mask cell takes the shifter's color so it maps in the same region | `false` |
 | `adder` | `auto` starts with RCA for an untimed map and with Brent-Kung when a `delay` budget is set (an SDC clock gives one), and trials the others under `synth.tune.profile=on`; an explicit `rca`/`cska`/`cla`/`prefix`/`brent` disables adder selection | `auto` |
-| `cells` | the delay of a cell in the mapper's cover. `unit` counts every cell as one level (`read_lib -s`'s unit-delay GENLIB): the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite at ASAP7 with an unreachable period: +8% frequency, +21% area). `synth.covers` tries its recipes with `timed` | `unit` |
+| `cells` | the delay of a cell in the mapper's cover. `unit` counts every cell as one level (`read_lib -s`'s unit-delay GENLIB): the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite with an unreachable period: a little faster, noticeably larger). `synth.covers` tries its recipes with `timed` | `unit` |
 | `mfs` | keep the built-in timing flow's `&mfs` steps (don't-care resubstitution after each of its four LUT mappings). Area work: on the lhdsuite `mul_three` they are 75% of the pass (117 s against 28 s) for 1% of slack. `false` drops them; `synth.covers` maps its recipes without | `true` |
 | `barrel` | `auto` trials reversed mux stages; explicit `log`/`reverse` fixes stage order | `auto` |
 | `threads` | maximum ABC workers (`0` = automatic cap of 8 or available CPUs when fewer); `lhd synth` sets this through `abc.threads`, which defaults to `0` | `1` |
@@ -648,7 +649,7 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `delay` / `load` | the timing BUDGET in ps / the load: `{D}` / `{L}` expand to the full flag (`-D <val>` / `-L <val>`) when set, to nothing when empty — `&nf {D}` needs `-D`, a bare value is silently ignored by ABC. `delay` is also the target the built-in objective sizes to and judges the area candidate against (see below); `{B}` is the per-region budget (`delay` minus `reg_margin` when the region holds flops) as `-D <ps>` | empty |
 | `synth.area_relax` | max percent of a MET delay budget to trade back for area, via ABC's `&nf -R` (bounded by the real slack too); `0` disables that remap — see below; shared with pass.usyn | `100` |
 | `area_flow` | AREA command string: empty = the former baseline (`&fraig`/`dc2`/`&dch`/`&nf`); used without delay or as a second candidate after meeting a delay budget. Built-ins append `buffer -N {F}; dnsize {B}`, adding `upsize {B}` before `dnsize` for a timed candidate. `none` disables only the second candidate. Custom strings run verbatim (`{D}`/`{L}`/`{F}`/`{B}` substituted, no tail appended); explicit `flow` takes precedence | empty |
-| `reg_margin` | register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the mapped DFF cell's clk→Q + setup read off its Liberty timing tables (ASAP7 DFFHQNx1 83.9 ps, sky130 dfxtp_1 528 ps), a number = that many ps, `0` = no margin — see below | `auto` |
+| `reg_margin` | register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the mapped DFF cell's clk→Q + setup read off its Liberty timing tables, a number = that many ps, `0` = no margin — see below | `auto` |
 | `synth.boundary` (shared with pass.usyn) | size every region against what lies beyond its partition (see "Partition boundaries" above): the static estimate while it maps, the exact re-size once every region exists | `false` |
 | `fanout_trees` | `post` builds data fanout trees after mapping, exempts design primary inputs (their fanout stays a virtual tree unless the INTERNAL `input_trees` label asks for it: `lhd synth` sets it in a synthesis-only run unless `synth.place.virtual_buffers.realize=false`) and keeps deeper paths on shallow branches. The `lhd synth` setting `synth.fanout.trees=auto` selects this mode. `mapper` uses ABC buffering. | `mapper` (standalone pass) |
 | `fanout_replicate` | `synth.fanout.replicate`: replicas allowed per register whose Q fans out past `max_fanout` (0 to 64), added before the regions are cut and only when the logic after Q is deeper than the logic before D (see "Fanout buffering and placement" in pass/synth/README.md). Region inputs are always fanout-treed (the former `boundary_buffer` is retired): a crossing net's region keeps its share of `max_fanout`, a primary input's the whole cap | `0` |
@@ -656,7 +657,7 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `boundary_rounds` | rounds of the exact re-size (a path through k regions needs k rounds) | `1` |
 | `synth.io_load` | load in fF on a primary output of `--top` (and on a port whose sink cannot be resolved), shared with pass.usyn and pass.opentimer; `auto` = 16 input capacitances of the smallest NOT cell (4xFO4) | `auto` |
 | `verbose` | extra per-region prints (assume constraints, …) | `false` |
-| `synth.flatten` | whole-design flatten, shared with pass.usyn and pass.partition — see below | `false` |
+| `synth.flatten_debug_only` | debug/benchmark-only whole-design flatten, shared with pass.usyn and pass.partition — see above | `false` |
 | `qor` | write the QoR JSON (below) to this file | empty (`lhd pass abc` defaults it to `<workdir>/qor.json` under `--workdir`) |
 | `region_opts` | per-region (color-keyed) overrides, JSON — see below | empty |
 | `state_sweep` | delete the registers (and the cells behind them) that no top output, memory or body-less cell can observe, and keep of the other registers only the bits something reads, on the private copy, tracking the demand per bit across the instance hierarchy (`pass/synth/state_sweep.hpp`). Also spelled `synth.state_sweep`; `pass.usyn` takes it too. Opt-in: Yosys gets the same from flattening and `opt_clean`, LiveHD kept dead counters, unread status words and the unused upper half of wide output registers | `false` |
@@ -680,17 +681,17 @@ a min-depth mapping on the smallest cells and the sizing steps own every
 physical decision. `pass.abc` used to replace that GENLIB with one derived
 from the NLDM at ABC's gain-100 operating point whenever a delay was set; it
 made `&nf` chase a delay it had no budget for, and measured over the 15
-lhdtrack designs below it cost 1.50× yosys's area on ASAP7 (unit delay +
-sizing: 1.07×) and 1.04× on sky130 (0.96×). These measurements predate the
-current flow2 timing default and retained baseline area flow.
+lhdtrack designs below it cost clearly more area than yosys (unit delay +
+sizing came out close to yosys). These measurements predate the current flow2
+timing default and retained baseline area flow.
 
 `cells=timed` asks for that gain-100 GENLIB. It is the faster cover when the
-period cannot be met: a unit level may be a two-stage AND-OR cell (ASAP7
-`AO222x2`: 45 ps, three NANDs' worth), which the unit cover takes wherever it
-saves a level. Over the lhdsuite designs at ASAP7 with an unreachable period
-the timed cover alone ends 8% ahead in frequency and 21% larger, after trees
-and sizing; fixed-priority arbiters, one-hot muxes and shifters gain 20 to
-50%. `synth.covers` tries its recipes with it when the sized design misses the
+period cannot be met: a unit level may be a two-stage AND-OR cell (a wide
+AND-OR cell can cost several NANDs' worth of delay), which the unit cover takes
+wherever it saves a level. Over the lhdsuite designs with an unreachable period
+the timed cover alone ends a little ahead in frequency and noticeably larger,
+after trees and sizing; fixed-priority arbiters, one-hot muxes and shifters gain
+the most. `synth.covers` tries its recipes with it when the sized design misses the
 SDC, so the default stays the small cover.
 Libraries containing only scalar delays keep the unbuffered, unsized
 logic-depth mapping and produce a note.
@@ -712,21 +713,19 @@ Two caveats, both about `{D}` itself:
 
 Because `&nf -D` is inert, the built-in flow used to map every region for
 **minimum delay** and then keep it, no matter how much timing slack the target
-left. That is invisible under a tight ASAP7 constraint and enormous under a
-relaxed sky130 one, where a mapped region beats its clock by 6–380× and pays
-area for speed nothing asked for.
+left. That is invisible under a tight constraint and enormous under a relaxed
+one, where a mapped region beats its clock many times over and pays area for
+speed nothing asked for.
 
 **The budget.** ABC's SCL timer sees one region's combinational cone; the
 period OpenSTA checks also pays the launch flop's clk→Q and the capture flop's
-setup. Measured on the lhdtrack netlists (OpenSTA minus the SCL comb delay):
-75–87 ps on ASAP7 `br_arb_rr`/`br_counter_incr` (DFFHQNx1), 250–440 ps on
-sky130 (dfxtp_1). So a region that holds flops gets the budget `delay −
+setup. Measured on the lhdtrack netlists (OpenSTA minus the SCL comb delay), that
+overhead is close to the mapped flop's clk→Q plus setup. So a region that holds flops gets the budget `delay −
 reg_margin`, where `reg_margin=auto` reads the mapped DFF cell's clk→Q
 (`cell_rise`/`cell_fall` of the CLK `rising_edge` arc at zero clock slew and
 the middle load) plus setup (`setup_rising` `rise/fall_constraint`, table
 center) off its Liberty timing tables, scaled by `time_unit` to ps
-(`liberty_dff.cpp`): 73.0 + 10.9 = 83.9 ps for DFFHQNx1, 328 + 200 = 528 ps
-for dfxtp_1, 0 for a Liberty whose flops carry no tables. The budget is
+(`liberty_dff.cpp`), 0 for a Liberty whose flops carry no tables. The budget is
 spelled into `{B}` (`-D <ps>`, floored to whole ps because ABC's `-D` is an
 integer) before any of the region's flow strings are resolved, so the tails
 size to it and the incremental recipe carries it.
@@ -752,9 +751,9 @@ The remap spends slack, never the budget: when even the repair leaves it over
 the budget, the mapping from before the remap (which met it, kept as a
 duplicate) is restored -- otherwise the region came back upsized past its
 budget and, no longer meeting it, also lost its area candidate (a 256-term
-guarded XOR accumulator: 253 ps before the `-R 58` remap, 437 ps after it,
-572 um^2 / 424 ps sized, against 566 um^2 / 312 ps restored; on the lhdtrack
-corpus no ABC region overshot, two `usyn` tmap regions did).
+guarded XOR accumulator overshot badly on its remap and came back sized both
+larger and slower than the restored mapping; on the lhdtrack corpus no ABC
+region overshot, two `usyn` tmap regions did).
 
 **The area candidate.** A region that met its budget is then mapped a second
 time from a duplicate of the same pre-flow logic network with `area_flow` —
@@ -782,22 +781,16 @@ not the new flow2/baseline defaults. Measured over 15 ../lhdtrack designs plus `
 yosys+abc, area / OpenSTA delay, designs meeting their period), the tree
 before this objective vs after:
 
-- **ASAP7**: area 1.50 → **1.07** (−29%), delay 0.81 → 0.88, met 7 → 5 of 16.
-  `mul` 42.1 → 26.0 µm², `br_enc_gray2bin` 36.9 → 17.6, `br_ecc_sed_decoder`
-  18.2 → 4.6, `br_ecc_secded_encoder` 24.9 → 11.1, `br_arb_rr` 22.6 → 16.4
-  (436 → 395 ps, now meets 400), `br_amba_axi_demux` 437 → 382. The two
-  periods lost are `icmp` (100 ps target: 74 → 102 ps at 5.5 → 3.4 µm²) and
-  `br_enc_gray2bin` (200: 171 → 239 at half the area) plus `secded` (100:
-  98.5 → 120): on those a min-depth mapping plus the unbounded `upsize` sweep
+- Under a tight period, area dropped sharply (several designs, such as `mul`,
+  `br_enc_gray2bin` and the ECC encoders/decoders, roughly halved) at a small
+  delay cost, and a few designs lost their period (`icmp`, `br_enc_gray2bin`,
+  `secded`): on those a min-depth mapping plus the unbounded `upsize` sweep
   cannot buy back what the physical-delay mapper's cell choices gave, and
-  `br_amba_axi2axil` (550 → 633 ps at 222 → 218 µm²) is the same effect on a
-  design that misses either way.
-- **sky130**: area 1.04 → **0.96** (−7%), delay 0.83 → 0.83, 16/16 inside the
-  20 ns period. `br_enc_countones` 903 → 741 µm², `br_counter_incr` 442 →
-  384, `mul` 1738 → 1615, `br_amba_axi2axil` 14976 → 13654, `barrel_shifter`
-  206 → 165.
-- pass.abc wall on `br_amba_axi2axil`: ASAP7 1513 → 1597 ms, sky130 640 →
-  900 ms (the second mapping runs only where the first met its budget).
+  `br_amba_axi2axil` is the same effect on a design that misses either way.
+- Under a relaxed period, area dropped too, with delay unchanged and every
+  design still inside the period.
+- pass.abc wall time grew moderately (the second mapping runs only where the
+  first met its budget).
 
 A delay target that arrives ONLY through the graph-embedded `coloring_info`
 `region_opts` channel still sizes and times against the SCL library, but a

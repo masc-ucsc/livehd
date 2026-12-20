@@ -1867,7 +1867,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.pg.channel.patches", "", Synth_set_option::Kind::file,
      "experimental PG channels: semicolon-separated style,layer,xl,yl,xh,yh in microns; style skip or gap; empty disables"},
     {"place.pg.macro_pin_overlap", "false", Synth_set_option::Kind::boolean,
-     "native power grid: keep a macro whose own power and ground pin shapes overlap in its LEF (generated FakeRAM) "
+     "native power grid: keep a macro whose own power and ground pin shapes overlap in its LEF (a generated SRAM macro) "
      "with a warning instead of failing the export"},
     {"place.pg.channel.max_ir_drop", "", Synth_set_option::Kind::file,
      "maximum additional channel IR drop in volts for independent validation; empty leaves IR acceptance unconfigured"},
@@ -2282,11 +2282,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "load in fF on every primary output of --top (and on a port whose sink cannot be resolved), the same for pass.abc, "
      "pass.usyn and pass.opentimer: the mappers size against the load the timer measures. auto = 16 input capacitances of "
      "the synth.liberty smallest NOT cell (a 4xFO4 load)"},
-    {"flatten", "false", Synth_set_option::Kind::boolean,
-     "true: map the whole design as one flat region, one output module named after the top (pass.partition, pass.abc, "
-     "pass.usyn). Off by default: only some small designs gain from it (set it per design). Either way a color is always "
-     "one flat graph -- a coloring that crosses module boundaries is re-inlined for its regions -- and only the hierarchy "
-     "calling the colors stays. compile.flatten is the compile-time splice of the compiled graphs"},
+    {"flatten_debug_only", "false", Synth_set_option::Kind::boolean,
+     "debugging and benchmarking only; optimization never selects it. Normal synthesis flattens per color: a color may "
+     "span module boundaries, its hierarchy is inlined with dotted instance names, and distinct colors stay separate. "
+     "true makes `lhd synth` map the whole design as one region. The standalone `lhd pass partition|abc|usyn` "
+     "inline the whole hierarchy but keep one region per existing color (`lhd pass color flat` first for one region)."},
     {"unroll_carry", "true", Synth_set_option::Kind::boolean,
      "expand carry-dependent loops before mapping (either mapper). false maps their bodies separately and stitches the "
      "carry connections afterwards, for benchmarking; independent loops always map separately"},
@@ -2405,8 +2405,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"covers", "auto", Synth_set_option::Kind::file,
      "auto|full|false: try alternative mappings when the sized, unplaced design misses timing. Auto targets critical "
      "regions in partitioned direct BSYN. Full compares whole-design recipes. BSYN prices covers at any "
-     "design size within its timer budget and optional area limit. Sizer-only comparisons allow up to 100000 timed cells "
-     "(20000 for flattening). Each recipe costs another mapping and respects explicit options. Requires synth.design_size"},
+     "design size within its timer budget and optional area limit. Sizer-only comparisons allow up to 100000 timed cells. "
+     "Each recipe preserves colors and respects explicit options. Requires synth.design_size. Disabled for debug flattening"},
     {"fanout.trees", "auto", Synth_set_option::Kind::file,
      "auto|post|mapper: auto selects post. After mapping, synthesis buffers internal data nets, placing sinks with deeper "
      "downstream logic on shallower branches. Input trees follow place.virtual_buffers.realize in both modes. "
@@ -2421,12 +2421,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"memory", "auto", Synth_set_option::Kind::file,
      "auto|flops|macro|sram|sram_fit: bit-blast memories to flops + decode (flops), keep the native memory instance (macro), "
      "let the size threshold and the port count decide (auto; with synth.place auto generates a macro only for a "
-     "fakeram-shaped memory -- over 4096 bits, at least 32 entries, at most 2 ports -- and folds the rest to flops), "
+     "memory in a generated-macro shape -- over 4096 bits, at least 32 entries, at most 2 ports -- and folds the rest to flops), "
      "or generate an SRAM macro -- any port count, a Liberty "
      "and LEF view written under --workdir/synth and handed to the timers and the placer -- for every memory of at "
      "least synth.memory.max_bits (smaller ones become flops; forwarding between ports, power-on contents, whole-array "
      "update/reset and several write clocks keep the native instance) (sram); sram_fit = sram limited to "
-     "fakeram shapes (what auto does with synth.place); "
+     "generated-macro shapes (what auto does with synth.place); "
      "source pins override it per memory"},
     {"delay", "", Synth_set_option::Kind::file,
      "timing budget in ps for every region, read by either mapper (`lhd synth`, `lhd pass abc|usyn`); source pins override it"},
@@ -2577,6 +2577,7 @@ struct Synth_set_rename {
   std::string_view old_name, hint;
 };
 inline constexpr Synth_set_rename kSynthSetRenames[] = {
+    {"flatten", "remove this setting to preserve colors or use --set synth.flatten_debug_only=true for a single debug region"},
     {"reduce", "the repeated-cone extraction was removed (2026-12-16); drop the setting"},
     {"grow", "an explicit synth.color group always takes the cones next to it (2026-12-16); drop the setting"},
     // Every memory and disk limit is in GiB, fractions included (2026-12-16).

@@ -142,6 +142,43 @@ TEST(LhdOptions, SatoptCommandDefaultsAndExplicitOverrides) {
   EXPECT_EQ(option->default_value, "false");
 }
 
+TEST(LhdOptions, DirectSeedOptionsHaveTheirOwnNamespace) {
+  const std::map<std::string, std::string> defaults{
+      {"area", "false"}, {"prefix", "true"}, {"prove", "false"}, {"seed", "off"}, {"topology", "best"}};
+  std::map<std::string, std::string> listed;
+  for (const auto& opt : lhd::list_set_options()) {
+    EXPECT_FALSE(opt.name.starts_with("pass.usyn.backsynth"));
+    constexpr std::string_view prefix = "pass.backsynth.";
+    if (opt.name.starts_with(prefix)) {
+      EXPECT_TRUE(listed.emplace(opt.name.substr(prefix.size()), opt.default_value).second);
+    }
+  }
+  EXPECT_EQ(listed, defaults);
+  lhd::Options opts;
+  opts.command = "synth";
+  for (const auto& [name, value] : defaults) {
+    opts.sets.emplace_back("pass.backsynth." + name, value);
+  }
+  EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
+  Eprp_var::Eprp_dict labels;
+  lhd::merge_mapper_sets(opts, "pass.usyn", labels);
+  for (const auto& [name, value] : defaults) {
+    EXPECT_EQ(labels.at("backsynth." + name), value);
+  }
+  opts.sets = {{"pass.backsynth.tmap", "native"}};
+  EXPECT_THROW(lhd::check_known_set_passes(opts), lhd::Lhd_error);
+  for (const auto* old : {"backsynth_seed", "backsynth_prove", "backsynth_area", "backsynth_prefix", "backsynth_topology"}) {
+    SCOPED_TRACE(old);
+    opts.sets = {{std::format("pass.usyn.{}", old), "xag"}};
+    try {
+      lhd::check_known_set_passes(opts);
+      ADD_FAILURE() << "retired spelling accepted";
+    } catch (const lhd::Lhd_error& e) {
+      EXPECT_NE(e.hint.find("pass.backsynth."), std::string::npos) << e.hint;
+    }
+  }
+}
+
 TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {
   EXPECT_EQ(lhd::canonical_set_key("synth.route.hold_target_ps", "synth"), "synth.dr.hold_target_ps");
   EXPECT_EQ(lhd::canonical_set_key("synth.route.layers", "synth"), "synth.route.layers");
@@ -803,7 +840,7 @@ TEST(LhdOptions, SynthPlaceMakesAutoMemoriesSramMacros) {
     return labels;
   };
   EXPECT_EQ(merged({}).at("memory"), "auto");
-  // With placement, auto is sram_fit: a fakeram-shaped memory (> 4096 bits, >= 32 entries, <= 2 ports) becomes a
+  // With placement, auto is sram_fit: a macro-shaped memory (> 4096 bits, >= 32 entries, <= 2 ports) becomes a
   // generated macro, every other memory flops.
   EXPECT_EQ(merged({
                        {"synth.place", "true"}

@@ -503,7 +503,8 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
   EXPECT_DOUBLE_EQ(access.y, 1625);  // retain the blocked pin, do not jump the obstruction
   EXPECT_EQ(access.tile, g.tile_of(4050, 1625));
   // an obstacle on the pin's own track only (a power via landing) is one the detailed router jogs around: the pin
-  // escapes past the macro edge (Sky130HD liteeth: every fifth SRAM pin stayed inside the macro, its net disconnected)
+  // escapes past the macro edge (otherwise every fifth SRAM macro pin of a design stayed inside the macro, its net
+  // disconnected)
   Legroute_power landing;
   landing.obstacles.push_back({
       "M4", {3800, 1600, 3900, 1650}
@@ -514,7 +515,7 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
 }
 
 // A standard cell whose centre lies in a gcell without routing capacity (global placement put it across a hard macro's
-// body; Sky130HD liteeth's tie cells under an SRAM's bottom pins) starts its pins in the nearest gcell
+// body, as with tie cells under an SRAM macro's bottom pins) starts its pins in the nearest gcell
 // with capacity: the legalizer seats it outside the macro, and left inside its net was topology-disconnected although
 // the detailed router routes it. A cell in a gcell with capacity keeps its centre's gcell.
 TEST(LegrouteGrid, CellInsideAMacroBodyStartsInTheNearestGcellWithCapacity) {

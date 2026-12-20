@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "attr_carry.hpp"
 #include "cell.hpp"
@@ -700,6 +701,13 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   std::map<Key, Split> splits; // wiring nodes over the cap, by output pin
   std::map<Key, Bit_split>
       bit_splits; // bus pins with bits over the cap, by pin
+  struct Sign_split {
+    hhds::Pin_class word;
+    int sign;
+    uint32_t cap;
+    std::vector<uint64_t> loads;
+  };
+  std::map<Key, Sign_split> sign_splits;
   // Memories whose clock pins read one net, by node, with the driver pin of
   // that net: they stay on one.
   std::map<Key, std::pair<hhds::Node_class, Key>> memories;
@@ -901,6 +909,26 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         return !in.is_invalid() && in.out_edges().begin() != in.out_edges().end();
       });
     };
+    // Wiring is immutable until the plans below are applied. Decode each
+    // definition once, including across instances and the dry and actual
+    // walks. Rebuilding all concat lanes for every bit is quadratic in the
+    // bus width. Keep load counts and visited sets local to their walks.
+    absl::flat_hash_map<Key, std::vector<gu::Concat_lane>> concat;
+    absl::flat_hash_map<Key, std::optional<std::pair<int, int>>> ranges;
+    const auto lanes_of = [&](const hhds::Node_class& node) -> const std::vector<gu::Concat_lane>& {
+      auto [it, fresh] = concat.try_emplace(node_key(node));
+      if (fresh) {
+        it->second = gu::concat_lanes(node);
+      }
+      return it->second;
+    };
+    const auto range_of = [&](const hhds::Node_class& node) {
+      auto [it, fresh] = ranges.try_emplace(node_key(node));
+      if (fresh) {
+        it->second = gu::bit_range(node);
+      }
+      return it->second;
+    };
     // Each net is walked twice: dry, to count the loads the walk follows
     // exactly (`seen_loads`, past the cells next to the driver) and the uses it
     // cannot follow (`seen_opaque`); then for real, each of those uses standing
@@ -1019,7 +1047,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
                    : follow_pin(inner, bit, *child, depth, is_clock);
       }
       if (op == Ntype_op::Concat) {
-        const auto lanes = gu::concat_lanes(node);
+        const auto& lanes = lanes_of(node);
         const auto lane = static_cast<size_t>(sink.get_port_id() / 2);
         if (sink.get_port_id() % 2 != 0 || lane >= lanes.size() ||
             bit >= lanes[lane].width) {
@@ -1032,7 +1060,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         return 0;
       }
       if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
-        const auto range = gu::bit_range(node);
+        const auto range = range_of(node);
         if (!range) {
           ++seen_loads;
           return 1;
@@ -1072,11 +1100,28 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         for (const auto& edge : node.out_edges()) {
           const int width = width_of(edge.driver);
           if (op == Ntype_op::Sext && bit == shift) {
+            // A single use can replicate the sign into more physical
+            // receivers than the cap, even with one reader per lane.
             uint64_t loads = 0;
+            std::vector<uint64_t> per_lane;
             for (int lane = bit; lane < width; ++lane) {
-              loads += follow_pin(edge.driver, lane, ctx, depth, is_clock);
+              per_lane.push_back(follow_pin(edge.driver, lane, ctx, depth, is_clock));
+              loads += per_lane.back();
             }
-            return loads;
+            if (loads <= net_cap || per_lane.size() < 2) {
+              return loads;
+            }
+            if (!dry) {
+              auto [it, fresh] = sign_splits.try_emplace(key_of(edge.driver), edge.driver, bit, net_cap, std::move(per_lane));
+              if (!fresh) {
+                auto& split = it->second;
+                split.cap = std::min(split.cap, net_cap);
+                for (size_t i = 0; i < per_lane.size(); ++i) {
+                  split.loads[i] = std::max(split.loads[i], per_lane[i]);
+                }
+              }
+            }
+            return 1;  // one isolating buffer on the original sign
           }
           if (op == Ntype_op::Sext && bit > shift) {
             return 0;
@@ -1140,7 +1185,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           if (ctx != 0) {
             const auto &path = paths[ctx];
             const auto name = gu::pin_name_of(sink);
-            if (!path.empty() && one_bit_output(*pin.get_graph(), name)) {
+            if (!path.empty()) {
               const auto parent =
                   context_of.find(path_key(ctx, path.size() - 1));
               const auto graph = library.get_graph(path.back().site_gid);
@@ -1150,6 +1195,16 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
                 const auto up = inst.is_invalid() ? hhds::Pin_class{}
                                                   : inst.get_driver_pin(name);
                 if (!up.is_invalid()) {
+                  // A scalar can directly drive a wider module output. Its
+                  // low bit may fan out across many colors in the parent.
+                  // Split that lane there, keeping the other bits intact.
+                  if (!one_bit_output(*pin.get_graph(), name)) {
+                    const auto before = seen_loads;
+                    const auto loads = follow_pin(up, 0, parent->second, depth + 1, is_clock);
+                    seen_loads = before;
+                    add(sink, std::max<uint64_t>(1, loads));
+                    continue;
+                  }
                   tree.uses.push_back({sink, 1, 0});
                   ups.emplace_back(tree.uses.size() - 1, up);
                   up_ctx.push_back(parent->second);
@@ -1282,12 +1337,12 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             // each use of the output on its own.
             int bit_out = -1;
             if (op == Ntype_op::Concat) {
-              const auto lanes = gu::concat_lanes(node);
+              const auto& lanes = lanes_of(node);
               const auto lane = static_cast<size_t>(sink.get_port_id() / 2);
               bit_out = sink.get_port_id() % 2 == 0 && lane < lanes.size()
                             ? lanes[lane].offset
                             : -1;
-            } else if (const auto range = gu::bit_range(node)) {
+            } else if (const auto range = range_of(node)) {
               if (sink.get_port_id() == Ntype::get_sink_pid(op, "a")) {
                 bit_out = op == Ntype_op::Get_mask
                               ? (range->first == 0 ? 0 : -1)
@@ -1629,7 +1684,11 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           split.starts.try_emplace(root_bit, std::vector<size_t>{0});
         }
       }
-      broadcast = edge.broadcast;
+      // A realized buffer already provides the broadcast stage. If it
+      // still drives too many physical pins through several modules, group
+      // the loads of each receiving input bit, even for a broadcast. The
+      // original driver keeps ownership of the distribution above them.
+      broadcast = edge.broadcast && !(wide && branch && !session && !clock && !reset);
       float total_ff = 0;
       size_t ports = 0; // design ports and memory pins
       behind.clear();
@@ -1874,6 +1933,23 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       ++stats.splits;
     }
   }
+  const auto distribute = [&](hhds::Pin_class value, size_t groups) {
+    // Build the distribution levels above the leaf groups without exceeding the root's own budget.
+    std::vector<size_t> levels;
+    for (size_t count = groups; count > 1; count = 1 + (count - 1) / max_fanout) {
+      levels.push_back(count);
+    }
+    std::vector<hhds::Pin_class> parents{groups == 1 ? add_cell(value, false) : value};
+    for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
+      std::vector<hhds::Pin_class> next;
+      next.reserve(*level);
+      for (size_t i = 0; i < *level; ++i) {
+        next.push_back(add_cell(parents[i * parents.size() / *level], false));
+      }
+      parents = std::move(next);
+    }
+    return parents;
+  };
   // Buffer each overloaded lane independently. Two bits of the same bus can feed disjoint groups of readers.
   // Rebuild the bus only where a group's driver changes, sharing unchanged prefixes of the Set_mask chain.
   for (auto& [key, split] : bit_splits) {
@@ -1888,20 +1964,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       auto take = gu::create_get_mask(graph, split.pin, bit);
       auto value = take.create_driver_pin(0);
       gu::set_ubits(value, 1);
-      // Build the distribution levels above the leaf groups without exceeding the root's own budget.
-      std::vector<size_t> levels;
-      for (size_t count = starts.size(); count > 1; count = 1 + (count - 1) / max_fanout) {
-        levels.push_back(count);
-      }
-      std::vector<hhds::Pin_class> parents{starts.size() == 1 ? add_cell(value, false) : value};
-      for (auto level = levels.rbegin(); level != levels.rend(); ++level) {
-        std::vector<hhds::Pin_class> next;
-        next.reserve(*level);
-        for (size_t i = 0; i < *level; ++i) {
-          next.push_back(add_cell(parents[i * parents.size() / *level], false));
-        }
-        parents = std::move(next);
-      }
+      auto parents = distribute(value, starts.size());
       for (size_t group = 0; group < starts.size(); ++group) {
         const auto last = group + 1 < starts.size() ? starts[group + 1] : uses.size();
         hhds::Pin_class from, updated;
@@ -1925,6 +1988,44 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       uses[u].del_sink(split.pin);
       buses[u].connect_sink(uses[u]);
     }
+  }
+  // Keep the low bits intact. Feed each contiguous group of sign
+  // replicas from one leaf, using the original sign for the whole tree.
+  for (const auto& [key, split] : sign_splits) {
+    auto& graph = *split.word.get_graph();
+    std::vector<hhds::Pin_class> uses;
+    for (const auto& edge : split.word.out_edges()) {
+      uses.push_back(edge.sink);
+    }
+    max_fanout = split.cap;
+    auto sign = gu::create_get_mask(graph, split.word, split.sign).create_driver_pin(0);
+    gu::set_ubits(sign, 1);
+    const auto starts = group_starts(split.loads, max_fanout);
+    const auto leaves = distribute(add_cell(sign, false), starts.size());
+    auto word = split.word;
+    for (size_t i = 0; i < starts.size(); ++i) {
+      const int lo = split.sign + static_cast<int>(starts[i]);
+      const int hi = split.sign + static_cast<int>(i + 1 < starts.size() ? starts[i + 1] : split.loads.size());
+      auto fill = leaves[i];
+      if (hi - lo > 1) {
+        auto repeat = gu::create_typed_node(graph, Ntype_op::Sext);
+        fill.connect_sink(gu::setup_sink_by_name(repeat, "a"));
+        gu::create_const(graph, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_by_name(repeat, "b"));
+        fill = repeat.create_driver_pin(0);
+        gu::set_sbits(fill, hi - lo);
+      }
+      word = gu::create_set_mask(graph, word, fill, lo, hi).create_driver_pin(0);
+      if (gu::is_unsign(split.word)) {
+        gu::set_ubits(word, gu::bits_of(split.word));
+      } else {
+        gu::set_sbits(word, gu::bits_of(split.word));
+      }
+    }
+    for (auto sink : uses) {
+      sink.del_sink(split.word);
+      word.connect_sink(sink);
+    }
+    ++stats.bit_splits;
   }
   // A use of a split node goes to its copy.
   for (auto &[key, tree] : drivers) {

@@ -766,7 +766,8 @@ private:
   void seed_endpoints(bool rebased, bool refresh = false);
   [[nodiscard]] float endpoint_seed(size_t endpoint, size_t slot,
                                     unsigned transition) const;
-  bool recompute_arrival(uint32_t pin, bool reuse_arcs = false);
+  struct Tree_delays;
+  bool recompute_arrival(uint32_t pin, bool reuse_arcs = false, Tree_delays* trees = nullptr);
   template <class Visit> void sweep(bool backward, const Visit &visit);
   void recompute_required(uint32_t pin);
   [[nodiscard]] float endpoint_budget(size_t endpoint, size_t group,

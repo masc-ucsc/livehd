@@ -171,9 +171,9 @@ Flow_result execute_flow(void* opaque, const Flow_plan& plan, const std::functio
       // repair below) no longer meets the budget the mapping before it did,
       // that mapping is the result: kept upsized past the budget, the remap
       // also cost the area candidate its turn (it runs only on a result that
-      // meets the budget). A 256-term guarded XOR accumulator mapped at 253 ps
-      // overshot to 437 ps on its -R 58 remap and came back sized at
-      // 572 um^2 / 424 ps instead of 566 um^2 / 312 ps.
+      // meets the budget). A 256-term guarded XOR accumulator that met its
+      // budget overshot it badly on the remap and came back sized both larger
+      // and slower than the mapping before the remap.
       Network met(Abc_NtkDup(Abc_FrameReadNtk(frame)));
       const Flow_qor met_qor = delay;
       const auto command = std::format("&undo; {} -R {}{}", plan.map_step, relax, plan.remap_post);

@@ -22,8 +22,8 @@ namespace livehd::synth {
 //                    macro) or one no generated macro can realize (sram_macro.hpp); every other
 //                    memory stays native whatever its port count, for macro_memories to convert.
 //   SramFit (`sram_fit`) `auto` with placement (lhd effective_memory_mode): like Sram, but a memory becomes a
-//                    macro only in a shape a fakeram flow would generate -- at least memory_max_bits bits (lhd:
-//                    more than 4096, ORFS's SYNTH_MEMORY_MAX_BITS default), at least kSramFitMinDepth entries
+//                    macro only in a shape an SRAM macro generator would produce -- at least memory_max_bits bits (lhd:
+//                    more than 4096, a common flow default), at least kSramFitMinDepth entries
 //                    and at most kSramFitMaxPorts ports (1rw / 1r1w); every other memory folds to flops.
 enum class Memory_fold : uint8_t { Never = 0, Always = 1, Auto = 2, Sram = 3, SramFit = 4 };
 

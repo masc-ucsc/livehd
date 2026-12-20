@@ -168,7 +168,19 @@ bool gate_memory_modules(std::span<const std::shared_ptr<hhds::Graph>> modules, 
   }
   Preparation_budget budget;
   if (admission) {
-    budget.admission = [&](std::string_view stage, uint64_t) { return admission(stage); };
+    // The mapper samples the process footprint on admission. Poll on stage
+    // entry and periodically during long scans, never a syscall per node.
+    budget.admission = [&, last = std::string_view{}, left = uint64_t{0}](std::string_view stage, uint64_t work) mutable {
+      if (stage != last || !work || work >= left) {
+        last = stage;
+        left = 4096;
+        if (!admission(stage)) {
+          return false;
+        }
+      }
+      left -= std::min(left, work);
+      return true;
+    };
   }
   const auto gated = clock_gate::infer_clock_gates(modules, {.min_bits = min_bits, .depth = depth},
                                                    [&](std::string_view stage, uint64_t work) { return budget.check(stage, work); });
@@ -186,7 +198,7 @@ bool gate_memory_modules(std::span<const std::shared_ptr<hhds::Graph>> modules, 
              gated->bits, gated->enables)
         .emit();
   }
-  return true;
+  return budget.check("memory-gates-complete", 0);
 }
 
 size_t bind_power_on_reset(hhds::Graph& top, std::string_view input, bool active_low) {

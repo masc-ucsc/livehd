@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <limits>
 #include <span>
 #include <tuple>
@@ -361,9 +362,12 @@ private:
   const Map_options& opt_;
   const Gate& inv_;
 
-  std::vector<Cut> cuts_, previous_;  // previous_: the cuts of the round before, while an area-flow round rebuilds them
-  std::vector<uint32_t> cut_begin_;   // per node, size nodes + 1
-  std::vector<Impl> impl_;            // per literal
+  // A large cover can contain millions of cuts. Block storage avoids
+  // reallocating the entire cover and lets flow rounds retire the old
+  // blocks in topological order as the new cover grows.
+  std::deque<Cut> cuts_, previous_;
+  std::vector<uint32_t> cut_begin_;  // per node, size nodes + 1
+  std::vector<Impl> impl_;           // per literal
   std::vector<float> arr_, flow_, req_, est_;
   std::vector<uint32_t> refs_;
   std::vector<uint32_t> depth_, depth_limit_;  // per literal, independent of path arrival
@@ -1855,7 +1859,9 @@ Map_result Mapper::run() {
       previous_.swap(cuts_);
       cuts_.clear();
     }
+    uint32_t retired = 0;
     for (uint32_t node = 1; node < nodes; ++node) {
+      const auto prior_end = cut_begin_[node + 1];
       if (!exact) {
         cut_begin_[node + 1] = cut_begin_[node];
       }
@@ -1870,8 +1876,14 @@ Map_result Mapper::run() {
         size_t count = 0;
         for (unsigned phase = 0; phase < 2; ++phase) {
           if (const auto& impl = impl_[2 * node + phase]; impl.kind == Kind::gate) {
-            held[count++] = previous_[impl.cut];
+            held[count++] = previous_[impl.cut - retired];
           }
+        }
+        // Only this node's phases can still refer to its old cuts.
+        // Fanins and all subsequent lookups use the rebuilt cuts.
+        while (retired < prior_end) {
+          previous_.pop_front();
+          ++retired;
         }
         enumerate(node, Mode::flow, std::span<const Cut>(held.data(), count));
       }

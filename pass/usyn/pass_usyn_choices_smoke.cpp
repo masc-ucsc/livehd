@@ -106,7 +106,7 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
   // Only a private cover trial can recover from a refused direct seed.
   // A required mapping with exactly the same inputs must still fail.
   var.dict["tmap_trials"] = "1";
-  var.dict["backsynth_seed"] = "balanced";
+  var.dict["backsynth.seed"] = "balanced";
   var.set_stage_labels(var.dict);
   auto trial = var;
   trial.cover_refusal.emplace();

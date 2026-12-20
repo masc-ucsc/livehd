@@ -70,7 +70,15 @@ float Critical_targets::pin_score(const hhds::Occurrence_pin& sink) const {
              : -1.f;
 }
 
+Critical_ranking rank_critical_cells(const fast::Engine& engine, const fast::Bound_graph& bound, Critical_target_policy policy) {
+  return Critical_targets::collect(engine, bound, policy, false);
+}
+
 Critical_targets select_critical_targets(const fast::Engine& engine, const fast::Bound_graph& bound, Critical_target_policy policy) {
+  return Critical_targets::collect(engine, bound, policy, true);
+}
+
+Critical_targets Critical_targets::collect(const fast::Engine& engine, const fast::Bound_graph& bound, Critical_target_policy policy, bool index) {
   if (!std::isfinite(policy.max_cell_percent) || policy.max_cell_percent < 0 || policy.max_cell_percent > 100) {
     throw std::invalid_argument("max_cell_percent must be in [0, 100]");
   }
@@ -82,7 +90,7 @@ Critical_targets select_critical_targets(const fast::Engine& engine, const fast:
   if (arcs.empty()) {
     return result;
   }
-  for (uint32_t ctx = 1; ctx < bound.context_paths.size(); ++ctx) {
+  for (uint32_t ctx = 1; index && ctx < bound.context_paths.size(); ++ctx) {
     uint32_t parent = 0;
     for (const auto& step : bound.context_paths[ctx]) {
       parent = result.contexts_.try_emplace({parent, step.site_gid, step.site_value, step.ordinal}, ctx).first->second;
@@ -109,7 +117,7 @@ Critical_targets select_critical_targets(const fast::Engine& engine, const fast:
   const bool has_graph = bound.cell_node.size() == netlist.cells();
   for (uint32_t c = 0; c < netlist.cells(); ++c) {
     const auto& type = netlist.types().type(netlist.type_of(c));
-    if (has_graph && bound.cell_node[c].is_valid()) {
+    if (index && has_graph && bound.cell_node[c].is_valid()) {
       const auto node = bound.cell_node[c];
       for (uint32_t local = 0; local < type.pin_count; ++local) {
         const auto pin = netlist.pin(c, local);
@@ -164,10 +172,12 @@ Critical_targets select_critical_targets(const fast::Engine& engine, const fast:
     }
     const uint32_t id = result.cells_.size();
     const auto node = has_graph && bound.cell_node[c].is_valid() ? bound.cell_node[c].get_definition_index() : hhds::Definition_index{};
-    result.names_.emplace_back(bound.name(c));
-    result.by_name_.emplace(result.names_.back(), id);
-    if (has_graph) {
-      result.by_node_.emplace(Critical_targets::Key{bound.cell_context[c], node.gid, node.value}, id);
+    if (index) {
+      result.names_.emplace_back(bound.name(c));
+      result.by_name_.emplace(result.names_.back(), id);
+      if (has_graph) {
+        result.by_node_.emplace(Critical_targets::Key{bound.cell_context[c], node.gid, node.value}, id);
+      }
     }
     result.cells_.push_back({node, id, id + 1, arcs[c].score, arcs[c].slack_ps, root || sinks != 1, arcs[c].relation});
   }

@@ -93,7 +93,7 @@ set_wire_rc -clock -resistance .05 -capacitance .14
   EXPECT_EQ(per_um(wires.signal), per_um(rc));
   EXPECT_DOUBLE_EQ(wires.clock.horizontal_r, 50);
   EXPECT_DOUBLE_EQ(wires.clock.vertical_c, .14);
-  // GT2N writes its header units without quotes.
+  // Some libraries write their header units without quotes.
   const auto bare = write("bare.lib", "library(bare) {\n pulling_resistance_unit : 1ohm ;\n capacitive_load_unit(1, pf);\n cell(inv) { }\n}\n");
   const auto ohms = technology_wire_rc(tech, bare, file);
   EXPECT_DOUBLE_EQ(ohms.horizontal_r, .0323151);

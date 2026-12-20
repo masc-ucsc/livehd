@@ -54,13 +54,30 @@ def check_register_names():
     assert "registers ref 4/4 paired (100.0%), impl 4/4 — ref pairs by name 4, by structure 0" in stats, stats
 
 
+# The standalone native mapper accepts the same direct seed options from TOML.
+config = root / "direct.toml"
+config.write_text("""[pass.backsynth]
+seed = "balanced"
+topology = "xag"
+area = true
+prefix = false
+prove = true
+""")
+run("pass", "usyn", f"lg:{root}/ref", "--top", "alu", "--config", config,
+    "--set", f"synth.liberty={lib}", "--set", "pass.usyn.tmap=native",
+    "--workdir", root / "direct", "--emit-dir", f"lg:{root}/direct-lg", "--result-json", root / "direct.json")
+direct = json.loads((root / "direct.json").read_text())["recipe"]
+for setting in ("seed:balanced", "topology:xag", "area:true", "prefix:false", "prove:true"):
+    assert any(f"backsynth.{setting}" in step.split() for step in direct), direct
+
 # An unconstrained default invocation still builds the balanced seed.
 assert json.loads(run("describe", "synth.mapper"))["default"] == "bsyn"
+assert json.loads(run("describe", "pass.backsynth.topology"))["default"] == "best"
 assert json.loads(run("describe", "synth.backsynth.delay_exponent"))["default"] == "2"
 run("synth", rtl, "--top", "alu", "--workdir", root / "unconstrained",
     "--set", f"synth.liberty={lib}", "--result-json", root / "seed.json")
 seed = json.loads((root / "seed.json").read_text())
-assert any("backsynth_seed:balanced" in step for step in seed["recipe"]), seed["recipe"]
+assert any("backsynth.seed:balanced" in step for step in seed["recipe"]), seed["recipe"]
 assert not seed["qor"].get("bsyn"), seed["qor"].get("bsyn")
 
 # The default and an explicit BSYN request must share the timed search journal.
@@ -73,7 +90,8 @@ assert "synth.backsynth.balanced.upstream" in cold, cold
 assert not (work / "synth/qor.json.usyn.json").exists()
 commits = int(re.search(r" commits=(\d+)", cold)[1])
 assert f" stored={commits} " in cold, cold
-warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
+warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "pass.backsynth.topology=best",
+           "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
 replay = json.loads((root / "warm.json").read_text())["qor"]["bsyn"]
 assert replay["selected"] == search["selected"], (search, replay)
 assert " trials=0 " in warm and f" replayed={commits} " in warm, warm
@@ -121,6 +139,26 @@ def direct(adder):
 
 ripple = direct("rca")
 assert direct("prefix") != ripple
+assert direct("rca") == ripple
+
+# Reuse the workdir after an explicit XAG run. Omitting the topology must
+# price both covers, and the chosen seed still has to pass SAT.
+balanced = [*args, "--set", "synth.backsynth.seed=balanced"]
+run(*balanced, "--set", "pass.backsynth.topology=xag")
+dual = subprocess.run(["lhd/lhd", *balanced, "-d", "backseed-topology"],
+                      capture_output=True, text=True, check=True)
+pairs = {}
+for line in (dual.stdout + dual.stderr).splitlines():
+    if '"code":"backseed-topology"' in line:
+        fields = json.loads(line)["message"].split()
+        pairs.setdefault(fields[1], {})[fields[2]] = fields[-1]
+assert pairs, dual.stderr[-1400:]
+for pair in pairs.values():
+    assert set(pair) == {"xag", "aig"} and sorted(pair.values()) == ["false", "true"], pair
+check_register_names()
+for topology in ("aig", "mixed"):
+    run(*balanced, "--set", f"pass.backsynth.topology={topology}")
+    check_register_names()
 assert direct("rca") == ripple
 
 # With exactly the two mandatory calls, do not map unpriced alternatives.

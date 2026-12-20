@@ -246,6 +246,25 @@ TEST(DesignPrepare, SharedOpaqueDeclarationIsAdmittedOnlyOnce) {
   EXPECT_EQ(library.find_io("opaque"), opaque);
 }
 
+TEST(DesignPrepare, MemoryGateScansPollPeriodicallyAndHonorRefusal) {
+  hhds::GraphLibrary library;
+  auto graph = library.create_io("bank")->create_graph();
+  for (int i = 0; i < 10000; ++i) {
+    (void)graph_util::create_typed_node(*graph, Ntype_op::And);
+  }
+  const std::array sources{graph};
+  int scans = 0;
+  EXPECT_TRUE(gate_memory_modules(sources, 8, 1, "pass.usyn", [&](std::string_view stage) {
+    scans += stage == "clock-gate-scan";
+    return true;
+  }));
+  EXPECT_GT(scans, 1);
+  EXPECT_LT(scans, 100);
+  scans = 0;
+  EXPECT_FALSE(gate_memory_modules(sources, 8, 1, "pass.usyn", [&](std::string_view stage) { return stage != "clock-gate-scan" || ++scans < 2; }));
+  EXPECT_EQ(scans, 2);
+}
+
 TEST(DesignPrepare, ClockExpansionRefusalDiscardsPrivateCopyAndPreservesSource) {
   hhds::GraphLibrary library;
   auto io = library.create_io("gated");

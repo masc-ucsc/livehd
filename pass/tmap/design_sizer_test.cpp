@@ -15,6 +15,7 @@
 #include "hhds/attrs/name.hpp"
 #include "hhds/graph.hpp"
 #include "node_util.hpp"
+#include "pass/timing/critical_targets.hpp"
 #include "test_library.hpp"
 
 namespace {
@@ -83,6 +84,31 @@ std::string cell_of(hhds::Graph& g, std::string_view prefix) {
   return "?";
 }
 }  // namespace
+
+TEST(DesignSizer, SizingOrderMatchesIndexedTargets) {
+  Design d(300);
+  const auto graph = d.chain("INVx1", "INVx1");
+  timing::fast::Synth_timing timed(*graph, d.inputs);
+  for (const int percent : {0, 50, 100}) {
+    auto policy = *d.inputs.critical_targets;
+    policy.max_cell_percent = percent;
+    const auto indexed = timing::select_critical_targets(timed.engine(), timed.bound(), policy);
+    const auto ranked = timing::rank_critical_cells(timed.engine(), timed.bound(), policy);
+    EXPECT_EQ(ranked.population(), 2u);
+    EXPECT_EQ(ranked.candidates(), 2u);
+    EXPECT_EQ(ranked.population(), indexed.population());
+    EXPECT_EQ(ranked.candidates(), indexed.candidates());
+    ASSERT_EQ(ranked.cells().size(), indexed.cells().size());
+    ASSERT_EQ(ranked.cells().size(), percent / 50u);
+    for (size_t i = 0; i < ranked.cells().size(); ++i) {
+      const auto& cell = indexed.cells()[i];
+      EXPECT_EQ(indexed.find(indexed.instance_name(cell)), &cell);
+      EXPECT_EQ(ranked.cells()[i].node, cell.node);
+      EXPECT_EQ(ranked.cells()[i].slack_ps, cell.slack_ps);
+      EXPECT_EQ(ranked.cells()[i].score, cell.score);
+    }
+  }
+}
 
 TEST(DesignSizer, ReuseCellsButRebindConstraintsAndCheckBothCorners) {
   Design d(300);

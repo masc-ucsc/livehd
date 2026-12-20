@@ -345,9 +345,9 @@ TEST(PowerGridRules, MacroBoxesFitIsANecessaryPackingCondition) {
           {10, 10}
   },
       20, 20));
-  // vertical ariane136 at the gap level (DBU 2000): 136 fakeram45_256x16 with the native footprint 64.03 x 166.6 um in
-  // the 1436.2 x 1436.4 um core: 22 columns x 8 tiers can hold them, so the check passes (the heuristic legalizer
-  // may still fail, which is when macro.pdn=auto degrades by retrying).
+  // vertical ariane136 at the gap level: 136 generated SRAM macros of 128060 x 333200 DBU in a 2872420 x 2872800 DBU
+  // core: 22 columns x 8 tiers can hold them, so the check passes (the heuristic legalizer may still fail, which is
+  // when macro.pdn=auto degrades by retrying).
   std::vector<Pg_macro_box> ariane(136, Pg_macro_box{128060, 333200});
   EXPECT_TRUE(pg_macro_boxes_fit(ariane, 2872420, 2872800));
   // ... 180 of them cannot (180 x 64.03 um of widths > 8 tiers x 1436.2 um).

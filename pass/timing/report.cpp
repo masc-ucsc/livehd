@@ -1246,17 +1246,22 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   s.engine.reset();
   s.virtual_input_type = no_index;
   s.virtual_input_strengths.clear();
-  Fanout_binding local;
-  if (inputs.virtual_data_limits && !fanout) {
-    fanout = &local;
-  }
-  s.bound = bind_hier(top, *s.types, nullptr, fanout);
+  // A rebind replaces every occurrence. Release the previous netlist
+  // before building its replacement and the transient indices before STA.
+  s.bound = {};
   s.virtual_data_limits = {};
-  if (inputs.virtual_data_limits) {
-    s.virtual_data_limits = inputs.virtual_data_limits(s.bound, *fanout);
+  {
+    Fanout_binding local;
+    auto* binding = inputs.virtual_data_limits && !fanout ? &local : fanout;
+    s.bound = bind_hier(top, *s.types, nullptr, binding);
+    if (inputs.virtual_data_limits) {
+      s.virtual_data_limits = inputs.virtual_data_limits(s.bound, *binding);
+    }
   }
-  const Bound_names names(s.bound);
-  s.constraints = read_constraints(inputs.sdc_text, s.units, *s.bound.netlist, &names);
+  {
+    const Bound_names names(s.bound);
+    s.constraints = read_constraints(inputs.sdc_text, s.units, *s.bound.netlist, &names);
+  }
   complete_constraints(s.constraints, *s.bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps, inputs.io_load_ff);
   if (inputs.physical_clock_tree) {
     for (auto& clock : s.constraints.clocks) {

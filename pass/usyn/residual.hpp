@@ -43,6 +43,7 @@ struct Residual_options {
   }
   bool zero_gain = true;  // equal-cost rewrites must reduce depth
   bool npn4 = false;
+  bool allow_xor = true;  // false keeps rewrite and resubstitution closed over ANDs and complemented edges
   bool sweep = false;
   bool balance = false;
   bool preserve_blocks = false;

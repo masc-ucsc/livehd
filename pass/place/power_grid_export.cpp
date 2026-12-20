@@ -109,7 +109,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
           for (size_t id = grid_shapes; id < plan.metal.size(); ++id) {
             const auto& other = plan.metal[id];
             if (other.net != profile.nets[n] && other.layer == shape.layer && other.rect.overlaps(rect)) {
-              // the same macro's power and ground pins drawn on each other (a generated LEF, FakeRAM): kept as the
+              // the same macro's power and ground pins drawn on each other (a generated SRAM macro LEF): kept as the
               // LEF says, the grid still contacts each pin on its own stripes; between two macros it is an overlap
               if (const auto owner = shape_cell.find(id); profile.tolerate_macro_pin_overlap && owner != shape_cell.end() && owner->second == cell.name) {
                 if (warned.insert(cell.name).second) {

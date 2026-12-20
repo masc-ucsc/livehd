@@ -90,7 +90,7 @@ TEST(HandoffPins, IsolatedRectangularPinMeetsMinimumEnclosedArea) {
   EXPECT_EQ(handoff_pins(tech, fp, "M4", "M5")[2].y, 210);
 }
 // Without an area rule a pin of width alone would be a square between the tracks of the layers below and above
-// (nangate45 metal5: 0.14 um against metal4's 0.28 um pitch); it spans the closer crossing pitch instead.
+// (a narrow upper-layer pin against a wider lower-layer pitch); it spans the closer crossing pitch instead.
 TEST(HandoffPins, PinSpansACrossingTrackOfTheNeighbouringLayers) {
   auto tech = technology();
   tech.routing_layers = {"M3", "M4", "M5", "M6"};
@@ -114,8 +114,8 @@ TEST(HandoffPins, PinSpansACrossingTrackOfTheNeighbouringLayers) {
   // with the area rule of the fixture the area decides, as before (0.002 um2 over 0.02 um: 100)
   EXPECT_EQ(handoff_pins(technology(), floorplan(), "M4", "M5")[2].shapes.at(0).rect, (ph::Rect{-50, -10, 50, 10}));
 }
-// The crossing tracks need not reach the die edge (nangate45: metal5 tracks start 0.07 um above the bottom and end
-// 0.29 um below the top): a pin flush with an edge that its length would leave without a crossing track reaches to the
+// The crossing tracks need not reach the die edge (they can start above the bottom and end below the top with
+// different offsets): a pin flush with an edge that its length would leave without a crossing track reaches to the
 // nearest one, at that edge alone.
 TEST(HandoffPins, PinReachesTheNearestCrossingTrackAtItsEdge) {
   auto tech = technology();
@@ -151,8 +151,8 @@ TEST(HandoffPins, MissingTracksAndUnsupportedRulesFailWithoutChangingInput) {
   EXPECT_THROW(handoff_pins(tech, fp, "M4", "M5"), std::invalid_argument);
   EXPECT_TRUE(fp.terminals[0].shapes.empty());
 }
-// An edge with more pins than legal tracks (nangate45 floonoc: as many pins as metal5 tracks on an edge, and the power
-// grid's metal5 pads take some): the leftover pin takes the nearest legal track of the nearest other edge.
+// An edge with more pins than legal tracks (as many pins as tracks of the pin layer on an edge, and the power grid's
+// pads on that layer take some): the leftover pin takes the nearest legal track of the nearest other edge.
 TEST(HandoffPins, PinsBeyondAnEdgesTracksSpillToTheNextEdge) {
   auto fp = floorplan();
   fp.tracks[0] = {.axis = "Y", .layer = "M4", .start = 10, .count = 3, .step = 10};  // M4 at 10, 20, 30: room for one pin

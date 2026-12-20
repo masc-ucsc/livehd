@@ -223,6 +223,23 @@ Do **not** create a git branch unless the user explicitly asks for one. Work
 on the current branch by default; only run `git checkout -b` / `git switch -c`
 (or otherwise create a branch) when the user clearly indicates to do so.
 
+### Technology neutral
+
+LiveHD is technology neutral. No code, comment, doc, test, fixture, file
+name, BUILD target or benchmark in this repository may name or describe an
+external technology: no PDK or foundry names, no real library cell names,
+no per-technology statistics, numbers, tables or special cases (not even in
+comments or as an example). Code reads everything technology-dependent from
+the supplied Liberty/LEF; technology-scaled defaults come from the Liberty
+proxy, never from a constant measured on one library.
+
+Tests and benchmarks that need a technology use the synthetic
+[lhdfake2n](tech/lhdfake2n/README.md) views (`//tech/lhdfake2n:base`,
+`single`, `tall`, `tracks`, `mixed`, `renamed`); a hand-written Liberty
+string in a unit test uses invented cell names. Measurements on real
+technologies belong in the sibling benchmark repositories, not here. This
+has been violated before: check every new doc, comment and fixture.
+
 ### Compiler warning options
 
 Unless the user explicitly indicates otherwise, do **not** change compiler

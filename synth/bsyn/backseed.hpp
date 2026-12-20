@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 
 #include "mapper.hpp"
@@ -37,6 +38,8 @@ struct Backseed {
     return lit & 1 ? ~x : x;
   }
   double import_ms = 0, balance_ms = 0, cleanup_ms = 0;
+  size_t aig_roots = 0;
+  uint64_t aig_swept = 0, aig_rewrites = 0, aig_resubs = 0;
   uint64_t chains = 0, chain_taps = 0;  // shared chains given a prefix network, and their stages it serves
 };
 
@@ -51,6 +54,13 @@ Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& 
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
                                          usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains = usyn::Chain_prefix::ripple,
                                          std::span<const uint32_t> late = {}, bool factor = false, bool split_late = false);
+
+// Optimize a separate AND-only implementation of the same region. Preserve
+// the XAG so the two mapped implementations can compete. A mixed target
+// in logic levels requests single-map selection across PO and D cones.
+// A null result with no error means keep the original seed.
+std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& work, std::string& reason,
+                                       std::optional<double> mixed_target = std::nullopt);
 
 }  // namespace livehd::bsyn
 

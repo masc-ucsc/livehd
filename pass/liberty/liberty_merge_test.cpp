@@ -74,7 +74,8 @@ TEST(LibertyMerge, OneOperatingConditionIsOneLibraryGroup) {
 }
 
 TEST(LibertyMerge, ATemplateRedefinedWithOtherAxesKeepsItsOwnAxes) {
-  // asap7: SEQ and SIMPLE give delay_template_7x7 other index values than the first library read.
+  // Split libraries of one PDK (e.g. sequential vs simple cells) can give the same template other index values than the
+  // first library read.
   auto view_b = view("b", 0.77, 0, "B", 30, "4, 8");
   const std::string pin = "pin (A)";
   view_b.replace(view_b.find(pin), pin.size(), "pin (delay_template)");

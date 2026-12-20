@@ -15,8 +15,9 @@
 //     the `--lib` models itself, so its instances bind to its own copy of each
 //     cell, whose port ids follow the Verilog declaration order; the `--lib`
 //     graph of the same cell (same gid) may number them differently (gensim's
-//     DLCLKPx1 has GCLK at port 4, its Verilog re-read at port 3). The time
-//     base splices stateful and clock-cone cells from the `--lib` model, and
+//     graph of a latch-based clock gate cell puts its gated-clock output at
+//     another port than its Verilog re-read). The time base splices stateful
+//     and clock-cone cells from the `--lib` model, and
 //     that splice bound ports BY ID: GCLK's readers matched no output and every
 //     latch the gate enabled read as always-transparent. The time base now
 //     splices an instance whose def the design holds from THAT body (by id,
@@ -30,7 +31,7 @@
 //     a latch structurally: `clk & en_l` makes it a CLOCK-role latch (it closes
 //     at the fall, gated by the live `en_l`), anything it cannot see through
 //     makes it a DATA latch (it commits at the rise with the clock read as a
-//     free data input). USYN maps that gate onto an `AND2x1` cell; the Verilog
+//     free data input). USYN maps that gate onto a two-input AND cell; the Verilog
 //     re-read inlines the cell (comb inlining), the `lg:` graph keeps it
 //     opaque. The same hardware was scheduled two different ways, and the latch
 //     that never opens under a solver-chosen `clk = 0` refuted a latch that the
@@ -50,8 +51,8 @@
 //   * A single-product cell on a gate's NON-clock operand stays opaque in the
 //     `lg:` form, because only cells whose output depends on a clock are
 //     spliced, while the Verilog re-read dissolves it. An active-low gate whose
-//     enable is `NOR2x1(clk, INVx1(held_en))` exposes the NOR2 but keeps the
-//     INVx1, and that `lg:` netlist refutes its own Verilog emission.
+//     enable is `NOR2(clk, INV(held_en))` exposes the NOR2 but keeps the
+//     inverter cell, and that `lg:` netlist refutes its own Verilog emission.
 //   * A cell with an Or in its model (OR2, XOR2, AOI...) stays opaque and keeps
 //     the data-latch reading. The schedule's Or-form gate model is itself
 //     incomplete: natively, `gclk_n = clk | ~held_en` (held_en latched while

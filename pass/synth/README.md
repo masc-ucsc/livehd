@@ -105,7 +105,7 @@ lost-hold counterexample.
    keeps its 28 live bits). This is what Yosys gets from
    flattening and `opt_clean` bit-wise; without it LiveHD maps and places dead
    counters, unread CSR words and the unused upper half of wide primitive outputs
-   (liteeth: 18% of the mapped cells). `lhd synth --stats`/the step log report what
+   (on liteeth a sizable share of the mapped cells). `lhd synth --stats`/the step log report what
    went (`state-swept`), `LHD_STATE_SWEEP_DEBUG=1` dumps the per-definition
    output demand and `LHD_STATE_SWEEP_TRACE=<register name part>` prints why a
    register stays observed. Covered by `//pass/synth:state_sweep_test` and, with an
@@ -130,7 +130,7 @@ lost-hold counterexample.
    runs it three times: after pass.color, after the whole-design state proof, and after the demand split (instances that
    read a definition differently have their own copies by then). Here a definition that holds state is refined in place
    (`stateful_in_place`: the mapper's copy is private and every instance is in it), so it keeps its name and registers.
-   `LHD_NO_CONST_BITS` skips the two later runs. HighTide floonoc: comb area -1.7%.
+   `LHD_NO_CONST_BITS` skips the two later runs.
    **Color boundaries** (`synth.boundary_bits`, default true; `color_boundary.cpp`). On each graph right before it is cut
    (`Pass_partition`'s `prepare_src` seam, both mappers), nothing constant and nothing unread crosses a color: a cell of
    another color reads the known bits of a value as constants through cells of its own color, and a value of which only
@@ -238,23 +238,23 @@ lost-hold counterexample.
    balanced pairwise tree. `pass.usyn` merges only the guarded-accumulation
    chains (`Reassoc_trees::guarded`: every link ORs/XORs/ANDs in a guard
    `Mux(c, x, identity)`) and keeps every other chain: its XAG flow measured
-   neutral to worse on balanced plain loop chains (lhdtrack `br_arb_lru` +8%
-   delay), but maps a guarded chain linearly once the guard moved onto its
-   term (asap7 at 400 ps: 128 guarded 8-bit ORs/ANDs/XORs 503 ps as the chain,
-   280 ps merged; 386 ps as the MUX chain before the guard rule; corpus of 47
-   lhdtrack loop designs geomean area +0.1%, delay -0.1%, loop-free designs
+   neutral to worse on balanced plain loop chains (lhdtrack `br_arb_lru`
+   slower), but maps a guarded chain linearly once the guard moved onto its
+   term (128 guarded 8-bit ORs/ANDs/XORs: the merged tree is far shallower than
+   the chain or the MUX chain before the guard rule; on the lhdtrack loop
+   designs area and delay are neutral overall, and loop-free designs stay
    byte-identical since only expansion-minted cells are in scope).
    `--set pass.abc.reassoc=false` hands ABC the chains as expanded (A/B
    runs; the region cache compares the prepared bodies, so each setting reuses
    only its own rows), and `--stats` reports what merged on the
-   `pass.abc loops:` line. Two alternatives were measured on 34 lhdtrack
-   designs (asap7, abc and usyn) and dropped: an arrival-aware n-ary
+   `pass.abc loops:` line. Two alternatives were measured on lhdtrack
+   designs (abc and usyn) and dropped: an arrival-aware n-ary
    reduction in the blaster (a wash for ABC, a small loss for usyn: RAW levels
    see only the region's own logic), and re-running the source's
    `pass.color` on the copy once carried loops are expanded (it closes the
    `br_mux_bin_array` / `br_apb_demux_select_onehot` delay gaps but loses as
-   often elsewhere: `br_arb_lru` 273 -> 368 ps, `br_multi_xfer_distributor_rr`
-   +65% area), as `compile.unroll=true` does.
+   often elsewhere: `br_arb_lru` much slower, `br_multi_xfer_distributor_rr`
+   much larger), as `compile.unroll=true` does.
    `bit_facts.cpp` answers "which bits of this value are provably 0" for the two
    module boundaries that would otherwise hide the answer from the mapper, both
    opt-in: `pass.abc.ware_zero_bits` clears, inside an extracted ware shifter, the
@@ -266,6 +266,16 @@ lost-hold counterexample.
    module's lanes share one net instead of costing an enable product per lane.
    The mask cell takes the color of the logic it feeds (a different color is a
    different region, and the constant would not cross it).
+
+   When every port writes a whole word under one condition per port and
+   the port count times the mask width exceeds 64, RTL lowering uses one
+   enable per write port. Smaller banks retain their lane structure for
+   mapping quality. A partial mask on any port keeps all lanes intact.
+   Use `-d memory-word-enable` to see the banks that qualify.
+   Within one lowering run, identical generated RTL, reset, initial contents
+   and observed read bits let repeated banks share the import work. Each
+   bank gets a separate graph with its own state and instance wiring.
+
    Explicit SRAM cells declared by the selected Liberty remain opaque `Sub`
    instances. They bypass native-array lowering; their physical geometry is
    supplied by the corresponding LEF. The library interface alone does not
@@ -282,10 +292,10 @@ lost-hold counterexample.
    clocked read for a synchronous read port, a combinational address-to-data arc for an asynchronous one
    (the register the source puts after it stays a flop), setup/hold against `clk` for everything else. The
    files join the timers' extra libraries and the placement LEFs, so the macro is placed fixed like an
-   explicit fakeram. The physical model is analytic (area per bit and per port, pins over the four edges,
+   explicit SRAM macro. The physical model is analytic (area per bit and per port, pins over the four edges,
    constant delays). Area, access/setup/hold times, pin loads and voltage are multiples of the
    `synth.liberty` smallest NOT cell (`liberty::tech_proxy`: 11 NOT areas per bit, an 18 FO4 access, ...,
-   ratios that reproduce asap7's bsg_fakeram); `synth.memory.um2_per_bit` and `synth.memory.access_ns`
+   ratios typical of a generated SRAM macro); `synth.memory.um2_per_bit` and `synth.memory.access_ns`
    override one quantity each;
    same-edge collisions are the macro's contract, as for any SRAM, which is why forwarding stays native.
 
@@ -463,6 +473,12 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   direct loads across every instance. It counts an existing branch as one
   load and repairs excess fanout even with `synth.timing=false`. Timing
   enables slack ranking and sizing on the native timer (`synth.design_size`).
+  A sign extension can exceed the cap through a single bus connection.
+  In that case a buffer tree feeds groups of repeated sign bits, preserving
+  the low bits. A broadcast buffer that still exceeds the cap can share
+  an entry buffer among loads of the same receiving port bit. Synthesis
+  rechecks physical loads across instances and retries structural repairs
+  while the total excess decreases. Unresolved violations still fail the run.
 
 - **Color policy.** A Pyrope block can pin a tighter limit with
   `::[synth.color="lane",synth.fanout.max=8]`. The entire driving color
@@ -513,10 +529,10 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   level does the work of the root's own output stage. Which chain wins is the
   library's call. The cell lines are behind an ideal input edge, which
   flatters a single stage, so an inverter is charged what a real edge adds to
-  it less half of what it adds to the tree buffer (`edge_cost`): in ASAP7 one
-  buffer then beats a pair of inverters, as it does in OpenSTA (28 ps against
-  32 ps for the same nine loads), and the pair wins where it replaces two
-  buffer levels. A region port reads the root of its tree, not a leaf: the
+  it less half of what it adds to the tree buffer (`edge_cost`): where the
+  library's buffer is faster than a pair of its inverters on the same loads,
+  the buffer then wins, as it does in OpenSTA, and the pair wins where it
+  replaces two buffer levels. A region port reads the root of its tree, not a leaf: the
   read-back steps back over kept buffers and over pairs of inverters
   (`Registers::port_bypass`).
 - **Placed run** (`synth.place`). Only the nets over the cap get a tree
@@ -587,37 +603,33 @@ The recipes are in `cover_recipes` (`lhd/lhd_kernel_synth.cpp`). The mapper
 skips any recipe that would override an explicit option.
 
 - **Native technology mapping.** USYN can disable shared-cone boundaries,
-  combine that change with flattening, balance with duplication or use
-  prefix adders. ABC synthesis followed by native mapping tries flattening
-  and prefix adders. When `synth.tmap_wire_cost` is positive, both try a
+  balance with duplication or use prefix adders. ABC synthesis followed by
+  native mapping tries prefix adders. When `synth.tmap_wire_cost` is positive, both try a
   control with the wire surcharge disabled first. Virtual buffers still contribute area. The native mapper skips trials that would
   change only ABC's GIA preprocessing or cell delay selector.
 - **ABC cell delays.** The default ABC cover counts every cell as one level
   (`pass.abc.cells=unit`, `pass.usyn.tmap_cells=unit`): the smallest area, and
-  the least delay when the levels are alike. They are not: an ASAP7 `AO222x2`
-  is 45 ps, three NANDs' worth, and the unit cover takes it wherever it saves
-  a level. Every recipe covers with `timed` cell delays instead. Timed alone
-  is +8% frequency and +21% area, which is why it is a cover and not the
-  default; fixed-priority arbiters, one-hot muxes and shifters gain 20 to 50%.
+  the least delay when the levels are alike. They are not: a complex AND-OR cell
+  can cost several NANDs' worth of delay, and the unit cover takes it wherever
+  it saves a level. Every recipe covers with `timed` cell delays instead.
+  Timed alone gains frequency at a clear area cost, which is why it is a cover
+  and not the default; fixed-priority arbiters, one-hot muxes and shifters gain
+  the most.
 - **Restructuring ahead of the mapper** (`pass.usyn.tmap_pre`, `pass.abc.pre`),
   with unshared cones, prefix adders or native balancing.
-- **One region.** A `flat_` recipe maps the design as one region
-  (`synth.flatten`), since a region boundary keeps a shared decode, a reused
-  module or a small control cone apart from the logic that reads it. It is
-  tried when the mapped design has more than one region and the run did
-  not set `synth.flatten`. Comparisons using the sizer alone limit this
-  trial to 20,000 timed combinational cells.
 
-They were chosen from a wider set measured together on the lhdsuite designs at
-ASAP7 with an unreachable period (185 designs; 32 USYN and 16 ABC candidates,
-unit and timed, hierarchical and flat), by greedy forward selection on the
-geomean of the best slack per design, using the native timer. The first six
-USYN recipes reached cumulative gains of 15.0%, 19.1%, 21.1%, 21.8%, 22.3%,
-and 22.5% against a 23.5% gain from all 32 candidates. The seventh maps
-the design as elaborated, with no restructuring, the only one that keeps a
-wide AND of independent inputs as written. The five ABC recipes reached
-cumulative gains of 9.6%, 12.3%, 13.2%, 13.7%, and 14.2% against 14.6% for all
-16 candidates. They map with `pass.abc.mfs=false`, disabling area work that
-is three quarters of the pass on a multiplier for 1% of slack. No recipe is a
-good default: each loses on a good share of the designs, and the timed ones
-cost area.
+Flattening is per color: a color can span module boundaries, its hierarchy is
+inlined with dotted instance names, and distinct colors remain separate
+mapping regions. `synth.flatten_debug_only` (default `false`) is for
+debugging and benchmarking only: `true` asks `lhd synth` for one color and
+disables cover search. Optimization never selects whole-design flattening.
+
+The recipes were picked by greedy forward selection over a larger candidate
+set (USYN and ABC, unit and timed cell delays) on the geomean of the best
+slack per design with an unreachable period: a handful of recipes captures
+nearly all of what the whole set gains. One USYN recipe maps the design as
+elaborated, with no restructuring, the only one that keeps a wide AND of
+independent inputs as written. The ABC recipes map with
+`pass.abc.mfs=false`, disabling area work that costs much of the pass's run
+time on arithmetic for little slack. No recipe is a good default: each loses
+on a good share of the designs, and the timed ones cost area.

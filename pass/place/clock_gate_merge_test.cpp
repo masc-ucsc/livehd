@@ -188,9 +188,9 @@ TEST_F(ClockGateMerge, AnInfeasibleDomainLeavesItsSinksOnTheNetAndIsReportedNotF
   EXPECT_TRUE(run.buffers.empty());
 }
 TEST_F(ClockGateMerge, RetainedGatePinsTheSourceCannotDriveJoinTheTree) {
-  // Three latch clock gates fork at the clock port; each gate's clock pin is on the private net of one buf_1 at the die
-  // corner, so the three pins stay on that buffer (retained), 0.9 mm apart. buf_1 cannot drive that wire even without a
-  // tree (NVDLA partition_o: a synthesis BUFx2 and 'no legal clock repeater chain from source'). The pins join the tree.
+  // Three latch clock gates fork at the clock port; each gate's clock pin is on the private net of one small buffer at
+  // the die corner, so the three pins stay on that buffer (retained), 0.9 mm apart. That buffer cannot drive the wire even
+  // without a tree ('no legal clock repeater chain from source'). The pins join the tree.
   auto fp = pair();
   fp.die = {0, 0, 1000000, 1000000};
   fp.rows.clear();

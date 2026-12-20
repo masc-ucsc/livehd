@@ -1032,7 +1032,7 @@ uint64_t Region_cache::make_salt(uint64_t engine_salt, std::string_view library_
   if (memory_fold == Memory_fold::Sram) {
     h = combine64(h, 0x5372616dULL);  // 'Sram': a different realization of the same memories
   } else if (memory_fold == Memory_fold::SramFit) {
-    h = combine64(h, 0x53726146ULL);  // 'SraF': sram with the fakeram-shape fold rule
+    h = combine64(h, 0x53726146ULL);  // 'SraF': sram with the SRAM-macro-shape fold rule
   }
   if (memory_fold == Memory_fold::Auto || generates_sram(memory_fold)) {
     // Only `auto` reads the threshold, and only `auto` adds an item: the

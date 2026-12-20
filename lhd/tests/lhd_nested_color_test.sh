@@ -62,6 +62,24 @@ PY
 diff -r -x '*.map' -x manifest.json "$W/v1" "$W/v2" >/dev/null || fail "warm rerun changed the nested netlist"
 echo "PASS: warm rerun reuses both regions and nests them identically"
 
+# Only an explicit debug run can replace the two colors with one.
+for debug in false true; do
+  "$LHD" synth "$W/nested.prp" --top nested --workdir "$W/debug_$debug" --set synth.mapper=abc --set synth.liberty="$LIB" \
+    --set synth.timing=false --set synth.flatten_debug_only="$debug" -q --result-json "$W/debug_$debug.json" || fail "debug=$debug"
+done
+python3 - "$W" <<'PY' || fail "unexpected mapping region count"
+import json, sys
+from pathlib import Path
+for flag, expected in [('false', 2), ('true', 1)]:
+    result = json.loads((Path(sys.argv[1]) / f'debug_{flag}.json').read_text())
+    assert result['incremental']['abc']['regions'] == expected, (flag, result['incremental'])
+PY
+
+if "$LHD" synth "$W/nested.prp" --top nested --set synth.flatten=true --set synth.liberty="$LIB" --workdir "$W/old" >"$W/old.log" 2>&1; then
+  fail "retired flatten option still accepted"
+fi
+grep -q 'synth.flatten_debug_only' "$W/old.log" || fail "missing option migration hint: $(cat "$W/old.log")"
+
 # The color index (<workdir>/synth/color_index.json): every color with its parent
 # and source files; a rerun reports how many colors depend only on unchanged sources.
 python3 - "$W/w/synth/color_index.json" <<'PY' || fail "color index: $(cat "$W/w/synth/color_index.json")"

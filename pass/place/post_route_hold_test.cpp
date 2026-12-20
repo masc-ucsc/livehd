@@ -230,7 +230,7 @@ TEST(PostRouteHold, CellCapSkipsAChainThatDoesNotFit) {
   EXPECT_EQ(fixes.front().sinks, (std::vector<std::string>{"d:D"}));
 }
 TEST(PostRouteHold, DeficitBeyondTheLongestChainIsUnfixable) {
-  // Sky130 buf_1 (80.52 ps) x 16: 1,288 ps; NVDLA a at -2,514 ps is beyond it, ASAP7 sha3 (14.83 ps x 16) at -170 ps is not.
+  // A chain of 16 slow buffers (80.52 ps each) covers 1,288 ps: -2,514 ps is beyond it; 16 fast ones (14.83 ps) cover -170 ps.
   EXPECT_TRUE(hold_deficit_unfixable(-2514.4, 10, 16, 80.52));
   EXPECT_FALSE(hold_deficit_unfixable(-170.7, 10, 16, 14.83));
   EXPECT_TRUE(hold_deficit_unfixable(-708.2, 10, 16, 14.83));
@@ -239,9 +239,9 @@ TEST(PostRouteHold, DeficitBeyondTheLongestChainIsUnfixable) {
 
 TEST(PostRouteHold, RoundStallsOnlyWhenBothGainsAreSmall) {
   EXPECT_FALSE(hold_round_stalled(-688.45, -688.45, 1473, 1473, 0, 0));     // off
-  EXPECT_TRUE(hold_round_stalled(-688.45, -688.45, 1473, 1473, 5, 0.05));   // ASAP7 liteeth round 2
-  EXPECT_FALSE(hold_round_stalled(-71.19, -69.54, 489, 77, 5, 0.05));       // ASAP7 NVDLA a round 2: endpoints cut
-  EXPECT_FALSE(hold_round_stalled(-163.25, -122.36, 1602, 1600, 5, 0.05));  // ASAP7 sha3 round 1: WNS gain
+  EXPECT_TRUE(hold_round_stalled(-688.45, -688.45, 1473, 1473, 5, 0.05));   // no WNS or endpoint gain
+  EXPECT_FALSE(hold_round_stalled(-71.19, -69.54, 489, 77, 5, 0.05));       // endpoints cut
+  EXPECT_FALSE(hold_round_stalled(-163.25, -122.36, 1602, 1600, 5, 0.05));  // WNS gain
 }
 }  // namespace
 }  // namespace livehd::placement

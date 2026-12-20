@@ -199,7 +199,7 @@ TEST(SweepFlatten, KeepsAClockGateLeafAsAnInstance) {
   child_io->add_output("Q", 3);
   child_io->set_bits("Q", 1);
   auto child = child_io->create_graph();
-  // qd <= E @(CP); Q = CP & qd  (the NVDLA CKLNQD12 shape)
+  // qd <= E @(CP); Q = CP & qd  (a flop-based clock gate cell shape)
   auto flop = gu::create_typed_node(*child, Ntype_op::Flop);
   auto qd = flop.create_driver_pin(0);
   gu::set_ubits(qd, 1);
@@ -419,6 +419,24 @@ TEST(SweepState, TwoRegistersThatOnlyKeepEachOtherAtZeroAreProvenByInduction) {
   const auto stats = livehd::sweep::sweep_state(*graph);
   EXPECT_EQ(stats.const_bits, 2u);
   EXPECT_EQ(count_op(*graph, Ntype_op::Flop), 0u);
+}
+
+TEST(SweepState, DroppedHypothesisReachesBothDataAndEnableThroughSharedLogic) {
+  auto graph = make_graph("lgdb_sweep_shared", "shared", 1);
+  auto gate = gu::create_typed_node(*graph, Ntype_op::And);
+  auto out = gate.create_driver_pin(0);
+  gu::set_ubits(out, 1);
+  // Visit both consumers before the source. While the source is assumed
+  // zero, one consumer loads zero and the other holds its reset value.
+  auto data = make_flop(*graph, 1, 0, out);
+  auto enabled = make_flop(*graph, 1, 0, constant(*graph, 1), out);
+  auto source = make_flop(*graph, 1, 0, graph->get_input_pin("d"));
+  gu::setup_sink_by_name(gate, "as").connect_driver(source.get_driver_pin(0));
+  gu::setup_sink_by_name(gate, "as").connect_driver(graph->get_input_pin("en"));
+  data.get_driver_pin(0).connect_sink(graph->get_output_pin("q"));
+  enabled.get_driver_pin(0).connect_sink(graph->get_output_pin("r"));
+  EXPECT_FALSE(livehd::sweep::sweep_state(*graph).changed());
+  EXPECT_EQ(count_op(*graph, Ntype_op::Flop), 3u);
 }
 
 TEST(SweepState, RegisterThatLoadsAnInputIsLeftAlone) {

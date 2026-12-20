@@ -13,10 +13,7 @@
 #include "match_library.hpp"
 #include "physical_record.hpp"
 #include "region_backend.hpp"
-
-namespace livehd::synth {
-struct Backsynth_seeds;
-}
+#include "tmap.hpp"
 
 namespace livehd::tmap {
 
@@ -24,6 +21,7 @@ struct Backend_options : synth::Driver_options {
   uint32_t max_fanout = 16;  // 0: no buffer trees
   bool prove_seed = false;
   std::string backsynth_seed = "off";
+  std::string backsynth_topology{synth::kDefaultBsynTopology};
   bool backsynth_prefix = true;  // Tmap_options::seed_prefix
   std::shared_ptr<synth::Backsynth_seeds> backsynth_seeds;
   uint32_t cut_limit = 12;
@@ -64,6 +62,8 @@ public:
   [[nodiscard]] static std::string recipe(const Backend_options& options);
 
 private:
+  Map_result map_subject(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject,
+                         std::span<const uint32_t> late, std::string& structure);
   // Cell_library caches graph declarations on first use. Keep those with the backend that owns the output.
   synth::Cell_library cells_;
   Backend_options base_;

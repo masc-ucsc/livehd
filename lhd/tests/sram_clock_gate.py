@@ -30,12 +30,14 @@ set_output_delay 1 -clock clk [get_ports y]
 """
 
 
-def synth(tag, *settings, gated=0, lib=library, sdc=constraints, bank="bank", lef=None):
+def synth(tag, *settings, gated=0, lib=library, sdc=constraints, bank="bank", lef=None, scratch=False):
     work = root / tag
     output, report = root / (tag + ".v"), root / (tag + ".json")
-    cmd = ["lhd/lhd", "synth", str(source), "--top", "top", "--workdir", work, "--emit", f"verilog:{output}",
+    cmd = ["lhd/lhd", "synth", str(source), "--top", "top", "--emit", f"verilog:{output}",
            "--result-json", report, "--set", f"synth.liberty={lib}", "--set", "synth.memory=sram",
            "--set", "synth.memory.max_bits=256", "--set", "synth.route=false"]
+    if not scratch:
+        cmd.extend(["--workdir", work])
     if lef:
         cmd.extend(["--set", "synth.place=true", "--set", f"synth.lef=inou/lefdef/tests/data/sky130hd.tlef,{lef}",
                     "--set", "synth.rcx_rules=", "--set", "synth.place.timing_driven=false", "--set", "synth.place.iterations=80",
@@ -75,6 +77,10 @@ good, _, memory, icg = synth("bank", gated=1)
 assert ".wr_enable_0(we)" in memory and ".GATE(we)" in icg
 assert worst(good)["slack_ps"] == worst(control)["slack_ps"] > 0
 assert good["sram_clock"]["added_area"] == 8
+# Scratch runs export Verilog and time the gated graph directly in memory.
+scratch, _, _, _ = synth("scratch", gated=1, scratch=True)
+assert scratch["sram_clock"] == good["sram_clock"]
+assert worst(scratch)["slack_ps"] == worst(good)["slack_ps"]
 # Reuse the same workdir with a different critical path, then restore the original constraint.
 critical_read = constraints.replace("80 -clock clk [get_ports slow]", "1 -clock clk [get_ports slow]").replace(
     "1 -clock clk [get_ports y]", "80 -clock clk [get_ports y]")

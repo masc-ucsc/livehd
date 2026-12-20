@@ -20,6 +20,72 @@ the same for every mapper. Constant and unread bits do not cross a region
 (`synth.boundary_bits`), and the cone rounds below work across region
 boundaries once the mapped timing is known.
 
+## Direct seed options
+
+`lhd pass usyn` with `pass.usyn.tmap=native` accepts these options via
+`--set` or a `[pass.backsynth]` table in TOML.
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `pass.backsynth.seed` | `off` | Select a direct seed, for example `balanced`. |
+| `pass.backsynth.topology` | `best` | Choose `xag`, `aig`, `best` or `mixed` for a direct seed. |
+| `pass.backsynth.area` | `false` | Allow native peephole cleanup on area covers. |
+| `pass.backsynth.prefix` | `true` | Build a shared prefix network for eligible chains. |
+| `pass.backsynth.prove` | `false` | Prove each seed against its original mapped logic. |
+
+In the fused `lhd synth` flow, `synth.backsynth.seed` and
+`synth.backsynth.prove` control seed selection and proof. The default
+BSYN flow selects a balanced seed.
+
+## Comparing XAG and AIG covers
+
+BSYN defaults to `pass.backsynth.topology=best` and tries both
+topologies in each region. This option belongs to the shared native
+mapping entry point. Use `--set pass.backsynth.topology=xag` to
+keep the original seed or `aig` to measure the alternative alone.
+
+The AIG starts from the optimized seed. Each XOR becomes two products
+and their OR, represented by ANDs and complemented edges. The native
+optimizer sweeps equivalent functions, balances logic and mux chains,
+rewrites four-input cuts and tries resubstitution with up to two new
+ANDs. A final balance exposes the result to cut enumeration. Rewrites
+and resubstitution cannot introduce XOR nodes in this branch. Both
+covers still have access to the full cell library, including XOR gates.
+
+In `best` mode the mapper skips identical subjects. It prices both
+distinct covers using the same region boundary. A cover that meets
+the region budget wins over a miss. When both pass, smaller area wins.
+When both miss, the local score is area × delay², minimized. With no
+positive budget the same score applies to positive delays. This first
+comparison precedes whole-design timing and uses a fixed exponent of
+two. The later backward search has its own `synth.backsynth.delay_exponent`.
+The winning graph, literal bindings and mapped cells stay together.
+A different region can choose the other topology.
+
+With `pass.backsynth.topology=mixed`, BSYN picks cones before a
+single technology mapping. It skips AIG expansion when a native XOR
+library is available and expansion would add over 50% to the logic node
+count. The AIG optimizer limits resubstitution to one inserted AND here.
+For each output and register D, it estimates area flow and arrival,
+counting an XOR as two ANDs. It scores area × arrival² with an arrival
+floor at the larger of the region target in inverter delays and 85% of
+the original worst arrival. This gives slack paths an area objective.
+It combines the chosen cones in a shared graph and recomputes the cost
+across all roots, charging each retained gate once. The original XAG,
+optimized AIG and combined graph compete on this estimate. XAG wins
+ties. Use `-d backseed-mixed` to see how many roots use AIG when the
+selected graph changes. These are estimates before gate sizing or
+placed wire delay. The later backward search still operates as usual.
+
+Use `-d backseed-aig,backseed-topology` on a cold run to see optimization
+counts and paired mapping decisions. The parity count includes XOR and
+XNOR. Both parity and NOR counts use the matched cell truth tables for
+two through six inputs. To isolate the first cover from subsequent
+architecture trials and backward search, add
+`--set synth.covers=false --set synth.backsynth.replay=off --set synth.backsynth.search=off`.
+The emitted design still goes through normal electrical handling and
+sizing. The per-region diagnostics describe the earlier mapping.
+
 ## Choosing an architecture
 
 With automatic seed selection, the synthesis-only cover search can also
@@ -74,7 +140,7 @@ still apply when generating the individual operations.
   mapped. The topology is the adder
   architecture: Brent-Kung for automatic and `brent`, Kogge-Stone for
   `prefix`, Sklansky for `sklansky`, and the chain as written for the
-  ripple kinds. `pass.usyn.backsynth_prefix=false` keeps every chain as
+  ripple kinds. `pass.backsynth.prefix=false` keeps every chain as
   written. The other shared nodes stay boundaries: a direct seed copies no
   gate. See [Copies](#copies). An XAG value, a subject literal and a particular
   physical producer are distinct. The reverse translation includes expanded
@@ -228,8 +294,8 @@ Whole-cover ranking reuses measured setup slack and area including
 virtual trees. For a single clock, delay is the period minus worst
 setup slack. The exponent ranks covers that miss timing. Two covers that
 both close timing compare by area for every finite exponent, because
-slack past the constraint buys nothing: at a 10 ns target this is 6.6%
-less area (geomean of the 202 tracker designs) than weighting their delay.
+slack past the constraint buys nothing, and weighting their delay would
+only spend area.
 In `auto` mode, delay weighting applies only with an active timing
 window and delays within the critical band of the faster alternative.
 Otherwise failing covers compete on timing. A cheaper alternative may
@@ -260,15 +326,12 @@ sits at the same small hold deficit, and a later stage pads all of them.
 An edit may therefore bring an endpoint down to the worst hold slack the
 reference already has, extended by the same band percentage. It may not
 dig a deeper violation, and a reference with no hold violation accepts
-none. Strict mode keeps each endpoint at its own hold slack. On the 202
-tracker designs at the 1 ps target this lifted the OpenSTA frequency
-geomean by 0.5% (15 designs faster, 4 slower, up to 24%) with the worst
-hold slack of every design unchanged.
+none. Strict mode keeps each endpoint at its own hold slack.
 
 The existing spacing allowance remains independent. Coverage,
 fanout and explicit area checks still apply. The comparison uses the
 original design and the current winner. It grants no credit for presumed
-RC improvement. See the [ASAP7 comparison](critical_band_asap7.md) for
+RC improvement. See the [comparison](critical_band_asap7.md) for
 the earlier fixed-width study and the percentage reruns.
 
 ## Copies
@@ -479,9 +542,8 @@ See the [BOOM measurements](virtual_buffers_asap7.md) and the
 For unplaced backward search, the first mapped and sized design sets the
 reference area for the whole run. That area includes the estimated virtual
 buffers and excludes macros. If its WNS is negative, `synth.covers` evaluates
-alternative mappings with the same BSYN timer at any design size. This
-includes flattening when the hierarchy is open and multiple regions exist.
-The call budget bounds BSYN timing evaluations only. Set `synth.covers=false` to
+alternative mappings with the same BSYN timer at any design size. No
+alternative flattens the design. The call budget bounds BSYN timing evaluations only. Set `synth.covers=false` to
 skip these alternatives while retaining local backward edits. A cover 20% larger than the
 reference pays 1.20× wire capacitance and 1.296× wire delay at the default
 quadratic share. If it wins, the next edit and replay still use the original
@@ -688,23 +750,12 @@ comparison use `--set synth.covers=false`. No alternative copies shared
 logic: fixed-priority chains get a prefix network, and the window search
 makes the other copies one at a time.
 
-Measured 2026-12-14 before the direct prefix trial on 125 ASAP7 tracker designs at a 400 ps target, with
-`seed=balanced` and the default budget, against the same build without the
-feature: tied transactions, frequency x1.073 and area x1.05 (39 designs
-more than 2% faster, 2 slower). Seed alternatives, frequency x1.006 and area
-x0.999 over all designs, from the designs that miss the target (two of them
-19% and 23% faster). Pin-pair cells, frequency x1.003 and area x0.969.
+Tied transactions trade a little area for frequency; seed alternatives help
+the designs that miss the target; pin-pair cells mostly save area.
 
-Measured 2026-12-14 on 185 ASAP7 tracker designs at the same target and
-budget, against the same build with `pass.usyn.backsynth_prefix=false`:
-shared-chain prefix networks, frequency x1.019 and area x0.997 (17 designs
-more than 1% faster, 1 slower and still meeting the target). FIFOs x1.059,
-arbiters and priority encoders x1.115 with 4% less area, sums and products
-unchanged. A minimum of three or four stages instead of eight is slower
-over the corpus (x0.996, x0.997), and six gains 0.2% with one design 8%
-slower. Without the two-thirds rule the corpus is the same within 0.1%,
-and picorv32 (three chains, a quarter to a third shallower) is 0.7%
-slower.
+`pass.backsynth.prefix` (on by default) builds the shared-chain prefix
+networks; it helps fixed-priority logic such as FIFOs, arbiters and priority
+encoders and leaves sums and products unchanged.
 
 ## Timing-driven multiplier selection
 
@@ -712,14 +763,13 @@ A direct seed lowers every unpinned product with Dadda. TDM compresses the
 earliest signals of a column first, so on equal arrivals the last compressor of
 each column waits for the latest carry of the one before it: the matrix is
 shallow at each bit and ripples from bit to bit. On the BOOM `PipelinedMulUnit`
-in ASAP7 (2026-12-16) Dadda met timing by 47 ps where TDM missed by more
-than 1 ns, and by 102 ps after the CSA retry, at 7% less area.
+Dadda met timing where TDM missed it, also after the CSA retry, with less area.
 
 The `native` and `usyn` seeds start from TDM and try Dadda as a cover
 (`dadda`, `dadda_prefix`, `dadda_sklansky`) when the primary mapping misses
 timing. Each is a whole-design trial. The adder choice in a combined trial
 applies across unpinned operators. BSYN still prices wire growth and
-checks endpoint floors. See the [ASAP7 datapath comparison](datapath_asap7.md).
+checks endpoint floors. See the [datapath comparison](datapath_asap7.md).
 
 Dadda reduces the partial-product matrix in parallel stages. It uses the
 same signed encoding and squaring shortcut as TDM. When an unsigned
@@ -1041,7 +1091,5 @@ netlist at its own nominal spacing. Its WNS can differ from the BSYN score,
 which includes growth relative to the first cover. Use the same STA settings
 on all emitted netlists for comparisons across mappers.
 
-Run `bazel test -c opt --config=all //synth/bsyn:all`. The
-[implementation plan](../../todo/livehd/2b-backsynth.html) tracks validation
-and remaining experiments. See [measurements and limitations](RESULTS.md)
-and the [three-core ASAP7 evaluation](lhdsuite_asap7.md).
+Run `bazel test -c opt --config=all //synth/bsyn:all`. See [measurements and limitations](RESULTS.md)
+and the [three-core evaluation](lhdsuite_asap7.md).

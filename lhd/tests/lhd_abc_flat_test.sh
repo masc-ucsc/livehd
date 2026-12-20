@@ -64,13 +64,13 @@ run pass color flat --top "$TOP" lg:"$D/lg" --workdir "$D/w2"
 
 # Ware preservation is disabled above to request a truly single-module netlist.
 # pass.abc: flatten=auto must fire on the flat coloring -> one netlist module.
-run pass "$MAPPER" --top "$TOP" lg:"$D/lg" --emit-dir lg:"$D/net" --set synth.liberty="$LIB" --set synth.flatten=true --workdir "$D/w3"
+run pass "$MAPPER" --top "$TOP" lg:"$D/lg" --emit-dir lg:"$D/net" --set synth.liberty="$LIB" --set synth.flatten_debug_only=true --workdir "$D/w3"
 NET_DEFS=$(live_defs "$D/net")
 [ "$NET_DEFS" = "$TOP" ] || fail "flat abc netlist must hold exactly '$TOP', got: $(echo $NET_DEFS)"
 echo "PASS: pass.abc + flat coloring emits a single flat netlist module"
 
 # pass.partition twin: same flatten, original logic.
-run pass partition --set synth.flatten=true --top "$TOP" lg:"$D/lg" --emit-dir lg:"$D/re" --workdir "$D/w4"
+run pass partition --set synth.flatten_debug_only=true --top "$TOP" lg:"$D/lg" --emit-dir lg:"$D/re" --workdir "$D/w4"
 RE_DEFS=$(live_defs "$D/re")
 [ "$RE_DEFS" = "$TOP" ] || fail "flat partition twin must hold exactly '$TOP', got: $(echo $RE_DEFS)"
 echo "PASS: pass.partition + flat coloring emits a single flat twin module"
@@ -117,8 +117,8 @@ D2="$W/flatnames"
 mkdir -p "$D2"
 run compile "$FIX2" --top "$TOP2" --emit-dir lg:"$D2/lg" --workdir "$D2/w1"
 run pass color flat --top "$TOP2" lg:"$D2/lg" --workdir "$D2/w2"
-run pass "$MAPPER" --top "$TOP2" lg:"$D2/lg" --emit-dir lg:"$D2/net" --set synth.liberty="$LIB" --set synth.flatten=true --workdir "$D2/w3"
-run pass partition --set synth.flatten=true --top "$TOP2" lg:"$D2/lg" --emit-dir lg:"$D2/re" --workdir "$D2/w4"
+run pass "$MAPPER" --top "$TOP2" lg:"$D2/lg" --emit-dir lg:"$D2/net" --set synth.liberty="$LIB" --set synth.flatten_debug_only=true --workdir "$D2/w3"
+run pass partition --set synth.flatten_debug_only=true --top "$TOP2" lg:"$D2/lg" --emit-dir lg:"$D2/re" --workdir "$D2/w4"
 run compile lg:"$D2/net" --top "$TOP2" --emit-dir verilog:"$D2/netv" --workdir "$D2/w5"
 run compile lg:"$D2/re" --top "$TOP2" --emit-dir verilog:"$D2/rev" --workdir "$D2/w6"
 # `a`/`b` are the INSTANCE names (the LHS variable of each `holder(...)` call),
@@ -179,8 +179,8 @@ D3="$W/flatconst"
 mkdir -p "$D3"
 run compile "$FIX3" --top "$TOP3" --emit-dir lg:"$D3/lg" --workdir "$D3/w1"
 run pass color flat --top "$TOP3" lg:"$D3/lg" --workdir "$D3/w2"
-run pass "$MAPPER" --top "$TOP3" lg:"$D3/lg" --emit-dir lg:"$D3/net" --set synth.liberty="$LIB" --set synth.flatten=true --workdir "$D3/w3"
-run pass partition --set synth.flatten=true --top "$TOP3" lg:"$D3/lg" --emit-dir lg:"$D3/re" --workdir "$D3/w4"
+run pass "$MAPPER" --top "$TOP3" lg:"$D3/lg" --emit-dir lg:"$D3/net" --set synth.liberty="$LIB" --set synth.flatten_debug_only=true --workdir "$D3/w3"
+run pass partition --set synth.flatten_debug_only=true --top "$TOP3" lg:"$D3/lg" --emit-dir lg:"$D3/re" --workdir "$D3/w4"
 run compile lg:"$D3/net" --top "$TOP3" --emit-dir verilog:"$D3/netv" --workdir "$D3/w5"
 run compile lg:"$D3/re" --top "$TOP3" --emit-dir verilog:"$D3/rev" --workdir "$D3/w6"
 cat "$D3/netv/"*.v "$D/modelsv/"*.v > "$D3/impl.v"
@@ -190,6 +190,6 @@ run lec --set formal.effort=proof --impl verilog:"$D3/impl.v" --ref verilog:"$D3
 echo "PASS: a constant instance-port actual survives the whole-design flatten (LEC-proven)"
 
 # No escape hatch: a color is always one flat graph, so `color flat` maps as one
-# region whatever synth.flatten says (true only forces it without such a coloring).
+# region whatever synth.flatten_debug_only says (true only forces it without such a coloring).
 
 echo "PASS: whole-design flatten (color flat -> single netlist module, LEC-proven)"

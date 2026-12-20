@@ -641,8 +641,8 @@ All options below use the `pass.usyn.` prefix.
 | `static_and`, `static_xor`, `static_not` | 2, 4, 1; positive provisional costs |
 | `p1`, `multi_rep` | false in the incumbent; the optional mapped trial enables both. P1 cleanup before endpoint selection is capped at 1M work and 1/16 of remaining search credits; multi-representation SOP/DSD/BDD choices preserve the incumbent |
 | `tmap_trials` | 1; runs only the requested profile; 2 adds the bounded mapped incumbent/choices comparison |
-| `tmap_pre` | `&dch -f -C 500`; `;`-separated ABC GIA commands on the logic handed to the mapper, just before `&nf` (empty maps it as is). Two sequences have names: `timing` is pass.abc's depth-first restructuring (SOP balancing between two rounds of LUT mapping with choices, without its `&mfs`, which took 145 of 171 s on the lhdsuite fma for the same slack) and `depth` is the SOP balancing alone followed by the default choices. With an unreachable period over the 184 lhdsuite designs at ASAP7, `timing` alone is 5.7% faster for 7.4% more area and `depth` 2.9% for 3.8%, each losing on a good share of the designs (XOR trees double in area), so neither is the default: `synth.covers` tries them, paired with the other recipes, when the design misses its SDC |
-| `tmap_cells` | `unit`; the delay of a cell in the mapper's cover. `unit` counts every cell as one level: the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB of the Liberty): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite at ASAP7 with an unreachable period: +8% frequency, +21% area). `synth.covers` tries its recipes with `timed` |
+| `tmap_pre` | `&dch -f -C 500`; `;`-separated ABC GIA commands on the logic handed to the mapper, just before `&nf` (empty maps it as is). Two sequences have names: `timing` is pass.abc's depth-first restructuring (SOP balancing between two rounds of LUT mapping with choices, without its `&mfs`, which took most of the pass time on the lhdsuite fma for the same slack) and `depth` is the SOP balancing alone followed by the default choices. With an unreachable period over the lhdsuite designs, `timing` alone is somewhat faster for a comparable share more area and `depth` about half of both, each losing on a good share of the designs (XOR trees double in area), so neither is the default: `synth.covers` tries them, paired with the other recipes, when the design misses its SDC |
+| `tmap_cells` | `unit`; the delay of a cell in the mapper's cover. `unit` counts every cell as one level: the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB of the Liberty): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite with an unreachable period: a little faster, noticeably larger). `synth.covers` tries its recipes with `timed` |
 | `tmap_sharing_fanout` | 16; shared scalar-cone mapping boundary, 0 disables, otherwise threshold 2..4096; suppressed by explicit whole-module flattening; no DOMINO boundaries are pinned |
 | `tmap_cut_limit` | Native priority cuts kept per node (1–64, default 12). Independent of input count and fanout. See [guarded cut trials](../tmap/README.md#guarded-cut-trials). |
 | `sop_tree` | false; explicit symbolic decoded-SOP/mux alternative, implying final CMOS cleanup. May increase native cost; judge mapped evidence |
@@ -655,7 +655,7 @@ All options below use the `pass.usyn.` prefix.
 | `residual`, `feedback` | true, true; one residual round and affected-endpoint feedback |
 | `residual_inputs`, `residual_divisors`, `residual_inserted` | 8, 32, 2; residual search bounds |
 | `residual_depth_slack` | 0; no residual depth growth |
-| `synth.flatten` | false; whole-design flatten, shared with pass.abc and pass.partition |
+| `synth.flatten_debug_only` | false; whole-design flatten, shared with pass.abc and pass.partition |
 | `delay` | 0; optional tmap timing budget in ps, passed to the provider whenever set. Untimed mapped reports give `logic_depth` levels and `"delay": null`, never a level count as ps |
 | `fanout_trees` | `lhd synth` defaults to `post`. Synthesis buffers internal nets after mapping and gives deeper paths the shallow branches. Design inputs stay direct. `mapper` selects the technology mapper’s buffering and is the standalone pass default. |
 | `max_fanout`, `area_relax`, `reg_margin` | 16, 100, auto; physical-only tmap knobs with pass.abc's meanings: `buffer -N` cap plus sizing to the budget, mapping-only `&nf -R` slack-to-area re-map, register overhead off the budget |
@@ -759,27 +759,17 @@ With the option off the output is unchanged (picorv32 netlists byte-identical to
 the pre-change binary). Reports add `cmos_cleanup.sat_sweep` (candidates, calls,
 merged, refuted, undecided, work) per region when the option is on.
 
-Why it is on (2026-12-10, `synth.mapper=usyn`, `pass.usyn.tmap=native`, full sky130hd, utilization 0.30,
-`io_resynth=0`, fresh workdir per gp_seed; change against off on the same seed):
+Why it is on (2026-12-10, `synth.mapper=usyn`, `pass.usyn.tmap=native`, utilization 0.30, `io_resynth=0`, fresh
+workdir per gp_seed; change against off on the same seed): placed WNS improved on nearly every seed of picorv32,
+ibex_suite_top and sha3, placed TNS improved (sha3's about halved), area dropped a few percent (sha3 the most) and wall
+time was neutral to better on the larger designs. Routed, ibex_suite_top improved on every seed; picorv32's routed WNS
+was slightly worse on most seeds while its TNS improved on most.
 
-| design | flow | seeds | WNS | TNS | area | wall |
-|---|---|---|---|---|---|---|
-| picorv32 5 ns | placed | 8 | +0.35..+1.09 ns, 8 of 8 better | +96..+179 ns | -1.4..-3.1% | +3% |
-| picorv32 5 ns | routed | 8 | -0.89..+0.15 ns, mean -0.24, 6 of 8 worse | 6 of 8 better (mean +21 ns) | -2.0% | +6% |
-| ibex_suite_top 5 ns | placed | 4 | -0.13..+0.59 ns, 3 of 4 better | +174..+703 ns | -4.5..-5.9% | +7% |
-| ibex_suite_top 5 ns | routed | 4 | +0.25..+0.93 ns, 4 of 4 better | 3 of 4 better (mean +617 ns) | -2.6% | -20% |
-| sha3 7 ns | placed | 4 | +0.77..+1.17 ns, 4 of 4 better | about halved | -14% | -38% |
-
-Synthesis alone, measured 2026-12-10, `lhd synth` synthesis only, `tmap=native`, full sky130hd
-`tt_025C_1v80`, `synth.timing.targets=true`, fresh workdirs, same binary off/on:
-
-| design | gates off -> on | mapped area | STA area | STA WNS / TNS (ns) | sweep time / pass.usyn |
-|---|---|---|---|---|---|
-| picorv32 (5 ns) | 10242 -> 9812 (-4.2%) | -3.6% (75967 -> 73239; ABC `&dch` 73589) | -2.5% | +0.50 -> +0.52 / 0 | 0.11 s / ~9 s |
-| ibex_suite_top (5 ns), 4 sweep variants | 18278 -> 15242..17835 (-2.4..-16.6%) | -1.9..-11.9% | -0.7..-8.4% | -3.87 -> -3.83..-3.96 / -4257 -> -3716..-4124 | 4.6..9.0 s / ~135 s |
-| ibex_compressed_decoder | 1235 -> 1117 (-9.6%) | -8.3% | | | |
-| fp_add64_post_comb | 2087 -> 1985 (-4.9%) | -5.3% | | | |
-| ibex_multdiv_fast / fp_normalize | -1.6% / -0.7% | -1.3% / -0.8% | | | |
+Synthesis alone (`lhd synth` synthesis only, `tmap=native`, `synth.timing.targets=true`, fresh workdirs, same
+binary off/on): gate count, mapped area and STA area dropped on every design tried (picorv32, ibex_suite_top in four
+sweep variants, ibex_compressed_decoder, fp_add64_post_comb, ibex_multdiv_fast, fp_normalize), from marginal on the
+last two to large on ibex_compressed_decoder and some ibex_suite_top variants; picorv32's mapped area ended slightly
+below ABC's `&dch`; STA WNS/TNS stayed within noise, and the sweep took a small fraction of pass.usyn's time.
 
 The picorv32 result is identical for every seed and word cap tried (the sweep
 completes). On ibex the large region sweeps stop at the word cap, and the mapped

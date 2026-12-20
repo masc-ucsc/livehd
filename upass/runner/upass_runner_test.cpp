@@ -46,6 +46,29 @@ std::shared_ptr<upass::Lnast_manager> make_lm() {
 
 }  // namespace
 
+TEST(UpassRunnerResolve, QualifiedSuffixBecomesAmbiguousOnGrowth) {
+  uPass_function_registry registry;
+  std::vector<std::shared_ptr<Lnast>> units;
+  const auto add = [&](const char* name) {
+    auto unit = std::make_shared<Lnast>(name);
+    unit->set_pre_elaborated(true);
+    units.push_back(unit);
+    registry.ensure(units);
+    return unit;
+  };
+  EXPECT_EQ(registry.lookup_callee("f"), nullptr);
+  auto first = add("a.inner.f");
+  add("a.inner.f");
+  EXPECT_EQ(registry.lookup_callee("`f`"), first);
+  EXPECT_EQ(registry.lookup_callee("inner.f"), first);
+  auto second = add("b.inner.f");
+  EXPECT_EQ(registry.lookup_callee("f"), nullptr);
+  EXPECT_EQ(registry.lookup_callee("inner.f"), nullptr);
+  EXPECT_EQ(registry.lookup_callee("f", "a.inner.caller"), first);
+  EXPECT_EQ(registry.lookup_callee("inner.f", "b"), second);
+  EXPECT_EQ(registry.lookup_callee("a.inner.f"), first);
+}
+
 TEST(UpassRunnerResolve, DetectCycle) {
   auto lm = make_lm();
   Exposed_runner runner(lm, {});

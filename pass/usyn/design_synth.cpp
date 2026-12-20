@@ -409,8 +409,8 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       // carries for wider sums and the final multiplier addition.
       // Brent-Kung, not Kogge-Stone: measured on picorv32 / dino / matched_filter
       // (coarse partition) it is smaller AND at least as fast as the full prefix
-      // tree here (picorv32 6840 vs 7727 cells, 1050 vs 1092 ps; dino 19345 vs
-      // 19878, 1594 vs 1671 ps), because the mapper cannot recover the area of
+      // tree here (fewer cells and a shorter worst path on both picorv32 and
+      // dino), because the mapper cannot recover the area of
       // the redundant prefix cells.
       synth::automatic_carries(blast_options, options.prefix_sum_min_width);
     }

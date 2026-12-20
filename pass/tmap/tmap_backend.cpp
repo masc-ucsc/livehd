@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <format>
 #include <limits>
+#include <tuple>
 
 #include "diag.hpp"
 #include "region_blast.hpp"
@@ -131,90 +132,9 @@ uint64_t Tmap_backend::projected_memory(uint64_t aig_nodes) const {
   return (uint64_t{32} << 20U) + aig_nodes * 1024;
 }
 
-std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const synth::Region_rewrite& rewrite,
-                                                     synth::Region_qor& q) {
-  using Rewrite = synth::Region_rewrite::Map;
-  if (rewrite.map == Rewrite::refused || !library_) {
-    return std::nullopt;  // the hook recorded the refusal; publish nothing
-  }
-  const auto& region = blast.lnet;
-  const auto& net = rewrite.map == Rewrite::region ? region : rewrite.logic;
-  if (net.inputs().size() != region.inputs().size() || net.latches().size() != region.latches().size() || net.outputs().size() != region.outputs().size()) {
-    livehd::diag::err("pass.tmap", "invalid-rewrite", "internal")
-        .msg("the region hook's logic for region '{}' does not match the region boundary", ctx.rb.module_name)
-        .fatal();
-    return std::nullopt;
-  }
-  const auto admitted = [&](std::string_view stage) { return !ctx.admission || ctx.admission(stage); };
-  const auto trace = [&](std::string_view stage) {
-    if (ctx.trace_stage) {
-      ctx.trace_stage(stage);
-    }
-  };
-  if (!admitted("native-subject")) {
-    return std::nullopt;
-  }
-  // Only private objects from here to resume_graph(): the driver may release the shared graph lock.
-  if (ctx.pause_graph) {
-    ctx.pause_graph();
-  }
-  const auto resume = [&] {
-    if (ctx.resume_graph) {
-      ctx.resume_graph();
-    }
-  };
-  std::unique_ptr<bsyn::Backseed> seed;
-  std::vector<uint32_t> late;  // per region input, inverter delays
-  Subject ordinary;
-  if (base_.backsynth_seed != "off") {
-    const std::string_view mode = ctx.options.clean_seed ? "clean" : std::string_view(base_.backsynth_seed);
-    std::string reason = "missing mapped state snapshot";
-    usyn::Budget work{usyn::unlimited_work};
-    work.admission = [&] { return admitted("backseed"); };
-    if (!blast.logical_state && blast.source_state) {
-      // A chain read at every stage takes the carry network of the region: Brent-Kung unless its adder is pinned.
-      using Adder = synth::arith::Adder_kind;
-      auto chains = usyn::Chain_prefix::ripple;
-      if (base_.backsynth_prefix) {
-        const auto& region_options = ctx.options;
-        chains = region_options.auto_adder || region_options.adder == Adder::brent ? usyn::Chain_prefix::brent
-                 : region_options.adder == Adder::prefix                           ? usyn::Chain_prefix::kogge
-                 : region_options.adder == Adder::sklansky                         ? usyn::Chain_prefix::sklansky
-                                                                                   : usyn::Chain_prefix::ripple;
-      }
-      if (!ctx.options.late_inputs.empty()) {
-        late.resize(net.inputs().size());
-        for (size_t i = 0; i < blast.all_pi_order.size(); ++i) {
-          const auto [kind, index] = blast.all_pi_order[i];
-          if (kind != synth::Pi_kind::region_input) {
-            continue;
-          }
-          const auto [p, bit] = blast.pi_order.at(index);
-          const auto& decl = ctx.rb.inputs.at(p);
-          const auto found = ctx.options.late_inputs.find(decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit));
-          if (found != ctx.options.late_inputs.end()) {
-            late.at(i) = found->second;
-          }
-        }
-      }
-      // The compact area cover can trade depth for shared reductions.
-      const bool factor = mode == "balanced" && base_.peephole && !base_.backsynth_prefix;
-      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains, late, factor, ctx.options.split_late);
-    }
-    if (!seed) {
-      resume();
-      livehd::diag::err("pass.tmap", "backseed", "unsupported").msg("region {}: {}", ctx.rb.module_name, reason).emit();
-      return std::nullopt;
-    }
-    livehd::diag::stat("pass.tmap", "backseed", "progress")
-        .msg("region {} seed {} nodes {} chains {} taps {} import {:.3f} ms balance {:.3f} ms cleanup {:.3f} ms", ctx.rb.module_name, mode,
-             seed->literals.size(), seed->chains, seed->chain_taps, seed->import_ms, seed->balance_ms, seed->cleanup_ms)
-        .emit();
-  } else {
-    ordinary = subject_from_lnet(net, library_->maps_xor());
-  }
-  const auto& subject = seed ? seed->subject : ordinary;
-  trace("translated");
+Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject,
+                                     std::span<const uint32_t> late, std::string& structure) {
+  const auto& net = blast.lnet;
   Map_options options;
   options.cut_limit = base_.cut_limit;
   options.flow_rounds = base_.flow_rounds;
@@ -230,7 +150,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   options.adaptive_cuts = base_.adaptive_cuts;
   options.wire_cost = base_.wire_cost;
   options.peephole = base_.peephole;
-  options.admit = [&] { return admitted("native-map"); };
+  options.admit = [&] { return !ctx.admission || ctx.admission("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.
   if (library_->timed()) {
     if (const auto* boundary = ctx.physical_boundary;
@@ -260,7 +180,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   // What a placement measured on this region (the workdir physical record). In the structure it measured, every root
   // drives the wire the placement gave it. In another structure of the region no literal names the same node: every
   // cell drives the mean wire of the region, so two structures of one region are compared under the same wire.
-  const auto structure = std::format("{:016x}", digest(subject));
+  structure = std::format("{:016x}", digest(subject));
   if (base_.physical && library_->timed()) {
     if (const auto measured = base_.physical->regions.find(ctx.rb.module_name); measured != base_.physical->regions.end()) {
       size_t timed_inputs = 0, timed_outputs = 0;
@@ -408,11 +328,180 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       }
     }
   }
-  if (!admitted("native-map")) {
-    resume();
+  if (!options.admit()) {
+    Map_result refused;
+    refused.refused = true;
+    return refused;
+  }
+  return tmap::map(subject, *library_, options);
+}
+
+std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const synth::Region_rewrite& rewrite,
+                                                     synth::Region_qor& q) {
+  using Rewrite = synth::Region_rewrite::Map;
+  if (rewrite.map == Rewrite::refused || !library_) {
+    return std::nullopt;  // the hook recorded the refusal; publish nothing
+  }
+  const auto& region = blast.lnet;
+  const auto& net = rewrite.map == Rewrite::region ? region : rewrite.logic;
+  if (net.inputs().size() != region.inputs().size() || net.latches().size() != region.latches().size() || net.outputs().size() != region.outputs().size()) {
+    livehd::diag::err("pass.tmap", "invalid-rewrite", "internal")
+        .msg("the region hook's logic for region '{}' does not match the region boundary", ctx.rb.module_name)
+        .fatal();
     return std::nullopt;
   }
-  auto result = tmap::map(subject, *library_, options);
+  const auto admitted = [&](std::string_view stage) { return !ctx.admission || ctx.admission(stage); };
+  const auto trace = [&](std::string_view stage) {
+    if (ctx.trace_stage) {
+      ctx.trace_stage(stage);
+    }
+  };
+  if (!admitted("native-subject")) {
+    return std::nullopt;
+  }
+  // Only private objects from here to resume_graph(): the driver may release the shared graph lock.
+  if (ctx.pause_graph) {
+    ctx.pause_graph();
+  }
+  const auto resume = [&] {
+    if (ctx.resume_graph) {
+      ctx.resume_graph();
+    }
+  };
+  std::unique_ptr<bsyn::Backseed> seed;
+  std::vector<uint32_t> late;  // per region input, inverter delays
+  Subject ordinary;
+  if (base_.backsynth_seed != "off") {
+    const std::string_view mode = ctx.options.clean_seed ? "clean" : std::string_view(base_.backsynth_seed);
+    std::string reason = "missing mapped state snapshot";
+    usyn::Budget work{usyn::unlimited_work};
+    work.admission = [&] { return admitted("backseed"); };
+    if (!blast.logical_state && blast.source_state) {
+      // A chain read at every stage takes the carry network of the region: Brent-Kung unless its adder is pinned.
+      using Adder = synth::arith::Adder_kind;
+      auto chains = usyn::Chain_prefix::ripple;
+      if (base_.backsynth_prefix) {
+        const auto& region_options = ctx.options;
+        chains = region_options.auto_adder || region_options.adder == Adder::brent ? usyn::Chain_prefix::brent
+                 : region_options.adder == Adder::prefix                           ? usyn::Chain_prefix::kogge
+                 : region_options.adder == Adder::sklansky                         ? usyn::Chain_prefix::sklansky
+                                                                                   : usyn::Chain_prefix::ripple;
+      }
+      if (!ctx.options.late_inputs.empty()) {
+        late.resize(net.inputs().size());
+        for (size_t i = 0; i < blast.all_pi_order.size(); ++i) {
+          const auto [kind, index] = blast.all_pi_order[i];
+          if (kind != synth::Pi_kind::region_input) {
+            continue;
+          }
+          const auto [p, bit] = blast.pi_order.at(index);
+          const auto& decl = ctx.rb.inputs.at(p);
+          const auto found = ctx.options.late_inputs.find(decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit));
+          if (found != ctx.options.late_inputs.end()) {
+            late.at(i) = found->second;
+          }
+        }
+      }
+      // The compact area cover can trade depth for shared reductions.
+      const bool factor = mode == "balanced" && base_.peephole && !base_.backsynth_prefix;
+      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains, late, factor, ctx.options.split_late);
+    }
+    if (!seed) {
+      resume();
+      livehd::diag::err("pass.tmap", "backseed", "unsupported").msg("region {}: {}", ctx.rb.module_name, reason).emit();
+      return std::nullopt;
+    }
+    livehd::diag::stat("pass.tmap", "backseed", "progress")
+        .msg("region {} seed {} nodes {} chains {} taps {} import {:.3f} ms balance {:.3f} ms cleanup {:.3f} ms", ctx.rb.module_name, mode,
+             seed->literals.size(), seed->chains, seed->chain_taps, seed->import_ms, seed->balance_ms, seed->cleanup_ms)
+        .emit();
+  } else {
+    ordinary = subject_from_lnet(net, library_->maps_xor());
+  }
+  trace("translated");
+  std::unique_ptr<bsyn::Backseed> aig;
+  const bool compare = base_.backsynth_topology == "best";
+  if (seed && base_.backsynth_topology != "xag" && seed->subject.nodes.size() > seed->subject.sources.size() + 1) {
+    usyn::Budget work{usyn::unlimited_work};
+    work.admission = [&] { return admitted("backseed-aig"); };
+    std::string reason;
+    const bool mixed = base_.backsynth_topology == "mixed";
+    const double unit = library_->timed() ? library_->gate(library_->inverter()).delay[0] : 0;
+    const double target = unit > 0 ? std::max(0.0F, ctx.budget) / unit : 0;
+    aig = bsyn::optimize_aig(*seed, work, reason, mixed ? std::optional<double>(target) : std::nullopt);
+    if (!aig && ((!compare && !mixed) || work.resource_exhausted)) {
+      resume();
+      livehd::diag::err("pass.tmap", "backseed-aig", "unsupported").msg("region {}: {}", ctx.rb.module_name, reason).emit();
+      return std::nullopt;
+    }
+    if (aig) {
+      livehd::diag::stat("pass.tmap", "backseed-aig", "progress")
+          .msg("region {} sweep {} rewrites {} resubs {} nodes {}", ctx.rb.module_name, aig->aig_swept, aig->aig_rewrites, aig->aig_resubs,
+               aig->subject.nodes.size()).emit();
+      if (mixed) {
+        livehd::diag::stat("pass.tmap", "backseed-mixed", "progress")
+            .msg("region {} aig roots {} total {}", ctx.rb.module_name, aig->aig_roots, aig->subject.outputs.size()).emit();
+        seed = std::move(aig);
+      } else if (!compare) {
+        seed = std::move(aig);
+      } else if (aig->subject.sources == seed->subject.sources && aig->subject.outputs == seed->subject.outputs
+                 && std::ranges::equal(aig->subject.nodes, seed->subject.nodes, [](const auto& a, const auto& b) {
+                      return a.kind == b.kind && a.in == b.in;
+                    })) {
+        aig.reset();  // Identical graph, keep the original cover.
+      }
+    }
+  }
+  std::string structure;
+  auto result = map_subject(ctx, blast, seed ? seed->subject : ordinary, late, structure);
+  if (aig && !result.refused) {
+    // Root literals and measured wires belong to a particular subject. Rebuild
+    // its options, then keep the seed, digest, roots and netlist together.
+    std::string other_structure;
+    auto other = map_subject(ctx, blast, aig->subject, late, other_structure);
+    if (other.refused) {
+      resume();
+      return std::nullopt;
+    }
+    const auto rank = [&](const auto& stats) {
+      const double target = library_->timed() ? std::max(0.0F, ctx.budget) : 0;
+      // Meeting timing always wins. Once both pass, recover area. For two
+      // misses, a marginal speedup must pay for any extra cells it needs.
+      const bool misses = stats.delay > target;
+      const auto cost = misses ? stats.area * stats.delay * stats.delay : stats.area;
+      return std::tuple{misses, cost, stats.delay, stats.area, stats.gates};
+    };
+    const bool use_aig = other.ok && (!result.ok || rank(other.stats) < rank(result.stats));
+    if (result.ok && other.ok && livehd::diag::stat_enabled("pass.tmap", "backseed-topology")) {
+      const auto report = [&](std::string_view name, const Map_result& mapped, bool kept) {
+        unsigned parity = 0, nor = 0;
+        for (const auto& cell : mapped.netlist.cells) {
+          if (cell.fanins.size() < 2 || cell.fanins.size() > kMaxLeaves || cell.type >= library_->size()) {
+            continue;
+          }
+          const auto& gate = library_->gate(cell.type);
+          uint64_t sum = 0, any = 0;
+          for (unsigned pin = 0; pin < cell.fanins.size(); ++pin) {
+            sum ^= kVar[pin];
+            any |= kVar[pin];
+          }
+          parity += gate.truth == sum || gate.truth == ~sum;
+          nor += gate.truth == ~any;
+        }
+        const auto& s = mapped.stats;
+        livehd::diag::stat("pass.tmap", "backseed-topology", "progress")
+            .msg("region {} {} delay {:.4f} area {:.6f} cells {} parity {} nor {} kept {}", ctx.rb.module_name, name,
+                 s.delay, s.area, s.gates, parity, nor, kept).emit();
+      };
+      report("xag", result, !use_aig);
+      report("aig", other, use_aig);
+    }
+    if (use_aig) {
+      result = std::move(other);
+      structure = std::move(other_structure);
+      seed = std::move(aig);
+    }
+  }
   if (seed && result.ok && base_.prove_seed) {
     const auto status = bsyn::prove_backseed(net, result.netlist, library_->cells());
     if (status != bsyn::Seed_proof::proven) {

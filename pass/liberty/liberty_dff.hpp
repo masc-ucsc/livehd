@@ -223,8 +223,8 @@ std::optional<Dff_cell> find_dff_cell(const std::string& lib_files, std::string_
 
 // The drive ladder of `base`: every plain posedge flop with the SAME d/clk/q pin names, output polarity and power-on value,
 // sorted by area ascending, `base` included. pass.abc picks a rung by the Q net's mapped fanout: ABC's `buffer -N` tail never
-// buffers a latch output (a CI), so a high-fanout register would otherwise sit on the weakest drive (measured
-// br_amba_axi2axil 542 -> 637 ps on x1 alone; x3 574).
+// buffers a latch output (a CI), so a high-fanout register would otherwise sit on the weakest drive (measured: the weakest
+// rung alone lost clearly more delay than a stronger one).
 std::vector<Dff_cell> find_dff_ladder(const std::string& lib_files, const Dff_cell& base);
 
 // The technology proxy the built-in physical defaults are expressed in, so

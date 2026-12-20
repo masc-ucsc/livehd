@@ -1804,6 +1804,16 @@ sh_test(
 )
 
 sh_test(
+    name = "memory_word_enable",
+    size = "small",
+    srcs = ["memory_word_enable.py"],
+    data = [
+        "//tech/lhdfake2n:base",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "clock_sampled",
     size = "small",
     srcs = ["clock_sampled.py"],

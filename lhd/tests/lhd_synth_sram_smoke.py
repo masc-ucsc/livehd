@@ -96,7 +96,7 @@ err = synth('fit_deep', 'synth.memory=sram_fit', src=deep)
 assert '1 memories became macros' in err, err
 shallow = root / 'shallow.v'
 shallow.write_text('''module top(input clk, input [3:0] ra, wa, input [271:0] wd, input we, output reg [271:0] q);
-  reg [271:0] mem [0:15];             // 4352 bits but only 16 entries: flops (no fakeram shape)
+  reg [271:0] mem [0:15];             // 4352 bits but only 16 entries: flops (no SRAM macro shape)
   always @(posedge clk) begin if (we) mem[wa] <= wd; q <= mem[ra]; end
 endmodule
 ''')

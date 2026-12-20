@@ -150,6 +150,81 @@ TEST(Backseed, CompactOverlappingMasks) {
   EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
 }
 
+TEST(Backseed, BalanceAfterExpansionPreservesArrivalAndOriginalSeed) {
+  Lnet net;
+  auto x = net.add_input("late");
+  for (unsigned i = 0; i < 7; ++i) {
+    const auto y = net.add_input(std::format("y{}", i));
+    x = net.add_lut({x, y}, i == 0 ? Lnet::kXor2 : Lnet::kAnd2);
+  }
+  net.add_output(x, "z");
+  usyn::Budget work{usyn::unlimited_work};
+  const std::array<uint32_t, 8> late{10};
+  std::string why;
+  auto seed = build_backseed(net, {}, true, "raw", work, why, usyn::Chain_prefix::ripple, late);
+  ASSERT_TRUE(seed) << why;
+  const auto old = seed->subject.nodes.size();
+  usyn::Budget none{0};
+  EXPECT_FALSE(optimize_aig(*seed, none, why));
+  auto aig = optimize_aig(*seed, work, why);
+  ASSERT_TRUE(aig) << why;
+  EXPECT_EQ(seed->subject.nodes.size(), old);
+  const auto& logic = aig->region.logic;
+  EXPECT_EQ(logic.graph.node(logic.inputs.front().id).level, 10u);
+  EXPECT_LE(logic.graph.node(logic.outputs.front().signal.id).level, 13u);
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  for (const auto* candidate : {seed.get(), aig.get()}) {
+    auto mapped = map(candidate->subject, lib, {});
+    ASSERT_TRUE(mapped.ok);
+    EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+  }
+}
+
+TEST(Backseed, MixedBalancesTheReductionAndKeepsTheParity) {
+  Lnet net;
+  const auto a = net.add_input("a");
+  const auto b = net.add_input("b");
+  auto x = a;
+  for (unsigned i = 0; i < 7; ++i) {
+    x = net.add_lut({x, net.add_input(std::format("y{}", i))}, Lnet::kAnd2);
+  }
+  net.add_output(net.add_lut({a, b}, Lnet::kXor2), "parity");
+  net.add_output(net.add_lut({x}, Lnet::kNot), "complement");
+  net.add_output(Lnet::kConst0, "zero");
+  usyn::Budget work{usyn::unlimited_work};
+  std::string why;
+  auto seed = build_backseed(net, {}, true, "raw", work, why);
+  ASSERT_TRUE(seed) << why;
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  for (double target : {0., 1000.}) {
+    auto mixed = optimize_aig(*seed, work, why, target);
+    ASSERT_TRUE(mixed) << why;
+    EXPECT_EQ(mixed->aig_roots, 1u);
+    const auto& logic = mixed->region.logic;
+    EXPECT_EQ(logic.graph.node(logic.outputs[0].signal.id).kind, usyn::Xag::Kind::xor_gate);
+    EXPECT_LE(logic.graph.node(logic.outputs[1].signal.id).level, 3u);
+    auto mapped = map(mixed->subject, lib, {});
+    ASSERT_TRUE(mapped.ok) << mapped.reason;
+    EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+    mixed->cover = mapped.roots;
+    EXPECT_TRUE(mixed->bind_cover(mapped.netlist, lib));
+  }
+}
+
+TEST(Backseed, MixedSkipsParityExpansion) {
+  Lnet net;
+  const auto a = net.add_input("a");
+  const auto b = net.add_input("b");
+  net.add_output(net.add_lut({a, b}, Lnet::kXor2), "parity");
+  usyn::Budget work{usyn::unlimited_work};
+  std::string why;
+  auto seed = build_backseed(net, {}, true, "raw", work, why);
+  ASSERT_TRUE(seed) << why;
+  EXPECT_FALSE(optimize_aig(*seed, work, why, 0.));
+  EXPECT_TRUE(why.empty());
+  EXPECT_TRUE(optimize_aig(*seed, work, why));
+}
+
 TEST(Backseed, CompleteBoundary) {
   Lnet net;
   auto a = net.add_input("a");
@@ -207,6 +282,19 @@ TEST(Backseed, CompleteBoundary) {
       const uint64_t u = tmap::kVar[0] ^ tmap::kVar[3], v = tmap::kVar[1] & tmap::kVar[4];
       const std::vector<uint64_t> expected{u, ~u, 0, v, ~u, v};
       EXPECT_EQ(tmap::test::simulate(seed->subject, inputs), expected);
+      if (std::string_view(mode) == "balanced" || std::string_view(mode) == "clean") {
+        auto aig = optimize_aig(*seed, work, why);
+        ASSERT_TRUE(aig) << why;
+        for (const auto& node : aig->subject.nodes) {
+          EXPECT_NE(node.kind, tmap::Subject::Kind::xor2);
+        }
+        EXPECT_EQ(tmap::test::simulate(aig->subject, inputs), expected);
+        auto trial = map(aig->subject, lib, {});
+        ASSERT_TRUE(trial.ok) << trial.reason;
+        EXPECT_EQ(prove_backseed(net, trial.netlist, lib.cells()), Seed_proof::proven);
+        aig->cover = trial.roots;
+        EXPECT_TRUE(aig->bind_cover(trial.netlist, lib));
+      }
       auto mapped = map(seed->subject, lib, {});
       ASSERT_TRUE(mapped.ok) << mapped.reason;
       EXPECT_EQ(tmap::test::simulate(mapped.netlist, lib.cells(), inputs), expected);

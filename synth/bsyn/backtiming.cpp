@@ -161,9 +161,8 @@ std::string first_difference(const Score& a, const Score& b) {
   return {};
 }
 
-// The kept cover is mapped again to publish it. Cell instance names come
-// from that mapping and may differ from the measured copy's, so loads keyed
-// by driver name are compared by value; everything else must match exactly.
+// Compare the published seed with the measured cover. Driver names may differ
+// across copies, so compare loads by value. Everything else must match exactly.
 bool same_cover(const Score& timed, const Score& published) { return first_difference(timed, published).empty(); }
 }  // namespace
 

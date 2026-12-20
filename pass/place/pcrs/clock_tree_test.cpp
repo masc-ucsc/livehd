@@ -1383,8 +1383,8 @@ TEST(PcrsClock, AForkLargerThanALeafIsCutByPositionNotRefused) {
   EXPECT_GE(fork_leaves, 5u);  // 18 pins at 4 per leaf
 }
 
-// Sky130HD NVDLA partition_c: a gated clock feeds three enable latches and a synthesis buffer, one discrete gate fork, but
-// global placement left the buffer 5.1 mm from the latches (all its nets are pre-CTS clock nets, so it had no placement
+// A gated clock feeds three enable latches and a synthesis buffer, one discrete gate fork, but global placement left
+// the buffer millimetres from the latches (all its nets are pre-CTS clock nets, so it had no placement
 // edge). No legal leaf driver reaches the four pins: the plan refuses the fork with Clock_fork_infeasible, and once the
 // caller names it in cut_forks (the build does so for a fork compaction could not fix) it cuts the fork by position,
 // lists it, and still keeps the fork's pieces off the leaves of unrelated flops.

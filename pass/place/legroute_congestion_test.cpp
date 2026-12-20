@@ -146,7 +146,7 @@ TEST(LegrouteCongestion, ShortOfTracksNeedsBothDirections) {
   plan.overflow_edges_v = 30;
   Legroute_cut_check cut;
   cut.demand_ratio_h = 0.93;
-  cut.demand_ratio_v = 0.47;  // ASAP7 sha3's case: H short, V not
+  cut.demand_ratio_v = 0.47;  // H short, V not
   cut.cut_ratio = 0.9;
   auto s = legroute_shortage(plan, &cut, 0.85, 0.05, 1000);
   EXPECT_TRUE(s.short_h);
@@ -154,7 +154,7 @@ TEST(LegrouteCongestion, ShortOfTracksNeedsBothDirections) {
   EXPECT_FALSE(s.plan_short);
   EXPECT_DOUBLE_EQ(s.grid_um2, 100);
   EXPECT_DOUBLE_EQ(s.fit_um2, 100);
-  cut.demand_ratio_v = 1.02;  // Sky130 sha3's case: both
+  cut.demand_ratio_v = 1.02;  // both short
   s = legroute_shortage(plan, &cut, 0.85, 0.05, 1000);
   EXPECT_TRUE(s.plan_short);
   EXPECT_NEAR(s.fit_um2, 100 * (1.02 / 0.85) * (1.02 / 0.85), 1e-9);

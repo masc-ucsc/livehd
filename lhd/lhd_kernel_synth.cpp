@@ -140,6 +140,7 @@
 #include "pass/synth/design_prepare.hpp"
 #include "pass/synth/region_qor.hpp"
 #include "pass/synth/sram_macro.hpp"
+#include "pass/synth/tmap.hpp"
 #include "pass/timing/physical_rank.hpp"
 #include "pass/tmap/design_fanout.hpp"
 #include "pass/tmap/design_pairs.hpp"
@@ -988,7 +989,7 @@ bool source_ware_pins(const std::string& lg_dir) {
 std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var::Eprp_dict& labels, bool native_tmap) {
   std::vector<Cover_recipe> recipes;
   std::string cells;
-  const auto seed = labels.find("backsynth_seed");
+  const auto seed = labels.find("backsynth.seed");
   const bool direct_seed = seed != labels.end() && seed->second != "off" && seed->second != "native" && seed->second != "usyn";
   if (native_tmap && mapper == "pass.usyn" && direct_seed) {
     // A direct seed maps the blast as balanced: the USYN labels below never reach it. Its alternatives change the
@@ -996,20 +997,18 @@ std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var:
     // the window search does, one timed copy at a time. The diagnostic seeds (raw, no_mux, no_resub) keep the cleanup
     // they asked for.
     if (seed->second == "balanced") {
-      recipes.push_back({"clean", {{"backsynth_seed", "clean"}}});
+      recipes.push_back({"clean", {{"backsynth.seed", "clean"}}});
     }
   } else if (native_tmap && mapper == "pass.usyn") {
     // Native mapping never runs the GIA scripts or uses ABC's unit/timed cell selector.
     // Keep each distinct change to the USYN subject graph once.
     recipes = {
-        {     "unshared",                      {{"tmap_sharing_fanout", "0"}}},
-        {"flat_unshared", {{"tmap_sharing_fanout", "0"}, {"flatten", "true"}}},
-        {      "balance",  {{"balance", "true"}, {"balance_dup_limit", "64"}}},
-        {       "prefix",                               {{"adder", "prefix"}}},
+        {"unshared",                     {{"tmap_sharing_fanout", "0"}}},
+        { "balance", {{"balance", "true"}, {"balance_dup_limit", "64"}}},
+        {  "prefix",                              {{"adder", "prefix"}}},
     };
   } else if (native_tmap && mapper == "pass.abc") {
     recipes = {
-        {  "flat", {{"flatten", "true"}}},
         {"prefix", {{"adder", "prefix"}}}
     };
   } else if (mapper == "pass.usyn") {
@@ -1018,32 +1017,29 @@ std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var:
     // these: one region with the run's recipe, and the unit-delay variants of the list.
     cells = "tmap_cells";
     recipes = {
-        {      "depth_unshared",                       {{"tmap_pre", "depth"}, {"tmap_sharing_fanout", "0"}}},
-        {"flat_timing_unshared", {{"tmap_pre", "timing"}, {"tmap_sharing_fanout", "0"}, {"flatten", "true"}}},
-        {      "timing_balance",  {{"tmap_pre", "timing"}, {"balance", "true"}, {"balance_dup_limit", "64"}}}, // depth over the shared prefix
-        {        "depth_prefix",                                {{"tmap_pre", "depth"}, {"adder", "prefix"}}}, // logarithmic carries in narrow sums too
-        {         "resynthesis",                                                {{"tmap_pre", "&syn2;&dch"}}}, // the mapper's own restructuring first
-        {             "balance",                          {{"balance", "true"}, {"balance_dup_limit", "64"}}}, // priority chains: the native balancing alone
+        {"depth_unshared",                      {{"tmap_pre", "depth"}, {"tmap_sharing_fanout", "0"}}},
+        {"timing_balance", {{"tmap_pre", "timing"}, {"balance", "true"}, {"balance_dup_limit", "64"}}}, // depth over the shared prefix
+        {  "depth_prefix",                               {{"tmap_pre", "depth"}, {"adder", "prefix"}}}, // logarithmic carries in narrow sums too
+        {   "resynthesis",                                               {{"tmap_pre", "&syn2;&dch"}}}, // the mapper's own restructuring first
+        {       "balance",                         {{"balance", "true"}, {"balance_dup_limit", "64"}}}, // priority chains: the native balancing alone
         // The structure as elaborated, no restructuring: the cheapest cover, and the only one that keeps a wide AND
         // of independent inputs as written (br_flow_join: 39 ps against 49 ps for the best of the others).
-        {              "native",                                                          {{"tmap_pre", ""}}},
+        {        "native",                                                         {{"tmap_pre", ""}}},
     };
   } else if (mapper == "pass.abc") {
     cells = "cells";
     recipes = {
-        {     "resyn2_prefix",                      {{"pre", "resyn2"}, {"adder", "prefix"}}},
-        {              "flat",                                         {{"flatten", "true"}}},
-        {    "balance_prefix",                     {{"pre", "balance"}, {"adder", "prefix"}}},
-        {        "dc2_prefix",                    {{"pre", "dc2;&dch"}, {"adder", "prefix"}}},
-        {"flat_resyn2_prefix", {{"pre", "resyn2"}, {"adder", "prefix"}, {"flatten", "true"}}},
+        { "resyn2_prefix",   {{"pre", "resyn2"}, {"adder", "prefix"}}},
+        {"balance_prefix",  {{"pre", "balance"}, {"adder", "prefix"}}},
+        {    "dc2_prefix", {{"pre", "dc2;&dch"}, {"adder", "prefix"}}},
     };
   }
-  // `flatten` is in every run's labels: whether the run chose it is the caller's test (synth.flatten). So is the seed
-  // of a BSYN run, and only the default direct seed has an alternative above.
+  // Only the default direct seed has an alternative. Flattening is
+  // exclusively an explicit debug request and never a cover candidate.
   std::erase_if(recipes, [&](const Cover_recipe& recipe) {
-    return std::any_of(recipe.labels.begin(), recipe.labels.end(),
-                       [&](const auto& label) { return label.first != "flatten" && label.first != "backsynth_seed" && labels.contains(label.first)
-                              && !(label.first == "adder" && labels.at(label.first) == "auto"); });
+    return std::any_of(recipe.labels.begin(), recipe.labels.end(), [&](const auto& label) {
+      return label.first != "backsynth.seed" && labels.contains(label.first) && !(label.first == "adder" && labels.at(label.first) == "auto");
+    });
   });
   if (!cells.empty() && !labels.contains(cells)) {
     for (auto& recipe : recipes) {
@@ -4087,6 +4083,9 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     given["synth.backsynth.replay"] = synth_set(keyed, "backsynth.replay", "auto");
     // Only the implicit seed admits a native challenger. Keep it distinct from a pinned balanced seed on restart.
     given.try_emplace("synth.backsynth.seed", std::format("auto:{}", kDefaultBsynSeed));
+    if (given.at("synth.backsynth.seed") != "off") {
+      given.try_emplace("pass.backsynth.topology", livehd::synth::kDefaultBsynTopology);
+    }
     given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
     given.try_emplace("synth.backsynth.generator", kDefaultBsynGenerator);
   }
@@ -5237,7 +5236,7 @@ void synth_command(Options& opts, Result& res) {
 
 namespace {
 // A placement the legalizer cannot close (DREAMPlace: insufficient row space, or macros that find no legal position
-// at a high utilization: litepci's fakerams at 75%) on a generated core that may grow is too dense for the core:
+// at a high utilization, such as generated SRAM macros in a dense core) on a generated core that may grow is too dense for the core:
 // placement runs again at a lower utilization (place.area_step, at most place.area_restarts times). A given
 // die/core/floorplan never grows.
 bool density_failure(const std::exception& e, const livehd::placement::Options& po) {
@@ -5456,6 +5455,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw Lhd_error{"usage", "replay requires an active backsynth search mode", ""};
   }
   const auto backseed = synth_set(opts, "backsynth.seed", bsyn ? kDefaultBsynSeed : backsearch == "off" ? "off" : "balanced");
+  // The fused flow derives the seed and its proof from synth.backsynth.*; a pass spelling would be overwritten.
+  for (const auto& [key, value] : opts.sets) {
+    if (key == "pass.backsynth.seed" || key == "pass.backsynth.prove") {
+      throw Lhd_error{"usage", std::format("--set {} is a `lhd pass usyn` option", key),
+                      std::format("use --set synth.{} under `lhd synth`", std::string_view{key}.substr(5))};
+    }
+  }
   if (backsearch == "off" && !synth_set(opts, "backsynth.def", "").empty()) {
     throw Lhd_error{"usage", "synth.backsynth.def requires backward timing", "select synth.mapper=bsyn or enable synth.backsynth.search"};
   }
@@ -6507,6 +6513,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto* report_emit = find_slot(opts.emit_dirs, "report");
   // --emit-dir lg: RELOCATES the mapped netlist (one copy, not two).
   const std::string net_dir = lg_emit != nullptr ? lg_emit->path : root + "/net";
+  const bool publish_net = user_workdir || lg_emit != nullptr;
   if (paths_nest(net_dir, lg_dir)) {
     throw Lhd_error{"usage", std::format("--emit-dir lg:{} is the flow's own compiled-design directory", net_dir),
                     "the mapped netlist goes to <workdir>/synth/net by default; name another directory"};
@@ -6916,9 +6923,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
 
   // ---- 2. coloring ------------------------------------------------------------
-  // Always `synth`: the per-(def, color) regions are what keep a large design
-  // inside pass.abc's memory admission and what its incremental reuse is keyed
-  // on. The colors live on the in-memory graphs only — <root>/lg is NOT
+  // The synthesis regions bound mapper memory and key incremental reuse.
+  // The colors live on the in-memory graphs only — <root>/lg is NOT
   // rewritten: the coloring is seeded and deterministic, pass.abc digests
   // region CONTENT, and <root>/lg stays exactly the compile's output.
   if (!input_mapped && !steps_resume) {
@@ -6929,8 +6935,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     merge_sets(opts, "pass.color", labels);
     labels["liberty"] = liberty;
     if (labels["alg"] != "synth") {
-      throw Lhd_error{"usage", std::format("synth always colors with `synth` (got --set color.alg={})", labels["alg"]),
+      throw Lhd_error{"usage", std::format("synth controls the coloring algorithm (got --set color.alg={})", labels["alg"]),
                       "another coloring is the manual flow: `lhd pass color <alg>` then `lhd pass abc`"};
+    }
+    // Inlining alone preserves color boundaries. Only the debug request also replaces the coloring.
+    if (flatten_label(opts) == "true") {
+      labels["alg"] = "flat";
     }
     if (opts.stats) {
       labels["stats"] = "true";
@@ -7227,7 +7237,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       throw Lhd_error{"config", "could not import mapped design " + top, lg_dir};
     }
     livehd::Hhds_graph_library::save(net_dir);
-    if (user_workdir || lg_emit != nullptr) {
+    if (publish_net) {
       res.outputs.push_back(net_dir);
     }
     res.recipe_steps.emplace_back("synth.input_mapped");
@@ -7296,7 +7306,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool explicit_ware = ware_mode == "smallest" || ware_mode == "fastest";
     // Map the ordinary BSYN seed first. Only the generated trial extracts
     // operators, so the incumbent can still share logic across their boundaries.
+    // A flattened debug run skips the covers block, so its ware choice is made in the initial mapping.
     const bool timed_ware = bsyn && native_tmap && backsearch != "off" && backsearch != "check" && !protect_depth && !domino
+                            && flatten_label(opts) != "true"
                             && synth_set(opts, "backsynth.def", "").empty() && synth_set(opts, "covers", "auto") != "false" && !labels.contains("ware_plan")
                             && !labels.contains("ware_direct") && ware_mode != "false" && (size_design || run_place);
     bool local_arithmetic = false;
@@ -7311,8 +7323,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (native_tmap) {  // on by default since 2026-12-11 (owner)
       if (mapper_method == "pass.usyn") {
         if (backseed != "off") {
-          labels["backsynth_seed"] = backseed;
-          labels["backsynth_prove"] = backsearch == "check" || truthy(synth_set(opts, "backsynth.prove", "false")) ? "true" : "false";
+          labels["backsynth.seed"] = backseed;
+          labels["backsynth.prove"] = backsearch == "check" || truthy(synth_set(opts, "backsynth.prove", "false")) ? "true" : "false";
         }
         // When there is no whole-design cover search, auto prices the
         // individual blocks in the initial mapping. Source pins always win.
@@ -7474,14 +7486,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     };
     struct Refinement {
       bool worker = false;
+      bool finished = false;
       std::string history;
       std::vector<livehd::partition::Region_entry> regions;
       livehd::tmap::Design_fanout_stats trees;
       std::optional<livehd::tmap::Design_size_stats> sized;
+      livehd::tmap::Pair_stats pairs;
     };
     const auto refine = [&](const std::string& dir, bool publish, Refinement& result) {
       auto& trees = result.trees;
-      if (repair_fanout && !result.sized) {
+      if (repair_fanout && !result.finished) {
         check_cover_memory(result.worker);
         Mapping_phase phase(res, result.worker, "pass.tmap.fanout");
         auto in = design_inputs("design fanout");
@@ -7609,7 +7623,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool pack_pairs = native_tmap && !domino && truthy(synth_set(opts, "tmap_pairs", "false"));
     const auto finish_mapping = [&](const std::string& dir, bool publish, Refinement result = {}) {
       auto& regions = result.regions;
-      if (!result.sized) {
+      if (!result.finished) {
         regions = apply_region_nesting(dir);  // a nested color becomes a submodule of its parent color
       }
       if (publish && user_workdir && !regions.empty()) {
@@ -7618,7 +7632,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         res.outputs.push_back(root + "/color_index.json");
       }
       refine(dir, publish, result);
-      if (pack_pairs) {
+      if (pack_pairs && !result.finished) {
         auto& sized = result.sized;
         Phase_timer phase(res, "pass.tmap.pairs");
         const auto in = design_inputs("design pairs");
@@ -7639,17 +7653,20 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                    && std::ranges::all_of(pair.lanes, [&](const auto& lane) { return usable(lane.output, "OUTPUT"); });
           };
         }
-        const auto pairs = livehd::tmap::pack_design_pairs(livehd::Hhds_graph_library::instance(dir), top, in, *cells, packing);
+        auto& pairs = result.pairs;
+        pairs = livehd::tmap::pack_design_pairs(livehd::Hhds_graph_library::instance(dir), top, in, *cells, packing);
         if (sized && (pairs.logic || pairs.buffers)) {
           sized->wns_after_ps = pairs.wns;
           sized->tns_after_ps = pairs.tns;
           sized->area_after = pairs.design_area;
         }
-        if (publish) {
-          res.recipe_steps.emplace_back(std::format("synth.tmap.pairs.candidates={}.logic={}.buffers={}.saved={:.4f}{}", pairs.candidates, pairs.logic,
-                                                    pairs.buffers, pairs.saved, pairs.reverted ? ".reverted" : ""));
-        }
       }
+      if (pack_pairs && publish) {
+        const auto& pairs = result.pairs;
+        res.recipe_steps.emplace_back(std::format("synth.tmap.pairs.candidates={}.logic={}.buffers={}.saved={:.4f}{}", pairs.candidates, pairs.logic,
+                                                  pairs.buffers, pairs.saved, pairs.reverted ? ".reverted" : ""));
+      }
+      result.finished = true;
       return result;
     };
 
@@ -7885,8 +7902,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::optional<livehd::bsyn::Cover_selection> cover_selection;
     bool area_priority = false;
     // The mapper and the design-level steps, into `dir`.
-    // A direct seed has one mapping report and in-memory seed bindings. Retain the
-    // actual sized graph, before the timing copy substitutes the SRAM bodies.
+    // Every backward-timed winner must publish the measured graph and bindings. Mapping again can
+    // consume cache entries written by the trial itself. Keep the graph before SRAM timing substitution.
     struct Candidate {
       std::string path;
       std::unique_ptr<livehd::Hhds_graph_library::Scoped_instance> scope;
@@ -7901,7 +7918,20 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
     };
-    const bool retain_cover = bsyn && price_covers && !run_place && !pack_pairs && backseed != "native" && backseed != "usyn";
+    // These additional search strategies and parallel workers apply only to unplaced direct seeds.
+    const bool native_seed = backseed == "native" || backseed == "usyn";
+    const bool direct_search = bsyn && price_covers && !run_place && !pack_pairs && !native_seed;
+    const auto publish_reports = [&](const std::string& report) {
+      // Only a requested USYN seed publishes a decision report and its archives.
+      // A native alternative inside a direct search keeps those files private.
+      if (native_seed) {
+        for (const auto* suffix : {".usyn.json", ".usyn.artifacts", ".provenance"}) {
+          fs::remove_all(qor_path + suffix);
+          fs::rename(report + suffix, qor_path + suffix);
+        }
+      }
+      fs::copy_file(report, qor_path, fs::copy_options::overwrite_existing);
+    };
     std::mutex source_lock;
     std::shared_ptr<hhds::Graph> cover_source;
     std::string baseline_history;
@@ -8020,9 +8050,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // (synth.covers=auto), the alternative recipes are mapped and sized too, each in its own directory, and the design
     // keeps the one that ends with the best slack. A synthesis-only run: a placed one repairs timing from positions.
     // BSYN prices covers at any population against its timer budget and optional area ceiling.
-    // Only recipes evaluated by the sizer alone use population limits, with a tighter one for flattening.
+    // Only recipes evaluated by the sizer alone use population limits, with a tighter one for stepped sums.
     constexpr size_t kSizerCoverCells = 100000;
-    constexpr size_t kSizerFlatCells = 20000;
+    constexpr size_t kSizerStepSumCells = 20000;
     constexpr unsigned kWareRounds = 6;
     constexpr unsigned kConeRounds = 4;
     std::unique_ptr<Candidate> generated;
@@ -8031,8 +8061,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     bool compare_area_cover = false;
     std::vector<Cover_recipe> recipes;
     std::optional<hhds::Node_class> single_sum;
-    bool compare_ware = false, covering = false, flat_cover = false, has_operators = false, has_memory = false, step_sum = false, control_only = false;
-    if (const auto covers = synth_set(opts, "covers", "auto"); (size_design && !run_place && covers != "false") || timed_ware) {
+    bool compare_ware = false, covering = false, has_operators = false, has_memory = false, step_sum = false, control_only = false;
+    if (const auto covers = synth_set(opts, "covers", "auto");
+        labels.at("flatten") != "true" && ((size_design && !run_place && covers != "false") || timed_ware)) {
       recipes = cover_recipes(mapper_method, labels, native_tmap);
       // Direct seeds change the blast itself. Avoid another whole-design
       // map when the operator is absent or its implementation is pinned.
@@ -8122,7 +8153,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // its consumers together on the unshared and balanced trials.
         if (local_arithmetic && local_sum) {
           for (auto& recipe : recipes) {
-            if (recipe.name == "unshared" || recipe.name == "flat_unshared" || recipe.name == "balance") {
+            if (recipe.name == "unshared" || recipe.name == "balance") {
               recipe.labels.emplace_back("ware_plan", "*=logic,memory=auto");
             }
           }
@@ -8186,7 +8217,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (has_operators || has_memory) {  // last: the search starts from the cover that won
         recipes.push_back({"ware", {{"ware_direct", "true"}}, true});
       }
-      flat_cover = std::none_of(opts.sets.begin(), opts.sets.end(), [](const auto& kv) { return kv.first == "synth.flatten"; });
       covering = !recipes.empty();
     }
     const auto initial_steps = res.recipe_steps.size(), initial_outputs = res.outputs.size();
@@ -8202,29 +8232,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (scope) {
         const auto steps = res.recipe_steps.size(), outputs = res.outputs.size();
         const auto base = map_design(labels, net_dir, true);
-        // One region already: the top alone, or a wrapper that holds nothing but its one region.
-        bool one_region = true;
-        {
-          auto& mapped_lib = livehd::Hhds_graph_library::instance(net_dir);
-          const auto has_body = [](const std::shared_ptr<hhds::Graph>& graph) { return graph && graph->body().nodes().begin() != graph->body().nodes().end(); };
-          size_t modules = 0;
-          for (const auto gid : mapped_lib.all_gids()) {
-            modules += has_body(mapped_lib.get_graph(gid));
-          }
-          if (modules == 2) {
-            size_t regions = 0, cells = 0;
-            if (const auto io = mapped_lib.find_io(top); io && io->get_graph()) {
-              for (const auto node : io->get_graph()->body().nodes()) {
-                if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub) {
-                  ++(has_body(node.get_subnode_graph()) ? regions : cells);
-                }
-              }
-            }
-            one_region = regions == 1 && cells == 0;
-          } else {
-            one_region = modules < 2;
-          }
-        }
         const auto timing_copy = [&](const std::string& path) {
           auto copy = std::make_unique<hhds::GraphLibrary>();
           if (!livehd::copy_with_callees(*copy, livehd::Hhds_graph_library::instance(path), top)) {
@@ -8249,7 +8256,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         livehd::Hhds_graph_library::save(net_dir);
         scope.reset();
         mapped = true;
-        flat_cover = flat_cover && !one_region && (price_covers || (base && base->population <= kSizerFlatCells));
         // After timing closure allow one area trial in the other direction:
         // generated pairs against generic logic, or a prefix shared with the
         // control around an extracted increment/decrement.
@@ -8263,7 +8269,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           recipes.insert(recipes.begin(), Cover_recipe{"no_npn4", {{"npn4", "false"}}});
         }
         const bool recover_area = !price_covers && small_enough && base->wns_after_ps >= 0
-                                  && (preserve_tree || (has_operators && paired_arithmetic()) || (step_sum && base->population <= kSizerFlatCells));
+                                  && (preserve_tree || (has_operators && paired_arithmetic()) || (step_sum && base->population <= kSizerStepSumCells));
         if (recover_area) {
           std::erase_if(recipes, [&](const Cover_recipe& recipe) {
             return preserve_tree ? recipe.name != "no_npn4" : step_sum ? recipe.name != "prefix" : !recipe.ware;
@@ -8297,7 +8303,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         // Compare nominally passing direct covers by area. Keep the original
         // seed in the competition and respect explicit search budgets.
-        area_priority = met && retain_cover && backseed == "balanced" && backsearch == "upstream" && (replay_mode == "off" || replay_mode == "adaptive")
+        area_priority = met && direct_search && backseed == "balanced" && backsearch == "upstream" && (replay_mode == "off" || replay_mode == "adaptive")
                         && synth_set(opts, "backsynth.rounds", "").empty() && search->relaxed_setup();
         // Retain compact native alternatives for the logic around the
         // generators. Reserve enough calls for the generated plan first.
@@ -8312,17 +8318,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               r = Cover_recipe{"ripple", {{"adder", "rca"}}};
             }
           }
-          recipes.insert(recipes.begin(), Cover_recipe{"raw", {{"backsynth_seed", "raw"}}});
+          recipes.insert(recipes.begin(), Cover_recipe{"raw", {{"backsynth.seed", "raw"}}});
           if (labels.at("tmap_peephole") == "true") {
-            recipes.insert(recipes.begin(), Cover_recipe{"compact", {{"backsynth_seed", "balanced"}}});
+            recipes.insert(recipes.begin(), Cover_recipe{"compact", {{"backsynth.seed", "balanced"}}});
           }
           for (auto& recipe : recipes) {
             if (recipe.ware) {
               continue;
             }
-            recipe.labels.emplace_back("backsynth_area", "true");
-            if (recipe.name == "compact" && !labels.contains("backsynth_prefix")) {
-              recipe.labels.emplace_back("backsynth_prefix", "false");
+            recipe.labels.emplace_back("backsynth.area", "true");
+            if (recipe.name == "compact" && !labels.contains("backsynth.prefix")) {
+              recipe.labels.emplace_back("backsynth.prefix", "false");
             }
             if (recipe.name == "clean" && !labels.contains("tmap_sharing_fanout")) {
               recipe.labels.emplace_back("tmap_sharing_fanout", "0");
@@ -8333,7 +8339,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // A multi-region direct seed already supplies a legal, sized area
         // baseline. Join choices along the critical paths and time the join
         // once. Keep whole recipes for an indivisible or unattributable cone.
-        if (retain_cover && search && !met && var.backsynth_seeds && var.backsynth_seeds->available.regions.size() > 1
+        if (direct_search && search && !met && var.backsynth_seeds && var.backsynth_seeds->available.regions.size() > 1
             && synth_set(opts, "covers", "auto") == "auto" && (control_only || labels.at("ware_direct") == "false")) {
           const auto& available = var.backsynth_seeds->available;
           const bool widen_late = synth_set(opts, "timing.window_percent", "").empty() && synth_set(opts, "backsynth.seed", "").empty();
@@ -8360,9 +8366,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // decomposition. Compare it once, after the local trials, with the same
         // virtual data trees, timing budget and publication checks as the incumbent.
         // Keep the generated rounds together and never change a pinned seed.
-        if (retain_cover && search && virtual_data && backseed == "balanced" && (!met || area_covers) && synth_set(opts, "backsynth.seed", "").empty()
+        if (direct_search && search && virtual_data && backseed == "balanced" && (!met || area_covers) && synth_set(opts, "backsynth.seed", "").empty()
             && !explicit_ware) {
-          recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{"native", {{"backsynth_seed", "native"}}});
+          recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{"native", {{"backsynth.seed", "native"}}});
         }
         const bool recover = met && (area_covers || std::ranges::any_of(recipes, &Cover_recipe::ware));
         const bool try_covers = price_covers ? search && (!met || recover) : small_enough && (base->wns_after_ps < 0 || recover_area);
@@ -8399,9 +8405,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
           std::vector<std::pair<std::string, std::string>> ware_base;
           std::shared_ptr<const livehd::synth::Cone_plan> ware_cones;
-          const auto is_flat = [](const Cover_recipe& recipe) {
-            return std::any_of(recipe.labels.begin(), recipe.labels.end(), [](const auto& label) { return label.first == "flatten"; });
-          };
           using Wires = livehd::bsyn::Cover_search::Wires;
           const auto cover_wires = [&](const Cover_recipe& recipe) {
             return area_covers || recipe.ware ? Wires::nominal : recipe.cones ? Wires::local : Wires::scaled;
@@ -8416,7 +8419,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                && std::isfinite(backward_limits().delay_exponent) && synth_set(opts, "backsynth.seed", "").empty();
           std::optional<livehd::bsyn::Score> native_score;
           size_t native_best = 0, native_kept = kNone;
-          const bool compare_pass = timed_ware && retain_cover && replay_mode != "only";
+          const bool compare_pass = timed_ware && direct_search && replay_mode != "only";
           const auto first_ware = [&](size_t i) { return compare_pass && recipes[i].ware && (kept == kNone || !recipes[kept].ware); };
           const auto prepare = [&](size_t index, bool worker) {
             const auto& recipe = recipes[index];
@@ -8455,7 +8458,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // order. Only the coordinator mutates the incumbent and timer budget.
           std::map<size_t, std::unique_ptr<Candidate>> ready;
           auto& jobs = livehd::Job_manager::global();
-          if (retain_cover && !localized && !jobs.owns_slot()) {
+          if (direct_search && !localized && !jobs.owns_slot()) {
             for (const auto& graph : var.graphs) {
               if (graph && graph->get_name() == top) {
                 cover_source = graph;
@@ -8515,8 +8518,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               passed.push_back(i);
               continue;
             }
-            if ((!flat_cover && is_flat(recipes[i])) || (met && !area_covers && !recipes[i].ware)
-                || (recipes[i].cones && !recipes[i].ware && recipes[i].round == 0 && best != 0)) {
+            if ((met && !area_covers && !recipes[i].ware) || (recipes[i].cones && !recipes[i].ware && recipes[i].round == 0 && best != 0)) {
               continue;
             }
             if (recipes[i].ware && ware_base.empty()) {
@@ -8543,7 +8545,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (width > 1 && !memory_pressure && ready.empty() && !recipes[i].ware) {
               std::vector<size_t> batch;
               for (size_t j = i; j < recipes.size() && !recipes[j].ware; ++j) {
-                if (memo.skips(recipes[j]) || (!flat_cover && is_flat(recipes[j]))) {
+                if (memo.skips(recipes[j])) {
                   continue;
                 }
                 if (!search->can_try(cover_wires(recipes[j]), batch.size())) {
@@ -8635,9 +8637,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                    : Cover{recipes[i].name, stats->wns_after_ps, stats->tns_after_ps, stats->area_after});
             if (priced && priced->deferred) {
               deferred = i;
-              if (retain_cover) {
-                pending_repair = std::move(candidate);
-              }
+              pending_repair = std::move(candidate);
             }
             // A standalone increment can hide sharing with the surrounding control.
             // Accept a small area cost only for a material gain in timing margin.
@@ -8699,7 +8699,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               losers.erase(recipes[i].name);
               best = tried.size() - 1;
               kept = i;
-              if (retain_cover) {
+              if (search) {
                 leading = std::move(candidate);
               }
               // The worst path moved. Remap the regions that limit the design now, on top of this cover.
@@ -8796,17 +8796,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             fs::remove_all(net_dir, clear_ec);
             ensure_dir(net_dir);
             mapped = false;
-            if (leading) {
+            if (search) {
               Phase_timer phase(res, "pass.tmap.publish_cover");
               if (run_place) {
                 placed_cover.emplace(net_dir);
               }
               auto& output = livehd::Hhds_graph_library::instance(net_dir);
-              auto& source = livehd::Hhds_graph_library::instance(leading->path + "/net");
-              if (!leading->seeds || !livehd::copy_with_callees(output, source, top)) {
+              if (!leading || !leading->seeds || !livehd::copy_with_callees(output, livehd::Hhds_graph_library::instance(leading->path + "/net"), top)) {
                 throw Lhd_error{"internal", "cannot publish selected BSYN cover", recipes[kept].name};
               }
-              fs::copy_file(leading->path + "/qor.json", qor_path, fs::copy_options::overwrite_existing);
+              publish_reports(leading->path + "/qor.json");
               var.backsynth_seeds = std::move(leading->seeds);
               res.recipe_steps.emplace_back(step_desc(mapper_method, labels));
               if (!leading->decision.empty()) {
@@ -9124,7 +9123,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           final_cells->prepare_timing = config.prepare_timing;
         }
         backsynth_report = std::move(result.report_json);
-        auto summary = describe(result, labels.at("backsynth_seed"));
+        auto summary = describe(result, labels.at("backsynth.seed"));
         res.recipe_steps.push_back(summary);
         if (opts.stats) {
           std::print("synth[stats]: {}\n", summary);
@@ -9146,7 +9145,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           comparison_calls = result.calls + other.calls + 2;
           comparison_work = result.work + other.work;
           generated_report = std::move(other.report_json);
-          generated_summary = describe(other, direct_labels.at("backsynth_seed"));
+          generated_summary = describe(other, direct_labels.at("backsynth.seed"));
         } else {
           generated.reset();
         }
@@ -9312,7 +9311,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           if (!livehd::copy_with_callees(library, trial, top)) {
             throw Lhd_error{"internal", "cannot publish generated ware", top};
           }
-          fs::copy_file(direct_labels.at("qor"), qor_path, fs::copy_options::overwrite_existing);
+          publish_reports(direct_labels.at("qor"));
           labels = direct_labels;
           labels["out"] = net_dir;
           labels["qor"] = qor_path;
@@ -9362,7 +9361,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         res.recipe_steps.emplace_back(std::format("synth.backsynth.cells.trials={}.commits={}", result.trials, result.commits));
       }
       const auto io = library.find_io(top);
-      livehd::tmap::Fanout_audit audit;
+      auto audit = livehd::tmap::check_design_fanout(*io->get_graph(), in, *cells, design_fanout, policy);
+      // A tree built in one shared definition can expose overloaded
+      // branches in its parent. Rebind the actual loads after each repair.
+      // Stop on lack of progress and keep the final audit authoritative.
+      while (audit.over && !policy.virtual_all) {
+        const auto prior = audit.excess;
+        const auto repaired = livehd::tmap::bound_design_fanout(library, top, in, *cells, design_fanout, policy);
+        if (!repaired.buffers && !repaired.splits) {
+          break;
+        }
+        audit = livehd::tmap::check_design_fanout(*io->get_graph(), in, *cells, design_fanout, policy);
+        res.recipe_steps.emplace_back(std::format("synth.fanout.repair.buffers={}.excess={}.remaining={}", repaired.buffers, prior, audit.excess));
+        if (audit.excess >= prior) {
+          break;
+        }
+      }
       if (report) {
         const auto path = root + "/fanout.json";
         std::ofstream out(path);
@@ -9374,8 +9388,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         res.outputs.push_back(path);
         res.recipe_steps.emplace_back(std::format("synth.fanout.audit.over={}.excess={}.unresolved={}", audit.over, audit.excess, audit.unresolved));
-      } else {
-        audit = livehd::tmap::check_design_fanout(*io->get_graph(), in, *cells, design_fanout, policy);
       }
       res.recipe_steps.emplace_back(std::format("synth.fanout.check.single={}.broadcast={}.virtual_buffers={}.over={}.unresolved={}", audit.single,
                                                 audit.broadcast, audit.virtual_buffers, audit.over, audit.unresolved));
@@ -9396,7 +9408,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         labels.erase("cache_dir");
       }
     }
-    if (user_workdir || lg_emit != nullptr) {
+    if (publish_net) {
       Phase_timer phase(res, "lg.save");
       livehd::Hhds_graph_library::save(net_dir);
       res.outputs.push_back(net_dir);
@@ -9655,7 +9667,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto fanout = std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10);
           sram_gates = gate_srams(*io->get_graph(), sram.macros, in, selection.icg_ladder.front(), cells.get(), static_cast<uint32_t>(minimum),
                                   static_cast<uint32_t>(fanout));
-          if (sram_gates.gated) {
+          // Update the same snapshot as mapping. Scratch-only timing consumes
+          // the live graph and needs no on-disk copy of the entire design.
+          if (sram_gates.gated && publish_net) {
             io->get_library()->save(net_dir);
           }
         }
