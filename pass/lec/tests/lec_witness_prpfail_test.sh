@@ -284,6 +284,31 @@ SC="$WORK/sc"
 $LHD sim "$WORK/pcimpl.prp" "$WORK/pcref.prp" "$WC/simfail_dut.prp" --setup-only --set sim.vcd=true --workdir "$SC" >/dev/null 2>&1
 ck "popcount: testbench sim-valid" '[ -f "$SC/sim/drv.tb.o" ]'
 
+# A generic declaration and its attributes are separate from the name.
+# Exercise both the public import and the same-filename inline path.
+for side in impl ref; do
+  mkdir -p "$WORK/$side"
+  sed 's/^mod dut(/pub mod dut<Width=8>::[timecheck=false](/' "$WORK/$side.prp" > "$WORK/$side/pair.prp"
+  cp "$WORK/$side/pair.prp" "$WORK/${side}_generic.prp"
+done
+for mode in imported inline; do
+  WG="$WORK/generic_$mode"
+  I="$WORK/impl_generic.prp"
+  R="$WORK/ref_generic.prp"
+  if [ "$mode" = inline ]; then I="$WORK/impl/pair.prp"; R="$WORK/ref/pair.prp"; fi
+  "$LHD" lec --impl "$I" --ref "$R" --top dut --workdir "$WG" --set formal.simfail_run=false >"$WG.log" 2>&1
+  code=$?
+  ck "generic $mode: refuted" '[ "$code" -eq 10 ]'
+  ck "generic $mode: wrote the reproducer" '[ -s "$WG/simfail_dut.prp" ]'
+  if [ "$mode" = imported ]; then
+    ck "generic: public top is imported" 'grep -q "impl_generic.dut" "$WG/simfail_dut.prp"'
+    "$LHD" sim "$I" "$R" "$WG/simfail_dut.prp" --setup-only --workdir "$WG/simcheck" >"$WG.simlog" 2>&1
+  else
+    "$LHD" sim "$WG/simfail_dut.prp" --setup-only --workdir "$WG/simcheck" >"$WG.simlog" 2>&1
+  fi
+  ck "generic $mode: simulation setup" '[ -s "$WG/simcheck/sim/drv.tb.o" ]'
+done
+
 if [ $fail -ne 0 ]; then echo "lec_witness_prpfail_test: FAILED"; exit 1; fi
 echo "lec_witness_prpfail_test: PASSED"
 exit 0

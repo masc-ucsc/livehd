@@ -4804,7 +4804,40 @@ size_t lecfail_header_name_pos(std::string_view text) {
   return std::string_view::npos;
 }
 
-// Parse `... mod NAME[::[..]](in..) -> (out..) {` (or `comb`/`pipe`/`fluid`)
+// Header parsing and input retyping must agree on the port list. A
+// generic default can contain a call and attributes can have arguments.
+size_t lecfail_port_list(std::string_view text, size_t name_end) {
+  constexpr std::string_view spaces = " \t\r\n";
+  size_t p = text.find_first_not_of(spaces, name_end);
+  if (p == std::string_view::npos) {
+    return p;
+  }
+  if (text[p] == '<') {
+    // The generic list ends just before the ports or header attributes.
+    // Ignore a greater-than in an expression or a shift in a default.
+    for (;;) {
+      p = text.find('>', p + 1);
+      if (p == std::string_view::npos) {
+        return p;
+      }
+      const size_t next = text.find_first_not_of(spaces, p + 1);
+      if (next != std::string_view::npos && (text[next] == '(' || text.compare(next, 3, "::[") == 0)) {
+        p = next;
+        break;
+      }
+    }
+  }
+  if (text.compare(p, 3, "::[") == 0) {
+    const size_t rb = lecfail_match_bracket(text, p + 2);
+    if (rb == std::string_view::npos) {
+      return rb;
+    }
+    p = rb + 1;
+  }
+  return text.find('(', p);
+}
+
+// Parse `... mod NAME[<...>][::[..]](in..) -> (out..) {` (or `comb`/`pipe`/`fluid`)
 // from a module's source. Both lists end at the MATCHING bracket, not the first
 // one: a struct port nests (`io:(valid:u1, bits:(x:u4))`) and an attribute block
 // can hold a paren of its own (`::[name=a(b)]`). Returns false if no lambda
@@ -4814,22 +4847,12 @@ bool lecfail_parse_header(std::string_view text, Lecfail_mod& m) {
   if (ns == std::string_view::npos) {
     return false;
   }
-  size_t p = ns;
-  while (p < text.size() && text[p] != ':' && text[p] != '(' && text[p] != ' ' && text[p] != '\t' && text[p] != '\n') {
-    ++p;
-  }
-  m.name.assign(text.substr(ns, p - ns));
-  if (m.name.empty()) {
+  const auto end = text.find_first_of("<:( \t\r\n", ns);
+  if (end == std::string_view::npos || end == ns) {
     return false;
   }
-  if (text.compare(p, 3, "::[") == 0) {  // step over the `::[..]` attribute block
-    const size_t rb = lecfail_match_bracket(text, p + 2);
-    if (rb == std::string_view::npos) {
-      return false;
-    }
-    p = rb + 1;
-  }
-  size_t io = text.find('(', p);
+  m.name.assign(text.substr(ns, end - ns));
+  const size_t io = lecfail_port_list(text, end);
   if (io == std::string_view::npos) {
     return false;
   }
@@ -5044,19 +5067,11 @@ std::string lecfail_type_params(const std::string& text, const absl::flat_hash_m
   if (mp == std::string::npos) {
     return text;
   }
-  // Step over a `::[..]` attribute block, which can hold a '(' of its own.
-  size_t after = text.find_first_of("(: \t\n", mp);
-  if (after == std::string::npos) {
+  const auto end = text.find_first_of("<:( \t\r\n", mp);
+  if (end == std::string::npos) {
     return text;
   }
-  if (text.compare(after, 3, "::[") == 0) {
-    const size_t rb = lecfail_match_bracket(text, after + 2);
-    if (rb == std::string::npos) {
-      return text;
-    }
-    after = rb + 1;
-  }
-  size_t io = text.find('(', after);
+  const size_t io = lecfail_port_list(text, end);
   size_t ic = io == std::string::npos ? std::string::npos : lecfail_match_bracket(text, io);
   if (io == std::string::npos || ic == std::string::npos || ic <= io + 1) {
     return text;  // no header params
@@ -5105,7 +5120,7 @@ bool lecfail_emit_side(const std::string& lhd_bin, const Options& opts, const st
 // True when the .prp at `path` declares `top` as a `pub` lambda — the precondition
 // for `import("<stem>.<top>")` to resolve it. (A lec top compiled from a bare
 // `mod dut` is not importable; the generator then falls back to inlining.)
-// Text scan: a `pub <kind> <top>` where <top> ends the token (`(`, `:`, or space).
+// Text scan: a `pub <kind> <top>` where <top> ends the token (`<`, `(`, `:`, or space).
 bool lecfail_prp_top_is_pub(const std::string& path, const std::string& top) {
   std::ifstream ifs(path);
   if (!ifs.is_open()) {
@@ -5119,7 +5134,7 @@ bool lecfail_prp_top_is_pub(const std::string& path, const std::string& top) {
     for (size_t p = text.find(needle); p != std::string::npos; p = text.find(needle, p + 1)) {
       const size_t e = p + needle.size();
       const char after = e < text.size() ? text[e] : ' ';
-      if (after == '(' || after == ':' || after == ' ' || after == '\t' || after == '\n' || after == '\r') {
+      if (after == '<' || after == '(' || after == ':' || after == ' ' || after == '\t' || after == '\n' || after == '\r') {
         return true;
       }
     }
