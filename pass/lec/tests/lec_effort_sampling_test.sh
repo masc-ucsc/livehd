@@ -96,6 +96,30 @@ ck "sampled preparation stops at its work budget" '[ "$RC" -eq 0 ] && echo "$OUT
 run alt.v --set formal.effort=proof --set formal.engine=bmc --set formal.bound=2048 --set formal.work_budget=1
 ck "BMC preparation stops at its work budget" '[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^lec: .*TIMEOUT-budget.*encode work_budget exhausted"'
 
+# A divergent register hidden behind a selector gives the sampler a local
+# lead before it can make the difference observable in a later cycle.
+cat > "$W/ref.v" <<'EOF'
+module m(input clk, input [7:0] a, input [31:0] select, output [7:0] y);
+  reg [7:0] q;
+  always @(posedge clk) q <= a;
+  assign y = (select ^ {24'b0,a}) == 32'h48571234 ? q : 0;
+endmodule
+EOF
+sed 's/q <= a;/q <= ~a;/' "$W/ref.v" > "$W/lead.v"
+run lead.v --set formal.effort=quick-check --set formal.bound=5 -d lec-local-seed
+ck "local seed includes the input prefix" 'echo "$OUT" | grep -Eq "unconfirmed register divergence cycle=[0-9]+ key=q .*inputs:.*a=#b"'
+ck "the seed reaches an observable mismatch" '[ "$RC" -eq 10 ] && echo "$OUT" | grep -q "^lec: .m. REFUTED-cex"'
+
+# A graph-only sampled comparison can bypass all workdir-producing steps.
+# The JSON witness must survive even when source replay cannot be emitted.
+for side in ref lead; do
+  "$LHD" compile "$W/$side.v" --top m --emit-dir "lg:$W/$side.lg" --workdir "$W/$side.compile" -q || exit 1
+done
+OUT=$("$LHD" lec --ref "lg:$W/ref.lg" --impl "lg:$W/lead.lg" --top m --workdir "$W/fresh" \
+  --set formal.effort=quick-check --set formal.bound=5 --set formal.simfail_run=false --set lhd.incremental=false 2>&1)
+RC=$?
+ck "fresh graph-only workdir contains a confirmed trace" '[ "$RC" -eq 10 ] && grep -q "diverge_cycle" "$W/fresh/simfail_m.json"'
+
 if [ $fail -ne 0 ]; then echo "lec_effort_sampling_test: FAILED"; exit 1; fi
 echo "lec_effort_sampling_test: PASSED"
 exit 0

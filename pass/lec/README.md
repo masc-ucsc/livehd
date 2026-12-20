@@ -204,6 +204,21 @@ agree is only a lead: the sampler pins that trace up to the divergence cycle
 and searches the following cycles for an OUTPUT mismatch (2 s cap); only that
 is reported. An unconfirmed (register, cycle) is not chased again.
 
+For a fast first look, run a sampled comparison with
+`--set formal.effort=quick-check --set formal.simfail=false -d lec-local-seed`.
+On the first internal divergence in each sampler invocation, the diagnostic
+gives the register key, cycle and input assignments through that cycle before
+the search for an output mismatch starts. The cycle numbers include the reset
+prologue. Free initial state, memory contents and unconstrained values can
+still vary. Treat this input prefix as a debugging seed. A register can
+diverge while all observable outputs agree.
+
+For a replayable failure, give the comparison a `--workdir` and leave
+`formal.simfail` enabled. A confirmed counterexample with a reproducible
+trace yields `simfail_<top>.json`. Generating the Pyrope testbench also needs
+both designs in a form that can be emitted as source. Use
+`--set formal.simfail_run=false` to defer running that testbench.
+
 Counting: a vector is one cycle of one trace. Levels: quick-check 256, test
 2048, long-check 16384 vectors. Seeded RNG: a run is reproducible.
 
@@ -238,6 +253,33 @@ The ABC cone accelerator is optional. In the ABC-free CLI build
 the original obligations remain for CVC5. Stable cone digests and verdict names
 live in `cone_digest.cpp`, independently of ABC. The normal build retains the
 existing accelerator and its differential tests.
+
+### Checking register and memory preservation after synthesis
+
+Use a separate work directory for a mapping run that preserves state for
+comparison. Supply the cell models from the same Liberty file to both
+semdiff and LEC.
+
+```sh
+lhd synth top.prp --top top --workdir W --emit-dir lg:net \
+  --set synth.liberty=cells.lib --set synth.state_sweep=false \
+  --set synth.merge_registers=false --set synth.clock.gate=false \
+  --set synth.memory=macro
+lhd pass liberty gensim cells.lib --emit-dir lg:models --workdir Wmodels
+lhd pass semdiff --ref lg:W/synth/lg --impl lg:net --lib lg:models \
+  --top top --stats --set pass.semdiff.dump_state=true
+lhd lec --ref lg:W/synth/lg --impl lg:net --lib lg:models \
+  --top top --workdir Wproof --set formal.effort=proof
+```
+
+Check the paired and total counts for **both** sides. Semdiff expands
+required plain clock gates into their sampling latches before comparing
+mapped state. It keeps a fluid stage's internal registers exposed if only
+one side has a verifiable stage. Inspect any projected pairs separately.
+Complete correspondence supplies candidate cut points. Only a full proof
+establishes equivalence for all cycles. Check the actual production mapping
+separately, since it can eliminate or merge state. Keep the same work
+directory when repeating each comparison to reuse its proof cache.
 
 Mapped registers keep the source hierarchy in their bit names (`lane.state[3]`,
 or `lane.state[3].flop_16` after cell-model inlining). When mapping removes some

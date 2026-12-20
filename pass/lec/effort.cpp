@@ -14,6 +14,7 @@
 
 #include "absl/container/flat_hash_set.h"
 #include "debug_env.hpp"
+#include "diag.hpp"
 #include "fresh_solver.hpp"
 #include "solver_profile.hpp"
 #include "term_sim.hpp"
@@ -106,6 +107,28 @@ void Input_sampler::add_state_diff(const std::string& key, int cycle, const cvc5
 }
 
 namespace {
+// The first local divergence is useful even when following it to an
+// output exhausts the budget. Emit just its input prefix, before the
+// confirmation search. Power-on state and free arrays can still vary.
+template <class Value>
+void local_seed(const Sample_report& report, int first, const std::vector<std::string>& keys, const std::vector<cvc5::Term>& inputs,
+                const std::vector<int>& cycles, Value value) {
+  if (report.leads != 1 || keys.empty() || !diag::enabled("pass.lec", "lec-local-seed")) {
+    return;
+  }
+  std::string prefix;
+  for (size_t i = 0; i < inputs.size(); ++i) {
+    if (cycles[i] <= first) {
+      if (auto v = value(i); !v.isNull()) {
+        prefix += std::format(" [{}]{}={}", cycles[i], inputs[i].toString(), v.toString());
+      }
+    }
+  }
+  diag::info("pass.lec", "lec-local-seed", "progress")
+      .msg("unconfirmed register divergence cycle={} key={} count={} inputs:{}", first, keys.front(), keys.size(), prefix)
+      .emit();
+}
+
 // STATS: wall microseconds (reported, never deciding).
 using Clock = std::chrono::steady_clock;
 uint64_t micros(Clock::time_point start) { return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count()); }
@@ -220,6 +243,7 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
           prefix.push_back(tm_.mkTerm(cvc5::Kind::EQUAL, {inputs_[i], solver.getValue(inputs_[i])}));
         }
       }
+      local_seed(report, first, keys, inputs_, input_cycles_, [&](size_t i) { return solver.getValue(inputs_[i]); });
       solver.pop();
       if (expired && expired()) {
         report.solve_us += micros(start);
@@ -609,6 +633,8 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   // OUTPUT mismatch. 1 = mismatch (out is set), 2 = timeout, 0 = not confirmed.
   auto chase_lead = [&](int first, const std::vector<std::string>& keys) {
     ++report.leads;
+    local_seed(report, first, keys, inputs_, input_cycles_,
+               [&](size_t i) { return input_leaf[i] < 0 ? cvc5::Term{} : sim.leaf_value(static_cast<size_t>(input_leaf[i])); });
     if (trace_steps) {
       std::fprintf(stderr, "[LEC_SAMPLE] lead at cycle %d on %s (+%zu)\n", first, keys.front().c_str(), keys.size() - 1);
     }

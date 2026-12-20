@@ -5203,6 +5203,9 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   }
 
   const std::string simfail_path = opts.workdir + "/" + simfail;
+  // Sampled lg: comparisons can reach a witness without running a
+  // compiler or opening the verdict cache to create the work directory.
+  ensure_dir(opts.workdir);
   // Preserve the full counterexample even when a graph-only side has no LNAST
   // and cannot be re-emitted as a Pyrope simulation testbench.
   const std::string json_path = simfail_path.substr(0, simfail_path.size() - 4) + ".json";
