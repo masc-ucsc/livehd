@@ -81,7 +81,7 @@ constexpr std::string_view kNotImp = "matches a Mux, Set_mask, Concat or Rem nod
 constexpr std::string_view kRange = "post-bitwidth range guard (upass README invariant #6)";
 constexpr std::string_view kLaneFits = "lane/fits native: guard reads widths the tree does not seed; pending audit";
 
-constexpr std::array<Excluded_rule, 85> kExcluded = {
+constexpr std::array<Excluded_rule, 91> kExcluded = {
     {
      {"or_factor_common", kAlt},
      {"or_consensus", kAlt},
@@ -107,6 +107,11 @@ constexpr std::array<Excluded_rule, 85> kExcluded = {
      {"div_mulshift8", kAlt},
      {"div_pow2_trunc", kAlt},
      {"eq_masked_diff_zero", kAlt},
+     {"masked_wrap_difference", kAlt},
+     {"eq_mask_enable_zero", kAlt},
+     {"eq_mux_enable_zero", kAlt},
+     {"eq_masked_const_minus_zero", "the comparison needs a new named slice of the subtrahend"},
+     {"eq_masked_diff_half", "the comparison needs a new XOR and a named slice of its result"},
      {"eq_sum_const_add", kAlt},
      {"getmask_not_bit", kAlt},
      {"getmask_not_fits", kAlt},
@@ -143,6 +148,7 @@ constexpr std::array<Excluded_rule, 85> kExcluded = {
      {"rem_idempotent", kNotImp},
      {"div_rem_reconstruct", kNotImp},
      {"mux_sel_arm", kNotImp},
+     {"eq_mux_clear_zero", kNotImp},
      {"getmask_concat_straddle", kNotImp},
      {"mux_guard_accumulation", kNotImp},
      {"setmask_zero_noop", kNotImp},
