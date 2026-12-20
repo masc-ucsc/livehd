@@ -28,6 +28,7 @@ sdc.write_text(
 settings = [
     # The fallback policy needs a serial priority path that fails its first physical trial.
     "compile.aegraph.rules_disable=mux_priority_tree",
+    "pass.backsynth.topology=xag",
     f"synth.liberty={lib}",
     "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",

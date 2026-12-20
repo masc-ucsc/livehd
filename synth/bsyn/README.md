@@ -268,8 +268,10 @@ The tree preserves the last matching assignment even when several requests
 are true. This works with `clock_balance` off. The control report's `seed`
 already includes cover selection. Compare `qor.bsyn.baseline` with
 `qor.bsyn.seed` for the design-wide effect. To inspect the serial path, use
-`--set synth.covers=false --set compile.aegraph.rules_disable=mux_priority_tree`.
-The second setting disables early balancing in both LNAST and LGraph.
+`--set synth.covers=false --set compile.aegraph.rules_disable=mux_priority_tree --set pass.backsynth.topology=xag`.
+This disables early balancing in both LNAST and LGraph and keeps the AIG
+alternative from rebalancing the chain during mapping. The clock-fallback
+driver also accepts `pass.backsynth.topology` for its synthesis trials.
 
 Either clock option requires a consistent closing edge and clock pin, setup
 and hold tables for both transitions, and finite setup and hold slack on
