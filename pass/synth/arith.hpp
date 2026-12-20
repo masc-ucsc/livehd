@@ -744,6 +744,58 @@ inline std::array<std::vector<Bit>, 2> matrix_rows(Mult_kind kind, Ops& ops, std
   return {std::move(row0), std::move(row1)};
 }
 
+// For an unsigned product tested against 2^cut, any partial product in
+// column cut or above suffices. Below cut, keep the carries that leave the
+// matrix and the final carry out. No high sum bits need to be synthesized.
+template <class Bit, class Ops>
+inline Bit product_overflow(Adder_kind adder, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, size_t cut) {
+  if (cut >= a.size() + b.size() || a.empty() || b.empty()) {
+    return ops.zero();
+  }
+  std::vector<std::vector<Bit>> columns(cut + 1);
+  auto& high = columns.back();
+  // Each row's high partial products need just one AND with a shared suffix OR.
+  auto suffix = ops.zero();
+  size_t start = b.size();
+  for (size_t i = 0; i < a.size(); ++i) {
+    while (start && i + start > cut) {
+      suffix = ops.or_(suffix, b[--start]);
+    }
+    if (start < b.size()) {
+      high.push_back(ops.and_(a[i], suffix));
+    }
+    for (size_t j = 0; j < start; ++j) {
+      columns[i + j].push_back(ops.and_(a[i], b[j]));
+    }
+  }
+  std::vector<Bit> x(cut, ops.zero()), y(cut, ops.zero());
+  for (size_t i = 0; i < cut; ++i) {
+    auto& col = columns[i];
+    // Consume oldest terms first so independent triples compress in parallel.
+    size_t head = 0;
+    while (col.size() - head >= 3) {
+      Bit sum, carry;
+      full_adder(ops, col[head], col[head + 1], col[head + 2], sum, carry);
+      head += 3;
+      col.push_back(sum);
+      columns[i + 1].push_back(carry);
+    }
+    if (head < col.size()) {
+      x[i] = col[head++];
+    }
+    if (head < col.size()) {
+      y[i] = col[head];
+    }
+  }
+  if (cut) {
+    high.push_back(build_add(adder, block_size, ops, x, y, ops.zero()).carry_out);
+  }
+  for (size_t i = 0; i + 1 < high.size(); i += 2) {
+    high.push_back(ops.or_(high[i], high[i + 1]));
+  }
+  return high.back();
+}
+
 // Unsigned array multiplier `a * b`, result truncated to out_w bits: the sum of
 // shifted partial products pp_k = (b_k ? a : 0) << k, accumulated with the chosen
 // adder architecture (one add per b bit). Both operands are pre-extended to out_w

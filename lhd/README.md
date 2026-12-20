@@ -611,19 +611,24 @@ Every completed invocation returns the standard result envelope. The `qor.comple
 ## Synthesis defaults
 
 `lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W`
-uses USYN and native technology mapping. The options below select each combination.
+uses BSYN with a balanced XAG seed and native technology mapping. Add
+`--set synth.sdc=design.sdc` to run backward search with the fast timer.
+Without constraints or with timing disabled, BSYN maps the seed without
+backward search. Logical output, ABC-only covering and already mapped
+inputs bypass the native seed when no mapper was specified.
 
 | Synthesis | Technology mapping | Options |
 | --- | --- | --- |
-| USYN | Native | Default, equivalent to `--set synth.mapper=usyn --set pass.usyn.tmap=native` |
+| BSYN | Native | Default, equivalent to `--set synth.mapper=bsyn --set pass.usyn.tmap=native` |
+| USYN | Native | `--set synth.mapper=usyn` |
 | USYN | ABC | `--set pass.usyn.tmap=abc` |
 | ABC | ABC | `--set synth.mapper=abc` |
 | ABC | Native | `--set synth.mapper=abc --set pass.abc.tmap=native` |
 
-For the previous default flow and for ABC synthesis scripts, set
-`synth.mapper=abc`. USYN does not inherit `pass.abc.*` options. Check
-`qor.abc.mapper` and `qor.abc.provider` for the synthesis and mapping choices
-in the mapped result. The report keeps its historical `qor.abc` key.
+The BSYN seed runs through `pass.usyn`, so `qor.abc.mapper` can read
+`usyn` in either flow. Check `qor.bsyn.selected` for the solution chosen
+by a timed backward search and `qor.abc.provider` for the technology mapper.
+USYN does not inherit `pass.abc.*` options.
 
 ## ABC-free build
 

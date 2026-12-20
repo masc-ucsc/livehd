@@ -1426,6 +1426,28 @@ TEST(CpropMuxSharing, PriorityWritesEnableIsIndependentOfTheWinningData) {
   EXPECT_TRUE(pending.empty());
 }
 
+// The front end writes the aggregate enable as a mux cone over the selectors of D. It already
+// closes the Q leaf, so the extraction keeps that enable instead of adding a second decode.
+TEST(CpropMuxSharing, PresentEnableAlreadyClosesTheHoldLeaf) {
+  Mux_graph f("enabled_hold", 2);
+  auto flop = f.node(Ntype_op::Flop);
+  auto q = flop.create_driver_pin(0);
+  gu::setup_sink_by_name(flop, "clock_pin").connect_driver(f.clock);
+  gu::setup_sink_by_name(flop, "posclk").connect_driver(f.constant(1));
+  auto enable = f.mux(f.controls[0], f.mux(f.controls[1], f.constant(0), f.constant(1)), f.constant(1));
+  gu::setup_sink_by_name(flop, "enable").connect_driver(enable);
+  auto root = f.mux(f.controls[0], f.mux(f.controls[1], q, f.a), f.constant(0));
+  root.connect_sink(gu::setup_sink_by_name(flop, "din"));
+  q.connect_sink(f.graph->get_output_pin("out"));
+  livehd::share_mux_regions(*f.graph, true, [&](const auto& p) { return std::ranges::find(f.controls, p) != f.controls.end(); });
+  EXPECT_EQ(gu::get_driver_of_sink_name(flop, "enable"), enable);
+  auto data = gu::get_driver_of_sink_name(flop, "din");
+  ASSERT_FALSE(data.is_invalid());
+  for (const auto& pin : data.get_master_node().inp_pins_snapshot()) {
+    EXPECT_NE(pin.get_driver_pin(), q);
+  }
+}
+
 TEST(CpropMuxSharing, DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop) {
   for (int variant : {0, 1, 2}) {
     Mux_graph f("distributed_hold_" + std::to_string(variant), 6);
@@ -1475,6 +1497,47 @@ TEST(CpropMuxSharing, DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop
         if (variant == 0) {
           EXPECT_EQ(mask & 32 ? 37 : actual, mask & 32 ? 37 : expected);
         }
+      }
+    }
+  }
+}
+
+TEST(CpropMuxSharing, ZeroDefaultAndMaskedFeedbackUseOnlyWholeWordHolds) {
+  for (int width : {1, 2}) {
+    Mux_graph f("masked_feedback_" + std::to_string(width), 2, 8);
+    auto flop = f.node(Ntype_op::Flop);
+    auto q = flop.create_driver_pin(0);
+    gu::setup_sink_by_name(flop, "clock_pin").connect_driver(f.clock);
+    gu::setup_sink_by_name(flop, "enable").connect_driver(f.en);
+    q.connect_sink(f.graph->get_output_pin("out"));
+    auto masked = [&](auto s, auto data, bool reverse) {
+      auto sign = f.node(Ntype_op::Sext, width);
+      sign.create_sink_pin(0).connect_driver(s);
+      sign.create_sink_pin(1).connect_driver(f.constant(width));
+      auto mask = sign.create_driver_pin(0);
+      gu::set_sbits(mask, width);
+      auto gate = f.node(Ntype_op::And);
+      gate.create_sink_pin(reverse ? 1 : 0).connect_driver(mask);
+      gate.create_sink_pin(reverse ? 0 : 1).connect_driver(data);
+      return gate.create_driver_pin(0);
+    };
+    // c0 ? (c1 ? (a[0] ? q : 0) : (a == 0 ? q : 0)) : 0.
+    // With a two-bit sign extension neither AND is a word selector.
+    auto inner = f.mux(f.controls[1], f.mux(f.eq(f.a, 0), f.constant(0), q), masked(f.a, q, true));
+    masked(f.controls[0], inner, false).connect_sink(gu::setup_sink_by_name(flop, "din"));
+    Enableopt{}.do_trans(f.graph);
+    auto enable = gu::get_driver_of_sink_name(flop, "enable");
+    auto data = gu::get_driver_of_sink_name(flop, "din");
+    if (width == 2) {
+      EXPECT_EQ(enable, f.en);
+      continue;
+    }
+    for (int a = 0; a < 4; ++a) {
+      for (int mask = 0; mask < 8; ++mask) {
+        auto values = f.inputs(mask, a, 0, mask & 4);
+        const bool hold = (mask & 1) && (mask & 2 ? (a & 1) : a == 0);
+        EXPECT_EQ(mux_eval(enable, values), (mask & 4) && !hold);
+        EXPECT_EQ(mux_eval(data, values), 0);
       }
     }
   }

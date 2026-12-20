@@ -33,7 +33,7 @@ options = [
     *CLOCK_PLACEMENT,
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.iterations=60",
+    "synth.place.iterations=50",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.skew_period_fraction=0.20",

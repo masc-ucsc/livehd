@@ -168,6 +168,14 @@ did before. With G groups the per-pin state and the walks are G times larger; a 
 pin costs no table lookup there. `Engine::arrival(pin, corner, transition)` is the latest over the groups and
 `required` the earliest; `slack` pairs each group's arrival with its own requirement.
 
+## Timing during sizing trials
+
+The forward walk takes the maximum arrival and slew over the incoming arcs for each output slot.
+It records only the final values and the winning predecessor in the undo log. During serial edits,
+each engine also keeps up to 16,384 delay and slew results. A hit requires both table IDs, the
+input slew and the output load to match exactly. The tables are immutable, so rollback can keep
+these results. Parallel timing sweeps bypass the cache.
+
 ## Criticality
 
 Per clock, the achievable period is the period minus the worst setup slack over the setup corners. When the

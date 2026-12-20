@@ -215,8 +215,10 @@ module chip(input clk, input [15:0] a, b, c, output reg [16:0] y, output reg p);
   end
 endmodule
 """)
-fast = run("regions", f"synth.map.spef={syn}")
-opentimer = run("opentimer", "synth.timing.engine=opentimer", f"synth.map.spef={repeat}")
+# One netlist under two timers. The default mapper selects its cover with the fast timer, so its
+# netlist follows the engine: pin the mapper whose netlist does not.
+fast = run("regions", "synth.mapper=usyn", f"synth.map.spef={syn}")
+opentimer = run("opentimer", "synth.mapper=usyn", "synth.timing.engine=opentimer", f"synth.map.spef={repeat}")
 assert opentimer["parasitics"]["model"] == "rcpred"
 assert opentimer["parasitics"]["identity"] == fast["parasitics"]["identity"]
 

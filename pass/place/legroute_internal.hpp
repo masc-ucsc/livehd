@@ -64,6 +64,12 @@ struct Grid {
   int sites = 0, cols = 0, rows = 0;
   // Free physical placement sites per tile after fixed obstacles and hard blockages (the site capacity).
   std::vector<int64_t> placeable_sites;
+  // Only exported to DR. Never count these extra sites for global placement, repairs or buffers.
+  std::vector<int64_t> dr_placeable_sites;
+  // The buffer planner places its virtual repeaters at tile centers, even when a
+  // tile has some sites left on the far side of a partial macro obstruction.
+  std::vector<bool> blocked_buffer_centers;
+  bool buffer_site(int t) const { return blocked_buffer_centers.empty() || (!blocked_buffer_centers[t] && placeable_sites[t] > 0); }
   // Site supply for all logic pins, including the sites already occupied by fixed logic.
   // Empty when no such sites are reserved.
   std::vector<int64_t> logic_sites;

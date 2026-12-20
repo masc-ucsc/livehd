@@ -22,6 +22,7 @@
 #include "design_fanout.hpp"
 #include "pass/timing/bind_graph.hpp"
 #include "pass/timing/critical_targets.hpp"
+#include "pass/timing/window.hpp"
 #include "size_plan.hpp"
 #include "truth.hpp"
 
@@ -151,7 +152,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   const auto clock_net = [&](uint32_t net) { return net < roles.size() && (roles[net] & attrs::signal_clock); };
   const auto fanout_limit = [&](uint32_t net) {
     const auto sdc = session.engine().constraints().max_fanout;
-    if (options.size_passing_path && sdc >= 1 && sdc < net_limits.at(net) && !(roles[net] & attrs::signal_reset)) {
+    if (realization && sdc >= 1 && sdc < net_limits.at(net) && !(roles[net] & attrs::signal_reset)) {
       return static_cast<uint32_t>(sdc);
     }
     return options.reset_max && net < roles.size() && (roles[net] & attrs::signal_reset) && !(roles[net] & attrs::signal_clock) ? options.reset_max
@@ -518,8 +519,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     const auto driver = bound.cell_node[c].get_sink_pin(port).get_driver_pin();
     return driver.is_invalid() ? hhds::Node_class{} : driver.get_master_node();
   };
-  // A later critical-input or area sweep must not undo mandatory isolation
-  // and force the export audit to put back an unsized buffer.
+  // Moving an individual pin or transferring polarity still requires a local graph edge.
   const auto primary_net = [&](uint32_t net) {
     const auto source = binding.sources.find(netlist.driver_of(net));
     return source != binding.sources.end() && source->second.primary;
@@ -647,15 +647,15 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   // Every occurrence of a buffer group hands all its loads to the net in front
   // of it (the realization with real required times decides how many tree cells
   // a net needs). The buffer stays on that net in the timer, driving nothing,
-  // and is deleted when the result is written. False when an occurrence cannot:
-  // a load outside the buffer's own definition occurrence, a net in
-  // front that is not driven or would pass the cap. For a newly realized
-  // stage disconnect its input too, so the joint trial sees the exact load.
-  const auto dissolve = [&](fast::Engine& engine, uint32_t group, bool local = false, bool fold = false) {
+  // and is deleted when the result is written. In a joint sizing trial disconnect
+  // its input too. An identity bypass only rewires edges inside the buffer's
+  // definition, even when the timer sees a driver or sinks across ports.
+  const auto dissolve = [&](fast::Engine& engine, uint32_t group, bool joint = false, bool fold = false) {
     const size_t corners = types.corners();
-    const auto &wire = engine.wire();
+    const auto& wire = engine.wire();
+    const bool direct = joint && !fold && options.cross_boundary;
     for (const auto c : groups[group]) {
-      if (tree_kind(c) != (fold ? -1 : 1) || !local_stage(c, fold)) {
+      if (tree_kind(c) != (fold ? -1 : 1) || (!direct && !local_stage(c, fold))) {
         return false;
       }
       const auto gate = gate_of[netlist.type_of(c)];
@@ -666,6 +666,15 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           || netlist.sinks_of(to).size() - 1 + netlist.sinks_of(from).size() > fanout_limit(to)) {
         return false;
       }
+      if (direct) {
+        const auto driver = netlist.driver_of(to);
+        if (((roles[to] | roles[from]) & (attrs::signal_clock | attrs::signal_reset)) || netlist.untimed(driver)) {
+          return false;
+        }
+        if (needs_tree_isolation(bound, binding, cells, gate_of, driver, from)) {
+          return false;
+        }
+      }
       // A polarity fold leaves the upstream master unchanged. A buffer
       // bypass below may instead upsize it as part of the same trial.
       if (fold) {
@@ -675,15 +684,15 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           return false;
         }
       }
-      for (const auto sink : netlist.sinks_of(from)) {
-        const auto cell = netlist.cell_of(sink);
-        if (local && netlist.type_of(cell) == fast::Cell_types::output_port_type) {
-          continue;
-        }
-        if (bound.cell_node[cell].is_invalid() ||
-            definition_of(cell) != definition_of(c) ||
-            bound.cell_context[cell] != bound.cell_context[c]) {
-          return false;
+      if (!direct) {
+        for (const auto sink : netlist.sinks_of(from)) {
+          const auto cell = netlist.cell_of(sink);
+          if (joint && netlist.type_of(cell) == fast::Cell_types::output_port_type) {
+            continue;
+          }
+          if (bound.cell_node[cell].is_invalid() || definition_of(cell) != definition_of(c) || bound.cell_context[cell] != bound.cell_context[c]) {
+            return false;
+          }
         }
       }
       std::vector<uint32_t> sinks;
@@ -698,7 +707,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       for (const auto net : {to, from}) {
         for (const auto sink : netlist.sinks_of(net)) {
-          if (local && netlist.cell_of(sink) == c) {
+          if (joint && netlist.cell_of(sink) == c) {
             continue;  // omit the retired buffer input from both fanout and pin capacitance
           }
           sinks.push_back(sink);
@@ -1059,6 +1068,17 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         const auto parent = parent_of(c);
         if (!listed[g] && !dissolved[g] && tree_kind(c) > 0 && parent != kNone && data_stage(parent)) {
           branches.push_back(g);
+          listed[g] = true;
+        }
+      }
+    }
+    // A generated or reused definition may already contain the entry stage.
+    // Reconsider it with the actual sending cell and every receiver bound.
+    if (options.cross_boundary) {
+      for (uint32_t g = 0; g < groups.size(); ++g) {
+        if (!listed[g] && !dissolved[g] && tree_kind(groups[g].front()) == 1 && std::ranges::all_of(groups[g], data_stage)
+            && std::ranges::any_of(groups[g], [&](auto c) { return !local_stage(c, true); })) {
+          branches.push_back(g);
         }
       }
     }
@@ -1074,7 +1094,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       touched.insert(branch);
       uint32_t parent = kNone;
-      bool local = true;
+      bool common_driver = true;
       for (const auto c : groups[branch]) {
         const auto p = parent_of(c);
         const auto g = p == kNone ? kNone : group_of(p);
@@ -1082,18 +1102,47 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           touched.insert(g);
         }
         if (g == kNone || (parent != kNone && parent != g)) {
-          local = false;
+          common_driver = false;
         }
         parent = g;
       }
-      if (!local || tree_kind(groups[branch].front()) != 1 || dissolved[parent]) {
+      if (tree_kind(groups[branch].front()) != 1 || (common_driver && dissolved[parent])) {
+        continue;
+      }
+      const auto branch_guard = options.size_passing_path && engine.wns() >= 0 ? 1.f : 0.f;
+      // Different instantiations can have different drivers, including
+      // registers without a sizing ladder. Try the existing strengths together.
+      if (!common_driver) {
+        if (!options.cross_boundary) {
+          continue;
+        }
+        std::vector<uint32_t> fronts;
+        for (const auto c : groups[branch]) {
+          fronts.push_back(input_net(c));
+        }
+        if (std::ranges::any_of(fronts, primary_net)) {
+          continue;
+        }
+        engine.accept_edits();
+        const auto mark = engine.mark();
+        ++stats.trials;
+        const auto legal = [&](auto net) {
+          const auto gate = gate_of[netlist.type_of(netlist.cell_of(netlist.driver_of(net)))];
+          return (gate == kNone || !cells.gate(gate).max_fanout || netlist.sinks_of(net).size() <= *cells.gate(gate).max_fanout)
+                 && !net_electrical(engine, net);
+        };
+        if (!dissolve(engine, branch, true) || !std::ranges::all_of(fronts, legal) || !engine.preserves_setup(mark, branch_guard)) {
+          engine.rollback(mark);
+          continue;
+        }
+        dissolved[branch] = true;
+        rewires.push_back({branch, 0, 0, kDissolve});
         continue;
       }
       engine.accept_edits();
       const auto old = netlist.type_of(groups[parent].front());
       // A realized branch can be shielding the critical driver even when every endpoint meets setup.
       // For a passing delay objective, preserve each affected endpoint up to its setup budget.
-      const auto branch_guard = options.size_passing_path && engine.wns() >= 0 ? 1.f : 0.f;
       const auto mark = engine.mark();
       if (!dissolve(engine, branch, true)) {
         engine.rollback(mark);
@@ -1424,9 +1473,36 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     session.evaluate();
     auto &engine = session.engine();
     const auto arcs = engine.cell_criticality();
+    // In a speed run even short paths can have negative slack. Use the
+    // same boundary as the critical-arc selector for a single relation.
+    const bool relative = options.size_passing_path && !options.area_priority;
+    const float worst_slack = engine.wns();
+    float area_guard = guard;
+    if (relative) {
+      if (engine.critical_relations() != 1 || engine.approximate_criticality() || worst_slack >= 0 || arcs.empty()) {
+        break;
+      }
+      float budget = 0;
+      for (const auto pin : engine.endpoint_pins()) {
+        if (engine.endpoint_setup_slack(pin) < 0) {
+          budget = engine.setup_budget_ps(pin);
+          break;
+        }
+      }
+      if (budget <= 0) {
+        break;
+      }
+      area_guard = static_cast<float>(timing::window_limit(budget, worst_slack, inputs.critical_targets->window_percent));
+    }
+    // An edit can change another path through its input load. Check all
+    // affected endpoints, including shared occurrences and passing paths.
+    const auto safe_area = [&](size_t mark) {
+      return !relative || (engine.wns() >= worst_slack - kTie && engine.tns() >= stats.tns_before_ps - kTie
+                           && engine.preserves_setup(mark, 0, area_guard));
+    };
     const auto can_shrink = [&](uint32_t c) {
       const auto slack = slack_of(engine, c);
-      return (options.area_priority || arcs.empty() || arcs[c].score < 0) && std::isfinite(slack) && slack > guard;
+      return (options.area_priority || arcs.empty() || arcs[c].score < 0) && std::isfinite(slack) && slack > area_guard;
     };
     engine.defer_required(true);
     ++stats.sweeps;
@@ -1485,7 +1561,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
                           position[netlist.first_pin(groups[b].front())];
     });
     uint32_t moved = 0;
-    float base = engine.tns_below(guard);
+    float base = relative ? 0.f : engine.tns_below(area_guard);
     // Cells at one logic level share no path, so the estimate that clears each
     // of them clears them together: they shrink as one edit the timer judges
     // once. Only a refused edit is split, down to the cell that does not fit.
@@ -1535,12 +1611,12 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           continue;
         }
         ++stats.trials;
-        const float below = engine.tns_below(guard);
+        const float below = relative ? 0.f : engine.tns_below(area_guard);
         for (size_t k = 0; k < batch.size(); ++k) {
           bad[k] = electrical(engine, batch[k].group) > batch[k].limits;
           any = any || bad[k];
         }
-        if (!any && below >= base - kTie) {
+        if (!any && below >= base - kTie && safe_area(mark)) {
           base = below;
           moved += static_cast<uint32_t>(batch.size());
           return;
@@ -1578,7 +1654,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           for (const auto c : groups[group]) {
             const auto slower = arrival_as(engine, c, size.type) -
                                 arrival_as(engine, c, current);
-            clears = clears && slack_of(engine, c) - slower > guard;
+            clears = clears && slack_of(engine, c) - slower > area_guard;
           }
           if (clears) {
             cell.sizes.push_back(size.type);
@@ -1621,7 +1697,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         // worst path from a slow net stays (picorv32: the same area saved
         // either way, 771 against 855 ps worst path).
         // For area recovery the slack guard already protects the worst path.
-        const float area_wns = options.area_priority ? std::min(engine.wns(), guard) : engine.wns();
+        const float area_wns = options.area_priority ? std::min(engine.wns(), area_guard) : engine.wns();
         const auto mark = engine.mark();
         if (!dissolve(engine, group)) {
           engine.rollback(mark);
@@ -1632,8 +1708,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         for (const auto net : fronts) {
           after += net_electrical(engine, net);
         }
-        if (const float below = engine.tns_below(guard);
-            below >= base - kTie && after <= limits &&
+        if (const float below = relative ? 0.f : engine.tns_below(area_guard);
+            below >= base - kTie && after <= limits && safe_area(mark) &&
             engine.wns() >= area_wns - kTie) {
           base = below;
           dissolved[group] = true;

@@ -706,6 +706,9 @@ TEST(LhdOptions, AdaptiveReplayFollowsIncrementalBsynSearch) {
   opts.sets.emplace_back("synth.mapper", "bsyn");
   EXPECT_EQ(replay(), "off");
   opts.workdir = "work";
+  // Without a constraint nothing scores the backward search, so there is no journal to replay.
+  EXPECT_EQ(replay(), "off");
+  opts.sets.emplace_back("synth.sdc", "top.sdc");
   EXPECT_EQ(replay(), "adaptive");
   opts.workdir_scratch = true;
   EXPECT_EQ(replay(), "off");

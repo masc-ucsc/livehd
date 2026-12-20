@@ -104,6 +104,11 @@ Stats fold_with(Cprop& cp, const std::shared_ptr<hhds::Graph>& g) {
 Stats optimize_body(Cprop& cp, const std::shared_ptr<hhds::Graph>& g, const Options& options) {
   cp.set_hotmux_trees(options.cost != Options::Cost::sim);
   cp.set_bit_lanes(options.cost == Options::Cost::sim);
+  // Extract private Q paths as a joint D/enable rewrite before the e-graph
+  // sees either cone. Restrict this to folds followed by a width pass.
+  if (g && options.cost == Options::Cost::synth && options.unstamped_ok && !options.preflight) {
+    livehd::extract_nested_holds(*g);
+  }
   const auto stats = optimize(g, [&](const std::vector<hhds::Node_class>& cyclic) { cp.do_scalar(g, cyclic); }, options);
   livehd::aegraph_profile::Timer post(livehd::aegraph_profile::post);
   cp.do_post(g);

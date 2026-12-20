@@ -32,6 +32,7 @@ float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next,
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
             std::string* reason = nullptr);
 bool better(const Score& a, const Score& b);
+bool prefer_cover(const Score& candidate, const Score& incumbent, double period_ps, const Options& options);
 
 struct Edit;
 struct Cover_selection {
@@ -125,7 +126,7 @@ public:
   // Two baseline calls plus one trial, a spacing control and publication.
   static unsigned minimum_calls(bool virtual_data) { return virtual_data ? 8 : 6; }
   // wires: what Trial times, see consider.
-  enum class Wires { scaled, nominal };
+  enum class Wires { scaled, nominal, local };  // local cone rounds use scaled wires and can unlock further timing edits
   // Reserve the worst case for earlier independent covers awaiting scoring.
   bool can_try(Wires wires = Wires::scaled, size_t preceding = 0) const;
   // A block a physical generator built: the worst slack through any of its occurrences.
@@ -149,6 +150,7 @@ public:
     bool keep;
     std::string reason;
     bool deferred = false;
+    bool coverage = false;                  // refused for its endpoint set, which no other plan of the same generator changes
     std::map<std::string, Block> blocks{};  // by the key of the generator's plan
   };
   // The area scale credits a smaller cover with shorter wires, which ranks covers of one design. Wires::nominal also

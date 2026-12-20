@@ -28,7 +28,9 @@
 //   it was: no negative slack is created or made worse, and nothing moves into the window. Then a buffer there whose
 //   loads fit on the net in front of it under the fanout cap hands them all to that net and goes, by the same rule and
 //   without losing worst slack (a tree planned before any required time was known keeps only the
-//   cells timing needs).
+//   cells timing needs). For a single setup relation, the final BSYN speed sweep can also shrink late cells outside
+//   the relative window. Passing endpoints stay passing, affected late endpoints stay outside the window or keep
+//   their slack, and the sweep protects worst slack and the original total negative slack.
 //
 // A move may not put a pin it loads or drives over an electrical limit of the library. The occurrences of one
 // definition cell (a region instantiated twice) change together. Without a policy in the inputs
@@ -56,6 +58,8 @@ struct Design_size_options {
   std::function<bool()> admit;
   // Private to a mapping recipe and generator candidate. Empty for a cold, nonincremental run.
   std::string history;
+  // Reopen the first cell across an edited boundary. During final sizing
+  // also allow a whole identity stage to be bypassed across region ports.
   bool cross_boundary = false;
   std::span<const std::pair<hhds::Gid, hhds::Nid>> realized_cells{};  // newly realized tree stages, before normal sweeps
   bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard

@@ -1896,7 +1896,7 @@ struct Model {
 }  // namespace
 
 Occupancy_controls occupancy_controls(const Terminal_legalize_options& o) {
-  return {o.bins_x, o.bins_y, o.max_density, o.padding_sites, o.macro_halo_x_dbu, o.macro_halo_y_dbu};
+  return {o.bins_x, o.bins_y, o.max_density, o.padding_sites, o.macro_halo_x_dbu, o.macro_halo_y_dbu, false, o.macro_halos};
 }
 
 void fit_terminal_legalize_grid(const ph::Technology& tech, const ph::Floorplan& fp, Terminal_legalize_options& options) {

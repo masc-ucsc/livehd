@@ -3,7 +3,7 @@
 ## Choosing the technology mapper
 
 Use `--set synth.mapper=abc` to select ABC synthesis with ABC mapping.
-The default `lhd synth` flow uses USYN and native mapping. To use ABC only
+The default `lhd synth` flow uses BSYN and native mapping. To use ABC only
 for the mapping step of USYN, set `pass.usyn.tmap=abc`.
 
 `--set synth.mapper=abc --set pass.abc.tmap=native` runs ABC AIG balancing

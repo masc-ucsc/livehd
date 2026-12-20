@@ -70,6 +70,7 @@ struct Design_fanout_options {
   uint32_t clock_max = 0;           // primary clocks at the final handoff. Zero keeps them for CTS.
   uint32_t deferred_clock_max = 0;  // CTS budget when clocks remain virtual
   bool color_edges = false;         // plan the boundary of the selected cover, including narrow nets
+  bool direct_data = false;         // after timed cleanup, retain direct data crossings within the fanout limit
   bool virtual_all = false;         // placement owns realization
   bool area_priority = false;       // allow slack-rich nets to use minimum trees even on the worst path
   float shield_window = 0;         // fraction of a period above worst slack for optional data isolation
@@ -123,6 +124,10 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const timi
 
 // Per net, apply the policy of the driving definition (uncolored inputs use the design cap).
 std::vector<uint32_t> fanout_limits(const timing::fast::Bound_graph& bound, uint32_t design_max);
+
+// Test the proposed load net before a bypass, or the actual load net at publication.
+bool needs_tree_isolation(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
+                          const std::vector<uint32_t>& gate_of, uint32_t driver, uint32_t load_net);
 
 // Resolve source control annotations across mapped buffer and inverter chains. Indexed by timing net.
 std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,

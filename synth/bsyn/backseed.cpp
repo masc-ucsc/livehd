@@ -2,6 +2,7 @@
 #include "backseed.hpp"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <format>
@@ -13,6 +14,117 @@
 namespace livehd::bsyn {
 
 namespace {
+// A bank of updates often holds one bit per output but shares the enable
+// and the set/clear terms. Push the enable down to those terms so structural
+// hashing can share them across the bank. For example,
+//   en ? ((q | set) & ~clear) : q  =  (q | (en & set)) & ~(en & clear).
+// This is a combinational identity, including when q is a region input.
+void factor_updates(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budget& work) {
+  using Kind = usyn::Xag::Kind;
+  using Signal = usyn::Xsignal;
+  const auto update = [&](Signal output) -> std::optional<Signal> {
+    const auto mux = usyn::match_mux(graph, output.id);
+    if (!mux || graph.node(mux->select.id).fanouts < 3) {
+      return {};
+    }
+    for (bool reverse : {false, true}) {
+      const auto enable = reverse ? ~mux->select : mux->select;
+      const auto held = reverse ? mux->when_true : mux->when_false;
+      const auto data = reverse ? mux->when_false : mux->when_true;
+      // Follow a short AND/OR chain back to the held literal. Build no
+      // nodes for a failed match. A complemented edge dualizes both arms.
+      const auto push = [&](auto&& self, Signal term, Signal hold, unsigned depth) -> std::optional<Signal> {
+        if (term == hold) {
+          return hold;
+        }
+        if (!depth || !work.spend() || graph.node(term.id).kind != Kind::and_gate) {
+          return {};
+        }
+        const auto inputs = graph.node(term.id).inputs;
+        for (unsigned i = 0; i < 2; ++i) {
+          const auto other = inputs[1 - i];
+          if (graph.node(other.id).fanouts < 2) {
+            continue;
+          }
+          if (auto inner = self(self, inputs[i], term.inverted ? ~hold : hold, depth - 1)) {
+            const auto value = graph.land(*inner, graph.lor(~enable, other));
+            return term.inverted ? ~value : value;
+          }
+        }
+        return {};
+      };
+      if (auto value = push(push, data, held, 3)) {
+        return output.inverted != mux->inverted ? ~*value : *value;
+      }
+    }
+    return {};
+  };
+  for (auto& root : roots) {
+    if (!work.spend()) {
+      return;
+    }
+    if (auto value = update(root)) {
+      root = *value;
+    } else if (graph.node(root.id).kind == Kind::and_gate) {
+      // A common reset or mask may sit above the update.
+      const auto inputs = graph.node(root.id).inputs;
+      for (unsigned i = 0; i < 2; ++i) {
+        if (auto child = update(inputs[i])) {
+          const auto masked = graph.land(*child, inputs[1 - i]);
+          root = root.inverted ? ~masked : masked;
+          break;
+        }
+      }
+    }
+  }
+}
+
+// Distribute a common mask over a bank of muxes. This turns a per-bit
+// post-shift mask into two shared decoded selects.
+void factor_masked_muxes(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budget& work) {
+  using Signal = usyn::Xsignal;
+  using Kind = usyn::Xag::Kind;
+  const auto rewrite = [&](auto&& self, Signal term, unsigned depth) -> Signal {
+    if (graph.node(term.id).kind != Kind::and_gate || !work.spend()) {
+      return term;
+    }
+    auto inputs = graph.node(term.id).inputs;
+    for (size_t i = 0; i < 2; ++i) {
+      const auto mask = inputs[i], data = inputs[1 - i];
+      if (graph.node(mask.id).fanouts < 4 || graph.node(data.id).fanouts > 1) {
+        continue;
+      }
+      const auto mux = usyn::match_mux(graph, data.id);
+      if (!mux || graph.node(mux->select.id).fanouts < 4) {
+        continue;
+      }
+      const bool flip = data.inverted != mux->inverted;
+      const auto a = graph.land(graph.land(mask, mux->select), flip ? ~mux->when_true : mux->when_true);
+      const auto b = graph.land(graph.land(mask, ~mux->select), flip ? ~mux->when_false : mux->when_false);
+      const auto result = graph.lor(a, b);
+      return term.inverted ? ~result : result;
+    }
+    if (depth) {
+      bool changed = false;
+      for (auto& x : inputs) {
+        if (graph.node(x.id).fanouts <= 1) {
+          const auto next = self(self, x, depth - 1);
+          changed |= next != x;
+          x = next;
+        }
+      }
+      if (changed) {
+        const auto result = graph.land(inputs[0], inputs[1]);
+        return term.inverted ? ~result : result;
+      }
+    }
+    return term;
+  };
+  for (auto& root : roots) {
+    root = rewrite(rewrite, root, 2);
+  }
+}
+
 // Output reductions often differ by one input, but independent balancing
 // buries the common result in different trees. For the compact cover only,
 // reuse that output as one operand. The subsequent balance removes unused
@@ -58,12 +170,75 @@ void factor_reductions(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::B
         rows.push_back(std::move(row));
       }
     }
+    // Sliding masks of equal width can share long runs without any
+    // output being a subset of another. Leave prefix chains to the
+    // subset pass below. Only regroup banks of wide masks.
+    if (op == Kind::and_gate) {
+      std::array<size_t, limit + 1> widths{};
+      for (const auto& row : rows) {
+        ++widths[row.terms.size()];
+      }
+      std::vector<Reduction*> masks;
+      for (auto& row : rows) {
+        if (row.terms.size() >= 6 && widths[row.terms.size()] >= 3) {
+          masks.push_back(&row);
+        }
+      }
+      // Looking only at adjacent terms in sorted leaf order bounds the
+      // number of pairs per round. Reuse the graph's structural hash.
+      bool changed = false;
+      for (size_t span = 2; !masks.empty() && span <= limit; span *= 2) {
+        std::map<std::pair<Signal, Signal>, unsigned> counts;
+        for (const auto* row : masks) {
+          const auto& v = row->terms;
+          if (!work.spend(3 * v.size())) {
+            return;
+          }
+          for (size_t j = 1; j < v.size(); ++j) {
+            ++counts[{v[j - 1], v[j]}];
+          }
+        }
+        bool merged = false;
+        for (auto* row : masks) {
+          auto& v = row->terms;
+          size_t used = 0;
+          for (size_t j = 0; j < v.size(); ++j) {
+            // Prefer the more widely shared pair when two overlap.
+            if (j + 1 < v.size() && counts.at({v[j], v[j + 1]}) > 1 && (j + 2 >= v.size() || counts.at({v[j], v[j + 1]}) >= counts.at({v[j + 1], v[j + 2]}))) {
+              v[used++] = graph.land(v[j], v[j + 1]);
+              ++j;
+              merged = true;
+            } else {
+              v[used++] = v[j];
+            }
+          }
+          v.resize(used);
+        }
+        if (!merged) {
+          break;
+        }
+        changed = true;
+      }
+      if (changed) {
+        for (auto* row : masks) {
+          auto value = row->terms.front();
+          for (size_t i = 1; i < row->terms.size(); ++i) {
+            value = graph.land(value, row->terms[i]);
+          }
+          roots[row->index] = row->inverted ? ~value : value;
+          std::ranges::sort(row->terms);
+        }
+      }
+    }
     std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.terms.size() < b.terms.size(); });
     std::map<std::vector<Signal>, Signal> known;
     for (auto& row : rows) {
       const size_t n = row.terms.size();
       if (!work.spend(n * n)) {
         return;
+      }
+      if (n < 2) {
+        continue;
       }
       auto& output = roots[row.index];
       auto value = row.inverted ? ~output : output;
@@ -180,6 +355,8 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
     }
     if (factor && roots.size() > 1 && roots.size() <= 4096) {
       auto trial = work.slice(2000000);
+      factor_updates(logic.graph, roots, trial);
+      factor_masked_muxes(logic.graph, roots, trial);
       factor_reductions(logic.graph, roots, trial);
       work.absorb(trial);
     }

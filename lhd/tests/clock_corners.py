@@ -49,7 +49,7 @@ settings = [
     *CLOCK_PLACEMENT,
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.iterations=60",
+    "synth.place.iterations=80" if sys.argv[1:] == ["data"] else "synth.place.iterations=60",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.8",

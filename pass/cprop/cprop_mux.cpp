@@ -1,5 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
+#include <array>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -41,6 +43,30 @@ struct Value_equal {
     return std::nullopt;
   }
   return edge;
+}
+
+// mux_gate_word spells s ? data : 0 as data & Sext(s,1). Operator
+// sharing can also factor Q out of two such ANDs, selecting their masks.
+// Test the mask itself: even a nonzero source can have a clear low bit.
+bool word_mask(Pin p) {
+  const auto broadcast = [](Pin value) {
+    if (value.is_const() || gu::type_op_of(value.get_master_node()) != Ntype_op::Sext) {
+      return false;
+    }
+    const auto width = gu::drv_at(value.get_master_node(), 1);
+    return !width.is_invalid() && width.is_const() && gu::const_of(width).is_just_i64() && gu::const_of(width).to_just_i64() == 1;
+  };
+  if (p.is_const() || gu::type_op_of(p.get_master_node()) != Ntype_op::Mux) {
+    return broadcast(p);
+  }
+  unsigned count = 0;
+  for (auto sink : p.get_master_node().inp_sorted_pins()) {
+    if (count == 3 || sink.get_port_id() != count || (count && !broadcast(sink.get_driver_pin()))) {
+      return false;
+    }
+    ++count;
+  }
+  return count == 3;
 }
 
 class Mux_sharing {
@@ -87,6 +113,7 @@ class Mux_sharing {
   struct Group {
     Pin value;
     std::vector<Pin> conditions;
+    size_t leaves = 0;
   };
 
   hhds::Graph& graph;
@@ -362,7 +389,7 @@ class Mux_sharing {
     return n.create_driver_pin(0);
   }
 
-  void collect() {
+  void collect(bool nested_only) {
     // Region ownership is independent of topological order: roots keep their
     // identity, and only their private interiors can be removed. State mode
     // collects just private data regions rooted at flop D pins.
@@ -376,10 +403,29 @@ class Mux_sharing {
         continue;
       }
       auto data = gu::get_driver_of_sink_name(node, "din");
-      if (!data.is_invalid() && !data.is_const() && sole_consumer(data.get_master_node())) {
-        pending.push_back(data.get_master_node());
+      if (data.is_invalid() || data.is_const() || gu::is_graph_input_pin(data)) {
+        continue;
+      }
+      const auto root = data.get_master_node();
+      if (nested_only) {
+        // Enableopt already handles a final Q mux with a single write.
+        // Let it simplify the guards under reset before making any predicates.
+        if (gu::type_op_of(root) != Ntype_op::Mux && gu::type_op_of(root) != Ntype_op::Hotmux) {
+          continue;
+        }
+        if (gu::type_op_of(root) == Ntype_op::Mux && (gu::drv_at(root, 1) == node.get_driver_pin(0) || gu::drv_at(root, 2) == node.get_driver_pin(0))) {
+          continue;
+        }
+      }
+      if (sole_consumer(root)) {
+        pending.push_back(root);
       }
     }
+    if (pending.empty()) {
+      return;
+    }
+    zero = gu::create_const(graph, *Dlop::create_integer(0));
+    one = gu::create_const(graph, *Dlop::create_integer(1));
     absl::flat_hash_set<hhds::Class_index> inspected;
     for (size_t next = 0; next < pending.size(); ++next) {
       auto node = pending[next];
@@ -387,7 +433,8 @@ class Mux_sharing {
         continue;
       }
       const auto op = gu::type_op_of(node);
-      if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || !node.has_out_edges() || gu::has_color(node) || gu::has_runtime_check(node)) {
+      const bool masked = state_context && op == Ntype_op::And;
+      if ((!masked && op != Ntype_op::Mux && op != Ntype_op::Hotmux) || !node.has_out_edges() || gu::has_color(node) || gu::has_runtime_check(node)) {
         continue;
       }
       // Dense pid indexing avoids sorting high-fanin Hotmuxes. Reject malformed
@@ -397,6 +444,12 @@ class Mux_sharing {
       size_t n_in = 0;
       for ([[maybe_unused]] auto isnk : node.inp_sorted_pins()) {
         ++n_in;
+        if (masked && n_in > 2) {
+          break;
+        }
+      }
+      if (masked && n_in != 2) {
+        continue;
       }
       std::vector<Pin> pins(n_in);
       bool valid = true;
@@ -414,7 +467,16 @@ class Mux_sharing {
       }
       Candidate c;
       c.node = node;
-      if (op == Ntype_op::Mux) {
+      if (masked) {
+        if (word_mask(pins[0])) {
+          c.arms.emplace_back(pins[0], pins[1]);
+        } else if (word_mask(pins[1])) {
+          c.arms.emplace_back(pins[1], pins[0]);
+        } else {
+          continue;
+        }
+        c.fallback = zero;
+      } else if (op == Ntype_op::Mux) {
         if (pins.size() != 3) {
           continue;  // index muxes require a different decode
         }
@@ -458,7 +520,10 @@ class Mux_sharing {
       }
       const auto& parent = candidates[it->second];
       const auto pid = consumer->sink.get_port_id();
-      const bool data = gu::type_op_of(parent.node) == Ntype_op::Mux ? pid != 0 : (pid % 2 != 0 || pid == parent.arms.size() * 2);
+      const auto op = gu::type_op_of(parent.node);
+      const bool data = op == Ntype_op::And   ? parent.arms.front().second == c.node.get_driver_pin(0)
+                        : op == Ntype_op::Mux ? pid != 0
+                                              : (pid % 2 != 0 || pid == parent.arms.size() * 2);
       if (data) {
         c.parent = it->second;
       }
@@ -674,6 +739,7 @@ class Mux_sharing {
           if (fresh) {
             groups.push_back({p, {}});
           }
+          ++groups[it->second].leaves;
           targets.push_back({it->second, false});
         }
       };
@@ -705,8 +771,8 @@ class Mux_sharing {
         }
       }
     }
-    // Q-hold regions stay in their original Mux form until enableopt has
-    // interpreted the destination's conditions. Only that pass extracts hold.
+    // Only a state-context walk can update D and enable together.
+    // Leave a Q hold intact during ordinary combinational sharing.
     if ((hold != absent) != state_context) {
       return;
     }
@@ -732,7 +798,9 @@ class Mux_sharing {
     for (size_t k = 0; k < groups.size() && all_bool01; ++k) {
       all_bool01 = k == hold || boolean_fact(groups[k].value);
     }
-    if (all_bool01) {
+    // A constant load (notably the default zero) can still replace a
+    // whole word of Q feedback. No data selection survives in this case.
+    if (all_bool01 && !(hold != absent && data_count == 1)) {
       return;
     }
     const size_t new_cost = data_count - 1;
@@ -743,10 +811,72 @@ class Mux_sharing {
       return;
     }
 
+    // The leaves partition the input space. Decode the smaller side for
+    // the enable. With a hold decode, only Q paths need exact predicates.
+    const bool decode_hold = hold != absent && groups[hold].leaves < terminals - groups[hold].leaves;
     size_t hold_path = absent;
     const livehd::muxctx::Decode condition = [&](const Pin& p) {
       return livehd::muxctx::compute_condition(
           p, [](const Pin& q) -> std::optional<livehd::muxctx::Bool_condition> { return livehd::muxctx::Bool_condition{q, true}; }, boolean_fact);
+    };
+    // The flop samples D only while its present enable is open. A leaf that
+    // enable already closes is free: no predicate, and no second hold decode.
+    const Pin gate = hold != absent ? gu::get_driver_of_sink_name(flop, "enable") : Pin{};
+    // The enable is often a small Mux/Or/And cone over the same selectors as D.
+    // Bounded evaluation under the leaf's facts; anything else is unknown.
+    const std::function<std::optional<bool>(const Pin&, const livehd::muxctx::Path_facts&, int)> gate_value
+        = [&](const Pin& p, const livehd::muxctx::Path_facts& facts, int depth) -> std::optional<bool> {
+      if (p.is_invalid()) {
+        return {};
+      }
+      if (p.is_const()) {
+        return livehd::muxctx::const_truth(p);
+      }
+      if (const auto known = facts.truth(p, condition); known) {
+        return known;
+      }
+      if (depth == 0 || gu::is_graph_input_pin(p)) {
+        return {};
+      }
+      const auto node = p.get_master_node();
+      const auto op = gu::type_op_of(node);
+      if (op != Ntype_op::Mux && op != Ntype_op::Or && op != Ntype_op::And) {
+        return {};
+      }
+      std::array<Pin, 8> in;
+      size_t used = 0;
+      for (auto sink : node.inp_sorted_pins()) {
+        if (used == in.size() || (op == Ntype_op::Mux && sink.get_port_id() != used)) {
+          return {};
+        }
+        in[used++] = sink.get_driver_pin();
+      }
+      if (op == Ntype_op::Mux) {
+        if (used != 3) {
+          return {};
+        }
+        if (const auto select = gate_value(in[0], facts, depth - 1); select) {
+          return gate_value(in[*select ? 2 : 1], facts, depth - 1);
+        }
+        const auto low = gate_value(in[1], facts, depth - 1), high = gate_value(in[2], facts, depth - 1);
+        return low && high && *low == *high ? low : std::optional<bool>{};
+      }
+      // One true input decides an Or, one false input an And. An Or of only false inputs is
+      // false. Nonzero words can still AND to zero, so an And of only true inputs stays unknown.
+      const bool decides = op == Ntype_op::Or;
+      bool all = used > 0 && decides;
+      for (size_t i = 0; i < used; ++i) {
+        const auto value = gate_value(in[i], facts, depth - 1);
+        if (value && *value == decides) {
+          return decides;
+        }
+        all = all && value.has_value();
+      }
+      return all ? std::optional<bool>{false} : std::optional<bool>{};
+    };
+    const auto closed = [&](const livehd::muxctx::Path_facts& facts) {
+      const auto open = gate_value(gate, facts, 6);
+      return open && !*open;
     };
     for (size_t i = 0; i < visits.size(); ++i) {
       auto& visit = visits[i];
@@ -779,7 +909,7 @@ class Mux_sharing {
             }
           }
         }
-        const bool reachable = facts.reachable() && !dead;
+        const bool reachable = facts.reachable() && !dead && !(!visit.targets[j].internal && closed(facts));
         size_t path = visit.path;
         if (reachable && !arms.empty()) {
           path = extend_path(path, literal_id(std::move(arms), j < c.arms.size()));
@@ -791,6 +921,15 @@ class Mux_sharing {
         } else {
           if (target.index == hold && reachable) {
             hold_path = path;
+          }
+          // A binary choice between a write and Q needs no data selector
+          // once Q closes the gate. Its sibling cannot be another write, so
+          // the shortened predicate stays exclusive even on disabled edges.
+          if (decode_hold && target.index != hold && visit.targets.size() == 2) {
+            const auto sibling = visit.targets[1 - j];
+            if (!sibling.internal && sibling.index == hold) {
+              path = visit.path;
+            }
           }
           groups[target.index].conditions.push_back(reachable ? path_condition(path) : zero);
         }
@@ -810,8 +949,16 @@ class Mux_sharing {
       Pin update;
       // A single Q leaf holds iff every literal on its path is true. On a
       // long path, OR their complements directly so priority decoding only
-      // drives data. Reuse the existing data controls for short decodes.
-      if (groups[hold].conditions.size() == 1 && hold_path != absent && path_nodes[hold_path].depth > 2) {
+      // drives data.
+      std::vector<Pin> holds;
+      for (const auto& p : groups[hold].conditions) {
+        if (p != zero) {
+          holds.push_back(p);
+        }
+      }
+      if (holds.empty()) {
+        update = one;  // no Q leaf is left open: the present enable is already exact
+      } else if (holds.size() == 1 && hold_path != absent && path_nodes[hold_path].depth > 2) {
         std::vector<Pin> writes;
         for (auto at = hold_path; at != absent; at = path_nodes[at].parent) {
           const auto& lit = literals[path_nodes[at].literal];
@@ -822,15 +969,28 @@ class Mux_sharing {
           }
         }
         update = disjunction(writes);
+      } else if (decode_hold) {
+        update = negate(disjunction(holds));
       } else {
         update = disjunction(controls);
       }
-      if (!en.is_invalid()) {
-        update = conjunction(boolean(en), update);
+      if (en.is_invalid() || update != one) {
+        if (!en.is_invalid()) {
+          update = conjunction(boolean(en), update);
+        }
+        auto sink = gu::setup_sink_by_name(flop, "enable");
+        sink.del_sink();  // one driver per sink pin: the whole old enable
+        sink.connect_driver(update);
       }
-      auto sink = gu::setup_sink_by_name(flop, "enable");
-      sink.del_sink();  // one driver per sink pin: the whole old enable
-      sink.connect_driver(update);
+      // With a zero default the data path needs only the nonzero write
+      // predicates. The required enable now protects every former Q arm.
+      for (size_t i = 0; i + 1 < data.size(); ++i) {
+        if (data[i].is_const() && gu::const_of(data[i]).is_known_zero()) {
+          std::swap(data[i], data.back());
+          std::swap(controls[i], controls.back());
+          break;
+        }
+      }
     }
     // Retain the root and its output metadata/name: other regions may use it
     // as an opaque terminal. Replacing that pin would invalidate their snapshot.
@@ -877,12 +1037,9 @@ class Mux_sharing {
 
 public:
   explicit Mux_sharing(hhds::Graph& g, bool state, const std::function<bool(const Pin&)>& proof, bool hotmux)
-      : graph(g), state_context(state), hotmux_trees(hotmux), boolean_fact(proof ? proof : livehd::cprop_value::is_bool01) {
-    zero = gu::create_const(graph, *Dlop::create_integer(0));
-    one = gu::create_const(graph, *Dlop::create_integer(1));
-  }
-  void run() {
-    collect();
+      : graph(g), state_context(state), hotmux_trees(hotmux), boolean_fact(proof ? proof : livehd::cprop_value::is_bool01) {}
+  void run(bool nested_only = false) {
+    collect(nested_only);
     for (size_t i = 0; i < candidates.size(); ++i) {
       if (candidates[i].parent == absent) {
         rewrite(i);
@@ -896,6 +1053,8 @@ void Cprop::mux_share_pass() {
   livehd::cprop_profile::Timer timer(livehd::cprop_profile::sharing);
   livehd::share_mux_regions(*current_graph, false, {}, hotmux_trees_);
 }
+
+void livehd::extract_nested_holds(hhds::Graph& graph) { Mux_sharing(graph, true, {}, true).run(/*nested_only=*/true); }
 
 void livehd::share_mux_regions(hhds::Graph& graph, bool state_context, const std::function<bool(const Pin&)>& boolean_fact, bool hotmux_trees) {
   Mux_sharing(graph, state_context, boolean_fact, hotmux_trees).run();

@@ -1438,6 +1438,15 @@ struct Router {
         }
       }
     };
+    // Integrated placement frames may carry only the live placement blockages.
+    // close() merges duplicate spans when DEF provenance also names the same gap.
+    for (const auto& b : fp.blockages) {
+      if (!b.soft) {
+        for (const auto& r : b.rectangles) {
+          over_rows(r, INT32_MIN, "blockages");
+        }
+      }
+    }
     for (const auto& b : fp.snapshot_blockages) {
       if (b.placement && !b.soft) {
         for (const auto& r : b.rectangles) {
@@ -1481,10 +1490,9 @@ struct Router {
           continue;
         }
         auto r = footprint(m->second, c.place, fp.dbu);
-        r.xl -= opt.macro_halo_x;
-        r.xh += opt.macro_halo_x;
-        r.yl -= opt.macro_halo_y;
-        r.yh += opt.macro_halo_y;
+        const auto margin = opt.macro_halos.find(c.name.view());
+        const livehd::gcell::Macro_halo uniform{opt.macro_halo_x, opt.macro_halo_y, opt.macro_halo_x, opt.macro_halo_y};
+        r = (margin == opt.macro_halos.end() ? uniform : margin->second).expand(r);
         halo_rects.push_back(r);
         for (const auto& [y, parts] : row_parts) {
           if (y >= r.yh || y + row_h <= r.yl) {
@@ -4039,6 +4047,7 @@ struct Router {
   std::shared_ptr<const livehd::gcell::Hints> hints;
   std::optional<livehd::gcell::Route_ledger> route_ledger;
   std::vector<int> global_cell_tile, global_sites, global_pins;
+  bool release_dr_sites = false;
   std::unordered_map<int, std::set<int>> denied_edges;  // capacity conflicts observed by this net
   // The ledger refuses a route, and walls the refused edges for that net, in the first pass only: there the nets
   // still to route hold their global tracks. Its capacities estimate what this router can do and a found route is
@@ -4061,6 +4070,9 @@ struct Router {
     global_sites[tile] += direction * ((cinfo[c].w + site - 1) / site);
     global_pins[tile] += direction * int(cinfo[c].pins.size());
   }
+  bool fits_global_site(int c, int tile, int limit) const {
+    return global_sites[tile] + (cinfo[c].w + site - 1) / site <= limit && global_pins[tile] + int(cinfo[c].pins.size()) <= limit;
+  }
   bool global_site(int c, int x, int y, bool commit) {
     if (global_cell_tile.empty() || global_cell_tile[c] < 0) {
       return true;
@@ -4069,11 +4081,14 @@ struct Router {
     if (next == prior) {
       return true;
     }
-    const int limit = hints->site_capacity[next];
-    if (!commit && (global_sites[next] + (cinfo[c].w + site - 1) / site > limit || global_pins[next] + int(cinfo[c].pins.size()) > limit)) {
+    const int limit = release_dr_sites ? hints->dr_site_capacity[next] : hints->site_capacity[next];
+    if (!commit && !fits_global_site(c, next, limit)) {
       return false;
     }
     if (commit) {
+      if (release_dr_sites && limit > hints->site_capacity[next] && !fits_global_site(c, next, hints->site_capacity[next])) {
+        ++stat["gcell_reserve_transfers"];
+      }
       charge_global_cell(c, prior, -1);
       charge_global_cell(c, next, 1);
       global_cell_tile[c] = next;
@@ -4195,6 +4210,23 @@ struct Router {
       }
       if (hints->site_capacity.size() != size_t(hints->cols) * hints->rows) {
         throw std::invalid_argument("gcell repair needs placeable-site capacities");
+      }
+      // Signal routing can borrow empty halo sites. Neither a placement-only replay nor a
+      // caller imposing a hard clearance (clock siting) gets this extra supply.
+      release_dr_sites = !opt.legalize_only && !opt.clock_stage && !opt.macro_halo_x && !opt.macro_halo_y && !hints->dr_site_capacity.empty();
+      if (release_dr_sites) {
+        if (hints->dr_site_capacity.size() != hints->site_capacity.size()) {
+          throw std::invalid_argument("DR site capacities do not match the gcell grid");
+        }
+        for (size_t t = 0; t < hints->site_capacity.size(); ++t) {
+          if (hints->dr_site_capacity[t] < hints->site_capacity[t]) {
+            throw std::invalid_argument("DR site capacity is smaller than global site capacity");
+          }
+          if (hints->dr_site_capacity[t] > hints->site_capacity[t]) {
+            ++stat["gcell_reserve_tiles"];
+            stat["gcell_reserve_sites"] += hints->dr_site_capacity[t] - hints->site_capacity[t];
+          }
+        }
       }
       global_sites.assign(hints->site_capacity.size(), 0);
       global_pins.assign(global_sites.size(), 0);
@@ -4415,6 +4447,13 @@ struct Router {
     if (!hints || net_hint.size() != nets.size()) {
       return;
     }
+    if (release_dr_sites) {
+      int64_t used = 0;
+      for (size_t t = 0; t < global_sites.size(); ++t) {
+        used += std::clamp(global_sites[t] - hints->site_capacity[t], 0, hints->dr_site_capacity[t] - hints->site_capacity[t]);
+      }
+      stat["q_gcell_reserve_sites_used"] = used;
+    }
     for (size_t ni = 0; ni < nets.size(); ++ni) {
       const auto* h = net_hint[ni];
       if (!h || h->kind != livehd::gcell::Hints::routed || h->gcells.empty() || nets[ni].skip || nets[ni].clock) {
@@ -4567,6 +4606,15 @@ struct Router {
     const auto cost = [&](int x, int y) {
       const int tile = tile_of(x, y);
       double s = double(std::abs(x - gx) + std::abs(y - gy)) + tile_penalty(tile);
+      // Prefer nearby ordinary sites when the source still has room. A crowded source
+      // or a failed first search can use the physical reserve at no displacement premium.
+      if (release_dr_sites && !escape && global_cell_tile[c] >= 0) {
+        const int from = global_cell_tile[c], to = hint_tile(x + w / 2, y + row_h / 2);
+        if (from != to && hints->dr_site_capacity[to] > hints->site_capacity[to] && !fits_global_site(c, to, hints->site_capacity[to])
+            && std::max(global_sites[from], global_pins[from]) < hints->site_capacity[from]) {
+          s += std::min(hints->tile_w, hints->tile_h);
+        }
+      }
       // after taking the site: the cells placed here, those still waiting here (this one leaves its home tile's list)
       const int64_t short_of = room_used[tile] + w + room_wait[tile] - (int(tile) == home ? w : 0) - room_cap[tile];
       if (short_of > 0) {

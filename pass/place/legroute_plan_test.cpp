@@ -51,6 +51,78 @@ TEST(LegroutePlan, DefReplayRetainsFixedSiteDemand) {
   EXPECT_EQ(replay.components, before);
 }
 
+TEST(LegroutePlan, SignalReserveRestoresOnlyPhysicalSites) {
+  Fixture f;
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 1;
+  ram.height = 2;
+  for (int x : {2000, 3500}) {
+    const auto id = f.cell("ram", x, 1000);
+    f.fp.components[id].place.status = ph::Status::FIXED;
+  }
+  const auto fixed = f.cell("inv", 3000, 1000);
+  f.fp.components[fixed].place.status = ph::Status::FIXED;
+  f.fp.blockages.push_back({false, {}, {{3100, 1000, 3200, 1250}}});
+  f.net({
+      {f.cell("inv",  100,  500), "Y"},
+      {f.cell("inv", 8000, 2500), "A"}
+  });
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  gcell::Hints physical, reserved;
+  legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &physical);
+  EXPECT_TRUE(physical.dr_site_capacity.empty());
+  opt.macro_halo_x_dbu = 500;
+  legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &reserved);
+  ASSERT_EQ(reserved.dr_site_capacity, physical.site_capacity);
+  EXPECT_EQ(reserved.edge_capacity, physical.edge_capacity);
+  int released = 0;
+  for (size_t i = 0; i < reserved.site_capacity.size(); ++i) {
+    EXPECT_GE(reserved.dr_site_capacity[i], reserved.site_capacity[i]);
+    released += reserved.dr_site_capacity[i] - reserved.site_capacity[i];
+  }
+  EXPECT_EQ(released, 3 * 10 * 8 - 4);  // three strips, less the fixed inverter and blockage
+  std::stringstream text;
+  gcell::write_hints(reserved, text);
+  const auto replay = gcell::read_hints(text);
+  EXPECT_EQ(replay.site_capacity, reserved.site_capacity);
+  EXPECT_EQ(replay.dr_site_capacity, physical.site_capacity);
+}
+
+TEST(LegroutePlan, AsymmetricPlacementReserveKeepsMetalAndPhysicalSites) {
+  Fixture f;
+  auto& ram = f.tech.macros["ram"];
+  ram.klass = "BLOCK";
+  ram.width = 1;
+  ram.height = 2;
+  const auto id = f.cell("ram", 3000, 1000);
+  f.fp.components[id].place.status = ph::Status::FIXED;
+  f.net({
+      {f.cell("inv",  100,  500), "Y"},
+      {f.cell("inv", 8000, 2500), "A"}
+  });
+  Legroute_options opt;
+  opt.keep_edge_capacity = true;
+  opt.tile_rows = 1;
+  opt.retained_tile_width = 500;
+  opt.macro_halo_x_dbu = 500;
+  gcell::Hints base, adaptive;
+  legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &base);
+  opt.macro_halos[f.fp.components[id].name.str()] = {1000, 0, 500, 250};
+  legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 0, nullptr, nullptr, &adaptive);
+  EXPECT_EQ(adaptive.edge_capacity, base.edge_capacity);
+  EXPECT_EQ(adaptive.dr_site_capacity, base.dr_site_capacity);
+  const auto left = adaptive.gcell_of(2100, 1200);
+  EXPECT_EQ(base.site_capacity[left], 10);
+  EXPECT_EQ(adaptive.site_capacity[left], 0);
+  EXPECT_EQ(adaptive.dr_site_capacity[left], 10);
+  EXPECT_EQ(adaptive.dr_site_capacity[adaptive.gcell_of(3100, 1200)], 0);
+  EXPECT_EQ(adaptive.site_capacity[adaptive.gcell_of(3100, 3100)], 0);
+  EXPECT_EQ(adaptive.site_capacity[adaptive.gcell_of(3100, 800)], 10);
+  EXPECT_EQ(adaptive.site_capacity[adaptive.gcell_of(4600, 1200)], 10);
+}
+
 TEST(LegroutePlan, ExtractionRetainsAccessTilesWithoutDetailedRouteRepair) {
   Fixture f;
   f.net({

@@ -30,7 +30,12 @@ The ABC adapter does not dispatch these generators.
   retain a good bank while returning arithmetic to the mapper.
   Under [relaxed setup](../bsyn/README.md#relaxed-setup), BSYN also tries
   generated arithmetic with the register file mapped as logic. The cover
-  budget limits the search to at most six generated rounds. When an
+  budget limits the search to at most six generated rounds. Two results end
+  the rounds early, because the next plan cannot change them. A cover
+  refused for its endpoint set stays refused: the generator moves no
+  register and no clock gate. A step to `fastest` is not mapped when every
+  `auto` block already selected its fastest form, since the cover would be
+  the same; a block that is still late goes straight to `logic`. When an
   unplaced generated cover closes setup and enough timing calls remain,
   BSYN keeps the native alternative through final sizing and fanout
   realization. Both designs pay the estimated area and delay of deferred

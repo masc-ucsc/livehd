@@ -133,6 +133,13 @@ py_test(
 )
 
 py_test(
+    name = "buffer_boundary_smoke",
+    srcs = ["buffer_boundary_smoke.py"],
+    data = ["//lhd", "//tech/lhdfake2n:base"],
+    legacy_create_init = 0,
+)
+
+py_test(
     name = "cross_color_smoke",
     srcs = ["cross_color_smoke.py"],
     data = ["//inou/prp:abc_tests", "//lhd"],

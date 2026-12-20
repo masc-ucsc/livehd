@@ -132,6 +132,72 @@ TEST_P(Aeg_parity, CpropMuxSharing_HotmuxGroupsOnlyEstablishedExclusiveControls)
   }
 }
 
+// One AEgraph fold, without Enableopt. The feedback on both paths must
+// become an enable while the original enable remains a required conjunct.
+TEST_P(Aeg_parity, NestedHoldBeforeExtraction) {
+  Mux_graph f("nested_hold", 3);
+  auto flop = f.node(Ntype_op::Flop);
+  auto q = flop.create_driver_pin(0);
+  gu::setup_sink_by_name(flop, "clock_pin").connect_driver(f.clock);
+  gu::setup_sink_by_name(flop, "enable").connect_driver(f.en);
+  const auto low = f.mux(f.controls[1], f.constant(0), q);
+  const auto high = f.mux(f.controls[2], q, f.a);
+  gu::setup_sink_by_name(flop, "din").connect_driver(f.mux(f.controls[0], low, high));
+  q.connect_sink(f.graph->get_output_pin("out"));
+  Cprop cp{true};
+  (void)livehd::aegraph::optimize_body(cp, f.graph, {.check = livehd::aegraph::Options::Check::full, .unstamped_ok = true});
+  const auto en = gu::get_driver_of_sink_name(flop, "enable");
+  const auto d = gu::get_driver_of_sink_name(flop, "din");
+  ASSERT_NE(en, f.en);
+  for (auto edge : q.out_edges()) {
+    EXPECT_TRUE(gu::is_graph_output_pin(edge.sink));
+  }
+  for (int mask = 0; mask < 8; ++mask) {
+    for (bool enabled : {false, true}) {
+      auto inputs = f.inputs(mask, 31, 0, enabled);
+      const bool write = enabled && ((mask & 1) ? (mask & 4) != 0 : (mask & 2) == 0);
+      EXPECT_EQ(mux_eval(en, inputs), write);
+      if (write) {
+        EXPECT_EQ(mux_eval(d, inputs), (mask & 1) ? 31 : 0);
+      }
+    }
+  }
+}
+
+// With scalar rules disabled, only the bounded truth comparison can
+// identify the distributed form. Changing one literal must prevent sharing.
+TEST_P(Aeg_parity, ShareOnlyEquivalentEnables) {
+  for (bool invert : {false, true}) {
+    Mux_graph f(invert ? "different_enable" : "same_enable", 3);
+    for (int i = 0; i < 3; ++i) {
+      f.graph->get_io()->set_unsign("c" + std::to_string(i), true);
+    }
+    auto x = f.controls[0], y = f.controls[1], z = f.controls[2];
+    auto first = f.logic(Ntype_op::And, {x, f.logic(Ntype_op::Or, {z, y})});
+    auto second = f.logic(Ntype_op::Or, {f.logic(Ntype_op::And, {y, x}), f.logic(Ntype_op::And, {x, invert ? f.eq(z, 0) : z})});
+    const auto reg = [&](auto en, auto data, const char* port) {
+      auto flop = f.node(Ntype_op::Flop);
+      gu::setup_sink_by_name(flop, "clock_pin").connect_driver(f.clock);
+      gu::setup_sink_by_name(flop, "enable").connect_driver(en);
+      gu::setup_sink_by_name(flop, "din").connect_driver(data);
+      flop.create_driver_pin(0).connect_sink(f.graph->get_output_pin(port));
+      return flop;
+    };
+    auto a = reg(first, f.a, "out");
+    auto b = reg(second, f.b, "observe");
+    Cprop cp{true};
+    (void)livehd::aegraph::optimize_body(cp, f.graph, {.rules_off = true, .unstamped_ok = true});
+    const auto ea = gu::get_driver_of_sink_name(a, "enable");
+    const auto eb = gu::get_driver_of_sink_name(b, "enable");
+    EXPECT_EQ(ea == eb, !invert);
+    for (int mask = 0; mask < 8; ++mask) {
+      auto inputs = f.inputs(mask, 0, 0);
+      EXPECT_EQ(mux_eval(ea, inputs), (mask & 1) && (mask & 6));
+      EXPECT_EQ(mux_eval(eb, inputs), (mask & 1) && ((mask & 2) || (bool(mask & 4) != invert)));
+    }
+  }
+}
+
 TEST_P(Aeg_parity, CpropMuxSharing_DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop) {
   for (int variant : {0, 1, 2}) {
     Mux_graph f("distributed_hold_" + std::to_string(variant), 6);

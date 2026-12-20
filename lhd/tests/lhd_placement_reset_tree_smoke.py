@@ -68,7 +68,9 @@ subprocess.run(['lhd/lhd', 'synth', str(source), '--top', 'dut', '--workdir', st
                 '--set', 'synth.place.virtual_buffers.realize=true', '--set', 'synth.fanout.audit=true', '-q'], check=True)
 audit = json.loads((mapped / 'synth/fanout.json').read_text())
 reset = [n for n in audit['nets'] if n['role'] == 'reset']
-assert len(reset) >= 3 and all(n['limit'] == 32 and n['loads'] <= 32 for n in reset), reset
+# 48 resets under a cap of 32 need the port net and at least one buffered net, whatever the tree's shape.
+assert len(reset) >= 2 and all(n['limit'] == 32 and n['loads'] <= 32 for n in reset), reset
+assert sum(n['loads'] for n in reset) - (len(reset) - 1) == 48, reset
 
 # Reset defaults to 32 independently of the 24-load data limit.
 default = run('default', [])

@@ -908,3 +908,61 @@ AEG_NATIVE_BIT_RULE(concat_lanes, simplify, 30, Ntype_op::Concat) {
   }
   out.subsume(ctx.make(Ntype_op::Concat, std::span<const Operand>(ops.data(), ops.size())));
 }
+
+// The low n bits of x + up - down. Bit i toggles on carry or borrow through
+// the low i bits. Test those prefixes independently of the two late enables.
+// A simultaneous increment and decrement cancels even at the wrap boundary.
+AEG_NATIVE_BIT_RULE(counter_toggle, alt, 25, Ntype_op::Get_mask) {
+  Class_id sum = kNoClass;
+  int64_t lo = 0, width = 0;
+  // The independent prefix tests have quadratic total input width. Keep the
+  // alternative bounded and leave large counters to the arithmetic mapper.
+  if (!get_mask_window(ctx, root.ops, sum, lo, width) || lo != 0 || width < 2 || width > 16) {
+    return;
+  }
+  ctx.each_member(sum, [&](Class_id m) {
+    const auto* n = ctx.node_of(m);
+    if (!n || n->op != Ntype_op::Sum) {
+      return false;
+    }
+    const auto ops = ctx.operands_of(*n);
+    if (ops.size() != 3 || ops[1].bank != 0 || ops[2].bank != 1) {
+      return false;
+    }
+    auto x = ops[0].cls, up = ops[1].cls;
+    const auto down = ops[2].cls;
+    if (!ctx.bool01(up)) {
+      std::swap(x, up);
+    }
+    if (!ctx.bool01(up) || !ctx.bool01(down) || ctx.known(up) || ctx.known(down)) {
+      return false;
+    }
+
+    const auto binary = [&](Ntype_op op, Class_id a, Class_id b) {
+      return ctx.make(op, {
+                              {0, a},
+                              {0, b}
+      });
+    };
+    const auto zero = ctx.konst(0), one = ctx.konst(1);
+    const auto inc = binary(Ntype_op::And, up, binary(Ntype_op::EQ, down, zero));
+    const auto dec = binary(Ntype_op::And, down, binary(Ntype_op::EQ, up, zero));
+    std::vector<Operand> lanes;
+    for (int64_t i = width - 1; i >= 0; --i) {
+      Class_id toggle;
+      if (i == 0) {
+        toggle = binary(Ntype_op::Xor, up, down);
+      } else {
+        const auto low = make_get_mask(ctx, x, 0, i);
+        const auto carry = binary(Ntype_op::And, inc, binary(Ntype_op::EQ, low, ctx.konst((int64_t{1} << i) - 1)));
+        const auto borrow = binary(Ntype_op::And, dec, binary(Ntype_op::EQ, low, zero));
+        toggle = binary(Ntype_op::Or, carry, borrow);
+      }
+      lanes.push_back({static_cast<uint32_t>(lanes.size()), toggle});
+      lanes.push_back({static_cast<uint32_t>(lanes.size()), one});
+    }
+    const auto mask = ctx.make(Ntype_op::Concat, lanes);
+    out.add(binary(Ntype_op::Xor, make_get_mask(ctx, x, 0, width), mask));
+    return true;
+  });
+}

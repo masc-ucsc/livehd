@@ -526,6 +526,13 @@ TEST(FastEngine, CriticalWindowSeparatesSynchronousCaptureBudgets) {
   fast::Engine engine(*b.netlist, std::move(constraints), options);
   engine.evaluate();
   EXPECT_EQ(engine.critical_relations(), 2u);
+  const auto window = engine.setup_window(10);
+  ASSERT_TRUE(window);
+  EXPECT_EQ(window->pins, (std::vector<uint32_t>{b.port_pin(near), b.port_pin(fail)}));
+  // A shared gate can serve either relation. The 10 ns relation has
+  // the wider guard of 10000 - 0.9 * 10500 = 550 ps, plus rounding.
+  EXPECT_NEAR(window->slack_limit, 550, .011);
+  EXPECT_FALSE(engine.setup_window(0));
   EXPECT_FLOAT_EQ(engine.criticality(b.port_pin(input)), 1.f);
   EXPECT_FLOAT_EQ(engine.criticality(b.port_pin(fail)), 1.f);
   EXPECT_FLOAT_EQ(engine.criticality(b.port_pin(near)), .4f);
@@ -712,6 +719,16 @@ TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
     engine.defer_required(defer);
     engine.set_net_wire(b.netlist->net_of(behind), std::array{0.f}, std::array{behind}, std::array{60.f}, std::array{0.f});
     EXPECT_EQ(slacks(engine), slacks(fresh)) << defer;
+    // A relative floor never licenses turning a passing endpoint into a failure.
+    EXPECT_FALSE(engine.preserves_setup(mark, 0, -100));
+    const auto late = engine.mark();
+    const auto slack = engine.endpoint_setup_slack(behind);
+    ASSERT_LT(slack, 0);
+    engine.set_net_wire(b.netlist->net_of(behind), std::array{0.f}, std::array{behind}, std::array{64.f}, std::array{0.f});
+    EXPECT_FALSE(engine.preserves_setup(late, 0));
+    EXPECT_FALSE(engine.preserves_setup(late, 0, slack - 3));
+    EXPECT_TRUE(engine.preserves_setup(late, 0, slack - 5));
+    engine.rollback(late);
     EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(low, "D")), 100 - 48 - 2);
     engine.rollback(mark);
     EXPECT_FLOAT_EQ(engine.settled_slack(endpoint), 55 - 3 - 8 - 12);
@@ -1192,7 +1209,8 @@ TEST(FastEngineEdits, ResizeAgreesWithAFullEvaluationAndRollsBackExactly) {
     ASSERT_TRUE(std::isfinite(wns0));
     size_t moved = 0;
     const auto start = engine.mark();
-    for (const int gate : {3, 17, 22, 38}) {
+    // Revisit the first edit with the table cache warm after unrelated resizes and rollbacks.
+    for (const int gate : {3, 17, 22, 38, 3}) {
       // The edited design built from scratch.
       Bench edited;
       build_layered(edited, seed, gate);
@@ -1327,6 +1345,60 @@ fast::Wire_model fanout_wire(const Bench& b, const Fanout_design& d, std::vector
   return wire;
 }
 }  // namespace
+
+TEST(FastEngine, InvertingEntryNeedsTwoCompleteLevels) {
+  using Entry = fast::Wire_model::Virtual_tree::Entry;
+  Bench b({1., 2.},
+          "cell(FASTINV) { area : 1; pin(A) { direction : input; capacitance : 1; } "
+          "pin(Y) { direction : output; function : \"!A\"; "
+              + fast::test::comb("A", "negative_unate", 1, 2, 1) + " } }");
+  const auto d = build_fanout(b, "BUF");
+  const auto inv = b.types.find("FASTINV");
+  ASSERT_NE(inv, fast::no_index);
+  for (auto entry : {Entry::paired, Entry::plain}) {
+    for (auto width : {2u, 3u, 6u}) {
+      auto wire = fanout_wire(b, d);
+      wire.net_virtual[d.net] = {b.types.find("BUF"), width, true, 1, entry};
+      wire.virtual_fanout.resize(b.types.types());
+      wire.virtual_inverters.push_back(inv);
+      fast::Engine engine(*b.netlist, single_clock(400));
+      engine.set_wire(std::move(wire));
+      engine.evaluate();
+      const auto plan = engine.planned_tree(d.net);
+      EXPECT_EQ(plan.buffer == inv, entry == Entry::paired && width == 3);
+      if (plan.buffer == inv) {
+        EXPECT_FALSE(plan.packed);
+        EXPECT_FALSE(plan.isolated);
+        EXPECT_EQ(engine.virtual_buffer_count(), 3u);
+      }
+    }
+  }
+}
+
+TEST(FastEngine, PackedBranchRespectsPinWireAndTransitionLimits) {
+  for (const auto& [limits, expected] : std::vector<std::pair<std::string, unsigned>>{
+           {                     "", 6},
+           {"max_capacitance : 13;", 3},
+           {  "max_transition : 8;", 2}
+  }) {
+    Bench b({1., 2.},
+            "cell(BUFL) { area : 4; pin(A) { direction : input; capacitance : 3; } "
+            "pin(Y) { direction : output; function : \"A\"; "
+                + limits + fast::test::comb("A", "positive_unate", 20, 22, 1) + " } }");
+    const auto d = build_fanout(b, "BUF");
+    auto wire = fanout_wire(b, d);
+    wire.net_virtual[d.net].buffer_type = b.types.find("BUFL");
+    fast::Engine engine(*b.netlist, single_clock(400));
+    engine.set_wire(std::move(wire));
+    engine.evaluate();
+    ASSERT_EQ(engine.planned_tree(d.net).branch, 2u);
+    // Each stage gets 4 fF of wire. A branch of three 3 fF loads fits
+    // exactly under 13 fF. A tight transition limit forbids widening.
+    EXPECT_EQ(engine.packed_branch_limit(d.net, 6), expected);
+    EXPECT_EQ(engine.packed_branch_limit(d.net, 2), 2u);
+    EXPECT_EQ(engine.planned_tree(d.net).branch, 2u);
+  }
+}
 
 TEST(FastEngineEdits, UnaryPolarityChangeRetimesBothEdgesAndRollsBack) {
   Bench base, edited, pristine;

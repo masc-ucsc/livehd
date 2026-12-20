@@ -147,6 +147,33 @@
   :example (EQ (Get_mask (Sum (as $x) (bs 3)) 0 8) 10)
   :doc "(x - c) mod 2^n == d is x mod 2^n == (d + c) mod 2^n.")
 
+;; The only way two low n-bit words can sum to 2^n-1 modulo 2^n is
+;; for their bits to be complementary. A carry cannot enter bit zero,
+;; and an all-ones result therefore cannot generate a carry anywhere.
+(alt eq_masked_sum_ones 38
+  (EQ (Get_mask (Sum (as x y)) 0 (k n)) (k d))
+  :when (> n 0) (<= n 62) (= d (mask_of n))
+  => (EQ (Get_mask (Xor x y) 0 (k n)) (k d))
+  :example (EQ (Get_mask (Sum $x $y) 0 3) 7)
+  :doc "Test complementary low bits in parallel instead of forming the wrapped sum.")
+
+;; Both the reinitialization and increment are conditional on acceptance.
+;; On a terminating transfer the sum is discarded. On a stall we keep x,
+;; including when the last indicator is high.
+(alt counter_advance_clear 39
+  (Sum (as (Mux (And take last) x 0) (And take (EQ last 0))))
+  :when (bool01 take) (bool01 last)
+  => (Mux (And take last) (Sum x take) 0)
+  :example (Sum (Mux (And (LT $a 0) (LT $b 0)) $x 0) (And (LT $a 0) (EQ (LT $b 0) 0)))
+  :doc "Move the synchronous clear after the increment so the carry path need not wait for the last test.")
+
+(alt counter_clear_increment 39
+  (Sum (as (Mux clear x 0) (And enable (EQ clear 0))))
+  :when (bool01 clear) (bool01 enable)
+  => (Mux clear (Sum x enable) 0)
+  :example (Sum (Mux (LT $a 0) $x 0) (And (LT $b 0) (EQ (LT $a 0) 0)))
+  :doc "An unconditional clear overrides a gated increment, including when both controls are high.")
+
 ;; ---- a difference tested against zero is an equality ----
 (simplify eq_diff_zero 30
   (EQ (Sum (as x) (bs y)) 0)
@@ -294,3 +321,39 @@
   :example (GT (And (Sext (GT (Get_mask $x 0 6) (Get_mask $y 0 6)) 1)
                     (Get_mask (Sum (as (Get_mask $x 0 6)) (bs (Get_mask $y 0 6))) 0 6)) 0)
   :doc "Testing a positive difference for nonzero needs just the original comparison, independent of the subtractor.")
+
+;; Unit-step counters. Shift a constant test to the old count, modulo the
+;; original window. Both enables asserted is a hold, including at 0 and MAX.
+(alt eq_counter_next 36
+  (EQ (Get_mask (Sum (as x up) (bs down)) 0 (k n)) (k d))
+  :when (bool01 up) (bool01 down) (> n 0) (<= n 62) (>= d 0) (< d (pow2 n))
+  => (Mux (EQ up down)
+          (Mux up (EQ (Get_mask x 0 (k n)) (k (band (+ d 1) (mask_of n))))
+                  (EQ (Get_mask x 0 (k n)) (k (band (- d 1) (mask_of n)))))
+          (EQ (Get_mask x 0 (k n)) (k d)))
+  :example (EQ (Get_mask (Sum (as $x (LT $u 0)) (bs (LT $d 0))) 0 5) 0)
+  :doc "Compare the current count with the three wrapped preimages of a constant, in parallel with the update.")
+
+;; Saturating counters test a widened result for overflow or underflow.
+(alt counter_underflow 36
+  (LT (Sum (as x up) (bs down)) 0)
+  :when (nonneg x) (bool01 up) (bool01 down)
+  => (And (EQ x 0) (EQ up 0) down)
+  :example (LT (Sum (as (Get_mask $x 0 8) (LT $u 0)) (bs (LT $d 0))) 0)
+  :doc "An unsigned count goes negative only on a decrement alone at zero.")
+
+(alt counter_overflow 36
+  (GT (Sum (as (Get_mask x 0 (k n)) up) (bs down)) (k d))
+  :when (bool01 up) (bool01 down) (> n 0) (<= n 62) (= d (mask_of n))
+  => (And (EQ (Get_mask x 0 (k n)) (k d)) up (EQ down 0))
+  :example (GT (Sum (as (Get_mask $x 0 5) (LT $u 0)) (bs (LT $d 0))) 31)
+  :doc "An unsigned counter overflows only on an increment alone at its maximum.")
+
+;; With one guard bit, the top half of the wrapped result represents
+;; either -1 or MAX+1. A saturating counter can test both limits early.
+(alt counter_saturation 37
+  (GT (Get_mask (Sum (as x up) (bs down)) 0 (k n)) (k d))
+  :when (> n 1) (<= n 62) (= d (mask_of (- n 1))) (fits x (- n 1)) (bool01 up) (bool01 down)
+  => (Or (And (EQ x 0) down (EQ up 0)) (And (EQ x (k d)) up (EQ down 0)))
+  :example (GT (Get_mask (Sum (as (Get_mask $x 0 5) (LT $u 0)) (bs (LT $d 0))) 0 6) 31)
+  :doc "Detect either saturation boundary directly from the unsigned count and unit enables.")

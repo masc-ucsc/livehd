@@ -42,6 +42,24 @@ std::vector<B> to_bits(uint64_t v, int w) {
   return r;
 }
 
+TEST(Arithmetic, UnsignedProductOverflow) {
+  ByteOps ops;
+  for (auto adder : {Adder_kind::rca, Adder_kind::brent}) {
+    for (int aw = 1; aw <= 5; ++aw) {
+      for (int bw = 1; bw <= 5; ++bw) {
+        for (int a = 0; a < (1 << aw); ++a) {
+          for (int b = 0; b < (1 << bw); ++b) {
+            for (int cut = 0; cut <= aw + bw; ++cut) {
+              EXPECT_EQ(product_overflow(adder, default_block_size(cut), ops, to_bits(a, aw), to_bits(b, bw), cut), (a * b) >= (1 << cut))
+                  << a << " * " << b << " at bit " << cut;
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 uint64_t from_bits(const std::vector<B>& v) {
   uint64_t r = 0;
   for (size_t i = 0; i < v.size(); ++i) {

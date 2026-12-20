@@ -1102,6 +1102,9 @@ void Partitioner::name_ports() {
     const auto in_region = [&](const hhds::Node_class& n) { return is_partitionable(n) && node_color_of(n) == rcol; };
     constexpr int kInternalDepth = 8;
     absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint64_t> ifwd_memo, iprod_memo;
+    // What a use is by itself: its operator, operand bank, name and constant operands. No depth enters it, and
+    // every depth of the walk below asks for it again.
+    absl::flat_hash_map<hhds::Pin_class, uint64_t> use_memo;
     std::function<uint64_t(const hhds::Pin_class&, int, bool)> ifwd;
     ifwd = [&](const hhds::Pin_class& drv, int k, bool root) -> uint64_t {
       const auto key = std::make_pair(drv, root ? -1 - k : k);
@@ -1120,21 +1123,28 @@ void Partitioner::name_ports() {
           }
           continue;  // the root's OUTSIDE uses are none of this region's business
         }
-        const auto op = gu::type_op_of(cm);
-        uint64_t u = sig_mix(sig_mix(kSeed, 2), static_cast<uint64_t>(op));
-        u = sig_mix(u, static_cast<uint64_t>(Ntype::sink_bank(op, snk.get_port_id())));
-        if (gu::has_name(cm)) {
-          u = sig_str(u, gu::node_name_of(cm));  // a named node (a register) is a stable source anchor
-        }
-        hhds::Field_combiner cin;
-        for (const auto& in_pin : cm.inp_sorted_pins()) {
-          for (const auto& in_drv : in_pin.get_driver_pins()) {
-            if (in_drv.is_const()) {
-              cin.add(sig_mix(sig_str(sig_mix(kSeed, 3), gu::const_of(in_drv).serialize()), static_cast<uint64_t>(Ntype::sink_bank(op, in_pin.get_port_id()))));
+        uint64_t u;
+        if (const auto known = use_memo.find(snk); known != use_memo.end()) {
+          u = known->second;
+        } else {
+          const auto op = gu::type_op_of(cm);
+          u = sig_mix(sig_mix(kSeed, 2), static_cast<uint64_t>(op));
+          u = sig_mix(u, static_cast<uint64_t>(Ntype::sink_bank(op, snk.get_port_id())));
+          if (gu::has_name(cm)) {
+            u = sig_str(u, gu::node_name_of(cm));  // a named node (a register) is a stable source anchor
+          }
+          hhds::Field_combiner cin;
+          for (const auto& in_pin : cm.inp_sorted_pins()) {
+            for (const auto& in_drv : in_pin.get_driver_pins()) {
+              if (in_drv.is_const()) {
+                cin.add(
+                    sig_mix(sig_str(sig_mix(kSeed, 3), gu::const_of(in_drv).serialize()), static_cast<uint64_t>(Ntype::sink_bank(op, in_pin.get_port_id()))));
+              }
             }
           }
+          u = sig_mix(u, cin.value());
+          use_memo.emplace(snk, u);
         }
-        u = sig_mix(u, cin.value());
         if (k > 0) {
           hhds::Field_combiner outs;
           each_fwd_child(cm, admission_, [&](const auto& child) { outs.add(sig_mix(ifwd(child, k - 1, false), static_cast<uint64_t>(child.get_port_id()))); });

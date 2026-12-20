@@ -122,7 +122,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
 
   // (context, definition flop nid) -> per-bit verdict (-1: state, 0/1: reads that constant)
   absl::flat_hash_map<std::pair<int32_t, hhds::Nid>, std::vector<int8_t>> verdicts;
-  sweep::State_options options{.observe_markers = false};
+  sweep::State_options options{.observe_markers = false, .fold_zero_memories = true};
   absl::flat_hash_set<std::pair<int32_t, hhds::Nid>> dropped_memories;  // (context, definition memory nid)
   options.on_memory_dropped = [&](const hhds::Node_class& mem) {
     if (auto it = origin.memories.find(mem.get_class_index()); it != origin.memories.end()) {

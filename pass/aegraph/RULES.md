@@ -24,16 +24,16 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `annihilate` | simplify | 90 | Mult, And, Or | generic | native-unverified | arith.cpp:105 | x * 0 = 0, x & 0 = 0, x \| -1 = -1 for EVERY x (a '?' or unknown x included). |
 | `ident_drop` | simplify | 80 | Sum, Mult, And, Or, Xor | generic | native-unverified | arith.cpp:116 | Sum(x, 0) = x, Mult(x, 1) = x, And(x, -1) = x, Or/Xor(x, 0) = x. |
 | `single_operand` | simplify | 70 | Sum, Mult, And, Or, Xor | generic | native-unverified | arith.cpp:132 | A one-operand bank is its operand (a lone SUBTRACTED Sum operand is a negation). |
-| `sub_limited_excess` | simplify | 65 | Sum | +bits | bv-swept | arith.rules:269 | Subtracting a gated, limited excess selects x, the floor y, or x-k without feeding a variable subtractor from another subtractor. |
+| `sub_limited_excess` | simplify | 65 | Sum | +bits | bv-swept | arith.rules:296 | Subtracting a gated, limited excess selects x, the floor y, or x-k without feeding a variable subtractor from another subtractor. |
 | `idempotent` | simplify | 60 | And, Or | generic | native-unverified | arith.cpp:144 | And(x, x, y) = And(x, y); Or likewise. One '?' literal has one value at all its uses, so a repeated literal is a repeated operand too. |
 | `sum_cancel` | simplify | 60 | Sum | generic | native-unverified | arith.cpp:180 | Sum(x, y) - x = y: an operand in both banks cancels against itself. An e-node keeps its operands sorted by (bank, class), so the added run and the subtracted run pair up in one merge: linear in the arity, which a flattened +/- chain makes as wide as the chain (a scan of the subtracted bank per added operand was quadratic there). |
 | `xor_pair_cancel` | simplify | 60 | Xor | generic | native-unverified | arith.cpp:157 | Xor(x, x, y) = y: pairs cancel, the parity of each operand survives. |
-| `gt_positive_difference_zero` | simplify | 55 | GT | +bits | bv-swept | arith.rules:290 | Testing a positive difference for nonzero needs just the original comparison, independent of the subtractor. |
+| `gt_positive_difference_zero` | simplify | 55 | GT | +bits | bv-swept | arith.rules:317 | Testing a positive difference for nonzero needs just the original comparison, independent of the subtractor. |
 | `flatten` | simplify | 50 | Sum, Mult, And, Or, Xor | generic | native-unverified | arith.cpp:225 | And(And(a, b), c) = And(a, b, c) when the inner cell has no other reader (absorbing a shared cell would only copy its operands). A SUBTRACTED inner Sum flips the banks of what it brings in. An aegraph never frees an e-node, so flattening a k-long chain one link at a time would leave O(k^2) dead operands behind (a 900-wide Or cost 400k pool entries). Instead a link whose only reader is a cell of the same op (Ctx::chain_inner) leaves the work to that reader, and the top of the chain absorbs every single-use link below it in ONE firing: linear, and a wide chain ends as one banked cell, as in classic cprop. |
-| `gt_masked_limit` | simplify | 45 | GT | +bits | bv-swept | arith.rules:259 | A masked, upper-limited unsigned value cannot exceed the original value. |
-| `and_cover_complement` | simplify | 43 | And | generic | bv-swept | arith.rules:164 | x & ((x == 0) \| y \| ...) can drop the comparison: when x is zero the outer AND already returns zero. |
-| `and_combine_complements` | simplify | 42 | And | +bits | bv-swept | arith.rules:190 | Two Boolean terms with the same operand and opposite control polarities reduce to the common operand. |
-| `or_combine_complements` | simplify | 42 | Or | +bits | bv-swept | arith.rules:170 | Two Boolean terms with the same operand and opposite control polarities reduce to the common operand. |
+| `gt_masked_limit` | simplify | 45 | GT | +bits | bv-swept | arith.rules:286 | A masked, upper-limited unsigned value cannot exceed the original value. |
+| `and_cover_complement` | simplify | 43 | And | generic | bv-swept | arith.rules:191 | x & ((x == 0) \| y \| ...) can drop the comparison: when x is zero the outer AND already returns zero. |
+| `and_combine_complements` | simplify | 42 | And | +bits | bv-swept | arith.rules:217 | Two Boolean terms with the same operand and opposite control polarities reduce to the common operand. |
+| `or_combine_complements` | simplify | 42 | Or | +bits | bv-swept | arith.rules:197 | Two Boolean terms with the same operand and opposite control polarities reduce to the common operand. |
 | `and_absorb` | simplify | 40 | And | generic | native-unverified | arith.cpp:293 |  |
 | `and_not_self` | simplify | 40 | And | generic | bv-swept | arith.rules:39 | x & ~x = 0: the complement clears every bit x sets, so the whole And is 0. |
 | `bool_complement` | simplify | 40 | And, Or | +bits | native-unverified | arith.cpp:297 | And(c, EQ(c, 0), ..) = 0 for any c (one of the pair is 0); Or(c, EQ(c, 0), ..) = 1 when every operand is a 0/1 value. |
@@ -42,18 +42,25 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `sum_double` | alt | 40 | Sum | generic | bv-swept | arith.rules:66 | x + x = x << 1: one adder fewer in hardware (the shift by a constant is wiring). |
 | `sum_not_self` | simplify | 40 | Sum | generic | bv-swept | arith.rules:57 | x + ~x = -1: the pair collapses to the constant -1. |
 | `xor_not_self` | simplify | 40 | Xor | generic | bv-swept | arith.rules:51 | x ^ ~x = -1, which stays in the bank as the constant -1 (a complement of the rest). |
-| `and_bool_parity` | alt | 34 | And | +bits | bv-swept | arith.rules:236 | Exactly one of two Boolean operands is true. |
-| `and_parity` | alt | 34 | And | generic | bv-swept | arith.rules:223 | A union with its intersection cleared is bitwise XOR. |
-| `and_parity_window` | alt | 34 | And | generic | bv-swept | arith.rules:229 | Keep the low window of an unsigned complement when recovering parity. |
-| `or_bool_equal` | alt | 34 | Or | +bits | bv-swept | arith.rules:250 | Both Boolean inputs have the same polarity. |
-| `or_bool_parity` | alt | 34 | Or | +bits | bv-swept | arith.rules:243 | Complementary Boolean product terms select exactly one operand. |
-| `and_consensus` | alt | 32 | And | +bits | bv-swept | arith.rules:203 | The consensus term of two opposite Boolean gates is redundant. |
-| `or_consensus` | alt | 32 | Or | +bits | bv-swept | arith.rules:183 | The consensus term of two opposite Boolean gates is redundant. |
+| `counter_advance_clear` | alt | 39 | Sum | +bits | bv-swept | arith.rules:163 | Move the synchronous clear after the increment so the carry path need not wait for the last test. |
+| `counter_clear_increment` | alt | 39 | Sum | +bits | bv-swept | arith.rules:170 | An unconditional clear overrides a gated increment, including when both controls are high. |
+| `eq_masked_sum_ones` | alt | 38 | EQ | generic | bv-swept | arith.rules:153 | Test complementary low bits in parallel instead of forming the wrapped sum. |
+| `counter_saturation` | alt | 37 | GT | +bits | bv-swept | arith.rules:354 | Detect either saturation boundary directly from the unsigned count and unit enables. |
+| `counter_overflow` | alt | 36 | GT | +bits | bv-swept | arith.rules:345 | An unsigned counter overflows only on an increment alone at its maximum. |
+| `counter_underflow` | alt | 36 | LT | +bits | bv-swept | arith.rules:338 | An unsigned count goes negative only on a decrement alone at zero. |
+| `eq_counter_next` | alt | 36 | EQ | +bits | bv-swept | arith.rules:327 | Compare the current count with the three wrapped preimages of a constant, in parallel with the update. |
+| `and_bool_parity` | alt | 34 | And | +bits | bv-swept | arith.rules:263 | Exactly one of two Boolean operands is true. |
+| `and_parity` | alt | 34 | And | generic | bv-swept | arith.rules:250 | A union with its intersection cleared is bitwise XOR. |
+| `and_parity_window` | alt | 34 | And | generic | bv-swept | arith.rules:256 | Keep the low window of an unsigned complement when recovering parity. |
+| `or_bool_equal` | alt | 34 | Or | +bits | bv-swept | arith.rules:277 | Both Boolean inputs have the same polarity. |
+| `or_bool_parity` | alt | 34 | Or | +bits | bv-swept | arith.rules:270 | Complementary Boolean product terms select exactly one operand. |
+| `and_consensus` | alt | 32 | And | +bits | bv-swept | arith.rules:230 | The consensus term of two opposite Boolean gates is redundant. |
+| `or_consensus` | alt | 32 | Or | +bits | bv-swept | arith.rules:210 | The consensus term of two opposite Boolean gates is redundant. |
 | `cmp_same` | simplify | 30 | EQ, LT, GT | generic | native-unverified | arith.cpp:358 | P8: one driver is one value ('?' literals included), so EQ(x, x, .., x) = 1 and LT(x, x) = GT(x, x) = 0 on exactly the banks {x} vs {x}. |
-| `diff_factor_products` | alt | 30 | Sum | generic | bv-swept | arith.rules:217 | Factor a shared multiplier operand across a difference of full products. |
+| `diff_factor_products` | alt | 30 | Sum | generic | bv-swept | arith.rules:244 | Factor a shared multiplier operand across a difference of full products. |
 | `eq_bool_chain` | simplify | 30 | EQ | +bits | native-unverified | arith.cpp:375 | EQ(b, 1) = b and EQ(EQ(y, 0), 0) = y for 0/1 values: the boolean EQ chains a lowered `!x` and to-bool leave behind. |
-| `eq_diff_zero` | simplify | 30 | EQ | generic | bv-swept | arith.rules:151 | x - y == 0 is x == y: a subtractor and a zero detect become an equality compare. |
-| `eq_masked_diff_zero` | alt | 30 | EQ | generic | bv-swept | arith.rules:157 | (x - y) mod 2^n == 0 is x mod 2^n == y mod 2^n. |
+| `eq_diff_zero` | simplify | 30 | EQ | generic | bv-swept | arith.rules:178 | x - y == 0 is x == y: a subtractor and a zero detect become an equality compare. |
+| `eq_masked_diff_zero` | alt | 30 | EQ | generic | bv-swept | arith.rules:184 | (x - y) mod 2^n == 0 is x mod 2^n == y mod 2^n. |
 | `eq_masked_sum_const_add` | simplify | 30 | EQ | generic | bv-swept | arith.rules:136 | (x + c) mod 2^n == d is x mod 2^n == (d - c) mod 2^n: the wrapped counter compare without the adder. |
 | `eq_masked_sum_const_sub` | simplify | 30 | EQ | generic | bv-swept | arith.rules:143 | (x - c) mod 2^n == d is x mod 2^n == (d + c) mod 2^n. |
 | `eq_sum_const_add` | alt | 30 | EQ | generic | bv-swept | arith.rules:76 | (x + c) == d is x == d - c. |
@@ -68,10 +75,10 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `lt_sum_const_sub` | alt | 30 | LT | generic | bv-swept | arith.rules:94 | (x - c) < d is x < d + c. |
 | `mult_pow2_shl` | simplify | 30 | Mult | generic | bv-swept | arith.rules:22 | Strength reduction: Mult(x, 2^k) = SHL(x, k), exact for any sign of x. |
 | `not_not` | simplify | 30 | Not | generic | bv-swept | arith.rules:7 | Not(Not x) = x: the double complement of an unlimited integer. |
-| `sum_factor_products` | alt | 30 | Sum | generic | bv-swept | arith.rules:210 | Factor a shared multiplier operand across two full products. Explicit truncations and sign extensions delimit the match. Extraction on the example: synth keeps the right side; sim keeps the right side. |
+| `sum_factor_products` | alt | 30 | Sum | generic | bv-swept | arith.rules:237 | Factor a shared multiplier operand across two full products. Explicit truncations and sign extensions delimit the match. Extraction on the example: synth keeps the right side; sim keeps the right side. |
 | `xor_bool_one` | simplify | 30 | Xor | +bits | bv-swept | arith.rules:29 | x ^ 1 = EQ(x, 0) for a 0/1 value x. |
-| `and_factor_common` | alt | 25 | And | generic | bv-swept | arith.rules:197 | Factor the common bitwise operand. Extraction accounts for other readers of either original term. |
-| `or_factor_common` | alt | 25 | Or | generic | bv-swept | arith.rules:177 | Factor the common bitwise operand. Extraction accounts for other readers of either original term. |
+| `and_factor_common` | alt | 25 | And | generic | bv-swept | arith.rules:224 | Factor the common bitwise operand. Extraction accounts for other readers of either original term. |
+| `or_factor_common` | alt | 25 | Or | generic | bv-swept | arith.rules:204 | Factor the common bitwise operand. Extraction accounts for other readers of either original term. |
 | `and_mask_get_mask` | simplify | 20 | And | generic | native-unverified | arith.cpp:328 | And(x, 2^n - 1) = Get_mask(x, 0, n) for any sign of x: both keep the low n bits as a non-negative value. Every low-mask truncation gets the ONE canonical Get_mask shape that the slice and width folds key on (classic's canonicalize_and_mask). Only a binary And with exactly one constant operand. |
 | `not_xor_alt` | alt | 5 | Not | generic | bv-swept | arith.rules:15 | Not(x) and Xor(x, -1) share a class; extraction keeps the original on a tie. Extraction on the example: synth keeps the left side; sim keeps the left side. |
 
@@ -132,6 +139,7 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `setmask_own_bits` | simplify | 30 | Set_mask | generic | bv-swept | mask.rules:93 | Writing a's own bits back into the window they came from changes nothing. |
 | `setmask_zero_noop` | simplify | 30 | Set_mask | +bits | bv-swept | mask.rules:100 | Writing zeros over bits that are already known zero changes nothing. |
 | `sext_fits` | simplify | 30 | Sext | +bits | bv-swept | mask.rules:176 | Sext(x, b) = x when -2^(b-1) <= x < 2^(b-1): the sign extension adds nothing. |
+| `counter_toggle` | alt | 25 | Get_mask | +bits | native-unverified | mask.cpp:915 | The low n bits of x + up - down. Bit i toggles on carry or borrow through the low i bits. Test those prefixes independently of the two late enables. A simultaneous increment and decrement cancels even at the wrap boundary. |
 | `or_shifted_windows` | alt | 21 | Or | generic | native-unverified | mask.cpp:538 | Or of shifted windows of ONE word whose positions are contiguous in both the source and the destination: Or(x[a +: n] << s, x[a+n +: m] << (s+n), rest) = Or(x[a +: n+m] << s, rest) (a bare window is shifted by zero). Every shifted window is `x[lo, hi) << s`, so its bit lo+i sits at s+i; two windows with the same delta lo-s whose destination ranges touch tile one wider window exactly. This is the bit-gather ladder `(g[3]<<3) \| (g[2]<<2) \| (g[1]<<1) \| g[0]` that classic canonicalizes (pack canonicalization plus vectorize_bit_reductions) BEFORE a surrounding Or flattens it away; the engine's `flatten` merges nested Ors first, so without this rule a strided gather stays one shift and one Get_mask per bit. An alt: extraction keeps whichever form the profile prices lower. |
 | `bit_run_reduction` | alt | 20 | And, Or | generic | native-unverified | mask.cpp:463 | The per-lane form of classic vectorize_bit_reductions for its simplest family: an And (Or) with a run of at least four operands that are single bits of ONE word at adjacent positions, And(x[a], x[a+1], .., x[a+n-1], rest)  =  And(EQ(x[a +: n], 2^n - 1), rest) Or (x[a], x[a+1], .., x[a+n-1], rest)  =  Or (Ror(x[a +: n]), rest) (each operand is a 0/1 value, so the AND is "every bit of the window set" and the OR is "any bit set"). An alt: the extraction keeps whichever is cheaper, and the classic region pass still vectorizes the shapes that need a whole expression over the bits (Or(EQ(request[j], 0), priority[i][j])). |
 | `getmask_shl_straddle` | alt | 20 | Get_mask | generic | bv-swept | mask.rules:33 | A window that straddles the shift: the zero bits below, x's low hi - s bits above (the bitwidth_rewrite Get_mask(SHL) rule). An alt: both spellings are two nodes, so extraction keeps the original until a cost profile prefers the narrower Get_mask. |
@@ -173,7 +181,7 @@ again) can fire them where the first slot could not; `generic` = no width fact.
 | `shl_shl` | simplify | 30 | SHL | generic | bv-swept | shift.rules:19 | SHL(SHL(x, a), b) = SHL(x, a + b): shifts never drop bits, so chained left shifts add (up to the 2^28 amount cap). |
 | `sra_sra` | simplify | 30 | SRA | generic | bv-swept | shift.rules:26 | SRA(SRA(x, a), b) = SRA(x, a + b): floor division by 2^a then 2^b is floor division by 2^(a+b). |
 
-Total: 132 rules.
+Total: 140 rules.
 
 ## Analyses
 

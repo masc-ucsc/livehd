@@ -14,6 +14,7 @@
 #include "area_fit.hpp"
 #include "boundary_pins.hpp"
 #include "busorder.hpp"
+#include "calibration.hpp"
 #include "cell_jump.hpp"
 #include "core/metadata.hpp"
 #include "core/physical_rc.hpp"
@@ -154,6 +155,7 @@ class Session;  // pass/place/gui/gui_session.hpp
 }  // namespace gui
 using Clock_driver_pins = std::set<std::pair<Name, Name>>;
 struct Options {
+  std::shared_ptr<Calibration> calibration;
   // Interactive session (lhd synth --gui): live frames, stage gates, pins. Null: batch.
   std::shared_ptr<gui::Session> gui;
   std::shared_ptr<const std::vector<physical::Net>> unresolved_def_nets;
@@ -701,7 +703,7 @@ struct Options {
   // back to the driver as a failed point
   bool area_search = false;
   // Notify the outer search only after the winning plan has fixed physical macros.
-  std::function<void()> on_macro_handoff;
+  std::function<void(Options&)> on_macro_handoff;
   // place.area=auto: an imported (fixed) core places in the smallest region that still routes (area_fit.hpp)
   Area_fit_options area_fit;
   // the region mesh to place with (1: regions a quarter larger, 2: a fifth smaller); the driver scales
@@ -887,6 +889,8 @@ struct Macro_gp_timing {
   physical::Pin_locations pin_locations;
 };
 struct Channel_refinement {
+  std::map<std::string, std::array<unsigned, 4>> bypass_nets;  // left, bottom, right, top
+  gcell::Macro_halos macro_halos;
   unsigned moved = 0;
   int64_t displacement_dbu = 0;
   std::optional<std::pair<double, double>> cell_halo;
@@ -896,6 +900,7 @@ Channel_refinement refine_channels(const physical::Technology&, physical::Floorp
 
 struct Result {
   std::optional<std::pair<double, double>> channel_halo;
+  gcell::Macro_halos macro_halos;
   std::shared_ptr<const std::string> accepted_chunk_plan;
   // For a supervised repair worker only. Captures immutable geometry from this
   // candidate. Publishing takes the accepted Result's graph/RC after final legalization.

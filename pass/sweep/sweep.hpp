@@ -66,19 +66,20 @@ struct State_options {
   // simulator evaluates. In a synthesis flow the markers have no hardware, so
   // `lhd synth` clears this and the logic only they read is dead.
   bool observe_markers = true;
+  bool fold_zero_memories = false;  // synthesis may choose zero for unspecified initial contents of zero-only storage
   // Provenance hooks, called while a flop is rebuilt: `on_fold(old, bit, value)` for every bit cut out of
   // `old` (value 0/1: a constant bit that reads it; 2: an unobserved bit, which reads 0), and `on_run(old, lo, hi, run)` for
   // every narrower flop `run` that keeps bits [lo, hi) of `old` (its bit 0 is old bit lo).
   std::function<void(const hhds::Node_class&, int, int8_t)> on_fold;
   std::function<void(const hhds::Node_class&, int, int, const hhds::Node_class&)> on_run;
-  // Called with each memory removed because none of its read data is observed (its readers read 0).
+  // Called with each memory removed as unobserved or constant zero (its readers read 0).
   std::function<void(const hhds::Node_class&)> on_memory_dropped;
 };
 
 struct State_stats {
   size_t const_bits = 0;     // flop bits replaced by a constant
   size_t dead_bits = 0;      // unobserved flop bits removed
-  size_t dead_memories = 0;  // memories none of whose read data is observed, removed
+  size_t dead_memories = 0;  // unobserved or constant-zero memories removed
   size_t flops_rebuilt = 0;  // flop nodes replaced by narrower ones (or constants)
   size_t fix_rounds = 0;     // evaluation rounds of the constant-state fixpoint
   [[nodiscard]] bool changed() const { return const_bits != 0 || dead_bits != 0 || dead_memories != 0; }

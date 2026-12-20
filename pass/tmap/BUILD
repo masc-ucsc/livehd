@@ -155,6 +155,7 @@ cc_library(
         "//pass/synth",
         "//pass/timing:bind_graph",
         "//pass/timing:critical_targets",
+        "//pass/timing:window",
         "//pass/timing:timing_report",
         "@hhds//hhds:graph",
     ],

@@ -208,6 +208,7 @@ private:
   std::map<const hhds::Graph*, Region_opts_map> graph_region_opts_;
   // (module, input port) a parent drives from a cell: a derived clock inside the module.
   std::set<std::pair<hhds::Gid, std::string>> derived_ports_;
+  std::set<std::pair<hhds::Gid, std::string>> gated_ports_;  // subset driven from a latch-based gate
   // Graphs some other graph instantiates. The rest are the design's roots: their inputs are primary inputs.
   absl::flat_hash_set<hhds::Gid> instantiated_;
   // Every instance of each instantiated graph: a crossing net's share walk leaves a definition through its ports.

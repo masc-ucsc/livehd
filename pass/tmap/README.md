@@ -4,10 +4,10 @@
 library. It is LiveHD code and links no ABC. It also holds the
 gate sizing that follows the cover and accepts structural choices from USYN.
 
-USYN is the default synthesis pass and uses native technology mapping.
+BSYN is the default synthesis flow. Both BSYN and USYN use native technology mapping by default.
 Explicit ABC synthesis still defaults to ABC mapping.
 [Backward synthesis](../../synth/bsyn/README.md) reuses the native cover and
-match library in the opt-in fused flow with `synth.mapper=bsyn`.
+match library in the fused flow. Use `synth.mapper=usyn` for register-rooted synthesis.
 The [physical ware generators](../../synth/ware/README.md) share the same
 technology catalog and can bind arithmetic and register files before bit blasting.
 
@@ -269,13 +269,26 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
      per sweep. A tree cell left without a load is deleted. When every
      endpoint already meets its requirement, the selected cells may still
      move an input up for the worst slack itself: the move costs no area.
+   - *Wide data crossings.* The virtual tree chooses a balanced branch
+     width for timing. Before expanding the hierarchy, realization can pack
+     more loads onto a branch away from the worst path. With a single failing
+     clock, nets within 10% of the worst setup deficit keep their timed width.
+     Other clock configurations use the absolute slack guard. The effective
+     fanout cap, heaviest pin, estimated wire load, and the buffer's Liberty
+     capacitance and transition limits bound the expansion. Shared entries
+     retain the most restrictive width across their occurrences. Clock and
+     reset trees keep their own policies.
    - *Data tree polarity.* During BSYN balanced delay realization, a buffer
      preserves the input phase and an inverter reverses it. The sizer can
      bypass an input buffer on a branch with spare fanout. It can remove an
      inverter feeding local tree cells by complementing **every** child
      together. A buffer becomes an inverter and an inverter becomes a buffer.
      The timer checks the changed rise and fall paths as a single edit.
-     Clock and reset trees and required color isolation stay in place.
+     Polarity changes stay local. The final sizing pass can bypass an
+     identity buffer across colors, including at a region input or output.
+     It times all affected instances and keeps the definition ports intact.
+     The final audit counts the actual pins on direct crossings. Clock and
+     reset distribution keep their separate isolation rules.
    - *How many sweeps.* The window follows the worst path, so each sweep sees
      other cells. Sweeps go on while one gains 0.5% of the total negative slack
      or 1 ps of the worst, up to 12.

@@ -86,6 +86,8 @@ class Scheduler {
   std::map<uint32_t, std::vector<uint32_t>> chains;  // per traced endpoint, the drivers of its worst path
   std::map<std::pair<uint32_t, uint32_t>, std::optional<Twin>> twins;
   uint32_t at_endpoint = none;
+  float match_slack = 0;
+  [[nodiscard]] bool timing_match(float slack) const { return slack < 0 && slack <= match_slack; }
   size_t at_stage = 0;
   unsigned at_transition = 0, at_group = 0;
   // Tying spends its own credits: the windows of a round can use all of the round's, and a shortlist that
@@ -302,7 +304,8 @@ class Scheduler {
 
   // A definition edit changes every occurrence. Price its hardest load and
   // tightest launch-specific requirement. Full rebind checks all siblings.
-  std::optional<Edit> window(std::span<const uint32_t> path, unsigned transition, unsigned group, bool pair = false, Cut* boundary = nullptr) {
+  std::optional<Edit> window(std::span<const uint32_t> path, unsigned transition, unsigned group, bool pair = false, Cut* boundary = nullptr,
+                             bool* critical = nullptr) {
     const auto root = path.back();
     Edit edit;
     auto& r = edit.request;
@@ -445,7 +448,10 @@ class Scheduler {
       --timer.stats.boundary.untimed;
       ++timer.stats.cross_windows;
     }
-    r.speculate = slack < 0 && late - second > 1 && r.variables >= 3;
+    if (critical) {
+      *critical = timing_match(slack);
+    }
+    r.speculate = timing_match(slack) && late - second > 1 && r.variables >= 3;
     edit.priority = slack - arrival;
     if (boundary) {
       *boundary = std::move(*cut);
@@ -547,7 +553,8 @@ class Scheduler {
 
   void sharing(std::span<const uint32_t> path, unsigned t, unsigned group, unsigned disjoint_leaves = 0) {
     Cut boundary;
-    auto edit = window(path, t, group, false, &boundary);
+    bool critical = false;
+    auto edit = window(path, t, group, false, &boundary, &critical);
     if (!edit || (disjoint_leaves && edit->request.variables != disjoint_leaves)) {
       return;
     }
@@ -555,7 +562,11 @@ class Scheduler {
     edit->origin = origin(path);
     auto budget = work.slice(60000);
     auto& r = edit->request;
-    const auto plans = solve(r, cells, budget, engine.slack(output(path.back())) < 0 ? 6 : 2);
+    // Outside the window keep a fast and a cheap completion for sharing.
+    if (match_slack == 0) {
+      critical = engine.slack(output(path.back())) < 0;
+    }
+    const auto plans = solve(r, cells, budget, critical ? 6 : 2);
     work.absorb(budget);
     for (const auto& choice : plans) {
       // Avoid rebuilding an identical root under another name.
@@ -1178,7 +1189,7 @@ class Scheduler {
   // Try both assignments to the original and clone. The one extra
   // upstream cell is considered only after the complete root trials.
   void splits(uint32_t root, uint32_t parent, unsigned t, unsigned group) {
-    if (timer.options.mode == Mode::sharing || engine.slack(output(root)) >= 0) {
+    if (timer.options.mode == Mode::sharing || !timing_match(engine.slack(output(root)))) {
       return;
     }
     auto base = window(std::array{root}, t, group);
@@ -1341,7 +1352,15 @@ public:
         }
       }
     }
+    const bool match = !restrict_to && !choices && !timer.options.clock_priority && !timer.options.clock_balance && engine.wns() < 0;
     auto endpoints = engine.endpoint_pins();
+    // A short path can share a cut with a critical one. Test the slack of
+    // the cut across all readers and instances, not just the traced endpoint.
+    if (match) {
+      if (const auto active = engine.setup_window(timer.options.match_window_percent)) {
+        match_slack = std::min(0.f, active->slack_limit);
+      }
+    }
     if (restrict_to) {
       std::erase_if(endpoints, [&](auto pin) { return !restrict_to->contains(pin); });
     }

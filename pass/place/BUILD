@@ -497,6 +497,7 @@ filegroup(
         "place.cpp",
         "place_stages.cpp",
         "place_channels.cpp",
+        "calibration.cpp",
         "ware_macro.cpp",
         "place_io.cpp",
         "place_rc.cpp",
@@ -509,6 +510,7 @@ filegroup(
         "centroid_record.hpp",
         "placement_technology.cpp",
         "place.hpp",
+        "calibration.hpp",
         "place_internal.hpp",
         "placement_hints.hpp",
         "def_binding.hpp",
@@ -561,6 +563,7 @@ filegroup(
         "legroute.hpp",
         "gcell_buffer_tree.hpp",
         "gcell_hints.hpp",
+        "macro_halo.hpp",
         "legroute_buffer_plan.cpp",
         "legroute_clock.cpp",
         "legroute_global.cpp",
@@ -740,12 +743,17 @@ cc_test(
 )
 
 cc_library(
+    name = "macro_halo",
+    hdrs = ["macro_halo.hpp"],
+)
+
+cc_library(
     name = "row_occupancy",
     srcs = ["row_occupancy.cpp"],
     hdrs = ["row_occupancy.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":capacity_bins", "//inou/lefdef:inou_lefdef"],
+    deps = [":macro_halo", ":capacity_bins", "//inou/lefdef:inou_lefdef"],
 )
 cc_test(
     name = "row_occupancy_test",
@@ -959,6 +967,7 @@ cc_library(
         "place.cpp",
         "place_stages.cpp",
         "place_channels.cpp",
+        "calibration.cpp",
         "ware_macro.cpp",
         "place_io.cpp",
         "place_rc.cpp",
@@ -1019,6 +1028,7 @@ cc_library(
         "pin_adjust.hpp",
         "flow_trace.hpp",
         "place.hpp",
+        "calibration.hpp",
         "place_internal.hpp",
         "placement_hints.hpp",
         "def_binding.hpp",
@@ -1347,7 +1357,7 @@ cc_library(
     hdrs = ["terminal_legalize.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":capacity_bins", ":cell_criticality", ":row_occupancy", ":prects_networks", ":satlegalize", ":sat_solver", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets", "@dreamplace//dreamplace/native:placer", "@rapidjson"],
+    deps = [":macro_halo", ":capacity_bins", ":cell_criticality", ":row_occupancy", ":prects_networks", ":satlegalize", ":sat_solver", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets", "@dreamplace//dreamplace/native:placer", "@rapidjson"],
 )
 cc_test(
     name = "terminal_legalize_test",
@@ -1362,7 +1372,7 @@ cc_library(
     srcs = ["satlegalize.cpp"],
     hdrs = ["satlegalize.hpp"],
     copts = COPTS,
-    deps = [":cell_criticality", ":prects_networks", ":sat_solver", ":signal_router", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets", "@rapidjson"],
+    deps = [":macro_halo", ":cell_criticality", ":prects_networks", ":sat_solver", ":signal_router", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets", "@rapidjson"],
 )
 # Legroute estimates routability at the end of placement.
 cc_test(
@@ -1378,7 +1388,7 @@ cc_library(
     hdrs = ["gcell_buffer_tree.hpp", "gcell_hints.hpp", "gcell_ledger.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = ["@abseil-cpp//absl/container:inlined_vector"],
+    deps = [":macro_halo", "@abseil-cpp//absl/container:inlined_vector"],
 )
 
 cc_library(
@@ -1699,6 +1709,13 @@ cc_test(
 cc_test(
     name = "placement_session_test",
     srcs = ["placement_session_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "calibration_test",
+    srcs = ["calibration_test.cpp"],
     copts = COPTS,
     deps = [":place", "@googletest//:gtest_main"],
 )

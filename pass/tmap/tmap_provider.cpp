@@ -354,8 +354,11 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       return {Tmap_status::refused, {}, "unbound generated memory region " + missing};
     }
   }
-  if (output->backsynth_seeds && generated.size() == 1) {
-    output->backsynth_seeds->ware_already_fastest = generated.front().ware_already_fastest;
+  if (output->backsynth_seeds) {
+    // Every block built under "auto" already is its fastest form: asking for "fastest" would repeat the cover.
+    const auto is_auto = [](const auto& q) { return q.ware_auto; };
+    output->backsynth_seeds->ware_already_fastest
+        = std::ranges::any_of(generated, is_auto) && std::ranges::all_of(generated, [](const auto& q) { return !q.ware_auto || q.ware_already_fastest; });
   }
   output->regions = mapper.qor();
   output->regions.insert(output->regions.end(), generated.begin(), generated.end());

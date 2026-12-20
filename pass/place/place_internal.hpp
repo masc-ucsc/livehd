@@ -390,6 +390,8 @@ struct View;
 std::optional<dp::Result> place_ware_macros(View& v, const dp::Options& control, const Options& options);
 
 struct View {
+  std::shared_ptr<Calibration> calibration;
+  double macro_reserve = 0;
   // Physical hyperedges with no unique source. The first endpoint is an
   // array key only. Directed timing is unavailable on these input designs.
   std::set<Endpoint> undirected_edges;
@@ -430,6 +432,7 @@ struct View {
   int centroid_min_copies = 4;
   int centroid_min_macros = 2;
   int64_t halo_x = 0, halo_y = 0;
+  gcell::Macro_halos macro_halos;
   int64_t channel_x = 0, channel_y = 0;  // macro-to-macro clear spacing, DBU
   // macro.pdn: the strategy's macro rules (unset: off or no strategy), the strap origin override (DBU), whether
   // edges snap onto the strap lattice, and how often the alignment had to fall back to routing tracks alone.

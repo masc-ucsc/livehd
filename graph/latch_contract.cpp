@@ -2884,10 +2884,8 @@ const absl::flat_hash_set<uint32_t>& clock_input_ports(const std::shared_ptr<hhd
   return clock_input_interface(def, cache).ports;
 }
 
-int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass, const std::function<bool(const hhds::Graph*)>& is_boxed) {
-  if (g == nullptr) {
-    return 0;
-  }
+namespace {
+int inline_clock_gate_round(hhds::Graph* g, std::string_view from_pass, const std::function<bool(const hhds::Graph*)>& is_boxed) {
   absl::flat_hash_set<hhds::Class_index> clock_drivers;
   // Mark every node on the short identity path back to the cell that produced
   // a clock. Activation gating may already have interposed a Clock_cell; hop
@@ -2999,6 +2997,25 @@ int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass, const st
     if (ok) {
       ++done;
     }
+  }
+  return done;
+}
+}  // namespace
+
+// A gate can sit behind a state-free clock cell, such as the buffer a mapper puts where a gated
+// clock enters a region. Only inlining that cell shows the gate as the clock's driver, so repeat
+// until a round finds no cell. The bound is a runaway guard, as for a gate chain.
+int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass, const std::function<bool(const hhds::Graph*)>& is_boxed) {
+  if (g == nullptr) {
+    return 0;
+  }
+  int done = 0;
+  for (int round = 0; round < 16; ++round) {
+    const int cells = inline_clock_gate_round(g, from_pass, is_boxed);
+    if (cells == 0) {
+      break;
+    }
+    done += cells;
   }
   return done;
 }

@@ -19,11 +19,13 @@ struct Options {
   uint64_t cell_work = 0;
   tmap::Design_fanout_options fanout;
   double quadratic = 0.4, max_area = 0;
+  double delay_exponent = 2;  // whole-cover ranking only, -1 selects automatic weighting
   double respace = 0.01;  // area change, as a fraction, below which the wires keep their length
   bool strict = false;
-  bool repair = false;          // spend at most an eighth of each search budget on a blocked cover
-  double critical_band = 0.05;  // fraction of each setup budget protected above WNS, zero disables trades
-  bool band_passing = false;    // let an endpoint that meets its requirement trade slack by the same band
+  bool repair = false;              // spend at most an eighth of each search budget on a blocked cover
+  double critical_band = 0.05;      // fraction of each setup budget protected above WNS, zero disables trades
+  double match_window_percent = 0;  // measured setup window for cone and cut selection, independent of slack trades
+  bool band_passing = false;        // let an endpoint that meets its requirement trade slack by the same band
   // Charge each reader split its area at the design's measured exchange rate. Drop those whose journaled gain does
   // not pay for it and try the others by what they leave.
   bool price_copies = true;

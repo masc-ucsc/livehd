@@ -226,6 +226,43 @@ TEST(DesignFanout, VirtualBoundaryMatchesRealizedDelayAndAreaBelowCap) {
   }
 }
 
+TEST(DesignFanout, VirtualPairRealizesBothLevelsOnEveryReader) {
+  Design d;
+  auto& lib = d.inputs.liberty_text;
+  const auto arc = lib.find("timing() {", lib.find("cell(INVx1)"));
+  ASSERT_NE(arc, std::string::npos);
+  lib.insert(arc + 10, " timing_sense : negative_unate; ");
+  d.inputs.sdc_text = "create_clock -name v -period 1\nset_input_delay -clock v 0 [all_inputs]\nset_output_delay -clock v 0 [all_outputs]\n";
+  const auto reader = d.reader("reader", 6);
+  const auto graph = d.top(reader, 6, 1);
+  auto in = d.inputs;
+  in.virtual_input_buffer = "BUFx1";
+  in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 3, 0); };
+  const auto estimate = timing::fast::Synth_timing(*graph, in).engine().wns();
+  EXPECT_EQ(Design::buffers(*reader->get_graph()), 0);
+  const auto built = tmap::bound_design_fanout(d.library, "top", in, d.cells, 3, {.realize = true, .color_edges = true});
+  EXPECT_EQ(built.inverters, 3u);
+  EXPECT_EQ(built.buffers, built.estimated_buffers);
+  EXPECT_DOUBLE_EQ(built.tree_area, built.estimated_tree_area);
+  EXPECT_FLOAT_EQ(estimate, timing::fast::Synth_timing(*graph, d.inputs).engine().wns());
+  EXPECT_LE(Design::widest(*reader->get_graph()), 3u);
+  int found = 0;
+  for (auto node : reader->get_graph()->body().nodes()) {
+    if (!node.get_name().starts_with("g")) {
+      continue;
+    }
+    ++found;
+    auto source = node.get_sink_pin("A").get_driver_pin();
+    for (int i = 0; i < 2; ++i) {
+      const auto stage = source.get_master_node();
+      ASSERT_NE(stage.get_name().find("_INV"), std::string_view::npos);
+      source = stage.get_sink_pin("A").get_driver_pin();
+    }
+    EXPECT_EQ(source, reader->get_graph()->get_input_pin("a"));
+  }
+  EXPECT_EQ(found, 6);
+}
+
 TEST(DesignFanout, SharedDefinitionChargesEveryDriverAndReceiverOccurrence) {
   Design d;
   const auto reader = d.reader("reader", 2);
@@ -256,6 +293,67 @@ TEST(DesignFanout, SharedDefinitionChargesEveryDriverAndReceiverOccurrence) {
   EXPECT_EQ(Design::buffers(*reader->get_graph()), 1);
   EXPECT_EQ(built.estimated_buffers, 2u + 3u);
   EXPECT_EQ(timing::fast::Synth_timing(*top, in).engine().virtual_buffer_count(), 0u);
+}
+
+TEST(DesignFanout, WideReceiverPacksOnlyAwayFromTheWorstPath) {
+  // Both paths miss the clock. Tighten an independent output to move
+  // the wide crossing out of the critical window without changing its load.
+  for (const bool critical : {true, false}) {
+    Design d;
+    const auto reader = d.reader("reader", 33);
+    const auto graph = d.top(reader, 33, 1);
+    d.library.find_io("top")->add_output("other", 40);
+    const auto other = d.cell(*graph, "INVx1", "other_inv");
+    graph->get_input_pin("a").connect_sink(other.create_sink_pin("A"));
+    other.create_driver_pin("Y").connect_sink(graph->get_output_pin("other"));
+    auto in = d.inputs;
+    in.sdc_text = "create_clock -name v -period 1\nset_input_delay -clock v 0 [all_inputs]\nset_output_delay -clock v 0 [all_outputs]\n";
+    if (!critical) {
+      in.sdc_text += "set_output_delay -clock v 5000 [get_ports other]\n";
+    }
+    in.virtual_input_buffer = "BUFx1";
+    in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 24, 0); };
+    const auto stats = tmap::bound_design_fanout(d.library, "top", in, d.cells, 24, {.realize = true, .color_edges = true});
+    EXPECT_LT(stats.estimated_wns_ps, 0);
+    EXPECT_EQ(stats.over, 0u);
+    EXPECT_EQ(stats.buffers, critical ? 7u : 2u);
+    EXPECT_LE(Design::widest(*reader->get_graph()), 24u);
+    EXPECT_TRUE(tmap::check_design_fanout(*graph, d.inputs, d.cells, 24, {.color_edges = true}).error.empty());
+  }
+}
+
+TEST(DesignFanout, PackingCannotIncreaseTheLocalDriversLoadBudget) {
+  Design d;
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  auto graph = io->create_graph();
+  auto source = d.cell(*graph, "INVx1", "source");
+  gu::set_color(source, 1);
+  graph->get_input_pin("a").connect_sink(source.create_sink_pin("A"));
+  const auto root = source.create_driver_pin("Y");
+  // 30 local pins, three remote pins, and an unrelated late path.
+  for (int i = 0; i < 34; ++i) {
+    const auto name = std::format("y{}", i);
+    io->add_output(name, i + 2);
+    auto load = d.cell(*graph, "INVx1", std::format("load{}", i));
+    gu::set_color(load, i < 30 ? 1 : 2);
+    (i == 33 ? graph->get_input_pin("a") : root).connect_sink(load.create_sink_pin("A"));
+    load.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+  }
+  auto in = d.inputs;
+  in.sdc_text
+      = "create_clock -name v -period 1\nset_input_delay -clock v 0 [all_inputs]\nset_output_delay -clock v 0 [all_outputs]\n"
+        "set_output_delay -clock v 5000 [get_ports y33]\n";
+  in.virtual_input_buffer = "BUFx1";
+  in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 24, 0); };
+  const auto stats = tmap::bound_design_fanout(d.library, "top", in, d.cells, 24, {.realize = true, .color_edges = true});
+  unsigned root_loads = 0;
+  for ([[maybe_unused]] const auto& edge : root.out_edges()) {
+    ++root_loads;
+  }
+  EXPECT_LE(root_loads, 6u);
+  EXPECT_EQ(stats.over, 0u);
+  EXPECT_TRUE(tmap::check_design_fanout(*graph, d.inputs, d.cells, 24, {.color_edges = true}).error.empty());
 }
 
 TEST(DesignFanout, LocalReaderLeavesAllSlotsOfTheRemoteEntryAvailable) {

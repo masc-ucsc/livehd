@@ -28,7 +28,7 @@ options = [
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=80",
-    "synth.place.grid.density=8",
+    "synth.place.grid.density=7",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
 ]
@@ -173,7 +173,7 @@ sdc.write_text(
     "set_input_delay -clock clk 2.45 [get_ports permit1]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
 )
-plans, trials, folder = run(root / "pair", "local", "--set", "synth.clock.fallback.feedback=true", "--set", "synth.clock.tree.after_gr=true", "--set", "synth.place.grid.density=10")
+plans, trials, folder = run(root / "pair", "local", "--set", "synth.clock.fallback.feedback=true", "--set", "synth.clock.tree.after_gr=true")
 assert list(trials) == ["keep", "local"] and {"local_feedback", "bypass", "ungated"} <= plans.keys()
 assert "arrival" in plans["ungated"]["risks"]
 assert set(trials["local"]["bypass_bits"]) == {f"payload1[{i}]" for i in range(12)}

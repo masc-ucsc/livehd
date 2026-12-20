@@ -7,6 +7,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "cprop.hpp"
@@ -298,6 +299,85 @@ TEST(Aegraph, CommutativeBanksAreSortedAndMultiplicityIsKept) {
   EXPECT_EQ(count_op(g, Ntype_op::Sum), 1u);  // a + b once; a + a became a << 1
   EXPECT_TRUE(out_driver(g, "o0") == out_driver(g, "o1"));
   EXPECT_FALSE(out_driver(g, "o0") == out_driver(g, "o2"));
+}
+
+TEST(Aegraph, ComplementTestNeedsAllOnesAndNoIncomingCarry) {
+  for (const auto& [lo, target] : {
+           std::pair{0, 7},
+           {1, 7},
+           {0, 6}
+  }) {
+    hhds::GraphLibrary lib;
+    auto g = io_graph(lib, "sum_ones", 2, 1);
+    auto sum = binop(g, Ntype_op::Sum, g->get_input_pin("i0"), g->get_input_pin("i1"));
+    gu::set_ubits(sum, 9);
+    auto window = gu::create_get_mask(*g, sum, lo, lo + 3).create_driver_pin(0);
+    gu::set_ubits(window, 3);
+    auto eq = binop(g, Ntype_op::EQ, window, konst(g, target));
+    gu::set_ubits(eq, 1);
+    eq.connect_sink(g->get_output_pin("o0"));
+    livehd::aegraph::optimize(g, {}, checked());
+    EXPECT_EQ(count_op(g, Ntype_op::Sum), lo == 0 && target == 7 ? 0u : 1u);
+  }
+}
+
+TEST(Aegraph, CounterClearMustExcludeTheIncrement) {
+  for (bool gated_clear : {false, true}) {
+    for (bool exclusive : {false, true}) {
+      hhds::GraphLibrary lib;
+      auto g = io_graph(lib, "counter_clear", 3, 1);
+      const auto bit = [&](Ntype_op op, const auto& a, const auto& b) {
+        auto pin = binop(g, op, a, b);
+        gu::set_ubits(pin, 1);
+        return pin;
+      };
+      const auto take = bit(Ntype_op::EQ, g->get_input_pin("i1"), konst(g, 0));
+      const auto last = bit(Ntype_op::EQ, g->get_input_pin("i2"), konst(g, 0));
+      const auto clear = gated_clear ? bit(Ntype_op::And, take, last) : last;
+      const auto step = exclusive ? bit(Ntype_op::And, take, bit(Ntype_op::EQ, last, konst(g, 0))) : take;
+      auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
+      clear.connect_sink(mux.create_sink_pin(0));
+      g->get_input_pin("i0").connect_sink(mux.create_sink_pin(1));
+      konst(g, 0).connect_sink(mux.create_sink_pin(2));
+      auto value = mux.create_driver_pin(0);
+      gu::set_ubits(value, 8);
+      auto next = binop(g, Ntype_op::Sum, value, step);
+      gu::set_ubits(next, 9);
+      next.connect_sink(g->get_output_pin("o0"));
+      auto opts = checked();
+      opts.rules_only = gated_clear ? "counter_advance_clear" : "counter_clear_increment";
+      const auto stats = livehd::aegraph::optimize(g, {}, opts);
+      EXPECT_EQ(stats.rules_fired > 0, exclusive) << "gated_clear=" << gated_clear;
+    }
+  }
+}
+
+TEST(Aegraph, CounterToggleRequiresUnitStepsAndLowWindow) {
+  for (const auto& [up_bits, down_bits, lo, sim] :
+       {std::tuple{1, 1, 0, false}, {1, 1, 0, true}, {2, 1, 0, false}, {1, 2, 0, false}, {1, 1, 1, false}}) {
+    hhds::GraphLibrary lib;
+    auto g = io_graph(lib, "toggle", 3, 1);
+    const auto slice = [&](const hhds::Pin_class& x, int l, int h) {
+      auto pin = gu::create_get_mask(*g, x, l, h).create_driver_pin(0);
+      gu::set_ubits(pin, h - l);
+      return pin;
+    };
+    auto sum = gu::create_typed_node(*g, Ntype_op::Sum);
+    slice(g->get_input_pin("i0"), 0, 5).connect_sink(gu::setup_sink_by_name(sum, "as"));
+    slice(g->get_input_pin("i1"), 0, up_bits).connect_sink(gu::setup_sink_by_name(sum, "as"));
+    slice(g->get_input_pin("i2"), 0, down_bits).connect_sink(gu::setup_sink_by_name(sum, "bs"));
+    auto result = sum.create_driver_pin(0);
+    gu::set_sbits(result, 7);
+    slice(result, lo, 5).connect_sink(g->get_output_pin("o0"));
+    auto options = checked();
+    options.cost = sim ? livehd::aegraph::Options::Cost::sim : livehd::aegraph::Options::Cost::synth;
+    livehd::aegraph::optimize(g, {}, options);
+    const bool toggle = !sim && lo == 0 && up_bits == 1 && down_bits == 1;
+    EXPECT_EQ(count_op(g, Ntype_op::Sum), toggle ? 0u : 1u);
+    if (toggle) {
+      EXPECT_GE(count_op(g, Ntype_op::Xor), 1u);
+    }
+  }
 }
 
 // The br_credit_counter shape: t = (v + inc) & 31 is read by a compare and by two subtractions. Merging the windowed

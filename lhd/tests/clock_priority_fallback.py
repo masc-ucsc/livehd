@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import CLOCK_PLACEMENT, seq_library
+from sky130_fixture import clock_placement, seq_library
 
 # Exercise one shared priority gate. A 16-bit minimum keeps the four 8-bit lane selects on D.
 root = Path(os.environ["TEST_TMPDIR"]).resolve()
@@ -36,7 +36,7 @@ settings = [
     "synth.clock.tree.leaf_pull=1",
     "synth.clock.tree.after_gr=false",
     "synth.covers=false",
-    *CLOCK_PLACEMENT,
+    *clock_placement(28 if sys.argv[1:] == ["policy"] else 16),
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",

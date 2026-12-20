@@ -29,14 +29,31 @@ double standard_area(const fast::Bound_graph& bound, bool combinational_only = f
 constexpr float eps = 0.0001f;
 
 bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr,
-              std::vector<std::string>* blockers = nullptr) {
+              std::vector<std::string>* blockers = nullptr, float allowance = 0) {
+  const auto tns_floor = allowance > 0 ? ref.total * (1 + options.critical_band) : ref.total;
   std::vector<std::string> failed;
+  // Ideal clocks leave every direct register transfer at the same small hold deficit, and a later stage pads them
+  // all. An edit may add a transfer of that kind, or move one within the band. It may not go below the worst
+  // deficit the reference already has. Measured only when an endpoint needs it.
+  std::optional<float> envelope;
+  const auto hold_envelope = [&] {
+    if (!envelope) {
+      float worst = 0;
+      for (const auto& [name, e] : ref.endpoints) {
+        if (std::isfinite(e.hold)) {
+          worst = std::min(worst, e.hold);
+        }
+      }
+      envelope = worst * static_cast<float>(1 + options.critical_band);
+    }
+    return *envelope;
+  };
   // Pin limit excursions guide resizing and buffering. Their effect on
   // timing is priced in the trial. Do not veto a gain on the global sum.
   if (next.over > ref.over || next.excess > ref.excess || next.cuts > ref.cuts || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported
-      || next.unclocked > ref.unclocked || next.total + eps < ref.total || next.worst + eps < ref.worst) {
+      || next.unclocked > ref.unclocked || next.total + eps < tns_floor || next.worst + eps < ref.worst - allowance) {
     if (reason) {
-      *reason = next.total + eps < ref.total ? "TNS" : next.worst + eps < ref.worst ? "WNS" : "fanout or coverage";
+      *reason = next.total + eps < tns_floor ? "TNS" : next.worst + eps < ref.worst - allowance ? "WNS" : "fanout or coverage";
     }
     return false;
   }
@@ -45,6 +62,13 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
     if (found == next.endpoints.end() || control == stretched.endpoints.end()) {
       if (reason) {
         *reason = "missing " + name;
+        // A renamed endpoint shows up as one missing here and one that the reference does not have.
+        for (const auto& [other, unused] : next.endpoints) {
+          if (!ref.endpoints.contains(other)) {
+            *reason += ", new " + other;
+            break;
+          }
+        }
       }
       return false;
     }
@@ -57,7 +81,7 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
         return false;
       }
     }
-    float floor = setup_floor(e, ref, next, options);
+    float floor = allowance > 0 ? (e.setup < 0 ? e.setup - allowance : 0.f) : setup_floor(e, ref, next, options);
     if (!options.strict && e.setup < 0) {
       floor = std::min(floor, control->second.setup);
     }
@@ -70,7 +94,8 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
       }
       failed.push_back(name);
     }
-    if (std::isfinite(e.hold) && (!std::isfinite(n.hold) || n.hold + eps < std::min(0.f, e.hold))) {
+    if (std::isfinite(e.hold) && (!std::isfinite(n.hold) || n.hold + eps < std::min(0.f, e.hold))
+        && (options.strict || !std::isfinite(n.hold) || n.hold + eps < hold_envelope())) {
       if (reason) {
         *reason = std::format("hold {} {:.3f} -> {:.3f}", name, e.hold, n.hold);
       }
@@ -155,6 +180,29 @@ float setup_floor(const Endpoint& endpoint, const Score& ref, const Score& next,
 }
 
 bool better(const Score& a, const Score& b) { return std::tuple{a.worst, a.total, -a.area} > std::tuple{b.worst, b.total, -b.area}; }
+
+// Compare already timed designs. A local arc saving is not a saving on the
+// critical path. Ratios also keep the decision independent of Liberty units.
+bool prefer_cover(const Score& a, const Score& b, double period, const Options& options) {
+  if ((a.worst >= 0) != (b.worst >= 0)) {
+    return a.worst >= 0;
+  }
+  const auto exponent = options.delay_exponent;
+  // Slack past the constraint buys nothing. Once both covers close timing, area decides.
+  if (exponent == 0 || (std::isfinite(exponent) && a.worst >= 0)) {
+    return a.area != b.area ? a.area < b.area : better(a, b);
+  }
+  const double da = period - a.worst, db = period - b.worst;
+  if (options.strict || !std::isfinite(exponent) || !(period > 0 && da > 0 && db > 0 && a.area > 0 && b.area > 0)) {
+    return better(a, b);
+  }
+  // In automatic mode retain timing priority outside the existing band.
+  if (exponent < 0 && (options.match_window_percent <= 0 || std::abs(da - db) > options.critical_band * std::min(da, db))) {
+    return better(a, b);
+  }
+  const double cost = std::log(a.area / b.area) + (exponent < 0 ? 2. : exponent) * std::log(da / db);
+  return std::abs(cost) < 1e-10 ? better(a, b) : cost < 0;
+}
 
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
             std::string* reason) {
@@ -591,14 +639,17 @@ std::shared_ptr<synth::Cone_plan> Cover_search::failing_cones(Library& library, 
   // Use each endpoint's own launch/capture relation. A half-cycle violation
   // must not disappear behind a longer path with positive slack. Include all
   // tied endpoints and charge a shared definition only once.
-  for (const auto pin : engine.endpoint_pins()) {
+  auto window = engine.setup_window(limits.match_window_percent);
+  const auto pins = window ? std::move(window->pins) : engine.endpoint_pins();
+  for (const auto pin : pins) {
     const auto slack = engine.endpoint_setup_slack(pin);
     if (!std::isfinite(slack) || slack >= 0) {
       continue;
     }
-    const auto budget = engine.setup_budget_ps(pin);
-    const auto band = std::isfinite(budget) && budget > 0 ? limits.critical_band * budget : 0;
-    if ((!cleanup && slack > worst + band + eps) || !engine.endpoint_path_covers_worst(pin)) {
+    if (!window && !cleanup && slack > worst + limits.critical_band * engine.setup_budget_ps(pin) + eps) {
+      continue;
+    }
+    if (!engine.endpoint_path_covers_worst(pin)) {
       continue;
     }
     for (const auto& point : engine.worst_path(pin)) {
@@ -909,13 +960,32 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
     }
   }
   const auto& ranked = met ? *nominal : adjusted ? *adjusted : score;
+  const auto& clocks = timer.timing.engine().constraints().clocks;
+  const double period = clocks.size() == 1 ? clocks.front().period_ps : 0;
+  // A first, expensive cone edit can move the worst path and unlock
+  // a much faster second round. Keep that search timing-first.
+  const bool wins = wires == Wires::local                         ? better(score, incumbent)
+                    : met && std::isfinite(limits.delay_exponent) ? ranked.area < incumbent.area - 1e-6
+                                                                  : prefer_cover(score, incumbent, period, limits);
   std::optional<Score> stretched;
   Trial trial{score.worst, score.total, score.area, false, "timing or coverage"};
   if (score.endpoints.size() != base.endpoints.size() && !(nominal && !blocks.empty() && added_bank_checks(timer, base, score, *nominal))) {
-    trial.reason = "endpoint count";
+    // Name one endpoint of the difference. A count alone does not say which checks a cover lost or added.
+    const auto only_in = [](const Score& a, const Score& b) {
+      for (const auto& [name, e] : a.endpoints) {
+        if (!b.endpoints.contains(name)) {
+          return name;
+        }
+      }
+      return std::string{};
+    };
+    const auto lost = only_in(base, score), added = only_in(score, base);
+    trial.reason = std::format("endpoint count {} -> {}{}{}", base.endpoints.size(), score.endpoints.size(), lost.empty() ? "" : ", lost " + lost,
+                               added.empty() ? "" : ", new " + added);
+    trial.coverage = true;
   } else if (met && (!std::isfinite(nominal->worst) || nominal->worst < 0 || nominal->total < 0)) {
     trial.reason = std::format("misses by {:.3f} ps with the wires of the report", -nominal->worst);
-  } else if (met ? ranked.area >= incumbent.area - 1e-6 : !better(ranked, incumbent)) {
+  } else if (!wins) {
     trial.reason = "rank";
   } else if (limits.max_area > 0 && score.area > limits.max_area) {
     trial.reason = "area limit";
@@ -929,10 +999,20 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
     if (met) {
       passing = base;
       passing->worst = 0;
-      nominal->worst = 0;
+      if (std::isfinite(limits.delay_exponent)) {
+        nominal->worst = 0;
+      }
     }
+    // Budget the trade once against the original whole design. Never
+    // compound the allowance between covers or spend it on a local edit.
+    const bool trade = wires != Wires::local && !met && !limits.strict && limits.mode != Mode::cells && base.worst < 0 && period > 0 && std::isfinite(period)
+                       && ranked.area < base.area - 1e-6 && std::isfinite(limits.delay_exponent)
+                       && (limits.delay_exponent >= 0 || limits.match_window_percent > 0) && limits.critical_band > 0
+                       && prefer_cover(ranked, base, period, limits) && ranked.violations <= base.violations;
     const auto& reference = met ? *passing : base;
-    if (accept(reference, reference, ranked, control, control, limits, &trial.reason)) {
+    if (accept(reference, reference, ranked, control, control, limits, &trial.reason)
+        || (trade && std::isfinite(ranked.worst) && std::isfinite(ranked.total)
+            && protects(base, control, ranked, limits, &trial.reason, nullptr, (period - base.worst) * limits.critical_band))) {
       trial.keep = true;
       trial.reason = "leading";
       if (displaced) {

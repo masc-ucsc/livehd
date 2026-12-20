@@ -2,6 +2,7 @@
 #include "backsynth.hpp"
 
 #include <filesystem>
+#include <format>
 #include <set>
 
 #include "backedit.hpp"
@@ -17,6 +18,41 @@
 namespace livehd::bsyn {
 namespace {
 namespace gu = graph_util;
+
+TEST(Backsynth, CompareWholeDesignDelayAndArea) {
+  Score base{}, smaller{};
+  Options opts;
+  EXPECT_EQ(opts.delay_exponent, 2.);
+  base.area = 100;
+  smaller.area = 95;
+  base.worst = -99;
+  smaller.worst = -103;
+  for (double exponent : {0., 1., 2., std::numeric_limits<double>::infinity()}) {
+    opts.delay_exponent = exponent;
+    EXPECT_EQ(prefer_cover(smaller, base, 1, opts), exponent <= 1);
+    EXPECT_EQ(prefer_cover(base, smaller, 1, opts), exponent > 1);
+  }
+  opts.delay_exponent = -1;
+  opts.match_window_percent = 10;
+  smaller.area = 80;
+  EXPECT_TRUE(prefer_cover(smaller, base, 1, opts));
+  EXPECT_FALSE(prefer_cover(smaller, base, 0, opts));
+  smaller.worst = -105;
+  EXPECT_FALSE(prefer_cover(smaller, base, 1, opts));
+  base.worst = 1;
+  EXPECT_FALSE(prefer_cover(smaller, base, 1000, opts));
+  smaller.worst = 0;
+  EXPECT_TRUE(prefer_cover(smaller, base, 1000, opts));
+  // Slack past the constraint has no value. Only timing-first ranking still reads it.
+  Options closed;
+  base.worst = 400;
+  smaller.worst = 10;
+  for (double exponent : {0., 1., 2., std::numeric_limits<double>::infinity()}) {
+    closed.delay_exponent = exponent;
+    EXPECT_EQ(prefer_cover(smaller, base, 1000, closed), std::isfinite(exponent));
+    EXPECT_EQ(prefer_cover(base, smaller, 1000, closed), !std::isfinite(exponent));
+  }
+}
 
 TEST(Backsynth, GeneratorRequiresBothNominalAndWholeDesignSpacing) {
   Generator_score seed{};
@@ -92,6 +128,13 @@ TEST(Backsynth, SpacingAndHold) {
   EXPECT_FALSE(accept(seed, seed, next, control, control, {.strict = true}));
   EXPECT_FALSE(accept(seed, seed, next, control, seed, {}));
   EXPECT_FALSE(accept(seed, seed, next, control, control, {.max_area = 101}));
+  // The seed already has a transfer at a 1 ps hold deficit. Another endpoint may join it, and none may go deeper.
+  next.endpoints.at("early").hold = -1;
+  next.endpoints.at("sibling").hold = -1.04;
+  EXPECT_TRUE(accept(seed, seed, next, control, control, {}));
+  next.endpoints.at("early").hold = -1.3;
+  EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+  next.endpoints.at("early").hold = -1;
   next.endpoints.at("sibling").hold = -1.3;
   EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
   next.endpoints.erase("sibling");
@@ -262,6 +305,43 @@ struct Fixture {
     return out;
   }
 };
+
+TEST(Backsynth, ConeMatchingUsesAchievedDelayForAnImpossibleTarget) {
+  const std::vector<double> delays{500, 450, 420, 350};
+  auto text = tmap::test::sized_library();
+  for (const auto delay : delays) {
+    text.insert(text.rfind('}'), tmap::test::timed_cell(std::format("AND{}", delay), 1, 1, {"A", "B"}, {delay, delay}, 0, "A&B"));
+  }
+  Fixture f(delays.size(), text);
+  f.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+  synth::Cone_plan available;
+  for (size_t i = 0; i < delays.size(); ++i) {
+    const auto name = std::format("region{}", i);
+    f.color(name, std::format("AND{}", delays[i]), f.top->get_input_pin("a"), f.top->get_input_pin("b"), false)
+        .connect_sink(f.top->get_output_pin(std::format("y{}", i)));
+    available.regions[name].clean = true;
+  }
+  const auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  for (const auto [percent, count] : {
+           std::pair{0, 1U},
+           {10, 2U},
+           {15, 2U},
+           {20, 3U}
+  }) {
+    auto lib = std::make_unique<hhds::GraphLibrary>();
+    ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
+    Cover_search search(std::move(lib), "top", f.inputs, cells, {.match_window_percent = double(percent)});
+    const auto trials = search.cone_trials(available, true);
+    ASSERT_TRUE(trials.critical);
+    EXPECT_EQ(trials.clean, count) << percent;
+    if (percent == 0) {
+      ASSERT_TRUE(trials.alternate);
+      EXPECT_EQ(trials.alternate->regions.size(), delays.size());
+    } else {
+      EXPECT_FALSE(trials.alternate) << "cleanup should not reopen cold regions";
+    }
+  }
+}
 
 std::string fold_library() {
   using tmap::test::timed_cell;
@@ -745,6 +825,9 @@ TEST(Backsynth, UntiedControlDoesNotGroupUnaryDriversOrReplayThem) {
   ASSERT_EQ(run().stored, 2u);
   opts.replay = Replay::only;
   EXPECT_EQ(run().replayed, 2u);
+  opts.match_window_percent = 15;
+  EXPECT_EQ(run().replayed, 0u);
+  opts.match_window_percent = 0;
   opts.tie = false;
   EXPECT_EQ(run().replayed, 0u);
   opts.replay = Replay::off;

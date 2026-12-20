@@ -7,13 +7,17 @@ from pathlib import Path
 # The routed clock trials compare hold margins and winners on one
 # calibrated floorplan. Fanout limits change the buffer trees and clock
 # leaf sizes, so keep those limits fixed along with the core and capacity.
-CLOCK_PLACEMENT = (
-    "synth.place.utilization=0.30",
-    "synth.place.legroute.plan.dense=false",
-    "synth.fanout.max=16",
-    "synth.fanout.reset_max=18",
-    "synth.fanout.clock_max=8",
-)
+def clock_placement(data_fanout):
+    return (
+        "synth.place.utilization=0.30",
+        "synth.place.legroute.plan.dense=false",
+        f"synth.fanout.max={data_fanout}",
+        "synth.fanout.reset_max=18",
+        "synth.fanout.clock_max=8",
+    )
+
+
+CLOCK_PLACEMENT = clock_placement(16)
 
 DATA = Path('inou/lefdef/tests/data')
 SEQ_LIB = DATA / 'sky130hd_seq.lib.fragment'

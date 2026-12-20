@@ -96,6 +96,7 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
+    deps = ["@abseil-cpp//absl/container:flat_hash_set"],
 )
 
 # pass.usyn.sat_sweep: the one USYN target that links a SAT solver (the pinned

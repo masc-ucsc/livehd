@@ -632,6 +632,35 @@ private:
   absl::flat_hash_map<hhds::Class_index, Vec> memo_;
 };
 
+// Zero is a legal choice for unspecified power-on contents (including a
+// synchronous read register). Every enabled write must preserve that choice,
+// even with byte enables, multiple ports or read forwarding. Only used on
+// synthesis copies. This includes combinational arrays used as wiring around
+// storage: the array base must be zero or unspecified, with no whole-array
+// update. The caller has already excluded loader-backed images.
+bool zero_memory(const hhds::Node_class& mem) {
+  bool written = false;
+  for (const auto& pin : mem.inp_sorted_pins()) {
+    const auto field = Ntype::get_sink_name(Ntype_op::Memory, pin.get_port_id() % Ntype::Memory_port_stride);
+    if (field == "update" || field == "update_enable") {
+      return false;
+    }
+    if (field != "din" && field != "initial") {
+      continue;
+    }
+    const auto d = pin.get_driver_pin();
+    if (!d.is_const()) {
+      return false;
+    }
+    const auto& k = gu::const_of(d);
+    if (k.has_unknowns() || !k.is_numeric() || !k.is_known_false()) {
+      return false;
+    }
+    written |= field == "din";
+  }
+  return written;
+}
+
 // ---------------------------------------------------------------- flop access
 bool single_depth(const hhds::Node_class& flop) {
   for (auto name : {"pipe_min", "pipe_max"}) {
@@ -1477,23 +1506,13 @@ struct State_sweeper {
       for (const auto& port : mem.out_sorted_pins()) {
         observed = observed || any_demand(port);
       }
-      if (observed) {
+      if (observed && !(opt.fold_zero_memories && zero_memory(mem))) {
         continue;
       }
       if (opt.on_memory_dropped) {
         opt.on_memory_dropped(mem);
       }
-      const auto zero = gu::create_const(g, *Dlop::create_integer(0));
-      for (const auto& port : mem.out_pins_snapshot()) {
-        for (const auto& e : readers_of(port)) {
-          if (e.sink.get_master_node() == mem) {
-            continue;
-          }
-          e.sink.del_sink(port);
-          zero.connect_sink(e.sink);
-        }
-      }
-      mem.del_node();
+      drop_memory(g, mem);
       stats.dead_memories += 1;
       changed = true;
     }

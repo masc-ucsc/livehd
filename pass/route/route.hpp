@@ -150,6 +150,7 @@ struct Settings {
   // The placer's macro halo in DBU (x, y): no cell of a row takes a site within this distance of a macro body (the
   // placer's legality rule; physical-only cells already there stay). 0: the router closes the macro bodies only.
   int macro_halo_x = 0, macro_halo_y = 0;
+  gcell::Macro_halos macro_halos;  // automatic, oriented macro clearance for clock siting
   // Gcell hints from the global router (B4). gcell_hints: a hints file for a standalone route (the flow passes them in
   // memory). gcell_bind: route-first searches a net only in its gcells (widened by gcell_margin) and sites a cell only
   // in its gcell (widened by gcell_cell_margin); a net whose global route is over an edge's limit is bound only with

@@ -143,7 +143,8 @@ graph expressions. The pass never enumerates paths or expands Boolean expression
 into sums of products. Conditions reaching the same terminal are ORed together,
 and the region root becomes a Hotmux over the distinct values.
 
-Regions stop at shared outputs, non-mux data operators, and colored nodes. Each eligible internal mux has exactly one outgoing edge, which
+Regions stop at shared outputs, data operators other than recognized
+selects, and colored nodes. Each eligible internal mux has one outgoing edge, which
 must feed a data arm of its parent. Ownership is computed once before rewriting,
 so a reconvergent graph cannot trigger repeated overlapping cone walks. The
 implementation uses iterative walks and dense port indexing, without sorting
@@ -160,13 +161,30 @@ A rewrite must remove repeated alternatives or a hold value and reduce the
 number of word muxes. This is a structural heuristic independent of width
 annotations. Shared source muxes are not counted as removable work.
 
-Only `enableopt` invokes the state-specific part of the shared region engine.
+When bitwidth follows, AEgraph's synthesis folds look for nested hold
+paths before building the e-graph. A direct Q arm of the final mux stays
+with `enableopt`, which simplifies state controls before running the full
+state-specific region walk. This also catches newly exposed holds.
 Ordinary cprop leaves destination-Q hold regions intact. When a root exclusively feeds a single-stage Flop's `din`, a terminal equal to
 that Flop's `Q` can become an enable: `old_enable & OR(non_hold_conditions)`.
 For a single hold path longer than two decisions the pass computes the same
 enable by ORing the complements of the hold literals. For example, any one
 of a hundred conditional writes enables the register. Only the data selection
-needs to determine which write wins.
+needs to determine which write wins. When there are fewer hold leaves than
+write leaves, the pass can instead negate the OR of the hold paths. This
+keeps decisions between two writes out of the clock enable. A final
+choice between Q and a write can then drop its selector on D.
+
+The state pass also recognizes `data & Sext(s, 1)` as a select between
+zero and data. The mask broadcasts the low bit of `s` to every lane.
+A binary mux between two such masks also works after operator sharing.
+This recovers a zero default or a nested `Q` arm after the first fold.
+For example, `a ? (b ? Q : x) : (c ? Q : 0)` holds on
+`(a & b) | (!a & c)`. With the hold enforced by the enable, the data
+path can use zero as its fallback. If zero is the only write, D is constant.
+The enable is required once Q feedback is removed. Synthesis can absorb
+it into an ICG or implement it with a data mux under the existing policy.
+
 Clock, reset, initialization, and the state width/sign are preserved. Pipeline
 Flops, latches, and shared `din` cones do not receive this enable transformation. Index Muxes and unknown constant operands are also left
 outside the rewrite.

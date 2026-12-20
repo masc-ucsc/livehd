@@ -52,7 +52,7 @@ def run(label, after, *args, limit=8, rtl=source):
     # On the plan grid the bypass misses the preview hold reserve but
     # passes it after routed repair. The wide case needs keep and word
     # above the reserve while the full bypass stays below it.
-    density, iterations = (12, 60) if label == "plan" else (8, 90) if wide else (8, 80)
+    density, iterations = (12, 60) if label == "plan" else (8, 95)
     args = (*args, "--set", f"synth.place.grid.density={density}", "--set", f"synth.place.iterations={iterations}")
     sdc.write_text(constraints.replace("D0_DELAY", "0.56" if wide else "0.55"))
     if wide:

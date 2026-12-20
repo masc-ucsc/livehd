@@ -1004,6 +1004,7 @@ private:
   [[nodiscard]] bool adopt(const Member& member, Class_id target);
   void create_node(Class_id cls);
   void rewire(const hhds::Node_class& node, Ntype_op op, std::span<const Operand> ops);
+  void share_enables(std::span<const hhds::Node_class> flops);
   void elaborate();
   Replaced replace(const Member& member, const hhds::Pin_class& target);
   void sweep_dead();
@@ -2479,6 +2480,152 @@ Engine::Replaced Engine::replace(const Member& member, const hhds::Pin_class& ta
   return Replaced::done;
 }
 
+// Equal flop enables often differ only in the order of the decisions that led
+// to Q. Compare the complete truth tables over the SAME sorted e-class ids.
+// Bound both the support and the walk (including repeated visits in a DAG).
+// An opaque Boolean is an independent input, never a guessed value.
+struct Enable_table {
+  using Inputs = absl::InlinedVector<Class_id, 6>;
+  static constexpr int max_visits = 64;
+  const Egraph& eg;
+  Inputs inputs;
+  int budget = max_visits;
+
+  std::optional<uint64_t> visit(Class_id id) {
+    if (--budget < 0) {
+      return {};
+    }
+    const auto& cls = eg.cls(id);
+    if (cls.kind == Egraph::Kind::uni) {
+      return visit(cls.alt_a);
+    }
+    if (const auto* k = eg.value_of(id)) {
+      if (!k->is_integer() || k->has_unknowns() || !k->is_just_i64() || (k->to_just_i64() != 0 && k->to_just_i64() != 1)) {
+        return {};
+      }
+      return k->to_just_i64() ? ~uint64_t{0} : uint64_t{0};
+    }
+    if (const auto* n = eg.enode_of(id)) {
+      if (n->attr != 0) {
+        return {};
+      }
+      const auto ops = eg.operands(*n);
+      if (n->op == Ntype_op::And || n->op == Ntype_op::Or || n->op == Ntype_op::Xor) {
+        uint64_t v = n->op == Ntype_op::And ? ~uint64_t{0} : 0;
+        for (auto op : ops) {
+          const auto x = visit(op.cls);
+          if (!x) {
+            return {};
+          }
+          v = n->op == Ntype_op::And ? v & *x : n->op == Ntype_op::Or ? v | *x : v ^ *x;
+        }
+        return v;
+      }
+      if (n->op == Ntype_op::Mux && ops.size() == 3 && ops[0].bank == 0 && ops[1].bank == 1 && ops[2].bank == 2) {
+        const auto select = visit(ops[0].cls), low = visit(ops[1].cls), high = visit(ops[2].cls);
+        if (select && low && high) {
+          return (~*select & *low) | (*select & *high);
+        }
+        return {};
+      }
+      if (n->op == Ntype_op::EQ && ops.size() == 2) {
+        const auto a = visit(ops[0].cls), b = visit(ops[1].cls);
+        if (a && b) {
+          return ~(*a ^ *b);
+        }
+        return {};
+      }
+      if (n->op == Ntype_op::Ror && ops.size() == 1) {
+        // The word mask Sext(s,1) is 0/-1. Only its reduction is 0/1.
+        const auto* mask = eg.enode_of(ops[0].cls);
+        if (mask && mask->attr == 0 && mask->op == Ntype_op::Sext && mask->n_operands == 2) {
+          const auto args = eg.operands(*mask);
+          const auto* width = eg.value_of(args[1].cls);
+          if (width && !width->has_unknowns() && width->is_just_i64() && width->to_just_i64() == 1) {
+            return visit(args[0].cls);
+          }
+        }
+        return visit(ops[0].cls);
+      }
+    }
+    const auto range = rt::facts_of(eg, id);
+    if (range.lo < 0 || range.hi > 1) {
+      return {};
+    }
+    const auto index = std::ranges::find(inputs, id) - inputs.begin();
+    if (index == 6) {
+      return {};
+    }
+    if (static_cast<size_t>(index) == inputs.size()) {
+      inputs.push_back(id);
+    }
+    static constexpr uint64_t columns[]
+        = {0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL, 0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
+    return columns[index];
+  }
+};
+
+// Keep the state boundary intact. Only equivalent enable sinks share a driver.
+// The clock-domain, reset and minimum-bit decisions belong to clock_gate.
+void Engine::share_enables(std::span<const hhds::Node_class> flops) {
+  using Key = std::pair<Enable_table::Inputs, uint64_t>;
+  struct Group {
+    hhds::Pin_class driver;
+    int cost;
+  };
+  absl::flat_hash_map<Key, size_t> by_function;
+  absl::flat_hash_map<Class_id, size_t> by_class;
+  std::vector<Group> groups;
+  std::vector<std::pair<hhds::Node_class, size_t>> sinks;
+  for (const auto& flop : flops) {
+    if (gu::has_color(flop) || flop.attr(livehd::attrs::synth_policy).has()) {
+      continue;
+    }
+    const auto en = gu::get_driver_of_sink_name(flop, "enable");
+    if (en.is_invalid() || en.is_const() || gu::is_graph_input_pin(en)) {
+      continue;
+    }
+    const auto it = pin_class_.find(en.get_class_index());
+    if (it == pin_class_.end()) {
+      continue;
+    }
+    const auto id = it->second;
+    auto [entry, fresh] = by_class.try_emplace(id, SIZE_MAX);
+    if (fresh) {
+      Enable_table table{eg_, {}};
+      auto bits = table.visit(id);
+      if (!bits || table.inputs.empty()) {
+        continue;
+      }
+      if (!std::ranges::is_sorted(table.inputs)) {
+        std::ranges::sort(table.inputs);
+        table.budget = Enable_table::max_visits;
+        bits = table.visit(id);
+      }
+      const auto [fn, added] = by_function.try_emplace(Key{table.inputs, *bits}, groups.size());
+      entry->second = fn->second;
+      const int cost = Enable_table::max_visits - table.budget;
+      if (added) {
+        groups.push_back({en, cost});
+      } else if (cost < groups[fn->second].cost) {
+        groups[fn->second] = {en, cost};
+      }
+    }
+    if (entry->second != SIZE_MAX) {
+      sinks.emplace_back(flop, entry->second);
+    }
+  }
+  for (const auto& [flop, group] : sinks) {
+    const auto en = gu::get_driver_of_sink_name(flop, "enable");
+    const auto best = groups[group].driver;
+    if (best != en && pin_class_.at(best.get_class_index()) != pin_class_.at(en.get_class_index())) {
+      auto sink = gu::setup_sink_by_name(flop, "enable");
+      sink.del_sink();
+      sink.connect_driver(best);
+    }
+  }
+}
+
 void Engine::elaborate() {
   for (const auto& member : members_) {
     // The class the extraction keeps (a union's cheapest side).
@@ -2757,11 +2904,18 @@ Stats Engine::run() {
   }
 
   // IO, state and other non-transparent nodes are skeleton leaves.
-  std::vector<hhds::Node_class> transparent;
+  std::vector<hhds::Node_class> transparent, flops;
   for (const auto& node : nodes_) {
-    if (!gu::is_builtin_node(node) && (Ntype::is_loop_last(gu::type_op_of(node)) || gu::type_op_of(node) == Ntype_op::IO)) {
+    if (gu::is_builtin_node(node)) {
+      continue;
+    }
+    const auto op = gu::type_op_of(node);
+    if (Ntype::is_loop_last(op) || op == Ntype_op::IO) {
       ++stats_.skeleton;
-    } else if (!gu::is_builtin_node(node)) {
+      if (op == Ntype_op::Flop && opt_.cost == Options::Cost::synth && opt_.unstamped_ok && !opt_.preflight) {
+        flops.push_back(node);
+      }
+    } else {
       transparent.push_back(node);
     }
   }
@@ -2838,6 +2992,9 @@ Stats Engine::run() {
   if (opt_.preflight && !preflight_ok()) {
     stats_.refused = 1;  // a new cell could not be stamped: leave the body as the pre-pass made it
   } else {
+    if (flops.size() > 1) {
+      share_enables(flops);
+    }
     elaborate();
     sweep_dead();
   }

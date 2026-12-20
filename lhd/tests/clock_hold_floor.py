@@ -19,15 +19,15 @@ lib, lef = seq_library(root)
 tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 source = root / "bank.prp"
 bank = """pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {
-  reg payload:U8:[clock_pin=clk, reset_pin=rst] = 0
-  if advance { payload = if valid_in { d } else { 0b? } }
-  q = payload
+  reg word:U8:[clock_pin=clk, reset_pin=rst] = 0
+  if advance { word = if valid_in { d } else { 0b? } }
+  q = word
 }
 """
 sdc = root / "signals.sdc"
 sdc.write_text(
     "create_clock -name clk -period 2 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.307 [get_ports {advance rst}]\n"
+    "set_input_delay -clock clk 0.3088 [get_ports {advance rst}]\n"
     "set_input_delay -clock clk 0.3 [get_ports valid_in]\n"
     "set_input_delay -clock clk 1.8 [get_ports d]\n"
     "set_output_delay -clock clk 0.1 [all_outputs]\n"
@@ -48,15 +48,16 @@ def run(margin, edit, winner, rcx=False):
         *CLOCK_PLACEMENT,
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
-        f"synth.place.iterations={70 if rcx else 41}",
+        f"synth.place.iterations={70 if rcx else 43}",
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.dr.hold_max_area_frac=0.8",
         f"synth.clock.tree.skew_hold_margin_ps={margin}",
     ]
-    # After the polarity edit, keep and bypass bracket the 9 ps reserve.
-    # The limiting pin differs from the one that loses both edge margins.
-    reserve = "9" if edit else "5"
+    # With the gate named from word, the polarity edit puts keep below 11 ps
+    # and bypass between 11 and 12 ps. A different bit loses slack on both
+    # edges just above the explicit floor. The extracted trial uses 9 ps.
+    reserve = "9" if rcx else "11" if edit else "5"
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", "synth.clock.fallback.plan_first=true", "--set", f"synth.clock.fallback.hold_ps={reserve}"]
     if rcx:
         cmd.extend(["--set", "synth.dr.spef=winner.spef"])
@@ -98,7 +99,7 @@ for setting in ("auto", "12"):
     for warm in (False, True):
         trials = run(setting, True, None if setting == "auto" else "bypass")
         keep, bypass = trials["keep"], trials["bypass"]
-        assert keep["hold_ps"] < 9 < bypass["hold_ps"]
+        assert keep["hold_ps"] < 11 < bypass["hold_ps"]
         assert keep["physical_hit"] == bypass["physical_hit"] == warm
         assert keep["placement_seed_reused"] == bypass["placement_seed_reused"] == (not warm)
         # WNS improved and all timing checks are positive. One D pin
@@ -107,7 +108,7 @@ for setting in ("auto", "12"):
         if setting == "auto":
             assert bypass["reject"] == ["endpoint_hold_margin"] and hold["violations"] == 1
             worst = hold["worst"]
-            assert worst["pin"] == worst["reference_pin"] == "payload[3]:D"
+            assert worst["pin"] == worst["reference_pin"] == "word[4]:D"
             assert worst["edge"] == "rise"
             assert worst["corner"] == bypass["timing_corners"][-1]
             assert all(v["shortfalls"] == 1 for v in bypass["timing_views"] if v["check"] == "hold")

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "gcell_buffer_tree.hpp"
+#include "macro_halo.hpp"
 
 namespace livehd::gcell {
 struct Buffer_assignment {
@@ -44,7 +45,8 @@ struct Hints {
   // DEF DBU; gcell index = row * cols + col
   int64_t x0 = 0, y0 = 0, tile_w = 0, tile_h = 0;
   int cols = 0, rows = 0;
-  std::vector<int> site_capacity;     // placeable row sites per tile, after fixed obstacles
+  std::vector<int> site_capacity;     // GR supply after fixed obstacles and placement reserves
+  std::vector<int> dr_site_capacity;  // optional physical supply after releasing the reserves for signal DR
   std::vector<int> edge_capacity;     // interleaved east/north edge limits of the real-capacity plan, when requested
   std::vector<float> util_h, util_v;  // per gcell: the busiest edge touching it, demand over the admitted capacity
   // Per gcell: of the global-route edges at it, the share that belong to trees the maze had to make. The global
@@ -87,13 +89,17 @@ struct Hints {
 
 inline void write_hints(const Hints& h, std::ostream& out) {
   out << "grid " << h.x0 << ' ' << h.y0 << ' ' << h.tile_w << ' ' << h.tile_h << ' ' << h.cols << ' ' << h.rows << '\n';
-  if (!h.site_capacity.empty()) {
-    out << "site_capacity";
-    for (int v : h.site_capacity) {
-      out << ' ' << v;
+  const auto sites = [&](const char* key, const std::vector<int>& capacity) {
+    if (!capacity.empty()) {
+      out << key;
+      for (int v : capacity) {
+        out << ' ' << v;
+      }
+      out << '\n';
     }
-    out << '\n';
-  }
+  };
+  sites("site_capacity", h.site_capacity);
+  sites("dr_site_capacity", h.dr_site_capacity);
   if (!h.edge_capacity.empty()) {
     out << "edge_capacity";
     for (int value : h.edge_capacity) {
@@ -253,9 +259,10 @@ inline Hints read_hints(std::istream& in) {
       if (!h.buffers.emplace(driver, std::move(plan)).second) {
         throw std::runtime_error("duplicate global buffer plan");
       }
-    } else if (key == "site_capacity") {
+    } else if (key == "site_capacity" || key == "dr_site_capacity") {
+      auto& capacity = key == "site_capacity" ? h.site_capacity : h.dr_site_capacity;
       for (int v; ls >> v;) {
-        h.site_capacity.push_back(v);
+        capacity.push_back(v);
       }
     } else if (key == "edge_capacity") {
       for (int value; ls >> value;) {

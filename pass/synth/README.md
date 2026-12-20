@@ -157,6 +157,13 @@ lost-hold counterexample.
    write condition. Smaller groups can join a gate for one of their terms or share a common factor with each other.
    With multiple levels, inference starts with the term covering the most bits and repeats inside each group.
    The mappers implement the shared `Clock_cell` as `clk & latch(en)` and map it onto the Liberty ICG.
+   For an early clock tree, a large bank shares one gate and branches on its output.
+   The mapper divides each level evenly among the minimum number of buffers under
+   `synth.clock.icg_fanout`. For example, a 40-bit bank at a cap of 12 uses four
+   buffers driving ten clock pins each. The placement of the gate in another
+   region is recorded in the receiving region's cache key. For gates mapped with
+   their loads, the drive ladder counts the root buffers in place of the DFFs
+   behind them. With buffering deferred, the full load still counts.
    Each register keeps any remaining enable terms on the data path. A register with a synchronous reset sits behind
    `common | reset`, because the reset wins over the enable. Inference ignores the inactive reset term even through
    one-bit width adapters, so a reset qualifier cannot make that gate permanently open.

@@ -123,6 +123,146 @@ PY
 done
 echo "ok: default four-bit threshold and shared enable"
 
+# Nested holds can survive folding as a direct Q, a masked Q, or Q AND
+# a mux of masks. Check both the absence of feedback and the mapped ICGs.
+cat >"$W/nested.v" <<'RTL'
+module nested(input clk, rst, a, b, c, d, input [7:0] x, y, output reg [7:0] q, r);
+  reg [7:0] tq, tr;
+  always @* begin
+    tq = 0;
+    tr = 0;
+    if (a) begin
+      if (!b) begin
+        if (c) tq = x; else tq = q;
+        if (d) tr = r;
+      end else if (c) begin
+        tq = q;
+        tr = r;
+      end
+    end else begin
+      if (!d) tq = y;
+      if (c) tr = x; else if (d) tr = y;
+    end
+  end
+  always @(posedge clk) begin
+    if (rst) begin q <= 0; r <= 0; end
+    else begin q <= tq; r <= tr; end
+  end
+endmodule
+RTL
+cat >"$W/nested_ref.v" <<'RTL'
+module nested(input clk, rst, a, b, c, d, input [7:0] x, y, output reg [7:0] q, r);
+  always @(posedge clk) begin
+    if (rst) begin q <= 0; r <= 0; end
+    else begin
+      if (!(a && (b == c))) q <= a ? (c ? x : 0) : (d ? 0 : y);
+      if (!(a && (b ? c : d))) r <= a ? 0 : (c ? x : (d ? y : 0));
+    end
+  end
+endmodule
+RTL
+"$LHD" compile "$W/nested_ref.v" --reader slang --top nested --emit-dir lg:"$W/ref_nested" --workdir "$W/golden" >"$W/golden.log" 2>&1 || fail "nested reference"
+for mapper in abc usyn; do
+  tag="nested_$mapper"
+  synth "$tag" "$W/nested.v" nested --set "synth.mapper=$mapper"
+  "$LHD" tool cat lg:"$W/$tag/synth/lg" >"$W/$tag.graph" || fail "$tag: graph dump"
+  python3 - "$W/$tag.graph" "$W/$tag/synth/pcrs_clock_structure.json" <<'PY' || fail "$tag: residual feedback or missing gates"
+import json
+import sys
+from pathlib import Path
+
+edges = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+assert sorted(e["to"] for e in edges if e.get("from", "").startswith("flop_")) == ["$q", "$r"]
+gates = json.loads(Path(sys.argv[2]).read_text())["gating_functions"]
+assert len(gates) == 2 and all(g["enable"]["kind"] == "wire" and g["flop_clock_pins"] == 8 for g in gates), gates
+PY
+  "$LHD" lec --impl lg:"$W/net_$tag" --ref lg:"$W/ref_nested" --lib lg:"$W/models" --top nested --set formal.effort=proof \
+    --workdir "$W/lec_$tag" --result-json "$W/lec_$tag.json" >"$W/lec_$tag.log" 2>&1 || fail "$tag: nested LEC"
+  grep -q '"verdict": *"proven-full"' "$W/lec_$tag.json" || fail "$tag: nested hold proof"
+done
+echo "ok: nested feedback removed and mapped gates proven against explicit enables"
+
+# Same hold a && (b == c), opposite nesting order. Neither word alone
+# meets the 32-bit threshold. A single gate must feed the entire tree.
+cat >"$W/bank.v" <<'RTL'
+module bank(input clk, rst, a, b, c, input [39:0] d, output reg [19:0] q, r);
+  reg [19:0] tq, tr;
+  always @* begin
+    tq = 0;
+    tr = 0;
+    if (a) begin
+      if (b) begin
+        if (c) tq = q;
+      end else begin
+        if (c) tq = d[19:0]; else tq = q;
+      end
+      if (c) begin
+        if (b) tr = r; else tr = d[39:20];
+      end else if (!b) tr = r;
+    end
+  end
+  always @(posedge clk)
+    if (rst) begin q <= 0; r <= 0; end
+    else begin q <= tq; r <= tr; end
+endmodule
+RTL
+cat >"$W/bank_ref.v" <<'RTL'
+module bank(input clk, rst, a, b, c, input [39:0] d, output reg [19:0] q, r);
+  always @(posedge clk)
+    if (rst) {r,q} <= 0;
+    else if (!(a && (b == c))) {r,q} <= a && !b && c ? d : 0;
+endmodule
+RTL
+"$LHD" compile "$W/bank_ref.v" --top bank --emit-dir lg:"$W/ref_bank" --workdir "$W/gold_bank" >"$W/gold_bank.log" 2>&1 || fail "bank reference"
+for mapper in abc usyn bsyn; do
+  tag="bank_$mapper"
+  synth "$tag" "$W/bank.v" bank --set "synth.mapper=$mapper" --set synth.clock.gate_min_bits=32 --set synth.fanout.audit=true
+  python3 - "$W/$tag/synth" <<'PY' || fail "$tag: expected clk -> one gate -> four buffers -> 40 flops"
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+group, = json.loads((root / "pcrs_clock_structure.json").read_text())["gating_functions"]
+assert len(group["gates"]) == 1 and group["flop_clock_pins"] == 40 and group["enable"]["kind"] == "wire", group
+nets = [n for n in json.loads((root / "fanout.json").read_text())["nets"] if n["role"] == "clock"]
+clk, = [n for n in nets if n["kind"] == "input"]
+gate, = [n for n in nets if n["kind"] == "icg"]
+buffers = [n for n in nets if n["kind"] == "buffer"]
+assert clk["loads"] == 1 and clk["sinks"][0]["pin"] == gate["driver"].rsplit(".", 1)[0] + ".CLK", clk
+assert {s["pin"] for s in gate["sinks"]} == {n["driver"].rsplit(".", 1)[0] + ".A" for n in buffers}, gate
+assert [n["loads"] for n in buffers] == [10] * 4 and all(s["clock"] for n in buffers for s in n["sinks"]), buffers
+PY
+  "$LHD" lec --impl lg:"$W/net_$tag" --ref lg:"$W/ref_bank" --lib lg:"$W/models" --top bank --set formal.effort=proof \
+    --workdir "$W/lec_$tag" --result-json "$W/lec_$tag.json" >"$W/lec_$tag.log" 2>&1 || fail "$tag: bank LEC"
+  grep -q '"verdict": *"proven-full"' "$W/lec_$tag.json" || fail "$tag: bank proof"
+done
+
+# Keep the gate and its loads in one region so the ICG drive ladder sees all
+# 40 sinks. With the tree disabled the larger cell must still be selected.
+cat >"$W/local_gate.v" <<'RTL'
+module local_gate(input clk, en, input [39:0] d, output reg [39:0] q);
+  reg en_l;
+  always @* if (!clk) en_l <= en;
+  wire gclk = clk & en_l;
+  always @(posedge gclk) q <= d;
+endmodule
+RTL
+"$LHD" compile "$W/local_gate.v" --top local_gate --emit-dir lg:"$W/local_lg" --workdir "$W/local_c" >"$W/local_c.log" 2>&1 || fail "local ICG"
+for cap in 0 4 12; do
+  tag=local_$cap
+  "$LHD" pass usyn lg:"$W/local_lg" --top local_gate --set synth.liberty="$LIB" --set synth.clock.icg_fanout="$cap" \
+    --emit-dir verilog:"$W/v_$tag" --workdir "$W/$tag" >"$W/$tag.log" 2>&1 || fail "$tag: local mapping"
+  case $cap in
+    0) cell=DLCLKPx2; count=0 ;;
+    4) cell=DLCLKPx1; count=13 ;;  # 10 leaf buffers, 3 at the root
+    12) cell=DLCLKPx1; count=4 ;;
+  esac
+  grep -q "^$cell " "$W/v_$tag/local_gate.v" || fail "$tag: expected $cell"
+  [ "$(grep -c '^BUFx1 ' "$W/v_$tag/local_gate.v")" = "$count" ] || fail "$tag: expected $count buffers"
+done
+echo "ok: equivalent enables share a proven gate, sized for the buffered output"
+
 # ---- 3. a cascade of user gates collapses ------------------------------------------------------------------------------------
 synth chain "$CHAIN" cg_chain
 grep -q "collapsed 2 gate(s)" "$W/chain.log" || fail "the cascade must collapse by 2 gates: $(grep -h 'clock gating' "$W/chain.log" | head -2)"

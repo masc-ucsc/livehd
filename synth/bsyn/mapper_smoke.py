@@ -37,7 +37,7 @@ def run(*args):
 work = root / "work"
 common = [
     "synth", rtl, "--top", "alu", "--workdir", work, "--stats",
-    "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
+    "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={sdc}",
     "--set", "synth.fanout.audit=true", "--set", "synth.backsynth.prove=true",
 ]
 args = [*common, "--set", "synth.covers=false"]
@@ -54,6 +54,16 @@ def check_register_names():
     assert "registers ref 4/4 paired (100.0%), impl 4/4 — ref pairs by name 4, by structure 0" in stats, stats
 
 
+# An unconstrained default invocation still builds the balanced seed.
+assert json.loads(run("describe", "synth.mapper"))["default"] == "bsyn"
+assert json.loads(run("describe", "synth.backsynth.delay_exponent"))["default"] == "2"
+run("synth", rtl, "--top", "alu", "--workdir", root / "unconstrained",
+    "--set", f"synth.liberty={lib}", "--result-json", root / "seed.json")
+seed = json.loads((root / "seed.json").read_text())
+assert any("backsynth_seed:balanced" in step for step in seed["recipe"]), seed["recipe"]
+assert not seed["qor"].get("bsyn"), seed["qor"].get("bsyn")
+
+# The default and an explicit BSYN request must share the timed search journal.
 cold = run(*args, "--result-json", root / "cold.json")
 check_register_names()
 search = json.loads((root / "cold.json").read_text())["qor"]["bsyn"]
@@ -63,7 +73,7 @@ assert "synth.backsynth.balanced.upstream" in cold, cold
 assert not (work / "synth/qor.json.usyn.json").exists()
 commits = int(re.search(r" commits=(\d+)", cold)[1])
 assert f" stored={commits} " in cold, cold
-warm = run(*args, "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
+warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
 replay = json.loads((root / "warm.json").read_text())["qor"]["bsyn"]
 assert replay["selected"] == search["selected"], (search, replay)
 assert " trials=0 " in warm and f" replayed={commits} " in warm, warm
@@ -117,12 +127,20 @@ assert direct("rca") == ripple
 # Allow enough calls to measure covers, then replay on the same reference.
 sdc.write_text(sdc.read_text().replace("-period 1 ", "-period 0.01 "))
 
+# An automatic seed competes against a native register-rooted cover. Both
+# candidates stay virtual, including during sizing and backward search.
+auto_log = run(*common, "--set", "synth.backsynth.calls=80", "--set", "synth.backsynth.replay=off",
+               "--result-json", root / "auto_seed.json")
+assert "backward cover native " in auto_log, auto_log
+assert "synth.fanout.realized" in auto_log, auto_log
+
 
 def covers(calls, replay="off", band=None):
     out = root / "covers.json"
-    run(*common, "--set", "synth.backsynth.seed=balanced", "--set", f"synth.backsynth.calls={calls}",
-        *(["--set", f"synth.backsynth.critical_band_percent={band}"] if band is not None else []),
-        "--set", f"synth.backsynth.replay={replay}", "--result-json", out)
+    log = run(*common, "--set", "synth.backsynth.seed=balanced", "--set", f"synth.backsynth.calls={calls}",
+              *(["--set", f"synth.backsynth.critical_band_percent={band}"] if band is not None else []),
+              "--set", f"synth.backsynth.replay={replay}", "--result-json", out)
+    assert "backward cover native " not in log, log
     data = json.loads(out.read_text())
     b = data["qor"]["bsyn"]
     assert b["calls"] <= calls and b["baseline"]["wns_ps"] < 0, b

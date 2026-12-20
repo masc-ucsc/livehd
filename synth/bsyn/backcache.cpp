@@ -126,6 +126,10 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   identity = std::format("bs6 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} repair={} band={}/{}", kBsynSrcSalt, usyn::kUsynSrcSalt,
                          tmap::kTmapSrcSalt, fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies, options.repair,
                          options.strict ? 0.0 : options.critical_band, !options.strict && options.band_passing);
+  if (options.match_window_percent > 0) {
+    identity += std::format(" match={}", options.match_window_percent);
+  }
+  identity += std::format(" exponent={}", options.delay_exponent);
   if (options.clock_balance) {
     identity += " clock_balance";
   }

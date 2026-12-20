@@ -70,9 +70,10 @@ def lec(tag, work):
     assert data['lec']['verdict'] == 'proven-full' and not data['lec']['bounded'], (tag, data['lec']['verdict'])
 
 
-# A: the implicit defaults map with the native provider, cells of the library only, timed and proven.
+# A: USYN with its implicit native mapping defaults maps with the native provider, cells of the library only, timed and proven.
 work = root / 'W'
-code, data = synth('cold', work)
+usyn = ('--set', 'synth.mapper=usyn')
+code, data = synth('cold', work, *usyn)
 assert code == 0, data.get('error')
 mapped = data['qor']['abc']
 assert mapped['provider'] == 'native' and mapped['mapper'] == 'usyn', mapped
@@ -106,7 +107,7 @@ if not json.loads(subprocess.check_output([lhd, 'list', 'options', '^pass.abc.tm
 
 # The two spellings must agree in a fresh workdir and reuse each other's cache in either direction.
 other = root / 'explicit'
-for tag, args, cached in [('explicit', explicit, False), ('implicit', (), True)]:
+for tag, args, cached in [('explicit', explicit, False), ('implicit', usyn, True)]:
     code, data = synth(tag, other, *args)
     assert code == 0, data.get('error')
     report = data['qor']['abc']
@@ -121,7 +122,7 @@ for tag, args, cached in [('explicit', explicit, False), ('implicit', (), True)]
 # C: with a delay target.
 (root / 'alu.sdc').write_text('create_clock -name clk -period 4 [get_ports clk]\n')
 work_t = root / 'WT'
-code, data = synth('timed', work_t, '--set', f'synth.sdc={root}/alu.sdc')
+code, data = synth('timed', work_t, *usyn, '--set', f'synth.sdc={root}/alu.sdc')
 assert code == 0, data.get('error')
 assert data['qor']['abc']['provider'] == 'native', data['qor']['abc']
 lec('timed', work_t)
@@ -129,7 +130,7 @@ lec('timed', work_t)
 # Depth recovery compares complete mappings and may retain the original.
 # Replay must select the same netlist regardless of which trials hit caches.
 work_d = root / 'WD'
-depth_args = ('--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.depth.max=4', '--set', 'synth.depth.choices=12',
+depth_args = (*usyn, '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.depth.max=4', '--set', 'synth.depth.choices=12',
               '--set', 'synth.covers=false')
 code, first = synth('depth', work_d, *depth_args)
 assert code == 0, first.get('error')
@@ -145,7 +146,7 @@ assert code == 0, replay.get('error')
 assert (root / 'depth.v').read_bytes() == (root / 'replay.v').read_bytes()
 assert replay['qor']['abc']['incremental']['misses'] == 0
 
-code, untimed = synth('untimed_depth', root / 'WU', '--set', 'synth.timing=false', '--set', 'pass.usyn.depth_max=4', '--set', 'synth.covers=false')
+code, untimed = synth('untimed_depth', root / 'WU', *usyn, '--set', 'synth.timing=false', '--set', 'pass.usyn.depth_max=4', '--set', 'synth.covers=false')
 assert code == 0, untimed.get('error')
 assert any('untimed maximum' in step for step in untimed['recipe']), untimed['recipe']
 structural = json.loads((root / 'WU/synth/depth.json').read_text())

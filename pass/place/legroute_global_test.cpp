@@ -72,6 +72,36 @@ TEST(LegrouteGlobal, TimedSourceRepeaterCanUseLessAreaWithinItsDelayBudget) {
   EXPECT_NEAR(relaxed->arrival_ps.at(0) - critical->arrival_ps.at(0), .08, 1e-9);
 }
 
+TEST(LegrouteGlobal, EvenUnconstrainedRepeatersAvoidMacroReserves) {
+  auto g = grid(4, 1);
+  g.tile_w = g.tile_h = 10;
+  g.site = g.row_h = g.dbu = 1;
+  g.placeable_sites.assign(4, 100);
+  Global_net net;
+  net.endpoints = net.pin_tile = {0, 3};
+  net.pin_xy = {
+      {g.cx(0), g.cy(0)},
+      {g.cx(3), g.cy(0)}
+  };
+  Global_tree tree{
+      .routed = true, .edges = {{0, 1}, {1, 2}, {2, 3}}
+  };
+  Legroute_options::Buffer_drive drive{"BUF", "A", "Y", 3, 12};
+  const auto solve = [&] {
+    Buffer_resources room;
+    room.edge_use = {1, 0, 1, 0, 1, 0, 0, 0};
+    room.edge_limit.assign(8, 10);
+    room.free_pins.assign(4, 10);
+    room.free_sites.assign(4, 100);
+    return choose_buffer_tree(g, net, tree, drive, {1}, 100, 1, 8, 100, 1000, room);
+  };
+  const auto ordinary = solve();
+  ASSERT_TRUE(ordinary);
+  ASSERT_FALSE(ordinary->sites.empty());
+  g.blocked_buffer_centers.assign(4, true);
+  EXPECT_FALSE(solve());
+}
+
 TEST(LegrouteGlobal, SeriesRepeatersShareOneSinkDelayBudget) {
   auto g = grid(4, 1);
   g.tile_w = g.tile_h = 10;

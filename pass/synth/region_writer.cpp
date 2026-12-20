@@ -789,6 +789,19 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   }
   trace_stage("readback-boundaries");
 
+  // The cheapest identity buffer of the library: the cell of every fanout tree below.
+  std::optional<uint32_t> tree_buf;
+  if (registers.icg_fanout != 0) {
+    for (size_t t = 0; t < lib.size(); ++t) {
+      const auto id = static_cast<uint32_t>(t);
+      if (lib.is_identity(id) && (!tree_buf || lib.type(id).area < lib.type(*tree_buf).area)) {
+        tree_buf = id;
+      }
+    }
+  }
+  const size_t clock_cap = std::max<size_t>(2, registers.icg_fanout);
+  const auto branches = [clock_cap](size_t loads) { return 1 + (loads - 1) / clock_cap; };
+
   // --- integrated clock-gate cells (Region_blast::icgs) ---
   // A recognized clock gate becomes ONE Liberty ICG cell, minted on first use
   // (a register clock, a PI read by mapped logic, or a child gate's clock): CLK
@@ -800,6 +813,25 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   const auto& icg_ladder = registers.icg != nullptr ? *registers.icg : kNoIcgs;
   absl::flat_hash_set<std::string> icg_names;
   std::vector<hhds::Pin_class> icg_out(blast.icgs.size());
+  // Only directly clocked DFFs participate in the output tree. Leave the
+  // ladder charge for latches and inverted clocks intact, and account for
+  // child gates that take their clock straight from this one.
+  std::vector<size_t> tree_sinks(blast.icgs.size()), children(blast.icgs.size());
+  if (!blast.icgs.empty()) {
+    if (tree_buf && registers.map && dff) {
+      for (const auto& f : flops) {
+        if (f.icg >= 0 && !f.neg_clock) {
+          tree_sinks[f.icg] += f.bits;
+        }
+      }
+    }
+    for (const auto& gate : blast.icgs) {
+      if (gate.parent >= 0) {
+        ++children[gate.parent];
+      }
+    }
+  }
+  absl::flat_hash_set<hhds::Pin_class> gated_clocks;
   // (cell, pin, PO, a clear/preset pin: dealt out by the reset-fanout tree) for pass 2b
   std::vector<std::tuple<hhds::Node_class, std::string, int32_t, bool>> icg_en_pending;
   std::function<hhds::Pin_class(size_t)> icg_output = [&](size_t i) -> hhds::Pin_class {
@@ -809,9 +841,15 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     }
     const auto& gate = blast.icgs[i];
     I(!icg_ladder.empty());  // the blaster recognizes gates only when the library has a cell
-    // <=8 clocked register bits: the smallest cell; then one rung per doubling.
+    // Size for what switches directly on GCLK, including only the top
+    // buffer level. One drive rung per doubling above eight loads.
+    size_t root_loads = tree_sinks[i];
+    while (root_loads > clock_cap) {
+      root_loads = branches(root_loads);
+    }
+    const size_t loads = gate.fanout - tree_sinks[i] + root_loads + children[i];
     size_t rung = 0;
-    for (int load = 8; gate.fanout > load && rung + 1 < icg_ladder.size(); load *= 2) {
+    for (size_t load = 8; loads > load && rung + 1 < icg_ladder.size(); load *= 2) {
       ++rung;
     }
     const auto& cell = icg_ladder[rung];
@@ -836,6 +874,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     }
     icg_en_pending.emplace_back(sub, cell.en_pin, gate.en_po, false);
     out = sub.create_driver_pin(cell.out_pin);
+    gated_clocks.insert(out);
     gu::set_ubits(out, 1);
     ++icg_cells;
     icg_area += cell.area;
@@ -1796,41 +1835,37 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       clock_sinks[drv].push_back(csink);
     }
   }
-  // The cheapest identity buffer of the library: the cell of every fanout tree below.
-  std::optional<uint32_t> tree_buf;
-  if (registers.icg_fanout != 0) {
-    for (size_t t = 0; t < lib.size(); ++t) {
-      const auto id = static_cast<uint32_t>(t);
-      if (lib.is_identity(id) && (!tree_buf || lib.type(id).area < lib.type(*tree_buf).area)) {
-        tree_buf = id;
-      }
-    }
-  }
-  // Deal `driver`'s sinks out through a tree of `tree_buf` cells: blocks of `cap` sinks, each driven by one buffer,
-  // level by level until the root drives at most `cap` loads. `stem` names the minted buffers; the library decl
+  // Deal the clock sinks out through a tree of buffers, at most clock_cap sinks per buffer,
+  // level by level until the root fits the cap too. The library decl
   // is taken on the first tree only, so a design without one leaves no unused buffer decl in the output library.
   const Cell_decl* tree_desc = nullptr;
 
-  const auto deal_out = [&](const hhds::Pin_class& driver, std::vector<hhds::Pin_class>& sinks, size_t cap, std::string_view stem, int& cells, double& area) {
+  const auto deal_out = [&](const hhds::Pin_class& driver, std::vector<hhds::Pin_class>& sinks, bool balance) {
     int level = 0;
-    while (sinks.size() > cap) {
+    while (sinks.size() > clock_cap) {
       std::vector<hhds::Pin_class> next;
       if (tree_desc == nullptr) {
         tree_desc = &lib.decl(*outlib_, *tree_buf);
       }
-      for (size_t g = 0; g * cap < sinks.size(); ++g) {
+      // Keep equal depth and spread the incomplete last branch over the
+      // other branches behind an ICG. This costs no additional buffers.
+      const size_t count = branches(sinks.size());
+      size_t first = 0;
+      for (size_t g = 0; g < count; ++g) {
+        const size_t last = balance ? first + sinks.size() / count + (g < sinks.size() % count) : std::min(first + clock_cap, sinks.size());
         auto buf = gu::create_typed_node(*body, Ntype_op::Sub);
         buf.set_subnode(tree_desc->io);
-        buf.attr(hhds::attrs::name).set(std::format("{}__{}{}_{}", rb.module_name, stem, level, cells));
+        buf.attr(hhds::attrs::name).set(std::format("{}__clkbuf{}_{}", rb.module_name, level, clock_tree_cells));
         auto out = buf.create_driver_pin(tree_desc->output_name);
         gu::set_ubits(out, 1);
-        for (size_t i = g * cap; i < std::min(sinks.size(), (g + 1) * cap); ++i) {
+        for (size_t i = first; i < last; ++i) {
           sinks[i].del_sink();
           out.connect_sink(sinks[i]);
         }
+        first = last;
         next.push_back(buf.create_sink_pin(tree_desc->input_names.front()));
-        ++cells;
-        area += lib.type(*tree_buf).area;
+        ++clock_tree_cells;
+        clock_tree_area += lib.type(*tree_buf).area;
       }
       sinks = std::move(next);
       ++level;
@@ -1859,31 +1894,30 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // minimum identity buffer, level by level until the root
   // drives at most `icg_fanout` loads. Clock polarity and function are kept.
   if (registers.icg_fanout != 0 && tree_buf.has_value()) {
-    const size_t cap = std::max<size_t>(2, registers.icg_fanout);  // 1 would never shrink a level
     for (const auto& driver : sorted_drivers(clock_sinks)) {
       // A net fed straight from the design's primary clock port is ideal in
       // every timer (CTS owns it): a tree there only adds latency. A derived
       // clock is bounded here: a gate's or inverter's output this region drives,
       // or a region input another region's gate drives, or a module port some
       // parent drives from a gate (Registers::derived_ports).
+      bool gated = gated_clocks.contains(driver);
       if (gu::is_graph_input_pin(driver)) {
         bool primary = true;
         for (size_t idx = 0; idx < rb.inputs.size(); ++idx) {
           if (body_input_pin[idx] == driver) {
             const auto& src = rb.inputs[idx].src_driver;
+            gated = !registers.gated_inputs.empty() && registers.gated_inputs[idx];
             primary = src.is_invalid()
                       || (gu::is_graph_input_pin(src)
                           && (registers.derived_ports == nullptr || !registers.derived_ports->contains({rb.src->get_gid(), std::string{src.get_pin_name()}})));
             break;
           }
         }
-        if (primary) {
-          if (!registers.primary_clock_tree) {
-            continue;
-          }
+        if (primary && !registers.primary_clock_tree) {
+          continue;
         }
       }
-      deal_out(driver, clock_sinks[driver], cap, "clkbuf", clock_tree_cells, clock_tree_area);
+      deal_out(driver, clock_sinks[driver], gated);
     }
   }
   for (const auto& [sub, pin, po, async_reset] : icg_en_pending) {

@@ -119,7 +119,12 @@ static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const
     const auto role = clock ? (reset ? "clock+reset" : "clock") : reset ? "reset" : "data";
     const auto edge = color_fanout(bound, binding, n);
     const bool crossing = edge.remote != 0;
-    const auto tree = count && budget >= 2 && (deferred || crossing) ? edge.plan(budget) : std::vector<Color_fanout::Level>{};
+    // Keep the color attribution, but count every pin at the real driver
+    // when the published crossing no longer needs an isolation stage.
+    const bool direct = options.direct_data && !clock && !reset && !deferred && crossing && count <= cap
+                        && (primary || edge.remote == 1 || !needs_tree_isolation(bound, binding, cells, gates, driver, n));
+    const auto topology = direct ? Color_fanout{.source = edge.source, .local = count} : edge;
+    const auto tree = count && budget >= 2 && (deferred || crossing) ? topology.plan(budget) : std::vector<Color_fanout::Level>{};
     if (crossing) {
       result.single += !edge.broadcast;
       result.broadcast += edge.broadcast;
@@ -138,13 +143,14 @@ static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const
                                    edge.source.context, count, edge.local, edge.remote, cap);
       }
     }
-    if (result.error.empty() && (edge.local + edge.remote != count || (!tree.empty() && !edge.valid(budget, tree)))) {
+    if (result.error.empty() && (edge.local + edge.remote != count || (!tree.empty() && !topology.valid(budget, tree)))) {
       result.error = std::format("invalid {} fanout tree for '{}' (color {}, context {}, {} loads, limit {})", role, name(driver), edge.source.color,
                                  edge.source.context, count, budget);
     }
     // Independently check the realized boundary, using actual receiver ports from the
     // binding. Multiple extracts from one port bit still consume one root slot.
-    if (options.color_edges && !primary && cap >= 2 && edge.remote > 1 && result.error.empty()) {
+    // Timed cleanup can remove a data isolator. The physical pin count above still applies across the whole hierarchy.
+    if (options.color_edges && !direct && !primary && cap >= 2 && edge.remote > 1 && result.error.empty()) {
       const auto buffer = [&](uint32_t pin) {
         const auto g = gates[nl.type_of(nl.cell_of(pin))];
         return g != fast::no_index && cells.cells().is_identity(g);
@@ -217,7 +223,8 @@ static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const
                        quote(id), quote(cell.name), kind, role, bound.cell_color[c], crossing, limit, origin, modeled, count);
     if (crossing || deferred) {
       out << std::format(R"(,"context":{},"local":{},"remote":{},"boundary":"{}","budget":{},"levels":[)", edge.source.context, edge.local, edge.remote,
-                         edge.broadcast    ? "driver"
+                         direct            ? "direct"
+                         : edge.broadcast  ? "driver"
                          : edge.remote > 1 ? "sink"
                                            : "direct",
                          budget);

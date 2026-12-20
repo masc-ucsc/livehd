@@ -2295,6 +2295,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   q.input_nodes = rb.nodes.size();
   q.ware_trials = choices.size();
   // A fastest retry uses identical input sizing, but ignores the port profile.
+  q.ware_auto = recipe == "auto";
   q.ware_already_fastest = !bank && !profile && recipe == "auto" && budget > 0 && choices.size() > 1 && best == fastest_index;
   q.budget = target;
   Builder builder{*rb.body, *rb.body->get_io()->get_library(), *tech, q};

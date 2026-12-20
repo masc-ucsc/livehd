@@ -108,6 +108,8 @@ struct Entry {
   uint32_t cap = kNone;
   bool clock = false; // a clock net: buffers only, no inverter pairs
   uint32_t cell = kNone; // the planned tree buffer of its most urgent net
+  bool allow_pair = true;
+  uint32_t pair = kNone;  // planned inverter master for both levels
   float slack = std::numeric_limits<float>::infinity();
 };
 
@@ -341,6 +343,22 @@ std::vector<uint32_t> fanout_limits(const fast::Bound_graph& bound, uint32_t des
   return limits;
 }
 
+bool needs_tree_isolation(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells, const std::vector<uint32_t>& gate_of,
+                          uint32_t driver, uint32_t load_net) {
+  const auto& nl = *bound.netlist;
+  const auto type = nl.type_of(nl.cell_of(driver));
+  if (gate_of[type] != kNone && !nl.types().type(type).sequential && !binding.sources.contains(driver)) {
+    return false;
+  }
+  // A register or macro cannot be upsized with its branches. Tree cells
+  // can grow during electrical repair, including before the final entry
+  // pass sees a shared receiver port for the first time.
+  return std::ranges::any_of(nl.sinks_of(load_net), [&](auto sink) {
+    const auto gate = gate_of[nl.type_of(nl.cell_of(sink))];
+    return gate != kNone && (cells.cells().is_identity(gate) || cells.cells().is_inverter(gate));
+  });
+}
+
 // A preserved reset may land on either side of a polarity change during read-back.
 // Unify only one-input identity and inverter stages, never the logic that consumes the control.
 std::vector<uint8_t> fanout_roles(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells,
@@ -465,6 +483,9 @@ fast::Report_inputs::Data_limits virtual_data_limits(const fast::Bound_graph& bo
   const auto& nl = *bound.netlist;
   result.fanout_by_type.resize(types.types());
   for (size_t t = 0; t < gates.size(); ++t) {
+    if (gates[t] != kNone && cells.cells().is_inverter(gates[t])) {
+      result.inverters.push_back(t);
+    }
     if (gates[t] != kNone && cells.gate(gates[t]).max_fanout) {
       result.fanout_by_type[t] = std::max(1U, static_cast<uint32_t>(*cells.gate(gates[t]).max_fanout));
     }
@@ -499,6 +520,34 @@ fast::Report_inputs::Data_limits virtual_data_limits(const fast::Bound_graph& bo
       continue;
     }
     result.boundary[net] = 1;
+    if (!edge.broadcast && !ingress && !edge.local && edge.remote > cap && !(roles[net] & attrs::signal_reset)) {
+      if (result.pair_entry.empty()) {
+        result.pair_entry.resize(nl.nets());
+      }
+      // A decoded mux bank repeats two product terms (or their dual)
+      // across the lanes. Recognize the function independently of pin
+      // order, output polarity and drive strength. This is a load hint
+      // only, never a proof of mutually exclusive selects.
+      const auto product_pair = [&](uint32_t pin) {
+        const auto id = gates[nl.type_of(nl.cell_of(pin))];
+        if (id == kNone || cells.gate(id).pins != 4) {
+          return false;
+        }
+        const auto truth = static_cast<uint16_t>(cells.gate(id).truth);
+        constexpr uint16_t x[] = {0xaaaa, 0xcccc, 0xf0f0, 0xff00};
+        for (unsigned i = 1; i <= 3; ++i) {
+          const auto a = x[0], b = x[i], c = x[1 + i % 3], d = x[1 + (i + 1) % 3];
+          for (auto fn : {(a & b) | (c & d), (a | b) & (c | d)}) {
+            if (truth == fn || truth == (fn ^ 0xffff)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+      using Entry_kind = fast::Wire_model::Virtual_tree::Entry;
+      result.pair_entry[net] = std::ranges::all_of(nl.sinks_of(net), product_pair) ? Entry_kind::mux_bank : Entry_kind::paired;
+    }
     if (edge.broadcast) {
       if (bound.cell_context[nl.cell_of(driver)] && bound.cell_node[nl.cell_of(driver)].is_valid()) {
         shields.insert(terminal(driver));
@@ -1435,7 +1484,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         });
       }
       const bool ingress = options.realize && !clock && primary && ware_input(bound, net);
-      const bool boundary = ingress || (!buffered_clock && edge.needs_buffer(primary, branch));
+      const bool crossing = !buffered_clock && edge.needs_buffer(primary, branch);
+      const bool direct = crossing && options.direct_data && !clock && !reset && !wide && !needs_tree_isolation(bound, binding, cells, gate_of, driver, net);
+      const bool boundary = ingress || (crossing && !direct);
       net_cap = max_fanout;
       // A net far from critical takes the fewest cells the cap allows.
       float net_slack = std::numeric_limits<float>::infinity();
@@ -1451,6 +1502,15 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       packed = plan.packed;
       plan_cell = plan.buffer == kNone ? kNone : gate_of[plan.buffer];
+      // Keep the inverter out of all single-stage and driver-tree paths.
+      // If the binding splits a shared entry, the ordinary buffer is safe.
+      uint32_t pair = kNone;
+      if (plan_cell != kNone && cells.cells().is_inverter(plan_cell)) {
+        if (boundary && !edge.broadcast && !clock && !reset) {
+          pair = plan_cell;
+        }
+        plan_cell = *buffer;
+      }
       const bool weak_root = realize_data && root_gate != kNone && cells.gate(root_gate).max_fanout && loads > *cells.gate(root_gate).max_fanout;
       if (weak_root && plan_cell == kNone && !wide && !boundary) {
         plan_cell = *buffer;
@@ -1477,6 +1537,29 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       if (plan_cell != kNone) {
         max_fanout = std::clamp(plan.branch, 2U, net_cap);
+      }
+      // Only a shielded tree can widen at the root. A single receiving
+      // color consumes one slot alongside the driver's local loads. Keep
+      // the timed tree if those loads already require their own branches.
+      const bool shielded = plan.isolated || (boundary && edge.broadcast);
+      const auto driver_budget = max_fanout;
+      // A balanced driver's preferred branch width is not the receiver's
+      // electrical limit. Pack relaxed data crossings before the hierarchy
+      // walk records a shared entry's most restrictive width.
+      if (realize_data && inputs.virtual_data_limits && wide && boundary && plan_cell != kNone && pair == kNone && max_fanout < net_cap
+          && (shielded || edge.local < driver_budget) && std::isfinite(net_slack)) {
+        const auto& engine = session->engine();
+        // For an unreachable single-clock target protect the worst 10% of
+        // the setup deficit. Keep absolute slack for unrelated clocks.
+        const float wns = stats.estimated_wns_ps;
+        const float threshold = wns < 0 && engine.constraints().clocks.size() == 1 ? .9f * wns : relaxed;
+        if (net_slack > threshold) {
+          const auto width = engine.packed_branch_limit(net, net_cap);
+          if (width > max_fanout) {
+            max_fanout = width;
+            packed = true;
+          }
+        }
       }
       const auto driver_cell = netlist.cell_of(driver);
       const auto& driver_node = bound.cell_node[driver_cell];
@@ -1630,11 +1713,13 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         entry.flat |= flat_sinks.contains(key_of(load.pin));
         if (plan_cell != kNone && (entry.cell == kNone || net_slack < entry.slack)) {
           entry.cell = plan_cell;
+          entry.pair = pair;
           entry.packed = packed;
           entry.slack = net_slack;
         }
         entry.cap = std::min(entry.cap, max_fanout);
         entry.clock |= clock;
+        entry.allow_pair &= pair != kNone;
         if (listed.insert(key_of(load.pin)).second) {
           if (entry.sinks.empty()) {
             entry.root = load.from;
@@ -1653,7 +1738,11 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       behind.erase(std::unique(behind.begin(), behind.end()), behind.end());
       const auto walk = [&] {
         visited.clear();
-        return bus ? follow_pin(root, root_bit, ctx, 0, clock) : settle(root, ctx, max_fanout, 0, clock);
+        // The wider load was checked against the buffer, not the logic
+        // cell. Keep the original budget on an unshielded source even when
+        // its local loads share a net with a packed remote entry.
+        const auto budget = shielded ? max_fanout : driver_budget;
+        return bus ? follow_pin(root, root_bit, ctx, 0, clock) : settle(root, ctx, budget, 0, clock);
       };
       const auto outside = ports + behind.size();
       dry = true;
@@ -1682,9 +1771,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   // The decl of each kind is taken on its first cell: a design without one
   // leaves no unused decl in the library.
   std::map<uint32_t, synth::Cell_decl> decls;
-  const auto add_cell = [&](const hhds::Pin_class &source, bool inverting,
-                            uint32_t planned = kNone, std::optional<int32_t> color = std::nullopt) {
-    const auto gate = inverting ? *inverter : planned != kNone ? planned : *buffer;
+  const auto add_cell = [&](const hhds::Pin_class& source, bool inverting, uint32_t planned = kNone, std::optional<int32_t> color = std::nullopt) {
+    const auto gate = planned != kNone ? planned : inverting ? *inverter : *buffer;
     auto decl_at = decls.find(gate);
     if (decl_at == decls.end()) {
       decl_at = decls.emplace(gate, synth::declare_cell(library, cells.cells().type(gate))).first;
@@ -1889,9 +1977,22 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     // One cell at the entry, and under it a balanced tree. A cell with a level
     // still to come below it is an inverter when the library favors pairs (the
     // level below then is one too); a cell under an inverted source always is.
+    const auto owner = entry.flat ? std::optional{gu::node_color_of(entry.sinks.front().get_master_node())} : std::nullopt;
+    if (entry.allow_pair && entry.pair != kNone && !entry.clock && entry.sinks.size() > max_fanout && entry.sinks.size() <= size_t(max_fanout) * max_fanout) {
+      const auto root = add_cell(entry.root, true, entry.pair, owner);
+      const size_t leaves = (entry.sinks.size() + max_fanout - 1) / max_fanout;
+      size_t at = 0;
+      for (size_t i = 1; i <= leaves; ++i) {
+        const auto leaf = add_cell(root, true, entry.pair, owner);
+        const size_t end = (entry.sinks.size() * i + leaves - 1) / leaves;
+        for (; at < end; ++at) {
+          leaf.connect_sink(entry.sinks[at]);
+        }
+      }
+      continue;
+    }
     const bool use_pairs = pairs && !entry.clock && entry.cell == kNone;
     const bool first_odd = use_pairs && levels_below(entry.sinks.size()) >= 1;
-    const auto owner = entry.flat ? std::optional{gu::node_color_of(entry.sinks.front().get_master_node())} : std::nullopt;
     const auto root = add_cell(entry.root, first_odd, entry.cell, owner);
     if (entry.packed && !entry.clock) {
       pack_tree(root, entry.cell, entry.sinks.size(), [&](size_t i) { return entry.sinks[i]; });

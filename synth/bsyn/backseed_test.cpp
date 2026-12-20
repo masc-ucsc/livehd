@@ -36,6 +36,92 @@ TEST(Backseed, CompactReductions) {
   }
 }
 
+TEST(Backseed, CompactEnabledUpdates) {
+  for (bool invert : {false, true}) {
+    Lnet net;
+    const auto en = net.add_input("en");
+    const auto set = net.add_input("set");
+    const auto clear = net.add_input("clear");
+    const auto mask = net.add_input("mask");
+    const auto q0 = net.add_input("q0");
+    const auto q1 = net.add_input("q1");
+    const auto select = invert ? net.add_lut({en}, Lnet::kNot) : en;
+    for (auto q : {q0, q1}) {
+      const auto raised = net.add_lut({q, set}, Lnet::kOr2);
+      const auto data = net.add_lut({raised, net.add_lut({clear}, Lnet::kNot)}, Lnet::kAnd2);
+      const auto write = net.add_lut({select, data}, Lnet::kAnd2);
+      const auto hold = net.add_lut({net.add_lut({select}, Lnet::kNot), q}, Lnet::kAnd2);
+      const auto update = net.add_lut({write, hold}, Lnet::kOr2);
+      net.add_output(q == q0 ? update : net.add_lut({mask, update}, ~Lnet::kAnd2), q == q0 ? "direct" : "masked");
+    }
+    usyn::Budget work{usyn::unlimited_work};
+    std::string why;
+    auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, true);
+    ASSERT_TRUE(seed) << why;
+    // Six inputs, constant, two shared enabled controls, two gates per update and one mask.
+    EXPECT_LE(seed->subject.nodes.size(), 14u);
+    const std::vector<uint64_t> inputs{tmap::kVar[0], tmap::kVar[1], tmap::kVar[2], tmap::kVar[3], tmap::kVar[4], tmap::kVar[5]};
+    const auto enabled = invert ? ~inputs[0] : inputs[0];
+    auto expected = [&](uint64_t q) { return (enabled & ((q | inputs[1]) & ~inputs[2])) | (~enabled & q); };
+    EXPECT_EQ(tmap::test::simulate(seed->subject, inputs), (std::vector<uint64_t>{expected(inputs[4]), ~(inputs[3] & expected(inputs[5]))}));
+  }
+}
+
+TEST(Backseed, SharedMaskedSelect) {
+  Lnet net;
+  const auto enable = net.add_input("enable");
+  const auto s = net.add_input("s");
+  const auto ns = net.add_lut({s}, Lnet::kNot);
+  for (int i = 0; i < 4; ++i) {
+    const auto a = net.add_input("a" + std::to_string(i));
+    const auto b = net.add_input("b" + std::to_string(i));
+    const auto left = net.add_lut({s, a}, Lnet::kAnd2);
+    const auto right = net.add_lut({ns, b}, Lnet::kAnd2);
+    const auto selected = net.add_lut({left, right}, Lnet::kOr2);
+    const auto y = net.add_lut({enable, selected}, Lnet::kAnd2);
+    net.add_output(y, "y" + std::to_string(i));
+  }
+  usyn::Budget work{usyn::unlimited_work};
+  std::string why;
+  auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, true);
+  ASSERT_TRUE(seed) << why;
+  // Constant, ten pins, two decoded selects and three gates per lane.
+  EXPECT_LE(seed->subject.nodes.size(), 25u);
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  auto mapped = map(seed->subject, lib, {});
+  ASSERT_TRUE(mapped.ok) << mapped.reason;
+  EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+}
+
+TEST(Backseed, CompactOverlappingMasks) {
+  Lnet net;
+  std::vector<synth::Lid> pins;
+  for (int i = 0; i < 8; ++i) {
+    pins.push_back(net.add_input(std::to_string(i)));
+  }
+  // The first four inputs are common, but no reduction contains another.
+  auto mask = [&](std::initializer_list<int> order) {
+    auto v = pins[*order.begin()];
+    for (auto i = order.begin() + 1; i != order.end(); ++i) {
+      v = net.add_lut({v, pins[*i]}, Lnet::kAnd2);
+    }
+    return v;
+  };
+  net.add_output(mask({4, 0, 1, 5, 2, 3}), "left");
+  net.add_output(mask({5, 2, 3, 6, 0, 1}), "middle");
+  net.add_output(net.add_lut({mask({6, 3, 1, 7, 0, 2})}, Lnet::kNot), "right");
+  usyn::Budget work{usyn::unlimited_work};
+  std::string why;
+  auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, true);
+  ASSERT_TRUE(seed) << why;
+  // Constant, eight inputs, three common ANDs and two ANDs per output.
+  EXPECT_LE(seed->subject.nodes.size(), 18u);
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  auto mapped = map(seed->subject, lib, {});
+  ASSERT_TRUE(mapped.ok) << mapped.reason;
+  EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+}
+
 TEST(Backseed, CompleteBoundary) {
   Lnet net;
   auto a = net.add_input("a");

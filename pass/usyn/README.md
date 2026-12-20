@@ -8,7 +8,7 @@ optimization or fall back to ABC synthesis.
 
 ```
 lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=none --workdir W
-lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W
+lhd synth design.v --top top --set synth.mapper=usyn --set synth.liberty=cells.lib --workdir W
 lhd pass usyn lg:source --top top --set pass.usyn.tmap=none --emit-dir lg:net --workdir W
 ```
 
@@ -17,7 +17,9 @@ OpenTimer in that mode. Explicitly requesting STA is an error. Selecting
 `tmap=abc` requires Liberty and the registered optional provider, and maps the
 whole selected logical network. An unavailable provider produces a diagnostic.
 
-Both `lhd synth` and `lhd pass usyn` default to `tmap=native`. LiveHD's
+The fused `lhd synth` command defaults to [BSYN](../../synth/bsyn/README.md).
+Select `synth.mapper=usyn` to run the register-rooted flow. Both flows
+and `lhd pass usyn` default to `tmap=native`. LiveHD's
 [mapper](../tmap/README.md) needs Liberty and runs without ABC. It covers with one cell per function,
 sizes the gates of each region against its budget, and reads `delay`,
 `max_fanout` and `reg_margin`; `tmap_pre`,

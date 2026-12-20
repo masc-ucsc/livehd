@@ -3591,6 +3591,17 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_calibration_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_calibration_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_route_legal_verdict_smoke",
     size = "small",
     timeout = "moderate",

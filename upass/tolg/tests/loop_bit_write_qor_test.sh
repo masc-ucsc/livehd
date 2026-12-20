@@ -67,7 +67,9 @@ echo "input_ge rolled=$rolled unrolled=$unrolled"
 rarea=$(jget "$W/rolled.json" qor.abc.total.area)
 uarea=$(jget "$W/unrolled.json" qor.abc.total.area)
 echo "mapped area rolled=$rarea unrolled=$uarea"
-python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) <= float(sys.argv[2]) else 1)" "$rarea" "$uarea" \
+# The mapper's result moves a few percent with the operand order of one unchanged AND (681 and 647
+# for the same unrolled logic), so the bound carries that much slack. The gaps this guards were 8%+.
+python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 1.05 * float(sys.argv[2]) else 1)" "$rarea" "$uarea" \
   || { echo "FAIL: rolled loop maps to $rarea area (unrolled: $uarea)" >&2; exit 1; }
 
 # 3. Rolled == unrolled.

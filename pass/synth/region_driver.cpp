@@ -51,6 +51,41 @@ namespace livehd::synth {
 namespace gu = livehd::graph_util;
 
 namespace {
+// Distribution hint only. Follow hierarchy wrappers around the latch/AND
+// spelling emitted by expand_plain_clock_cells. Mapping eligibility is still
+// decided by analyze_clock_gates in the producing region.
+bool latched_clock_source(hhds::Pin_class pin) {
+  for (int depth = 0; depth < 8 && !pin.is_invalid() && !pin.is_const() && !gu::is_graph_input_pin(pin); ++depth) {
+    if (gu::real_width(pin) != 1) {
+      return false;
+    }
+    const auto node = pin.get_master_node();
+    const auto op = gu::type_op_of(node);
+    if (op == Ntype_op::And) {
+      for (auto sink : node.inp_sorted_pins()) {
+        const auto drv = sink.get_driver_pin();
+        if (!drv.is_invalid() && !drv.is_const() && !gu::is_graph_input_pin(drv) && gu::type_op_of(drv.get_master_node()) == Ntype_op::Latch) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (op != Ntype_op::Sub) {
+      return op == Ntype_op::Clock_cell;
+    }
+    const auto child = node.get_subnode_graph();
+    if (!child) {
+      return false;
+    }
+    const auto out = child->get_output_pin(pin.get_pin_name());
+    if (out.is_invalid()) {
+      return false;
+    }
+    pin = out.get_driver_pin();
+  }
+  return false;
+}
+
 // A graph input, or pure wiring from one, has no internal driver to buffer. Follow an
 // instance output into its definition and resume at the parent when reaching an input.
 // With `driven_roots`, an input of a design root (a graph in neither `instantiated`) is a
@@ -469,7 +504,7 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
   // directly or through the parent's own derived port: inside that module the
   // port is a derived clock, not the primary one (region_writer clock tree).
   absl::flat_hash_map<std::pair<hhds::Gid, std::string>, std::vector<std::pair<hhds::Gid, std::string>>> feeds;
-  std::vector<std::pair<hhds::Gid, std::string>> work;
+  std::vector<std::pair<hhds::Gid, std::string>> work, gated;
   std::vector<std::string> sources;  // the graph inputs behind one driver, when it is wiring alone
   const auto wiring_inputs = [&](auto&& self, const hhds::Pin_class& pin, int depth) -> bool {
     if (pin.is_invalid() || depth <= 0) {
@@ -543,21 +578,28 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
             }
           } else {
             work.push_back(port);
+            if (opts_.icg_fanout && latched_clock_source(drv)) {
+              gated.push_back(port);
+            }
           }
         }
       }
     }
   }
-  while (!work.empty()) {
-    auto port = std::move(work.back());
-    work.pop_back();
-    if (!derived_ports_.insert(port).second) {
-      continue;
+  const auto propagate = [&](auto& pending, auto& ports) {
+    while (!pending.empty()) {
+      auto port = std::move(pending.back());
+      pending.pop_back();
+      if (!ports.insert(port).second) {
+        continue;
+      }
+      if (auto it = feeds.find(port); it != feeds.end()) {
+        pending.insert(pending.end(), it->second.begin(), it->second.end());
+      }
     }
-    if (auto it = feeds.find(port); it != feeds.end()) {
-      work.insert(work.end(), it->second.begin(), it->second.end());
-    }
-  }
+  };
+  propagate(work, derived_ports_);
+  propagate(gated, gated_ports_);
   for (const auto& g : graphs) {
     if (!g || graph_region_opts_.contains(g.get())) {
       continue;
@@ -975,6 +1017,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
           worker->graph_region_opts_ = graph_region_opts_;
           worker->design_state_bits_ = design_state_bits_;
           worker->derived_ports_ = derived_ports_;
+          worker->gated_ports_ = gated_ports_;
           worker->instantiated_ = instantiated_;
           worker->instances_ = instances_;
           worker->dff_ = dff_;
@@ -1501,11 +1544,25 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (opts_.derived_clock) {
     recipe += "|dclk=1";
   }
-  for (const auto& port : rb.inputs) {  // module ports a parent's gate drives
-    if (!port.src_driver.is_invalid() && gu::is_graph_input_pin(port.src_driver)
-        && derived_ports_.contains({rb.src->get_gid(), std::string{port.src_driver.get_pin_name()}})) {
+  std::vector<bool> gated_inputs;
+  for (size_t i = 0; i < rb.inputs.size(); ++i) {
+    const auto& port = rb.inputs[i];
+    if (port.src_driver.is_invalid() || port.src_driver.is_const()) {
+      continue;
+    }
+    const bool input = gu::is_graph_input_pin(port.src_driver);
+    const auto key = [&] { return std::pair{rb.src->get_gid(), std::string{port.src_driver.get_pin_name()}}; };
+    if (input && derived_ports_.contains(key())) {
       recipe += opts_.cache_numeric_ports && rb.pre_body ? std::format("|derived-id={}", rb.pre_body->get_input_pin(port.name).get_port_id())
                                                          : "|derived=" + port.name;
+    }
+    if (opts_.icg_fanout && !icg_ladder_.empty() && (input ? gated_ports_.contains(key()) : latched_clock_source(port.src_driver))) {
+      if (gated_inputs.empty()) {
+        gated_inputs.resize(rb.inputs.size());
+      }
+      gated_inputs[i] = true;
+      recipe += opts_.cache_numeric_ports && rb.pre_body ? std::format("|gated-id={}", rb.pre_body->get_input_pin(port.name).get_port_id())
+                                                         : "|gated=" + port.name;
     }
   }
   std::vector<std::string> local_hints;
@@ -1669,6 +1726,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   }
   blast_options.block_size = opts_.block_size;
   blast_options.multiplier = opts_.multiplier;
+  blast_options.auto_product_test = opts_.sum_min_width && opts_.auto_multiplier && opts_.auto_adder;
   blast_options.reverse_barrel = opts_.reverse_barrel;
   blast_options.map_register = opts_.map_register;
   // A QN-only DFF cell under a flow that keeps every latch: the latch carries
@@ -1836,6 +1894,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
                                      opts_.icg_fanout,
                                      opts_.input_clock_min && design_state_bits_ >= *opts_.input_clock_min,
                                      &derived_ports_};
+  registers.gated_inputs = std::move(gated_inputs);
   registers.drop_init = opts_.drop_init;
   registers.startup = &startup_;
   registers.port_bypass = opts_.port_bypass;

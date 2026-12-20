@@ -173,6 +173,10 @@ fork = root / "fork.lib"
 def fork_lib(mixed):
     cells = sky
     if mixed:
+        # Price the XOR above the distribution tree so duplicating it cannot
+        # eliminate the complementary fork this fixture needs to exercise.
+        cells, count = re.subn(r'(cell\s*\(\s*"?sky130_fd_sc_hd__xor2_1"?\s*\)\s*\{[\s\S]*?area\s*:\s*)[0-9.]+', r'\g<1>18', cells)
+        assert count == 1
         # Keep a live inverter instead of absorbing the negative phase into the readers.
         cells = re.sub(r'cell\s*\(\s*"?sky130_fd_sc_hd__(?:nor2_|nand2b_|or2_|xnor2_)[^)]*\)\s*\{',
                        lambda m: m[0] + "\n    dont_use : true;", cells)

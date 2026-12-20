@@ -2166,6 +2166,51 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   const size_t sample_step = std::max<size_t>(1, blast_total / 50);
   size_t blasted = 0;
   Product_rows<Lid> products;
+  // A local high slice used solely as a zero test observes one predicate.
+  // Refuse every other consumer, including exports and native wiring.
+  const auto overflow_test = [&](const hhds::Pin_class& product) -> std::optional<int> {
+    if (region_output_pins.contains(product) || !gu::is_unsign(product)) {
+      return {};
+    }
+    const auto consumer = [&](const hhds::Pin_class& pin) -> hhds::Node_class {
+      hhds::Node_class user;
+      for (const auto& e : pin.out_edges()) {
+        if (!user.is_invalid()) {
+          return {};
+        }
+        user = e.sink.get_master_node();
+        if (!region.contains(user) || native_wiring.contains(user)) {
+          return {};
+        }
+      }
+      return user;
+    };
+    const auto slice = consumer(product);
+    if (slice.is_invalid() || gu::type_op_of(slice) != Ntype_op::Get_mask || gu::get_driver_of_sink_name(slice, "a") != product) {
+      return {};
+    }
+    const auto range = gu::bit_range(slice);
+    const auto bits = slice.create_driver_pin(0);
+    if (!range || range->first < 0 || range->first >= range->second || range->second != gu::real_width(product)
+        || range->second - range->first != gu::real_width(bits) || region_output_pins.contains(bits)) {
+      return {};
+    }
+    const auto test = consumer(bits);
+    if (test.is_invalid()) {
+      return {};
+    }
+    if (gu::type_op_of(test) == Ntype_op::EQ) {
+      for (const auto& pin : test.inp_sorted_pins()) {
+        const auto d = pin.get_driver_pin();
+        if (d != bits && (!d.is_const() || gu::const_of(d).has_unknowns() || !gu::const_of(d).is_known_zero())) {
+          return {};
+        }
+      }
+    } else if (gu::type_op_of(test) != Ntype_op::Ror) {
+      return {};
+    }
+    return range->first;
+  };
 
   for (const auto& n : blast_order) {
     if (options.verbose && blasted != 0 && blasted % 1000 == 0) {
@@ -2207,6 +2252,33 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
     }
     auto& slots = bitnet[out_pin];
+    if (op == Ntype_op::Mult && options.auto_product_test && out_bits >= gu::real_width(out_pin) && !n.attr(livehd::attrs::synth_policy).has()) {
+      if (const auto cut = overflow_test(out_pin)) {
+        std::vector<hhds::Pin_class> operands;
+        for (const auto& pin : n.inp_sorted_pins()) {
+          operands.push_back(pin.get_driver_pin());
+        }
+        const auto eligible = [](const auto& p) { return !p.is_const() && gu::is_unsign(p) && gu::real_width(p) > 0; };
+        if (operands.size() == 2 && eligible(operands[0]) && eligible(operands[1])
+            && gu::real_width(operands[0]) + gu::real_width(operands[1]) <= gu::real_width(out_pin)) {
+          const auto bits = [&](const auto& p) {
+            std::vector<Lid> v;
+            for (int i = 0; i < gu::real_width(p); ++i) {
+              v.push_back(abc_bit(p, i));
+            }
+            return v;
+          };
+          const auto a = bits(operands[0]);
+          const auto b = bits(operands[1]);
+          const auto overflow = arith::product_overflow(options.multiplier_adder.value_or(options.adder),
+                                                        options.block_size > 0 ? options.block_size : arith::default_block_size(*cut), ops, a, b, *cut);
+          for (int i = 0; i < out_bits; ++i) {
+            slots[i] = i == *cut ? overflow : ops.zero();
+          }
+          continue;
+        }
+      }
+    }
 
     blast_comb(n, out_bits, slots, ops, abc_bit, options, rb, region, refuse, refuse_shift_amount, region_output_pins.contains(out_pin), &products);
     if (op == Ntype_op::Sum) {

@@ -154,6 +154,7 @@ struct Legroute_options {
   // margin plus a quarter of its span, and 2 uses the third window. Repeated congestion can widen the window.
   unsigned global_rip_window = 0;
   int64_t macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
+  gcell::Macro_halos macro_halos;  // staged automatic clearance, oriented for each fixed macro
   // Count the first via-connected metal above the cell pins as through-wire capacity. Two-metal stacks use both layers.
   bool route_escape = false;
   std::string route_layers;  // inclusive LEF LOW:HIGH limits for signal wires

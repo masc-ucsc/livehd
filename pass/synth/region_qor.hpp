@@ -99,7 +99,8 @@ struct Region_qor {
   int color = 0;
   int ware_trials = 0;
   std::string ware_selected;
-  bool ware_already_fastest = false;
+  bool ware_auto = false;             // built under the "auto" recipe
+  bool ware_already_fastest = false;  // and "fastest" would build the same block
   uint64_t input_nodes = 0;  // source-region nodes before bit blasting
   uint64_t input_ge = 0;     // graph_util synthesis-GE estimate before ABC
   // Predicted generic-AIG size of the same cone (graph/predict_abc_size.hpp),

@@ -111,6 +111,58 @@ protected:
   }
 };
 
+TEST_F(SourceState, UpperProductZeroTestPreservesObservedBits) {
+  const auto mul = node(Ntype_op::Mult, "product", 4);
+  for (int i = 0; i < 2; ++i) {
+    gu::setup_sink_pid(mul, 0).connect_driver(in("a"));
+  }
+  const auto product = mul.get_driver_pin(0);
+  const auto slice = gu::create_get_mask(*graph, product, 1, 4);
+  nodes.push_back(slice);
+  const auto upper = slice.create_driver_pin(0);
+  gu::set_ubits(upper, 3);
+  const auto eq = node(Ntype_op::EQ, "is_zero");
+  gu::setup_sink_pid(eq, 0).connect_driver(upper);
+  gu::setup_sink_pid(eq, 0).connect_driver(gu::create_const(*graph, *Dlop::create_integer(0)));
+  ready(eq.get_driver_pin(0));
+  Blast_options options;
+  options.multiplier = arith::Mult_kind::dadda;
+  const auto original = blast(options);
+  ASSERT_EQ(original.status, Region_blast::Status::blasted);
+  options.auto_product_test = true;
+  const auto compact = blast(options);
+  ASSERT_EQ(compact.status, Region_blast::Status::blasted);
+  EXPECT_LT(compact.lnet.size(), original.lnet.size());
+  // Metadata can export a value even when the zero comparison is the
+  // only local reader. The full slice must still be available to it.
+  upper.attr(attrs::preroute_net_exclude).set();
+  const auto observed = blast(options);
+  ASSERT_EQ(observed.status, Region_blast::Status::blasted);
+  ASSERT_EQ(observed.control_signals.size(), 3u);
+  for (unsigned a = 0; a < 4; ++a) {
+    for (const auto* result : {&compact, &observed}) {
+      const auto& net = result->lnet;
+      std::vector<bool> values(net.size());
+      for (Lid id = 0; id < net.size(); ++id) {
+        if (net.kind(id) == Lnet::Kind::source) {
+          const auto& name = net.inputs()[net.source_index(id)].name;
+          values[id] = name == "a_b0" ? a & 1 : name == "a_b1" && (a & 2);
+        } else {
+          uint32_t arg = 0;
+          for (uint32_t bit = 0; bit < net.fanin_count(id); ++bit) {
+            arg |= uint32_t{values[net.fanin(id, bit)]} << bit;
+          }
+          values[id] = net.eval(id, arg);
+        }
+      }
+      EXPECT_EQ(values[net.outputs().at(0).node], (a * a >> 1) == 0);
+      for (size_t i = 0; i < result->control_signals.size(); ++i) {
+        EXPECT_EQ(values[net.outputs().at(result->control_signals[i].output).node], (a * a >> (1 + i)) & 1);
+      }
+    }
+  }
+}
+
 TEST_F(SourceState, ProtectedShiftRetainsBitsOutsideTheLocalSlice) {
   auto shift = node(Ntype_op::SHL, "protected_shift", 8);
   connect(shift, "a", in("a"));

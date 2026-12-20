@@ -41,6 +41,7 @@ struct Blast_options {
   int sum_adder_min_width = 0;
   int block_size = 0;  // CSKA skip-block / CLA group width; 0 = auto from the operating width
   arith::Mult_kind multiplier = arith::Mult_kind::array;
+  bool auto_product_test = false;
   bool reverse_barrel = false;
   // Native mux-lowering experiment. Indexed muxes only; two-arm predicates
   // retain their nonzero-selector semantics. The default shared flow is decode.

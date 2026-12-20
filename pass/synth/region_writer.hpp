@@ -64,6 +64,7 @@ public:
     // region's critical path starts at. The chain's other readers keep their
     // buffers; what is beyond the port is placement's to buffer.
     bool port_bypass = false;
+    std::vector<bool> gated_inputs{};  // indexed like Region_body::inputs
   };
 
   void set_outlib(hhds::GraphLibrary* outlib) { outlib_ = outlib; }

@@ -720,6 +720,43 @@ def check_macro_seed():
     assert len(homes[0]) > 1 and homes[0] == homes[1] == homes[2]
 
 
+def check_macro_backoff():
+    # The first handoff cannot route at either track share. Growing
+    # once more recovers the 20% case, while 5% exhausts the budget.
+    fixed = ['place.utilization=0.3875']
+    for case, share, flags in [('grow', .05, []), ('recover', .20, []), ('fixed', .05, ['place.die=0,0,25,25']),
+                               ('untimed', .05, fixed), ('calibrated', .05, fixed + ['place.calibrate=true'])]:
+        work = root / case
+        cmd = ['lhd/lhd', 'synth', str(source), '--top', 'top', '--workdir', str(work), '--until', 'global_router',
+               '--result-json', str(root / (case + '.json'))]
+        for opt in [f'liberty={library}', 'rcx_rules=', f'lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}',
+                    'flat_sweep=false', 'timing=false', 'place.timing_driven=false', 'place=true', 'place.halo=0.5',
+                    'place.iterations=30', 'place.area_restarts=3', f'place.legroute.real_share={share}',
+                    'place.legroute.plan.tile_rounds=1', 'place.legroute.area_restarts=0', *flags]:
+            cmd += ['--set', 'synth.' + opt]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        failed = case in ('fixed', 'grow')
+        assert p.returncode == (7 if failed else 0), p.stderr[-1200:]
+        memo = work / 'place_search.txt'
+        assert memo.exists() == (case == 'recover')
+        count = p.stderr.count('--set synth.place.calibrate=true --until global_router')
+        assert count == int(failed or case == 'untimed'), p.stderr[-1200:]
+        result = json.loads((root / (case + '.json')).read_text())
+        if case == 'fixed':
+            assert 'fixed core' in result['error']['message'] and 'replanning generated macros' not in p.stderr
+        elif case in ('untimed', 'calibrated'):
+            assert result['qor']['place']['legroute']['failure']['failed']
+            if case == 'calibrated':
+                profile = json.loads((work / 'place_calibration.json').read_text())
+                assert not profile['trials'][-1]['passed']
+        else:
+            if case == 'recover':
+                assert not result['qor']['place']['legroute']['failure']['failed']
+                assert memo.read_text().split()[1] == '0.3875'
+            assert re.search(r'replanning generated macros at utilization [0-9.]+ with [1-9]\d* measured colors', p.stderr)
+            assert 'macro replan: density reserve' in p.stderr
+
+
 shards = int(os.environ.get('TEST_TOTAL_SHARDS', 1))
 assert shards in (1, 4)
 if shards > 1:
@@ -731,6 +768,7 @@ if shards > 1 and shard == 2:
     check_default_flow()
 if shards == 1 or shard == 3:
     check_macro_seed()
+    check_macro_backoff()
 if shards > 1 and shard != 1:
     raise SystemExit(0)
 

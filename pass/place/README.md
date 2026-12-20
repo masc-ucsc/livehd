@@ -43,7 +43,10 @@ be repaired still appears in the capacity verdict.
 By default `synth.place.utilization=0` searches for the densest routable
 generated core. The search starts from the saved workdir utilization when
 available. With the default `synth.place.legroute.plan.dense=true` the
-upper bound is 80% unless you set `synth.place.area_search.max`. Set a
+upper bound is 80% unless you set `synth.place.area_search.max`. The
+default lower bound is 25% (`synth.place.area_search.min`). If the
+remaining interval is smaller than the tolerance and no point has
+passed, the search tries the lower bound within the remaining budget. Set a
 positive utilization to choose the initial core size directly. Imported
 frames, fixed outlines, GUI sessions and flows without legroute or area growth keep
 their existing geometry or nominal 30% utilization.
@@ -63,6 +66,81 @@ in the workdir.
 --set synth.place=true --set synth.route=true --until global_router
 ```
 
+### Placement calibration
+
+If placement, GR or DR fails without calibration, the final diagnostic
+suggests a probe. Intermediate retries that recover and runs already
+using calibration do not issue that warning.
+
+Add these flags to a synthesis command with a named workdir, technology
+inputs and clock constraints. Omit the last pair for a complete route.
+
+```sh
+--workdir W --set synth.place=true --set synth.route=true \
+  --set synth.place.calibrate=true --until global_router
+```
+
+Repeat with the same workdir and calibration enabled, removing
+`--until global_router`. The probe stops at the GR checkpoint and records
+a setup estimate and local routing demand. A full run can also start cold.
+It collects the router's detours and failures and verifies the selected
+point. Calibration is off by default. It never uses hold to rank trials.
+
+* On generated cores with automatic utilization, calibration starts from
+  the best compatible measured target. A detailed result takes precedence
+  over an estimate. Failed targets can move the next attempt toward a
+  larger core, including a fresh macro plan. Explicit frames stay fixed.
+  An interrupted backoff skips higher GR estimates that already failed
+  in DR. Positive utilization keeps the normal fixed-start retry policy.
+* If more than half of failed nets have inaccessible boundary terminals,
+  automatic search tries the same target once with the planned pin
+  locations. This consumes one normal retry. It requires an automatically
+  generated floorplan and no user override for either pin adjustment
+  option. The profile remembers that choice as `planned_pins` and records
+  `blocked_ports` and `failed_nets` for the last observation. A boundary
+  failure does not increase pressure on the cells connected to the port.
+* The first passing point normally ends the search.
+  `synth.place.calibrate.extra=2` requests up to two additional neighboring
+  targets. Each step is at most five percentage points. The search uses
+  measured points on either side and respects the search bounds and
+  `synth.place.area_restarts`. Restoring a previous winner can cost another
+  placement and route. Trials compare setup deficit first, then die area.
+  Set `synth.place.calibrate.area_um2` to a positive soft die area budget
+  to favor additional setup margin within that budget. The default is zero.
+* Each color records crowded cells, busy tracks, maze use, detours and
+  failed pins. Placement blocks supply a fallback for cells without a
+  synthesis color. Failed internal pins immediately raise local pressure.
+  Softer signals need either 5% of cells on saturated tiles or 10% of
+  pins on maze routes or detours, with a minimum denominator of 64.
+  Detours count toward that threshold only when at least half of the
+  color’s cells are on tiles with 90% site occupancy or more.
+  Previously stressed cells can get one site on each
+  side during placement, capped at 1% of movable standard-cell area.
+  Local pressure can lower the threshold for tile inflation by up to 10%.
+  A troubled macro can reclaim its full automatic halo. Explicit halos
+  and physical cell dimensions are unchanged.
+* A GR probe with negative setup slack can lower the first full target
+  by five percentage points. This needs at least 100 cells and either
+  1% on tiles with 95% track utilization or both 40% on crowded tiles
+  and 50% marked critical. A profile with successful detailed routing
+  takes precedence. A probe adds cost when the first point already
+  works, so run directly for a single trial on an easy design.
+
+`W/place_calibration.json` contains the last 32 trial observations and
+the latest local recommendations. `dr` identifies the requested endpoint
+and `passed` records whether the trial got there successfully. A GR-only
+pass cannot certify a detailed route. The estimates are LiveHD's own
+setup measurements. Use routed parasitics for independent timing checks.
+
+The profile is tied to the design, synthesis settings, timing and
+technology inputs and build. Changing the extra-trial budget is allowed.
+`lhd.incremental=false` ignores previous measurements. A calibration
+invocation keeps synthesis reuse but bypasses completed physical replay
+so that it can measure the new placement. Normal automatic placement
+still reads the selected point from `place_search.txt`.
+
+### Cell density
+
 Set `synth.place.density=0.60` to start with a soft target of 60% in
 the rows available to cells. Automatic placement sizes the first core for
 the hard macros with their spacing plus cell area divided by the target.
@@ -71,9 +149,15 @@ The overall utilization ceiling can require a larger core. A positive
 searching. Explicit die and core coordinates fix the outline. For a
 generated outline, `synth.place.aspect` controls width divided by height.
 
-After a macro plan fixes hard macros, the search keeps that frame. Final
-placement releases temporary WARE groups, and routing can redistribute
-cell demand locally. A failed fit before handoff can grow the frame.
+Each generated macro plan fixes the hard macros for one trial. When
+the trial fails, the search grows the memory allowance along with the
+standard-cell area and places the macros again. At 10% or more requested
+area growth, the macro placer can reserve up to a quarter of the extra
+space for congested synthesis colors, capped at 5% of each color's cell
+area. Temporary whole-site padding lets the memories move while the
+final solve uses the actual cell sizes. Explicit fixed poses stay fixed.
+The normal search stops at the first passing macro plan.
+
 On a design without this handoff the search probes denser targets after
 a pass and backs off after a routing failure. When detailed routing runs,
 any open net or verification finding makes that point fail, even when
@@ -1358,7 +1442,8 @@ are excluded from routing-track alignment. This correction adds no option or
 default change.
 
 `synth.place.halo=auto` (the default) reserves ten selected placement-row heights
-per side. An imported or previous frame uses its row SITE; a generated frame
+per side during macro planning. At the handoff to final placement, channel
+refinement estimates a separate cell clearance for each side of each macro. An imported or previous frame uses its row SITE; a generated frame
 uses the selected mapped-cell SITE. The resolved value is recorded in QoR and
 rounded outward to site/row pitches before placement and legality checks.
 An explicit `synth.place.halo=H` reserves H microns per side around every non-CORE LEF
@@ -1691,12 +1776,32 @@ the extended GR recovery described below. A planner-selected macro
 can translate by up to one halo on a single axis when provisional cell
 demand in a narrow channel justifies the displacement. Pin track phase,
 macro spacing, fixed and locked poses are preserved. The placer checks
-the resulting frame and discards illegal proposals. Where space remains
-tight it can trim the inherited cell clearance per axis by at most a
-quarter, rounded conservatively to sites and rows. An explicit cell halo
-always wins. The selected clearance follows the placement through buffer
-realization and checkpoint reload. `flow.json` records accepted movement
-and any separate cell clearance.
+the resulting frame and discards illegal proposals.
+
+With `synth.place.halo=auto` and no explicit cell halo, a rectangular macro
+keeps 75–85% of its planning clearance on a quiet edge. The allowance grows
+with edge length. Two signal pins per halo width, or enough estimated
+bypass wires to fill the tracks in a halo, restore full clearance. Pin
+geometry follows the final orientation. Multiple shapes of one pin count
+once per side, and supply pins do not count. The wire estimate uses the
+horizontal and vertical center lines of each signal net's bounding box at
+macro handoff. A span across both faces counts on the nearer parallel side.
+This estimate precedes routing and can overcount nets that use upper metals.
+
+The final placer uses a common minimum pad plus placement exclusions for
+the extra clearance on each side. GR keeps the same exclusions for site
+capacity and virtual buffer centers. Clock siting and saved checkpoints
+carry the per-instance values. Signal DR can use actual free row sites
+within the halo if cells need to spread. The physical bodies stay blocked.
+See [the routing diagnostics](../route/README.md#macro-halo-reserves).
+In `place/flow.json`, `macro_halos` records `halo_dbu` and `bypass_nets`
+per instance in left, bottom, right, top order. `cell_halo_um` is the common
+minimum. The spacing between macro bodies retains the planning clearance.
+
+A numeric macro halo or a library with nonrectangular placement outlines
+uses the existing channel adjustment. It can trim inherited cell clearance
+per axis by up to a quarter in tight channels. Values round outward to
+sites and rows. An explicit cell halo always wins.
 
 With this option a local GR repair that has exhausted its normal search
 can try up to eight times the configured reach. A search cutoff alongside
@@ -1706,7 +1811,8 @@ Physical disconnections and hard pin shortages still block this repair.
 
 `synth.place.cell_halo=H` or `X,Y` optionally selects a separate clearance for
 standard cells around fixed macros during final cell placement and subsequent
-placed-design repair. Its default is empty: inherit `synth.place.halo` exactly.
+placed-design repair. An empty setting inherits the macro clearance subject
+to channel refinement as described above.
 Zero explicitly removes this additional cell clearance; physical macro bodies
 remain obstacles. Each axis must be finite, nonnegative and no larger than the
 corresponding `synth.place.halo` axis. Macro placement and macro-to-macro spacing

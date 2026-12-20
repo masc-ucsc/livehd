@@ -522,6 +522,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   if (o.cell_halo) {
     h = hash_text(std::format("cell-halo:{}:{}:{}", o.cell_halo->first, o.cell_halo->second, o.cell_stage), h);
+    for (const auto& [name, p] : o.legroute_options.macro_halos) {
+      h = hash_text(std::format("halo:{}:{}:{}:{}:{}", name, p.left, p.bottom, p.right, p.top), h);
+    }
   }
   h = hash_text(
       o.macro_channel ? std::format("macro-channel:{}:{}", o.macro_channel->first, o.macro_channel->second) : std::string("macro-channel:auto-min-spacing"), h);
@@ -2272,6 +2275,65 @@ void make_arrays(View& v, const ph::Technology& tech) {
       ++d.num_movable;
     }
   }
+  // In the macro solve, give congested colors a lower effective density
+  // while the memories can still move. Accumulate each color's allowance
+  // independently and charge whole sites. The final solve rebuilds these
+  // cells from their physical dimensions and the new macro locations.
+  if (v.macro_reserve > 0 && !v.calibration->prior.empty()) {
+    std::map<std::string, double> credit;
+    unsigned padded = 0;
+    const double site = rows.front().step;
+    for (int i = 0; i < d.num_movable; ++i) {
+      if (!d.node_inflatable[i] || d.node_size_x[i] + 2 * site > rows.front().count * site) {
+        continue;
+      }
+      const auto name = v.cells[i].name.str();
+      const auto pressure = v.calibration->spread(name);
+      if (pressure <= 0) {
+        continue;
+      }
+      auto& available = credit[v.calibration->owners.at(name)];
+      available += v.macro_reserve * pressure * d.node_size_x[i] * d.node_size_y[i];
+      const double charge = 2 * site * d.node_size_y[i];
+      if (available >= charge) {
+        available -= charge;
+        d.node_halo_x[i] = site;
+        ++padded;
+      }
+    }
+    std::fprintf(stderr, "macro replan: density reserve up to %.2f%% in %zu colors, %u temporarily padded cells\n", 100 * v.macro_reserve, credit.size(),
+                 padded);
+  }
+  // One site per side at previously difficult pins. Limit the total
+  // temporary GP charge to 1% of movable logic. Physical sizes never change.
+  if (v.calibration && !v.calibration->escapes.empty() && !v.native_orientations && v.macro_reserve == 0) {
+    double budget = 0;
+    std::vector<std::pair<double, int>> hot;
+    for (int i = 0; i < d.num_movable; ++i) {
+      if (!d.node_inflatable[i]) {
+        continue;
+      }
+      budget += .01 * d.node_size_x[i] * d.node_size_y[i];
+      const auto name = v.cells[i].name.str();
+      if (v.calibration->escapes.contains(name)) {
+        const auto pressure = v.calibration->spread(name);
+        if (pressure > .05) {
+          hot.emplace_back(-pressure, i);
+        }
+      }
+    }
+    std::ranges::sort(hot);
+    unsigned padded = 0;
+    for (auto [score, i] : hot) {
+      const double charge = 2 * rows.front().step * d.node_size_y[i];
+      if (charge <= budget && d.node_size_x[i] + 2 * rows.front().step <= rows.front().count * rows.front().step) {
+        d.node_halo_x[i] = rows.front().step;
+        budget -= charge;
+        ++padded;
+      }
+    }
+    v.calibration->padded = std::max(v.calibration->padded, padded);
+  }
   std::vector<ph::Rect> fixed_occupancy;
   for (size_t i = 0; i < v.cells.size(); ++i) {
     const auto& c = v.cells[i];
@@ -2282,7 +2344,7 @@ void make_arrays(View& v, const ph::Technology& tech) {
     }
   }
   const ph::Rect domain{d.layout.xl, d.layout.yl, d.layout.xh, d.layout.yh};
-  const auto frame = blockage_frame(v);
+  auto frame = blockage_frame(v);
   const auto routing = v.original_row_frame ? ph::placement_exclusions(blockage_frame(v, true), domain) : ph::placement_exclusions(frame, domain);
   for (const auto& exclusion : routing) {
     if (exclusion.kind != ph::Placement_mask::hard) {
@@ -2296,6 +2358,13 @@ void make_arrays(View& v, const ph::Technology& tech) {
       continue;
     }
     d.routing_exclusions.push_back({double(c.place.x), double(c.place.y), double(c.place.x + c.place.width), double(c.place.y + c.place.height)});
+  }
+  // Add the asymmetric part after computing metal exclusions. Subtracting fixed
+  // occupancy below also removes the symmetric halo already charged to density.
+  for (const auto& [name, margin] : v.macro_halos) {
+    const auto& a = v.cells.at(v.cell.at(name)).place;
+    const ph::Rect body{double(a.x), double(a.y), double(a.x + a.width), double(a.y + a.height)};
+    frame.blockages.push_back({false, {}, {margin.expand(body)}});
   }
   for (const auto& exclusion : ph::placement_exclusions(frame, domain, fixed_occupancy)) {
     const auto& r = exclusion.rect;
@@ -3500,7 +3569,7 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
   if (targets.empty()) {
     return;
   }
-  if (wished) {
+  if (wished && v.macro_halos.empty()) {
     // Wished positions (route handoff): a tie cell goes where its one load is, on the nearest row, without a free site; the
     // router gives it one. Left where it was seeded it can sit millimetres from its load.
     const auto& first = v.fp.rows.front();
@@ -3538,12 +3607,17 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
   const auto sw = int64_t(std::llround(v.design.layout.site_width));
   const auto mark = [&](const Cell& c) {
     const bool macro = !tech.macros.at(c.macro).klass.starts_with("CORE");
-    const auto halo_x = macro ? v.halo_x : 0, halo_y = macro ? v.halo_y : 0;
-    const auto bottom = c.place.y - halo_y;
-    const auto top = c.place.y + c.place.height + halo_y;
+    // A provisional tie may share a wish with logic, but never target a macro pin
+    // inside the reserve. Only fixed obstacles constrain this nearest-row search.
+    if (wished && !macro) {
+      return;
+    }
+    const auto pad = macro ? gcell::margin_for(v.macro_halos, c.name, v.halo_x, v.halo_y) : gcell::Macro_halo{};
+    const auto bottom = c.place.y - pad.bottom;
+    const auto top = c.place.y + c.place.height + pad.top;
     auto row = std::lower_bound(v.fp.rows.begin(), v.fp.rows.end(), bottom, [&](const auto& r, int64_t y) { return r.y + rh <= y; });
     for (; row != v.fp.rows.end() && row->y < top; ++row) {
-      occupied[row - v.fp.rows.begin()].emplace_back(c.place.x - halo_x, c.place.x + c.place.width + halo_x);
+      occupied[row - v.fp.rows.begin()].emplace_back(c.place.x - pad.left, c.place.x + c.place.width + pad.right);
     }
   };
   std::map<size_t, Ann_place> original;
@@ -3654,6 +3728,15 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
     }
     cell.place = chosen;
     mark(cell);
+  }
+  if (wished) {
+    // Update the optimizer only after every tie has a usable row. Rebuilding
+    // the arrays here would reorder the temporary multi-row anchors.
+    for (const auto& [index, old_place] : original) {
+      v.design.node_x.at(index) = v.cells[index].place.x;
+      v.design.node_y.at(index) = v.cells[index].place.y;
+    }
+    return;
   }
   // When nearby whitespace is exhausted, permit one bounded equal-footprint
   // exchange with a movable functional neighbor. This keeps the complete row
@@ -5289,14 +5372,15 @@ static double checkpoint_movement(const dp::Design& physical, const std::vector<
 // Movement/budget gate shared by the FP and macro GP timing checkpoints. One
 // budgeted update stays reserved for the final coordinates; rapid early motion
 // is coalesced so the whole solve, not just its start, is timed.
-// Movable standard cells whose centre lies inside a fixed hard macro (cells added after global placement, or left by
-// it) move to the nearest point just outside that macro. A pin there is unreachable: the macro takes the tiles' routing
-// capacity on its layers. Returns the cells moved.
+// Push provisional cells clear of the macro and its placement reserve before GR.
+// The fixed density masks include any asymmetric part beyond the symmetric pad.
 static size_t evict_from_macros(dp::Design& d, double target_density) {
-  std::vector<size_t> blocks;
+  std::vector<ph::Rect> blocks;
   for (size_t i = size_t(d.num_movable); i < d.node_x.size(); ++i) {
     if (i < d.node_macro.size() && d.node_macro[i] && d.node_size_x[i] > 0 && d.node_size_y[i] > 0) {
-      blocks.push_back(i);
+      const auto hx = d.node_halo_x.empty() ? 0. : d.node_halo_x[i];
+      const auto hy = d.node_halo_y.empty() ? 0. : d.node_halo_y[i];
+      blocks.push_back({d.node_x[i] - hx, d.node_y[i] - hy, d.node_x[i] + d.node_size_x[i] + hx, d.node_y[i] + d.node_size_y[i] + hy});
     }
   }
   if (blocks.empty()) {
@@ -5316,19 +5400,19 @@ static size_t evict_from_macros(dp::Design& d, double target_density) {
   std::vector<double> used(size_t(bx) * by, 0), room(size_t(bx) * by, bin * bin);
   const auto key
       = [&](double x, double y) { return size_t(std::clamp(int((y - l.yl) / bin), 0, by - 1)) * bx + size_t(std::clamp(int((x - l.xl) / bin), 0, bx - 1)); };
-  for (size_t b : blocks) {  // the macro area is no room
-    for (double y = d.node_y[b] + bin / 2; y < d.node_y[b] + d.node_size_y[b]; y += bin) {
-      for (double x = d.node_x[b] + bin / 2; x < d.node_x[b] + d.node_size_x[b]; x += bin) {
+  for (const auto& b : blocks) {
+    for (double y = b.yl + bin / 2; y < b.yh; y += bin) {
+      for (double x = b.xl + bin / 2; x < b.xh; x += bin) {
         room[key(x, y)] = 0;
       }
     }
   }
-  const auto inside = [&](double cx, double cy) {
-    return std::ranges::find_if(
-        blocks, [&](size_t b) { return cx > d.node_x[b] && cx < d.node_x[b] + d.node_size_x[b] && cy > d.node_y[b] && cy < d.node_y[b] + d.node_size_y[b]; });
+  const auto inside = [&](double x, double y, double w, double h) {
+    const ph::Rect cell{x, y, x + w, y + h};
+    return std::ranges::find_if(blocks, [&](const auto& b) { return b.overlaps(cell); });
   };
   for (int i = 0; i < d.num_movable; ++i) {
-    if ((d.node_macro.empty() || !d.node_macro[size_t(i)]) && inside(d.node_x[i] + d.node_size_x[i] / 2, d.node_y[i] + d.node_size_y[i] / 2) == blocks.end()) {
+    if ((d.node_macro.empty() || !d.node_macro[size_t(i)]) && inside(d.node_x[i], d.node_y[i], d.node_size_x[i], d.node_size_y[i]) == blocks.end()) {
       used[key(d.node_x[i] + d.node_size_x[i] / 2, d.node_y[i] + d.node_size_y[i] / 2)] += d.node_size_x[i] * d.node_size_y[i];
     }
   }
@@ -5338,12 +5422,11 @@ static size_t evict_from_macros(dp::Design& d, double target_density) {
       continue;
     }
     const double w = d.node_size_x[i], h = d.node_size_y[i], a = w * h;
-    const auto hit = inside(d.node_x[i] + w / 2, d.node_y[i] + h / 2);
+    const auto hit = inside(d.node_x[i], d.node_y[i], w, h);
     if (hit == blocks.end()) {
       continue;
     }
-    const size_t b = *hit;
-    const double bl = d.node_x[b], br = bl + d.node_size_x[b], bb = d.node_y[b], bt = bb + d.node_size_y[b];
+    const double bl = hit->xl, br = hit->xh, bb = hit->yl, bt = hit->yh;
     double best_cost = INFINITY, best_x = d.node_x[i], best_y = d.node_y[i];
     // the four ways out, each walked a bin at a time until a bin outside every macro has room below the target
     const double dirs[4][2] = {
@@ -5360,7 +5443,7 @@ static size_t evict_from_macros(dp::Design& d, double target_density) {
           break;
         }
         const double cx = x + w / 2, cy = y + h / 2;
-        if (inside(cx, cy) != blocks.end()) {
+        if (inside(x, y, w, h) != blocks.end()) {
           continue;
         }
         const size_t k = key(cx, cy);
@@ -5752,6 +5835,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   if ((options.clock_leaf_pull > 0 || options.clock_gate_pull > 0) && !options.fp_place) {
     v.anchor_technology = options.technology_cache;  // the discrete gate forks (v.discrete_gate_nets) of the leaf and gate pulls
   }
+  if (!options.timing_seed && !options.retain_placement) {
+    v.calibration = options.calibration;
+    if (v.calibration && options.generated_core && options.completed_stage == Placement_stage::macro) {
+      v.macro_reserve = v.calibration->macro_reserve(options.utilization);
+    }
+  }
   v.cohesion_pull = options.cohesion;
   v.clock_tree_nets = options.clock_tree_nets;
   v.mapped_clock_leaf_fanout = options.clock_tree && options.clock_tree_nets ? options.clock_leaf_fanout : 0;
@@ -5889,6 +5978,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         placement_blocks.set(node, block_id);
       }
       const auto block = placement_blocks.text(block_id);
+      if (v.calibration) {
+        v.calibration->owners[instance] = gu::Color_group::has(node) ? std::string(gu::Color_group::text(node)) : std::string(block);
+      }
       if (options.cohesion > 0 || v.align_macros) {
         if (gu::Color_group::has(node)) {
           v.cohesion_owners.emplace(instance, gu::Color_group::text(node));
@@ -6096,6 +6188,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       area += (sinks.size() - 1) * double(cell->place.width) * cell->place.height;
     }
   }
+  v.macro_halos = options.legroute_options.macro_halos;
   v.halo_x = macro_halo(cell_halo_x, tech.dbu, sw);
   v.halo_y = macro_halo(cell_halo_y, tech.dbu, rh);
   {
@@ -8094,7 +8187,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                                                                       : "macro:" + std::to_string(cell.name.size()) + ":" + cell.name + ":" + cell.macro;
     }
     for (size_t i = v.cells.size(); i < v.terminal_begin; ++i) {
-      names[i] = "mask:" + std::to_string(i - v.cells.size());
+      // Replanning can change the decomposition of fixed placement masks.
+      // A new strip at the same index must not inherit the previous fixed pose.
+      const auto& d = v.design;
+      names[i] = std::format("mask:{}:{}:{}:{}:{}", i - v.cells.size(), d.node_x[i], d.node_y[i], d.node_size_x[i], d.node_size_y[i]);
     }
     for (const auto& [name, index] : v.terminal) {
       names[v.terminal_begin + index] = "io:" + name;
@@ -8380,6 +8476,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       auto terminal = options.terminal_legalize_options;
       terminal.macro_halo_x_dbu = v.halo_x;
       terminal.macro_halo_y_dbu = v.halo_y;
+      terminal.macro_halos = v.macro_halos;
       // The hard bin cap is checked on the grid the reference's terminal
       // legalization used: GP bins as dp::place resolves them (automatic
       // bins from the design; dynamic bins always have an auxiliary grid).
@@ -9517,6 +9614,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           sat_options.prects = v.prects;
           sat_options.macro_halo_x_dbu = v.halo_x;
           sat_options.macro_halo_y_dbu = v.halo_y;
+          sat_options.macro_halos = v.macro_halos;
           sat_options.routing = sat_routing;
           sat_report = satlegalize(tech, frame, final_gp_timing, sat_options);
         } else {
@@ -10666,6 +10764,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       terminal_config.target_density = options.density;
       terminal_config.macro_halo_x_dbu = v.halo_x;
       terminal_config.macro_halo_y_dbu = v.halo_y;
+      terminal_config.macro_halos = v.macro_halos;
       set_terminal_grid(tech, frame, options, route_grid_bins(control.auxiliary_bins, metrics.bins_x), route_grid_bins(control.auxiliary_bins, metrics.bins_y),
                         terminal_config);
       return terminal_config;
@@ -10849,7 +10948,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         design.net_weights = update.net_weights;
       }
       if (const size_t evicted = evict_from_macros(design, control.target_density)) {
-        std::fprintf(stderr, "legroute plan %u: %zu cells moved out of macro bodies before the route\n", round, evicted);
+        std::fprintf(stderr, "legroute plan %u: %zu cells moved clear of macros and placement reserves before the route\n", round, evicted);
       }
       auto frame = sat_frame(design, false);
       const auto core_origins = multirow_cells ? first_core_rows(frame) : std::map<std::string, int64_t>{};
@@ -11243,7 +11342,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           // spreads like a tile over its tracks
           const double c = std::max({t < tile_map.horizontal.size() ? tile_map.horizontal[t] : 0.0, t < tile_map.vertical.size() ? tile_map.vertical[t] : 0.0,
                                      t < tile_map.hard_pin_use.size() ? tile_map.hard_pin_use[t] : 0.0});
-          if (c < lp.tile_min_congestion) {
+          // A difficult color starts spreading earlier on the present
+          // tile map. The timing guard and total area cap still apply.
+          const double pressure = options.calibration && size_t(i) < v.cells.size() ? options.calibration->spread(v.cells[i].name.str()) : 0;
+          const double threshold = lp.tile_min_congestion * (1 - .10 * pressure);
+          if (c < threshold) {
             continue;
           }
           // the most timing-critical cells (top 10% by timing weight) keep their size, as in the pressure mode: preserve the
@@ -11252,7 +11355,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
             ++tile_guarded;
             continue;
           }
-          double r = std::min(std::pow(c / lp.tile_min_congestion, lp.tile_exponent), lp.tile_max_ratio);
+          double r = std::min(std::pow(c / threshold, lp.tile_exponent), lp.tile_max_ratio);
           if (lp.tile_cell_max > 0 && r > lp.tile_cell_max / tile_ratio[size_t(i)]) {  // the accumulated ratio stays within tile_cell_max
             r = lp.tile_cell_max / tile_ratio[size_t(i)];
             ++tile_capped;
@@ -12097,6 +12200,9 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                                   gate_cut_reason, short_json,      failure.json(), comfort_failure.json(),
                                   verdict_seconds};
       if (failed_point) {
+        if (options.calibration && best_plan) {
+          options.calibration->observe_congestion(best_plan->frame, verdict_report->component_pressure, verdict_report->component_hot_distance);
+        }
         Placement_area_restart restart(options.utilization * options.area_step, options.density);
         restart.routing = true;
         throw restart;
@@ -12932,7 +13038,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         for (const auto& c : frame.components) {
           const auto m = tech.macros.find(c.macro);
           if (m != tech.macros.end() && ph::hard_macro(m->second) && c.place.is_valid()) {
-            keep_out.push_back({c.place.x - v.halo_x, c.place.y - v.halo_y, c.place.x + c.place.width + v.halo_x, c.place.y + c.place.height + v.halo_y});
+            const auto margin = gcell::margin_for(v.macro_halos, c.name.view(), v.halo_x, v.halo_y);
+            keep_out.push_back(margin.expand(Spread_rect{c.place.x, c.place.y, c.place.x + c.place.width, c.place.y + c.place.height}));
           }
         }
         for (const auto& e : ph::placement_exclusions(frame, frame.die)) {

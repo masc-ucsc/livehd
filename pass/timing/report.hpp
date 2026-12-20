@@ -126,6 +126,8 @@ struct Report_inputs {
     std::vector<uint32_t> boundary;  // [net] mandatory isolation cells across definition occurrences
     std::vector<uint32_t> fanout_by_type;  // Liberty fanout limit of each available drive strength
     std::vector<uint8_t> local;     // [pin] remains on the driver
+    std::vector<Wire_model::Virtual_tree::Entry> pair_entry;  // [net] one receiving data region can own both inverter levels
+    std::vector<uint32_t> inverters;                          // characterized inverter strengths, indexed in Cell_types
   };
   std::function<Data_limits(const Bound_graph&, const Fanout_binding&)> virtual_data_limits;
   std::string hold_corner_name;

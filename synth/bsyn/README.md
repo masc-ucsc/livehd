@@ -1,9 +1,11 @@
 # Backward synthesis
 
-BSYN is an experimental mapper for the fused `lhd synth` flow.
+BSYN is the default mapper for the fused `lhd synth` flow.
 The first mapped hierarchy supplies legal implementations,
-the boundary loads and the paths to improve. The native mapper and the fast
-timer are required. Ordinary USYN remains the default.
+the boundary loads and the paths to improve. The native mapper builds the balanced seed.
+Backward search runs with fast timing and an SDC. Without an SDC or with
+timing disabled the default flow stops at the mapped seed. Select
+`synth.mapper=usyn` to use the register-rooted mapper instead.
 
 ```sh
 lhd synth design.sv --top top --workdir W --stats \
@@ -19,6 +21,12 @@ the same for every mapper. Constant and unread bits do not cross a region
 boundaries once the mapped timing is known.
 
 ## Choosing an architecture
+
+With automatic seed selection, the synthesis-only cover search can also
+map the register-rooted USYN logic as a `native` candidate. It competes
+after the local trials and before generated arithmetic, within the same
+timer budget. Its distribution trees stay virtual through sizing and
+backward search. Explicit seed selection suppresses this extra trial.
 
 The command above starts from the direct balanced XAG by default.
 It uses the shared region driver and the pass.usyn entry point, skipping
@@ -138,8 +146,9 @@ still apply when generating the individual operations.
 ## Options
 
 All names below use the `synth.backsynth.` prefix. `synth.mapper=bsyn` selects
-`seed=balanced`, `search=upstream`, `virtual_buffers=true` and `generator=timing`
-by default. The `synth.mapper=usyn` control leaves all four off. With that control an explicit
+`seed=balanced`, `virtual_buffers=true` and `generator=timing` by default.
+In a full flow with an SDC and fast timing it also selects `search=upstream`.
+Otherwise search defaults to `off`. The `synth.mapper=usyn` control leaves all four off. With that control an explicit
 search alone selects the direct balanced seed.
 
 | Option | Meaning |
@@ -155,6 +164,7 @@ search alone selects the direct balanced seed.
 | `predict_clock` | Default `false`. Reserve the predicted clock branch delay on ideal-clock gate checks during BSYN timing. See [gate controls](#gate-controls). |
 | `max_area` | Optional hard Liberty area limit on accepted edits. Zero disables it. |
 | `strict` | Protect unstretched failing setup slacks. |
+| `delay_exponent` | Rank whole covers that miss timing by area × delay^C. The default `2` gives extra weight to delay. Use `0` for area, `1` for area-delay product, or `inf` for timing first. Covers that both close timing compare by area, since slack past the constraint buys nothing. Only `inf` keeps ranking them by slack. The optional `auto` mode uses C = 2 for close failing alternatives and timing priority for the rest. |
 | `critical_band_percent` | Protect 5% of each endpoint’s setup budget above WNS by default (range 0–100). Allow trades beyond the band when both WNS and TNS improve. Zero disables these trades. `strict=true` takes precedence. |
 | `critical_band_passing` | `true` by default: an endpoint that meets its requirement may trade slack by the same band, under the same two conditions. With `false` no passing endpoint becomes late. |
 | `repair` | Defaults to `false`. After cover selection, try local edits on the setup blockers of one faster rejected cover. Uses up to one eighth of both existing budgets. See [repair and incremental measurements](repair_asap7.md). |
@@ -214,6 +224,23 @@ continues to use the design's clock constraints.
 
 ## Trading slack outside the critical band
 
+Whole-cover ranking reuses measured setup slack and area including
+virtual trees. For a single clock, delay is the period minus worst
+setup slack. The exponent ranks covers that miss timing. Two covers that
+both close timing compare by area for every finite exponent, because
+slack past the constraint buys nothing: at a 10 ns target this is 6.6%
+less area (geomean of the 202 tracker designs) than weighting their delay.
+In `auto` mode, delay weighting applies only with an active timing
+window and delays within the critical band of the faster alternative.
+Otherwise failing covers compete on timing. A cheaper alternative may
+spend up to one critical band of the original failing delay and the
+same fraction of total negative slack. This allowance applies only to
+already failing endpoints and requires no increase in electrical
+violations. Hold and coverage checks still apply. Strict mode disables
+the allowance. Intermediate critical cone rounds keep timing priority
+so that one edit can expose the next limiting path. Ranking adds no
+timer passes per local edit.
+
 By default, `synth.backsynth.critical_band_percent=5` uses each reference
 endpoint's setup budget for the limiting transition and launch group.
 The timer includes the launch-to-capture edge relation and any explicit
@@ -228,7 +255,17 @@ edge: one endpoint with little slack must not refuse a cover that is far better
 for the design. With `critical_band_passing=false` no passing endpoint can
 become late. Use `--set synth.backsynth.critical_band_percent=0` to disable the trade. Strict mode takes precedence.
 
-The existing spacing allowance remains independent. Hold, coverage,
+Hold has its own floor. With ideal clocks every direct register transfer
+sits at the same small hold deficit, and a later stage pads all of them.
+An edit may therefore bring an endpoint down to the worst hold slack the
+reference already has, extended by the same band percentage. It may not
+dig a deeper violation, and a reference with no hold violation accepts
+none. Strict mode keeps each endpoint at its own hold slack. On the 202
+tracker designs at the 1 ps target this lifted the OpenSTA frequency
+geomean by 0.5% (15 designs faster, 4 slower, up to 24%) with the worst
+hold slack of every design unchanged.
+
+The existing spacing allowance remains independent. Coverage,
 fanout and explicit area checks still apply. The comparison uses the
 original design and the current winner. It grants no credit for presumed
 RC improvement. See the [ASAP7 comparison](critical_band_asap7.md) for
@@ -273,6 +310,14 @@ cell across all occurrences of the definition. Direct drive must reduce
 the total buffer count, fit the saved area, preserve setup and pass the
 electrical checks. Required color isolation remains in place.
 
+A single receiving region with two complete stages on every data
+path can use two inverter levels. The timer compares characterized
+strengths, reverses the edge at the first stage and counts both
+levels. No intermediate inverted tap may feed a reader. On repeated
+two-product mux gates, the planner favors equal power-of-two groups
+when they fit the fanout limit. The pattern is a load hint only and
+does not assume that the selects are mutually exclusive.
+
 For a wide net with a fanout limit of F, each additional buffer adds
 F−1 slots. For N loads a flat tree needs at least
 `ceil((N−F)/(F−1))` additional buffers. BSYN compares that packed tree
@@ -303,11 +348,19 @@ design sizing and a nonzero critical window and cell budget.
 A hierarchy can force a different grouping of loads from the virtual plan.
 With design sizing enabled, realization first sizes the new stages and their
 drivers on the actual loads, including paths outside the critical window.
-It tries removing a local buffer and changing its driver strength together.
+It tries removing a data buffer and changing its driver strength together,
+including when the driver and sinks belong to different colors. Removing
+an identity buffer reconnects its local edges without changing the region
+ports. Cached regions therefore keep their interfaces. For a shared
+definition fed by different drivers, the bypass must work at every
+driver's existing strength.
+For a register or macro driving another buffer or inverter stage,
+retain the isolating buffer because later sizing can increase that load.
 The combined load must fit the fanout, capacitance and transition limits
 in every occurrence, including the changed load on the driver's inputs.
-Required color isolation stays in place. A relaxed timing target still
-requires electrical protection. The final timing check includes hold.
+The final fanout check counts every direct load across regions and keeps
+clock and reset isolation. A relaxed timing target still requires
+electrical protection. The final timing check includes hold.
 
 For the direct balanced delay objective, existing data buffers and inverters
 also participate in realization. A critical branch can use a spare slot on
@@ -331,6 +384,18 @@ strengths. If the ordinary window is empty, it ranks drivers relative to
 the worst passing slack, subject to `synth.timing.max_cell_percent`. A
 change can improve one of several tied outputs if it reduces the total
 delay excess in that window while preserving worst slack.
+For a failing virtual plan, the balanced speed run can use the remaining
+post-realization budget for one area sweep. With one exact setup relation,
+the cutoff is the worst path delay times
+`1 - synth.timing.window_percent / 100`. With the usual 10% window
+and a 500 ps worst path, paths shorter than 450 ps can give up speed
+even if the target is 1 ps. A shared cell must qualify at every occurrence.
+The timer checks every affected endpoint after each trial. Passing endpoints
+stay passing, and late endpoints can lose slack only outside the protected
+window. Worst slack cannot decrease during recovery, and total negative
+slack must stay at least as good as before final sizing. This sweep skips
+multiple or approximate setup relations.
+
 If the virtual plan already missed timing, these sweeps visit at most
 256 cells. Strict, area-capped, check-only and search-off runs skip the
 post-realization sizing step. The BSYN selection report describes the virtual
@@ -419,7 +484,24 @@ Up to 100,000 cells, BSYN compares the original cover with direct raw and
 cleaned XAGs and a compact balanced alternative with native peephole
 rewrites when enabled. Before balancing, the compact cover can reuse
 an AND or XOR reduction across outputs that differ by one operand.
-This trades depth for area, so the result still has to meet setup.
+For banks of at least three equal-width AND masks with six or more
+operands, it also groups repeated adjacent pairs in sorted input order.
+When two pairs overlap, the more frequent pair takes priority. For a bank
+of masked muxes, a common enable and select can form two shared controls
+that qualify the data arms before merging them.
+Conditional updates that hold a bit when disabled can share enabled
+set and clear terms across bits. The search follows at most three
+AND/OR gates back to the held bit, including under an output mask.
+Both rewrites use the compact cover's existing work budget. The original
+cover remains available and the smaller cover still has to meet setup.
+
+Automatic direct mapping also recognizes the zero test of an unsigned
+product's complete upper slice. An upper partial product or a carry
+across the slice boundary suffices to prove overflow. The circuit keeps
+the lower columns and shares ORs of the high operand bits. This applies
+to both objectives. Signed or truncated products, exported or shared
+intermediate values, and explicit multiplier choices keep the regular
+arithmetic flow.
 Automatic carry choices include ripple. Explicit
 architecture settings remain in force. When automatic ware trials are
 pending BSYN reserves their timer calls before trying extra area covers. For a mixed design, the search
@@ -438,8 +520,26 @@ further rewiring. Use final STA for realized area and setup.
 ### Choosing regions with the baseline timer
 
 For a partitioned direct BSYN seed, `synth.covers=auto` follows the worst
-setup trace at each failing endpoint within `synth.backsynth.critical_band_percent`
-of WNS. The percentage uses each endpoint's setup budget. All occurrences
+setup trace at each selected failing endpoint. With unplaced balanced BSYN
+and design sizing, the assembled baseline sets the matching window for
+both remapping and cleanup. Each launch group, capture clock, corner and
+setup budget gets its own worst delay. For a 500 ps worst delay against
+a 1 ps target, the default `synth.timing.window_percent=10` selects paths
+at or above 450 ps. With `--set synth.timing.window_percent=15` the cutoff
+is 425 ps, and with 20 it is 400 ps. The next round measures the window again.
+
+The backward cut search still visits shared logic on shorter paths.
+Inside the window it can keep six matches, speculate on late inputs and
+try duplication. Outside it keeps two matches, reserving room for the
+cheapest implementation in ordinary cuts. A shared root uses its tightest
+slack and the most conservative cutoff across setup relations.
+The initial regional mapping runs before these measurements are available.
+
+Setting the window or cell budget to zero disables this selection.
+When the window is disabled or timing is approximate, the first cone
+trial uses `synth.backsynth.critical_band_percent` of the setup budget
+above WNS and cleanup can visit all failing endpoints. That separate
+option still governs slack trades when accepting edits. All occurrences
 of a shared definition vote for the same change. A trace through any one
 occurrence can select it. The unit of remapping is a region, so other logic
 in that region can also change. There is no claim of optimality inside a color.

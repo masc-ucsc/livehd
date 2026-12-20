@@ -293,8 +293,10 @@ Row_occupancy row_occupancy(const ph::Technology& tech, const ph::Floorplan& fp,
   for (const auto& c : fp.components) {
     occupancy.roles.push_back(frame_role(tech, c));
     if (occupancy.roles.back() == Frame_role::obstacle) {
-      for (const auto& piece : obstacle_rects(tech, c, controls.macro_halo_x_dbu, controls.macro_halo_y_dbu)) {
-        reserve_gaps(rows, piece);
+      const auto margin = gcell::margin_for(controls.macro_halos, c.name.view(), controls.macro_halo_x_dbu, controls.macro_halo_y_dbu);
+      const bool halo = !tech.macros.at(c.macro).klass.starts_with("CORE") && ph::placement_mask(c, tech) == ph::Placement_mask::none;
+      for (const auto& piece : obstacle_rects(tech, c, 0, 0)) {
+        reserve_gaps(rows, halo ? margin.expand(piece) : piece);
       }
     }
   }

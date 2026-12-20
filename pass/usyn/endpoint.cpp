@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "absl/container/flat_hash_set.h"
 #include "decomposition.hpp"
 
 namespace livehd::usyn {
@@ -32,9 +33,11 @@ namespace {
 // the external guard again; the child resumed the parent's checkpoint, so
 // admission is sampled once per admission_interval of work, not once per slice.
 
+// Every endpoint search fills one from the cones it may not change, and each candidate one more. The sets are only
+// added to and probed, never walked: a flat table saves the allocation a node-based set makes for each id.
 struct Static_ledger {
-  std::unordered_set<Id> visited;
-  std::unordered_set<Id> inverted;
+  absl::flat_hash_set<Id> visited;
+  absl::flat_hash_set<Id> inverted;
   uint64_t cost = 0;
   uint32_t gates = 0;
 };

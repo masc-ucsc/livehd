@@ -180,6 +180,8 @@ struct Wire_model {
     uint32_t fanout = 16;
     bool allow_repeaters = false;
     uint32_t boundary = 0;  // mandatory isolation cells, including shared module entries downstream of a broadcast
+    enum class Entry : uint8_t { plain, paired, mux_bank };
+    Entry entry = Entry::plain;
   };
   std::vector<Virtual_tree> net_virtual; // [net]; empty: no virtual nets
   std::vector<uint8_t> virtual_local; // [pin] local loads bypass receiver isolation
@@ -199,6 +201,7 @@ struct Wire_model {
   // an `allow_repeaters` net. With them each such tree is timed with its
   // fastest strength, and behind a root stage when that shields a weak source.
   std::vector<uint32_t> virtual_strengths;
+  std::vector<uint32_t> virtual_inverters;  // only offered in two-level receiver trees
   // Synthesis can realize mixed levels (direct loads beside branches). Indexed by
   // cell type, zero means no Liberty fanout limit. Empty keeps the placement model.
   std::vector<uint32_t> virtual_fanout;
@@ -438,6 +441,9 @@ public:
                                            virt_isolated_[net] != 0, virt_packed_[net] != 0}
                             : Planned_tree{};
   }
+  // Bound a wider branch by its heaviest pin and the planned buffer's
+  // Liberty limits. The caller supplies the effective fanout limit.
+  [[nodiscard]] uint32_t packed_branch_limit(uint32_t net, uint32_t limit) const;
   // Sinks the deadline order left on the roots of their trees.
   [[nodiscard]] size_t virtual_kept_sinks() const { return virt_kept_count_; }
   [[nodiscard]] size_t virtual_tree_nets() const {
@@ -532,7 +538,9 @@ public:
   [[nodiscard]] size_t mark();
   // Check the changed setup endpoints of a speculative edit. A failing
   // endpoint keeps its achieved slack. Positive margins stop at the guard.
-  [[nodiscard]] bool preserves_setup(size_t mark, double guard);
+  // During relative area recovery an already failing endpoint outside
+  // the protected band may spend slack down to failing_floor_ps.
+  [[nodiscard]] bool preserves_setup(size_t mark, double guard, float failing_floor_ps = 0);
   void rollback(size_t mark);
   void accept_edits();
   // Undo everything and leave edit mode; the engine is then in the state
@@ -623,6 +631,15 @@ public:
   [[nodiscard]] float net_load_ff(uint32_t net, size_t corner) const {
     return net_load(net, corner, false);
   }
+  // Endpoint-only selection for synthesis. Recompute from current arrivals,
+  // including journaled edits, without propagating criticality through every arc.
+  // No selection when a setup family cannot be evaluated exactly.
+  struct Setup_window {
+    std::vector<uint32_t> pins;
+    // Conservative for a gate shared across multiple setup relations.
+    float slack_limit = -std::numeric_limits<float>::infinity();
+  };
+  [[nodiscard]] std::optional<Setup_window> setup_window(double window_percent) const;
   // The endpoint pins, in pin order.
   [[nodiscard]] std::vector<uint32_t> endpoint_pins() const;
   // The delay of a cell arc in a corner for an (input, output) transition pair;
@@ -741,6 +758,10 @@ private:
                        std::vector<Path_point> *path = nullptr) const;
   void backward();
   void measure_endpoints();
+  struct Setup_families;
+  [[nodiscard]] Setup_families setup_families() const;
+  [[nodiscard]] bool approximate_families() const;
+  [[nodiscard]] float relation_slack(size_t endpoint, size_t slot) const;
   void criticality_pass();
   void forward_early(bool trace_origins = false);
   Hold_path hold_path(size_t endpoint,
@@ -896,6 +917,14 @@ private:
     uint32_t old_bits;
     size_t index;
   };
+  // Incremental forward waves often change arrival without changing slew or load.
+  // Cache only pure table results. Both table ids are part of the key so sizing
+  // and rollback never need to invalidate or journal these entries.
+  struct Arc_sample {
+    uint32_t delay_table = no_index, slew_table = no_index;
+    float input_slew = 0, load = 0, delay = 0, output_slew = 0;
+  };
+  std::vector<Arc_sample> edit_samples_;
   bool journal_on_ = false, detailed_edits_ = false;
   std::vector<Undo> journal_;
   // Edit sessions: dirty pins by position in the order (a forward and a

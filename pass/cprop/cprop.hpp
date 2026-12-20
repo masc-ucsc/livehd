@@ -207,8 +207,10 @@ namespace livehd {
 // And(x,-2^k), or a two-lane Concat; cprop_lowlane.cpp): its low k bits are
 // structurally known. 0 for any other value.
 int low_lane_bits(const hhds::Pin_class& pin);
+// Early nested Q extraction leaves the direct Q mux to enableopt.
+void extract_nested_holds(hhds::Graph& graph);
 // Disjoint mux regions: ordinary cprop leaves destination-Q regions intact;
-// enableopt exclusively owns their feedback-to-enable transformation.
+// AEgraph and enableopt request state context to extract a required enable.
 // `hotmux_trees` off keeps the Mux trees whose flattening would need a Hotmux over path conjunctions (3 or more
 // distinct values): that form saves data selects and pays predicate gates, which wins in hardware and loses in a
 // simulator. The single-select two-value rewrite always runs.

@@ -284,7 +284,8 @@ struct Result {
   std::string status = "pass";  // pass|fail
   std::string run_id;           // content hash (deterministic, never wall clock)
   int         exit_code = 0;
-  bool        macro_frame_fixed = false;  // final GP and routing may move cells but cannot reopen macro placement
+  bool routing_failed = false;             // a completed GR or DR checkpoint can still report failure
+  bool macro_handoff = false;              // generated macro plan handed to this attempt’s final placement
   bool        physical_cache_hit = false;  // restored the complete physical generation
 
   std::vector<std::string> inputs;
@@ -828,7 +829,7 @@ struct Mapper {
   // and the fused envelope's `qor.<report>` member. Empty: none.
   std::string_view report;
 };
-inline constexpr std::string_view kDefaultSynthMapper = "usyn";
+inline constexpr std::string_view kDefaultSynthMapper = "bsyn";
 inline constexpr std::string_view kDefaultFanoutMax = "24";
 inline constexpr std::string_view kDefaultFanoutResetMax = "32";
 inline constexpr std::string_view kDefaultFanoutClockMax = "12";
@@ -840,6 +841,7 @@ inline constexpr std::string_view kDefaultTimingWindowPercent = "10";
 inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
 inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";
+inline constexpr std::string_view kDefaultBsynDelayExponent = "2";
 inline constexpr Mapper kMappers[] = {
     { "abc",  "pass.abc",  "abc_cache", false, false,     ""},
     {"usyn", "pass.usyn", "usyn_cache", false,  true, "usyn"},
@@ -905,9 +907,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "total cell and hard macro area / generated core area, in (0,1). Default 0 searches growable cores with legroute enabled, "
      "from area_search.start between area_search.min and area_search.max, at most area_restarts placements. "
      "Without core search, the implicit estimate is 0.30"},
+    {"place.calibrate", "false", Synth_set_option::Kind::boolean,
+     "learn per-color routing pressure and setup vs area in the workdir. Use --until global_router for a GR probe"},
+    {"place.calibrate.area_um2", "0", Synth_set_option::Kind::file,
+     "soft die area budget in square microns. Within budget, optimize setup even after meeting the clock (0 disables)"},
+    {"place.calibrate.extra", "0", Synth_set_option::Kind::integer,
+     "additional neighboring targets after a successful calibration point, bounded by place.area_restarts"},
     {"place.area_search", "false", Synth_set_option::Kind::boolean, "INTERNAL: core search state, set by the driver: failures go back to the search"},
     {"place.area_search.start", "0.8", Synth_set_option::Kind::file, "core search: the first utilization tried"},
-    {"place.area_search.min", "0.4", Synth_set_option::Kind::file, "core search: the lowest utilization considered"},
+    {"place.area_search.min", "0.25", Synth_set_option::Kind::file, "core search: the lowest utilization considered"},
     {"place.area_search.max", "0.99", Synth_set_option::Kind::file, "core search: the highest utilization considered"},
     {"place.area_search.tolerance", "0.02", Synth_set_option::Kind::file, "core search: stop when the routable and failing utilizations are this close"},
     {"place.area", "fixed", Synth_set_option::Kind::file,
@@ -2371,6 +2379,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "reserve downstream clock insertion on ideal-clock BSYN gate setup checks using characterized cell and wire delays"},
     {"backsynth.quadratic_percent", "40", Synth_set_option::Kind::file, "quadratic fraction of synthesis wire delay, in percent"},
     {"backsynth.max_area", "0", Synth_set_option::Kind::file, "optional standard-cell Liberty area ceiling (0 disabled)"},
+    {"backsynth.delay_exponent", kDefaultBsynDelayExponent, Synth_set_option::Kind::file,
+     "whole-cover area times delay^C while timing fails: auto, nonnegative C (0 area, 1 throughput, 2 speed), or inf for timing first. "
+     "Covers that both meet timing compare by area, except with inf"},
     {"backsynth.replay", "auto", Synth_set_option::Kind::file,
      "auto uses adaptive replay for incremental BSYN searches with a named workdir. off|only|recover|resume|adaptive override the policy"},
     {"backsynth.scope", "true", Synth_set_option::Kind::boolean,
@@ -2440,7 +2451,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"tune.min_share", "0.02", Synth_set_option::Kind::file,
      "skip regions below this fraction of the mapped area (area objective); regions are explored most-critical / largest first"},
     {"mapper", kDefaultSynthMapper, Synth_set_option::Kind::mapper,
-     "usyn|abc|bsyn: register-rooted XAG and native mapping (default), ABC, or backward synthesis with native STA and synth.sdc"},
+     "bsyn|usyn|abc: balanced XAG seed and backward synthesis with native STA and synth.sdc (default), register-rooted XAG, or ABC"},
     {"macro_liberty", "", Synth_set_option::Kind::file,
      "comma-separated Liberty files of hard macros (blackbox modules with a MACRO in synth.lef), read by the timers "
      "after synth.liberty"},

@@ -41,11 +41,15 @@ for mode in "${modes[@]}"; do
     run lec --impl lg:"$W/warm-lg" --ref lg:"$W/source" --lib lg:"$W/models" --top memory_hierarchy \
       --set formal.effort=proof --set formal.bound=3 --set formal.work_budget=60 \
       --workdir "$W/warm-lec" --result-json "$W/warm-lec.json"
-    python3 - "$W/warm.json" "$W/warm-lec.json" <<'PYW'
-import json, sys
+    python3 - "$W/warm.json" "$W/warm-lec.json" "$W/warm.v" <<'PYW'
+import json, re, sys
 regions = json.load(open(sys.argv[1]))['qor']['abc']['regions']
 memories = [r for r in regions if r['module'].startswith('cgen_memory_')]
-assert memories and sum(r.get('instances', 1) for r in memories) == 2, memories
+netlist = open(sys.argv[3]).read()
+# One mapped body may serve both memories: a row without a count weighs the instances the netlist places.
+def placed(row):
+    return row.get('instances') or len(re.findall(r'^%s\s+\w' % re.escape(row['module']), netlist, re.M))
+assert memories and sum(placed(r) for r in memories) == 2, memories
 assert all(r['cache'] == 'hit' for r in memories), memories
 # formal.bound=3 is an intentionally bounded check: PROVEN-bounded is a proof.
 assert json.load(open(sys.argv[2]))['lec']['verdict'] in ('proven-full', 'proven-bounded')

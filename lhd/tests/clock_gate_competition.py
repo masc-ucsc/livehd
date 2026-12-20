@@ -41,10 +41,12 @@ def lg(name):
 
 
 def synth(tag, priority=False, predict=False, library=lib, balance=False):
+    # Hold the mapped data tree fixed when comparing the predicted clock
+    # reserve with the ideal clock. Both runs must use the same gate path.
     mapped = lg(tag + "_lg")
     result = run(tag, "synth", source, "--reader", "slang", "--top", top,
                  "--set", f"synth.liberty={library}", "--set", f"synth.sdc={sdc}",
-                 "--set", "synth.mapper=bsyn", "--set", "synth.covers=false", "--set", "synth.clock.gate=true",
+                 "--set", "synth.mapper=bsyn", "--set", "synth.fanout.max=28", "--set", "synth.covers=false", "--set", "synth.clock.gate=true",
                  "--set", "synth.clock.gate_min_bits=16", "--set", "synth.clock.report=true",
                  "--set", "synth.backsynth.clock_balance=" + str(balance).lower(),
                  "--set", "synth.backsynth.clock_priority=" + str(priority).lower(),

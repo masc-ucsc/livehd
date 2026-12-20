@@ -109,6 +109,24 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
       auto q = latch.create_driver_pin(0);
       gu::set_bits(q, 1);
       gu::set_unsign(q);
+      // The mapped gate cell takes this latch's name, and covers are compared endpoint by endpoint. A node id moves
+      // with the cover being mapped. Name the latch after the cell, or after the first register it clocks.
+      std::string stable{gu::pin_name_of(out)};
+      if (stable.empty()) {
+        for (auto edge : out.out_edges()) {
+          const auto sink = edge.sink.get_master_node();
+          if (gu::type_op_of(sink) != Ntype_op::Flop) {
+            continue;
+          }
+          const auto reg = gu::pin_name_of(sink.get_driver_pin(0));
+          if (!reg.empty() && (stable.empty() || reg < stable)) {
+            stable = reg;
+          }
+        }
+      }
+      if (!stable.empty()) {
+        gu::set_pin_name(q, stable + "_clkgate");
+      }
       auto gate = gu::create_typed_node(*g, Ntype_op::And);
       clk.connect_sink(gate.create_sink_pin(0));
       q.connect_sink(gate.create_sink_pin(1));
@@ -407,7 +425,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
         sweep::refine_unknown(*root);
         specialize::refold_private_body(root, specialize::Refold_cost::synth, "synth.flat_sweep");
         for (int round = 0; round < 16; ++round) {
-          const auto stats = sweep::sweep_state(*root, {.observe_markers = false});
+          const auto stats = sweep::sweep_state(*root, {.observe_markers = false, .fold_zero_memories = true});
           if (!stats.changed()) {
             break;
           }

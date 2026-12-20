@@ -251,6 +251,44 @@ TEST(SweepState, HoldRegisterAtItsResetValueBecomesAConstant) {
   EXPECT_EQ(gu::const_of(driver).to_just_i64(), 0);
 }
 
+TEST(SweepState, ZeroMemoryRequiresAllWritesAndInitialContentsToAgree) {
+  for (int mode = 0; mode < 8; ++mode) {
+    auto graph = make_graph("lgdb_sweep_zero_mem", ("mem" + std::to_string(mode)).c_str(), 4);
+    auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+    const auto connect = [&](int port, const char* field, const hhds::Pin_class& value) {
+      value.connect_sink(mem.create_sink_pin(port * Ntype::Memory_port_stride + Ntype::get_sink_pid(Ntype_op::Memory, field)));
+    };
+    connect(0, "bits", constant(*graph, 4));
+    connect(0, "size", constant(*graph, 2));
+    connect(0, "type", constant(*graph, mode == 6 ? Ntype::Memory_type_array : Ntype::Memory_type_async));
+    connect(0, "clock_pin", graph->get_input_pin("clk"));
+    for (int port = 0; port < 3; ++port) {
+      connect(port, "addr", graph->get_input_pin("en"));
+      connect(port, "rdport", constant(*graph, port == 2));
+      if (port != 2) {
+        connect(port, "din", mode == 1 && port == 1 ? graph->get_input_pin("d") : constant(*graph, 0));
+      }
+    }
+    if (mode == 7) {
+      connect(0, "initial", gu::create_const(*graph, *Dlop::from_binary("0?00", true)));
+    } else if (mode == 2 || mode == 3) {
+      connect(0, "initial", constant(*graph, mode == 2 ? 1 : 0));
+    } else if (mode == 4) {
+      connect(0, "update", graph->get_input_pin("d"));
+    }
+    auto read = mem.create_driver_pin(2);
+    gu::set_ubits(read, 4);
+    read.connect_sink(graph->get_output_pin("q"));
+    const auto stats = livehd::sweep::sweep_state(*graph, {.fold_zero_memories = mode != 5});
+    const bool folded = mode == 0 || mode == 3 || mode == 6;
+    EXPECT_EQ(stats.dead_memories, folded ? 1u : 0u) << mode;
+    EXPECT_EQ(count_op(*graph, Ntype_op::Memory), folded ? 0u : 1u);
+    if (folded) {
+      EXPECT_TRUE(gu::const_of(graph->get_output_pin("q").get_driver_pin()).is_known_false());
+    }
+  }
+}
+
 TEST(SweepState, PartiallyConstantRegisterKeepsOnlyItsLiveBits) {
   auto graph = make_graph("lgdb_sweep_partial", "partial", 4);
   // din = {d[1:0], 2'b00}: the low two bits only ever load 0, which is their reset value

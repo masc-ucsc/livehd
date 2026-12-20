@@ -70,13 +70,21 @@ sdc.write_text(original)
 log, _, _ = synth(add)
 assert "1 prefix, 0 reverse" in log, log
 
-# Each round of cones keeps its own regions and sizes: an unchanged rerun repeats every one of them.
+# Pin the seed to compare the same local rounds on both runs. An automatic
+# search can omit a losing whole-design cover on replay (checked below).
 rounds = design("rounds", "a+b+a1", "a2+b2+b1")
 sdc.write_text(original + "set_input_delay -clock clk 0.1 [get_ports {a2* b2*}]\n")
 covers = []
 for _ in range(2):
-    log, warm, net = synth(rounds, "auto", "synth.ware.direct=false")
+    log, warm, net = synth(rounds, "auto", "synth.backsynth.seed=balanced", "synth.ware.direct=false", "synth.timing.window_percent=1")
     covers.append((re.search("covers: .*cones_round2 kept.*", log)[0], net))
+assert warm["misses"] == 0 and covers[0] == covers[1], covers
+# Widening the window in the same workdir selects both prefixes in one round.
+covers = []
+for _ in range(2):
+    log, warm, net = synth(rounds, "auto", "synth.backsynth.seed=balanced", "synth.ware.direct=false")
+    assert "2 prefix" in log and "cones_round2" not in log, log
+    covers.append((re.search("covers: .*cones kept.*", log)[0], net))
 assert warm["misses"] == 0 and covers[0] == covers[1], covers
 sdc.write_text(original)
 
@@ -89,7 +97,9 @@ log, _, net = synth(loser, "auto", "synth.ware.direct=auto")
 first = tried(log)
 lost = json.loads(memo.read_text())["lost"]
 assert lost and "lost the recorded search" not in log, (lost, log)
+assert "native" in lost and "backward cover native " in log, (lost, log)
 log, warm, again = synth(loser, "auto", "synth.ware.direct=auto")
+assert "backward cover native " not in log, log
 assert warm["misses"] == 0 and net == again, log
 assert f"covers: {len(lost)} lost the recorded search, skipped" in log or "ware" in lost, log
 assert int(tried(log)[0]) < int(first[0]) and tried(log)[1] == first[1], (first, log)
