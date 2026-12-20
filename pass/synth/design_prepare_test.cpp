@@ -297,6 +297,19 @@ TEST(DesignPrepare, ClockExpansionRefusalDiscardsPrivateCopyAndPreservesSource) 
   ASSERT_TRUE(prepared);
   EXPECT_EQ(graph_util::type_op_of(prepared->roots[0]->get_output_pin("gclk").get_driver_pin().get_master_node()), Ntype_op::And);
   EXPECT_EQ(graph->get_output_pin("gclk").get_driver_pin(), output);
+  // Extra allocations before exposing the reference must not rename the latch.
+  (void)graph_util::create_typed_node(*graph, Ntype_op::And);
+  expose_clock_gate_latches(*graph);
+  for (const auto& side : {graph, prepared->roots[0]}) {
+    int latches = 0;
+    for (auto node : side->body().nodes()) {
+      if (graph_util::type_op_of(node) == Ntype_op::Latch) {
+        ++latches;
+        EXPECT_EQ(graph_util::pin_name_of(node.get_driver_pin(0)), "__clock_0_clkgate");
+      }
+    }
+    EXPECT_EQ(latches, 1);
+  }
 }
 
 // A carried compact loop of 8 iterations, `acc = acc | t_i` with t_i =

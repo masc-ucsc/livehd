@@ -375,6 +375,23 @@ TEST(SweepState, FoldFlopBitsCutsTheGivenBitsOnly) {
   EXPECT_EQ(names, (std::vector<std::string>{"acc[1]", "acc[2]"}));
 }
 
+TEST(SweepState, SparseRegisterIncludesBitZeroInTheBus) {
+  auto graph = make_graph("lgdb_sweep_sparse_zero", "sparse_zero", 4);
+  auto flop = make_flop(*graph, 4, 0, graph->get_input_pin("d"));
+  flop.get_driver_pin(0).connect_sink(graph->get_output_pin("q"));
+  constant(*graph, 0).connect_sink(graph->get_output_pin("r"));
+  flop.attr(hhds::attrs::name).set("acc");
+  ASSERT_TRUE(livehd::sweep::fold_flop_bits(*graph, flop, {-1, 0, -1, -1}));
+  std::vector<std::string> names;
+  for (auto node : graph->body().nodes()) {
+    if (gu::type_op_of(node) == Ntype_op::Flop) {
+      names.emplace_back(gu::wire_name(node.get_driver_pin(0)));
+    }
+  }
+  std::ranges::sort(names);
+  EXPECT_EQ(names, (std::vector<std::string>{"acc[0]", "acc[2]", "acc[3]"}));
+}
+
 TEST(SweepState, FoldFlopBitsKeepsTheNameOfANarrowedPrefix) {
   auto graph = make_graph("lgdb_sweep_fold_prefix", "fold_prefix", 4);
   auto flop = make_flop(*graph, 4, 0, graph->get_input_pin("d"), graph->get_input_pin("en"));

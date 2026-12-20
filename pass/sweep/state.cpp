@@ -980,16 +980,19 @@ struct State_sweeper {
           while (j < w && keep[static_cast<size_t>(j)]) {
             ++j;
           }
-          if (bit_names && i != 0) {
+          // Only a single low prefix can keep the whole register's name.
+          // With another run above a gap, even bit zero needs its index:
+          // an unsuffixed scalar would hide the entire bus from semdiff.
+          if (bit_names && (i != 0 || j < kept)) {
             // Scattered kept bits: one single-bit flop per bit, named after the source bit.
             for (int k = i; k < j; ++k) {
-              lanes.push_back({make_flop_run(info, k, k + 1, name, w), 1});
+              lanes.push_back({make_flop_run(info, k, k + 1, name, w, true), 1});
               if (opt.on_run) {
                 opt.on_run(info.node, k, k + 1, lanes.back().value.get_master_node());
               }
             }
           } else {
-            lanes.push_back({make_flop_run(info, i, j, name, w), j - i});
+            lanes.push_back({make_flop_run(info, i, j, name, w, !bit_names), j - i});
             if (opt.on_run) {
               opt.on_run(info.node, i, j, lanes.back().value.get_master_node());
             }
@@ -1027,7 +1030,7 @@ struct State_sweeper {
     return true;
   }
 
-  hhds::Pin_class make_flop_run(const Flop_info& info, int lo, int hi, const std::string& name, int w) {
+  hhds::Pin_class make_flop_run(const Flop_info& info, int lo, int hi, const std::string& name, int w, bool index_run) {
     auto src = info.node;
     auto dst = gu::create_typed_node(g, Ntype_op::Flop);
     gu::carry_node_attrs(src, dst);
@@ -1049,7 +1052,7 @@ struct State_sweeper {
         driver.connect_sink(dst.create_sink_pin(pid));
       }
     }
-    if (!name.empty() && (lo != 0 || hi != w) && !(bit_names && lo == 0)) {  // a narrowed prefix keeps its name
+    if (index_run && !name.empty() && (lo != 0 || hi != w)) {
       const auto piece = hi - lo == 1 ? livehd::bus_name::bit(name, lo) : std::format("{}[{}:{}]", name, hi - 1, lo);
       dst.attr(hhds::attrs::name).set(piece);
     }

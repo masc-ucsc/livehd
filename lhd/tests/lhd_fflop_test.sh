@@ -201,6 +201,12 @@ LIB=inou/prp/tests/abc/test.lib
 "$LHD" synth "$RC" "$W/fluid_retry_stage.v" "$W/rpipe_rs.v" --top fflop_pipe --emit-dir lg:"$W/net" \
   --set synth.liberty="$LIB" --workdir "$W/ws" -q 2>"$W/syn.err" || fail "synth of the retry-stage pipe failed: $(cat "$W/syn.err")"
 "$LHD" pass liberty gensim "$LIB" --emit-dir lg:"$W/models" --workdir "$W/wm" -q 2>/dev/null || fail "liberty gensim failed"
+# Semdiff cannot verify a mapped stage from its bodyless cell declarations.
+# Keep the raw RTL stage too so both sides expose the same state.
+"$LHD" pass semdiff --ref lg:"$W/rs.lg" --impl lg:"$W/net" --lib lg:"$W/models" --top fflop_pipe --stats \
+  --workdir "$W/sdnet" >"$W/sdnet.log" 2>&1 || fail "mapped semdiff failed: $(cat "$W/sdnet.log")"
+grep -q "collapsed 0 fluid flop instance" "$W/sdnet.log" || fail "one-sided fluid flop collapse: $(cat "$W/sdnet.log")"
+grep -Eq "registers ref [1-9][0-9]*/[1-9][0-9]* paired \(100.0%\)" "$W/sdnet.log" || fail "lost mapped retry-stage state: $(cat "$W/sdnet.log")"
 "$LHD" lec --ref lg:"$W/rf.lg" --impl lg:"$W/net" --lib lg:"$W/models" --top fflop_pipe --set formal.effort=proof \
   --set formal.lec.valid_outputs=r:r_valid --workdir "$W/lwnet" --result-json "$W/lecnet.json" -q >"$W/lecnet.log" 2>&1 \
   || fail "lec of the retry-stage netlist refused: $(cat "$W/lecnet.log")"

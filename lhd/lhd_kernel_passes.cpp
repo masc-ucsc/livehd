@@ -12,6 +12,7 @@
 
 #include "color_common.hpp"
 #include "core/hash_util.hpp"
+#include "design_prepare.hpp"
 #include "diag.hpp"
 #include "fflop.hpp"
 #include "fflop_verify.hpp"
@@ -99,10 +100,38 @@ void semdiff_command(Options& opts, Result& res) {
                       "pass --set pass.semdiff.save=0 (the --stats default), or use `lhd pass fflop` to write a collapsed copy"};
     }
     int collapsed = 0;
+    // A mapped implementation may expose only the individual q/shadow
+    // registers of a fluid stage. Collapsing just the RTL side then loses
+    // every one of their bit names. As in LEC, intersect the verified
+    // instances before rewriting either library in a cell-model comparison.
+    const bool mapped = !opts.libs.empty();
+    absl::flat_hash_set<std::string> verified[2];
+    if (mapped) {
+      size_t side_index = 0;
+      for (auto* side : {&ref_var, &impl_var}) {
+        for (const auto& g : side->graphs) {
+          if (g) {
+            (void)livehd::lec::collapse_verified_fluid_flops(
+                *g,
+                [&](const std::string& key) {
+                  verified[side_index].insert(key);
+                  return false;
+                },
+                true);
+          }
+        }
+        ++side_index;
+      }
+    }
     for (auto* side : {&ref_var, &impl_var}) {
       for (const auto& g : side->graphs) {
         if (g) {
-          collapsed += livehd::lec::collapse_verified_fluid_flops(*g);
+          if (!mapped) {
+            collapsed += livehd::lec::collapse_verified_fluid_flops(*g);
+          } else if (!verified[0].empty() && !verified[1].empty()) {
+            collapsed += livehd::lec::collapse_verified_fluid_flops(
+                *g, [&](const std::string& key) { return verified[0].contains(key) && verified[1].contains(key); }, false);
+          }
         }
       }
     }
@@ -224,6 +253,18 @@ void semdiff_command(Options& opts, Result& res) {
         if (auto g = lib.get_graph(id)) {
           sub_lib_keep.push_back(g);
           sub_lib[id] = g.get();  // later --lib wins on a gid clash
+        }
+      }
+    }
+    // Compare the explicit gate latches that synthesis maps, including
+    // gates shared by memories, registers and child clock ports. Expand
+    // before inlining so the latch keeps its owning instance's path.
+    if (!sub_lib.empty()) {
+      for (const auto* side : {&ref_var, &impl_var}) {
+        for (const auto& g : side->graphs) {
+          if (g && !sub_lib.contains(g->get_gid())) {
+            livehd::synth::expose_clock_gate_latches(*g);
+          }
         }
       }
     }

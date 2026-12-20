@@ -37,7 +37,7 @@ namespace gu = livehd::graph_util;
 // Pyrope `Clock(clock_pin=, enable=)` lowers to -- reached the netlist as an
 // unmapped native node and the STA refused it. Spell it structurally, on the
 // private copies only. Divided/inverted flavours stay native (no ICG maps them).
-std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_budget* budget, uint32_t min_bits) {
+std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_budget* budget, std::optional<uint32_t> min_bits) {
   std::vector<hhds::Node_class> cells;
   for (auto n : g->body().nodes()) {
     if (!admit_preparation(budget, "clock-cell-scan")) {
@@ -70,6 +70,9 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
     }
     auto choice = latch_contract::Optional_gate_mode::Apply;
     if (!gu::get_driver_of_sink_name(n, "clock_gate_optional_enable").is_invalid()) {
+      if (!min_bits) {
+        continue;  // Leave optional gates alone during state comparison.
+      }
       // Evaluate membership after required-enable factoring. Small groups
       // keep the known data and E, including any pre-existing parent gate.
       uint64_t bits = 0;
@@ -81,18 +84,18 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
         }
         bits += gu::bits_of(sink.get_driver_pin(0));
       }
-      const auto action = !bits ? "drop" : bits < min_bits ? "bypass" : "keep";
-      const auto reason = !bits ? "unused" : bits < min_bits ? "below-minimum" : "eligible";
+      const auto action = !bits ? "drop" : bits < *min_bits ? "bypass" : "keep";
+      const auto reason = !bits ? "unused" : bits < *min_bits ? "below-minimum" : "eligible";
       diag::outcome("pass.synth", "optional-clock-map", "progress")
           .at(gu::source_span_of(n))
-          .msg("module={} gate={} bits={} minimum={} action={} reason={}", g->get_name(), n.get_debug_nid(), bits, min_bits, action, reason)
+          .msg("module={} gate={} bits={} minimum={} action={} reason={}", g->get_name(), n.get_debug_nid(), bits, *min_bits, action, reason)
           .emit();
       if (bits == 0) {
         ++empty;
         n.del_node();
         continue;
       }
-      if (bits < min_bits) {
+      if (bits < *min_bits) {
         choice = latch_contract::Optional_gate_mode::Bypass;
         ++bypassed;
       } else {
@@ -124,9 +127,13 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
           }
         }
       }
-      if (!stable.empty()) {
-        gu::set_pin_name(q, stable + "_clkgate");
+      // A gate that only clocks children or memories has no register
+      // name to borrow. Use its local clock ordinal, independent of the
+      // number of nodes already allocated by other preparation passes.
+      if (stable.empty()) {
+        stable = std::format("__clock_{}", done);
       }
+      gu::set_pin_name(q, stable + "_clkgate");
       auto gate = gu::create_typed_node(*g, Ntype_op::And);
       clk.connect_sink(gate.create_sink_pin(0));
       q.connect_sink(gate.create_sink_pin(1));
@@ -160,6 +167,8 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
 }
 
 }  // namespace
+
+void expose_clock_gate_latches(hhds::Graph& graph) { (void)expand_plain_clock_cells(&graph, nullptr, std::nullopt); }
 
 bool gate_memory_modules(std::span<const std::shared_ptr<hhds::Graph>> modules, uint32_t min_bits, uint32_t depth, std::string_view from_pass,
                          const std::function<bool(std::string_view)>& admission) {

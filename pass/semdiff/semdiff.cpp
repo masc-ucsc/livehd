@@ -223,11 +223,6 @@ std::string state_key(hhds::Graph* g, const hhds::Node_class& node) {
     pn = gate_source;
   }
   if (auto nm = normalize_reg_name(pn); !nm.empty()) {
-    // A memory synthesis kept whole inside an instance named after it stores into `<mem>.data` (an inline array):
-    // the same state as the source memory `<mem>`.
-    if (gu::type_op_of(node) == Ntype_op::Memory && nm.size() > 5 && nm.ends_with(".data")) {
-      nm.resize(nm.size() - 5);
-    }
     return "n:" + nm;
   }
   auto ref = node.attr(hhds::attrs::srcid);
@@ -1033,6 +1028,32 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
   // physical bridge below, this is representation-only and must not undo the
   // name_noise experiment.
   if (opts.matching_names && opts.name_noise == 0.0) {
+    // An inline memory wrapper adds one ".data" segment. A source
+    // field can itself be called data, so prefer exact keys and only
+    // remove the wrapper when the other side has its parent memory.
+    auto memory_keys = [](const State_side& side) {
+      absl::flat_hash_set<std::string> keys;
+      for (const auto& cell : side.cells) {
+        if (cell.is_mem) {
+          keys.insert(cell.key);
+        }
+      }
+      return keys;
+    };
+    const auto ma = memory_keys(sa);
+    const auto mb = memory_keys(sb);
+    auto unwrap = [](State_side& side, const auto& own, const auto& other) {
+      for (auto& cell : side.cells) {
+        if (cell.is_mem && cell.key.ends_with(".data") && !other.contains(cell.key)) {
+          auto parent = cell.key.substr(0, cell.key.size() - 5);
+          if (other.contains(parent) && !own.contains(parent)) {
+            cell.key = std::move(parent);
+          }
+        }
+      }
+    };
+    unwrap(sa, ma, mb);
+    unwrap(sb, mb, ma);
     reconstruct_bus_groups(sa, sb, opts.project_state_bits);
     reconstruct_bus_groups(sb, sa, opts.project_state_bits);
   }

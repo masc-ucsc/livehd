@@ -17,6 +17,10 @@
 
 namespace livehd::synth {
 
+// Expose the sampler of each required plain clock gate on an in-memory
+// comparison graph. Optional inference decisions belong to mapping alone.
+void expose_clock_gate_latches(hhds::Graph& graph);
+
 // Bind constant startup values to a validated scalar input on the in-memory
 // synthesis design. Returns the number of changed register definitions.
 size_t bind_power_on_reset(hhds::Graph& top, std::string_view input, bool active_low);

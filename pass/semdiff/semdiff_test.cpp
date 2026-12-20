@@ -1809,6 +1809,12 @@ TEST(Semdiff, SingleEntryAndInlineArrayStorageNamesPairWithTheMemory) {
   const auto pair = livehd::semdiff::structural_match(ref.get(), inline_.get(), options);
   EXPECT_EQ(pair.state.a_paired_mems, 1U);
   EXPECT_EQ(pair.state.b_paired_mems, 1U);
+  // A field called data keeps its name when the wrapper adds another data.
+  const auto nested = memory("lgdb_semdiff_inline_nested", "m.data.data", 4);
+  for (bool reverse : {false, true}) {
+    const auto match = livehd::semdiff::structural_match(reverse ? nested.get() : inline_.get(), reverse ? inline_.get() : nested.get(), options);
+    EXPECT_EQ(match.state.name_pairs_mem, 1U);
+  }
   // One entry lowered to one 8-bit register.
   const auto one = memory("lgdb_semdiff_single_ref", "m", 1);
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_semdiff_single_impl");
