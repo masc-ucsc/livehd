@@ -98,7 +98,7 @@ git_repository(
 )
 # For local co-development swap the git_repository above for:
 # local_repository(name = "dreamplace", path = "../DREAMPlace")
-bazel_dep(name = "openmp", version = "21.1.5.bcr.3")
+bazel_dep(name = "openmp", version = "21.1.5.bcr.4")
 # Plain-repository fetch: Bzlmod root-only overrides would break LiveHD consumers.
 http_archive(
     name = "dreamplace_lemon",
