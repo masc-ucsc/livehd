@@ -462,6 +462,8 @@ struct Result {
   // unit may call any of them: lhd_compile_cache valid-port bounds).
   std::vector<std::pair<std::string, std::vector<std::string>>> compile_cache_imports;
   std::vector<std::string>                         compile_cache_restored_graphs;
+  // Default specializations whose live callers must confirm the same binding.
+  std::vector<std::string>                         compile_cache_pending_mints;
   // Clean final graph bodies to overlay after a diagnostic-carrying partial
   // restore is refused and the complete pipeline runs live.
   std::vector<std::string>                         compile_cache_overlay_graphs;

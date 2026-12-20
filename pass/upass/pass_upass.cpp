@@ -841,7 +841,9 @@ void Pass_upass::work(Eprp_var& var) {
       // cache keeps a restored specialization only while one of them is kept.
       const auto [seen, fresh] = seen_module_names.try_emplace(std::string(new_ln->get_top_module_name()), new_ln.get());
       if (!fresh) {
-        if (seen->second != nullptr && !seen->second->get_minters().empty()) {
+        // A provisionally restored identity clone has no surviving minter
+        // until a live call requests that exact specialization again.
+        if (seen->second != nullptr && (!seen->second->get_minters().empty() || seen->second->is_graph_restored())) {
           seen->second->add_minter(ln->get_top_module_name());
         }
         continue;

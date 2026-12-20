@@ -22289,8 +22289,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
             .emit();
       }
       // A body the compile cache restored was built with the ports it persisted;
-      // the cache re-lowers every unit whose ports may move (valid_port_unstable),
-      // so a difference here is a broken invariant: fail closed.
+      // reject a stale restore before registering even the first live GraphIO.
       auto text = valid_ports_text(ports[i]);
       if (units[i]->is_graph_restored() && units[i]->tolg_valid_ports().has_value() && *units[i]->tolg_valid_ports() != text) {
         stale.emplace_back(units[i]->get_top_module_name());
@@ -22301,11 +22300,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
       }
     }
     if (!stale.empty()) {
-      livehd::diag::err("upass.tolg", "valid-port-stale-instance", "io")
-          .msg("the hidden valid ports of {} changed, but the compile cache restored {} built with the old ones", absl::StrJoin(stale, ", "),
-               stale.size() == 1 ? "its body" : "their bodies")
-          .hint("a compiler bug: delete the `--workdir` directory (its compile cache) and rebuild")
-          .fatal();
+      throw uPass_tolg::Stale_restore("hidden valid ports changed for " + absl::StrJoin(stale, ", "));
     }
   }
 

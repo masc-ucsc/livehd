@@ -96,4 +96,83 @@ cmp "$object" "$IW/clean.o" || fail "did not restore the correct native object"
 sed 's/dut.y == expected/dut.y + 1 == expected/' "$IW/tb.prp" > "$IW/tb.new" && mv "$IW/tb.new" "$IW/tb.prp"
 identity_run tbedit "$IW/w" 3
 cmp -s "$object" "$IW/clean.o" && fail "testbench-only edit reused stale code"
+# A caller-only edit can change a cached callee's hidden validity ports.
+# Verify both directions, including another unchanged warm run after retry.
+PW="$W/valid_ports"
+mkdir -p "$PW"
+cat > "$PW/leaf.prp" <<'EOF'
+pub mod leaf(go:Bool, x:U8) -> (data:U8@[0], d2:U8@[0]) {
+  mut v:U8 = nil
+  if go { v = x }
+  data = v
+  d2 = x
+}
+EOF
+for field in d2 data data d2; do
+  cat > "$PW/tb.prp" <<EOF
+const leaf = import("leaf.leaf")
+pub mod top(go:Bool, x:U8) -> (o:U8@[0]) {
+  const e = leaf(go, x)
+  o = if go { e.$field } else { 0 }
+}
+test top.port() {
+  mut dut = top
+  tick 2 {
+    dut.x = 7
+    dut.go = true
+    step
+    assert(dut.o == 7)
+  }
+}
+EOF
+  "$LHD" sim "$PW/tb.prp" --workdir "$PW/w" -d graph-restore-retry >>"$PW/runs.log" 2>&1 \
+    || { cat "$PW/runs.log" >&2; fail "hidden validity port edit ($field)"; }
+done
+[ "$(grep -c 'hidden valid ports changed for leaf.leaf' "$PW/runs.log")" = 2 ] \
+  || { cat "$PW/runs.log" >&2; fail "expected exactly two validity port rebuilds"; }
+
+# Keep a default binding across an arithmetic edit, then change the binding
+# and check that the old clone is absent from the stored design.
+GW="$W/binding"
+mkdir -p "$GW"
+cat > "$GW/leaf.prp" <<'EOF'
+pub mod leaf<N=1>(x:U8) -> (data:U8@[0]) {
+  wrap data = x + N
+}
+EOF
+for edit in 1 2 3 4; do
+  call=leaf
+  n=1
+  if [ "$edit" = 3 ]; then
+    call='leaf<N=2>'
+    n=2
+  fi
+  cat > "$GW/tb.prp" <<EOF
+const leaf = import("leaf.leaf")
+pub mod top(x:U8) -> (o:U8@[0]) {
+  wrap o = $call(x) + $edit
+}
+test top.port() {
+  mut dut = top
+  tick 2 {
+    dut.x = 7
+    step
+    assert(dut.o == $((7 + n + edit)))
+  }
+}
+EOF
+  "$LHD" sim "$GW/tb.prp" --workdir "$GW/w" --result-json "$GW/$edit.json" >"$GW/$edit.log" 2>&1 \
+    || { cat "$GW/$edit.log" >&2; fail "generic binding edit $edit"; }
+  python3 - "$GW" "$edit" <<'PY' || fail "wrong generic graph reuse at edit $edit"
+import json, pathlib, sys
+root, edit = pathlib.Path(sys.argv[1]), sys.argv[2]
+if edit == "2":
+    cache = json.loads((root / "2.json").read_text())["incremental"]["compile"]
+    # One source hit and the reused default graph.
+    assert cache["hits"] >= 2 and cache["misses"] == 1, cache
+path, = (root / "w/incr").glob("scopes/*/*/lg/graph_inventory.json")
+leaves = [g["name"] for g in json.loads(path.read_text())["graphs"] if g["owner"] == "leaf" and g["has_body"]]
+assert len(leaves) == 1 and (leaves[0] == "leaf.leaf") == (edit != "3"), leaves
+PY
+done
 exit 0
