@@ -282,11 +282,15 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
         o.reverse_barrel = true;
       }
       o.clean_seed = choice.clean;
+      o.split_late = choice.split_late;
       o.late_inputs = choice.late;
       // Only this region's recipe. The choices are not part of the design's journal key (seeds->recipe): they follow
       // the critical path, and one changed color would drop the edits and slacks of every other. Replay compares the
       // structure of each edited region instead.
       o.region_hook_recipe += std::format("|cone={}/{}/{}", choice.prefix, choice.reverse, choice.clean);
+      if (choice.split_late) {
+        o.region_hook_recipe += "|split_late";
+      }
       for (const auto& [name, units] : choice.late) {
         o.region_hook_recipe += std::format("|late={}:{}", name, units);
       }

@@ -50,7 +50,7 @@ Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& 
 // of each region input (empty: none): the balance puts a late input near the output.
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
                                          usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains = usyn::Chain_prefix::ripple,
-                                         std::span<const uint32_t> late = {}, bool factor = false);
+                                         std::span<const uint32_t> late = {}, bool factor = false, bool split_late = false);
 
 }  // namespace livehd::bsyn
 
@@ -62,6 +62,7 @@ struct Cone_choice {
   // Region input bit -> arrival in inverter delays, for the late ones. Whole units: a small change upstream does not
   // remap the region.
   std::map<std::string, uint32_t, std::less<>> late;
+  bool split_late = false;
 };
 struct Cone_plan {
   std::map<std::string, Cone_choice, std::less<>> regions;

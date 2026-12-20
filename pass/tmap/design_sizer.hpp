@@ -64,6 +64,7 @@ struct Design_size_options {
   std::span<const std::pair<hhds::Gid, hhds::Nid>> realized_cells{};  // newly realized tree stages, before normal sweeps
   bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard
   bool size_passing_path = false;  // direct BSYN delay objective after tree realization
+  unsigned delay_budget = 0;       // after a joint tree gain, reserve the rest of the admissions for area recovery
 };
 
 struct Design_size_stats {

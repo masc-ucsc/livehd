@@ -124,6 +124,35 @@ TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
   EXPECT_TRUE(renamed);
 }
 
+TEST(DesignSizer, SharedDriverGainsOnlyWhenItsInvertersShrinkTogether) {
+  // BUFx1 drives four INVx4 branches. Halving one load saves 8 ps on
+  // the driver but costs 8 ps on that branch. Halving all four saves 24 ps.
+  Design d(1);
+  d.inputs.io_load_ff = 8;
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  for (int i = 0; i < 4; ++i) {
+    top->add_output(std::format("y{}", i), i + 2);
+  }
+  auto g = top->create_graph();
+  auto driver = d.cell(*g, "BUFx1", "g0_BUFx1");
+  g->get_input_pin("a").connect_sink(driver.create_sink_pin("A"));
+  auto net = driver.create_driver_pin("Y");
+  for (int i = 0; i < 4; ++i) {
+    auto branch = d.cell(*g, "INVx4", std::format("g{}_INVx4", i + 1));
+    net.connect_sink(branch.create_sink_pin("A"));
+    branch.create_driver_pin("Y").connect_sink(g->get_output_pin(std::format("y{}", i)));
+  }
+  const tmap::Design_size_options options{.delay_sweeps = 1, .area_sweeps = 0, .size_passing_path = true};
+  d.inputs.critical_targets->max_cell_percent = 40;
+  EXPECT_EQ(tmap::size_design(d.library, "top", d.inputs, d.cells, options).downsized, 0u);
+  d.inputs.critical_targets->max_cell_percent = 100;
+  const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, options);
+  EXPECT_EQ(sized.downsized, 4u);
+  EXPECT_NEAR(sized.wns_after_ps - sized.wns_before_ps, 24, 0.1);
+  EXPECT_GE(sized.tns_after_ps, sized.tns_before_ps);
+}
+
 TEST(DesignSizer, RecoverAreaOutsideWorstWindowEvenWhenEveryPathIsLate) {
   // A fixed 420 ps path and a 410 ps inverter are in the 10% window.
   // On the independent 110 ps path x2 (210 ps) fits, x1 (410 ps) does not.

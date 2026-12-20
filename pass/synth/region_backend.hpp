@@ -162,6 +162,7 @@ struct Driver_options {
   // A direct mapper can inspect and specialize the resolved region even on a cache hit.
   std::function<void(const partition::Region_body&, Driver_options&)> configure_region;
   bool clean_seed = false;
+  bool split_late = false;
   std::map<std::string, uint32_t, std::less<>> late_inputs;  // Cone_choice::late of the region
   bool auto_adder = true;
   bool auto_multiplier = true;

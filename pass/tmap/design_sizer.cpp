@@ -859,6 +859,25 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   };
   std::vector<std::vector<float>> refusal(groups.size());
 
+  const auto group_of = [&](uint32_t c) {
+    if (bound.cell_node[c].is_invalid()) {
+      return kNone;
+    }
+    const auto key = bound.cell_node[c].get_definition_index();
+    const auto it = index.find({key.gid, key.value});
+    return it == index.end() ? kNone : it->second;
+  };
+  const auto data_stage = [&](uint32_t c) {
+    if (!tree_kind(c)) {
+      return false;
+    }
+    const auto gate = gate_of[netlist.type_of(c)];
+    const auto out = netlist.pin(c, cells.cells().type(gate).output);
+    const auto data
+        = [&](uint32_t net) { return net != kNone && !(roles[net] & (attrs::signal_clock | attrs::signal_reset)) && !session.engine().timed_as_tree(net); };
+    return out != kNone && data(input_net(c)) && data(netlist.net_of(out));
+  };
+
   // Price an actual branch and its driver together. A size alone sees only
   // the buffer input, while a bypass alone can overload the weak driver.
   // Work on definition groups so repeated instances agree on the edit.
@@ -869,28 +888,11 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     // A branch is judged by loads, slews and endpoint slacks. None of them
     // reads a requirement inside the logic: that wave waits for the sweeps.
     engine.defer_required(true);
-    const auto group_of = [&](uint32_t c) {
-      if (bound.cell_node[c].is_invalid()) {
-        return kNone;
-      }
-      const auto key = bound.cell_node[c].get_definition_index();
-      const auto it = index.find({key.gid, key.value});
-      return it == index.end() ? kNone : it->second;
-    };
     const auto parent_of = [&](uint32_t c) {
       const auto net = input_net(c);
       return net == kNone || netlist.driver_of(net) == kNone ? kNone : netlist.cell_of(netlist.driver_of(net));
     };
     std::set<uint32_t> touched;
-    const auto data_stage = [&](uint32_t c) {
-      if (!tree_kind(c)) {
-        return false;
-      }
-      const auto gate = gate_of[netlist.type_of(c)];
-      const auto out = netlist.pin(c, cells.cells().type(gate).output);
-      const auto data = [&](uint32_t net) { return net != kNone && !(roles[net] & (attrs::signal_clock | attrs::signal_reset)) && !engine.timed_as_tree(net); };
-      return out != kNone && data(input_net(c)) && data(netlist.net_of(out));
-    };
     std::vector<uint32_t> branches;
     std::vector<bool> listed(groups.size());
     for (const auto& key : options.realized_cells) {
@@ -1203,6 +1205,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     }
   }
   const auto guard = static_cast<float>(period * inputs.critical_targets->window_percent / 100);
+  unsigned delay_visits = 0;
+  bool joint_gain = false;
+  const auto reserve_area = [&] { return joint_gain && options.delay_budget && delay_visits >= options.delay_budget; };
   // ---- Delay: select again after each change to the critical paths.
   for (uint32_t sweep = 0; sweep < options.delay_sweeps && !stats.stopped;
        ++sweep) {
@@ -1269,6 +1274,89 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     size_t changed = 0;  // cells with a kept move, against the ceiling
     uint32_t moved_before = 0;
     std::vector<bool> visited(groups.size());
+    // The input load seen by a shared driver depends on all its branches. A
+    // single weaker branch can lose more on its own arc than the driver gains.
+    // Try the siblings together before screening individual arc improvements.
+    std::set<uint32_t> tried_forks;
+    const auto shrink_fork = [&](uint32_t cell) {
+      if (!options.size_passing_path || !data_stage(cell) || ceiling - changed < 2) {
+        return false;
+      }
+      const auto net = input_net(cell);
+      if (net == kNone || netlist.driver_of(net) == kNone || netlist.sinks_of(net).size() < 2 || netlist.sinks_of(net).size() > 32 || engine.timed_as_tree(net)
+          || !tried_forks.insert(net).second) {
+        return false;
+      }
+      struct Branch {
+        uint32_t group, small, middle;
+      };
+      std::vector<Branch> fork;
+      for (const auto pin : netlist.sinks_of(net)) {
+        const auto c = netlist.cell_of(pin);
+        const auto type = netlist.type_of(c);
+        if (ladder_of[type] == kNone || !tree_kind(c)) {
+          continue;
+        }
+        const auto id = group_of(c);
+        if (id == kNone || dissolved[id] || !plan.active(id) || (visited[id] && c != cell)
+            || std::ranges::any_of(fork, [id](const auto& branch) { return branch.group == id; }) || !std::ranges::all_of(groups[id], data_stage)) {
+          continue;
+        }
+        const auto cap = cells.gate(gate_of[type]).cap[0];
+        auto small = type, middle = type;
+        for (const auto& size : ladders[ladder_of[type]]) {
+          const auto load = cells.gate(size.gate).cap[0];
+          if (size.area > types.type(type).area || load >= cap) {
+            continue;
+          }
+          if (load < cells.gate(gate_of[small]).cap[0]) {
+            small = size.type;
+          }
+          if (std::abs(load - cap / 2) < std::abs(cells.gate(gate_of[middle]).cap[0] - cap / 2)) {
+            middle = size.type;
+          }
+        }
+        if (small != type) {
+          fork.push_back({id, small, middle == type ? small : middle});
+        }
+      }
+      if (fork.size() < 2 || fork.size() > ceiling - changed) {
+        return false;
+      }
+      for (bool smallest : {false, true}) {
+        if (smallest && std::ranges::all_of(fork, [](const Branch& b) { return b.small == b.middle; })) {
+          break;
+        }
+        const auto mark = engine.mark();
+        ++stats.trials;
+        bool valid = true;
+        engine.group_edits(true);
+        try {
+          for (const auto& b : fork) {
+            resize(engine, b.group, smallest ? b.small : b.middle);
+          }
+        } catch (const std::exception&) {
+          valid = false;
+        }
+        engine.group_edits(false);
+        if (valid && worst() >= wns - kTie && total() >= tns - kTie && (worst() > wns + kGain || total() > tns + kGain)
+            && (options.setup_guard < 0 || engine.preserves_setup(mark, options.setup_guard))
+            && std::ranges::none_of(fork, [&](const Branch& b) { return electrical(engine, b.group); })) {
+          for (const auto& b : fork) {
+            visited[b.group] = true;
+            refusal[b.group].clear();
+          }
+          joint_gain = true;
+          changed += fork.size() - 1;  // the loop accounts for the current cell
+          ++moved;
+          wns = met_slack = worst();
+          tns = total();
+          return true;
+        }
+        engine.rollback(mark);
+      }
+      return false;
+    };
     for (const auto& target : selected) {
       changed += moved != moved_before;
       moved_before = moved;
@@ -1286,9 +1374,10 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       const auto group = found->second;
       visited[group] = true;
-      if (!admitted()) {
+      if (reserve_area() || !admitted()) {
         break;
       }
+      ++delay_visits;
       engine.accept_edits();
       // The estimate reads the occurrence with the least slack.
       uint32_t cell = groups[group].front();
@@ -1302,6 +1391,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       const auto current = netlist.type_of(groups[group].front());
       auto around = surroundings(engine, cell);
       if (alike(refusal[group], around)) {
+        continue;
+      }
+      if (shrink_fork(cell)) {
         continue;
       }
       refusal[group] = std::move(around); // until a move below is kept
@@ -1458,9 +1550,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     }
     // The next sweep selects again around the new worst path; it is worth its
     // evaluation while this one gained.
-    if (moved == 0 || (met ? met_slack - sweep_met_slack < 1
-                           : tns - sweep_tns < kSweepGain * -sweep_tns &&
-                                 wns - sweep_wns < 1)) {
+    if (reserve_area() || moved == 0 || (met ? met_slack - sweep_met_slack < 1 : tns - sweep_tns < kSweepGain * -sweep_tns && wns - sweep_wns < 1)) {
       break;
     }
   }

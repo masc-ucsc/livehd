@@ -104,7 +104,7 @@ class Cover_search {
   std::optional<Score> winner;
   // The regions on failing paths of `library`, which the timer holds, that `applied` does not already map this way.
   std::shared_ptr<synth::Cone_plan> failing_cones(Library& library, float worst, const synth::Cone_plan& available, bool cleanup,
-                                                  const synth::Cone_plan& applied);
+                                                  const synth::Cone_plan& applied, double window_percent);
   std::shared_ptr<synth::Cone_plan> critical_cones(const synth::Cone_plan& available, bool cleanup);
   void add_arrivals(Library& library, synth::Cone_plan& plan);
 
@@ -117,12 +117,12 @@ public:
   // Call before consider(), while the baseline is bound. Null means that the
   // critical paths could not be attributed to the original partition.
   struct Cone_trials {
-    std::shared_ptr<const synth::Cone_plan> critical, alternate;
+    std::shared_ptr<const synth::Cone_plan> critical, alternate, late;
     std::string alternate_name;
     bool cleanup_first = false;
     unsigned prefix = 0, reverse = 0, clean = 0;
   };
-  Cone_trials cone_trials(const synth::Cone_plan& available, bool balanced);
+  Cone_trials cone_trials(const synth::Cone_plan& available, bool balanced, bool widen_late = false);
   // Two baseline calls plus one trial, a spacing control and publication.
   static unsigned minimum_calls(bool virtual_data) { return virtual_data ? 8 : 6; }
   // wires: what Trial times, see consider.
@@ -152,6 +152,8 @@ public:
     bool deferred = false;
     bool coverage = false;                  // refused for its endpoint set, which no other plan of the same generator changes
     std::map<std::string, Block> blocks{};  // by the key of the generator's plan
+    double buffer_area = 0;                 // included in area until the tree is realized
+    bool outranked = false;
   };
   // The area scale credits a smaller cover with shorter wires, which ranks covers of one design. Wires::nominal also
   // times the candidate with the wires of the base, as the report does, for a cover that mostly gives back area: hold

@@ -6,6 +6,7 @@
 #include <charconv>
 #include <chrono>
 #include <format>
+#include <map>
 #include <sstream>
 
 #include "cmos_cleanup.hpp"
@@ -14,6 +15,52 @@
 namespace livehd::bsyn {
 
 namespace {
+// In a measured region, move a late boundary input to the last select.
+// Evaluate both cofactors on the same cut, keeping every other leaf and
+// sharing equal subexpressions across output bits. Only the trial seed
+// pays for duplication. The mapped design still has to win on actual load.
+void split_late_inputs(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budget& work) {
+  using Signal = usyn::Xsignal;
+  using Kind = usyn::Xag::Kind;
+  for (auto& root : roots) {
+    if (!work.available()) {
+      break;
+    }
+    const auto cut = usyn::grow_window(graph, root, {.inputs = 8, .nodes = 32}, work);
+    if (cut.status != usyn::Status::feasible || cut.leaves.size() < 3 || cut.interior.size() < 3) {
+      continue;
+    }
+    const auto level = [&](auto id) { return graph.node(id).level; };
+    const auto pivot = *std::ranges::max_element(cut.leaves, {}, level);
+    if (graph.node(pivot).kind != Kind::source || !level(pivot) || level(root.id) <= level(pivot) + 2 || !work.spend(2 * cut.interior.size())) {
+      continue;
+    }
+    std::map<usyn::Id, std::array<Signal, 2>> arms;
+    arms[pivot] = {graph.constant(false), graph.constant(true)};
+    const auto read = [&](Signal x, unsigned bit) {
+      const auto it = arms.find(x.id);
+      if (it == arms.end()) {
+        return x;
+      }
+      return x.inverted ? ~it->second[bit] : it->second[bit];
+    };
+    for (auto id : cut.interior) {
+      const auto node = graph.node(id);
+      for (unsigned bit : {0u, 1u}) {
+        const auto a = read(node.inputs[0], bit), b = read(node.inputs[1], bit);
+        arms[id][bit] = node.kind == Kind::and_gate ? graph.land(a, b) : graph.lxor(a, b);
+      }
+    }
+    // Split the positive node once for both output polarities.
+    const Signal select{pivot, false};
+    const auto [lo, hi] = arms.at(root.id);
+    const auto split = lo == hi || lo == ~hi ? graph.mux(select, hi, lo) : graph.lor(graph.land(select, hi), graph.land(~select, lo));
+    if (level(split.id) < level(root.id)) {
+      root = root.inverted ? ~split : split;
+    }
+  }
+}
+
 // A bank of updates often holds one bit per output but shares the enable
 // and the set/clear terms. Push the enable down to those terms so structural
 // hashing can share them across the bank. For example,
@@ -282,7 +329,8 @@ bool mirror(Backseed& seed) {
 }  // namespace
 
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains, std::span<const uint32_t> late, bool factor) {
+                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains, std::span<const uint32_t> late, bool factor,
+                                         bool split_late) {
   using Clock = std::chrono::steady_clock;
   using Kind = usyn::Xag::Kind;
   auto start = Clock::now();
@@ -352,6 +400,11 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
     }
     for (const auto& s : logic.state) {
       roots.push_back(s.d);
+    }
+    if (split_late && !late.empty()) {
+      auto trial = work.slice(65536);
+      split_late_inputs(logic.graph, roots, trial);
+      work.absorb(trial);
     }
     if (factor && roots.size() > 1 && roots.size() <= 4096) {
       auto trial = work.slice(2000000);

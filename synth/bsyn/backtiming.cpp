@@ -613,15 +613,16 @@ std::shared_ptr<synth::Cone_plan> Cover_search::critical_cones(const synth::Cone
   if (bound || !std::isfinite(initial().worst) || initial().worst >= 0) {
     return {};
   }
-  return failing_cones(*baseline, initial().worst, available, cleanup, {});
+  return failing_cones(*baseline, initial().worst, available, cleanup, {}, limits.match_window_percent);
 }
 
 std::shared_ptr<const synth::Cone_plan> Cover_search::follow_up(const synth::Cone_plan& available, const synth::Cone_plan& applied) {
-  if (!winner || !bound || !std::isfinite(winner->worst) || winner->worst >= 0 || !can_try(Wires::scaled, 1)) {
+  if (!winner || !bound || !std::isfinite(winner->worst) || winner->worst >= 0 || !can_try(Wires::scaled, 1)
+      || std::ranges::any_of(applied.regions, [](const auto& r) { return r.second.split_late; })) {
     return {};
   }
   timer.measure(*bound->find_io(top)->get_graph());  // an area control may have timed the baseline last
-  auto plan = failing_cones(*bound, winner->worst, available, false, applied);
+  auto plan = failing_cones(*bound, winner->worst, available, false, applied, limits.match_window_percent);
   if (plan) {
     plan->regions.insert(applied.regions.begin(), applied.regions.end());
   }
@@ -629,7 +630,7 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::follow_up(const synth::Con
 }
 
 std::shared_ptr<synth::Cone_plan> Cover_search::failing_cones(Library& library, float worst, const synth::Cone_plan& available, bool cleanup,
-                                                              const synth::Cone_plan& applied) {
+                                                              const synth::Cone_plan& applied, double window_percent) {
   auto plan = std::make_shared<synth::Cone_plan>();
   plan->cache_directory = available.cache_directory;
   const auto& binding = timer.timing.bound();
@@ -639,7 +640,7 @@ std::shared_ptr<synth::Cone_plan> Cover_search::failing_cones(Library& library, 
   // Use each endpoint's own launch/capture relation. A half-cycle violation
   // must not disappear behind a longer path with positive slack. Include all
   // tied endpoints and charge a shared definition only once.
-  auto window = engine.setup_window(limits.match_window_percent);
+  auto window = engine.setup_window(window_percent);
   const auto pins = window ? std::move(window->pins) : engine.endpoint_pins();
   for (const auto pin : pins) {
     const auto slack = engine.endpoint_setup_slack(pin);
@@ -737,7 +738,7 @@ void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan) {
   }
 }
 
-Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& available, bool balanced) {
+Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& available, bool balanced, bool widen_late) {
   Cone_trials trials;
   trials.critical = critical_cones(available, false);
   if (!trials.critical || trials.critical->regions.empty()) {
@@ -747,6 +748,32 @@ Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& avai
     trials.prefix += c.prefix;
     trials.reverse += c.reverse;
     trials.clean += c.clean;
+  }
+  // A losing combination need not mean every region should change.
+  // Restore the baseline outside late receivers. In those receivers
+  // preserve the original operators and try the late input last.
+  if (balanced && limits.match_window_percent > 0) {
+    auto late = std::make_shared<synth::Cone_plan>();
+    late->cache_directory = available.cache_directory;
+    for (const auto& [name, c] : trials.critical->regions) {
+      if (!c.late.empty()) {
+        late->regions.emplace(name, synth::Cone_choice{.late = c.late, .split_late = true});
+      }
+    }
+    if (!late->regions.empty()) {
+      // Only the last retry can widen an implicit window. Collect its inputs
+      // now, while the timer still describes the original mapping.
+      if (widen_late && limits.match_window_percent < 20) {
+        if (auto wider = failing_cones(*baseline, initial().worst, available, false, {}, 20)) {
+          for (auto& [name, c] : wider->regions) {
+            if (!c.late.empty()) {
+              late->regions.try_emplace(name, synth::Cone_choice{.late = std::move(c.late), .split_late = true});
+            }
+          }
+        }
+      }
+      trials.late = std::move(late);
+    }
   }
   if (balanced && (trials.clean || (trials.reverse && trials.prefix))) {
     // In mixed control logic, try cleanup on failing paths with the
@@ -969,6 +996,7 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
                                                                   : prefer_cover(score, incumbent, period, limits);
   std::optional<Score> stretched;
   Trial trial{score.worst, score.total, score.area, false, "timing or coverage"};
+  trial.buffer_area = score.buffer_area;
   if (score.endpoints.size() != base.endpoints.size() && !(nominal && !blocks.empty() && added_bank_checks(timer, base, score, *nominal))) {
     // Name one endpoint of the difference. A count alone does not say which checks a cover lost or added.
     const auto only_in = [](const Score& a, const Score& b) {
@@ -987,6 +1015,8 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
     trial.reason = std::format("misses by {:.3f} ps with the wires of the report", -nominal->worst);
   } else if (!wins) {
     trial.reason = "rank";
+    trial.outranked = met && score.violations <= base.violations && score.over <= base.over && score.excess <= base.excess
+                      && (!limits.max_area || score.area <= limits.max_area);
   } else if (limits.max_area > 0 && score.area > limits.max_area) {
     trial.reason = "area limit";
   } else {

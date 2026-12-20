@@ -1,6 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "backseed.hpp"
 
+#include <array>
+#include <format>
+
 #include "gtest/gtest.h"
 #include "pass/tmap/test_library.hpp"
 #include "truth.hpp"
@@ -8,6 +11,31 @@
 namespace livehd::bsyn {
 namespace {
 using synth::Lnet;
+
+TEST(Backseed, LateSelectSharesBothCofactorsAcrossInvertedOutputs) {
+  Lnet net;
+  auto value = net.add_input("late");
+  for (int i = 0; i < 5; ++i) {
+    const auto side = net.add_input(std::format("x{}", i));
+    value = net.add_lut({value, side}, i % 2 ? Lnet::kOr2 : Lnet::kAnd2);
+  }
+  net.add_output(value, "y");
+  net.add_output(net.add_lut({value}, Lnet::kNot), "yn");
+  usyn::Budget work{usyn::unlimited_work};
+  std::string why;
+  const std::array<uint32_t, 6> late{20};
+  auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, late, false, true);
+  ASSERT_TRUE(seed) << why;
+  const auto& logic = seed->region.logic;
+  ASSERT_EQ(logic.outputs.size(), 2u);
+  EXPECT_EQ(logic.outputs[0].signal, ~logic.outputs[1].signal);
+  EXPECT_EQ(logic.graph.node(logic.inputs.front().id).level, 20u);
+  EXPECT_LE(logic.graph.node(logic.outputs[0].signal.id).level, 22u);
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  auto mapped = map(seed->subject, lib, {});
+  ASSERT_TRUE(mapped.ok) << mapped.reason;
+  EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+}
 
 TEST(Backseed, CompactReductions) {
   for (auto op : {Lnet::kXor2, Lnet::kAnd2}) {

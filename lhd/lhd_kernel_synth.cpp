@@ -8010,6 +8010,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::unique_ptr<Candidate> generated;
     auto direct_labels = requested;
     std::string generated_cover;
+    bool compare_area_cover = false;
     std::vector<Cover_recipe> recipes;
     std::optional<hhds::Node_class> single_sum;
     bool compare_ware = false, covering = false, flat_cover = false, has_operators = false, has_memory = false, step_sum = false, control_only = false;
@@ -8317,7 +8318,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (retain_cover && search && !met && var.backsynth_seeds && var.backsynth_seeds->available.regions.size() > 1
             && synth_set(opts, "covers", "auto") == "auto" && (control_only || labels.at("ware_direct") == "false")) {
           const auto& available = var.backsynth_seeds->available;
-          const auto trials = search->cone_trials(available, backseed == "balanced");
+          const bool widen_late = synth_set(opts, "timing.window_percent", "").empty() && synth_set(opts, "backsynth.seed", "").empty();
+          const auto trials = search->cone_trials(available, backseed == "balanced", widen_late);
           if (trials.critical) {
             localized = true;
             std::erase_if(recipes, [&](const Cover_recipe& recipe) { return !recipe.ware || (!has_operators && (!has_memory || !available.register_file)); });
@@ -8325,6 +8327,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               recipes.insert(recipes.begin(), Cover_recipe{"cones", {}, false, trials.critical});
               if (trials.alternate) {
                 recipes.insert(recipes.begin() + (trials.cleanup_first ? 0 : 1), Cover_recipe{trials.alternate_name, {}, false, trials.alternate});
+              }
+              if (trials.late && synth_set(opts, "backsynth.seed", "").empty()) {
+                recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{"cones_late", {}, false, trials.late});
               }
             }
             if (opts.stats) {
@@ -8348,6 +8353,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             std::string name;
             float wns, tns;
             double area;
+            double buffer_area = 0;
+            double logic_area() const { return area - buffer_area; }
           };
           std::vector<Cover> tried{
               {"base", 0, 0, 0}
@@ -8357,7 +8364,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           if (search) {
             const auto& score = search->initial();
-            tried.front() = {"base", score.worst, score.total, score.area};
+            tried.front() = {"base", score.worst, score.total, score.area, score.buffer_area};
           }
           constexpr size_t kNone = std::numeric_limits<size_t>::max();
           size_t best = 0, kept = kNone, deferred = kNone;
@@ -8382,6 +8389,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             return area_covers || recipe.ware ? Wires::nominal : recipe.cones ? Wires::local : Wires::scaled;
           };
           std::unique_ptr<Candidate> leading, pending_repair, native;
+          // Tree removal can reverse the area ranking. Keep at most one
+          // passing alternative with less logic to judge after realization.
+          std::unique_ptr<Candidate> lean;
+          size_t lean_recipe = kNone;
+          double lean_area = std::numeric_limits<double>::infinity();
+          const bool recheck = area_covers && virtual_data && !compare_ware && !has_memory && !has_operators && !explicit_ware
+                               && std::isfinite(backward_limits().delay_exponent) && synth_set(opts, "backsynth.seed", "").empty();
           std::optional<livehd::bsyn::Score> native_score;
           size_t native_best = 0, native_kept = kNone;
           const bool compare_pass = timed_ware && retain_cover && replay_mode != "only";
@@ -8599,7 +8613,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (search ? !priced : !stats) {
               continue;
             }
-            tried.push_back(priced ? Cover{recipes[i].name, priced->wns, priced->tns, priced->area}
+            tried.push_back(priced ? Cover{recipes[i].name, priced->wns, priced->tns, priced->area, priced->buffer_area}
                                    : Cover{recipes[i].name, stats->wns_after_ps, stats->tns_after_ps, stats->area_after});
             if (priced && priced->deferred) {
               deferred = i;
@@ -8642,6 +8656,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
             }
             const bool same_search = (recipes[i].ware && (more_ware || (kept != kNone && recipes[kept].ware))) || recipes[i].round != 0;
+            if (recheck && priced && (better || priced->outranked)) {
+              const auto& other = better ? incumbent : trial;
+              auto& pending_cover = better ? leading : candidate;
+              if (pending_cover && pending_cover->seeds && other.wns >= 0 && other.buffer_area > 0 && other.logic_area() < lean_area) {
+                lean_area = other.logic_area();
+                lean_recipe = better ? kept : i;
+                lean = std::move(pending_cover);
+              }
+            }
             if (own_cache && !same_search) {  // retain any cover that can still win
               if (better && kept != kNone) {
                 fs::remove_all(cache_of(recipes[kept]), cover_ec);
@@ -8698,6 +8721,21 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 recipes[kept].name = first.name;
               }
             }
+          }
+          if (lean && lean_area + 1e-6 < tried[best].logic_area() && (kept == kNone || kept != deferred) && search->can_try(Wires::nominal, 2)) {
+            // Reuse the final two-design comparison, including its call budget.
+            // Keep both recipes eligible on a warm run.
+            compare_area_cover = true;
+            generated = std::move(lean);
+            const auto& recipe = recipes[lean_recipe];
+            losers.erase(recipe.name);
+            generated_cover = std::format("synth.covers.tried={}.kept={}", tried.size(), recipe.name);
+            for (const auto& [key, value] : recipe.labels) {
+              direct_labels[key] = value;
+            }
+            direct_labels["out"] = generated->path + "/net";
+            direct_labels["qor"] = generated->path + "/qor.json";
+            direct_labels["cache_dir"] = cache_of(recipe);
           }
           if (kept != kNone && kept == deferred) {
             memo.forget();  // the repair needs the covers that lost
@@ -9152,7 +9190,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // If realization alone lost timing, finish the critical window. Stopping mid-bus can leave
           // one of many tied loads on the slow branch and hide the gain from the other edits.
           if (built.estimated_wns_ps < 0) {
-            sizing.admit = [&] { return seen++ < 256; };
+            constexpr unsigned visits = 256;
+            sizing.admit = [&] { return seen++ < visits; };
+            if (sizing.area_sweeps) {
+              sizing.delay_budget = visits * 3 / 4;
+            }
           }
           const auto sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, actual, *cells, sizing);
           // The final structural pass must not recreate an isolator that the
@@ -9216,7 +9258,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       };
       auto final_step = finalize(library, policy);
       if (generated) {
-        Phase_timer compare_phase(res, "pass.tmap.ware_compare");
+        Phase_timer compare_phase(res, compare_area_cover ? "pass.tmap.cover_compare" : "pass.tmap.ware_compare");
         auto& trial = livehd::Hhds_graph_library::instance(direct_labels.at("out"));
         auto trial_policy = policy;
         trial_policy.direct_data = generated_direct;
@@ -9237,7 +9279,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const bool smaller = challenger.area < base.area - 1e-6;
         const bool faster = challenger.wns > base.wns + 1e-3;
         const bool automatic = base.wns >= 0 ? challenger.wns >= 0 && smaller : faster && challenger.tns >= base.tns;
-        const bool keep = safe && (ware_mode == "smallest" ? smaller : ware_mode == "fastest" ? faster : automatic);
+        const bool keep = safe
+                          && (compare_area_cover ? smaller && challenger.wns >= 0 && livehd::timing::fast::prefer_depth(base, challenger, 0, 0, 0, reason)
+                              : ware_mode == "smallest" ? smaller
+                              : ware_mode == "fastest"  ? faster
+                                                        : automatic);
         if (keep) {
           for (const auto gid : library.all_gids()) {
             library.delete_graphio(library.find_io(gid));
@@ -9265,9 +9311,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           policy = trial_policy;
           final_step = std::move(trial_step);
         }
-        auto decision
-            = std::format("synth.ware.{} kept={} BSYN area={:.4f} WNS={:.3f} generated area={:.4f} WNS={:.3f} total_calls={} total_work={}", ware_mode,
-                          keep ? "generated" : "bsyn", base.area, base.wns, challenger.area, challenger.wns, comparison_calls, comparison_work);
+        auto decision = std::format("{} kept={} BSYN area={:.4f} WNS={:.3f} {} area={:.4f} WNS={:.3f} total_calls={} total_work={}",
+                                    compare_area_cover ? "synth.covers.realized" : "synth.ware." + ware_mode,
+                                    keep ? (compare_area_cover ? "alternate" : "generated") : "bsyn", base.area, base.wns,
+                                    compare_area_cover ? "alternate" : "generated", challenger.area, challenger.wns, comparison_calls, comparison_work);
         res.recipe_steps.push_back(decision);
         if (opts.stats) {
           std::print("synth[stats]: {}\n", decision);

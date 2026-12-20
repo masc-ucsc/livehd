@@ -384,6 +384,17 @@ strengths. If the ordinary window is empty, it ranks drivers relative to
 the worst passing slack, subject to `synth.timing.max_cell_percent`. A
 change can improve one of several tied outputs if it reduces the total
 delay excess in that window while preserving worst slack.
+
+For a shared driver with up to 32 sinks, the speed sweep can downsize
+sibling data buffers and inverters together. It tries roughly half the
+input capacitance, then the smallest available capacitance, keeping
+each branch's polarity. The timer measures the reduced driver load and
+the slower branches in one trial. A group must fit the remaining cell
+budget and improve worst or total negative slack without degrading the
+other. Clock and reset trees are excluded. After a successful group edit
+the delay sweep stops at 192 visits if area recovery is enabled, leaving
+up to 64 of the 256 visits for area.
+
 For a failing virtual plan, the balanced speed run can use the remaining
 post-realization budget for one area sweep. With one exact setup relation,
 the cutoff is the worst path delay times
@@ -510,6 +521,13 @@ well as try the reverse. Each area challenger must meet setup
 with nominal wires and pass the existing hold and coverage checks.
 The comparison includes estimated virtual tree area.
 
+When ordinary logic covers meet setup, one alternative with less logic
+area can survive a loss on estimated tree area. If the timer budget allows,
+BSYN finishes sizing and realizing both covers. The alternative must
+reduce final area and pass the timing and coverage checks. Look for
+`synth.covers.realized` in the recipe. This comparison skips operator,
+memory and explicit ware or seed choices.
+
 Once the area winner is selected, BSYN skips delay windows and keeps
 adaptive replay separate from delay journals. Relaxed nets can take
 minimum trees. Final area sweeps may shrink cells in the critical window
@@ -553,6 +571,16 @@ no product trial, try cleanup on failing paths first, with the original
 operators. The first win ends the local logic search. Register-file generation
 requires a lowered array. Meeting timing still permits the existing area
 recovery search. See the [PicoRV32 and operator measurements](cone_selection.md).
+
+When the ordinary regional trials lose, the automatic balanced search
+can try `cones_late` on regions with measured late inputs. If the default
+90% cutoff found a late receiver, this last retry can include paths down
+to 80% of the worst delay. An explicit timing window stays fixed.
+For each output or next-state root, the trial examines a cut of at most
+eight inputs and 32 internal nodes. It computes both Shannon cofactors
+of a late input in the shared XAG and uses that input as the final select.
+Only a shallower result enters mapping. The search spends at most 65,536
+work units per region and times the assembled candidate before accepting it.
 
 With an incremental workdir, unaffected regions come from the independent
 baseline cache after the usual structural and binding checks. Each trial
