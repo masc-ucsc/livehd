@@ -104,6 +104,8 @@ coverage --test_tag_filters "-manual,-fixme,-benchmark"
 coverage --cache_test_results=no
 
 # Address sanitizer
+# Tell apple_support to select its ASan-compatible compile flags.
+build:asan --features=asan
 build:asan --strip=never
 build:asan --copt -fsanitize=address
 build:asan --copt -DADDRESS_SANITIZER

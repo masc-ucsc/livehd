@@ -91,7 +91,7 @@ bazel_dep(name = "zlib", version = "1.4")
 # Native CPU placement; the repository uses LiveHD's HHDS/HLOP repositories.
 git_repository(
     name = "dreamplace",
-    commit = "f24f6459c7385120d25adb5a04de9fb22211fb04",
+    commit = "20f99132f14ed42ce3f40b94c0c329d34ee3c34a",
     remote = "https://github.com/masc-ucsc/DREAMPlace.git",
 )
 # For local co-development swap the git_repository above for:
@@ -138,7 +138,7 @@ git_repository(
 # hlop (Dlop value type + slop/dlop execution layer)
 git_repository(
     name = "hlop",
-    commit = "a45d07c0f13acdbf5a2cac01e9ebbf762545ec20",
+    commit = "a920e008a7855ca14cce8ddce31848cc47f15588",
     remote = "https://github.com/masc-ucsc/hlop.git",
 )
 # For local co-development swap the git_repository above for:
@@ -192,7 +192,7 @@ http_archive(
 
 git_repository(
     name = "hhds",
-    commit = "bec90d026abed563b6af0d50c2bd771b38a16024",
+    commit = "a6504bb35d6d9631ea4d68bf2116c89191925558",
     remote = "https://github.com/masc-ucsc/hhds.git",
 )
 # For local co-development swap the git_repository above for:
@@ -227,9 +227,9 @@ http_archive(
 http_archive(
     name = "prpparse",
     build_file = "//packages:prpparse.BUILD",
-    integrity = "sha256-6V97CDdWjFsRwZsHge8i3MPPcWzDe17ItQQslK6rpcM=",
-    strip_prefix = "tree-sitter-pyrope-09b9ca0986c9ba1bdcd9947214b1f2fefc203124/prpparse",
-    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/09b9ca0986c9ba1bdcd9947214b1f2fefc203124.zip"],
+    integrity = "sha256-UzzScQJ+kIf+XunSt2zD9eXDFzBu+Fp6C/AfNCxSLkc=",
+    strip_prefix = "tree-sitter-pyrope-55d97597a2d9694005509e3cb8356b45b56826a5/prpparse",
+    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/55d97597a2d9694005509e3cb8356b45b56826a5.zip"],
 )
 
 # Local co-development swap (replace the archive above):
@@ -241,15 +241,15 @@ http_archive(
 
 # tree-sitter runtime — the incremental-parsing C library (libtree-sitter).
 # Only the Pyrope *formatter* (`lhd pyrope fmt`, @tree_sitter_pyrope//:prpfmt)
-# needs it; the LiveHD front-end itself is the tree-sitter-free prpparse. v0.26.9
+# needs it; the LiveHD front-end itself is the tree-sitter-free prpparse. v0.27.3
 # matches the generated grammar's ABI (LANGUAGE_VERSION 15). Built from the
 # single amalgamation TU lib/src/lib.c (see //packages:tree_sitter.BUILD).
 http_archive(
     name = "tree_sitter",
     build_file = "//packages:tree_sitter.BUILD",
-    integrity = "sha256-jhR4BQCTP0PYZmL8qhsM6Z6+nCIPRoC8kp3OCaDgz8Y=",
-    strip_prefix = "tree-sitter-0.26.9",
-    urls = ["https://github.com/tree-sitter/tree-sitter/archive/refs/tags/v0.26.9.tar.gz"],
+    integrity = "sha256-SqDDL1LqMIiibpbK3tbGY/+PEAaaDhEBHxXzIMDg4Nc=",
+    strip_prefix = "tree-sitter-0.27.3",
+    urls = ["https://github.com/tree-sitter/tree-sitter/archive/refs/tags/v0.27.3.tar.gz"],
 )
 
 # tree-sitter-pyrope (full repo) — the generated Pyrope grammar (src/parser.c +
@@ -269,9 +269,9 @@ http_archive(
 http_archive(
     name = "tree_sitter_pyrope",
     build_file = "//packages:prpfmt.BUILD",
-    integrity = "sha256-6V97CDdWjFsRwZsHge8i3MPPcWzDe17ItQQslK6rpcM=",
-    strip_prefix = "tree-sitter-pyrope-09b9ca0986c9ba1bdcd9947214b1f2fefc203124",
-    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/09b9ca0986c9ba1bdcd9947214b1f2fefc203124.zip"],
+    integrity = "sha256-UzzScQJ+kIf+XunSt2zD9eXDFzBu+Fp6C/AfNCxSLkc=",
+    strip_prefix = "tree-sitter-pyrope-55d97597a2d9694005509e3cb8356b45b56826a5",
+    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/55d97597a2d9694005509e3cb8356b45b56826a5.zip"],
 )
 
 # Local co-development swap (replace the archive above):
@@ -284,7 +284,7 @@ http_archive(
 # OpenTimer: the masc-ucsc fork provides its own BUILD.bazel.
 git_repository(
     name = "opentimer",
-    commit = "ef107dc98ebb959759b52dd90f5faf48a1a8b8f4",
+    commit = "1fb9eb4c83c59072b5b93788cd93534a51111d99",
     remote = "https://github.com/masc-ucsc/OpenTimer.git",
 )
 # For local co-development swap the git_repository above for:
