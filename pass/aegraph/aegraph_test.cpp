@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <format>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -318,6 +319,52 @@ TEST(Aegraph, ComplementTestNeedsAllOnesAndNoIncomingCarry) {
     eq.connect_sink(g->get_output_pin("o0"));
     livehd::aegraph::optimize(g, {}, checked());
     EXPECT_EQ(count_op(g, Ntype_op::Sum), lo == 0 && target == 7 ? 0u : 1u);
+  }
+}
+
+TEST(Aegraph, WrappedDifferenceFlagKeepsTheCountAndChecksTheModulus) {
+  for (const auto& [offset, target] : {
+           std::pair{256, 128},
+           {256, 127},
+           {255, 128}
+  }) {
+    SCOPED_TRACE(std::format("offset={} target={}", offset, target));
+    hhds::GraphLibrary lib;
+    auto g = io_graph(lib, "wrapped_flag", 3, 2);
+    const auto x = g->get_input_pin("i0"), y = g->get_input_pin("i1");
+    const auto subtract = [&](const hhds::Pin_class& lhs, const hhds::Pin_class& rhs, int correction) {
+      auto n = gu::create_typed_node(*g, Ntype_op::Sum);
+      lhs.connect_sink(gu::setup_sink_by_name(n, "as"));
+      if (correction) {
+        konst(g, correction).connect_sink(gu::setup_sink_by_name(n, "as"));
+      }
+      rhs.connect_sink(gu::setup_sink_by_name(n, "bs"));
+      auto value = n.create_driver_pin(0);
+      gu::set_sbits(value, 10);
+      return value;
+    };
+    const auto low = [&](const hhds::Pin_class& pin) {
+      auto word = gu::create_get_mask(*g, pin, 0, 8).create_driver_pin(0);
+      gu::set_ubits(word, 8);
+      return word;
+    };
+    auto wrap = gu::create_typed_node(*g, Ntype_op::Mux);
+    auto borrow = binop(g, Ntype_op::EQ, g->get_input_pin("i2"), konst(g, 1));
+    gu::set_ubits(borrow, 1);
+    borrow.connect_sink(wrap.create_sink_pin(0));
+    subtract(x, y, 0).connect_sink(wrap.create_sink_pin(1));
+    subtract(x, y, offset).connect_sink(wrap.create_sink_pin(2));
+    auto difference = wrap.create_driver_pin(0);
+    gu::set_sbits(difference, 10);
+    auto slots = low(subtract(konst(g, target), low(difference), 0));
+    slots.connect_sink(g->get_output_pin("o0"));
+    auto flag = binop(g, Ntype_op::EQ, slots, konst(g, 0));
+    gu::set_ubits(flag, 1);
+    flag.connect_sink(g->get_output_pin("o1"));
+    livehd::aegraph::optimize(g, {}, checked());
+    EXPECT_GE(count_op(g, Ntype_op::Sum), 1u);  // The count still needs arithmetic.
+    EXPECT_EQ(count_op(g, Ntype_op::Mux), offset == 256 ? 0u : 1u);
+    EXPECT_EQ(count_op(g, Ntype_op::Xor), offset == 256 && target == 128 ? 1u : 0u);
   }
 }
 

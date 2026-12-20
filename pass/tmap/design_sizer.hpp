@@ -47,6 +47,13 @@
 
 namespace livehd::tmap {
 
+// Per independent sizing pass. An all-zero budget permits unlimited work.
+// A continuation uses only the fixed balance of its previous pass.
+struct Timing_budget {
+  uint32_t per_pin = 0;
+  uint64_t minimum = 0;
+};
+
 struct Design_size_options {
   uint32_t delay_sweeps = 12, area_sweeps = 2;  // at most
   // The net fanout cap (synth.fanout.max): a critical input may move above a tree buffer or an inverter pair onto the
@@ -64,6 +71,7 @@ struct Design_size_options {
   std::span<const std::pair<hhds::Gid, hhds::Nid>> realized_cells{};  // newly realized tree stages, before normal sweeps
   bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard
   bool size_passing_path = false;  // direct BSYN delay objective after tree realization
+  Timing_budget work{};
   unsigned delay_budget = 0;       // after a joint tree gain, reserve the rest of the admissions for area recovery
 };
 
@@ -74,6 +82,8 @@ struct Design_size_stats {
   size_t sizable = 0;  // definition cells with more than one drive strength
   uint32_t sweeps = 0;
   uint64_t trials = 0;
+  uint64_t timing_work = 0, work_limit = 0;
+  bool work_limited = false;  // stopped at an edit boundary, final checks still run
   size_t reused = 0, boundary = 0, searched = 0;  // definition cells, independent of occurrence count
   // Definition cells that end larger or smaller than they started, and the cell occurrences they stand for.
   uint32_t upsized = 0, downsized = 0;

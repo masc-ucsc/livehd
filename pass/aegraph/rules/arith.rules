@@ -133,6 +133,31 @@
   :example (GT 10 (Sum (as $x) (bs 3)))
   :doc "d > (x - c) is d + c > x.")
 
+;; Adding a wrap correction in just one arm cannot affect the low word
+;; when the correction is a multiple of its modulus. Keep other readers
+;; of the extended result intact.
+(alt masked_wrap_difference 39
+  (Get_mask (Mux s (Sum (as x) (bs y)) (Sum (as x (k c)) (bs y))) 0 (k n))
+  :when (> n 0) (<= n 62) (= (band c (mask_of n)) 0)
+  => (Get_mask (Sum (as x) (bs y)) 0 (k n))
+  :example (Get_mask (Mux (LT $x $y) (Sum (as $x) (bs $y)) (Sum (as $x 64) (bs $y))) 0 6)
+  :doc "A conditional wrap offset divisible by 2^n leaves the low n bits of the difference unchanged.")
+
+(simplify eq_masked_const_minus_zero 35
+  (EQ (Get_mask (Sum (as (k c)) (bs x)) 0 (k n)) 0)
+  :when (> n 0) (<= n 62)
+  => (EQ (Get_mask x 0 (k n)) (k (band c (mask_of n))))
+  :example (EQ (Get_mask (Sum (as 32) (bs $x)) 0 6) 0)
+  :doc "Test the low word against the constant directly when the wrapped difference is compared to zero.")
+
+;; Adding half the modulus flips just the high bit of the low word.
+(simplify eq_masked_diff_half 36
+  (EQ (Get_mask (Sum (as x) (bs y)) 0 (k n)) (k d))
+  :when (> n 0) (<= n 62) (= d (pow2 (- n 1)))
+  => (EQ (Get_mask (Xor x y) 0 (k n)) (k d))
+  :example (EQ (Get_mask (Sum (as $x) (bs $y)) 0 6) 32)
+  :doc "Two n-bit words differ by half the modulus exactly when only their high bits differ.")
+
 (simplify eq_masked_sum_const_add 30
   (EQ (Get_mask (Sum (as x (k c))) 0 (k n)) (k d))
   :when (> n 0) (<= n 62) (>= d 0) (< d (pow2 n))

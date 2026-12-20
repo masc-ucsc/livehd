@@ -295,6 +295,31 @@ TEST(DesignFanout, SharedDefinitionChargesEveryDriverAndReceiverOccurrence) {
   EXPECT_EQ(timing::fast::Synth_timing(*top, in).engine().virtual_buffer_count(), 0u);
 }
 
+TEST(DesignFanout, ResetEntryUsesSlackAcrossAnInverterEvenBelowTheCap) {
+  for (const bool reset : {false, true}) {
+    for (const bool tight : {false, true}) {
+      Design d;
+      d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), tmap::test::timed_cell("BUFx4", 6, 1, {"A"}, {5}, .25, "A"));
+      d.cells = tmap::test::timed_library_of(d.inputs.liberty_text);
+      const auto reader = d.reader("reader", 12);
+      const auto top = d.top(reader, 12, 1);
+      if (reset) {
+        gu::add_signal_roles(top->get_input_pin("a"), attrs::signal_reset);
+      }
+      auto& in = d.inputs;
+      in.sdc_text = std::format("create_clock -name v -period {}\nset_input_delay -clock v 0 [all_inputs]\nset_output_delay -clock v 0 [all_outputs]\n",
+                                tight ? 1 : 1000);
+      in.virtual_input_buffer = "BUFx4";
+      in.virtual_input_strengths = {"BUFx1", "BUFx4"};
+      in.virtual_data_limits = [&](const auto& bound, const auto& binding) { return tmap::virtual_data_limits(bound, binding, d.cells, 24, 16); };
+      const auto built = tmap::bound_design_fanout(d.library, "top", in, d.cells, 24, {.reset_max = 16, .realize = true, .color_edges = true});
+      EXPECT_EQ(built.buffers, 1u);
+      EXPECT_EQ(built.over, 0u);
+      EXPECT_DOUBLE_EQ(built.tree_area, reset && !tight ? 2 : 6);
+    }
+  }
+}
+
 TEST(DesignFanout, WideReceiverPacksOnlyAwayFromTheWorstPath) {
   // Both paths miss the clock. Tighten an independent output to move
   // the wide crossing out of the critical window without changing its load.
@@ -556,6 +581,86 @@ TEST(DesignFanout, MoreRegionsThanTheCapGetATreeWhereTheParentDealsThemOut) {
   const auto again = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4);
   EXPECT_EQ(again.drivers, 0u);
   EXPECT_EQ(again.over, 0u);
+}
+
+TEST(DesignFanout, SharedDriverPacksMuxSelectsAcrossAllOccurrences) {
+  // Every copy drives two 20-bit mux banks, but a different pair of output ports is connected in each copy.
+  Design d;
+  auto& lib = d.inputs.liberty_text;
+  lib.insert(lib.rfind('}'), tmap::test::timed_cell("MUX2", 4, 1, {"A", "B", "S"}, {10, 10, 10}, 2, "(S&B)|(!S&A)"));
+  d.cells = tmap::test::timed_library_of(lib);
+  auto bank = d.library.create_io("bank");
+  bank->add_input("sel", 1);
+  for (int i = 0; i < 20; ++i) {
+    bank->add_output(std::format("y{}", i), i + 2);
+  }
+  auto bg = bank->create_graph();
+  for (int i = 0; i < 20; ++i) {
+    auto mux = d.cell(*bg, "MUX2", std::format("mux{}", i));
+    bg->get_input_pin("sel").connect_sink(mux.create_sink_pin("S"));
+    gu::create_const(*bg, *Dlop::create_integer(0)).connect_sink(mux.create_sink_pin("A"));
+    gu::create_const(*bg, *Dlop::create_integer(1)).connect_sink(mux.create_sink_pin("B"));
+    mux.create_driver_pin("Y").connect_sink(bg->get_output_pin(std::format("y{}", i)));
+  }
+  auto driver = d.library.create_io("driver");
+  driver->add_input("a", 1);
+  for (int p = 0; p < 3; ++p) {
+    driver->add_output(std::format("s{}", p), p + 2);
+  }
+  auto dg = driver->create_graph();
+  auto buf = d.cell(*dg, "BUFx1", "select");
+  dg->get_input_pin("a").connect_sink(buf.create_sink_pin("A"));
+  auto sel = buf.create_driver_pin("Y");
+  for (int p = 0; p < 3; ++p) {
+    sel.connect_sink(dg->get_output_pin(std::format("s{}", p)));
+  }
+  auto io = d.library.create_io("top");
+  io->add_input("a", 1);
+  for (int i = 0; i < 120; ++i) {
+    io->add_output(std::format("y{}", i), i + 2);
+  }
+  auto top = io->create_graph();
+  int out = 0;
+  for (int c = 0; c < 3; ++c) {
+    auto source = gu::create_typed_node(*top, Ntype_op::Sub);
+    source.set_subnode(driver);
+    source.attr(hhds::attrs::name).set(std::format("d{}", c));
+    top->get_input_pin("a").connect_sink(source.create_sink_pin("a"));
+    for (int p = 0; p < 3; ++p) {
+      if (p == c) {
+        continue;
+      }
+      auto reader = gu::create_typed_node(*top, Ntype_op::Sub);
+      reader.set_subnode(bank);
+      reader.attr(hhds::attrs::name).set(std::format("b{}_{}", c, p));
+      source.create_driver_pin(std::format("s{}", p)).connect_sink(reader.create_sink_pin("sel"));
+      for (int i = 0; i < 20; ++i) {
+        reader.create_driver_pin(std::format("y{}", i)).connect_sink(top->get_output_pin(std::format("y{}", out++)));
+      }
+    }
+  }
+  const tmap::Design_fanout_options policy{.timing = false, .color_edges = true};
+  const auto before = tmap::check_design_fanout(*top, d.inputs, d.cells, 32, policy);
+  EXPECT_EQ(before.over, 3u);
+  EXPECT_EQ(before.excess, 24u);
+  const auto built = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 32, policy);
+  EXPECT_EQ(built.over, 0u);
+  std::ostringstream audit;
+  const auto after = tmap::audit_design_fanout(audit, *top, d.inputs, d.cells, 32, policy);
+  EXPECT_TRUE(after.error.empty()) << after.error;
+  EXPECT_EQ(after.unresolved, 0u);
+  rapidjson::Document report;
+  report.Parse(audit.str().c_str());
+  ASSERT_FALSE(report.HasParseError());
+  size_t selects = 0;
+  for (const auto& net : report["nets"].GetArray()) {
+    EXPECT_LE(net["loads"].GetUint(), 32u);
+    for (const auto& sink : net["sinks"].GetArray()) {
+      selects += std::string_view(sink["pin"].GetString()).ends_with(".S");
+    }
+  }
+  EXPECT_EQ(selects, 120u);
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 32, policy).buffers, 0u);
 }
 
 TEST(DesignFanout, ANetRepeatedOnManyPortsGetsATreeInTheDriversRegion) {

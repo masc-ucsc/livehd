@@ -5419,6 +5419,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   const auto mapper_name = synth_set(opts, "mapper", kDefaultSynthMapper);
   const bool bsyn = mapper_name == "bsyn";
+  const auto work_setting = synth_set(opts, "timing.work_per_pin", "auto");
+  livehd::tmap::Timing_budget timing_budget;
+  if (work_setting == "auto") {
+    // Keep modest searches intact even for small graphs with deep cones.
+    if (bsyn) {
+      timing_budget = {.per_pin = 1536, .minimum = 64'000'000};
+    }
+  } else {
+    const auto [end, error] = std::from_chars(work_setting.data(), work_setting.data() + work_setting.size(), timing_budget.per_pin);
+    if (end != work_setting.data() + work_setting.size() || error != std::errc{}) {
+      throw Lhd_error{"usage", "synth.timing.work_per_pin expects auto or a nonnegative integer", ""};
+    }
+  }
   std::string backsynth_report;
   const auto* mapper = synth_mapper(mapper_name);  // validated by check_known_set_passes
   const auto mapper_method = std::string{mapper->method};
@@ -7521,6 +7534,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         try {
           // The fanout cap bounds the nets the sizer's tree moves may grow.
           livehd::tmap::Design_size_options sizing;
+          sizing.work = timing_budget;
           sizing.max_fanout = design_fanout;
           sizing.reset_max = reset_max;
           sizing.history = result.history;
@@ -7535,7 +7549,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           // Area recovery can change the critical path. Re-evaluate the
           // repaired design and try one bounded pass on its new worst cells.
-          if (var.depth_feedback && sized.wns_after_ps < 0) {
+          if (var.depth_feedback && sized.wns_after_ps < 0 && (!sized.work_limit || sized.timing_work < sized.work_limit)) {
+            sizing.work = {.minimum = sized.work_limit ? sized.work_limit - sized.timing_work : 0};
             in.critical_targets->include_violations = true;
             in.critical_targets->record_arcs = true;
             unsigned remaining = 256;
@@ -7555,6 +7570,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             sized.area_after = extra.area_after;
             sized.sweeps += extra.sweeps;
             sized.trials += extra.trials;
+            sized.timing_work += extra.timing_work;
+            sized.work_limited |= extra.work_limited;
             if (!extra.reverted) {
               sized.upsized += extra.upsized;
               sized.downsized += extra.downsized;
@@ -7575,6 +7592,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         res.recipe_steps.emplace_back(
             std::format("synth.tmap.size.up={}.down={}.swap={}{}", sized.upsized, sized.downsized, sized.swapped, sized.reverted ? ".reverted" : ""));
         if (opts.stats) {
+          std::print("synth[stats]: sizing work={} limit={} limited={}\n", sized.timing_work, sized.work_limit, sized.work_limited);
           if (!result.history.empty()) {
             std::print("synth[stats]: sizing scope: {} reused, {} boundary, {} searched definition cells\n", sized.reused, sized.boundary, sized.searched);
           }
@@ -9177,6 +9195,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           auto actual = design_inputs("realized fanout");
           actual.critical_targets = target_policy;
           livehd::tmap::Design_size_options sizing;
+          sizing.work = timing_budget;
           sizing.max_fanout = design_fanout;
           sizing.reset_max = reset_max;
           sizing.cross_boundary = true;
@@ -9201,6 +9220,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // timer just removed. It still enforces all three pin budgets.
           (publish ? direct_data : generated_direct) = sizing.cross_boundary && !sized.reverted;
           if (publish && opts.stats) {
+            std::print("synth[stats]: realized work={} limit={} limited={}\n", sized.timing_work, sized.work_limit, sized.work_limited);
             std::print("synth[stats]: realized sizing: {} trials up={} removed={} flipped={} WNS {:.2f} -> {:.2f} ps TNS {:.2f} -> {:.2f} ps\n", sized.trials,
                        sized.upsized, sized.removed, sized.flipped, sized.wns_before_ps, sized.wns_after_ps, sized.tns_before_ps, sized.tns_after_ps);
           }
@@ -9248,6 +9268,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             auto actual = in;
             actual.critical_targets = target_policy;
             livehd::tmap::Design_size_options sizing;
+            sizing.work = timing_budget;
             sizing.delay_sweeps = 0;
             sizing.area_sweeps = 1;
             sizing.area_priority = true;

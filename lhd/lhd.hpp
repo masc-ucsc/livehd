@@ -1839,6 +1839,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "unplaced estimate of a net with several sinks: grow the region its endpoints occupy with its fanout, up to the area of all "
      "cells. false packs the endpoints together, several times short of placement on wide nets. Applies to cell footprint lengths, not to "
      "a Liberty fanout curve"},
+    {"timing.work_per_pin", "auto", Synth_set_option::Kind::file,
+     "incremental timing work per bound pin per whole-design sizing pass, auto for BSYN, 0 for unlimited. Final checks always run"},
     {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},
     {"timing.window_percent", kDefaultTimingWindowPercent, Synth_set_option::Kind::file,
      "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},

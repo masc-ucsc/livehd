@@ -1252,6 +1252,102 @@ TEST(FastEngineEdits, ResizeAgreesWithAFullEvaluationAndRollsBackExactly) {
   }
 }
 
+namespace {
+uint32_t inverter_chain(Bench& b, const char* first_type = "INV", const char* second_type = "INV") {
+  const auto clk = b.netlist->add_input_port("clk");
+  const auto start = b.cell("FF"), first = b.cell(first_type), second = b.cell(second_type), end = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(start, "CLK"));
+  b.netlist->connect(b.port_pin(clk), b.pin(end, "CLK"));
+  b.link(start, "Q", first, "A");
+  b.link(first, "Y", second, "A");
+  b.link(second, "Y", end, "D");
+  b.netlist->finalize();
+  return b.pin(first, "Y");
+}
+}  // namespace
+
+TEST(FastEngineEdits, ArrivalOnlyWakeupPreservesSlewAndHonorsSimultaneousResize) {
+  for (bool both : {false, true}) {
+    Bench a, b;
+    const auto driver = inverter_chain(a);
+    inverter_chain(b, "INV2", both ? "INV2" : "INV");
+    fast::Engine trial(*a.netlist, single_clock(400)), fresh(*b.netlist, single_clock(400));
+    trial.evaluate();
+    fresh.evaluate();
+    const auto before = trial.arrival(driver, 0, 0);
+    const auto slew = trial.slew(driver, 0, 0);
+    const auto mark = trial.mark();
+    {
+      fast::Engine::Edit_group batch(trial);
+      trial.resize_cell(a.netlist->cell_of(driver), a.types.find("INV2"));
+      if (both) {
+        const auto sink = a.netlist->sinks_of(a.netlist->net_of(driver)).front();
+        trial.resize_cell(a.netlist->cell_of(sink), a.types.find("INV2"));
+      }
+    }
+    trial.settle();
+    if (!both) {
+      ASSERT_NE(trial.arrival(driver, 0, 0), before);
+      ASSERT_EQ(trial.slew(driver, 0, 0), slew);
+    }
+    expect_same_state(trial, fresh, a.netlist->pins(), "arrival-only wakeup");
+    trial.rollback(mark);
+    EXPECT_EQ(trial.arrival(driver, 0, 0), before);
+    EXPECT_EQ(trial.slew(driver, 0, 0), slew);
+  }
+}
+
+TEST(FastEngineEdits, ElectricalProbeStopsAtDriverAndResumesOrRollsBack) {
+  Bench a, other;
+  const auto driver = inverter_chain(a);
+  ASSERT_EQ(driver, inverter_chain(other));
+  fast::Engine eager(*a.netlist, single_clock(400)), lazy(*other.netlist, single_clock(400));
+  eager.evaluate();
+  lazy.evaluate();
+  lazy.defer_required(true);
+  const auto net = a.netlist->net_of(driver);
+  ASSERT_NE(net, fast::no_index);
+  const auto sink = a.netlist->sinks_of(net).front();
+  const auto prior = lazy.arrival(sink, 0, 0);
+  ASSERT_TRUE(std::isfinite(prior));
+  for (bool resume : {false, true}) {
+    const auto m = eager.mark(), n = lazy.mark();
+    const auto edit = [&](fast::Engine& engine) {
+      engine.set_net_wire(net, std::array{20.f, 40.f}, std::array{sink}, std::array{40.f, 80.f}, std::array{6.f, 12.f});
+    };
+    edit(eager);
+    {
+      fast::Engine::Edit_group batch(lazy);
+      edit(lazy);
+    }
+    eager.settle();
+    const auto expected = eager.pin_electrical(driver);
+    ASSERT_GT(expected.count, 0);
+    ASSERT_NE(eager.arrival(sink, 0, 0), prior);
+    const auto before_probe = lazy.edit_work();
+    for (int i = 0; i < 2; ++i) {
+      const auto actual = lazy.trial_electrical(driver);
+      EXPECT_EQ(actual.count, expected.count);
+      EXPECT_EQ(actual.excess, expected.excess);
+      EXPECT_EQ(lazy.arrival(sink, 0, 0), prior);
+    }
+    if (resume) {
+      EXPECT_EQ(lazy.trial_electrical(sink).excess, eager.pin_electrical(sink).excess);
+      EXPECT_EQ(lazy.wns(), eager.wns());
+      EXPECT_EQ(lazy.tns(), eager.tns());
+      lazy.settle();
+      expect_same_state(lazy, eager, a.netlist->pins(), "resumed");
+    }
+    const auto cost = lazy.edit_work();
+    EXPECT_GT(cost, before_probe);
+    lazy.rollback(n);
+    EXPECT_GE(lazy.edit_work(), cost);
+    eager.rollback(m);
+    lazy.settle();
+    expect_same_state(lazy, eager, a.netlist->pins(), "rolled back");
+  }
+}
+
 // With deferred required times every slack query answers the same, a refused edit leaves nothing behind, and the next
 // mark holds the complete state.
 TEST(FastEngineEdits, DeferredRequiredTimesAgreeWithEagerOnes) {
@@ -1539,6 +1635,36 @@ TEST(FastEngine, VirtualTreeKeepsTheLateSinkOnTheRoot) {
   const auto meets = evaluate(same, e, relaxed, true);
   EXPECT_EQ(meets->virtual_kept_sinks(), 0u);
   EXPECT_FLOAT_EQ(meets->report().wns_ps, spare);
+}
+
+TEST(FastEngine, ResetTreeSpendsOnlyAvailableSlackOnArea) {
+  using fast::test::linear;
+  const auto evaluate = [&](bool reset, bool cut, float period, std::string_view limits = "") {
+    const std::string cells = "cell(SMALL) { area : 1; pin(A) { direction : input; capacitance : 2; } pin(Y) { direction : output; function : \"A\"; "
+                              + std::string(limits) + " timing() { related_pin : A; timing_sense : positive_unate; " + linear("cell_rise", 95, 1, 1)
+                              + linear("cell_fall", 95, 1, 1) + linear("rise_transition", 5, .2, 1) + linear("fall_transition", 6, .2, 1) + " } } }\n";
+    Bench b({1.0}, cells);
+    const auto d = build_fanout(b, "INV");
+    auto constraints = single_clock(period);
+    if (cut) {
+      constraints.cut_pins.push_back(b.pin(d.driver, "Y"));
+    }
+    fast::Engine engine(*b.netlist, constraints);
+    auto wire = fanout_wire(b, d, {b.types.find("SMALL")});
+    wire.virtual_fanout.resize(b.types.types());
+    wire.net_virtual[d.net].reset = reset;
+    engine.set_wire(std::move(wire));
+    engine.evaluate();
+    EXPECT_TRUE(engine.timed_as_tree(d.net));
+    return engine.planned_tree(d.net).buffer == b.types.find("SMALL");
+  };
+  EXPECT_FALSE(evaluate(true, false, 1));
+  EXPECT_TRUE(evaluate(true, false, 2000));
+  EXPECT_FALSE(evaluate(false, false, 2000));
+  EXPECT_TRUE(evaluate(false, true, 1));
+  EXPECT_TRUE(evaluate(true, true, 1));
+  EXPECT_FALSE(evaluate(true, true, 1, "max_capacitance : 1;"));
+  EXPECT_FALSE(evaluate(true, true, 1, "max_transition : 2;"));
 }
 
 // With the strengths the realization chooses from, a tree is timed with the fastest one, and behind one stage at

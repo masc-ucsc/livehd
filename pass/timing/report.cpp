@@ -1323,8 +1323,12 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
         wire.virtual_inverters = data.inverters;
         wire.virtual_deadline = s.virtual_deadline;
       }
-      wire.net_virtual[net] = {s.virtual_input_type, limit, true, net < data.boundary.size() ? data.boundary[net] : 0u,
-                               net < data.pair_entry.size() ? data.pair_entry[net] : Wire_model::Virtual_tree::Entry::plain};
+      wire.net_virtual[net] = {s.virtual_input_type,
+                               limit,
+                               true,
+                               net < data.boundary.size() ? data.boundary[net] : 0u,
+                               net < data.pair_entry.size() ? data.pair_entry[net] : Wire_model::Virtual_tree::Entry::plain,
+                               net < data.reset.size() && data.reset[net]};
     }
   }
   if (adjust) {

@@ -2193,6 +2193,12 @@ Engine::Virtual_plan Engine::plan_virtual_tree(uint32_t net, bool replan, float 
     if (spare_ps > 0 && fewest.arc && fewest.cells < pick.cells && fewest.delay - pick.delay <= spare_ps) {
       pick = fewest;
     }
+    // A cut source has no setup objective. On timed reset branches spend
+    // only measured spare slack, relative to the original fastest tree.
+    // The legal candidates already respect load, transition and fanout.
+    if (synth && smallest.arc && (cut_[driver] || (vt.reset && spare_ps > 0 && smallest.delay - fastest.delay <= spare_ps))) {
+      pick = smallest;
+    }
     if (pick.arc) {
       barc = pick.arc;
       btype = pick.type;
@@ -2307,7 +2313,8 @@ bool Engine::order_virtual_trees() {
     }
     bool changed = false;
     for (uint32_t net = 0; net < wire_.net_virtual.size() && net < netlist_.nets(); ++net) {
-      if (!virtual_net(net) || netlist_.sinks_of(net).size() <= wire_.net_virtual[net].fanout) {
+      const auto& vt = wire_.net_virtual[net];
+      if (!virtual_net(net) || (!vt.reset && netlist_.sinks_of(net).size() <= vt.fanout)) {
         continue;
       }
       float margin = inf;
@@ -2796,7 +2803,7 @@ void Engine::forward_late() {
 // sources, which must be current. A pin the engine does not time keeps its
 // seed.
 // Returns whether a stored arc delay changed.
-bool Engine::recompute_arrival(uint32_t p) {
+bool Engine::recompute_arrival(uint32_t p, bool reuse_arcs) {
   bool delay_changed = false;
   const size_t C = corners_, S = slots_;
   if (!virt_delay_.empty() &&
@@ -2901,7 +2908,7 @@ bool Engine::recompute_arrival(uint32_t p) {
   absl::InlinedVector<Result, 8> results(2 * S);
   for (size_t s = 0; s < S; ++s) {
     const size_t k = s % C;
-    const auto load = transition_loads(net, k, false);
+    const auto load = reuse_arcs ? std::array<float, 2>{} : transition_loads(net, k, false);
     for (const auto &arc : arcs) {
       if (!arc_enabled(cell, arc)) {
         continue;
@@ -2939,6 +2946,22 @@ bool Engine::recompute_arrival(uint32_t p) {
         if (delay_table == no_index) {
           continue;
         }
+        // If only arrival/depth moved, both lookup arguments and the set
+        // of live transitions are unchanged. Still reduce every arc: the
+        // winning input, its depth and the predecessor can all change.
+        const auto advance = [&](float delay) {
+          const float at = arrival_[from] + delay - phase.opening_ps;
+          if (at > result.arrival) {
+            result.arrival = at;
+            result.depth = static_cast<uint16_t>(std::min<uint32_t>(depth_[from] + 1, 65535));
+            const auto source = arc.latch_data ? (s / C + 1) * 2 + in : in;
+            result.predecessor = {from_pin, static_cast<uint8_t>(source)};
+          }
+        };
+        if (reuse_arcs) {
+          advance(arc_delay_[offset + m]);
+          continue;
+        }
         const Query query{slew_[from], load[out], 0.f, 0.f};
         const auto slew_table = types_.table(arc, k, 1, out);
         Arc_sample* sample = nullptr;
@@ -2962,13 +2985,7 @@ bool Engine::recompute_arrival(uint32_t p) {
         }
         delay_changed = delay_changed || arc_delay_[offset + m] != delay;
         store(arc_delay_, offset + m, delay);
-        const float at = arrival_[from] + delay - phase.opening_ps;
-        if (at > result.arrival) {
-          result.arrival = at;
-          result.depth = static_cast<uint16_t>(std::min<uint32_t>(depth_[from] + 1, 65535));
-          const auto source = arc.latch_data ? (s / C + 1) * 2 + in : in;
-          result.predecessor = {from_pin, static_cast<uint8_t>(source)};
-        }
+        advance(delay);
         result.slew = std::max(result.slew, out_slew);
       }
     }
@@ -2978,7 +2995,9 @@ bool Engine::recompute_arrival(uint32_t p) {
       const auto& result = results[2 * s + t];
       const auto to = index(p, s, t);
       store(arrival_, to, result.arrival);
-      store(slew_, to, result.slew);
+      if (!reuse_arcs) {
+        store(slew_, to, result.slew);
+      }
       store(depth_, to, result.depth);
       if (s % C == options_.path_corner) {
         store_predecessor(path_index(p, s / C, t), result.predecessor);
@@ -4188,6 +4207,19 @@ double Engine::fanout_excess(uint32_t p) const {
 
 Electrical_pin Engine::pin_electrical(uint32_t p) {
   settle_slack();
+  return electrical_at(p);
+}
+
+Electrical_pin Engine::trial_electrical(uint32_t p) {
+  ++edit_work_;
+  if (journal_on_ && (cases_dirty_ || !dirty_clocks_.empty() || !fwd_group_.empty()
+                      || (!fwd_heap_.empty() && fwd_heap_.front().first <= key_[p]))) {
+    propagate(false, key_[p]);
+  }
+  return electrical_at(p);
+}
+
+Electrical_pin Engine::electrical_at(uint32_t p) const {
   double slew_excess, cap_excess;
   electrical_excess(p, slew_excess, cap_excess);
   const double fanout = fanout_excess(p);
@@ -4511,9 +4543,20 @@ void Engine::begin_edits() {
   journal_on_ = true;
 }
 
-void Engine::push_forward(uint32_t pin) {
-  if (!(queued_[pin] & 1u)) {
-    queued_[pin] |= 1u;
+namespace {
+constexpr uint8_t queued_forward = 1;
+constexpr uint8_t queued_backward = 2;
+constexpr uint8_t refresh_arcs = 4;
+}  // namespace
+
+void Engine::push_forward(uint32_t pin, bool reuse_arcs) {
+  // A direct edit or any changed input slew wins over a previous wakeup
+  // for arrival alone. Bit 2 is consumed with the forward queue entry.
+  if (!reuse_arcs) {
+    queued_[pin] |= refresh_arcs;
+  }
+  if (!(queued_[pin] & queued_forward)) {
+    queued_[pin] |= queued_forward;
     if (grouped_) { // its key can still change
       fwd_group_.push_back(pin);
       return;
@@ -4524,8 +4567,8 @@ void Engine::push_forward(uint32_t pin) {
 }
 
 void Engine::push_backward(uint32_t pin) {
-  if (!(queued_[pin] & 2u)) {
-    queued_[pin] |= 2u;
+  if (!(queued_[pin] & queued_backward)) {
+    queued_[pin] |= queued_backward;
     if (grouped_ || defer_required_) {
       bwd_group_.push_back(pin);
       return;
@@ -4580,6 +4623,7 @@ void Engine::total_slack() {
     double sum = 0;
     float worst = inf;
     const size_t end = std::min(endpoint_slack_.size(), (block + 1) * slack_block);
+    edit_work_ += end - block * slack_block;
     for (size_t e = block * slack_block; e < end; ++e) {
       const float s = endpoint_slack_[e];
       worst = std::min(worst, s);
@@ -4612,7 +4656,7 @@ void Engine::settle() { propagate(true); }
 void Engine::settle_slack() { propagate(!defer_required_); }
 
 // Without `backward` the pins whose requirement can change stay queued.
-void Engine::propagate(bool backward) {
+void Engine::propagate(bool backward, uint64_t through) {
   if (!fwd_group_.empty()) {
     for (const auto pin : fwd_group_) {
       fwd_heap_.emplace_back(key_[pin], pin);
@@ -4648,10 +4692,17 @@ void Engine::propagate(bool backward) {
   auto &before = before_;
   // Forward: lowest position first; a pin that changes wakes what it feeds.
   while (!fwd_heap_.empty()) {
+    // Wakeups are strictly forward. Once the minimum key passes the
+    // requested pin, neither its arrival nor its slew can change again.
+    if (fwd_heap_.front().first > through) {
+      return;
+    }
     std::pop_heap(fwd_heap_.begin(), fwd_heap_.end(), std::greater<>());
     const auto [position, p] = fwd_heap_.back();
     fwd_heap_.pop_back();
-    queued_[p] &= static_cast<uint8_t>(~1u);
+    ++edit_work_;
+    const bool reuse_arcs = !(queued_[p] & refresh_arcs);
+    queued_[p] &= queued_backward;
     size_t n = 0;
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
@@ -4660,14 +4711,16 @@ void Engine::propagate(bool backward) {
         before[n++] = depth_[index(p, k, t)];
       }
     }
-    const bool delay_changed = recompute_arrival(p);
+    const bool delay_changed = recompute_arrival(p, reuse_arcs);
     n = 0;
     bool changed = false;
+    bool stable_slew = clock_sources_.empty();
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
-        changed = changed || before[n] != arrival_[index(p, k, t)] ||
-                  before[n + 1] != slew_[index(p, k, t)] ||
-                  before[n + 2] != depth_[index(p, k, t)];
+        const auto at = index(p, k, t);
+        const bool same_slew = before[n + 1] == slew_[at];
+        stable_slew = stable_slew && same_slew && ((before[n] == -inf) == (arrival_[at] == -inf));
+        changed = changed || before[n] != arrival_[at] || !same_slew || before[n + 2] != depth_[at];
         n += 3;
       }
     }
@@ -4697,9 +4750,10 @@ void Engine::propagate(bool backward) {
       }
       touch_endpoint(p);
     }
-    const auto wake = [&](uint32_t pin) {
+    const auto wake = [&](uint32_t pin, bool reuse = false) {
+      ++edit_work_;
       if (key_[pin] > position) {
-        push_forward(pin);
+        push_forward(pin, reuse);
       }
     };
     if (const auto net = netlist_.net_of(p);
@@ -4711,7 +4765,7 @@ void Engine::propagate(bool backward) {
       const auto type = netlist_.type_of(cell);
       for (const auto &arc : types_.arcs(type)) {
         if (arc.from == local && timed_arc(arc)) {
-          wake(netlist_.pin(cell, arc.to));
+          wake(netlist_.pin(cell, arc.to), stable_slew && arc.kind == Arc_kind::combinational && !types_.type(type).latch);
         }
       }
     }
@@ -4736,7 +4790,8 @@ void Engine::propagate(bool backward) {
     std::pop_heap(bwd_heap_.begin(), bwd_heap_.end());
     const auto [position, p] = bwd_heap_.back();
     bwd_heap_.pop_back();
-    queued_[p] &= static_cast<uint8_t>(~2u);
+    ++edit_work_;
+    queued_[p] &= static_cast<uint8_t>(~queued_backward);
     size_t n = 0;
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
@@ -4755,8 +4810,9 @@ void Engine::propagate(bool backward) {
       continue;
     }
     const auto wake = [&](uint32_t pin) {
-      if (key_[pin] < position && !(queued_[pin] & 2u)) {
-        queued_[pin] |= 2u;
+      ++edit_work_;
+      if (key_[pin] < position && !(queued_[pin] & queued_backward)) {
+        queued_[pin] |= queued_backward;
         queue(pin);
         std::push_heap(bwd_heap_.begin(), bwd_heap_.end());
       }
@@ -4800,6 +4856,7 @@ bool Engine::preserves_setup(size_t start, double guard, float failing_floor_ps)
     return false;
   }
   for (size_t i = start; i < journal_.size(); ++i) {
+    ++edit_work_;
     const auto &u = journal_[i];
     if (u.kind != Undo_kind::endpoint_slack) {
       continue;
@@ -5074,6 +5131,7 @@ void Engine::set_net_wire(uint32_t net, std::span<const float> cap_ff,
 float Engine::wns() {
   settle_slack();
   total_slack();
+  edit_work_ += slack_min_.size();
   float worst = inf;
   for (const auto s : slack_min_) {
     worst = std::min(worst, s);
@@ -5084,6 +5142,7 @@ float Engine::wns() {
 float Engine::tns() {
   settle_slack();
   total_slack();
+  edit_work_ += slack_sum_.size();
   // Double accumulation keeps the float result independent of endpoint
   // order: two bindings of the same netlist must report the same TNS.
   double sum = 0;
@@ -5095,6 +5154,7 @@ float Engine::tns() {
 
 float Engine::tns_below(float limit_ps) {
   settle_slack();
+  edit_work_ += endpoint_slack_.size();
   double sum = 0;
   for (const auto s : endpoint_slack_) {
     if (s < limit_ps) {
@@ -5127,7 +5187,7 @@ uint32_t Engine::add_cell(uint32_t type) {
         "Engine::add_cell: only combinational cells can be added");
   }
   const size_t cells = netlist_.cells(), pins = netlist_.pins();
-  cases_dirty_ = !t.constant_outputs.empty();
+  cases_dirty_ = cases_dirty_ || !t.constant_outputs.empty();
   journal_.push_back({Undo_kind::netlist_edit,
                       static_cast<uint8_t>(cases_dirty_), 0,
                       netlist_.edit_mark()});
@@ -5442,7 +5502,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks,
   }
   const size_t nets_before = netlist_.nets();
   std::vector<uint32_t> removed;
-  cases_dirty_ = fixed(driver) || std::ranges::any_of(sinks, [&](uint32_t p) {
+  cases_dirty_ = cases_dirty_ || fixed(driver) || std::ranges::any_of(sinks, [&](uint32_t p) {
                    return fixed(p);
                  });
   journal_.push_back({Undo_kind::netlist_edit,

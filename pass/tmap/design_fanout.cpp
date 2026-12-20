@@ -205,11 +205,44 @@ struct Driver_tree {
   hhds::Pin_class root;
   std::vector<Use> uses;
   uint32_t cap = 0;
-  uint64_t total = 0;
+  uint64_t plan_loads = 0;  // load of the occurrence that selected the cell, before merging per-use weights
   uint64_t budget = 0; // the most loads the root may keep: the cap, less what
                        // the levels above it keep beside it
   uint32_t cell = kNone; // the planned tree buffer
   bool packed = false;
+
+  // All instances get the same branches. Even equal totals can put the heavy loads on different ports.
+  // Charge each definition sink (and each copy of a split wire) its largest load in any occurrence.
+  void merge(const Driver_tree& other) {
+    budget = std::min(budget, other.budget);
+    if (other.cap < cap || (other.cap == cap && other.plan_loads > plan_loads)) {
+      cap = other.cap;
+      plan_loads = other.plan_loads;
+      cell = other.cell;
+      packed = other.packed;
+    }
+    const auto id = [](const Use& use) { return std::pair{key_of(use.sink), use.copy}; };
+    // The normal walk visits definition edges in the same order. Split wiring can add uses in a later walk.
+    std::map<std::pair<Key, uint32_t>, size_t> index;
+    for (size_t i = 0; i < other.uses.size(); ++i) {
+      const auto& use = other.uses[i];
+      size_t pos = i;
+      if (i >= uses.size() || id(uses[i]) != id(use)) {
+        if (index.empty()) {
+          for (size_t j = 0; j < uses.size(); ++j) {
+            index.emplace(id(uses[j]), j);
+          }
+        }
+        const auto [at, fresh] = index.try_emplace(id(use), uses.size());
+        if (fresh) {
+          uses.push_back(use);
+          continue;
+        }
+        pos = at->second;
+      }
+      uses[pos].weight = std::max(uses[pos].weight, use.weight);
+    }
+  }
 };
 
 // The tree buffer (or, `inverting`, the tree inverter): the smallest one that
@@ -498,13 +531,15 @@ fast::Report_inputs::Data_limits virtual_data_limits(const fast::Bound_graph& bo
   absl::flat_hash_set<Terminal> shields, entries;
   const auto terminal = [&](uint32_t pin) -> Terminal { return {node_key(bound.cell_node[nl.cell_of(pin)]), nl.local_of(pin)}; };
   const auto roles = fanout_roles(bound, binding, cells, gates);
+  result.reset.resize(nl.nets());
   for (uint32_t net = 0; net < nl.nets(); ++net) {
     auto& cap = result.caps[net];
     if (roles[net] & attrs::signal_clock) {
       cap = 0;
       continue;
     }
-    if (reset_max && (roles[net] & attrs::signal_reset)) {
+    result.reset[net] = roles[net] & attrs::signal_reset;
+    if (reset_max && result.reset[net]) {
       cap = reset_max;
     }
     const auto driver = nl.driver_of(net);
@@ -1325,7 +1360,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
         total += kept;
       }
-      tree.total = total;
+      tree.plan_loads = total;
       // The urgency of a pin is that of the loads it reaches, through ports.
       for (const auto &use : tree.uses) {
         if (const auto at = slack_of.find(key_of(use.sink)); at != slack_of.end()) {
@@ -1357,16 +1392,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             kept); // the level above counts the root for `kept` loads
       }
       const auto key = key_of(pin);
-      auto [at, fresh] = drivers.try_emplace(key, tree);
+      auto [at, fresh] = drivers.try_emplace(key, std::move(tree));
       if (!fresh) {
-        // Another occurrence of the module, or another net through this pin:
-        // the one with the most loads decides, within the least budget that a
-        // level above counted on.
-        const auto least = std::min(at->second.budget, tree.budget);
-        if (at->second.cap > tree.cap || (at->second.cap == tree.cap && at->second.total < tree.total)) {
-          at->second = std::move(tree);
-        }
-        at->second.budget = least;
+        at->second.merge(tree);
       }
       return std::min<uint64_t>(kept, at->second.uses.size());
     };
@@ -1959,7 +1987,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       continue; // a buffer in front of one load isolates nothing
     }
     if (const auto tree = drivers.find(key);
-        !entry.flat && tree != drivers.end() && tree->second.total > tree->second.budget) {
+        !entry.flat && tree != drivers.end() && tree->second.plan_loads > tree->second.budget) {
       continue; // the driver tree of its root deals out every use of it, these
                 // loads among them
     }
@@ -2043,7 +2071,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   };
   std::vector<Pack> packs;
   for (auto &[key, tree] : drivers) {
-    if (tree.total <= tree.budget) {
+    if (tree.plan_loads <= tree.budget) {
       continue;
     }
     max_fanout = tree.cap;
@@ -2053,7 +2081,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     }
     // A port carrying multiple loads consumes a weighted budget. Keep the
     // hierarchical packer for those uses and for roots sharing an upstream cap.
-    if (tree.packed && tree.budget == max_fanout && tree.total == tree.uses.size()) {
+    if (tree.packed && tree.budget == max_fanout && std::ranges::all_of(tree.uses, [](const Use& use) { return use.weight == 1; })) {
       std::stable_sort(tree.uses.begin(), tree.uses.end(), [&](const Use& a, const Use& b) { return slack(a.sink) < slack(b.sink); });
       pack_tree(tree.root, tree.cell, tree.uses.size(), [&](size_t i) { return tree.uses[i].sink; });
       continue;

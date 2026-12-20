@@ -182,6 +182,7 @@ struct Wire_model {
     uint32_t boundary = 0;  // mandatory isolation cells, including shared module entries downstream of a broadcast
     enum class Entry : uint8_t { plain, paired, mux_bank };
     Entry entry = Entry::plain;
+    bool reset = false;
   };
   std::vector<Virtual_tree> net_virtual; // [net]; empty: no virtual nets
   std::vector<uint8_t> virtual_local; // [pin] local loads bypass receiver isolation
@@ -535,6 +536,9 @@ public:
   // and the criticality are not (they are stale until the next evaluate()).
   // Edits are journaled; rollback(mark) restores every value stored after the
   // mark. A mark is a settled state: mark() settles first.
+  // Serial incremental timing only. Charge rolled-back trials too. Full
+  // evaluate() sweeps have their own fixed schedule outside this counter.
+  [[nodiscard]] uint64_t edit_work() const { return edit_work_; }
   [[nodiscard]] size_t mark();
   // Check the changed setup endpoints of a speculative edit. A failing
   // endpoint keeps its achieved slack. Positive margins stop at the guard.
@@ -579,6 +583,17 @@ public:
   // the one before it. The caller may set it only while the edits of a group
   // leave every pin with a place in the order (add_cell and set_net do).
   void group_edits(bool on) { grouped_ = on; }
+  // One logical edit may change several nets or several instances. Nesting
+  // preserves an outer batch, including when a rejected edit returns early.
+  class Edit_group {
+    Engine &engine_;
+    bool previous_;
+  public:
+    explicit Edit_group(Engine &engine) : engine_(engine), previous_(std::exchange(engine.grouped_, true)) {}
+    Edit_group(const Edit_group &) = delete;
+    Edit_group &operator=(const Edit_group &) = delete;
+    ~Edit_group() { engine_.grouped_ = previous_; }
+  };
   // Plan the virtual trees of the nets an edit changes again (balanced: the
   // urgent sinks evaluate() kept on a root stay there, new ones join the tree).
   // Off, such a net keeps the plan of its old sinks.
@@ -617,6 +632,9 @@ public:
   // The electrical limits of one pin as evaluate() counts them: {limits
   // exceeded, excess ratio}.
   [[nodiscard]] Electrical_pin pin_electrical(uint32_t pin);
+  // Trial filter only. Settle arrivals through this pin, leaving downstream
+  // work queued for the next timing query or rollback. Does not settle slack.
+  [[nodiscard]] Electrical_pin trial_electrical(uint32_t pin);
 
   // The pins over a limit (after evaluate), in pin order.
   [[nodiscard]] const std::vector<Electrical_pin> &electrical_pins() const {
@@ -748,7 +766,7 @@ private:
   void seed_endpoints(bool rebased, bool refresh = false);
   [[nodiscard]] float endpoint_seed(size_t endpoint, size_t slot,
                                     unsigned transition) const;
-  bool recompute_arrival(uint32_t pin);
+  bool recompute_arrival(uint32_t pin, bool reuse_arcs = false);
   template <class Visit> void sweep(bool backward, const Visit &visit);
   void recompute_required(uint32_t pin);
   [[nodiscard]] float endpoint_budget(size_t endpoint, size_t group,
@@ -768,6 +786,7 @@ private:
                       std::array<float, 2> *by_edge = nullptr) const;
   void check_hold();
   void check_electrical();
+  [[nodiscard]] Electrical_pin electrical_at(uint32_t pin) const;
   void electrical_excess(uint32_t pin, double &slew_excess,
                          double &cap_excess) const;
   void mark_start_points();
@@ -948,8 +967,9 @@ private:
   bool grouped_ = false, replan_edits_ = false;
   std::vector<uint32_t> fwd_group_, bwd_group_; // dirty pins of an open group
                                                 // or deferred
+  uint64_t edit_work_ = 0;
   bool defer_required_ = false;
-  void propagate(bool backward);
+  void propagate(bool backward, uint64_t through = unset_key);
   struct Virtual_undo {
     Wire_model::Virtual_tree options;
     uint8_t levels, isolated, packed;
@@ -971,7 +991,7 @@ private:
   void begin_edits();
   void shrink_cells(size_t cells, uint32_t pins);
   void shrink_nets(size_t nets);
-  void push_forward(uint32_t pin);
+  void push_forward(uint32_t pin, bool reuse_arcs = false);
   void push_backward(uint32_t pin);
   void refresh_endpoint(size_t endpoint);
   // Sums and minima of endpoint_slack_ by block. A trial moves a few

@@ -332,6 +332,14 @@ buffers, the timer prefers the fastest. This can select one larger cell
 even when several small cells would use less total area. A changed tree
 triggers a second setup pass. Packed trees give the most urgent loads the
 shallowest free slots.
+
+For a source cut by the timing constraints, BSYN chooses the lowest-area
+legal tree, breaking ties by delay. The reset role follows buffers and
+inverters across region boundaries. On a timed reset, the default planner
+can switch to the smallest legal tree if its extra delay fits the slack
+above the 20% guard, even for a mandatory entry below the fanout cap.
+Tagging a reset does not create a false path or change the clock policy.
+
 A required receiver entry is an extra stage. Weighted hierarchy ports,
 deadline ordering, shared entries and long-wire repeaters can constrain
 the topology. The flat count is a lower bound in those cases.
@@ -754,6 +762,76 @@ choice. The `pass.tmap.generator` phase includes the retry and both
 comparisons inside `pass.usyn`. This is seed construction, outside the
 window timer budget. Even `replay=only` reconstructs this seed before
 replaying the window journal. See the [BOOM comparison](generator_asap7.md).
+
+## Synthesis work bounds
+
+[SizingCost.lean](SizingCost.lean) models visits to cut pairs and timing
+pins. Run `lean -DwarningAsError=true synth/bsyn/SizingCost.lean` from the
+repository root. The proofs concern the stated work model. They assume an
+ordered timing trace and explicit bounds on the candidate lists and trial
+work. They do not verify the C++ implementation or predict wall time.
+
+Let N count nodes, pins, net connections and timing arcs in the expanded
+design. Count generated logic, repeated instances and realized buffers in N.
+Use a fixed cell library, bounded cell arity and a fixed number of timing
+corners, launch groups and synthesis alternatives for these estimates.
+
+| Step | Work to track |
+| --- | --- |
+| Shared XAG construction | One traversal costs O(N) with expected constant-time hashing. Count each synthesis alternative separately. SAT and rewrite searches need separate budgets. |
+| Technology mapping | At a binary node the mapper visits the product of the two input cut counts. With at most K cuts on either side this is at most K² pairs per node. Include trivial, forced and adaptive cuts in K. Truth matching, deduplication and ranking also depend on cut width and candidate count. |
+| Fanout and timing | Scanning each net once costs the sum of its fanouts. A forward or backward DAG pass visits O(N) pins and arcs. Charge extra passes, net sorting, tree alternatives and clock analysis separately. |
+| Trial sizing | Count the affected pins and arcs for each trial, including retries and commit replays. The edit queue adds up to a logarithmic factor per queued pin. A fixed number of sweeps bounds neither the downstream cone nor the work of an individual edit. |
+| Endpoint checks | WNS and TNS refresh dirty 64-endpoint blocks and reduce all block summaries per query. With E endpoints, Q queries read Q × ceil(E/64) summaries. `tns_below` scans E endpoints. Setup protection scans the edit journal since the mark. |
+| Realization and cleanup | Charge the traversal of the expanded trees, each local trial and the final whole-design checks. |
+
+The sizer groups related edits when the setup guard allows it. A trial
+electrical query advances the forward queue only through the requested
+pin. Later queries resume the same queue until another edit. Rollback
+discards the remaining work. A changed input arrival with identical slew
+and reachability can reuse the arc delay, while the timer still selects
+the winning predecessor. Direct changes to loads, cells or active arcs
+force normal evaluation.
+
+A chain with a trial at every position can require N(N+1)/2 visits.
+Limiting trials per cell alone leaves that quadratic case intact.
+
+### Sizing work budget
+
+`synth.timing.work_per_pin=auto` gives BSYN 1,536 work units per pin in
+the expanded timing graph, with a minimum allowance of 64 million units
+so smaller designs with deep cones can finish their search. Other mappers
+retain unlimited work in auto mode. A positive integer sets the rate
+explicitly without the minimum. Use
+`--set synth.timing.work_per_pin=0` to reproduce the unlimited search.
+The rate is part of the sizing history key.
+
+Each cover gets an independent allowance. Its optional depth feedback
+uses the balance. Sizing after tree realization gets a fresh allowance
+based on the realized graph. Parallel workers therefore cannot change
+each other's search order by finishing early.
+
+* Charge a unit per incremental queue pop, propagation attempt, electrical
+  pin probe, endpoint or block summary read and setup journal entry
+  inspected. Rejected trials count. A fresh timing evaluation carries
+  the previous count forward.
+* When area recovery is enabled, stop delay trials at seven eighths of
+  the allowance. If the last delay sweep would no longer fit, keep the
+  first tenth of the critical cell ceiling in rank order. Among the rest,
+  try new cells, successful moves and cheaper retries before previously
+  rejected edits costing more than the average visit. Preserve rank
+  within each group.
+* Stop at edit boundaries. Finish or roll back the last admitted group
+  and retain the final timing and electrical acceptance checks. With
+  `--stats`, the sizing and realized records show the work, limit and
+  whether a cutoff was reached. A delay cutoff can leave unused area
+  budget.
+
+For one sequence of admitted groups, the charged work is at most the
+allowance plus the largest group. The Lean model proves a linear bound
+on that count if the largest group itself costs O(N). Full evaluations,
+history replay, candidate construction, queue overhead and the number of
+covers need separate accounting. This does not bound elapsed time.
 
 ## Reusing design sizing
 

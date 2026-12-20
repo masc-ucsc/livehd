@@ -296,6 +296,33 @@ TEST(DesignSizer, ARefusedAdmissionKeepsTheDesign) {
   EXPECT_EQ(cell_of(*g, "g1_"), "INVx1");
 }
 
+TEST(DesignSizer, WorkLimitFinishesTheCurrentEditAndKeepsCheckedGains) {
+  const auto run = [](tmap::Timing_budget budget) {
+    Design d(100);
+    const auto g = d.chain("INVx1", "INVx1");
+    return tmap::size_design(d.library, "top", d.inputs, d.cells, {.work = budget});
+  };
+  const auto unlimited = run({});
+  EXPECT_FALSE(unlimited.work_limited);
+  EXPECT_EQ(unlimited.work_limit, 0u);
+  const auto limited = run({.per_pin = 4});
+  EXPECT_TRUE(limited.work_limited);
+  EXPECT_FALSE(limited.stopped);
+  EXPECT_GT(limited.work_limit, 0u);
+  EXPECT_GE(limited.timing_work, limited.work_limit);
+  EXPECT_LT(limited.timing_work, unlimited.timing_work);
+  EXPECT_GE(limited.wns_after_ps, limited.wns_before_ps);
+  EXPECT_GT(limited.tns_after_ps, limited.tns_before_ps);
+
+  const auto continued = run({.minimum = limited.work_limit});
+  EXPECT_EQ(continued.timing_work, limited.timing_work);
+  EXPECT_EQ(continued.wns_after_ps, limited.wns_after_ps);
+  const auto floor = run({.per_pin = 4, .minimum = 2 * unlimited.timing_work});
+  EXPECT_FALSE(floor.work_limited);
+  EXPECT_EQ(floor.timing_work, unlimited.timing_work);
+  EXPECT_EQ(floor.trials, unlimited.trials);
+}
+
 TEST(DesignSizer, ALateInputTakesTheFasterOfTwoPinsThatReadTheSameWay) {
   // NAND2: pin A is 20 ps faster than pin B. The inverted input is late (14 ps) and sits on B: 14 + 30 + 400 against
   // b on A at 10 + 400. After the trade the worst is b on B, 30 + 400; then x2 halves the 400.

@@ -27,6 +27,8 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
   key = combine64(key, fnv1a64(in.sdc_text));
   key = combine64(key, fnv1a64(in.hold_liberty_text));
   key = combine64(key, in.physical_clock_tree);
+  key = combine64(key, options.work.per_pin);
+  key = combine64(key, options.work.minimum);
   key = combine64(key, bool(in.virtual_data_limits));
   key = fnv1a64(std::format("{} {} {} {} {}", in.io_load_ff, in.time_unit_ps, in.virtual_input_buffer, in.virtual_input_fanout, in.virtual_deadline), key);
   key = fnv1a64(std::format(" {} {} {} {} {}", options.delay_sweeps, options.area_sweeps, options.max_fanout, options.reset_max, options.cross_boundary), key);

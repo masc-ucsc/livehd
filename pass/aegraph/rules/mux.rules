@@ -14,6 +14,28 @@
   :example (Mux (EQ (EQ $a 0) 0) $f $t)
   :doc "Mux(EQ(c, 0), f, t) = Mux(c, t, f) for a 0/1 value c: the selector reads the condition itself and the arms swap.")
 
+;; Reduce before gating. A second reader may still need the gated word.
+(simplify eq_mux_clear_zero 35
+  (EQ (Mux s x 0) 0)
+  :when (bool01 s)
+  => (Or s (EQ x 0))
+  :example (EQ (Mux (LT $s 0) (Get_mask $x 0 8) 0) 0)
+  :doc "A cleared word is zero whenever clear is asserted or the original word is zero.")
+
+(alt eq_mux_enable_zero 35
+  (EQ (Mux s 0 x) 0)
+  :when (bool01 s)
+  => (Or (EQ s 0) (EQ x 0))
+  :example (EQ (Mux (LT $s 0) 0 (Get_mask $x 0 8)) 0)
+  :doc "Test the data word in parallel with the enable and combine the two zero tests.")
+
+(alt eq_mask_enable_zero 35
+  (EQ (And (Sext s 1) x) 0)
+  :when (bool01 s)
+  => (Or (EQ s 0) (EQ x 0))
+  :example (EQ (And (Sext (LT $s 0) 1) (Get_mask $x 0 8)) 0)
+  :doc "An AND with a replicated enable is zero when the enable is low or the data is zero.")
+
 ;; ---- the per-lane form of vectorize_bit_muxes ----
 
 (alt mux_lane_vector 20
