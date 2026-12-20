@@ -57,7 +57,7 @@ bool flag(const rapidjson::Value& object, const char* key, bool fallback) {
   }
   return object[key].GetBool();
 }
-std::vector<std::string> strings(const rapidjson::Value& object, const char* key) {
+std::vector<std::string> json_strings(const rapidjson::Value& object, const char* key) {
   std::vector<std::string> out;
   if (!object.HasMember(key)) {
     return out;
@@ -95,13 +95,13 @@ int main(int argc, char** argv) {
     // The model and constraint inputs: the Liberty, the bundle with any
     // overrides, the saved SDC or the named clock.
     stage::Stage_timer_inputs inputs;
-    for (const auto& path : strings(config, "liberty")) {
+    for (const auto& path : json_strings(config, "liberty")) {
       inputs.liberty += read(path) + "\n";
     }
     if (inputs.liberty.empty()) {
       throw std::invalid_argument("liberty must list at least one path");
     }
-    const auto lefs = strings(config, "lefs");
+    const auto lefs = json_strings(config, "lefs");
     if (!lefs.empty()) {
       inputs.technology = physical::read_lef(lefs);
     }
