@@ -65,7 +65,6 @@ cc_library(
                ["src/misc/**/*.c"],
                exclude = [
                    "src/misc/parse/parseCore.c",
-                   "src/misc/espresso/*.c",
                    "src/misc/avl/*.c",
                    "src/misc/zlib/*.c",
                ],

@@ -18,11 +18,11 @@ new_git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl"
 local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "local_repository")
 new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
 
-bazel_dep(name = "rules_cc", version = "0.2.29")
+bazel_dep(name = "rules_cc", version = "0.2.31")
 bazel_dep(name = "rules_shell", version = "0.10.0")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_foreign_cc", version = "0.17.0")
-bazel_dep(name = "apple_support", version = "2.13.0", repo_name = "build_bazel_apple_support")
+bazel_dep(name = "apple_support", version = "2.14.0", repo_name = "build_bazel_apple_support")
 # LLVM 23's Bazel overlay uses @llvm//platforms/config libc settings.
 bazel_dep(name = "llvm", version = "0.8.27")
 bazel_dep(name = "zlib-ng", version = "2.3.3.bcr.2", repo_name = "llvm_zlib")
@@ -53,17 +53,15 @@ http_archive(
 llvm_configure = use_repo_rule("@llvm-raw//utils/bazel:configure.bzl", "llvm_configure")
 llvm_configure(name = "llvm-project", targets = ["AArch64", "X86"])
 
-bazel_dep(name = "abseil-cpp", version = "20250814.2") # version = "20240722.1")
-# The module graph resolves abseil to 20260526.0 (a dep needs it). Its swiss
-# table published a grown capacity BEFORE allocating the backing array, so a
-# std::bad_alloc there (lhd's RLIMIT_AS memory backstop) left a table whose
-# destructor freed garbage while the TIMEOUT-memory unwind ran
-# (pass_usyn_oom_test). The patch publishes the capacity after the allocation.
+bazel_dep(name = "abseil-cpp", version = "20260817.0")
+# Publish Swiss table layout changes only after allocation succeeds.
+# Otherwise a std::bad_alloc at the RLIMIT_AS backstop can leave the table
+# with an invalid layout during TIMEOUT-memory unwinding (pass_usyn_oom_test).
 single_version_override(
     module_name = "abseil-cpp",
     patch_strip = 1,
     patches = ["//packages:abseil-bad-alloc-resize.patch"],
-    version = "20260526.0",
+    version = "20260817.0",
 )
 # gui/gui_agent.cpp: the agent `find` regex runs in linear time (a nested quantifier cannot hang the session).
 bazel_dep(name = "re2", version = "2025-11-05.bcr.1")
@@ -84,8 +82,8 @@ bazel_dep(name = "googletest", version = "1.18.0.bcr.1")
 # in; see ../OpenTimer/BUILD.bazel.
 
 #### Flex/Bison
-bazel_dep(name = "bison", version = "3.8.2.bcr.13")
-bazel_dep(name = "flex", version = "2.6.4.bcr.10")
+bazel_dep(name = "bison", version = "3.8.2.bcr.14")
+bazel_dep(name = "flex", version = "2.6.4.bcr.11")
 
 bazel_dep(name = "rapidjson", version = "1.1.0.bcr.20250205.1")
 # gzip-compressed physical traces of the placement diagnostic tools.
@@ -93,12 +91,12 @@ bazel_dep(name = "zlib", version = "1.4")
 # Native CPU placement; the repository uses LiveHD's HHDS/HLOP repositories.
 git_repository(
     name = "dreamplace",
-    commit = "fd8562ff3d06a2fbcf5be6e6b569098ebfdfc282",
+    commit = "20f99132f14ed42ce3f40b94c0c329d34ee3c34a",
     remote = "https://github.com/masc-ucsc/DREAMPlace.git",
 )
 # For local co-development swap the git_repository above for:
 # local_repository(name = "dreamplace", path = "../DREAMPlace")
-bazel_dep(name = "openmp", version = "21.1.5.bcr.3")
+bazel_dep(name = "openmp", version = "21.1.5.bcr.4")
 # Plain-repository fetch: Bzlmod root-only overrides would break LiveHD consumers.
 http_archive(
     name = "dreamplace_lemon",
@@ -140,7 +138,7 @@ git_repository(
 # hlop (Dlop value type + slop/dlop execution layer)
 git_repository(
     name = "hlop",
-    commit = "fc07061d23e25dba96b2f068164c2a70327b61a6",
+    commit = "a920e008a7855ca14cce8ddce31848cc47f15588",
     remote = "https://github.com/masc-ucsc/hlop.git",
 )
 # For local co-development swap the git_repository above for:
@@ -194,7 +192,7 @@ http_archive(
 
 git_repository(
     name = "hhds",
-    commit = "d715b2b410fa2393eaa4a521a38d130650ddb1f7",
+    commit = "a6504bb35d6d9631ea4d68bf2116c89191925558",
     remote = "https://github.com/masc-ucsc/hhds.git",
 )
 # For local co-development swap the git_repository above for:
@@ -229,9 +227,9 @@ http_archive(
 http_archive(
     name = "prpparse",
     build_file = "//packages:prpparse.BUILD",
-    integrity = "sha256-6V97CDdWjFsRwZsHge8i3MPPcWzDe17ItQQslK6rpcM=",
-    strip_prefix = "tree-sitter-pyrope-09b9ca0986c9ba1bdcd9947214b1f2fefc203124/prpparse",
-    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/09b9ca0986c9ba1bdcd9947214b1f2fefc203124.zip"],
+    integrity = "sha256-UzzScQJ+kIf+XunSt2zD9eXDFzBu+Fp6C/AfNCxSLkc=",
+    strip_prefix = "tree-sitter-pyrope-55d97597a2d9694005509e3cb8356b45b56826a5/prpparse",
+    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/55d97597a2d9694005509e3cb8356b45b56826a5.zip"],
 )
 
 # Local co-development swap (replace the archive above):
@@ -243,15 +241,15 @@ http_archive(
 
 # tree-sitter runtime — the incremental-parsing C library (libtree-sitter).
 # Only the Pyrope *formatter* (`lhd pyrope fmt`, @tree_sitter_pyrope//:prpfmt)
-# needs it; the LiveHD front-end itself is the tree-sitter-free prpparse. v0.26.9
+# needs it; the LiveHD front-end itself is the tree-sitter-free prpparse. v0.27.3
 # matches the generated grammar's ABI (LANGUAGE_VERSION 15). Built from the
 # single amalgamation TU lib/src/lib.c (see //packages:tree_sitter.BUILD).
 http_archive(
     name = "tree_sitter",
     build_file = "//packages:tree_sitter.BUILD",
-    integrity = "sha256-jhR4BQCTP0PYZmL8qhsM6Z6+nCIPRoC8kp3OCaDgz8Y=",
-    strip_prefix = "tree-sitter-0.26.9",
-    urls = ["https://github.com/tree-sitter/tree-sitter/archive/refs/tags/v0.26.9.tar.gz"],
+    integrity = "sha256-SqDDL1LqMIiibpbK3tbGY/+PEAaaDhEBHxXzIMDg4Nc=",
+    strip_prefix = "tree-sitter-0.27.3",
+    urls = ["https://github.com/tree-sitter/tree-sitter/archive/refs/tags/v0.27.3.tar.gz"],
 )
 
 # tree-sitter-pyrope (full repo) — the generated Pyrope grammar (src/parser.c +
@@ -271,9 +269,9 @@ http_archive(
 http_archive(
     name = "tree_sitter_pyrope",
     build_file = "//packages:prpfmt.BUILD",
-    integrity = "sha256-6V97CDdWjFsRwZsHge8i3MPPcWzDe17ItQQslK6rpcM=",
-    strip_prefix = "tree-sitter-pyrope-09b9ca0986c9ba1bdcd9947214b1f2fefc203124",
-    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/09b9ca0986c9ba1bdcd9947214b1f2fefc203124.zip"],
+    integrity = "sha256-UzzScQJ+kIf+XunSt2zD9eXDFzBu+Fp6C/AfNCxSLkc=",
+    strip_prefix = "tree-sitter-pyrope-55d97597a2d9694005509e3cb8356b45b56826a5",
+    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/55d97597a2d9694005509e3cb8356b45b56826a5.zip"],
 )
 
 # Local co-development swap (replace the archive above):
@@ -286,7 +284,7 @@ http_archive(
 # OpenTimer: the masc-ucsc fork provides its own BUILD.bazel.
 git_repository(
     name = "opentimer",
-    commit = "b0a3ae58dadbf631687ead67b3427fbacb732b3b",
+    commit = "1fb9eb4c83c59072b5b93788cd93534a51111d99",
     remote = "https://github.com/masc-ucsc/OpenTimer.git",
 )
 # For local co-development swap the git_repository above for:
@@ -305,8 +303,8 @@ http_archive(
 new_git_repository(
     name = "abc",
     build_file = "//packages:abc.BUILD",  # relative to external path
-    commit = "b6e16bddb089b3dd386c7c28a4ac26b410076b6f",
-    patches = ["//packages:abc.patch", "//packages:abc-physical.patch", "//packages:abc-buffer-heap.patch", "//packages:abc-bitcount-init.patch"],
+    commit = "7941b266032607e8ba529f9b5ad6f2258ceed7a4",
+    patches = ["//packages:abc.patch", "//packages:abc-physical.patch", "//packages:abc-buffer-heap.patch"],
     remote = "https://github.com/berkeley-abc/abc.git",
 )
 

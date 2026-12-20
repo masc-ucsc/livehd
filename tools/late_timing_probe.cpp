@@ -73,7 +73,7 @@ double number(const rapidjson::Value& object, const char* key, double fallback =
   }
   return object[key].GetDouble();
 }
-std::set<std::string> strings(const rapidjson::Value& object, const char* key) {
+std::set<std::string> json_strings(const rapidjson::Value& object, const char* key) {
   std::set<std::string> result;
   if (!object.HasMember(key)) {
     return result;
@@ -93,7 +93,7 @@ late::Ideal_clock ideal_clock(const rapidjson::Value& value) {
   if (!value.IsObject()) {
     throw std::invalid_argument("clock must be an object");
   }
-  return {number(value, "period_ps"), number(value, "uncertainty_ps"), pair(value, "slew_ps"), strings(value, "roots"), number(value, "phase_ps")};
+  return {number(value, "period_ps"), number(value, "uncertainty_ps"), pair(value, "slew_ps"), json_strings(value, "roots"), number(value, "phase_ps")};
 }
 }  // namespace
 
@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
       }
       constraints.complete = config["constraints_complete"].GetBool();
     }
-    constraints.cuts = strings(config, "cuts");
+    constraints.cuts = json_strings(config, "cuts");
     if (config.HasMember("constants")) {
       if (!config["constants"].IsObject()) {
         throw std::invalid_argument("constants must be an object");
@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
         constraints.constants[entry.name.GetString()] = entry.value.GetBool();
       }
     }
-    const auto unsupported = strings(config, "unsupported_constraints");
+    const auto unsupported = json_strings(config, "unsupported_constraints");
     constraints.unsupported.assign(unsupported.begin(), unsupported.end());
     if (config.HasMember("inputs")) {
       if (!config["inputs"].IsObject()) {
@@ -219,7 +219,7 @@ int main(int argc, char** argv) {
         if (!entry.value.IsObject()) {
           throw std::invalid_argument("clock alias must be an object");
         }
-        constraints.clock_aliases[entry.name.GetString()] = {string(entry.value, "source"), strings(entry.value, "roots")};
+        constraints.clock_aliases[entry.name.GetString()] = {string(entry.value, "source"), json_strings(entry.value, "roots")};
       }
     }
     if (config.HasMember("asynchronous")) {
@@ -297,7 +297,7 @@ int main(int argc, char** argv) {
       objective = tc::proxy_objective(result);
     }
     const double objective_seconds = elapsed() - objective_started;
-    auto selected = strings(config, "pins");
+    auto selected = json_strings(config, "pins");
     if (include_predecessors && !selected.empty()) {
       std::vector<size_t> pending;
       for (size_t i = 0; i < result.pins.size(); ++i) {

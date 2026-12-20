@@ -51,6 +51,8 @@ settings = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    # Keep the mapped bank fixed while testing physical branch restoration.
+    "pass.backsynth.topology=xag",
     *CLOCK_PLACEMENT,
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
