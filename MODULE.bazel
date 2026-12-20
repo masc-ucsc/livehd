@@ -93,7 +93,7 @@ bazel_dep(name = "zlib", version = "1.4")
 # Native CPU placement; the repository uses LiveHD's HHDS/HLOP repositories.
 git_repository(
     name = "dreamplace",
-    commit = "fd8562ff3d06a2fbcf5be6e6b569098ebfdfc282",
+    commit = "ae072e4cc3351158b44021eaf23a7a7283a6327c",
     remote = "https://github.com/masc-ucsc/DREAMPlace.git",
 )
 # For local co-development swap the git_repository above for:
@@ -140,7 +140,7 @@ git_repository(
 # hlop (Dlop value type + slop/dlop execution layer)
 git_repository(
     name = "hlop",
-    commit = "fc07061d23e25dba96b2f068164c2a70327b61a6",
+    commit = "307ea91c6c2242ea2165e28e0eb6578a14a84878",
     remote = "https://github.com/masc-ucsc/hlop.git",
 )
 # For local co-development swap the git_repository above for:
@@ -194,7 +194,7 @@ http_archive(
 
 git_repository(
     name = "hhds",
-    commit = "d715b2b410fa2393eaa4a521a38d130650ddb1f7",
+    commit = "2b35bbf2dde850cc37b475080ba9be42ff703e5b",
     remote = "https://github.com/masc-ucsc/hhds.git",
 )
 # For local co-development swap the git_repository above for:
@@ -286,7 +286,7 @@ http_archive(
 # OpenTimer: the masc-ucsc fork provides its own BUILD.bazel.
 git_repository(
     name = "opentimer",
-    commit = "b0a3ae58dadbf631687ead67b3427fbacb732b3b",
+    commit = "ef107dc98ebb959759b52dd90f5faf48a1a8b8f4",
     remote = "https://github.com/masc-ucsc/OpenTimer.git",
 )
 # For local co-development swap the git_repository above for:
@@ -305,8 +305,8 @@ http_archive(
 new_git_repository(
     name = "abc",
     build_file = "//packages:abc.BUILD",  # relative to external path
-    commit = "b6e16bddb089b3dd386c7c28a4ac26b410076b6f",
-    patches = ["//packages:abc.patch", "//packages:abc-physical.patch", "//packages:abc-buffer-heap.patch", "//packages:abc-bitcount-init.patch"],
+    commit = "7941b266032607e8ba529f9b5ad6f2258ceed7a4",
+    patches = ["//packages:abc.patch", "//packages:abc-physical.patch", "//packages:abc-buffer-heap.patch"],
     remote = "https://github.com/berkeley-abc/abc.git",
 )
 
