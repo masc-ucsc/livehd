@@ -1454,6 +1454,13 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
           }
         }
       }
+      if (!res.compile_cache_pending_mints.empty()) {
+        for (const auto& ln : var.lnasts) {
+          if (ln->is_graph_restored() && std::ranges::any_of(ln->get_minters(), [&](const auto& m) { return invalid_callers.contains(m); })) {
+            throw uPass_tolg::Stale_restore("a caller of a restored specialization needs re-elaboration");
+          }
+        }
+      }
       if (!dropped.empty()) {
         std::erase_if(var.lnasts, [&](const std::shared_ptr<Lnast>& ln) { return dropped.contains(ln.get()); });
       }
@@ -1575,6 +1582,21 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
       run_step("pass.upass", var, up, opts, res);
       break;
     }
+  }
+
+  if (!res.compile_cache_pending_mints.empty()) {
+    std::set<std::string> confirmed;
+    for (const auto& ln : var.lnasts) {
+      if (ln->is_graph_restored() && !ln->get_minters().empty()) {
+        confirmed.emplace(ln->get_top_module_name());
+      }
+    }
+    for (const auto& name : res.compile_cache_pending_mints) {
+      if (!confirmed.contains(name)) {
+        throw uPass_tolg::Stale_restore("no live caller retained the default specialization of " + name);
+      }
+    }
+    res.compile_cache_pending_mints.clear();
   }
 
   if (wants_dump(opts, "lnast")) {
@@ -2613,6 +2635,8 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
     }
     // Frontend diagnostics run live; only graph pipeline diagnostics are replayed.
     res.compile_cache_diag_mark = livehd::diag::sink().records().size();
+    const auto before_restore = livehd::diag::sink().mark();
+    const auto source_hits = res.compile_cache.hits;
     auto restore = Graph_restore::miss;
     if (res.compile_cache.enabled && need_graphs && !emits_need_lnast(opts) && ir.ln_dirs.empty() && ir.lg_dirs.empty()) {
       restore = compile_cache_restore_graphs(res, var, lib_path, deferred, opts.top, opts.sim_elaborate_tests, reuse_duts);
@@ -2629,10 +2653,33 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
     if (deferred && restore == Graph_restore::miss) {
       compile_cache_materialize_sources(res, var, sources);
     }
-    sources.clear();  // release captured source bytes before lowering and code generation
-    if (!graph_cache_hit) {
-      lower_lnasts(opts, res, var, lib_path, need_graphs, &absorbed);
+    const bool speculative = restore == Graph_restore::partial && deferred && opts.sim_elaborate_tests;
+    if (!speculative) {
+      sources.clear();
     }
+    if (!graph_cache_hit) {
+      const auto steps = res.recipe_steps.size();
+      try {
+        lower_lnasts(opts, res, var, lib_path, need_graphs, &absorbed);
+      } catch (const uPass_tolg::Stale_restore& stale) {
+        if (!speculative) {
+          throw;
+        }
+        // The exact solve precedes GraphIO registration. Drop the mixed
+        // forest and its replayed records, then lower the captured sources
+        // once, with no restored bodies or exemptions from graph passes.
+        livehd::diag::sink().rollback(before_restore);
+        livehd::diag::info("compile.cache", "graph-restore-retry", "io").msg("{}", stale.what()).emit();
+        res.recipe_steps.resize(steps);
+        res.compile_cache_pending_mints.clear();
+        res.compile_cache.hits = source_hits;
+        res.compile_cache_restored_graphs.clear();
+        var = Eprp_var{};
+        compile_cache_materialize_sources(res, var, sources);
+        lower_lnasts(opts, res, var, lib_path, need_graphs, &absorbed);
+      }
+    }
+    sources.clear();
     // An absorbed lg: library is part of the DESIGN, not just a name table for
     // `import("lg:…")` to bind against. Put its graphs on `var` so every emit
     // sees them: without this the source-side modules were emitted alone and a

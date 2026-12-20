@@ -3751,9 +3751,18 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       }
       return out;
     };
+    // A constant-specialized graph is the final, folded version of a
+    // particular caller's bindings. Feeding it back into specialization
+    // alongside a fresh caller can change operand order and native objects
+    // even when the valid ports agree. In that case keep the conservative
+    // closure. Check provenance, never generated-looking name suffixes.
+    const bool check_after_upass = !full_clean && retain_lnasts && deferred && std::ranges::none_of(actual, [&](const auto& row) {
+      return row.has_body && cache.find_io(row.name)->get_graph()->get_input_node().attr(livehd::attrs::specialization_origin).has();
+    });
     std::vector<std::shared_ptr<Lnast>> cached(expected->lnast_order.size());
     // Graph names of runner-minted trees no kept call site mints any more.
     std::set<std::string> unminted;
+    std::vector<std::string> pending_mints;
     for (;;) {
       if (!full_clean) {
         pull_inlined_children_live();  // run_live only grows, here and below
@@ -3769,6 +3778,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       }
       std::fill(cached.begin(), cached.end(), nullptr);
       unminted.clear();
+      pending_mints.clear();
       for (size_t i = 0; i < expected->lnast_order.size(); ++i) {
         const auto& name = expected->lnast_order[i];
         if (owner_graph_restored(name)) {
@@ -3814,21 +3824,47 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
         }
       }
       std::vector<bool> live(cached.size(), false);
-      for (bool changed = true; changed;) {
-        changed = false;
-        for (size_t i = 0; i < cached.size(); ++i) {
-          if (!cached[i] || mint_at[i] == nullptr || live[i]) {
-            continue;
-          }
-          const auto& minters = mint_at[i]->minters;
-          if (std::any_of(minters.begin(), minters.end(), [&kept](const auto& m) { return kept.contains(m); })) {
-            live[i] = true;
-            changed = true;
-            if (!cached[i]->is_template()) {
-              kept.insert(expected->lnast_order[i]);
+      const auto keep_descendants = [&] {
+        for (bool changed = true; changed;) {
+          changed = false;
+          for (size_t i = 0; i < cached.size(); ++i) {
+            if (!cached[i] || mint_at[i] == nullptr || live[i]) {
+              continue;
+            }
+            const auto& minters = mint_at[i]->minters;
+            if (std::any_of(minters.begin(), minters.end(), [&kept](const auto& m) { return kept.contains(m); })) {
+              live[i] = true;
+              changed = true;
+              if (!cached[i]->is_template()) {
+                kept.insert(expected->lnast_order[i]);
+              }
             }
           }
         }
+      };
+      keep_descendants();
+      // An identity specialization at its declaration defaults has the
+      // template's name and depends only on that unchanged template. Keep it
+      // provisionally for simulation: a live caller must actually request it
+      // again in pass.upass before we can publish or lower the mixed design.
+      // Do not carry forward any of the old live callers as evidence.
+      if (check_after_upass) {
+        std::set<std::string> templates;
+        for (const auto& ln : cached) {
+          if (ln && ln->is_template()) {
+            templates.emplace(ln->get_top_module_name());
+          }
+        }
+        for (size_t i = 0; i < cached.size(); ++i) {
+          if (!cached[i] || live[i] || !mint_at[i] || cached[i]->is_template() || cached[i]->get_lambda_kind() != "mod"
+              || !templates.contains(expected->lnast_order[i]) || std::ranges::all_of(mint_at[i]->minters, owner_graph_restored)) {
+            continue;
+          }
+          live[i] = true;
+          pending_mints.push_back(expected->lnast_order[i]);
+          kept.insert(expected->lnast_order[i]);
+        }
+        keep_descendants();
       }
       for (size_t i = 0; i < cached.size(); ++i) {
         if (!cached[i] || mint_at[i] == nullptr) {
@@ -3862,9 +3898,15 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       // the units around it. Bound them with every live unit's new body unknown
       // (uPass_tolg::valid_port_unstable); a restored unit whose ports may move,
       // and every restored caller binding them, runs live too.
-      for (auto& owner : valid_port_live_owners(cached, run_live)) {
-        if (clean.contains(owner) && !run_live.contains(owner)) {
-          stale_records.insert(std::move(owner));
+      // Simulation holds the captured sources through the exact port solve
+      // before GraphIO registration. Speculate only there: the bounds treat
+      // every input of an edited caller as flowing to every sibling, even
+      // when the edit only changes arithmetic on an unrelated output.
+      if (!check_after_upass) {
+        for (auto& owner : valid_port_live_owners(cached, run_live)) {
+          if (clean.contains(owner) && !run_live.contains(owner)) {
+            stale_records.insert(std::move(owner));
+          }
         }
       }
       if (stale_records.empty()) {
@@ -4064,6 +4106,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       // half (a clean unit that is not restored runs live too). Unattributed
       // records deliberately stay live-only.
       replay_pipeline_diags(*expected, &restored_owners);
+      res.compile_cache_pending_mints = std::move(pending_mints);
       return Graph_restore::partial;
     }
     return Graph_restore::miss;

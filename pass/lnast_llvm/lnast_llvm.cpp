@@ -3836,9 +3836,7 @@ uint32_t chunk_target(bool gated, size_t operations, uint64_t words) {
   // to select): every cut costs the values crossing it a store, a load and a compare at run time. matched_filter's
   // loop-built tap chain is 15k ops of 450-bit values (108k words): in 1250-word kernels it ran 3.45 s per 10M
   // cycles, as one kernel 0.38 s. 10,000 words: gemmini8 Pyrope2 builds in 4 s (20,000: 18 s; LLVM compile is superlinear).
-  // Mesh8 has 39k live operations expanding to 157k words. Smaller cuts avoid expensive wide
-  // instruction selection. BOOM's 87k mostly single-word operations run fastest with the coarser
-  // target. Count both dimensions so a short, wide pipeline can also fold across its stages.
+  // Count both dimensions so a short, wide pipeline can fold across its stages.
   if (forced != 0) {
     return forced;
   }
@@ -3848,6 +3846,14 @@ uint32_t chunk_target(bool gated, size_t operations, uint64_t words) {
     // 150 words, thrashing L1I and dirty-bit boundaries; 600 words cuts kernel count ~3.4x and speeds up
     // execution by ~20-30% while still skipping idle tiles cleanly.
     return words >= 400000 ? 600u : 150u;
+  }
+  // A large, mostly narrow view already needs cuts. Bound the cost of
+  // recompiling a changed kernel: on a 65k-op view the slowest changed
+  // object took 9.7 s at 10k words. At 2k words setup saved 8 s and
+  // execution fell from 1.17 to 1.02 s per 100k cycles. Leave smaller
+  // views intact, where the extra crossings cost more than they save.
+  if (operations >= 50000 && operations <= 300000 && words <= 2 * operations) {
+    return 2000u;
   }
   // A design of 300,000 operations or more (the 16-hart mixed SoC: 1.9M) is cut anyway; 3,000-word kernels run as fast
   // as 10,000-word ones there (13.4 s against 14.3 s for 36,000 cycles) and compile in parallel more evenly (28 s

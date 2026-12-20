@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -40,6 +41,11 @@ struct uPass_tolg {
   // in a reused lg: library, or an absorbed lg: module the source redefines,
   // is dropped; the gid and an unchanged leading run of ports are kept.
   static void register_io(const std::shared_ptr<Lnast>& lnast, std::string_view lib_path, const Registry& registry);
+
+  // Raised before any live GraphIO is registered.
+  struct Stale_restore : std::runtime_error {
+    using std::runtime_error::runtime_error;
+  };
 
   // Phase 0 — cross-unit `lg="name"` collision check. Two units that
   // resolve to the same effective graph name (an lg override colliding with
