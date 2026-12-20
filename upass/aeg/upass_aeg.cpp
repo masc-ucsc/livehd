@@ -1548,22 +1548,64 @@ private:
     }
   }
 
+  // A priority chain can nest thousands of ifs. Keep suspended walks on
+  // the heap and finish each statement after its children, in prescan order.
   void walk_block(const Lnast_nid& block) {
-    for (auto c = block.first_child(); !c.is_invalid(); c = c.next_sibling()) {
-      walk_stmt(c);
-    }
-  }
+    struct Frame {
+      Lnast_nid next;
+      uint32_t stmt = kNone;  // the root and if-arm containers have no statement number
+      bool is_if = false;
+      size_t mark = 0;
+      std::vector<uint32_t> written{};
+    };
+    std::vector<Frame> stack;
+    stack.push_back({block.first_child()});
+    while (!stack.empty()) {
+      auto& f = stack.back();
+      if (f.next.is_invalid()) {
+        if (f.is_if) {
+          finish_if(f.stmt, f.written);
+        }
+        if (f.stmt != kNone) {
+          finish_stmt(f.stmt);
+        }
+        stack.pop_back();
+        if (!stack.empty() && stack.back().is_if) {
+          // Leave one arm. The next condition or arm sees the pre-if bindings.
+          auto& parent = stack.back();
+          const auto serial = parent.stmt + 1;
+          for (auto i = parent.mark; i < undo_.size(); ++i) {
+            const auto n = undo_[i].name;
+            if (written_[n] != serial) {
+              written_[n] = serial;
+              parent.written.push_back(n);
+            }
+          }
+          rollback(parent.mark);
+        }
+        continue;
+      }
 
-  void walk_stmt(const Lnast_nid& nid) {
-    const auto s = next_stmt_++;
-    const auto& si = pre_.stmt(s);
-    const auto t = si.ltype;
-    ++st_->stmts;
-    if (N::is_stmts(t)) {
-      walk_block(nid);  // name-transparent, as tolg's lower_stmts
-    } else if (N::is_if(t)) {
-      walk_if(nid, s);
-    } else {
+      const auto nid = f.next;
+      f.next = nid.next_sibling();
+      if (f.is_if) {
+        if (N::is_stmts(ln_.get_type(nid))) {
+          f.mark = undo_.size();
+          stack.push_back({nid.first_child()});
+        } else {
+          rename_cond(nid, f.stmt);
+        }
+        continue;
+      }
+
+      const auto s = next_stmt_++;
+      const auto& si = pre_.stmt(s);
+      const auto t = si.ltype;
+      ++st_->stmts;
+      if (N::is_stmts(t) || N::is_if(t)) {
+        stack.push_back({nid.first_child(), s, N::is_if(t)});
+        continue;
+      }
       if (is_barrier_compound(t) || !is_known_leaf(t)) {
         kill_subtree(nid);
         min_valid_seq_ = si.end;  // nothing defined before is renamed into after it
@@ -1577,9 +1619,13 @@ private:
         opaque(nid, t);
       }
       next_stmt_ = si.end;
+      finish_stmt(s);
     }
+  }
+
+  void finish_stmt(uint32_t s) {
     // The walk and the prescan number statements alike (a barrier skips its own).
-    I(next_stmt_ == si.end, "tree aegraph: statement numbering diverged from the prescan");
+    I(next_stmt_ == pre_.stmt(s).end, "tree aegraph: statement numbering diverged from the prescan");
     if (s == pre_.prologue_last()) {
       // tolg drops the defaulted-input prologue by liveness: no later reader may
       // start reading a name defined in it.
@@ -1600,25 +1646,7 @@ private:
     }
   }
 
-  void walk_if(const Lnast_nid& nid, uint32_t s) {
-    const uint32_t serial = ++if_serial_;
-    std::vector<uint32_t> written;
-    for (auto c = nid.first_child(); !c.is_invalid(); c = c.next_sibling()) {
-      if (!N::is_stmts(ln_.get_type(c))) {
-        rename_cond(c, s);  // conditions are read in the scope before the if
-        continue;
-      }
-      const auto mark = undo_.size();
-      walk_block(c);
-      for (auto i = mark; i < undo_.size(); ++i) {
-        const auto n = undo_[i].name;
-        if (written_[n] != serial) {
-          written_[n] = serial;
-          written.push_back(n);
-        }
-      }
-      rollback(mark);
-    }
+  void finish_if(uint32_t s, std::span<const uint32_t> written) {
     // tolg merges every name an arm wrote into a Mux: a new value. A name
     // nothing past the if mentions (an arm-local, which tolg does not merge
     // either) is retired instead: no holder of it is valid again, so no rename
@@ -2477,7 +2505,7 @@ private:
   Lnast& ln_;
   Staging_rewrite_stats* st_ = nullptr;
   std::vector<Binding> cur_;       // per name
-  std::vector<uint32_t> written_;  // per name: the walk_if serial that last listed it
+  std::vector<uint32_t> written_;  // per name: the last if statement to list it, plus one
   std::vector<uint8_t> retired_;   // per name: written in an if and never mentioned past it
   std::vector<Holder> holder_;     // per class
   std::vector<uint8_t> io_leaf_;   // per class: the unwritten value of a scalar input port
@@ -2485,7 +2513,6 @@ private:
   uint32_t gen_ = 0;
   uint32_t next_stmt_ = 0;
   uint32_t min_valid_seq_ = 0;
-  uint32_t if_serial_ = 0;
   Class_id first_raw_ = kNoClass;
 };
 

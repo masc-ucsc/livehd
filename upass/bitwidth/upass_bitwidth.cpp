@@ -1634,6 +1634,7 @@ void uPass_bitwidth::process_tuple_get() {
   // owned here, the operands view them.
   std::vector<std::string> idx_names;
   std::vector<upass::Operand> idx;
+  std::string first_index_name;               // owns the view through check_index_in_size after cursor restoration
   std::optional<upass::Operand> first_index;  // a declared array's outer selector
   if (move_to_sibling()) {
     src = std::string{current_text()};
@@ -1645,9 +1646,9 @@ void uPass_bitwidth::process_tuple_get() {
             first_index = upass::Operand{.name = {}, .bundle = Bundle::make_const(*Dlop::create_integer(*v), upass::Kind::integer)};
           }
         } else {
-          const std::string nm{current_text()};
-          const auto b = runner_st->get_bundle(nm);
-          first_index = upass::Operand{.name = nm, .bundle = b ? b : std::make_shared<Bundle>()};
+          first_index_name = current_text();
+          const auto b = runner_st->get_bundle(first_index_name);
+          first_index = upass::Operand{.name = first_index_name, .bundle = b ? b : std::make_shared<Bundle>()};
         }
       }
       lm->restore_cursor(saved);

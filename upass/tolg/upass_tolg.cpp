@@ -19192,7 +19192,8 @@ public:
     return out;
   }
   [[nodiscard]] bool has_local_stage() const { return local_stage_; }
-  [[nodiscard]] absl::flat_hash_set<uint64_t>&& take_glue_nids() { return std::move(glue_nids_); }
+  // Applying the checker's stage tokens can still create path glue.
+  [[nodiscard]] absl::flat_hash_set<uint64_t> take_glue_nids() { return std::exchange(glue_nids_, {}); }
   [[nodiscard]] absl::flat_hash_map<uint64_t, Pin>&& take_vread_targets() { return std::move(vread_targets_); }
   [[nodiscard]] bool is_valid_active() const { return valid_active_; }
   [[nodiscard]] bool has_single_implicit_clock() { return implicit_clock_ok(); }

@@ -13327,7 +13327,8 @@ private:
             || (!mode.is_invalid() && ln_.get_name(mode) == "ref")) {
           return false;
         }
-        const auto& [lo, hi] = rit->second;
+        // A nested range in the body can grow ranges_ while the loop is running.
+        const auto [lo, hi] = rit->second;
         if (!lo.is_constant() || !hi.is_constant()) {
           return false;
         }
@@ -13564,7 +13565,8 @@ private:
         // seeded under its dotted name (plan_loop_roll's tuple invariants).
         if (!arr.empty() && Lnast_ntype::is_const(ln_.get_type(ops[1]))) {
           if (const auto it = env.find(absl::StrCat(ref_name(ops[0]), ".", ln_.get_name(ops[1]))); it != env.end()) {
-            env.insert_or_assign(dst, it->second);
+            // Inserting the destination can rehash the source's storage.
+            env.insert_or_assign(dst, Lnast_range{it->second});
             continue;
           }
         }

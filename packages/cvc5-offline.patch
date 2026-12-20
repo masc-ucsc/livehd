@@ -67,3 +67,53 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
  
  #-----------------------------------------------------------------------------#
  # Package configuration
+diff --git a/cmake/FindPoly.cmake b/cmake/FindPoly.cmake
+--- a/cmake/FindPoly.cmake
++++ b/cmake/FindPoly.cmake
+@@ -163,4 +163,9 @@
+         sed -ri.orig
+           "/TARGETS (poly|polyxx|static_poly|static_polyxx) /d"
+           <SOURCE_DIR>/src/CMakeLists.txt
++      # LibPoly 0.2.1 formats temporary names into a fixed array. The macOS
++      # SDK diagnoses the unbounded call when building under ASan.
++      COMMAND
++        sed -i.orig "s/sprintf(name, /snprintf(name, sizeof name, /"
++          <SOURCE_DIR>/src/polynomial/polynomial_context.c
+     )
+@@ -195,5 +200,8 @@
+     string(APPEND _poly_cxx_flags " -fexceptions")
+   endif()
++  if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=address")
++    string(APPEND _poly_cxx_flags " -fsanitize=address")
++  endif()
+   if(_poly_cxx_flags)
+     string(STRIP "${_poly_cxx_flags}" _poly_cxx_flags)
+     set(POLY_CXX_FLAGS "-DCMAKE_CXX_FLAGS=${_poly_cxx_flags}")
+diff --git a/cmake/FindCaDiCaL.cmake b/cmake/FindCaDiCaL.cmake
+--- a/cmake/FindCaDiCaL.cmake
++++ b/cmake/FindCaDiCaL.cmake
+@@ -92,4 +92,9 @@
+   # minimum from the configure script here
+   set(CaDiCaL_CXXFLAGS "-fPIC -O3 -DNDEBUG -DQUIET -std=c++11")
++  # The generated makefile bypasses the CMake toolchain. Keep libc++ vector
++  # annotations consistent between the solver and its instrumented callers.
++  if(CMAKE_CXX_FLAGS MATCHES "-fsanitize=address")
++    string(APPEND CaDiCaL_CXXFLAGS " -fsanitize=address -fno-omit-frame-pointer")
++  endif()
+   if(CMAKE_CROSSCOMPILING_MACOS)
+     set(CaDiCaL_CXXFLAGS "${CaDiCaL_CXXFLAGS} -arch ${CMAKE_OSX_ARCHITECTURES}")
+diff --git a/cmake/FindKissat.cmake b/cmake/FindKissat.cmake
+--- a/cmake/FindKissat.cmake
++++ b/cmake/FindKissat.cmake
+@@ -51,3 +51,6 @@
++  if(CMAKE_C_FLAGS MATCHES "-fsanitize=address")
++    set(KISSAT_SANITIZER -fsanitize=address)
++  endif()
+   ExternalProject_Add(
+     Kissat-EP
+     ${COMMON_EP_CONFIG}
+@@ -56,3 +59,3 @@
+     URL_HASH SHA256=${Kissat_CHECKSUM}
+-    CONFIGURE_COMMAND <SOURCE_DIR>/configure -fPIC --quiet
++    CONFIGURE_COMMAND <SOURCE_DIR>/configure -fPIC --quiet ${KISSAT_SANITIZER}
+                       CC=${CMAKE_C_COMPILER}

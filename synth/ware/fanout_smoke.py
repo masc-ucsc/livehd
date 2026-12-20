@@ -35,6 +35,10 @@ for name, text, expected in (("bank", source("rf", 4), "register-file"), ("carry
         audit = json.loads((work / "synth/fanout.json").read_text())
         assert audit["checked"]["over"] == audit["unresolved"] == audit["multiple_driver"] == audit["undriven"] == 0
         for n in audit["nets"]:
+            if n["role"] == "clock" and n["kind"] == "input":
+                assert n["virtual"] and n["limit"] == 0 and n["budget"] == 3, n
+                assert n["loads"] == len(n["sinks"]) and all(s["clock"] for s in n["sinks"]), n
+                continue
             assert not n["virtual"] and n["limit"] == (3 if n["role"] == "clock" else 4), n
             assert n["loads"] == len(n["sinks"]) <= n["limit"], n
         if name == "carry":

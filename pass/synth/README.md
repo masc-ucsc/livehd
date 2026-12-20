@@ -461,7 +461,7 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   `synth.fanout.max`, or when its load alone costs its driver half a buffer
   delay. The builder compares the net as is, one level of cells, a funnel of
   two levels, a larger drive of the root and copies of a small root; the most
-  urgent loads stay next to the root. The fanout of a primary input is a
+  urgent loads stay next to the root. The fanout of a primary data input is a
   virtual buffer tree realized at the last stage the run reaches
   (`synth.place.virtual_buffers.realize=auto`): a synthesis-only run has no
   later stage, so synthesis builds it (the mappers' INTERNAL `input_trees`
@@ -506,9 +506,13 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   Compare it with `W/synth/place/fanout.json` and, after detail routing,
   `W/synth/place/fanout_routed.json`. Both count DEF contacts by LEF and
   port direction. Inspect `over`, `excess` and `unresolved` separately.
-  A synthesis-only export also checks the primary clock against
-  `synth.fanout.clock_max` (12 by default). A deferred clock has limit
-  zero and retains its virtual budget for CTS.
+  Early realization leaves primary clocks ideal up to ICG inputs and
+  ungated registers, including in a synthesis-only export. The audit
+  records their actual loads with `virtual=true`, `limit=0` and a CTS
+  budget of `synth.fanout.clock_max` (12 by default). Clock trees from
+  ICG outputs still follow `synth.clock.icg_fanout`. The existing
+  `synth.clock.icg_input_min` threshold can opt into primary clock
+  buffering at mapping time.
 
 - **Reset.** `synth.fanout.reset_max` defaults to 32 loads per driver in
   synthesis and placement, independent of the data limit.

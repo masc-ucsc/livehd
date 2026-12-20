@@ -16,7 +16,7 @@
 // levels (two stages where two buffers are four), and only a level left over is a buffer.
 //
 // Primary data inputs get one budget per bit across the design unless their trees are explicitly virtual.
-// Primary clocks remain whole until the final export or CTS. All occurrences of a region share its entry tree.
+// Primary clocks remain whole until CTS by default, including at export. All occurrences of a region share its entry tree.
 //
 // A net that enters more regions than the cap is still over it after the entries. When the driver's region hands it
 // out through many uses (ports, or a bus that repeats the net bit after bit, which the parent deals out to the

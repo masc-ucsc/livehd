@@ -1192,8 +1192,18 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
               if (parent != context_of.end() && graph) {
                 const auto inst =
                     graph->get_node(hhds::Class_index{path.back().site_value});
-                const auto up = inst.is_invalid() ? hhds::Pin_class{}
-                                                  : inst.get_driver_pin(name);
+                // An occurrence need not use every output of its module: an
+                // output pin this instance never created has no parent net.
+                hhds::Pin_class up;
+                if (!inst.is_invalid()) {
+                  if (const auto sub_io = inst.get_subnode_io()) {
+                    if (sub_io->has_output(name)) {
+                      up = inst.try_get_driver_pin(sub_io->get_output_port_id(name));
+                    }
+                  } else {
+                    up = inst.get_driver_pin(name);
+                  }
+                }
                 if (!up.is_invalid()) {
                   // A scalar can directly drive a wider module output. Its
                   // low bit may fan out across many colors in the parent.

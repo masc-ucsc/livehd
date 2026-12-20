@@ -2194,8 +2194,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "(synth.route off, or --until before the gate) keeps them virtual, holds buffer repair, and reports timing estimated "
      "with the virtual-tree model (timing.json designs[0].virtual_buffers). true: also realize them after GP when there "
      "is no global-route realization (the earlier flow). false: never (an error with after_gr). A synthesis-only run has no "
-     "later stage: auto and true build the trees of data nets and primary inputs when its netlist is final; "
-     "false keeps them virtual and times them with the same model. Early realization also buffers derived clocks under clock.icg_fanout"},
+     "later stage: auto and true build data and reset trees, including primary inputs, when its netlist is final; "
+     "false keeps them virtual and times them with the same model. Early realization buffers derived clocks under "
+     "clock.icg_fanout and leaves primary clocks for CTS by default"},
     {"place.virtual_buffers.history", "false", Synth_set_option::Kind::boolean, "Reuse buffer counts, flop positions and routing shortages from this workdir."},
     {"place.pcrs.reset_after_gr", "false", Synth_set_option::Kind::boolean, "Realize PCRS reset distribution after data buffers and route reset nets last."},
     {"clock.tree.after_gr", "false", Synth_set_option::Kind::boolean,

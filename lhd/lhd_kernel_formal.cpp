@@ -56,6 +56,7 @@
 #include "taskflow/taskflow.hpp"
 #include "width_validation.hpp"
 #include "work_clock.hpp"
+#include "worker_pool.hpp"
 
 // Proof-preparation helpers (pass/single_edge/proof_prep.hpp).
 using livehd::single_edge::inline_clock_gates_and_fold;
@@ -4024,12 +4025,23 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // or on how the tasks interleave.
     const int64_t dag_base = livehd::work_clock::units();
     std::atomic<int64_t> dag_spent{0};
+    auto prove_def = [&](size_t i) {
+      livehd::Work_scope scope(dag_base);
+      run_def(i);
+      dag_spent.fetch_add(scope.spent());
+    };
     for (size_t i : *subset) {
       tasks.emplace(i, proof_dag
                            .emplace([&, i] {
-                             livehd::Work_scope scope(dag_base);
-                             run_def(i);
-                             dag_spent.fetch_add(scope.spent());
+#ifdef __APPLE__
+                             // Taskflow's std::thread stack on Darwin is too small for recursive
+                             // hierarchy encoding. Keep the DAG slot until the proof joins.
+                             if (pthread_get_stacksize_np(pthread_self()) < livehd::kWorkerStackBytes) {
+                               livehd::run_workers(1, [&](size_t) { prove_def(i); });
+                               return;
+                             }
+#endif
+                             prove_def(i);
                            })
                            .name(order[i]));
     }

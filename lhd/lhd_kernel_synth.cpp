@@ -9242,13 +9242,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const auto in = design_inputs("fanout check");
       const auto cells = design_cells("fanout check");
       auto& library = livehd::Hhds_graph_library::instance(net_dir);
-      const bool deferred = !realize_input_trees && !trees_built;
+      // Even a final synthesis export leaves the primary clock to CTS. Only derived clocks branch at early realization.
       const auto clock_max = static_cast<uint32_t>(std::stoul(synth_set(opts, "fanout.clock_max", kDefaultFanoutClockMax)));
       livehd::tmap::Design_fanout_options policy{.reset_max = reset_max,
                                                  .icg_fanout = icg_fanout,
                                                  .timing = false,
-                                                 .virtual_inputs = deferred,
-                                                 .clock_max = deferred ? 0u : clock_max,
+                                                 .virtual_inputs = !realize_input_trees && !trees_built,
                                                  .deferred_clock_max = clock_max,
                                                  .color_edges = true,
                                                  .direct_data = direct_data,

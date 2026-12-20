@@ -800,13 +800,22 @@ const Def_reach& Cache::callee_of(const std::shared_ptr<hhds::Graph>& g) {
 // `o <out pid> <set index>` line per output with a non-empty set, so the many
 // outputs that usually share one input set name it once.
 void stamp(const hhds::Graph& g, const Def_reach& r) {
+  // Visit outputs by pid: out2ins is a hash map, and numbering the sets in its
+  // iteration order would make the stamped text (and the saved body) differ
+  // from run to run.
+  std::vector<uint32_t> opids;
+  opids.reserve(r.out2ins.size());
+  for (const auto& [opid, ins] : r.out2ins) {
+    if (!ins.empty()) {
+      opids.push_back(opid);
+    }
+  }
+  std::sort(opids.begin(), opids.end());
   std::map<std::vector<uint32_t>, size_t> set_index;
   std::vector<std::pair<uint32_t, size_t>> rows;
   std::string sets;
-  for (const auto& [opid, ins] : r.out2ins) {
-    if (ins.empty()) {
-      continue;
-    }
+  for (const auto opid : opids) {
+    const auto& ins = r.out2ins.at(opid);
     std::vector<uint32_t> key(ins.begin(), ins.end());
     std::sort(key.begin(), key.end());
     const auto [it, fresh] = set_index.try_emplace(std::move(key), set_index.size());

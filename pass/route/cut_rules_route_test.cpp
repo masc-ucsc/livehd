@@ -484,7 +484,7 @@ TEST(CutRulesRoute, SpacingTableWithAParallelRunHeaderKeepsTheCutsApart) {
 // wide, so two cuts on neighbouring tracks are 0.26 apart side by side and 0.37 corner to corner.
 TEST(CutRulesRoute, InterLayerTableKeepsTheViasOfOtherNetsOffTheCutsBelow) {
   const auto lef = v2_table("SPACINGTABLE LAYER V1 CUTCLASS SQ SQ 0.20 0.30 ;");
-  const auto& below = stack_of("cross_table", lef).cuts.at(1).below;
+  const auto below = stack_of("cross_table", lef).cuts.at(1).below;
   ASSERT_TRUE(below.other_nets);
   EXPECT_EQ(below.other_nets->apart, 200);
   EXPECT_EQ(below.other_nets->beside, 300);
@@ -525,7 +525,7 @@ TEST(CutRulesRoute, InterLayerSameNetRuleLetsTheViasOfANetStackUnlessNoStack) {
                                  [](bool one_net, int dx, int dy) { return one_net && !stacked(dx, dy) && edge_gap(dx, dy) < 300; });
   EXPECT_GT(cut_pairs(layout_of(routed.def), own_stacked), 0);
   EXPECT_GT(cut_pairs(layout_of(routed.def), [](bool one_net, int dx, int dy) { return !one_net && edge_gap(dx, dy) < 300; }), 0);
-  const auto& below = stack_of("cross_samenet", v2_table("SPACINGTABLE SAMENET LAYER V1 CUTCLASS SQ SQ 0.30 0.30 ;")).cuts.at(1).below;
+  const auto below = stack_of("cross_samenet", v2_table("SPACINGTABLE SAMENET LAYER V1 CUTCLASS SQ SQ 0.30 0.30 ;")).cuts.at(1).below;
   EXPECT_FALSE(below.other_nets);
   EXPECT_TRUE(below.stack);
   // NOSTACK: no via of a net over another of it. Every net still connects, on vias a track apart.

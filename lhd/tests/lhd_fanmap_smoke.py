@@ -320,7 +320,7 @@ subprocess.run(["lhd/lhd", "synth", str(source), "--top", "clockenable", "--work
                 "--set", "synth.fanout.audit=true", "--emit", f"verilog:{work}/mapped.v", "-q"], check=True)
 audit = json.loads((work / "synth/fanout.json").read_text())
 assert audit["checked"]["over"] == audit["unresolved"] == 0, audit["checked"]
-assert [(n["role"], n["limit"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 12, 1)]
+assert [(n["role"], n["limit"], n["budget"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 0, 12, 1)]
 assert [(n["limit"], n["loads"]) for n in audit["nets"] if n["kind"] == "icg"] == [(12, 4)]
 for role, limit in [("data", 24), ("reset", 32), ("clock", 12)]:
     stages = [n for n in audit["nets"] if n["kind"] == "buffer" and n["role"] == role]
@@ -357,25 +357,54 @@ for threshold in (0, 500):
     audit = json.loads((work / "synth/fanout.json").read_text())
     assert audit["checked"]["over"] == audit["unresolved"] == audit["multiple_driver"] == audit["undriven"] == 0
     assert {n["role"] for n in audit["nets"]} == caps.keys()
+    assert [n["driver"] for n in audit["nets"] if n["role"] == "clock"] == ["clk"]
     for n in audit["nets"]:
-        assert n["limit"] == caps[n["role"]] and len(n["sinks"]) == n["loads"] <= n["limit"], n
+        cap = caps[n["role"]]
+        assert len(n["sinks"]) == n["loads"], n
+        if n["role"] == "clock":
+            assert n["virtual"] and n["limit"] == 0 and n["budget"] == cap and n["loads"] == 33, n
+        else:
+            assert n["limit"] == cap and n["loads"] <= cap, n
         if n["crossing"]:
             assert n["remote"] + n["local"] == n["loads"]
-            assert all(level["loads"] <= level["drivers"] * n["limit"] for level in n["levels"])
+            assert all(level["loads"] <= level["drivers"] * cap for level in n["levels"])
             if n["boundary"] == "driver":
                 assert all(level["context"] == n["context"] for level in n["levels"])
     assert bool(audit["color_fanout"]["broadcast"]) == (threshold == 0)
 assert partitions[0] > partitions[1] == 1, partitions
 
-# A library with no legal buffer cannot repair this clock. The check must run
-# with reporting disabled and explain the actual offending driver and limit.
+# Four ICG inputs exceed the primary clock budget. Only their outputs get trees.
+banks = root / "banks.v"
+banks.write_text("""module banks(input clk, input [3:0] en, input [31:0] d, output reg [7:0] q0,q1,q2,q3);
+  always @(posedge clk) if (en[0]) q0 <= d[7:0];
+  always @(posedge clk) if (en[1]) q1 <= d[15:8];
+  always @(posedge clk) if (en[2]) q2 <= d[23:16];
+  always @(posedge clk) if (en[3]) q3 <= d[31:24];
+endmodule
+""")
+work = root / "banks"
+command = ["lhd/lhd", "synth", str(banks), "--top", "banks", "--workdir", str(work),
+           "--set", "synth.timing=false", "--set", "synth.covers=false", "--set", "synth.fanout.clock_max=3",
+           "--result-json", str(root / "result.json"), "-q"]
+subprocess.run(command + ["--set", f"synth.liberty={library}", "--set", "synth.fanout.audit=true"], check=True)
+audit = json.loads((work / "synth/fanout.json").read_text())
+clocks = [n for n in audit["nets"] if n["role"] == "clock"]
+primary, = [n for n in clocks if n["kind"] == "input"]
+assert primary["virtual"] and primary["limit"] == 0 and primary["budget"] == 3 and primary["loads"] == 4, primary
+gates = [n for n in clocks if n["kind"] == "icg"]
+assert len(gates) == 4 and {s["pin"] for s in primary["sinks"]} == {n["driver"].rsplit(".", 1)[0] + ".CLK" for n in gates}
+assert all(not n["virtual"] and n["loads"] <= n["limit"] == 3 for n in clocks if n["kind"] != "input")
+assert sum(n["loads"] for n in clocks if n["kind"] == "buffer") == 32
+
+# Without a legal buffer, the gated clocks still fail even with reporting disabled.
 no_buf = root / "no_buffer.lib"
 text = library.read_text()
 no_buf.write_text(text[:text.index("  cell(BUFx1)")] + text[text.index("  cell(NAND2x1)"):])
 failed = subprocess.run(command + ["--set", f"synth.liberty={no_buf}"], capture_output=True)
 assert failed.returncode != 0
 error = json.loads((root / "result.json").read_text())["error"]["message"]
-assert "synthesis color fanout" in error and "clock driver 'clk'" in error and "33 loads" in error and "limit 3" in error, error
+assert any(f"clock driver '{n['driver']}'" in error for n in gates), error
+assert "synthesis color fanout" in error and "8 loads" in error and "limit 3" in error, error
 
 # The escape hatch is exclusive to Bazel's debug configuration.
 inspection = subprocess.run(command + ["--set", f"synth.liberty={no_buf}", "--set", "synth.debug_colors=true"], capture_output=True)
