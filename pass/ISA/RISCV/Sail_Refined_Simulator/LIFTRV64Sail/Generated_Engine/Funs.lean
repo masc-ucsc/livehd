@@ -23,13 +23,12 @@ AMO's read and write), the CSR instructions (a CSR at a computed number) and the
 return, the privilege, the TLB flush) are not compiled: `generated` runs them on `Fast_Engine`'s slow path, as
 `fast` does.
 
-At 64 bits the compiler computes several mixed-width operations with `BitVec`: the sign extension of an immediate
-or of a 32-bit result to 64 bits, the extraction of a word's low 32 bits, a shift by a 6-bit amount, a bit test, the
-signed compare and the high products. The functions are right (their meaning is the compiler's theorem), but 57 of
-the 63 use `BitVec` arithmetic, which is much slower than `fast`'s arms on machine words; only ADD, SUB, XOR, OR,
-AND, MUL, REM, REMU and FENCE are on machine words alone. `gen_ADDI` is, for example
+All 63 functions compute their values on `UInt32` and `UInt64`: the compiler has machine forms for every operator at
+64 bits (`W64.sx`, `W64.slt`, the 64-bit shifts and high products, `LIFT/ISemCompile.lean`). What is left of `BitVec` is a
+trap's value (an `Outcome` field, which the step never reads: a trap goes to the slow path) and the target's `misa`
+read in a jump's misaligned-target test (taken only when the target is not 4-aligned). `gen_ADDI` is, for example
 (`#print LIFTRV64Sail.Generated_Engine.gen_ADDI`): `k .retire { npc := s.npc, x := s.regs, pages := s.pages,
-w := true, rd := regIdx f2, v := rget s.regs (regIdx f1) + WK.u64.ofBV 64 (BitVec.signExtend 64 (WK.u32.abs 12 f0)) }`.
+w := true, rd := regIdx f2, v := rget s.regs (regIdx f1) + W64.sx f0 }`.
 -/
 import LIFT.ISemGen
 import LIFTRV64Sail.Generated_Engine.Iface
