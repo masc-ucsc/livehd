@@ -148,6 +148,15 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    by the area a cell really adds or frees in the cover. A target the delay
    round cannot meet is relaxed to what it reached. Every round is one forward
    pass: no trial networks, no backtracking.
+   The rounds price a cover cell by cell at reference loads, so the cover of
+   the last round is not always the smaller one once its cells are rewritten,
+   sized and timed under their loads. When the target can be met, the cover
+   of the first area round is finished and measured as well, and of two
+   covers that meet the target the smaller one is the result
+   (`Map_stats::early_cover`). The cover of the last round stays when it
+   misses. A cover whose cells miss the target at their
+   reference loads is not finished twice: the extra work is skipped whenever
+   that estimate already misses.
    With `synth.tmap_wire_cost=N` (0 to 100, default 0), a driven net
    costs N percent of a reference inverter's area plus a term for pin
    capacitance. Independently of that surcharge, post-mapping trees

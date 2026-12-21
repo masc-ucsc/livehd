@@ -1863,6 +1863,93 @@ Map_result Mapper::run() {
   if (opt_.choices.build && opt_.choices.credits && opt_.choices.limit) {
     choose_windows(result.stats);
   }
+  // The cells behind a cover: its fanout trees and drive strengths, then its area and its time. False when the
+  // sizing is refused.
+  const auto finish = [&](Map_result& r) {
+    r.stats.buffers = buffer_fanout(r.netlist, lib_, opt_.max_fanout);
+    r.roots.resize(r.netlist.cells.size(), Map_result::kNoRoot);  // the buffers of a tree realize no node
+    // The measured wire of a literal loads the cell that realizes it now.
+    std::vector<double> wire;
+    if (!placed_wire_.empty() || !opt_.wire_ff.empty() || opt_.wire_default_ff > 0) {
+      wire.assign(r.netlist.cells.size(), 0.0);
+      for (size_t c = 0; c < wire.size(); ++c) {
+        const auto root = r.roots[c];
+        wire[c] = wire_load(root);
+        r.stats.wired += wire[c] > 0 ? 1 : 0;
+      }
+    }
+    if (opt_.size && (opt_.target > 0 || !opt_.required.empty())) {
+      Size_options sizing;
+      sizing.wire_ff = wire;
+      sizing.target = opt_.target;
+      sizing.arrival = opt_.arrival;
+      sizing.input_slew_ps = opt_.input_slew_ps;
+      sizing.required = opt_.required;
+      sizing.output_load_ff = opt_.output_load_ff;
+      sizing.admit = opt_.admit;
+      const auto sized = size_netlist(r.netlist, lib_, sizing);
+      if (sized.refused) {
+        return false;
+      }
+      r.stats.upsized = sized.upsized;
+      r.stats.downsized = sized.downsized;
+      r.stats.swapped = sized.swapped;
+    }
+    r.stats.gates = static_cast<uint32_t>(r.netlist.cells.size());
+    for (const auto& cell : r.netlist.cells) {
+      r.stats.area += lib_.cells().type(cell.type).area;
+      if (cell.fanins.empty()) {
+        --r.stats.gates;  // a constant is no cell
+      }
+    }
+    // The trees synthesis builds after mapping are priced here as the cover priced them: a net over the cap is timed
+    // behind its tree, not as one unbuffered load.
+    const auto timing = time_netlist(r.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire, {}, opt_.post_fanout);
+    r.stats.delay = timing.delay;
+    r.stats.depth = timing.depth;
+    r.stats.worst_output = timing.worst_output;
+    r.ok = true;
+    return true;
+  };
+  // Area recovery prices a cover cell by cell at reference loads, and the cover it ends on is not always the smaller
+  // one once the cells are rewritten, sized and timed. The cover of the first area round is finished and measured
+  // too: of two covers that meet the budget, the smaller one is kept. The last cover stays when it misses: the
+  // budget of a region is an estimate, and a small miss here is often none in the design. A cover whose cells miss
+  // the budget at their reference loads is not finished twice: loaded, it misses as well. False when the sizing
+  // of the early cover is refused: the mapping is abandoned, as for the last cover.
+  std::optional<Map_result> early;
+  const auto keep_early = [&] {
+    if (!opt_.early_cover || protect() || opt_.control || !lib_.timed() || opt_.target <= 0 || !opt_.required.empty()) {
+      return true;
+    }
+    for (const auto out : g_.outputs) {
+      if (driven(out) && arr_[out] > opt_.target) {
+        return true;
+      }
+    }
+    Map_result r;
+    r.stats = result.stats;
+    emit(r);
+    if (opt_.peephole) {
+      Peephole_options rewrite;
+      rewrite.target = opt_.target;
+      rewrite.arrival = opt_.arrival;
+      rewrite.input_slew_ps = opt_.input_slew_ps;
+      rewrite.output_load_ff = opt_.output_load_ff;
+      r.stats.peephole = peephole(r.netlist, r.roots, lib_, rewrite);
+      if (r.stats.peephole.rewrites() > 0) {
+        r.stats.inverters = 0;
+        for (const auto& cell : r.netlist.cells) {
+          r.stats.inverters += cell.type == lib_.inverter() ? 1 : 0;
+        }
+      }
+    }
+    if (!finish(r)) {
+      return false;
+    }
+    early = std::move(r);
+    return true;
+  };
   Map_result baseline;
   std::vector<double> bounds;
   if (protect()) {
@@ -1928,6 +2015,9 @@ Map_result Mapper::run() {
       }
     }
     cover();
+    if (round == 0 && opt_.flow_rounds + opt_.exact_rounds > 1 && !keep_early()) {
+      return refused();
+    }
   }
   emit(result);
   const auto restore = [&] {
@@ -1990,49 +2080,13 @@ Map_result Mapper::run() {
       }
     }
   }
-  result.stats.buffers = buffer_fanout(result.netlist, lib_, opt_.max_fanout);
-  result.roots.resize(result.netlist.cells.size(), Map_result::kNoRoot);  // the buffers of a tree realize no node
-  // The measured wire of a literal loads the cell that realizes it now.
-  std::vector<double> wire;
-  if (!placed_wire_.empty() || !opt_.wire_ff.empty() || opt_.wire_default_ff > 0) {
-    wire.assign(result.netlist.cells.size(), 0.0);
-    for (size_t c = 0; c < wire.size(); ++c) {
-      const auto root = result.roots[c];
-      wire[c] = wire_load(root);
-      result.stats.wired += wire[c] > 0 ? 1 : 0;
-    }
+  if (!finish(result)) {
+    return refused();
   }
-  if (opt_.size && (opt_.target > 0 || !opt_.required.empty())) {
-    Size_options sizing;
-    sizing.wire_ff = wire;
-    sizing.target = opt_.target;
-    sizing.arrival = opt_.arrival;
-    sizing.input_slew_ps = opt_.input_slew_ps;
-    sizing.required = opt_.required;
-    sizing.output_load_ff = opt_.output_load_ff;
-    sizing.admit = opt_.admit;
-    const auto sized = size_netlist(result.netlist, lib_, sizing);
-    if (sized.refused) {
-      return refused();
-    }
-    result.stats.upsized = sized.upsized;
-    result.stats.downsized = sized.downsized;
-    result.stats.swapped = sized.swapped;
+  if (early && early->stats.delay <= opt_.target && result.stats.delay <= opt_.target && early->stats.area < result.stats.area) {
+    result = std::move(*early);
+    result.stats.early_cover = true;
   }
-  result.stats.gates = static_cast<uint32_t>(result.netlist.cells.size());
-  for (const auto& cell : result.netlist.cells) {
-    result.stats.area += lib_.cells().type(cell.type).area;
-    if (cell.fanins.empty()) {
-      --result.stats.gates;  // a constant is no cell
-    }
-  }
-  // The trees synthesis builds after mapping are priced here as the cover priced them: a net over the cap is timed
-  // behind its tree, not as one unbuffered load.
-  const auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire, {}, opt_.post_fanout);
-  result.stats.delay = timing.delay;
-  result.stats.depth = timing.depth;
-  result.stats.worst_output = timing.worst_output;
-  result.ok = true;
   if (!windows_.empty()) {
     try_windows(result);
   }

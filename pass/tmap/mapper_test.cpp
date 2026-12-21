@@ -371,6 +371,39 @@ TEST(Mapper, TimedLibraryMapsAndReportsPicoseconds) {
   }
 }
 
+TEST(Mapper, TheFirstAreaRoundIsKeptWhenItMeetsTheTargetWithLessArea) {
+  const auto owned = test::timed_library_of(test::sized_library());
+  const auto* lib = &owned;
+  unsigned kept = 0;
+  for (uint64_t seed = 300; seed < 340; ++seed) {
+    const auto g = random_subject(seed, 8, 200, 4, lib->maps_xor());
+    Map_options last;
+    last.early_cover = false;
+    last.peephole = true;
+    last.size = true;
+    last.target = 1e6;  // every cover meets it: the smaller one is the result
+    auto both = last;
+    both.early_cover = true;
+    const auto one = map(g, *lib, last), two = map(g, *lib, both);
+    expect_equivalent(g, two, *lib, seed);
+    EXPECT_FALSE(one.stats.early_cover);
+    if (two.stats.early_cover) {
+      ++kept;
+      EXPECT_LT(two.stats.area, one.stats.area) << seed;
+      EXPECT_LE(two.stats.delay, both.target) << seed;
+    } else {
+      EXPECT_EQ(two.stats.area, one.stats.area) << seed;
+      EXPECT_EQ(two.stats.delay, one.stats.delay) << seed;
+    }
+    // A target no cover reaches leaves the cover of the last round: nothing is measured twice.
+    last.target = both.target = 1;
+    const auto missed = map(g, *lib, both);
+    EXPECT_FALSE(missed.stats.early_cover) << seed;
+    EXPECT_EQ(missed.stats.area, map(g, *lib, last).stats.area) << seed;
+  }
+  EXPECT_GT(kept, 0U);  // some first rounds do end smaller once the cells are rewritten and sized
+}
+
 TEST(Mapper, ProtectSiblingThroughRecoveryAndPeephole) {
   auto text = test::sized_library();
   text.insert(text.rfind('}'),
@@ -640,6 +673,30 @@ TEST(Mapper, RefusalAndBadBoundariesAreReported) {
   const auto invalid = map(g, lib, bad);
   EXPECT_FALSE(invalid.ok);
   EXPECT_FALSE(invalid.refused);
+}
+
+TEST(Mapper, ARefusalAtAnyPollAbandonsTheMapping) {
+  // The admission is polled across the rounds and the sizing of a cover: one "no" at any of them ends the run.
+  const auto lib = test::timed_library_of(test::sized_library());
+  const auto g = random_subject(301, 8, 1500, 4, lib.maps_xor());
+  Map_options o;
+  o.peephole = o.size = true;
+  o.target = 1e6;
+  int polls = 0;
+  o.admit = [&] {
+    ++polls;
+    return true;
+  };
+  ASSERT_TRUE(map(g, lib, o).ok);
+  const int total = polls;
+  ASSERT_GT(total, 0);
+  for (int stop = 1; stop <= total; ++stop) {
+    polls = 0;
+    o.admit = [&] { return ++polls != stop; };
+    const auto result = map(g, lib, o);
+    EXPECT_TRUE(result.refused) << stop << " of " << total;
+    EXPECT_FALSE(result.ok) << stop;
+  }
 }
 
 TEST(Mapper, TheCoverNamesTheSubjectLiteralOfEveryCell) {
