@@ -1,0 +1,9 @@
+/*
+:name: 12_both_oai22_xnor3_xnor2
+*/
+comb top(i1:U1, i2:U1, i3:U1, i4:U1, i5:U1) -> (n1_q:U1, n0_q:U1) {
+  const n0:U1 = ~((i2|i3)&(i5|i1))
+  const n1:U1 = ~(n0^i1^i5^i4)
+  n1_q = n1
+  n0_q = n0
+}

@@ -1,0 +1,16 @@
+/*
+:name: 34_bigger_xnor4_mux4_and2
+*/
+comb top(i0:U1, i1:U1, i2:U1, i3:U1, i4:U1, i5:U1, i6:U1) -> (n3_q:U1, n5_q:U1, n6_q:U1, n1_q:U1) {
+  const n0:U1 = ~(i4^i5^i6^i1)
+  const n1:U1 = ~(i0&i3&n0&i6)
+  const n2:U1 = (~i6&~i2&n0)|(~i6&i2&i5)|(i6&~i2&i3)|(i6&i2&i1)
+  const n3:U1 = ~(n2&i2)
+  const n4:U1 = i2^i4^n1^n2
+  const n5:U1 = i6&n4
+  const n6:U1 = ~(i6&n4)
+  n3_q = n3
+  n5_q = n5
+  n6_q = n6
+  n1_q = n1
+}

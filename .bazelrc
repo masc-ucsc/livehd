@@ -93,14 +93,16 @@ build:prof --linkopt -pg
 test --test_tag_filters "regression-smoke,-manual,-fixme"
 test:frontend --test_tag_filters "frontend,-manual,-fixme"
 test:backend --test_tag_filters "backend,-manual,-fixme"
-test:all --test_tag_filters "-manual,-fixme"
+test:all --test_tag_filters "-manual,-fixme,-qor"
+# Quality-of-result targets (synth/qor): never in another selection, see tools/regression.md.
+test:qor --test_tag_filters "qor,-manual,-fixme"
 # Compatibility with the earlier language-only command.
 test:pyrope --config=frontend
 # Soft target: every test under ~30s. 300s (bazel's medium default) is only a
 # safety net against hangs, not a goal; slow tests get optimized, never skipped.
 test --test_timeout=300
 # benchmark tests are timing contracts; instrumented binaries can't meet them
-coverage --test_tag_filters "-manual,-fixme,-benchmark"
+coverage --test_tag_filters "-manual,-fixme,-benchmark,-qor"
 coverage --cache_test_results=no
 
 # Address sanitizer

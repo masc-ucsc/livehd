@@ -28,6 +28,12 @@ regularity cases). They run under `--config=all`, or alone with
 selections and the smoke sample skip them. Tag a test this way when it is generic and
 slow; keep the one that guards a feature's contract in the normal selections.
 
+Tests tagged `qor` (`synth/qor`) are quality-of-result targets: synthesis must
+match or beat a known result, and a test may fail until the tool improves.
+They get no domain tag, are never sampled as smoke, and every selection skips
+them, `--config=all` included. Run the category with
+`bazel test -c opt --config=qor //synth/qor:all`. See `synth/qor/README.md`.
+
 `python3 scripts/regression.py -- -c opt` selects groups from staged, unstaged
 and untracked changes. CI uses `--base REV --head HEAD`. Deleted paths and both
 sides of renames count. Shared/unknown paths, missing history and an empty change

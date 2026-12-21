@@ -81,6 +81,7 @@ struct Ictx {
   Ictx* parent = nullptr;      // enclosing context (nullptr for top)
   hhds::Node_class inst;       // the Sub node in parent->src (invalid for top)
   std::string prefix;          // dotted instance path ("" for top)
+  std::string physical_prefix;  // the same path with transparent and unnamed instances kept (physical_instance_prefix)
   std::string inherited_color_group;
   // Color groups are scoped to this instance path. Placement block names are shared across instances.
   std::vector<uint32_t> group_ids;
@@ -142,6 +143,8 @@ private:
   bool preserve_modules_ = false;
   bool physical_names_ = false;
   absl::flat_hash_map<hhds::Class_index, uint32_t> scoped_;  // physical names: the nodes this run put under an instance path, and its length
+  // Logical names: a node whose logical name dropped a transparent or unnamed instance, and its physical name.
+  absl::flat_hash_map<hhds::Class_index, std::string> physical_alias_;
   // Optional flat-node -> (def, source node) sink. Filled at the single site
   // that mints a clone, so it cannot drift from node_map.
   livehd::partition::Flat_origin_map* origin_ = nullptr;
@@ -166,6 +169,7 @@ private:
   void wire_top_outputs(Ictx* top_ctx);
   void complete_bbox_outputs(Ictx* ctx);
   void drop_unneeded_transparent_scopes();
+  void keep_colliding_transparent_scopes();
 
   [[nodiscard]] hhds::Pin_class resolve_driver(Ictx* ctx, const hhds::Pin_class& d);
   [[nodiscard]] hhds::Pin_class resolve_output_of(Ictx* cctx, std::string_view oname);
@@ -317,6 +321,8 @@ void Flattener::carry_node_attrs(Ictx* ctx, const hhds::Node_class& orig, const 
     neo.attr(hhds::attrs::name).set(nm.find('\x1f') == std::string::npos ? ctx->prefix + nm : nm);
     if (physical_names_ && !ctx->prefix.empty()) {
       scoped_.emplace(neo.get_class_index(), static_cast<uint32_t>(ctx->prefix.size()));
+    } else if (!physical_names_ && ctx->physical_prefix != ctx->prefix && nm.find('\x1f') == std::string::npos) {
+      physical_alias_.emplace(neo.get_class_index(), ctx->physical_prefix + nm);
     }
   }
   if (physical_names_) {
@@ -414,6 +420,7 @@ void Flattener::create_nodes(Ictx* ctx) {
       }
       const auto prefix = physical_names_ ? gu::physical_instance_prefix(n) : gu::logical_instance_prefix(n);
       auto* child = make_ctx(n.get_subnode_graph().get(), ctx, n, ctx->prefix + prefix);
+      child->physical_prefix = ctx->physical_prefix + gu::physical_instance_prefix(n);
       ctx->child_ctx[n] = child;
       create_nodes(child);
       inline_stack_.erase(cgid);
@@ -722,6 +729,8 @@ std::shared_ptr<hhds::Graph> Flattener::run(std::string_view flat_name) {
   arena_.clear();
   if (physical_names_) {
     drop_unneeded_transparent_scopes();
+  } else {
+    keep_colliding_transparent_scopes();
   }
   admit("flatten-complete", 0);
   groups_->flush();
@@ -778,6 +787,43 @@ void Flattener::drop_unneeded_transparent_scopes() {
       n.attr(hhds::attrs::name).set(logical);
     }
   }
+}
+
+// Logical names drop transparent (`__flat___*`) and unnamed instances. A netlist read back from an earlier run names
+// its region wrappers that way, so two of its regions can each hold a `g0_I32`, and the flat copy would carry two
+// cells of one name: name-keyed consumers (timing reports, backward synthesis, SDC lookups) then see one cell. A
+// logical name more than one cell shares takes the physical path on the cells that dropped a scope to get it. A cell
+// whose logical name is unique keeps it, so a design without collisions names every cell as before.
+void Flattener::keep_colliding_transparent_scopes() {
+  if (physical_alias_.empty()) {
+    return;
+  }
+  absl::flat_hash_map<std::string, uint32_t> uses;
+  for (const auto* decls : {&flat_->get_io()->get_input_pin_decls(), &flat_->get_io()->get_output_pin_decls()}) {
+    for (const auto& d : *decls) {
+      ++uses[d.name];
+    }
+  }
+  std::vector<std::pair<hhds::Node_class, std::string>> renames;
+  for (auto n : flat_->body().nodes()) {
+    if (!gu::has_name(n)) {
+      continue;
+    }
+    ++uses[std::string{gu::node_name_of(n)}];
+  }
+  for (auto n : flat_->body().nodes()) {
+    if (!gu::has_name(n)) {
+      continue;
+    }
+    const auto alias = physical_alias_.find(n.get_class_index());
+    if (alias != physical_alias_.end() && uses[std::string{gu::node_name_of(n)}] > 1) {
+      renames.emplace_back(n, alias->second);
+    }
+  }
+  for (auto& [n, name] : renames) {
+    n.attr(hhds::attrs::name).set(name);
+  }
+  physical_alias_.clear();
 }
 
 }  // namespace

@@ -1,0 +1,14 @@
+/*
+:name: 01_both_or3_xnor4_nor6
+*/
+comb top(i0:U1, i1:U1, i2:U1, i3:U1) -> (n2_q:U1, n3_q:U1, n4_q:U1, n1_q:U1) {
+  const n0:U1 = i3|i2|i1
+  const n1:U1 = ~(i3^n0^i1^i2)
+  const n2:U1 = ~(i1|i2|n1|i3|n0|i0)
+  const n3:U1 = i2
+  const n4:U1 = n0
+  n2_q = n2
+  n3_q = n3
+  n4_q = n4
+  n1_q = n1
+}

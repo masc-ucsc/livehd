@@ -1,0 +1,9 @@
+/*
+:name: 27_bigger_and4_inv
+*/
+comb top(i1:U1, i2:U1, i3:U1, i4:U1) -> (n0_q:U1, n1_q:U1) {
+  const n0:U1 = i2&i3&i4&i1
+  const n1:U1 = ~i3
+  n0_q = n0
+  n1_q = n1
+}

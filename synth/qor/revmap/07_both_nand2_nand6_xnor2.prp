@@ -1,0 +1,26 @@
+/*
+:name: 07_both_nand2_nand6_xnor2
+*/
+comb top(i0:U1, i2:U1, i3:U1, i4:U1, i5:U1, i6:U1) -> (n2_q:U1, n3_q:U1, n4_q:U1, n5_q:U1, n6_q:U1, n7_q:U1, n8_q:U1, n9_q:U1, n10_q:U1, n1_q:U1) {
+  const n0:U1 = i2&i5&i3&i4&i6&i0
+  const n1:U1 = ~(n0&i4)
+  const n2:U1 = ~(i3&i6)
+  const n3:U1 = i3^i5^n1
+  const n4:U1 = ~n0
+  const n5:U1 = ~(n0&i6)
+  const n6:U1 = ~(n0&i3)
+  const n7:U1 = ~n0
+  const n8:U1 = n0&i0
+  const n9:U1 = ~n0
+  const n10:U1 = ~(n0&i4)
+  n2_q = n2
+  n3_q = n3
+  n4_q = n4
+  n5_q = n5
+  n6_q = n6
+  n7_q = n7
+  n8_q = n8
+  n9_q = n9
+  n10_q = n10
+  n1_q = n1
+}

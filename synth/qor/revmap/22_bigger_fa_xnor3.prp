@@ -1,0 +1,11 @@
+/*
+:name: 22_bigger_fa_xnor3
+*/
+comb top(i1:U1, i2:U1, i4:U1) -> (n1_q:U1, n2_q:U1, n0_q:U1) {
+  const n0:U1 = (i2&i4)|(i4&i1)|(i2&i1)
+  const n1:U1 = i2^i4^i1
+  const n2:U1 = ~(i2^i4^n0)
+  n1_q = n1
+  n2_q = n2
+  n0_q = n0
+}

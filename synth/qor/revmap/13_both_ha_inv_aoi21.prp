@@ -1,0 +1,15 @@
+/*
+:name: 13_both_ha_inv_aoi21
+*/
+comb top(i0:U1, i1:U1, i2:U1, i4:U1) -> (n0_q:U1, n1_q:U1, n3_q:U1, n4_q:U1, n2_q:U1) {
+  const n0:U1 = i4^i1
+  const n1:U1 = i4&i1
+  const n2:U1 = i1&i2&i4&i0
+  const n3:U1 = n2^i2
+  const n4:U1 = n2&i2
+  n0_q = n0
+  n1_q = n1
+  n3_q = n3
+  n4_q = n4
+  n2_q = n2
+}

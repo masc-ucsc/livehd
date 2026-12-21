@@ -1,0 +1,14 @@
+/*
+:name: 04_both_ha_fork_nor3
+*/
+comb top(i2:U1, i3:U1, i4:U1, i5:U1) -> (n1_q:U1, n3_q:U1, n4_q:U1, n2_q:U1) {
+  const n0:U1 = i3^i4
+  const n1:U1 = i3&i4
+  const n2:U1 = i2
+  const n3:U1 = i2
+  const n4:U1 = ~(n0|i5|n2)
+  n1_q = n1
+  n3_q = n3
+  n4_q = n4
+  n2_q = n2
+}

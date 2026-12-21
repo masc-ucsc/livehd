@@ -1,0 +1,11 @@
+/*
+:name: 10_both_and4_nand2_and2
+*/
+comb top(i0:U1, i2:U1, i3:U1, i5:U1, i6:U1, i7:U1, i8:U1) -> (n0_q:U1, n1_q:U1, n2_q:U1) {
+  const n0:U1 = i5&i6&i0&i7
+  const n1:U1 = ~(i3&i2)
+  const n2:U1 = ~(i8&i6)
+  n0_q = n0
+  n1_q = n1
+  n2_q = n2
+}

@@ -1,0 +1,11 @@
+/*
+:name: 29_bigger_mux2_fa
+*/
+comb top(i0:U1, i1:U1, i2:U1, i3:U1, i4:U1) -> (n0_q:U1, n1_q:U1, n2_q:U1) {
+  const n0:U1 = (~i3&i1)|(i3&i4)
+  const n1:U1 = (i0&i2)|(i2&i3)|(i0&i3)
+  const n2:U1 = i0^i2^i3
+  n0_q = n0
+  n1_q = n1
+  n2_q = n2
+}

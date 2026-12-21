@@ -1,0 +1,21 @@
+/*
+:name: 18_slower_inv_or6_nor2
+*/
+comb top(i0:U1, i2:U1, i3:U1, i4:U1, i5:U1, i6:U1) -> (n1_q:U1, n2_q:U1, n3_q:U1, n4_q:U1, n5_q:U1, n6_q:U1, n7_q:U1, n0_q:U1) {
+  const n0:U1 = ~i2
+  const n1:U1 = i5|i6|i4|i2|i0|i3
+  const n2:U1 = ~(i5|n0)
+  const n3:U1 = ~i0
+  const n4:U1 = ~(n0|i3)
+  const n5:U1 = ~n0
+  const n6:U1 = ~(n0&i0)
+  const n7:U1 = ~n0
+  n1_q = n1
+  n2_q = n2
+  n3_q = n3
+  n4_q = n4
+  n5_q = n5
+  n6_q = n6
+  n7_q = n7
+  n0_q = n0
+}

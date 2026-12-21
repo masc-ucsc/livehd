@@ -30,6 +30,11 @@ def _tags(name, tags):
     # smoke selections (its important siblings stay there).
     if "scalability" in tags or "pnr-full" in tags:
         return sorted({tag: True for tag in tags}.keys())
+    # `qor` marks a quality-of-result target (synthesis must match a known
+    # result). Such a test may fail until the tool improves, so no selection
+    # runs it, --config=all included; --config=qor runs the whole category.
+    if "qor" in tags:
+        return sorted({tag: True for tag in tags}.keys())
     package = native.package_name()
     label = "//" + package + ":" + name
     if any([_under(package, prefix) for prefix in _BACKEND]):

@@ -1,0 +1,11 @@
+/*
+:name: 09_both_xor2_nand3_buf
+*/
+comb top(i0:U1, i2:U1, i3:U1) -> (n1_q:U1, n2_q:U1, n0_q:U1) {
+  const n0:U1 = i2^i3
+  const n1:U1 = ~(i0&i2&n0)
+  const n2:U1 = i3
+  n1_q = n1
+  n2_q = n2
+  n0_q = n0
+}

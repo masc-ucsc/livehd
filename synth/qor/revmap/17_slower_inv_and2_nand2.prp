@@ -1,0 +1,19 @@
+/*
+:name: 17_slower_inv_and2_nand2
+*/
+comb top(i0:U1, i1:U1, i2:U1, i3:U1) -> (n3_q:U1, n5_q:U1, n7_q:U1, n8_q:U1, n4_q:U1) {
+  const n0:U1 = ~(i2&i3)
+  const n1:U1 = ~(n0^i2)
+  const n2:U1 = ~((n1|i2)&(i1|i3))
+  const n3:U1 = ~(n0&n2)
+  const n4:U1 = ~(n1&i0)
+  const n5:U1 = ~(n4^i3^n0)
+  const n6:U1 = ~((i1|n2)&(n0|i3))
+  const n7:U1 = ~(n6&n2)
+  const n8:U1 = ~(i0&i3)
+  n3_q = n3
+  n5_q = n5
+  n7_q = n7
+  n8_q = n8
+  n4_q = n4
+}

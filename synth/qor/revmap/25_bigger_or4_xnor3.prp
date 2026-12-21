@@ -1,0 +1,8 @@
+/*
+:name: 25_bigger_or4_xnor3
+*/
+comb top(i0:U1, i5:U1, i6:U1, i7:U1, i8:U1) -> (n1_q:U1) {
+  const n0:U1 = i6|i8|i5|i7
+  const n1:U1 = ~(i7^i0^n0)
+  n1_q = n1
+}

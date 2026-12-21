@@ -161,6 +161,40 @@ TEST_F(FlattenAdmission, PhysicalNamesRetainTransparentInstanceScopes) {
   EXPECT_EQ(names, (std::vector<std::string>{"__flat___left.same_leaf", "__flat___right.same_leaf"}));
 }
 
+TEST_F(FlattenAdmission, LogicalNamesKeepTransparentScopesOnlyOnCollision) {
+  // A netlist read back from an earlier run names its region wrappers `__flat___*`. Logical names drop them, which
+  // would give two cells one name. The colliding cells keep their physical scope; a unique one keeps its logical name.
+  invert.set_name("same_leaf");
+  auto root = make_graph(source, "logical_root");
+  auto left = instance(*root, child->get_io());
+  auto right = instance(*root, child->get_io());
+  left.get_master_node().set_name("__flat___left");
+  right.get_master_node().set_name("__flat___right");
+  left.connect_sink(root->get_output_pin("y"));
+  const auto not_names = [](hhds::Graph& graph) {
+    std::vector<std::string> names;
+    for (auto node : graph.body().nodes()) {
+      if (gu::type_op_of(node) == Ntype_op::Not) {
+        names.emplace_back(node.get_name());
+      }
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+  };
+  hhds::GraphLibrary destination;
+  const auto flat = flatten_hierarchy(root.get(), &destination, "logical");
+  ASSERT_TRUE(flat);
+  EXPECT_EQ(not_names(*flat), (std::vector<std::string>{"__flat___left.same_leaf", "__flat___right.same_leaf"}));
+
+  auto single = make_graph(source, "logical_single");
+  auto only = instance(*single, child->get_io());
+  only.get_master_node().set_name("__flat___only");
+  only.connect_sink(single->get_output_pin("y"));
+  const auto alone = flatten_hierarchy(single.get(), &destination, "logical_alone");
+  ASSERT_TRUE(alone);
+  EXPECT_EQ(not_names(*alone), (std::vector<std::string>{"same_leaf"}));
+}
+
 TEST_F(FlattenAdmission, AnonymousPhysicalScopesAreTransparent) {
   // An unnamed instance (a pass.partition region wrapper) still gets a unique
   // physical scope, but spelled as a transparent component: the leaf keeps

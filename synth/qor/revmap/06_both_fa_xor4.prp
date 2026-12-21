@@ -1,0 +1,11 @@
+/*
+:name: 06_both_fa_xor4
+*/
+comb top(i1:U1, i2:U1, i4:U1, i5:U1, i6:U1, i7:U1) -> (n0_q:U1, n1_q:U1, n2_q:U1) {
+  const n0:U1 = (i6&i4)|(i4&i7)|(i6&i7)
+  const n1:U1 = i6^i4^i7
+  const n2:U1 = i1^i4^i2^i5
+  n0_q = n0
+  n1_q = n1
+  n2_q = n2
+}
