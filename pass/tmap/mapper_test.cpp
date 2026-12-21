@@ -675,6 +675,30 @@ TEST(Mapper, RefusalAndBadBoundariesAreReported) {
   EXPECT_FALSE(invalid.refused);
 }
 
+TEST(Mapper, ARefusalAtAnyPollAbandonsTheMapping) {
+  // The admission is polled across the rounds and the sizing of a cover: one "no" at any of them ends the run.
+  const auto lib = test::timed_library_of(test::sized_library());
+  const auto g = random_subject(301, 8, 1500, 4, lib.maps_xor());
+  Map_options o;
+  o.peephole = o.size = true;
+  o.target = 1e6;
+  int polls = 0;
+  o.admit = [&] {
+    ++polls;
+    return true;
+  };
+  ASSERT_TRUE(map(g, lib, o).ok);
+  const int total = polls;
+  ASSERT_GT(total, 0);
+  for (int stop = 1; stop <= total; ++stop) {
+    polls = 0;
+    o.admit = [&] { return ++polls != stop; };
+    const auto result = map(g, lib, o);
+    EXPECT_TRUE(result.refused) << stop << " of " << total;
+    EXPECT_FALSE(result.ok) << stop;
+  }
+}
+
 TEST(Mapper, TheCoverNamesTheSubjectLiteralOfEveryCell) {
   const auto lib = test::library_of(test::rich_library());
   for (uint64_t seed = 1; seed <= 6; ++seed) {

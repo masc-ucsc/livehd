@@ -155,8 +155,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    covers that meet the target the smaller one is the result
    (`Map_stats::early_cover`). The cover of the last round stays when it
    misses. A cover whose cells miss the target at their
-   reference loads is not finished twice, so a target out of reach costs
-   nothing extra.
+   reference loads is not finished twice: the extra work is skipped whenever
+   that estimate already misses.
    With `synth.tmap_wire_cost=N` (0 to 100, default 0), a driven net
    costs N percent of a reference inverter's area plus a term for pin
    capacitance. Independently of that surcharge, post-mapping trees

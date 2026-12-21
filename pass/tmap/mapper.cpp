@@ -1915,15 +1915,16 @@ Map_result Mapper::run() {
   // one once the cells are rewritten, sized and timed. The cover of the first area round is finished and measured
   // too: of two covers that meet the budget, the smaller one is kept. The last cover stays when it misses: the
   // budget of a region is an estimate, and a small miss here is often none in the design. A cover whose cells miss
-  // the budget at their reference loads is not finished twice: loaded, it misses as well.
+  // the budget at their reference loads is not finished twice: loaded, it misses as well. False when the sizing
+  // of the early cover is refused: the mapping is abandoned, as for the last cover.
   std::optional<Map_result> early;
   const auto keep_early = [&] {
     if (!opt_.early_cover || protect() || opt_.control || !lib_.timed() || opt_.target <= 0 || !opt_.required.empty()) {
-      return;
+      return true;
     }
     for (const auto out : g_.outputs) {
       if (driven(out) && arr_[out] > opt_.target) {
-        return;
+        return true;
       }
     }
     Map_result r;
@@ -1943,9 +1944,11 @@ Map_result Mapper::run() {
         }
       }
     }
-    if (finish(r)) {
-      early = std::move(r);
+    if (!finish(r)) {
+      return false;
     }
+    early = std::move(r);
+    return true;
   };
   Map_result baseline;
   std::vector<double> bounds;
@@ -2012,8 +2015,8 @@ Map_result Mapper::run() {
       }
     }
     cover();
-    if (round == 0 && opt_.flow_rounds + opt_.exact_rounds > 1) {
-      keep_early();
+    if (round == 0 && opt_.flow_rounds + opt_.exact_rounds > 1 && !keep_early()) {
+      return refused();
     }
   }
   emit(result);
