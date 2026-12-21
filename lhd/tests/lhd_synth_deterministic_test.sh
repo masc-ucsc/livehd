@@ -38,7 +38,8 @@ check() {  # check <name> <top> <src> [extra lhd args...]
 
 # The fixture is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
 check flat synth_flat_state "$SRC" --set pass.color.reuse_min_ge=0
-ls "$W/flat/netv_a" | grep -q '^ring_node__f[0-9a-f_]*\.v$' || fail "no flat-state copy: $(ls "$W/flat/netv_a")"
+# Constant specialization may append its own content digest to the flat-state copy.
+ls "$W/flat/netv_a" | grep -Eq '^ring_node__f[0-9a-f]{16}(_[0-9]+)?(__k[0-9a-f]{16})?\.v$' || fail "no flat-state copy: $(ls "$W/flat/netv_a")"
 check rom synth_rom_srcmap "$ROM" --set synth.memory=flops
 ls "$W/rom/netv_a" | grep -q '^cgen_memory_.*_blasted\.v$' || fail "the ROM was not lowered: $(ls "$W/rom/netv_a")"
 echo PASS

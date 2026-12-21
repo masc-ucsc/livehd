@@ -7,8 +7,9 @@
 
 #include "upass_aeg.hpp"
 
+#include <time.h>
+
 #include <algorithm>
-#include <chrono>
 #include <format>
 #include <functional>
 #include <initializer_list>
@@ -1394,6 +1395,14 @@ TEST(TreeAegValidity, EveryRefStaysBoundIdempotentAndDeterministic) {
 // ── g. scale ────────────────────────────────────────────────────────────────
 
 namespace {
+// The staging walk is single-threaded. Measure its work without counting
+// time another regression process ran while this thread was preempted.
+double thread_seconds() {
+  timespec ts{};
+  EXPECT_EQ(::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts), 0);
+  return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
+}
+
 double time_chain(int n, upass::Staging_rewrite_stats& st) {
   Tree t("chain");
   t.op(N::Lnast_ntype_bit_and, "%c0", {"v0", "v1"});
@@ -1405,9 +1414,9 @@ double time_chain(int n, upass::Staging_rewrite_stats& st) {
     t.op(N::Lnast_ntype_plus, std::format("%p{}", i), {std::format("a{}", i), std::format("b{}", i)});
     t.store(std::format("q{}", i), std::format("%p{}", i));
   }
-  const auto t0 = std::chrono::steady_clock::now();
+  const auto t0 = thread_seconds();
   st = t.run();
-  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  return thread_seconds() - t0;
 }
 }  // namespace
 
@@ -1443,9 +1452,9 @@ double time_plus_minus(int n, upass::Staging_rewrite_stats& st) {
     t.op(i % 2 == 0 ? N::Lnast_ntype_minus : N::Lnast_ntype_plus, std::format("%s{}", i), {std::format("%s{}", i - 1), std::format("a{}", i)});
   }
   t.store("o", std::format("%s{}", n - 1));
-  const auto t0 = std::chrono::steady_clock::now();
+  const auto t0 = thread_seconds();
   st = t.run();
-  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  return thread_seconds() - t0;
 }
 }  // namespace
 
@@ -1455,8 +1464,6 @@ TEST(TreeAegScale, WidePlusMinusChainIsLinear) {
   upass::Staging_rewrite_stats s1;
   upass::Staging_rewrite_stats s4;
   time_plus_minus(2000, s1);  // warm the pools
-  // Match LinearInTheTree's sampling: preemption during a full regression
-  // must not turn a single wall-clock sample into an apparent growth penalty.
   double t1 = time_plus_minus(10000, s1), t4 = time_plus_minus(40000, s4);
   for (int rep = 0; rep < 2; ++rep) {
     t1 = std::min(t1, time_plus_minus(10000, s1));
@@ -1471,9 +1478,6 @@ TEST(TreeAegScale, LinearInTheTree) {
   upass::Staging_rewrite_stats s10;
   upass::Staging_rewrite_stats s100;
   time_chain(2000, s10);  // warm the pools
-  // Best of a few runs: a test sharing the machine with a full regression is
-  // preempted at random, and the ratio of two single samples then measures the
-  // load, not the growth.
   double t10 = time_chain(10000, s10), t100 = time_chain(100000, s100);
   for (int rep = 0; rep < 2; ++rep) {
     t10 = std::min(t10, time_chain(10000, s10));
@@ -1510,9 +1514,9 @@ double time_nested_ifs(int depth) {
     at = el;
   }
   t.store("o", "0", at);
-  const auto t0 = std::chrono::steady_clock::now();
+  const auto t0 = thread_seconds();
   t.run();
-  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  return thread_seconds() - t0;
 }
 }  // namespace
 
@@ -1521,8 +1525,7 @@ double time_nested_ifs(int depth) {
 // output, live past every if, is killed per level.
 TEST(TreeAegScale, NestedIfsAreLinearInDepth) {
   time_nested_ifs(500);  // warm the pools
-  // Best of three: a loaded machine (a whole-repo `bazel test`) only ever makes a sample slower, and a 5 ms
-  // baseline is easily doubled by one scheduling hiccup. Linear is 4x, quadratic 16x.
+  // Best of three. Linear is 4x, quadratic 16x.
   double t1 = 1e9, t4 = 1e9;
   for (int i = 0; i < 3; ++i) {
     t1 = std::min(t1, time_nested_ifs(1000));

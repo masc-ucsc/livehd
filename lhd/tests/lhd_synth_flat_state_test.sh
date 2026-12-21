@@ -24,7 +24,8 @@ fail() {
 "$LHD" synth --result-json "$W/r.json" --reader slang --top synth_flat_state --workdir "$W/W" --emit-dir lg:"$W/net" \
   --emit-dir verilog:"$W/netv" --set synth.mapper=abc --set synth.liberty="$LIB" --set pass.color.reuse_min_ge=0 -- "$SRC" > "$W/synth.log" 2>&1 \
   || fail "synth -> $(cat "$W/r.json" 2>/dev/null)"
-copy=$(ls "$W/netv" | grep '^ring_node__f[0-9a-f_]*\.v$' | head -1)
+# Constant specialization may append its own content digest to the flat-state copy.
+copy=$(ls "$W/netv" | grep -E '^ring_node__f[0-9a-f]{16}(_[0-9]+)?(__k[0-9a-f]{16})?\.v$' | head -1)
 [ -n "$copy" ] || fail "no flat-state copy of ring_node: $(ls "$W/netv")"
 # text FILE: a module and the region modules it instantiates.
 text() {

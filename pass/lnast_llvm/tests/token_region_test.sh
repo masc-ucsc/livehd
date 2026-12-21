@@ -230,10 +230,11 @@ CHECK_REPLAY
 # token_lanes: four 3-stage pipe lanes started under tokens of different rates (one never comes) and
 # a conditionally called stateful mod (its clock-gate latch is the predicate).
 # token_traps: reset values under rare enables, a multi-bit enable, an else-arm update, a loop in a
-# region, an issue-slot entry, a register read after its writer.
+# region, an issue-slot entry, a register read after its writer. At chunk 1 the trial covers 28 of 65
+# rise words and qualification keeps 22. Put the retry threshold between those shares.
 # token_when_zero: a register that holds while its condition is ONE (Verilog; the hold mux has a second
 # reader, so pass.enableopt leaves it a mux): the when-zero polarity of the dispatch.
-DESIGNS="${TOKEN_REGION_DESIGNS:-token_lanes:prp:5:1:0:1: token_traps:prp:4:0:0:0:0.5 token_when_zero:sv:2:0:1:0:}"
+DESIGNS="${TOKEN_REGION_DESIGNS:-token_lanes:prp:5:1:0:1: token_traps:prp:4:0:0:0:0.38 token_when_zero:sv:2:0:1:0:}"
 SHARD="${TEST_SHARD_INDEX:-0}"
 SHARDS="${TEST_TOTAL_SHARDS:-1}"
 [ -n "${TEST_SHARD_STATUS_FILE:-}" ] && touch "$TEST_SHARD_STATUS_FILE"
