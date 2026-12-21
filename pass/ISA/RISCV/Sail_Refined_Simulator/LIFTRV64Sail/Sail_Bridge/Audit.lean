@@ -38,6 +38,7 @@ import LIFTRV64Sail.Sail_Bridge.XlatIdem
 import LIFTRV64Sail.Sail_Bridge.Reset
 import LIFTRV64Sail.Sail_Bridge.OracleStart
 import LIFTRV64Sail.Sail_Bridge.EndToEnd
+import LIFTRV64Sail.Sail_Bridge.EngineSail
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- Sail's monad and its primitive effects
@@ -1188,3 +1189,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_rel_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64_run
+-- every engine with the contract runs as Sail to the program's end; the instances for `fast` and `arch` (EngineSail.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.engine_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fast_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_eq_sail_to_end_from_image64
