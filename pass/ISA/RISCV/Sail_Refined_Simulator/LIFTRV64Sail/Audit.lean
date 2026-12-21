@@ -15,6 +15,7 @@ import LIFTRV64Sail.Fast_Arch_Proof.Loader
 import LIFTRV64Sail.Fast_Arch_Proof.ArchFast
 import LIFTRV64Sail.EngineSound
 import LIFTRV64Sail.Generated_Engine.Step
+import LIFTRV64Sail.Cache_Dispatch.Sound
 import LIFTRV64Sail.Generated_Engine.Sound
 import LeanSemanticPrimitives.Projection.AxiomGate
 
@@ -848,3 +849,102 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Generated_Engine.genRun_view
 #audit_axioms LIFTRV64Sail.Generated_Engine.genLoopStats_loop
 #audit_axioms LIFTRV64Sail.Generated_Engine.genRunStats_run
+-- the instruction codes (`Instruction_Code/*.lean`): the contract every dispatch needs (the code's arms in
+-- continuation style are their direct form's `elim`; `miss` only at the unknown instruction; a decoded store writes
+-- only its physical address's 8-byte word; the code's step is `Arch_Model`'s driver step on the view), met by the
+-- hand-written arms (their step is `Fast_Engine.stepF`, by `rfl`)
+#audit_axioms LIFTRV64Sail.Instruction_Code.stepOf
+#audit_axioms LIFTRV64Sail.Instruction_Code.resultOf
+#audit_axioms LIFTRV64Sail.Instruction_Code.Contract.stepOf_eq
+#audit_axioms LIFTRV64Sail.Instruction_Code.align_of_ramOK
+#audit_axioms LIFTRV64Sail.Instruction_Code.toUInt32_of_ramOK
+#audit_axioms LIFTRV64Sail.Instruction_Code.toUInt64_toUInt32_of_ramOK
+#audit_axioms LIFTRV64Sail.Instruction_Code.key_mod4_of_ramOK
+#audit_axioms LIFTRV64Sail.Instruction_Code.stepOf_hand
+#audit_axioms LIFTRV64Sail.Instruction_Code.elim_ite
+#audit_axioms LIFTRV64Sail.Instruction_Code.hand_exec_result
+#audit_axioms LIFTRV64Sail.Instruction_Code.hand_result_miss
+#audit_axioms LIFTRV64Sail.Instruction_Code.dword_of_range
+#audit_axioms LIFTRV64Sail.Instruction_Code.wr8_word_ok
+#audit_axioms LIFTRV64Sail.Instruction_Code.wr16_word_ok
+#audit_axioms LIFTRV64Sail.Instruction_Code.wr32_word_ok
+#audit_axioms LIFTRV64Sail.Instruction_Code.wr64_word_ok
+#audit_axioms LIFTRV64Sail.Instruction_Code.hand_store_ok
+#audit_axioms LIFTRV64Sail.Instruction_Code.handContract
+-- the generated arms meet the contract (`Instruction_Code/Generated_Arms_Sound.lean`): their step is
+-- `Generated_Engine.genStepF`; their arms are their direct form's `elim`, `miss` only at the unknown instruction; a
+-- generated store writes only its 8-byte word
+#audit_axioms LIFTRV64Sail.Instruction_Code.stepOf_generated
+#audit_axioms LIFTRV64Sail.Instruction_Code.next_elim
+#audit_axioms LIFTRV64Sail.Instruction_Code.jump_elim
+#audit_axioms LIFTRV64Sail.Instruction_Code.store_elim
+#audit_axioms LIFTRV64Sail.Instruction_Code.next_kind
+#audit_axioms LIFTRV64Sail.Instruction_Code.jump_kind
+#audit_axioms LIFTRV64Sail.Instruction_Code.store_kind
+#audit_axioms LIFTRV64Sail.Instruction_Code.generated_exec_result
+#audit_axioms LIFTRV64Sail.Instruction_Code.generated_result_miss
+#audit_axioms LIFTRV64Sail.Instruction_Code.regIdx_val
+#audit_axioms LIFTRV64Sail.Instruction_Code.generated_store_ok
+#audit_axioms LIFTRV64Sail.Instruction_Code.generatedContract
+-- the step dispatch (`Step_Dispatch/*.lean`), for any code with the contract: a fast step keeps `k`, the step is
+-- `Arch_Model`'s driver step on the view, the loop is `runByStep`; for the hand code the loop is `Fast_Engine.loop`,
+-- for the generated code `genLoop`
+#audit_axioms LIFTRV64Sail.Step_Dispatch.loop
+#audit_axioms LIFTRV64Sail.Step_Dispatch.fin_next_k
+#audit_axioms LIFTRV64Sail.Step_Dispatch.slowF_ne_next
+#audit_axioms LIFTRV64Sail.Step_Dispatch.stepOf_next_k
+#audit_axioms LIFTRV64Sail.Step_Dispatch.step_view
+#audit_axioms LIFTRV64Sail.Step_Dispatch.loop_eq
+#audit_axioms LIFTRV64Sail.Step_Dispatch.run_eq_runByStep
+#audit_axioms LIFTRV64Sail.Step_Dispatch.loop_hand
+#audit_axioms LIFTRV64Sail.Step_Dispatch.run_hand
+#audit_axioms LIFTRV64Sail.Step_Dispatch.loop_generated
+#audit_axioms LIFTRV64Sail.Step_Dispatch.run_generated
+-- the cache dispatch (`Cache_Dispatch/*.lean`), keyed by the physical pc, for any code with the contract: the cache's
+-- reads, fills and drops (a store drops its 8-byte word's two slots); `CacheOK` kept by every step; one step is the
+-- code's step under `CacheOK`; the run is the step dispatch's (`run_eq`); the compiled step reads the entry in place
+-- (`stepC_eq_stepCF`, `@[csimp]`)
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.stepC
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.loopC
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.execOf_unknown
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.stepC_eq_stepCF
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.pageIdx_toNat
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.slotIdx_toNat
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.key_of_word
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.word_of_key
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.slotOf_empty
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cget_eq
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cget_key
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.slotOf_replicate
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.usize_uset
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.uget_uset
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.pageOf_uset
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.slotOf_uset
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.pageOf_grow
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.pageOf_modTable
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.modTable_out
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.pageOf_out
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.slotOf_fillSlot
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.slotOf_clearSlot
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cget_cset
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cget_cclear
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.slot0_toNat
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.slot1_toNat
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cget_cinval
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.key_of_dword
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cget_empty
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cacheOK_empty
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cacheOK_cset
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cacheOK_store
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.forget_finC
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cok_finC
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.forget_elim
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.cok_elim
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.missC_forget
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.missC_cok
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.stepC_sim
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.stepC_ok
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.loopC_eq
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.run_eq
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.loopCStats_loopC
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.runStats_run
