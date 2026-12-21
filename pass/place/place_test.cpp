@@ -4119,7 +4119,7 @@ TEST(Placement, GrowthReportShowsMaterializedConstantsAndDoesNotChargeThem) {
   EXPECT_LT(growth["constant_area_um2"].GetDouble(), growth["area_um2"].GetDouble());
   EXPECT_TRUE(growth["within_budget"].GetBool());  // the tie cells placement minted are not repair growth
 }
-// synth.place.ignore_tie: with no usable tie master (characterized but absent from the
+// With no usable tie master (characterized but absent from the
 // LEF) placement refuses by default; the opt-in leaves the constants logical. No tie cell
 // is placed, cell inputs stay unconnected, and the constant top outputs keep their values
 // through the DEF round trip and the DEF-to-graph import.
@@ -4135,7 +4135,7 @@ TEST(Placement, IgnoreTieLeavesConstantsLogicalWithoutAUsableMaster) {
     (void)place(*graph, flat, options);
     ADD_FAILURE() << "expected the missing tie master to refuse placement";
   } catch (const std::runtime_error& e) {
-    EXPECT_NE(std::string(e.what()).find("synth.place.ignore_tie"), std::string::npos) << e.what();
+    EXPECT_NE(std::string(e.what()).find("synth.place.debug_allow_no_tie_cell"), std::string::npos) << e.what();
   }
   options.ignore_tie = true;
   hhds::GraphLibrary flat;

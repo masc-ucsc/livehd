@@ -1154,7 +1154,7 @@ std::array<std::optional<Tie_cell>, 2> find_tie_cells(const Options& options, co
     }
   }
   for (int value = 0; value < 2; ++value) {
-    if (!options.tie_masters[value].empty() && !selected[value]) {
+    if (!options.ignore_tie && !options.tie_masters[value].empty() && !selected[value]) {
       throw std::runtime_error(std::format("requested tie-{} master {} has no usable constant output for this site", value, options.tie_masters[value]));
     }
   }
@@ -6175,9 +6175,10 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         if (options.ignore_tie) {
           continue;  // left as a logical constant: no tie area
         }
-        throw std::runtime_error(std::format(
-            "no usable Liberty/LEF constant-{} driver; provide matching synth.liberty and synth.lef cells (or synth.place.ignore_tie=true to estimate without ties)",
-            driver.constant));
+        throw std::runtime_error(
+            std::format("no usable Liberty/LEF constant-{} driver. Provide matching synth.liberty and synth.lef cells "
+                        "or set synth.place.debug_allow_no_tie_cell=true for estimates only",
+                        driver.constant));
       }
       const auto& master = tech.macros.at(selected->cell.name);
       area += sinks.size() * selected->area * tech.dbu * tech.dbu;
@@ -7063,8 +7064,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   }
   for (int value = 0; value < 2; ++value) {
     if (untied_loads[value]) {
-      std::println("warning: synth.place.ignore_tie: no usable constant-{} master; {} load(s) stay logical constants (not placed, not timed)", value,
-                   untied_loads[value]);
+      livehd::diag::warn("pass.place", "missing-tie-cell", "unsupported")
+          .msg(
+              "No usable constant-{} tie cell. With synth.place.debug_allow_no_tie_cell=true, {} {} physically undriven. "
+              "Placement and timing are estimates only. The layout cannot be fabricated.",
+              value, untied_loads[value], untied_loads[value] == 1 ? "load remains" : "loads remain")
+          .emit();
     }
   }
   // A large design can need thousands of single-load ties. Index existing

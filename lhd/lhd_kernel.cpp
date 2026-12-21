@@ -44,6 +44,9 @@ std::string canonical_set_key(std::string_view key, std::string_view ctx) {
   if (rc_key == "synth.dr.rcx" || rc_key == "synth.dr.spef") {
     return "synth.dr.spef";
   }
+  if (rc_key == "synth.place.ignore_tie") {
+    return "synth.place.debug_allow_no_tie_cell";
+  }
   if (key == "synth.place.route.layer_adjustment" || key == "synth.place.route.fastroute") {
     return "synth.gr." + std::string(key.substr(std::string_view{"synth.place.route."}.size()));
   }

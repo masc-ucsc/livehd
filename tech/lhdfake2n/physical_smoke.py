@@ -379,16 +379,33 @@ def capacity():
     lef = re.sub(
         r"(?ms)^MACRO T0\n.*?^END T0\n", "", (tech / "base/cells.lef").read_text()
     )
-    result, _ = run(
+    rtl = tree().replace(".D(a[0])", ".D(1'b0)").replace(".D(a[1])", ".D(1'b1)")
+    run("strict_ties", "base", rtl, mapped, reject="synth.place.debug_allow_no_tie_cell", lef=lef)
+    result, layout = run(
         "untied",
         "base",
-        tree().replace(".D(a[0])", ".D(1'b0)"),
-        mapped + ["synth.place.ignore_tie=true"],
+        rtl,
+        mapped + ["synth.place.debug_allow_no_tie_cell=true"],
         checkpoint=True,
         lef=lef,
     )
+    assert " T0 " not in layout and " T1 " in layout
+    warnings = [
+        d["message"]
+        for d in map(json.loads, (root / "untied.diag").read_text().splitlines())
+        if d["severity"] == "warning" and d["code"] == "missing-tie-cell"
+    ]
+    assert warnings and all("constant-0" in w and "cannot be fabricated" in w for w in warnings), warnings
     route = result["qor"]["place"]["global_route"]
     assert route["untied_loads"] == 1 and route["timing_excludes_ties"]
+    # A platform can name tie cells even when the supplied views omit both.
+    no_ties = re.sub(r"(?ms)^MACRO T1\n.*?^END T1\n", "", lef)
+    named = mapped + ["synth.place.tie_low=T0", "synth.place.tie_high=T1"]
+    run("strict_named", "base", rtl, named, reject="requested tie-0 master T0", lef=no_ties)
+    _, layout = run("untied_named", "base", rtl, named + ["synth.place.debug_allow_no_tie_cell=true"], lef=no_ties)
+    assert " T0 " not in layout and " T1 " not in layout
+    diagnostics = (root / "untied_named.diag").read_text()
+    assert all(f"constant-{v} tie cell" in diagnostics for v in (0, 1))
     for label, share, fan in [
         ("edge", "0.05", False),
         ("blocked", "0.05", True),

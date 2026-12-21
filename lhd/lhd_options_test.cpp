@@ -183,6 +183,7 @@ TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {
   EXPECT_EQ(lhd::canonical_set_key("synth.route.hold_target_ps", "synth"), "synth.dr.hold_target_ps");
   EXPECT_EQ(lhd::canonical_set_key("synth.route.layers", "synth"), "synth.route.layers");
   EXPECT_EQ(lhd::canonical_set_key("synth.place.route.layer_adjustment", "synth"), "synth.gr.layer_adjustment");
+  EXPECT_EQ(lhd::canonical_set_key("synth.place.ignore_tie", "synth"), "synth.place.debug_allow_no_tie_cell");
   EXPECT_EQ(lhd::canonical_set_key("lhd.synth.rcx_rules", "synth"), "synth.rcx_rules");
   EXPECT_EQ(lhd::canonical_set_key("synth.dr.rcx", "synth"), "synth.dr.spef");
   EXPECT_EQ(lhd::canonical_set_key("synth.potato", "synth"), "synth.potato");
