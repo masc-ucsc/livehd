@@ -16,6 +16,8 @@ import LIFTRV64Sail.Fast_Arch_Proof.ArchFast
 import LIFTRV64Sail.EngineSound
 import LIFTRV64Sail.Generated_Engine.Step
 import LIFTRV64Sail.Cache_Dispatch.Sound
+import LIFTRV64Sail.Block_Dispatch.Sound
+import LIFTRV64Sail.Engine_Knobs
 import LIFTRV64Sail.Generated_Engine.Sound
 import LeanSemanticPrimitives.Projection.AxiomGate
 
@@ -948,3 +950,87 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Cache_Dispatch.run_eq
 #audit_axioms LIFTRV64Sail.Cache_Dispatch.loopCStats_loopC
 #audit_axioms LIFTRV64Sail.Cache_Dispatch.runStats_run
+-- the block dispatch (`Block_Dispatch/*.lean`), for any code with the contract: blocks within one physical page,
+-- jump targets translated; per-block fuel (`enterBlock_eq_enterBlockF`, `@[csimp]`); FetchOK kept by every fast
+-- step of the cache dispatch; a translation keeps the page offset and a page maps to one page; the counters of s
+-- steps at once (adv); the mtime bound; an instruction in a block is the cache's arm; a run of blocks is that many
+-- steps of the cache dispatch's loop; the run is the cache dispatch's (`run_eq_cache`), so the step dispatch's
+#audit_axioms LIFTRV64Sail.Block_Dispatch.execBlock
+#audit_axioms LIFTRV64Sail.Block_Dispatch.loopB
+#audit_axioms LIFTRV64Sail.Block_Dispatch.pageEnd_le
+#audit_axioms LIFTRV64Sail.Block_Dispatch.lt_of_lt_pageEnd
+#audit_axioms LIFTRV64Sail.Block_Dispatch.sub_one_lt
+#audit_axioms LIFTRV64Sail.Block_Dispatch.usize_lt_size
+#audit_axioms LIFTRV64Sail.Block_Dispatch.limOf_spec
+#audit_axioms LIFTRV64Sail.Block_Dispatch.limOf_le
+#audit_axioms LIFTRV64Sail.Block_Dispatch.limOf_measure
+#audit_axioms LIFTRV64Sail.Block_Dispatch.dec_cont
+#audit_axioms LIFTRV64Sail.Block_Dispatch.bud_toNat
+#audit_axioms LIFTRV64Sail.Block_Dispatch.dec_jump
+#audit_axioms LIFTRV64Sail.Block_Dispatch.limOf_inv
+#audit_axioms LIFTRV64Sail.Block_Dispatch.bud_eq
+#audit_axioms LIFTRV64Sail.Block_Dispatch.bud_eq0
+#audit_axioms LIFTRV64Sail.Block_Dispatch.execBlockF_eq
+#audit_axioms LIFTRV64Sail.Block_Dispatch.enterBlock_eq_enterBlockF
+#audit_axioms LIFTRV64Sail.Block_Dispatch.fetchOK_empty
+#audit_axioms LIFTRV64Sail.Block_Dispatch.fetchOK_cset
+#audit_axioms LIFTRV64Sail.Block_Dispatch.fetchOK_cclear
+#audit_axioms LIFTRV64Sail.Block_Dispatch.fetchOK_cinval
+#audit_axioms LIFTRV64Sail.Block_Dispatch.fok_finC
+#audit_axioms LIFTRV64Sail.Block_Dispatch.fok_slow
+#audit_axioms LIFTRV64Sail.Block_Dispatch.fok_elim
+#audit_axioms LIFTRV64Sail.Block_Dispatch.missC_fok
+#audit_axioms LIFTRV64Sail.Block_Dispatch.stepC_fok
+#audit_axioms LIFTRV64Sail.Block_Dispatch.lowF_bit
+#audit_axioms LIFTRV64Sail.Block_Dispatch.mask_or_low
+#audit_axioms LIFTRV64Sail.Block_Dispatch.page_or_low
+#audit_axioms LIFTRV64Sail.Block_Dispatch.or_low_toNat
+#audit_axioms LIFTRV64Sail.Block_Dispatch.mask_toNat
+#audit_axioms LIFTRV64Sail.Block_Dispatch.shr12_toNat
+#audit_axioms LIFTRV64Sail.Block_Dispatch.mask_eq_of_shr
+#audit_axioms LIFTRV64Sail.Block_Dispatch.look_same
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_same
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_off
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_same_toNat
+#audit_axioms LIFTRV64Sail.Block_Dispatch.shr12_eq
+#audit_axioms LIFTRV64Sail.Block_Dispatch.add4_toNat
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_add4
+#audit_axioms LIFTRV64Sail.Block_Dispatch.xlF_mod4
+#audit_axioms LIFTRV64Sail.Block_Dispatch.finC_eq
+#audit_axioms LIFTRV64Sail.Block_Dispatch.or80_and
+#audit_axioms LIFTRV64Sail.Block_Dispatch.and7f_or
+#audit_axioms LIFTRV64Sail.Block_Dispatch.mipT_mipT
+#audit_axioms LIFTRV64Sail.Block_Dispatch.adv_zero
+#audit_axioms LIFTRV64Sail.Block_Dispatch.ticks_succ
+#audit_axioms LIFTRV64Sail.Block_Dispatch.ofNat_succ
+#audit_axioms LIFTRV64Sail.Block_Dispatch.adv_succ
+#audit_axioms LIFTRV64Sail.Block_Dispatch.and_mie_or80
+#audit_axioms LIFTRV64Sail.Block_Dispatch.and_mie_and7f
+#audit_axioms LIFTRV64Sail.Block_Dispatch.mipT_and_mie
+#audit_axioms LIFTRV64Sail.Block_Dispatch.irq_adv
+#audit_axioms LIFTRV64Sail.Block_Dispatch.budget_le_irq
+#audit_axioms LIFTRV64Sail.Block_Dispatch.budget_le
+#audit_axioms LIFTRV64Sail.Block_Dispatch.storeEnd_res
+#audit_axioms LIFTRV64Sail.Block_Dispatch.execI_res
+#audit_axioms LIFTRV64Sail.Block_Dispatch.execI_unknown
+#audit_axioms LIFTRV64Sail.Block_Dispatch.slot_of_slotIdx
+#audit_axioms LIFTRV64Sail.Block_Dispatch.pageIdx_eq_of
+#audit_axioms LIFTRV64Sail.Block_Dispatch.blockOK_cont
+#audit_axioms LIFTRV64Sail.Block_Dispatch.blockOK_same
+#audit_axioms LIFTRV64Sail.Block_Dispatch.blockOK_page
+#audit_axioms LIFTRV64Sail.Block_Dispatch.loopC_fin
+#audit_axioms LIFTRV64Sail.Block_Dispatch.and3_of_mod4
+#audit_axioms LIFTRV64Sail.Block_Dispatch.stepC_hit
+#audit_axioms LIFTRV64Sail.Block_Dispatch.simR_stay
+#audit_axioms LIFTRV64Sail.Block_Dispatch.simR_step
+#audit_axioms LIFTRV64Sail.Block_Dispatch.execBlock_sim
+#audit_axioms LIFTRV64Sail.Block_Dispatch.enterBlock_sim
+#audit_axioms LIFTRV64Sail.Block_Dispatch.loopB_eq
+#audit_axioms LIFTRV64Sail.Block_Dispatch.run_eq_cache
+#audit_axioms LIFTRV64Sail.Block_Dispatch.run_eq
+#audit_axioms LIFTRV64Sail.Block_Dispatch.loopBStats_loopB
+#audit_axioms LIFTRV64Sail.Block_Dispatch.runStats_run
+-- the engine knobs (`Engine_Knobs.lean`): RV32's words, parser and canonical names
+#audit_axioms LIFTRV64Sail.Knobs.parse
+#audit_axioms LIFTRV64Sail.Knobs.name
+#audit_axioms LIFTRV64Sail.Knobs.all
