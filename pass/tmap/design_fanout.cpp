@@ -718,6 +718,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   };
   std::map<Key, Shield> shields; // drivers whose planned tree starts with one
                                  // isolating buffer
+  // Optional isolation of a design that meets setup. Judged together once every net is seen.
+  std::map<Key, Shield> optional_shields;
   std::map<Key, float> slack_of; // of the sink pins of the nets the pass looks
                                  // at, the worst occurrence's
   // A buffer or inverter already distributes one phase. Prefer it over adding
@@ -1466,6 +1468,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     const auto limits = fanout_limits(bound, data_max);
     float relaxed = std::numeric_limits<float>::infinity();
     float shield_limit = 0;
+    bool shield_met = false;
     if (session && options.realize) {
       float period = 0;
       for (const auto& clock : session->engine().constraints().clocks) {
@@ -1476,6 +1479,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       relaxed = kRelaxed * period;
       // Optional isolation follows the actual worst path even when setup is failing.
       shield_limit = session->engine().wns() + std::min(relaxed, period * options.shield_window);
+      shield_met = session->engine().wns() >= 0 && std::isfinite(session->engine().wns());
       if (!options.area_priority && std::isfinite(session->engine().wns())) {
         relaxed += std::max(0.f, session->engine().wns());
       }
@@ -1616,7 +1620,16 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             && source_it == binding.sources.end() && !sinks.empty()) {
           net_slack = session->engine().slack(driver);
           if (net_slack <= shield_limit) {
-            plan_cell = load_shield(netlist, session->engine(), cells, driver, *buffer);
+            const auto cell = load_shield(netlist, session->engine(), cells, driver, *buffer);
+            if (cell != kNone && shield_met) {
+              const auto root = node.get_driver_pin(netlist.pin_type(driver).name);
+              const Shield shield{root, cell, net_slack};
+              if (auto [at, fresh] = optional_shields.try_emplace(key_of(root), shield); !fresh && net_slack < at->second.slack) {
+                at->second = shield;
+              }
+            } else {
+              plan_cell = cell;
+            }
           }
         }
         if (plan_cell != kNone && node.is_valid() && source_it == binding.sources.end()) {
@@ -1873,6 +1886,19 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       if (((plan.isolated && plan_cell != kNone) || over_root) && !bus) {
         if (auto [at, fresh] = shields.try_emplace(driver_key, Shield{root, plan_cell, net_slack}); !fresh && net_slack < at->second.slack) {
           at->second = {root, plan_cell, net_slack};
+        }
+      }
+    }
+    if (!optional_shields.empty()) {
+      // Isolation speeds up the paths through its drivers. When the worst path runs through none of them the design
+      // gets no faster, and a design that already meets setup has nothing else to gain from the cells.
+      const float worst = static_cast<float>(session->engine().wns());
+      const bool on_worst = std::ranges::any_of(optional_shields, [&](const auto& entry) { return entry.second.slack <= worst + 0.05f; });
+      if (on_worst) {
+        for (const auto& [key, shield] : optional_shields) {
+          if (auto [at, fresh] = shields.try_emplace(key, shield); !fresh && shield.slack < at->second.slack) {
+            at->second = shield;
+          }
         }
       }
     }

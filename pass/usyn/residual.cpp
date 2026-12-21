@@ -544,6 +544,14 @@ void Sweep::resub_root(Xsignal root, Budget& work) {
     }
     return bits;
   };
+  const auto within = [&](const Bits& part, const Bits& whole) {
+    for (uint32_t i = 0; i < words; ++i) {
+      if (part[i] & ~whole[i]) {
+        return false;
+      }
+    }
+    return true;
+  };
   std::unordered_map<Id, Bits> tables;
   std::unordered_set<Id> unavailable;
   tables.emplace(0, Bits{});
@@ -695,6 +703,14 @@ void Sweep::resub_root(Xsignal root, Budget& work) {
           const auto inner = combine(literals[a].bits, literals[b].bits, inner_xor);
           for (bool inverse : {false, true}) {
             const auto inner_bits = inverse ? complement(inner) : inner;
+            if (!o.allow_xor && !within(target, inner_bits) && !within(complement(target), inner_bits)) {
+              // An AND with a third literal only clears points: it gives the target, or its complement, only from
+              // a function that holds every point of one of them. Charge the scan it saves.
+              if (!work.spend_times(words, literals.size())) {
+                return;
+              }
+              continue;
+            }
             for (const auto& c : literals) {
               for (bool outer_xor : operations) {
                 if (!work.spend(words)) {

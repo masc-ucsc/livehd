@@ -54,6 +54,25 @@ TEST(Backsynth, CompareWholeDesignDelayAndArea) {
   }
 }
 
+TEST(Backsynth, GrowthPastTheConstraintPaysInAreaTimesDelay) {
+  Options opts;
+  // While setup fails, worst slack decides.
+  EXPECT_TRUE(growth_pays(-5, 100, -1, 150, 1000, opts));
+  // Once it is met: 1000 -> 990 ps is 2% of delay squared, worth 1% of area and not 3%.
+  EXPECT_TRUE(growth_pays(0, 100, 10, 101, 1000, opts));
+  EXPECT_FALSE(growth_pays(0, 100, 10, 103, 1000, opts));
+  opts.delay_exponent = -1;  // automatic ranking weighs delay the same way
+  EXPECT_FALSE(growth_pays(0, 100, 10, 103, 1000, opts));
+  opts.delay_exponent = 0;  // area alone: a design that meets setup does not grow
+  EXPECT_FALSE(growth_pays(0, 100, 10, 101, 1000, opts));
+  opts.delay_exponent = std::numeric_limits<double>::infinity();  // timing first
+  EXPECT_TRUE(growth_pays(0, 100, 10, 200, 1000, opts));
+  opts.delay_exponent = 2;
+  EXPECT_TRUE(growth_pays(0, 100, 10, 200, 0, opts));  // no single period to measure delay against
+  opts.strict = true;
+  EXPECT_TRUE(growth_pays(0, 100, 10, 103, 1000, opts));
+}
+
 TEST(Backsynth, GeneratorRequiresBothNominalAndWholeDesignSpacing) {
   Generator_score seed{};
   seed.nominal.worst = seed.nominal.total = -5;

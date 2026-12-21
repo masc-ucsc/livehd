@@ -31,6 +31,36 @@ struct Library_fixture {
 };
 }  // namespace
 
+TEST(BindGraph, ScalarModelDoesNotCoverDeclaredBusBits) {
+  Library_fixture cells;
+  hhds::GraphLibrary library;
+  auto inv = library.create_io("INV");
+  inv->add_input("A", 1);
+  inv->add_output("Y", 2);
+  auto top = library.create_io("top");
+  top->add_input("d", 1);
+  top->add_output("y", 2);
+  top->set_bits("y", 2);
+  auto graph = top->create_graph();
+  auto gate = gu::create_typed_node(*graph, Ntype_op::Sub);
+  gate.set_subnode(inv);
+  graph->get_input_pin("d").connect_sink(gate.create_sink_pin("A"));
+  gate.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+
+  // Extending a scalar is valid. A declared second output bit needs a model.
+  const auto scalar = fast::bind_graph(*graph, cells.types);
+  EXPECT_TRUE(scalar.mapping_complete());
+  EXPECT_EQ(scalar.constant_sinks, 1u);
+  inv->set_bits("Y", 2);
+  const auto output = fast::bind_graph(*graph, cells.types);
+  EXPECT_FALSE(output.mapping_complete());
+  EXPECT_EQ(output.unresolved_sinks, 1u);
+  EXPECT_EQ(output.constant_sinks, 0u);
+  inv->set_bits("A", 2);
+  const auto both = fast::bind_graph(*graph, cells.types);
+  EXPECT_TRUE(std::ranges::any_of(both.unsupported, [](const auto& detail) { return detail.contains("scalar Liberty pin"); }));
+}
+
 TEST(BindGraph, WiringIsResolvedToTheDriverPinsAndPortBits) {
   Library_fixture cells;
   hhds::GraphLibrary library;
@@ -455,4 +485,10 @@ library(bus) {
   EXPECT_NEAR(engine.slack(net.pin(cell, "D[1]")), 50, 1e-3);
   // A synchronous memory launches like a flip-flop: the read bus is 100 ps after the clock.
   EXPECT_NEAR(engine.arrival(port("y[1]"), 0, 0), 100, 1e-3);
+
+  // A wider instance port does not become fully timed just because its low bits bind.
+  ram->set_bits("D", 3);
+  const auto partial = fast::bind_graph(*g, types);
+  EXPECT_FALSE(partial.mapping_complete());
+  EXPECT_TRUE(std::ranges::any_of(partial.unsupported, [](const auto& detail) { return detail.contains("missing Liberty pin") && detail.contains("D[2]"); }));
 }

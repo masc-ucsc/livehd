@@ -182,6 +182,54 @@ PY
 done
 echo "ok: nested feedback removed and mapped gates proven against explicit enables"
 
+# Priority expressions with implicit holds, a hold before a lower priority
+# write, and arithmetic conversions both outside and inside the decision tree.
+cat >"$W/priority.sv" <<'RTL'
+module warp(input clk, load, a, b, c, d, e, input [7:0] x, y, z, output logic [7:0] q, r, s, t);
+  always_ff @(posedge clk) begin
+    q <= a && b ? x : c ? y + 1 : d ? z : e ? 0 : q;
+    if (load) r <= a && b ? y : c ? x : d ? z + 1 : e ? y : r;
+    if (a && b) t <= x;
+    else if (load) t <= c ? y + 1 : d ? z : e ? y : t;
+    if (load) begin
+      if (a && b) s <= 0;
+      else s <= c ? 1 : d ? s : e ? 0 : s;
+    end
+  end
+endmodule
+RTL
+cat >"$W/priority_ref.sv" <<'RTL'
+module warp(input clk, load, a, b, c, d, e, input [7:0] x, y, z, output logic [7:0] q, r, s, t);
+  always_ff @(posedge clk) begin
+    if ((a && b) || c || d || e) q <= a && b ? x : c ? y + 1 : d ? z : 0;
+    if (load && ((a && b) || c || d || e)) r <= a && b ? y : c ? x : d ? z + 1 : y;
+    if ((a && b) || (load && (c || d || e))) t <= a && b ? x : c ? y + 1 : d ? z : y;
+    if (load && ((a && b) || c || (!d && e))) s <= !(a && b) && c;
+  end
+endmodule
+RTL
+"$LHD" compile "$W/priority_ref.sv" --top warp --emit-dir lg:"$W/ref_priority" --workdir "$W/gold_priority" >"$W/gold_priority.log" 2>&1 || fail "priority reference"
+for mapper in abc usyn bsyn; do
+  tag="priority_$mapper"
+  synth "$tag" "$W/priority.sv" warp --set "synth.mapper=$mapper"
+  "$LHD" tool cat --max 0 lg:"$W/$tag/synth/lg" >"$W/$tag.graph" || fail "$tag: graph dump"
+  python3 - "$W/$tag.graph" "$W/$tag/synth/pcrs_clock_structure.json" <<'PY' || fail "$tag: priority holds or clocks"
+import json
+import sys
+from pathlib import Path
+
+edges = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()]
+assert sorted(e["to"] for e in edges if e.get("from", "").startswith("flop_")) == ["$q", "$r", "$s", "$t"]
+# s needs only one bit after constant reduction, below the default threshold.
+gates = json.loads(Path(sys.argv[2]).read_text())["gating_functions"]
+assert len(gates) == 3 and all(g["enable"]["kind"] == "wire" and g["flop_clock_pins"] == 8 for g in gates), gates
+PY
+  "$LHD" lec --impl lg:"$W/net_$tag" --ref lg:"$W/ref_priority" --lib lg:"$W/models" --top warp --set formal.effort=proof \
+    --workdir "$W/lec_$tag" --result-json "$W/lec_$tag.json" >"$W/lec_$tag.log" 2>&1 || fail "$tag: priority LEC"
+  grep -q '"verdict": *"proven-full"' "$W/lec_$tag.json" || fail "$tag: priority proof"
+done
+echo "ok: priority holds extracted and mapped gates proven against explicit enables"
+
 # Same hold a && (b == c), opposite nesting order. Neither word alone
 # meets the 32-bit threshold. A single gate must feed the entire tree.
 cat >"$W/bank.v" <<'RTL'

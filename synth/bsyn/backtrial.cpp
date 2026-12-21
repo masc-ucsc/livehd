@@ -97,6 +97,18 @@ void Trial_session::undo(size_t to) {
   area_ = at.area;
 }
 
+void Trial_session::keep() {
+  // Dropping entries reads the whole journal: wait until it has doubled.
+  if (engine_.journaled() - start_ < 2 * kept_ + (size_t{1} << 16U)) {
+    return;
+  }
+  (void)engine_.mark();  // settle first: the mark saved below is a state to return to
+  engine_.squash(start_);
+  kept_ = engine_.journaled() - start_;
+  saved_.resize(1);
+  saved_.push_back({engine_.journaled(), added_.size(), gone_.size(), area_});
+}
+
 Trial_session::Result Trial_session::result() { return {engine_.wns(), engine_.tns(), area_ + engine_.virtual_buffer_area()}; }
 
 bool Trial_session::protects(const Result& next) {

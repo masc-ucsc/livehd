@@ -1746,6 +1746,7 @@ function ui(){areaInfo();forkList();loadClock();renderAdder();$('s_phase').textC
   const measuring=fmaxAsked?.epoch===S.epoch&&fmaxAsked.seq===S.evaluation_seq&&!S.finished;
   f.textContent=fmt(e?.frequency_mhz??kept?.mhz,0)+(provisional?' provisional':'')+(measuring?' (measuring)':'');f.style.color='';
   const reasons={multiple_clocks:'Multiple clock domains have no single reported frequency.',unresolved_clock:'Capture clock unresolved.',
+   incomplete_mapping:'Unmapped logic or undriven pins leave timing paths incomplete.',incomplete_timing:'The timer cannot cover all timing checks.',
    unverified_period_dependence:'The timer cannot verify full-cycle coverage.',nonpositive_period:'The derived period is nonpositive.',
    unbound_capture_clock:'Capture clock unresolved.',no_constrained_endpoints:'No constrained setup endpoints.'};
   f.title=e?.frequency_mhz!=null?'From the period and worst setup slack of the measured endpoints.':routed?'No frequency derived from the routed setup report.':reasons[e?.frequency_status]||'Requires full timing on this frame.';

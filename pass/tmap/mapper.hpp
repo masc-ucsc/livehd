@@ -69,6 +69,9 @@ struct Map_options {
   // Required time of the outputs. 0: the worst arrival of the delay round. A target the delay round cannot meet
   // is relaxed to what it reached.
   double target = 0;
+  // How a missed target is relaxed. false: every output by the worst miss, so the area recovery may slow each of
+  // them down to the latest one. true: a late output keeps the arrival it reached and the others keep their time.
+  bool own_miss = false;
   std::vector<double> arrival;        // per source; empty: 0
   std::vector<double> input_slew_ps;  // per source, then per latch output; empty: library reference slew
   std::vector<double> required;       // per output; empty: target

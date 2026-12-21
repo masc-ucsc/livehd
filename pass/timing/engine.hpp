@@ -546,6 +546,12 @@ public:
   // the protected band may spend slack down to failing_floor_ps.
   [[nodiscard]] bool preserves_setup(size_t mark, double guard, float failing_floor_ps = 0);
   void rollback(size_t mark);
+  // Drop the entries after `mark` that rollback(mark) does not need: of a value
+  // stored several times, all but its first entry. Marks taken after `mark` are
+  // void afterwards. A session that keeps many edits and only ever returns to
+  // `mark` is then as large as what it changed, not as what it did.
+  void squash(size_t mark);
+  [[nodiscard]] size_t journaled() const { return journal_.size(); }
   void accept_edits();
   // Undo everything and leave edit mode; the engine is then in the state
   // evaluate() left it.

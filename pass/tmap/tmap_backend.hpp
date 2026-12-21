@@ -62,8 +62,8 @@ public:
   [[nodiscard]] static std::string recipe(const Backend_options& options);
 
 private:
-  Map_result map_subject(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject,
-                         std::span<const uint32_t> late, std::string& structure);
+  Map_result map_subject(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject, std::span<const uint32_t> late,
+                         std::string& structure, bool own_miss = false);
   // Cell_library caches graph declarations on first use. Keep those with the backend that owns the output.
   synth::Cell_library cells_;
   Backend_options base_;

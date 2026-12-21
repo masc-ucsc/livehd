@@ -66,6 +66,8 @@ def synth(tag, high=1, library=lib):
         f"synth.sdc={sdc}",
         "synth.mapper=bsyn",
         "synth.covers=false",
+        # The promoted search must find the faster cell itself: design sizing leaves every cell as mapped.
+        "synth.timing.max_cell_percent=0",
         "synth.clock.gate=false",
         "synth.clock.report=true",
         "lhd.incremental=false",

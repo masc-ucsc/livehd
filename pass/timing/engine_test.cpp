@@ -1266,6 +1266,57 @@ uint32_t inverter_chain(Bench& b, const char* first_type = "INV", const char* se
 }
 }  // namespace
 
+TEST(FastEngineEdits, SquashKeepsTheStateAndTheWayBack) {
+  for (uint32_t seed : {1u, 7u, 99u}) {
+    Bench base, twin, pristine;
+    const auto design = build_layered(base, seed, -1);
+    build_layered(twin, seed, -1);
+    build_layered(pristine, seed, -1);
+    fast::Engine engine(*base.netlist, layered_constraints());
+    fast::Engine plain(*twin.netlist, layered_constraints());
+    fast::Engine reference(*pristine.netlist, layered_constraints());
+    engine.evaluate();
+    plain.evaluate();
+    reference.evaluate();
+    const size_t pins = base.netlist->pins();
+    // Each gate goes back and forth between its two types: the same values are stored again and again.
+    const auto toggle = [&](Bench& bench, fast::Engine& e, int gate) {
+      const auto cell = design.gates[gate];
+      const auto& name = bench.types.type(bench.netlist->type_of(cell)).name;
+      const char* next = name == "XOR2" ? "XOR2B" : name == "XOR2B" ? "XOR2" : name == "INV" ? "INV2" : "INV";
+      e.resize_cell(cell, bench.types.find(next));
+    };
+    const auto start = engine.mark();
+    const auto plain_start = plain.mark();
+    for (int round = 0; round < 7; ++round) {
+      for (const int gate : {3, 17, 22, 38, 5}) {
+        toggle(base, engine, gate);
+        toggle(twin, plain, gate);
+      }
+      if (round == 2 || round == 5) {
+        const auto before = engine.mark() - start;
+        engine.squash(start);
+        EXPECT_LT(engine.journaled() - start, before) << "seed " << seed << ": nothing was stored twice";
+        (void)plain.mark();
+        expect_same_state(engine, plain, pins, "after squash");
+      }
+    }
+    (void)engine.mark();
+    (void)plain.mark();
+    expect_same_state(engine, plain, pins, "edits after squash");
+    EXPECT_LT(engine.journaled(), plain.journaled());
+    engine.rollback(start);
+    plain.rollback(plain_start);
+    expect_same_state(engine, reference, pins, "rollback after squash");
+    expect_same_state(plain, reference, pins, "plain rollback");
+    for (const int gate : {3, 17, 22, 38, 5}) {
+      EXPECT_EQ(base.netlist->type_of(design.gates[gate]), pristine.netlist->type_of(design.gates[gate]));
+    }
+    engine.end_edits();
+    expect_same_state(engine, reference, pins, "after end_edits");
+  }
+}
+
 TEST(FastEngineEdits, ArrivalOnlyWakeupPreservesSlewAndHonorsSimultaneousResize) {
   for (bool both : {false, true}) {
     Bench a, b;

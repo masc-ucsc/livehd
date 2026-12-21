@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <limits>
@@ -389,14 +390,34 @@ class Mux_sharing {
     return n.create_driver_pin(0);
   }
 
+  // Number of low bits preserved by an explicit width conversion.
+  static int low_bits(Node node) {
+    if (gu::type_op_of(node) == Ntype_op::Get_mask) {
+      const auto range = gu::bit_range(node);
+      return range && range->first == 0 ? range->second : 0;
+    }
+    if (gu::type_op_of(node) == Ntype_op::Sext) {
+      const auto width = gu::drv_at(node, 1);
+      if (width.is_const() && gu::const_of(width).is_just_i64() && !gu::const_of(width).has_unknowns()) {
+        const auto n = gu::const_of(width).to_just_i64();
+        return n > 0 && n <= std::numeric_limits<int>::max() ? static_cast<int>(n) : 0;
+      }
+    }
+    return 0;
+  }
+
   void collect(bool nested_only) {
     // Region ownership is independent of topological order: roots keep their
     // identity, and only their private interiors can be removed. State mode
     // collects just private data regions rooted at flop D pins.
-    std::vector<Node> pending;
+    struct Pending {
+      Node node;
+      int low_width = 0;
+    };
+    std::vector<Pending> pending;
     for (auto node : graph.body().nodes()) {
       if (!state_context) {
-        pending.push_back(node);
+        pending.push_back({node});
         continue;
       }
       if (gu::type_op_of(node) != Ntype_op::Flop) {
@@ -406,7 +427,19 @@ class Mux_sharing {
       if (data.is_invalid() || data.is_const() || gu::is_graph_input_pin(data)) {
         continue;
       }
-      const auto root = data.get_master_node();
+      auto root = data.get_master_node();
+      const int width = gu::bits_of(node.get_driver_pin(0));
+      if (const int converted = low_bits(root)) {
+        // Keep the final assignment conversion in place, outside the region.
+        if (converted != width || !sole_consumer(root) || gu::has_color(root) || gu::has_runtime_check(root)) {
+          continue;
+        }
+        data = gu::drv_at(root, 0);
+        if (data.is_invalid() || data.is_const() || gu::is_graph_input_pin(data)) {
+          continue;
+        }
+        root = data.get_master_node();
+      }
       if (nested_only) {
         // Enableopt already handles a final Q mux with a single write.
         // Let it simplify the guards under reset before making any predicates.
@@ -418,7 +451,7 @@ class Mux_sharing {
         }
       }
       if (sole_consumer(root)) {
-        pending.push_back(root);
+        pending.push_back({root, width});
       }
     }
     if (pending.empty()) {
@@ -428,11 +461,24 @@ class Mux_sharing {
     one = gu::create_const(graph, *Dlop::create_integer(1));
     absl::flat_hash_set<hhds::Class_index> inspected;
     for (size_t next = 0; next < pending.size(); ++next) {
-      auto node = pending[next];
+      auto [node, width] = pending[next];
       if (state_context && !inspected.insert(node.get_class_index()).second) {
         continue;
       }
       const auto op = gu::type_op_of(node);
+      // A sized flop samples only its low N bits. Model a private cast
+      // preserving those bits as an unconditional path to its operand.
+      if (width > 0 && low_bits(node) >= width && !gu::has_color(node) && !gu::has_runtime_check(node)) {
+        auto source = gu::drv_at(node, 0);
+        if (!source.is_invalid() && !source.is_const() && !gu::is_graph_input_pin(source)) {
+          candidate_ids.emplace(node.get_class_index(), candidates.size());
+          candidates.push_back({node, {}, source});
+          if (sole_consumer(source.get_master_node())) {
+            pending.push_back({source.get_master_node(), width});
+          }
+        }
+        continue;
+      }
       const bool masked = state_context && op == Ntype_op::And;
       if ((!masked && op != Ntype_op::Mux && op != Ntype_op::Hotmux) || !node.has_out_edges() || gu::has_color(node) || gu::has_runtime_check(node)) {
         continue;
@@ -494,7 +540,7 @@ class Mux_sharing {
       if (state_context) {
         const auto append = [&](Pin pin) {
           if (!pin.is_const() && sole_consumer(pin.get_master_node())) {
-            pending.push_back(pin.get_master_node());
+            pending.push_back({pin.get_master_node(), width});
           }
         };
         for (const auto& [control, value] : c.arms) {
@@ -521,7 +567,8 @@ class Mux_sharing {
       const auto& parent = candidates[it->second];
       const auto pid = consumer->sink.get_port_id();
       const auto op = gu::type_op_of(parent.node);
-      const bool data = op == Ntype_op::And   ? parent.arms.front().second == c.node.get_driver_pin(0)
+      const bool data = parent.arms.empty()   ? pid == 0
+                        : op == Ntype_op::And ? parent.arms.front().second == c.node.get_driver_pin(0)
                         : op == Ntype_op::Mux ? pid != 0
                                               : (pid % 2 != 0 || pid == parent.arms.size() * 2);
       if (data) {
@@ -531,7 +578,10 @@ class Mux_sharing {
   }
 
   Node hold_flop(const Candidate& root) const {
-    const auto consumer = sole_consumer(root.node);
+    auto consumer = sole_consumer(root.node);
+    if (state_context && consumer && low_bits(consumer->sink.get_master_node())) {
+      consumer = sole_consumer(consumer->sink.get_master_node());
+    }
     if (!consumer) {
       return {};
     }
@@ -713,7 +763,8 @@ class Mux_sharing {
 
   void rewrite(size_t root_id) {
     auto& root = candidates[root_id];
-    if (state_context && hold_flop(root).is_invalid()) {
+    const auto flop = hold_flop(root);
+    if (state_context && flop.is_invalid()) {
       return;
     }
     std::vector<Visit> visits{
@@ -762,7 +813,6 @@ class Mux_sharing {
         }
       }
     }
-    auto flop = hold_flop(root);
     size_t hold = absent;
     if (!flop.is_invalid()) {
       for (size_t k = 0; k < groups.size(); ++k) {
@@ -792,15 +842,9 @@ class Mux_sharing {
     // predicate gates, as wide as the data -- to save 1-bit selects, and the
     // scalar folds already turn a nest's constant arms into And/Or. (An LRU bit
     // matrix lane became ~10 gates plus a Hotmux here.) The proof is cprop's
-    // own structural bound, never a width hint; a flop hold arm is excluded
-    // because its enable extraction is handled on the flop itself.
-    bool all_bool01 = true;
-    for (size_t k = 0; k < groups.size() && all_bool01; ++k) {
-      all_bool01 = k == hold || boolean_fact(groups[k].value);
-    }
-    // A constant load (notably the default zero) can still replace a
-    // whole word of Q feedback. No data selection survives in this case.
-    if (all_bool01 && !(hold != absent && data_count == 1)) {
+    // own structural bound. With a hold, even a choice between 0 and 1
+    // can replace a whole word of feedback and expose the write enable.
+    if (hold == absent && std::ranges::all_of(groups, [&](const Group& g) { return boolean_fact(g.value); })) {
       return;
     }
     const size_t new_cost = data_count - 1;

@@ -2078,6 +2078,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       throw std::runtime_error("backward timing changed after the spacing control");
     }
   }
+  // The one period the cover ranking measures delay against, when the design has one.
+  const auto& clocks = timer.timing.engine().constraints().clocks;
+  const double period = clocks.size() == 1 ? clocks.front().period_ps : 0;
   const bool cells_only = options.mode == Mode::cells;
   bool cells_cut = false;
   std::optional<Cell_choices> choices;
@@ -2186,7 +2189,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
       // A failed necessary condition cannot be rescued by a spacing
       // control. Keep its timing for the coupled upstream request.
-      if ((result.area > incumbent.area + 1e-6 && result.worst <= incumbent.worst + 0.0001f)
+      if ((result.area > incumbent.area + 1e-6
+           && (result.worst <= incumbent.worst + 0.0001f || !growth_pays(incumbent.worst, incumbent.area, result.worst, result.area, period, options)))
           || (result.area > reference.area + 1e-6 && result.worst <= reference.worst + 0.0001f) || result.total + 0.0001f < incumbent.total
           || result.over > incumbent.over || result.excess > incumbent.excess || result.cuts > incumbent.cuts || result.unresolved > incumbent.unresolved
           || result.unclocked > incumbent.unclocked || result.unsupported > incumbent.unsupported || (options.max_area > 0 && result.area > options.max_area)) {
@@ -2262,7 +2266,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
           return false;
         }
         if (next.area > from.area + 1e-6) {
-          return !cells_only && left(next, from.area) > from.worst + eps;
+          return !cells_only && left(next, from.area) > from.worst + eps && growth_pays(from.worst, from.area, next.worst, next.area, period, options);
         }
         return next.worst > from.worst + eps || next.total > from.total + eps || next.area < from.area - 1e-6;
       };
@@ -2320,6 +2324,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
             }
             if (lanes > 1 || outcome[i] != Outcome::accepted) {
               session.undo(at);
+            } else {
+              session.keep();
             }
           });
           size_t used = 0;
@@ -2338,6 +2344,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
                 if (!session.apply(*candidate.lead, candidate.others, next_revision)) {
                   throw std::runtime_error("backward trial is not repeatable");
                 }
+                session.keep();
               });
             }
             now = results[used++];

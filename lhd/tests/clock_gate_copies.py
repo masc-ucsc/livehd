@@ -30,6 +30,8 @@ options = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
+    "synth.backsynth.delay_exponent=inf",
     *CLOCK_PLACEMENT,
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",

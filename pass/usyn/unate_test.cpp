@@ -429,4 +429,33 @@ TEST(BudgetFloor, RandomProgramsReplayIdenticallyAtTheirFloorAndAbove) {
   EXPECT_GT(unbound, 1000U);
   EXPECT_GT(tight, unbound / 2);
 }
+TEST(BudgetFloor, SpendTimesIsTheLoopOfSpends) {
+  std::mt19937_64 rng(7);
+  for (int trial = 0; trial < 20000; ++trial) {
+    const uint64_t credits = trial % 7 == 0 ? unlimited_work : rng() % 5000;
+    uint64_t asked = 0, asked_loop = 0;
+    const uint64_t refuse_at = rng() % 4 == 0 ? rng() % 6 : ~uint64_t{0};
+    Budget bulk{credits}, loop{credits};
+    if (trial % 3) {
+      bulk.admission = [&] { return asked++ < refuse_at; };
+      loop.admission = [&] { return asked_loop++ < refuse_at; };
+      bulk.admission_interval = loop.admission_interval = 1 + rng() % 300;
+    }
+    for (int step = 0; step < 6; ++step) {
+      const uint64_t amount = rng() % 9, times = rng() % 80;
+      bool all = true;
+      for (uint64_t i = 0; i < times && all; ++i) {
+        all = loop.spend(amount);
+      }
+      ASSERT_EQ(bulk.spend_times(amount, times), all) << trial;
+      ASSERT_EQ(bulk.remaining, loop.remaining) << trial;
+      ASSERT_EQ(bulk.consumed, loop.consumed) << trial;
+      ASSERT_EQ(bulk.checkpoint_work, loop.checkpoint_work) << trial;
+      ASSERT_EQ(bulk.exhausted, loop.exhausted) << trial;
+      ASSERT_EQ(bulk.resource_exhausted, loop.resource_exhausted) << trial;
+      ASSERT_EQ(bulk.credit_floor(), loop.credit_floor()) << trial;
+      ASSERT_EQ(asked, asked_loop) << trial;
+    }
+  }
+}
 }  // namespace livehd::usyn

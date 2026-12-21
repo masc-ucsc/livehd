@@ -1179,7 +1179,7 @@ std::string write_domino_liberty(const std::string& liberty, const std::string& 
   return path;
 }
 // Bumped whenever the fast report's content changes for the same inputs: stale sta_cache records then miss.
-constexpr std::string_view kFastReportSalt = "fast-report-9";
+constexpr std::string_view kFastReportSalt = "fast-report-10";
 
 // synth.wire_rc: auto (derive from the tech LEF), `R,C` in ohm/um and fF/um (`0` = no wire), or a technology RC file
 // (literal set_wire_rc / set_layer_rc data, as OpenROAD's setRC.tcl).
@@ -3073,6 +3073,10 @@ std::string timing_target_json(const std::string& abc_qor, const rapidjson::Valu
   const double to_ps = unit == "ns" ? 1e3 : unit == "us" ? 1e6 : unit == "ps" ? 1.0 : unit == "fs" ? 1e-3 : 0.0;
   const auto& top = sta["designs"][0];
   if (to_ps == 0.0 || !top.IsObject() || !top.HasMember("max_delay") || !top["max_delay"].IsNumber()) {
+    return {};
+  }
+  // An incomplete STA still reports the measured delay, but cannot certify the design's target.
+  if (top.HasMember("timing_cells_complete") && top["timing_cells_complete"].IsFalse()) {
     return {};
   }
   const double achieved = top["max_delay"].GetDouble() * to_ps;

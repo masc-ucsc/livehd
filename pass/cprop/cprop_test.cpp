@@ -1502,6 +1502,47 @@ TEST(CpropMuxSharing, DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop
   }
 }
 
+TEST(CpropMuxSharing, PriorityHoldThroughAssignmentCasts) {
+  enum Case { Low, Signed, Narrow, Shifted, NarrowArm, Shared };
+  for (auto variant : {Low, Signed, Narrow, Shifted, NarrowArm, Shared}) {
+    Mux_graph f("priority_cast_" + std::to_string(variant), 2, 8, variant == Signed);
+    auto flop = f.node(Ntype_op::Flop);
+    auto q = flop.create_driver_pin(0);
+    gu::setup_sink_by_name(flop, "clock_pin").connect_driver(f.clock);
+    gu::setup_sink_by_name(flop, "enable").connect_driver(f.en);
+    q.connect_sink(f.graph->get_output_pin("out"));
+    auto cast = [&](Test_pin value, int width, int offset = 0) {
+      if (variant == Signed) {
+        auto sign = f.node(Ntype_op::Sext, width);
+        sign.create_sink_pin(0).connect_driver(value);
+        sign.create_sink_pin(1).connect_driver(f.constant(width));
+        return sign.create_driver_pin(0);
+      }
+      return gu::create_get_mask(*f.graph, value, offset, offset + width).create_driver_pin(0);
+    };
+    auto tail = cast(f.mux(f.controls[1], q, f.constant(301)), variant == NarrowArm ? 7 : 12);
+    auto root = cast(f.mux(f.controls[0], tail, f.a), variant == Narrow ? 7 : 8, variant == Shifted ? 1 : 0);
+    root.connect_sink(gu::setup_sink_by_name(flop, "din"));
+    if (variant == Shared) {
+      root.connect_sink(f.graph->get_output_pin("observe"));
+    }
+    livehd::extract_nested_holds(*f.graph);
+    auto enable = gu::get_driver_of_sink_name(flop, "enable");
+    EXPECT_EQ(gu::get_driver_of_sink_name(flop, "din"), root);
+    if (variant != Low && variant != Signed) {
+      EXPECT_EQ(enable, f.en);
+      continue;
+    }
+    for (int mask = 0; mask < 8; ++mask) {
+      auto values = f.inputs(mask, 73, 0, mask & 4);
+      EXPECT_EQ(mux_eval(enable, values), (mask & 4) && (mask & 3));
+      if (mask & 3) {
+        EXPECT_EQ(mux_eval(root, values), mask & 1 ? 73 : 45);
+      }
+    }
+  }
+}
+
 TEST(CpropMuxSharing, ZeroDefaultAndMaskedFeedbackUseOnlyWholeWordHolds) {
   for (int width : {1, 2}) {
     Mux_graph f("masked_feedback_" + std::to_string(width), 2, 8);

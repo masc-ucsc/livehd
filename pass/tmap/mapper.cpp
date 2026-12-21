@@ -657,6 +657,7 @@ private:
     synth::Lnet members;
   };
   std::vector<Window> windows_;
+  std::vector<bool> primary_;  // with choices: the nodes the outputs reach through fanins, not through an alternative
   void choose_windows(Map_stats& stats);
   void try_windows(Map_result& result);
   void compare_covers(Map_result& result, Map_result& trial, bool local);
@@ -807,6 +808,11 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
     }
   }
   auto cap = opt_.cut_limit;
+  if (const auto it = g_.choices.find(node); it != g_.choices.end()) {
+    // The cuts of the alternatives compete with the node's own: each structure brings its share of the limit, or the
+    // node would keep fewer cuts of either structure than a graph with that structure alone.
+    cap += opt_.cut_limit * static_cast<uint32_t>(it->second.size());
+  }
   if (opt_.adaptive_cuts) {
     for (const auto lit : n.in) {
       const auto target = mode == Mode::delay ? static_cast<float>(opt_.target) : std::min(req_[2 * node], req_[2 * node + 1]);
@@ -1099,7 +1105,8 @@ void Mapper::cover() {
   if (opt_.depth_max) {
     std::ranges::fill(depth_limit_, kNone);
   }
-  // Legacy mode shares the worst miss. With protection, freeze each output's own delay-round bound.
+  // Legacy mode shares the worst miss. With protection, freeze each output's own delay-round bound. With own_miss
+  // a late output keeps the arrival it reached and the others their time.
   if (out_req_.empty()) {
     for (const auto root : opt_.critical_roots) {
       root_limits_.push_back(arr_.at(root));
@@ -1114,7 +1121,9 @@ void Mapper::cover() {
     out_req_.resize(g_.outputs.size());
     for (size_t i = 0; i < g_.outputs.size(); ++i) {
       const auto out = g_.outputs[i];
-      out_req_[i] = protect() && driven(out) ? static_cast<float>(bound(i, arr_[out], opt_.depth_max ? depth_[out] : 0, miss)) : wanted(i) + miss;
+      out_req_[i] = protect() && driven(out)       ? static_cast<float>(bound(i, arr_[out], opt_.depth_max ? depth_[out] : 0, miss))
+                    : opt_.own_miss && driven(out) ? std::max(wanted(i), arr_[out])
+                                                   : wanted(i) + miss;
     }
   }
   for (size_t i = 0; i < g_.outputs.size(); ++i) {
@@ -1766,7 +1775,27 @@ Map_result Mapper::run() {
   req_.assign(2 * nodes, kInf);
   est_.assign(2 * nodes, 0);
   refs_.assign(2 * nodes, 0);
-  // The first reference estimate is the fanout in the subject graph, for both phases.
+  // The first reference estimate is the fanout in the subject graph, for both phases. An alternative structure is
+  // no load on the cones of the outputs: its nodes count as readers only inside the alternative.
+  auto& primary = primary_;
+  if (!g_.choices.empty()) {
+    primary.assign(nodes, false);
+    for (const auto out : g_.outputs) {
+      if (out != Subject::kUndriven && out >> 1U < nodes) {
+        primary[out >> 1U] = true;
+      }
+    }
+    for (uint32_t node = static_cast<uint32_t>(nodes); --node;) {
+      const auto& n = g_.nodes[node];
+      if (primary[node] && (n.kind == Subject::Kind::and2 || n.kind == Subject::Kind::xor2)) {
+        for (const auto lit : n.in) {
+          if (lit >> 1U < node) {
+            primary[lit >> 1U] = true;
+          }
+        }
+      }
+    }
+  }
   for (uint32_t node = 1; node < nodes; ++node) {
     const auto& n = g_.nodes[node];
     if (n.kind == Subject::Kind::and2 || n.kind == Subject::Kind::xor2) {
@@ -1775,7 +1804,9 @@ Map_result Mapper::run() {
           result.reason = "the subject graph is not in topological order";
           return result;
         }
-        est_[lit & ~1U] += 1;
+        if (primary.empty() || primary[node] || !primary[lit >> 1U]) {
+          est_[lit & ~1U] += 1;
+        }
       }
     }
   }
@@ -1870,6 +1901,11 @@ Map_result Mapper::run() {
       }
       if (!admitted(node)) {
         return refused();
+      }
+      if (exact && !primary_.empty() && !primary_[node] && !refs_[2 * node] && !refs_[2 * node + 1]) {
+        // An alternative outside the cover keeps its area-flow cells. Pricing it exactly would walk its whole
+        // unreferenced cone for every cut; the node that may adopt it prices that cone once.
+        continue;
       }
       if (!exact) {
         std::array<Cut, 2> held;
@@ -1990,7 +2026,9 @@ Map_result Mapper::run() {
       --result.stats.gates;  // a constant is no cell
     }
   }
-  const auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire);
+  // The trees synthesis builds after mapping are priced here as the cover priced them: a net over the cap is timed
+  // behind its tree, not as one unbuffered load.
+  const auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire, {}, opt_.post_fanout);
   result.stats.delay = timing.delay;
   result.stats.depth = timing.depth;
   result.stats.worst_output = timing.worst_output;

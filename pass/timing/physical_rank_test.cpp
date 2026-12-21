@@ -487,6 +487,20 @@ TEST(PhysicalRank, MinimumOutputDelaySurvivesFrozenCheckpoint) {
   }
 }
 
+TEST(PhysicalRank, IncompleteMappingCannotPredictFrequencyAfterFreezing) {
+  Design design;
+  auto unknown = gu::create_typed_node(*design.graph, Ntype_op::Sub);
+  unknown.set_subnode(design.library.create_io("Uncharacterized"));
+  unknown.set_name("missing");
+  fast::Physical_ranker ranker(options());
+  ASSERT_TRUE(ranker.evaluate(design.graph, rc(5, 2000), {}).wns);
+  ASSERT_FALSE(ranker.bound()->mapping_complete());
+  EXPECT_FALSE(ranker.whatif().setup_analysis().full_cycle);
+  auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
+  EXPECT_FALSE(frozen->whatif().setup_analysis().full_cycle);
+  EXPECT_EQ(frozen->unsupported(), ranker.unsupported());
+}
+
 TEST(PhysicalRank, FixedSetupDelayCannotPredictClockFrequencyEvenWhenItEqualsThePeriod) {
   Design design;
   auto config = options();

@@ -144,7 +144,7 @@ TEST(LhdOptions, SatoptCommandDefaultsAndExplicitOverrides) {
 
 TEST(LhdOptions, DirectSeedOptionsHaveTheirOwnNamespace) {
   const std::map<std::string, std::string> defaults{
-      {"area", "false"}, {"prefix", "true"}, {"prove", "false"}, {"seed", "off"}, {"topology", "best"}};
+      {"area", "false"}, {"prefix", "true"}, {"prove", "false"}, {"seed", "off"}, {"topology", "mixed"}};
   std::map<std::string, std::string> listed;
   for (const auto& opt : lhd::list_set_options()) {
     EXPECT_FALSE(opt.name.starts_with("pass.usyn.backsynth"));

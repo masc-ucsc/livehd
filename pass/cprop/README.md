@@ -175,6 +175,14 @@ write leaves, the pass can instead negate the OR of the hold paths. This
 keeps decisions between two writes out of the clock enable. A final
 choice between Q and a write can then drop its selector on D.
 
+For example, `if (load) q <= a ? x : b ? y + 1 : q` enables the flop
+on `load && (a || b)`. The data path still gives `a` priority. For a
+fixed N-bit flop the walk can cross private low slices and sign extensions
+that preserve all N bits, including conversions inside an individual
+branch. A final assignment conversion stays on D. A shifted slice or
+a conversion to fewer than N bits can change Q and remains a write.
+The same hold extraction applies when every write is a Boolean value.
+
 The state pass also recognizes `data & Sext(s, 1)` as a select between
 zero and data. The mask broadcasts the low bit of `s` to every lane.
 A binary mux between two such masks also works after operator sharing.

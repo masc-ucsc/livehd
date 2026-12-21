@@ -150,6 +150,22 @@ TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
   EXPECT_TRUE(renamed);
 }
 
+TEST(DesignSizer, AShareOfAFewCellsIsStillOneCell) {
+  // Ten percent of two cells rounds to none. A nonzero share still changes one cell, and zero changes none.
+  for (const int percent : {10, 0}) {
+    Design d(300);
+    d.inputs.critical_targets->max_cell_percent = percent;
+    const auto g = d.chain("INVx1", "INVx1");
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
+    EXPECT_EQ(stats.population, 2u);
+    EXPECT_EQ(stats.upsized, percent ? 1u : 0u);
+    EXPECT_EQ(cell_of(*g, "g1_"), percent ? "INVx2" : "INVx1");
+    if (percent) {
+      EXPECT_NEAR(stats.wns_after_ps, 300 - 228, 0.5);
+    }
+  }
+}
+
 TEST(DesignSizer, SharedDriverGainsOnlyWhenItsInvertersShrinkTogether) {
   // BUFx1 drives four INVx4 branches. Halving one load saves 8 ps on
   // the driver but costs 8 ps on that branch. Halving all four saves 24 ps.
@@ -902,6 +918,38 @@ TEST(DesignSizer, KeepFastOutputIsolationWhenSetupAlreadyPasses) {
       EXPECT_GE(sized.wns_after_ps, sized.wns_before_ps);
       EXPECT_TRUE(has(*graph, "xf"));
     }
+  }
+}
+
+TEST(DesignSizer, NoOutputIsolationOffTheWorstPathWhenSetupAlreadyPasses) {
+  // a -> INVx1 -> y drives 12 fF: 58 ps direct, 21 ps through a BUFx4. The other path has nothing to isolate. When
+  // it is the slower one (four inverters and a buffer, 63 ps) the buffer on y would not make the design any faster.
+  for (const bool other_is_worst : {true, false}) {
+    Design d(200, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+    d.inputs.io_load_ff = 12;
+    d.inputs.sdc_text += "set_output_delay -clock v 0 [all_outputs]\n";
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_input("b", 2);
+    io->add_output("y", 3);
+    io->add_output("z", 4);
+    const auto graph = io->create_graph();
+    const auto inv = d.cell(*graph, "INVx1", "g0_INVx1");
+    graph->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
+    inv.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+    auto from = graph->get_input_pin("b");
+    for (int i = 0; other_is_worst && i < 4; ++i) {
+      const auto stage = d.cell(*graph, "INVx1", std::format("s{}_INVx1", i));
+      from.connect_sink(stage.create_sink_pin("A"));
+      from = stage.create_driver_pin("Y");
+    }
+    const auto last = d.cell(*graph, "BUFx4", "s4_BUFx4");
+    from.connect_sink(last.create_sink_pin("A"));
+    last.create_driver_pin("Y").connect_sink(graph->get_output_pin("z"));
+    const auto built = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 16, {.realize = true, .color_edges = true, .shield_window = 0.1f});
+    EXPECT_GT(built.estimated_wns_ps, 0);
+    EXPECT_EQ(built.buffers, other_is_worst ? 0u : 1u);
+    EXPECT_EQ(has(*graph, "xf"), !other_is_worst);
   }
 }
 

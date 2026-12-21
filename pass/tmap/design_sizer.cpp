@@ -1221,6 +1221,21 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       dissolved[branch] = true;
       rewires.push_back({branch, 0, 0, kDissolve});
     }
+    // A bypassed stage hands a slower edge to its loads, and they hand it on:
+    // a net at its limit any number of stages behind them can now exceed it,
+    // where no check of the bypass looked. Find those drivers once, and let
+    // the pass below size them.
+    if (!rewires.empty()) {
+      for (uint32_t p = 0; p < netlist.pins() && !out_of_work(); ++p) {
+        const auto net = netlist.net_of(p);
+        if (net == kNone || netlist.driver_of(net) == kNone || !engine.trial_electrical(p).count) {
+          continue;
+        }
+        if (const auto g = group_of(netlist.cell_of(netlist.driver_of(net))); g != kNone) {
+          touched.insert(g);
+        }
+      }
+    }
     // Load changes propagate upstream. Revisit the affected drivers after
     // sizing the new stages, including stages outside the timing window.
     for (unsigned pass = 0; pass < 2; ++pass) {
@@ -1280,7 +1295,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     auto in_window = policy;
     in_window.max_cell_percent = policy.max_cell_percent > 0 ? 100 : 0;
     const auto targets = timing::rank_critical_cells(engine, bound, in_window);
-    const auto ceiling = static_cast<size_t>(std::floor(static_cast<double>(targets.population()) * policy.max_cell_percent / 100));
+    // A share of a few cells is still one cell: a nonzero share never rounds to none.
+    const auto share = static_cast<size_t>(std::floor(static_cast<double>(targets.population()) * policy.max_cell_percent / 100));
+    const auto ceiling = policy.max_cell_percent > 0 && targets.population() > 0 ? std::max<size_t>(1, share) : share;
     engine.defer_required(true);  // most trials are refused
     // A passing design may hoist a critical input for free. The BSYN delay objective can
     // also spend area on a faster driver, so compare the actual slack throughout that sweep.
@@ -1909,6 +1926,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   if (stats.searched) {
     evaluate();
   }
+
   // A stronger driver may replace a whole virtual stage. Do this after
   // ordinary shrinking so a subsequent area sweep cannot sell the drive
   // strength back without paying for the tree. Replan the input nets too.

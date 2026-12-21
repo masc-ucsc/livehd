@@ -3,7 +3,9 @@
 
 #include <array>
 #include <format>
+#include <random>
 
+#include "backchoice.hpp"
 #include "gtest/gtest.h"
 #include "pass/tmap/test_library.hpp"
 #include "truth.hpp"
@@ -180,6 +182,138 @@ TEST(Backseed, BalanceAfterExpansionPreservesArrivalAndOriginalSeed) {
   }
 }
 
+// The 64 assignments of at most six inputs, per node.
+std::vector<uint64_t> values_of(const usyn::Xag& graph) {
+  std::vector<uint64_t> value(graph.size());
+  for (uint32_t id = 1; id < graph.size(); ++id) {
+    const auto& n = graph.node(id);
+    if (n.kind == usyn::Xag::Kind::source) {
+      value[id] = tmap::kVar[n.source_index];
+      continue;
+    }
+    const auto a = value[n.inputs[0].id] ^ (n.inputs[0].inverted ? ~uint64_t{0} : 0);
+    const auto b = value[n.inputs[1].id] ^ (n.inputs[1].inverted ? ~uint64_t{0} : 0);
+    value[id] = n.kind == usyn::Xag::Kind::and_gate ? a & b : a ^ b;
+  }
+  return value;
+}
+uint64_t value_of(const std::vector<uint64_t>& values, usyn::Xsignal x) { return values[x.id] ^ (x.inverted ? ~uint64_t{0} : 0); }
+size_t count_of(const usyn::Xag& graph, usyn::Xag::Kind kind) {
+  size_t n = 0;
+  for (uint32_t id = 1; id < graph.size(); ++id) {
+    n += graph.node(id).kind == kind ? 1 : 0;
+  }
+  return n;
+}
+// The roots keep their functions, and a choice is an earlier node with the function of its representative.
+void expect_sound(const usyn::Xag& base, std::span<const usyn::Xsignal> roots, const Choice_graph& both) {
+  const auto before = values_of(base), after = values_of(both.graph);
+  ASSERT_EQ(both.roots.size(), roots.size());
+  for (size_t i = 0; i < roots.size(); ++i) {
+    EXPECT_EQ(value_of(after, both.roots[i]), value_of(before, roots[i])) << i;
+  }
+  for (const auto& [rep, member] : both.choices) {
+    EXPECT_LT(member.id, rep.id);
+    EXPECT_EQ(value_of(after, member), value_of(after, rep));
+  }
+}
+
+TEST(Backchoice, AReassociatedProductIsAChoiceAndItsReadersAreShared) {
+  usyn::Xag chain, tree;
+  std::vector<usyn::Xsignal> x, y;
+  for (int i = 0; i < 6; ++i) {
+    x.push_back(chain.input(std::format("x{}", i)));
+    y.push_back(tree.input(std::format("x{}", i)));
+  }
+  auto p = x[0];
+  for (int i = 1; i < 5; ++i) {
+    p = chain.land(p, x[i]);
+  }
+  const auto q = tree.land(tree.land(y[0], y[1]), tree.land(y[2], tree.land(y[3], y[4])));
+  const std::array roots{chain.lxor(p, x[5]), ~p};
+  const std::array other{tree.lxor(q, y[5]), ~q};
+  usyn::Budget work{usyn::unlimited_work};
+  const auto both = choice_graph(chain, roots, tree, other, work);
+  ASSERT_TRUE(both);
+  expect_sound(chain, roots, *both);
+  // The product has its two structures, on one shared first AND. The XOR that reads it is one node.
+  EXPECT_EQ(both->merged, 1u);
+  EXPECT_EQ(both->cycles, 0u);
+  EXPECT_EQ(both->choices.size(), 1u);
+  EXPECT_EQ(count_of(both->graph, usyn::Xag::Kind::xor_gate), 1u);
+  EXPECT_EQ(count_of(both->graph, usyn::Xag::Kind::and_gate), 4u + 3u);
+}
+
+TEST(Backchoice, EqualTablesAreFoundBelowLeavesThatDependOnEachOther) {
+  usyn::Xag xag, aig;
+  std::vector<usyn::Xsignal> x, y;
+  for (int i = 0; i < 4; ++i) {
+    x.push_back(xag.input(std::format("x{}", i)));
+    y.push_back(aig.input(std::format("x{}", i)));
+  }
+  // A majority with a parity, and as three products: over the shared first product and the inputs the two tables
+  // differ, since that product is no free variable.
+  const auto parity = xag.lor(xag.land(x[0], x[1]), xag.land(x[2], xag.lxor(x[0], x[1])));
+  const auto products = aig.lor(aig.lor(aig.land(y[0], y[1]), aig.land(y[0], y[2])), aig.land(y[1], y[2]));
+  const std::array roots{xag.land(parity, x[3])};
+  const std::array other{aig.land(products, y[3])};
+  usyn::Budget work{usyn::unlimited_work};
+  const auto both = choice_graph(xag, roots, aig, other, work);
+  ASSERT_TRUE(both);
+  expect_sound(xag, roots, *both);
+  EXPECT_EQ(both->merged, 1u);
+  EXPECT_EQ(both->choices.size(), 1u);
+  EXPECT_EQ(count_of(both->graph, usyn::Xag::Kind::xor_gate), 1u);
+  // Nothing is added above the majority: its reader is the same node in both.
+  EXPECT_EQ(both->graph.node(both->roots[0].id).kind, usyn::Xag::Kind::and_gate);
+  EXPECT_EQ(both->choices[0].first.id, std::max(both->graph.node(both->roots[0].id).inputs[0].id, both->graph.node(both->roots[0].id).inputs[1].id));
+}
+
+TEST(Backchoice, RandomRestructuredGraphsStaySound) {
+  size_t merged = 0, choices = 0;
+  for (uint64_t seed = 1; seed <= 40; ++seed) {
+    std::mt19937_64 rng(seed);
+    usyn::Xag base, other;
+    std::vector<usyn::Xsignal> x, y;
+    for (int i = 0; i < 6; ++i) {
+      x.push_back(base.input(std::format("x{}", i)));
+      y.push_back(other.input(std::format("x{}", i)));
+    }
+    // The other graph has no XOR node and associates a product of products the other way.
+    for (int i = 0; i < 60; ++i) {
+      const auto pick = [&] {
+        const auto at = x.size() - 1 - rng() % std::min<size_t>(x.size(), 10);
+        return std::pair{at, bool(rng() & 1U)};
+      };
+      const auto [a, na] = pick();
+      const auto [b, nb] = pick();
+      const auto xa = na ? ~x[a] : x[a], xb = nb ? ~x[b] : x[b];
+      const auto ya = na ? ~y[a] : y[a], yb = nb ? ~y[b] : y[b];
+      if (rng() % 4 == 0) {
+        x.push_back(base.lxor(xa, xb));
+        y.push_back(other.lor(other.land(ya, ~yb), other.land(~ya, yb)));
+        continue;
+      }
+      x.push_back(base.land(xa, xb));
+      const auto& n = other.node(ya.id);
+      if (!ya.inverted && n.kind == usyn::Xag::Kind::and_gate) {
+        y.push_back(other.land(n.inputs[0], other.land(n.inputs[1], yb)));
+      } else {
+        y.push_back(other.land(yb, ya));
+      }
+    }
+    const std::vector<usyn::Xsignal> roots(x.end() - 5, x.end()), other_roots(y.end() - 5, y.end());
+    usyn::Budget work{usyn::unlimited_work};
+    const auto both = choice_graph(base, roots, other, other_roots, work);
+    ASSERT_TRUE(both) << seed;
+    expect_sound(base, roots, *both);
+    merged += both->merged;
+    choices += both->choices.size();
+  }
+  EXPECT_GT(merged, 40u);
+  EXPECT_GT(choices, 40u);
+}
+
 TEST(Backseed, MixedBalancesTheReductionAndKeepsTheParity) {
   Lnet net;
   const auto a = net.add_input("a");
@@ -196,22 +330,31 @@ TEST(Backseed, MixedBalancesTheReductionAndKeepsTheParity) {
   auto seed = build_backseed(net, {}, true, "raw", work, why);
   ASSERT_TRUE(seed) << why;
   auto lib = tmap::test::library_of(tmap::test::rich_library());
-  for (double target : {0., 1000.}) {
-    auto mixed = optimize_aig(*seed, work, why, target);
-    ASSERT_TRUE(mixed) << why;
-    EXPECT_EQ(mixed->aig_roots, 1u);
-    const auto& logic = mixed->region.logic;
-    EXPECT_EQ(logic.graph.node(logic.outputs[0].signal.id).kind, usyn::Xag::Kind::xor_gate);
-    EXPECT_LE(logic.graph.node(logic.outputs[1].signal.id).level, 3u);
-    auto mapped = map(mixed->subject, lib, {});
-    ASSERT_TRUE(mapped.ok) << mapped.reason;
-    EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
-    mixed->cover = mapped.roots;
-    EXPECT_TRUE(mixed->bind_cover(mapped.netlist, lib));
-  }
+  auto mixed = optimize_aig(*seed, work, why, true);
+  ASSERT_TRUE(mixed) << why;
+  // Both implementations of the two real cones are in one graph. The original root names the other as its choice.
+  EXPECT_EQ(mixed->aig_roots, 2u);
+  EXPECT_EQ(mixed->subject.choices.size(), 2u);
+  const auto& logic = mixed->region.logic;
+  EXPECT_EQ(logic.graph.node(logic.outputs[0].signal.id).kind, usyn::Xag::Kind::xor_gate);
+  EXPECT_EQ(logic.graph.node(logic.outputs[1].signal.id).level, 7u);
+  const auto chain = map(seed->subject, lib, {});
+  auto mapped = map(mixed->subject, lib, {});
+  ASSERT_TRUE(chain.ok && mapped.ok) << mapped.reason;
+  // The parity keeps its XOR cell and the reduction takes the balanced tree.
+  EXPECT_LT(mapped.stats.depth, chain.stats.depth);
+  // With the depth of the chain as the target, the alternative costs no area.
+  tmap::Map_options relaxed;
+  relaxed.target = chain.stats.delay;
+  const auto small = map(mixed->subject, lib, relaxed);
+  ASSERT_TRUE(small.ok) << small.reason;
+  EXPECT_LE(small.stats.area, chain.stats.area);
+  EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+  mixed->cover = mapped.roots;
+  EXPECT_TRUE(mixed->bind_cover(mapped.netlist, lib));
 }
 
-TEST(Backseed, MixedSkipsParityExpansion) {
+TEST(Backseed, MixedKeepsTheParityCell) {
   Lnet net;
   const auto a = net.add_input("a");
   const auto b = net.add_input("b");
@@ -220,9 +363,16 @@ TEST(Backseed, MixedSkipsParityExpansion) {
   std::string why;
   auto seed = build_backseed(net, {}, true, "raw", work, why);
   ASSERT_TRUE(seed) << why;
-  EXPECT_FALSE(optimize_aig(*seed, work, why, 0.));
-  EXPECT_TRUE(why.empty());
-  EXPECT_TRUE(optimize_aig(*seed, work, why));
+  // The three ANDs of the expansion are no choice next to the XOR node.
+  auto mixed = optimize_aig(*seed, work, why, true);
+  ASSERT_TRUE(mixed) << why;
+  EXPECT_EQ(mixed->aig_roots, 0u);
+  EXPECT_EQ(mixed->subject.nodes.size(), seed->subject.nodes.size());
+  auto lib = tmap::test::library_of(tmap::test::rich_library());
+  const auto mapped = map(mixed->subject, lib, {});
+  ASSERT_TRUE(mapped.ok) << mapped.reason;
+  EXPECT_EQ(mapped.stats.gates, 1u);
+  EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
 }
 
 TEST(Backseed, CompleteBoundary) {

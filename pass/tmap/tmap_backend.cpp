@@ -2,6 +2,7 @@
 #include "tmap_backend.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <limits>
 #include <tuple>
@@ -132,10 +133,11 @@ uint64_t Tmap_backend::projected_memory(uint64_t aig_nodes) const {
   return (uint64_t{32} << 20U) + aig_nodes * 1024;
 }
 
-Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject,
-                                     std::span<const uint32_t> late, std::string& structure) {
+Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const Subject& subject, std::span<const uint32_t> late,
+                                     std::string& structure, bool own_miss) {
   const auto& net = blast.lnet;
   Map_options options;
+  options.own_miss = own_miss;
   options.cut_limit = base_.cut_limit;
   options.flow_rounds = base_.flow_rounds;
   options.exact_rounds = base_.exact_rounds;
@@ -420,15 +422,18 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   }
   trace("translated");
   std::unique_ptr<bsyn::Backseed> aig;
+  using Clock = std::chrono::steady_clock;
+  const auto since = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
+  double aig_ms = 0, map_ms = 0, other_ms = 0;
   const bool compare = base_.backsynth_topology == "best";
   if (seed && base_.backsynth_topology != "xag" && seed->subject.nodes.size() > seed->subject.sources.size() + 1) {
     usyn::Budget work{usyn::unlimited_work};
     work.admission = [&] { return admitted("backseed-aig"); };
     std::string reason;
     const bool mixed = base_.backsynth_topology == "mixed";
-    const double unit = library_->timed() ? library_->gate(library_->inverter()).delay[0] : 0;
-    const double target = unit > 0 ? std::max(0.0F, ctx.budget) / unit : 0;
-    aig = bsyn::optimize_aig(*seed, work, reason, mixed ? std::optional<double>(target) : std::nullopt);
+    const auto start = Clock::now();
+    aig = bsyn::optimize_aig(*seed, work, reason, mixed);
+    aig_ms = since(start);
     if (!aig && ((!compare && !mixed) || work.resource_exhausted)) {
       resume();
       livehd::diag::err("pass.tmap", "backseed-aig", "unsupported").msg("region {}: {}", ctx.rb.module_name, reason).emit();
@@ -440,7 +445,9 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
                aig->subject.nodes.size()).emit();
       if (mixed) {
         livehd::diag::stat("pass.tmap", "backseed-mixed", "progress")
-            .msg("region {} aig roots {} total {}", ctx.rb.module_name, aig->aig_roots, aig->subject.outputs.size()).emit();
+            .msg("region {} choices {} merged {} alike {} nodes {} original {}", ctx.rb.module_name, aig->aig_roots, aig->aig_merged, aig->aig_alike,
+                 aig->subject.nodes.size(), seed->subject.nodes.size())
+            .emit();
         seed = std::move(aig);
       } else if (!compare) {
         seed = std::move(aig);
@@ -453,12 +460,36 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     }
   }
   std::string structure;
-  auto result = map_subject(ctx, blast, seed ? seed->subject : ordinary, late, structure);
+  auto map_start = Clock::now();
+  // A critical cone names its late inputs: the time of each output is then the one the design sees, so an output keeps
+  // the time it reached instead of relaxing to the latest one of the region.
+  const bool own_miss = seed && std::ranges::any_of(late, [](uint32_t units) { return units != 0; });
+  auto result = map_subject(ctx, blast, seed ? seed->subject : ordinary, late, structure, own_miss);
+  map_ms = since(map_start);
+  if (seed && livehd::diag::stat_enabled("pass.tmap", "backseed-time")) {
+    livehd::diag::stat("pass.tmap", "backseed-time", "progress")
+        .msg("region {} nodes {} seed {:.3f} ms aig {:.3f} ms map {:.3f} ms", ctx.rb.module_name, seed->subject.nodes.size(),
+             seed->import_ms + seed->balance_ms + seed->cleanup_ms, aig_ms, map_ms)
+        .emit();
+  }
+  if (seed && result.ok && base_.backsynth_topology == "mixed" && livehd::diag::stat_enabled("pass.tmap", "backseed-topology")) {
+    livehd::diag::stat("pass.tmap", "backseed-topology", "progress")
+        .msg("region {} mixed delay {:.4f} area {:.6f} cells {} budget {:.4f}", ctx.rb.module_name, result.stats.delay, result.stats.area, result.stats.gates,
+             ctx.budget)
+        .emit();
+  }
   if (aig && !result.refused) {
     // Root literals and measured wires belong to a particular subject. Rebuild
     // its options, then keep the seed, digest, roots and netlist together.
     std::string other_structure;
-    auto other = map_subject(ctx, blast, aig->subject, late, other_structure);
+    map_start = Clock::now();
+    auto other = map_subject(ctx, blast, aig->subject, late, other_structure, own_miss);
+    other_ms = since(map_start);
+    if (livehd::diag::stat_enabled("pass.tmap", "backseed-time")) {
+      livehd::diag::stat("pass.tmap", "backseed-time", "progress")
+          .msg("region {} nodes {} seed 0 ms aig 0 ms map {:.3f} ms", ctx.rb.module_name, aig->subject.nodes.size(), other_ms)
+          .emit();
+    }
     if (other.refused) {
       resume();
       return std::nullopt;

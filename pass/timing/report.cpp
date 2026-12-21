@@ -526,10 +526,18 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
       unbound_capture = engine.endpoint_clock(pin) != constraints.clocks.front().name;
     }
   }
-  // An unmapped driver cuts the graph. Preserve the measured path, but its slack
-  // cannot establish the frequency of the whole design.
-  const bool incomplete = !bound.unsupported.empty() || bound.memory_nodes || bound.undriven_sinks;
+  // A missing clock removes its endpoints from the walk above. The remaining
+  // paths are useful evidence but cannot establish a whole-design frequency.
+  unbound_capture |= engine.report().unclocked_flops != 0;
   const double minimum_period = period ? double(*period) - worst_slack : 0;
+  const char* unavailable = worst_endpoint == no_index             ? "no_constrained_endpoints"
+                            : !bound.mapping_complete()            ? "incomplete_mapping"
+                            : constraints.clocks.size() > 1        ? "multiple_clocks"
+                            : !period                              ? "unverified_period_dependence"
+                            : unbound_capture                      ? "unbound_capture_clock"
+                            : !engine.report().unsupported.empty() ? "incomplete_timing"
+                            : minimum_period <= 0                  ? "nonpositive_period"
+                                                                   : nullptr;
   w.StartObject();
   w.Key("engine");
   w.String("fast");
@@ -541,19 +549,13 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
   }
   w.EndObject();
   w.Key("frequency_mhz");
-  if (!incomplete && period && worst_endpoint != no_index && !unbound_capture && minimum_period > 0) {
-    w.Double(1e6 / minimum_period);
-  } else {
+  if (unavailable) {
     w.Null();
+  } else {
+    w.Double(1e6 / minimum_period);
   }
   w.Key("frequency_status");
-  w.String(worst_endpoint == no_index      ? "no_constrained_endpoints"
-           : incomplete                    ? "incomplete_mapping"
-           : constraints.clocks.size() > 1 ? "multiple_clocks"
-           : !period                       ? "unverified_period_dependence"
-           : unbound_capture               ? "unbound_capture_clock"
-           : minimum_period <= 0           ? "nonpositive_period"
-                                           : "available");
+  w.String(unavailable ? unavailable : "available");
   if (worst_endpoint != no_index) {
     w.Key("worst_setup");
     w.StartObject();
@@ -1574,11 +1576,13 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   w.Uint64(bound.opaque_cells);
   w.Key("native_state_nodes");
   w.Uint64(bound.unmapped_nodes + bound.memory_nodes);
+  w.Key("unclocked_flops");
+  w.Uint64(engine.report().unclocked_flops);
   w.Key("constraints_complete");
   w.Bool(engine.constraints().unsupported.empty());
   const auto& unsupported = timed.unsupported;
   w.Key("timing_cells_complete");
-  w.Bool(unsupported.empty() && engine.report().unsupported.empty());
+  w.Bool(bound.mapping_complete() && unsupported.empty() && engine.report().unsupported.empty());
   const auto delay_of = [&](float ps) { return static_cast<double>(ps) / unit_div; };
   const auto& constraints = engine.constraints();
   const bool propagated = std::ranges::any_of(constraints.clocks, [](const Clock& clock) { return clock.propagated; });

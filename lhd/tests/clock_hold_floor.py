@@ -45,6 +45,8 @@ def run(margin, edit, winner, rcx=False):
         "synth.rcx_rules=",
         f"synth.lef={tech},{lef}",
         "synth.covers=false",
+        # The hold windows below are a few ps wide: keep the mapped structure they were measured on.
+        "pass.backsynth.topology=best",
         *CLOCK_PLACEMENT,
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",

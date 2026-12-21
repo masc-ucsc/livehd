@@ -33,6 +33,11 @@ bool accept(const Score& seed, const Score& current, const Score& next, const Sc
             std::string* reason = nullptr);
 bool better(const Score& a, const Score& b);
 bool prefer_cover(const Score& candidate, const Score& incumbent, double period_ps, const Options& options);
+// Whether an edit that grows the design may be kept for the worst slack it gains. Before the constraint is met worst
+// slack decides. Past it, slack is worth what the cover ranking gives it: the growth has to pay in
+// area x delay^exponent, the delay being the period minus the worst slack. Without one period, or with a ranking
+// on timing alone, worst slack decides there too.
+bool growth_pays(float worst, double area, float next_worst, double next_area, double period_ps, const Options& options);
 
 struct Edit;
 struct Cover_selection {

@@ -1013,7 +1013,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("backsynth.area", "Permit native peephole cleanup on direct BSYN area covers", "false");
   m.add_label_optional("backsynth.prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
   m.add_label_optional("backsynth.seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");
-  m.add_label_optional("backsynth.topology", "Map a direct seed as xag, optimized aig, best per region, or mixed per output",
+  m.add_label_optional("backsynth.topology", "Map a direct seed as xag, optimized aig, best of the two per region, or mixed: both in one graph with choices",
                        livehd::synth::kDefaultBsynTopology);
   m.add_label_optional("backsynth.prefix",
                        "Direct seeds: a chain of one operation read at every stage (a fixed-priority grant) gets one prefix network of the adder "

@@ -38,7 +38,9 @@ struct Backseed {
     return lit & 1 ? ~x : x;
   }
   double import_ms = 0, balance_ms = 0, cleanup_ms = 0;
-  size_t aig_roots = 0;
+  size_t aig_roots = 0;   // roots of the AND-only graph, or the choices of a mixed one
+  size_t aig_merged = 0;  // mixed: AND-only nodes found equal to an original node
+  size_t aig_alike = 0;   // mixed: AND-only nodes with the simulation patterns of an original node
   uint64_t aig_swept = 0, aig_rewrites = 0, aig_resubs = 0;
   uint64_t chains = 0, chain_taps = 0;  // shared chains given a prefix network, and their stages it serves
 };
@@ -56,11 +58,12 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
                                          std::span<const uint32_t> late = {}, bool factor = false, bool split_late = false);
 
 // Optimize a separate AND-only implementation of the same region. Preserve
-// the XAG so the two mapped implementations can compete. A mixed target
-// in logic levels requests single-map selection across PO and D cones.
-// A null result with no error means keep the original seed.
-std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& work, std::string& reason,
-                                       std::optional<double> mixed_target = std::nullopt);
+// the XAG so the two mapped implementations can compete. `mixed` returns
+// one graph with both implementations instead: every PO and D cone of the
+// original names its AND-only cone as a mapping choice, so a single cover
+// picks between them cut by cut. A null result with no error means keep
+// the original seed.
+std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& work, std::string& reason, bool mixed = false);
 
 }  // namespace livehd::bsyn
 

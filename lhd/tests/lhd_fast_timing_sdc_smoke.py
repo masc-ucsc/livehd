@@ -197,6 +197,7 @@ setup = design['setup_summary']
 assert report['time_unit'] == 'ns' and setup['clock_periods_ps'] == {'core': 10000}, report
 assert setup['frequency_status'] == 'available', setup
 assert abs(1000 / setup['frequency_mhz'] - (10 - design['wns'])) < 1e-6, setup
+assert json.loads(proc.stdout)['qor']['timing_target']['met']
 # A tight budget produces a measured violation. Restore hints on replay even
 # if a user has removed them, then reuse the workdir with a clean budget.
 def synth_unplaced():
@@ -218,6 +219,33 @@ subprocess.run([Path('lhd/lhd').resolve(), 'synth', '--stats'], cwd=unplaced / '
 assert json.loads(hints.read_text())['issues'] == issues
 single_clock.write_text('create_clock -name core -period 10 [get_ports clk]\n')
 assert not synth_unplaced()
+
+# A second register pair has no clock definition. The timed pair still
+# explains the measured slack, but cannot establish a design-wide result.
+source.write_text("""module sync2(input clk, other, d, output reg a, b, c, e);
+  always @(posedge clk) begin
+    a <= d;
+    b <= a;
+  end
+  always @(posedge other) begin
+    c <= d;
+    e <= c;
+  end
+endmodule
+""")
+for hit in (0, 1):
+    run_result = subprocess.run(proc.args, check=True, capture_output=True, text=True)
+    qor = json.loads(run_result.stdout)['qor']
+    assert qor['sta']['incremental']['hits'] == hit, qor
+    partial = qor['sta']['designs'][0]
+    assert not partial['native_state_nodes'] and not partial['timing_cells_complete'], partial
+    setup = partial['setup_summary']
+    assert setup['worst_setup']['path'] and setup['frequency_mhz'] is None, setup
+    assert setup['frequency_status'] == 'unbound_capture_clock', setup
+    assert 'timing_target' not in qor, qor
+    issue = json.loads(hints.read_text())['issues'][0]
+    assert issue['code'] == 'incomplete-timing' and any('no ideal clock' in s for s in issue['unsupported']), issue
+    assert issue['unclocked_flops'] == 2 and 'clock bindings' in issue['suggestion'], issue
 
 # The native initialized state cuts a path. Another, fully mapped pair
 # still has a timed endpoint, which must not yield a design frequency.

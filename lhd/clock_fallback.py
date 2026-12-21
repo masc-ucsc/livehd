@@ -1260,6 +1260,7 @@ class Search:
             "synth.backsynth.calls",
             "synth.backsynth.work",
             "synth.backsynth.max_area",
+            "synth.backsynth.delay_exponent",
             "synth.clock.tree.after_gr",
             "synth.clock.tree.rcx",
             "synth.clock.tree.incremental_trials",

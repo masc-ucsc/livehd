@@ -37,6 +37,8 @@ settings = [
     "synth.clock.tree.leaf_pull=1",
     "synth.clock.tree.after_gr=false",
     "synth.covers=false",
+    # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
+    "synth.backsynth.delay_exponent=inf",
     *clock_placement(28 if sys.argv[1:] == ["policy"] else 16),
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",

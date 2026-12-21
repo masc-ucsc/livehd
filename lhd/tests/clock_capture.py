@@ -34,6 +34,8 @@ settings = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    # The hold windows below are a few ps wide: keep the mapped structure they were measured on.
+    "pass.backsynth.topology=best",
     *CLOCK_PLACEMENT,
     "synth.clock.gate_min_bits=4",
     "synth.place.pcrs.reset_pipeline=false",

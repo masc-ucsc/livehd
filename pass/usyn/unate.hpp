@@ -81,7 +81,37 @@ struct Budget {
   };
   Origin origin{};
 
-  bool spend(uint64_t amount = 1);
+  // The common case inline: no admission check is due and the credits are there. spend_slow() is the whole rule.
+  bool spend(uint64_t amount = 1) {
+    if (!exhausted && amount <= remaining && (!admission || (checkpoint_work != 0 && amount < checkpoint_work))) {
+      checkpoint_work -= checkpoint_work < amount ? checkpoint_work : amount;
+      remaining -= amount;
+      consumed += amount;
+      floor = floor < consumed ? consumed : floor;
+      return true;
+    }
+    return spend_slow(amount);
+  }
+  bool spend_slow(uint64_t amount);
+  // spend(amount) `times` times, stopping at the first refusal: the same credits, checks and answer as that loop.
+  bool spend_times(uint64_t amount, uint64_t times) {
+    if (!exhausted && (amount == 0 || times <= remaining / amount)) {
+      const uint64_t all = amount * times;
+      if (!admission || all < checkpoint_work) {  // no spend of the loop reaches an admission check
+        checkpoint_work -= checkpoint_work < all ? checkpoint_work : all;
+        remaining -= all;
+        consumed += all;
+        floor = floor < consumed ? consumed : floor;
+        return true;
+      }
+    }
+    for (uint64_t i = 0; i < times; ++i) {
+      if (!spend(amount)) {
+        return false;
+      }
+    }
+    return true;
+  }
   // remaining >= amount, recorded either way (a false answer binds the run).
   bool has(uint64_t amount = 1);
   bool available(uint64_t amount = 1) { return !exhausted && has(amount); }

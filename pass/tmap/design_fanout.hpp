@@ -73,7 +73,9 @@ struct Design_fanout_options {
   bool direct_data = false;         // after timed cleanup, retain direct data crossings within the fanout limit
   bool virtual_all = false;         // placement owns realization
   bool area_priority = false;       // allow slack-rich nets to use minimum trees even on the worst path
-  float shield_window = 0;         // fraction of a period above worst slack for optional data isolation
+  // Fraction of a period above worst slack for optional data isolation. A design that meets setup takes it only
+  // when one of the isolated drivers is on the worst path.
+  float shield_window = 0;
 };
 
 // A color is an occurrence. Two instances of one definition can both read the same bit.

@@ -124,7 +124,8 @@ assert "1 prefix" in log and "backward cover cones " in log, log
 journal = root / "edit-auto/usyn_cache/backsynth"
 scopes = []
 for expression in ("a+b+{b[9:0],a[19:10]}", "a+b+{b[8:0],a[19:9]}"):
-    log, _, _ = synth(design("edit", expression), rounds=1)
+    # The journal is checked on a cones winner: the search from the base cover of the default topology beats it here.
+    log, _, _ = synth(design("edit", expression), "auto", "pass.backsynth.topology=best", rounds=1)
     assert "1 prefix" in log and "cones kept" in log, log
     bsyn = json.loads((root / "edit-auto/r.json").read_text())["qor"]["bsyn"]
     scopes.append((bsyn["open_colors"], bsyn["colors"]))

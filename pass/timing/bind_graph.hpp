@@ -49,6 +49,8 @@ struct Bound_graph {
   size_t mapped_cells = 0, opaque_cells = 0, unmapped_nodes = 0, memory_nodes = 0;
   size_t constant_sinks = 0, undriven_sinks = 0, multiple_driver_sinks = 0, unresolved_sinks = 0;
 
+  [[nodiscard]] bool mapping_complete() const { return unsupported.empty() && !memory_nodes && !undriven_sinks; }
+
   std::vector<uint8_t> frozen_editable;
   [[nodiscard]] bool target_editable(uint32_t cell) const;
 

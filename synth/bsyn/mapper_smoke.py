@@ -72,7 +72,7 @@ for setting in ("seed:balanced", "topology:xag", "area:true", "prefix:false", "p
 
 # An unconstrained default invocation still builds the balanced seed.
 assert json.loads(run("describe", "synth.mapper"))["default"] == "bsyn"
-assert json.loads(run("describe", "pass.backsynth.topology"))["default"] == "best"
+assert json.loads(run("describe", "pass.backsynth.topology"))["default"] == "mixed"
 assert json.loads(run("describe", "synth.backsynth.delay_exponent"))["default"] == "2"
 run("synth", rtl, "--top", "alu", "--workdir", root / "unconstrained",
     "--set", f"synth.liberty={lib}", "--result-json", root / "seed.json")
@@ -90,7 +90,7 @@ assert "synth.backsynth.balanced.upstream" in cold, cold
 assert not (work / "synth/qor.json.usyn.json").exists()
 commits = int(re.search(r" commits=(\d+)", cold)[1])
 assert f" stored={commits} " in cold, cold
-warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "pass.backsynth.topology=best",
+warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "pass.backsynth.topology=mixed",
            "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
 replay = json.loads((root / "warm.json").read_text())["qor"]["bsyn"]
 assert replay["selected"] == search["selected"], (search, replay)
@@ -141,24 +141,33 @@ ripple = direct("rca")
 assert direct("prefix") != ripple
 assert direct("rca") == ripple
 
-# Reuse the workdir after an explicit XAG run. Omitting the topology must
-# price both covers, and the chosen seed still has to pass SAT.
+# Reuse the workdir after an explicit XAG run. Omitting the topology maps one
+# graph that holds both structures, `best` prices the two covers, and each
+# chosen seed still has to pass SAT.
 balanced = [*args, "--set", "synth.backsynth.seed=balanced"]
 run(*balanced, "--set", "pass.backsynth.topology=xag")
-dual = subprocess.run(["lhd/lhd", *balanced, "-d", "backseed-topology"],
-                      capture_output=True, text=True, check=True)
-pairs = {}
-for line in (dual.stdout + dual.stderr).splitlines():
-    if '"code":"backseed-topology"' in line:
-        fields = json.loads(line)["message"].split()
-        pairs.setdefault(fields[1], {})[fields[2]] = fields[-1]
-assert pairs, dual.stderr[-1400:]
-for pair in pairs.values():
+
+
+def topologies(*extra):
+    proc = subprocess.run(["lhd/lhd", *balanced, *extra, "-d", "backseed-topology"],
+                          capture_output=True, text=True, check=True)
+    regions = {}
+    for line in (proc.stdout + proc.stderr).splitlines():
+        if '"code":"backseed-topology"' in line:
+            fields = json.loads(line)["message"].split()
+            regions.setdefault(fields[1], {})[fields[2]] = fields[-1]
+    assert regions, proc.stderr[-1400:]
+    return regions
+
+
+for mapped in topologies().values():
+    assert set(mapped) == {"mixed"}, mapped
+check_register_names()
+for pair in topologies("--set", "pass.backsynth.topology=best").values():
     assert set(pair) == {"xag", "aig"} and sorted(pair.values()) == ["false", "true"], pair
 check_register_names()
-for topology in ("aig", "mixed"):
-    run(*balanced, "--set", f"pass.backsynth.topology={topology}")
-    check_register_names()
+run(*balanced, "--set", "pass.backsynth.topology=aig")
+check_register_names()
 assert direct("rca") == ripple
 
 # With exactly the two mandatory calls, do not map unpriced alternatives.

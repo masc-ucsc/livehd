@@ -58,7 +58,7 @@ const char* status_name(Status status) {
   }
   return "invalid";
 }
-bool Budget::spend(uint64_t amount) {
+bool Budget::spend_slow(uint64_t amount) {
   if (exhausted) {
     return false;
   }

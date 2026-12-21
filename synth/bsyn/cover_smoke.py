@@ -9,6 +9,7 @@ import subprocess
 root = Path(os.environ["TEST_TMPDIR"])
 lib = "tech/lhdfake2n/base/cells.lib"
 sdc = root / "m.sdc"
+topology = {"mul_best": "best", "mul_xag": "xag"}  # the sum keeps the default
 fast_period_ns = 0.01
 guard_period_ns = 0.25
 sdc.write_text(f"""create_clock -name clk -period {fast_period_ns} [get_ports clk]
@@ -30,7 +31,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
               "--emit", f"verilog:{root}/m.v", f"--bench={root}/trace.json", "--set", f"lhd.jobs={jobs}",
               "--set", "synth.mapper=bsyn", "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}",
               "--set", "synth.backsynth.rounds=0", "--set", f"synth.backsynth.calls={calls}",
-              *(["--set", "pass.backsynth.topology=xag"] if rtl.stem == "mul_xag" else []),
+              *(["--set", f"pass.backsynth.topology={topology[rtl.stem]}"] if rtl.stem in topology else []),
               *(["--set", f"lhd.ram_budget_gb={target}"] if target else []))
     assert "PROGRESS pass.abc" not in log, log
     data = json.loads(out.read_text())
@@ -47,7 +48,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
     elif calls == 80:
         # Comparing both topologies up front already finds the winning multiplier.
         # The XAG-only multiplier and the sum still need to publish a challenger.
-        assert choice.endswith(".kept=base") == (rtl.stem == "mul"), log
+        assert choice.endswith(".kept=base") == (rtl.stem == "mul_best"), log
         assert report["incremental"]["misses"] > 0  # the actual trial, not a second pass over its cache
         # A busy or small test host can admit fewer jobs than requested.
         groups = [(int(n), int(k)) for n, k in re.findall(r"cover group: (\d+) requested, (\d+) simultaneous", log)]
@@ -64,7 +65,7 @@ run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workd
 multiplier = "input [4:0] a,b, output reg y); wire [9:0] p=a*b; always @(posedge clk) y<=p[4];"
 for key, body in (
     ("sum", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),  # not wide enough for its own color
-    ("mul", multiplier),
+    ("mul_best", multiplier),
     ("mul_xag", multiplier),
 ):
     rtl = root / f"{key}.v"

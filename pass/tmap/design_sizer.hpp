@@ -11,7 +11,8 @@
 //   Delay sweeps. Each starts from a full evaluation and a fresh selection (a snapshot belongs to one evaluation)
 //   and visits the cells of the window on a violating path (Critical_target::violating) in rank order, until as many
 //   have changed as the cell ceiling of the policy allows: the ceiling bounds what a sweep changes, not what it looks
-//   at, so cells that rank first and cannot gain (several paths late alike) do not end the sweep. A local estimate
+//   at, so cells that rank first and cannot gain (several paths late alike) do not end the sweep. A nonzero ceiling
+//   is at least one cell: a share of a design of a few cells does not round to none. A local estimate
 //   from the timer's arrivals, slews and loads ranks the other drive strengths of the cell; the two it expects to be
 //   fastest are tried as transient edits of the timer, and the one that gains the most total negative slack without
 //   losing worst slack (or worst slack without losing total) is kept. Before its size, the cell may trade the nets

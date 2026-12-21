@@ -17,12 +17,13 @@ genrule(
 
 cc_library(
     name = "backseed",
-    srcs = ["backseed.cpp", "seed_proof.cpp"],
-    hdrs = ["backseed.hpp"],
+    srcs = ["backchoice.cpp", "backseed.cpp", "seed_proof.cpp"],
+    hdrs = ["backchoice.hpp", "backseed.hpp"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        "@abseil-cpp//absl/container:flat_hash_map",
         "//pass/tmap:mapper",
         "//pass/synth",
         "//pass/usyn:usyn_logic",

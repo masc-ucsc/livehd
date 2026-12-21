@@ -415,6 +415,33 @@ TEST(Mapper, ProtectSiblingThroughRecoveryAndPeephole) {
   EXPECT_GT(shallow.stats.area, loose.stats.area);
 }
 
+TEST(Mapper, ALateOutputKeepsItsOwnMiss) {
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'),
+              test::timed_cell("AND3", 50, 1, {"A", "B", "C"}, {20, 20, 20}, 0, "A&B&C") + test::timed_cell("AND2", 1, 1, {"A", "B"}, {30, 30}, 0, "A&B"));
+  const auto lib = test::timed_library_of(text);
+  Subject g;
+  // A chain no cover brings under the target, next to a product that is one large fast cell or two small slow ones.
+  auto chain = g.add_source();
+  for (int i = 0; i < 8; ++i) {
+    chain = g.add_and(chain, g.add_source());
+  }
+  const auto a = g.add_source(), b = g.add_source(), c = g.add_source();
+  g.outputs = {chain, g.add_and(g.add_and(a, b), c)};
+  Map_options o;
+  o.target = 25;
+  const auto shared = map(g, lib, o);
+  expect_equivalent(g, shared, lib, 3);
+  // Every output may be as late as the chain: the small cells are enough for the product.
+  EXPECT_GT(time_netlist(shared.netlist, lib, {}, {}).arrival.at(1), 25);
+  o.own_miss = true;
+  const auto own = map(g, lib, o);
+  expect_equivalent(g, own, lib, 3);
+  EXPECT_LE(time_netlist(own.netlist, lib, {}, {}).arrival.at(1), 25);
+  // The chain is as fast as before: its own miss is the worst one.
+  EXPECT_LE(time_netlist(own.netlist, lib, {}, {}).arrival.at(0), time_netlist(shared.netlist, lib, {}, {}).arrival.at(0) + 1e-6);
+}
+
 TEST(Mapper, BoundedCoversPreserveEveryOutputAndPhase) {
   const auto lib = test::library_of(test::rich_library());
   for (uint64_t seed = 1; seed <= 30; ++seed) {

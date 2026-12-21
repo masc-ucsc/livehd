@@ -1848,7 +1848,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},
     {"timing.max_cell_percent", "10", Synth_set_option::Kind::file,
      "maximum percent of timed editable mapped combinational occurrences to target (design sizing looks at every cell in "
-     "the window and changes at most this many in one sweep), and of timed nets the placed global-route buffer planner "
+     "the window and changes at most this many in one sweep, and at least one when the percentage is not 0), and of "
+     "timed nets the placed global-route buffer planner "
      "treats as critical; fewer when fewer are in the window [0,100]"},
     {"timing.engine", "fast", Synth_set_option::Kind::file,
      "fast|opentimer|compare: the timing engine of `lhd synth` -- the synthesis timing report (timing.json) and the placement "

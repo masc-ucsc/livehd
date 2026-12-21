@@ -30,7 +30,10 @@ A new compile clears any previous timing findings.
 * `incomplete-timing` includes available mapping counts and unsupported
   checks. Resolve coverage before comparing frequencies. Fast STA retains
   the worst measured path but reports a null frequency for incomplete
-  mapping (`frequency_status` of `incomplete_mapping` when a path exists).
+  mapping (`incomplete_mapping`), missing capture clocks (`unbound_capture_clock`)
+  or unsupported timing checks (`incomplete_timing`) when a path exists.
+  When `timing_cells_complete` is false, the synthesis result omits
+  `timing_target` because the measured delay covers only part of the design.
 * `setup-violation` identifies the worst failing setup endpoint and
   `slack_ps`. A traced fast STA path also provides its startpoint and, when
   available, `peak_fanout_pin` and `peak_fanout`. This counts mapped sinks

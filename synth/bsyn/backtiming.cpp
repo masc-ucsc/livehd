@@ -203,6 +203,18 @@ bool prefer_cover(const Score& a, const Score& b, double period, const Options& 
   return std::abs(cost) < 1e-10 ? better(a, b) : cost < 0;
 }
 
+bool growth_pays(float worst, double area, float next_worst, double next_area, double period, const Options& options) {
+  const auto exponent = options.delay_exponent;
+  if (worst < 0 || options.strict || !std::isfinite(exponent) || !(period > 0) || !std::isfinite(period) || !(area > 0)) {
+    return true;
+  }
+  const double before = period - worst, after = period - next_worst;
+  if (!(before > 0 && after > 0)) {
+    return true;
+  }
+  return std::log(next_area / area) + (exponent < 0 ? 2. : exponent) * std::log(after / before) < 0;
+}
+
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
             std::string* reason) {
   if (options.mode == Mode::cells

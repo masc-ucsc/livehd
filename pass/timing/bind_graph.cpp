@@ -28,34 +28,23 @@ struct Handle_key {
   }
 };
 
-// The declared name of the pin of a Sub instance.
-std::string declared_name(const hhds::Pin_class& pin) {
+struct Declared_pin {
+  std::string name;
+  int bits = 1;
+};
+
+Declared_pin declared_pin(const hhds::Pin_class& pin) {
   const auto node = pin.get_master_node();
   const auto io = node.get_subnode_io();
   if (io) {
     const auto& declarations = pin.is_sink() ? io->get_input_pin_decls() : io->get_output_pin_decls();
     for (const auto& declaration : declarations) {
       if (declaration.port_id == pin.get_port_id()) {
-        return declaration.name;
+        return {declaration.name, std::max<int>(1, static_cast<int>(declaration.bits))};
       }
     }
   }
   return {};
-}
-
-// The declared width of the pin of a Sub instance (1 when unknown).
-int declared_bits(const hhds::Pin_class& pin) {
-  const auto node = pin.get_master_node();
-  const auto io = node.get_subnode_io();
-  if (io) {
-    const auto& declarations = pin.is_sink() ? io->get_input_pin_decls() : io->get_output_pin_decls();
-    for (const auto& declaration : declarations) {
-      if (declaration.port_id == pin.get_port_id()) {
-        return std::max<int>(1, static_cast<int>(declaration.bits));
-      }
-    }
-  }
-  return 1;
 }
 
 // The cell-type pin of bit `bit` of a Sub instance pin: the pin itself when the Liberty cell has it by that name
@@ -147,25 +136,29 @@ public:
       const auto ctx = out_.cell_context[cell];
       const auto node = out_.cell_node[cell];
       for (const auto sink : node.inp_sorted_pins()) {
-        const auto name = declared_name(sink);
+        const auto [name, bits] = declared_pin(sink);
         const auto type = netlist.type_of(cell);
         if (const auto local = types_.find_pin(type, name); local != no_index) {
           connect(ctx, sink.get_driver_pins(), 0, netlist.pin(cell, local), [&] { return name_of(ctx, node) + ":" + name; });
+          if (bits > 1) {
+            out_.unsupported.push_back(std::format("scalar Liberty pin for {}-bit port: {}:{}", bits, name_of(ctx, node), name));
+          }
           continue;
         }
-        // A multi-bit pin of a macro: one Liberty bus member per bit.
-        const int bits = declared_bits(sink);
-        bool bound = false;
+        // Keep every usable check and report the first missing member once per bus.
+        int missing = -1;
         for (int b = 0; b < bits; ++b) {
           const auto local = cell_pin_of_bit(types_, type, name, bits, b);
           if (local == no_index) {
+            if (missing < 0) {
+              missing = b;
+            }
             continue;
           }
-          bound = true;
           connect(ctx, sink.get_driver_pins(), b, netlist.pin(cell, local), [&] { return std::format("{}:{}[{}]", name_of(ctx, node), name, b); });
         }
-        if (!bound) {
-          out_.unsupported.push_back(std::format("missing Liberty pin: {}:{}", name_of(ctx, node), name));
+        if (missing >= 0) {
+          out_.unsupported.push_back(std::format("missing Liberty pin: {}:{}", name_of(ctx, node), bit_name(name, bits, missing)));
         }
       }
     }
@@ -608,14 +601,12 @@ private:
       }
     } else if (const auto cell = cell_of_node_.find(Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0}); cell != cell_of_node_.end()) {
       const auto type = out_.netlist->type_of(cell->second);
-      const auto name = declared_name(pin);
+      const auto [name, bits] = declared_pin(pin);
       const auto local = types_.find_pin(type, name);
       if (local != no_index && b == 0) {
         out = {Terminal::Kind::driver, out_.netlist->pin(cell->second, local), false};
-      } else if (local != no_index) {
-        out = {Terminal::Kind::constant, no_index, false};  // a one-bit cell output is zero-extended
-      } else if (const int bits = declared_bits(pin); b >= bits) {
-        out = {Terminal::Kind::constant, no_index, false};  // past a bus output's width
+      } else if (b >= bits) {
+        out = {Terminal::Kind::constant, no_index, false};  // only extend beyond the declared output width
       } else if (const auto member = cell_pin_of_bit(types_, type, name, bits, b); member != no_index) {
         out = {Terminal::Kind::driver, out_.netlist->pin(cell->second, member), false};  // a macro bus output bit
         if (fanout_) {
@@ -862,7 +853,7 @@ void Bound_names::gather_nets() const {
     }
     for (const auto& pin : node.out_pins()) {
       const auto type = netlist.type_of(cell);
-      const auto pname = declared_name(pin);
+      const auto [pname, bits] = declared_pin(pin);
       // A flattened copy prefixes the wire names it copies with the instance path (pass/partition/flatten).
       auto name = gu::wire_name(pin);
       if (bound_.hierarchical()) {
@@ -873,7 +864,6 @@ void Bound_names::gather_nets() const {
         continue;
       }
       // A macro bus output: one net per bit, `wire[bit]`.
-      const int bits = declared_bits(pin);
       for (int b = 0; b < bits; ++b) {
         if (const auto member = cell_pin_of_bit(types, type, pname, bits, b); member != no_index) {
           nets_.emplace(std::format("{}[{}]", name, b), netlist.pin(cell, member));

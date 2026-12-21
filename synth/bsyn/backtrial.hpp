@@ -40,6 +40,9 @@ public:
   // does. False: the session cannot patch them and is back at the last mark.
   bool apply(const Edit& lead, std::span<const Edit> others, unsigned revision);
   void undo(size_t to);
+  // The edits applied so far stay until the session ends: every earlier mark is void. The timer then keeps one old
+  // value per changed one, however many kept edits changed it.
+  void keep();
   Result result();
   // No endpoint falls below what accept() lets it trade.
   bool protects(const Result& next);
@@ -82,6 +85,7 @@ private:
   std::vector<Saved> saved_;
   double area_ = 0;  // standard cells
   size_t start_ = 0;
+  size_t kept_ = 0;  // journal entries after the last keep() that dropped some
   std::mutex* graph_ = nullptr;
 };
 

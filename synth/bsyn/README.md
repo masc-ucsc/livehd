@@ -28,7 +28,7 @@ boundaries once the mapped timing is known.
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `pass.backsynth.seed` | `off` | Select a direct seed, for example `balanced`. |
-| `pass.backsynth.topology` | `best` | Choose `xag`, `aig`, `best` or `mixed` for a direct seed. |
+| `pass.backsynth.topology` | `mixed` | Map a direct seed as `xag`, as the optimized `aig`, as the `best` of the two per region, or as both in one graph with choices (`mixed`). |
 | `pass.backsynth.area` | `false` | Allow native peephole cleanup on area covers. |
 | `pass.backsynth.prefix` | `true` | Build a shared prefix network for eligible chains. |
 | `pass.backsynth.prove` | `false` | Prove each seed against its original mapped logic. |
@@ -39,10 +39,12 @@ BSYN flow selects a balanced seed.
 
 ## Comparing XAG and AIG covers
 
-BSYN defaults to `pass.backsynth.topology=best` and tries both
-topologies in each region. This option belongs to the shared native
-mapping entry point. Use `--set pass.backsynth.topology=xag` to
-keep the original seed or `aig` to measure the alternative alone.
+BSYN defaults to `pass.backsynth.topology=mixed` and maps each
+region once on a graph that holds both topologies. This option belongs
+to the shared native mapping entry point. Use
+`--set pass.backsynth.topology=xag` to keep the original seed, `aig`
+to measure the alternative alone, or `best` to map both and keep one
+per region.
 
 The AIG starts from the optimized seed. Each XOR becomes two products
 and their OR, represented by ANDs and complemented edges. The native
@@ -58,24 +60,50 @@ the region budget wins over a miss. When both pass, smaller area wins.
 When both miss, the local score is area × delay², minimized. With no
 positive budget the same score applies to positive delays. This first
 comparison precedes whole-design timing and uses a fixed exponent of
-two. The later backward search has its own `synth.backsynth.delay_exponent`.
+two. The delay of a region times a net over the fanout cap behind the
+tree that synthesis builds after mapping, as the cover itself priced
+it, not as one unbuffered load.
+The later backward search has its own `synth.backsynth.delay_exponent`.
 The winning graph, literal bindings and mapped cells stay together.
 A different region can choose the other topology.
 
-With `pass.backsynth.topology=mixed`, BSYN picks cones before a
-single technology mapping. It skips AIG expansion when a native XOR
-library is available and expansion would add over 50% to the logic node
-count. The AIG optimizer limits resubstitution to one inserted AND here.
-For each output and register D, it estimates area flow and arrival,
-counting an XOR as two ANDs. It scores area × arrival² with an arrival
-floor at the larger of the region target in inverter delays and 85% of
-the original worst arrival. This gives slack paths an area objective.
-It combines the chosen cones in a shared graph and recomputes the cost
-across all roots, charging each retained gate once. The original XAG,
-optimized AIG and combined graph compete on this estimate. XAG wins
-ties. Use `-d backseed-mixed` to see how many roots use AIG when the
-selected graph changes. These are estimates before gate sizing or
-placed wire delay. The later backward search still operates as usual.
+With `pass.backsynth.topology=mixed`, BSYN maps each region once, on
+one graph that holds both structures. The optimized AIG is rebuilt on
+top of the XAG one node at a time. An operand already proven equal to
+an XAG node is that node, so structural hashing shares all the two
+have in common and only the logic that differs is added. A new node is
+compared with the XAG nodes that have the same random simulation
+patterns. Two local proofs are tried: equal truth tables over a small
+cut where the new structure starts, and equal operand sets for AND
+trees that differ in association only. An equality neither proof shows
+is missed, and that node stays logic of its own.
+
+A proven node is a mapping choice of the XAG node. All readers read
+one node, and its cut enumeration also offers the cuts of the other
+structure. The cover can then change structure at any internal
+function, not once per region. A choice that would read its own
+function is dropped. The three ANDs of an XOR are no choice next to
+the XOR node. An alternative outside the cover keeps its area-flow
+price in the exact area rounds, so the single mapping costs little more
+than mapping one structure.
+
+A node with alternatives keeps the cut limit once per structure. Its
+own cuts and the imported ones would otherwise compete for one limit,
+and the node would keep fewer cuts of either structure than a graph
+holding that structure alone.
+
+When a critical cone is mapped again with its late inputs, each late
+output keeps the time it reached, in every topology. The input times
+make the time of an output the one the design sees, so a miss is that
+output's own. The first mapping has no input times and relaxes every
+output by the worst miss of the region, which lets area recovery slow
+each of them down to the latest one.
+
+Use `-d backseed-mixed` to see the choices, the proven nodes, the
+candidates and the node counts per region. `-d backseed-time` reports
+the seed, optimization and mapping time of each region for any
+topology. These are structures before gate sizing or placed wire
+delay. The later backward search still operates as usual.
 
 Use `-d backseed-aig,backseed-topology` on a cold run to see optimization
 counts and paired mapping decisions. The parity count includes XOR and
@@ -198,6 +226,11 @@ still apply when generating the individual operations.
   is or would become a virtual tree, placed wires and multiple corners use
   rebuilds.
 * For growth, require a worst-slack improvement and nondecreasing TNS.
+  Once the design meets setup, slack is no longer worth any area: with
+  one clock, an edit that grows the design must also lower
+  area × delay^C, where delay is the period minus the worst slack and C
+  is `delay_exponent` (2 in `auto` mode). With C = 0 a design that
+  meets setup does not grow, and with `inf` slack alone decides.
   Re-evaluate the seed and incumbent at the proposed spacing. A passing
   endpoint must stay passing. By default a failing endpoint keeps the lower of its
   original and stretched slacks against each reference. At equivalent
@@ -416,7 +449,10 @@ of a data driver with the delay through each available buffer strength.
 It uses the Liberty arcs for combinational outputs and register launches,
 including the transition at the buffer input. The estimated saving must exceed
 0.05 ps. This optional step requires single-corner timing,
-design sizing and a nonzero critical window and cell budget.
+design sizing and a nonzero critical window and cell budget. A design
+that already meets setup takes these buffers only when one of the
+isolated drivers is on the worst path. Otherwise the design gets no
+faster and the cells are area alone.
 
 A hierarchy can force a different grouping of loads from the virtual plan.
 With design sizing enabled, realization first sizes the new stages and their
@@ -454,7 +490,9 @@ follow. For the direct balanced delay objective, when all endpoints pass,
 removing a branch must preserve each affected endpoint's margin up to its
 setup budget. The sizer can still improve worst slack by changing drive
 strengths. If the ordinary window is empty, it ranks drivers relative to
-the worst passing slack, subject to `synth.timing.max_cell_percent`. A
+the worst passing slack, subject to `synth.timing.max_cell_percent`
+(a nonzero percentage admits at least one cell, however few the design
+has). A
 change can improve one of several tied outputs if it reduces the total
 delay excess in that window while preserving worst slack.
 

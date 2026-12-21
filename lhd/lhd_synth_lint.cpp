@@ -602,16 +602,18 @@ void publish(const Options& opts, Result& result, const std::string& path, std::
 void timing_hint(Writer& json, const rapidjson::Value& design) {
   const auto module = design.HasMember("module") && design["module"].IsString() ? design["module"].GetString() : "";
   const auto incomplete = [&](const char* key) { return design.HasMember(key) && design[key].IsBool() && !design[key].GetBool(); };
-  const bool native = design.HasMember("native_state_nodes") && design["native_state_nodes"].IsUint64() && design["native_state_nodes"].GetUint64() != 0;
+  const auto present = [&](const char* key) { return design.HasMember(key) && design[key].IsUint64() && design[key].GetUint64() != 0; };
+  const bool native = present("native_state_nodes");
+  const bool unclocked = present("unclocked_flops");
   const bool partial = design.HasMember("setup_summary") && design["setup_summary"].IsObject() && design["setup_summary"].HasMember("frequency_status")
                        && design["setup_summary"]["frequency_status"] == "incomplete_mapping";
-  if (native || partial || incomplete("constraints_complete") || incomplete("timing_cells_complete")) {
+  if (native || unclocked || partial || incomplete("constraints_complete") || incomplete("timing_cells_complete")) {
     begin_issue(json, "incomplete-timing", "Timing coverage is incomplete. The measured path may omit critical logic",
-                incomplete("constraints_complete") ? "Review unsupported constraints and clock bindings before comparing frequencies"
+                unclocked || incomplete("constraints_complete") ? "Review unsupported constraints and clock bindings before comparing frequencies"
                 : native ? "Check for unmapped state and power-on values. Preserve initialization with compatible cells or a verified power-on reset"
                          : "Check missing cell arcs and undriven pins before comparing frequencies",
                 {}, module);
-    for (const auto key : {"native_state_nodes", "opaque_logic_nodes", "unsupported"}) {
+    for (const auto key : {"native_state_nodes", "opaque_logic_nodes", "unclocked_flops", "unsupported"}) {
       if (design.HasMember(key)) {
         json.Key(key);
         design[key].Accept(json);

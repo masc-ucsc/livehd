@@ -1159,7 +1159,12 @@ public:
     const auto& cases = engine().constraints().cases;
     const auto& falling_clocks = engine().constraints().falling_clocks;
     const auto& register_groups = engine().constraints().register_groups;
-    const bool write_phases = !falling_clocks.empty() || !register_groups.empty();
+    // Missing graph cells cannot be rediscovered from the frozen numeric netlist.
+    // Append coverage after the existing optional fields so older checkpoints still load.
+    const bool write_coverage = !o_.bound_->mapping_complete();
+    const bool write_edges = write_coverage || !engine().constraints().nominal_edges_ps.empty();
+    const bool write_groups = write_edges || !register_groups.empty();
+    const bool write_phases = !falling_clocks.empty() || write_groups;
     const bool write_policy = write_phases || targets.has_value() || !cases.empty() || !net.constants().empty();
     if (write_policy || !propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, propagated);
@@ -1190,11 +1195,15 @@ public:
         if (write_phases) {
           binary_message::put(a, falling_clocks);
         }
-        if (!register_groups.empty() || !engine().constraints().nominal_edges_ps.empty()) {
+        if (write_groups) {
           binary_message::put(a, register_groups);
         }
-        if (!engine().constraints().nominal_edges_ps.empty()) {
+        if (write_edges) {
           binary_message::put(a, engine().constraints().nominal_edges_ps);
+        }
+        if (write_coverage) {
+          const auto& bound = *o_.bound_;
+          binary_message::put(a, bound.unsupported, bound.memory_nodes, bound.undriven_sinks, bound.unmapped_nodes, bound.opaque_cells);
         }
       }
     }
@@ -1338,7 +1347,7 @@ public:
     for (const auto& clock : constraints.clocks) {
       out.periods_ps.emplace(clock.name, clock.period_ps);
     }
-    out.full_cycle = constraints.single_full_cycle_period().has_value();
+    out.full_cycle = constraints.single_full_cycle_period().has_value() && o_.bound_->mapping_complete() && engine().report().unsupported.empty();
     return out;
   }
   bool visit_setup_paths(const Setup_visitor& visit) override {
@@ -1629,11 +1638,15 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   if (!reader.bytes.empty()) {
     binary_message::fields(reader, owner->constraints_.nominal_edges_ps);
   }
+  owner->bound_ = std::make_unique<Bound_graph>();
+  if (!reader.bytes.empty()) {
+    auto& bound = *owner->bound_;
+    binary_message::fields(reader, bound.unsupported, bound.memory_nodes, bound.undriven_sinks, bound.unmapped_nodes, bound.opaque_cells);
+  }
   owner->mapping_.layout = std::move(layout);
   if (!reader.bytes.empty() || types.size() != owner->frozen_names_.size()) {
     throw std::runtime_error("invalid frozen timer checkpoint");
   }
-  owner->bound_ = std::make_unique<Bound_graph>();
   owner->bound_->netlist = std::make_unique<Netlist>(owner->types_);
   owner->bound_->cell_name = owner->frozen_names_;
   owner->bound_->frozen_editable = std::move(editable);

@@ -5048,6 +5048,61 @@ void Engine::rollback(size_t to) {
   }
 }
 
+void Engine::squash(size_t from) {
+  if (!journal_on_ || from >= journal_.size()) {
+    return;
+  }
+  // (kind, slot) and position of every plain value entry. The entries with a
+  // side stack or an effect on the netlist stay, all in their order.
+  std::vector<std::pair<uint64_t, size_t>> slots;
+  slots.reserve(journal_.size() - from);
+  for (size_t i = from; i < journal_.size(); ++i) {
+    const auto &u = journal_[i];
+    switch (u.kind) {
+    case Undo_kind::arrival:
+    case Undo_kind::slew:
+    case Undo_kind::required:
+    case Undo_kind::depth:
+    case Undo_kind::predecessor:
+    case Undo_kind::arc_delay:
+    case Undo_kind::load:
+    case Undo_kind::early_load:
+    case Undo_kind::wire_cap:
+    case Undo_kind::wire_delay:
+    case Undo_kind::wire_slew:
+    case Undo_kind::endpoint_required:
+    case Undo_kind::endpoint_slack:
+    case Undo_kind::virtual_delay:
+      slots.emplace_back((static_cast<uint64_t>(u.kind) << 56U) | u.index, i);
+      break;
+    default:
+      break;
+    }
+  }
+  std::ranges::sort(slots);
+  std::vector<bool> repeated(journal_.size() - from);
+  bool found = false;
+  for (size_t i = 1; i < slots.size(); ++i) {
+    if (slots[i].first == slots[i - 1].first) {
+      repeated[slots[i].second - from] = true;
+      found = true;
+    }
+  }
+  if (!found) {
+    return;
+  }
+  size_t out = from;
+  for (size_t i = from; i < journal_.size(); ++i) {
+    if (!repeated[i - from]) {
+      journal_[out++] = journal_[i];
+    }
+  }
+  journal_.resize(out);
+  if (journal_.capacity() > 4 * journal_.size() + 4096) {
+    std::vector<Undo>(journal_).swap(journal_);
+  }
+}
+
 void Engine::accept_edits() {
   settle();
   journal_.clear();

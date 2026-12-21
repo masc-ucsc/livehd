@@ -38,6 +38,8 @@ options = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
+    "synth.backsynth.delay_exponent=inf",
     *clock_placement(24 if sys.argv[1:] == ["arrival"] else 16),
     "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
     "synth.clock.gate_min_bits=4",
