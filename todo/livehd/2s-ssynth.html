@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2s-ssynth — SAT window synthesis (SSyn)</title>
+<link rel="stylesheet" href="../todo.css">
+<style>
+[id] { scroll-margin-top: 8rem; }
+code { overflow-wrap: anywhere; }
+.num td, .num th { text-align: right; font-variant-numeric: tabular-nums; }
+.num td:first-child, .num th:first-child { text-align: left; }
+</style>
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a>
+<a href="#scope">Scope</a><a href="#pending">Pending</a><a href="#milestones">Milestones</a>
+<a href="#window">Window</a><a href="#encoding">Encoding</a><a href="#search">Search</a>
+<a href="#commit">Commit</a><a href="#import">BSYN code</a><a href="#evidence">Evidence</a></nav>
+<main>
+<h1><strong class="item-id">2s-ssynth</strong> SAT window synthesis (SSyn)</h1>
+<p><span class="status">Draft</span> SSyn takes a legal mapped design, cuts out a small window, and asks an incremental SAT
+solver for new cells, connections and output drivers together. LiveHD sizes and times the answers and keeps the one that
+most reduces <strong>A × D²</strong>: total mapped area times the square of the worst path delay. It is an opt-in
+experiment. If it beats BSYN it replaces it (<a href="#j">J</a>). Otherwise the directory is deleted.</p>
+<p>The proposal and all measurements so far are in <a href="../../ssynth.md"><code>ssynth.md</code></a>. This page turns
+them into an implementation plan.</p>
+
+<h2>Depends on</h2>
+<p>None. The code starts as a copy of parts of <a class="xref" href="2b-backsynth.html">2b-backsynth</a>, which remains
+the default mapper and the baseline to beat.</p>
+
+<h2 id="scope">Scope and boundaries</h2>
+<ul>
+<li><strong>Its own directory.</strong> <code>synth/ssyn/</code>, namespace <code>livehd::ssyn</code>, selected with
+  <code>synth.mapper=ssyn</code>. Options live under <code>synth.ssyn.*</code>. The BSYN default does not change.</li>
+<li><strong>No dependency on BSYN, in either direction.</strong> Copy the BSYN code that helps and adapt it. Do not include
+  <code>synth/bsyn</code> headers or link its targets. Either directory can then be deleted without touching the other.</li>
+<li><strong>Shared layers stay shared.</strong> Use <code>//pass/tmap:mapper</code>, <code>//pass/tmap:design_fanout</code>,
+  <code>//pass/timing</code>, <code>//pass/synth</code> and <code>@cvc5//:sat_solver</code> directly. The mapper, fanout,
+  timing-binding, timing-report, virtual-tree and synth targets have no dependency path to <code>//synth/bsyn</code> today
+  (checked with <code>bazel query</code>).</li>
+<li><strong>The incumbent comes from the native mapper.</strong> Start from the mapped, sized netlist of the ordinary
+  <code>pass.usyn</code> flow with <code>tmap=native</code>. SSyn reads window functions from the live cells, so it needs
+  no XAG seed.</li>
+<li><strong>Technology neutral.</strong> Cells, functions, areas and arcs come from Liberty. No cell names, constants or
+  special cases for any technology in the code. Tests in this repository use <code>//tech/lhdfake2n:base</code>. Evaluate
+  on asap7 first, then sky130 and gt2n, from the <a href="#h">benchmark repositories</a>.</li>
+<li><strong>Not in the first version.</strong> Windows across colors, sequential cells, placement feedback, choice of
+  arithmetic or memory generators, and don't-cares from correlated window inputs.</li>
+</ul>
+
+<h2 id="pending">Subtasks — pending</h2>
+<ul class="subtasks">
+<li id="a"><strong>A — Add the mapper option and an empty pass.</strong>
+  <ul>
+  <li>Accept <code>synth.mapper=ssyn</code> in <a href="../../lhd/lhd.hpp"><code>lhd/lhd.hpp</code></a>. Route it through
+    the <code>pass.usyn</code> mapper row, as <code>bsyn</code> does.</li>
+  <li>Call <code>ssyn::optimize</code> in <a href="../../lhd/lhd_kernel_synth.cpp"><code>lhd_kernel_synth.cpp</code></a> at
+    the point where BSYN's window search runs. Keep the kernel change to option parsing, that call and the report.</li>
+  <li>Also accept <code>synth.input_mapped=true</code>, so SSyn can improve an existing netlist. This allows the most direct
+    test: run SSyn on BSYN's final netlist and see what is left to gain.</li>
+  <li>Record the mapper and the <code>synth.ssyn.*</code> options in the restart manifest and cache keys.</li>
+  <li><strong>Done when</strong> a run with zero windows emits the incumbent unchanged, and a <code>bazel query</code> check
+    shows no path between <code>//synth/ssyn</code> and <code>//synth/bsyn</code>, tests included.</li>
+  </ul></li>
+<li id="b"><strong>B — Copy the timing, trial and sizing code.</strong>
+  <ul>
+  <li>Follow the <a href="#import">file table</a>. Drop cover selection, seeds and cross-color code while copying.</li>
+  <li>Note the source revision in <code>synth/ssyn/README.md</code>. Port later BSYN bug fixes by hand.</li>
+  <li><strong>Done when</strong> the copied timer gives the same WNS, TNS and area as BSYN's on the same netlist.</li>
+  </ul></li>
+<li id="c"><strong>C — Extract windows.</strong>
+  <ul>
+  <li>Implement the <a href="#window">window contract</a> for one color, growing backward from a critical endpoint or an
+    expensive region.</li>
+  <li>Unit-test side outputs, repeated module instances, two-output cells and the convexity rule.</li>
+  <li><strong>Done when</strong> replacing a window with its own cells leaves function and timing unchanged.</li>
+  </ul></li>
+<li id="d"><strong>D — Port the SAT encoder to C++.</strong>
+  <ul>
+  <li>Port <a href="../../synth/qor/revmap_sat.py"><code>revmap_sat.py</code></a> following the
+    <a href="#encoding">encoding</a> section. This can start before A–C, with truth tables as unit-test input.</li>
+  <li>The prototype used Glucose 4. LiveHD links CaDiCaL, so <strong>measure this first</strong>: export the CNF of cases 14
+    and 34 and compare conflicts and time in both solvers before porting the rest.</li>
+  <li><strong>Done when</strong> guarded groups find a verified mapping for 14 and 34 without reference bounds, in time
+    comparable to the prototype.</li>
+  </ul></li>
+<li id="e"><strong>E — Propose wiring and relax it in stages.</strong>
+  <ul>
+  <li>Port the decomposition from <a href="../../synth/qor/revmap_cnf.py"><code>revmap_cnf.py</code></a>: forcing literals,
+    shared parity, select splits and matching on observable rows. Add the split and copy variants.</li>
+  <li>Add groups taken from the incumbent. The prototype never had a real starting netlist, and its boundary-only proposals
+    supplied just 5 of 33 successful mappings.</li>
+  <li>Implement the <a href="#search">staged search</a>.</li>
+  <li><strong>Done when</strong> every proposal can be released and free search always gets its reserved share.</li>
+  </ul></li>
+<li id="f"><strong>F — Size, time and commit candidates.</strong>
+  <ul>
+  <li>Extend the copied edit and trial code from one root to several outputs, and implement the
+    <a href="#commit">commit rules</a>.</li>
+  <li>Rank candidates with in-process incremental timing. The prototype started an <code>lhd</code> process per candidate,
+    which took most of the extra time when going from 16 to 64 candidates.</li>
+  <li><strong>Done when</strong> 14 and 34 match or beat the reference A × D² through <code>lhd synth</code>, with full LEC
+    and no reference data in the run.</li>
+  </ul></li>
+<li id="g"><strong>G — Search a whole design.</strong>
+  <ul>
+  <li>Choose windows by criticality and by area, refresh after each commit, and shift or grow a window when progress stalls.
+    Stop after a pass without improvement.</li>
+  <li>Solve non-overlapping windows in parallel, one solver each. Commit in a fixed order so results do not depend on the
+    thread count.</li>
+  <li>Budget proposals, SAT conflicts and timer calls separately. Report which one ran out.</li>
+  <li><strong>Done when</strong> a multi-color design completes within budget, repeated runs match, and the result is never
+    worse than the incumbent.</li>
+  </ul></li>
+<li id="h"><strong>H — Evaluate at three levels.</strong> The large cores are the target. The other two levels exist to get
+  there faster.
+  <table>
+  <thead><tr><th>Level</th><th>Designs</th><th>Use</th></tr></thead>
+  <tbody>
+  <tr><td>Diagnose</td><td>34 <a href="../../synth/qor/README.md">reverse-mapped cases</a></td><td>Find problems where BSYN
+    fails and a better answer is known. Passing them is not a goal in itself.</td></tr>
+  <tr><td>Tune</td><td><code>../lhdtrack</code>, small RTL designs</td><td>Calibrate budgets, window sizes and proposal order
+    with quick full runs.</td></tr>
+  <tr><td>Decide</td><td><code>../lhdsuite</code>: PicoRV32, Rocket, Minion, BOOM</td><td>Judge QoR, runtime and memory. Do
+    not tune on these. Go from the smallest to the largest.</td></tr>
+  </tbody>
+  </table>
+  <ul>
+  <li><strong>Technologies.</strong> Use asap7 for routine runs. Check sky130 and gt2n before fixing any default, and reject a
+    setting that helps only one technology. <strong>Setup needed:</strong> <code>lhdtrack</code> has asap7 and sky130, and
+    <code>lhdsuite</code> has only asap7. Add gt2n to both and sky130 to <code>lhdsuite</code>, with matching
+    constraints.</li>
+  <li><strong>Keep results out of this repository.</strong> Benchmark scripts and per-technology numbers stay in
+    <code>lhdtrack</code> and <code>lhdsuite</code>. LiveHD tests must not read either one.</li>
+  <li><strong>Reverse-mapped cases.</strong> Add <code>synth.mapper=ssyn</code> runs as <code>qor</code>-tagged tests beside
+    the BSYN ones. Keep 15 as a known unsolved case.</li>
+  <li><strong>Test the main premise.</strong> On the same windows, library and budget, compare BSYN, SAT limited to fixed AIG
+    cuts, free SAT, guarded groups and staged relaxation. Use windows cut from <code>lhdtrack</code> designs as well as the
+    34 cases, which came from known mappings and may favor free wiring.</li>
+  <li><strong>Compare with BSYN two ways.</strong> Run SSyn from the native mapping against default BSYN, and run SSyn on
+    BSYN's final netlist. Use the same Liberty, SDC and output load, and check wins with an independent timer.</li>
+  <li><strong>Report per design:</strong> equivalence, area, delay, A × D², timing coverage, total time and memory. Per window:
+    time to first mapping, candidates timed and SAT time. Separate bounded UNSAT, rejected proposals and timeouts.</li>
+  </ul></li>
+<li id="i"><strong>I — Reuse results between runs.</strong> Start only if <code>lhdtrack</code> shows a gain.
+  <ul>
+  <li>Journal accepted edits in the workdir. Recheck function and timing on replay.</li>
+  <li>Cache window structures by canonical output functions and library. The stored structure does not depend on timing, and
+    simulation rechecks it cheaply. Workdir results take precedence over the shared cache.</li>
+  <li>This may decide whether SSyn can be a default, since a default run should not depend on a long search.</li>
+  </ul></li>
+<li id="j"><strong>J — Replace BSYN or stop.</strong>
+  <ul>
+  <li><strong>Proposed gate:</strong> against default BSYN, lower A × D² on the four <code>lhdsuite</code> cores together
+    (geometric mean) and on <code>lhdtrack</code>, with no unexplained large loss on any core. Require equal timing coverage,
+    no equivalence failure (list inconclusive proofs) and synthesis time no worse. asap7 decides first. sky130 and gt2n must
+    agree. Confirm on routed timing.</li>
+  <li><strong>If it passes:</strong> cover what BSYN also does (cover and generator selection, cross-color edits, clock
+    controls, placement feedback), change the default, then delete <code>synth/bsyn</code>. Other code uses that directory
+    and needs a new home first: <code>backseed</code> and the cache salt (<code>pass/tmap</code>),
+    <code>wire_profile</code> and <code>backwire</code> (<code>pass/place</code>, <code>lhd</code>), and
+    <code>compare_spef.py</code> (<code>synth/ware</code>).</li>
+  <li><strong>If it fails:</strong> record why in BSYN's notes, move over any single idea that paid off, and delete
+    <code>synth/ssyn</code> and the option.</li>
+  </ul></li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<p>None yet. The Python prototypes exist only as experiments.</p>
+
+<h2 id="milestones">Milestones</h2>
+<table>
+<thead><tr><th>Milestone</th><th>Subtasks</th><th>Continue if</th></tr></thead>
+<tbody>
+<tr><td>1. Solver check</td><td>First part of D</td><td>CaDiCaL solves the guarded CNFs of 14 and 34 about as easily as
+  Glucose. If not, tune its options or link another solver before writing more code.</td></tr>
+<tr><td>2. Two windows in LiveHD</td><td>A–F</td><td>14 and 34 match or beat the reference with no reference-derived
+  bounds.</td></tr>
+<tr><td>3. Is the premise right?</td><td>G, first part of H</td><td>Free wiring beats fixed cuts at equal budget on windows
+  from <code>lhdtrack</code>. The 34 cases explain failures but do not decide.</td></tr>
+<tr><td>4. Small designs</td><td><code>lhdtrack</code> part of H</td><td>Lower average A × D² than BSYN on asap7, with the
+  same settings holding up on sky130 and gt2n.</td></tr>
+<tr><td>5. Large cores</td><td><code>lhdsuite</code> part of H, I</td><td>PicoRV32 and Rocket gain within BSYN's runtime.
+  Then Minion and BOOM.</td></tr>
+<tr><td>6. Decision</td><td>J</td><td>The replacement gate in J passes.</td></tr>
+</tbody>
+</table>
+
+<h2>Design notes</h2>
+
+<h3 id="window">Window contract</h3>
+<ul>
+<li><strong>Contents.</strong> Ordered input signals with arrival, slew and driver strength. Every value read outside the
+  window, with its function, required time, external load and reader count. The incumbent cells, as the starting solution and
+  the source of the first bounds.</li>
+<li><strong>Convex.</strong> No path may leave the window and come back in. Otherwise an input can depend on one of the
+  window's own outputs, and new wiring can close a combinational loop. Slot ordering prevents loops only inside the window.
+  Grow the window over the outside path or reject it.</li>
+<li><strong>Size.</strong> BSYN's <code>read_cut</code> stops at 8 cells and 9 inputs, and the case 34 reference has 13 cells.
+  Write a new reader with truth tables of any length. Set separate limits for three costs: exhaustive simulation (cheap past
+  8 inputs), proposal generation (the first to blow up) and SAT slots. Use an equivalence miter above the simulation
+  limit.</li>
+<li><strong>Repeated modules.</strong> An edit changes every instance of the definition. Use the worst arrival, required time
+  and load over all of them, and charge the area of each.</li>
+<li><strong>Fixed points.</strong> Stop at flops, memories, clock and reset nets, generated ware blocks and color
+  boundaries.</li>
+</ul>
+
+<h3 id="encoding">SAT encoding</h3>
+<ul>
+<li><strong>Slots.</strong> Each slot is unused or selects a cell function. Each used pin selects a window input or an earlier
+  slot output. Each window output selects a driver, and may use a window input or constant directly when the function allows
+  it. Two-output cells expose both outputs.</li>
+<li><strong>Functions, not drive strengths.</strong> One choice per function keeps the encoding small on libraries with many
+  strengths. Sizing then considers every strength, so no cell is ruled out before its load is known.</li>
+<li><strong>Area.</strong> Bound the sum using the smallest strength of each function. Liberty areas need not be integer
+  multiples of a unit, so round costs down in the CNF and check the exact area after decoding.</li>
+<li><strong>Rows.</strong> Start with all-zero, all-one and one-hot inputs. Simulate each decoded candidate on every row and
+  add the failing ones. Encoding all rows at once grew the CNF 7 to 15 times on 34 and 14 and did not help.</li>
+<li><strong>Symmetry.</strong> Order interchangeable pins, and compact used slots. Pins with equal function can have different
+  delays, so let sizing try the pin permutations.</li>
+<li><strong>Assumptions.</strong> Guard depth, area, fanout and every proposal with a literal. Learned clauses survive a
+  bound change. If the solver reports UNSAT and no proposal guard is in the failed set, the bounds themselves are
+  infeasible.</li>
+<li><strong>Determinism.</strong> Limit work by conflicts, never by time. The prototype used seconds, so its candidate lists
+  vary with machine load. The linked SAT interface already takes a conflict limit, and its time limit is only a hang
+  guard.</li>
+</ul>
+
+<h3 id="search">Search order in one window</h3>
+<ol>
+<li><strong>Guarded proposals</strong>, split and copy variants first. Fix output slots, pin counts and source sets. SAT
+  chooses cells, polarity and pins. Keep the explicit exclusion clauses: they cut conflicts by 57% on 14 and 34% on 34.</li>
+<li><strong>Open internal edges.</strong> Keep output slots, pin counts and direct window inputs.</li>
+<li><strong>Free search</strong> with a reserved budget. It supplied 28 of the 33 mappings in the 34-case run.</li>
+<li><strong>Refine.</strong> Reopen one gate at a time on the best candidate's worst path.</li>
+</ol>
+<p>Collect several different structures, some above the minimum area. In case 02 the smallest answer (9 sites) took 44.34 ps
+and the 12-site answer with a copied gate took 26.80 ps. Remove duplicates that differ only in slot order. A timeout never
+counts as proof that no solution exists.</p>
+
+<h3 id="commit">Sizing, timing and commit rules</h3>
+<ol>
+<li>Size each candidate at its real loads, including shared nets inside the window. BSYN's path selection covers one path, so
+  it needs extending to a DAG with several outputs.</li>
+<li>Rank with reversible incremental trials that install all outputs together.</li>
+<li>Bind and time the best ones in full. Require proven function, no loops, legal fanout and electrical limits, and unchanged
+  timing coverage. Keep hold floors, and do not let a passing endpoint fail.</li>
+<li>Commit the best reduction in <strong>design-wide</strong> A × D², where D is the clock period minus the worst setup slack.
+  With several clocks D is not defined this way, so fall back to worst slack and then area until a rule is chosen.</li>
+</ol>
+<ul>
+<li><strong>Tied paths need one joint commit.</strong> The bits of a bus are often equally late. Fixing one leaves the worst
+  delay unchanged and adds area, so A × D² rejects it. Apply a solved window to all matching windows in one transaction,
+  as BSYN's <code>tie</code> does. The 34 small cases will not expose this. Datapaths in the large cores will.</li>
+<li><strong>This objective differs from BSYN's.</strong> BSYN buys worst slack at any area while timing fails and applies
+  A × D² only once it is met. SSyn applies it throughout. Report slack, area and A × D² in every comparison.</li>
+</ul>
+
+<h3 id="import">What to take from BSYN</h3>
+<table>
+<thead><tr><th>BSYN file</th><th>Use in SSyn</th></tr></thead>
+<tbody>
+<tr><td><a href="../../synth/bsyn/backtiming.hpp"><code>backtiming</code></a></td><td>Copy <code>Timer</code>,
+  <code>Score</code>, <code>Endpoint</code> and the acceptance checks. Leave out <code>Cover_search</code>.</td></tr>
+<tr><td><a href="../../synth/bsyn/backtrial.hpp"><code>backtrial</code></a></td><td>Copy <code>Trial_session</code> and
+  <code>Trial_pool</code>. Extend to several outputs.</td></tr>
+<tr><td><a href="../../synth/bsyn/backedit.hpp"><code>backedit</code></a></td><td>Adapt the install code. Replace
+  <code>read_cut</code> and the single-output <code>Edit</code>.</td></tr>
+<tr><td><a href="../../synth/bsyn/backpath.hpp"><code>backpath</code></a></td><td>Copy the arc evaluation and the pruning that
+  only drops dominated choices. Extend from a path to a DAG.</td></tr>
+<tr><td><a href="../../synth/bsyn/backrequest.hpp"><code>backrequest</code></a></td><td>Copy pin groups and two-output
+  bindings. <code>solve</code> is what SAT replaces.</td></tr>
+<tr><td><a href="../../synth/bsyn/backwire.hpp"><code>backwire</code></a></td><td>Copy only what the timing and sizing copies
+  need.</td></tr>
+<tr><td><a href="../../synth/bsyn/backcache.hpp"><code>backcache</code></a></td><td>Reference for the journal in
+  <a href="#i">I</a>.</td></tr>
+<tr><td><code>backsynth</code>, <code>backseed</code>, <code>backchoice</code>, <code>backcross</code>,
+  <code>backcontrol</code>, <code>generator</code></td><td>Do not copy. Read <code>backsynth.cpp</code> for endpoint tracing
+  and tied edits.</td></tr>
+</tbody>
+</table>
+<p>New files: <code>window</code> (extraction and truth), <code>encode</code> (CNF), <code>propose</code> (guarded groups),
+<code>solve</code> (stages and budgets) and <code>ssyn</code> (scheduler and entry point).</p>
+
+<h3 id="evidence">What the prototype showed</h3>
+<table class="num">
+<thead><tr><th>Five seconds per case</th><th>Case 14</th><th>Case 34</th></tr></thead>
+<tbody>
+<tr><td>Free search</td><td>timeout</td><td>timeout</td></tr>
+<tr><td>Guarded split and copy, first mapping</td><td>0.132 s</td><td>0.128 s</td></tr>
+<tr><td>Best delay / reference</td><td>75.75 / 75.75 ps</td><td>98.99 / 104.97 ps</td></tr>
+<tr><td>A × D² against reference</td><td>−5.1%</td><td>−30.1%</td></tr>
+<tr><td>First mapping with 16 slots and no reference bounds (median)</td><td>0.268 s</td><td>0.191 s</td></tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Supported.</strong> A good guess about wiring makes hard windows easy, and splitting or copying logic can meet the
+  delay target. Both hold for these two cases.</li>
+<li><strong>Weaker than it looks.</strong> Across all 34 cases, proposals plus free search mapped 33 and met delay on 20, using
+  reference bounds. The higher counts in <code>ssynth.md</code> used Pyrope operand hints or reference structure, which real
+  RTL may not offer.</li>
+<li><strong>Unknown.</strong> Fixed cuts against free wiring, results without reference bounds on the other 32 cases,
+  ordinary RTL, large libraries, and how many windows a full design needs.</li>
+</ul>
+</main>
+<footer>LiveHD TODO</footer>
+</body>
+</html>
