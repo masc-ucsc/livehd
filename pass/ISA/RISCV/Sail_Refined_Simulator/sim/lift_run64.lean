@@ -8,10 +8,13 @@ Runs an RV64 ELF on the RV64 `Arch_Model` (`LIFTRV64Sail`): RV64IMAC with Zicsr,
 Supervisor and User modes with Sv39, Sail RISC-V's RV64IMAC configuration (`Sail/intake/configs/rv64imac_lift.json`),
 whose instruction bodies are the `ISem` terms read off Sail's own `execute` (`LIFTRV64Sail/ISemTerms.lean`).
 Three engines, chosen by `engine:<name>`:
-- `arch` (the default): the model itself, step by step (`Run.run`, with the runner's page table);
+- `arch` (the default): the model itself, step by step (`Run.run`, with the runner's page table; `archRunC`, the
+  same loop with the registers read into an array after each step, so that a long run is not quadratic, and equal to
+  `Run.run`, `LIFTRV64Sail/EngineSound.lean`);
 - `fast`: `Fast_Engine` (`LIFTRV64Sail/Fast_Engine/`): flat memory in 4 KiB pages, 64-bit registers, a software TLB
   over Sail's, a fast path on machine words for RV64IM's instructions that cannot trap, and `Arch_Model`'s own step
-  for everything else. Tested against `arch` and Sail; its contract is not proved yet;
+  for everything else. Its contract is proved (`fastEngine_sound`, `LIFTRV64Sail/EngineSound.lean`): its run is
+  `Arch_Model`'s driver loop on the view;
 - `generated`: `Fast_Engine`'s state, guards, decoder and slow path, with the fast path's instructions run by the
   functions `isem_gen` generated from their `ISem` terms (`LIFTRV64Sail/Generated_Engine/`). Tested against `arch`
   and Sail; its contract is not proved yet.
@@ -40,7 +43,7 @@ Built by `.build-proj.sh` (its imports) and natively by `formal/lean/Futamura_Pr
 -/
 import HDLProof.Run.Image
 import LIFTRV64Sail.Run
-import LIFTRV64Sail.Fast_Engine.Log
+import LIFTRV64Sail.Engine
 import LIFTRV64Sail.Generated_Engine.Step
 
 open LIFTRV64Sail LIFTRV64Sail.Run
@@ -53,7 +56,7 @@ def usage : String :=
   pure (start img tohost prof)
 
 @[noinline] def runIO (pages : Std.HashMap Nat ByteArray) (m : Arch_Model.Machine) (n : Nat) :
-    IO (Arch_Model.Machine × Nat × Stop) := pure (run pages m 0 n)
+    IO (Arch_Model.Machine × Nat × Stop) := pure (archRunC pages m 0 n)
 
 /-- The run with the commit log written to `h`, one step at a time. -/
 partial def logRun (h : IO.FS.Handle) (pages0 : Std.HashMap Nat ByteArray) (m0 : Arch_Model.Machine) (n : Nat) :
@@ -70,7 +73,7 @@ partial def logRun (h : IO.FS.Handle) (pages0 : Std.HashMap Nat ByteArray) (m0 :
     if let some l := commitLine m st m' then h.putStrLn l
     let (pages', m'') := fold pages m st m'
     pages := pages'
-    m := m''
+    m := compactX m''
     cnt := cnt'
     left := left - 1
   return (m, left, .fuel)
@@ -118,7 +121,7 @@ structure Outcome where
   done     : Bool
   counters : List (String × Nat)
 
-/-- The run on the `arch` engine (`Run.run`, or `logRun` with a commit log). -/
+/-- The run on the `arch` engine (`archRunC`, which is `Run.run`, or `logRun` with a commit log). -/
 def runArch (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64) (maxSteps : Nat)
     (logFile : Option String) : IO (Outcome × Nat) := do
   let m0 ← startIO img tohost prof
