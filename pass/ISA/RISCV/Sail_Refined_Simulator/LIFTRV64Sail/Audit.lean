@@ -717,6 +717,10 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.fastEngine_sound
 #audit_axioms LIFTRV64Sail.fastEngine_load_inv
 #audit_axioms LIFTRV64Sail.fastEngine_run_view
+#audit_axioms LIFTRV64Sail.generatedEngine
+#audit_axioms LIFTRV64Sail.generatedEngine_sound
+#audit_axioms LIFTRV64Sail.generatedEngine_load_inv
+#audit_axioms LIFTRV64Sail.generatedEngine_run_view
 #audit_axioms LIFTRV64Sail.compactX_eq
 #audit_axioms LIFTRV64Sail.archRunC_eq_run
 #audit_axioms LIFTRV64Sail.archStep_spec

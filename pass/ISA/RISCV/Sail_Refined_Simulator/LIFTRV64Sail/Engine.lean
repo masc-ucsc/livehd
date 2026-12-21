@@ -12,6 +12,10 @@ RV64's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_eng
 - `fastEngine` is the simulator `Fast_Engine`, unchanged: its run is `Fast_Engine.run`, the loop over the state's
   fields; its counters are the steps on the fast path and on the slow path; its commit line is
   `Fast_Engine.commitLine`;
+- `generatedEngine` is `Fast_Engine`'s state, guards, decoder and slow path with the fast path's instructions run by
+  the functions `isem_gen` generates from their `ISem` terms (`Generated_Engine/`): its run is
+  `Generated_Engine.genRun`; its counters are the steps run by the generated functions and on the slow path; its
+  commit line is `Fast_Engine.commitLine`;
 - `archEngine` is `Arch_Model` itself with the runner's page table (`Run.fold`, as `Run.run`), one driver step at a
   time (`IsaEngine.ofStep`). After each step it reads the 32 registers into an array (`compactX`), so a register read
   never walks back through every earlier write (`Machine.x` is a function, and each write adds a closure over the
@@ -25,6 +29,7 @@ contract gives on Sail's model: `Sail_Bridge/EngineSail.lean`.
 -/
 import LIFT.Engine
 import LIFTRV64Sail.Fast_Engine.Log
+import LIFTRV64Sail.Generated_Engine.Step
 
 namespace LIFTRV64Sail
 
@@ -54,6 +59,21 @@ def fastEngine : Engine Fast_Engine.M where
   runStats m n :=
     match Fast_Engine.runStats m n with
     | (m', st, left, slow) => ((m', st, left), #[("fast", n - left - slow), ("slow", slow)])
+  view := Fast_Engine.view
+  commitLine := Fast_Engine.commitLine
+
+/-! ## `generated`: `Fast_Engine`'s decoder and the functions generated from the `ISem` terms -/
+
+/-- `generated`: `Fast_Engine.load`, the run loop `Generated_Engine.genRun` (`Fast_Engine.loop` with
+`Generated_Engine.genStepF`), the counting loop `Generated_Engine.genRunStats`, `Fast_Engine.view`,
+`Fast_Engine.commitLine`. -/
+def generatedEngine : Engine Fast_Engine.M where
+  name := "generated"
+  load img tohost := Fast_Engine.load img tohost
+  run m n := Generated_Engine.genRun m n
+  runStats m n :=
+    match Generated_Engine.genRunStats m n with
+    | (m', st, left, slow) => ((m', st, left), #[("generated", n - left - slow), ("slow", slow)])
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
 

@@ -10,8 +10,8 @@ Sail's own start sequence followed by its own `loop ()`, from the oracle's start
 (`startState img ramKiB`), returns in a state whose `htif_done` is true and whose `htif_exit_code` is the engine's exit
 code. It is `lift_eq_sail_to_end_from_image64` (`EndToEnd.lean`) through the contract (`SoundWith.run_load`) and
 `archRef_runN` (the reference loop is `driverRun`). No engine is proved again: the instances for `fast`
-(`fast_eq_sail_to_end_from_image64`) and `arch` (`arch_eq_sail_to_end_from_image64`) only give the contract and the
-invariant of the loaded state.
+(`fast_eq_sail_to_end_from_image64`), `generated` (`generated_eq_sail_to_end_from_image64`) and `arch`
+(`arch_eq_sail_to_end_from_image64`) only give the contract and the invariant of the loaded state.
 
 Built by lake only: it imports the Sail model.
 -/
@@ -52,6 +52,18 @@ theorem fast_eq_sail_to_end_from_image64 (img : HDLProof.Run.Image) (tohost : Op
         some (fastEngine.view (fastEngine.run (fastEngine.load img tohost) n).1).1.htif.exit_code :=
   engine_eq_sail_to_end_from_image64 fastEngine _ fastEngine_sound img tohost (fastEngine_load_inv img tohost) heven n
     hn hr hd
+
+/-- **`generated` runs as Sail to the program's end.** -/
+theorem generated_eq_sail_to_end_from_image64 (img : HDLProof.Run.Image) (tohost : Option Nat)
+    (heven : img.entry % 2 = 0) (n : Nat) (hn : n ≤ 2 ^ 62) (hr : RunOK n (LIFTRV64Sail.Run.start img tohost) 0)
+    (hd : (generatedEngine.run (generatedEngine.load img tohost) n).2.1 = .done) :
+    ∃ s', (LIFTRV64Sail.Sail_Oracle.startSeq img.entry tohost >>= fun _ => loop ())
+          (LIFTRV64Sail.Sail_Oracle.startState img ramKiB) = .ok () s' ∧
+      s'.regs.get? .htif_done = some true ∧
+      s'.regs.get? .htif_exit_code =
+        some (generatedEngine.view (generatedEngine.run (generatedEngine.load img tohost) n).1).1.htif.exit_code :=
+  engine_eq_sail_to_end_from_image64 generatedEngine _ generatedEngine_sound img tohost
+    (generatedEngine_load_inv img tohost) heven n hn hr hd
 
 /-- **`arch` runs as Sail to the program's end.** -/
 theorem arch_eq_sail_to_end_from_image64 (img : HDLProof.Run.Image) (tohost : Option Nat)

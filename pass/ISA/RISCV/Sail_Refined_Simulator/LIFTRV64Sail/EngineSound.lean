@@ -10,15 +10,19 @@ start; the counting run is the run. Kernel-only, gated in `LIFTRV64Sail/Audit.le
   theorems about Sail): the same machine, steps left and stop;
 - `fastEngine_sound`: `fast` with `Fast_Engine`'s invariant (`Fast_Arch_Proof.Inv`), from `runN_view` and
   `loop_eq_runN` (`Fast_Arch_Proof/ArchFast.lean`); `fastEngine_load_inv`, `fastEngine_run_view`;
+- `generatedEngine_sound`: `generated` with `Fast_Engine`'s invariant, from `genRun_view` (its step is `Arch_Model`'s
+  driver step on the view by the compiler's theorem, `Generated_Engine/Sound.lean`) and `genRunStats_run`;
+  `generatedEngine_load_inv`, `generatedEngine_run_view`;
 - `archEngine_sound`: `arch` with the runner's invariant (`ArchInv`: the page table's pages hold 4096 bytes and its
   memory is the machine's), from the fold of every step (`Arch_Facts`: `fold_step_all`, `fold_step_machine`) and
   `compactX_eq`; `archEngine_load_inv`;
 - `archRunC_eq_run`: `lift_run64 engine:arch`'s loop is `Run.run`.
-Neither engine has checkpoints, so the contract's checkpoint part holds vacuously.
+No engine here has checkpoints, so the contract's checkpoint part holds vacuously.
 -/
 import LIFTRV64Sail.Engine
 import LIFTRV64Sail.Fast_Arch_Proof.ArchFast
 import LIFTRV64Sail.Fast_Arch_Proof.Loader
+import LIFTRV64Sail.Generated_Engine.Sound
 
 namespace LIFTRV64Sail
 
@@ -87,6 +91,36 @@ theorem fastEngine_run_view (img : HDLProof.Run.Image) (tohost : Option Nat) (n 
     (fastEngine.view (fastEngine.run (fastEngine.load img tohost) n).1, (fastEngine.run (fastEngine.load img tohost) n).2) =
       archRef.runN n (Run.start img tohost, 0) :=
   fastEngine_sound.run_load img tohost (fastEngine_load_inv img tohost) n
+
+/-! ## `generated` -/
+
+/-- **`generated` has LIFT's contract against `Arch_Model`'s driver loop**, with `Fast_Engine`'s invariant. -/
+theorem generatedEngine_sound : generatedEngine.SoundWith archRef Fast_Arch_Proof.Inv where
+  load img tohost := Fast_Arch_Proof.view_load img tohost {}
+  run s h n := by
+    show Fast_Arch_Proof.Inv (Generated_Engine.genRun s n).1 ∧
+      (Fast_Engine.view (Generated_Engine.genRun s n).1, (Generated_Engine.genRun s n).2) =
+        archRef.runN n (Fast_Engine.view s)
+    exact Generated_Engine.genRun_view s h n
+  stats s n := by
+    have e := Generated_Engine.genRunStats_run s n
+    show (match Generated_Engine.genRunStats s n with
+      | (m', st, left, slow) => ((m', st, left), #[("generated", n - left - slow), ("slow", slow)])).1 =
+        Generated_Engine.genRun s n
+    rw [← e]
+  ckpt _ _ h := by simp [generatedEngine] at h
+
+/-- `generated`'s loaded state has `Fast_Engine`'s invariant, for every image. -/
+theorem generatedEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat) :
+    Fast_Arch_Proof.Inv (generatedEngine.load img tohost) :=
+  Fast_Arch_Proof.load_inv img tohost {}
+
+/-- **`generated`'s run from a loaded image is `Arch_Model`'s driver loop from `lift_run64`'s start**, seen through
+the view. -/
+theorem generatedEngine_run_view (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
+    (generatedEngine.view (generatedEngine.run (generatedEngine.load img tohost) n).1,
+      (generatedEngine.run (generatedEngine.load img tohost) n).2) = archRef.runN n (Run.start img tohost, 0) :=
+  generatedEngine_sound.run_load img tohost (generatedEngine_load_inv img tohost) n
 
 /-! ## `arch` -/
 

@@ -1189,7 +1189,9 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.sail_rel_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64_run
--- every engine with the contract runs as Sail to the program's end; the instances for `fast` and `arch` (EngineSail.lean)
+-- every engine with the contract runs as Sail to the program's end; the instances for `fast`, `generated` and `arch`
+-- (EngineSail.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.engine_eq_sail_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.fast_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.generated_eq_sail_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_eq_sail_to_end_from_image64
