@@ -66,6 +66,9 @@ Subject subject_from_lnet(const synth::Lnet& net, bool xor_nodes);
 struct Map_options {
   uint32_t cut_limit = 12;  // priority cuts kept per node, besides the node's fanin cut
   uint32_t flow_rounds = 2, exact_rounds = 2;
+  // Also finish and measure the cover of the first area round: when both it and the cover of the last round meet
+  // the target, the smaller of the two is the result.
+  bool early_cover = true;
   // Required time of the outputs. 0: the worst arrival of the delay round. A target the delay round cannot meet
   // is relaxed to what it reached.
   double target = 0;
@@ -131,6 +134,7 @@ struct Map_stats {
   uint64_t choice_work = 0;
   bool choices_selected = false;
   uint64_t cuts = 0;
+  bool early_cover = false;  // the cover of the first area round was kept (Map_options::early_cover)
   uint32_t gates = 0, inverters = 0, buffers = 0, depth = 0;
   uint32_t upsized = 0, downsized = 0, swapped = 0;  // sizing moves
   uint32_t wired = 0;                                // cells loaded with a recorded wire (Map_options::wire_ff, wire_default_ff)
