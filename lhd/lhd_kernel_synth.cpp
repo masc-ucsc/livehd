@@ -4918,6 +4918,33 @@ static void report_global_route(livehd::placement::Result& placed, const livehd:
   placed.qor = buffer.GetString();
 }
 
+// The checkpoint and area search must use the report of the extracted guides.
+// Keep the earlier pin feedback for routing priorities and preroute_slack.tsv.
+static void update_global_route_timing(rapidjson::Document& checkpoint, const std::string& report) {
+  rapidjson::Document timing;
+  timing.Parse<rapidjson::kParseFullPrecisionFlag>(report.c_str());
+  if (!timing.IsObject() || !timing.HasMember("designs") || !timing["designs"].IsArray() || timing["designs"].Empty()) {
+    throw Lhd_error{"internal", "missing global-route timing report", ""};
+  }
+  const auto& design = timing["designs"][0];
+  if (!design.IsObject() || !design.HasMember("time_unit_ps") || !design["time_unit_ps"].IsNumber()) {
+    throw Lhd_error{"internal", "missing global-route timing units", ""};
+  }
+  auto& a = checkpoint.GetAllocator();
+  if (!checkpoint.HasMember("global_route")) {
+    checkpoint.AddMember("global_route", rapidjson::Value(rapidjson::kObjectType), a);
+  }
+  auto& summary = checkpoint["global_route"];
+  for (const auto* metric : {"wns", "tns"}) {
+    const auto key = std::string(metric) + "_ps";
+    summary.RemoveMember(key.c_str());
+    if (design.HasMember(metric) && design[metric].IsNumber()) {
+      const auto ps = design[metric].GetDouble() * design["time_unit_ps"].GetDouble();
+      summary.AddMember(rapidjson::Value(key.c_str(), a), rapidjson::Value(ps), a);
+    }
+  }
+}
+
 static void generate_rcx_rules(const Options& opts, Result& res, const std::string& path) {
   setup_diag(opts, "synth");
   if (!opts.files.empty() || !opts.ins.empty() || !opts.in_dirs.empty() || !opts.raw_args.empty() || !opts.emit_dirs.empty()
@@ -6561,6 +6588,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // A step restart (--from S, lhd/flow_steps.hpp) keeps what the recorded run wrote before S: no purge, no compile, no
   // coloring, no mapping; the entry checkpoint of S puts back the state those steps produced.
   auto* const flow_steps = lhd::steps::current();
+  const bool gr_checkpoint = flow_steps && flow_steps->plan().until == "global_router";
   const bool steps_resume = flow_steps && flow_steps->restarting();
   // save_resume: --from physical_cache.store, the reports from its entry (the signoff.timing entry plus the report's STA)
   const bool save_resume = flow_steps && flow_steps->resumes_at("physical_cache.store");
@@ -6863,7 +6891,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   fs::path measured_record;
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
   // A completed physical replay retains only the last tree, without intermediate guides or coupling nodes.
-  if (!calibration && !planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session && !physical_rcx && !rcx_timing) {
+  if (!calibration && !planning && user_workdir && opts.incremental && run_place && place_options.full && !gui_session && !physical_rcx && !rcx_timing
+      && !gr_checkpoint) {
     auto dependencies = place_options.lefs;
     std::string libraries = sta_liberty + "," + resolve_macro_liberty(opts);
     std::replace(libraries.begin(), libraries.end(), ',', ' ');
@@ -9872,6 +9901,232 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   std::optional<Lhd_error> unroutable_stop;  // the global router failed (B5): raised once the outputs are written
   const std::string clock_sdc_path = root + "/place/pcrs_clock.sdc";
   bool physical_clock_ready = false;
+  // A timed global-router stop reports the current physical netlist with the same
+  // constraints, corners, SI and report cache as the final timing step.
+  const std::string timing_path = root + "/timing.json";
+  const auto report_engine = synth_set(opts, "timing.engine", "fast");
+  const auto timing_report = [&](std::string_view stage) {
+    Phase_timer phase(res, stage);
+    std::string sta_qor;
+    if (report_engine == "fast") {
+      // The native engine (pass/timing): the placed RC after placement, else the synthesis wire estimate.
+      {
+        Eprp_var::Eprp_dict ot;
+        merge_sets(opts, "pass.opentimer", ot);
+        for (const auto* key : {"critical", "critical_percent", "targets"}) {
+          if (ot.contains(key)) {
+            throw Lhd_error{"usage", std::format("pass.opentimer.{} (critical-path annotations) is an OpenTimer report feature", key),
+                            "add --set synth.timing.engine=opentimer; the fast engine does not write critical annotations yet"};
+          }
+        }
+        if (!spef.empty()) {
+          throw Lhd_error{"usage", "synth.spef is read by the OpenTimer report only",
+                          "add --set synth.timing.engine=opentimer, or drop synth.spef (placement provides RC)"};
+        }
+      }
+      livehd::timing::fast::Report_inputs in;
+      in.library_cache = timing_libraries;
+      in.threads = std::max(1u, livehd::Job_manager::global().ceiling());
+      if (report_depth) {
+        in.report_depth = true;
+        in.depth_max = depth_max;
+        if (const auto proxy = livehd::liberty::tech_proxy(liberty)) {
+          in.fo4_ps = proxy->not_fo4_ps;
+        }
+      }
+      in.physical_clock_tree = physical_clock_ready;
+      in.clock_audit = clock_audit;
+      if (use_critical_targets) {
+        in.critical_targets = target_policy;
+      }
+      read_timing_inputs(in);
+      const auto graph = net.graphs.front();
+      auto* lib = graph->get_io()->get_library();
+      // The placed RC: this run's placement, else the one persisted on the placed graph (a placement-cache hit);
+      // none: the synthesis wire estimate.
+      auto placed_rc = net.physical_rc;
+      if (!placed_rc) {
+        if (auto stored = graph->get_input_node().attr(livehd::attrs::placement_rc); stored.has()) {
+          placed_rc = std::make_shared<livehd::physical::Parasitics>(livehd::physical::deserialize_parasitics(stored.get()));
+        }
+      }
+      if (!placed_rc) {
+        in.wire = wire_estimate();
+        add_virtual_inputs(in);
+      }
+      if (placed_rc && route_si_couplings) {  // synth.route.timing_si: the routed design's report sees the crosstalk too
+        in.si_couplings = route_si_couplings;
+        in.si.rounds = static_cast<unsigned>(std::max(0L, std::strtol(synth_set(opts, "route.timing_si", "1").c_str(), nullptr, 10)));
+      }
+      // Incremental reuse (<workdir>/sta_cache, the compile/abc tiers' gate): keyed on the netlist's canonical digest
+      // (Merkle-folded through every region body) plus every report input, so a hit is exactly what re-timing writes.
+      const bool cache_on = user_workdir && opts.incremental;
+      std::string cache_file;
+      bool digestable = false, hit = false;
+      const auto lookup_t0 = std::chrono::steady_clock::now();
+      if (cache_on) {
+        std::shared_ptr<hhds::Graph> digest_top = graph;
+        if (const auto io = lib->find_io(top); io && io->get_graph()) {
+          digest_top = io->get_graph();
+        }
+        const auto d = livehd::semdiff::canonical_digest(
+            digest_top.get(), [lib](hhds::Gid gid) -> hhds::Graph* { return lib->has_graph(gid) ? lib->get_graph(gid).get() : nullptr; },
+            livehd::semdiff::Sub_fold::merkle,
+            /*matching_io_names=*/true);
+        digestable = d.valid;
+        if (d.valid) {
+          uint64_t h = livehd::hash_util::fnv1a64(in.liberty_text);
+          if (!in.hold_liberty_text.empty()) {
+            h = livehd::hash_util::fnv1a64(in.hold_liberty_text, h);
+            h = livehd::hash_util::fnv1a64(in.corner_name, h);
+            h = livehd::hash_util::fnv1a64(in.hold_corner_name, h);
+          }
+          h = livehd::hash_util::fnv1a64(in.sdc_text, h);
+          if (in.report_depth) {
+            h = livehd::hash_util::fnv1a64(std::format("logic-depth-v3|{}|{}", in.depth_max, in.fo4_ps), h);
+          }
+          if (in.physical_clock_tree) {
+            h = livehd::hash_util::fnv1a64("pcrs-propagated-v2", h);
+          }
+          if (in.clock_audit) {
+            h = livehd::hash_util::fnv1a64("clock-audit-all-setup-v1", h);
+          }
+          const auto& w = in.wire;
+          h = livehd::hash_util::fnv1a64(std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", top, in.io_load_ff, in.time_unit_ps, w.cap_ff_um, w.res_ohm_um,
+                                                     w.slope_um, w.utilization, w.reference_area_um2, w.reference_liberty_area, w.length_source, w.rc_source,
+                                                     placed_rc ? placed_rc->identity : std::string{}, kFastReportSalt),
+                                         h);
+          for (const auto& [master, area] : w.master_area_um2) {
+            h = livehd::hash_util::fnv1a64(std::format("{}:{}", master, area), h);
+          }
+          if (w.spread) {
+            h = livehd::hash_util::fnv1a64("wire-spread", h);
+          }
+          if (!in.virtual_input_buffer.empty()) {  // the primary inputs' fanout is timed as virtual trees
+            h = livehd::hash_util::fnv1a64(std::format("vin|{}|{}|{}|{}", in.virtual_input_buffer, in.virtual_input_fanout,
+                                                       absl::StrJoin(in.virtual_input_strengths, ","), in.virtual_deadline),
+                                           h);
+          }
+          if (in.virtual_data_limits) {
+            h = livehd::hash_util::fnv1a64(std::format("virtual-data|{}", reset_max), h);
+          }
+          if (placed_rc && placed_rc->has_virtual_buffers()) {  // the report times these trees with the virtual model
+            h = livehd::hash_util::fnv1a64(std::format("virtual|{}|{}", placed_rc->virtual_default.master, placed_rc->virtual_default.fanout), h);
+            for (const auto& master : placed_rc->virtual_strengths) {
+              h = livehd::hash_util::fnv1a64(master, h);
+            }
+            for (const auto& [driver, tree] : placed_rc->virtual_roots) {
+              h = livehd::hash_util::fnv1a64(std::format("{}:{}:{}", driver, tree.master, tree.fanout), h);
+            }
+          }
+          for (const auto& [fanout, um] : w.fanout_um) {
+            h = livehd::hash_util::fnv1a64(std::format("{}:{}", fanout, um), h);
+          }
+          if (in.si_couplings) {  // synth.route.timing_si: the report times the crosstalk of these pairs
+            h = livehd::hash_util::fnv1a64(std::format("si|{}|{}|", in.si.rounds, in.si_couplings->size()), h);
+            for (const auto& c : *in.si_couplings) {
+              // The same total capacitance on different nets can change both setup and hold.
+              const auto a = c.a.str(), b = c.b.str();
+              h = livehd::hash_util::fnv1a64(std::format("{}:{}{}:{}{:08x}", a.size(), a, b.size(), b, std::bit_cast<uint32_t>(c.cap_ff)), h);
+            }
+          }
+          cache_file = (fs::path(opts.workdir) / "sta_cache" / std::format("fast_{:016x}{:016x}{:016x}.json", d.h0, d.h1, h)).string();
+          if (auto text = livehd::file_utils::read_file(cache_file)) {
+            // Replay; `resynth` is THIS run's (the cached run's would be stale).
+            rapidjson::Document doc;
+            doc.Parse<rapidjson::kParseFullPrecisionFlag>(text->c_str());  // the replay rewrites doubles bit-exactly
+            if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("designs") && doc["designs"].IsArray()) {
+              for (auto& design : doc["designs"].GetArray()) {
+                if (!design.HasMember("colors") || !design["colors"].IsArray()) {
+                  continue;
+                }
+                for (auto& row : design["colors"].GetArray()) {
+                  const auto io = lib->find_io(row["module"].GetString());
+                  const auto def = io ? io->get_graph() : nullptr;
+                  row["resynth"] = def && def->get_input_node().attr(livehd::attrs::resynth).has() ? 1 : 0;
+                }
+              }
+              rapidjson::StringBuffer buffer;
+              rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+              doc.Accept(writer);
+              sta_qor = buffer.GetString();
+              hit = true;
+            }
+          }
+        }
+      }
+      const double lookup_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lookup_t0).count();
+      if (!hit) {
+        try {
+          sta_qor = livehd::timing::fast::report_json(*lib, top, in, placed_rc);
+        } catch (const std::exception& error) {
+          throw Lhd_error{"unsupported", std::string("timing report: ") + error.what(), ""};
+        }
+        if (!cache_file.empty()) {
+          std::error_code ec;
+          fs::create_directories(fs::path(cache_file).parent_path(), ec);
+          if (!ec) {
+            (void)livehd::file_utils::write_file_atomic(cache_file, sta_qor);
+          }
+        }
+      }
+      // The tier's counters, where pass.opentimer put them (harvest_sta_incremental reads them).
+      if (!sta_qor.empty() && sta_qor.back() == '}') {
+        sta_qor.pop_back();
+        sta_qor += std::format(R"(,"incremental":{{"enabled":{},"hits":{},"misses":{},"digestable":{},"lookup_ms":{:.3f}}}}})", cache_on ? "true" : "false",
+                               hit ? 1 : 0, cache_on && !hit ? 1 : 0, digestable ? "true" : "false", lookup_ms);
+      }
+      std::ofstream report(timing_path);
+      report << sta_qor << '\n';
+      report.close();
+      if (!report) {
+        throw Lhd_error{"io", "cannot write timing report", timing_path};
+      }
+      res.recipe_steps.emplace_back(std::format("{} engine:fast", stage));
+      if (user_workdir) {
+        res.outputs.push_back(timing_path);
+      }
+    } else {
+      std::string files = sta_liberty;
+      if (!sdc.empty()) {
+        files += "," + (physical_clock_ready ? clock_sdc_path : sdc);
+      }
+      if (!spef.empty()) {
+        files += "," + spef;
+      }
+      Eprp_var::Eprp_dict labels{
+          {"files", files}
+      };
+      labels["top"] = top;
+      labels["qor"] = timing_path;
+      labels["io_load"] = resolve_io_load(opts, liberty);
+      merge_sets(opts, "pass.opentimer", labels);
+      if (const auto extra = extra_libs(); !extra.empty()) {
+        labels["extra_libs"] = extra;
+      }
+      if (opts.stats) {
+        labels["stats"] = "true";
+      }
+      // Incremental STA reuse: <workdir>/sta_cache, under the same gate as the
+      // compile and abc tiers. Set after merge_sets, so it is kernel-owned.
+      if (user_workdir && opts.incremental) {
+        labels["cache_dir"] = (fs::path(opts.workdir) / "sta_cache").string();
+      }
+      run_step("pass.opentimer", net, labels, opts, res);
+      if (stage == "signoff.timing" && (labels["critical"] == "true" || labels["critical"] == "1")) {
+        if (run_place) {
+          net.graphs.front()->get_io()->get_library()->save(net_dir);
+        } else {
+          livehd::Hhds_graph_library::save(net_dir);
+        }
+      }
+      sta_qor = slurp_json(timing_path);
+      if (user_workdir && !sta_qor.empty()) {
+        res.outputs.push_back(timing_path);
+      }
+    }
+    return sta_qor;
+  };
   fs::path previous_clock_report;
   // The physical flow's categories (pass/place/flow_trace.hpp) as result phases, for --stats and lhd --bench.
   Flow_categories flow_categories(res);
@@ -13572,6 +13827,23 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         write_wire_ledger(wire_ledger, root + "/place/wire_ledger.json");
         global_router_step.done();
       }
+      const auto prepare_physical_timing = [&] {
+        // Carry virtual trees into the report only when realization was deferred.
+        // A restart's fresh ranker still has virtual defaults even after realization.
+        if (place_options.hold_buffers && fast_ranker && fast_ranker->has_virtual_model() && placed.parasitics
+            && !placed.parasitics->has_virtual_buffers()) {
+          auto stamped = std::make_shared<livehd::physical::Parasitics>(*placed.parasitics);
+          fast_ranker->record_virtual_model(*stamped);
+          placed.parasitics = std::move(stamped);
+          if (placed.graph && placed.graph->get_input_node().attr(livehd::attrs::placement_rc).has()) {
+            placed.graph->get_input_node().attr(livehd::attrs::placement_rc).set(livehd::physical::serialize_parasitics(*placed.parasitics));
+          }
+        }
+        net.physical_rc = placed.parasitics;
+        net.physical_timing_cuts = placed.parasitics->timing_cuts;
+      };
+      const bool time_gr = gr_checkpoint && run_sta && !macro_plan_only;
+      const bool apply_early_rc = rcx_timing || time_gr;
       const auto stage_rc = [&]() -> const livehd::physical::Parasitics& {
         if (!placed.parasitics) {
           throw Lhd_error{"unsupported", "no physical nets for SPEF extraction", "check the placement and wire RC inputs"};
@@ -13585,7 +13857,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         placed.graph->get_input_node().attr(livehd::attrs::placement_rc).set(livehd::physical::serialize_parasitics(stage_rc()));
       };
       livehd::rcx::Early_rc early;
-      if (!place_rcx.empty() || !gr_rcx.empty() || rcx_timing) {
+      if (!place_rcx.empty() || !gr_rcx.empty() || apply_early_rc) {
         place_options.legroute_options.keep_layer_capacity = true;
         export_rcx(place_rcx, [&] {
           const auto& tech = place_options.technology().lef;
@@ -13600,7 +13872,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           auto snapshot = livehd::rcx::placed(placed.floorplan, stage_rc(), placed.pin_locations, grid, early);
           // The next stage also needs the adjusted trees for single-tile nets when STA is disabled.
-          if ((rcx_timing || !gr_rcx.empty()) && !route_resume) {
+          if ((apply_early_rc || !gr_rcx.empty()) && !route_resume) {
             apply_rcx(snapshot, livehd::physical::Parasitics::Stage::placement);
           }
           return snapshot;
@@ -13609,9 +13881,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const auto export_gr = [&](const livehd::gcell::Hints& hints, const livehd::placement::Layer_capacity_grid& grid) {
         export_rcx(gr_rcx, [&] {
           auto snapshot = livehd::rcx::global_route(placed.floorplan, place_options.technology().lef, stage_rc(), hints, grid, early);
-          if (rcx_timing) {
+          if (apply_early_rc) {
             apply_rcx(snapshot, livehd::physical::Parasitics::Stage::global_route);
-            if (!run_route && fast_sta && synth_set(opts, "route.timing_si", "1") != "0") {
+            if ((!run_route || time_gr) && fast_sta && synth_set(opts, "route.timing_si", "1") != "0") {
               route_si_couplings = rcx_pairs(snapshot);
             }
           }
@@ -13628,14 +13900,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
       }
-      const bool gr_only = !run_route || !truthy(synth_set(opts, "dr.gcell_bind", "true")) || (flow_steps && flow_steps->plan().until == legal_entry);
-      if (gr_only && (!gr_rcx.empty() || calibration)) {
+      const bool gr_only = !run_route || !truthy(synth_set(opts, "dr.gcell_bind", "true")) || gr_checkpoint;
+      if (gr_only && (!gr_rcx.empty() || time_gr || calibration)) {
         livehd::placement::Legroute_plan_report global;
         const auto hints = livehd::placement::global_route_hints(placed.floorplan, place_options, &global);
         if (calibration) {
           calibration->observe(placed.floorplan, hints);
         }
-        if (!gr_rcx.empty()) {
+        if (!gr_rcx.empty() || time_gr) {
           export_gr(hints, global.capacity_grid);
         }
       }
@@ -13646,19 +13918,31 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         res.recipe_steps.emplace_back(std::format("synth.fanout.{}.over={}", routed ? "routed" : "placed", over));
         res.outputs.push_back(path);
       };
-      if (audit_def && placed.graph && flow_steps && flow_steps->plan().until == legal_entry) {
+      if (audit_def && placed.graph && gr_checkpoint) {
         recount(placed.floorplan, false);
       }
       if (flow_steps) {
-        if (flow_steps->plan().until == legal_entry && !placed.qor.empty()) {
+        if (gr_checkpoint && !placed.qor.empty()) {
           rapidjson::Document checkpoint;
-          checkpoint.Parse(placed.qor.c_str());
+          checkpoint.Parse<rapidjson::kParseFullPrecisionFlag>(placed.qor.c_str());
+          if (!checkpoint.IsObject()) {
+            throw Lhd_error{"internal", "invalid placement QoR at the global router", ""};
+          }
+          if (time_gr) {
+            net.graphs = {placed.graph};
+            prepare_physical_timing();
+            update_global_route_timing(checkpoint, timing_report("global_router.timing"));
+            rapidjson::StringBuffer buffer;
+            rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+            checkpoint.Accept(writer);
+            placed.qor = buffer.GetString();
+          }
           res.routing_failed = routing_failed(checkpoint);
           res.qor_json = std::format(R"({{"schema_version":1,"kind":"synth","top":"{}","place":{}}})", json_escape_min(top), placed.qor);
         }
         // A successful GR trial advances the search bracket. Publish the
         // partial run only after the driver has selected and saved the winner.
-        if ((calibration || (place_options.area_search && place_options.legroute_plan.dense)) && flow_steps->plan().until == legal_entry && !steps_resume) {
+        if ((calibration || (place_options.area_search && place_options.legroute_plan.dense)) && gr_checkpoint && !steps_resume) {
           return;
         }
         flow_steps->stop_after(legal_entry);  // --until (or --only) global_router: place/out.def is written
@@ -15108,22 +15392,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (build_pcrs_clock && physical_clock_ready) {
         livehd::placement::record_final_clock_leaf_geometry(placed, place_options.output_dir);
       }
-      // Buffers this flow holds virtual (never realized in it): the parasitics carry the model, so the timing report and
-      // every later reader of this placed graph (the signoff.timing entry, a standalone STA) time those trees as the
-      // placement did -- an estimate of the realized design, not one driver carrying every load. A flow that realizes
-      // them on the global route times what it built; a restart's fresh ranker still holds the estimate's defaults,
-      // so the timer's state alone does not tell.
-      if (place_options.hold_buffers && fast_ranker && fast_ranker->has_virtual_model() && placed.parasitics
-          && !placed.parasitics->has_virtual_buffers()) {
-        auto stamped = std::make_shared<livehd::physical::Parasitics>(*placed.parasitics);
-        fast_ranker->record_virtual_model(*stamped);
-        placed.parasitics = std::move(stamped);
-        if (placed.graph && placed.graph->get_input_node().attr(livehd::attrs::placement_rc).has()) {
-          placed.graph->get_input_node().attr(livehd::attrs::placement_rc).set(livehd::physical::serialize_parasitics(*placed.parasitics));
-        }
-      }
-      net.physical_rc = placed.parasitics;
-      net.physical_timing_cuts = placed.parasitics->timing_cuts;
+      prepare_physical_timing();
       {
         rapidjson::Document report, statistics;
         report.Parse(placed.qor.c_str());
@@ -15544,9 +15813,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
 
   // ---- 4. STA -----------------------------------------------------------------
-  const std::string timing_path = root + "/timing.json";
   std::string sta_qor = steps_sta_qor;  // --from physical_cache.store: the recorded report, not run again
-  const auto report_engine = synth_set(opts, "timing.engine", "fast");
   if (report_depth && mapped_output && !macro_plan_only && !save_resume && (!run_sta || report_engine != "fast")) {
     Phase_timer phase(res, "signoff.depth");
     livehd::timing::fast::Report_inputs inputs;
@@ -15570,219 +15837,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       res.outputs.push_back(path);
     }
   }
-  if (run_sta && !macro_plan_only && report_engine == "fast" && !save_resume) {
-    // The native engine (pass/timing): the placed RC after placement, else the synthesis wire estimate.
-    {
-      Eprp_var::Eprp_dict ot;
-      merge_sets(opts, "pass.opentimer", ot);
-      for (const auto* key : {"critical", "critical_percent", "targets"}) {
-        if (ot.contains(key)) {
-          throw Lhd_error{"usage", std::format("pass.opentimer.{} (critical-path annotations) is an OpenTimer report feature", key),
-                          "add --set synth.timing.engine=opentimer; the fast engine does not write critical annotations yet"};
-        }
-      }
-      if (!spef.empty()) {
-        throw Lhd_error{"usage", "synth.spef is read by the OpenTimer report only",
-                        "add --set synth.timing.engine=opentimer, or drop synth.spef (placement provides RC)"};
-      }
-    }
-    Phase_timer phase(res, "signoff.timing");
-    livehd::timing::fast::Report_inputs in;
-    in.library_cache = timing_libraries;
-    in.threads = std::max(1u, livehd::Job_manager::global().ceiling());
-    if (report_depth) {
-      in.report_depth = true;
-      in.depth_max = depth_max;
-      if (const auto proxy = livehd::liberty::tech_proxy(liberty)) {
-        in.fo4_ps = proxy->not_fo4_ps;
-      }
-    }
-    in.physical_clock_tree = physical_clock_ready;
-    in.clock_audit = clock_audit;
-    if (use_critical_targets) {
-      in.critical_targets = target_policy;
-    }
-    read_timing_inputs(in);
-    const auto graph = net.graphs.front();
-    auto* lib = graph->get_io()->get_library();
-    // The placed RC: this run's placement, else the one persisted on the placed graph (a placement-cache hit);
-    // none: the synthesis wire estimate.
-    auto placed_rc = net.physical_rc;
-    if (!placed_rc) {
-      if (auto stored = graph->get_input_node().attr(livehd::attrs::placement_rc); stored.has()) {
-        placed_rc = std::make_shared<livehd::physical::Parasitics>(livehd::physical::deserialize_parasitics(stored.get()));
-      }
-    }
-    if (!placed_rc) {
-      in.wire = wire_estimate();
-      add_virtual_inputs(in);
-    }
-    if (placed_rc && route_si_couplings) {  // synth.route.timing_si: the routed design's report sees the crosstalk too
-      in.si_couplings = route_si_couplings;
-      in.si.rounds = static_cast<unsigned>(std::max(0L, std::strtol(synth_set(opts, "route.timing_si", "1").c_str(), nullptr, 10)));
-    }
-    // Incremental reuse (<workdir>/sta_cache, the compile/abc tiers' gate): keyed on the netlist's canonical digest
-    // (Merkle-folded through every region body) plus every report input, so a hit is exactly what re-timing writes.
-    const bool cache_on = user_workdir && opts.incremental;
-    std::string cache_file;
-    bool digestable = false, hit = false;
-    const auto lookup_t0 = std::chrono::steady_clock::now();
-    if (cache_on) {
-      std::shared_ptr<hhds::Graph> digest_top = graph;
-      if (const auto io = lib->find_io(top); io && io->get_graph()) {
-        digest_top = io->get_graph();
-      }
-      const auto d = livehd::semdiff::canonical_digest(
-          digest_top.get(), [lib](hhds::Gid gid) -> hhds::Graph* { return lib->has_graph(gid) ? lib->get_graph(gid).get() : nullptr; },
-          livehd::semdiff::Sub_fold::merkle,
-          /*matching_io_names=*/true);
-      digestable = d.valid;
-      if (d.valid) {
-        uint64_t h = livehd::hash_util::fnv1a64(in.liberty_text);
-        if (!in.hold_liberty_text.empty()) {
-          h = livehd::hash_util::fnv1a64(in.hold_liberty_text, h);
-          h = livehd::hash_util::fnv1a64(in.corner_name, h);
-          h = livehd::hash_util::fnv1a64(in.hold_corner_name, h);
-        }
-        h = livehd::hash_util::fnv1a64(in.sdc_text, h);
-        if (in.report_depth) {
-          h = livehd::hash_util::fnv1a64(std::format("logic-depth-v3|{}|{}", in.depth_max, in.fo4_ps), h);
-        }
-        if (in.physical_clock_tree) {
-          h = livehd::hash_util::fnv1a64("pcrs-propagated-v2", h);
-        }
-        if (in.clock_audit) {
-          h = livehd::hash_util::fnv1a64("clock-audit-all-setup-v1", h);
-        }
-        const auto& w = in.wire;
-        h = livehd::hash_util::fnv1a64(std::format("{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}", top, in.io_load_ff, in.time_unit_ps, w.cap_ff_um, w.res_ohm_um,
-                                                   w.slope_um, w.utilization, w.reference_area_um2, w.reference_liberty_area, w.length_source, w.rc_source,
-                                                   placed_rc ? placed_rc->identity : std::string{}, kFastReportSalt),
-                                       h);
-        for (const auto& [master, area] : w.master_area_um2) {
-          h = livehd::hash_util::fnv1a64(std::format("{}:{}", master, area), h);
-        }
-        if (w.spread) {
-          h = livehd::hash_util::fnv1a64("wire-spread", h);
-        }
-        if (!in.virtual_input_buffer.empty()) {  // the primary inputs' fanout is timed as virtual trees
-          h = livehd::hash_util::fnv1a64(std::format("vin|{}|{}|{}|{}", in.virtual_input_buffer, in.virtual_input_fanout,
-                                                     absl::StrJoin(in.virtual_input_strengths, ","), in.virtual_deadline),
-                                         h);
-        }
-        if (in.virtual_data_limits) {
-          h = livehd::hash_util::fnv1a64(std::format("virtual-data|{}", reset_max), h);
-        }
-        if (placed_rc && placed_rc->has_virtual_buffers()) {  // the report times these trees with the virtual model
-          h = livehd::hash_util::fnv1a64(std::format("virtual|{}|{}", placed_rc->virtual_default.master, placed_rc->virtual_default.fanout), h);
-          for (const auto& master : placed_rc->virtual_strengths) {
-            h = livehd::hash_util::fnv1a64(master, h);
-          }
-          for (const auto& [driver, tree] : placed_rc->virtual_roots) {
-            h = livehd::hash_util::fnv1a64(std::format("{}:{}:{}", driver, tree.master, tree.fanout), h);
-          }
-        }
-        for (const auto& [fanout, um] : w.fanout_um) {
-          h = livehd::hash_util::fnv1a64(std::format("{}:{}", fanout, um), h);
-        }
-        if (in.si_couplings) {  // synth.route.timing_si: the report times the crosstalk of these pairs
-          h = livehd::hash_util::fnv1a64(std::format("si|{}|{}|", in.si.rounds, in.si_couplings->size()), h);
-          for (const auto& c : *in.si_couplings) {
-            // The same total capacitance on different nets can change both setup and hold.
-            const auto a = c.a.str(), b = c.b.str();
-            h = livehd::hash_util::fnv1a64(std::format("{}:{}{}:{}{:08x}", a.size(), a, b.size(), b, std::bit_cast<uint32_t>(c.cap_ff)), h);
-          }
-        }
-        cache_file = (fs::path(opts.workdir) / "sta_cache" / std::format("fast_{:016x}{:016x}{:016x}.json", d.h0, d.h1, h)).string();
-        if (auto text = livehd::file_utils::read_file(cache_file)) {
-          // Replay; `resynth` is THIS run's (the cached run's would be stale).
-          rapidjson::Document doc;
-          doc.Parse<rapidjson::kParseFullPrecisionFlag>(text->c_str());  // the replay rewrites doubles bit-exactly
-          if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("designs") && doc["designs"].IsArray()) {
-            for (auto& design : doc["designs"].GetArray()) {
-              if (!design.HasMember("colors") || !design["colors"].IsArray()) {
-                continue;
-              }
-              for (auto& row : design["colors"].GetArray()) {
-                const auto io = lib->find_io(row["module"].GetString());
-                const auto def = io ? io->get_graph() : nullptr;
-                row["resynth"] = def && def->get_input_node().attr(livehd::attrs::resynth).has() ? 1 : 0;
-              }
-            }
-            rapidjson::StringBuffer buffer;
-            rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-            doc.Accept(writer);
-            sta_qor = buffer.GetString();
-            hit = true;
-          }
-        }
-      }
-    }
-    const double lookup_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lookup_t0).count();
-    if (!hit) {
-      try {
-        sta_qor = livehd::timing::fast::report_json(*lib, top, in, placed_rc);
-      } catch (const std::exception& error) {
-        throw Lhd_error{"unsupported", std::string("timing report: ") + error.what(), ""};
-      }
-      if (!cache_file.empty()) {
-        std::error_code ec;
-        fs::create_directories(fs::path(cache_file).parent_path(), ec);
-        if (!ec) {
-          (void)livehd::file_utils::write_file_atomic(cache_file, sta_qor);
-        }
-      }
-    }
-    // The tier's counters, where pass.opentimer put them (harvest_sta_incremental reads them).
-    if (!sta_qor.empty() && sta_qor.back() == '}') {
-      sta_qor.pop_back();
-      sta_qor += std::format(R"(,"incremental":{{"enabled":{},"hits":{},"misses":{},"digestable":{},"lookup_ms":{:.3f}}}}})", cache_on ? "true" : "false",
-                             hit ? 1 : 0, cache_on && !hit ? 1 : 0, digestable ? "true" : "false", lookup_ms);
-    }
-    std::ofstream(timing_path) << sta_qor << '\n';
-    res.recipe_steps.emplace_back("signoff.timing engine:fast");
-    if (user_workdir) {
-      res.outputs.push_back(timing_path);
-    }
-  } else if (run_sta && !macro_plan_only && !save_resume) {
-    Phase_timer phase(res, "signoff.timing");
-    std::string files = sta_liberty;
-    if (!sdc.empty()) {
-      files += "," + (physical_clock_ready ? clock_sdc_path : sdc);
-    }
-    if (!spef.empty()) {
-      files += "," + spef;
-    }
-    Eprp_var::Eprp_dict labels{
-        {"files", files}
-    };
-    labels["top"] = top;
-    labels["qor"] = timing_path;
-    labels["io_load"] = resolve_io_load(opts, liberty);
-    merge_sets(opts, "pass.opentimer", labels);
-    if (const auto extra = extra_libs(); !extra.empty()) {
-      labels["extra_libs"] = extra;
-    }
-    if (opts.stats) {
-      labels["stats"] = "true";
-    }
-    // Incremental STA reuse: <workdir>/sta_cache, under the same gate as the
-    // compile and abc tiers. Set after merge_sets, so it is kernel-owned.
-    if (user_workdir && opts.incremental) {
-      labels["cache_dir"] = (fs::path(opts.workdir) / "sta_cache").string();
-    }
-    run_step("pass.opentimer", net, labels, opts, res);
-    if (labels["critical"] == "true" || labels["critical"] == "1") {
-      if (run_place) {
-        net.graphs.front()->get_io()->get_library()->save(net_dir);
-      } else {
-        livehd::Hhds_graph_library::save(net_dir);
-      }
-    }
-    sta_qor = slurp_json(timing_path);
-    if (user_workdir && !sta_qor.empty()) {
-      res.outputs.push_back(timing_path);
-    }
+  if (run_sta && !macro_plan_only && !save_resume) {
+    sta_qor = timing_report("signoff.timing");
   }
 
   if (flow_steps && run_sta && !macro_plan_only) {
