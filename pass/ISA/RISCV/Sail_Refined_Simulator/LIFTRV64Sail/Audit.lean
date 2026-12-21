@@ -4,7 +4,8 @@
 
 Every theorem of the prefix's Sail-free modules gets an `#audit_axioms` line here (only `propext`,
 `Classical.choice`, `Quot.sound`). A root of `.build-proj.sh`; nothing imports it. It also imports the RV64
-`Arch_Model` and `lift_run64`'s run loop, so `.build-proj.sh` builds them, and gates their entry points. The
+`Arch_Model`, `lift_run64`'s run loop and the engine lockstep harness (`EngineLockstep.lean`, which has no
+theorems), so `.build-proj.sh` builds them, and gates their entry points. The
 theorems that need Sail's model (the bridge, `Sail_Bridge/`) are gated by `Sail_Bridge/Audit.lean` (lake).
 -/
 import LIFTRV64Sail.Run
@@ -19,6 +20,7 @@ import LIFTRV64Sail.Cache_Dispatch.Sound
 import LIFTRV64Sail.Block_Dispatch.Sound
 import LIFTRV64Sail.Engine_Knobs
 import LIFTRV64Sail.Generated_Engine.Sound
+import LIFTRV64Sail.EngineLockstep
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the control layer's entry points
