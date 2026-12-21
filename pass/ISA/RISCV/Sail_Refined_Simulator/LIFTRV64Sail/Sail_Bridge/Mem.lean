@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: memory under `Rel`
 
-Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/Mem.lean`) at RV64. Sail keeps memory in lean-sail's byte map
+Route 1's RV32 bridge (`LIFTRV32Sail/Sail_Bridge/Mem.lean`) at RV64. Sail keeps memory in lean-sail's byte map
 (`St.mem`); `Arch_Model` in a total function (`LIFT.Mem`). `Rel.mem` says every RAM byte is in Sail's map with
 `Arch_Model`'s value. This module proves:
 - bytes: lean-sail's `readBytes` reads `Arch_Model`'s `readBytes` when the bytes are present (`readBytes_eq`);

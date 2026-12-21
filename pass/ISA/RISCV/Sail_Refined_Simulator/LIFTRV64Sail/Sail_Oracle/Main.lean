@@ -20,7 +20,7 @@ Two options run Sail's own generated loop instead (`steps` is then 0: Sail's loo
 it). `loop:sail` runs Sail's `loop`, which is `loop.while_0` with fuel `2 ^ 62` from the loop
 variables `(0, 0)`. `loop:fuel` runs `loop.while_0 max (0, 0)`: the same generated loop, with the
 step limit as its fuel; it is the definition the bridge's theorems speak of
-(`LIFTRVSail/Sail_Bridge/Loop.lean`). `tests/sail_loop_test.sh` checks that both give the step loop's
+(`LIFTRV32Sail/Sail_Bridge/Loop.lean`). `tests/sail_loop_test.sh` checks that both give the step loop's
 verdict and `minstret`.
 
 Sail's memory reads fail on a byte never written, so the first `fill` KiB of RAM (default 64) at
@@ -31,7 +31,7 @@ Output, one line, in `lift_run`'s format (`pass/ISA/formats/isa_engine.md`): `<n
 PASS|FAIL(<code>)|ERROR(<msg>)|TIMEOUT steps=… minstret=… time_s=… mips=…` (`mips`: `minstret` per
 microsecond). Exit 0 on PASS, 1 otherwise, 2 on a usage or load error.
 
-`selftest` runs two programs assembled here (`LIFTRVSail.Asm`): one computes 5 + 7, compares it
+`selftest` runs two programs assembled here (`LIFTRV32Sail.Asm`): one computes 5 + 7, compares it
 with 12 and reports pass through HTIF; the control compares with 13 and reports exit code 1. The address
 of `tohost` (0x80001000) is made by `lui` and then zero-extended (`slli`/`srli` by 32: RV64's `lui`
 sign-extends). Both retire 11 instructions. Prints `PASS lift_oracle64_selftest: …` or
@@ -41,7 +41,7 @@ import LeanRV64IMAC
 import HDLProof.Run.Image
 import LIFTRV64Sail.Sail_Oracle.Regs
 import LIFTRV64Sail.Sail_Oracle.Start
-import LIFTRVSail.Sail_Oracle.Asm
+import LIFTRV32Sail.Sail_Oracle.Asm
 
 open PreSail Sail LeanRV64IMAC.Functions
 
@@ -110,7 +110,7 @@ def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat
 
 /-- The self-test program: 5 + 7 compared with `want`; HTIF exit code 0 when equal, else 1. -/
 def selftestProgram (want : Int) : ByteArray :=
-  open LIFTRVSail.Asm in
+  open LIFTRV32Sail.Asm in
   let slli64 (rd rs1 : Nat) : UInt32 := iType 32 rs1 1 rd 0x13   -- RV64 slli by 32
   let srli64 (rd rs1 : Nat) : UInt32 := iType 32 rs1 5 rd 0x13   -- RV64 srli by 32
   toBytes [

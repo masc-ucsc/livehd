@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lockstep_test.sh OUT_DIR: LIFT's `Arch_Model` against Sail's model, step by step (lift_lockstep,
-# LIFTRVSail/Sail_Oracle/Lockstep.lean).
+# LIFTRV32Sail/Sail_Oracle/Lockstep.lean).
 #   1. Sail/intake/fetch_runtime.sh fetches lean-sail (network on the first run); lake builds
 #      lift_lockstep (the Sail model, Arch_Model, the harness);
 #   2. `lift_lockstep control`: five perturbations of Arch_Model's state must each be reported;

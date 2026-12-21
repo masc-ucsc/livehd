@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the oracle's own start state
 
-Route 1's RV32 `LIFTRVSail/Sail_Bridge/OracleStart.lean` at RV64. `Reset.lean` proves the start for any Sail state
+Route 1's RV32 `LIFTRV32Sail/Sail_Bridge/OracleStart.lean` at RV64. `Reset.lean` proves the start for any Sail state
 whose registers are at their reset values (`RegsAtReset`) and whose RAM holds a given memory at every byte. This module
 shows which state of `lift_oracle64` that is, and states the start for it:
 - `initRegs_atReset`: the oracle's registers before the start sequence (`initRegs`: every register at its default)

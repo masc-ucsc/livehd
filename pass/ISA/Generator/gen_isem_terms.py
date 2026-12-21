@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """gen_isem_terms.py [--check] [--keep DIR] [--profile P]: write route 1's generated module of ISem terms,
-pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/ISemTerms.lean, read off Sail's own `execute` by the
+pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV32Sail/ISemTerms.lean, read off Sail's own `execute` by the
 reading of LIFT/ISemRead.lean (milestone G5a); with --check, compare it with the committed module instead.
 
 --profile rv64imac (LIFT G5c) does the same for the RV64IMAC model: the tables of
 LIFTRV64Sail/Sail_Bridge/Read.lean, the configuration LIFTRV64Sail.Sail_Bridge.ReadCfg, the module
 LIFTRV64Sail/ISemTerms.lean. The default profile, rv32imc, is unchanged.
 
-1. The rows: the `isem_read_table` commands of LIFTRVSail/Sail_Bridge/ISemSailRead.lean (each from its first
+1. The rows: the `isem_read_table` commands of LIFTRV32Sail/Sail_Bridge/ISemSailRead.lean (each from its first
    line to the first blank line after it). A table whose rows are all compressed instructions (`C_...`) goes to
    the dispatch `semOfC`, the others to `semOf`.
-2. The reading: `lake build LIFTRVSail.Sail_Bridge.ISemSailReadCfg` (the reading's configuration), then
+2. The reading: `lake build LIFTRV32Sail.Sail_Bridge.ISemSailReadCfg` (the reading's configuration), then
    `lake env lean` on a driver that runs the same tables with `isem.read.emit <file>`: each kind's term, as Lean
    source, is written to the file.
 3. The module: a fixed header, the terms, and `isem_dispatch` with the tables' rows.
@@ -26,8 +26,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../../.."))
 SR = "pass/ISA/RISCV/Sail_Refined_Simulator"
-MODULE = SR + "/LIFTRVSail/ISemTerms.lean"
-TABLES = SR + "/LIFTRVSail/Sail_Bridge/ISemSailRead.lean"
+MODULE = SR + "/LIFTRV32Sail/ISemTerms.lean"
+TABLES = SR + "/LIFTRV32Sail/Sail_Bridge/ISemSailRead.lean"
 
 HEADER = """/- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
@@ -51,26 +51,26 @@ the script writes.
 -/
 import LIFT.ISemTable
 import LIFTRV.ISem
-import LIFTRVSail.Arch_Model.Types
+import LIFTRV32Sail.Arch_Model.Types
 
-namespace LIFTRVSail.ISem
+namespace LIFTRV32Sail.ISem
 
-open LIFTRVSail.Arch_Model
+open LIFTRV32Sail.Arch_Model
 
 """
 
-FOOTER = "\nend LIFTRVSail.ISem\n"
+FOOTER = "\nend LIFTRV32Sail.ISem\n"
 
-DRIVER_HEAD = """import LIFTRVSail.Sail_Bridge.ISemSailReadCfg
+DRIVER_HEAD = """import LIFTRV32Sail.Sail_Bridge.ISemSailReadCfg
 
-namespace LIFTRVSail.Sail_Bridge
+namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 open LIFT.ISem
 
 """
 
-DISPATCH = "isem_dispatch LIFTRV.isemSig LIFTRVSail.Arch_Model.ExceptionType {semOf} {rows} : Instr where\n"
+DISPATCH = "isem_dispatch LIFTRV.isemSig LIFTRV32Sail.Arch_Model.ExceptionType {semOf} {rows} : Instr where\n"
 
 HEADER64 = """/- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
@@ -115,8 +115,8 @@ set_option maxRecDepth 4000
 DISPATCH64 = "isem_dispatch LIFTRV64Sail.ISem.isemSig64 LIFTRV64Sail.Arch_Model.ExceptionType {semOf} {rows} : Instr where\n"
 
 PROFILES = {
-    "rv32imc": dict(module=MODULE, tables=TABLES, target="LIFTRVSail.Sail_Bridge.ISemSailReadCfg", header=HEADER,
-                    footer=FOOTER, driver_head=DRIVER_HEAD, driver_end="end LIFTRVSail.Sail_Bridge\n",
+    "rv32imc": dict(module=MODULE, tables=TABLES, target="LIFTRV32Sail.Sail_Bridge.ISemSailReadCfg", header=HEADER,
+                    footer=FOOTER, driver_head=DRIVER_HEAD, driver_end="end LIFTRV32Sail.Sail_Bridge\n",
                     dispatch=DISPATCH, base_title="RV32I, M, the CSR and system instructions"),
     "rv64imac": dict(module=SR + "/LIFTRV64Sail/ISemTerms.lean", tables=SR + "/LIFTRV64Sail/Sail_Bridge/Read.lean",
                      target="LIFTRV64Sail.Sail_Bridge.ReadCfg", header=HEADER64, footer=FOOTER64,

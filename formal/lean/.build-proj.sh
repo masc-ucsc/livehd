@@ -123,7 +123,7 @@ ROOTS=(
   # LIFT, the ISA simulators (pass/ISA, one folder per ISA): each prefix's axiom gate, which imports its modules
   LIFT.Audit
   LIFTRV.Audit
-  LIFTRVSail.Audit
+  LIFTRV32Sail.Audit
   LIFTRV64Sail.Audit
   LIFTRVIla.Audit
   LIFTTxn.Audit

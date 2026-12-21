@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the parts of a step around the instruction, and the clock
 
-Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/StepBase.lean`, without the fetch) at RV64. Sail's `try_step` reads
+Route 1's RV32 bridge (`LIFTRV32Sail/Sail_Bridge/StepBase.lean`, without the fetch) at RV64. Sail's `try_step` reads
 the counters' inhibit bits (`should_inc_minstret`), checks for a pending interrupt (`dispatchInterrupt`), then
 fetches, decodes and executes; the driver ticks the clock every two steps (`tick_clock`, which ends with the CLINT's
 `clint_dispatch`). Each of these, under `Rel`, is `Arch_Model`'s action, with `Rel` kept:

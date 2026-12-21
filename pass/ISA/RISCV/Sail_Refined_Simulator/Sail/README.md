@@ -9,7 +9,7 @@ the reference of route 1's RV64 model (`../LIFTRV64Sail`, `../README_RV64.md`). 
 - no loop the kernel cannot unfold: Sail's one `while`, the top-level `loop`, is emitted as a
   total loop with fuel (`loop.while_0`; intake patch `patches/sail/0002`, `INTAKE.md`);
 - the decoder, `execute`, `try_step`, `loop` and `loop.while_0` use only the standard axioms
-  (`LIFTRVSail/SailAudit.lean`).
+  (`LIFTRV32Sail/SailAudit.lean`).
 
 It is a reference and a test oracle (about 58k instructions/s), not the simulator. Its state is
 hash maps in a monad. LIFT's own simulator is `Arch_Model`/`Fast_Engine` next to it.
@@ -32,7 +32,7 @@ file. LiveHD fetches its other external code with small patches the same way.
 ```
 bash pass/ISA/RISCV/Sail_Refined_Simulator/Sail/intake/fetch_runtime.sh   # once (network)
 cd formal/lean
-lake build LIFTRVSail.SailAudit lift_oracle    # about 160 s, under 2.1 GB per process
+lake build LIFTRV32Sail.SailAudit lift_oracle    # about 160 s, under 2.1 GB per process
 .lake/build/bin/lift_oracle selftest
 .lake/build/bin/lift_oracle <rv32 elf> [max:N] [fill:KiB] [loop:sail|loop:fuel]
 ```

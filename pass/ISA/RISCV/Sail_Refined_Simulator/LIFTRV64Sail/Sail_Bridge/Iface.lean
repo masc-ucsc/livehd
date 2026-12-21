@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64 (G5c), the bridge: Sail's RV64 state as an `ISem` state
 
-Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/ISemSail.lean`) gives Sail's state an `ISem` interface from Sail's
+Route 1's RV32 bridge (`LIFTRV32Sail/Sail_Bridge/ISemSail.lean`) gives Sail's state an `ISem` interface from Sail's
 own operations (`sailIface`). This module does the same for the RV64IMAC model (`LeanRV64IMAC`): `sailIface64`.
 - the pc, the fall-through pc: Sail's `PC` and `nextPC`; a pc update writes `nextPC`;
 - registers: the value of Sail's `rX_bits` and the state of its `wX_bits`;

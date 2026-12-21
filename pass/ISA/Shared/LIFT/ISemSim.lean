@@ -20,7 +20,7 @@ Not every operation needs to agree everywhere:
   privilege, the access check and the trap return agree everywhere (`Sim.priv`, `Sim.csrOK`, `Sim.xret`).
 
 Generator milestone G2 (`pass/ISA/Generator/README.md`): RISC-V's `Arch_Model` and Sail's state are its first
-instance (`LIFTRVSail/Sail_Bridge/ISemSail.lean`).
+instance (`LIFTRV32Sail/Sail_Bridge/ISemSail.lean`).
 -/
 import LIFT.ISem
 

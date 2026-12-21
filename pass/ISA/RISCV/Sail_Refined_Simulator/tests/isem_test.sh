@@ -3,7 +3,7 @@
 # widened in M4; read off Sail's own execute since G5a) against Arch_Model's hand-written bodies, as
 # compiled code.
 #   1. build-opt.sh builds the native isem_random (NO_DEFAULT_ROOTS=1: only its own modules, among
-#      them LIFTRVSail/ISemTerms.lean, the generated terms, and Arch_Model/Exec.lean, the cross-check's
+#      them LIFTRV32Sail/ISemTerms.lean, the generated terms, and Arch_Model/Exec.lean, the cross-check's
 #      proofs) into NATROOT (default OUT_DIR/natroot); check_fresh.sh checks it is a build of the current
 #      sources;
 #   2. `isem_random trials:500 seed:1`: each of the 62 rows of archTable on 500 random machines and
@@ -48,9 +48,9 @@ bash "$ROOT/pass/lean/tools/tests/check_fresh.sh" "$ROOT" \
   || { echo "FAIL isem_test: formal/lean/.olean-dev is not a build of the current sources"; exit 1; }
 control() { # <file> <term>
   cat > "$OUT/$1.lean" <<EOF
-import LIFTRVSail.ISemTerms
-import LIFTRVSail.ISemIface
-open LIFTRVSail.Arch_Model LIFTRVSail.ISem LIFT.ISem
+import LIFTRV32Sail.ISemTerms
+import LIFTRV32Sail.ISemIface
+open LIFTRV32Sail.Arch_Model LIFTRV32Sail.ISem LIFT.ISem
 example (rs2 rs1 rd : BitVec 5) (m : Machine) :
     execute_hand m (.RTYPE rs2 rs1 rd .SLT) = archRun $2 (.cons rs2 (.cons rs1 (.cons rd .nil))) m := by
   isem_prove archReify [$2]

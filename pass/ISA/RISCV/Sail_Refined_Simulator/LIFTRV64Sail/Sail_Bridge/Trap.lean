@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: Sail's trap entry under `Rel`, with delegation to Supervisor mode
 
-Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/Trap.lean`, its trap path) at RV64, with S and U. The RV64 `Arch_Model`'s
+Route 1's RV32 bridge (`LIFTRV32Sail/Sail_Bridge/Trap.lean`, its trap path) at RV64, with S and U. The RV64 `Arch_Model`'s
 trap functions (`Arch_Model/Trap.lean`) mirror Sail's (`SysControl.lean`, `SysExceptions.lean` of `LeanRV64IMAC`). Under
 `Rel`:
 - `exception_delegatee`: Supervisor when the cause's `medeleg` bit is set and S is enabled, never below the current

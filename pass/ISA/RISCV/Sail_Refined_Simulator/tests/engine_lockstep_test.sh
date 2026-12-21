@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# engine_lockstep_test.sh OUT_DIR: LIFT's RISC-V engines (LIFTRVSail/Engine.lean) through their one
+# engine_lockstep_test.sh OUT_DIR: LIFT's RISC-V engines (LIFTRV32Sail/Engine.lean) through their one
 # interface, with no Sail and no program file.
 #   1. build-opt.sh builds the natives lift_run, fast_lockstep and engine_lockstep (NO_DEFAULT_ROOTS=1;
 #      each links only its own import closure, so lift_run carries no test code)

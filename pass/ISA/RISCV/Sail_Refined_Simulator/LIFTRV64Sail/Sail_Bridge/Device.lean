@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: HTIF, the device that ends a program
 
-Route 1's RV32 `LIFTRVSail/Sail_Bridge/Device.lean` at RV64, for HTIF's window (a program ends with stores to
+Route 1's RV32 `LIFTRV32Sail/Sail_Bridge/Device.lean` at RV64, for HTIF's window (a program ends with stores to
 `tohost`; riscv-tests write its low and high words with two 4-byte stores). For a 4-byte access in HTIF's window
 outside the CLINT (`HtifOK`):
 - **reads** (`Rel.htif_load`, `Rel.mem_read_htif`): Sail's `mem_read` gives `Arch_Model.mmio_read`'s result (the low

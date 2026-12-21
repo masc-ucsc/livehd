@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: Sail's CSRs, MRET and SRET under `Rel`
 
-Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/Csr.lean`) at RV64, with Supervisor and User modes. The RV64
+Route 1's RV32 bridge (`LIFTRV32Sail/Sail_Bridge/Csr.lean`) at RV64, with Supervisor and User modes. The RV64
 `Arch_Model`'s CSR functions (`Arch_Model/Csr.lean`, `Arch_Model/Trap.lean`) mirror Sail's (`SysControl.lean`,
 `ZicsrInsts.lean`, `SysRegs.lean`, `SysExceptions.lean`, `Types.lean` of `LeanRV64IMAC`). This module proves each
 equal to Sail's under `Rel` (`Rel.lean`):

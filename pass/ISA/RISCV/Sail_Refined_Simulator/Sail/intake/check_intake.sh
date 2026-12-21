@@ -5,7 +5,7 @@
 # Always (no tools needed):
 #   - the profile's model has no `partial def`, `axiom`, `sorry` or `implemented_by` line;
 #   - the licence files are present;
-#   - the oracle's register map (LIFTRVSail/Sail_Oracle/Regs.lean; LIFTRV64Sail/Sail_Oracle/Regs.lean for
+#   - the oracle's register map (LIFTRV32Sail/Sail_Oracle/Regs.lean; LIFTRV64Sail/Sail_Oracle/Regs.lean for
 #     rv64imac) is what gen_regs.py makes from the model's register list.
 # With the Sail toolchain (SAIL_ROOT, SAIL_RISCV, z3; see generate.sh): the model regenerated into
 # OUT_DIR equals ../model byte for byte. Without it that part is SKIP, which STRICT=1 fails.
@@ -27,7 +27,7 @@ done
 S="$(cd "$HERE/.." && pwd)"
 M="$S/model"
 case "$PROFILE" in
-  rv32imc)  NAME=LeanRV32IMC;  REGS="$(cd "$S/.." && pwd)/LIFTRVSail/Sail_Oracle/Regs.lean"; RNS=LIFTRVSail.Sail_Oracle ;;
+  rv32imc)  NAME=LeanRV32IMC;  REGS="$(cd "$S/.." && pwd)/LIFTRV32Sail/Sail_Oracle/Regs.lean"; RNS=LIFTRV32Sail.Sail_Oracle ;;
   rv64imac) NAME=LeanRV64IMAC; REGS="$(cd "$S/.." && pwd)/LIFTRV64Sail/Sail_Oracle/Regs.lean"; RNS=LIFTRV64Sail.Sail_Oracle ;;
   *) echo "FAIL check_intake: unknown profile $PROFILE (rv32imc, rv64imac)"; exit 1 ;;
 esac

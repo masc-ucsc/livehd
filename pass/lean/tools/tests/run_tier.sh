@@ -90,7 +90,7 @@
 #          same as fast at every step; each program cut at half its steps, saved and resumed on
 #          another engine),
 #          LIFT's bridge, Arch_Model equal to the Sail model on ClassI (lift_bridge: lake builds
-#          LIFTRVSail.Sail_Bridge.Audit, every gate line with only the standard axioms), the base
+#          LIFTRV32Sail.Sail_Bridge.Audit, every gate line with only the standard axioms), the base
 #          lemmas of a commit-level certificate's bit-vector model (lift_commit_cert:
 #          commit_cert_test.sh, lake builds LIFT.CertBVAudit, every gate line with only the standard
 #          axioms), the

@@ -7,7 +7,7 @@ reduce for a symbolic index, so each lemma about `rX` or `wX` is proved index by
 script writes those 32-way definitions and lemmas from one template each:
 - `Gen/Xregs.lean`: `xregN` (index -> register), `xidx` (register -> index), their facts, `xget`,
   and the `rX`/`wX` lemmas.
-Route 1's RV32 `LIFTRVSail/Sail_Bridge/gen_bridge.py` at 64 bits (RV64IMAC, LIFT G5c).
+Route 1's RV32 `LIFTRV32Sail/Sail_Bridge/gen_bridge.py` at 64 bits (RV64IMAC, LIFT G5c).
 
 tests/rv64_bridge_test.sh checks that the committed file is what this script makes.
 """

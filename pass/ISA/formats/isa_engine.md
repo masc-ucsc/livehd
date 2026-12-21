@@ -32,16 +32,16 @@ The code:
 |---|---|
 | `pass/ISA/Shared/LIFT/Engine.lean` | the interface, ISA-independent: `Stop`, `IsaRef`, `IsaEngine`, the contract `IsaEngine.SoundWith`, `runByStep`, `IsaEngine.ofStep`, `logRun`, `select` |
 | `pass/ISA/Shared/LIFT/Engine_Core_Instance.lean` | an engine as a core engine (`IsaEngine.toEngineCore`), its contract as the core's |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines (`arch` and the six knob engines, `knobEngine`), the selector `selectEngine` |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine_Knobs.lean` | the knobs: the instruction code and the dispatch, their words and spellings |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineSound.lean` | each engine's contract, and the selector's |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Fast_Engine/Ckpt.lean`, `Fast_Arch_Proof/Ckpt.lean` | the knob engines' checkpoints (`lift-ckpt v1`, section 6) and `restore (save m) = .ok m` |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Engine.lean` | route 1's reference `archRef`, the engines (`arch` and the six knob engines, `knobEngine`), the selector `selectEngine` |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Engine_Knobs.lean` | the knobs: the instruction code and the dispatch, their words and spellings |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV32Sail/EngineSound.lean` | each engine's contract, and the selector's |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Fast_Engine/Ckpt.lean`, `Fast_Arch_Proof/Ckpt.lean` | the knob engines' checkpoints (`lift-ckpt v1`, section 6) and `restore (save m) = .ok m` |
 | `formal/lean/LeanSemanticPrimitives/Sim/Engine_Core.lean` | the core engine structure every Lean engine maps into (`Sim.Engine_Core`), its contract and what follows, stated once |
 | `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean` | the one lockstep harness over core engines (`Sim.lockstepLoop`, `Sim.lockstepCompare`) |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineLockstep.lean` | route 1's instance of the lockstep harness, over any two engines, and the output lines |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Sail_Bridge/FastSail.lean` | every engine with the contract equals Sail's model on ClassI (lake) |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV32Sail/EngineLockstep.lean` | route 1's instance of the lockstep harness, over any two engines, and the output lines |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Sail_Bridge/FastSail.lean` | every engine with the contract equals Sail's model on ClassI (lake) |
 
-Lean names below are written as they read with `open LIFT LIFTRVSail`.
+Lean names below are written as they read with `open LIFT LIFTRV32Sail`.
 
 ## 1. What an engine is
 
@@ -135,7 +135,7 @@ structure AnyEngine (Ref : Type) where
 
 def select (engines : List (AnyEngine Ref)) (name : String) : Except String (AnyEngine Ref)
 
--- LIFTRVSail/Engine_Knobs.lean
+-- LIFTRV32Sail/Engine_Knobs.lean
 inductive DispatchKnob where | step | cache | block
 structure Knobs where
   code     : Instruction_Code.CodeKnob := .hand        -- words: fast (.hand), generated
@@ -144,7 +144,7 @@ def Knobs.apply? (kn : Knobs) (word : String) : Option Knobs
 def Knobs.parse (spelling : String) : Option Knobs      -- '+'-separated words over the defaults
 def Knobs.name (kn : Knobs) : String                    -- the canonical spelling
 
--- LIFTRVSail/Engine.lean
+-- LIFTRV32Sail/Engine.lean
 def knobEngine : Knobs → Engine Fast_Engine.M
 def engines : List (AnyEngine RefState) :=              -- fast, arch, generated, fast+cache, generated+cache,
   ...                                                   -- fast+block, generated+block
@@ -324,7 +324,7 @@ What follows from the core's contract is stated once for every Lean engine, RTL 
 stops take the same step from states that view the same (`step_agree`: what the lockstep harness
 checks) and run alike from one start (`SoundWith.agree`, `trace_agree_exact`).
 
-RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
+RISC-V route 1 (`LIFTRV32Sail/EngineSound.lean`, gate in `LIFTRV32Sail/Audit.lean`):
 
 | theorem | says | assumes |
 |---|---|---|
@@ -364,8 +364,8 @@ RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
 | `selectEngine_loaded` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant, for every image | nothing |
 | `selectEngine_run_image` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Arch_Model`'s driver loop from `Arch_Model.init` on the image's memory | nothing |
 
-What the contract gives on Sail's model (`LIFTRVSail/Sail_Bridge/FastSail.lean`, lake, gate in
-`LIFTRVSail/Sail_Bridge/Audit.lean`):
+What the contract gives on Sail's model (`LIFTRV32Sail/Sail_Bridge/FastSail.lean`, lake, gate in
+`LIFTRV32Sail/Sail_Bridge/Audit.lean`):
 
 | theorem | says | assumes |
 |---|---|---|
@@ -528,7 +528,7 @@ A driver's summary line is `PASS <driver>_<mode>: …` or `FAIL <driver>_<mode>:
 `save?` and `restore?` are part of the interface; the contract's `ckpt` field says what they must
 do: a restored checkpoint has `Inv` and stands for the state that was saved.
 
-**RISC-V route 1: `lift-ckpt v1`** (milestone M6; `LIFTRVSail/Fast_Engine/Ckpt.lean`). The six knob
+**RISC-V route 1: `lift-ckpt v1`** (milestone M6; `LIFTRV32Sail/Fast_Engine/Ckpt.lean`). The six knob
 engines share `Fast_Engine`'s state `M` (their decode caches live inside one `run`), so they share one
 format: `save?` is `Fast_Engine.Ckpt.save` and `restore?` is `Fast_Engine.Ckpt.restore` on each, and a
 checkpoint written by one engine resumes on any other. `arch` has none (both `none`): its memory is a
@@ -561,7 +561,7 @@ The file, every number unsigned and little-endian:
   entry that is not 0, a privilege, flag or boolean byte out of range, and a page index at or past 2^20.
   There is no digest.
 
-**Proved** (`LIFTRVSail/Fast_Arch_Proof/Ckpt.lean`, gate in `LIFTRVSail/Audit.lean`): `restore_save`, for
+**Proved** (`LIFTRV32Sail/Fast_Arch_Proof/Ckpt.lean`, gate in `LIFTRV32Sail/Audit.lean`): `restore_save`, for
 every state with `Fast_Engine`'s invariant, `restore (save m) = .ok m`: the exact state, so a resumed run
 is the run that was saved, on every knob engine. `ckpt_fast_state` gives the contract's `ckpt` field of
 the six knob engines (`fastEngine_sound`, `generatedEngine_sound`, `cacheDispatchEngine_sound`,
@@ -586,14 +586,14 @@ literal codes (each engine's loop is specialized for its code) and the knob word
 
 For any other engine:
 
-1. Write the engine: an `IsaEngine RefState σ` value in `LIFTRVSail/Engine*.lean`. Either give it
+1. Write the engine: an `IsaEngine RefState σ` value in `LIFTRV32Sail/Engine*.lean`. Either give it
    a step and use `IsaEngine.ofStep`, or write its own loop as `fast` does.
 2. Add it to `engines`, so `selectEngine` and `lift_run engine:<name>` find it.
 3. Prove its contract, `E.SoundWith archRef Inv`, in `EngineSound.lean` or a module beside it:
    - with `ofStep`: `IsaEngine.ofStep_sound`, from a step lemma `(step s).map view = Arch_Model.driverStep …`;
    - with a loop of its own: the loop equals `runByStep` on its step (as `Fast_Engine.runN_eq_runByStep`),
      then `runByStep_view`.
-   Gate it with an `#audit_axioms` line in `LIFTRVSail/Audit.lean`. Extend `selectEngine_sound`.
+   Gate it with an `#audit_axioms` line in `LIFTRV32Sail/Audit.lean`. Extend `selectEngine_sound`.
 4. Its Sail theorem is `engine_eq_sail_on_classI E h`. Add its instance and a gate line in
    `Sail_Bridge/FastSail.lean` and `Sail_Bridge/Audit.lean`.
 5. Test it: `engine_lockstep <new> arch selftest|control|random|runs|smc`, and on riscv-tests; add it to

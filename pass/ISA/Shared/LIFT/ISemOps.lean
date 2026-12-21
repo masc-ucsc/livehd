@@ -10,7 +10,7 @@ them before it reads a term, so that each `ISem` node it emits evaluates to the 
 
 None of these lemmas is about an ISA. Each is proved once, for every width where the statement
 allows it, and has a gate line in `Audit.lean`. An ISA instance adds the few lemmas about its own
-helper functions (RISC-V: `LIFTRVSail/ISemIface.lean`).
+helper functions (RISC-V: `LIFTRV32Sail/ISemIface.lean`).
 -/
 import LIFT.ISem
 

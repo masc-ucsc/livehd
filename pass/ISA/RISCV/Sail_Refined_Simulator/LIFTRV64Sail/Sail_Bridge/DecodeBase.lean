@@ -7,7 +7,7 @@ word's fields, compares some with constants, and returns `some instruction` or `
 `ILLEGAL`. `Arch_Model`'s decoder (`Arch_Model.ext_decode`, `Arch_Model/Decode.lean`) is one `match` on the opcode,
 then on the funct fields. The decoder theorem (`Decode.lean`) splits on the opcode, then on the fields the patterns
 of that opcode compare, until every comparison of both decoders is decided; `dec64_leaf` then evaluates both
-decoders on that case. This is route 1's RV32 proof (`LIFTRVSail/Sail_Bridge/DecodeBase.lean`) at RV64.
+decoders on that case. This is route 1's RV32 proof (`LIFTRV32Sail/Sail_Bridge/DecodeBase.lean`) at RV64.
 
 **What the decoders read of the state** (`DecRegs`). Sail's decoder reads the state only through `currentlyEnabled`
 (and `virtual_memory_supported`, which calls it): `Ext_Zicfilp` on every word (the first attempt, `LPAD`), and

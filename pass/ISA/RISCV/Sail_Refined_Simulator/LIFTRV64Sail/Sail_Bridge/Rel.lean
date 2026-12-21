@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the relation between `Arch_Model`'s machine and Sail's state
 
-Route 1's RV32 bridge (`LIFTRVSail/Sail_Bridge/Rel.lean`) at RV64, with Supervisor and User modes and Sv39. `Rel a s`
+Route 1's RV32 bridge (`LIFTRV32Sail/Sail_Bridge/Rel.lean`) at RV64, with Supervisor and User modes and Sv39. `Rel a s`
 says that Sail's state `s` holds the RV64 `Arch_Model`'s machine `a`:
 - `x`: x1..x31 are in Sail's map, with `a`'s values;
 - `o`: every other register `Arch_Model` models (`expect`) is in Sail's map with `a`'s value: the pc, `nextPC`, the

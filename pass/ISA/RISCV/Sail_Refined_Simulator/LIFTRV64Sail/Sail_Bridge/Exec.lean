@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: `Arch_Model` = Sail per instruction, for every kind
 
-Route 1's RV32 `exec_isem` (`LIFTRVSail/Sail_Bridge/ISemSailTerms.lean`) at RV64, with S, U and Sv39. For each of the
+Route 1's RV32 `exec_isem` (`LIFTRV32Sail/Sail_Bridge/ISemSailTerms.lean`) at RV64, with S, U and Sv39. For each of the
 136 kinds (102 base, 34 compressed), under `Rel a s` and the instruction's side condition on `Arch_Model`'s machine
 (`ExecSide`), Sail's `execute` on the instruction returns `Arch_Model`'s result (as Sail's) in a state related to
 `Arch_Model`'s machine after it (`ExecRel`, route 1's RV32 form), in every privilege. Composed from three facts:

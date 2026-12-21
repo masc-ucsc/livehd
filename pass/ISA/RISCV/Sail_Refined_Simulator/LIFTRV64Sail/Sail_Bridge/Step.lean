@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the step
 
-Route 1's RV32 step lemma (`LIFTRVSail/Sail_Bridge/Step.lean`, `StepBase.lean`, `ClassS.lean`) at RV64, for every
+Route 1's RV32 step lemma (`LIFTRV32Sail/Sail_Bridge/Step.lean`, `StepBase.lean`, `ClassS.lean`) at RV64, for every
 result of a step at once. `Arch_Model.try_step` and Sail's `try_step n true` (with `run_hart_active`) do the same
 things in the same order:
 1. `minstret_increment` from the counters' inhibit bit (`Rel.should_inc_minstret`);

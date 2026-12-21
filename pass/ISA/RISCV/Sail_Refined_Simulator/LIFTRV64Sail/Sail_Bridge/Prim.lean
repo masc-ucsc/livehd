@@ -5,7 +5,7 @@
 The reading of Sail's `execute_*` (`pass/ISA/Shared/LIFT/ISemRead.lean`) steps through Sail's monad with equations:
 each primitive action Sail's instruction bodies call (a register read, `jump_to`, a data load, the CSR check, …)
 as its value and its state, stated through `sailIface64` (`Iface.lean`). Route 1's RV32 bridge proves these
-equations under `Rel`, its relation to `Arch_Model`'s machine (`LIFTRVSail/Sail_Bridge/ISemSailReadCfg.lean`). On RV64,
+equations under `Rel`, its relation to `Arch_Model`'s machine (`LIFTRV32Sail/Sail_Bridge/ISemSailReadCfg.lean`). On RV64,
 the reading takes Sail's own state as the reference (`sailIface64` for both the expressions and the effects),
 so the equations are about Sail alone. They are:
 - **proved for every state** (this module): Sail's register write (`wX_bits_i`), its `nextPC` write

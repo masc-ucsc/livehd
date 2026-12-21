@@ -5,7 +5,7 @@
 For every 16-bit parcel, Sail's compressed decoder (`ext_decode_compressed`, which is `encdec_compressed_backwards`,
 29 attempts in a row, each asking `currentlyEnabled Ext_Zca`) returns the image of `Arch_Model`'s
 (`Arch_Model.ext_decode_compressed`) when Zca is on, and `C_ILLEGAL` when it is off; the state is kept. The proof is
-route 1's RV32 one (`LIFTRVSail/Sail_Bridge/DecodeCmp.lean`): split on bits 1..0 and 15..13, then on the fields the
+route 1's RV32 one (`LIFTRV32Sail/Sail_Bridge/DecodeCmp.lean`): split on bits 1..0 and 15..13, then on the fields the
 patterns of that group compare (bit 12, bits 11..10 and 6..5, whether `rd`, `rs2` or an immediate is 0, whether `rd`
 is `sp`), until every comparison of both decoders is decided, and evaluate both by `cdec64_leaf`. Sail compares some
 fields that span several of these (bits 15..10, 15..12, 6..0, the whole parcel for C.EBREAK); `c15_10_iff` and the

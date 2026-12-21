@@ -36,7 +36,7 @@ with the contract, loaded from the same image, run to the same reference state.
 
 What follows from the contract is proved once, here or per ISA, not per engine. For RISC-V route
 1, every engine with the contract equals Sail's model on ClassI runs
-(`LIFTRVSail.Sail_Bridge.engine_eq_sail_on_classI`).
+(`LIFTRV32Sail.Sail_Bridge.engine_eq_sail_on_classI`).
 
 Every engine is also a core engine (`Engine_Core_Instance.lean`: `IsaEngine.toEngineCore`,
 `Sim.Engine_Core`, the structure the RTL routes' engines map into too), one step at a time; the contract

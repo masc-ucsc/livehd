@@ -5,7 +5,7 @@
 `Arch_Model` for RV64 is a plain model of the RV64IMAC configuration of Sail RISC-V with Machine, Supervisor and
 User modes and Sv39 (`Sail/model/LeanRV64IMAC`, `Sail/intake/configs/rv64imac_lift.json`), over `BitVec`, `Nat`
 and `Bool`. As route 1's RV32 `Arch_Model`
-(`LIFTRVSail/Arch_Model`), it mirrors Sail by name. Since G5a its instruction bodies are not written by hand:
+(`LIFTRV32Sail/Arch_Model`), it mirrors Sail by name. Since G5a its instruction bodies are not written by hand:
 they are `ISem` terms read off Sail's own `execute_*` (`LIFTRV64Sail/ISemTerms.lean`, generated); this module
 and the other `Arch_Model` modules are the control layer.
 

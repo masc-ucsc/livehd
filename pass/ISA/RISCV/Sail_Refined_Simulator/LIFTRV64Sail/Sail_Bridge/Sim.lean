@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the simulation between `Arch_Model`'s interface and Sail's
 
-Route 1's RV32 `sailSim` (`LIFTRVSail/Sail_Bridge/ISemSail.lean`) at RV64, with S, U and Sv39. `Rel` (`Rel.lean`) is a
+Route 1's RV32 `sailSim` (`LIFTRV32Sail/Sail_Bridge/ISemSail.lean`) at RV64, with S, U and Sv39. `Rel` (`Rel.lean`) is a
 simulation between `Arch_Model`'s `ISem` interface `archIface` (`ISemIface.lean`) and Sail's `sailIface64`
 (`Iface.lean`), operation by operation (`sailSimG64`):
 - the pc, `nextPC`, the registers, the privilege, the CSR access check: Sail's reads under `Rel` give `Arch_Model`'s;

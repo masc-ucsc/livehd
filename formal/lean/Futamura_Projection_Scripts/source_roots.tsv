@@ -8,7 +8,7 @@ LeanSemanticPrimitives	formal/lean
 HDLProof	pass/lean/tools
 LIFT	pass/ISA/Shared
 LIFTRV	pass/ISA/RISCV/Shared
-LIFTRVSail	pass/ISA/RISCV/Sail_Refined_Simulator
+LIFTRV32Sail	pass/ISA/RISCV/Sail_Refined_Simulator
 LIFTRV64Sail	pass/ISA/RISCV/Sail_Refined_Simulator
 LIFTRVIla	pass/ISA/RISCV/RTL_Derived_ILA_Simulator
 LIFTTxn	pass/ISA/Transaction_Level_Simulator

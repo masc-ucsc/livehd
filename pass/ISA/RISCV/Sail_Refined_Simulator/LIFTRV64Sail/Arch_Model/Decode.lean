@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64 (G5c), `Arch_Model`: the decoder
 
-Route 1's RV32 decoder (`LIFTRVSail/Arch_Model/Decode.lean`) at RV64: the RV64 patterns of Sail's `encdec` and
+Route 1's RV32 decoder (`LIFTRV32Sail/Arch_Model/Decode.lean`) at RV64: the RV64 patterns of Sail's `encdec` and
 `encdec_compressed` decode (6-bit shift amounts, `ADDIW`, the `*W` operations, `LD`, `LWU`, `SD`, `C.LD`, `C.SD`,
 `C.ADDIW`, `C.SUBW`, `C.ADDW`, `C.LDSP`, `C.SDSP`; `C.JAL` is RV32 only, its encoding is `C.ADDIW`), and A's: the AMOs
 (word and doubleword; `AMOCAS` needs Zacas and the byte and half-word forms Zabha, both off) and LR/SC, each when

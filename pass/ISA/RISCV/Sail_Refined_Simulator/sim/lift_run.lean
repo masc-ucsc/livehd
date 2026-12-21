@@ -4,9 +4,9 @@
 
     lift_run <elf> [engine:<spelling>] [max:N] [stats] [log:commits:<file>] [ckpt-in:<file>] [ckpt-out:<file>]
 
-Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
+Runs a RISC-V ELF on one of route 1's engines (`LIFTRV32Sail/Engine.lean`,
 `pass/ISA/formats/isa_engine.md`), chosen by `engine:<spelling>`. Since G4 the engines are composed of two
-knobs (`LIFTRVSail/Engine_Knobs.lean`), spelled as words joined by `+` and applied in order to the defaults
+knobs (`LIFTRV32Sail/Engine_Knobs.lean`), spelled as words joined by `+` and applied in order to the defaults
 (a later word overrides an earlier one of the same knob):
 - the instruction code: `fast` (the default: `Fast_Engine`'s hand-written arms, proved to step as `Arch_Model`
   by M2.3) or `generated` (milestone G3: the functions generated from the `ISem` terms, proved through the
@@ -67,10 +67,10 @@ Built by `.build-proj.sh` (its imports) and natively by
 modules).
 -/
 import HDLProof.Run.Image
-import LIFTRVSail.Engine
+import LIFTRV32Sail.Engine
 
-open LIFT LIFTRVSail
-open LIFTRVSail.Fast_Engine (hexW)
+open LIFT LIFTRV32Sail
+open LIFTRV32Sail.Fast_Engine (hexW)
 
 def usage : String :=
   s!"usage: lift_run <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>] [ckpt-in:<file>] [ckpt-out:<file>]

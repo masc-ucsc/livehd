@@ -3,8 +3,8 @@
 # `isem_random`: the `ISem` terms against `Arch_Model`'s hand-written bodies, run as compiled code on random states
 
 Since milestone G5a the 62 instruction kinds of `archTable` (RV32I and M, and since milestone M4 the CSR and
-system instructions) have terms read off Sail's own `execute` (`LIFTRVSail/ISemTerms.lean`, generated), and
-`Arch_Model.execute` runs them. `LIFTRVSail.ISem.execute_hand_eq_isem` proves that M2.1's hand-written bodies
+system instructions) have terms read off Sail's own `execute` (`LIFTRV32Sail/ISemTerms.lean`, generated), and
+`Arch_Model.execute` runs them. `LIFTRV32Sail.ISem.execute_hand_eq_isem` proves that M2.1's hand-written bodies
 (`Arch_Model.execute_hand`, the cross-check) equal those terms. This program checks the executable path: it
 runs both, compiled, on random machines and random fields, and compares the results.
 
@@ -25,9 +25,9 @@ runs both, compiled, on random machines and random fields, and compares the resu
 `isem_random [trials:N] [seed:S]` prints `PASS isem_random: ...` (exit 0) or one `DIFF` line per
 difference and `FAIL isem_random: ...` (exit 1).
 -/
-import LIFTRVSail.Arch_Model.Exec
+import LIFTRV32Sail.Arch_Model.Exec
 
-open LIFT LIFT.ISem LIFTRVSail.Arch_Model LIFTRVSail.ISem LIFTRV
+open LIFT LIFT.ISem LIFTRV32Sail.Arch_Model LIFTRV32Sail.ISem LIFTRV
 
 namespace IsemRandom
 

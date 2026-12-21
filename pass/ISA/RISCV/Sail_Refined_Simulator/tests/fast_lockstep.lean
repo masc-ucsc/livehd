@@ -7,7 +7,7 @@
     fast_lockstep control
     fast_lockstep random [count:N] [steps:N] [seed:S] [body:N]
 
-The harness is `LIFTRVSail/Fast_Engine/Lockstep.lean`; the programs are `lift_lockstep`'s
+The harness is `LIFTRV32Sail/Fast_Engine/Lockstep.lean`; the programs are `lift_lockstep`'s
 (`Sail_Oracle/Programs.lean`: the directed self-tests and the random programs from a seed), assembled in
 Lean at run time.
 
@@ -26,10 +26,10 @@ Built natively by `tests/fast_lockstep_test.sh` (build-opt.sh, `NO_DEFAULT_ROOTS
 interpreted (`lean --run`), which the SLT/SLTU mutant check uses.
 -/
 import HDLProof.Run.Image
-import LIFTRVSail.Fast_Engine.Lockstep
-import LIFTRVSail.Sail_Oracle.Programs
+import LIFTRV32Sail.Fast_Engine.Lockstep
+import LIFTRV32Sail.Sail_Oracle.Programs
 
-open LIFTRVSail.Fast_Engine LIFTRVSail.FastLockstep
+open LIFTRV32Sail.Fast_Engine LIFTRV32Sail.FastLockstep
 
 namespace FastLockstepMain
 
@@ -39,14 +39,14 @@ def report (o : Outcome) : IO Unit := do
 
 def selftest : IO UInt32 := do
   let mut bad := 0
-  for (name, prog, want) in LIFTRVSail.Programs.selftests do
+  for (name, prog, want) in LIFTRV32Sail.Programs.selftests do
     let img := HDLProof.Run.imageOfBin prog 0x80000000
-    let o ← runImage name img (some LIFTRVSail.Programs.tohostAt) 100000
+    let o ← runImage name img (some LIFTRV32Sail.Programs.tohostAt) 100000
     report o
     unless o.status == "SAME" && o.verdict == want do
       if o.status == "SAME" then IO.println s!"  (expected verdict {want})"
       bad := bad + 1
-  let n := LIFTRVSail.Programs.selftests.length
+  let n := LIFTRV32Sail.Programs.selftests.length
   if bad == 0 then
     IO.println s!"PASS fast_lockstep_selftest: {n} programs, Fast and Arch the same at every step, verdicts as expected"
     return 0
@@ -56,7 +56,7 @@ def selftest : IO UInt32 := do
 /-- Each perturbation of `Fast_Engine`'s state, after step 40 of the `traps` self-test, must be reported
 as a difference in its field (the memory byte, which no instruction touches, only at the end). -/
 def control : IO UInt32 := do
-  let img := HDLProof.Run.imageOfBin LIFTRVSail.Programs.traps 0x80000000
+  let img := HDLProof.Run.imageOfBin LIFTRV32Sail.Programs.traps 0x80000000
   let cases : List (String × String × (M → M)) := [
     ("x12", "  x12 ", fun m => { m with x := rset m.x ⟨12, by decide⟩ (rget m.x ⟨12, by decide⟩ + 1) }),
     ("x0 (stored)", "  x0 ", fun m => { m with x := m.x.set! 32 7 }),
@@ -69,7 +69,7 @@ def control : IO UInt32 := do
     ("memory", "  mem[0x80003000] ", fun m => { m with pages := wr8 m.pages 0x80003000 0x5A })]
   let mut bad := 0
   for (name, want, f) in cases do
-    let o ← runImage s!"control {name}" img (some LIFTRVSail.Programs.tohostAt) 100000 (some (40, f))
+    let o ← runImage s!"control {name}" img (some LIFTRV32Sail.Programs.tohostAt) 100000 (some (40, f))
     if o.status == "DIFF" && o.details.any (·.startsWith want) then
       IO.println s!"caught {name}: {o.line}"
     else
@@ -88,9 +88,9 @@ def random (count steps seed body : Nat) : IO UInt32 := do
   let mut fast := 0
   for k in [0:count] do
     let sd := seed + k
-    let prog := LIFTRVSail.Programs.randomProgram sd body
-    let img := HDLProof.Run.imageOfBin prog LIFTRVSail.Programs.rpBase
-    let o ← runImage s!"random seed={sd}" img (some LIFTRVSail.Programs.rpTohost) steps
+    let prog := LIFTRV32Sail.Programs.randomProgram sd body
+    let img := HDLProof.Run.imageOfBin prog LIFTRV32Sail.Programs.rpBase
+    let o ← runImage s!"random seed={sd}" img (some LIFTRV32Sail.Programs.rpTohost) steps
     report o
     match o.status with
     | "SAME" => total := total + o.steps; fast := fast + o.fast

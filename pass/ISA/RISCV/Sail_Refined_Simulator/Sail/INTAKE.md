@@ -124,21 +124,21 @@ and after (total):
     let loop_vars ← (while_0 (2 ^ 62) (i, step_no))
 ```
 The bridge proves `loop () = (loop.while_0 (2 ^ 62) (0, 0) >>= fun _ => pure ())` by `rfl`
-(`LIFTRVSail/Sail_Bridge/Loop.lean`).
+(`LIFTRV32Sail/Sail_Bridge/Loop.lean`).
 
 ## Memory semantics
 
 - lean-sail's `readByte` fails on a byte never written.
 - The oracle writes zeros into the first `fill` KiB of RAM before loading a program.
 - The proofs state the relation "every RAM byte is present"; the runtime is not patched for it. The
-  start theorem (`LIFTRVSail/Sail_Bridge/OracleStart.lean`) speaks of the oracle's start with the whole
+  start theorem (`LIFTRV32Sail/Sail_Bridge/OracleStart.lean`) speaks of the oracle's start with the whole
   RAM filled (`fill:2097152`); the default fill is 64 KiB.
 
 ## Checks done at intake (2026-12-02)
 
 - `check_intake.sh` with the Sail toolchain: the regenerated model equals `model/` byte for byte.
   The control (one appended line) fails, and so does a planted `sorry`.
-- lake builds the model, `LIFTRVSail.SailAudit` (standard axioms only) and `lift_oracle`.
+- lake builds the model, `LIFTRV32Sail.SailAudit` (standard axioms only) and `lift_oracle`.
 - `lift_oracle selftest`: the pass program and its control give PASS and FAIL(1), 9 instructions each.
 - `lift_oracle` on 63 riscv-tests (rv32ui, um, uc and mi `-p`): 62 PASS and rv32ui-p-ma_data
   FAIL, as `../tests/oracle_riscv_tests.tsv` records.
@@ -153,7 +153,7 @@ The bridge proves `loop () = (loop.while_0 (2 ^ 62) (0, 0) >>= fun _ => pure ())
   the build that has patch 0001 only it fails, in `Step.lean`.
 - The model patches (`RvfiDii`'s `backward.do.legacy`, the root rename) apply unchanged;
   `gen_regs.py`'s `Regs.lean` is unchanged.
-- lake builds the model, `LIFTRVSail.SailAudit` (now with `loop.while_0`) and `lift_oracle`.
+- lake builds the model, `LIFTRV32Sail.SailAudit` (now with `loop.while_0`) and `lift_oracle`.
 - `lift_oracle` on the 63 riscv-tests: unchanged against `../tests/oracle_riscv_tests.tsv`.
   `tests/sail_loop_test.sh`: `loop:sail` and `loop:fuel` give the step driver's verdict and
   `minstret` on all 63.
@@ -164,7 +164,7 @@ The bridge proves `loop () = (loop.while_0 (2 ^ 62) (0, 0) >>= fun _ => pure ())
 export SAIL_ROOT=<Sail at 0f70ee47, patched, built> SAIL_RISCV=<sail-riscv at e4e8d7d>
 PATH=<dir with z3>:$PATH bash intake/generate.sh <out> --install   # replaces model/LeanRV32IMC*
 bash intake/check_intake.sh <out2>                                  # must PASS byte for byte
-python3 intake/gen_regs.py model/LeanRV32IMC/Defs.lean ../LIFTRVSail/Sail_Oracle/Regs.lean   # if the registers changed
+python3 intake/gen_regs.py model/LeanRV32IMC/Defs.lean ../LIFTRV32Sail/Sail_Oracle/Regs.lean   # if the registers changed
 # the RV64IMAC model: the same with --profile rv64imac
 bash intake/generate.sh <out> --install --profile rv64imac          # replaces model/LeanRV64IMAC*
 bash intake/check_intake.sh <out2> --profile rv64imac

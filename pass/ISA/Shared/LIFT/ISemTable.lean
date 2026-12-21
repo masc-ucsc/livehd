@@ -2,7 +2,7 @@
 /-
 # LIFT: the terms and the dispatch of a generated module of `ISem` terms (milestone G5a)
 
-A module of `ISem` terms written as Lean source by a program (RISC-V: `LIFTRVSail/ISemTerms.lean`, the terms the
+A module of `ISem` terms written as Lean source by a program (RISC-V: `LIFTRV32Sail/ISemTerms.lean`, the terms the
 reading of `ISemRead.lean` reads off Sail's own `execute`, written by `pass/ISA/Generator/gen_isem_terms.py`) uses
 these commands; the model defined by the terms uses the last two:
 - `isem_term NAME : T := v`: a term, declared as the reifier declares the terms it reads (`isem_reify`:

@@ -10,9 +10,9 @@
     engine_lockstep <A> <B> ckpt [count:N] [steps:N] [seed:S] [body:N]
     engine_lockstep <A> <B> <elf> [max:N]
 
-`<A>` and `<B>` name engines (`LIFTRVSail/Engine.lean`: `arch`, or the knobs' spelling: `fast`, `generated`,
+`<A>` and `<B>` name engines (`LIFTRV32Sail/Engine.lean`: `arch`, or the knobs' spelling: `fast`, `generated`,
 `fast+cache`, `generated+cache`, `fast+block`, `generated+block`; `cache` and `block` are knob spellings). The harness
-is `LIFTRVSail/EngineLockstep.lean`; `A` is the engine under test (its memory is read at the end), `B`
+is `LIFTRV32Sail/EngineLockstep.lean`; `A` is the engine under test (its memory is read at the end), `B`
 the one whose view gives each step's pc, instruction and store bytes. The programs are
 `lift_lockstep`'s (`Sail_Oracle/Programs.lean`), assembled in Lean at run time.
 
@@ -36,9 +36,9 @@ exits 2 on a usage error, an unknown engine included.
 Built natively by `tests/engine_lockstep_test.sh` (build-opt.sh, `NO_DEFAULT_ROOTS=1`).
 -/
 import HDLProof.Run.Image
-import LIFTRVSail.EngineLockstep
+import LIFTRV32Sail.EngineLockstep
 
-open LIFT LIFTRVSail LIFTRVSail.EngineLockstep
+open LIFT LIFTRV32Sail LIFTRV32Sail.EngineLockstep
 
 namespace EngineLockstepMain
 

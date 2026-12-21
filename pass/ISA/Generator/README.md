@@ -88,13 +88,13 @@ constructors.
     compares on `toInt`/`toNat`; an alignment test `x.toNat % n == 0`; Sail's arithmetic shift
     (sign extension, then extract); the low product and the three high products taken on `Int`;
     `-1` as all ones;
-  - about `Arch_Model`'s helpers (`LIFTRVSail/ISemIface.lean`, 8 lemmas): Bare translation, `access`,
+  - about `Arch_Model`'s helpers (`LIFTRV32Sail/ISemIface.lean`, 8 lemmas): Bare translation, `access`,
     `bool_to_bits`, `shift_right_arith`, and the four quotient and remainder formulas of Sail
     RISC-V's DIV, DIVU, REM, REMU (on `Int`, with Sail's division by zero and its clamp).
 - The compressed instructions (M4: C) added no row in G1 (since G5a they have rows of their own, read off
   Sail's `execute_C_*`, `semOfC`): each one's `execute` is its base instruction's
   (`Arch_Model.expandC`, the call in its `execute_C_*`), so its term is that row's (`execute_C_eq_isem`,
-  `RISCV/Sail_Refined_Simulator/LIFTRVSail/ISemTerms_Compressed.lean`), and Sail's `execute` on it is Sail's on the
+  `RISCV/Sail_Refined_Simulator/LIFTRV32Sail/ISemTerms_Compressed.lean`), and Sail's `execute` on it is Sail's on the
   base instruction (`sail_execute_C_isem`, `Sail_Bridge/ExecCmp.lean`). Not covered (`semOf` gives `none`):
   `C_UNSUPPORTED` (decoded by nothing since M4's C slice) and LWU.
 
@@ -104,7 +104,7 @@ M2.4 proved `Arch_Model` equal to Sail's model with one lemma per instruction fa
 about 290 lines, plus the shared `Rel` and memory lemmas). G2 proves it through the `ISem` terms, in
 two parts that compose with G1. The code is `../Shared/LIFT/ISemSim.lean` and
 `../Shared/LIFT/ISemBridge.lean` (ISA-independent), and for RISC-V
-`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Sail_Bridge/ISemSail*.lean` (lake: they import the Sail model).
+`../RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Sail_Bridge/ISemSail*.lean` (lake: they import the Sail model).
 
 ### Once, for every term: the simulation (`LIFT/ISemSim.lean`)
 
@@ -232,7 +232,7 @@ Today `Fast_Engine`'s fast path is written by hand and proved per instruction cl
   theorem, once for every term (`compileRun_sound`): when the code returns an outcome and a state, the
   term run on the view gives the same. The shape is the code's: a load or store the target declines
   makes the code return `none`, and the caller runs the step another way. RISC-V's target on `Fast_Engine`'s
-  state, proved against `Arch_Model`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/IfaceSound.lean`
+  state, proved against `Arch_Model`: `../RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Generated_Engine/IfaceSound.lean`
   (`fastIface_sound`, `compileRun_arch`).
 - **The specializer** (`../Shared/LIFT/ISemGen.lean`): `isem_gen F forms P unfolding <helpers> for
   <terms>` partially evaluates `compileRunK F ρ fm sem_NAME (REnv.cons f0 …) c s k kf` (`fm`: the
@@ -245,11 +245,11 @@ Today `Fast_Engine`'s fast path is written by hand and proved per instruction cl
   `gen_NAME`, `@[inline]`, straight-line code, and `gen_NAME.eq`, proved by `rfl` in the kernel, so
   the specializer is not trusted. It refuses a term that does not compile and a result that still
   calls the compiler. RISC-V: the 46 RV32I and M kinds, about 1 s for all
-  (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/Funs.lean`); `gen_ADDI` is
+  (`../RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Generated_Engine/Funs.lean`); `gen_ADDI` is
   `k .retire { npc := s.npc, x := s.regs, pages := s.pages, w := true, rd := regIdx f2, v := rget s.regs (regIdx f1) + f0 }`
   (since fix 4 the register write is handed over as the state's pending write, below).
   The functions are irreducible to the elaborator (proofs use `gen_NAME.eq`).
-- **The engine `generated`** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Generated_Engine/{Step,Sound}.lean`,
+- **The engine `generated`** (`../RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Generated_Engine/{Step,Sound}.lean`,
   `Engine.lean`, `EngineSound.lean`): `Fast_Engine`'s guards, fetch and decoder, then the generated function of
   the decoded kind on the decoder's fields; on `retire`, `Fast_Engine`'s end of step; on anything else (a trap,
   a load or store that is not a plain RAM access) and on every word `Fast_Engine`'s decoder does not take,
@@ -306,7 +306,7 @@ Today `Fast_Engine`'s fast path is written by hand and proved per instruction cl
 ## G4 (the knob engine done; more passes open): proved passes as knobs, every combination by instantiation
 
 The plan's G4 is "proved optimization passes on ISem and on blocks"; with M5 it became one engine
-composed of knobs (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine_Knobs.lean`, `pass/ISA/formats/isa_engine.md`
+composed of knobs (`RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Engine_Knobs.lean`, `pass/ISA/formats/isa_engine.md`
 §2), each knob a pass proved once:
 
 - **The instruction code** (`fast`: `Fast_Engine`'s hand-written arms; `generated`: G3's functions from the
@@ -366,7 +366,7 @@ generated; the terms are.
   The reading is not trusted. Its output is a term, written to a generated module as Lean source (`termSrc`),
   checked against that module in the bridge's build, and proved equal to the second model's step by G2's bridge
   proof (`isem_bridge`, kernel-checked).
-- **RISC-V's configuration** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Sail_Bridge/ISemSailReadCfg.lean`,
+- **RISC-V's configuration** (`../RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Sail_Bridge/ISemSailReadCfg.lean`,
   `sailRead`): G2's system configuration with the reading's side condition `ReadSide` (an even jump target; a
   load or store in RAM, at a device register, misaligned or faulting; a compressed instruction's is its base
   instruction's), the equations of Sail's data load and store on those accesses (`Rel.vmem_read_acc`,
@@ -381,7 +381,7 @@ generated; the terms are.
   MRET and the six CSR kinds are proved by `ISemSailSys.lean`'s theorems, as G2's did: MRET's is given Sail's
   trap return under `Rel` (an existential the generic proof does not open), the CSR ones case on the access check
   and the source register by hand. By the dispatches: `sail_semOf_read` and `sail_semOfC_read`.
-- **The generated module** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/ISemTerms.lean`): written by
+- **The generated module** (`../RISCV/Sail_Refined_Simulator/LIFTRV32Sail/ISemTerms.lean`): written by
   `gen_isem_terms.py` (this folder) from the same tables (`lake env lean` on a driver with `isem.read.emit`):
   `sem_<NAME>` (62), `sem_C_<NAME>` (28), the dispatches `semOf` and `semOfC` (`isem_dispatch`) with their rows
   and per-row `disp` theorems. It imports no Sail: route 1's simulators build without the Sail model.

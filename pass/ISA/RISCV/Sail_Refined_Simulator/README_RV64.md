@@ -116,7 +116,7 @@ lists every PTE read, and the riscv-tests comparison checks them against Sail's 
   (`Sail/intake`, one script with a profile) and its tests folder (`tests/rv64_*`).
 - It has its own prefix, `LIFTRV64Sail` (`source_roots.tsv`, a lake library, `LIFTRV64Sail.Audit` a root of
   `.build-proj.sh`), because its Sail model is another Lean library (`LeanRV64IMAC`: 64-bit `xlenbits`, its own
-  `Register` and `instruction` types), and because the RV32 modules (`LIFTRVSail`) keep their statements unchanged
+  `Register` and `instruction` types), and because the RV32 modules (`LIFTRV32Sail`) keep their statements unchanged
   while other work edits them. Stages 2 to 4 add modules and Sail modules to this prefix and this profile.
 - Shared code it reuses: `ISem` (unchanged) and its reading (`pass/ISA/Shared/LIFT/ISemRead.lean`, generalized in
   stage 2: an access or CSR read of a state that is a chain of writes on the current one; RV32's readings are

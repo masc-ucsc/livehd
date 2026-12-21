@@ -20,7 +20,7 @@ name = "HDLProof"
 srcDir = "../../pass/lean/tools"
 
 # LIFT, the ISA simulators (pass/ISA/README.md): the ISA-independent modules (`LIFT`), and per ISA
-# its shared modules and one library per route (RISC-V: `LIFTRV`, `LIFTRVSail`, `LIFTRVIla`), and the
+# its shared modules and one library per route (RISC-V: `LIFTRV`, `LIFTRV32Sail`, `LIFTRVIla`), and the
 # designs other than CPUs (`LIFTTxn`). Their Mathlib-free modules are built by `.build-proj.sh`; lake
 # builds them by name, for the Mathlib-side proofs that import them. No root files; not in `defaultTargets`. The prefixes and
 # their source roots are also listed in Futamura_Projection_Scripts/source_roots.tsv.
@@ -33,7 +33,7 @@ name = "LIFTRV"
 srcDir = "../../pass/ISA/RISCV/Shared"
 
 [[lean_lib]]
-name = "LIFTRVSail"
+name = "LIFTRV32Sail"
 srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
 
 # LIFT G5c: RV64IMAC in Machine mode, route 1's second ISA configuration (prefix `LIFTRV64Sail`, the same route
@@ -54,7 +54,7 @@ srcDir = "../../pass/ISA/Transaction_Level_Simulator"
 # (pass/ISA/RISCV/Sail_Refined_Simulator/Sail/README.md). `LeanRV32IMC` is the generated model,
 # vendored; `Sail` is lean-sail, the runtime it imports, which `Sail/intake/fetch_runtime.sh`
 # fetches into Sail/runtime (not vendored: run it once first). Built by name, never by default:
-# `lake build LIFTRVSail.SailAudit lift_oracle` (about 160 s and 2 GB per process for the model).
+# `lake build LIFTRV32Sail.SailAudit lift_oracle` (about 160 s and 2 GB per process for the model).
 [[lean_lib]]
 name = "Sail"
 srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator/Sail/runtime"
@@ -90,20 +90,20 @@ srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
 root = "LIFTRV64Sail.Sail_Oracle.Decode"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
-# The Sail model as a test oracle (LIFTRVSail/Sail_Oracle/Main.lean): `lift_oracle <elf>` or
+# The Sail model as a test oracle (LIFTRV32Sail/Sail_Oracle/Main.lean): `lift_oracle <elf>` or
 # `lift_oracle selftest`.
 [[lean_exe]]
 name = "lift_oracle"
 srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
-root = "LIFTRVSail.Sail_Oracle.Main"
+root = "LIFTRV32Sail.Sail_Oracle.Main"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
-# LIFT route 1's `Arch_Model` against the Sail model, step by step (LIFTRVSail/Sail_Oracle/Lockstep.lean):
+# LIFT route 1's `Arch_Model` against the Sail model, step by step (LIFTRV32Sail/Sail_Oracle/Lockstep.lean):
 # `lift_lockstep <elf>`, `lift_lockstep selftest`, `lift_lockstep random`, `lift_lockstep decode`.
 [[lean_exe]]
 name = "lift_lockstep"
 srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
-root = "LIFTRVSail.Sail_Oracle.Lockstep"
+root = "LIFTRV32Sail.Sail_Oracle.Lockstep"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
 # Generated per-design simulator launchers (pass/lean/Lgraph_IR_Semantics_Simulator/scripts/make_sim_launcher.py).

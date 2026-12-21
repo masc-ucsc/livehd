@@ -3,7 +3,7 @@
 # LIFT route 1 on RV64 (G5c), the bridge: what the reading of Sail's RV64 `execute` needs
 
 The reading of a monadic second model (`pass/ISA/Shared/LIFT/ISemRead.lean`, G5a) reads Sail's own `execute_*`
-into `ISem` terms. Route 1's RV32 configuration (`LIFTRVSail/Sail_Bridge/ISemSailReadCfg.lean`) reads with
+into `ISem` terms. Route 1's RV32 configuration (`LIFTRV32Sail/Sail_Bridge/ISemSailReadCfg.lean`) reads with
 `Arch_Model`'s machine as the reference (its expressions read `Arch_Model`, under `Rel`). This RV64 configuration
 (`sailRead64`) reads with Sail's own state as the reference: the expressions read Sail's state through
 `sailIface64` (`Iface.lean`), the effects are `sailIface64`'s writes, and the run is `sailRun64`. The terms are

@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the start, `Arch_Model.init` and Sail's start sequence
 
-Route 1's RV32 `LIFTRVSail/Sail_Bridge/Reset.lean` at RV64, with Supervisor and User modes and Sv39.
+Route 1's RV32 `LIFTRV32Sail/Sail_Bridge/Reset.lean` at RV64, with Supervisor and User modes and Sv39.
 `startSeq_rel`: Sail's start sequence (`Sail_Oracle.startSeq`, the C emulator's `init_sail`: `sail_model_init`,
 `set_pc_reset_address`, `enable_htif`, `init_model`, `init_boot_requirements`), run on a Sail state whose registers
 are at their reset values (`RegsAtReset`) and whose RAM holds a memory `mem` at every byte, succeeds. It ends in a

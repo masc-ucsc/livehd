@@ -5,7 +5,7 @@
 `Read.lean` reads Sail's `execute` on CSRRW, CSRRS, CSRRC, their immediate forms and MRET into `ISem` terms and checks
 the generated module against the reading. This module proves Sail's `execute` on each equal to its term run on Sail's
 state (`sail_read64.<NAME>`, the statements of the tables), as route 1's RV32 bridge does by hand
-(`LIFTRVSail/Sail_Bridge/ISemSailSys.lean`). The bridge's proof (`isem_read_bridge sailReadProof64`) is given the
+(`LIFTRV32Sail/Sail_Bridge/ISemSailSys.lean`). The bridge's proof (`isem_read_bridge sailReadProof64`) is given the
 equations it rewrites with:
 - **where Sail's access check passes**: Sail's CSR read (`SailPrim.rdCsr`: the value `sailIface64` reads, the state
   unchanged), its legalized write (`SailPrim.wrCsr`, as `write_CSR_eq`: `Ok` of the value Sail reads back, in the
