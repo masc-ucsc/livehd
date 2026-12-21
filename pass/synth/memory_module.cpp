@@ -87,7 +87,12 @@ fs::path memory_rtl_dir() {
       }
     }
   }
-  auto exe = fs::path(file_utils::get_exe_path());
+  // A staged driver may have a different basename and its own adjacent runfiles.
+  const auto executable = file_utils::get_exe_file();
+  for (auto workspace : {"livehd+", "livehd", "_main"}) {
+    roots.emplace_back(fs::path(executable + ".runfiles") / workspace);
+  }
+  auto exe = fs::path(executable).parent_path();
   for (int i = 0; i < 6 && !exe.empty(); ++i, exe = exe.parent_path()) {
     roots.push_back(exe);
     for (auto workspace : {"livehd+", "livehd", "_main"}) {

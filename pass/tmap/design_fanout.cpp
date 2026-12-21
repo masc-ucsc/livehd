@@ -1726,7 +1726,20 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
         const float ff = pin_ff(sink);
         total_ff += ff;
-        const auto pin = node.get_sink_pin(netlist.pin_type(sink).name);
+        const auto &name = netlist.pin_type(sink).name;
+        // Timing expands a macro bus into individual loads. The graph has
+        // only the vector port, so there is no scalar sink to detach here.
+        // Isolate a shared crossing at its scalar driver, leaving the other
+        // bus bits untouched. Over-limit buses still go through settle.
+        if (const auto macro_io = node.get_subnode_io(); netlist.types().type(netlist.type_of(cell)).memory && macro_io && !macro_io->has_input(name)) {
+          ++ports;
+          if (boundary && !edge.broadcast && !bus && !wide && !branch && !primary && edge.remote > 1
+              && (bound.cell_context[cell] != ctx || bound.cell_color[cell] != edge.source.color)) {
+            shields.try_emplace(driver_key, Shield{root, plan_cell, net_slack});
+          }
+          continue;
+        }
+        const auto pin = node.get_sink_pin(name);
         const auto from = pin.get_driver_pin();
         if (realize_data && primary && options.shield_window > 0 && !options.area_priority) {
           const auto gate = gate_of[netlist.type_of(cell)];

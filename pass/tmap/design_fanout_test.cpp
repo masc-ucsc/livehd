@@ -1095,6 +1095,60 @@ TEST(DesignFanout, PrimaryInputSharesOneBudgetAcrossOccurrences) {
   }
 }
 
+TEST(DesignFanout, SharedMacroBusBitCrossesOneBoundaryBelowCap) {
+  Design d;
+  d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), R"(
+    type(bus2) { base_type : array; data_type : bit; bit_width : 2; bit_from : 1; bit_to : 0; downto : true; }
+    cell(Bank) { area : 20; memory() { type : ram; address_width : 2; word_width : 1; }
+      pin(CLK) { direction : input; clock : true; }
+      bus(A) { bus_type : bus2; direction : input; capacitance : 1;
+        timing() { related_pin : CLK; timing_type : setup_rising;
+          rise_constraint(scalar) { values("50"); } fall_constraint(scalar) { values("50"); } } }
+      pin(Q) { direction : output; }
+    }
+  )");
+  auto bank = d.library.create_io("Bank");
+  bank->add_input("CLK", 1);
+  bank->add_input("A", 2);
+  bank->set_bits("A", 2);
+  bank->add_output("Q", 3);
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_input("b", 2);
+  top->add_input("clk", 3);
+  auto graph = top->create_graph();
+  auto driver = d.cell(*graph, "INVx1", "inv");
+  driver.attr(attrs::color).set(1);
+  graph->get_input_pin("a").connect_sink(driver.create_sink_pin("A"));
+  auto cat = gu::create_typed_node(*graph, Ntype_op::Concat);
+  graph->get_input_pin("b").connect_sink(gu::setup_sink_pid(cat, 0));
+  gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, 1));
+  driver.create_driver_pin("Y").connect_sink(gu::setup_sink_pid(cat, 2));
+  gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(cat, 3));
+  auto bus = cat.create_driver_pin(0);
+  gu::set_ubits(bus, 2);
+  for (int i = 0; i < 3; ++i) {
+    auto mem = gu::create_typed_node(*graph, Ntype_op::Sub);
+    mem.set_subnode(bank);
+    mem.attr(attrs::color).set(2);
+    mem.attr(hhds::attrs::name).set(std::format("bank{}", i));
+    graph->get_input_pin("clk").connect_sink(mem.create_sink_pin("CLK"));
+    bus.connect_sink(mem.create_sink_pin("A"));
+  }
+  const tmap::Design_fanout_options policy{.timing = false, .color_edges = true};
+  const auto before = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
+  EXPECT_EQ(before.over, 0u);
+  ASSERT_NE(before.error.find("multiple loads"), std::string::npos) << before.error;
+  const auto built = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy);
+  EXPECT_EQ(built.buffers, 1u);
+  const auto after = tmap::check_design_fanout(*graph, d.inputs, d.cells, 4, policy);
+  EXPECT_TRUE(after.error.empty()) << after.error;
+  EXPECT_EQ(after.unresolved, 0u);
+  EXPECT_EQ(cat.get_sink_pin(0).get_driver_pin(), graph->get_input_pin("b"));
+  EXPECT_NE(cat.get_sink_pin(2).get_driver_pin(), driver.get_driver_pin("Y"));
+  EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, policy).buffers, 0u);
+}
+
 TEST(DesignFanout, RepeatedFlopBitCountsAllPhysicalReadersByColor) {
   // Four groups of 25 readers give one scalar flop 100 loads at cap 12. The eight-bit case
   // repeats Q through a bus to four consumers and checks a 3+1 color split.

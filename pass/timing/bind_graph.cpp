@@ -264,7 +264,11 @@ public:
       out_.unsupported.push_back(std::format("{} sink pins have more than one driver: not timed", out_.multiple_driver_sinks));
     }
     if (out_.unresolved_sinks != 0) {
-      out_.unsupported.push_back(std::format("{} sink pins are driven through wiring that could not be resolved: not timed", out_.unresolved_sinks));
+      auto message = std::format("{} sink pins are driven through wiring that could not be resolved: not timed", out_.unresolved_sinks);
+      if (!unknown_sink_.empty()) {
+        message += " (including " + unknown_sink_ + ")";
+      }
+      out_.unsupported.push_back(std::move(message));
     }
   }
 
@@ -511,7 +515,13 @@ private:
         }
         break;
       case Terminal::Kind::undriven: ++out_.undriven_sinks; break;
-      case Terminal::Kind::unknown : ++out_.unresolved_sinks; break;
+      case Terminal::Kind::unknown:
+        // Give the user a pin to trace without building a name for every unresolved bit.
+        if (unknown_sink_.empty()) {
+          unknown_sink_ = label();
+        }
+        ++out_.unresolved_sinks;
+        break;
     }
   }
 
@@ -739,6 +749,7 @@ private:
   hhds::Graph& top_;
   const Cell_types& types_;
   Bound_graph& out_;
+  std::string unknown_sink_;
   const bool hier_;
   absl::flat_hash_map<uint32_t, bool>* constants_;
   Fanout_binding* fanout_;

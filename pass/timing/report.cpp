@@ -248,6 +248,10 @@ void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engin
     w.Double(point.arrival_ps / unit_div);
     w.Key("delay");
     w.Double((point.arrival_ps - previous) / unit_div);
+    if (netlist.is_driver(point.pin)) {
+      w.Key("fanout");
+      w.Uint64(netlist.sinks_of(netlist.net_of(point.pin)).size());
+    }
     w.Key("dir");
     w.String(point.transition == 0 ? "rise" : "fall");
     if (const auto cell = netlist.cell_of(point.pin); !bound.cell_node[cell].is_invalid()) {
@@ -522,6 +526,9 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
       unbound_capture = engine.endpoint_clock(pin) != constraints.clocks.front().name;
     }
   }
+  // An unmapped driver cuts the graph. Preserve the measured path, but its slack
+  // cannot establish the frequency of the whole design.
+  const bool incomplete = !bound.unsupported.empty() || bound.memory_nodes || bound.undriven_sinks;
   const double minimum_period = period ? double(*period) - worst_slack : 0;
   w.StartObject();
   w.Key("engine");
@@ -534,13 +541,14 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
   }
   w.EndObject();
   w.Key("frequency_mhz");
-  if (period && worst_endpoint != no_index && !unbound_capture && minimum_period > 0) {
+  if (!incomplete && period && worst_endpoint != no_index && !unbound_capture && minimum_period > 0) {
     w.Double(1e6 / minimum_period);
   } else {
     w.Null();
   }
   w.Key("frequency_status");
   w.String(worst_endpoint == no_index      ? "no_constrained_endpoints"
+           : incomplete                    ? "incomplete_mapping"
            : constraints.clocks.size() > 1 ? "multiple_clocks"
            : !period                       ? "unverified_period_dependence"
            : unbound_capture               ? "unbound_capture_clock"

@@ -3,6 +3,8 @@
 
 #include <span>
 
+#include "rapidjson/fwd.h"
+
 namespace hhds {
 class Graph;
 }
@@ -13,4 +15,6 @@ struct Result;
 
 // An empty graph set records any diagnostics without marking graph checks complete.
 void write_synth_lint(const Options& opts, Result& result, std::span<const hhds::Graph* const> roots = {});
+// Regenerate timing advice from this invocation's STA or its cached report.
+void write_synth_hints(const Options& opts, Result& result, const rapidjson::Value* sta);
 }  // namespace lhd

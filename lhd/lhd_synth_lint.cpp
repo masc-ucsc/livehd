@@ -20,6 +20,7 @@
 #include "liberty_dff.hpp"
 #include "node_util.hpp"
 #include "option_text.hpp"
+#include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "str_tools.hpp"
@@ -133,6 +134,9 @@ int64_t memory_dimension(const Node& node, std::string_view name) {
 
 struct Memory_ports {
   size_t ports = 0;        // read and write ports, without the reset writes
+  size_t writes = 0;
+  size_t fixed_reads = 0;
+  size_t fixed_writes = 0;
   size_t reset_ports = 0;  // per-entry reset writes
   bool reset = false;      // the contents have a reset value
 };
@@ -188,6 +192,15 @@ Memory_ports memory_ports(const Node& node, Is_control&& is_control) {
       result.reset = true;
     } else {
       ++result.ports;
+      result.writes += write;
+      const auto address = sink.get_driver_pin();
+      if (is_const(address) && !gu::const_of(address).has_unknowns()) {
+        if (write) {
+          ++result.fixed_writes;
+        } else {
+          ++result.fixed_reads;
+        }
+      }
     }
   }
   return result;
@@ -195,7 +208,7 @@ Memory_ports memory_ports(const Node& node, Is_control&& is_control) {
 
 template <typename Is_control>
 void check_memory(Writer& json, const Settings& settings, const Node& node, std::string_view module, Is_control&& is_control) {
-  const auto [ports, reset_ports, reset] = memory_ports(node, is_control);
+  const auto [ports, writes, fixed_reads, fixed_writes, reset_ports, reset] = memory_ports(node, is_control);
   const auto width = memory_dimension(node, "bits"), entries = memory_dimension(node, "size");
   const auto uwidth = static_cast<uint64_t>(std::max<int64_t>(width, 0)), uentries = static_cast<uint64_t>(std::max<int64_t>(entries, 0));
   // A small array is cheap as flops whatever its port count; an unknown size is still checked.
@@ -214,9 +227,25 @@ void check_memory(Writer& json, const Settings& settings, const Node& node, std:
   const auto name = gu::has_name(node) ? std::string(gu::node_name_of(node)) : gu::default_instance_name(node);
   if (multiported) {
     const bool heavy = ports > settings.multiport_heavy_ports;
+    const auto reads = ports - writes;
+    // A generated register bank can have thousands of constant-index uses. These
+    // are graph accesses, not a requirement for as many independent SRAM ports.
+    const auto suggestion = fixed_reads + fixed_writes == ports
+                                ? "All addresses are fixed. Check repeated reads of the same entry and parallel register updates before inferring a memory"
+                            : writes > 1 ? "Check whether writes are mutually exclusive before sharing a port. Preserve write priority on address collisions"
+                            : reads > 1  ? "Check for shared read addresses before replicating the array or banking independent reads"
+                                         : "Check whether the target memory supports concurrent reads and writes and the required read-during-write behavior";
     begin_issue(json, heavy ? "heavily-multiported-memory" : "multiported-memory",
-                std::format("{} memory '{}' has {} ports", heavy ? "Heavily multiported" : "Multiported", name, ports),
-                "Check whether accesses can share a port or be split across banks", span, module);
+                std::format("{} memory '{}' has {} ports ({} read, {} write)", heavy ? "Heavily multiported" : "Multiported", name, ports, reads, writes),
+                suggestion, span, module);
+    json.Key("read_ports");
+    json.Uint64(reads);
+    json.Key("write_ports");
+    json.Uint64(writes);
+    json.Key("fixed_address_reads");
+    json.Uint64(fixed_reads);
+    json.Key("fixed_address_writes");
+    json.Uint64(fixed_writes);
     field(json, "node", name);
     json.Key("ports");
     json.Uint64(ports);
@@ -554,6 +583,84 @@ void check_graphs(Writer& json, const Options& opts, const Settings& settings, s
     }
   }
 }
+
+void publish(const Options& opts, Result& result, const std::string& path, std::string_view bytes) {
+  std::error_code error;
+  std::filesystem::create_directories(opts.workdir, error);
+  if (!error) {
+    error = livehd::file_utils::write_file_atomic(path, bytes);
+  }
+  if (error) {
+    livehd::diag::warn(opts.command == "compile" ? "lhd.compile" : "lhd.synth", "lint-write", "io")
+        .msg("could not write '{}': {}", path, error.message())
+        .emit();
+  } else if (std::ranges::find(result.outputs, path) == result.outputs.end()) {
+    result.outputs.push_back(path);
+  }
+}
+
+void timing_hint(Writer& json, const rapidjson::Value& design) {
+  const auto module = design.HasMember("module") && design["module"].IsString() ? design["module"].GetString() : "";
+  const auto incomplete = [&](const char* key) { return design.HasMember(key) && design[key].IsBool() && !design[key].GetBool(); };
+  const bool native = design.HasMember("native_state_nodes") && design["native_state_nodes"].IsUint64() && design["native_state_nodes"].GetUint64() != 0;
+  const bool partial = design.HasMember("setup_summary") && design["setup_summary"].IsObject() && design["setup_summary"].HasMember("frequency_status")
+                       && design["setup_summary"]["frequency_status"] == "incomplete_mapping";
+  if (native || partial || incomplete("constraints_complete") || incomplete("timing_cells_complete")) {
+    begin_issue(json, "incomplete-timing", "Timing coverage is incomplete. The measured path may omit critical logic",
+                incomplete("constraints_complete") ? "Review unsupported constraints and clock bindings before comparing frequencies"
+                : native ? "Check for unmapped state and power-on values. Preserve initialization with compatible cells or a verified power-on reset"
+                         : "Check missing cell arcs and undriven pins before comparing frequencies",
+                {}, module);
+    for (const auto key : {"native_state_nodes", "opaque_logic_nodes", "unsupported"}) {
+      if (design.HasMember(key)) {
+        json.Key(key);
+        design[key].Accept(json);
+      }
+    }
+    json.EndObject();
+    return;
+  }
+  if (!design.HasMember("setup_summary") || !design["setup_summary"].IsObject()) {
+    return;
+  }
+  const auto& summary = design["setup_summary"];
+  if (!summary.HasMember("worst_setup") || !summary["worst_setup"].IsObject()) {
+    return;
+  }
+  const auto& worst = summary["worst_setup"];
+  if (!worst.HasMember("slack_ps") || !worst["slack_ps"].IsNumber() || worst["slack_ps"].GetDouble() >= 0 || !worst.HasMember("endpoint")
+      || !worst["endpoint"].IsString()) {
+    return;
+  }
+  const auto slack = worst["slack_ps"].GetDouble();
+  const auto endpoint = worst["endpoint"].GetString();
+  begin_issue(json, "setup-violation", std::format("Setup at '{}' misses by {:.2f} ps", endpoint, -slack),
+              "Inspect the largest delay increments on the path in synth/timing.json. Compare load and logic depth before changing the driver", {}, module);
+  field(json, "endpoint", endpoint);
+  json.Key("slack_ps");
+  json.Double(slack);
+  if (worst.HasMember("path") && worst["path"].IsArray() && !worst["path"].Empty()) {
+    const auto& first = worst["path"][0];
+    if (first.IsObject() && first.HasMember("pin") && first["pin"].IsString()) {
+      field(json, "startpoint", first["pin"].GetString());
+    }
+    // The mapped path counts actual sinks, unlike graph lint's word-level edges.
+    const rapidjson::Value* peak = nullptr;
+    for (const auto& point : worst["path"].GetArray()) {
+      if (point.IsObject() && point.HasMember("pin") && point["pin"].IsString() && point.HasMember("fanout") && point["fanout"].IsUint64()
+          && (!peak || point["fanout"].GetUint64() > (*peak)["fanout"].GetUint64())) {
+        peak = &point;
+      }
+    }
+    if (peak) {
+      field(json, "peak_fanout_pin", (*peak)["pin"].GetString());
+      json.Key("peak_fanout");
+      json.Uint64((*peak)["fanout"].GetUint64());
+    }
+  }
+  json.EndObject();
+}
+
 }  // namespace
 
 void write_synth_lint(const Options& opts, Result& result, std::span<const hhds::Graph* const> roots) {
@@ -591,17 +698,49 @@ void write_synth_lint(const Options& opts, Result& result, std::span<const hhds:
   }
   json.EndArray();
   json.EndObject();
-  std::error_code error;
-  std::filesystem::create_directories(opts.workdir, error);
-  if (!error) {
-    error = livehd::file_utils::write_file_atomic(path, std::string_view(buffer.GetString(), buffer.GetSize()));
+  const std::string_view bytes(buffer.GetString(), buffer.GetSize());
+  publish(opts, result, path, bytes);
+  // Replace any timing findings from an earlier run even if mapping fails or stops here.
+  publish(opts, result, (std::filesystem::path(opts.workdir) / "hints.json").string(), bytes);
+}
+
+void write_synth_hints(const Options& opts, Result& result, const rapidjson::Value* sta) {
+  const auto dir = std::filesystem::path(opts.workdir);
+  const auto lint_path = (dir / "lint.json").string();
+  if (std::ranges::find(result.outputs, lint_path) == result.outputs.end()) {
+    return;
   }
-  if (error) {
-    livehd::diag::warn(opts.command == "compile" ? "lhd.compile" : "lhd.synth", "lint-write", "io")
-        .msg("could not write '{}': {}", path, error.message())
-        .emit();
-  } else if (std::ranges::find(result.outputs, path) == result.outputs.end()) {
-    result.outputs.push_back(path);
+  const auto bytes = livehd::file_utils::read_file(lint_path);
+  rapidjson::Document lint;
+  if (!bytes || lint.Parse(bytes->c_str()).HasParseError() || !lint.IsObject() || !lint.HasMember("issues") || !lint["issues"].IsArray()
+      || !lint.HasMember("graph_checks_complete") || !lint["graph_checks_complete"].IsBool()) {
+    return;
   }
+  rapidjson::StringBuffer buffer;
+  Writer json(buffer);
+  // The lint report with timing issues ahead of its own: every other field is kept as it is.
+  json.StartObject();
+  for (const auto& member : lint.GetObject()) {
+    json.Key(member.name.GetString(), member.name.GetStringLength());
+    if (member.name != "issues") {
+      member.value.Accept(json);
+      continue;
+    }
+    json.StartArray();
+    // Timing coverage and the worst endpoint take precedence over potentially thousands of graph findings.
+    if (sta && sta->IsObject() && sta->HasMember("designs") && (*sta)["designs"].IsArray()) {
+      for (const auto& design : (*sta)["designs"].GetArray()) {
+        if (design.IsObject()) {
+          timing_hint(json, design);
+        }
+      }
+    }
+    for (const auto& issue : member.value.GetArray()) {
+      issue.Accept(json);
+    }
+    json.EndArray();
+  }
+  json.EndObject();
+  publish(opts, result, (dir / "hints.json").string(), {buffer.GetString(), buffer.GetSize()});
 }
 }  // namespace lhd

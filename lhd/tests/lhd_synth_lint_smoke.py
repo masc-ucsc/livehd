@@ -25,6 +25,7 @@ def lint(root, name, rtl, expected_exit=0, *, command="compile", sets=(), tag=""
     )
     assert result.returncode == expected_exit, (result.returncode, result.stdout, result.stderr)
     report = json.loads((work / "lint.json").read_text())
+    assert json.loads((work / "hints.json").read_text()) == report
     assert report["schema_version"] == 1, report
     assert report["graph_checks_complete"] == (expected_exit == 0), report
     for issue in report["issues"]:
@@ -184,6 +185,23 @@ endmodule
     assert sorted((i["code"], i["ports"]) for i in memories if "ports" in i) == [
         ("heavily-multiported-memory", 4), *[("multiported-memory", 2)] * 3,
     ], memories
+    assert sorted((i["read_ports"], i["write_ports"]) for i in memories if "ports" in i) == [
+        (1, 1), (1, 1), (1, 1), (3, 1),
+    ], memories
+    assert not any(i["fixed_address_reads"] or i["fixed_address_writes"] for i in memories if "ports" in i), memories
+    fixed = lint(root, "fixed", """module fixed(input logic clk, input logic [15:0] d,
+  output logic [15:0] q);
+  logic [15:0] mem [128];
+  always_ff @(posedge clk) begin
+    mem[0] <= d;
+    mem[1] <= mem[0];
+  end
+  assign q = mem[1];
+endmodule
+""")
+    bank = next(i for i in fixed if "ports" in i)
+    assert (bank["fixed_address_reads"], bank["fixed_address_writes"]) == (2, 2), bank
+    assert "All addresses are fixed" in bank["suggestion"], bank
     # The thresholds are synth.lint.<check>.<knob> options.
     memories_rtl = (root / "memories.sv").read_text()
     tuned = lint(root, "memories", memories_rtl, command="synth", tag="-tuned", sets=[

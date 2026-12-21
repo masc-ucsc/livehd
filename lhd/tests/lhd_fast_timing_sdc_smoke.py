@@ -197,4 +197,44 @@ setup = design['setup_summary']
 assert report['time_unit'] == 'ns' and setup['clock_periods_ps'] == {'core': 10000}, report
 assert setup['frequency_status'] == 'available', setup
 assert abs(1000 / setup['frequency_mhz'] - (10 - design['wns'])) < 1e-6, setup
+# A tight budget produces a measured violation. Restore hints on replay even
+# if a user has removed them, then reuse the workdir with a clean budget.
+def synth_unplaced():
+    subprocess.run(proc.args, check=True, capture_output=True, text=True)
+    return json.loads((unplaced / 'hints.json').read_text())['issues']
+
+
+hints = unplaced / 'hints.json'
+single_clock.write_text('create_clock -name core -period 0.001 [get_ports clk]\n')
+issues = synth_unplaced()
+violation = issues[0]
+assert violation['code'] == 'setup-violation' and violation['slack_ps'] < 0, issues
+assert violation['endpoint'] and violation['startpoint'], issues
+path = json.loads((unplaced / 'synth' / 'timing.json').read_text())['designs'][0]['setup_summary']['worst_setup']['path']
+peak = max((p for p in path if 'fanout' in p), key=lambda p: p['fanout'])
+assert violation['peak_fanout_pin'] == peak['pin'] and violation['peak_fanout'] == peak['fanout'] > 0
+hints.unlink()
+subprocess.run([Path('lhd/lhd').resolve(), 'synth', '--stats'], cwd=unplaced / 'synth', check=True, capture_output=True)
+assert json.loads(hints.read_text())['issues'] == issues
+single_clock.write_text('create_clock -name core -period 10 [get_ports clk]\n')
+assert not synth_unplaced()
+
+# The native initialized state cuts a path. Another, fully mapped pair
+# still has a timed endpoint, which must not yield a design frequency.
+source.write_text("""module sync2(input clk, d, output reg a, b);
+  reg startup = 1'b0;
+  always @(posedge clk) begin
+    startup <= d;
+    a <= d ^ startup;
+    b <= a;
+  end
+endmodule
+""")
+issues = synth_unplaced()
+partial = json.loads((unplaced / 'synth' / 'timing.json').read_text())['designs'][0]
+assert partial['native_state_nodes'] and not partial['timing_cells_complete'], partial
+assert partial['setup_summary']['frequency_status'] == 'incomplete_mapping', partial
+assert partial['setup_summary']['frequency_mhz'] is None, partial
+assert issues[0]['code'] == 'incomplete-timing' and issues[0]['native_state_nodes'], issues
+assert any('including ' in detail for detail in issues[0]['unsupported']), issues
 print('PASS')

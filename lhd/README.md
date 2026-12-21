@@ -22,9 +22,29 @@ stop before building a graph also report incomplete graph checks.
 When the report has issues, the run ends with a `warning:` line on stderr that
 names the file (`-q` hides it).
 
+The companion `W/hints.json` starts with the same graph findings. After STA
+it lists timing issues first, followed by the graph findings in their original
+order. A replay reconstructs the hints from the saved report and graph lint.
+A new compile clears any previous timing findings.
+
+* `incomplete-timing` includes available mapping counts and unsupported
+  checks. Resolve coverage before comparing frequencies. Fast STA retains
+  the worst measured path but reports a null frequency for incomplete
+  mapping (`frequency_status` of `incomplete_mapping` when a path exists).
+* `setup-violation` identifies the worst failing setup endpoint and
+  `slack_ps`. A traced fast STA path also provides its startpoint and, when
+  available, `peak_fanout_pin` and `peak_fanout`. This counts mapped sinks
+  on one driver along that path. Graph fanout below counts word-level
+  destination edges before mapping. A high count alone does not establish
+  the cause of a delay.
+
 The report flags memories over 1,024 bits with more than one port, with more
 than three classified as heavily multiported; a smaller array is cheap as
-flops. Per-entry reset writes of a register array are not ports. It suggests
+flops. The `read_ports` and `write_ports` counts exclude
+per-entry reset writes of a register array. The subsets
+`fixed_address_reads` and `fixed_address_writes` count known constant
+addresses. Multiple accesses to one entry in a generated register array
+need not mean separate physical ports. The report suggests
 banking above 512 entries for widths of at least 64 bits and above 2,048
 entries for narrower memories. A memory with a reset
 value, more than 8,192 bits, entries wider than one bit and one or two ports is

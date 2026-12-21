@@ -3064,13 +3064,8 @@ livehd::placement::Options placement_options(const Options& opts) {
 // mapper's explicit `synth.delay` budget (ps) when set, else the first
 // `create_clock -period` of the SDC (Liberty time units). Achieved is STA's
 // worst endpoint delay of the top design. Empty when there is nothing to compare.
-std::string timing_target_json(const std::string& abc_qor, const std::string& sta_qor, const std::string& sdc_path) {
-  if (sta_qor.empty()) {
-    return {};
-  }
-  rapidjson::Document sta;
-  sta.Parse(sta_qor.c_str());
-  if (sta.HasParseError() || !sta.IsObject() || !sta.HasMember("designs") || !sta["designs"].IsArray() || sta["designs"].Empty() || !sta.HasMember("time_unit")
+std::string timing_target_json(const std::string& abc_qor, const rapidjson::Value& sta, const std::string& sdc_path) {
+  if (!sta.IsObject() || !sta.HasMember("designs") || !sta["designs"].IsArray() || sta["designs"].Empty() || !sta.HasMember("time_unit")
       || !sta["time_unit"].IsString()) {
     return {};
   }
@@ -5121,6 +5116,8 @@ void synth_command(Options& opts, Result& res) {
         doc["qor"].Accept(w);
         res.qor_json = std::string{sb.GetString(), sb.GetSize()};
         res.outputs.push_back(lint_path);
+        const auto& qor = doc["qor"];
+        write_synth_hints(opts, res, qor.HasMember("sta") ? &qor["sta"] : nullptr);
         for (const auto& [stage, path] : spef_outputs) {
           if (!path.empty()) {
             res.outputs.push_back(path);
@@ -15954,7 +15951,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // each sub-report byte-identical to what its pass alone embeds, so a
   // consumer checks each report kind before reading its fields. USYN mapping
   // uses technology-map; logical-only output has abc:null and no STA report.
-  const auto timing_target = timing_target_json(abc_qor, sta_qor, sdc);
+  const auto timing_target = [&]() {
+    rapidjson::Document sta;
+    if (!sta_qor.empty() && !sta.Parse(sta_qor.c_str()).HasParseError()) {
+      write_synth_hints(opts, res, &sta);
+    }
+    return timing_target_json(abc_qor, sta, sdc);
+  }();
   res.qor_json = std::format(R"({{"schema_version":1,"kind":"synth","top":"{}","abc":{}{}{}{}}})", json_escape_min(top),
                              abc_qor.empty() ? std::string{"null"} : abc_qor, sta_qor.empty() ? std::string{} : std::format(R"(,"sta":{})", sta_qor),
                              timing_target.empty() ? std::string{} : std::format(R"(,"timing_target":{})", timing_target),
