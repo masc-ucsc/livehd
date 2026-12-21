@@ -1195,3 +1195,5 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.fast_eq_sail_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.generated_eq_sail_to_end_from_image64
 #audit_axioms LIFTRV64Sail.Sail_Bridge.arch_eq_sail_to_end_from_image64
+-- every engine the knobs compose runs as Sail to the program's end (EngineSail.lean)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.knob_eq_sail_to_end_from_image64

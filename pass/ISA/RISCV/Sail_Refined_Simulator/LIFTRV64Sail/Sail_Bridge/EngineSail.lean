@@ -10,8 +10,10 @@ Sail's own start sequence followed by its own `loop ()`, from the oracle's start
 (`startState img ramKiB`), returns in a state whose `htif_done` is true and whose `htif_exit_code` is the engine's exit
 code. It is `lift_eq_sail_to_end_from_image64` (`EndToEnd.lean`) through the contract (`SoundWith.run_load`) and
 `archRef_runN` (the reference loop is `driverRun`). No engine is proved again: the instances for `fast`
-(`fast_eq_sail_to_end_from_image64`), `generated` (`generated_eq_sail_to_end_from_image64`) and `arch`
-(`arch_eq_sail_to_end_from_image64`) only give the contract and the invariant of the loaded state.
+(`fast_eq_sail_to_end_from_image64`), `generated` (`generated_eq_sail_to_end_from_image64`), `arch`
+(`arch_eq_sail_to_end_from_image64`) and every engine the knobs compose (`knob_eq_sail_to_end_from_image64`: `fast`,
+`generated`, `fast+cache`, `generated+cache`, `fast+block`, `generated+block`) only give the contract and the
+invariant of the loaded state.
 
 Built by lake only: it imports the Sail model.
 -/
@@ -76,5 +78,18 @@ theorem arch_eq_sail_to_end_from_image64 (img : HDLProof.Run.Image) (tohost : Op
         some (archEngine.view (archEngine.run (archEngine.load img tohost) n).1).1.htif.exit_code :=
   engine_eq_sail_to_end_from_image64 archEngine _ archEngine_sound img tohost (archEngine_load_inv {} img tohost) heven
     n hn hr hd
+
+/-- **Every engine the knobs compose runs as Sail to the program's end**: `fast`, `generated`, `fast+cache`,
+`generated+cache`, `fast+block` and `generated+block` (`knobEngine_sound`, `knobEngine_load_inv`). -/
+theorem knob_eq_sail_to_end_from_image64 (kn : Knobs) (img : HDLProof.Run.Image) (tohost : Option Nat)
+    (heven : img.entry % 2 = 0) (n : Nat) (hn : n ≤ 2 ^ 62) (hr : RunOK n (LIFTRV64Sail.Run.start img tohost) 0)
+    (hd : ((knobEngine kn).run ((knobEngine kn).load img tohost) n).2.1 = .done) :
+    ∃ s', (LIFTRV64Sail.Sail_Oracle.startSeq img.entry tohost >>= fun _ => loop ())
+          (LIFTRV64Sail.Sail_Oracle.startState img ramKiB) = .ok () s' ∧
+      s'.regs.get? .htif_done = some true ∧
+      s'.regs.get? .htif_exit_code =
+        some ((knobEngine kn).view ((knobEngine kn).run ((knobEngine kn).load img tohost) n).1).1.htif.exit_code :=
+  engine_eq_sail_to_end_from_image64 (knobEngine kn) _ (knobEngine_sound kn) img tohost (knobEngine_load_inv kn img tohost)
+    heven n hn hr hd
 
 end LIFTRV64Sail.Sail_Bridge

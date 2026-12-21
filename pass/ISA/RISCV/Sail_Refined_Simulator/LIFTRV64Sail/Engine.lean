@@ -23,6 +23,16 @@ RV64's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_eng
   its one counter, `arch`, counts the steps; its commit line is `Run.commitLine`.
 - `archRunC` is `Run.run` with the same compaction after each step: the loop `lift_run64 engine:arch` runs. It is
   `Run.run` (`compactX a = a`, `EngineSound.lean`), so every theorem about `Run.run` holds of it.
+- `cacheDispatchEngine code` is the cache dispatch (`Cache_Dispatch`: a decode cache keyed by the physical pc) over
+  the instruction code `code`: `cachedEngine` (`fast+cache`) over the hand-written arms, `generatedCacheEngine`
+  (`generated+cache`) over the generated arms. `blockDispatchEngine code` is the block dispatch (`Block_Dispatch`:
+  basic blocks over the cache, within one physical page) over `code`: `blockEngine` (`fast+block`),
+  `generatedBlockEngine` (`generated+block`). Their load, view and commit line are `fast`'s; their counters are the
+  steps on the fast path (named as the engine) and on the slow path.
+- `knobEngine` is the engine the two knobs compose (`Engine_Knobs.lean`: the code `fast` or `generated`, the
+  dispatch `step`, `cache` or `block`), called by its knobs' canonical spelling (`knobEngine_name`); the step
+  dispatch's engines are `fast` and `generated` themselves, whose loops are the step dispatch's
+  (`Step_Dispatch.loop_hand`, `Step_Dispatch.loop_generated`). `engines` lists the six and `arch`.
 
 The contracts (`IsaEngine.SoundWith archRef`) and the reference loop as the driver loop: `EngineSound.lean`. What a
 contract gives on Sail's model: `Sail_Bridge/EngineSail.lean`.
@@ -30,6 +40,9 @@ contract gives on Sail's model: `Sail_Bridge/EngineSail.lean`.
 import LIFT.Engine
 import LIFTRV64Sail.Fast_Engine.Log
 import LIFTRV64Sail.Generated_Engine.Step
+import LIFTRV64Sail.Cache_Dispatch.Step
+import LIFTRV64Sail.Block_Dispatch.Step
+import LIFTRV64Sail.Engine_Knobs
 
 namespace LIFTRV64Sail
 
@@ -77,6 +90,73 @@ def generatedEngine : Engine Fast_Engine.M where
   view := Fast_Engine.view
   commitLine := Fast_Engine.commitLine
 
+/-! ## The cache dispatch, for any instruction code -/
+
+/-- The cache dispatch (`Cache_Dispatch`) over the instruction code `code`, called by its knobs (`<code>+cache`):
+`Fast_Engine.load`, the run loop `Cache_Dispatch.run code` (the code's step with a decode cache keyed by the physical
+pc, HTIF's `done` tested only after a slow step), the counting loop `Cache_Dispatch.runStats code`,
+`Fast_Engine.view`, `Fast_Engine.commitLine`; its counters are the steps on the fast path (named as the engine) and
+on the slow path (`slow`). `@[inline]`, so the loop of each engine below is compiled for its literal code. -/
+@[inline] def cacheDispatchEngine (code : Instruction_Code.CodeKnob) : Engine Fast_Engine.M where
+  name := Knobs.name ⟨code, .cache⟩
+  load img tohost := Fast_Engine.load img tohost
+  run m n := Cache_Dispatch.run code m n
+  runStats m n :=
+    match Cache_Dispatch.runStats code m n with
+    | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .cache⟩, n - left - slow), ("slow", slow)])
+  view := Fast_Engine.view
+  commitLine := Fast_Engine.commitLine
+
+/-- `fast+cache`: the cache dispatch over the hand-written arms (`Fast_Engine`'s). -/
+def cachedEngine : Engine Fast_Engine.M := cacheDispatchEngine .hand
+
+/-- `generated+cache`: the cache dispatch over the generated arms. -/
+def generatedCacheEngine : Engine Fast_Engine.M := cacheDispatchEngine .generated
+
+/-! ## The block dispatch, for any instruction code -/
+
+/-- The block dispatch (`Block_Dispatch`) over the instruction code `code`, called by its knobs (`<code>+block`):
+`Fast_Engine.load`, the run loop `Block_Dispatch.run code` (runs of basic blocks over the cache dispatch's decode
+cache, each within one physical page, then the cache dispatch's step), the counting loop
+`Block_Dispatch.runStats code`, `Fast_Engine.view`, `Fast_Engine.commitLine`; its counters are the steps on the fast
+path, in blocks or by the cache dispatch's step (named as the engine), and on the slow path (`slow`). `@[inline]`,
+so the loop of each engine below is compiled for its literal code. -/
+@[inline] def blockDispatchEngine (code : Instruction_Code.CodeKnob) : Engine Fast_Engine.M where
+  name := Knobs.name ⟨code, .block⟩
+  load img tohost := Fast_Engine.load img tohost
+  run m n := Block_Dispatch.run code m n
+  runStats m n :=
+    match Block_Dispatch.runStats code m n with
+    | (m', st, left, slow) => ((m', st, left), #[(Knobs.name ⟨code, .block⟩, n - left - slow), ("slow", slow)])
+  view := Fast_Engine.view
+  commitLine := Fast_Engine.commitLine
+
+/-- `fast+block`: the block dispatch over the hand-written arms (`Fast_Engine`'s). -/
+def blockEngine : Engine Fast_Engine.M := blockDispatchEngine .hand
+
+/-- `generated+block`: the block dispatch over the generated arms. -/
+def generatedBlockEngine : Engine Fast_Engine.M := blockDispatchEngine .generated
+
+/-! ## The knobs -/
+
+/-- **The engine composed by the knobs** (`Engine_Knobs.lean`): the instruction code (`fast`, the hand-written arms;
+`generated`) and the dispatch (`step`, `cache`, `block`). Each branch names its code as a literal, so each engine's
+loop is compiled for that code alone (the dispatches are `@[specialize code]`). The step dispatch's engines are
+`fast` and `generated` themselves, whose loops are the step dispatch's (`Step_Dispatch.loop_hand`,
+`Step_Dispatch.loop_generated`). -/
+def knobEngine : Knobs → Engine Fast_Engine.M
+  | ⟨.hand, .step⟩ => fastEngine
+  | ⟨.generated, .step⟩ => generatedEngine
+  | ⟨.hand, .cache⟩ => cachedEngine
+  | ⟨.generated, .cache⟩ => generatedCacheEngine
+  | ⟨.hand, .block⟩ => blockEngine
+  | ⟨.generated, .block⟩ => generatedBlockEngine
+
+/-- Each knob engine is called by its knobs' canonical spelling. -/
+theorem knobEngine_name : ∀ kn : Knobs, (knobEngine kn).name = kn.name
+  | ⟨.hand, .step⟩ | ⟨.generated, .step⟩ | ⟨.hand, .cache⟩ | ⟨.generated, .cache⟩ | ⟨.hand, .block⟩
+  | ⟨.generated, .block⟩ => rfl
+
 /-! ## `arch`: `Arch_Model` itself -/
 
 /-- The same machine with its 32 registers read once into an array: a register read is then one array access, not a
@@ -123,5 +203,16 @@ def archRunC (pages : Std.HashMap Nat ByteArray) (m : Arch_Model.Machine) (cnt :
       let (st, m', cnt') := Arch_Model.driverStep m cnt
       let (pages, m') := Run.fold pages m st m'
       archRunC pages (compactX m') cnt' n
+
+/-! ## The engines there are -/
+
+/-- The engines `lift_run64` can run, by their canonical names: the six knob engines and `arch`. -/
+def engines : List (AnyEngine RefState) :=
+  [⟨_, knobEngine ⟨.hand, .step⟩⟩, ⟨_, archEngine⟩, ⟨_, knobEngine ⟨.generated, .step⟩⟩,
+    ⟨_, knobEngine ⟨.hand, .cache⟩⟩, ⟨_, knobEngine ⟨.generated, .cache⟩⟩, ⟨_, knobEngine ⟨.hand, .block⟩⟩,
+    ⟨_, knobEngine ⟨.generated, .block⟩⟩]
+
+#guard engines.map (·.engine.name) =
+  ["fast", "arch", "generated", "fast+cache", "generated+cache", "fast+block", "generated+block"]
 
 end LIFTRV64Sail

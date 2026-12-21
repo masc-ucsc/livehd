@@ -2,12 +2,12 @@
 /-
 # lift_run64: LIFT's RV64 simulator (route 1, G5c)
 
-    lift_run64 <elf> [engine:arch|fast|generated] [max:N] [stats] [log:commits:<file>] [knob:<setting>]...
+    lift_run64 <elf> [engine:<name>] [max:N] [stats] [log:commits:<file>] [knob:<setting>]...
 
 Runs an RV64 ELF on the RV64 `Arch_Model` (`LIFTRV64Sail`): RV64IMAC with Zicsr, Zicntr and Zifencei in Machine,
 Supervisor and User modes with Sv39, Sail RISC-V's RV64IMAC configuration (`Sail/intake/configs/rv64imac_lift.json`),
 whose instruction bodies are the `ISem` terms read off Sail's own `execute` (`LIFTRV64Sail/ISemTerms.lean`).
-Three engines, chosen by `engine:<name>`:
+Seven engines, chosen by `engine:<name>`:
 - `arch` (the default): the model itself, step by step (`Run.run`, with the runner's page table; `archRunC`, the
   same loop with the registers read into an array after each step, so that a long run is not quadratic, and equal to
   `Run.run`, `LIFTRV64Sail/EngineSound.lean`);
@@ -16,8 +16,15 @@ Three engines, chosen by `engine:<name>`:
   for everything else. Its contract is proved (`fastEngine_sound`, `LIFTRV64Sail/EngineSound.lean`): its run is
   `Arch_Model`'s driver loop on the view;
 - `generated`: `Fast_Engine`'s state, guards, decoder and slow path, with the fast path's instructions run by the
-  functions `isem_gen` generated from their `ISem` terms (`LIFTRV64Sail/Generated_Engine/`). Tested against `arch`
-  and Sail; its contract is not proved yet.
+  functions `isem_gen` generated from their `ISem` terms (`LIFTRV64Sail/Generated_Engine/`). Its contract is proved
+  (`generatedEngine_sound`);
+- `fast+cache`, `generated+cache`: `fast`'s and `generated`'s instruction codes with a decode cache keyed by the
+  physical pc (`LIFTRV64Sail/Cache_Dispatch/`); `fast+block`, `generated+block`: the same with basic blocks over the
+  cache, each within one physical page (`LIFTRV64Sail/Block_Dispatch/`). Their contracts are proved
+  (`knobEngine_sound`): their runs are `fast`'s and `generated`'s.
+`fast`, `generated` and the four are the engines the two knobs compose (`LIFTRV64Sail/Engine_Knobs.lean`: the code
+`fast` or `generated`, the dispatch `step`, `cache` or `block`, joined by `+`; a later word overrides an earlier one
+of the same knob, so `cache` is `fast+cache`); a name that is neither `arch` nor a knob spelling is refused.
 
 The start is `lift_oracle64`'s (the ELF's segments, the pc at its entry, HTIF at its `tohost` symbol, Sail's reset),
 the loop the oracle's (a step, and the clock every second step). It stops when HTIF reports the end, or after `max`
@@ -29,7 +36,8 @@ Output, one line, in `lift_run`'s format, the same for every engine:
 
 `stats` adds the engine's counters and the first one's share of the steps: ` fast=<n> slow=<n> fast_pct=<p>` for
 `fast` (the steps on the fast path and on the slow path), ` generated=<n> slow=<n> generated_pct=<p>` for `generated`
-(the steps run by the generated functions and on the slow path), ` arch=<n> arch_pct=<p>` for `arch`.
+(the steps run by the generated functions and on the slow path), ` <name>=<n> slow=<n> <name>_pct=<p>` for the cache
+and block engines, ` arch=<n> arch_pct=<p>` for `arch`.
 
 `knob:<setting>` turns off one of Sail's settings for a core profile (`Arch_Model.Profile64`): `misa_ro` (`misa` is
 read-only), `no_triggers` (no `tselect`). A core's profile, kept with that core, lists its knobs.
@@ -49,7 +57,7 @@ import LIFTRV64Sail.Generated_Engine.Step
 open LIFTRV64Sail LIFTRV64Sail.Run
 
 def usage : String :=
-  "usage: lift_run64 <elf> [engine:arch|fast|generated] [max:N] [stats] [log:commits:<file>] [knob:misa_ro|no_triggers]..."
+  s!"usage: lift_run64 <elf> [engine:{"|".intercalate (engines.map (·.engine.name))}] [max:N] [stats] [log:commits:<file>] [knob:misa_ro|no_triggers]..."
 
 @[noinline] def startIO (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64) :
     IO Arch_Model.Machine :=
@@ -163,6 +171,38 @@ def runFast (gen : Bool) (img : HDLProof.Run.Image) (tohost : Option Nat) (prof 
     | none => []
   return ({ m := (Fast_Engine.view m).1, left := left, done := stop == .done, counters := counters }, t1 - t0)
 
+/-! ## The cache and block dispatches -/
+
+@[noinline] def knobRunIO (E : Engine Fast_Engine.M) (m : Fast_Engine.M) (n : Nat) :
+    IO (Fast_Engine.M × Fast_Engine.Stop × Nat) :=
+  pure (E.run m n)
+
+@[noinline] def knobStatsIO (E : Engine Fast_Engine.M) (m : Fast_Engine.M) (n : Nat) :
+    IO ((Fast_Engine.M × Fast_Engine.Stop × Nat) × LIFT.Counters) :=
+  pure (E.runStats m n)
+
+/-- The run on a knob engine (`knobEngine kn`: its run, its counting run for `stats`, or `IsaEngine.logRun`, one step
+at a time, with a commit log); it loads with `Fast_Engine.load`, with the core profile. -/
+def runKnob (kn : Knobs) (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64)
+    (maxSteps : Nat) (stats : Bool) (logFile : Option String) : IO (Outcome × Nat) := do
+  let E := knobEngine kn
+  let m0 ← fastLoadIO img tohost prof
+  let t0 ← IO.monoNanosNow
+  let ((m, stop, left), cs) ← match logFile with
+    | some f =>
+      let h ← IO.FS.Handle.mk f .write
+      let r ← E.logRun h.putStrLn m0 maxSteps
+      h.flush
+      pure r
+    | none =>
+      if stats then knobStatsIO E m0 maxSteps
+      else do
+        let r ← knobRunIO E m0 maxSteps
+        pure (r, #[])
+  let t1 ← IO.monoNanosNow
+  return ({ m := (Fast_Engine.view m).1, left := left, done := stop == .done,
+            counters := if stats then cs.toList else [] }, t1 - t0)
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | [] => IO.eprintln usage; return 2
@@ -170,13 +210,18 @@ def main (args : List String) : IO UInt32 := do
     let mut maxSteps : Nat := 10000000000
     let mut logFile : Option String := none
     let mut prof : Arch_Model.Profile64 := {}
-    let mut engine : String := "arch"
+    -- `none`: `arch`; else the knob engine's knobs
+    let mut engine : Option Knobs := none
     let mut stats := false
     for o in opts do
       match o.splitOn ":" with
       | ["engine", e] =>
-        if e == "arch" || e == "fast" || e == "generated" then engine := e
-        else IO.eprintln s!"unknown engine {e} (engines: arch, fast, generated)\n{usage}"; return 2
+        if e == "arch" then engine := none
+        else match Knobs.parse e with
+          | some kn => engine := some kn
+          | none =>
+            IO.eprintln s!"unknown engine {e} (engines: {", ".intercalate (engines.map (·.engine.name))})\n{usage}"
+            return 2
       | ["stats"] => stats := true
       | ["max", n] => match n.toNat? with
         | some v => maxSteps := v
@@ -190,9 +235,11 @@ def main (args : List String) : IO UInt32 := do
       | .ok i => pure i
       | .error e => IO.eprintln s!"{path}: {e}"; return 2
     let tohost := HDLProof.Run.elfSymbol? b "tohost"
-    let (o, ns) ← if engine == "fast" || engine == "generated" then
-        runFast (engine == "generated") img tohost prof maxSteps stats logFile
-      else runArch img tohost prof maxSteps logFile
+    let (o, ns) ← match engine with
+      | none => runArch img tohost prof maxSteps logFile
+      | some ⟨.hand, .step⟩ => runFast false img tohost prof maxSteps stats logFile
+      | some ⟨.generated, .step⟩ => runFast true img tohost prof maxSteps stats logFile
+      | some kn => runKnob kn img tohost prof maxSteps stats logFile
     let m := o.m
     let steps := maxSteps - o.left
     let secs := ns.toFloat / 1e9

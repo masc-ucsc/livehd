@@ -1036,3 +1036,35 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Knobs.parse
 #audit_axioms LIFTRV64Sail.Knobs.name
 #audit_axioms LIFTRV64Sail.Knobs.all
+-- the knob engines (`Engine.lean`, `EngineSound.lean`): the cache and block dispatches over each code as engines, the
+-- engine the knobs compose and the engines there are; the step dispatch's run is the driver loop on the view for
+-- every code with the contract; the cache and block dispatches have LIFT's contract for every code with it, so
+-- `fast+cache`, `generated+cache`, `fast+block`, `generated+block` and every knob engine have it
+#audit_axioms LIFTRV64Sail.cacheDispatchEngine
+#audit_axioms LIFTRV64Sail.cachedEngine
+#audit_axioms LIFTRV64Sail.generatedCacheEngine
+#audit_axioms LIFTRV64Sail.blockDispatchEngine
+#audit_axioms LIFTRV64Sail.blockEngine
+#audit_axioms LIFTRV64Sail.generatedBlockEngine
+#audit_axioms LIFTRV64Sail.knobEngine
+#audit_axioms LIFTRV64Sail.knobEngine_name
+#audit_axioms LIFTRV64Sail.engines
+#audit_axioms LIFTRV64Sail.stepDispatch_run_view
+#audit_axioms LIFTRV64Sail.cacheDispatchEngine_run
+#audit_axioms LIFTRV64Sail.cacheDispatchEngine_sound
+#audit_axioms LIFTRV64Sail.cachedEngine_run
+#audit_axioms LIFTRV64Sail.cachedEngine_sound
+#audit_axioms LIFTRV64Sail.cachedEngine_load_inv
+#audit_axioms LIFTRV64Sail.generatedCacheEngine_run
+#audit_axioms LIFTRV64Sail.generatedCacheEngine_sound
+#audit_axioms LIFTRV64Sail.generatedCacheEngine_load_inv
+#audit_axioms LIFTRV64Sail.blockDispatchEngine_run
+#audit_axioms LIFTRV64Sail.blockDispatchEngine_sound
+#audit_axioms LIFTRV64Sail.blockEngine_run
+#audit_axioms LIFTRV64Sail.blockEngine_sound
+#audit_axioms LIFTRV64Sail.blockEngine_load_inv
+#audit_axioms LIFTRV64Sail.generatedBlockEngine_run
+#audit_axioms LIFTRV64Sail.generatedBlockEngine_sound
+#audit_axioms LIFTRV64Sail.generatedBlockEngine_load_inv
+#audit_axioms LIFTRV64Sail.knobEngine_sound
+#audit_axioms LIFTRV64Sail.knobEngine_load_inv
