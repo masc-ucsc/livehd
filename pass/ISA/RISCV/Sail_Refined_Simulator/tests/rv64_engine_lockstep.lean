@@ -4,11 +4,14 @@
 
     rv64_engine_lockstep <A> <B> selftest
     rv64_engine_lockstep <A> <B> control
+    rv64_engine_lockstep <A> <B> smc
     rv64_engine_lockstep <A> <B> random [count:N] [steps:N] [seed:S] [body:N]
     rv64_engine_lockstep <A> <B> runs [count:N] [steps:N] [seed:S] [body:N]
     rv64_engine_lockstep <A> <B> <elf>... [max:N]
 
-`<A>` and `<B>` name engines (`LIFTRV64Sail/Engine.lean`: `arch`, `fast`, `generated`). The harness is
+`<A>` and `<B>` name engines as `lift_run64 engine:<name>` does (`selectEngine`, `LIFTRV64Sail/Engine.lean`: `arch`,
+or a knob spelling: `fast`, `generated`, `fast+cache`, `generated+cache`, `fast+block`, `generated+block`, `cache`,
+`block`, ...); an unknown name, the old words `gen` and `cached` included, is refused. The harness is
 `LIFTRV64Sail/EngineLockstep.lean`; `A` is the engine under test (its memory is read at the end), `B` the one whose
 view gives each step's pc, instruction and store bytes. The self-tests and random programs are
 `LIFTRV64Sail/Sail_Oracle/Programs.lean`'s, assembled in Lean at run time.
@@ -18,8 +21,11 @@ view gives each step's pc, instruction and store bytes. The self-tests and rando
   for at most `max` steps (default 1000000), with HTIF at their `tohost` symbol;
 - `control`: each perturbation of `A`'s view must be reported in its field, each broken copy of `A` (its counters,
   its commit lines, its run one step short) by the comparison of whole runs, and the copies of `A` that break an
-  RV64 detail (the ADDW arm's result zero-extended; the TLB kept across SFENCE.VMA: the software TLB for `fast` and
-  `generated`, Sail's TLB for `arch`) step by step in the field they break;
+  RV64 detail (the ADDW arm's result zero-extended; the TLB kept across SFENCE.VMA: the software TLB for the knob
+  engines, Sail's TLB for `arch`) step by step in the field they break;
+- `smc`: whole runs of the self-modifying programs (an instruction rewritten after it ran, by SW, SH, SB, one SD
+  rewriting two, a SW from another page, a SW inside a block, a SW through another virtual page under Sv39): the
+  same on both engines, and each program's own check passes;
 - `runs`: whole runs, by each path a driver takes (`run`, `runStats`, `logRun`): the same end on both engines,
   counters that add up to the steps, the same commit log.
 
@@ -41,21 +47,18 @@ structure Under where
   engine : Engine σ
   broken : List (String × String × ByteArray × Engine σ)
 
-/-- The engines, by name. -/
-def unders : List Under :=
-  [⟨_, fastEngine, brokenFast fastEngine⟩, ⟨_, archEngine, brokenArch⟩,
-   ⟨_, generatedEngine, brokenFast generatedEngine⟩]
+def engineNames : String := ", ".intercalate (engines.map (·.engine.name))
 
-def engineNames : String := ", ".intercalate (unders.map (·.engine.name))
-
-/-- The engine of a name, or a message naming the engines there are. -/
+/-- The engine of a name, as `lift_run64 engine:<name>` selects it (`selectEngine`: `arch`, or a knob engine by any
+knob spelling), with its broken copies; or the selector's message naming the engines there are. -/
 def lookup (name : String) : Except String Under :=
-  match unders.find? (·.engine.name == name) with
-  | some u => .ok u
-  | none => .error s!"unknown engine {name} (engines: {engineNames})"
+  match selectEngine name, Knobs.parse name with
+  | .error e, _ => .error e
+  | .ok _, some kn => .ok ⟨_, knobEngine kn, brokenFast (knobEngine kn)⟩
+  | .ok _, none => .ok ⟨_, archEngine, brokenArch⟩
 
 def usage : String :=
-  s!"usage: rv64_engine_lockstep <A> <B> (selftest | control | random [count:N] [steps:N] [seed:S] [body:N] | runs [count:N] [steps:N] [seed:S] [body:N] | <elf>... [max:N]); engines: {engineNames}"
+  s!"usage: rv64_engine_lockstep <A> <B> (selftest | control | smc | random [count:N] [steps:N] [seed:S] [body:N] | runs [count:N] [steps:N] [seed:S] [body:N] | <elf>... [max:N]); engines: {engineNames}"
 
 /-- `key:value` options with natural values. -/
 def opts (args : List String) (keys : List String) : Except String (List (String × Nat)) := do
@@ -76,6 +79,7 @@ def getOpt (os : List (String × Nat)) (k : String) (d : Nat) : Nat := (os.find?
 def runMode (u₁ u₂ : Under) : List String → IO UInt32
   | ["selftest"] => selftest u₁.engine u₂.engine
   | ["control"] => control u₁.engine u₂.engine u₁.broken
+  | ["smc"] => smc u₁.engine u₂.engine
   | "random" :: rest =>
     match opts rest ["count", "steps", "seed", "body"] with
     | .ok os =>

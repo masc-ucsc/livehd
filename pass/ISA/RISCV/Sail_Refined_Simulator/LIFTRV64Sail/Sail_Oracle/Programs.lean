@@ -15,6 +15,9 @@ the A extension, SFENCE.VMA). A constant is loaded as a compiler loads it on RV6
   through the CLINT (`timer`); User mode entered by MRET, and its ECALL (`user`); Supervisor mode under Sv39 with
   4 KiB pages, a store and loads through the TLB, an SFENCE.VMA and the same load after it (`sv39`); and a program
   that fails on purpose (`fail_control`, exit code 3).
+- `smcPrograms`: self-modifying programs, for the engines with a decode cache: an instruction that has run is
+  rewritten by SW, SH, SB, by one SD rewriting two instructions, by a SW from another page, by a SW that runs inside a
+  block, and by a SW through another virtual page mapped to the code's physical page (Sv39), then run again.
 - `randomProgram seed body`: a prologue (trap handler, base registers, random 64-bit register values, the privilege
   MRET enters: User, Supervisor or Machine), a body of random instructions, and an epilogue that writes `tohost`.
   The body mixes RV64I and its W forms, M and its W forms, loads and stores of every width into a RAM window
@@ -34,7 +37,7 @@ import LIFTRV32Sail.Sail_Oracle.Programs
 namespace LIFTRV64Sail.Programs
 
 open LIFTRV32Sail.Asm
-open LIFTRV32Sail.Programs (Item assemble W lbl br j Rng pick csrr csrw)
+open LIFTRV32Sail.Programs (Item assemble W lbl br j Rng pick csrr csrw nop)
 
 /-! ## RV64 encoders -/
 
@@ -197,6 +200,85 @@ def failControl : ByteArray := assemble 0x80000000 <| check 3 ++ [j "fail"] ++ p
 def selftests : List (String × ByteArray × String) :=
   [("wops", wops, "PASS"), ("amo", amoProgram, "PASS"), ("timer", timer, "PASS"), ("user", user, "PASS"),
    ("sv39", sv39, "PASS"), ("fail_control", failControl, "FAIL(3)")]
+
+/-! ## Self-modifying programs (the cache and block engines) -/
+
+def s2 : Nat := 18
+def t3 : Nat := 28
+
+/-- The number of words of an assembler list (labels take none). -/
+def itemWords (items : List Item) : Nat :=
+  items.foldl (fun n it => match it with | .lbl _ => n | _ => n + 1) 0
+
+/-- A program that runs the word at `patch` (`addi a0, a0, 1`) 3 times, rewrites it with `store` (which may use t0 =
+the address of `patch`), runs it 2 more times, and checks that `a0` is `want`. -/
+def smcProgram (store : List Item) (want : Int) : ByteArray := assemble 0x80000000 <|
+  check 1 ++ li64 a0 0 ++ li64 s2 0 ++ li64 s1 3 ++
+  [lbl "loop", lbl "patch", W (addi a0 a0 1), W (addi s1 s1 (-1)), br (bne s1 0) "loop", br (bne s2 0) "check"] ++
+  la64 t0 "patch" ++ store ++ li64 s2 1 ++ li64 s1 2 ++ [j "loop", lbl "check"] ++
+  expect a0 want ++ [j "pass"] ++ passFail
+
+/-- The same with two words at an 8-byte-aligned `patch` (`addi a0, a0, 1` twice), both rewritten by one SD
+(`addi a0, a0, 16; addi a0, a0, 32`): `a0 = 3 * 2 + 2 * 48 = 102`. A cache that dropped only one of the two words'
+entries ends with 40 or 70. -/
+def smcSd : ByteArray :=
+  let pre := check 1 ++ li64 a0 0 ++ li64 s2 0 ++ li64 s1 3
+  let pad := if itemWords pre % 2 == 0 then [] else [W nop]
+  assemble 0x80000000 <|
+    pre ++ pad ++ [lbl "loop", lbl "patch", W (addi a0 a0 1), W (addi a0 a0 1), W (addi s1 s1 (-1)),
+      br (bne s1 0) "loop", br (bne s2 0) "check"] ++
+    la64 t0 "patch" ++ li64 t1 0x0205051301050513 ++ [W (sd t1 t0 0)] ++ li64 s2 1 ++ li64 s1 2 ++
+    [j "loop", lbl "check"] ++ expect a0 102 ++ [j "pass"] ++ passFail
+
+/-- The loop on the page at 0x80002000, rewritten by a SW on the first page. -/
+def smcFar : ByteArray :=
+  let pre := check 1 ++ li64 a0 0 ++ li64 s1 3 ++ [br (jal 1) "far"] ++
+    la64 t0 "patch" ++ li64 t1 0x01050513 ++ [W (sw t1 t0 0)] ++ li64 s1 2 ++ [br (jal 1) "far"] ++
+    expect a0 35 ++ [j "pass"] ++ passFail
+  assemble 0x80000000 <| pre ++ List.replicate (2048 - itemWords pre) (W 0) ++
+    [lbl "far", lbl "patch", W (addi a0 a0 1), W (addi s1 s1 (-1)), br (bne s1 0) "patch", W (jalr 0 1 0)]
+
+/-- A store that runs inside a block and rewrites a word a block runs: the loop `patch: addi a0, a0, k; add t1, t1,
+t3; sw t1, 0(t0); addi s1, s1, -1; bne s1, x0, patch` (`t0` = the address of `patch`, `t3` = 1 << 20, so each store
+writes the next `addi` with `k + 1`) runs 4 times: `a0 = 1 + 2 + 3 + 4 = 10`. With `next`, the store rewrites the
+instruction right after it in the same block: `a0 = 2 + 3 + 4 + 5 = 14`. -/
+def smcBlock (next : Bool) : ByteArray := assemble 0x80000000 <|
+  check 1 ++ li64 a0 0 ++ li64 s1 4 ++ li64 t1 0x00150513 ++ li64 t3 0x100000 ++ la64 t0 "patch" ++
+  (if next then
+    [lbl "loop", W (add t1 t1 t3), W (sw t1 t0 0), lbl "patch", W (addi a0 a0 1), W (addi s1 s1 (-1)),
+     br (bne s1 0) "loop"]
+  else
+    [lbl "patch", W (addi a0 a0 1), W (add t1 t1 t3), W (sw t1 t0 0), W (addi s1 s1 (-1)),
+     br (bne s1 0) "patch"]) ++
+  expect a0 (if next then 14 else 10) ++ [j "pass"] ++ passFail
+
+/-- Supervisor mode under Sv39, the code page also mapped at virtual 0x80003000 (read and write): a load through the
+alias (filling its TLB entry), the loop of `smcProgram` at the code's own address, and the rewriting SW through the
+alias, so the store hits the software TLB and runs on the fast path; a decode cache keyed by the physical pc must
+drop the word (`a0 = 35`). ECALL ends it; the handler checks the cause. -/
+def smcAlias : ByteArray := assemble 0x80000000 <|
+  check 1 ++ sv39Tables ++ li64 t1 0x200000C7 ++ [W (sd t1 t0 24)] ++ li64 t1 0x8000000000080004 ++
+  [W (csrw 0x180 t1)] ++ la64 t0 "handler" ++ [W (csrw 0x305 t0)] ++ li64 t1 0x1800 ++ [W (csrrc 0 0x300 t1)] ++
+  li64 t1 0x800 ++ [W (csrrs 0 0x300 t1)] ++ la64 t0 "s" ++ [W (csrw 0x341 t0), W mret, lbl "s"] ++
+  check 2 ++ la64 t0 "patch" ++ li64 t3 0x3000 ++ [W (add t0 t0 t3), W (lw t2 t0 0)] ++ li64 t3 0x00150513 ++
+  [br (bne t2 t3) "fail"] ++ check 3 ++ li64 a0 0 ++ li64 s2 0 ++ li64 s1 3 ++
+  [lbl "loop", lbl "patch", W (addi a0 a0 1), W (addi s1 s1 (-1)), br (bne s1 0) "loop", br (bne s2 0) "check"] ++
+  li64 t1 0x01050513 ++ [W (sw t1 t0 0)] ++ li64 s2 1 ++ li64 s1 2 ++ [j "loop", lbl "check"] ++
+  expect a0 35 ++ [W ecall, lbl "handler", W (csrr t0 0x342)] ++ expect t0 9 ++ [j "pass"] ++ passFail
+
+/-- The self-modifying programs: an instruction that has run (so a decode cache holds it) is rewritten by a store and
+run again; each program checks its own result. `smc_sw`: SW of `addi a0, a0, 16` (`a0 = 35`); `smc_sh`: SH of 0x0025
+into the upper half (`addi a0, a0, 2`, `a0 = 7`); `smc_sb`: SB of 0x01 into the top byte (`addi a0, a0, 17`,
+`a0 = 37`); `smc_sd`: one SD rewriting two words (`smcSd`); `smc_far`: the loop on another page, rewritten by a SW from
+the first page; `smc_block_loop` and `smc_block_next`: the rewriting store runs inside a block (`smcBlock`);
+`smc_alias`: the code rewritten through another virtual page mapped to it, under Sv39 (`smcAlias`). Code at
+0x80000000, `tohost` at `tohostAt`. -/
+def smcPrograms : List (String × ByteArray) :=
+  [("smc_sw", smcProgram (li64 t1 0x01050513 ++ [W (sw t1 t0 0)]) 35),
+   ("smc_sh", smcProgram (li64 t1 0x0025 ++ [W (sh t1 t0 2)]) 7),
+   ("smc_sb", smcProgram (li64 t1 1 ++ [W (sb t1 t0 3)]) 37),
+   ("smc_sd", smcSd), ("smc_far", smcFar), ("smc_block_loop", smcBlock false), ("smc_block_next", smcBlock true),
+   ("smc_alias", smcAlias)]
 
 /-! ## Random programs -/
 

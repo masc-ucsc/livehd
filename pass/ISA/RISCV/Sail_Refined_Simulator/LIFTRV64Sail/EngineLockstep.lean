@@ -40,6 +40,10 @@ sign-extended, the TLB kept across SFENCE.VMA) step by step, in the field they b
 
 **Whole runs** (`runs`): the paths a driver takes, for both engines: `run`, `runStats` (the same run, its counters
 adding up to the steps) and `logRun` (the same commit log on both engines).
+
+**Self-modifying programs** (`smc`): whole runs, as `runs`, of programs that rewrite an instruction after it has run
+and then run it again, each checking its own result: an engine with a decode cache must drop the old instruction,
+also when one SD rewrites two instructions and when the store goes through another virtual page mapped to the code.
 -/
 import HDLProof.Run.Image
 import LeanSemanticPrimitives.Sim.Engine_Lockstep
@@ -441,6 +445,24 @@ def runs {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) (count
     IO.println s!"PASS rv64_engine_lockstep_runs: {pairText E₁ E₂}: {n} programs ({Programs.selftests.length} self-tests, {count} random), run, runStats and logRun end the same on both, counters add up to the steps, commit logs the same"
     return 0
   IO.println s!"FAIL rv64_engine_lockstep_runs: {pairText E₁ E₂}: {bad} of {n} programs"
+  return 1
+
+/-! ## Self-modifying programs (the engines with a decode cache) -/
+
+/-- Whole runs (`wholeRun`) on the self-modifying programs (`Programs.smcPrograms`): the same on both engines, and each
+program's own check passes (verdict PASS). Step by step each step is a run of one step, so a cache inside `run` starts
+empty at every step; only whole runs reach its hits, its blocks and its invalidations. -/
+def smc {σ₁ σ₂ : Type} (E₁ : Engine σ₁) (E₂ : Engine σ₂) : IO UInt32 := do
+  let mut bad := 0
+  for (name, prog) in Programs.smcPrograms do
+    let o ← wholeRun E₁ E₂ name (selfImage prog) (some Programs.tohostAt) 100000
+    report o
+    if o.status != "SAME" || o.verdict != "PASS" then bad := bad + 1
+  let n := Programs.smcPrograms.length
+  if bad == 0 then
+    IO.println s!"PASS rv64_engine_lockstep_smc: {pairText E₁ E₂}: {n} self-modifying programs (an instruction rewritten by SW, SH, SB, by one SD rewriting two, by a SW from another page, by a SW inside a block, and through another virtual page under Sv39, after it ran), run, runStats and logRun end the same on both, each program's check passes"
+    return 0
+  IO.println s!"FAIL rv64_engine_lockstep_smc: {pairText E₁ E₂}: {bad} of {n} programs"
   return 1
 
 /-! ## The control -/

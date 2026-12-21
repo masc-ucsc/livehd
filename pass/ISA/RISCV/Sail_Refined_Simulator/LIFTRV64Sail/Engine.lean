@@ -21,8 +21,8 @@ RV64's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_eng
   never walks back through every earlier write (`Machine.x` is a function, and each write adds a closure over the
   previous one: without it a long run is quadratic). Its state is the page table, the machine and the tick count;
   its one counter, `arch`, counts the steps; its commit line is `Run.commitLine`.
-- `archRunC` is `Run.run` with the same compaction after each step: the loop `lift_run64 engine:arch` runs. It is
-  `Run.run` (`compactX a = a`, `EngineSound.lean`), so every theorem about `Run.run` holds of it.
+- `archRunC` is `Run.run` with the same compaction after each step. It is `Run.run` (`compactX a = a`,
+  `EngineSound.lean`), so every theorem about `Run.run` holds of it.
 - `cacheDispatchEngine code` is the cache dispatch (`Cache_Dispatch`: a decode cache keyed by the physical pc) over
   the instruction code `code`: `cachedEngine` (`fast+cache`) over the hand-written arms, `generatedCacheEngine`
   (`generated+cache`) over the generated arms. `blockDispatchEngine code` is the block dispatch (`Block_Dispatch`:
@@ -33,6 +33,12 @@ RV64's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_eng
   dispatch `step`, `cache` or `block`), called by its knobs' canonical spelling (`knobEngine_name`); the step
   dispatch's engines are `fast` and `generated` themselves, whose loops are the step dispatch's
   (`Step_Dispatch.loop_hand`, `Step_Dispatch.loop_generated`). `engines` lists the six and `arch`.
+
+`selectEngine name` picks one by name (`lift_run64 engine:<name>`, as RV32's `lift_run`): a knob spelling
+(`Knobs.parse`: `fast`, `generated+cache`, `cache`, `fast+cache+block`, ...) stands for its knobs' canonical spelling
+(`canonicalEngineName`), and `arch` for the reference itself; any other name, the old words `gen` and `cached`
+included, is refused with a message naming the engines there are. `defaultEngine` is the engine `lift_run64` runs
+when none is named: `fast`, as RV32's.
 
 The contracts (`IsaEngine.SoundWith archRef`) and the reference loop as the driver loop: `EngineSound.lean`. What a
 contract gives on Sail's model: `Sail_Bridge/EngineSail.lean`.
@@ -214,5 +220,37 @@ def engines : List (AnyEngine RefState) :=
 
 #guard engines.map (·.engine.name) =
   ["fast", "arch", "generated", "fast+cache", "generated+cache", "fast+block", "generated+block"]
+
+/-! ## Choosing an engine -/
+
+/-- The engine `lift_run64` runs when none is named. -/
+def defaultEngine : String := "fast"
+
+/-- The canonical name `lift_run64 engine:<name>` stands for: a knob spelling (`Knobs.parse`) stands for its knobs'
+canonical spelling; any other name stands for itself (`arch`, or a name no engine has). -/
+def canonicalEngineName (name : String) : String :=
+  match Knobs.parse name with
+  | some kn => kn.name
+  | none => name
+
+/-- The engine `lift_run64 engine:<name>` selects, or a message naming the engines there are. -/
+def selectEngine (name : String) : Except String (AnyEngine RefState) :=
+  select engines (canonicalEngineName name)
+
+#guard canonicalEngineName "cache" = "fast+cache"
+#guard canonicalEngineName "block" = "fast+block"
+#guard canonicalEngineName "generated+cache+block" = "generated+block"
+#guard canonicalEngineName "fast+step+block" = "fast+block"
+#guard canonicalEngineName "cached" = "cached"
+#guard canonicalEngineName "gen" = "gen"
+#guard canonicalEngineName "arch" = "arch"
+#guard canonicalEngineName "nope" = "nope"
+#guard (selectEngine "cached").toOption.isNone
+#guard (selectEngine "gen").toOption.isNone
+#guard (selectEngine "nope").toOption.isNone
+#guard (selectEngine "cache").toOption.map (·.engine.name) = some "fast+cache"
+#guard (selectEngine "arch").toOption.map (·.engine.name) = some "arch"
+#guard (selectEngine defaultEngine).toOption.isSome
+#guard (Knobs.all.map fun kn => (selectEngine kn.name).toOption.map (·.engine.name)) = Knobs.all.map (some ·.name)
 
 end LIFTRV64Sail

@@ -25,10 +25,17 @@ start; the counting run is the run. Kernel-only, gated in `LIFTRV64Sail/Audit.le
   (`Instruction_Code.handContract`, `generatedContract`): `cachedEngine_sound` (`fast+cache`),
   `generatedCacheEngine_sound`, `blockEngine_sound` (`fast+block`), `generatedBlockEngine_sound`, with their
   `*_load_inv`; their runs are `fast`'s and `generated`'s (`cachedEngine_run` and the others);
-- `knobEngine_sound`: every engine the knobs compose has the contract; `knobEngine_load_inv`.
+- `knobEngine_sound`: every engine the knobs compose has the contract; `knobEngine_load_inv`;
+- `selectEngine_sound`, `selectEngine_run`: every engine the selector returns (`lift_run64 engine:<name>`: `arch`, or
+  a knob engine by any knob spelling) has the contract, and its loaded state its invariant, for every image; so its
+  run from the loaded image, seen through its view, is `Arch_Model`'s driver loop from `lift_run64`'s start, with the
+  same stop and steps left (`selectEngine_run_driver`: as `Sail_Bridge.driverRun`, the loop of the theorems about
+  Sail), and the counting run is the run; `selectEngine_core_sound`: the same engine one step at a time as a core
+  engine (`Sim.Engine_Core`), what the lockstep harness runs two of.
 No engine here has checkpoints, so the contract's checkpoint part holds vacuously.
 -/
 import LIFTRV64Sail.Engine
+import LIFT.Engine_Core_Instance
 import LIFTRV64Sail.Fast_Arch_Proof.ArchFast
 import LIFTRV64Sail.Fast_Arch_Proof.Loader
 import LIFTRV64Sail.Generated_Engine.Sound
@@ -339,5 +346,58 @@ theorem knobEngine_sound : ∀ kn : Knobs, (knobEngine kn).SoundWith archRef Fas
 theorem knobEngine_load_inv (kn : Knobs) (img : HDLProof.Run.Image) (tohost : Option Nat) :
     Fast_Arch_Proof.Inv ((knobEngine kn).load img tohost) := by
   rcases kn with ⟨_ | _, _ | _ | _⟩ <;> exact Fast_Arch_Proof.load_inv img tohost {}
+
+/-! ## The selector -/
+
+/-- **Every engine the selector returns has the contract, and its loaded state has the invariant**, for every image:
+`arch` with the runner's invariant, each knob engine with `Fast_Engine`'s. -/
+theorem selectEngine_sound {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b) :
+    ∃ Inv, b.engine.SoundWith archRef Inv ∧ ∀ img tohost, Inv (b.engine.load img tohost) := by
+  have hm := (select_mem h).1
+  simp only [engines, List.mem_cons, List.mem_nil_iff, or_false] at hm
+  rcases hm with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ⟨_, knobEngine_sound ⟨.hand, .step⟩, knobEngine_load_inv ⟨.hand, .step⟩⟩
+  · exact ⟨_, archEngine_sound, archEngine_load_inv {}⟩
+  · exact ⟨_, knobEngine_sound ⟨.generated, .step⟩, knobEngine_load_inv ⟨.generated, .step⟩⟩
+  · exact ⟨_, knobEngine_sound ⟨.hand, .cache⟩, knobEngine_load_inv ⟨.hand, .cache⟩⟩
+  · exact ⟨_, knobEngine_sound ⟨.generated, .cache⟩, knobEngine_load_inv ⟨.generated, .cache⟩⟩
+  · exact ⟨_, knobEngine_sound ⟨.hand, .block⟩, knobEngine_load_inv ⟨.hand, .block⟩⟩
+  · exact ⟨_, knobEngine_sound ⟨.generated, .block⟩, knobEngine_load_inv ⟨.generated, .block⟩⟩
+
+/-- **`lift_run64 engine:<name>`**: whatever engine the selector returns, its run of `n` steps from the loaded image,
+seen through its view, is `n` steps of `Arch_Model`'s driver loop from `lift_run64`'s start (`Run.start`, the tick
+count 0), with the same stop and steps left; and the counting run is the run. -/
+theorem selectEngine_run {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b)
+    (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
+    (b.engine.view (b.engine.run (b.engine.load img tohost) n).1, (b.engine.run (b.engine.load img tohost) n).2) =
+        archRef.runN n (Run.start img tohost, 0) ∧
+      (b.engine.runStats (b.engine.load img tohost) n).1 = b.engine.run (b.engine.load img tohost) n := by
+  obtain ⟨Inv, hs, hl⟩ := selectEngine_sound h
+  exact ⟨hs.run_load img tohost (hl img tohost) n, hs.stats _ _⟩
+
+/-- **`lift_run64 engine:<name>` as the driver loop of the theorems about Sail**: whatever engine the selector
+returns, its run of `n` steps from the loaded image ends in the machine, the steps left and the stop of
+`Sail_Bridge.driverRun` from `lift_run64`'s start (`archRef_runN`). -/
+theorem selectEngine_run_driver {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b)
+    (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
+    (b.engine.view (b.engine.run (b.engine.load img tohost) n).1).1 =
+        (Sail_Bridge.driverRun (Run.start img tohost) 0 n).1 ∧
+      (b.engine.run (b.engine.load img tohost) n).2.2 = (Sail_Bridge.driverRun (Run.start img tohost) 0 n).2.1 ∧
+      toRunStop (b.engine.run (b.engine.load img tohost) n).2.1 =
+        (Sail_Bridge.driverRun (Run.start img tohost) 0 n).2.2 := by
+  have hr := (selectEngine_run h img tohost n).1
+  obtain ⟨h1, h2, h3⟩ := archRef_runN n (Run.start img tohost) 0
+  rw [← hr] at h1 h2 h3
+  exact ⟨h1, h2, h3⟩
+
+/-- **Every engine the selector returns, seen one step at a time as a core engine (`Sim.Engine_Core`), has the
+core's contract against `archRef`, stops exactly as `archRef` does, and its loaded state has the invariant**, for
+every image: what the lockstep harness (`Sim.lockstepLoop`, `EngineLockstep.lean`) runs two of. -/
+theorem selectEngine_core_sound {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b) :
+    ∃ Inv, b.engine.toEngineCore.SoundWith archRef.toEngineReference Inv ∧
+      b.engine.toEngineCore.Halts_As archRef.toEngineReference Inv ∧
+      ∀ img tohost, Inv (b.engine.toEngineCore.load (img, tohost)) := by
+  obtain ⟨Inv, hs, hl⟩ := selectEngine_sound h
+  exact ⟨Inv, hs.toEngineCore, hs.halts_as, fun img tohost => hl img tohost⟩
 
 end LIFTRV64Sail

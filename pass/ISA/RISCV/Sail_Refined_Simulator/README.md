@@ -525,6 +525,10 @@ state, why it stopped, the steps left), `runStats` (the same run with the engine
 | `fast+block` (M5c's `block`) | the block dispatch over the hand-written arms: `Fast_Engine`'s state with the decode cache and its step, and basic blocks over the cache (`Block_Dispatch/Step.lean`): the guards, the interrupt test, the fuel test and the counters once per run of blocks | `Block_Engine.run` = `Block_Dispatch.run .hand` | `fast+block`, `slow` |
 | `generated+cache`, `generated+block` (G4) | the cache and the block dispatch over the generated arms | `Cache_Dispatch.run .generated`, `Block_Dispatch.run .generated` | the engine's name, `slow` |
 
+RV64 has the same seven engines, with the same names, knobs, selector and counters (`LIFTRV64Sail/Engine.lean`,
+`lift_run64 engine:<name>`, its own lockstep `tests/rv64_engine_lockstep_test.sh`): `README_RV64.md`, "The
+simulator".
+
 - **The contract** (`EngineSound.lean`): each engine proves that its run, seen through `view`, is
   `Arch_Model`'s driver loop (`fastEngine_run_view`, `archEngine_run_view`, `generatedEngine_run_view`, `cachedEngine_run_view`,
   `blockEngine_run_view`, M2.3's

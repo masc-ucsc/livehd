@@ -1068,3 +1068,11 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.generatedBlockEngine_load_inv
 #audit_axioms LIFTRV64Sail.knobEngine_sound
 #audit_axioms LIFTRV64Sail.knobEngine_load_inv
+-- the selector (`Engine.lean`, `EngineSound.lean`): the engine `lift_run64 engine:<name>` runs, by any knob spelling or
+-- `arch`; every engine it returns has the contract and its run is the driver loop from `lift_run64`'s start
+#audit_axioms LIFTRV64Sail.canonicalEngineName
+#audit_axioms LIFTRV64Sail.selectEngine
+#audit_axioms LIFTRV64Sail.selectEngine_sound
+#audit_axioms LIFTRV64Sail.selectEngine_run
+#audit_axioms LIFTRV64Sail.selectEngine_run_driver
+#audit_axioms LIFTRV64Sail.selectEngine_core_sound
