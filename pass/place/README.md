@@ -2019,8 +2019,13 @@ uses pairs to deliver the original polarity.
 For a pre-detail checkpoint, use `--set synth.route=true --until global_router`.
 In `--result-json`, `steps.stopped_after` records the completed stage.
 `qor.place.global_route` records the real-capacity verdict, violations,
-power-grid budget, untied loads, planned and inserted tree roots and WNS
-when constrained. The verdict can be `passed`, `failed` or `not_checked`.
+power-grid budget, untied loads and planned and inserted tree roots.
+With timing enabled, this checkpoint times the global-route guides and
+writes `synth/timing.json` with the `global_route_gcell` parasitic model.
+Its setup slack supplies `wns_ps` and `tns_ps` when constrained and guides
+the core search. Set `synth.gr.spef` to also save the extracted network.
+`synth/place/preroute_slack.tsv` retains the earlier placement estimate.
+The verdict can be `passed`, `failed` or `not_checked`.
 A failed gate can write a checkpoint with buffer realization blocked.
 After late insertion the report retains the pre-edit verdict and checks the
 changed design again. Detailed routing has its own result.

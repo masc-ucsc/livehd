@@ -46,7 +46,7 @@ def run(name, *settings, steps=(), config=None):
         raise AssertionError(json.loads(work.with_suffix(".json").read_text()).get("error"))
     assert p.returncode == 0, p.stderr[-3000:]
     if steps:
-        return
+        return json.loads(work.with_suffix(".json").read_text())
     if "synth.timing=false" not in settings:
         report = json.loads((work / "synth/timing.json").read_text())
         return report["designs"][0]
@@ -146,13 +146,37 @@ global_only = run("global", *physical, f"synth.gr.spef={gr}")
 assert global_only["parasitics"]["model"] == "global_route_gcell"
 global_nets, expected_pairs = check(gr)
 assert global_nets == global_only["parasitics"]["nets"] and expected_pairs
+
+
+def gr_probe(name, *settings, restart=False):
+    steps = ("--from", "global_router", "--until", "global_router") if restart else ("--until", "global_router")
+    result = run(name, *physical, "synth.route=true", *settings, steps=steps)
+    assert result["steps"]["stopped_after"] == "global_router"
+    assert "detail_router.route" not in result["recipe"]
+    work = root / name / "synth"
+    report = work / "timing.json"
+    assert str(report) in result["outputs"]
+    design = json.loads(report.read_text())["designs"][0]
+    assert design["parasitics"]["model"] == "global_route_gcell"
+    summary = result["qor"]["place"]["global_route"]
+    for metric in ("wns", "tns"):
+        assert math.isclose(summary[metric + "_ps"], design[metric] * design["time_unit_ps"], abs_tol=1e-6)
+    return summary["wns_ps"]
+
+
 # A previous SPEF at the requested output path must not change the restart key.
 checkpoint = root / "checkpoint.spef"
-run("checkpoint", *physical, "synth.route=true", f"synth.gr.spef={checkpoint}", steps=("--until", "global_router"))
+baseline = gr_probe("checkpoint", f"synth.gr.spef={checkpoint}")
 assert check(checkpoint)[0]
 checkpoint.write_text("stale output\n")
-run("checkpoint", *physical, "synth.route=true", f"synth.gr.spef={checkpoint}", steps=("--from", "global_router", "--until", "global_router"))
+assert gr_probe("checkpoint", f"synth.gr.spef={checkpoint}", restart=True) == baseline
 assert check(checkpoint)[0]
+# A completed physical cache entry cannot supply the intermediate guides.
+run("no_dump", *physical, "synth.route=true")
+gr_probe("no_dump")
+gr_probe("ot_probe", "synth.mapper=usyn", "synth.timing.engine=opentimer")
+run("untimed_probe", *physical, "synth.route=true", "synth.timing=false", f"synth.gr.spef={untimed}", steps=("--until", "global_router"))
+assert check(untimed)[0] and not (root / "untimed_probe/synth/timing.json").exists()
 # The per-metal profile must reach both estimates even without detailed routing.
 metals = re.findall(r"^LAYER (\S+)\n  TYPE ROUTING ;\n.*?^  WIDTH (\S+) ;", (data / "tech.lef").read_text(), re.M | re.S)
 assert metals
@@ -162,6 +186,21 @@ uncoupled.write_text(json.dumps({"layers": {
     for layer, _ in metals
 }}))
 profile = f"synth.route.timing_coupling={uncoupled}"
+# Change the extracted wires while keeping the placement and router priorities fixed.
+assert not math.isclose(gr_probe("profile_probe", profile, f"synth.gr.spef={repeat}"), baseline)
+for file in ("out.def", "preroute_slack.tsv"):
+    assert (root / "checkpoint/synth/place" / file).read_bytes() == (root / "profile_probe/synth/place" / file).read_bytes()
+
+# Tight timing exposes both negative slack and switching-window effects on the same wires.
+original_sdc = sdc.read_text()
+sdc.write_text("create_clock -name clk -period 0.065 [get_ports clk]\n")
+with_si = gr_probe("si_probe", f"synth.gr.spef={checkpoint}")
+si_network = checkpoint.read_bytes()
+without_si = gr_probe("si_probe", f"synth.gr.spef={checkpoint}", "synth.route.timing_si=0", restart=True)
+assert checkpoint.read_bytes() == si_network
+assert with_si < 0 and not math.isclose(with_si, without_si), (with_si, without_si)
+sdc.write_text(original_sdc)
+
 plain_place = run("plain_place", *physical, profile, f"synth.place.spef={repeat}")
 assert plain_place["parasitics"]["identity"] != placed["parasitics"]["identity"]
 assert repeat.read_bytes() != place.read_bytes()
