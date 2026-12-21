@@ -185,9 +185,13 @@ def archStep (s : ArchState) : ArchState :=
   ⟨pages, compactX m'', cnt'⟩
 
 /-- The start of `arch` for a program image: the image's page table, `lift_run64`'s start machine (with a core
-profile's settings, Sail's by default), the count 0. -/
+profile's settings, Sail's by default), the count 0. The machine's memory is the table's (`Run.memOfPages` of the table
+built once here): it is `Run.start`'s memory, `Run.memOfImage img`, by definition, but `Run.memOfImage` compiles to a
+function of the image and the address, which builds the image's table again at every byte read, until the first store
+replaces the memory. -/
 def archLoad (prof : Arch_Model.Profile64 := {}) (img : HDLProof.Run.Image) (tohost : Option Nat) : ArchState :=
-  ⟨Run.pagesOfImage img, Run.start img tohost prof, 0⟩
+  let pages := Run.pagesOfImage img
+  ⟨pages, { Run.start img tohost prof with mem := Run.memOfPages pages }, 0⟩
 
 /-- The commit line of a step of `arch`: `lift_run64`'s line, from the machine before and after. -/
 def archCommitLine (s s' : ArchState) : Option String :=

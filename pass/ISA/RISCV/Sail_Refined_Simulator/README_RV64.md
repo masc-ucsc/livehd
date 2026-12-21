@@ -183,9 +183,12 @@ driver loop; `archRunC_eq_run`: the same loop as one function is `Run.run`).
 `Arch_Model`'s memory is a function, so each store adds a layer; the run loop folds each retired store's bytes back into a page table
 (`Run.fold`; only stores, SCs and AMOs write RAM here, and `fold_step_all` proves that the fold keeps the memory for every step). riscv-tests run in 0.01 to 2 s
 each (the `-v-` ones about 1 s: most steps walk a page table, which Sail's TLB does not keep for superpages). On
-four loops of about 10^8 instructions it runs at 0.086 to 0.107 MIPS (memcpy, crc, sort) and 0.0098 MIPS (count, two
-`addi`s and a taken branch; why its steps take ten times as long is not known yet), one run each on a loaded development machine (indicative; before the
-compaction crc ran at 0.0065 MIPS and slowed down as the run grew).
+the first 10^6 steps of four loops it runs at about 0.1 MIPS, one run each on a loaded development machine (indicative;
+before the compaction crc ran at 0.0065 MIPS and slowed down as the run grew). Its start machine's memory is the image's
+page table, built once (`archLoad`: `Run.memOfPages` of the table, which is `Run.start`'s memory `Run.memOfImage img` by
+definition): `Run.memOfImage` compiles to a function of the image and the address, which built the table again at
+every byte read until the first store replaced the memory (count, which stores only at its end, ran at 0.0098 MIPS,
+rv64ui-p-add took 0.64 s; now 0.1 MIPS and 0.015 s).
 
 **`engine:fast`** runs `Fast_Engine` (`LIFTRV64Sail/Fast_Engine/`, RV32's `Fast_Engine` at RV64). Its state is the
 pc, the 64-bit registers as two `UInt32` halves each in a `Vector UInt32 66` (a `UInt32` is a scalar in an array, so a
