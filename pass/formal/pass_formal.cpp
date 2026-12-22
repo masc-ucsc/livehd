@@ -278,6 +278,10 @@ void Pass_formal::setup() {
                        "is elided on an unsolved property). A count, so the result is the same on every machine and under any load. "
                        "Default 5600 = the retired 10 s wall budget at the measured ~560 questions/s (ternip, 2026-12-02)",
                        "5600");
+  m.add_label_optional("contracts",
+                       "true|false prove the contracts of the top (clauses, tokens) in the build too: refuted is an error, undecided a warning; formal.work_budget "
+                       "defaults to 10 here",
+                       "false");
   m.add_label_optional("warn_deferred", "true|false warn whenever any obligation is deferred to runtime", "true");
   m.add_label_optional("warn_onehot", "true|false warn on a deferred Hotmux one-hot check", "true");
   m.add_label_optional("warn_assert", "true|false warn on a deferred assert", "true");

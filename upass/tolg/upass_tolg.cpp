@@ -4912,7 +4912,7 @@ private:
       root.resize(p);
     }
     root = root.substr(0, root.find('.'));
-    if (root.starts_with("___ff")) {
+    if (root.starts_with("___ff") || root.starts_with("__ct_")) {  // `__ct_`: a contract watches the stage from outside
       return {};
     }
     if (const auto key = "___flc_" + root; pin_map_.contains(key)) {
@@ -21917,7 +21917,10 @@ private:
     }
     return false;
   };
-  const bool result = has_reg(lnast->get_root());
+  // A free unit of a contract wall has no body, whatever its placeholder says.
+  const auto unit_name = lnast->get_graph_name();
+  const bool free_unit = unit_name.contains("__ct_in") || unit_name.contains("__ct_out");
+  const bool result = !free_unit && has_reg(lnast->get_root());
   cache_slot = result;
   return result;
 }
@@ -24119,7 +24122,9 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
   }
 
   auto io_setup = setup_io_impl(lnast, lib_path, registry);
-  if (lnast->is_blackbox()) {
+  // `X__ct_in` / `X__ct_out` of a generated contract wall (inou/prp/prp2lnast_goals.cpp): any value, each cycle.
+  const auto unit_name = lnast->get_graph_name();
+  if (lnast->is_blackbox() || unit_name.find("__ct_in") != std::string_view::npos || unit_name.find("__ct_out") != std::string_view::npos) {
     // A `(* blackbox *)` module is its interface only: the GraphIO just declared stays body-less, so
     // every instance remains an opaque Sub (a hard macro or vendor primitive), never an empty module
     // whose outputs read as unknown. A body left by an earlier build of this module is dropped.

@@ -229,7 +229,7 @@ Prp2lnast::Prp2lnast(std::string_view filename, std::string_view module_name, st
 
   src_filename = std::string(filename);
   src_relpath = livehd::srcloc::workspace_relative(filename);
-  prp_file = std::string(source);
+  prp_file = contract_walls(filename, source);  // more than `source` for `lhd formal verify` only
   has_contextual_literals_ = source.contains("0b?") || source.contains("0sb") || source.contains("0SB") || source.contains("0Sb") || source.contains("0sB");
   reads_valid_text_ = -1;
   next_synth_base_ = static_cast<uint32_t>(prp_file.size()) + 1;
@@ -1948,6 +1948,7 @@ void Prp2lnast::process_description() {
     }
     pending_hoists_.clear();
     desugar_fluid(c_ast);  // `fluid` lambdas become ordinary bodies plus the handshake
+    add_fluid_contract_goals();
     prpparse::link_parents(c_ast);
     for (prpparse::Ast* pre : top_prelude_) {
       prpparse::link_parents(pre);

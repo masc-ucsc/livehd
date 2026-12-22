@@ -78,4 +78,8 @@ std::vector<std::string> helper_statements(const std::string& path, const std::s
 // empty when there is none.
 std::pair<std::string, std::string> resolve_import(const std::string& importer, const std::string& spec);
 
+// Does `file` declare `lambda`, and does it with a contract?
+bool declares(const std::string& file, const std::string& lambda);
+bool has_contract(const std::string& file, const std::string& lambda);
+
 }  // namespace livehd::formal_blocks

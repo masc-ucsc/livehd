@@ -26,6 +26,7 @@
 #include <cvc5/cvc5.h>
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -153,6 +154,7 @@ struct Seq_model {
   std::vector<std::pair<cvc5::Term, cvc5::Term>> binds;  // symbol := term (asynchronous memory reads)
   std::vector<Seq_pin> pins;
   std::vector<cvc5::Term> envs;  // Boolean, assumed every cycle
+  std::set<int> after_reset;     // indices into envs: not assumed during the reset prologue
   std::vector<Seq_prop> props;
   std::vector<cvc5::Term> watch;  // input symbols reported in a mode-2 witness
   int reset_hold = 0;

@@ -307,6 +307,15 @@ void Prp2lnast::strip_lambda_contracts(Ast* lambda) {
   read_signature_contracts(sig);
   Ast* code = kid(lambda, Field::f_code);
   std::vector<std::string> models;
+  std::map<std::string, std::string> types;
+  if (const Ast* outs = kid(sig, Field::f_output); outs != nullptr && goals) {
+    for (const Ast* port : outs->kids) {
+      const Ast* cast = port->kind == Kind::typed_identifier ? kid(port, Field::f_type) : nullptr;
+      if (const Ast* type = cast != nullptr ? kid(cast, Field::f_type) : nullptr) {
+        types[contract_text(kid(port, Field::f_identifier))] = std::string(source_bytes(type->start_byte, type->end_byte));
+      }
+    }
+  }
   if (Ast* outs = kid(sig, Field::f_output); outs != nullptr && outs->kind == Kind::arg_list && code != nullptr) {
     models = move_debug_outputs(outs, code);
   }
@@ -317,6 +326,17 @@ void Prp2lnast::strip_lambda_contracts(Ast* lambda) {
   contract_scopes_.pop_back();
   if (goals) {
     add_contract_goals(goals);
+    Ast* outs = kid(sig, Field::f_output);
+    const Ast* name = kid(lambda, Field::f_name);
+    if (outs != nullptr && code != nullptr && name != nullptr
+        && std::string_view(source_bytes(lambda->start_byte, name->start_byte)).contains("mod")) {
+      std::vector<std::pair<std::string, std::string>> exposed;
+      for (const auto& m : models) {
+        exposed.emplace_back(m, types[m]);
+      }
+      expose_models(outs, code, exposed);
+      expose_tokens(outs, code, goals);
+    }
   } else if (code != nullptr) {
     drop_unread_models(code, std::move(models));
   }

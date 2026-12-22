@@ -952,6 +952,13 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(hhds::
 // are ABSOLUTE unroll indices (the after_reset reset-hold prologue occupies
 // 0..reset_hold-1; plain `assert` is checked only in the run window,
 // `assert_always` at every cycle, and in just_reset every cycle is checked).
+// Prefix of the scope of a closed unit's goals (Prop_result::scope): the rest is
+// the instance; every other scope is the name of a formal block.
+inline constexpr std::string_view k_unit_scope = "unit:";
+// A contract seen from its other side (`wall.<goal>`): a fact in the cycles where
+// that goal is checked, which excludes the reset prologue.
+[[nodiscard]] inline bool is_contract_fact(std::string_view msg) { return msg.starts_with("wall.") || msg.starts_with("'wall."); }
+
 struct Prop_result {
   std::string kind;   // assert | assert_always | assume
   std::string loc;    // source location ("" when tolg carried none)

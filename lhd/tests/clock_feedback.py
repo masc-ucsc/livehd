@@ -93,8 +93,8 @@ def search(late, density=8):
 
 source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[]) {
   reg payload:U16:[clock_pin=clk, reset_pin=rst] = 0
-  if advance and valid_in { payload = d }
   q = payload
+  if advance and valid_in { payload = d }
 }
 """)
 # Use a grid where the feedback arm improves on both keep and parent.
@@ -111,11 +111,11 @@ assert 0 < cost["hold_delay_ps"] < cost["delay_ps"]
 # the provisional placement used to shift the final deadlines on this case.
 source.write_text("""pub mod top(advance:Bool, clk:Clock, d0:U12, d1:U12, rst:Reset, permit0:Bool, permit1:Bool) -> (q0:U12@[], q1:U12@[]) {
   reg payload0:U12:[clock_pin=clk, reset_pin=rst] = 0
-  if advance { payload0 = if permit0 { d0 } else { 0b? } }
   q0 = payload0
+  if advance { payload0 = if permit0 { d0 } else { 0b? } }
   reg payload1:U12:[clock_pin=clk, reset_pin=rst] = 0
-  if advance { payload1 = if permit1 { d1 } else { 0b? } }
   q1 = payload1
+  if advance { payload1 = if permit1 { d1 } else { 0b? } }
 }
 """)
 sdc.write_text(sdc.read_text().replace("advance d rst", "advance d0 d1 rst permit0").replace("valid_in", "permit1"))

@@ -259,6 +259,16 @@ void Pass_lec::setup() {
                        "case-split control input: auto (default; pick the small-width input feeding the widest "
                        "variable shift-amount / mux-selector pins) | <input-name> (force) | none (disable)",
                        "auto");
+  m.add_label_optional("goal", "formal verify: prove only the contract goals this glob names, `Lambda.kind.name` (`Rocket.ensures.*`)", "");
+  m.add_label_optional("signoff",
+                       "formal verify: start from an empty store, fail unless every goal is proven or waived, and list what the result rests on",
+                       "false");
+  m.add_label_optional("proofs", "formal verify: Lean file that proves goals of the exported model; `lean` checks it (LEAN_PATH names the build of formal/lean)", "");
+  m.add_label_optional("waivers", "formal verify: file of goals accepted without a proof, one `Lambda.kind.name digest reason` per line", "");
+  m.add_label_optional("closed",
+                       "formal verify: a unit with an `ensures` or a `token` in its signature is seen by its callers through that contract only, "
+                       "and proven once beside them (default); false looks inside",
+                       "true");
   m.add_label_optional("retry",
                        "verdict-cache TIMEOUT policy: changed (default; an unchanged def that already came back "
                        "TIMEOUT-budget at this budget skips the re-attempt, reported \"TIMEOUT-budget (skipped: known "

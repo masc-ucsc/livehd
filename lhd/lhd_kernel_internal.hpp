@@ -80,6 +80,11 @@ inline constexpr std::string_view kFormalCommonFlags[] = {
     "assume_check",
     "bound",
     "engine",
+    "closed",
+    "goal",
+    "proofs",
+    "signoff",
+    "waivers",
     "profile",
     "portfolio",
     "effort",
@@ -988,6 +993,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
 Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& inputs, bool need_design = false,
                          const std::function<bool()>& reuse_duts = {});
 void compile_command(Options& opts, Result& res);
+void build_contract_goals(const Options& opts, Result& res);
 void scan_command(Options& opts, Result& res);
 
 std::string                shell_quote(const std::string& value);

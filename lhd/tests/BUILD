@@ -574,6 +574,24 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
+# as points, and the home check.
+sh_test(
+    name = "lhd_formal_contracts_state_test",
+    size = "large",
+    srcs = ["lhd_formal_contracts_state_test.sh"],
+    data = ["//lhd"],
+)
+
+# Contracts across units: closed units, tokens of a child, the sign-off run with
+# its waivers, the goals in Lean, and contract goals in a build.
+sh_test(
+    name = "lhd_formal_contracts_units_test",
+    size = "large",
+    srcs = ["lhd_formal_contracts_units_test.sh"],
+    data = ["//lhd"],
+)
+
 # `past(x, n)` in a formal block: the first temporal operator. History is
 # resolved by the ENGINE indexing the unroll (Monitor::Bind::delay), so the
 # monitor stays combinational and the "property holds STATE" refusal must not

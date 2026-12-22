@@ -20,11 +20,11 @@ driver = runpy.run_path("lhd/clock_fallback.py")
 source = root / "fill_payload.prp"
 source.write_text("""pub mod top(advance:Bool, clk:Clock, d0:U12, d1:U12, rst:Reset, permit0:Bool, permit1:Bool) -> (q0:U12@[], q1:U12@[]) {
   reg payload0:U12:[clock_pin=clk, reset_pin=rst] = 0
-  if !advance { payload0 = if permit0 { d0 } else { 0b? } }
   q0 = payload0
+  if !advance { payload0 = if permit0 { d0 } else { 0b? } }
   reg payload1:U12:[clock_pin=clk, reset_pin=rst] = 0
-  if !advance { payload1 = if permit1 { d1 } else { 0b? } }
   q1 = payload1
+  if !advance { payload1 = if permit1 { d1 } else { 0b? } }
 }
 """)
 sdc = root / "signals.sdc"

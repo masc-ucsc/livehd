@@ -2207,10 +2207,14 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   // Environment: `viol` latches once an assume fails; later cycles do not count.
   Bit e_now = one;
   for (int ei : p.envs) {
-    e_now = Abc_AigAnd(man, e_now, b.run(m.envs[static_cast<size_t>(ei)]));
+    Bit e = b.run(m.envs[static_cast<size_t>(ei)]);
     if (b.bad()) {
       return fail(b.why());
     }
+    if (m.after_reset.contains(ei)) {
+      e = Abc_AigOr(man, in_reset, e);
+    }
+    e_now = Abc_AigAnd(man, e_now, e);
   }
   auto [v_bi, viol] = latch("_viol");
   next.emplace_back(v_bi, Abc_AigOr(man, viol, Abc_ObjNot(e_now)));

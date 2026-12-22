@@ -14338,6 +14338,24 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     auto it = scope_act.find(scope);
     return it == scope_act.end() ? cvc5::Term() : it->second;
   };
+  // A closed unit of a contract runs on free inputs beside its callers
+  // (`__ct_unit`, inou/prp/prp2lnast_goals.cpp): nothing outside it bears on its
+  // goals, nor its assumes on theirs. So each one is a scope, and so are the
+  // callers -- unless a formal block needs their assumes in force.
+  auto unit_scope = [&](const Encoded& eo, const std::string& instance) -> std::string {
+    constexpr std::string_view k_unit = "__ct_unit";
+    std::string scope;
+    if (const auto at = instance.rfind(k_unit); at != std::string::npos) {
+      scope = std::string(k_unit_scope) + instance.substr(0, at + k_unit.size());
+    } else if ((monitors == nullptr || monitors->empty())
+               && std::any_of(eo.prop_instance.begin(), eo.prop_instance.end(), [&](const auto& p) { return p.second.contains(k_unit); })) {
+      scope = k_unit_scope;
+    }
+    if (!scope.empty() && !scope_act.contains(scope)) {
+      scope_act.emplace(scope, tm.mkConst(tm.getBooleanSort(), "act_scope:" + scope));
+    }
+    return scope;
+  };
   auto budget_check = [&](const cvc5::Term& bad, const cvc5::Term& act = cvc5::Term()) -> cvc5::Result {
     if (acc != nullptr) {  // --stats: LiveHD counts checks itself (cvc5 exposes none)
       ++acc->checks;
@@ -14948,9 +14966,16 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           } else {
             auto ac = occ_aclass.find(occ_key);
             aclass = ac != occ_aclass.end() ? ac->second : std::string{"internal"};
+            if (mon == nullptr) {  // first cycle: not registered yet, and in force only in its unit all the same
+              const auto pit = eo.prop_instance.find(ob.k.occ);
+              scope = unit_scope(eo, pit != eo.prop_instance.end() ? pit->second : std::string{});
+            }
           }
           if (!is_unchecked_assume_class(aclass)) {
             continue;
+          }
+          if (!checking && is_contract_fact(ob.k.msg)) {
+            continue;  // its other side is not checked in this cycle
           }
           const int w = ob.cond.width > 0 ? ob.cond.width : 1;
           assert_scoped(scope, tm.mkTerm(cvc5::Kind::DISTINCT, {fit_to(tm, ob.cond, w), tm.mkBitVector(static_cast<uint32_t>(w), 0)}));
@@ -15071,6 +15096,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             if (auto pit = eo.prop_instance.find(ob.k.occ); pit != eo.prop_instance.end()) {
               pr.instance = pit->second;
             }
+            pr.scope = unit_scope(eo, pr.instance);
           }
           if (mon == nullptr) {
             if (auto cit = eo.prop_cone.find(ob.k.occ); cit != eo.prop_cone.end()) {
@@ -15186,7 +15212,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             // SCOPED: a formal block's env assume constrains only that block's
             // own obligations, so two blocks with mutually-exclusive assumes no
             // longer poison each other into a global "assume set contradictory".
-            assert_scoped(pr.scope, holds);
+            if (checking || !is_contract_fact(pr.msg)) {
+              assert_scoped(pr.scope, holds);
+            }
             continue;
           }
           // input / internal (prove-then-use): fall through to the obligation
@@ -15603,6 +15631,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           if (pr.kind == "assume") {
             if (!opts.ignore_assumes && is_unchecked_assume_class(pr.aclass)) {
               env_scope.emplace_back(sm.envs.size(), pr.scope);
+              if (is_contract_fact(pr.msg)) {
+                sm.after_reset.insert(static_cast<int>(sm.envs.size()));
+              }
               sm.envs.push_back(holds);
             }
             continue;  // a checked assume is left out: fewer constraints, still sound
@@ -16446,8 +16477,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             for (size_t i : malive) {
               rs.assertFormula(mc_f0[i]);  // mined hypothesis at frame 0
             }
+            // A fact of a contract holds where the `requires` beside it do, so a
+            // goal may need another candidate in its own frame. One that passed
+            // may be used there: were the survivors not inductive together, the
+            // first of them to fail would have failed its own check.
+            const bool units = std::ranges::any_of(res.props, [](const Prop_result& p) { return p.scope.starts_with(k_unit_scope); });
             std::vector<size_t> keep;
-            for (size_t ix : alive) {
+            std::vector<size_t> again;
+            const auto step = [&](size_t ix) {
               const int w = cond_f[1].at(occ_of(ix)).width > 0 ? cond_f[1].at(occ_of(ix)).width : 1;
               cvc5::Term bad = tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, cond_f[1].at(occ_of(ix)), w), tm.mkBitVector(static_cast<uint32_t>(w), 0)});
               // Under the total budget each rung check is floored, so a candidate
@@ -16457,12 +16494,29 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               const auto trk = livehd::work_clock::now();
               const cvc5::Result sr = rung_check(bad, act_of(res.props[ix].scope));
               res.props[ix].solve_work += now_ms(trk);
-              if (sr.isUnsat()) {
-                keep.push_back(ix);
-              } else {
-                changed = true;  // dropped: not inductive relative to the set (or out of budget)
-                ind_drops.push_back(ix);
+              if (!sr.isUnsat()) {
+                return false;
               }
+              keep.push_back(ix);
+              if (units) {
+                const cvc5::Term kact = act_of(res.props[ix].scope);
+                const cvc5::Term h = truth(cond_f[1].at(occ_of(ix)));
+                rs.assertFormula(kact.isNull() ? h : tm.mkTerm(cvc5::Kind::IMPLIES, {kact, h}));
+              }
+              return true;
+            };
+            for (size_t ix : alive) {
+              if (!step(ix)) {
+                again.push_back(ix);
+              }
+            }
+            for (size_t before = alive.size(); units && !again.empty() && again.size() < before;) {
+              before = again.size();
+              std::erase_if(again, step);
+            }
+            for (size_t ix : again) {
+              changed = true;  // dropped: not inductive relative to the set (or out of budget)
+              ind_drops.push_back(ix);
             }
             std::vector<size_t> mkeep;
             for (size_t i : malive) {

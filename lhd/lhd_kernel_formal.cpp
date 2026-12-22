@@ -39,6 +39,8 @@
 #include "inline_sub.hpp"
 #include "job_manager.hpp"
 #include "latch_contract.hpp"
+#include "lhd_formal_lean.hpp"
+#include "lhd_formal_signoff.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lib_cell_prep.hpp"
 #include "lnast.hpp"
@@ -7923,7 +7925,7 @@ static std::string prop_undecided_why(const livehd::lec::Prop_result& p, const l
   std::string why = !p.undecided_why.empty() ? p.undecided_why  // carries its own remediation hint
                     : p.undecided_at >= 0
                         ? std::format("solver gave up at cycle {} with no recorded reason{}", p.undecided_at, human ? " (a LiveHD bug: please report it)" : "")
-                    : scope_vacuous ? (p.scope.empty() ? std::string{"the design's own assume set is contradictory"}
+                    : scope_vacuous ? (p.scope.empty() || p.scope == livehd::lec::k_unit_scope ? std::string{"the design's own assume set is contradictory"}
                                                        : std::format("assume set of block '{}' is contradictory", p.scope))
                                     : std::string{"not checked, and no reason was recorded (a LiveHD bug)"};
   if (p.kind == "assume") {
@@ -8282,6 +8284,15 @@ void formal_verify_command(Options& opts, Result& res) {
   }
 
   const auto label = formal_labels(opts);
+  const bool signoff = setting_enabled(label("signoff", "false"));
+  if (signoff && !label("goal", "").empty()) {
+    throw Lhd_error{"usage", "formal.signoff accounts for every goal: it does not go with formal.goal", "drop one of the two"};
+  }
+  if (signoff) {  // a wrong key must not make a stale result look fresh
+    opts.workdir = workdir(opts) + "/signoff";
+    fs::remove_all(opts.workdir);
+    fs::create_directories(opts.workdir);
+  }
   auto o = livehd::lec::parse_formal_options(label, formal_integer, formal_boolean);
   livehd::Work_watchdog::arm("formal.watchdog_s", std::atoll(label("watchdog_s", "86400").c_str()));
   livehd::Work_watchdog::stage("formal verify: loading the design");
@@ -8302,11 +8313,13 @@ void formal_verify_command(Options& opts, Result& res) {
     }
     // The clauses and tokens of a contract are goals here, and nowhere else.
     const auto& contract_top = opts.impl_top.empty() ? opts.top : opts.impl_top;
-    Prp2lnast::set_contract_goals(kind == "pyrope", contract_top, block_files);
+    Prp2lnast::set_contract_goals(kind == "pyrope", contract_top, block_files, label("goal", ""), label("closed", "true") != "false");
     struct Reset_contract_goals {
       ~Reset_contract_goals() { Prp2lnast::set_contract_goals(false); }
     } reset_contract_goals;
+    const auto emits = std::exchange(opts.emit_dirs, {});  // written after the proof, with its goals
     load_side_graphs(opts, res, kind, path, "impl", var);
+    opts.emit_dirs = emits;
     expand_fflop_cells(var);  // a fluid flop cell is checked as its fflop.v decomposition
     opts.compile_formal_preflight = saved_preflight;
     opts.sets.resize(saved_sets);
@@ -9355,6 +9368,10 @@ void formal_verify_command(Options& opts, Result& res) {
       }
     };
     if (p.kind == "assume" && livehd::lec::is_unchecked_assume_class(p.aclass)) {
+      if (wall_fact(r, p) == Wall_fact::proven) {
+        std::print("  assume{}{}: in force (a contract, proven on its other side){}\n", where, msg, coi);
+        continue;
+      }
       const char* why = p.aclass == "check_disabled" ? "formal.assume_check=false; treated as assume_nocheck" : "assume_nocheck";
       std::print("  assume{}{}: in force (UNCHECKED {}; verdicts are conditional and unchecked){}\n", where, msg, why, coi);
       vacuity_note();  // an env assume whose guard never holds constrains nothing
@@ -9426,6 +9443,8 @@ void formal_verify_command(Options& opts, Result& res) {
     }
     vacuity_note();
   }
+
+  print_conditional(r);
 
   // One-screen tally of the run, in the shape yosys/Jasper print.
   {
@@ -9550,7 +9569,7 @@ void formal_verify_command(Options& opts, Result& res) {
         if (fp.refuted_at < 0 || fp.trace.empty()) {
           continue;
         }
-        const std::string subject = fp.scope.empty() ? lecfail_simple_name(g->get_name()) : fp.scope;
+        const std::string subject = fp.scope.empty() || fp.scope.starts_with(livehd::lec::k_unit_scope) ? lecfail_simple_name(g->get_name()) : fp.scope;
         if (!emitted_tests.insert(subject).second) {
           continue;
         }
@@ -9679,6 +9698,42 @@ void formal_verify_command(Options& opts, Result& res) {
         .emit();
   }
 
+  Lean_proofs lean;
+  const auto proofs = label("proofs", "");
+  if (!proofs.empty() && find_slot(opts.emit_dirs, "lean") == nullptr) {
+    opts.emit_dirs.push_back({"lean", workdir(opts) + "/lean"});
+  }
+  if (const auto* dir = find_slot(opts.emit_dirs, "lean"); dir != nullptr) {
+    const auto goals = lower_lean_goals(g);
+    Lean_names names;
+    Eprp_var unit;
+    unit.graphs.push_back(goals.graph);
+    std::string name{g->get_name()};
+    name = name.substr(name.rfind('.') + 1);
+    const auto top = std::exchange(opts.top, name);
+    emit_lean_outputs(opts, res, unit);
+    opts.top = top;
+    res.outputs.push_back(write_lean_goals(goals, r, name, dir->path, o.reset_cycles, names));
+    if (!proofs.empty()) {
+      lean = check_lean_proofs(names, name, dir->path, proofs, workdir(opts) + "/lean_check");
+      for (const auto& [prop, axioms] : lean) {
+        std::print("  proven in Lean: {}{}\n", names.at(prop), axioms.empty() ? "" : " (with compiled code)");
+      }
+    }
+  }
+
+  if (signoff) {
+    const auto left = sign_off(r, g->get_name(), label("waivers", ""), opts.workdir + "/signoff.json", lean);
+    res.outputs.push_back(opts.workdir + "/signoff.json");
+    if (run_outcome.kind != livehd::lec::Outcome::Refuted_cex) {
+      if (!left.empty()) {
+        throw Lhd_error{"unsupported", std::format("'{}' is not signed off: {}", g->get_name(), left),
+                        "prove the goals left, or waive one by name in the file of --set formal.waivers=FILE"};
+      }
+      return;
+    }
+  }
+
   // The exit ladder: every outcome's message says what happened and the hint
   // what to fix; conclude_outcome() maps the outcome to the exit status (the
   // same mapping `lhd lec` uses).
@@ -9765,6 +9820,57 @@ void formal_verify_command(Options& opts, Result& res) {
     default: break;
   }
   conclude_outcome(run_outcome, "pass.formal", "formal", msg, hint);
+}
+
+// The contract goals of a build (`compile.formal.contracts`), within a small
+// budget. One that is refuted fails the build; one nobody decided is a warning,
+// and stays open for `lhd formal verify`.
+void build_contract_goals(const Options& opts, Result& res) {
+  // The file of the top; the others are reached through its imports.
+  std::string src;
+  size_t n_src = 0;
+  const auto unit = opts.top.substr(opts.top.rfind('.') + 1);
+  for (const auto& f : opts.files) {
+    if (f.ends_with(".prp")) {
+      ++n_src;
+      if (src.empty() && (unit.empty() || livehd::formal_blocks::declares(f, unit))) {
+        src = f;
+      }
+    }
+  }
+  if (n_src == 0) {
+    return;
+  }
+  if (src.empty() || (unit.empty() && n_src > 1)) {
+    livehd::diag::warn("pass.formal", "contract-goal-open", "formal")
+        .msg("the contracts of this build are not checked: {}", unit.empty() ? "no --top among several files" : std::format("no file declares '{}'", unit))
+        .hint("give --top a lambda of one of the files")
+        .emit();
+    return;
+  }
+  Options v = opts;
+  v.command = "formal";
+  v.files = {"verify", src};
+  v.emits.clear();
+  v.emit_dirs.clear();
+  v.workdir += "/contracts";
+  fs::create_directories(v.workdir);
+  if (std::ranges::none_of(v.sets, [](const auto& s) { return s.first == "formal.work_budget"; })) {
+    v.sets.emplace_back("formal.work_budget", "10");
+  }
+  Result mine;
+  try {
+    formal_verify_command(v, mine);
+  } catch (const Lhd_error& e) {
+    if (Prp2lnast::contract_goal_list().empty() && (unit.empty() || !livehd::formal_blocks::has_contract(src, unit))) {
+      return;  // nothing was claimed
+    }
+    if (e.cls != "unsupported" && e.cls != "timeout") {
+      throw;
+    }
+    livehd::diag::warn("pass.formal", "contract-goal-open", "formal").msg("{}", e.msg).hint("`lhd formal verify` works on it with a larger budget").emit();
+  }
+  res.recipe_steps.emplace_back("formal contracts");
 }
 
 // `lhd formal <sub>`: verify (above) | lec (rewritten to the lec command at

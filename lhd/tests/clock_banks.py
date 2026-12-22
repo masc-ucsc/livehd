@@ -31,12 +31,12 @@ def search(bits, optional, late=1, fraction=0.20):
 """
     for i in (0, 1):
         text += f"  reg payload{i}:U{bits}:[clock_pin=clk, reset_pin=rst] = 0\n"
+        text += f"  q{i} = payload{i}\n"  # the flop: read before the write
         if optional:
             text += f"  if advance {{ payload{i} = if permit{i} {{ d{i} }} else {{ 0b? }} }}\n"
         else:
             enable = "run" if i else "advance"
             text += f"  if {enable} and permit{i} {{ payload{i} = d{i} }}\n"
-        text += f"  q{i} = payload{i}\n"
     source.write_text(text + "}\n")
     early = "advance" if optional else "advance run"
     sdc.write_text(

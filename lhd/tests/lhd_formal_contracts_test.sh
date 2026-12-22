@@ -206,8 +206,8 @@ row ensures.up.echo REFUTED-cex
 
 # ── an unsupported goal is open, and an unhomed operand is an error ─────────
 cat >"$W/opened.prp" <<'EOF'
-pub mod opened(v:Bool, k:Bool, a:U8) -> (o:U8@[])
-  token t(p=(valid=v, data=a), q=(valid=w), pair=stage, kill=k)
+pub mod opened(v:Bool, k:Bool, last:Bool, a:U8) -> (o:U8@[])
+  token t(p=(valid=v, data=a, beats=last), q=(valid=w), pair=order, kill=k)
   ensures(o == r, "plain")
 {
   reg w:Bool = false
@@ -220,7 +220,7 @@ EOF
 verify opened 0 opened.prp
 grep -q 'contract-goal-open.*open goal: `opened.token.t' "$OUT" || fail "an unsupported token must be reported as open: $(cat "$OUT")"
 row ensures.plain PROVEN-full
-sed -e 's/opened/unhomed/; s/, kill=k//; s/ensures(o == r/ensures[t](a == r/' "$W/opened.prp" >"$W/unhomed.prp"
+sed -e 's/opened/unhomed/; s/, beats=last//; s/pair=order, kill=k/pair=stage/; s/^  o = r$/  const x = r + 1\n  assert[t](a == x)\n  o = r/' "$W/opened.prp" | sed 's/\\n/\'$'\n''/g' >"$W/unhomed.prp"
 verify unhomed 6 unhomed.prp
 grep -q 'claim-home' "$OUT" || fail "an operand with no home must be an error: $(cat "$OUT")"
 
