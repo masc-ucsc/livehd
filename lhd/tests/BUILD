@@ -485,6 +485,12 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "lhd_sim_restore_from_test",
+    srcs = ["lhd_sim_restore_from_test.sh"],
+    data = ["//lhd"],
+)
+
 # Hierarchical VCD (one writer shared down the sub-instance tree, nested $scope
 # per instance, sub io+flops traced) + the `sim.vcdfakedelay` style knob (default:
 # X settle window after each edge; false: plain edge-aligned updates) + the real

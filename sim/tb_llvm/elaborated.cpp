@@ -16,6 +16,7 @@
 
 #include "array_dim.hpp"
 #include "file_utils.hpp"
+#include "fnv1a.hpp"
 #include "integer_transfer.hpp"
 #include "lnast_ranges.hpp"
 #include "rapidjson/stringbuffer.h"
@@ -268,6 +269,7 @@ public:
     out.Uint64(state_words_);
     out.Key("frame_words");
     out.Uint64(frame_words_);
+    text(out, "code", std::to_string(code_hash(root, frames_)));
     out.Key("instances");
     out.StartArray();
     for (const auto& name : instance_order_) {
@@ -339,6 +341,14 @@ private:
   };
 
   [[noreturn]] void fail(Lnast_nid n, std::string message) const { throw Elaboration_error{ln_.span_of_nearest(n), std::move(message)}; }
+
+  uint64_t code_hash(Lnast_nid node, uint64_t hash) const {
+    hash = hash_util::fnv1a64(std::format("({}:{}", static_cast<int>(ln_.get_type(node)), ln_.get_name(node)), hash);
+    for (auto child : ln_.children(node)) {
+      hash = code_hash(child, hash);
+    }
+    return hash_util::fnv1a64(")", hash);
+  }
 
   Value* i64(uint64_t v) { return llvm::ConstantInt::get(module_.i64_, v); }
 
@@ -1056,6 +1066,25 @@ private:
     }
     const auto period = word(rt_, prp_tb::kRtPeriod);
     b_.CreateStore(b_.CreateAdd(b_.CreateLoad(module_.i64_, period), i64(1)), period);
+    if (!trace_) {
+      step_done();
+    }
+  }
+
+  void step_done() {
+    auto* fn = b_.GetInsertBlock()->getParent();
+    auto* due = BasicBlock::Create(module_.ctx(), "step.due", fn);
+    auto* call = BasicBlock::Create(module_.ctx(), "step.done", fn);
+    auto* next = BasicBlock::Create(module_.ctx(), "step.next", fn);
+    b_.CreateCondBr(b_.CreateICmpSLE(b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtCkptLeft)), i64(0)), due, next);
+    b_.SetInsertPoint(due);
+    const auto callback = b_.CreateLoad(module_.ptr_, word(rt_, prp_tb::kRtStepDone));
+    b_.CreateCondBr(b_.CreateIsNotNull(callback), call, next);
+    b_.SetInsertPoint(call);
+    const auto type = llvm::FunctionType::get(module_.void_, {module_.ptr_, module_.ptr_}, false);
+    b_.CreateCall(type, callback, {rt_, state_});
+    b_.CreateBr(next);
+    b_.SetInsertPoint(next);
   }
 
   void report_undefined(const Instance& instance, Value* instance_state, size_t index) {
@@ -1175,16 +1204,20 @@ private:
       fail(start, "invalid range for the elaborated cycle index");
     }
     std::vector<Local> frame;
+    const auto keep = [&](std::string_view name, const Local& local) {
+      const auto& type = local.type;
+      frames_ = hash_util::fnv1a64(std::format("{}:{}:{}:{}:{};", name, type.bits, type.sign, type.string, local.array_size.value_or(0)), frames_);
+      frame.push_back(local);
+    };
     if (top_index) {
-      for (const auto& entry : locals_) {
-        frame.push_back(entry.second);
+      const Type count_type{64, false};
+      keep("", {failures_, count_type});
+      for (const auto& [name, local] : locals_) {
+        keep(name, local);
       }
       for (const auto& [name, array] : arrays_) {
-        frame.push_back({array.slot, array.element, array.size});
+        keep(name, {array.slot, array.element, array.size});
       }
-      frame.push_back({
-          failures_, {64, false}
-      });
     }
     auto count = read(count_node);
     Value* start_index = nullptr;
@@ -1195,7 +1228,7 @@ private:
       auto* ready = BasicBlock::Create(module_.ctx(), "tick.ready", fn);
       llvm::IRBuilder<> entry_builder(entry_, entry_->begin());
       auto* count_slot = entry_builder.CreateAlloca(module_.ity(count.type.bits));
-      frame.push_back({count_slot, count.type});
+      keep("", {count_slot, count.type});
       b_.CreateStore(count.ir, count_slot);
       const auto cycle = b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtResume));
       const auto saved = b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtResumeStmt));
@@ -2108,6 +2141,7 @@ private:
   llvm::AllocaInst* failures_ = nullptr;
   size_t state_words_ = 0;
   size_t frame_words_ = 0;
+  uint64_t frames_ = hash_util::kFnv1a64_offset;
   std::map<std::string, Local, std::less<>> locals_;
   std::map<std::string, Array, std::less<>> arrays_;
   std::map<std::string, std::vector<Tuple_entry>, std::less<>> tuples_;
@@ -2227,7 +2261,7 @@ std::expected<void, Elaboration_error> emit_elaborated(const Elaborated_request&
       Writer out(payload);
       out.StartObject();
       out.Key("schema_version");
-      out.Uint(prp_tb::kNullableCheckpointSchema);
+      out.Uint(prp_tb::kRestartSchema);
       text(out, "kind", "sim_tb");
       const auto& first = *request.roots.front();
       const auto source = request.source_file.empty() ? first.span_of_nearest(first.get_root()).file : std::string(request.source_file);

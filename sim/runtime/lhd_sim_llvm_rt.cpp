@@ -20,18 +20,23 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <print>
 #include <ranges>
 #include <set>
+#include <span>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "debug_env.hpp"
@@ -329,6 +334,8 @@ public:
   }
 };
 
+using Step_values = std::map<std::pair<size_t, const Field*>, std::vector<uint64_t>>;
+
 struct Rt_ctx : prp_tb::Rt {
   const std::vector<Site>* sites = nullptr;
   const std::vector<Print_site>* prints = nullptr;
@@ -369,6 +376,12 @@ struct Rt_ctx : prp_tb::Rt {
   // `reported`; restore_checkpoint replaces `reported` and clears it.
   std::vector<std::vector<uint8_t>> inst_seen;
   size_t undefined_errors = 0;  // fatal sites hit: each fails the test
+  std::string test_id;
+  const std::vector<std::pair<std::string, std::string>>* descriptors = nullptr;
+  std::vector<Settle> mark, settle;
+  std::vector<uint64_t> step_words;
+  int64_t step_cycle = -2;
+  int64_t iteration = 0, armed = 0;
 };
 
 long poll_period(const Ckpt_cfg& c) { return c.every > 0 ? c.every : 256; }
@@ -384,9 +397,65 @@ struct Checkpoint {
   // Invalid-read (fatal undefined) state: a hit before the checkpoint must survive a resume.
   size_t undefined_errors = 0;
   std::vector<std::pair<std::string, std::string>> reported;
+  int64_t iteration = -1;
+  std::vector<uint64_t> state;
+  std::vector<int64_t> frame;
+  std::optional<Step_values> last_step;
 };
 
-bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint64_t* state, int64_t cycle, int64_t stmt, int64_t tick_index) {
+size_t field_words(const Field& f) { return f.kind == Field::memory ? Native_array_layout(f.bits, f.entries).words() : (f.bits + 63) / 64; }
+
+template <typename Words>
+auto words_of(const Rt_ctx& rt, size_t inst, const Field& f, Words& state) {
+  return std::span(state).subspan(rt.inst_bases[inst] + f.word, field_words(f));
+}
+
+template <typename Visit>
+void each_scalar(const Rt_ctx& rt, Visit visit) {
+  for (size_t i = 0; i < rt.inst_duts.size(); ++i) {
+    for (const auto& f : rt.inst_duts[i]->fields) {
+      if (f.kind != Field::memory) {
+        visit(i, f, rt.inst_bases[i] + f.word, field_words(f));
+      }
+    }
+  }
+}
+
+std::vector<uint64_t> scalar_words(const Rt_ctx& rt, const uint64_t* state) {
+  std::vector<uint64_t> out;
+  each_scalar(rt, [&](size_t, const Field&, size_t at, size_t n) { out.insert(out.end(), state + at, state + at + n); });
+  return out;
+}
+
+void step_done_cb(prp_tb::Rt* base, const uint64_t* state) {
+  auto* rt = static_cast<Rt_ctx*>(base);
+  rt->step_words = scalar_words(*rt, state);
+  rt->step_cycle = rt->cycle;
+}
+
+Step_values changed_since_step(const Rt_ctx& rt, const uint64_t* state) {
+  Step_values out;
+  const auto* was = rt.step_words.data();
+  each_scalar(rt, [&](size_t inst, const Field& f, size_t at, size_t n) {
+    if (!std::equal(was, was + n, state + at)) {
+      out.emplace(std::pair{inst, &f}, std::vector(was, was + n));
+    }
+    was += n;
+  });
+  return out;
+}
+
+Checkpoint checkpoint_here(const Rt_ctx& rt, const uint64_t* state, int64_t cycle, int64_t stmt) {
+  Checkpoint at{.cycle = cycle, .stmt = stmt, .tick_index = rt.legacy ? cycle : rt.tick_index, .period = rt.period, .pool = rt.pool.values()};
+  at.iteration = rt.iteration;
+  at.frame.assign(rt.frame, rt.frame + rt.frame_slots);
+  if (rt.step_cycle == cycle - 1) {
+    at.last_step = changed_since_step(rt, state);
+  }
+  return at;
+}
+
+bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint64_t* state, const Checkpoint& at) {
   namespace fs = std::filesystem;
   std::error_code ec;
   const std::string tmp = dir + ".tmp-" + std::to_string(::getpid());
@@ -397,7 +466,7 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
     f.close();
     return static_cast<bool>(f);
   };
-  if (ec || !write_words("/state.bin", state, rt.state_words) || !write_words("/frame.bin", rt.frame, rt.frame_slots)) {
+  if (ec || !write_words("/state.bin", state, rt.state_words) || !write_words("/frame.bin", at.frame.data(), rt.frame_slots)) {
     fs::remove_all(tmp, ec);
     return false;
   }
@@ -406,13 +475,13 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
     rapidjson::Writer<rapidjson::StringBuffer> w(buf);
     w.StartObject();
     w.Key("cycle");
-    w.Int64(cycle);
+    w.Int64(at.cycle);
     w.Key("stmt");
-    w.Int64(stmt);
+    w.Int64(at.stmt);
     w.Key("tick_index");
-    w.Int64(tick_index);
+    w.Int64(at.tick_index);
     w.Key("period");
-    w.Int64(rt.period);
+    w.Int64(at.period);
     w.Key("words");
     w.Uint64(rt.state_words);
     w.Key("slots");
@@ -425,7 +494,7 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
     w.String(rt.args_id.data(), static_cast<rapidjson::SizeType>(rt.args_id.size()));
     w.Key("strings");
     w.StartArray();
-    for (const auto& str : rt.pool.values()) {
+    for (const auto& str : at.pool) {
       w.String(str.data(), static_cast<rapidjson::SizeType>(str.size()));
     }
     w.EndArray();
@@ -459,11 +528,49 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
       w.EndArray();
     }
     w.EndArray();
+    if (!rt.test_id.empty() && at.iteration >= 0 && at.last_step) {
+      w.Key("test");
+      w.RawValue(rt.test_id.data(), rt.test_id.size(), rapidjson::kObjectType);
+      w.Key("iteration");
+      w.Int64(at.iteration);
+      w.Key("instances");
+      w.StartArray();
+      for (size_t i = 0; i < rt.inst_duts.size(); ++i) {
+        w.StartObject();
+        w.Key("stem");
+        w.String(rt.inst_duts[i]->stem.data(), static_cast<rapidjson::SizeType>(rt.inst_duts[i]->stem.size()));
+        w.Key("base");
+        w.Uint64(rt.inst_bases[i]);
+        w.EndObject();
+      }
+      w.EndArray();
+      w.Key("last_step");
+      w.StartArray();
+      for (const auto& [key, words] : *at.last_step) {
+        const auto& [inst, field] = key;
+        w.StartArray();
+        w.Uint64(inst);
+        w.String(field->name.data(), static_cast<rapidjson::SizeType>(field->name.size()));
+        w.Uint(field->kind);
+        for (const auto word : words) {
+          w.Uint64(word);
+        }
+        w.EndArray();
+      }
+      w.EndArray();
+    }
     w.EndObject();
     std::ofstream f(tmp + "/meta.json");
     f << buf.GetString() << '\n';
     f.close();
-    if (!f || !std::ofstream(tmp + "/complete")) {
+    bool ok = static_cast<bool>(f);
+    for (const auto& [name, text] : *rt.descriptors) {
+      std::ofstream d(tmp + "/" + name, std::ios::binary);
+      d << text;
+      d.close();
+      ok = ok && d;
+    }
+    if (!ok || !std::ofstream(tmp + "/complete")) {
       fs::remove_all(tmp, ec);
       return false;
     }
@@ -491,6 +598,65 @@ std::vector<std::pair<long, std::string>> list_checkpoints(const std::string& te
   }
   std::sort(out.begin(), out.end());
   return out;
+}
+
+bool read_progress(const rapidjson::Document& md, bool legacy, Checkpoint& ck) {
+  const auto has = [&](const char* key) { return md.IsObject() && md.HasMember(key); };
+  if (has("tick_index") && md["tick_index"].IsInt64() && has("period") && md["period"].IsInt64() && has("strings") && md["strings"].IsArray()) {
+    ck.tick_index = md["tick_index"].GetInt64();
+    ck.period = md["period"].GetInt64();
+    if (ck.tick_index < 0 || ck.period < 0) {
+      return false;
+    }
+    ck.pool.clear();
+    for (const auto& str : md["strings"].GetArray()) {
+      if (!str.IsString()) {
+        break;
+      }
+      ck.pool.emplace_back(str.GetString(), str.GetStringLength());
+    }
+    if (ck.pool.size() != md["strings"].Size()) {
+      return false;
+    }
+  } else if (!legacy) {
+    return false;
+  }
+  if (has("first_failure")) {
+    const auto& f = md["first_failure"];
+    if (!f.IsObject() || !f.HasMember("cycle") || !f["cycle"].IsInt64() || !f.HasMember("line") || !f["line"].IsInt()) {
+      return false;
+    }
+    ck.first.has = true;
+    ck.first.cycle = f["cycle"].GetInt64();
+    ck.first.line = f["line"].GetInt();
+    for (const auto& [key, value] : {
+             std::pair{"cond", &ck.first.cond},
+             std::pair{"file", &ck.first.file},
+             std::pair{ "msg",  &ck.first.msg},
+             std::pair{ "loc",  &ck.first.loc}
+    }) {
+      if (f.HasMember(key) && f[key].IsString()) {
+        value->assign(f[key].GetString(), f[key].GetStringLength());
+      }
+    }
+  }
+  if (has("undefined_errors")) {
+    if (!md["undefined_errors"].IsUint64()) {
+      return false;
+    }
+    ck.undefined_errors = md["undefined_errors"].GetUint64();
+  }
+  if (has("undefined_reported") && md["undefined_reported"].IsArray()) {
+    for (const auto& pr : md["undefined_reported"].GetArray()) {
+      if (pr.IsArray() && pr.Size() == 2 && pr[0].IsString() && pr[1].IsString()) {
+        ck.reported.emplace_back(std::string(pr[0].GetString(), pr[0].GetStringLength()), std::string(pr[1].GetString(), pr[1].GetStringLength()));
+      }
+    }
+  }
+  if (has("iteration") && md["iteration"].IsInt64()) {
+    ck.iteration = md["iteration"].GetInt64();
+  }
+  return true;
 }
 
 std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle, bool legacy, bool strict_args, std::string& error) {
@@ -532,56 +698,8 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
       continue;
     }
     Checkpoint ck{cycle, md["stmt"].GetInt64(), cycle, cycle, path, rt.pool.values(), {}, 0, {}};
-    if (has("tick_index") && md["tick_index"].IsInt64() && has("period") && md["period"].IsInt64() && has("strings") && md["strings"].IsArray()) {
-      ck.tick_index = md["tick_index"].GetInt64();
-      ck.period = md["period"].GetInt64();
-      if (ck.tick_index < 0 || ck.period < 0) {
-        continue;
-      }
-      ck.pool.clear();
-      for (const auto& str : md["strings"].GetArray()) {
-        if (!str.IsString()) {
-          break;
-        }
-        ck.pool.emplace_back(str.GetString(), str.GetStringLength());
-      }
-      if (ck.pool.size() != md["strings"].Size()) {
-        continue;
-      }
-    } else if (!legacy) {
+    if (!read_progress(md, legacy, ck)) {
       continue;
-    }
-    if (has("first_failure")) {
-      const auto& f = md["first_failure"];
-      if (!f.IsObject() || !f.HasMember("cycle") || !f["cycle"].IsInt64() || !f.HasMember("line") || !f["line"].IsInt()) {
-        continue;
-      }
-      ck.first.has = true;
-      ck.first.cycle = f["cycle"].GetInt64();
-      ck.first.line = f["line"].GetInt();
-      for (const auto& [key, value] : {
-               std::pair{"cond", &ck.first.cond},
-               std::pair{"file", &ck.first.file},
-               std::pair{ "msg",  &ck.first.msg},
-               std::pair{ "loc",  &ck.first.loc}
-      }) {
-        if (f.HasMember(key) && f[key].IsString()) {
-          value->assign(f[key].GetString(), f[key].GetStringLength());
-        }
-      }
-    }
-    if (has("undefined_errors")) {
-      if (!md["undefined_errors"].IsUint64()) {
-        continue;
-      }
-      ck.undefined_errors = md["undefined_errors"].GetUint64();
-    }
-    if (has("undefined_reported") && md["undefined_reported"].IsArray()) {
-      for (const auto& pr : md["undefined_reported"].GetArray()) {
-        if (pr.IsArray() && pr.Size() == 2 && pr[0].IsString() && pr[1].IsString()) {
-          ck.reported.emplace_back(std::string(pr[0].GetString(), pr[0].GetStringLength()), std::string(pr[1].GetString(), pr[1].GetStringLength()));
-        }
-      }
     }
     all.push_back(std::move(ck));
     if (strict_args) {
@@ -592,14 +710,13 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
   return all;
 }
 
-bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>& state, std::vector<int64_t>& frame) {
-  const auto read_words = [&](const char* file, void* data, size_t words) {
-    std::ifstream f(ck.path / file, std::ios::binary);
-    return f.read(static_cast<char*>(data), static_cast<std::streamsize>(words * 8)) && f.peek() == EOF;
-  };
-  if (!read_words("state.bin", state.data(), rt.state_words) || !read_words("frame.bin", frame.data(), rt.frame_slots)) {
-    return false;
-  }
+bool read_words(const fs::path& path, void* data, size_t words) {
+  std::ifstream f(path, std::ios::binary);
+  return f.read(static_cast<char*>(data), static_cast<std::streamsize>(words * 8)) && f.peek() == EOF;
+}
+
+void start_at(Rt_ctx& rt, const Checkpoint& ck) {
+  rt.iteration = ck.iteration;
   rt.resume = ck.cycle;
   rt.resume_stmt = ck.stmt;
   rt.tick_index = ck.tick_index;
@@ -614,6 +731,13 @@ bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>&
     }
   }
   rt.pool.restore(ck.pool);
+}
+
+bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>& state, std::vector<int64_t>& frame) {
+  if (!read_words(ck.path / "state.bin", state.data(), rt.state_words) || !read_words(ck.path / "frame.bin", frame.data(), rt.frame_slots)) {
+    return false;
+  }
+  start_at(rt, ck);
   return true;
 }
 
@@ -638,10 +762,155 @@ void reap_checkpoint(Rt_ctx& rt) {
   }
 }
 
+struct Start_field {
+  size_t inst = 0;
+  const Field* field = nullptr;
+  bool given = false;
+};
+
+struct Start {
+  Checkpoint at;
+  std::vector<Start_field> fields;
+};
+
+std::expected<Start, std::string> read_start(const Rt_ctx& rt, const fs::path& dir) {
+  rapidjson::Document md, own;
+  md.Parse(slurp((dir / "meta.json").string()).c_str());
+  own.Parse(rt.test_id.c_str());
+  const rapidjson::Value none;
+  const auto member = [&](const rapidjson::Value& object, const char* key) -> const rapidjson::Value& {
+    if (object.IsObject()) {
+      if (const auto it = object.FindMember(key); it != object.MemberEnd()) {
+        return it->value;
+      }
+    }
+    return none;
+  };
+  const auto& test = member(md, "test");
+  const auto& instances = member(md, "instances");
+  const auto& last_step = member(md, "last_step");
+  const auto& args = member(md, "args");
+  if (!test.IsObject() || !instances.IsArray() || !last_step.IsArray() || !args.IsString() || !member(md, "cycle").IsInt64() || !member(md, "stmt").IsInt64()
+      || !member(md, "iteration").IsInt64() || !member(md, "words").IsUint64() || !member(md, "slots").IsUint64()) {
+    return std::unexpected("does not describe the design it was saved from");
+  }
+  for (const auto& m : own.GetObject()) {
+    if (member(test, m.name.GetString()) != m.value) {
+      return std::unexpected(std::format("was saved with another {}", m.name.GetString()));
+    }
+  }
+  if (std::string_view(args.GetString(), args.GetStringLength()) != rt.args_id) {
+    return std::unexpected("was saved with other simulation arguments");
+  }
+  const auto& layout = member(md, "layout_version");
+  if (!layout.IsUint64() || layout.GetUint64() != livehd::sim::native_layout_version) {
+    return std::unexpected("has another state layout");
+  }
+
+  Start start;
+  auto& at = start.at;
+  at.cycle = member(md, "cycle").GetInt64();
+  at.stmt = member(md, "stmt").GetInt64();
+  std::error_code ec;
+  const auto size = fs::file_size(dir / "state.bin", ec);
+  const auto file = std::make_unique_for_overwrite<uint64_t[]>(ec ? 0 : size / sizeof(uint64_t));
+  const std::span words(file.get(), ec ? 0 : size / sizeof(uint64_t));
+  at.frame.resize(rt.frame_slots);
+  if (ec || at.cycle < 0 || at.stmt < 0 || !read_progress(md, false, at) || at.iteration <= 0 || at.iteration > at.cycle
+      || member(md, "words").GetUint64() != words.size() || member(md, "slots").GetUint64() != rt.frame_slots || instances.Size() != rt.inst_duts.size()
+      || !read_words(dir / "state.bin", words.data(), words.size()) || !read_words(dir / "frame.bin", at.frame.data(), at.frame.size())) {
+    return std::unexpected("is damaged");
+  }
+  at.first = {};
+  at.reported.clear();
+  at.undefined_errors = 0;
+  if (!at.frame.empty()) {
+    at.frame[0] = 0;
+  }
+
+  at.state.assign(rt.state_words, 0);
+  using Name = std::pair<int, std::string_view>;
+  std::vector<std::map<Name, const Field*>> given(rt.inst_duts.size());
+  for (size_t i = 0; i < rt.inst_duts.size(); ++i) {
+    const auto& stem = member(instances[static_cast<rapidjson::SizeType>(i)], "stem");
+    const auto& base = member(instances[static_cast<rapidjson::SizeType>(i)], "base");
+    const auto was = stem.IsString() ? livehd::sim::read_dut(dir, stem.GetString()) : std::unexpected("");
+    if (!was || !base.IsUint64() || base.GetUint64() > words.size() || was->words > words.size() - base.GetUint64()) {
+      return std::unexpected("is damaged");
+    }
+    std::map<Name, const Field*> before;
+    for (const auto& f : was->fields) {
+      before.emplace(Name{f.kind, f.name}, &f);
+    }
+    for (const auto& f : rt.inst_duts[i]->fields) {
+      const auto it = before.find({f.kind, f.name});
+      const bool same = f.kind != Field::output && it != before.end() && !f.pruned && !it->second->pruned && f.bits == it->second->bits
+                        && f.entries == it->second->entries && f.sign == it->second->sign;
+      start.fields.push_back({i, &f, same});
+      if (same) {
+        std::ranges::copy(words.subspan(base.GetUint64() + it->second->word, field_words(f)), words_of(rt, i, f, at.state).begin());
+        given[i].emplace(Name{f.kind, f.name}, &f);
+      }
+    }
+  }
+  at.last_step.emplace();
+  for (const auto& v : last_step.GetArray()) {
+    if (!v.IsArray() || v.Size() < 4 || !v[0].IsUint64() || v[0].GetUint64() >= given.size() || !v[1].IsString() || !v[2].IsInt()) {
+      return std::unexpected("is damaged");
+    }
+    const auto& fields = given[v[0].GetUint64()];
+    const auto it = fields.find({
+        v[2].GetInt(), {v[1].GetString(), v[1].GetStringLength()}
+    });
+    if (it == fields.end()) {
+      continue;
+    }
+    std::vector<uint64_t> value;
+    for (rapidjson::SizeType w = 3; w < v.Size(); ++w) {
+      if (v[w].IsUint64()) {
+        value.push_back(v[w].GetUint64());
+      }
+    }
+    if (value.size() != field_words(*it->second)) {
+      return std::unexpected("is damaged");
+    }
+    at.last_step->insert_or_assign({v[0].GetUint64(), it->second}, std::move(value));
+  }
+  return start;
+}
+
+void fill_start(const Rt_ctx& rt, Start& start, const Checkpoint& known) {
+  for (const auto& f : start.fields) {
+    if (!f.given) {
+      std::ranges::copy(words_of(rt, f.inst, *f.field, known.state), words_of(rt, f.inst, *f.field, start.at.state).begin());
+    }
+  }
+}
+
+void settle_start(const Rt_ctx& rt, Step_values last_step, std::vector<uint64_t>& state) {
+  const auto exchange = [&] {
+    for (auto& [key, words] : last_step) {
+      std::ranges::swap_ranges(words, words_of(rt, key.first, *key.second, state));
+    }
+  };
+  const auto each_instance = [&](const std::vector<Settle>& call) {
+    for (size_t i = 0; i < call.size(); ++i) {
+      call[i](state.data() + rt.inst_bases[i]);
+    }
+  };
+  exchange();
+  each_instance(rt.mark);
+  each_instance(rt.settle);
+  exchange();
+  each_instance(rt.mark);
+}
+
 void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stmt) {
   auto* rt = static_cast<Rt_ctx*>(base);
-  rt->ckpt_left = poll_period(rt->ckpt);
-  const auto tick_index = rt->legacy ? cycle : rt->tick_index;
+  if (rt->iteration >= 0) {
+    rt->iteration += rt->armed;
+  }
+  rt->armed = rt->ckpt_left = poll_period(rt->ckpt);
   if (!rt->ckpt.enabled) {
     return;
   }
@@ -653,6 +922,11 @@ void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stm
   } else if (std::chrono::duration<double>(now - rt->last_ckpt).count() < rt->interval) {
     return;
   }
+  if (rt->step_done != nullptr && rt->step_cycle != cycle - 1) {
+    rt->armed = 1;
+    rt->ckpt_left = 0;
+    return;
+  }
   reap_checkpoint(*rt);
   const std::string dir = rt->test_dir + "/c" + std::to_string(cycle);
   std::error_code ec;
@@ -660,10 +934,10 @@ void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stm
   rt->wrote_checkpoint = true;
   const pid_t pid = ::fork();
   if (pid == 0) {  // the child owns a copy-on-write snapshot: the parent keeps simulating
-    ::_exit(write_checkpoint_files(*rt, dir, state, cycle, stmt, tick_index) ? 0 : 1);
+    ::_exit(write_checkpoint_files(*rt, dir, state, checkpoint_here(*rt, state, cycle, stmt)) ? 0 : 1);
   }
   if (pid < 0) {
-    if (!write_checkpoint_files(*rt, dir, state, cycle, stmt, tick_index)) {
+    if (!write_checkpoint_files(*rt, dir, state, checkpoint_here(*rt, state, cycle, stmt))) {
       std::fprintf(stderr, "lhd sim: checkpoint write failed in %s\n", dir.c_str());
     }
   } else {
@@ -1520,6 +1794,7 @@ int main(int argc, char** argv) {
   uint64_t seed = 1;
   Ckpt_cfg ckpt;
   long restart_cycle = -1;
+  std::string restore_from;
   Replay_config replay;
   bool check_observation = false;
   std::map<std::string, std::string> plus;
@@ -1565,6 +1840,8 @@ int main(int argc, char** argv) {
       ckpt.every = std::strtol(next().c_str(), nullptr, 10);
     } else if (a == "--restart-cycle") {
       restart_cycle = std::strtol(next().c_str(), nullptr, 10);
+    } else if (a == "--restore-from") {
+      restore_from = next();
     } else if (a == "--vcd-out") {
       replay.vcd_out = next();
     } else if (a == "--vcd-from") {
@@ -1616,6 +1893,11 @@ int main(int argc, char** argv) {
     }
   }
 
+  if ((restart_cycle >= 0) + !restore_from.empty() + replay.requested() > 1) {
+    std::fprintf(stderr, "lhd sim: --restart-cycle, --restore-from and observation options cannot be combined\n");
+    return 2;
+  }
+
   const auto manifest_text = slurp(simdir + "/" + prp_tb::kManifest);
   rapidjson::Document man;
   man.Parse(manifest_text.c_str());
@@ -1650,6 +1932,10 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  if (schema < prp_tb::kRestartSchema && !restore_from.empty()) {
+    std::fprintf(stderr, "lhd sim: --restore-from needs a current simulation setup; rerun the setup\n");
+    return 2;
+  }
   const bool legacy = schema < 2;
   const bool nullable_checkpoint = schema >= prp_tb::kNullableCheckpointSchema;
   uint64_t design_hash = fnv1a64(manifest_text);
@@ -1709,12 +1995,14 @@ int main(int argc, char** argv) {
   livehd::sim::Native_objects objects;
   std::string error;
   const bool hash_design = !legacy && !ckpt.dir.empty();
+  std::vector<std::pair<std::string, std::string>> descriptors;
   if (hash_design) {
     design_hash = fnv1a64(slurp(simdir + "/" + prp_tb::kObject), design_hash);
   }
   for (const auto& [stem, d] : duts) {
     if (hash_design) {
-      design_hash = fnv1a64(slurp(simdir + "/" + stem + ".dut.json"), design_hash);
+      descriptors.emplace_back(stem + ".dut.json", slurp(simdir + "/" + stem + ".dut.json"));
+      design_hash = fnv1a64(descriptors.back().second, design_hash);
       // Preserve the descriptor order in checkpoint IDs even when JIT placement uses a different order.
       for (const auto& o : d.objects) {
         design_hash = fnv1a64(slurp(simdir + "/" + o), design_hash);
@@ -1890,7 +2178,7 @@ int main(int argc, char** argv) {
       // state: each instance's words end to end, powered on and settled
       std::vector<uint64_t> state(t["state_words"].GetUint64() + 1, 0);
       std::vector<int64_t> frame(t["frame_words"].GetUint64() + 1, 0);
-      std::vector<Settle> settle_functions;
+      std::vector<Settle> settle_functions, mark_functions;
       for (const auto& in : t["instances"].GetArray()) {
         const auto& d = duts.at(in["stem"].GetString());
         auto* base = state.data() + in["base"].GetUint64();
@@ -1912,7 +2200,8 @@ int main(int argc, char** argv) {
           err = e1;
           break;
         }
-        reinterpret_cast<void (*)(uint64_t*)>(reinterpret_cast<void*>(dirty))(base);
+        mark_functions.push_back(reinterpret_cast<Settle>(reinterpret_cast<void*>(dirty)));
+        mark_functions.back()(base);
         settle_functions.push_back(reinterpret_cast<Settle>(reinterpret_cast<void*>(settle)));
         settle_functions.back()(base);
       }
@@ -2026,6 +2315,20 @@ int main(int argc, char** argv) {
           }
           rt.design_id = std::to_string(run_hash);
           rt.ckpt_left = rt.ckpt.enabled ? poll_period(ckpt) : (int64_t{1} << 60);
+          rt.armed = rt.ckpt_left;
+          rt.step_done = schema >= prp_tb::kRestartSchema && rt.ckpt.enabled ? step_done_cb : nullptr;
+          rt.descriptors = &descriptors;
+          rt.mark = mark_functions;
+          rt.settle = settle_functions;
+          if (t.HasMember("code")) {
+            rt.test_id = std::format(R"({{"name":"{}","testbench":"{}","seed":{},"init_zero":{},"unknown_zero":{}}})", escape(name), t["code"].GetString(),
+                                     seed, init_zero, unknown_zero);
+          }
+          for (const auto& in : t["instances"].GetArray()) {
+            rt.inst_duts.push_back(&duts.at(in["stem"].GetString()));
+            rt.inst_bases.push_back(in["base"].GetUint64());
+            rt.inst_seen.emplace_back(rt.inst_duts.back()->undefined.size(), uint8_t{0});
+          }
           if (restart_cycle >= 0) {
             const auto checkpoints = compatible_checkpoints(rt, restart_cycle, legacy, true, err);
             if (!checkpoints.empty()) {
@@ -2039,10 +2342,23 @@ int main(int argc, char** argv) {
               std::fprintf(stderr, "lhd sim: no compatible checkpoint <= %ld; replaying from cycle 0\n", restart_cycle);
             }
           }
-          for (const auto& in : t["instances"].GetArray()) {
-            rt.inst_duts.push_back(&duts.at(in["stem"].GetString()));
-            rt.inst_bases.push_back(in["base"].GetUint64());
-            rt.inst_seen.emplace_back(rt.inst_duts.back()->undefined.size(), uint8_t{0});
+          if (!restore_from.empty()) {
+            if (auto start = read_start(rt, restore_from); !start) {
+              err = std::format("the checkpoint {} {}", restore_from, start.error());
+            } else {
+              Checkpoint power_on{.tick_index = 0};
+              power_on.state = state;
+              fill_start(rt, *start, power_on);
+              state = std::move(start->at.state);
+              settle_start(rt, *start->at.last_step, state);
+              std::ranges::copy(start->at.frame, frame.begin());
+              start_at(rt, start->at);
+              rt.design_id += "+restored";
+              std::fprintf(stderr,
+                           "lhd sim: warning: started at cycle %lld from %s: nothing shows that this design gets to that state, so the results may be "
+                           "wrong\n",
+                           static_cast<long long>(start->at.cycle), restore_from.c_str());
+            }
           }
           rt.sites = &sites;
           rt.file = man["file"].GetString();

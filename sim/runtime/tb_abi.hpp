@@ -13,6 +13,7 @@ constexpr const char* kObject = "drv.tb.o";
 constexpr const char* kManifest = "drv.tb.json";
 // Starting with this manifest version, a null callback disables checkpoint polling.
 inline constexpr unsigned kNullableCheckpointSchema = 4;
+inline constexpr unsigned kRestartSchema = 5;
 // Unsigned parameters carry an extra zero sign bit in the native ABI.
 inline constexpr unsigned kMaxTbWidth = livehd::kMaxIntTypeWidth + 1;
 
@@ -55,12 +56,13 @@ struct Rt {
   uint64_t* resolved_params;  // same word offsets as args, written for expression defaults
   // Typed integer valueplusarg. The buffer arrives initialized to its fallback.
   void (*integer_plusarg)(Rt* rt, int64_t key, uint32_t bits, uint32_t flags, uint64_t* words);
+  void (*step_done)(Rt* rt, const uint64_t* state);
 };
 // Indices of the fields above in 64-bit words (the generated code addresses them that way).
 constexpr int kRtAssert = 0, kRtPrint = 1, kRtCheckpoint = 2, kRtTrace = 3, kRtUnknown = 4, kRtStr = 5, kRtUndefined = 6, kRtPlusarg = 7, kRtUser = 8,
               kRtCycle = 9, kRtCkptLeft = 10, kRtResume = 11, kRtResumeStmt = 12, kRtStop = 13, kRtFrame = 14, kRtPeriod = 15, kRtTickIndex = 16,
               kRtResolvedParams = 17;
-constexpr int kRtIntegerPlusarg = 18;
+constexpr int kRtIntegerPlusarg = 18, kRtStepDone = 19;
 constexpr uint32_t kPlusargDefault = 1, kPlusargSigned = 2;
 constexpr const char* kTraceObject = "drv.tb.trace.o";
 

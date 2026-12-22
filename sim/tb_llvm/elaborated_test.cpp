@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "gtest/gtest.h"
 #include "lnast_manager.hpp"
@@ -207,6 +208,7 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
     unsigned assertions = 0;
     unsigned prints = 0;
     unsigned traces = 0;
+    unsigned steps = 0;
     std::array<int64_t, 16> frame{};
     std::array<uint64_t, 4> state{};
     int64_t cycle = -1;
@@ -240,10 +242,15 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
       capture.tick = runtime->tick_index;
     }
   };
+  rt.step_done = [](prp_tb::Rt* runtime, const uint64_t* current) {
+    EXPECT_EQ(current[1], current[0] + 1);
+    ++static_cast<Run*>(runtime->user)->steps;
+  };
   const std::array<uint64_t, 2> matched{5, 1};
   const std::array<uint64_t, 2> override_value{0, 1};
   EXPECT_EQ(test(&rt, state.data(), matched.data()), 0);
   EXPECT_EQ(rt.period, 15);
+  EXPECT_EQ(std::exchange(run.steps, 0U), 15U);
   EXPECT_EQ(state[1], 5);
   ASSERT_EQ(run.cycle, 2);
   auto restarted = rt;
@@ -256,13 +263,23 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
   auto saved = run.state;
   EXPECT_EQ(test(&restarted, saved.data(), matched.data()), 0);
   EXPECT_EQ(restarted.period, rt.period);
+  EXPECT_EQ(std::exchange(run.steps, 0U), 9U);
   EXPECT_EQ(saved, state);
+  auto spaced = rt;
+  spaced.cycle = -1;
+  spaced.period = 0;
+  spaced.checkpoint = [](prp_tb::Rt* runtime, uint64_t*, int64_t, int64_t) { runtime->ckpt_left = 2; };
+  std::array<uint64_t, 4> again{255, 0, 0, 0};
+  EXPECT_EQ(test(&spaced, again.data(), matched.data()), 0);
+  EXPECT_EQ(again, state);
+  EXPECT_EQ(std::exchange(run.steps, 0U), 6U);
+  rt.step_done = nullptr;
   rt.period = 0;
   state = {};
   EXPECT_EQ(test(&rt, state.data(), override_value.data()), 1);
   EXPECT_EQ(rt.period, 0);
   EXPECT_EQ(run.assertions, 1);
-  EXPECT_EQ(run.prints, 3);
+  EXPECT_EQ(run.prints, 4);
 
   Native_objects tracer;
   ASSERT_TRUE(tracer.load(tmp + "/kernel.o", error)) << error;

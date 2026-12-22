@@ -45,6 +45,7 @@ cc_library(
     deps = [
         ":module",
         "//core:file_utils",
+        "//core:serialization_hdrs",
         "//core:sim_native_abi",
         "//lnast",
         "//sim/dut:descriptor",
