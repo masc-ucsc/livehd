@@ -12,6 +12,6 @@ pub mod invalid_check_gated_clock::[timecheck=false](clk:Clock, rst:Reset, en:Bo
   reg r:U8:[clock_pin=gclk, reset_pin=rst] = 0
   mut v:U8 = nil
   if en { v = a }
-  r = v
   q = r
+  r = v
 }

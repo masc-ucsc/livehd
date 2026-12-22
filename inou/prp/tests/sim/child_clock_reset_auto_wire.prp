@@ -26,7 +26,7 @@
 // caller's side of the polarity is checked too.
 
 mod acr_cnt(clk:Clock, rst:Reset, en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
 }
@@ -37,7 +37,7 @@ pub mod acr_minted(en:Bool) -> (q:U8@[0]) {
 }
 
 mod acr_cnt8(clk:Clock, rst_n:Reset, en:Bool) -> (q:U8@[0]) {
-  reg cnt:U8:[negreset=true] = 0 // clocked by `clk`, reset while `rst_n` is low
+  reg cnt:U8:[negreset=true, ordering="old"] = 0 // clocked by `clk`, reset while `rst_n` is low
   if en { wrap cnt = cnt + 1 }
   q = cnt
 }
@@ -50,7 +50,7 @@ pub mod acr_named(clk:Clock, rst:Reset, en:Bool) -> (q:U8@[0], q8:U8@[0]) {
 }
 
 pub mod acr_mixed(clk:Clock, rst_n:Reset, en:Bool) -> (q:U8@[0], qo:U8@[0], qa:U8@[0]) {
-  reg own:U8:[negreset=true] = 0 // this caller's own regs read `rst_n` active-low
+  reg own:U8:[negreset=true, ordering="old"] = 0 // this caller's own regs read `rst_n` active-low
   if en { wrap own = own + 1 }
   qo = own
   const c = acr_cnt(rst=!rst_n, en=en)  // active-low caller `rst_n` into an active-high child
@@ -60,7 +60,7 @@ pub mod acr_mixed(clk:Clock, rst_n:Reset, en:Bool) -> (q:U8@[0], qo:U8@[0], qa:U
 }
 
 pub mod acr_docs(clk:Clock, rst_n:Reset, en:Bool) -> (q:U8@[0], qo:U8@[0]) {
-  reg own:U8:[negreset=true] = 0 // active-low, like the child
+  reg own:U8:[negreset=true, ordering="old"] = 0 // active-low, like the child
   if en { wrap own = own + 1 }
   qo = own
   const c = acr_cnt8(en=en)    // `clk` and `rst_n` wired to acr_docs' own

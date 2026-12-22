@@ -14,7 +14,7 @@ mod lane(en:Bool) -> (value:U8@[0]) {
   if en { wrap count += 1 }
 }
 mod dut(en:Bool, addr:U2, data:U17) -> (out:U8@[0], nested:U8@[0], rd:U17@[0]) {
-  reg acc:U8 = 0
+  reg acc:U8:[ordering="old"] = 0
   reg bank:[4]U17 = 0
   if en {
     wrap acc += 1

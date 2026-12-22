@@ -14,6 +14,6 @@
 pub mod const_clock_reg_local(d:U4) -> (q:U4@[1]) {
   const k = 0
   reg r:U4:[clock_pin=k] = 0   // locate_warning_here
-  r = d
   q = r
+  r = d
 }

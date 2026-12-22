@@ -14,7 +14,7 @@
 // window with a constant mask. lhd/tests/width_scoreboard pins the emitted
 // size.
 pub mod byte_lane_write(k:U2, we:Bool, byte_i:U8, v:U32) -> (q:U32@[0], c:U32@[0]) {
-  reg w:U32 = 0
+  reg w:U32:[ordering="old"] = 0
   if we {
     w#[(k * 8)..+8] = byte_i
   }

@@ -1732,6 +1732,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   livehd::placement::validate_boundary_pin_options(out.boundarypins);
   out.legroute = truthy(synth_set(opts, "place.legroute", "true"));
   out.legroute_options.capacity_share = auto_number("place.legroute.capacity_share");  // -1: the placer derives it
+  out.io_layers = synth_set(opts, "route.io_layers", "");
   out.legroute_options.route_layers = synth_set(opts, "route.layers", "");
   out.legroute_options.route_escape = truthy(synth_set(opts, "place.legroute.route_escape", "true"));
   out.legroute_options.global_margin = integer("place.legroute.global_margin", "8");
@@ -5678,6 +5679,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   for (const auto* path : {&synth_rcx, &place_rcx, &gr_rcx, &dr_rcx}) {
     if (!path->empty() && !rcx_paths.insert(fs::absolute(*path).lexically_normal()).second) {
       throw Lhd_error{"usage", "duplicate SPEF destination", *path};
+    }
+  }
+  if (run_place && !place_options.io_layers.empty()) {
+    try {
+      (void)place_options.io_layer_names(place_options.technology().lef);
+    } catch (const std::invalid_argument& e) {
+      throw Lhd_error{"usage", e.what(), "choose an inclusive LEF range inside synth.route.layers with both routing directions"};
     }
   }
   if (run_route) {
@@ -9779,12 +9787,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (path.empty()) {
         return;  // Timing feedback without a dump at this stage.
       }
-      std::ostringstream bytes;
-      livehd::rcx::write_spef(bytes, top, snapshot);
-      if (auto ec = livehd::file_utils::write_file_atomic(path, bytes.view())) {
+      if (auto ec = stream_export_file(path, [&](std::ostream& out) { livehd::rcx::write_spef(out, top, snapshot); })) {
         throw Lhd_error{"io", "cannot write SPEF " + path, ec.message()};
       }
       res.outputs.emplace_back(path);
+    } catch (const std::bad_alloc&) {
+      throw;  // Let lhd_main report the memory limit separately from invalid RC data.
     } catch (const std::exception& error) {
       throw Lhd_error{"unsupported", "cannot extract SPEF " + path, error.what()};
     }

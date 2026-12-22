@@ -9,7 +9,7 @@
 // fflop.v as `t`, so prp-statematch-fbuf_noretry pairs every register by name
 // (t.q, t.shadowq, t.shadowValid, t.priv_qValidla2 and total).
 pub fluid fbuf_noretry(a:U8) -> (s:U16) {
-  reg total:U16 = 0
+  reg total:U16:[ordering="old"] = 0
   fluid stage[1] t = a          // stage 0 writes t
   wrap total = total + t        // stage 1: reads t, never retries it
   s = total                     // stage 0 (it reads only state): the running sum with each token

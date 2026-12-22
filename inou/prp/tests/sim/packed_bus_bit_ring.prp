@@ -29,15 +29,15 @@
 //   req(c) = (go(c) << 1) | ((c+2) & 1)
 
 mod deva::[timecheck=false](req:U8) -> (resp:U8@[]) {
-  reg cnt:U7 = 1
+  reg cnt:U7:[ordering="old"] = 1
   wrap cnt  = cnt + 1
   resp = (cnt << 1) | ((req >> 1) & 1)
 }
 
 mod devb::[timecheck=false](resp:U8, go:U1) -> (req:U8@[]) {
   reg v:U1 = 0
-  v   = go
   req = (v << 1) | ((resp >> 1) & 1)
+  v   = go
 }
 
 pub mod bitring::[timecheck=false](go:U1, d:U8) -> (q_resp:U8@[], q_req:U8@[], ctl:U8@[]) {
@@ -52,8 +52,8 @@ pub mod bitring::[timecheck=false](go:U1, d:U8) -> (q_resp:U8@[], q_req:U8@[], c
 
   // CONTROL: a plain flop, so a failure above is specifically the bus ring.
   reg c:U8 = 0
-  c   = d
   ctl = c
+  c   = d
 }
 
 test bitring.packed_buses_thread_at_bit_level {

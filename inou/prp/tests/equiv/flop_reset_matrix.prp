@@ -42,12 +42,12 @@
 // active-low flops say `negreset=true` explicitly (the `_n` suffix used to
 // flip it).
 pub mod matrix(reset:Reset, reset_n:Reset, en:Bool) -> (q_pp:U8@[0], q_pn:U8@[0], q_ps:U8@[0], q_np:U8@[0], q_nn:U8@[0], q_ns:U8@[0]) {
-  reg r_pp:U8:[async=true, reset_pin=reset]                 = 1  // posedge clk, async posedge reset
-  reg r_pn:U8:[async=true, reset_pin=reset_n, negreset=true] = 2  // posedge clk, async negedge reset_n
-  reg r_ps:U8:[reset_pin=reset]                             = 3  // posedge clk, sync reset
-  reg r_np:U8:[posclk=false, async=true, reset_pin=reset]   = 4  // negedge clk, async posedge reset
-  reg r_nn:U8:[posclk=false, async=true, reset_pin=reset_n, negreset=true] = 5  // negedge clk, async negedge reset_n
-  reg r_ns:U8:[posclk=false, reset_pin=reset]               = 6  // negedge clk, sync reset
+  reg r_pp:U8:[async=true, reset_pin=reset, ordering="old"]                 = 1  // posedge clk, async posedge reset
+  reg r_pn:U8:[async=true, reset_pin=reset_n, negreset=true, ordering="old"] = 2  // posedge clk, async negedge reset_n
+  reg r_ps:U8:[reset_pin=reset, ordering="old"]                             = 3  // posedge clk, sync reset
+  reg r_np:U8:[posclk=false, async=true, reset_pin=reset, ordering="old"]   = 4  // negedge clk, async posedge reset
+  reg r_nn:U8:[posclk=false, async=true, reset_pin=reset_n, negreset=true, ordering="old"] = 5  // negedge clk, async negedge reset_n
+  reg r_ns:U8:[posclk=false, reset_pin=reset, ordering="old"]               = 6  // negedge clk, sync reset
 
   if en and r_pp < 200 { wrap r_pp = r_pp + 1 }
   if en and r_pn < 200 { wrap r_pn = r_pn + 1 }

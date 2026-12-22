@@ -14,9 +14,9 @@ mod two(ca:Clock, cb:Clock, start:Bool, a:U8, b:U8, c:Bool) -> (o:U16@[2], q:U8@
   if start {
     o = mul(a, b, clock=ca)
   }
-  reg t:U8:[clock_pin=cb] = 0
-  t = a
+  reg t:U8:[clock_pin=cb, ordering="old"] = 0
   q = t
+  t = a
   p = 0
   if c { p = t }
 }

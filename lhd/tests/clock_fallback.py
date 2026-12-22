@@ -48,7 +48,7 @@ required = "if advance and valid_in { payload = d }"
 
 def write(condition):
     source.write_text(f"""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {{
-  reg payload:U8:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   {condition}
   q = payload
 }}
@@ -133,7 +133,7 @@ if sys.argv[1:] == ["controls"]:
     work = root / "mixed"
     selected = work / "clock_fallback/selected"
     source.write_text("""pub mod top(advance:Bool, clk:Clock, force_in:Bool, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[]) {
-  reg payload:U16:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U16:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and (force_in or !valid_in) { payload = d }
   q = payload
 }

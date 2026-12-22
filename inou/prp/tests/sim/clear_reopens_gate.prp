@@ -11,8 +11,8 @@
 // reset and reset|clear state): it is not cleared, but like non-reset state
 // during a reset (the same ruling) it sees the reopened edge.
 mod lane() -> (q:U8@[0], k:U8@[0]) {
-  reg count:U8 = 10
-  reg keep:U8:[clear_pin=false] = 50
+  reg count:U8:[ordering="old"] = 10
+  reg keep:U8:[clear_pin=false, ordering="old"] = 50
   wrap count += 1
   wrap keep += 1
   q = count
@@ -20,7 +20,7 @@ mod lane() -> (q:U8@[0], k:U8@[0]) {
 }
 
 mod alane() -> (q:U8@[0]) {
-  reg count:U8:[async=true] = 30
+  reg count:U8:[async=true, ordering="old"] = 30
   wrap count += 1
   q = count
 }

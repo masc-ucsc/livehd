@@ -15,7 +15,7 @@ mod bool_top_ports_arm(go:Bool, stop:Bool) -> (hit:Bool@[0]) {
 }
 
 pub mod bool_top_ports(clk:Clock, rst:Reset, go:Bool, stop:Bool, n:U4) -> (busy:Bool@[0], hit:Bool@[0], cnt:U4@[0], run_bit:U1@[0]) {
-  reg run:Bool = false
+  reg run:Bool:[ordering="old"] = false
   if go { run = true } elif stop { run = false }
   const a = bool_top_ports_arm(go=go, stop=stop)
   busy = run

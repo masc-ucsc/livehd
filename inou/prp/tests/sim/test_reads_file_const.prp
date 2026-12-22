@@ -17,7 +17,7 @@ comptime const M = K * 3
 const T = (const lo = 1, const hi = 9)
 
 mod dut(a:U8) -> (o:U8@[1]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   wrap r = a + K
   o = r
 }

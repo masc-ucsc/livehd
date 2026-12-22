@@ -11,12 +11,12 @@
 // not finish). Now linear; the result is checked cycle by cycle.
 type T = (f0:U8, f1:U8, f2:U8, f3:U8, f4:U8, f5:U8, f6:U8, f7:U8, f8:U8, f9:U8, f10:U8, f11:U8, f12:U8, f13:U8, f14:U8, f15:U8, f16:U8, f17:U8, f18:U8, f19:U8, f20:U8, f21:U8, f22:U8, f23:U8, f24:U8, f25:U8, f26:U8, f27:U8, f28:U8, f29:U8, f30:U8, f31:U8, f32:U8, f33:U8, f34:U8, f35:U8, f36:U8, f37:U8, f38:U8, f39:U8)
 pub mod tuple_reg_chain_valid(v:Bool, kill:Bool, a:U8) -> (o:U8@[], ov:Bool@[]) {
-  reg s1:T = nil
-  reg s2:T = nil
-  reg s3:T = nil
-  reg s4:T = nil
-  reg s5:T = nil
-  reg s6:T = nil
+  reg s1:T:[ordering="old"] = nil
+  reg s2:T:[ordering="old"] = nil
+  reg s3:T:[ordering="old"] = nil
+  reg s4:T:[ordering="old"] = nil
+  reg s5:T:[ordering="old"] = nil
+  reg s6:T:[ordering="old"] = nil
   if v { s1 = (f0=a ^ 0, f1=a ^ 1, f2=a ^ 2, f3=a ^ 3, f4=a ^ 4, f5=a ^ 5, f6=a ^ 6, f7=a ^ 7, f8=a ^ 8, f9=a ^ 9, f10=a ^ 10, f11=a ^ 11, f12=a ^ 12, f13=a ^ 13, f14=a ^ 14, f15=a ^ 15, f16=a ^ 16, f17=a ^ 17, f18=a ^ 18, f19=a ^ 19, f20=a ^ 20, f21=a ^ 21, f22=a ^ 22, f23=a ^ 23, f24=a ^ 24, f25=a ^ 25, f26=a ^ 26, f27=a ^ 27, f28=a ^ 28, f29=a ^ 29, f30=a ^ 30, f31=a ^ 31, f32=a ^ 32, f33=a ^ 33, f34=a ^ 34, f35=a ^ 35, f36=a ^ 36, f37=a ^ 37, f38=a ^ 38, f39=a ^ 39) } else { s1 = nil }
   if s1.[valid] and not kill { s2 = s1 } else { s2 = nil }
   if s2.[valid] and not kill { s3 = s2 } else { s3 = nil }

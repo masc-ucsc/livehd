@@ -4,7 +4,7 @@ comb pass1(a:U8) -> (b:U8) {
   b = a
 }
 pub mod invalid_read_through_port(go:Bool, x:U8) -> (q:U8@[1]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   mut w:U8 = nil
   if go { w = x }
   r = pass1(w).b

@@ -335,7 +335,7 @@ expect_fail_with "sim on a yosys-read derived clock" "neither the clock nor a cl
 # this file owes is that the refusal is gone.
 cat > "$W/twoclk.prp" <<'EOF'
 pub mod twoclk(clka:Clock, clkb:Clock, d:U8) -> (qa:U8@[1], qb:U8@[2]) {
-  reg ra:U8:[clock_pin=clka] = 0
+  reg ra:U8:[clock_pin=clka, ordering="old"] = 0
   reg rb:U8:[clock_pin=clkb] = 0
   qa = ra
   qb = rb

@@ -24,6 +24,6 @@
 
 pub mod top<REGS32=false>(index:U5) -> (value:U5@[]) {
   reg decoded:Unsigned(bits=if REGS32 { 5 } else { 4 }) = nil
-  wrap decoded = index
   value = decoded
+  wrap decoded = index
 }

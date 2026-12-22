@@ -20,7 +20,7 @@
 pub mod top(en:U1, request:U4) -> (grant:U4@[], state_q:U16@[]) {
   comptime const N = 4
   // Upper triangle: requester i outranks j for i < j.
-  reg state:U16 = 0x08CE
+  reg state:U16:[ordering="old"] = 0x08CE
 
   mut can:U4 = 0
   for i in 0..<N {

@@ -238,7 +238,7 @@ grep -qE "^formal verify: '[^']*' PROVEN-(full|bounded)" "$OUT" || fail "expecte
 # `past(acc.t, 1)` read the current value and the false claim below PROVED.
 cat >"$W/tgl.prp" <<'EOF'
 mod leaf(en:Bool) -> (q:Bool@[0]) {
-  reg t:Bool = false
+  reg t:Bool:[ordering="old"] = false
   if en {
     t = not t
   }

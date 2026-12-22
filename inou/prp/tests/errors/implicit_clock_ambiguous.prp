@@ -16,6 +16,6 @@
 
 pub mod implicit_clock_ambiguous(clock:Clock, clk:Clock, d:U4) -> (q:U4@[1]) {
   reg r:U4 = 5   // locate_error_here
-  r = d
   q = r
+  r = d
 }

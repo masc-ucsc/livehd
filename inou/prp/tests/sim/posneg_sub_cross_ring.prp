@@ -25,7 +25,7 @@ comb mix(x:U8, y:U8) -> (z:U8) {
 
 pub mod xring(d:U8) -> (qp:U8@[0], qn:U8@[0]) {
   reg p:U8 = 0
-  reg n:U8:[posclk=false] = 0
+  reg n:U8:[posclk=false, ordering="old"] = 0
   qp = p
   qn = n
   mut fwd = mix(x=p, y=d)   // POS->NEG: the fall must see this period's post-rise p

@@ -14,8 +14,8 @@
 
 mod ccd_leaf(clk:Clock = 0, d:U4) -> (q:U4@[1]) {
   reg r:U4 = 0
-  r = d
   q = r
+  r = d
 }
 
 pub mod const_clock_default(d:U4) -> (q:U4@[1]) {

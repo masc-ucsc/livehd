@@ -46,7 +46,7 @@ grep -Eq 'reg m:\[4\]U8:\[.*reset_pin=rst_n, async=true, negreset=true.*\] = \(4
   || fail "the for-loop reset of m is not m's asynchronous active-low reset"
 grep -Eq 'reg n:\[4\]U4:\[.*reset_pin=rst, async=true[],].*\] = \(1, 2, 4, 8\)' "$PRP" \
   || fail "the element-list reset of n is not n's asynchronous active-high reset"
-grep -q 'reg c:U8:\[initial=165, reset_pin=rst, async=true\]' "$PRP" \
+grep -q 'reg c:U8:\[initial=165, reset_pin=rst, async=true, ordering="old"\]' "$PRP" \
   || fail "the register in the same rung lost its asynchronous reset"
 
 # Both memories keep an asynchronous event and reload every entry in the arm.

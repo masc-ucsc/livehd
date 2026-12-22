@@ -7,7 +7,7 @@
 // `Reset` type, so it is the slice's implicit reset (the child's reset is
 // auto-wired to it) instead of a data port a minted `reset` clashes with.
 mod `stage`(d:U4, clear:Bool) -> (q:U4@[1]) {
-  reg r:U4 = 0
+  reg r:U4:[ordering="old"] = 0
   r = if clear { 0 } else { d }
   q = r
 }

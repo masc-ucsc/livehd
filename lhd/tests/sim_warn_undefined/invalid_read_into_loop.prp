@@ -7,7 +7,7 @@ mod child(en:Bool, x:U8) -> (o:U8@[0]) {
   o = v
 }
 pub mod invalid_read_into_loop(en:Bool, x:U8) -> (q:U8@[1]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   const c = child(en, x)
   mut acc:U8 = 0
   for i in 0..<4 {

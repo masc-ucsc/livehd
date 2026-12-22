@@ -3486,6 +3486,14 @@ sh_test(
     ],
 )
 
+py_test(
+    name = "lhd_io_layers_smoke",
+    size = "small",
+    srcs = ["lhd_io_layers_smoke.py"],
+    legacy_create_init = 0,
+    data = ["//tech/lhdfake2n:base", "//lhd"],
+)
+
 sh_test(
     name = "lhd_rcx_smoke",
     size = "small",

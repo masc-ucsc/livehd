@@ -18,8 +18,8 @@
 enum Color = (Red = 1, Green = 2, Blue = 3)
 
 mod m(a:U8, b:U8 = 3, c:Color = Color.Green, w:U8 = 13.[bits]) -> (o:U8@[1], g:Bool@[1]) {
-  reg r:U8 = 0
-  reg k:Bool = false
+  reg r:U8:[ordering="old"] = 0
+  reg k:Bool:[ordering="old"] = false
   wrap r = a + b + w
   k = c == Color.Green
   o = r

@@ -25,7 +25,7 @@
 //     handlers now join the leading const keys.
 
 pub mod nested_tuple_reg(clock:Clock, a:U1, b:U1) -> (y:U1@[], z:U1@[]) {
-  reg ctl:(ex:(aa:U1, bb:U1), wb:(cc:U1)) = nil
+  reg ctl:(ex:(aa:U1, bb:U1), wb:(cc:U1)):[ordering="old"] = nil
   ctl.ex.aa = a
   ctl.ex.bb = b
   ctl.wb.cc = a & b

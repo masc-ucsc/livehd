@@ -181,8 +181,8 @@ def check_verilog():
 
 
 flat = """pub mod top(advance:Bool, clk:Clock, d0:U16, d1:U16, rst:Reset, valid_in:Bool) -> (q0:U16@[], q1:U16@[]) {
-  reg payload0:U16:[clock_pin=clk, reset_pin=rst] = 0
-  reg payload1:U16:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload0:U16:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
+  reg payload1:U16:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance {
     payload0 = if valid_in { d0 } else { 0b? }
     payload1 = if valid_in { d1 } else { 0b? }
@@ -192,7 +192,7 @@ flat = """pub mod top(advance:Bool, clk:Clock, d0:U16, d1:U16, rst:Reset, valid_
 }
 """
 banks = """pub mod bank(advance:Bool, clk:Clock, d:U12, rst:Reset, valid_in:Bool) -> (q:U12@[]) {
-  reg payload:U12:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U12:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance { payload = if valid_in { d } else { 0b? } }
   q = payload
 }

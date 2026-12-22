@@ -8,14 +8,14 @@
 // semantics, in whatever order the kernel emits them.
 pub mod early_store_order(en:Bool, d:U8) -> (a:U8@[], b:U8@[], c:U8@[], s0:U8@[], s1:U8@[], acc:U16@[], h:U8@[], o:U8@[], x:U8@[], y:U8@[], u:U8@[], w:U8@[]) {
   reg ra:U8   = 1
-  reg rb:U8   = 2
+  reg rb:U8:[ordering="old"]   = 2
   reg rc:U8   = 3
-  reg rs0:U8  = 5
+  reg rs0:U8:[ordering="old"]  = 5
   reg rs1:U8  = 9
   reg racc:U16 = 0
-  reg rh:U8   = 0
+  reg rh:U8:[ordering="old"]   = 0
   reg ro:U8   = 0
-  reg rx:U8   = 0
+  reg rx:U8:[ordering="old"]   = 0
   reg ry:U8   = 0
   reg ru:U8   = 0
   reg rw:U8   = 0

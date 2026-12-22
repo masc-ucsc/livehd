@@ -10,6 +10,17 @@
 #include "macro_tracks.hpp"
 
 namespace livehd::placement {
+TEST(RoutingTracks, PerimeterShapingPreservesPlacedSupplyPins) {
+  physical::Floorplan fp;
+  fp.die = {0, 0, 1000, 1000};
+  for (const auto* use : {"POWER", "GROUND"}) {
+    fp.terminals.push_back({.name = use, .x = 0, .y = 200, .status = physical::Status::PLACED, .shapes = {{"M2", {0, -10, 90, 10}}}, .use = use});
+  }
+  const auto before = fp.terminals;
+  shape_io_perimeter_pins(fp);
+  EXPECT_EQ(fp.terminals, before);
+}
+
 TEST(RoutingTracks, AutomaticIoShapesReachStaggeredTracksOnEveryDieEdge) {
   physical::Technology tech;
   tech.dbu = 1000;

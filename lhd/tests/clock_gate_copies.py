@@ -51,7 +51,7 @@ def search(bits, copies, hit, late=False, winner="keep"):
     # exercises the natural partition and a copied worst-path endpoint.
     group = '::[synth.color="bank"]' if bits != 16 else ""
     text = f"""pub mod top{group}(advance:Bool, clk:Clock, d:U{bits}, rst:Reset, valid_in:Bool) -> (q:U{bits}@[]) {{
-  reg payload:U{bits}:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U{bits}:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and valid_in {{ payload = d }}
   q = payload
 }}

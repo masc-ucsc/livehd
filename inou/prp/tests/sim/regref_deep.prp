@@ -3,7 +3,7 @@
 :type: simulation
 */
 mod counter(en:Bool) -> (o:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c += 1 }
   o = c
 }

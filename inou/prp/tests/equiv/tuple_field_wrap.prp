@@ -6,8 +6,8 @@
 */
 
 pub mod top(clk:Clock, a:U8) -> (value:U4@[]) {
-  reg decoded:(imm:U4, valid:Bool) = nil
+  reg decoded:(imm:U4, valid:Bool):[ordering="old"] = nil
   wrap decoded.imm = a
-  decoded.valid = true
   value = decoded.imm
+  decoded.valid = true
 }

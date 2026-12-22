@@ -100,8 +100,8 @@ echo "ok memory image reload"
 cat >"$W/cond_rst_gate.prp" <<'PRP'
 mod inner(clk:Clock, rst_s:Reset, rst_a:Reset, flush:Bool) -> (s:U8@[0], a:U8@[0]) {
   const local_rst = rst_s or flush
-  reg rs:U8:[clock_pin=clk, reset_pin=local_rst] = 10
-  reg ra:U8:[clock_pin=clk, reset_pin=rst_a, async=true] = 20
+  reg rs:U8:[clock_pin=clk, reset_pin=local_rst, ordering="old"] = 10
+  reg ra:U8:[clock_pin=clk, reset_pin=rst_a, async=true, ordering="old"] = 20
   wrap rs += 1
   wrap ra += 1
   s = rs

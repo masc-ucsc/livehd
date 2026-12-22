@@ -39,13 +39,13 @@ pub mod icgsamp(clk:Clock, ein:Bool, d:U8) -> (q:U8@[1], ctl:U8@[1]) {
   // against is gone.)
   const g = Clock(clock_pin=clk, enable=ein)
   reg f:U8:[clock_pin=g] = 0
-  f = d
   q = f
+  f = d
 
   // CONTROL: a flop on the ungated reference clock.
   reg c:U8:[clock_pin=clk] = 0
-  c   = d
   ctl = c
+  c   = d
 }
 
 test icgsamp.enable_is_sampled_at_the_closing_edge {

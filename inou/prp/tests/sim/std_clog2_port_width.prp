@@ -17,7 +17,7 @@
 // so this is written as `mod m<N=16, B=4>` plus a cassert.
 
 mod mod_counter<N=16>(en:Bool) -> (q:Unsigned(bits=std.clog2(N))@[0], w:U8@[0]) {
-  reg c:Unsigned(bits=std.clog2(N)) = 0
+  reg c:Unsigned(bits=std.clog2(N)):[ordering="old"] = 0
   if en {
     if c == N - 1 { c = 0 } else { wrap c = c + 1 }
   }

@@ -1,5 +1,5 @@
 pub mod top(advance:Bool, clk:Clock, d:S8, rst:Reset, valid:Bool) -> (negative:Bool@[], q:S13@[]) {
-  reg payload:S8:[clock_pin=clk, reset_pin=rst] = -11
+  reg payload:S8:[clock_pin=clk, reset_pin=rst, ordering="old"] = -11
   if advance {
     payload = if valid { d } else { 0b? }
   }

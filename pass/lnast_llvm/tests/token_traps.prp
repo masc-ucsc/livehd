@@ -4,15 +4,15 @@
 // issue-slot-like entry (fill-only payload next to fields updated every cycle) and a register read by
 // its own region (in place) next to one read after its writer (pending: never skipped).
 mod token_traps(e:U4, hold:Bool, fill:U3, x:U16, y:U16) -> (o1:U16@[0], o2:U16@[0], o3:U32@[0], o4:U32@[0], o5:U16@[0]) {
-  reg a1:U16 = 3
-  reg a2:U16 = 5
-  reg a3:U32 = 7
-  reg slot_valid:Bool = false
-  reg slot_x:U16 = 0
-  reg slot_y:U16 = 0
-  reg slot_age:U8 = 0
-  reg b1:U16 = 1
-  reg b2:U16 = 2
+  reg a1:U16:[ordering="old"] = 3
+  reg a2:U16:[ordering="old"] = 5
+  reg a3:U32:[ordering="old"] = 7
+  reg slot_valid:Bool:[ordering="old"] = false
+  reg slot_x:U16:[ordering="old"] = 0
+  reg slot_y:U16:[ordering="old"] = 0
+  reg slot_age:U8:[ordering="old"] = 0
+  reg b1:U16:[ordering="old"] = 1
+  reg b2:U16:[ordering="old"] = 2
   if e != 0 {
     wrap a1 = a1 * (x | 1) + (y ^ 0x77)
   }

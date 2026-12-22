@@ -82,7 +82,7 @@ compare("dual", "off", 4, "proven-full", "split")
 # Identical input bits make the XOR zero under any single decision for
 # the whole register. Independent bypass of either lane can expose it.
 lanes = """pub mod top(advance:Bool, clk:Clock, d:Bool, rst:Reset, valid:Bool) -> (q:U1@[]) {
-  reg payload:U2:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U2:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance {
     const pair:U2 = if d { 3 } else { 0 }
     payload = if valid { pair } else { 0b? }

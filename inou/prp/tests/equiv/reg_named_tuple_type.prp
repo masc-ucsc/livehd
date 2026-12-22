@@ -14,9 +14,9 @@
 type Decode = (add:Bool, rd:U5)
 
 pub mod reg_named_tuple_type(clk:Clock, resetn:Bool, opcode:U2, rd:U5) -> (add:Bool@[], dest:U5@[]) {
-  reg instr:Decode = nil
+  reg instr:Decode:[ordering="old"] = nil
   instr.add = resetn and (opcode == 0)
-  instr.rd  = rd
   add  = instr.add
   dest = instr.rd
+  instr.rd  = rd
 }

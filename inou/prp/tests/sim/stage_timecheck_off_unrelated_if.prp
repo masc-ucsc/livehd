@@ -10,7 +10,7 @@ pipe[1] inc(a:U8) -> (b:U8) { wrap b = a + 1 }
 
 mod sh::[timecheck=false](go:Bool, a:U8, b:U8) -> (r:U8@[], z:U8@[], hold:U8@[]) {
   stage[1] pb = b
-  reg h:U8 = 0
+  reg h:U8:[ordering="old"] = 0
   mut x:U8 = nil
   if go {
     stage[1] t = inc(a)
@@ -26,7 +26,7 @@ mod sh::[timecheck=false](go:Bool, a:U8, b:U8) -> (r:U8@[], z:U8@[], hold:U8@[])
 
 mod ns::[timecheck=false](go:Bool, go2:Bool, a:U8, b:U8) -> (r:U8@[], z:U8@[], hold:U8@[]) {
   stage[1] pb = b
-  reg h:U8 = 0
+  reg h:U8:[ordering="old"] = 0
   mut x:U8 = nil
   if go2 {
     stage[1] t = inc(a)
@@ -42,10 +42,10 @@ mod ns::[timecheck=false](go:Bool, go2:Bool, a:U8, b:U8) -> (r:U8@[], z:U8@[], h
 
 pub mod stage_timecheck_off_unrelated_if(go:Bool, a:U8, b:U8)
   -> (r_sh:U8@[], z_sh:U8@[], h_sh:U8@[], r_ns:U8@[], z_ns:U8@[], h_ns:U8@[]) {
-  reg sr1:U8 = 0
-  reg sz1:U8 = 0
-  reg sr2:U8 = 0
-  reg sz2:U8 = 0
+  reg sr1:U8:[ordering="old"] = 0
+  reg sz1:U8:[ordering="old"] = 0
+  reg sr2:U8:[ordering="old"] = 0
+  reg sz2:U8:[ordering="old"] = 0
   const s = sh(go=go, a=a, b=b)
   const n = ns(go=go, go2=go, a=a, b=b)
   sr1  = s.r

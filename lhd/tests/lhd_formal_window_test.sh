@@ -48,7 +48,7 @@ cat >"$W/dly2.prp" <<'EOF'
 pub mod dly2(req:U1) -> (ack:U1@[], nrst:U1@[]) {
   reg r1:U1 = 0
   reg r2:U1 = 0
-  reg seen:U1 = 0
+  reg seen:U1:[ordering="old"] = 0
   ack  = r2
   r2   = r1
   r1   = req

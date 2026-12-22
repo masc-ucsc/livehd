@@ -21,9 +21,9 @@ type In = (x:U4, y:U2)
 type Nt = (c:U4, n:In)
 
 pub mod reg_tuple_field_bit_write(v:U4, d:U4, i:U2, e:U2) -> (q:U2@[0], p:U2@[0], c:U4@[0], x:U4@[0], y:U2@[1], z:U4@[0]) {
-  reg st:(a:U2, b:U2) = (a=0, b=0)
-  reg w:U2 = 0
-  reg nt:Nt = nil
+  reg st:(a:U2, b:U2):[ordering="old"] = (a=0, b=0)
+  reg w:U2:[ordering="old"] = 0
+  reg nt:Nt:[ordering="old"] = nil
   if v#[0] == 1 {
     st.a#[0] = d#[0]
     w#[0]    = d#[0]

@@ -14,8 +14,8 @@ lhd = Path("lhd/lhd").resolve()
 ports = "(advance:Bool, clk:Clock, d:U32, flush:Bool, rst:Reset, valid_in:Bool) -> (q:U32@[], valid:Bool@[])"
 call = "(advance=advance, clk=clk, d=d, flush=flush, rst=rst, valid_in=valid_in)"
 bank = f"""pub mod bank{ports} {{
-  reg full:Bool:[clock_pin=clk, reset_pin=rst] = false
-  reg payload:U32:[clock_pin=clk, reset_pin=rst] = 0
+  reg full:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
+  reg payload:U32:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance {{
     full = valid_in and !flush
   }}
@@ -133,8 +133,8 @@ assert any("free_bypass:2 " in step for step in joint["free"]["recipe"])
 # state. The unselected call must remain untouched, even in the proof.
 pair = """
 pub mod pair(advance:Bool, clk:Clock, x:Bool, y:Bool, rst:Reset) -> (q:Bool@[]) {
-  reg a:Bool:[clock_pin=clk, reset_pin=rst] = false
-  reg b:Bool:[clock_pin=clk, reset_pin=rst] = false
+  reg a:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
+  reg b:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
   if advance {
     a = x
     b = y

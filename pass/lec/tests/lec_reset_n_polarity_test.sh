@@ -26,7 +26,7 @@ fail=0
 # The Pyrope design: a synchronous, active-high `rst_n` (no negreset).
 cat > "$WORK/m.prp" <<'EOF'
 pub mod m(clk:Clock, rst_n:Reset, d:U8) -> (q:U8@[0]) {
-  reg r:U8 = 5
+  reg r:U8:[ordering="old"] = 5
   wrap r = r + d
   q = r
 }

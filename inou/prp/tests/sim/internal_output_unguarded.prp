@@ -10,7 +10,7 @@
 // idiom working. `live and t.f != 0` with `live` false is valid (the cleanup
 // round's short-circuit valid of `and`), so `busy` needs no guard.
 mod entry(clk:Clock, rst:Reset, go:U1, x:U8, drop:U1) -> (data:U8@[], busy:U1@[], valid:U1@[]) {
-  reg t:(a:U8, f:U1) = nil
+  reg t:(a:U8, f:U1):[ordering="old"] = nil
   const live = t.[valid]
   if go != 0 { t = (a=x, f=x#[0..+1]) } elif drop != 0 { t = nil }
   data = if live { t.a } else { 0b? }

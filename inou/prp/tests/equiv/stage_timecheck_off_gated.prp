@@ -10,7 +10,7 @@
 // (its enable took the call condition delayed to the cycle of `d`).
 mod acc::[timecheck=false](a:U8) -> (s:U8@[]) {
   stage[1] d = a
-  reg sum:U8 = 0
+  reg sum:U8:[ordering="old"] = 0
   wrap sum = sum + d
   s = sum
 }

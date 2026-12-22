@@ -11,7 +11,7 @@
 // through `negreset=true` (a reset's name carries no polarity since
 // ruling 52), so no implicit reset input is minted.
 pub mod blink(rst_n:Reset, en:Bool) -> (q:U8@[0]) {
-  reg r:U8:[async=true, reset_pin=rst_n, negreset=true] = 5
+  reg r:U8:[async=true, reset_pin=rst_n, negreset=true, ordering="old"] = 5
   if en and r < 200 {
     wrap r = r + 1
   }

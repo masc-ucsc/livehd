@@ -8,17 +8,17 @@
 // design that already names a register `t_valid` keeps that name (the
 // generated valid flop becomes `t_vld`).
 pub mod empty_reg_enable(rst_n:Reset, en:Bool, push:Bool, d:U8) -> (full:Bool@[0], q:U8@[0], g:Bool@[0], gq:U8@[0], u:Bool@[0]) {
-  reg s:U8:[enable=en, reset_pin=rst_n, negreset=true] = nil
+  reg s:U8:[enable=en, reset_pin=rst_n, negreset=true, ordering="old"] = nil
   if push { s = d }
   full = s.[valid]
   q    = s
 
-  reg t:U8:[reset_pin=rst_n, negreset=true] = nil
+  reg t:U8:[reset_pin=rst_n, negreset=true, ordering="old"] = nil
   if push { t = d }
   g  = t.[valid]
   gq = t                        // the payload is never reset
 
-  reg t_valid:Bool:[reset_pin=rst_n, negreset=true] = false
+  reg t_valid:Bool:[reset_pin=rst_n, negreset=true, ordering="old"] = false
   if push { t_valid = true }
   u = t_valid
 }

@@ -8,7 +8,7 @@
 // `sum` homes at stage 1 and loads only under the valid of the token at stage
 // 1 (the caller's `start` one cycle ago, through the minted __valid).
 mod acc2(x:U8) -> (o:U16@[1]) {
-  reg sum:U16 = 0
+  reg sum:U16:[ordering="old"] = 0
   stage[1] y = x
   wrap sum = sum + y
   o = sum

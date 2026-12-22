@@ -9,8 +9,8 @@
 // handshake write under an `if` keeps its path condition (the last write
 // wins, as for any mod value). A one-entry buffer at half throughput.
 pub fluid fraw_buf::[fluidcheck=false](a:U8) -> (r:U8) {
-  reg full:Bool = false
-  reg data:U8   = 0
+  reg full:Bool:[ordering="old"] = false
+  reg data:U8:[ordering="old"]   = 0
   a.[retry] = true             // held unless the buffer is empty
   if not full {
     a.[retry] = false

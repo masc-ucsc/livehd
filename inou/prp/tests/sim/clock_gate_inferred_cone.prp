@@ -8,8 +8,8 @@
 pub mod sampled_clock_child(clk:Clock, en:Bool, d:U32) -> (value:U32@[1]) {
   const gated = Clock(clock_pin=clk, enable=en)
   reg held:U32:[clock_pin=gated] = 0
-  held = d
   value = held
+  held = d
 }
 
 pub mod sampled_clock_parent(clk:Clock) -> (value:U32@[1], seed_value:U8@[0]) {
@@ -44,9 +44,9 @@ test sampled_clock_parent.uses_pre_edge_activation {
 // is skipped while the gate is closed. Whatever the schedule skips, the registers must still hold, then load, exactly as the
 // plain enable says: a closed gate keeps the old value, an open one loads the cone's result computed from THIS period's inputs.
 pub mod clock_gate_inferred_cone(en:Bool, sel:Bool, x:U16, y:U16) -> (sum:U16@[0], other:U16@[0]) {
-  reg r0:U16 = 0
-  reg r1:U16 = 0
-  reg r2:U16 = 0
+  reg r0:U16:[ordering="old"] = 0
+  reg r1:U16:[ordering="old"] = 0
+  reg r2:U16:[ordering="old"] = 0
   reg r3:U16 = 0
   reg plain:U16 = 0
   sum   = r0 ^ r1 ^ r2 ^ r3
@@ -98,9 +98,9 @@ test clock_gate_inferred_cone.matches_the_enable_form {
 
 // The same, with a synchronous reset (it beats the enable, so the gate must open for it) and a second, nested conjunct.
 pub mod clock_gate_inferred_reset(en:Bool, sel:Bool, x:U16, y:U16) -> (sum:U16@[0]) {
-  reg a0:U16 = 5
-  reg a1:U16 = 9
-  reg a2:U16 = 17
+  reg a0:U16:[ordering="old"] = 5
+  reg a1:U16:[ordering="old"] = 9
+  reg a2:U16:[ordering="old"] = 17
   reg a3:U16 = 33
   sum = a0 ^ a1 ^ a2 ^ a3
   if en {

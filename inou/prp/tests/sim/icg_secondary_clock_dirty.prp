@@ -28,8 +28,8 @@ pub mod clk_gate(clk_i:Clock, en_i:Bool) -> (clk_o:Clock@[]) {
 }
 
 pub mod two_clock_stage(ca:Clock, cb:Clock, da:U8, db:U8) -> (qa:U8@[], qb:U8@[]) {
-  reg ra:U8:[clock_pin=ca] = 0
-  reg rb:U8:[clock_pin=cb] = 0
+  reg ra:U8:[clock_pin=ca, ordering="old"] = 0
+  reg rb:U8:[clock_pin=cb, ordering="old"] = 0
   ra = da
   rb = db
   qa = ra

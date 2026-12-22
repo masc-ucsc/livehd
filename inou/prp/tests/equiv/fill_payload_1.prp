@@ -4,8 +4,8 @@
 :lec_grep: PROVEN-full
 */
 pub mod top(advance:Bool, clk:Clock, d:U32, rst:Reset, valid_in:Bool) -> (q:U32@[], valid:Bool@[]) {
-  reg full:Bool:[clock_pin=clk, reset_pin=rst] = false
-  reg payload:U32:[clock_pin=clk, reset_pin=rst] = 0
+  reg full:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
+  reg payload:U32:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance {
     full = valid_in
     payload = d

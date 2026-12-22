@@ -10,8 +10,8 @@
 // caller declares no Clear and nothing binds one above it, so no `clear`
 // port is minted on clear_top itself (the clear floods down, never up).
 mod cnt(en:Bool) -> (c:U8@[0], n:U8@[0]) {
-  reg count:U8 = 0                        // reset or clear restores 0
-  reg total:U8:[clear_pin=false] = 0      // reset only
+  reg count:U8:[ordering="old"] = 0                        // reset or clear restores 0
+  reg total:U8:[clear_pin=false, ordering="old"] = 0      // reset only
   if en {
     wrap count += 1
     wrap total += 1

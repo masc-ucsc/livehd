@@ -13,8 +13,8 @@
 
 pub mod pin_runtime_expression_without_ref(rst1:Reset, rst2:Reset, d:U4) -> (q:U4@[1], p:U4@[1]) {
   const nrst2 = !rst2
-  reg r:U4:[reset_pin=nrst2] = 5
-  reg s:U4:[reset_pin=rst1] = 5
+  reg r:U4:[reset_pin=nrst2, ordering="old"] = 5
+  reg s:U4:[reset_pin=rst1, ordering="old"] = 5
   r = d
   s = d
   q = r

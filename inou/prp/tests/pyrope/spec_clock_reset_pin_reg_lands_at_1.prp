@@ -11,6 +11,6 @@
 // The @[0] twin is errors/spec_clock_reset_pin_reg_lands_at_1_decl0.prp.
 pub mod spec_clock_reset_pin_reg_lands_at_1(ck:Clock, ra:Reset, rb:Reset, d:U8) -> (q:U8@[1]) {
   reg f:U8:[reset_pin=ra] = 0
-  f = d
   q = f
+  f = d
 }

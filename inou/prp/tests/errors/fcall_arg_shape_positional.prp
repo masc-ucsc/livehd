@@ -13,6 +13,6 @@ type P = (x:U8, y:U8)
 comb sum(p:(x:U8)) -> (s:U8) { s = p.x }
 pub mod fcall_arg_shape_positional(a:U8) -> (o:U8@[0]) {
   reg k:P = (x=0, y=0)
-  k = (x=a, y=a)
   o = sum(k)    // locate_error_here
+  k = (x=a, y=a)
 }

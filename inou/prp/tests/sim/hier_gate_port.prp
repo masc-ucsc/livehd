@@ -51,8 +51,8 @@ mod gmaker(clk:Clock, en:Bool) -> (g:Clock@[]) {  // a comb has no Clock input
 
 mod gchild(gclk:Clock, d:U8) -> (o:U8@[1]) {
   reg f:U8:[clock_pin=gclk] = 0
-  f = d
   o = f
+  f = d
 }
 
 pub mod hgp(clk:Clock, en:Bool, d:U8) -> (qdown:U8@[1], qup:U8@[1], ctl:U8@[1]) {
@@ -64,14 +64,14 @@ pub mod hgp(clk:Clock, en:Bool, d:U8) -> (qdown:U8@[1], qup:U8@[1], ctl:U8@[1]) 
   // UP — the gate lives in a CALLEE and its output clocks state in this module.
   const gm = gmaker(clk=clk, en=en)
   reg fu:U8:[clock_pin=gm.g] = 0
-  fu  = d
   qup = fu
+  fu  = d
 
   // CONTROL: a flop on the UNGATED reference clock, so a failure above is
   // specifically the port-crossing gate.
   reg c:U8:[clock_pin=clk] = 0
-  c   = d
   ctl = c
+  c   = d
 }
 
 test hgp.a_gate_means_the_same_thing_across_a_port {

@@ -1,8 +1,8 @@
 pub mod lane(advance:Bool, allow:Bool, clk:Clock, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[], valid:Bool@[]) {
   const parent = Clock(clock_pin=clk, enable=allow)
-  reg full:Bool:[clock_pin=parent, reset_pin=rst] = false
-  reg hi:U8:[clock_pin=parent, reset_pin=rst] = 0
-  reg lo:U8:[clock_pin=parent, reset_pin=rst] = 0
+  reg full:Bool:[clock_pin=parent, reset_pin=rst, ordering="old"] = false
+  reg hi:U8:[clock_pin=parent, reset_pin=rst, ordering="old"] = 0
+  reg lo:U8:[clock_pin=parent, reset_pin=rst, ordering="old"] = 0
   if advance {
     full = valid_in
     hi = if valid_in { d#[8..<16] } else { 0b? }

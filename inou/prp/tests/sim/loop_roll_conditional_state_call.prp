@@ -8,7 +8,7 @@
 // and skip each inactive child call with C++ if; source unrolling is not an
 // acceptable implementation of this fixture.
 mod rolled_cond_lane(a:U8) -> (q:U12@[0]) {
-  reg acc:U12 = 0
+  reg acc:U12:[ordering="old"] = 0
   wrap acc = acc + a
   q = acc
 }

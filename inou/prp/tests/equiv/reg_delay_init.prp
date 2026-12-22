@@ -11,6 +11,6 @@
 // to (0,0) and realizes as a wire — exactly ONE flop in the netlist.
 pub pipe[1] delay(a:U8) -> (o:U9) {
   reg r:U9 = 7
-  r = a
   o = r
+  r = a
 }

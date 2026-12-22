@@ -32,8 +32,8 @@ fluid sep(i:U8) -> (o:U8) {
 
 pub mod fluid_join_relay(have:Bool) -> (got:U16@[0], sent:U16@[0], got2:U16@[0], sent2:U16@[0], sin2:U32@[0], sout2:U32@[0]) {
   reg send:U8  = 0
-  reg ng:U16   = 0
-  reg ns:U16   = 0
+  reg ng:U16:[ordering="old"]   = 0
+  reg ns:U16:[ordering="old"]   = 0
   fluid mut req:U8 = nil
   if have { req = send }
   fluid (r=o) = pair(i=req)
@@ -44,11 +44,11 @@ pub mod fluid_join_relay(have:Bool) -> (got:U16@[0], sent:U16@[0], got2:U16@[0],
   }
   if r.[fire] { wrap ng += 1 }
 
-  reg send2:U8  = 0
-  reg ng2:U16   = 0
-  reg ns2:U16   = 0
-  reg ssum:U32  = 0
-  reg gsum:U32  = 0
+  reg send2:U8:[ordering="old"]  = 0
+  reg ng2:U16:[ordering="old"]   = 0
+  reg ns2:U16:[ordering="old"]   = 0
+  reg ssum:U32:[ordering="old"]  = 0
+  reg gsum:U32:[ordering="old"]  = 0
   fluid mut req2:U8 = nil
   if have { req2 = send2 }
   fluid (r2=o) = sep(i=req2)

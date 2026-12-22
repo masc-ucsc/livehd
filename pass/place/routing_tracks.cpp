@@ -58,6 +58,29 @@ Io_tracks io_tracks(const physical::Floorplan& fp, std::string_view layer, std::
 
 std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Technology& tech, const physical::Floorplan& fp, std::string_view layer, double pitch,
                                                           std::string_view vertical_layer, const Io_slot_spacing& spacing) {
+  const std::vector<Io_bank> banks{
+      {std::string(vertical_layer.empty() ? layer : vertical_layer),  true},
+      {                                          std::string(layer), false}
+  };
+  std::vector<std::pair<double, double>> result;
+  for (const auto& slot : io_track_slots(tech, fp, banks, pitch, false, spacing)) {
+    result.emplace_back(slot.x, slot.y);
+  }
+  return result;
+}
+
+void Io_slot::install(physical::Terminal& t) const {
+  t.x = std::llround(x);
+  t.y = std::llround(y);
+  if (!layer.empty()) {
+    t.shapes = {
+        {layer, {-half, -half, half, half}}
+    };
+  }
+}
+
+std::vector<Io_slot> io_track_slots(const physical::Technology& tech, const physical::Floorplan& fp, const std::vector<Io_bank>& banks, double pitch,
+                                    bool require_tracks, const Io_slot_spacing& spacing) {
   if (!std::isfinite(pitch) || pitch <= 0) {
     throw std::invalid_argument("IO slot pitch must be positive and finite");
   }
@@ -65,15 +88,17 @@ std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Techno
       || !std::isfinite(spacing.min_tracks + spacing.corner_tracks + spacing.corner_cap + spacing.spread_dbu)) {
     throw std::invalid_argument("IO slot spacing must be finite, with at least one track between pins");
   }
-  std::vector<std::pair<double, double>> slots;
-  for (const auto* axis : {"X", "Y"}) {
-    const bool x = std::string_view(axis) == "X";
+  std::vector<Io_slot> slots;
+  for (const auto& [slot_layer, x] : banks) {
+    const auto* axis = x ? "X" : "Y";
     const double lo = x ? fp.die.xl : fp.die.yl, hi = x ? fp.die.xh : fp.die.yh;
-    const auto slot_layer = x && !vertical_layer.empty() ? vertical_layer : layer;
     const auto found = tech.layers.find(std::string(slot_layer));
     const double half = found == tech.layers.end() ? 0 : std::max(1.0, std::round(found->second.width * tech.dbu / 2));
     auto grid = io_tracks(fp, slot_layer, axis, half);
     if (!grid.known) {
+      if (require_tracks) {
+        throw std::invalid_argument("synth.route.io_layers needs preferred routing tracks on " + slot_layer);
+      }
       for (double v = lo + pitch / 2; v < hi; v += pitch) {
         grid.positions.push_back(v);
       }
@@ -102,8 +127,8 @@ std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Techno
         continue;
       }
       previous = v;
-      slots.emplace_back(x ? v : fp.die.xl, x ? fp.die.yl : v);
-      slots.emplace_back(x ? v : fp.die.xh, x ? fp.die.yh : v);
+      slots.emplace_back(x ? v : fp.die.xl, x ? fp.die.yl : v, slot_layer, half);
+      slots.emplace_back(x ? v : fp.die.xh, x ? fp.die.yh : v, slot_layer, half);
     }
   }
   return slots;
@@ -113,7 +138,7 @@ void shape_io_perimeter_pins(physical::Floorplan& fp, const physical::Technology
   std::map<std::pair<std::string, double>, std::pair<Io_tracks, Io_tracks>> grids;
   const double grid = pin_rules ? physical::explicit_manufacturing_grid_dbu(*pin_rules, fp.dbu).value_or(1) : 1;
   for (auto& terminal : fp.terminals) {
-    if (terminal.status == physical::Status::FIXED || terminal.status == physical::Status::LOCKED) {
+    if (!movable_io(terminal)) {
       continue;
     }
     for (auto& shape : terminal.shapes) {

@@ -31,9 +31,9 @@ pub mod handoff(a:U8, b:U8, c:U8) -> (out:U16@[1], tap1:U16@[1], tap2:U16@[1]) {
   mut tail:U16 = (st2 * 3) & 0xFFF
   mut side:U16 = (st2 + a) & 0xFFF
 
-  reg ro:U16 = 0
-  reg r1:U16 = 0
-  reg r2:U16 = 0
+  reg ro:U16:[ordering="old"] = 0
+  reg r1:U16:[ordering="old"] = 0
+  reg r2:U16:[ordering="old"] = 0
   ro = (tail + side) & 0xFFF
   r1 = st1
   r2 = st2

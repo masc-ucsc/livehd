@@ -52,6 +52,7 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.dr.seed").first_reader, "detail_router.route");
   EXPECT_EQ(option_reader("synth.dr.hold_repair").first_reader, "detail_router.hold_repair");
   EXPECT_EQ(option_reader("synth.dr.hi_cost").first_reader, "global_router");
+  EXPECT_EQ(option_reader("synth.route.io_layers").first_reader, "fp_plan.boundary_resynth");
   EXPECT_EQ(option_reader("synth.route.layers").first_reader, "fp_plan.boundary_resynth");
   EXPECT_EQ(option_reader("synth.dr.trunk_min_rows").first_reader, "global_router");
   EXPECT_EQ(option_reader("synth.clock.route_trunk_discount").first_reader, "global_router");

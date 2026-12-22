@@ -317,7 +317,7 @@ FT="$W/feedthrough"
 mkdir -p "$FT"
 cat >"$FT/abc_feedthrough.prp" <<'EOF'
 pub mod abc_feedthrough(clk:Clock, din:U4, din2:U4, a:U1, b:U1) -> (out:U4@[0], out2:U4@[1], out3:U1@[0], out4:U1@[0]) {
-  reg state:U4:[clock_pin=clk] = nil
+  reg state:U4:[clock_pin=clk, ordering="old"] = nil
   state = din2
   out = din
   out2 = state

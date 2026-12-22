@@ -21,7 +21,7 @@ tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 source = root / "fill_payload.prp"
 # Keep the restored muxes in the bank so BSYN sees the whole hold path.
 source.write_text("""pub mod top::[synth.color="bank"](advance:Bool, clk:Clock, d:U17, rst:Reset, valid_in:Bool) -> (q:U17@[]) {
-  reg payload:U17:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U17:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and valid_in { payload = d }
   q = payload
 }
@@ -200,7 +200,7 @@ check_branches(root / "clock_fallback/selected", bits)
 # instance should lose its selected clock edges, including on a cache hit.
 banks = root / "banks.prp"
 banks.write_text("""pub mod bank(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {
-  reg payload:U8:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and valid_in { payload = d }
   q = payload
 }

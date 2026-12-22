@@ -201,6 +201,8 @@ struct Options {
   mutable std::shared_ptr<const Technology> technology_cache;
   mutable std::shared_ptr<const detail::Resize_library> resize_library_cache;
   const Technology& technology() const;
+  // Resolve an explicit IO range within the active signal stack. Empty leaves the stage's default intact.
+  std::vector<std::string> io_layer_names(const physical::Technology& tech) const;
   rcx::Early_rc placement_rcx(const Wire_rc& signal) const;
 
   // Experimental native fixed-footprint checkpoint binding; absent preserves
@@ -262,6 +264,7 @@ struct Options {
   bool chunk_pack_scopes = false;
   std::string chunk_route_layers;
   bool io_spread = false;
+  std::string io_layers;  // inclusive LOW:HIGH signal layer range for automatic pins, empty keeps the default pair
   // Automatic IO pins pay the detour around hard macros between the pin and its net (pin_adjust.hpp pin_detour), so a
   // pin does not sit in the edge stretch a macro shadows. synth.place.io.macro_detour.
   bool io_macro_detour = true;

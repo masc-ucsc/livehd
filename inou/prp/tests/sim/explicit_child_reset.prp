@@ -3,7 +3,7 @@
 :type: simulation
 */
 mod counter(clk:Clock, clear:Reset) -> (q:U8@[]) {
-  reg count:U8 = 17
+  reg count:U8:[ordering="old"] = 17
   wrap count += 1
   q = count
 }

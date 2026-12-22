@@ -19,7 +19,7 @@ lib, lef = seq_library(root)
 tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 source = root / "bank.prp"
 bank = """pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {
-  reg word:U8:[clock_pin=clk, reset_pin=rst] = 0
+  reg word:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance { word = if valid_in { d } else { 0b? } }
   q = word
 }

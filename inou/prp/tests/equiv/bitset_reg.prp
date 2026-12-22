@@ -26,27 +26,27 @@
 // A register written only through bit slices lands one cycle after its inputs
 // (@[1], ruling 83); the conditional write makes `x_cond` state (@[0]).
 pub mod foo(a:U8, b:U8, en:Bool) -> (o_cont:U12@[1], o_over:U12@[1], o_rev:U12@[1], o_hold:U12@[1], o_cond:U12@[0]) {
-  reg x_cont:U12 = 0
+  reg x_cont:U12:[ordering="old"] = 0
   x_cont#[0..=7]  = a
   x_cont#[8..=11] = b#[0..=3]
   o_cont = x_cont
 
-  reg x_over:U12 = 0
+  reg x_over:U12:[ordering="old"] = 0
   x_over#[0..=7]  = a
   x_over#[4..=11] = b
   o_over = x_over
 
-  reg x_rev:U12 = 0
+  reg x_rev:U12:[ordering="old"] = 0
   x_rev#[8..=11] = b#[0..=3]
   x_rev#[0..=7]  = a
   o_rev = x_rev
 
-  reg x_hold:U12 = 0
+  reg x_hold:U12:[ordering="old"] = 0
   x_hold#[0..=3]  = a#[0..=3]
   x_hold#[8..=11] = b#[0..=3]
   o_hold = x_hold
 
-  reg x_cond:U12 = 0
+  reg x_cond:U12:[ordering="old"] = 0
   x_cond#[0..=7] = a
   if en {
     x_cond#[8..=11] = b#[0..=3]

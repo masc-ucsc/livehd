@@ -16,8 +16,8 @@ type Addr  = U5
 type Count = Unsigned(bits=W)
 
 pub mod type_alias_wrap(clk:Clock, rst:Reset, en:U1) -> (o:U5@[], c:U6@[]) {
-  reg r:Addr = 0
-  reg n:Count = 0
+  reg r:Addr:[ordering="old"] = 0
+  reg n:Count:[ordering="old"] = 0
   if en == 1 {
     wrap r += 1
     wrap n = n + 3

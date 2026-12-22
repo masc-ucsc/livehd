@@ -8,7 +8,7 @@
 fluid slowinc(a:U8) -> (r:U9) { r = a + 1 }
 mod payload(d:U8, have:Bool) -> (o:U9@[0]) {
 // ---- begin 06d-fluid.md:448 ----
-  reg ex:(x:U8, y:Bool) = nil   // written per field: its shared valid never rises
+  reg ex:(x:U8, y:Bool):[ordering="old"] = nil   // written per field: its shared valid never rises
   ex.x = d
   ex.y = have
   fluid mut a:U8 = nil

@@ -20,8 +20,8 @@ tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 source = root / "banks.prp"
 # Keep the two source words in one synthesis group even after their data diverges.
 source.write_text("""pub mod top::[synth.color="bank"](advance:Bool, clk:Clock, d:U16, rst:Reset, valid_in:Bool) -> (q0:U16@[], q1:U16@[]) {
-  reg first:U16:[clock_pin=clk, reset_pin=rst] = 0
-  reg second:U16:[clock_pin=clk, reset_pin=rst] = 0
+  reg first:U16:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
+  reg second:U16:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and valid_in {
     first = d
     second = d

@@ -20,8 +20,8 @@ mod pass_t<T>(a:T) -> (y:T@[0]) {
 mod fetch<W=8>(r:Req<W>, v:[4]Row<W>, w:Wide<W>, p:Pair<U4>, d:Req)
   -> (o:Req<W>@[1], a:Row<W>@[0], h:Row<(W*2)>@[0], f:U4@[0], s:U8@[0], e:Unsigned(bits=W)@[0]) {
   reg held:Req<W> = nil
-  held = r
   o = held
+  held = r
   const i = pass_t<T=Row<W>>(a=r.addr)
   const j = pass_t<T=Req<W>>(a=r)
   a = i.y

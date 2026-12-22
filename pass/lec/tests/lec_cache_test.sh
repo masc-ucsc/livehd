@@ -220,7 +220,7 @@ endmodule
 EOF
 cat > "$WORK/i32.prp" <<'EOF'
 pub mod br_delay(clk:Clock, `in`:U8, rst:U1) -> (out:U8@[], out_stages:U40@[]) {
-  reg stages:U32:[reset_pin=rst] = 0
+  reg stages:U32:[reset_pin=rst, ordering="old"] = 0
   stages = (stages#[0..<24] << 8) | `in`
   out = stages#[24..<32]
   out_stages = (stages << 8) | `in`
@@ -228,7 +228,7 @@ pub mod br_delay(clk:Clock, `in`:U8, rst:U1) -> (out:U8@[], out_stages:U40@[]) {
 EOF
 cat > "$WORK/i40.prp" <<'EOF'
 pub mod br_delay(clk:Clock, `in`:U8, rst:U1) -> (out:U8@[], out_stages:U40@[]) {
-  reg stages:U40:[reset_pin=rst] = 0
+  reg stages:U40:[reset_pin=rst, ordering="old"] = 0
   stages#[8..<40] = (stages#[8..<32] << 8) | `in`
   out = stages#[32..<40]
   out_stages = (stages#[8..<40] << 8) | `in`

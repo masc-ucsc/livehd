@@ -1,0 +1,15 @@
+/*
+:name: reg_read_after_write_landing
+:type: error
+:tolg: 1
+:error: lands at cycle\(s\) \(0,0\) but \(1,1\) is declared at the interface: it reads `tmp` after its write
+*/
+
+// Reads follow program order: this read returns the value written just above,
+// which includes this cycle's `add`. The registered value is the read BEFORE
+// the write (see equiv/reg_read_before_write_landing).
+pub mod reg_read_after_write_landing(add:U8) -> (result:U9@[1]) {
+  reg tmp:U9 = 0
+  wrap tmp = tmp + add
+  result = tmp
+}

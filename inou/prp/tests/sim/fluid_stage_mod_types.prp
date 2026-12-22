@@ -52,8 +52,8 @@ mod chain(have:Bool, busy:Bool, v:U8) -> (hx:U8@[], hy:U4@[], hv:Bool@[], taken:
 pub mod fluid_stage_mod_types(have:Bool, busy:Bool) -> (errors:U8@[], got:U16@[]) {
   reg send:U8   = 0
   reg expect:U8 = 0
-  reg nerr:U8   = 0
-  reg ngot:U16  = 0
+  reg nerr:U8:[ordering="old"]   = 0
+  reg ngot:U16:[ordering="old"]  = 0
   const k = kbuf<8>(have, busy, v=send)
   const a = abuf(have, busy, v=send)
   if k.taken { wrap send += 1 }
@@ -69,9 +69,9 @@ pub mod fluid_stage_mod_types(have:Bool, busy:Bool) -> (errors:U8@[], got:U16@[]
 pub mod fluid_stage_mod_chain(have:Bool, busy:Bool) -> (errors:U8@[], got:U16@[], sent:U16@[]) {
   reg send:U8   = 0
   reg expect:U8 = 0
-  reg nerr:U8   = 0
-  reg ngot:U16  = 0
-  reg nsent:U16 = 0
+  reg nerr:U8:[ordering="old"]   = 0
+  reg ngot:U16:[ordering="old"]  = 0
+  reg nsent:U16:[ordering="old"] = 0
   const c = chain(have, busy, v=send)
   if c.taken {
     wrap send  += 1

@@ -16,13 +16,13 @@
 comb thru(x:U8) -> (y:U8) { y = x }
 
 pub mod ptop(d:U8) -> (qp:U8@[1], qn:U8@[2]) {
-  reg a:U8 = 0
-  a  = d
+  reg a:U8:[ordering="old"] = 0
   qp = a
+  a  = d
   mut t = thru(x=a)
   reg n:U8:[posclk=false] = 0
-  n  = t
   qn = n
+  n  = t
 }
 
 test ptop.halfcycle {

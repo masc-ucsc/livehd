@@ -40,6 +40,22 @@ struct Io_slot_spacing {
   double corner_cap = 0;     // ... capped at this many DBU (0: no cap)
   double spread_dbu = 0;     // a pitch floor in DBU on every edge
 };
+inline bool movable_io(const physical::Terminal& t) {
+  return t.status != physical::Status::FIXED && t.status != physical::Status::LOCKED && t.use != "POWER" && t.use != "GROUND";
+}
+struct Io_bank {
+  std::string layer;
+  bool vertical;
+};
+struct Io_slot {
+  double x, y;
+  std::string layer;
+  double half = 0;
+  bool operator==(const Io_slot& other) const { return x == other.x && y == other.y && layer == other.layer; }
+  void install(physical::Terminal&) const;
+};
+std::vector<Io_slot> io_track_slots(const physical::Technology&, const physical::Floorplan&, const std::vector<Io_bank>&, double pitch, bool require_tracks,
+                                    const Io_slot_spacing& spacing = {});
 std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Technology&, const physical::Floorplan&, std::string_view layer, double pitch,
                                                           std::string_view vertical_layer = {}, const Io_slot_spacing& spacing = {});
 // Extend movable edge-pin shapes inward to reach the normal-axis track. Fixed

@@ -3,6 +3,33 @@
 
 // Rows and IO pins of the placement frame.
 namespace livehd::placement {
+std::vector<std::string> Options::io_layer_names(const physical::Technology& tech) const {
+  if (io_layers.empty()) {
+    return {};
+  }
+  const auto signal = routing::signal_routing_layers(tech, legroute_options.route_layers);
+  const auto& range = io_layers;
+  const auto split = range.find(':');
+  const auto lo = std::ranges::find(signal, range.substr(0, split));
+  const auto hi = split == range.npos ? signal.end() : std::ranges::find(signal, range.substr(split + 1));
+  if (lo == signal.end() || hi == signal.end() || lo >= hi) {
+    throw std::invalid_argument("synth.route.io_layers must be an ordered LOW:HIGH range within the active signal layers: " + range);
+  }
+  bool h = false, v = false;
+  for (auto it = lo; it <= hi; ++it) {
+    const auto& layer = tech.layers.at(*it);
+    if ((layer.direction != "VERTICAL" && layer.direction != "HORIZONTAL") || !(layer.width > 0)) {
+      throw std::invalid_argument("synth.route.io_layers requires a routing direction and positive width on " + *it);
+    }
+    h |= layer.direction == "HORIZONTAL";
+    v |= layer.direction == "VERTICAL";
+  }
+  if (!h || !v) {
+    throw std::invalid_argument("synth.route.io_layers requires both horizontal and vertical layers: " + range);
+  }
+  return {lo, std::next(hi)};
+}
+
 namespace {
 void validate_rows(const ph::Technology& tech, ph::Floorplan& fp) {
   if (fp.dbu != tech.dbu || fp.rows.empty()) {
@@ -69,7 +96,7 @@ std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, 
 double io_spread_dbu(const ph::Floorplan& fp, double dbu) {
   size_t movable = 0;
   for (const auto& t : fp.terminals) {
-    movable += t.status != Status::FIXED;
+    movable += movable_io(t);
   }
   // A handful of pins never crowds an edge; spreading them only pushes pins onto other edges (a tiny design's GP
   // then pulls its few cells three ways). Spread wide pin sets only.
@@ -114,32 +141,43 @@ void set_auto_terminal_shape(ph::Terminal& t, const ph::Rect& die, const ph::Tec
     };
   }
 }
-// Pin assignment minimizes distance to the cell-pin centroids on ordinary designs.
-// Slots lie on the DIEAREA boundary, which an imported floorplan may set outside the core.
-void assign_io(View& v, const ph::Technology& tech, const Options& options, bool preserve_seed_order) {
+std::vector<Io_bank> io_banks(const ph::Technology& tech, const Options& options) {
+  if (options.io_layers.empty()) {
+    const auto [horizontal, vertical] = automatic_io_layers(tech, options);
+    return {
+        {  vertical,  true},
+        {horizontal, false}
+    };  // Preserve the default X-then-Y slot order.
+  }
+  std::vector<Io_bank> banks;
+  for (auto& name : options.io_layer_names(tech)) {
+    const bool vertical = tech.layers.at(name).direction == "VERTICAL";
+    banks.push_back({std::move(name), vertical});
+  }
+  return banks;
+}
+
+std::vector<Io_slot> available_io_slots(const View& v, const ph::Technology& tech, const Options& options) {
   const auto& l = v.design.layout;
   const double pitch = std::min(l.site_width, l.row_height);
-  const auto layers = automatic_io_layers(tech, options);
-  const auto& [layer, vertical_layer] = layers;
+  const auto banks = io_banks(tech, options);
   // Spacing like OpenROAD's place_pins defaults: two tracks between pins and no pin within 15 tracks (at most
   // 1 um) of a corner. A wide bus must also SPAN its edge rather than pack every second track: with a few hundred
   // pins next to each other the logic and the hold/repair buffers they pull in pile up in a strip a few microns
   // long at the die edge (vortex: 115 pins in 12 um, thousands of ORFS hold buffers that did not legalize); see
   // io_spread_dbu. The spacing relaxes step by step when the edges cannot hold every pin.
   const auto& die = v.fp.die;
-  std::vector<size_t> movable;
+  size_t movable = 0;
   std::vector<const ph::Terminal*> fixed_x;
   for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
     const auto& terminal = v.fp.terminals[i];
-    if (terminal.status == Status::FIXED) {
+    if (!movable_io(terminal)) {
       fixed_x.push_back(&terminal);
     } else {
-      movable.push_back(i);
+      ++movable;
     }
   }
-  if (movable.empty()) {
-    return;
-  }
+
   auto fixed_y = fixed_x;
   std::ranges::sort(fixed_x, {}, &ph::Terminal::x);
   std::ranges::sort(fixed_y, {}, &ph::Terminal::y);
@@ -157,51 +195,63 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
       Io_slot_spacing{}
   };
   const auto available_slots = [&](const Io_slot_spacing& policy) {
-    auto slots = io_perimeter_slots(tech, v.fp, layer, pitch, vertical_layer, policy);
+    auto slots = io_track_slots(tech, v.fp, banks, pitch, !options.io_layers.empty(), policy);
     // A left/right pin's stub runs inward on its own track: skip the tracks whose first stretch (about a placement
     // tile) runs into supply metal on the pin layer (the power grid's via landings sit on every rail row there).
-    if (!layer.empty() && !v.fp.special_nets.empty()) {
-      const auto& L = tech.layers.at(layer);
-      const double half = std::round(L.width * tech.dbu / 2);
-      const double lpitch = L.direction == "HORIZONTAL" ? L.pitch_y : L.pitch_x;
-      const double spacing = std::max(0.0, std::round((lpitch - L.width) * tech.dbu));
-      const double corridor = 5 * l.row_height;
-      std::vector<ph::Rect> supply;
-      for (const auto& net : v.fp.special_nets) {
-        try {
-          for (const auto& shape : ph::route_geometry(tech, v.fp, net, true)) {
-            if (shape.layer == layer && (shape.rect.xl < v.fp.die.xl + corridor || shape.rect.xh > v.fp.die.xh - corridor)) {
-              supply.push_back(shape.rect);
-            }
-          }
-        } catch (const std::exception&) {
-          // unreadable supply geometry: keep every slot (the router still checks the stub)
-        }
-      }
+    if (!v.fp.special_nets.empty()) {
       const auto all_slots = slots;
-      std::erase_if(slots, [&](const auto& slot) {
-        const bool left = slot.first == v.fp.die.xl, right = slot.first == v.fp.die.xh;
-        if (!left && !right) {
-          return false;
+      for (const auto& [layer, vertical] : banks) {
+        if (vertical || layer.empty()) {
+          continue;
         }
-        return std::ranges::any_of(supply, [&](const ph::Rect& r) {
-          const bool near = left ? r.xl < v.fp.die.xl + corridor : r.xh > v.fp.die.xh - corridor;
-          return near && r.yl < slot.second + half + spacing && r.yh > slot.second - half - spacing;
+        const auto& L = tech.layers.at(layer);
+        const double half = std::round(L.width * tech.dbu / 2);
+        const double lpitch = L.direction == "HORIZONTAL" ? L.pitch_y : L.pitch_x;
+        const double spacing = std::max(0.0, std::round((lpitch - L.width) * tech.dbu));
+        const double corridor = 5 * l.row_height;
+        std::vector<ph::Rect> supply;
+        for (const auto& net : v.fp.special_nets) {
+          try {
+            for (const auto& shape : ph::route_geometry(tech, v.fp, net, true)) {
+              if (shape.layer == layer && (shape.rect.xl < v.fp.die.xl + corridor || shape.rect.xh > v.fp.die.xh - corridor)) {
+                supply.push_back(shape.rect);
+              }
+            }
+          } catch (const std::exception&) {
+            // unreadable supply geometry: keep every slot (the router still checks the stub)
+          }
+        }
+        std::erase_if(slots, [&](const auto& slot) {
+          if (slot.layer != layer) {
+            return false;
+          }
+          const bool left = slot.x == v.fp.die.xl, right = slot.x == v.fp.die.xh;
+          if (!left && !right) {
+            return false;
+          }
+          return std::ranges::any_of(supply, [&](const ph::Rect& r) {
+            const bool near = left ? r.xl < v.fp.die.xl + corridor : r.xh > v.fp.die.xh - corridor;
+            return near && r.yl < slot.y + half + spacing && r.yh > slot.y - half - spacing;
+          });
         });
-      });
+      }
       if (slots.size() < v.fp.terminals.size()) {
         slots = all_slots;  // the supply filter is a preference: never leave fewer slots than pins
       }
     }
     if (!fixed_x.empty()) {
       std::erase_if(slots, [&](const auto& slot) {
-        const bool vertical_edge = slot.first == die.xl || slot.first == die.xh;
+        const bool vertical_edge = slot.x == die.xl || slot.x == die.xh;
         const auto& fixed = vertical_edge ? fixed_y : fixed_x;
-        const double along_slot = vertical_edge ? slot.second : slot.first;
+        const double along_slot = vertical_edge ? slot.y : slot.x;
         const auto along_terminal = [&](const ph::Terminal* terminal) { return vertical_edge ? terminal->y : terminal->x; };
         const auto first = std::ranges::lower_bound(fixed, along_slot - pitch / 2, {}, along_terminal);
         for (auto it = first; it != fixed.end() && along_terminal(*it) < along_slot + pitch / 2; ++it) {
-          if (std::abs((*it)->x - slot.first) + std::abs((*it)->y - slot.second) < pitch / 2) {
+          if (!options.io_layers.empty() && !(*it)->shapes.empty()
+              && std::ranges::none_of((*it)->shapes, [&](const auto& shape) { return shape.layer == slot.layer; })) {
+            continue;
+          }
+          if (std::abs((*it)->x - slot.x) + std::abs((*it)->y - slot.y) < pitch / 2) {
             return true;
           }
         }
@@ -210,23 +260,37 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
     }
     return slots;
   };
-  std::vector<std::pair<double, double>> slots;
+  std::vector<Io_slot> slots;
   for (const auto& spacing : ladder) {
     if (!options.io_spread && spacing.min_tracks > 1) {
       continue;
     }
     slots = available_slots(spacing);
-    if (slots.size() >= movable.size()) {
+    if (slots.size() >= movable) {
       break;
     }
   }
-  if (slots.size() < movable.size()) {
+  if (slots.size() < movable) {
     throw std::runtime_error("not enough die-edge slots for IO pins; enlarge the floorplan");
   }
-  const auto install_slot = [&](ph::Terminal& t, const std::pair<double, double>& slot) {
-    t.x = std::llround(slot.first);
-    t.y = std::llround(slot.second);
-    set_auto_terminal_shape(t, v.fp.die, tech, layers);
+  return slots;
+}
+// Pin assignment minimizes distance to the cell-pin centroids on ordinary designs.
+void assign_io(View& v, const ph::Technology& tech, const Options& options, bool preserve_seed_order) {
+  std::vector<size_t> movable;
+  for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
+    if (movable_io(v.fp.terminals[i])) {
+      movable.push_back(i);
+    }
+  }
+  if (movable.empty()) {
+    return;
+  }
+  auto slots = available_io_slots(v, tech, options);
+  const auto& l = v.design.layout;
+  const auto& die = v.fp.die;
+  const auto install_slot = [&](ph::Terminal& t, const Io_slot& slot) {
+    slot.install(t);
     t.status = Status::PLACED;
   };
   const double width = die.xh - die.xl, height = die.yh - die.yl;
@@ -243,9 +307,9 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
     return 2 * height + width + die.xh - x;
   };
   const auto assign_perimeter = [&](const auto& pin_position) {
-    const auto position = [&](const auto& slot) { return along(slot.first, slot.second); };
+    const auto position = [&](const auto& slot) { return along(slot.x, slot.y); };
     std::stable_sort(movable.begin(), movable.end(), [&](auto i, auto j) { return pin_position(i) < pin_position(j); });
-    std::ranges::sort(slots, {}, position);
+    std::ranges::sort(slots, {}, [&](const auto& slot) { return std::pair{position(slot), std::string_view(slot.layer)}; });
     auto first = slots.begin();
     for (size_t i = 0; i < movable.size(); ++i) {
       // Leave one slot available for each following bit.
@@ -325,7 +389,7 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
   // Skip the detour evaluation at slots that cannot be in a macro's shadow.
   std::vector<bool> shadowed(m);
   for (size_t j = 0; j < m && !blockers.boxes.empty(); ++j) {
-    const auto [x, y] = slots[j];
+    const double x = slots[j].x, y = slots[j].y;
     const bool side = std::min(std::abs(x - v.fp.die.xl), std::abs(v.fp.die.xh - x)) <= std::min(std::abs(y - v.fp.die.yl), std::abs(v.fp.die.yh - y));
     shadowed[j] = std::ranges::any_of(blockers.boxes, [&](const auto& b) { return side ? b.yl < y && y < b.yh : b.xl < x && x < b.xh; });
   }
@@ -344,8 +408,8 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
       for (size_t j = 1; j <= m; ++j) {
         if (!used[j]) {
           auto [cx, cy] = centers[movable[i0 - 1]];
-          double cur = std::abs(cx - slots[j - 1].first) + std::abs(cy - slots[j - 1].second) - u[i0] - w[j]
-                       + (shadowed[j - 1] ? detour(slots[j - 1].first, slots[j - 1].second, cx, cy, cx, cy) : 0);
+          double cur = std::abs(cx - slots[j - 1].x) + std::abs(cy - slots[j - 1].y) - u[i0] - w[j]
+                       + (shadowed[j - 1] ? detour(slots[j - 1].x, slots[j - 1].y, cx, cy, cx, cy) : 0);
           if (cur < minv[j]) {
             minv[j] = cur;
             way[j] = j0;

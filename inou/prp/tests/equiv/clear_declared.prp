@@ -10,11 +10,11 @@
 // the clear stays SYNCHRONOUS (async reset, or a clocked load of the reset
 // value on clear).
 pub mod clear_declared(clr:Clear, en:Bool, d:U8) -> (q:U8@[0], a:U8@[0], v:Bool@[0], s:U8@[0], raw:U8@[0], f:Bool@[0]) {
-  reg r:U8 = 3
-  reg ar:U8:[async=true] = 5
-  reg e:U8 = nil
-  reg k:U8:[clear_pin=false] = 1
-  reg w:U8:[reset_pin=false] = nil
+  reg r:U8:[ordering="old"] = 3
+  reg ar:U8:[async=true, ordering="old"] = 5
+  reg e:U8:[ordering="old"] = nil
+  reg k:U8:[clear_pin=false, ordering="old"] = 1
+  reg w:U8:[reset_pin=false, ordering="old"] = nil
   if en {
     r  = d
     ar = d

@@ -60,8 +60,8 @@ pub mod enum_port_values(sel:U2) -> (dv:U8@[0], dw:U8@[0], q:U8@[1], hi:Bool@[0]
   dv = p.o
   dw = p.w
   reg st:Dir = Dir.W
-  st = p.o
   q = st
+  st = p.o
 
   const k = pick(s = if sel == 0 { Seq.c } else { Seq.b }, an = if sel == 0 { Animal.mammal.human } else { Animal.bird.parrot })
   hi   = k.hi

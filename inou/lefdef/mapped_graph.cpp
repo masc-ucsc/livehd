@@ -86,7 +86,7 @@ std::shared_ptr<hhds::Graph> mapped_graph(hhds::GraphLibrary& library, const Flo
       livehd::graph_util::add_signal_roles(drivers.front(), livehd::attrs::signal_clock);
     }
     if (drivers.empty() && !sinks.empty() && net.tie >= 0) {
-      // ignore_tie: a top output left on a logical constant (no tie master to place)
+      // Restore logical constants on cell inputs and top outputs without a physical tie master.
       auto value = livehd::graph_util::create_const(*graph, *Dlop::create_integer(net.tie));
       for (auto sink : sinks) {
         sink.connect_driver(value);

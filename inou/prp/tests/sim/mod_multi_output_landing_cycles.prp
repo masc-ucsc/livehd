@@ -29,17 +29,17 @@
 // 2-flop chain reads the PREVIOUS cycle's `en`).
 mod dly2(en:Bool, d:U4) -> (vld:Bool@[1], q:U4@[0]) {
   reg vr:Bool = false
-  vr = en
   vld = vr
-  reg r:U4 = 0
+  vr = en
+  reg r:U4:[ordering="old"] = 0
   if en { r = d }
   q = r
 }
 
 mod dly1(en:Bool) -> (vld:Bool@[1]) {
   reg vr:Bool = false
-  vr = en
   vld = vr
+  vr = en
 }
 
 pub mod mtop(en:Bool, a:U4) -> (vv:Bool@[1], vv2:Bool@[2], qq:U4@[0]) {

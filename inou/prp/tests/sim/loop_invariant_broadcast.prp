@@ -5,7 +5,7 @@
 // Repeated and changing wide inputs cross two compact-loop boundaries. Lane
 // zero is sometimes inactive while later lanes consume the changed input.
 mod broadcast_lane(a:U8, reset:Reset) -> (q:U16@[0]) {
-  reg acc:U16:[reset_pin = reset, async = true] = 0
+  reg acc:U16:[reset_pin = reset, async = true, ordering="old"] = 0
   wrap acc = acc + a
   q = acc
 }

@@ -398,7 +398,7 @@ assert pinned_sum == global_sum != plain_sum, (plain_sum, pinned_sum, global_sum
 # only once the design has synth.clock.icg_input_min register bits, never below.
 wide = work / "wide_clk.prp"
 wide.write_text('''pub mod wide_clk::[timecheck=false](clk:Clock, d:U200, rst:Reset) -> (q:U200@[]) {
-  reg r:U200 = 0
+  reg r:U200:[ordering="old"] = 0
   r = d
   q = r
 }''')

@@ -12,10 +12,10 @@ pub mod invalid_check_enable(en:Bool, a:U8) -> (q:U8@[0], q2:U8@[0]) {
   reg r:U8:[enable=en] = 0
   mut v:U8 = nil
   if en { v = a }
-  r = v
   q = r
+  r = v
 
-  reg s:U8:[enable=en] = 0
+  reg s:U8:[enable=en, ordering="old"] = 0
   if !en { s = v }
   q2 = s
 }

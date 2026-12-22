@@ -3,21 +3,21 @@
 :type: simulation
 */
 mod left_lane(clk:Clock, rst_n:Reset) -> (q:U8@[0]) {
-  reg count:U8:[clock_pin=clk, reset_pin=rst_n, negreset=true] = 10
+  reg count:U8:[clock_pin=clk, reset_pin=rst_n, negreset=true, ordering="old"] = 10
   wrap count += 1
   q = count
 }
 
 mod combo_reset_lane(clk:Clock, rst_n:Reset, flush:Bool) -> (q:U8@[0]) {
   const local_rst = !rst_n or flush
-  reg count:U8:[clock_pin=clk, reset_pin=local_rst] = 7
+  reg count:U8:[clock_pin=clk, reset_pin=local_rst, ordering="old"] = 7
   wrap count += 1
   q = count
 }
 
 mod disabled_reset_lane<HAS_RST=false>(clk:Clock, rst:Reset) -> (q:U8@[0]) {
   const gated_rst = rst and HAS_RST
-  reg count:U8:[clock_pin=clk, reset_pin=gated_rst] = 0
+  reg count:U8:[clock_pin=clk, reset_pin=gated_rst, ordering="old"] = 0
   wrap count += 1
   q = count
 }
@@ -25,8 +25,8 @@ mod disabled_reset_lane<HAS_RST=false>(clk:Clock, rst:Reset) -> (q:U8@[0]) {
 mod lanes(clock_a:Clock, clock_b:Clock, clock_c:Clock, reset_a:Reset, reset_b:Reset, reset_async:Reset, flush:Bool) -> (
   a:U8@[0], b:U8@[0], c:U8@[0], d_async:U8@[0], e_combo:U8@[0]
 ) {
-  reg count:U8:[clock_pin=clock_b, reset_pin=reset_b] = 20
-  reg count_async:U8:[clock_pin=clock_b, reset_pin=reset_async, async=true] = 30
+  reg count:U8:[clock_pin=clock_b, reset_pin=reset_b, ordering="old"] = 20
+  reg count_async:U8:[clock_pin=clock_b, reset_pin=reset_async, async=true, ordering="old"] = 30
   wrap count += 1
   wrap count_async += 1
   b       = count

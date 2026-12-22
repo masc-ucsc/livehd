@@ -2628,10 +2628,16 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
       write_unused_inputs(opts, res, closure);
       return var;
     }
-    if (deferred && lnastfmt_enabled(opts)) {
+    const bool checked_sources = deferred && lnastfmt_enabled(opts);
+    if (checked_sources) {
       compile_cache_materialize_sources(res, var, sources);
       run_step("pass.lnastfmt", var, {}, opts, res);
-      deferred = nullptr;
+      // Simulation needs the captured sources to retry a partial restore
+      // when a caller edit changes a callee's hidden validity ports. The
+      // format check materializes the trees but leaves that snapshot intact.
+      if (!opts.sim_elaborate_tests) {
+        deferred = nullptr;
+      }
     }
     // Frontend diagnostics run live; only graph pipeline diagnostics are replayed.
     res.compile_cache_diag_mark = livehd::diag::sink().records().size();
@@ -2650,7 +2656,7 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
     const bool graph_cache_hit = restore == Graph_restore::complete;
     // Bare `lhd compile FILE.prp` (no emit) still lowers to LGraphs for max
     // diagnostics; the graphs are built and discarded (force_diag_graphs).
-    if (deferred && restore == Graph_restore::miss) {
+    if (deferred && !checked_sources && restore == Graph_restore::miss) {
       compile_cache_materialize_sources(res, var, sources);
     }
     const bool speculative = restore == Graph_restore::partial && deferred && opts.sim_elaborate_tests;

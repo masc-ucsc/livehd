@@ -90,6 +90,7 @@ constexpr Prefix_rule kRules[] = {
     {                     "synth.dr.watchdog_s",  true,                   "compile", Option_class::nonsemantic},
     // placement reads synth.route itself (route handoff, wished positions) and the clock stage option
     {                             "synth.route",  true,                   "compile",    Option_class::semantic},
+    {                   "synth.route.io_layers",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
     {                      "synth.route.layers",  true,  "fp_plan.boundary_resynth",    Option_class::semantic},
     {                        "synth.dr.hi_cost",  true,             "global_router",    Option_class::semantic},
     {                 "synth.dr.trunk_min_rows",  true,             "global_router",    Option_class::semantic},

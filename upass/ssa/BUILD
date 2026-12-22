@@ -6,8 +6,14 @@ load("//tools:copt_default.bzl", "COPTS")
 
 cc_library(
     name = "upass_ssa",
-    srcs = ["upass_ssa.cpp"],
-    hdrs = ["upass_ssa.hpp"],
+    srcs = [
+        "program_order.cpp",
+        "upass_ssa.cpp",
+    ],
+    hdrs = [
+        "program_order.hpp",
+        "upass_ssa.hpp",
+    ],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -18,6 +24,7 @@ cc_library(
         "//upass/core:io_port_rules_hdr",
         "//upass/core:range_bits_hdr",
         "//upass/core:ssa_demote_hdr",
+        "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/strings",

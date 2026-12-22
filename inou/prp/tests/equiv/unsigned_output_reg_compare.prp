@@ -16,6 +16,6 @@
 pub mod unsigned_output_reg_compare::[timecheck=false](clk:Clock) -> (tc:U1@[], cv:U8@[]) {
   reg cv:U8:[reset_pin=false] = 0b?
   tc = 0ub?
-  cv = (cv + 1)#[0..=7]
   tc = Unsigned(cv == 255)
+  cv = (cv + 1)#[0..=7]
 }

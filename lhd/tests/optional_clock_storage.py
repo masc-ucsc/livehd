@@ -66,8 +66,8 @@ check("lat", latch, latch.replace("if v { d } else { 0b? }", "d"), "latch", 1)
 # A complete concatenation and a masked update of a held word. In the
 # second word the upper nibble can load only while seed is asserted.
 slices = """pub mod top(clk:Clock, en:Bool, v:Bool, seed:Bool, lo:U4, hi:U4) -> (q:U8@[], z:U8@[]) {
-  reg a:U8:[clock_pin=clk, reset_pin=false] = 0b?
-  reg b:U8:[clock_pin=clk, reset_pin=false] = 0b?
+  reg a:U8:[clock_pin=clk, reset_pin=false, ordering="old"] = 0b?
+  reg b:U8:[clock_pin=clk, reset_pin=false, ordering="old"] = 0b?
   if en {
     a#[0..<4] = if v { lo } else { 0b? }
     a#[4..<8] = hi

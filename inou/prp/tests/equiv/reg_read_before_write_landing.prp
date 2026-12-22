@@ -1,0 +1,22 @@
+/*
+:name: reg_read_before_write_landing
+:type: equiv
+:verilog_top: reg_read_before_write_landing
+:pyrope_top: reg_read_before_write_landing
+*/
+
+// A register read before its write is the flop output, one cycle after the
+// newest input it holds: feedback, an enable and logic after the register do
+// not change that. The same register read after its write lands at 0.
+pub mod reg_read_before_write_landing(en:Bool, add:U8) -> (sum:U9@[1], held:U8@[1], inv:U8@[1], low:U4@[1], next:U9@[0]) {
+  reg tmp:U9 = 0
+  sum = tmp
+  wrap tmp = tmp + add
+  next = tmp
+
+  reg h:U8 = 0
+  held = h
+  inv = h ^ 0xff
+  low = h & 0xf
+  if en { h = add }
+}

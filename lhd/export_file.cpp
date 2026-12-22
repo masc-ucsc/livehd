@@ -6,6 +6,7 @@
 #include <array>
 #include <cerrno>
 #include <fstream>
+#include <streambuf>
 #include <system_error>
 
 #include "file_utils.hpp"
@@ -16,10 +17,57 @@ namespace lhd {
 namespace {
 namespace fs = std::filesystem;
 
+// Borrow the descriptor owned by write_file_atomic. Keep the first write error
+// because ostream can replace it with a generic stream failure.
+class Export_buffer final : public std::streambuf {
+  int fd;
+  std::array<char, 65536> bytes;
+
+  int sync() override {
+    if (!error) {
+      error = livehd::file_utils::write_all(fd, {pbase(), static_cast<size_t>(pptr() - pbase())});
+      setp(bytes.data(), bytes.data() + bytes.size());
+    }
+    return error ? -1 : 0;
+  }
+
+  int_type overflow(int_type ch) override {
+    if (sync() != 0) {
+      return traits_type::eof();
+    }
+    if (!traits_type::eq_int_type(ch, traits_type::eof())) {
+      sputc(traits_type::to_char_type(ch));
+    }
+    return traits_type::not_eof(ch);
+  }
+
+public:
+  std::error_code error;
+  explicit Export_buffer(int descriptor) : fd(descriptor) { setp(bytes.data(), bytes.data() + bytes.size()); }
+};
+
 [[noreturn]] void copy_error(const fs::path& source, const fs::path& destination, int error) {
   throw fs::filesystem_error("cannot export file", source, destination, std::error_code(error ? error : EIO, std::generic_category()));
 }
 }  // namespace
+
+std::error_code stream_export_file(const fs::path& destination, const std::function<void(std::ostream&)>& emit) {
+  return livehd::file_utils::write_file_atomic(destination, [&](int fd) -> std::error_code {
+    Export_buffer buffer(fd);
+    std::ostream out(&buffer);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    try {
+      emit(out);
+      out.flush();
+    } catch (const std::ios_base::failure& e) {
+      return buffer.error ? buffer.error : e.code();
+    }
+    if (!out && !buffer.error) {
+      return std::make_error_code(std::errc::io_error);
+    }
+    return buffer.error;
+  });
+}
 
 void copy_export_file(const fs::path& source, const fs::path& destination) {
   const auto source_status = fs::status(source);

@@ -48,7 +48,7 @@ mod lsc_top(rst:Reset, clk:Clock, en:U2) -> (q:U8@[0]) {
 }
 
 pub mod lsc_parent(clk:Clock, rst:Reset) -> (s:U8@[0]) {
-  reg t:U2 = 0
+  reg t:U2:[ordering="old"] = 0
   wrap t += 1
   s = lsc_top(clk=clk, rst=rst, en=t)
 }
@@ -65,7 +65,7 @@ mod lsc_top_noclk(rst:Reset, en:U2) -> (q:U8@[0]) {
 }
 
 pub mod lsc_parent_noclk(rst:Reset) -> (s:U8@[0]) {
-  reg t:U2 = 0
+  reg t:U2:[ordering="old"] = 0
   wrap t += 1
   s = lsc_top_noclk(rst=rst, en=t)
 }

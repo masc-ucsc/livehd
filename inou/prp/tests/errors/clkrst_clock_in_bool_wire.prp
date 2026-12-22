@@ -9,6 +9,6 @@
 pub mod clkrst_clock_in_bool_wire(clk:Clock, d:U8) -> (q:U8@[1]) {
   wire w:Bool = clk   // locate_error_here
   reg f:U8:[clock_pin=w] = 0
-  f = d
   q = f
+  f = d
 }

@@ -9,4 +9,5 @@ namespace livehd::placement {
 // remain byte-identical. Call before final RC estimation, with the actual PG.
 std::vector<physical::Terminal> handoff_pins(const physical::Technology&, const physical::Floorplan&, const std::string& horizontal_layer,
                                              const std::string& vertical_layer);
+std::vector<physical::Terminal> handoff_pins(const physical::Technology&, const physical::Floorplan&, const std::vector<std::string>& io_layers);
 }  // namespace livehd::placement

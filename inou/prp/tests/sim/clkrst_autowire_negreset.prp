@@ -10,7 +10,7 @@
 // driving `rst_n` low, and the child's registers read it active-low. A
 // computed reset binds by value (`d`).
 mod cnt8(core_clk:Clock, rst_n:Reset, en:Bool) -> (q:U8@[0]) {
-  reg cnt:U8:[negreset=true] = 0
+  reg cnt:U8:[negreset=true, ordering="old"] = 0
   if en { wrap cnt = cnt + 1 }
   q = cnt
 }

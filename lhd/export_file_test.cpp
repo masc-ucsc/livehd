@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 
 #include "gtest/gtest.h"
@@ -29,6 +30,49 @@ protected:
     return {std::istreambuf_iterator<char>(input), {}};
   }
 };
+
+TEST_F(ExportFile, StreamsBeforePublishingAndFlushesTheTail) {
+  const auto target = root / "global.spef";
+  write(target, "previous");
+  const std::string block(65535, 'x');
+  const auto error = stream_export_file(target, [&](std::ostream& out) {
+    out << block << '\n' << '*' << block;
+    EXPECT_EQ(read(target), "previous");
+    bool wrote = false;
+    for (const auto& file : fs::directory_iterator(root)) {
+      if (file.path() != target && file.file_size() > 0) {
+        wrote = true;
+      }
+    }
+    EXPECT_TRUE(wrote);
+    out << "END\n";
+  });
+  ASSERT_FALSE(error) << error.message();
+  EXPECT_EQ(read(target), block + "\n*" + block + "END\n");
+}
+
+TEST_F(ExportFile, FailedStreamOrProducerDiscardsPartialOutput) {
+  const auto target = root / "global.spef";
+  write(target, "previous");
+  const auto fail = [](std::ostream& out) {
+    out << "partial" << std::flush;
+    throw std::invalid_argument("invalid RC");
+  };
+  EXPECT_THROW((void)stream_export_file(target, fail), std::invalid_argument);
+  EXPECT_TRUE(stream_export_file(target, [](std::ostream& out) {
+    out << "partial" << std::flush;
+    out.setstate(std::ios::badbit);
+  }));
+  EXPECT_EQ(stream_export_file(target,
+                               [](std::ostream& out) {
+                                 out.exceptions(std::ios::goodbit);
+                                 out << "partial" << std::flush;
+                                 out.setstate(std::ios::failbit);
+                               }),
+            std::errc::io_error);
+  EXPECT_EQ(read(target), "previous");
+  EXPECT_EQ(std::distance(fs::directory_iterator(root), fs::directory_iterator()), 1);
+}
 
 TEST_F(ExportFile, RepeatedReadonlyCompanionExportLeavesSourceUntouched) {
   const auto source = root / "technology.lef";

@@ -15,8 +15,8 @@ pub mod flop_high_latch(clk:Clock, d:U8) -> (qf:U8@[1], qh:U8@[1]) {
   reg h:U8:[latch=true, enable=clk] = 0
   qf = f
   qh = h
-  f = d
   h = f
+  f = d
 }
 
 test flop_high_latch.post_rise_value_flows_through_open_latch {

@@ -97,7 +97,7 @@ echo "PASS: acyclic multi-write net stays mut (no wire over-promotion), recompil
 # ── (3) stateful child body built after parent → refresh the Sub loop break ────
 cat >"$W/State.prp" <<'EOF'
 pub mod State(clock:Clock, d:U8) -> (q:U8@[]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   r = d
   q = r
 }

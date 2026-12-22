@@ -89,6 +89,27 @@ struct Fixture {
 };
 }  // namespace
 
+TEST(PinAdjust, StackedTracksRetainLayerAndOrder) {
+  Fixture f(4);
+  const std::vector<Io_slot> slots{
+      {100, 10,  "side", 2},
+      {100, 10, "upper", 3},
+      {100, 40,  "side", 2},
+      {100, 40, "upper", 3}
+  };
+  for (bool initialize : {true, false}) {
+    adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .05, .001, initialize, std::nullopt, slots);
+    for (const auto& slot : slots) {
+      EXPECT_EQ(std::ranges::count_if(f.fp.terminals,
+                                      [&](const auto& t) {
+                                        return t.x == slot.x && t.y == slot.y && t.shapes.size() == 1 && t.shapes.front().layer == slot.layer
+                                               && t.shapes.front().rect.xh == slot.half;
+                                      }),
+                1);
+    }
+  }
+}
+
 TEST(PinAdjust, OrderedInitializationAndMovementPreserveConnectivity) {
   Fixture f;
   // Deliberately scrambled original positions; use declaration lanes, not names.
@@ -151,6 +172,32 @@ TEST(PinAdjust, WholeBusReversalAndCornerMovement) {
   const auto stats = adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .5, 0, false);
   EXPECT_LT(stats.after, stats.before);
   EXPECT_GE(stats.reversals, 1);
+  f.check();
+}
+
+TEST(PinAdjust, ReversalAcrossCornerMovesPinMetalWithTheSite) {
+  Fixture f(4);
+  const std::vector<Io_slot> slots{
+      { 0,  80, "side", 2},
+      { 0,  90, "side", 2},
+      {10, 100,  "top", 3},
+      {20, 100,  "top", 3}
+  };
+  for (size_t i = 0; i < slots.size(); ++i) {
+    slots[i].install(f.fp.terminals[i]);
+    f.d.node_x[4 + i] = slots[i].x;
+    f.d.node_y[4 + i] = slots[i].y;
+    f.d.node_x[i] = slots[3 - i].x;
+    f.d.node_y[i] = slots[3 - i].y;
+  }
+  const auto before = f.fp.terminals;
+  const auto stats = adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .5, 0, false, std::nullopt, slots);
+  ASSERT_EQ(stats.reversals, 1);
+  for (size_t i = 0; i < slots.size(); ++i) {
+    EXPECT_EQ(f.fp.terminals[i].x, before[3 - i].x);
+    EXPECT_EQ(f.fp.terminals[i].y, before[3 - i].y);
+    EXPECT_EQ(f.fp.terminals[i].shapes, before[3 - i].shapes);
+  }
   f.check();
 }
 

@@ -6,7 +6,7 @@
 */
 
 pub mod top(clk:Clock, request:Bool) -> (now:Bool@[], delayed:Bool@[]) {
-  reg flags:(active:Bool, delayed:Bool) = nil
+  reg flags:(active:Bool, delayed:Bool):[ordering="old"] = nil
   flags.active = false
   flags.delayed = flags.active
   if request { flags.active = true }

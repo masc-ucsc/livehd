@@ -26,7 +26,7 @@ fluid cpipe(a:U8) -> (r:U9) {
 }
 
 pub mod fluid_pipe_residue(have:Bool, busy:Bool) -> (got:U16@[0]) {
-  reg ngot:U16 = 0
+  reg ngot:U16:[ordering="old"] = 0
   fluid mut a:U8 = nil
   if have { a = 7 }
   fluid s = cpipe(a)

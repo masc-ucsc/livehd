@@ -13,7 +13,7 @@
 //   sel==1 -> r = b
 //   else   -> HOLD
 pub mod selreg(sel:U2, a:U8, b:U8) -> (q:U8@[0]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   unique if sel == 0 {
     r = a
   } elif sel == 1 {

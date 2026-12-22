@@ -4121,8 +4121,7 @@ TEST(Placement, GrowthReportShowsMaterializedConstantsAndDoesNotChargeThem) {
 }
 // With no usable tie master (characterized but absent from the
 // LEF) placement refuses by default; the opt-in leaves the constants logical. No tie cell
-// is placed, cell inputs stay unconnected, and the constant top outputs keep their values
-// through the DEF round trip and the DEF-to-graph import.
+// is placed. Cell inputs and top outputs keep their values through DEF and graph import.
 TEST(Placement, IgnoreTieLeavesConstantsLogicalWithoutAUsableMaster) {
   hhds::GraphLibrary source;
   const auto graph = both_constants(source);
@@ -4144,7 +4143,10 @@ TEST(Placement, IgnoreTieLeavesConstantsLogicalWithoutAUsableMaster) {
   std::map<std::string, int> tie_of;
   for (const auto& net : placed.floorplan.nets) {
     for (const auto& pin : net.connections) {
-      EXPECT_FALSE(pin.instance == "nand" && pin.pin == "B") << "an ignored constant input stays unconnected";
+      if (pin.instance == "nand" && pin.pin == "B") {
+        EXPECT_EQ(net.connections.size(), 1u);
+        EXPECT_EQ(net.tie, 1);
+      }
       if (pin.instance == "PIN") {
         tie_of[pin.pin] = net.tie;
       }
@@ -4159,6 +4161,13 @@ TEST(Placement, IgnoreTieLeavesConstantsLogicalWithoutAUsableMaster) {
   EXPECT_EQ(reread.nets, placed.floorplan.nets);
   hhds::GraphLibrary imported;
   const auto rebuilt = physical::mapped_graph(imported, reread, physical::read_lef(options.lefs), nullptr);
+  const auto inv = rebuilt->get_output_pin("y").get_driver_pin().get_master_node();
+  const auto nand = inv.get_sink_pin("A").get_driver_pin().get_master_node();
+  ASSERT_FALSE(nand.attr(livehd::attrs::physical_open_inputs).has());
+  const auto input = nand.get_sink_pin("B").get_driver_pins();
+  ASSERT_EQ(input.size(), 1u);
+  ASSERT_TRUE(input.front().is_const());
+  EXPECT_FALSE(input.front().const_value()->is_known_zero());
   for (const auto& [port, value] : {
            std::pair{  "k", 1},
            std::pair{"low", 0}

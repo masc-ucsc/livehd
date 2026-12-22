@@ -11,7 +11,7 @@
 // write landed on the mirrored byte (iverilog differential: 81/300
 // mismatches). An ascending array now stays a flat register.
 pub mod packed_array_reg_ascending(ld:Bool, j:U3, y:U8, d:U40) -> (q:U40@[0]) {
-  reg r:U40 = 0
+  reg r:U40:[ordering="old"] = 0
   if ld {
     r = d
   } elif j == 0 {

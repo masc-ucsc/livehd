@@ -12,8 +12,8 @@ mod pipe_stage<gate=true>(clk:Clock, rst:Reset, en:Bool, d:U8) -> (q:U8@[1], p:U
   } else {
     pclk = clk
   }
-  reg a:U8:[clock_pin=pclk] = 0
-  reg keep:U8:[clock_pin=clk] = 0
+  reg a:U8:[clock_pin=pclk, ordering="old"] = 0
+  reg keep:U8:[clock_pin=clk, ordering="old"] = 0
   a = d
   keep = d
   q = a

@@ -13,7 +13,7 @@ mapped = ["synth.input_mapped=true", "compile.slang.liberty_cells=true"]
 legal = ["synth.place.legalize=true", "synth.place.buffer_cleanup=false"]
 
 
-def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None):
+def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None, verilog=None):
     lib = tech / profile
     work = root / label
     report = root / (label + ".json")
@@ -47,6 +47,8 @@ def run(label, profile, rtl, settings, *, reject="", checkpoint=False, lef=None)
         *settings,
     ]:
         cmd.extend(["--set", option])
+    if verilog:
+        cmd.extend(["--emit", f"verilog:{verilog}"])
     if checkpoint:
         cmd.extend(
             [
@@ -390,6 +392,8 @@ def capacity():
         lef=lef,
     )
     assert " T0 " not in layout and " T1 " in layout
+    assert "( d0 D ) + PROPERTY LHD_TIE 0 ;" in layout
+    assert "( d1 D ) + PROPERTY LHD_TIE" not in layout
     warnings = [
         d["message"]
         for d in map(json.loads, (root / "untied.diag").read_text().splitlines())
@@ -402,8 +406,24 @@ def capacity():
     no_ties = re.sub(r"(?ms)^MACRO T1\n.*?^END T1\n", "", lef)
     named = mapped + ["synth.place.tie_low=T0", "synth.place.tie_high=T1"]
     run("strict_named", "base", rtl, named, reject="requested tie-0 master T0", lef=no_ties)
-    _, layout = run("untied_named", "base", rtl, named + ["synth.place.debug_allow_no_tie_cell=true"], lef=no_ties)
-    assert " T0 " not in layout and " T1 " not in layout
+    # The placed graph and a netlist reconstructed from its DEF must agree,
+    # including a don't-care explicitly resolved to zero.
+    rtl = rtl.replace(".D(a[2])", ".D(1'bx)")
+    settings = named + [
+        "synth.place.debug_allow_no_tie_cell=true",
+        "synth.place.unknown_const=zero",
+        "synth.place.iterations=80",
+        "synth.place.grid.density=8",
+    ]
+    placed_def = root / "untied_named/synth/place/out.def"
+    for label, extra in [("untied_named", []), ("untied_rebuilt", [f"synth.input_mapped_def={placed_def}"])]:
+        verilog = root / f"{label}_netlist.v"
+        _, layout = run(label, "base", rtl, settings + extra, lef=no_ties, verilog=verilog)
+        assert " T0 " not in layout and " T1 " not in layout
+        netlist = verilog.read_text()
+        for index, value in enumerate((0, 1, 0)):
+            assert f"( d{index} D ) + PROPERTY LHD_TIE {value} ;" in layout
+            assert re.search(rf"\bd{index}\s*\([^;]*\.D\(\s*1'[bh]{value}\s*\)", netlist), netlist
     diagnostics = (root / "untied_named.diag").read_text()
     assert all(f"constant-{v} tie cell" in diagnostics for v in (0, 1))
     for label, share, fan in [

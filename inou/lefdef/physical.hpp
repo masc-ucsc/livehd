@@ -568,8 +568,8 @@ struct Net {
   std::vector<Connection> connections;
   std::vector<Wire>       wires{};
   Name                    use{};
-  // synth.place.ignore_tie: 0/1 when this driverless net (top output PINs only) stands
-  // for a logical constant with no tie master; -1 otherwise. DEF: + PROPERTY LHD_TIE.
+  // A cell input or top output without a physical tie master keeps its logical
+  // value (0/1) in DEF via + PROPERTY LHD_TIE. Other nets use -1.
   int                     tie = -1;
   friend bool             operator==(const Net&, const Net&) = default;
 };

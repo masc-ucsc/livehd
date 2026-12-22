@@ -11,6 +11,6 @@
 //     regs is REVOKED"
 pub mod spec_clock_pin_reg_lands_at_1_decl0(ca:Clock, cb:Clock, d:U8) -> (q:U8@[0]) {
   reg f:U8:[clock_pin=ca] = 0   // locate_error_here
-  f = d
   q = f
+  f = d
 }

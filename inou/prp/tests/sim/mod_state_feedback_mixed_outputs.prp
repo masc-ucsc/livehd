@@ -17,7 +17,7 @@
 // because `nx` IS combinational in `d`): each output must carry its own
 // input cone. The real-loop guard is errors/comb_loop_through_mealy_child.prp.
 mod st2(en:Bool, d:U4) -> (q:U4@[0], nx:U4@[0]) {
-  reg r:U4 = 8
+  reg r:U4:[ordering="old"] = 8
   if en { r = d }
   q = r
   wrap nx = d + 1

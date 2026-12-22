@@ -177,7 +177,7 @@ pub comb helper(a:U8) -> (y:U8) {
   y = a ^ 0x5a
 }
 pub mod inline_box(a:U8) -> (y:U8@[1]) {
-  reg q:U8 = 0
+  reg q:U8:[ordering="old"] = 0
   q = helper(a)
   y = q
 }

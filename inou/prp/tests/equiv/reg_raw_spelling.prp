@@ -8,8 +8,8 @@
 // scalar `= 0b?` is raw also without the attribute, as an array always was
 // (before, it was a reset to an unknown value). Neither mints a reset port.
 pub mod reg_raw_spelling(d:U8, en:Bool) -> (q:U8@[0], v:Bool@[0], w:Bool@[0]) {
-  reg a:U8:[reset_pin=false] = 0b?
-  reg b:U8 = 0b?
+  reg a:U8:[reset_pin=false, ordering="old"] = 0b?
+  reg b:U8:[ordering="old"] = 0b?
   if en {
     a = d
     b = ~d

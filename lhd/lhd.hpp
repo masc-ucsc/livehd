@@ -2059,6 +2059,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"dr.leftover_tube", "2", Synth_set_option::Kind::file,
      "with dr.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
      "many (guided with dr.guide_heur), then in the unbound windows; 0: off"},
+    {"route.io_layers", "", Synth_set_option::Kind::file,
+     "inclusive LOW:HIGH range in LEF signal-layer order for automatic IO pins and chunk contacts, with both H and V directions. "
+     "Empty keeps the technology's default IO pair and the chunk track policy"},
     {"route.layers", "", Synth_set_option::Kind::file,
      "inclusive LOW:HIGH signal-wire range for global capacity and detailed routing; lower layers remain available for pin "
      "access. Empty: the technology profile's signal metals, else every connected layer"},

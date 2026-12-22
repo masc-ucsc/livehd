@@ -17,7 +17,7 @@
 // PROVEN-bounded(6). The greps pin the UNBOUNDED proof and the mechanism.
 pub mod state_window_delay(clk:Clock, `in`:U8, rst:U1) -> (out:U8@[], out_stages:U40@[]) {
   reg stages:U32:[reset_pin=rst] = 0
-  stages = (stages#[0..<24] << 8) | `in`
   out = stages#[24..<32]
   out_stages = (stages << 8) | `in`
+  stages = (stages#[0..<24] << 8) | `in`
 }

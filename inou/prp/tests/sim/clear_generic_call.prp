@@ -6,7 +6,7 @@
 // specialized clone's call (the runner used to drop the minted actuals of a
 // template call), so the clone mints `clear` and the binding lands.
 mod gen<W=4>(en:Bool) -> (q:Unsigned(bits=W)@[0]) {
-  reg c:Unsigned(bits=W) = 2
+  reg c:Unsigned(bits=W):[ordering="old"] = 2
   if en { wrap c += 1 }
   q = c
 }

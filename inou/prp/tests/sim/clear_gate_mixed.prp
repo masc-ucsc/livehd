@@ -9,8 +9,8 @@
 // reset or any clear; state sees the reopened edge during a clear it does not
 // take, like non-reset state during a reset (2026-11-25 ruling).
 mod mixed() -> (q:U8@[0], k:U8@[0]) {
-  reg a:U8:[async=true] = 10
-  reg b:U8:[clear_pin=false] = 50
+  reg a:U8:[async=true, ordering="old"] = 10
+  reg b:U8:[clear_pin=false, ordering="old"] = 50
   wrap a += 1
   wrap b += 1
   q = a
@@ -18,8 +18,8 @@ mod mixed() -> (q:U8@[0], k:U8@[0]) {
 }
 
 mod twoclr(c1:Clear, c2:Clear) -> (q:U8@[0], k:U8@[0]) {
-  reg a:U8:[clear_pin=c1] = 20
-  reg b:U8:[clear_pin=c2] = 70
+  reg a:U8:[clear_pin=c1, ordering="old"] = 20
+  reg b:U8:[clear_pin=c2, ordering="old"] = 70
   wrap a += 1
   wrap b += 1
   q = a

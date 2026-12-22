@@ -14,21 +14,21 @@
 //   cnt:   the second conditional write covers exactly the cycles `w` is
 //          invalid.
 pub mod invalid_check_override(start:Bool, c:Bool, a:U8, d:U8) -> (q:U8@[0], q2:U8@[1], q3:U8@[0]) {
-  reg total:U8 = 0
+  reg total:U8:[ordering="old"] = 0
   mut v:U8 = nil
   if start { v = a }
   total = v
   if !start { total = 0 }
   q = total
 
-  reg slot:U8 = 0
+  reg slot:U8:[ordering="old"] = 0
   mut w:U8 = nil
   if c { w = d }
   if !c { slot = w }
-  slot = d
   q2 = slot
+  slot = d
 
-  reg cnt:U8 = 0
+  reg cnt:U8:[ordering="old"] = 0
   if !c { cnt = w }
   if !c { cnt = 7 }
   q3 = cnt
