@@ -5292,6 +5292,26 @@ TEST(CombArrayLower, AReadThatNeedsItselfIsALoop) {
   looped("comb_array_loop_enable", "enable", 1);
 }
 
+TEST(CombArrayLower, RefusesAReadThatCanBeOff) {
+  const auto with = [](const std::string& mod, const std::function<void(ArrFix&)>& edit) {
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + mod);
+    auto f = build_array(lib, mod);
+    edit(f);
+    return f.g;
+  };
+  const auto refused = [&](const std::string& mod, const std::function<void(ArrFix&)>& edit) {
+    expect_array_refusal(with(mod, edit), "read port 3's `enable` is not tied on");
+  };
+  refused("comb_array_read_en_signal", [](ArrFix& f) { f.redrive("enable", 3, f.g->get_input_pin("we0")); });
+  refused("comb_array_read_en_own", [](ArrFix& f) { f.redrive("enable", 3, f.mem.create_driver_pin(livehd::graph_util::memory_read_output(2, 0))); });
+  refused("comb_array_read_en_zero", [](ArrFix& f) { f.redrive("enable", 3, f.konst(0)); });
+  refused("comb_array_read_en_unknown", [](ArrFix& f) { f.redrive("enable", 3, livehd::graph_util::create_const(*f.g, *Dlop::from_pyrope("0ub?"))); });
+  refused("comb_array_read_en_missing", [](ArrFix& f) { f.sink("enable", 3).del_sink(); });
+
+  hhds::GraphLibrary scratch;
+  EXPECT_NO_THROW((void)lower_comb_arrays_copy(with("comb_array_read_en_ones", [](ArrFix& f) { f.redrive("enable", 3, f.konst(-1)); }), scratch));
+}
+
 TEST(CombArrayLower, GraphWithoutArrayIsNotCopied) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_comb_array_none");
   auto f = build_mem(lib, "no_comb_array", false, 0);

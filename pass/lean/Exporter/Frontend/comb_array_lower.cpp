@@ -213,6 +213,10 @@ void lower_one(hhds::Graph& g, const hhds::Node_class& node) {
     if (p.kind == Ntype::Memory_rdport_write && (p.din.is_invalid() || p.en.is_invalid())) {
       refuse(node, "write " + at + " has no data or no enable");
     }
+    if (p.kind == Ntype::Memory_rdport_async && !p.en.is_known_true()) {
+      refuse(node,
+             "read " + at + "'s `enable` is not tied on, and lhd sim, the generated Verilog and Lean do not agree on what a read returns while it is off");
+    }
     int64_t amax = 0;
     if (p.addr.const_value() != nullptr) {
       const auto a = known_i64(p.addr);
