@@ -256,30 +256,46 @@ Lib_cell_prep_result inline_level_reset_latch_cells(const Lib_cell_models& sub_l
   // AND2, INV...) whose shape only shows once spliced. Expose the purely
   // combinational cells a few levels up both cones (through cells and native
   // inversions only) -- exact, like any splice, and it touches only data and
-  // enable logic of latch cells -- then match.
-  constexpr int kConeDepth = 6;  // reset buffer trees: BUF/INV stages before the gate
+  // enable logic of latch cells -- then match. Buffers and inverters are free:
+  // a reset tree has any number of them before the gate that makes the reset.
+  constexpr int kConeDepth = 3;
   absl::flat_hash_set<hhds::Class_index> comb_cells;
+  absl::flat_hash_map<hhds::Class_index, int> reached;  // node -> the least depth it was walked at
   auto collect = [&](auto&& self, const hhds::Pin_class& p, int depth) -> void {
     if (depth >= kConeDepth || p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
       return;
     }
     const auto n = p.get_master_node();
+    if (const auto [it, fresh] = reached.try_emplace(n.get_class_index(), depth); !fresh) {
+      if (it->second <= depth) {
+        return;
+      }
+      it->second = depth;
+    }
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Sub) {
       if (n.get_subnode_graph() || n.is_loop_subnode()) {
         return;
       }
       auto it = sub_lib.find(n.get_subnode_gid());
-      if (it == sub_lib.end() || it->second == nullptr || !gu::is_pure_comb_body(it->second) || !comb_cells.insert(n.get_class_index()).second) {
+      if (it == sub_lib.end() || it->second == nullptr || !gu::is_pure_comb_body(it->second)) {
         return;
       }
+      comb_cells.insert(n.get_class_index());
     } else if (op != Ntype_op::EQ && op != Ntype_op::Not) {
       return;  // only inversions are crossed natively; the cones are cells
     }
+    int n_inputs = 0;
+    for (auto sink : n.inp_sorted_pins()) {
+      for (const auto& driver : sink.get_driver_pins()) {
+        n_inputs += driver.is_const() ? 0 : 1;
+      }
+    }
+    const int next = n_inputs > 1 ? depth + 1 : depth;
     // inp_SORTED_pins: the raw list omits port 0, where a cell's first input sits.
     for (auto sink : n.inp_sorted_pins()) {
       for (const auto& driver : sink.get_driver_pins()) {
-        self(self, driver, depth + 1);
+        self(self, driver, next);
       }
     }
   };

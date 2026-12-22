@@ -449,7 +449,7 @@ bool is_comb_lib_cell(const hhds::Occurrence_node& sub, const absl::flat_hash_ma
 }
 
 bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& chain, const lc::Design_clocks& clocks, bool closes_on_rise,
-                         const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+                         const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, absl::flat_hash_set<std::string>& reader_boxes) {
   if (!closes_on_rise || chain.guard_before_fall || chain.guards.empty() || !chain.window_guards.empty()) {
     return false;
   }
@@ -516,7 +516,13 @@ bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& 
         continue;
       }
       const bool comb_cell = op == Ntype_op::Sub && is_comb_lib_cell(sink, sub_lib);
-      if (gu::is_graph_output_pin(edge.sink) || (op == Ntype_op::Sub && !comb_cell) || op == Ntype_op::Clock_cell || (!comb_cell && !Ntype::is_comb(op))) {
+      if (op == Ntype_op::Sub && !comb_cell) {
+        if (const auto sio = sink.get_subnode_io(); sio != nullptr) {
+          reader_boxes.insert(std::string(sio->get_name()));
+        }
+        return false;
+      }
+      if (gu::is_graph_output_pin(edge.sink) || op == Ntype_op::Clock_cell || (!comb_cell && !Ntype::is_comb(op))) {
         return false;
       }
       if (!seen.insert(sink.get_occurrence_index()).second) {
@@ -802,7 +808,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
       // off, so the hold model stays exact for it.)
       if (ch.gated && !lc::gated_latch_closed_at(node, ch.root, /*closed_level=*/rising)
           && !lc::gated_latch_masked_off(node, [&](const hhds::Occurrence_node& cell) { return is_comb_lib_cell(cell, sub_lib); })) {
-        if (preview_off_forward(node, ch, clocks, rising, sub_lib)) {
+        if (preview_off_forward(node, ch, clocks, rising, sub_lib, plan.reader_boxes)) {
           e.forward_off_at_fall = true;
           ++plan.n_latch_off_read;
         } else {
@@ -833,7 +839,11 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     // UNKNOWN (`phase_clock_gate_invert` is exactly that fixture).
     if (ch.gated && !ch.guards.empty()) {
       e.guard_sample = ch.guard_before_fall ? Phase::Close_high : Phase::Close_low;
-      e.live_guard = is_latch && clock_role && !e.forward_off_at_fall && ch.window_guards.empty() && !ch.live_guards.empty();
+      // A window that is the gate's complement (`!(clk & en_l)`) closes in the
+      // microstep in which en_l itself closes: en_l's Q is then still the value
+      // of the period before, so read what en_l passes through (`guards`).
+      e.live_guard = is_latch && clock_role && e.phase != e.guard_sample && !e.forward_off_at_fall && ch.window_guards.empty()
+                     && !ch.live_guards.empty();
       const auto& guards = e.live_guard ? ch.live_guards : ch.guards;
       std::string digest = root_key(ch.root, &node, clock_forest, ch.root_bit) + (ch.guard_before_fall ? "-" : "+");
       for (const auto& gp : guards) {

@@ -51,6 +51,7 @@
 #include "pass/place/pcrs/pcrs.hpp"
 #include "pass_aegraph.hpp"
 #include "pass_single_edge.hpp"
+#include "phase_sched.hpp"
 #include "proof_prep.hpp"
 #include "semdiff.hpp"
 #include "solve_stats.hpp"
@@ -2977,6 +2978,34 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
       return false;
     };
+    // Box the children of `c`, itself expanded into this def: the miter then
+    // grows by one def's logic and not by a whole subtree.
+    auto box_children_of = [&](const std::string& c) {
+      if (auto gk = children.find(c); gk != children.end()) {
+        for (const auto& g : gk->second) {
+          auto gi = order_ix.find(g);
+          const auto grandchild_boxes = box_children.find(c);
+          if (grandchild_boxes == box_children.end() || !grandchild_boxes->second.contains(g)) {
+            continue;  // asymmetric inlining applies here too
+          }
+          if (gi == order_ix.end() || force_flat[def_ix].count(g) > 0 || refuted_snapshot[gi->second] != 0 || assume_cones.contains(g)
+              || constant_child(g)) {
+            continue;  // itself being absorbed, or known-different: descend it too
+          }
+          auto rg = ref_by_name.find(g);
+          auto ig = impl_by_name.find(g);
+          if (rg != ref_by_name.end() && ig != impl_by_name.end() && livehd::lec::io_bundle_split(rg->second, ig->second)) {
+            continue;
+          }
+          if (std::find(coll.begin(), coll.end(), g) != coll.end()) {
+            continue;
+          }
+          o.collapse.push_back(g);
+          coll.push_back(g);
+          assumed[def_ix].push_back(g);
+        }
+      }
+    };
     assumed[def_ix].clear();
     descended[def_ix].clear();
     if (auto it = children.find(name); it != children.end()) {
@@ -3053,33 +3082,50 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
           // `c`.) They are premises like any other box, so they join `assumed`
           // and the closure has to discharge them too.
           if (top_down && force_flat[def_ix].count(c) > 0) {
-            if (auto gk = children.find(c); gk != children.end()) {
-              for (const auto& g : gk->second) {
-                auto gi = order_ix.find(g);
-                const auto grandchild_boxes = box_children.find(c);
-                if (grandchild_boxes == box_children.end() || !grandchild_boxes->second.contains(g)) {
-                  continue;  // asymmetric inlining also applies during escalation
-                }
-                if (gi == order_ix.end() || force_flat[def_ix].count(g) > 0 || refuted_snapshot[gi->second] != 0 || assume_cones.contains(g)
-                    || constant_child(g)) {
-                  continue;  // itself being absorbed, or known-different: descend it too
-                }
-                auto rg = ref_by_name.find(g);
-                auto ig = impl_by_name.find(g);
-                if (rg != ref_by_name.end() && ig != impl_by_name.end() && livehd::lec::io_bundle_split(rg->second, ig->second)) {
-                  continue;
-                }
-                if (std::find(coll.begin(), coll.end(), g) != coll.end()) {
-                  continue;
-                }
-                o.collapse.push_back(g);
-                coll.push_back(g);
-                assumed[def_ix].push_back(g);
-              }
-            }
+            box_children_of(c);
           }
         }
       }
+    }
+    // A box can hide who reads a latch that stays open while its clock is gated
+    // off, and the phase schedule refuses such a latch (minion's multiplier
+    // control, its datapath boxed). Open the boxes that read one, and only
+    // those: dropping every box instead is the flat retry, which a large def
+    // does not finish.
+    while (top_down && o.phase_sched && !coll.empty()) {
+      absl::flat_hash_map<std::string, bool> boxes;
+      for (const auto& c : o.collapse) {
+        boxes.emplace(c, true);
+      }
+      std::vector<std::string> open;
+      for (auto* side : {ref_by_name[name], impl_by_name[name]}) {
+        for (const auto& c : livehd::lec::plan_phases(side, &boxes, nullptr, sub_lib).reader_boxes) {
+          if (std::find(coll.begin(), coll.end(), c) != coll.end() && std::find(open.begin(), open.end(), c) == open.end()) {
+            open.push_back(c);
+          }
+        }
+      }
+      if (open.empty()) {
+        break;
+      }
+      std::sort(open.begin(), open.end());
+      for (const auto& c : open) {
+        std::erase(o.collapse, c);
+        std::erase(coll, c);
+        std::erase(assumed[def_ix], c);
+        descended[def_ix].insert(c);
+      }
+      for (const auto& c : open) {
+        box_children_of(c);
+      }
+      // Never box again what this loop opened (a def with several parents).
+      for (const auto& c : descended[def_ix]) {
+        std::erase(o.collapse, c);
+        std::erase(coll, c);
+        std::erase(assumed[def_ix], c);
+      }
+      std::lock_guard report_lock(report_mutex);
+      std::print("lec[hier]: '{}' opened {} box def(s) that read a latch open while its clock is off: {}\n", name, open.size(), absl::StrJoin(open, ", "));
     }
     // The structural-identity no-solver skip needs every child ACCOUNTED FOR,
     // not necessarily already proven: under top-down a boxed child is a premise
