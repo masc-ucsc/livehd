@@ -193,7 +193,7 @@ for file in ("out.def", "preroute_slack.tsv"):
 
 # Tight timing exposes both negative slack and switching-window effects on the same wires.
 original_sdc = sdc.read_text()
-sdc.write_text("create_clock -name clk -period 0.065 [get_ports clk]\n")
+sdc.write_text("create_clock -name clk -period 0.045 [get_ports clk]\n")
 with_si = gr_probe("si_probe", f"synth.gr.spef={checkpoint}")
 si_network = checkpoint.read_bytes()
 without_si = gr_probe("si_probe", f"synth.gr.spef={checkpoint}", "synth.route.timing_si=0", restart=True)

@@ -31,7 +31,9 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80',
         '--set', 'synth.place.legroute.area_restarts=0', '--set', 'synth.place.legroute.plan.tile_rounds=1',
-        '--set', 'synth.place.legroute.verdict_frame=legal']
+        '--set', 'synth.place.legroute.verdict_frame=legal',
+        # The verdicts below depend on the netlist: keep it apart from the default caps.
+        '--set', 'synth.fanout.max=24', '--set', 'synth.fanout.clock_max=12']
 
 
 def run(name, extra=(), code=0):

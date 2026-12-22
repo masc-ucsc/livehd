@@ -1808,7 +1808,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
               return reader.is_valid() && bound.cell_context[netlist.cell_of(sink)] == bound.cell_context[netlist.cell_of(driver)]
                      && key_of(reader.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin()) == key_of(from);
             };
-            const auto split = split_shield(netlist, session->engine(), cells, driver, *buffer, on_driver);
+            // Moving only the relaxed loads costs a buffer on nearly every net of the path. Slack past the constraint does
+            // not pay for it.
+            const auto split = shield_met ? Split_shield{load_shield(netlist, session->engine(), cells, driver, *buffer), {}}
+                                          : split_shield(netlist, session->engine(), cells, driver, *buffer, on_driver);
             const auto cell = split.cell;
             std::set<Key> kept;
             for (const auto sink : split.direct) {
@@ -1892,9 +1895,12 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       // A broadcast belongs to the source, even when its only use in this graph
       // is an output port. The parent distributes the branches. A real buffer
       // at the root already provides the isolation.
+      // The branches of a clock tree built here do too: one more stage only adds insertion delay.
       if (boundary && edge.broadcast) {
         if (!bus) {
-          shields.try_emplace(driver_key, Shield{root, plan_cell, net_slack});
+          if (!(clock && wide)) {
+            shields.try_emplace(driver_key, Shield{root, plan_cell, net_slack});
+          }
         } else if (!wide) {
           auto& split = bit_splits[driver_key];
           split.pin = root;
