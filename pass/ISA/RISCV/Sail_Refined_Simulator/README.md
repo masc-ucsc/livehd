@@ -1212,6 +1212,26 @@ the block those of a fall-through, JAL/JALR and the stores: `Block_Dispatch.next
 of C) and their speed moves by several percent with the layout GCC chooses: copies of the cache's store
 and JAL/JALR ends, kept by M5b, measured 6 to 15% slower on `count`, which runs neither.
 
+**The engine `arch`** (`Arch_Model` itself, the reference: Sail's semantics on `BitVec`s at every step, no fast
+path). Until 2026-12-22 its memory was `Arch_Model`'s function of the writes, so a run took time quadratic in
+its length. Since then the bytes each step stores go into a page table (`Arch_Engine/`), and a step takes about
+the same time however long the run. Measured on the server (2026-12-22, `lift_run engine:arch max:N`, `lift_run`'s
+own timer; one CPU of the idlest core pair, 7 interleaved rounds, the CI machine lock held; median; steps per
+second are `minstret` over the timer; `census/LIFT_speed.tsv`, rows `lift_run_arch`):
+
+| memcpy, `max:N` | 5,000 | 10,000 | 20,000 | 10^6 |
+|---|---|---|---|---|
+| before (LiveHD db3bbd22a9) | 9.31 s (537 steps/s) | 40.8 s (245) | 151.8 s (132) | about 4.4 days (extrapolated: 4 times per doubling) |
+| after | 0.050 s (100,600 steps/s) | 0.092 s (108,400) | 0.187 s (107,200) | 8.74 s (114,400) |
+
+| MIPS, `max:1000000` | count | memcpy | crc | sort |
+|---|---|---|---|---|
+| `arch` | 0.114 | 0.114 | 0.132 | 0.108 |
+
+The time of a step is now `Arch_Model`'s own: gdb samples of `count` land in its `BitVec` arithmetic (each
+`BitVec.ofNat` computes `2^w` with GMP) and, for about a third of them, in the fold's second fetch and decode of
+the step's instruction (`Fast_Engine.footprint`, which finds the bytes a store writes).
+
 ## Milestones
 
 | id | content | state |
