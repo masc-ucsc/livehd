@@ -187,6 +187,11 @@ Dut_field read_field(const Json& j, size_t words, size_t gate_bits) {
     }
     f.marks.push_back(item.GetUint());
   });
+  const auto& pruned = member(j, "pruned", false);
+  if (!pruned.IsNull() && (!pruned.IsBool() || (pruned.GetBool() && f.kind != Dut_field::reg && f.kind != Dut_field::memory))) {
+    invalid("fields.pruned");
+  }
+  f.pruned = pruned.IsBool() && pruned.GetBool();
   return f;
 }
 
@@ -333,6 +338,10 @@ void emit_field(Writer& w, const Dut_field& f) {
     w.Uint(mark);
   }
   w.EndArray();
+  if (f.pruned) {
+    w.Key("pruned");
+    w.Bool(true);
+  }
   w.EndObject();
 }
 

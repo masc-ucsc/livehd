@@ -6482,6 +6482,7 @@ Result Gen::run(const Sim_objects& out) {
       for (size_t i = 0; i < regs_.size(); ++i) {
         dead_reg[i] = regs_[i].mem_size == 0 && !regs_[i].latch && reg_live[i] == 0 ? 1 : 0;
         dead += dead_reg[i];
+        regs_[i].field.pruned = regs_[i].mem_size == 0 ? dead_reg[i] != 0 : i < array_live.size() && array_live[i] == 0;
       }
       std::erase_if(reset_items_, [&](const Reset_item& item) { return dead_reg[item.idx] != 0; });
       if (timer.on) {

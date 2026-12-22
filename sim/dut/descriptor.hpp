@@ -33,6 +33,7 @@ struct Dut_field {
     int radix = 0;
   } image;
   std::vector<uint32_t> marks;
+  bool pruned = false;
 };
 
 struct Dut {

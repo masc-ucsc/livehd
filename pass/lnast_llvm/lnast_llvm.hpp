@@ -35,6 +35,7 @@ struct Field {
   uint32_t entry_bits = 0;
   // Inputs only, with activity gating: the kernels (their dirty bits) that read this input.
   std::vector<uint32_t> marks;
+  bool pruned = false;
 };
 
 // The generated simulator: a list of state kernels `void k(uint64_t* state, void**)` over one flat

@@ -125,6 +125,7 @@ sim::Dut describe_kernels(const Result& gen, std::string_view stem, std::string_
     field.entries = f.entries;
     field.fill = f.fill;
     field.marks = f.marks;
+    field.pruned = f.pruned;
     field.image = {f.image_path, f.image_radix};
     field.has_init = f.entries == 0 ? f.has_init : !f.init_words.empty();
     if (field.has_init) {

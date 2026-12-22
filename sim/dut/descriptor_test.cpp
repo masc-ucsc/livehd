@@ -154,5 +154,42 @@ TEST_F(Descriptor_test, RecordedStateLayout) {
   refused(R"("state_words":2,"fill")", R"("state_words":3,"fill")", "memory 'bytes8': 'state_words' is 3, but layout_version 1 gives 2");
 }
 
+TEST_F(Descriptor_test, PrunedFields) {
+  Dut dut;
+  dut.stem = "unit";
+  dut.module = "test.unit";
+  dut.words = 3;
+  for (const auto* name : {"in", "used", "unread"}) {
+    auto& f = dut.fields.emplace_back();
+    f.name = name;
+    f.bits = 4;
+    f.word = dut.fields.size() - 1;
+    f.kind = dut.fields.size() == 1 ? Dut_field::input : Dut_field::reg;
+  }
+  dut.fields.back().pruned = true;
+  ASSERT_TRUE(write_dut(directory, dut));
+  const auto loaded = read_dut(directory, "unit");
+  ASSERT_TRUE(loaded.has_value()) << loaded.error();
+  EXPECT_FALSE(loaded->find("used")->pruned);
+  EXPECT_TRUE(loaded->find("unread")->pruned);
+
+  const auto text = slurp(directory / "unit.dut.json");
+  const std::string_view mark = R"("marks":[],"pruned":true})";
+  const auto at = text.find(mark);
+  ASSERT_NE(at, std::string::npos) << text;
+  EXPECT_EQ(text.find("pruned"), text.rfind("pruned"));
+  const auto refused = [&](size_t from, size_t length, std::string_view to) {
+    auto edited = text;
+    edited.replace(from, length, to);
+    std::ofstream(directory / "unit.dut.json") << edited;
+    const auto got = read_dut(directory, "unit");
+    ASSERT_FALSE(got.has_value()) << to;
+    EXPECT_NE(got.error().find("invalid or missing 'fields.pruned' field"), std::string::npos) << got.error();
+  };
+  refused(at, mark.size(), R"("marks":[],"pruned":1})");
+  const std::string_view plain = R"("marks":[]})";
+  refused(text.find(plain), plain.size(), mark);
+}
+
 }  // namespace
 }  // namespace livehd::sim
