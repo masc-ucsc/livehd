@@ -54,7 +54,7 @@ def check_caps(definitions, expected):
     assert (pinned["cla"]["fanout_max"], pinned["cla"]["fanout_origin"]) == expected, pinned
     return pinned["brent"]["color"], pinned["cla"]["color"]
 
-lane_id, other_id = check_caps(members, (24, "design"))
+lane_id, other_id = check_caps(members, (32, "design"))
 cold = {r["module"]: r["gates"] for r in rows}
 warm, _ = synth("guided", guided)
 assert {r["module"]: r["gates"] for r in warm["qor"]["abc"]["regions"]} == cold

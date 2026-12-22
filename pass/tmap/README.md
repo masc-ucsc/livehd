@@ -683,7 +683,7 @@ Use `--set synth.fanout.audit=true` with `--workdir W`. For example,
 data drivers to 12 loads and reset drivers to eight. A zero reset
 setting inherits the data limit.
 
-The independent clock limit is `synth.fanout.clock_max=12` (range 2–30).
+The independent clock limit is `synth.fanout.clock_max=24` (range 2–30).
 A synthesis-only export realizes the data, reset and gated-clock branches by default.
 `synth.clock.icg_fanout=auto` inherits the clock limit for every stage downstream
 of an ICG or another derived clock. Zero disables that early tree and a numeric

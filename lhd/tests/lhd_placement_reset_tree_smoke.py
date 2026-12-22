@@ -72,7 +72,7 @@ reset = [n for n in audit['nets'] if n['role'] == 'reset']
 assert len(reset) >= 2 and all(n['limit'] == 32 and n['loads'] <= 32 for n in reset), reset
 assert sum(n['loads'] for n in reset) - (len(reset) - 1) == 48, reset
 
-# Reset defaults to 32 independently of the 24-load data limit.
+# The default reset limit is 32, whatever the data limit is.
 default = run('default', [])
 info = default['qor']['place']['reset_tree']
 # nets/sinks/added describe the last placement call; a flow that places twice built the tree in the first one.

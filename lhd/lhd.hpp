@@ -832,9 +832,9 @@ struct Mapper {
   std::string_view report;
 };
 inline constexpr std::string_view kDefaultSynthMapper = "bsyn";
-inline constexpr std::string_view kDefaultFanoutMax = "24";
+inline constexpr std::string_view kDefaultFanoutMax = "32";
 inline constexpr std::string_view kDefaultFanoutResetMax = "32";
-inline constexpr std::string_view kDefaultFanoutClockMax = "12";
+inline constexpr std::string_view kDefaultFanoutClockMax = "24";
 inline constexpr std::string_view kDefaultClockGateMinBits = "4";
 inline constexpr std::string_view kDefaultUsynTmap = "native";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";

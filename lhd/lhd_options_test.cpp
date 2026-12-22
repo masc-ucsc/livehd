@@ -558,15 +558,15 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     return labels;
   };
   for (const auto* method : {"pass.usyn", "pass.abc"}) {
-    EXPECT_EQ(merged({}, method).at("max_fanout"), "24");
-    EXPECT_EQ(merged({}, method).at("icg_fanout"), "12");
+    EXPECT_EQ(merged({}, method).at("max_fanout"), "32");
+    EXPECT_EQ(merged({}, method).at("icg_fanout"), "24");
     EXPECT_EQ(merged(
                   {
                       {"synth.place", "false"}
     },
                   method)
                   .at("icg_fanout"),
-              "12");
+              "24");
     EXPECT_EQ(merged(
                   {
                       {"synth.place", "true"}
@@ -596,7 +596,7 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     },
                   method)
                   .at("icg_fanout"),
-              "12");
+              "24");
     EXPECT_EQ(merged(
                   {
                       {                        "synth.place", "true"},
@@ -715,7 +715,7 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     },
                   method)
                   .at("icg_fanout"),
-              "12");
+              "24");
     EXPECT_EQ(merged(
                   {
                       {"synth.fanout.clock_max",  "6"},

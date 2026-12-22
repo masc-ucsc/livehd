@@ -251,12 +251,12 @@ def gated(tag, *extra):
 
 
 code, _, buffers, text = gated('gated_default')
-assert code == 0 and buffers == 4 and 'clkbuf' in text, (code, buffers)  # 40 flops, at most 12 per buffer
+assert code == 0 and buffers == 2 and 'clkbuf' in text, (code, buffers)  # 40 flops, at most 24 per buffer
 assert len(re.findall(r'^\s*sky130_fd_sc_hd__dfxtp_1\s', text, re.M)) == 40
 # Check every stage, including the driver above two levels of buffers. Neither the primary clock
 # nor the data/reset caps should change the derived-clock budget.
 for tag, extra, cap in [
-    ('gated_early', ['synth.place.virtual_buffers.realize=true', 'synth.fanout.max=16', 'synth.fanout.reset_max=18'], 12),
+    ('gated_early', ['synth.place.virtual_buffers.realize=true', 'synth.fanout.max=16', 'synth.fanout.reset_max=18'], 24),
     ('gated_clock', ['synth.fanout.clock_max=4', 'synth.fanout.max=0', 'synth.fanout.reset_max=0'], 4),
     ('gated_override', ['synth.fanout.clock_max=4', 'synth.clock.icg_fanout=10'], 10),
     ('gated_late', ['synth.place.virtual_buffers.realize=false'], 0),

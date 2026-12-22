@@ -195,7 +195,7 @@ if shards == 1 or shard != 0:
 if part(1):
     run('clock_repeat', clock_opts)
     # The balanced tree is the default of the product: it must build, and say how it was decided.
-    for tag, cap, overrides in [('clock_balanced', 12, []), ('clock_narrow', 4, ['--set', 'synth.fanout.clock_max=4'])]:
+    for tag, cap, overrides in [('clock_balanced', 24, []), ('clock_narrow', 4, ['--set', 'synth.fanout.clock_max=4'])]:
         run(tag, ['--set', 'synth.clock.tree=true', '--set', 'synth.fanout.audit=true'] + overrides, default_balance=True)
         audit = json.loads((root / tag / 'synth/place/fanout.json').read_text())
         clocks = [n for n in audit['nets'] if n['role'] == 'clock']
