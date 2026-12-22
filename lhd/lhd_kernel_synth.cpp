@@ -8503,8 +8503,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // decomposition. Compare it once, after the local trials, with the same
         // virtual data trees, timing budget and publication checks as the incumbent.
         // Keep the generated rounds together and never change a pinned seed.
-        if (direct_search && search && virtual_data && backseed == "balanced" && (!met || area_covers) && synth_set(opts, "backsynth.seed", "").empty()
-            && !explicit_ware) {
+        if (direct_search && search && (virtual_data || finish_trees) && backseed == "balanced" && (!met || area_covers)
+            && synth_set(opts, "backsynth.seed", "").empty() && !explicit_ware) {
           recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{"native", {{"backsynth.seed", "native"}}});
         }
         const bool recover = met && (area_covers || std::ranges::any_of(recipes, &Cover_recipe::ware));
@@ -8552,7 +8552,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           std::unique_ptr<Candidate> lean;
           size_t lean_recipe = kNone;
           double lean_area = std::numeric_limits<double>::infinity();
-          const bool recheck = area_covers && virtual_data && !compare_ware && !has_memory && !has_operators && !explicit_ware
+          const bool recheck = area_covers && (virtual_data || finish_trees) && !compare_ware && !has_memory && !has_operators && !explicit_ware
                                && std::isfinite(backward_limits().delay_exponent) && synth_set(opts, "backsynth.seed", "").empty();
           std::optional<livehd::bsyn::Score> native_score;
           size_t native_best = 0, native_kept = kNone;
@@ -9507,17 +9507,21 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         auto step = std::format("synth.fanout.final.buffers={}.entries={}.drivers={}", final.buffers, final.entries, final.drivers);
         // The last fanout check can restore mandatory entry buffers. Size
         // them on their actual loads without allowing any topology edits.
-        if (area_priority && final.entries && trees_built) {
+        if ((area_priority || finish_trees) && final.entries && trees_built) {
           const auto limits = backward_limits();
           if (!limits.strict && limits.max_area == 0) {
             auto actual = in;
             actual.critical_targets = target_policy;
             livehd::tmap::Design_size_options sizing;
             sizing.work = timing_budget;
-            sizing.delay_sweeps = 0;
-            sizing.area_sweeps = 1;
-            sizing.area_priority = true;
-            static_cast<void>(livehd::tmap::size_design(design, top, actual, *cells, sizing));
+            sizing.delay_sweeps = area_priority ? 0 : 4;
+            sizing.area_sweeps = area_priority ? 1 : 0;
+            sizing.area_priority = area_priority;
+            const auto sized = livehd::tmap::size_design(design, top, actual, *cells, sizing);
+            if (opts.stats) {
+              std::print("synth[stats]: final entry sizing: {} trials up={} WNS {:.2f} -> {:.2f} ps\n", sized.trials, sized.upsized, sized.wns_before_ps,
+                         sized.wns_after_ps);
+            }
           }
         }
         return step;

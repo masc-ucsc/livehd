@@ -64,6 +64,8 @@ for label, op in [("cold", "&"), ("warm", "&"), ("edit", "^"), ("restore", "&")]
         "--set",
         "synth.mapper=bsyn",
         "--set",
+        "synth.backsynth.virtual_buffers=true",
+        "--set",
         "synth.backsynth.rounds=0",
         "--set",
         "synth.timing.window_percent=0",

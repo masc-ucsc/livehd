@@ -71,7 +71,7 @@ def registered_sum(period_ps, mode="auto", value=4096):
       always @(posedge clk) begin ar <= a; y <= ar + 32'd{value}; end
     endmodule"""
     result = measure("lhd/lhd", work, lib, "bsyn", "add", 32, mode != "false", verify=True, ports="a*",
-                     extra=[f"synth.ware.direct={mode}", f"synth.delay={period_ps}"],
+                     extra=[f"synth.ware.direct={mode}", f"synth.delay={period_ps}", "synth.backsynth.virtual_buffers=true"],
                      text=rtl, period=period_ps / 1000, search=True)
     return result[2:4], result[-1].count('"code":"ware-direct"')
 

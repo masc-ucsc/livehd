@@ -26,7 +26,7 @@ def synth(mode):
     work = root / mode
     report = root / f"{mode}.json"
     log = run(["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", work, "--result-json", report,
-               "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={clock}",
+               "--set", "synth.mapper=bsyn", "--set", "synth.backsynth.virtual_buffers=true", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={clock}",
                "--set", "synth.delay=800", "--set", f"synth.ware.direct={mode}", "--stats", "-d", "ware-window"])
     if mode != "false":
         assert f"synth.ware.{mode} kept=" in log, log[-1000:]
@@ -65,7 +65,7 @@ def registered(name, *settings):
     work = root / name
     report = root / f"{name}.json"
     log = run(["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", work, "--result-json", report,
-               "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={clock}",
+               "--set", "synth.mapper=bsyn", "--set", "synth.backsynth.virtual_buffers=true", "--set", f"synth.liberty={lib}", "--set", f"synth.sdc={clock}",
                "--stats", "-d", "ware-window", *[arg for setting in settings for arg in ("--set", setting)]])
     return json.loads(report.read_text()), log
 

@@ -32,13 +32,13 @@ def run(*args):
 work = root / "work"
 
 
-def synth(virtual=None, replay="off", realize=None):
+def synth(virtual=True, replay="off", realize=None):
     report = root / "r.json"
     run("synth", rtl, "--top", "fan", "--workdir", work, "--stats", "--result-json", report,
         "--emit", f"verilog:{root}/out.v", "--set", "synth.mapper=bsyn", "--set", f"synth.liberty={lib}",
         "--set", f"synth.sdc={sdc}", "--set", "synth.covers=false", "--set", "synth.fanout.audit=true",
         "--set", "synth.fanout.max=4",
-        *(["--set", f"synth.backsynth.virtual_buffers={str(virtual).lower()}"] if virtual is not None else []),
+        *(["--set", f"synth.backsynth.virtual_buffers={str(virtual).lower()}"] if virtual != "auto" else []),
         *(["--set", f"synth.place.virtual_buffers.realize={str(realize).lower()}"] if realize is not None else []),
         "--set", f"synth.backsynth.replay={replay}")
     audit = json.loads((work / "synth/fanout.json").read_text())
@@ -50,7 +50,11 @@ def synth(virtual=None, replay="off", realize=None):
     wide = [n for n in audit["nets"] if n["role"] == "data" and n["loads"] > 4]
     built = [step for step in result["recipe"] if step.startswith("synth.fanout.realized ")]
     assert len(built) == (virtual is not False and realize is not False), result["recipe"]
-    if built:
+    if virtual == "auto":
+        # Without a placement the trees exist before sizing, and the last step only shields and sizes.
+        assert score["virtual_buffers"] == 0 and "virtual_buffers" not in sta, (score, sta)
+        assert not wide and audit["checked"]["over"] == 0, (wide, audit["checked"])
+    elif built:
         # The search timed virtual trees. The netlist, its audit and its timing have the cells.
         assert score["virtual_trees"] == 2 and score["virtual_buffers"] > 0, score
         assert built[0].startswith("synth.fanout.realized nets=2 ") and " over=0 " in built[0], built
@@ -97,6 +101,10 @@ assert synth(True, "only") == cold
 # Exercise both directions in one workdir. The caches must distinguish the two representations.
 assert synth(False)[0] != cold[0]
 assert synth(realize=False) == kept
+assert synth() == cold
+default = synth("auto")
+prove("default")
+assert synth("auto", "only") == default
 assert synth() == cold
 
 # Placement receives the unexpanded nets. The same case can be costed

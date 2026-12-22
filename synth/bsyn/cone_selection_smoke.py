@@ -31,11 +31,11 @@ def design(name, expression, other="a2<<b2[3:0]"):
     return rtl
 
 
-def synth(rtl, mode="auto", *opts, rounds=0):
+def synth(rtl, mode="auto", *opts, rounds=0, trees="true"):
     work = root / (rtl.stem + "-" + mode)
     result = work / "r.json"
     log = run("synth", rtl, "--top", "m", "--stats", "--workdir", work, "--result-json", result,
-              "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn",
+              "--emit", f"verilog:{work}/m.v", "--set", "synth.mapper=bsyn", "--set", f"synth.backsynth.virtual_buffers={trees}",
               "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}", "--set", f"synth.covers={mode}",
               "--set", f"synth.backsynth.rounds={rounds}", *(x for flag in opts for x in ("--set", flag)))
     data = json.loads(result.read_text())
@@ -59,6 +59,26 @@ run("lec", "--ref", f"verilog:{add}", "--impl", f"lg:{root}/add-auto/synth/net",
 proof = json.loads((root / "proof.json").read_text())["lec"]
 assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
 
+# The best cone cover is tried again with a target from the clock edge, unless the option is off.
+# Without a late input there is nothing to compare with that edge.
+original = sdc.read_text()
+target = design("target", "a+b+a1", "a2+b2+b1")
+log, _, _ = synth(target)
+assert "cones_clock" not in log, log
+sdc.write_text(original + "set_input_delay -clock clk 0.1 [get_ports {a2* b2*}]\n")
+log, _, _ = synth(target)
+assert "backward cover cones_clock " in log, log
+log, _, _ = synth(target, "auto", "synth.backsynth.cone_target=0")
+assert "cones_clock" not in log, log
+sdc.write_text(original)
+# A design with the default trees, whichever cover it keeps, is the source's.
+log, _, _ = synth(design("trees", "a+b+a1", "a2+b2+b1"), trees="auto")
+assert "synth.fanout.realized " in log, log
+run("lec", "--ref", f"verilog:{root}/trees.v", "--impl", f"lg:{root}/trees-auto/synth/net", "--lib", f"lg:{root}/cells",
+    "--top", "m", "--set", "formal.effort=proof", "--workdir", root / "proof_trees", "--result-json", root / "proof.json")
+proof = json.loads((root / "proof.json").read_text())["lec"]
+assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
+
 # The same workdir and RTL with a different late input must choose a different
 # operation, even when all of the independent baseline bodies are cache hits.
 original = sdc.read_text()
@@ -76,13 +96,14 @@ rounds = design("rounds", "a+b+a1", "a2+b2+b1")
 sdc.write_text(original + "set_input_delay -clock clk 0.1 [get_ports {a2* b2*}]\n")
 covers = []
 for _ in range(2):
-    log, warm, net = synth(rounds, "auto", "synth.backsynth.seed=balanced", "synth.ware.direct=false", "synth.timing.window_percent=1")
+    log, warm, net = synth(rounds, "auto", "synth.backsynth.seed=balanced", "synth.ware.direct=false", "synth.timing.window_percent=1",
+                           "synth.backsynth.cone_target=0")
     covers.append((re.search("covers: .*cones_round2 kept.*", log)[0], net))
 assert warm["misses"] == 0 and covers[0] == covers[1], covers
 # Widening the window in the same workdir selects both prefixes in one round.
 covers = []
 for _ in range(2):
-    log, warm, net = synth(rounds, "auto", "synth.backsynth.seed=balanced", "synth.ware.direct=false")
+    log, warm, net = synth(rounds, "auto", "synth.backsynth.seed=balanced", "synth.ware.direct=false", "synth.backsynth.cone_target=0")
     assert "2 prefix" in log and "cones_round2" not in log, log
     covers.append((re.search("covers: .*cones kept.*", log)[0], net))
 assert warm["misses"] == 0 and covers[0] == covers[1], covers

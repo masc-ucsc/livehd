@@ -50,7 +50,7 @@ for name, text, expected in (("bank", source("rf", 4), "register-file"), ("carry
 for cap, realize in ((3, False), (3, True), (24, False), (24, True)):
     recipe, _, _, _, _, log = measure(
         "lhd/lhd", root, lib, "bsyn", "mul", 4, True, verify=True,
-        extra=[f"synth.fanout.max={cap}", "synth.fanout.audit=true",
+        extra=["synth.backsynth.virtual_buffers=true", f"synth.fanout.max={cap}", "synth.fanout.audit=true",
                f"synth.place.virtual_buffers.realize={str(realize).lower()}"])
     assert "product" in recipe and "virtual_inputs=true" in log, log[-1200:]
     net = (root / "bsyn_mul4_1.mapped.v").read_text()
@@ -68,5 +68,5 @@ for cap, realize in ((3, False), (3, True), (24, False), (24, True)):
 
 # Timing pressure must not switch an alternative cover to early regional trees.
 _, _, _, _, _, log = measure("lhd/lhd", root, lib, "bsyn", "mul", 4, False, search=True, period=0.001,
-                             extra=["synth.fanout.max=3"])
+                             extra=["synth.backsynth.virtual_buffers=true", "synth.fanout.max=3"])
 assert "synth.fanout.realized" in log and "backward cover branches " not in log, log
