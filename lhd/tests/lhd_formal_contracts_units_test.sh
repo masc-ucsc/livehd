@@ -200,6 +200,27 @@ grep -q '«walls».«ensures».«odd» : Prop' "$W/lean/walls_Goals.lean" || fai
 grep -q 'm.wall.ensures.odd' "$W/lean/walls_Goals.lean" || fail "the contract of the child is not given"
 grep -q 'free0_' "$W/lean/walls_Lgraph.lean" || fail "a closed child is free inputs"
 
+# A rolled loop is unrolled in the model.
+cat >"$W/rolled.prp" <<'EOF'
+pub mod rolled(a:U8) -> (o:U1@[], n:U4@[])
+  ensures(o == a#^[..], "parity")
+  ensures(n <= 8, "few")
+{
+  mut p:U1 = 0
+  mut c:U4 = 0
+  for i in 0..<8 {
+    p = p ^ a#[i]
+    wrap c = c + a#[i]
+  }
+  reg seen:U1 = 0
+  seen = p
+  o = p
+  n = c
+}
+EOF
+verify rolled 0 rolled.prp --emit-dir lean:lean_rolled
+grep -q '«rolled».«ensures».«parity» : Prop' "$W/lean_rolled/rolled_Goals.lean" || fail "no goals for a unit with a loop"
+
 # One output: the caller may name it or not, and both sides of the wall are matched.
 cat >"$W/one.prp" <<'EOF'
 mod unit(x:U4) -> (o:U4@[]) requires(x < 8, "small") ensures(o == x, "same") { o = x }

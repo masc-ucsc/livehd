@@ -15,6 +15,7 @@
 #include "lean_format.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "node_util.hpp"
+#include "occurrence_materialize.hpp"
 
 namespace lhd {
 
@@ -138,6 +139,15 @@ Lean_goals lower_lean_goals(const std::shared_ptr<hhds::Graph>& design) {
     const auto body = node.get_subnode_graph();
     if (!body) {
       boxes.push_back(node);
+      continue;
+    }
+    if (node.is_loop_subnode()) {  // a rolled loop: one instance per iteration
+      inliner.flush();
+      std::vector<hhds::Node_class> iterations;
+      if (!gu::materialize_occurrence(g, node, "formal.lean", &iterations)) {
+        throw Lhd_error{"unsupported", std::format("lean goals: the loop '{}' cannot be unrolled", name), "export the unit on its own with --top"};
+      }
+      collect(iterations, path);
       continue;
     }
     std::vector<hhds::Node_class> clones;
