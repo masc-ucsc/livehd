@@ -1803,12 +1803,12 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           if (net_slack <= shield_limit) {
             const auto from = node.get_driver_pin(netlist.pin_type(driver).name);
             // The urgent loads next to the driver can stay on it. One behind a port of the region moves with that port.
-            const auto direct = [&](uint32_t sink) {
+            const auto on_driver = [&](uint32_t sink) {
               const auto& reader = bound.cell_node[netlist.cell_of(sink)];
               return reader.is_valid() && bound.cell_context[netlist.cell_of(sink)] == bound.cell_context[netlist.cell_of(driver)]
                      && key_of(reader.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin()) == key_of(from);
             };
-            const auto split = split_shield(netlist, session->engine(), cells, driver, *buffer, direct);
+            const auto split = split_shield(netlist, session->engine(), cells, driver, *buffer, on_driver);
             const auto cell = split.cell;
             std::set<Key> kept;
             for (const auto sink : split.direct) {
