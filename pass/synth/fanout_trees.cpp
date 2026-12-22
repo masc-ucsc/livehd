@@ -290,6 +290,15 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
       due[i] = static_cast<float>(urgency(sinks[i])) * fastest_ps;
     }
     const auto ceil_div = [](size_t a, size_t b) { return (a + b - 1) / b; };
+    // No tree serves a range before its first load is due, less what a cell with a negative intrinsic delay gives back per
+    // level. The plans are searched under this bound: it drops only alternatives that cannot win, and without it the work
+    // on a wide net grows with a power of the cap.
+    float credit = 0;
+    for (const auto cells_of : {std::span<const uint32_t>{buffers}, inverters}) {
+      for (const auto id : cells_of) {
+        credit = std::min(credit, library.tree_drive(id).unloaded_ps);
+      }
+    }
     // Each alternative drive strength considers the same child ranges. Keep
     // their optima for this net only: prefix and due change at the next root.
     absl::flat_hash_map<std::tuple<size_t, size_t, uint32_t, float, bool, size_t>, Plan> plans;
@@ -315,6 +324,9 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
       const auto& level_cells = odd ? inverters : buffers;
       for (size_t keep = 0; keep <= (odd ? 0 : std::min(slots - 1, n - 2)); ++keep) {
         const float kept = prefix[first + keep] - prefix[first];
+        if (keep > 0 && kSlew * slope * kept + due[first] >= best.late) {
+          break;  // the loads left on the source alone are too late, and more of them only later
+        }
         const size_t rest = n - keep;
         const size_t least = ceil_div(rest, cap);
         if (keep + least > slots) {
@@ -347,13 +359,19 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
             break;
           }
           const float kept = prefix[first + keep] - prefix[first];
+          if (keep > 0 && kSlew * slope * kept + due[first] >= best.late) {
+            break;
+          }
           const size_t rest = n - keep;
           for (size_t count = 1; keep + count <= slots && (below_odd ? rest >= 2 * count : rest > count * cap); count *= 2) {
             const size_t share = ceil_div(rest, count);
             for (const auto id : flip ? inverters : buffers) {
               const auto& drive = library.tree_drive(id);
-              const auto below = self(self, drive.slope, first + keep, first + keep + share, allow - 1, below_odd, cap);
               const float at_source = kSlew * slope * (kept + static_cast<float>(count) * drive.input_ff);
+              if (at_source + drive.unloaded_ps + (due[first + keep] + static_cast<float>(allow) * credit) >= best.late) {
+                continue;
+              }
+              const auto below = self(self, drive.slope, first + keep, first + keep + share, allow - 1, below_odd, cap);
               float late = at_source + drive.unloaded_ps + below.late;
               if (keep > 0) {
                 late = std::max(late, at_source + due[first]);
@@ -462,9 +480,13 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
           continue;
         }
         for (size_t m = 2; m <= std::min({room, cap, sinks.size() / 2}); ++m) {
+          const float extra
+              = drive.unloaded_ps - mine.unloaded_ps + kSlew * feed_slope * std::max(0.0F, static_cast<float>(m) * drive.input_ff - mine.input_ff);
+          if (due[0] + static_cast<float>(allow) * credit + extra > least) {
+            break;  // the root's own drivers lose more with every copy
+          }
           auto other = plan(plan, drive.slope, 0, ceil_div(sinks.size(), m), allow, false, top);
-          other.late += drive.unloaded_ps - mine.unloaded_ps
-                        + kSlew * feed_slope * std::max(0.0F, static_cast<float>(m) * drive.input_ff - mine.input_ff);
+          other.late += extra;
           if (other.late <= least) {
             tried.push_back({other, m, id});
             least = std::min(least, other.late);

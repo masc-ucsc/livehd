@@ -524,6 +524,26 @@ set_false_path -through [get_nets u.q]
   EXPECT_EQ(sdc.false_paths[1].through.front().kind, fast::Sdc_object::Kind::net);
 }
 
+// A design bound again and again reads its constraint file once, unless the file asks for more than the ports or the
+// ports differ.
+TEST(Sdc, ReadingIsKeptWhileThePortsAre) {
+  Ports ports, same;
+  constexpr std::string_view by_port = "create_clock -name clk -period 10 [get_ports clk]\nset_false_path -from [get_ports reset]\n";
+  fast::Sdc_reading reading;
+  EXPECT_EQ(reading.read(by_port, {}, *ports.netlist, &ports).clocks.size(), 1u);
+  EXPECT_EQ(reading.read(by_port, {}, *same.netlist, &same).false_paths.size(), 1u);
+  EXPECT_EQ(reading.reads(), 1u);
+  EXPECT_FLOAT_EQ(static_cast<float>(reading.read(by_port, {10, 1}, *ports.netlist, &ports).clocks.at(0).period_ps), 100.f);
+  EXPECT_EQ(reading.reads(), 2u);
+  same.netlist->add_input_port("late");
+  reading.read(by_port, {10, 1}, *same.netlist, &same);
+  EXPECT_EQ(reading.reads(), 3u);
+  constexpr std::string_view by_cell = "create_clock -name clk -period 10 [get_ports clk]\nset_false_path -from [get_cells *]\n";
+  reading.read(by_cell, {}, *ports.netlist, &ports);
+  reading.read(by_cell, {}, *ports.netlist, &ports);
+  EXPECT_EQ(reading.reads(), 5u);
+}
+
 // ---- the script as flat commands, for a consumer with its own command handlers (pass.opentimer) ----
 
 TEST(Sdc, FlatCommands) {

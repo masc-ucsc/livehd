@@ -180,6 +180,24 @@ private:
   const Design_names* names_;
 };
 
+// The constraint file of the last netlist, for one that binds the same design again and again. Reading the text needs
+// the design only to answer object queries. A text that asks for ports alone reads the same as long as the ports and
+// their order do, and that is checked name by name; any other query is read again.
+class Sdc_reading {
+public:
+  // read_sdc(text, units, Netlist_design(netlist, names)). The result lives until the next call.
+  const Sdc& read(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names);
+  [[nodiscard]] size_t reads() const { return reads_; }  // times the text was run
+
+private:
+  std::string text_;
+  Sdc_units units_;
+  std::vector<std::pair<std::string, bool>> ports_;
+  Sdc sdc_;
+  bool ports_only_ = false;
+  size_t reads_ = 0;
+};
+
 // The engine constraints for a netlist: objects resolved to pins, clocks to their source pins, false paths and
 // clock groups to cut pins, excluded endpoints and launch groups (see Constraints). What names nothing in the
 // netlist, and what the engine cannot express, is recorded in `unsupported` of the result.

@@ -890,6 +890,18 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
     return;
   }
 
+  if (!opts_.virtual_data && opts_.post_fanout >= 2) {
+    for (const auto& rb : regions) {
+      for (const auto* ports : {&rb.inputs, &rb.outputs}) {
+        for (const auto& port : *ports) {
+          if (!port.src_driver.is_invalid() && !port.src_driver.is_const()) {
+            fanout_share(rb.src, port.src_driver);
+          }
+        }
+      }
+    }
+  }
+
   // The partitioner owns every span/pre-body until this synchronous batch
   // returns. Workers share graph storage only while holding graph_mutex_.
   backend_->stop();  // release THIS driver's serial session; the lanes keep theirs
@@ -922,8 +934,35 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
   std::vector<size_t> order_of(regions.size());
   std::iota(order_of.begin(), order_of.end(), size_t{0});
   std::ranges::stable_sort(order_of, std::greater{}, [&](size_t job) { return projections[job]; });
+  // Regions with one structure take turns: the first maps, and the others find its result in the cache. Side by side
+  // they would all map, and which of them reuses which result would depend on the timing of the lanes.
+  std::vector<size_t> after(regions.size(), regions.size());  // the region that has to finish first
+  if (incr_ || incr_of_) {
+    absl::flat_hash_map<std::pair<uint64_t, size_t>, size_t> sizes;
+    const auto size_of = [&](size_t job) { return std::pair{projections[job], regions[job].nodes.size()}; };
+    for (size_t job = 0; job < regions.size(); ++job) {
+      ++sizes[size_of(job)];
+    }
+    absl::flat_hash_map<std::pair<uint64_t, uint64_t>, size_t> last;
+    for (const auto job : order_of) {
+      const auto& rb = regions[job];
+      if (!rb.reuse_eligible || rb.pre_body == nullptr || sizes.at(size_of(job)) < 2) {
+        continue;
+      }
+      if (const auto digest = livehd::semdiff::canonical_digest(rb.pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
+          digest.valid) {
+        const auto [at, first] = last.try_emplace(std::pair{digest.h0, digest.h1}, job);
+        if (!first) {
+          after[job] = std::exchange(at->second, job);
+        }
+      }
+    }
+  }
+  std::vector<uint8_t> finished(regions.size() + 1, 0);
+  finished.back() = 1;  // no region to wait for
+  // The first region left that waits for no other.
+  const auto ready = [&] { return std::ranges::find_if(order_of, [&](size_t job) { return finished[after[job]] != 0; }); };
   std::exception_ptr failure;
-  size_t next = 0;
   unsigned active = 0;
   uint64_t reserved = 0;
   std::mutex done_mutex;
@@ -963,6 +1002,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         }
       }
       --active;
+      finished[lane.job] = 1;
       reserved -= lane.projection;
       note_refusal(lane.job, lane.driver->refusal_);
     }
@@ -981,26 +1021,29 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
       qor_.pop_back();
     }
     next_region_id_ = saved_id;
+    finished[job] = 1;
     note_refusal(job, refusal_);
   };
 
-  while (next < regions.size() || active != 0) {
+  while (!order_of.empty() || active != 0) {
     harvest();
     if (failure || refusal_job != regions.size()) {
-      next = regions.size();  // drain running work without launching more
+      order_of.clear();  // drain running work without launching more
     }
     bool launched = false;
-    if (next < regions.size()) {
+    if (const auto next = ready(); next != order_of.end()) {
+      const auto job_next = *next;
       for (auto& lane : lanes) {
         if (lane.result.valid()) {
           continue;
         }
         const uint64_t actual = cost::process_footprint_bytes();
-        const auto projection = projections[order_of[next]];
+        const auto projection = projections[job_next];
         if (!admit_abc_worker(parallel_stats_.memory_limit, actual, baseline, reserved, projection)) {
           ++parallel_stats_.memory_waits;
           if (active == 0) {
-            map_serially(order_of[next++]);
+            order_of.erase(next);
+            map_serially(job_next);
             launched = true;
           }
           break;
@@ -1040,14 +1083,15 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         if (!admit_abc_worker(parallel_stats_.memory_limit, cost::process_footprint_bytes(), baseline, reserved, projection)) {
           ++parallel_stats_.memory_waits;
           if (active == 0) {
-            map_serially(order_of[next++]);
+            order_of.erase(next);
+            map_serially(job_next);
             launched = true;
           }
           break;
         }
         // Nothing is committed until the thread actually starts: a failed
         // pthread_create must not leave a phantom reservation behind.
-        lane.job = order_of[next];
+        lane.job = job_next;
         lane.projection = projection;
         lane.driver->next_region_id_ = first_id + static_cast<uint32_t>(lane.job);
         lane.result.start([&, worker = lane.driver, job = lane.job] {
@@ -1067,7 +1111,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
             worker->qor_.clear();
           }
         });
-        ++next;
+        order_of.erase(next);
         reserved += projection;
         ++active;
         parallel_stats_.peak_workers = std::max(parallel_stats_.peak_workers, active);
@@ -1228,6 +1272,15 @@ void replay_tune(Driver_options& o, std::string_view row) {
   }
 }
 }  // namespace
+
+const Fanout_share& Region_driver::fanout_share(const hhds::Graph* graph, const hhds::Pin_class& driver) {
+  const auto [it, fresh] = fanout_shares_.try_emplace(std::pair{graph->get_gid(), driver});
+  if (fresh) {
+    constexpr uint32_t any_limit = 2;  // the asks do not depend on it
+    it->second = crossing_fanout_share(graph, driver, any_limit, instances_);
+  }
+  return it->second;
+}
 
 void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   std::unique_lock graph_lock(coordinator_ ? coordinator_->graph_mutex_ : graph_mutex_);
@@ -1499,11 +1552,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       if (driver.is_invalid() || driver.is_const() || primary.contains(driver)) {
         return {};  // a primary input keeps the whole cap: each region is one load of its virtual tree
       }
-      const auto [it, fresh] = fanout_shares_.try_emplace(std::pair{driver, opts_.post_fanout});
-      if (fresh) {
-        it->second = crossing_fanout_share(rb.src, driver, opts_.post_fanout, instances_);
-      }
-      return it->second;
+      auto share = (coordinator_ ? *coordinator_ : *this).fanout_share(rb.src, driver);
+      share.cap = fanout_water_level(share.asks, opts_.post_fanout);
+      return share;
     };
     std::string shares;
     input_share.resize(rb.inputs.size(), 0);

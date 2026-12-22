@@ -2658,7 +2658,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       cells_stop = stats.exhausted ? "calls" : "converged";
       break;
     }
-    // The batch check may leave the timer on the winner. Otherwise bind it again.
+    // The batch check may leave the timer on the winner. Otherwise bind it again. Both count as a call: the limit bounds
+    // the rounds, and a cheaper check must not turn into more of them.
+    stats.calls += timed_winner;
     auto check = timed_winner ? std::move(best) : timer.measure(*root(*winner, top));
     if (!timed_winner && check != best) {
       throw std::runtime_error("backward trial changed on full rebind");

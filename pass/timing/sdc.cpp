@@ -1390,6 +1390,53 @@ Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_command_check& ch
   return sdc;
 }
 
+namespace {
+// Notes whether the text asked for more than the ports.
+class Watched_design final : public Sdc_design {
+public:
+  Watched_design(const Netlist& netlist, const Design_names* names) : design_(netlist, names) {}
+  void ports(const std::function<void(std::string_view, bool)>& visit) const override { design_.ports(visit); }
+  void pins(const std::function<void(std::string_view, std::string_view)>& visit) const override { more().pins(visit); }
+  bool has_pin(std::string_view instance, std::string_view pin) const override { return more().has_pin(instance, pin); }
+  void nets(const std::function<void(std::string_view)>& visit) const override { more().nets(visit); }
+  bool has_net(std::string_view name) const override { return more().has_net(name); }
+  void cells(const std::function<void(std::string_view)>& visit) const override { more().cells(visit); }
+  bool has_cell(std::string_view name) const override { return more().has_cell(name); }
+  [[nodiscard]] bool ports_only() const { return !more_; }
+
+private:
+  const Netlist_design& more() const {
+    more_ = true;
+    return design_;
+  }
+  Netlist_design design_;
+  mutable bool more_ = false;
+};
+}  // namespace
+
+const Sdc& Sdc_reading::read(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names) {
+  const auto& ports = netlist.ports();
+  if (ports_only_ && text == text_ && units.time_ps == units_.time_ps && units.capacitance_ff == units_.capacitance_ff
+      && std::ranges::equal(ports, ports_, [](const auto& a, const auto& b) { return a.input == b.second && a.name == b.first; })) {
+    return sdc_;
+  }
+  ports_only_ = false;  // no stale answer when the text does not read
+  const Watched_design design(netlist, names);
+  sdc_ = read_sdc(text, units, design);
+  ++reads_;
+  if (design.ports_only()) {
+    text_ = text;
+    units_ = units;
+    ports_.clear();
+    ports_.reserve(ports.size());
+    for (const auto& port : ports) {
+      ports_.emplace_back(port.name, port.input);
+    }
+    ports_only_ = true;
+  }
+  return sdc_;
+}
+
 Constraints read_constraints(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names) {
   return resolve(read_sdc(text, units, Netlist_design(netlist, names)), netlist, names);
 }

@@ -689,7 +689,8 @@ Sat_sweep_result sat_sweep_xag(const Xag& source, std::span<const Xsignal> outpu
         ++result.undecided;
       }
     }
-    for (size_t k = 0; !merged;) {
+    // Without proofs left only a node that is its representative already could match, and that changes nothing.
+    for (size_t k = 0; !merged && !stopped;) {
       const auto it = classes.find(sig.key(id));
       if (it == classes.end() || k >= it->second.size()) {
         break;

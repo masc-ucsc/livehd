@@ -41,7 +41,7 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
   }
   timer.each_endpoint([&](uint32_t pin, const std::string& name) {
     const auto a = seed.endpoints.find(name), d = current.endpoints.find(name);
-    floors_.push_back({pin, a == seed.endpoints.end() ? nullptr : &a->second, d == current.endpoints.end() ? nullptr : &d->second});
+    floors_.push_back({engine_.endpoint_place(pin), a == seed.endpoints.end() ? nullptr : &a->second, d == current.endpoints.end() ? nullptr : &d->second});
   });
   begin();
 }
@@ -120,7 +120,7 @@ bool Trial_session::protects(const Result& next) {
   now.worst = next.worst;
   now.total = next.total;
   for (const auto& floor : floors_) {
-    const float setup = engine_.endpoint_setup_slack(floor.pin);
+    const float setup = engine_.endpoint_slack_at(floor.place);
     for (const auto& [e, score] : {
              std::pair{   floor.seed,    &seed_},
              std::pair{floor.current, &current_}

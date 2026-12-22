@@ -191,7 +191,8 @@ Fanout_share crossing_fanout_share(const hhds::Graph* graph, const hhds::Pin_cla
     share.loads += loads;
   }
   share.groups = static_cast<uint32_t>(asks.size());
-  share.cap = fanout_water_level(std::move(asks), max_fanout);
+  share.cap = fanout_water_level(asks, max_fanout);
+  share.asks = std::move(asks);
   return share;
 }
 

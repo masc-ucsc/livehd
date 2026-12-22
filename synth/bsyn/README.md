@@ -594,7 +594,15 @@ reference area for the whole run. That area includes the estimated virtual
 buffers and excludes macros. If its WNS is negative, `synth.covers` evaluates
 alternative mappings with the same BSYN timer at any design size. No
 alternative flattens the design. The call budget bounds BSYN timing evaluations only. Set `synth.covers=false` to
-skip these alternatives while retaining local backward edits. A cover 20% larger than the
+skip these alternatives while retaining local backward edits.
+
+Two rules keep the list short. A follow-up that would remap the critical cones with the forms an earlier
+one already used is not run again. In a design with at least 16 regions, when fewer than a tenth of them hold critical paths and
+a remapping of those cones is kept, the whole-design alternatives (`native` and the first `ware` round) are left out: they
+rebuild every region to repair a few. Asking for a ware option by name still runs it. `--stats` reports both as
+`selection already tried` and `skipped, few regions are critical`.
+
+A cover 20% larger than the
 reference pays 1.20× wire capacitance and 1.296× wire delay at the default
 quadratic share. If it wins, the next edit and replay still use the original
 area. The selected cover never resets the scale.

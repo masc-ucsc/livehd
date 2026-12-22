@@ -22,6 +22,7 @@ struct Fanout_share {
   // primary input drives it, or the walk gave up).
   uint32_t cap = 0;
   uint32_t receivers = 0;  // reading groups outside the driver, excluding top outputs
+  std::vector<uint64_t> asks;  // the loads of each group: fanout_water_level(asks, limit) is `cap` under another limit
 };
 
 // The share of the net driven by `driver` (a pin of `graph`). A graph input of an instantiated graph is followed to

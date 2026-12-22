@@ -54,7 +54,7 @@ private:
     std::string name;
   };
   struct Floor {
-    uint32_t pin;
+    size_t place;  // of the endpoint in the engine
     const Endpoint *seed, *current;
   };
   struct Saved {
