@@ -147,7 +147,8 @@ uint32_t limit_shield(const fast::Netlist& nl, const fast::Engine& engine, const
         ratio = std::max(ratio, drive(nl.type_of(cell), nl.local_of(driver), corner, load, at_driver, receivers).first);
         continue;
       }
-      const auto [front, slew] = drive(nl.type_of(cell), nl.local_of(driver), corner, cells.gate(gate).cap[0] + branch_wire(nl, engine, net, corner), at_driver, inf);
+      const auto [front, slew]
+          = drive(nl.type_of(cell), nl.local_of(driver), corner, cells.gate(gate).cap[0] + branch_wire(nl, engine, net, corner), at_driver, inf);
       const auto out = types.type(stage).pin_count;
       ratio = std::max(ratio, front);
       for (uint32_t local = 0; local < out; ++local) {
@@ -1721,12 +1722,6 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           net_slack = session->engine().slack(driver);
           if (net_slack <= shield_limit) {
             const auto cell = load_shield(netlist, session->engine(), cells, driver, *buffer);
-            if (cell != kNone && getenv("DBGS")) {
-              auto& en = session->engine();
-              fprintf(stderr, "SHIELD %s type %s sinks %zu load %.2f slack %.2f buf %s cap %.2f arr %.2f/%.2f outslew %.1f/%.1f sink0 %s slack %.2f\n", std::string(bound.name(netlist.cell_of(driver))).c_str(),
-                      types.type(netlist.type_of(netlist.cell_of(driver))).name.c_str(), sinks.size(), en.net_load_ff(net, 0), net_slack, cells.gate(cell).name.c_str(), cells.gate(cell).cap[0],
-                      en.arrival(driver, 0, 0), en.arrival(driver, 0, 1), en.slew(driver, 0, 0), en.slew(driver, 0, 1), types.type(netlist.type_of(netlist.cell_of(sinks[0]))).name.c_str(), en.slack(sinks[0]));
-            }
             if (cell != kNone && shield_met) {
               const auto root = node.get_driver_pin(netlist.pin_type(driver).name);
               const Shield shield{root, cell, net_slack};

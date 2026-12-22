@@ -981,6 +981,35 @@ TEST(DesignFanout, RealizedVirtualTreesKeepTheCapInAndAcrossRegions) {
   }
 }
 
+TEST(DesignFanout, RealizeKeepsADirectCrossingWithinItsLimits) {
+  // An inverter of one color drives four readers of another. The trees are cells already, so only a net over the cap
+  // needs one more stage. Without `direct_data` every crossing gets its entry buffer.
+  for (const auto& [direct, cap] : {std::pair{true, 4u}, {false, 4u}, {true, 3u}}) {
+    SCOPED_TRACE(std::format("direct {} cap {}", direct, cap));
+    Design d;
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "INVx1", "g0_INVx1");
+    gu::set_color(root, 1);
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    const auto out = root.create_driver_pin("Y");
+    for (int i = 0; i < 4; ++i) {
+      const auto name = std::format("y{}", i);
+      io->add_output(name, static_cast<hhds::Port_id>(i + 2));
+      const auto sink = d.cell(*graph, "INVx1", std::format("r{}", i));
+      gu::set_color(sink, 2);
+      out.connect_sink(sink.create_sink_pin("A"));
+      sink.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+    }
+    const tmap::Design_fanout_options realize{.realize = true, .color_edges = true, .direct_data = direct};
+    const auto stats = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, cap, realize);
+    EXPECT_EQ(stats.buffers > 0, !direct || cap < 4);
+    EXPECT_LE(Design::widest(*graph), cap);
+    EXPECT_EQ(tmap::check_design_fanout(*graph, d.inputs, d.cells, cap, {.color_edges = true, .direct_data = true}).over, 0u);
+  }
+}
+
 TEST(DesignFanout, RealizeElectricalLoadBelowFanoutLimit) {
   // One port already exceeds the weak inverter's load limit. The timing plan includes a buffer
   // even though the fanout cap would allow the inverter to drive another fifteen sinks.

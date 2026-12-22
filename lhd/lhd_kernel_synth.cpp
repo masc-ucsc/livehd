@@ -9435,6 +9435,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                      .timing = run_sta,
                                                      .realize = true,
                                                      .color_edges = true,
+                                                     .direct_data = finish_trees && resize,
                                                      .area_priority = area_priority,
                                                      .shield_window = speed ? static_cast<float>(target_policy.window_percent / 100) : 0.f,
                                                      .shield_with_trees_only = ssyn_virtual});
@@ -9442,6 +9443,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           throw Lhd_error{"unsupported", std::string("fanout trees: ") + error.what(), ""};
         }
         trees_built = true;  // everything after this times the cells
+        // Trees that were cells before this step were sized with their crossings. One within its limits stays as it is.
+        (publish ? direct_data : generated_direct) = finish_trees && resize;
         auto summary
             = std::format("synth.fanout.realized nets={} buffers={} inverters={} area={:.4f} over={} estimated: buffers={} area={:.4f} WNS={:.3f} TNS={:.3f}",
                           built.nets, built.buffers, built.inverters, built.tree_area, built.over, built.estimated_buffers, built.estimated_tree_area,
@@ -9481,7 +9484,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto sized = livehd::tmap::size_design(livehd::Hhds_graph_library::instance(dir), top, actual, *cells, sizing);
           // The final structural pass must not recreate an isolator that the
           // timer just removed. It still enforces all three pin budgets.
-          (publish ? direct_data : generated_direct) = sizing.cross_boundary && !sized.reverted;
+          (publish ? direct_data : generated_direct) |= sizing.cross_boundary && !sized.reverted;
           if (publish && opts.stats) {
             std::print("synth[stats]: realized work={} limit={} limited={}\n", sized.timing_work, sized.work_limit, sized.work_limited);
             std::print("synth[stats]: realized sizing: {} trials up={} removed={} flipped={} WNS {:.2f} -> {:.2f} ps TNS {:.2f} -> {:.2f} ps\n", sized.trials,
