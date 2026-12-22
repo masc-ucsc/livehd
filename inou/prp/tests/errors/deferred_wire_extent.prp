@@ -1,0 +1,14 @@
+/*
+:name: deferred_wire_extent
+:type: error
+:tolg: 1
+:error: array .wire. is not supported
+*/
+// A generic dimension is sized. Its nil initializer is a forward
+// declaration, so this reaches the same array check as a literal [2].
+pub mod deferred_wire_extent<N=2>(x:U8) -> (v:U8@[0]) {
+  wire z:[N]U8 = nil
+  const s:[2]U8 = [x, x^1]
+  z = s
+  v = z[1]
+}

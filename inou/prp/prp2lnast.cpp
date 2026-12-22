@@ -3835,7 +3835,11 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
     // reg arrays are left to the declare cluster. (array_nil_shape.)
     if (has_decl && reg_decl_head.is_invalid() && !ts_node_is_null(tc) && rvalue.is_const() && rvalue.get_name() == "nil") {
       TSNode ty = child_by_field(tc, "type");
-      if (!ts_node_is_null(ty) && std::string_view(ts_node_type(ty)) == "array_type" && extract_array_dims(tc).empty()) {
+      // A deferred extent such as [N] is still sized. Seeding it with an
+      // empty tuple would turn a forward wire declaration into a driver.
+      const auto len = ts_node_is_null(ty) ? TSNode{} : child_by_field(ty, "length");
+      if (!ts_node_is_null(ty) && std::string_view(ts_node_type(ty)) == "array_type"
+          && (ts_node_is_null(len) || ts_node_is_null(child_by_field(len, "index")))) {
         auto ta_idx = builder.add_child(Lnast_ntype::create_tuple_add());
         auto empty = builder.mint_tmp_ref();
         lnast->add_child(ta_idx, empty);  // empty tuple_add — zero entries
