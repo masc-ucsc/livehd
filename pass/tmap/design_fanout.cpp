@@ -2363,7 +2363,10 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     // One cell at the entry, and under it a balanced tree. A cell with a level
     // still to come below it is an inverter when the library favors pairs (the
     // level below then is one too); a cell under an inverted source always is.
-    const auto owner = entry.flat ? std::optional{gu::node_color_of(entry.sinks.front().get_master_node())} : std::nullopt;
+    std::optional<int32_t> owner;
+    if (entry.flat) {
+      owner.emplace(gu::node_color_of(entry.sinks.front().get_master_node()));
+    }
     if (entry.allow_pair && entry.pair != kNone && !entry.clock && entry.sinks.size() > max_fanout && entry.sinks.size() <= size_t(max_fanout) * max_fanout) {
       const auto root = add_cell(entry.root, true, entry.pair, owner);
       const size_t leaves = (entry.sinks.size() + max_fanout - 1) / max_fanout;

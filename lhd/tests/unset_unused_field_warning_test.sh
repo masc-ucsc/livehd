@@ -56,4 +56,21 @@ N=$(echo "$OUT" | grep -c '"code":"unset-unused-field"')
 echo "$OUT" | grep '"code":"unset-unused-field"' | grep -q 'io\.dead' \
   || fail "the warning does not name io.dead: $OUT"
 
+# 3. An unrolled loop writes every lane through a named index. Only
+# one lane is read back. All six lanes have explicit writes.
+cat >"$W/lanes.prp" <<'EOF'
+pub mod lanes(data:U6) -> (bit:U1@[]) {
+  mut values:[6]U1
+  for i in 0..<6 {
+    values[i] = data#[i]
+  }
+  bit = values[3]
+}
+EOF
+OUT=$("$LHD" compile "$W/lanes.prp" --emit-dir "lg:$W/lanes_lg/" 2>&1)
+RC=$?
+[ "$RC" -eq 0 ] || fail "lanes.prp did not compile: $OUT"
+echo "$OUT" | grep -q '"code":"unset-unused-field"' \
+  && fail "a lane written through the loop index was reported unset: $OUT"
+
 echo "PASS"

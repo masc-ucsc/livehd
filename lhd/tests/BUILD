@@ -1552,6 +1552,13 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "inline_loop_record_test",
+    size = "small",
+    srcs = ["inline_loop_record_test.sh"],
+    data = ["//lhd"],
+)
+
 # compile.specialize_modules keeps a --top that another unit instantiates.
 sh_test(
     name = "specialize_modules_top_test",

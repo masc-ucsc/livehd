@@ -14099,6 +14099,14 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // read or a ring -- a ring stays an ordinary external edge of the instance,
   // see graph_util::closes_loop_self_edge -- and a memory write is an error.
   const bool must_roll = out.has_loop_control && subtree_has_runtime_loop_control(ln, body_stmts, ivar);
+  // The loop index becomes a runtime port in the lifted definition.
+  // A local comptime declaration can depend on that index even though
+  // it does not escape in "produced". Evaluate it per iteration instead.
+  for (const auto& n : declared) {
+    if (facts.comptimes.contains(n)) {
+      return refuse(std::format("the body declares comptime `{}`", n));
+    }
+  }
   for (const auto& n : produced) {
     // A `comptime` variable is computed at compile time; a rolled body is
     // runtime hardware (`comptime mut init:[N]u4 = nil` filled by a loop).
@@ -15653,7 +15661,13 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
       actuals.emplace_back(port_of(n), Lnast_node::create_ref(plan.actual_names.at(n)));
       actuals.emplace_back(n + std::string(kCarryInSuffix), Lnast_node::create_ref("%" + plan.inst + "_" + n + "_seed"));
     } else {
-      actuals.emplace_back(n + std::string(kCarryInSuffix), Lnast_node::create_ref(plan.actual_names.at(n)));
+      // Replaying an already inlined comb can fold away the store that
+      // initialized its output local. Like a normal operand read, the first
+      // iteration must consume the folded value before we invalidate it.
+      const auto& actual = plan.actual_names.at(n);
+      const auto  seed   = symbol_table_.known_const_scalar(actual);
+      const bool  fold   = seed && (seed->is_integer() || seed->is_bool()) && plan.types.at(n).array_size == 0;
+      actuals.emplace_back(n + std::string(kCarryInSuffix), fold ? Lnast_node::create_const(seed->to_pyrope()) : Lnast_node::create_ref(actual));
     }
   }
   actuals.emplace_back(std::string(kLoopValid), Lnast_node::create_const("true"));
@@ -19180,6 +19194,13 @@ void uPass_runner::dead_code_eliminate_staging() {
 
   // Set of statement nids in the staging tree that should be dropped.
   absl::flat_hash_set<int64_t> dead_stmts;
+  // Scan, empty-block sweep and rebuild must agree on which nodes contain
+  // statements. A match (unique_if) can contain folded width reads just as
+  // an if can. Leaving those dead reads in the tree sends them to tolg.
+  const auto is_structural = [](Lnast_ntype::Lnast_ntype_int t) {
+    return t == N::Lnast_ntype_top || t == N::Lnast_ntype_stmts || t == N::Lnast_ntype_if || N::is_unique_if(t)
+           || t == N::Lnast_ntype_while || t == N::Lnast_ntype_for || t == N::Lnast_ntype_tick;
+  };
   const auto dce_t_scan = std::chrono::steady_clock::now();
   {
     absl::flat_hash_map<std::string_view, int> use_count;                    // refs in non-LHS positions, per name
@@ -19221,13 +19242,7 @@ void uPass_runner::dead_code_eliminate_staging() {
     // of a def-producing node is that node's dst, at ANY depth (a nested
     // assign-in-tuple_add's child0 too) — never a read.
     //
-    // `on_spine` mirrors the rebuild's is_structural descent (top/stmts/if/
-    // while/for — NOT unique_if): the rebuild only dead-checks statements on
-    // that spine and copies everything under a unique_if as payload, so a def
-    // under a unique_if arm must NOT be a kill candidate. Killing it anyway
-    // (as the old fixed point did) decremented its reads while the copy kept
-    // the statement — a spine def whose only reader was that kept payload
-    // could then be dropped out from under it.
+    // Never decrement reads of payload statements the rebuild keeps.
     std::function<void(const Lnast_nid&, int64_t, bool)> scan = [&](const Lnast_nid& n, int64_t active, bool on_spine) {
       const auto nt = staging->get_type(n);
       const bool is_stmts = nt == N::Lnast_ntype_stmts;
@@ -19279,9 +19294,7 @@ void uPass_runner::dead_code_eliminate_staging() {
             }
           }
         }
-        const bool child_structural = ct == N::Lnast_ntype_top || ct == N::Lnast_ntype_stmts || ct == N::Lnast_ntype_if || ct == N::Lnast_ntype_while
-                                      || ct == N::Lnast_ntype_for || ct == N::Lnast_ntype_tick;
-        scan(c, next_active, on_spine && child_structural);
+        scan(c, next_active, on_spine && is_structural(ct));
       }
     };
     scan(staging->get_root(), 0, true);
@@ -19325,8 +19338,8 @@ void uPass_runner::dead_code_eliminate_staging() {
       }
     }
     // A dead wire's declaration dies with its driver(s): only when nothing
-    // reads it and EVERY write of the name was swept (a write kept as payload,
-    // e.g. under a unique_if arm, keeps the declaration too).
+    // reads it and EVERY write of the name was swept. A write kept as
+    // payload keeps the declaration too.
     for (const auto& [name, ids] : wire_decls) {
       if (!droppable(name)) {
         continue;
@@ -19364,20 +19377,11 @@ void uPass_runner::dead_code_eliminate_staging() {
   // death frees no reads — everything under it is already dead — so this
   // cannot re-enable the def worklist above).
   {
-    // stmts wrappers only live on the structural spine (top/stmts/if/while/
-    // for arms — payload ops never nest a stmts), so the sweep skips payload
-    // subtrees entirely instead of re-walking the whole tree. Same spine as
-    // the rebuild's is_structural (unique_if is payload there, and nothing
-    // under it is a kill candidate anyway).
-    const auto structural = [](Lnast_ntype::Lnast_ntype_int t) {
-      return t == N::Lnast_ntype_top || t == N::Lnast_ntype_stmts || t == N::Lnast_ntype_if || t == N::Lnast_ntype_while || t == N::Lnast_ntype_for
-             || t == N::Lnast_ntype_tick;
-    };
     std::function<void(const Lnast_nid&)> sweep_wrappers = [&](const Lnast_nid& n) {
       const bool n_is_stmts = staging->get_type(n) == N::Lnast_ntype_stmts;
       for (auto c = n.first_child(); c.is_valid(); c = c.next_sibling()) {
         const auto ct = staging->get_type(c);
-        if (!structural(ct)) {
+        if (!is_structural(ct)) {
           continue;
         }
         sweep_wrappers(c);
@@ -19431,10 +19435,6 @@ void uPass_runner::dead_code_eliminate_staging() {
     new_staging->set_srcid(dst_root, id);
   }
 
-  auto is_structural = [](Lnast_ntype::Lnast_ntype_int t) {
-    return t == N::Lnast_ntype_top || t == N::Lnast_ntype_stmts || t == N::Lnast_ntype_if || t == N::Lnast_ntype_while || t == N::Lnast_ntype_for
-           || t == N::Lnast_ntype_tick;
-  };
   std::function<void(const Lnast_nid&, const Lnast_nid&, bool)> copy_live;
   copy_live = [&](const Lnast_nid& src, const Lnast_nid& dst, bool inside_payload) {
     for (auto child = src.first_child(); child.is_valid(); child = child.next_sibling()) {
@@ -20692,7 +20692,40 @@ bool uPass_runner::try_detuple_store_impl() {
     }
     return false;
   }
-  const auto& split = split_it->second;
+  // A whole subrecord assignment (box.pair = child.pair) targets
+  // every leaf below the selected path. Project the layout before the
+  // ordinary shape checks, keeping the full destination on emitted stores.
+  // Binding a subrecord does not construct the enclosing record.
+  std::optional<Detuple_split> selected;
+  if (!split_it->second.memory && rest.size() >= 2 && rest.front().is_const()) {
+    std::string prefix;
+    for (size_t i = 0; i + 1 < rest.size(); ++i) {
+      if (!rest[i].is_const()) {
+        prefix.clear();
+        break;
+      }
+      prefix += rest[i].get_name();
+      prefix += '.';
+    }
+    if (!prefix.empty()) {
+      for (const auto& field : split_it->second.fields) {
+        if (!field.name.starts_with(prefix)) {
+          continue;
+        }
+        if (!selected) {
+          selected.emplace();
+          selected->mode = split_it->second.mode;
+        }
+        selected->fields.push_back({field.name.substr(prefix.size()), field.type});
+      }
+      if (selected) {
+        prefix.pop_back();
+        var += "." + prefix;
+        rest.erase(rest.begin(), rest.end() - 1);
+      }
+    }
+  }
+  auto& split = selected ? *selected : split_it->second;
   auto field_exists
       = [&](std::string_view name) { return std::any_of(split.fields.begin(), split.fields.end(), [&](const auto& field) { return field.name == name; }); };
 
@@ -20827,8 +20860,8 @@ bool uPass_runner::try_detuple_store_impl() {
       }
       // The first whole-tuple store of a flat typed tuple is its CONSTRUCTION:
       // the unnamed values bind like call arguments (qa.md Q35).
-      const bool constructing = !split_it->second.whole_bound;
-      split_it->second.whole_bound = true;
+      const bool constructing = !split.whole_bound;
+      split.whole_bound = true;
       if (constructing && !values->second.positional.empty() && detuple_layout_is_flat(split.fields)
           && !(values->second.named && values->second.positional.size() + values->second.fields.size() > split.fields.size())) {
         std::vector<std::optional<Lnast_node>> bound(split.fields.size());
@@ -20931,7 +20964,7 @@ bool uPass_runner::try_detuple_store_impl() {
           (void)detuple_validate_scalar_store(leaf, field.type, leaves[i]);
           write_leaf(leaf, leaves[i]);
         }
-        split_it->second.whole_bound = true;
+        split.whole_bound = true;
         return true;
       }
     }
@@ -21021,7 +21054,7 @@ bool uPass_runner::try_detuple_store_impl() {
       emit_inline_op(Lnast_ntype::create_tuple_get(), tmp, keys);
       write_leaf(var + "." + field.name, Lnast_node::create_ref(tmp));
     }
-    split_it->second.whole_bound = true;
+    split.whole_bound = true;
     return true;
   }
   // A composite output port read back whole (`was = o`): its leaves.
@@ -21033,7 +21066,7 @@ bool uPass_runner::try_detuple_store_impl() {
       for (const auto& [f, value] : from) {
         write_leaf(var + "." + f, value);
       }
-      split_it->second.whole_bound = true;
+      split.whole_bound = true;
       return true;
     }
   }
@@ -21070,7 +21103,7 @@ bool uPass_runner::try_detuple_store_impl() {
           emit_inline_op(Lnast_ntype::create_tuple_get(), tmp, keys);
           write_leaf(var + "." + field.name, Lnast_node::create_ref(tmp));
         }
-        split_it->second.whole_bound = true;
+        split.whole_bound = true;
         return true;
       }
       detuple_error("tuple-assignment-shape",

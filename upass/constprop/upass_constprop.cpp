@@ -697,11 +697,11 @@ void uPass_constprop::record_field_write(std::string_view dst_name, upass::Src_s
   std::string path(dst_name);
   for (size_t i = 0; i + 1 < src.size(); ++i) {  // leading operands are selectors
     const auto& sel = src[i];
-    if (!sel.name.empty()) {
-      return;  // runtime selector: the written path is not comptime-knowable
-    }
-    const auto sv = sel.bundle->scalar();
-    if (!sv || sv->is_invalid() || sv->is_nil()) {
+    // Unrolled loop indices and folded expressions can still be named
+    // operands. Resolve them just as process_tuple_set does. A runtime or
+    // partially known selector cannot identify an individual written lane.
+    const auto sv = sel.name.empty() ? sel.bundle->scalar() : st().known_const_scalar(sel.name);
+    if (!sv || sv->is_invalid() || sv->is_nil() || sv->has_unknowns()) {
       return;
     }
     path += '.';
