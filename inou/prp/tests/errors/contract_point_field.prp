@@ -1,0 +1,9 @@
+/*
+:name: contract_point_field
+:type: error
+:error: a point has no field `value`
+*/
+pub mod contract_point_field(v:Bool, w:Bool, a:U8) -> (o:U8@[]) {
+  token x(p=(valid=v, value=a), q=(valid=w), pair=order)  // locate_error_here
+  o = a
+}

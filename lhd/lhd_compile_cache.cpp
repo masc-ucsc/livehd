@@ -1022,6 +1022,7 @@ std::string context_descriptor(const Options& opts) {
   if (opts.sim_elaborate_tests) {
     text += "|sim_elaborate_tests=1";
   }
+  text += Prp2lnast::contract_goals_key();
   // Seed identity: scope_name alone is a stem/--top, so two different designs
   // in one workdir would otherwise alias one scope and inherit each other's
   // prior_units — which ghost pruning may then delete from a shared lg: dir.

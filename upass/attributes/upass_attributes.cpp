@@ -526,6 +526,9 @@ void uPass_attributes::process_attr_set() {
       if (v->is_just_i64()) {
         set_binding_attr(target, attr_name, *v);
       }
+    } else if (value_is_ref && attr_name == "valid") {
+      // `t.[valid] = v` is a value written with each store of `t`, not a
+      // property of its declaration: two stores carry two values.
     } else if (value_is_ref) {
       // Refs (e.g. a runtime wire ref for clock_pin): the LGraph wiring pass
       // resolves the TEXT by name — stored as a string Dlop residual attr.

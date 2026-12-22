@@ -1,0 +1,11 @@
+/*
+:name: contract_protocol_no_token
+:type: error
+:error: protocol `link` declares no token
+*/
+pub protocol link(a) -> (d)  // locate_error_here
+  requires(a.size < 4, "size")
+
+pub mod contract_protocol_no_token(a:U8) -> (o:U8@[]) {
+  o = a
+}

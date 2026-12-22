@@ -28,6 +28,7 @@
 // `assume_nocheck_synth`.
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace livehd::formal_blocks {
@@ -56,11 +57,25 @@ struct Block {
   std::vector<Stmt>  stmts;     // property statements, source order
   std::string        error;     // non-empty: first unsupported construct ("file:line: why")
   int                line = 0;  // block's own 1-based line (diagnostics)
+  bool               helper = false;  // facts for the contract of `target` (see helper_statements); nothing else is set
 };
 
 // Parse `path` and return every formal block in it (empty vector when none).
 // A file-level parse error is reported as ONE Block whose `error` is set (so
 // the caller has a uniform reporting path).
 std::vector<Block> extract(const std::string& path, bool allow_nocheck = false);
+
+// A block about a lambda that carries a formal contract, with no
+// `assume_nocheck`, states helper facts of that contract: prp2lnast adds its
+// statements to the body of the lambda (prp2lnast_goals.cpp), where they read
+// anything the body declares, and `extract` marks it `helper`. These are the
+// statements of the blocks of `path` about `lambda` of `design_file`, without
+// the alias (`q.items.len()` is `items.len()`). An `if` comes one branch at a
+// time, since each may read names of a different scope.
+std::vector<std::string> helper_statements(const std::string& path, const std::string& design_file, const std::string& lambda);
+
+// The file and the name behind `import("file.name")` in `importer`; the file is
+// empty when there is none.
+std::pair<std::string, std::string> resolve_import(const std::string& importer, const std::string& spec);
 
 }  // namespace livehd::formal_blocks

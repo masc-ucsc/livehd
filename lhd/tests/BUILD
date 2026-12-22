@@ -559,6 +559,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Goals of the formal contracts: tokens (stage/order/tag), requires/ensures,
+# protocols and helper blocks, each on a correct and on a broken design.
+sh_test(
+    name = "lhd_formal_contracts_test",
+    size = "large",
+    srcs = ["lhd_formal_contracts_test.sh"],
+    data = ["//lhd"],
+)
+
 # `past(x, n)` in a formal block: the first temporal operator. History is
 # resolved by the ENGINE indexing the unroll (Monitor::Bind::delay), so the
 # monitor stays combinational and the "property holds STATE" refusal must not

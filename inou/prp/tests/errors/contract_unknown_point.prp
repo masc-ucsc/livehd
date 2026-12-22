@@ -1,0 +1,14 @@
+/*
+:name: contract_unknown_point
+:type: error
+:error: token `x` has no point `z`
+*/
+// The home of a declaration is a point of its token.
+pub mod contract_unknown_point(v:Bool, a:U8) -> (o:U8@[]) {
+  token x(p=(valid=v, data=a), q=(valid=w), pair=stage)
+  reg w:Bool = false
+  reg r:U8@[x.z] = 0  // locate_error_here
+  o = r
+  w = v
+  r = a
+}

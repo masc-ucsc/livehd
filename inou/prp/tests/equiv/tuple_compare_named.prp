@@ -1,0 +1,12 @@
+// `==`/`!=` of two named tuples compare by name (07b-structtype.md): ports,
+// tuple registers, and an output read back whole.
+type Req = (addr:U4, len:U3)
+pub mod tuple_compare_named(p:Req, r:Req, en:Bool) -> (o:Req@[], same:Bool@[], moved:Bool@[], back:Bool@[]) {
+  reg held:Req = (addr=0, len=0)
+  same = p == r
+  moved = held != p
+  o = if en { p } else { r }
+  const now = o
+  back = now == r
+  if en { held = p }
+}

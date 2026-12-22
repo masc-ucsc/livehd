@@ -868,6 +868,8 @@ protected:
   bool try_detuple_tuple_add();
   bool try_detuple_tuple_get();
   bool try_detuple_typespec();
+  std::vector<std::pair<std::string, Lnast_node>> tuple_value_fields(std::string_view name);
+  bool try_detuple_compare(bool negate);
   std::string detuple_text(const Lnast_nid& nid) const;
   std::string detuple_split_name(std::string_view var) const;
   std::string detuple_registry_key(std::string_view type_name) const;

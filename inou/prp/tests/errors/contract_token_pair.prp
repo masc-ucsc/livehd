@@ -1,0 +1,11 @@
+/*
+:name: contract_token_pair
+:type: error
+:error: `fifo` is not a way for a token to reach a point
+*/
+pub mod contract_token_pair(v:Bool, a:U8) -> (o:U8@[]) {
+  token x(p=(valid=v, data=a), q=(valid=w), pair=fifo)  // locate_error_here
+  reg w:Bool = false
+  o = 0
+  w = v
+}

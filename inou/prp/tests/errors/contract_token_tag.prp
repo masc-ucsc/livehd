@@ -1,0 +1,9 @@
+/*
+:name: contract_token_tag
+:type: error
+:error: `pair=tag` recognizes a token of `x` at `q` by its tag, but no earlier point gives one
+*/
+pub mod contract_token_tag(v:Bool, w:Bool, a:U8) -> (o:U8@[]) {
+  token x(p=(valid=v, data=a), q=(valid=w, tag=a), pair=tag)  // locate_error_here
+  o = a
+}

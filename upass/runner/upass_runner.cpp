@@ -9736,18 +9736,21 @@ bool uPass_runner::try_stream_tuple_port_copy_store() {
   }
   const auto source = resolve_stream_port_path(lm->current_text());
   lm->restore_cursor(saved);
-  if (!source || !stream_port_prefix_.contains(*source) || stream_port_in_leaf_.contains(*source)) {
+  if (!source || !stream_port_prefix_.contains(*source) || stream_port_in_leaf_.contains(*source) || stream_port_out_leaf_.contains(*source)) {
     return false;
   }
   const auto prefix = *source + ".";
   std::vector<std::pair<std::string, Lnast_node>> fields;
-  for (const auto& leaf : stream_port_in_leaf_) {
-    if (leaf.starts_with(prefix)) {
-      fields.emplace_back(leaf.substr(prefix.size()), Lnast_node::create_ref(leaf));
+  // An output read back whole (`o = …; const m = o`) is its leaves as written so far.
+  for (const auto* leaves : {&stream_port_in_leaf_, &stream_port_out_leaf_}) {
+    for (const auto& leaf : *leaves) {
+      if (leaf.starts_with(prefix)) {
+        fields.emplace_back(leaf.substr(prefix.size()), Lnast_node::create_ref(leaf));
+      }
     }
   }
   if (fields.empty()) {
-    return false;  // an output prefix: not a value to read
+    return false;
   }
   std::ranges::sort(fields, {}, &decltype(fields)::value_type::first);
   const auto tmp = std::format("%tuplecopy{}", ++inline_seq_);
@@ -21021,6 +21024,19 @@ bool uPass_runner::try_detuple_store_impl() {
     split_it->second.whole_bound = true;
     return true;
   }
+  // A composite output port read back whole (`was = o`): its leaves.
+  if (rest.size() == 1 && rest[0].is_ref() && !split.memory) {
+    const auto from = tuple_value_fields(rest[0].get_name());
+    if (from.size() == split.fields.size() && std::ranges::all_of(split.fields, [&](const auto& f) {
+          return std::ranges::find(from, f.name, &std::pair<std::string, Lnast_node>::first) != from.end();
+        })) {
+      for (const auto& [f, value] : from) {
+        write_leaf(var + "." + f, value);
+      }
+      split_it->second.whole_bound = true;
+      return true;
+    }
+  }
   // An instance result (a multi-output pipe/mod call, an alias or `stage[N]`
   // of one) has no bundle shape: its fields are the callee's output ports
   // (Symbol_table::sub_output_names, flattened `rsp.sum`). Every leaf of the
@@ -21177,6 +21193,85 @@ bool uPass_runner::try_detuple_tuple_get() {
     return true;
   }
   return false;
+}
+
+// The leaves (`field path` -> value) of a NAMED tuple value: a split tuple, a
+// composite port (it exists only as its ABI leaves), or a value whose fields
+// are bound one by one. Empty for a scalar or an unknown shape.
+std::vector<std::pair<std::string, Lnast_node>> uPass_runner::tuple_value_fields(std::string_view name) {
+  std::vector<std::pair<std::string, Lnast_node>> fields;
+  const auto base = detuple_split_name(name);
+  if (const auto it = detuple_splits_.find(base); it != detuple_splits_.end()) {
+    if (!it->second.memory) {
+      for (const auto& f : it->second.fields) {
+        fields.emplace_back(f.name, Lnast_node::create_ref(base + "." + f.name));
+      }
+    }
+  } else if (const auto port = resolve_stream_port_path(base); port && stream_port_prefix_.contains(*port)) {
+    const auto prefix = *port + ".";
+    for (const auto* leaves : {&stream_port_in_leaf_, &stream_port_out_leaf_}) {
+      for (const auto& leaf : *leaves) {
+        if (leaf.starts_with(prefix)) {
+          fields.emplace_back(leaf.substr(prefix.size()), Lnast_node::create_ref(leaf));
+        }
+      }
+    }
+  } else if (const auto slots = symbol_table_.tuple_slot_ref.find(name); slots != symbol_table_.tuple_slot_ref.end()) {
+    const auto shape = try_tuple_shape(name);
+    if (!shape || shape->size() != slots->second.size() || std::ranges::any_of(*shape, [](const auto& f) { return f.second; })) {
+      return {};  // positional, or a field with no runtime value
+    }
+    for (const auto& [slot, ref] : slots->second) {
+      if (auto inner = tuple_value_fields(ref); !inner.empty()) {
+        for (auto& [f, v] : inner) {
+          fields.emplace_back(slot + "." + f, v);
+        }
+      } else {
+        fields.emplace_back(slot, Lnast_node::create_ref(ref));
+      }
+    }
+  }
+  std::ranges::sort(fields, {}, &decltype(fields)::value_type::first);
+  return fields;
+}
+
+// `a == b` / `a != b` over two named tuples with the same leaves compares leaf
+// by leaf (docs 07b "Tuple comparison": by name). Any other pair of operands
+// takes the ordinary path.
+bool uPass_runner::try_detuple_compare(bool negate) {
+  if (detuple_registry_ == nullptr || detuple_synthetic_ || !lm->has_child()) {
+    return false;
+  }
+  const auto& ln  = lm->get_lnast();
+  const auto dst = ln->get_first_child(lm->get_current_nid());
+  const auto a = dst.is_invalid() ? dst : ln->get_sibling_next(dst);
+  const auto b = a.is_invalid() ? a : ln->get_sibling_next(a);
+  if (b.is_invalid() || !ln->get_sibling_next(b).is_invalid() || !Lnast_ntype::is_ref(ln->get_type(dst)) || !Lnast_ntype::is_ref(ln->get_type(a))
+      || !Lnast_ntype::is_ref(ln->get_type(b))) {
+    return false;
+  }
+  const auto fa = tuple_value_fields(detuple_text(a));
+  if (fa.empty()) {
+    return false;
+  }
+  const auto fb = tuple_value_fields(detuple_text(b));
+  if (fa.size() != fb.size() || !std::ranges::equal(fa, fb, {}, &decltype(fa)::value_type::first, &decltype(fb)::value_type::first)) {
+    return false;
+  }
+  const std::string out(detuple_text(dst));
+  const auto op = negate ? Lnast_ntype::create_ne() : Lnast_ntype::create_eq();
+  if (fa.size() == 1) {
+    emit_inline_op(op, out, {fa.front().second, fb.front().second});
+    return true;
+  }
+  std::vector<Lnast_node> parts;
+  for (size_t i = 0; i < fa.size(); ++i) {
+    const auto tmp = std::format("%tuplecmp{}", ++inline_seq_);
+    emit_inline_op(op, tmp, {fa[i].second, fb[i].second});
+    parts.emplace_back(Lnast_node::create_ref(tmp));
+  }
+  emit_inline_op(negate ? Lnast_ntype::create_log_or() : Lnast_ntype::create_log_and(), out, parts);
+  return true;
 }
 
 bool uPass_runner::try_detuple_typespec() {
@@ -21704,8 +21799,16 @@ void uPass_runner::process_lnast() {
     A_OP(concat)
 
     // Comparison
-    A_OP(ne)
-    A_OP(eq)
+    case Ntype::Lnast_ntype_ne:
+      if (!try_detuple_compare(true)) {
+        process_drop_candidate_push(PUSH_FN(ne), /*fold_all=*/false);
+      }
+      break;
+    case Ntype::Lnast_ntype_eq:
+      if (!try_detuple_compare(false)) {
+        process_drop_candidate_push(PUSH_FN(eq), /*fold_all=*/false);
+      }
+      break;
     A_OP(lt)
     A_OP(le)
     A_OP(gt)
