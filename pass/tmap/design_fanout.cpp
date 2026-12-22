@@ -1801,12 +1801,12 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
             && source_it == binding.sources.end() && !sinks.empty()) {
           net_slack = session->engine().slack(driver);
           if (net_slack <= shield_limit) {
-            const auto root = node.get_driver_pin(netlist.pin_type(driver).name);
+            const auto from = node.get_driver_pin(netlist.pin_type(driver).name);
             // The urgent loads next to the driver can stay on it. One behind a port of the region moves with that port.
             const auto direct = [&](uint32_t sink) {
               const auto& reader = bound.cell_node[netlist.cell_of(sink)];
               return reader.is_valid() && bound.cell_context[netlist.cell_of(sink)] == bound.cell_context[netlist.cell_of(driver)]
-                     && key_of(reader.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin()) == key_of(root);
+                     && key_of(reader.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin()) == key_of(from);
             };
             const auto split = split_shield(netlist, session->engine(), cells, driver, *buffer, direct);
             const auto cell = split.cell;
@@ -1815,8 +1815,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
               kept.insert(key_of(bound.cell_node[netlist.cell_of(sink)].get_sink_pin(netlist.pin_type(sink).name)));
             }
             if (cell != kNone) {
-              const Shield shield{root, cell, net_slack, std::move(kept)};
-              if (auto [at, fresh] = (shield_met ? optional_shields : shields).try_emplace(key_of(root), shield); !fresh && net_slack < at->second.slack) {
+              const Shield shield{from, cell, net_slack, std::move(kept)};
+              if (auto [at, fresh] = (shield_met ? optional_shields : shields).try_emplace(key_of(from), shield); !fresh && net_slack < at->second.slack) {
                 at->second = shield;
               }
               isolated = !shield_met;
