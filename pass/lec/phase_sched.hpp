@@ -79,6 +79,7 @@ struct Phase_endpoint {
   // (`if !clk && held_en`). Unlike an ICG guard, that value is consumed LIVE at
   // the same close microstep; sampling it into another state cut would insert
   // a full-period delay because sample and consume happen together.
+  // Never set when the window closes in `guard_sample`'s own microstep.
   bool live_guard = false;
   // An ALWAYS-TRANSPARENT latch: no enable pin at all (tolg wires none when the
   // reg is written on every path) or a constant-true one. Its window never
@@ -105,6 +106,10 @@ struct Phase_plan {
   // unconditionally, exactly like an encoder refusal.
   bool ok = true;
   std::string error;
+  // Collapsed defs that read a latch open while its clock is gated off. Only
+  // the reader decides whether such a latch can be scheduled, so opening these
+  // boxes may turn the refusal into a plan.
+  absl::flat_hash_set<std::string> reader_boxes;
 
   // The 4-microstep schedule is REQUIRED. False means every endpoint commits at
   // the root rise, i.e. the legacy one-step-is-one-period encoding is exact and

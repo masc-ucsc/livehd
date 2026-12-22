@@ -393,11 +393,10 @@ struct Latch_hold_path {
 // untouched (and refused downstream). Returns the latches lifted.
 //
 // A mapped netlist spells the same latch at gate level once its reset-less
-// Liberty latch cell is spliced: window `!(!gate & !rst)` (= `gate | rst`) and
-// data `V & !rst` (or `!(!V & !rst)`, which sets). That one-bit shape is lifted
-// too (reset value 0 or 1,
-// `reset_pin = !rst` with `negreset`, `enable = gate`), recognized only when the
-// `!rst` operand is shared by the window and the data.
+// Liberty latch cell is spliced: window `gate | rst` or `!(!gate & !rst)`, and
+// data that is constant whenever `rst` holds. That one-bit shape is lifted too
+// (reset value: that constant; `reset_pin = rst`, or `!rst` with `negreset`;
+// `enable = gate`; `din` unchanged, since the reset overrides it).
 int lift_latch_level_resets(hhds::Graph* g);
 
 // The gate-level shape above, on the pins that will drive a latch's enable and
@@ -425,7 +424,8 @@ int lift_latch_level_resets(hhds::Graph* g);
 // The exception to the rule above that IS modelled exactly: a latch whose
 // window is exactly `!G` for a gate output G (an ICG's own enable latch, or
 // minion's write-commit `en_1p`, clocked by an already-gated clock) and whose
-// every reader ANDs Q with that same G. Gated off, G stays low and every reader
+// every reader ANDs Q with that same G, or with all of G's terms (`clk & L & Q`
+// for `G = clk & L`, what a mapper makes of nested gates). Gated off, G stays low and every reader
 // is forced to 0, so what the latch holds or passes through then is
 // unobservable; once G fires again the latch has been transparent for the
 // whole low phase before the edge in both the real circuit and the hold model.

@@ -327,6 +327,20 @@ sh_test(
 )
 
 sh_test(
+    name = "lec_box_reader_test",
+    srcs = ["tests/lec_box_reader_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
+sh_test(
+    name = "lec_folded_gate_test",
+    srcs = ["tests/lec_folded_gate_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
+sh_test(
     name = "lec_gated_high_window_test",
     srcs = ["tests/lec_gated_high_window_test.sh"],
     data = ["//lhd"],
