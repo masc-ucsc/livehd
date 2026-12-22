@@ -1474,6 +1474,29 @@ std::string Slang_context::emit_guarded_read(const Unpacked_address& addr, int b
   return result;
 }
 
+std::string Slang_context::read_mem_entry(const Mem_info& mi, const std::string& mem_name, const std::string& index) {
+  if (mi.is_tuple) {
+    std::string acc;
+    for (const auto& f : mi.fields) {
+      auto fv = emit_field_read_chain(mem_name, index, f.name);
+      auto placed = to_pattern(fv, mi.elem_bits, false);
+      if (f.off != 0) {
+        placed = builder_.create_shl_stmts(placed, std::to_string(f.off));
+      }
+      acc = acc.empty() ? placed : builder_.create_bit_or_stmts({acc, placed});
+    }
+    return acc.empty() ? std::string("0") : acc;
+  }
+  auto& ln = *builder_.lnast;
+  auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
+  auto tmp = builder_.create_lnast_tmp();
+  ln.add_child(tg, Lnast_node::create_ref(tmp));
+  ln.add_child(tg, Lnast_node::create_ref(mem_name));
+  builder_.add_value_child_pub(tg, index);
+  builder_.note_unsigned_bits(tmp, mi.elem_bits);
+  return tmp;
+}
+
 // Unpacked-array (memory) element access (2s-D). Reads lower to
 // tuple_get(dst, mem, idx) = one read port per site; writes to the 3-child
 // store(mem, idx, val) = one write port per site (enable = branch path
@@ -1483,6 +1506,9 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
   if (expr.kind != ExpressionKind::ElementSelect) {
     emit_unsupported(expr.sourceRange, "unsupported-array-read", "only single-element reads of unpacked arrays are supported by --reader slang");
     return "0";
+  }
+  if (auto child = read_xmr_element(expr)) {
+    return *child;
   }
   std::vector<const slang::ast::Expression*> sels;
   const auto& base = *peel_unpacked_chain(expr, sels);
@@ -1498,28 +1524,7 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
   const auto mi = mit->second;
   const auto addr = build_unpacked_address(mi, sels);
   const auto mem_name = write_target_of(*base_sym);
-  auto read_element = [&](const std::string& index) {
-    if (mi.is_tuple) {
-      std::string acc;
-      for (const auto& f : mi.fields) {
-        auto fv = emit_field_read_chain(mem_name, index, f.name);
-        auto placed = to_pattern(fv, mi.elem_bits, false);
-        if (f.off != 0) {
-          placed = builder_.create_shl_stmts(placed, std::to_string(f.off));
-        }
-        acc = acc.empty() ? placed : builder_.create_bit_or_stmts({acc, placed});
-      }
-      return acc.empty() ? std::string("0") : acc;
-    }
-    auto& ln = *builder_.lnast;
-    auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
-    auto tmp = builder_.create_lnast_tmp();
-    ln.add_child(tg, Lnast_node::create_ref(tmp));
-    ln.add_child(tg, Lnast_node::create_ref(mem_name));
-    builder_.add_value_child_pub(tg, index);
-    builder_.note_unsigned_bits(tmp, mi.elem_bits);
-    return tmp;
-  };
+  auto read_element = [&](const std::string& index) { return read_mem_entry(mi, mem_name, index); };
   if (sels.size() == mi.rank()) {
     auto value = emit_guarded_read(addr, mi.elem_bits, read_element);
     return mi.elem_signed ? builder_.create_sext_stmts(value, std::to_string(mi.elem_bits - 1)) : value;

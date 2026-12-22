@@ -348,7 +348,29 @@ std::string read_file(const std::string& path) {
   return ss.str();
 }
 
-// Does `lambda` of `file` carry a contract?
+const Ast* find_lambda(prpparse::Parser& parser, std::string_view src, const std::string& lambda) {
+  while (const Ast* top = parser.parse_next()) {
+    const Ast* name = top->kind == prpparse::Kind::lambda ? find_field(top, Field::f_name) : nullptr;
+    if (name != nullptr && str_tools::canonical_escaped_ident(text_of(src, name)) == lambda) {
+      return top;
+    }
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+bool declares(const std::string& file, const std::string& lambda) {
+  const std::string src = read_file(file);
+  try {
+    prpparse::Source_buffer buf(file, src);
+    prpparse::Parser parser(buf);
+    return find_lambda(parser, src, lambda) != nullptr;
+  } catch (const prpparse::Parse_error&) {  // the compile reports it
+    return false;
+  }
+}
+
 bool has_contract(const std::string& file, const std::string& lambda) {
   const std::string src = read_file(file);
   if (!src.contains("ensures") && !src.contains("requires") && !src.contains("token") && !src.contains("serves") && !src.contains("uses")) {
@@ -357,16 +379,14 @@ bool has_contract(const std::string& file, const std::string& lambda) {
   try {
     prpparse::Source_buffer buf(file, src);
     prpparse::Parser parser(buf);
-    while (const Ast* top = parser.parse_next()) {
-      const Ast* name = top->kind == prpparse::Kind::lambda ? find_field(top, Field::f_name) : nullptr;
-      if (name != nullptr && str_tools::canonical_escaped_ident(text_of(src, name)) == lambda) {
-        return has_kind(top, {Kind::contract_clause, Kind::token_declaration, Kind::protocol_clause});
-      }
-    }
+    const Ast* top = find_lambda(parser, src, lambda);
+    return top != nullptr && has_kind(top, {Kind::contract_clause, Kind::token_declaration, Kind::protocol_clause});
   } catch (const prpparse::Parse_error&) {  // the compile reports it
+    return false;
   }
-  return false;
 }
+
+namespace {
 
 // The unique spec a block is about ("" when it uses none or several).
 std::string block_spec(std::string_view src, const Ast* code, Specs& specs) {

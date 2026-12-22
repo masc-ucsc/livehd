@@ -712,6 +712,35 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           res = dp;
         }
       }
+    } else if (op == Ntype_op::Hotmux) {
+      const auto control_end = gu::hotmux_control_end(m);
+      std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> ins;
+      bool ok = true;
+      for (auto sink : m.inp_pins_snapshot()) {
+        const auto pid = sink.get_port_id();
+        const auto d = sink.get_driver_pin();
+        hhds::Pin_class r;
+        if (!gu::is_hotmux_control(pid, control_end)) {
+          r = self(self, d, lo, hi, depth + 1);
+        } else if (d.is_const() || !in_cycle.contains(d.get_master_node())) {
+          r = d;
+        }
+        if (r.is_invalid()) {
+          ok = false;
+          break;
+        }
+        ins.emplace_back(pid, r);
+      }
+      if (ok && !ins.empty()) {
+        auto n = gu::create_typed_node(*g, Ntype_op::Hotmux);
+        ++created;
+        for (auto& [pid, p] : ins) {
+          p.connect_sink(livehd::graph_util::setup_sink_pid(n, pid));
+        }
+        auto dp = n.create_driver_pin(0);
+        gu::set_ubits(dp, w);
+        res = dp;
+      }
     } else if (op == Ntype_op::Rxor || op == Ntype_op::Popcount) {
       const int count = gu::reduction_count(m);
       const int width = op == Ntype_op::Rxor ? 1 : std::max(1, static_cast<int>(std::bit_width(static_cast<unsigned>(count))));

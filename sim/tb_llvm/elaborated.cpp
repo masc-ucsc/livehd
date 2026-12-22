@@ -255,7 +255,9 @@ public:
       const auto saved = b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtResumeStmt));
       b_.CreateCondBr(b_.CreateICmpSGT(saved, i64(index)), next, run);
       b_.SetInsertPoint(run);
+      guarded_stmt_ = stmt;
       statement(stmt, index++);
+      guarded_stmt_ = {};
       b_.CreateBr(next);
       b_.SetInsertPoint(next);
     }
@@ -363,6 +365,11 @@ private:
       }
       if (const auto ref = references_.find(name); ref != references_.end()) {
         return read_field(*ref->second.instance, *ref->second.field);
+      }
+      if (const auto piece = in_place_.find(name); piece != in_place_.end()) {
+        auto [site, values] = std::move(piece->second);
+        in_place_.erase(piece);
+        assign(name, format_string(std::move(site), values));
       }
       if (const auto local = locals_.find(name); local != locals_.end()) {
         const auto t = local->second.type;
@@ -1295,6 +1302,15 @@ private:
   }
 
   void format_segment(Format_site& site, std::vector<Scalar>& values, Lnast_nid value_node, std::string_view spec = {}) {
+    if (spec.empty() && N::is_ref(ln_.get_type(value_node))) {
+      if (const auto piece = in_place_.find(ln_.get_name(value_node)); piece != in_place_.end()) {
+        auto& [piece_site, piece_values] = piece->second;
+        std::ranges::move(piece_site.segments, std::back_inserter(site.segments));
+        std::ranges::move(piece_values, std::back_inserter(values));
+        in_place_.erase(piece);
+        return;
+      }
+    }
     if (spec.empty()) {
       if (auto literal = string_literal(ln_, value_node)) {
         site.segments.push_back({.literal = std::move(*literal)});
@@ -1346,6 +1362,48 @@ private:
     return {
         value, {64, false, true}
     };
+  }
+
+  size_t reads_of(Lnast_nid node, std::string_view name) const {
+    size_t count = N::is_ref(ln_.get_type(node)) && ln_.get_name(node) == name ? 1 : 0;
+    for (auto child = ln_.get_first_child(node); child.is_valid(); child = ln_.get_sibling_next(child)) {
+      count += reads_of(child, name);
+    }
+    return count;
+  }
+
+  bool formatted_in_place(Lnast_nid stmt, std::string_view name) const {
+    if (!Lnast::is_tmp(name) || stmt == guarded_stmt_) {
+      return false;
+    }
+    size_t by_pieces = 0;
+    auto next = ln_.get_sibling_next(stmt);
+    for (; next.is_valid(); next = ln_.get_sibling_next(next)) {
+      const auto type = ln_.get_type(next);
+      if (type == N::Lnast_ntype_type_spec) {
+        continue;
+      }
+      if (type != N::Lnast_ntype_func_call) {
+        break;
+      }
+      const auto callee = ln_.get_sibling_next(ln_.get_first_child(next));
+      const auto function = callee.is_valid() ? ln_.get_name(callee) : std::string_view{};
+      if (function != "String" && function != "__fmt") {
+        break;
+      }
+      by_pieces += reads_of(next, name);
+    }
+    if (by_pieces == 0) {
+      if (next.is_invalid() || ln_.get_type(next) != N::Lnast_ntype_sim_print || reads_of(next, name) != 1) {
+        return false;
+      }
+      next = ln_.get_sibling_next(next);
+    }
+    size_t after = 0;
+    for (; next.is_valid(); next = ln_.get_sibling_next(next)) {
+      after += reads_of(next, name);
+    }
+    return by_pieces <= 1 && after == 0;
   }
 
   void print(Lnast_nid stmt, std::string_view kind, Lnast_nid first) {
@@ -1431,6 +1489,10 @@ private:
       format_segment(site, values, first, spec);
     } else {
       fail(stmt, std::format("unsupported elaborated test call '{}'", function));
+    }
+    if (formatted_in_place(stmt, destination)) {
+      in_place_.insert_or_assign(std::string(destination), std::pair{std::move(site), std::move(values)});
+      return;
     }
     assign(destination, format_string(std::move(site), values));
   }
@@ -1948,6 +2010,8 @@ private:
   std::map<std::string, Array, std::less<>> arrays_;
   std::map<std::string, std::vector<Tuple_entry>, std::less<>> tuples_;
   std::map<std::string, bool, std::less<>> static_booleans_;
+  std::map<std::string, std::pair<Format_site, std::vector<Scalar>>, std::less<>> in_place_;
+  Lnast_nid guarded_stmt_{};
   std::map<std::string, Cell_ref, std::less<>> references_;
   std::set<std::string_view, std::less<>> reference_declarations_;
   upass::Test_ranges ranges_;

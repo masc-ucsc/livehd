@@ -668,6 +668,10 @@ protected:
   // Goals of the contracts, for `lhd formal verify` only (prp2lnast_goals.cpp).
   [[nodiscard]] std::shared_ptr<void> contract_goals_of(prpparse::Ast* lambda);
   void add_contract_goals(const std::shared_ptr<void>& goals);
+  void add_fluid_contract_goals();
+  std::vector<std::shared_ptr<void>> fluid_goals_;
+  void expose_tokens(prpparse::Ast* outs, prpparse::Ast* code, const std::shared_ptr<void>& goals);
+  void expose_models(prpparse::Ast* outs, prpparse::Ast* code, const std::vector<std::pair<std::string, std::string>>& models);
 
   // r2 (fpu pyrope2): the declared output types of the non-generic fluid
   // lambdas lowered so far in this file (name -> (output, `:T`) in port
@@ -1400,8 +1404,25 @@ public:
   // Turn the formal contracts of the sources parsed from now on into goals
   // (`lhd formal verify`). `top` is the lambda whose `requires` are constraints
   // on the environment; `helper_files` hold `formal` blocks.
-  static void set_contract_goals(bool on, std::string_view top = {}, std::vector<std::string> helper_files = {});
+  static void set_contract_goals(bool on, std::string_view top = {}, std::vector<std::string> helper_files = {}, std::string_view only = {}, bool closed = true);
+  // `source`, with what lets a caller see its closed units through their contract only.
+  [[nodiscard]] static std::string contract_walls(std::string_view file, std::string_view source);
   [[nodiscard]] static bool contract_goals();
+  // The goals generated so far, one per claim or rule of a lambda.
+  struct Contract_goal {
+    std::string unit;
+    std::string name;
+    std::string file;
+    size_t line = 0;
+    bool open = false;
+    std::string why;   // open: what is not supported
+    std::string text;  // open: the lambda it is about
+  };
+  [[nodiscard]] static const std::vector<Contract_goal>& contract_goal_list();
+  // Digest of the statements that say what correct means: the contract of the top.
+  [[nodiscard]] static std::string contract_claim_digest();
+  // Lambdas that turned a check off.
+  [[nodiscard]] static const std::set<std::string>& contract_opt_outs();
   // What the goals depend on besides the sources; empty when they are off.
   [[nodiscard]] static std::string contract_goals_key();
 

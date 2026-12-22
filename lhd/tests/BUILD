@@ -277,6 +277,14 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "compile_concat_lane_bypass_test",
+    size = "small",
+    srcs = ["compile_concat_lane_bypass_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
 # `inst has "port"` in a test block is a compile-time constant: one testbench drives a Pyrope DUT with an extra
 # port, one without it, and a Verilog lg: library without it; the arm reading the port exists only where it does.
 sh_test(
@@ -454,8 +462,20 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_sim_print_args_test",
+    srcs = ["lhd_sim_print_args_test.sh"],
+    data = ["//lhd"],
+)
+
+sh_test(
     name = "lhd_sim_observe_test",
     srcs = ["lhd_sim_observe_test.sh"],
+    data = ["//lhd"],
+)
+
+sh_test(
+    name = "lhd_sim_print_pool_test",
+    srcs = ["lhd_sim_print_pool_test.sh"],
     data = ["//lhd"],
 )
 
@@ -571,6 +591,24 @@ sh_test(
 sh_test(
     name = "lhd_formal_token_test",
     srcs = ["lhd_formal_token_test.sh"],
+    data = ["//lhd"],
+)
+
+# Second part: claims that read state, `kill`, clauses of a `pipe`, fluid ports
+# as points, and the home check.
+sh_test(
+    name = "lhd_formal_contracts_state_test",
+    size = "large",
+    srcs = ["lhd_formal_contracts_state_test.sh"],
+    data = ["//lhd"],
+)
+
+# Contracts across units: closed units, tokens of a child, the sign-off run with
+# its waivers, the goals in Lean, and contract goals in a build.
+sh_test(
+    name = "lhd_formal_contracts_units_test",
+    size = "large",
+    srcs = ["lhd_formal_contracts_units_test.sh"],
     data = ["//lhd"],
 )
 
@@ -783,6 +821,14 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "sim_hier_array_element_test",
+    size = "medium",
+    srcs = ["sim_hier_array_element_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
 [sh_test(
     name = "lhd_loop_independent_clocks_%s_%s_smoke" % (design, backend),
     srcs = ["lhd_loop_independent_clocks_smoke.sh"],
@@ -918,6 +964,14 @@ sh_test(
     ],
 )
 
+sh_test(
+    name = "sim_genblock_wire_arms_test",
+    size = "small",
+    srcs = ["sim_genblock_wire_arms_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
 # The MEMORY half of the same machinery: `ordering="none"` (the Memory cell's
 # `undef` matrix) must leave a same-cycle read-during-write window undefined for
 # the miter, so BOTH the committed-value and the forwarding implementation of it
@@ -952,6 +1006,13 @@ sh_test(
     name = "slang_struct_net_wire_test",
     size = "medium",
     srcs = ["slang_struct_net_wire_test.sh"],
+    data = ["//lhd"],
+)
+
+sh_test(
+    name = "slang_struct_flat_bus_split_test",
+    size = "medium",
+    srcs = ["slang_struct_flat_bus_split_test.sh"],
     data = ["//lhd"],
 )
 
@@ -1262,6 +1323,14 @@ sh_test(
     size = "medium",
     srcs = ["legalize_false_cycle_test.sh"],
     data = ["//lhd"],
+)
+
+sh_test(
+    name = "legalize_hotmux_slice_test",
+    size = "medium",
+    srcs = ["legalize_hotmux_slice_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
 )
 
 # A DATA-gated latch whose window still reads a clock through logic the pass
@@ -3435,6 +3504,14 @@ sh_test(
         "sim_lnast_gate_image/*.v",
         "sim_lnast_gate_image/*.prp",
     ]) + ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
+sh_test(
+    name = "sim_mem_port_clocks_test",
+    size = "medium",
+    srcs = ["sim_mem_port_clocks_test.sh"],
+    data = ["//lhd"],
     env = {"LHD": "lhd/lhd"},
 )
 

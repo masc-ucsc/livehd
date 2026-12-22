@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "absl/container/flat_hash_set.h"
@@ -2117,7 +2118,7 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
   not_finished = false;
 
   // Concat lane drivers whose STAMPED width already honours the lane window on entry (see the lane check below).
-  absl::flat_hash_set<hhds::Class_index> lane_stamp_fits;
+  absl::flat_hash_set<std::tuple<hhds::Class_index, int32_t, int32_t>> lane_stamp_fits;
   for (auto node : g->body().nodes()) {
     if (type_op_of(node) != Ntype_op::Concat) {
       continue;
@@ -2125,7 +2126,7 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
     for (const auto& lane : livehd::graph_util::concat_lanes(node)) {
       const auto stamped = lane.value.is_const() ? 0 : livehd::graph_util::bits_of(lane.value);
       if (stamped > 0 && stamped <= lane.width) {
-        lane_stamp_fits.insert(lane.value.get_class_index());
+        lane_stamp_fits.emplace(node.get_class_index(), lane.offset, lane.width);
       }
     }
   }
@@ -2470,7 +2471,8 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
         const auto lanes = livehd::graph_util::concat_lanes(node);
         for (size_t li = 0; li < lanes.size(); ++li) {
           const auto& lane = lanes[li];
-          if (lane.value.is_const() || livehd::graph_util::concat_lane_fits(lane) || !lane_stamp_fits.contains(lane.value.get_class_index())) {
+          if (lane.value.is_const() || livehd::graph_util::concat_lane_fits(lane)
+              || !lane_stamp_fits.contains(std::tuple{node.get_class_index(), lane.offset, lane.width})) {
             continue;
           }
           const auto lane_pid = static_cast<hhds::Port_id>(2 * li);

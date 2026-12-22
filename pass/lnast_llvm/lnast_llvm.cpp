@@ -1387,6 +1387,8 @@ private:
     // on which edge; a latch has no clock: it follows its data while `enable` (active high unless
     // !enable_high) holds.
     std::string clock_name;
+    std::string store_clock;
+    std::vector<V> port_clocks;
     V clock_signal{};
     bool negedge = false;
     bool latch = false;
@@ -1502,12 +1504,16 @@ private:
     return acc;
   }
   // A memory write happens when its statement is reached AND its (possibly gated) clock takes the edge.
-  V write_enable(const Reg_info& r, const Env& env) {
+  V write_enable(Reg_info& r, const Env& env) {
     V enable = path_enable();
-    if (!r.clock_name.empty()) {
-      auto it = env.find(r.clock_name);
+    const std::string& clock = r.store_clock.empty() ? r.clock_name : r.store_clock;
+    if (!clock.empty()) {
+      auto it = env.find(clock);
       if (it == env.end()) {
-        bail("memory '" + r.field.name + "' is clocked by unknown signal '" + r.clock_name + "'");
+        bail("memory '" + r.field.name + "' is clocked by unknown signal '" + clock + "'");
+      }
+      if (clock != r.clock_name) {
+        r.port_clocks.push_back(it->second);
       }
       if (const V gate = all_of(clock_enables(it->second, "memory '" + r.field.name + "'")); gate.width != 0) {
         enable = k_->binary(Op::bit_and, enable, gate, 1, true);
@@ -1938,7 +1944,9 @@ void Gen::collect_attrs(Frame& fr) {
             }
           } else if (key == "__store_clock_pin") {
             fr.clocks.insert(nm(c[2]));
-            r.clock_name = nm(c[2]);
+            if (r.clock_name.empty()) {
+              r.clock_name = nm(c[2]);
+            }
           } else if (key == "__store_posclk") {
             if (nm(c[2]) == "false") {
               r.negedge = true;  // its writes happen in the fall view, with the negedge registers
@@ -2284,8 +2292,15 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
   auto sw = [](const V& v) { return v.unsign ? v.width + 1 : v.width; };  // signed-equivalent width
 
   switch (t) {
-    case NT::Lnast_ntype_declare     :
-    case NT::Lnast_ntype_attr_set    : break;  // collected up front
+    case NT::Lnast_ntype_declare : break;
+    case NT::Lnast_ntype_attr_set: {
+      if (c.size() == 3 && nm(c[1]) == "__store_clock_pin") {
+        if (auto it = fr_->reg_idx.find(nm(c[0])); it != fr_->reg_idx.end() && regs_[it->second].mem_size != 0) {
+          regs_[it->second].store_clock = nm(c[2]);
+        }
+      }
+      break;
+    }
     case NT::Lnast_ntype_delay_assign: {
       // The settled value of a net assigned further down (an instance on a ring of instances).
       if (c.size() != 3 || ty(c[1]) != NT::Lnast_ntype_ref || nm(c[2]) != "1") {
@@ -2322,7 +2337,7 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
     case NT::Lnast_ntype_for  : exec_for(c, env); break;
     case NT::Lnast_ntype_store: {
       if (c.size() == 3 && ty(c[0]) == NT::Lnast_ntype_ref && fr_->reg_idx.contains(nm(c[0])) && regs_[fr_->reg_idx.at(nm(c[0]))].mem_size != 0) {
-        const auto& r = regs_[fr_->reg_idx.at(nm(c[0]))];
+        auto& r = regs_[fr_->reg_idx.at(nm(c[0]))];
         if (!record_) {
           break;  // the settle walk reads the post-edge memory; the writes were applied in walk A
         }
@@ -2693,7 +2708,7 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       }
       if (ty(c[1]) == NT::Lnast_ntype_ref && fr_->reg_idx.contains(nm(c[1])) && regs_[fr_->reg_idx.at(nm(c[1]))].mem_size != 0) {
         // whole-array update bus: entry i <- bus[i*bits +: bits], under the path enable
-        const auto& r = regs_[fr_->reg_idx.at(nm(c[1]))];
+        auto& r = regs_[fr_->reg_idx.at(nm(c[1]))];
         const auto total = static_cast<uint32_t>(r.mem_size * r.field.bits);
         if (nm(c[0]) != nm(c[1]) || window->lo != 0 || window->hi != total) {
           bail("partial or renamed whole-array write");
@@ -6252,6 +6267,16 @@ Result Gen::run(const Sim_objects& out) {
         reg.negedge ^= inverted;
         if (reg.mem_size) {
           tape.arrays[i].negedge = reg.negedge;
+        }
+      }
+      for (const V& port : reg.port_clocks) {
+        bool own = false, other = false;
+        if (reg.clock_signal.width != 0) {
+          clock_enables(reg.clock_signal, reg.field.name, &own);
+        }
+        clock_enables(port, reg.field.name, &other);
+        if (own != other) {
+          bail("memory '" + reg.field.name + "' has write ports on opposite clock edges");
         }
       }
     }

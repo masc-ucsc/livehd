@@ -130,6 +130,7 @@ private:
     hhds::Pin_class din;
     hhds::Pin_class out;  // read-data driver pin (reads only)
     std::string rd_reg;   // sync read: the register holding the data
+    hhds::Pin_class clock;
   };
   struct Mem_rec {
     std::string name;
@@ -946,20 +947,18 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     m.negedge = v.is_known_false();
   }
   hhds::Pin_class clk;
+  bool split_clocks = false;
   auto note_clock = [&](const hhds::Pin_class& c) {
     if (c.is_invalid()) {
-      return true;
+      return;
     }
-    if (!clk.is_invalid() && clk.get_class_index() != c.get_class_index()) {
-      why = "memory ports on different clocks (M2)";
-      return false;
+    if (clk.is_invalid()) {
+      clk = c;
+    } else if (clk.get_class_index() != c.get_class_index()) {
+      split_clocks = true;
     }
-    clk = c;
-    return true;
   };
-  if (!note_clock(get_driver_of_sink_name(node, "clock_pin"))) {
-    return false;
-  }
+  note_clock(get_driver_of_sink_name(node, "clock_pin"));
   absl::flat_hash_map<hhds::Port_id, hhds::Pin_class> outs;
   for (const auto& o : node.out_sorted_pins()) {
     outs.emplace(o.get_port_id(), o);
@@ -979,8 +978,9 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     pt.addr = get_driver_of_sink_name(node, mem_sink(i, "addr"));
     pt.en = get_driver_of_sink_name(node, mem_sink(i, "enable"));
     pt.din = get_driver_of_sink_name(node, mem_sink(i, "din"));
-    if (i > 0 && !note_clock(get_driver_of_sink_name(node, mem_sink(i, "clock_pin")))) {
-      return false;
+    pt.clock = get_driver_of_sink_name(node, mem_sink(i, "clock_pin"));
+    if (i > 0) {
+      note_clock(pt.clock);
     }
     if (pt.addr.is_invalid()) {
       if (pt.din.is_invalid() && pt.en.is_invalid()) {
@@ -1008,6 +1008,20 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
   }
   m.ports = std::move(raw_ports);
   m.clock = clk;
+  if (split_clocks) {
+    bool inputs_only = livehd::graph_util::is_graph_input_pin(clk);
+    for (const auto& pt : m.ports) {
+      inputs_only = inputs_only && (pt.clock.is_invalid() || livehd::graph_util::is_graph_input_pin(pt.clock));
+    }
+    if (!inputs_only) {
+      why = "memory ports on different clocks (M2)";
+      return false;
+    }
+    if (!reset_pin.is_invalid()) {
+      why = "memory reset with ports on different clocks";
+      return false;
+    }
+  }
   if (auto it = outs.find(Ntype::Memory_readall_pid); it != outs.end()) {
     m.read_all = it->second;
   }
@@ -1040,6 +1054,10 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     }
     if (fwd_mat != nullptr && undef_set) {
       why = "memory driving both the forwarding and the undefined-collision matrix";
+      return false;
+    }
+    if (fwd_mat != nullptr && split_clocks) {
+      why = "memory forwarding with ports on different clocks";
       return false;
     }
     if (fwd_mat != nullptr) {
@@ -1503,13 +1521,25 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
       return false;
     }
   }
+  std::string store_clock = clock_op;
+  auto port_clock = [&](const Mem_port& pt) -> std::optional<std::string> {
+    if (pt.clock.is_invalid() || pt.clock.get_class_index() == m.clock.get_class_index()) {
+      return clock_op;
+    }
+    return operand(pt.clock);
+  };
   for (size_t port_i = 0; port_i < m.ports.size(); ++port_i) {
     const auto& pt = m.ports[port_i];
     if (pt.kind == Ntype::Memory_rdport_write) {
       auto a = operand(pt.addr);
       auto d = operand(pt.din);
-      if (!a || !d) {
+      auto k = port_clock(pt);
+      if (!a || !d || !k) {
         return false;
+      }
+      if (*k != store_clock) {
+        attr(m.name, "__store_clock_pin", *k);
+        store_clock = *k;
       }
       std::optional<std::string> en_op;
       if (m.wensize > 1) {
@@ -1563,11 +1593,12 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
       }
     } else if (pt.kind == Ntype::Memory_rdport_sync && !pt.rd_reg.empty()) {
       auto a = operand(pt.addr);
-      if (!a) {
+      auto k = port_clock(pt);
+      if (!a || !k) {
         return false;
       }
-      if (!clock_op.empty()) {
-        attr(pt.rd_reg, "clock_pin", clock_op);
+      if (!k->empty()) {
+        attr(pt.rd_reg, "clock_pin", *k);
       }
       if (m.negedge) {
         attr(pt.rd_reg, "posclk", "false");

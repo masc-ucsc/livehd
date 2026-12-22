@@ -408,6 +408,9 @@ void run_engine_command(Options& opts, Result& res) {
 
   if (opts.command == "compile") {
     compile_command(opts, res);
+    if (std::ranges::any_of(opts.sets, [](const auto& s) { return s.first == "compile.formal.contracts" && s.second == "true"; })) {
+      build_contract_goals(opts, res);
+    }
   } else if (opts.command == "lec") {
     lec_command(opts, res);
   } else if (opts.command == "formal") {
