@@ -246,6 +246,33 @@ memcpy 162, crc 173, sort 129), `generated+block` 71 to 192 (count 192, memcpy 1
 `fast`'s 60 to 71 and `generated`'s 39 to 70 in the same run. Their contracts and Sail's result for them are proved
 (`knobEngine_sound`, `knob_eq_sail_to_end_from_image64`, "What is proved", above).
 
+**Speed** (measured 2026-12-22 on the CI's machine, the machine lock held, one CPU of the idlest core pair, 7
+interleaved rounds of every simulator on every loop, `measure0.py`, runs whose pinned CPU was 95% busy or more
+dropped (a cell whose every run was, with its sibling idle, keeps all its runs); census `LIFT_speed.tsv`, rows
+`lift_run64_<engine>`, `spike_rv64`, `sail_riscv_sim_rv64`). MIPS, the median, on M0's four loops of about 10^8
+instructions built for RV64 (rv64im_zicsr, lp64; the RV32 sources unchanged); `arch` over its first 10^6 steps,
+sail_riscv_sim over 2,000,000 instructions (`--inst-limit`); RV32's engines on the RV32 loops in the same rounds:
+
+| MIPS | count | memcpy | crc | sort | RV32 count | RV32 memcpy | RV32 crc | RV32 sort |
+|---|---|---|---|---|---|---|---|---|
+| `fast` (the default) | 73.2 | 64.8 | 69.4 | 59.4 | 108.3 | 94.0 | 104.9 | 87.5 |
+| `generated` | 74.2 | 51.7 | 70.5 | 38.9 | 117.5 | 97.5 | 114.1 | 92.0 |
+| `fast+cache` | 87.3 | 74.4 | 82.4 | 64.9 | 154.5 | 119.0 | 139.8 | 106.5 |
+| `generated+cache` | 85.4 | 58.7 | 75.4 | 44.1 | 114.8 | 96.6 | 106.7 | 87.2 |
+| `fast+block` | 182.0 | 164.5 | 173.3 | 129.6 | 351.3 | 253.0 | 346.2 | 197.3 |
+| `generated+block` | 198.5 | 113.9 | 180.4 | 70.1 | 369.8 | 262.9 | 367.2 | 202.3 |
+| `arch` | 0.10 | 0.09 | 0.10 | 0.08 | timed on its own (README.md) | | | |
+| Spike | 268.4 | 267.3 | 317.5 | 220.5 | | | | |
+| sail_riscv_sim | 0.25 | 0.20 | 0.24 | 0.19 | | | | |
+
+Against their RV32 counterparts on these loops: `fast` 0.66 to 0.69 times, `fast+cache` 0.57 to 0.63, `fast+block`
+0.50 to 0.66, the generated code 0.35 to 0.74 (the registers are two 32-bit
+halves, every fetch and access tests the translation flags, and memcpy and sort move 64-bit words where RV32's loops
+move 32-bit ones). `fast+block` is the fastest RV64 engine on memcpy and sort and `generated+block` on count and crc;
+the default stays `fast`, as on RV32. `generated`'s loads and stores test the translation twice (the TLB fill's hook,
+then the access), which shows on memcpy and sort. RV32's `arch` was not in these rounds: before its page-table fold
+(as RV64's `Run.fold`) its run was quadratic in its length; it is timed on its own in `README.md` ("Speed steps").
+
 **riscv-tests** (`tests/rv64_riscv_tests.sh`, `tests/oracle_riscv_tests_rv64.tsv`): on the 192 RV64 programs in scope
 (rv64ui 52, rv64um 13, rv64ua 19, rv64uc 1 in `-p-` (physical) and `-v-` (virtual memory: the kernel in Supervisor
 mode, the test in User mode, Sv39, demand paging) form, without rv64ui-v-ma_data; rv64mi 16 and rv64si 7 `-p-`),

@@ -1240,6 +1240,23 @@ The time of a step is now `Arch_Model`'s own: gdb samples of `count` land in its
 `BitVec.ofNat` computes `2^w` with GMP) and, for about a third of them, in the fold's second fetch and decode of
 the step's instruction (`Fast_Engine.footprint`, which finds the bytes a store writes).
 
+RV64 has the same seven engines; their speed on M0's four loops built for RV64, measured with RV32's six knob
+engines in the same rounds (2026-12-22, the CI's machine, 7 interleaved rounds, census `LIFT_speed.tsv`), is in
+`README_RV64.md` ("Speed"): RV64's engines run at 0.35 to 0.74 times their RV32 counterparts (`fast` 59 to 73 MIPS,
+`fast+block` 130 to 182, Spike 221 to 318), and RV32's in the same rounds:
+
+| MIPS, RV32, same rounds | count | memcpy | crc | sort |
+|---|---|---|---|---|
+| `fast` | 108.3 | 94.0 | 104.9 | 87.5 |
+| `generated` | 117.5 | 97.5 | 114.1 | 92.0 |
+| `fast+cache` | 154.5 | 119.0 | 139.8 | 106.5 |
+| `generated+cache` | 114.8 | 96.6 | 106.7 | 87.2 |
+| `fast+block` | 351.3 | 253.0 | 346.2 | 197.3 |
+| `generated+block` | 369.8 | 262.9 | 367.2 | 202.3 |
+
+(The machine was busier than in the tables above, load 30 to 50; RV32's `arch` was not in these rounds: it is timed
+on its own, above.)
+
 ## Milestones
 
 | id | content | state |
