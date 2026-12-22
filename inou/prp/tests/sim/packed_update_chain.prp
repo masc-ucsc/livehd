@@ -46,9 +46,9 @@ pub mod packer(a:U4, b:U4, c:U4) -> (wq:U12@[1], mq:U12@[1], ctl:U4@[1]) {
   m#[4..=7]  = b
   m#[8..=11] = c
 
-  reg rw:U12 = 0
-  reg rm:U12 = 0
-  reg rc:U4  = 0
+  reg rw:U12:[ordering="old"] = 0
+  reg rm:U12:[ordering="old"] = 0
+  reg rc:U4:[ordering="old"]  = 0
   rw  = w
   rm  = m
   rc  = a

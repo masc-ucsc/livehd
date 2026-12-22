@@ -1,0 +1,60 @@
+/*
+:name: reg_program_order
+:type: equiv
+:verilog_top: reg_program_order
+:pyrope_top: reg_program_order
+*/
+// Program order is the default for a register, as for a memory and a `mut`: a
+// read returns the last value written before it, and the flop output when no
+// write precedes it. `ordering="old"` makes every read the flop output. The golden
+// spells every next value out, so a flop read where the new value is due refutes.
+type P = (a:U8, b:Bool)
+
+comb bump(ref self:U8, by:U8) -> () { wrap self = self + by }
+
+pub mod reg_program_order(en:Bool, d:U8) -> (first_rd:U8@[], after:U8@[], snap:U8@[], cond:U8@[], arm:U8@[], bits:U8@[], twice:U8@[], fa:U8@[], fb:Bool@[], old:U8@[], looped:U8@[], meth:U8@[]) {
+  reg r:U8 = 0
+  first_rd = r
+  const first = r
+  wrap r = r + d
+  after = r
+  snap = first           // still the value read before the write
+
+  reg c:U8 = 0
+  if en {
+    c = d
+    arm = c
+  } else {
+    arm = c              // no write on this path: the flop output
+  }
+  cond = c
+
+  reg p:U8 = 0
+  p#[0..<4] = d#[0..<4]
+  bits = p
+
+  reg w:U8 = 0
+  wrap w = w + d
+  wrap w = w + d
+  twice = w
+
+  reg t:P = (a=1, b=false)
+  t.a = d
+  fa = t.a
+  fb = t.b               // the other field has no write yet
+  t.b = en
+
+  reg o:U8:[ordering="old"] = 0
+  o = d
+  old = o
+
+  reg l:U8 = 0
+  for i in 0..<3 {
+    wrap l = l + d
+  }
+  looped = l
+
+  reg m:U8 = 0
+  m.bump(by=d)
+  meth = m
+}

@@ -16,8 +16,8 @@ pub mod np8(clk:Clock, d:U8) -> (qc:U8@[1], qe:U8@[2]) {
   reg e:U8 = 0
   qc = c
   qe = e
-  c = d
   e = c
+  c = d
 }
 
 test np8.full_cycle_transfer {

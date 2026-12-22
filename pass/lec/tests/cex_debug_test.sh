@@ -24,7 +24,7 @@ fail=0
 # ref: `s` HOLDS on the !inc path (the correct conditional-reg semantics).
 cat > "$WORK/a/m.prp" <<'EOF'
 mod m(inc:Bool, val:U8) -> (out:U8@[0]) {
-  reg s:U8 = 0
+  reg s:U8:[ordering="old"] = 0
   if inc { wrap s = s + val }
   out = s
 }
@@ -32,7 +32,7 @@ EOF
 # impl (buggy): the un-covered path mis-writes `s = val` instead of holding.
 cat > "$WORK/b/m.prp" <<'EOF'
 mod m(inc:Bool, val:U8) -> (out:U8@[0]) {
-  reg s:U8 = 0
+  reg s:U8:[ordering="old"] = 0
   if inc { wrap s = s + val } else { s = val }
   out = s
 }

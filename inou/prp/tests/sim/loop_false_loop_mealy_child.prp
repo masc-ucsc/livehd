@@ -23,7 +23,7 @@
 //
 // Same values as `--set compile.unroll=true`.
 mod mc_state(rst:Reset, en:Bool, d:U4, x:U4) -> (q:U4@[0], e:U4@[0]) {
-  reg r:U4:[reset_pin=rst] = 8
+  reg r:U4:[reset_pin=rst, ordering="old"] = 8
   if en { r = d }
   q = r
   e = x ^ 3
@@ -52,8 +52,8 @@ pub mod mc_top_reg(rst:Reset, req:U8) -> (s:U8@[]) {
     wrap acc = acc | (a << (j * 4))
   }
   reg sr:U8 = 0
-  sr = acc
   s  = sr
+  sr = acc
 }
 
 test mc_top.state_only_output_is_current {

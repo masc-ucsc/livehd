@@ -31,7 +31,7 @@ mod lat_assume(a:U8, a_valid:Bool, r_retry:Bool) -> (r:U8@[0], r_valid:Bool@[0],
   if a_valid { x = a }
   fluid stage[1] t = x
   t.[retry] = r_retry
-  reg side:U8 = 0
+  reg side:U8:[ordering="old"] = 0
   wrap side = a * 3
   mut o:U8 = 0
   if t.[valid] { wrap o = t + side }
@@ -44,8 +44,8 @@ comb lat_ref(a:U8) -> (r:U8) { wrap r = a * 4 }
 
 // A buggy stage: it ignores r_retry, so a held token is overwritten by the next one.
 mod drop_retry(a:U8, a_valid:Bool, r_retry:Bool) -> (r:U8@[1], r_valid:Bool@[1], a_retry:Bool@[0]) {
-  reg q:U8 = 0
-  reg v:Bool = false
+  reg q:U8:[ordering="old"] = 0
+  reg v:Bool:[ordering="old"] = false
   q       = a
   v       = a_valid
   r       = q

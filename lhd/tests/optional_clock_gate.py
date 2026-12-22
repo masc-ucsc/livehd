@@ -93,9 +93,9 @@ def decisions(label, code):
 
 control = root / "control.prp"
 control.write_text("""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (a:U8@[], b:U8@[], c:U8@[]) {
-  reg first:U8:[clock_pin=clk, reset_pin=rst] = 0
-  reg second:U8:[clock_pin=clk, reset_pin=rst] = 0
-  reg mixed:U8:[clock_pin=clk, reset_pin=rst] = 0
+  reg first:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
+  reg second:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
+  reg mixed:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance {
     first = if valid_in { d } else { 0b? }
     second = if valid_in { d ^ 1 } else { 0b? }

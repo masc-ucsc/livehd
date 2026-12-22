@@ -42,6 +42,21 @@ ph::Floorplan floorplan() {
   return fp;
 }
 }  // namespace
+TEST(HandoffPins, CoincidentTracksOnDifferentMetalsAreIndependent) {
+  auto tech = technology();
+  tech.layers["upper"] = tech.layers.at("M4");
+  auto fp = floorplan();
+  fp.tracks.push_back({"Y", "upper", 10, 10, 100});
+  fp.terminals[0].x = fp.terminals[1].x = 1000;
+  fp.terminals[0].y = fp.terminals[1].y = 110;
+  const auto pins = handoff_pins(tech, fp, {"M4", "M5", "upper"});
+  EXPECT_EQ(pins[3], fp.terminals[3]);
+  EXPECT_EQ(pins[0].y, 110);
+  EXPECT_EQ(pins[0].shapes.at(0).layer, "upper");
+  EXPECT_NE(pins[1].y, 110);
+  EXPECT_EQ(pins[1].x, 950);
+}
+
 TEST(HandoffPins, AlignsPreferredTracksAndAreaWithoutChangingFixedPins) {
   const auto tech = technology();
   const auto fp = floorplan();

@@ -181,7 +181,7 @@ grep -q '"code":"assert-refuted"' "$DIAG" && fail "mode=none must NOT run the fo
 # ---------------------------------------------------------------------------
 cat >"$W/seq_ref.prp" <<'EOF'
 mod chk(d:U4) -> (q:U4@[1]) {
-  reg r:U4 = 0
+  reg r:U4:[ordering="old"] = 0
   assert(r != 5)
   r = d
   q = r

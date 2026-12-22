@@ -1246,6 +1246,7 @@ class Search:
             "synth.lef",
             "synth.wire_rc",
             "synth.rcx_rules",
+            "synth.route.io_layers",
             "synth.route.layers",
             "synth.route.timing_coupling",
             "synth.gr.layer_adjustment",

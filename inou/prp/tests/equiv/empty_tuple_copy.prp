@@ -10,7 +10,7 @@
 type Bp = (v:U4, taken:U4)
 
 pub mod empty_tuple_copy(push:Bool, sel:Bool, x:Bp) -> (f1:Bool@[0], f2:Bool@[0], f3:Bool@[0], s1:U4@[0], s3:U4@[0]) {
-  reg r1:Bp = nil
+  reg r1:Bp:[ordering="old"] = nil
   if push { r1 = x }            // an input tuple fills it
   f1 = r1.[valid]
   s1 = r1.v
@@ -18,13 +18,13 @@ pub mod empty_tuple_copy(push:Bool, sel:Bool, x:Bp) -> (f1:Bool@[0], f2:Bool@[0]
   mut m:(a:U4, b:U4) = nil
   if sel { m = (a=x.v, b=x.taken) }
   reg r2:(a:U4, b:U4) = nil
-  r2 = m                        // valid next = sel (state, homed with its payload: @[0])
   f2 = r2.[valid]
+  r2 = m                        // valid next = sel (state, homed with its payload: @[0])
 
   mut p:Bp = nil
   p.v     = x.taken
   p.taken = x.v                 // every field written: p is valid
-  reg r3:Bp = nil
+  reg r3:Bp:[ordering="old"] = nil
   if push { r3 = p }
   f3 = r3.[valid]
   s3 = r3.v

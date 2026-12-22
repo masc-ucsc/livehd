@@ -66,7 +66,7 @@ grep -qF 'gclk=clk,' "$W/twoclk_ungated.prp" || fail "the ungated two-clock fixt
 # but a withheld period on the gated port would also hold the ungated lanes.
 cat >"$W/fusedg.prp" <<'EOF'
 mod lane1(clk:Clock, a:U8) -> (q:U8@[0]) {
-  reg acc:U8:[clock_pin=clk] = 0
+  reg acc:U8:[clock_pin=clk, ordering="old"] = 0
   wrap acc = acc + a
   q = acc
 }

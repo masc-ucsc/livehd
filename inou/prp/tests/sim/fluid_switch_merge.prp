@@ -41,12 +41,12 @@ fluid core(i:U8) -> (o:U8) {
 }
 
 pub mod fluid_switch_merge(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0], sin:U32@[0], sout:U32@[0]) {
-  reg send:U8  = 0
-  reg nerr:U8  = 0
-  reg ns:U16   = 0
-  reg ng:U16   = 0
-  reg ssum:U32 = 0
-  reg gsum:U32 = 0
+  reg send:U8:[ordering="old"]  = 0
+  reg nerr:U8:[ordering="old"]  = 0
+  reg ns:U16:[ordering="old"]   = 0
+  reg ng:U16:[ordering="old"]   = 0
+  reg ssum:U32:[ordering="old"] = 0
+  reg gsum:U32:[ordering="old"] = 0
   fluid mut req:U8 = nil
   if have { req = send }
   fluid (r=o) = core(i=req)

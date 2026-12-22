@@ -55,8 +55,8 @@ pub mod enum_mod_port(c:Color, d:Dir, h:Hue) -> (g0:Bool@[0], g1:Bool@[0], v0:U8
   const tr = turn(d=d)
   t = tr.o
   reg st:Dir = Dir.S
-  st = tr.o
   q = st
+  st = tr.o
   const ib = is_blue(h=h)
   hb = ib.b
 }

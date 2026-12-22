@@ -13,7 +13,7 @@
 pipe[1] inc(a:U8) -> (b:U8) { wrap b = a + 1 }
 
 mod off::[timecheck=false](go:Bool, a:U8) -> (r:U8@[], hold:U8@[]) {
-  reg h:U8 = 0
+  reg h:U8:[ordering="old"] = 0
   mut x:U8 = nil
   if go {
     stage[1] t = inc(a)
@@ -37,8 +37,8 @@ mod on(go:Bool, a:U8) -> (r:U8@[]) {
 // already carry the NEXT cycle's `go`: the product of the previous call must
 // not depend on it.
 pub mod stage_merge_timecheck_off(go:Bool, a:U8) -> (q_off:U8@[], q_on:U8@[], hold:U8@[]) {
-  reg s_off:U8 = 0
-  reg s_on:U8  = 0
+  reg s_off:U8:[ordering="old"] = 0
+  reg s_on:U8:[ordering="old"]  = 0
   const o = off(go, a)
   s_off = o.r
   s_on  = on(go, a)

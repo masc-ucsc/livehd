@@ -177,8 +177,8 @@ PY
 
 cat > domain.prp <<'PRP'
 pub mod dual(rclk:Clock, wclk:Clock, d:U8) -> (r:U8@[1], w:U8@[1]) {
-  reg a:U8:[clock_pin=rclk] = 0
-  reg b:U8:[clock_pin=wclk] = 0
+  reg a:U8:[clock_pin=rclk, ordering="old"] = 0
+  reg b:U8:[clock_pin=wclk, ordering="old"] = 0
   a = d
   wrap b = d + 1
   r = a

@@ -2,7 +2,7 @@
 // output handshake. It counts every cycle and ignores `r.[retry]`, so its
 // retried token changes before the consumer takes it (lhd_fluid_stable_test).
 fluid counter::[fluidcheck=false](go:U8) -> (r:U8) {
-  reg n:U8 = 0
+  reg n:U8:[ordering="old"] = 0
   wrap n = n + 1
   r         = n
   r.[valid] = true

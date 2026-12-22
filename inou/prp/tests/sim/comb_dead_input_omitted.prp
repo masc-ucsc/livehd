@@ -28,8 +28,8 @@ comb mix(v:U3, rst:U1) -> (o:U8) {
 pub mod comb_dead_input_omitted(rst:Reset, v:U3, en:Bool) -> (q:U8@[1], p:U8@[0], m:U8@[0]) {
   reg r:U8 = 0
   const e = enc(v=v, en=en)   // clk, rst and dbg omitted
-  r = e
   q = r
+  r = e
   p = e
   m = mix(v=v, rst=U1(rst))   // the Reset as data into the comb's U1 input
 }

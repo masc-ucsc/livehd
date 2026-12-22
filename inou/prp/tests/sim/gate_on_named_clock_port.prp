@@ -28,24 +28,24 @@
 // CONTROL -- a port not spelled `clk`, used DIRECTLY as a clock.
 mod direct(gclk:Clock, d:U8) -> (o:U8@[]) {
   reg f:U8:[clock_pin=gclk] = 0
-  f = d
   o = f
+  f = d
 }
 
 // CONTROL -- gating a port spelled `clk`.
 mod regate_clk(clk:Clock, e:Bool, d:U8) -> (o:U8@[]) {
   const g = Clock(clock_pin=clk, enable=e)
   reg f:U8:[clock_pin=g] = 0
-  f = d
   o = f
+  f = d
 }
 
 // The byte-identical body, port spelled `gclk`: it must gate the same way.
 mod regate(gclk:Clock, e:Bool, d:U8) -> (o:U8@[]) {
   const g = Clock(clock_pin=gclk, enable=e)
   reg f:U8:[clock_pin=g] = 0
-  f = d
   o = f
+  f = d
 }
 
 pub mod nametop(clk:Clock, e:Bool, d:U8) -> (qdirect:U8@[], qnamed:U8@[],
@@ -61,8 +61,8 @@ pub mod nametop(clk:Clock, e:Bool, d:U8) -> (qdirect:U8@[], qnamed:U8@[],
   // CONTROL: a flop on the ungated reference clock, so a failure is never a
   // dead testbench.
   reg cr:U8:[clock_pin=clk] = 0
-  cr  = d
   ctl = cr
+  cr  = d
 }
 
 test nametop.a_gate_folds_regardless_of_the_clock_ports_name {

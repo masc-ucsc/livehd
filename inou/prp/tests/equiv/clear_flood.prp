@@ -11,7 +11,7 @@
 // caller's clear for that subtree (sim/clear_generic_call covers a generic,
 // specialized callee).
 mod leaf(en:Bool) -> (q:U4@[0]) {
-  reg c:U4 = 1
+  reg c:U4:[ordering="old"] = 1
   if en { wrap c += 1 }
   q = c
 }
@@ -22,7 +22,7 @@ mod incr(a:U4) -> (q:U5@[0]) {
   q = a + 1
 }
 mod own(en:Bool) -> (q:U6@[0]) {
-  reg c:U6 = 2
+  reg c:U6:[ordering="old"] = 2
   if en { wrap c += 1 }
   q = c
 }

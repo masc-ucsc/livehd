@@ -2,10 +2,16 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
+#include <iosfwd>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace lhd {
+// Stream to a same-directory temporary file. Publish only after emit, flush and close succeed.
+[[nodiscard]] std::error_code stream_export_file(const std::filesystem::path& destination, const std::function<void(std::ostream&)>& emit);
+
 // Publish a complete exported file without opening the old destination for
 // writing. Retain its permissions when replacing it; a new export inherits
 // the source permissions. Existing hardlink/symlink referents are not written.

@@ -2,7 +2,7 @@
 const hard = import("lg:REG_MACRO")
 
 mod tile::[timecheck=false](a:U32, b:U32, salt:U32) -> (q:U32@[0]) {
-  reg state:U32 = nil
+  reg state:U32:[ordering="old"] = nil
   mut x:U32 = a ^ salt
   const r0:U32 = ((x << 5) | (x >> 27))#[0..<32]
   x = r0 ^ (x & b) ^ salt

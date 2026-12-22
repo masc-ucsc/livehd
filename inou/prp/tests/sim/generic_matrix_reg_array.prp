@@ -33,7 +33,7 @@ comb upper_triangle(size) -> (mask) {
 
 mod lru_packed<N=2>(update:Bool, grant:Unsigned(bits=N)) -> (state:Unsigned(bits=N*N)@[0]) {
   comptime const STORED = upper_triangle(size=N)
-  reg wins:Unsigned(bits=N*N) = STORED
+  reg wins:Unsigned(bits=N*N):[ordering="old"] = STORED
   mut next_wins = wins
   if update {
     for i in 0..<N {

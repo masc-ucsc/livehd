@@ -9,6 +9,6 @@
 // type words; they are still the implicit clock and reset (they bind by type).
 pub mod verilog_port_named_clock(`Clock`:Clock, `Reset`:Reset, d:U8) -> (q:U8@[1]) {
   reg r:U8 = 9
-  r = d
   q = r
+  r = d
 }

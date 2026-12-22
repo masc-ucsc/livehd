@@ -19,7 +19,7 @@
 //
 // Reset keeps priority over the enable (the golden's `if (rst) … else if`).
 pub mod gate(clk:Clock, rst:Reset, g:U1, s:U1, d:U8) -> (q:U8@[0]) {
-  reg r:U8:[clock_pin=clk, reset_pin=rst, enable=(g!=0)] = 0
+  reg r:U8:[clock_pin=clk, reset_pin=rst, enable=(g!=0), ordering="old"] = 0
   if s != 0 {
     r = d
   }

@@ -73,7 +73,7 @@ EOF
 
 cat > "$W/neg.prp" <<'EOF'
 pub mod neg8(d:U8) -> (q:U8@[1]) {
-  reg a:U8 = 0
+  reg a:U8:[ordering="old"] = 0
   reg b:U8:[posclk=false] = 0
   q = b
   b = a
@@ -232,7 +232,7 @@ echo "ok: a data-gated latch feeding a flop is still accepted (rule 4 is keyed o
 # regression, not fail-closed.
 cat > "$W/twoclk.prp" <<'EOF'
 pub mod twoclk(clk:Clock, clkb:Clock, d:U8) -> (qa:U8@[1], qb:U8@[2]) {
-  reg ra:U8:[clock_pin=clk] = 0
+  reg ra:U8:[clock_pin=clk, ordering="old"] = 0
   reg rb:U8:[clock_pin=clkb] = 0
   qa = ra
   qb = rb
@@ -253,7 +253,7 @@ echo "ok: a second clock domain with no known ratio is skipped, not slotted and 
 # encoder would refuse the Latch cell), so there it must fail closed loudly.
 cat > "$W/twoclk_lat.prp" <<'EOF'
 pub mod tcl(clk:Clock, clkb:Clock, en:Bool, d:U8) -> (qa:U8@[1], ql:U8@[0]) {
-  reg ra:U8:[clock_pin=clk] = 0
+  reg ra:U8:[clock_pin=clk, ordering="old"] = 0
   reg rb:U8:[clock_pin=clkb] = 0
   reg l:U8:[latch=true, reset_pin=false] = 0b?
   qa = rb
@@ -289,7 +289,7 @@ echo "ok: a second clock domain that also holds a latch fails closed with a name
 cat > "$W/asm.prp" <<'EOF'
 pub mod asm_tb(sel:Bool) -> (ok:Bool@[0]) {
   reg cyc:U3 = 0
-  reg a:U8 = 0
+  reg a:U8:[ordering="old"] = 0
   reg b:U8:[posclk=false] = 0     // negedge stage: this is what forces P=2
   const c  = cyc
   const aq = a

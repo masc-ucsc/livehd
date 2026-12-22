@@ -15,18 +15,18 @@
 // and `c` here).
 mod dl(d:U4) -> (q:U4@[1]) {
   reg r:U4 = 0
-  r = d
   q = r
+  r = d
 }
 
 pub mod top(req:U4) -> (g:U4@[0], o:U4@[0]) {
-  reg a:U4 = 0
-  reg b:U4 = 0
+  reg a:U4:[ordering="old"] = 0
+  reg b:U4:[ordering="old"] = 0
   reg c:U4 = 0
   a = req
   b = a
-  c = b
   o = c
+  c = b
   wire gr:U4 = nil
   const m = dl(d=gr)   // locate_error_here
   wrap gr = m + 1

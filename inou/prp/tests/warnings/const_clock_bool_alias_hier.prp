@@ -13,8 +13,8 @@
 // `r` through an alias.
 mod cca_leaf(ck:Clock, d:U4) -> (q:U4@[1]) {
   reg r:U4:[clock_pin=ck] = 0
-  r = d
   q = r
+  r = d
 }
 mod cca_mid(ck:Clock, en:Bool, d:U4) -> (q:U4@[1]) {
   const g  = Clock(clock_pin=ck, enable=en)

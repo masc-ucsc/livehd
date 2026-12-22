@@ -24,6 +24,7 @@
 #include "hlop/dlop.hpp"
 #include "io_port_rules.hpp"
 #include "lnast_ntype.hpp"
+#include "program_order.hpp"
 #include "range_bits.hpp"
 #include "ssa_demote.hpp"
 #include "str_tools.hpp"
@@ -311,6 +312,8 @@ void uPass_ssa::copy_with_rename(const std::shared_ptr<Lnast>& src, const Lnast_
 void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::shared_ptr<Lnast>>* all_units_, bool allow_stream_ssa) {
   lnast->set_stream_ssa(false);
   lnast->set_stream_ssa_names({});
+  // From here on a register name is the flop output, position independent.
+  upass::lower_program_order(lnast, all_units_);
   auto root = lnast->get_root();
 
   // ── Demote stale SSA versions from a prior run ──────────────────────────

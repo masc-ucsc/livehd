@@ -11,16 +11,16 @@ pipe[3] heavy(a:U32, b:U32) -> (c:U32) {
 }
 
 mod sq_acc(x:U16) -> (total:U32@[0]) {
-  reg t:U32 = 0
+  reg t:U32:[ordering="old"] = 0
   wrap t = t + x * x + (x ^ 0x33)
   total = t
 }
 
 mod token_lanes(sel:U8, a:U32, b:U32) -> (o:U32@[3], q:U32@[0]) {
-  reg acc0:U32 = 0
-  reg acc1:U32 = 0
-  reg acc2:U32 = 0
-  reg acc3:U32 = 0
+  reg acc0:U32:[ordering="old"] = 0
+  reg acc1:U32:[ordering="old"] = 0
+  reg acc2:U32:[ordering="old"] = 0
+  reg acc3:U32:[ordering="old"] = 0
   const s0 = sel#[0..<2] == 0
   const s1 = sel#[2..<5] == 5
   const s2 = sel == 0xa5

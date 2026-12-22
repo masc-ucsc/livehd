@@ -13,8 +13,8 @@ pub mod reg_untyped_read_early(a:U8) -> (o@[], p:U9@[]) {
   const c = r1
   p = c + 1
   r1 = a
-  r2 = c
   o = r2
+  r2 = c
 }
 
 test reg_untyped_read_early.widths {

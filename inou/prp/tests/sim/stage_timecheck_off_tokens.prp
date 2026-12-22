@@ -13,8 +13,8 @@ pipe[1] inc(a:U8) -> (b:U8) { wrap b = a + 1 }
 mod acc2::[timecheck=false](c:Bool, a:U8) -> (s:U8@[], r:U8@[]) {
   stage[1] d = a                     // not reset: holds `?` until the first call
   reg last:U8 = 0
-  last = d
   s = last
+  last = d
   mut x:U8 = nil
   if c {
     stage[1] t = inc(a)
@@ -28,8 +28,8 @@ pub mod stage_timecheck_off_tokens(go:Bool, a:U8) -> (o:U8@[]) {
   mut v:U8 = 0
   if go { v = acc2(c=false, a=a).s }
   reg so:U8 = 0
-  so = v
   o  = so
+  so = v
 }
 
 test stage_timecheck_off_tokens.current_call {

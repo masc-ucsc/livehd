@@ -34,7 +34,7 @@ pub mod gated_pair_ring(clk_i:Clock, reset_i:U1, run:U1) -> (hi:U1@[], sampled:U
   const pair = phase_pair(clk_i=gclk, reset_i=reset_i, lo_en_i=1, hi_en_i=1, d_i=U1(hi_w == 0) & run)
   hi_w = pair.q_hi_o
   // A reference-clock flop wires the testbench clock and observes the pair.
-  reg observer:U1:[clock_pin=clk_i] = 0
+  reg observer:U1:[clock_pin=clk_i, ordering="old"] = 0
   observer = hi_w
   hi = hi_w
   sampled = observer

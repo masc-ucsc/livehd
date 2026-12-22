@@ -13,8 +13,8 @@
 // Registers only store same-cycle combinational values (no narrowing) because
 // the runtime wrap/sat path has no tolg lowering yet.
 mod abc_seq(a:U4, b:U4, c:U4, d:U4) -> (x:U4@[1], y:U4@[1]) {
-  reg p:U4 = 0
-  reg q:U4 = 0
+  reg p:U4:[ordering="old"] = 0
+  reg q:U4:[ordering="old"] = 0
   p = (a & b) | (c ^ a)
   q = (c & d) ^ (a | b)
   x = p

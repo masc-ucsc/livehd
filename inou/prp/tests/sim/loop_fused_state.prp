@@ -3,7 +3,7 @@
 :type: simulation
 */
 mod fused_state_lane(a:U8) -> (q:U16@[0]) {
-  reg acc:U16 = 0
+  reg acc:U16:[ordering="old"] = 0
   wrap acc = acc + a
   q = acc
 }

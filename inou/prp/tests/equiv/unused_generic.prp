@@ -7,7 +7,7 @@
 */
 
 pub mod leaf<N=1>(clk:Clock, a:U8) -> (y:U8@[]) {
-  reg value:U8 = nil
+  reg value:U8:[ordering="old"] = nil
   wrap value = a + N
   y = value
 }

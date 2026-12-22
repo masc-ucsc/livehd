@@ -9,7 +9,7 @@
 // The loop is the only Sub: the indexed partial write's window has a constant
 // width (`..+4`), so it needs no runtime check that its range is ascending.
 mod loop_register_partial(reset:Reset, clock:Clock, x:U4) -> (y:U16@[0]) {
-  reg word:U16 = 0x1234
+  reg word:U16:[ordering="old"] = 0x1234
   word#[0..+8] = 0xEE
   for i in 0..<2 {
     word#[(8+i*4)..+4] = (word#[0..+4] + x + i) & 15

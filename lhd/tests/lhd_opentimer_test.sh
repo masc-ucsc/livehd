@@ -260,7 +260,7 @@ fi
 MARK="$W/marker.prp"
 cat > "$MARK" <<'EOF'
 mod marker_sta(a:U8, b:U8, sel:U3) -> (o:U8@[1]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   r = (a & b) ^ (a#[0..=sel] + 1)
   o = r
 }

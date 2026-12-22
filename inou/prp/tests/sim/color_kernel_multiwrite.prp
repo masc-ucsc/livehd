@@ -16,10 +16,10 @@ mod pair(x:U8) -> (lo:U8@[0], hi:U8@[0]) {
 pub mod kernel_multiwrite(d:U8, e:U8) -> (a_lo:U8@[1], a_hi:U8@[1], b_lo:U8@[1], b_hi:U8@[1], a_zero:U1@[1]) {
   const a = pair(d)
   const b = pair(e)
-  reg ar0:U8 = 0
-  reg ar1:U8 = 0
-  reg br0:U8 = 0
-  reg br1:U8 = 0
+  reg ar0:U8:[ordering="old"] = 0
+  reg ar1:U8:[ordering="old"] = 0
+  reg br0:U8:[ordering="old"] = 0
+  reg br1:U8:[ordering="old"] = 0
   ar0 = a.lo
   ar1 = a.hi
   br0 = b.lo

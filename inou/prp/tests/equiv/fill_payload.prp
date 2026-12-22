@@ -5,8 +5,8 @@
 // Only advance permits a write. When the new entry is invalid the
 // payload is unconstrained. A later stall must retain the last valid word.
 pub mod top(advance:Bool, clk:Clock, d:U32, rst:Reset, valid_in:Bool) -> (q:U32@[], valid:Bool@[]) {
-  reg full:Bool:[clock_pin=clk, reset_pin=rst] = false
-  reg payload:U32:[clock_pin=clk, reset_pin=rst] = 0
+  reg full:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
+  reg payload:U32:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance {
     full = valid_in
     payload = if valid_in { d } else { 0b? }

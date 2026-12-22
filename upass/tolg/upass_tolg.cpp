@@ -15,6 +15,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <queue>
 #include <set>
 #include <string>
 #include <string_view>
@@ -4522,6 +4523,17 @@ private:
         nm = nm.substr(1, nm.size() - 2);
       }
       info.name_override = std::string(nm);
+    } else if (key == "ordering") {
+      // Consumed before SSA (upass/ssa/program_order.cpp): under "program" the
+      // reads a write precedes no longer name the register.
+      auto order = val;
+      while (order.size() >= 2 && (order.front() == '"' || order.front() == '\'') && order.back() == order.front()) {
+        order = order.substr(1, order.size() - 2);  // an attribute string keeps its quotes
+      }
+      if (order != "program" && order != "old") {
+        error_at(tgt, {"reg-ordering", "type"}, "reg '{}' has ordering=\"{}\" — a register takes \"program\" (default) or \"old\"", lnast_->get_name(tgt),
+                 order);
+      }
     } else if (key == "__hier") {
       // Runner-stamped instance-path prefix for a reg inside an inlined comb
       // (`pipeB_ex_mem`); finalize_regs prepends it (dotted) to the local name.
@@ -20000,6 +20012,15 @@ public:
       nodes.push_back(n);
     }
     const size_t nn = nodes.size();
+    for (const auto& n : nodes) {
+      if (is_type_flop(n) && plain_regs_.contains(n.get_debug_nid())) {
+        if (const auto din = livehd::graph_util::get_driver_of_sink_name(n, "din"); !din.is_invalid()) {
+          reg_din_.emplace(n.get_debug_nid(), din);
+          absl::flat_hash_map<uint64_t, bool> seen;
+          collect_hold_muxes(din, n, seen);
+        }
+      }
+    }
     // Ruling 83: a partial write (`r#[0..<4] = x`) keeps the bits it does not
     // write, so its Set_mask reads the reg's own q as its base -- the untouched
     // bits, not a hold path. That edge neither makes the reg state (a reg
@@ -20481,7 +20502,7 @@ public:
             }
             const TR home = tr_.contains(fnid) ? tr_.at(fnid) : TR{0, 0, true};
             const int64_t required_home = rec.min;
-            if (!home.any && home.min != required_home) {
+            if (!home.any && home.min != required_home && newest_input(rec.pin.get_driver_pin()) != required_home) {
               error_at_node(pending_anchor(rec), {"reg-output-cycle", "time"},
                             "state register '{}' of '{}' homes at stage {} but "
                             "its declared landing cycle {} "
@@ -20510,12 +20531,192 @@ public:
         rec.pin.attr(livehd::attrs::pending_time).del();  // removed once checked
         continue;
       }
+      const auto value = rec.is_sink ? rec.pin.get_driver_pin() : rec.pin;
+      if (ln_->get_lambda_kind() == "mod" && rec.min == rec.max && reads_state(value) && newest_input(value) == rec.min) {
+        // State read before its write: a register output is one cycle after
+        // the newest input the register holds, whatever gates that write.
+        rec.pin.attr(livehd::attrs::pending_time).del();
+        continue;
+      }
+      if (const auto reg = written_value_of(value); !reg.empty() && rec.min == cur.min + 1 && rec.min == rec.max) {
+        error_at_node(anchor_node,
+                      "upass.tolg: '{}' in '{}' lands at cycle(s) ({},{}) but "
+                      "({},{}) is {}: it reads `{}` after its write, so it includes this cycle's inputs. Read `{}` before "
+                      "the write for the registered value",
+                      rec.name, ln_->get_top_module_name(), cur.min, cur.max, rec.min, rec.max,
+                      rec.is_sink ? "declared at the interface" : "asserted by `@[N]`", reg, reg);
+      }
       error_at_node(anchor_node,
                     "upass.tolg: '{}' in '{}' lands at cycle(s) ({},{}) but "
                     "({},{}) is {}",
                     rec.name, ln_->get_top_module_name(), cur.min, cur.max, rec.min, rec.max, rec.is_sink ? "declared at the interface" : "asserted by `@[N]`");
     }
     timed_ = true;
+  }
+
+  // The drivers a value depends on, with the cycles each crossing adds. A
+  // clock and a reset carry no data; without `control`, neither does the
+  // condition that decides whether a register loads or holds.
+  template <typename Fn>
+  void data_drivers(const hhds::Pin_class& dpin, const Fn& fn, bool control = true) const {
+    using livehd::graph_util::get_driver_of_sink_name;
+    using livehd::graph_util::type_op_of;
+    const auto n = dpin.get_master_node();
+    if (livehd::graph_util::is_type_flop(n)) {
+      const auto it = flop_depth_.find(n.get_debug_nid());
+      const int64_t depth = it == flop_depth_.end() ? 1 : it->second.first;
+      fn(get_driver_of_sink_name(n, "din"), depth);
+      if (control) {
+        fn(get_driver_of_sink_name(n, "enable"), depth);
+      }
+      return;
+    }
+    int64_t cost = 0;
+    if (livehd::graph_util::is_type_sub(n)) {
+      const auto it = sub_time_.find({n.get_debug_nid(), static_cast<uint64_t>(dpin.get_port_id())});
+      cost = it == sub_time_.end() ? 0 : it->second.first;
+    }
+    absl::flat_hash_set<uint64_t> skip;
+    if (type_op_of(n) == Ntype_op::Clock_cell) {
+      skip.insert(static_cast<uint64_t>(Ntype::get_sink_pid(Ntype_op::Clock_cell, "clk_ref")));
+    } else if (const auto gio = livehd::graph_util::is_type_sub(n) ? n.get_subnode_io() : nullptr; gio) {
+      for (const auto& d : gio->get_input_pin_decls()) {
+        if (upass::io_port::verilog_clock_name(d.name) || upass::io_port::verilog_reset_name(d.name)) {
+          skip.insert(static_cast<uint64_t>(d.port_id));
+        }
+      }
+    }
+    const bool hold = !control && hold_muxes_.contains(n.get_debug_nid());
+    for (auto sink : n.inp_sorted_pins()) {  // read-only walk
+      if (hold && is_mux_select(n, sink)) {
+        continue;
+      }
+      if (skip.contains(static_cast<uint64_t>(sink.get_port_id()))) {
+        continue;
+      }
+      if (type_op_of(n) == Ntype_op::Memory
+          && Ntype::get_sink_name(Ntype_op::Memory, static_cast<int>(sink.get_port_id()) % static_cast<int>(Ntype::Memory_port_stride)) == "clock_pin") {
+        continue;
+      }
+      for (const auto& d : sink.get_driver_pins()) {
+        fn(d, cost);
+      }
+    }
+  }
+
+  // A Mux selects with its first input; a Hotmux takes (control, value) pairs
+  // and an optional trailing default.
+  static bool is_mux_select(const hhds::Node_class& n, const hhds::Pin_class& sink) {
+    const auto port = sink.get_port_id();
+    if (livehd::graph_util::type_op_of(n) == Ntype_op::Mux) {
+      return port == 0;
+    }
+    size_t last = 0;
+    for (auto p : n.inp_sorted_pins()) {  // read-only walk
+      last = std::max(last, static_cast<size_t>(p.get_port_id()));
+    }
+    return port % 2 == 0 && port != last;
+  }
+
+  // The muxes that keep a register's own value: `if en { r = d }` is
+  // din = mux(en, r, d), nested for an `if` inside an `if`.
+  bool collect_hold_muxes(const hhds::Pin_class& pin, const hhds::Node_class& reg, absl::flat_hash_map<uint64_t, bool>& seen) {
+    if (pin.is_invalid() || pin.is_const() || livehd::graph_util::is_graph_input_pin(pin)) {
+      return false;
+    }
+    const auto n = pin.get_master_node();
+    if (n == reg) {
+      return true;
+    }
+    const auto op = livehd::graph_util::type_op_of(n);
+    if (op != Ntype_op::Mux && op != Ntype_op::Hotmux) {
+      return false;
+    }
+    if (const auto it = seen.find(n.get_debug_nid()); it != seen.end()) {
+      return it->second;
+    }
+    bool hold = false;
+    for (auto sink : n.inp_sorted_pins()) {  // read-only walk
+      if (!is_mux_select(n, sink)) {
+        for (const auto& d : sink.get_driver_pins()) {
+          hold |= collect_hold_muxes(d, reg, seen);
+        }
+      }
+    }
+    if (hold) {
+      hold_muxes_.insert(n.get_debug_nid());
+    }
+    seen.emplace(n.get_debug_nid(), hold);
+    return hold;
+  }
+
+  // How many cycles old the newest input included in a value is: the fewest
+  // register crossings from an input. An enable delays no data, so it counts
+  // only for a value no data input reaches (a counter). -1: no input at all.
+  [[nodiscard]] int64_t newest_input(const hhds::Pin_class& value) const {
+    const auto data = newest_input(value, false);
+    return data >= 0 ? data : newest_input(value, true);
+  }
+  [[nodiscard]] int64_t newest_input(const hhds::Pin_class& value, bool control) const {
+    using Item = std::pair<int64_t, hhds::Pin_class>;
+    const auto later = [](const Item& a, const Item& b) { return a.first > b.first; };
+    std::priority_queue<Item, std::vector<Item>, decltype(later)> work(later);
+    absl::flat_hash_set<std::pair<uint64_t, uint64_t>> seen;
+    work.emplace(0, value);
+    while (!work.empty()) {
+      const auto [cycles, pin] = work.top();
+      work.pop();
+      if (pin.is_invalid() || pin.is_const()) {
+        continue;
+      }
+      if (livehd::graph_util::is_graph_input_pin(pin)) {
+        return cycles;
+      }
+      const auto n = pin.get_master_node();
+      if (n.is_invalid() || livehd::graph_util::is_type_const(n) || !seen.insert({n.get_debug_nid(), static_cast<uint64_t>(pin.get_port_id())}).second) {
+        continue;
+      }
+      data_drivers(pin, [&](const hhds::Pin_class& d, int64_t cost) { work.emplace(cycles + cost, d); }, control);
+    }
+    return -1;
+  }
+
+  // Whether a state register's output reaches a value with no crossing between.
+  [[nodiscard]] bool reads_state(const hhds::Pin_class& value) const {
+    std::vector<hhds::Pin_class> work{value};
+    absl::flat_hash_set<uint64_t> seen;
+    while (!work.empty()) {
+      const auto pin = work.back();
+      work.pop_back();
+      if (pin.is_invalid() || pin.is_const() || livehd::graph_util::is_graph_input_pin(pin)) {
+        continue;
+      }
+      const auto n = pin.get_master_node();
+      const auto nid = n.get_debug_nid();
+      if (livehd::graph_util::is_type_flop(n)) {
+        if (state_.contains(nid) && plain_regs_.contains(nid)) {
+          return true;
+        }
+        continue;
+      }
+      if (livehd::graph_util::is_type_const(n) || !seen.insert(nid).second) {
+        continue;
+      }
+      data_drivers(pin, [&](const hhds::Pin_class& d, int64_t) { work.push_back(d); });
+    }
+    return false;
+  }
+
+  // The register whose next value this is, or "".
+  [[nodiscard]] std::string written_value_of(const hhds::Pin_class& value) const {
+    std::string name;
+    for (const auto& [nm, nid] : reg_flop_by_name_) {
+      const auto it = reg_din_.find(nid);
+      if (it != reg_din_.end() && it->second == value && (name.empty() || nm < name)) {
+        name = nm;
+      }
+    }
+    return name;
   }
 
   // The instance outputs a `stage[N]` declaration claims. Set
@@ -21592,6 +21793,8 @@ private:
   absl::flat_hash_set<uint64_t> inserted_;
   absl::flat_hash_set<uint64_t> wire_cuts_;  // cut Verilog comb-cycle wire in-edges
   absl::flat_hash_map<std::string, uint64_t> reg_flop_by_name_;
+  absl::flat_hash_map<uint64_t, hhds::Pin_class> reg_din_;  // a plain reg's next value
+  absl::flat_hash_set<uint64_t> hold_muxes_;                // muxes that hold a plain reg
   absl::flat_hash_set<uint64_t> decl_cycle_regs_;  // regs with an explicit @[N]/interface cycle
                                                    // (feedforward)
   absl::flat_hash_set<uint64_t> state_;

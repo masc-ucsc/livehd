@@ -6267,7 +6267,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
             const std::string actual_name(a.node.get_name());
             std::string shown = actual_name;
             if (!lm->in_inline_frame()) {
-              shown = shown.substr(0, shown.find("___ssa_"));
+              shown = upass::Lnast_manager::user_name(std::string_view(shown).substr(0, shown.find("___ssa_")));
             }
             report_shape(a.key, actual_name, shown);
             bool full = false;
@@ -19588,6 +19588,21 @@ void uPass_runner::detuple_emit_store(std::string_view name, const std::vector<L
   detuple_synthetic_ = false;
 }
 
+// An inferred tuple keeps references to its fields. Capture mutable leaves
+// at the copy site so later writes (including a register's next value)
+// cannot change an earlier read. Emit only after collecting all the fields,
+// since each store re-enters the runner.
+void uPass_runner::detuple_snapshot_fields(std::string_view mode, std::vector<std::pair<std::string, Lnast_node>>& fields) {
+  if (mode != "mut" && !mode.starts_with("mut ")) {
+    return;
+  }
+  for (auto& [key, value] : fields) {
+    const auto tmp = std::format("%tuplefield{}", ++inline_seq_);
+    detuple_emit_store(tmp, {value});
+    value = Lnast_node::create_ref(tmp);
+  }
+}
+
 bool uPass_runner::detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type, const Lnast_node& value) {
   if (!value.is_const() || value.get_name() == "nil" || value.get_name() == "0b?" || value.get_name() == "0sb?" || value.get_name() == "0ub?") {
     return true;
@@ -20651,6 +20666,7 @@ bool uPass_runner::try_detuple_store_impl() {
         for (const auto& field : source->second.fields) {
           fields.emplace_back(field.name, Lnast_node::create_ref(rhs + "." + field.name));
         }
+        detuple_snapshot_fields(source->second.mode, fields);
       } else if (symbol_table_.in_uncertain_scope()) {
         // A record port is already split into ABI leaves. Either arm of a
         // whole-record mux needs those leaves, including the first arm.
@@ -21118,6 +21134,7 @@ bool uPass_runner::try_detuple_tuple_get() {
         }
       }
       if (!fields.empty()) {
+        detuple_snapshot_fields(split.mode, fields);
         emit_inline_tuple(dst_name, fields);
         return true;
       }

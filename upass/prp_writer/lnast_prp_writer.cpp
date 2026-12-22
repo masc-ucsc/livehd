@@ -1244,6 +1244,7 @@ void Lnast_prp_writer::write_module() {
 
   auto stmts_nid = lnast->get_sibling_next(io_nid);
   collect_folded_attrs(stmts_nid);  // gather reg/mem attrs to fold into declares
+  mark_flop_reads(stmts_nid);
   for (const auto& [reg, tok] : implicit_pin_inject_) {
     auto& slot = folded_attrs_[reg];
     slot = slot.empty() ? tok : slot + ", " + tok;
@@ -4202,6 +4203,102 @@ void Lnast_prp_writer::collect_folded_attrs(Lnast_nid stmts_nid) {
       folded_attrs_[var] = tok;
     } else {
       it->second += ", " + tok;
+    }
+  }
+}
+
+// In the tree a register name is the flop output wherever it is read. In the
+// source a read after a write returns the written value, so a register with
+// such a read is declared `ordering="old"`. A temporary prints where it is
+// used, so a read into one counts at its last use; inside a loop every read
+// follows a write of the iteration before.
+void Lnast_prp_writer::mark_flop_reads(Lnast_nid stmts) {
+  if (stmts.is_invalid()) {
+    return;
+  }
+  struct Site {
+    std::string_view dst;  // a temporary the statement defines, or ""
+    int pos;
+  };
+  absl::flat_hash_map<std::string_view, int> first_write;          // register -> position, regs only
+  absl::flat_hash_map<std::string_view, std::vector<Site>> reads;  // name -> statements reading it
+  std::vector<std::string_view> regs;
+  int pos = 0;
+  std::function<void(Lnast_nid, const Site&, bool)> operand = [&](Lnast_nid n, const Site& at, bool label) {
+    if (Lnast_ntype::is_ref(lnast->get_type(n)) && !label) {
+      reads[lnast->get_name(n)].push_back(at);
+    }
+    const bool field = Lnast_ntype::is_store(lnast->get_type(n));  // tuple field or named argument: label, value
+    bool first = true;
+    for (auto c = lnast->get_child(n); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+      operand(c, at, field && first);
+      first = false;
+    }
+  };
+  std::function<void(Lnast_nid, int)> walk = [&](Lnast_nid blk, int loop_end) {
+    for (auto s = lnast->get_child(blk); !s.is_invalid(); s = lnast->get_sibling_next(s)) {
+      const auto t = lnast->get_type(s);
+      ++pos;
+      if (Lnast_ntype::is_func_def(t) || Lnast_ntype::is_type_spec(t) || Lnast_ntype::is_attr_set(t)) {
+        continue;  // a pin attribute is a connection
+      }
+      const auto c0 = lnast->get_child(s);
+      if (Lnast_ntype::is_declare(t)) {
+        const auto ty = c0.is_invalid() ? c0 : lnast->get_sibling_next(c0);
+        const auto mode = ty.is_invalid() ? ty : lnast->get_sibling_next(ty);
+        if (!mode.is_invalid() && lnast->get_name(mode) == "reg" && !Lnast_ntype::is_comp_type_array(lnast->get_type(ty))
+            && !Lnast::is_tmp(lnast->get_name(c0))) {
+          bool stage = false;
+          for (auto c = lnast->get_sibling_next(mode); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+            stage = stage || Lnast_ntype::is_stages(lnast->get_type(c));
+          }
+          if (!stage) {
+            regs.push_back(lnast->get_name(c0));
+          }
+        }
+        continue;
+      }
+      const bool loop = Lnast_ntype::is_for(t) || Lnast_ntype::is_while(t) || Lnast_ntype::is_tick(t) || Lnast_ntype::is_rolled_for(t);
+      const int end = loop && loop_end == 0 ? std::numeric_limits<int>::max() : loop_end;
+      const bool dst = !c0.is_invalid() && defines_child0(t) && Lnast_ntype::is_ref(lnast->get_type(c0));
+      const auto name = dst ? lnast->get_name(c0) : std::string_view{};
+      const Site at{Lnast::is_tmp(name) ? name : std::string_view{}, end == 0 ? pos : end};
+      for (auto c = c0; !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+        if (Lnast_ntype::is_stmts(lnast->get_type(c))) {
+          walk(c, end);
+        } else if (!(dst && c == c0)) {
+          operand(c, at, false);
+        }
+      }
+      if (dst && !Lnast::is_tmp(name)) {
+        first_write.try_emplace(name, pos);
+      }
+    }
+  };
+  walk(stmts, 0);
+  absl::flat_hash_map<std::string_view, int> last_use;  // temporary -> where its value may print, memoized
+  std::function<int(std::string_view)> use = [&](std::string_view name) {
+    const auto [it, fresh] = last_use.try_emplace(name, 0);
+    if (!fresh) {
+      return it->second;
+    }
+    int last = 0;
+    if (const auto r = reads.find(name); r != reads.end()) {
+      for (const auto& site : r->second) {
+        last = std::max({last, site.pos, site.dst.empty() ? 0 : use(site.dst)});
+      }
+    }
+    last_use[name] = last;
+    return last;
+  };
+  for (const auto reg : regs) {
+    const auto w = first_write.find(reg);
+    if (w == first_write.end() || use(reg) <= w->second) {
+      continue;
+    }
+    auto& slot = folded_attrs_[std::string(strip_prefix(reg))];
+    if (slot.find("ordering=") == std::string::npos) {
+      absl::StrAppend(&slot, slot.empty() ? "" : ", ", "ordering=\"old\"");
     }
   }
 }

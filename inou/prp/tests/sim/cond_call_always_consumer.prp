@@ -20,8 +20,8 @@
 // exact final sum than the golden mirror.
 mod cond_inner(a:U8) -> (out:U8@[0]) {
   reg q:U8 = 0
-  q = q ^ a
   out = q
+  q = q ^ a
 }
 
 pub mod cond_accum_top(en:Bool, a:U8) -> (sum:U8@[0], cur:U8@[0]) {
@@ -30,7 +30,7 @@ pub mod cond_accum_top(en:Bool, a:U8) -> (sum:U8@[0], cur:U8@[0]) {
     v = cond_inner(a)
   }
   cur = v
-  reg acc:U8 = 0
+  reg acc:U8:[ordering="old"] = 0
   wrap acc = acc + v
   sum = acc
 }

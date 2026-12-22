@@ -118,9 +118,9 @@ grep -q '"verdict":"proven-full"' "$W/lane.json" || fail "selected writes were n
 # A declaration initializer and an initial-block assignment are power-on
 # contents, with no invented reset. Both the Pyrope round trip and Verilog
 # output must retain that distinction from reset_q below.
-grep -Eq 'reg decl_q:U8:\[initial=(165|0xa5), reset_pin=false\]' "$PRP" \
+grep -Eq 'reg decl_q:U8:\[initial=(165|0xa5), reset_pin=false, ordering="old"\]' "$PRP" \
   || fail "declaration initializer did not remain resetless power-on contents"
-grep -Eq 'reg block_q:U8:\[initial=60, reset_pin=false\]' "$PRP" \
+grep -Eq 'reg block_q:U8:\[initial=60, reset_pin=false, ordering="old"\]' "$PRP" \
   || fail "initial-block assignment did not remain resetless power-on contents"
 grep -Eq 'initial decl_q = .*a5' "$W/out.v" \
   || fail "declaration-initialized register lost its power-on value"
@@ -129,7 +129,7 @@ grep -Eq 'initial block_q = .*3c' "$W/out.v" \
 
 # An explicit source reset is preserved as the register's one initial value, and
 # such a register must not receive the no-reset warning.
-grep -q 'reg reset_q:U8:\[initial=17, reset_pin=rst, async=true\]' "$PRP" \
+grep -q 'reg reset_q:U8:\[initial=17, reset_pin=rst, async=true, ordering="old"\]' "$PRP" \
   || fail "explicit reset value was not preserved"
 grep -Eq 'reset_q <= .*11' "$W/out.v" \
   || fail "explicit reset assignment was replaced by the declaration initializer"
@@ -231,7 +231,7 @@ SV
   --emit-dir pyrope:"$W/sync_prp" --workdir "$W/sync-work" -q >/dev/null 2>&1 \
   || fail "the synchronous-reset fixture did not compile"
 SP="$W/sync_prp/sync_reset.prp"
-grep -q 'reg q:U8:\[initial=0, reset_pin=rst, async=false\]' "$SP" \
+grep -q 'reg q:U8:\[initial=0, reset_pin=rst, async=false, ordering="old"\]' "$SP" \
   || fail "a synchronous `if (rst)` guard was not recognized as a reset"
 grep -q 'reg p:U8:\[initial=60, reset_pin=rst, async=false\]' "$SP" \
   || fail "the second register of the same reset arm was not recognized"
@@ -291,11 +291,11 @@ SV
   --emit-dir pyrope:"$W/trail_prp" --emit verilog:"$W/trail.v" --workdir "$W/trail-work" >"$W/trail.log" 2>&1 \
   || { sed -n '1,40p' "$W/trail.log" >&2; fail "the trailing-reset fixture did not compile"; }
 TP="$W/trail_prp/trailing_reset.prp"
-grep -Eq 'reg r:U8:\[initial=0, reset_pin=sys_rst[_a-z0-9]*, async=false\]' "$TP" \
+grep -Eq 'reg r:U8:\[initial=0, reset_pin=sys_rst[_a-z0-9]*, async=false, ordering="old"\]' "$TP" \
   || fail "a trailing else-less reset conditional was not recognized: $(grep 'reg r:' "$TP")"
-grep -Eq 'reg s:U8:\[initial=60, reset_pin=sys_rst[_a-z0-9]*, async=false\]' "$TP" \
+grep -Eq 'reg s:U8:\[initial=60, reset_pin=sys_rst[_a-z0-9]*, async=false, ordering="old"\]' "$TP" \
   || fail "the second register of the trailing reset arm was not recognized: $(grep 'reg s:' "$TP")"
-grep -Eq 'reg uu:U8:\[initial=7, reset_pin=sys_rst[_a-z0-9]*, async=false\]' "$TP" \
+grep -Eq 'reg uu:U8:\[initial=7, reset_pin=sys_rst[_a-z0-9]*, async=false, ordering="old"\]' "$TP" \
   || fail "a reset conditional followed only by unrelated writes was not recognized: $(grep 'reg uu:' "$TP")"
 grep -q 'reset_pin=sys_rst' <(grep 'reg vv:' "$TP") \
   && fail "a register written after the reset arm got the reset"

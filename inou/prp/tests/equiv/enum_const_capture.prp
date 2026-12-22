@@ -22,7 +22,7 @@ comb pick(x:Bool) -> (o:Color) {
 }
 
 pub mod enum_const_capture(go:Bool, sel:Bool) -> (s:St@[0], c:Color@[0]) {
-  reg st:St = START
+  reg st:St:[ordering="old"] = START
   if go {
     st = St.Done
   }

@@ -13,8 +13,8 @@ tool = Path("scripts/clock_suggest.py").resolve()
 lhd = Path("lhd/lhd").resolve()
 
 bank = """pub mod top(advance:Bool, clk:Clock, d:U32, rst:Reset, valid_in:Bool) -> (q:U32@[], valid:Bool@[]) {
-  reg full:Bool:[clock_pin=clk, reset_pin=rst] = false
-  reg payload:U32:[clock_pin=clk, reset_pin=rst] = 0
+  reg full:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
+  reg payload:U32:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance {
     full = valid_in
     payload = d
@@ -24,8 +24,8 @@ bank = """pub mod top(advance:Bool, clk:Clock, d:U32, rst:Reset, valid_in:Bool) 
 }
 """
 pair = """pub mod top(advance:Bool, clk:Clock, x:Bool, y:Bool, rst:Reset) -> (q:Bool@[]) {
-  reg a:Bool:[clock_pin=clk, reset_pin=rst] = false
-  reg b:Bool:[clock_pin=clk, reset_pin=rst] = false
+  reg a:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
+  reg b:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
   if advance {
     a = x
     b = y
@@ -34,7 +34,7 @@ pair = """pub mod top(advance:Bool, clk:Clock, x:Bool, y:Bool, rst:Reset) -> (q:
 }
 """
 counter = """pub mod top(clk:Clock, d:U32, rst:Reset) -> (q:U32@[]) {
-  reg payload:U32:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U32:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   payload = d
   q = payload
 }
@@ -223,7 +223,7 @@ words = (
     bank.replace("d:U32,", "d:U32, e:U32,")
     .replace(
         "  if advance {",
-        "  reg other:U32:[clock_pin=clk, reset_pin=rst] = 0\n  if advance {",
+        "  reg other:U32:[clock_pin=clk, reset_pin=rst, ordering=\"old\"] = 0\n  if advance {",
     )
     .replace("payload = d", "payload = d ^ 7\n    other = e ^ 9")
     .replace("{ payload }", "{ payload ^ other }")

@@ -16,7 +16,7 @@
 // `zap:Reset` is the implicit reset of `c`: pulsing it at cycle 10 must clear
 // the counter (a name-based binder would ignore `zap`).
 pub mod spec_clock_bind_any_name(core:Clock, zap:Reset, en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
 }
@@ -50,7 +50,7 @@ test spec_clock_bind_any_name.reset_by_type {
 //     one minted: `clock:Clock` (or `reset:Reset`)."
 // `clk` is held false: if it clocked `c` the counter would never move.
 pub mod spec_clock_clk_bool_is_data(clk:Bool, en:Bool) -> (q:U8@[0], p:Bool@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
   p = clk
@@ -83,7 +83,7 @@ test spec_clock_clk_bool_is_data.minted_clock {
 // must still count every cycle (its reset is the minted `reset:Reset`, never
 // driven here).
 pub mod spec_clock_rst_bool_is_data(clk:Clock, rst:Bool, en:Bool) -> (q:U8@[0], p:Bool@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
   p = rst
@@ -113,7 +113,7 @@ test spec_clock_rst_bool_is_data.not_a_reset {
 //   docs 04b: "it only drives clock pins, a `Clock_cell` (clock gating), or
 //     another `Clock` port"
 mod cnt(c:Clock, en:Bool) -> (q:U8@[0]) {
-  reg n:U8 = 0
+  reg n:U8:[ordering="old"] = 0
   if en { wrap n = n + 1 }
   q = n
 }
@@ -151,8 +151,8 @@ test spec_clock_drive_clock_port.explicit {
 // test must be a compile error). Either way both clocks may not silently stay
 // still. This fixture encodes the docs 05b reading.
 pub mod spec_clock_test_two_clocks_autowire(clk_a:Clock, clk_b:Clock, rst:Reset, a:U8, b:U8) -> (qa:U8@[0], qb:U8@[0]) {
-  reg ra:U8:[clock_pin=clk_a] = 0
-  reg rb:U8:[clock_pin=clk_b] = 0
+  reg ra:U8:[clock_pin=clk_a, ordering="old"] = 0
+  reg rb:U8:[clock_pin=clk_b, ordering="old"] = 0
   if a != 0 { ra = a }
   if b != 0 { rb = b }
   qa = ra
@@ -185,7 +185,7 @@ test spec_clock_test_two_clocks_autowire.both_tick {
 //     "puts(\"cycle {c}: cnt={cnt}\")           // OK: debug-only cycle count of 'c'"
 //   ruling 55: "`assert(clk < 1000)` / `puts(\"{c}\")` in a mod body are LEGAL."
 pub mod spec_clock_debug_view_mod(c:Clock, r:Reset, en:Bool) -> (q:U8@[0]) {
-  reg cnt:U8 = 0
+  reg cnt:U8:[ordering="old"] = 0
   if en { wrap cnt = cnt + 1 }
   q = cnt
   puts("cycle {c}: cnt={cnt}")

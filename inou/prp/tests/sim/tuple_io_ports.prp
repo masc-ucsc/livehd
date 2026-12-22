@@ -26,8 +26,8 @@
 // interface stays correct. Each tick adds cmd.data + cmd.op = 11 to the
 // accumulator, so after the tick at `clock` the sum is 11*(clock+1).
 pub mod tuple_io(clk:Clock, cmd:(op:U4, data:U16), en:Bool) -> (res:(sum:U20, seen:U1)@[0]) {
-  reg total:U20 = 0
-  reg hit:U1 = 0
+  reg total:U20:[ordering="old"] = 0
+  reg hit:U1:[ordering="old"] = 0
   if en {
     wrap total = total + cmd.data + cmd.op
     hit = 1

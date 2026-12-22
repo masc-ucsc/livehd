@@ -13,7 +13,7 @@
 type Pair = (x:U8, y:U4)
 
 mod hold<W>(a:Unsigned(bits=W), b:U4, en:Bool) -> (ox:Unsigned(bits=W)@[], oy:U4@[]) {
-  reg r:(x:Unsigned(bits=W), y:U4) = nil
+  reg r:(x:Unsigned(bits=W), y:U4):[ordering="old"] = nil
   const i:(x:Unsigned(bits=W), y:U4) = (x=a, y=b)
   if en { r = i }
   ox = if r.[valid] { r.x } else { 0 }

@@ -13,7 +13,7 @@
 //     gets one MINTED: `clock:Clock` / `reset:Reset`." / "Clock: in
 //     synthesis/LEC a Clock is a 1-bit signal"
 pub mod spec_clock_minted_ports(en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 3
+  reg c:U8:[ordering="old"] = 3
   if en { wrap c = c + 1 }
   q = c
 }

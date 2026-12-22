@@ -17,7 +17,7 @@
 // the BMC stays well under the harness timeout. Still wrap-free:
 // `tmp < 200` => tmp + a + b <= 199 + 15 + 15 = 229 <= 255 (u8 max).
 pub pipe[1] acc_mix(a:U4, b:U4) -> (x:U9) {
-  reg tmp:U8 = 0
+  reg tmp:U8:[ordering="old"] = 0
   if tmp < 200 {
     wrap tmp = tmp + a + b
   }

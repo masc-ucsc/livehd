@@ -14,7 +14,7 @@ mod conditional_icg_cell(clk:Clock, en:Bool) -> (g:Clock@[]) {
 }
 
 mod conditional_icg_leaf(gclk:Clock, d:U8) -> (q:U8@[]) {
-  reg acc:U8:[clock_pin=gclk] = 0
+  reg acc:U8:[clock_pin=gclk, ordering="old"] = 0
   wrap acc = acc + d
   q = acc
 }
@@ -30,7 +30,7 @@ pub mod conditional_icg_top(clk:Clock, active:U8, gate:Bool, d:U8) -> (q:U8@[], 
     q = conditional_icg_wrapper(clk=clk, gate=gate, d=d)
   }
 
-  reg every:U8:[clock_pin=clk] = 0
+  reg every:U8:[clock_pin=clk, ordering="old"] = 0
   wrap every = every + d
   ctl = every
 }

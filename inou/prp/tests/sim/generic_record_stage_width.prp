@@ -4,8 +4,8 @@
 */
 mod stagesOf<C>(clk:Clock, x:Unsigned(bits=C.bits)) -> (q:Unsigned(bits=C.bits)@[]) {
   type Word = Unsigned(bits=C.bits)
-  reg a:(data:Word, valid:Bool):[clock_pin=clk] = nil
-  reg b:(data:Unsigned(bits=C.bits), valid:Bool):[clock_pin=clk] = nil
+  reg a:(data:Word, valid:Bool):[clock_pin=clk, ordering="old"] = nil
+  reg b:(data:Unsigned(bits=C.bits), valid:Bool):[clock_pin=clk, ordering="old"] = nil
   a.data = x
   a.valid = true
   b.data = a.data

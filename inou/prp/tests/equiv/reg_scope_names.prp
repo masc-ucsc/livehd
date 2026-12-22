@@ -1,0 +1,38 @@
+/*
+:name: reg_scope_names
+:type: equiv
+:verilog_top: reg_scope_names
+:pyrope_top: reg_scope_names
+*/
+// A register belongs to the block that declares it. A variable or a loop index
+// with the same name in another block is a different object: it used to be
+// merged with the register, whose next value then took the variable's logic.
+pub mod reg_scope_names(d:U8, en:Bool, sel:Bool) -> (o:U8@[], p:U8@[], sum:U8@[], q:U8@[], n:U8@[]) {
+  if en {
+    reg x:U8 = 0
+    o = x
+    x = d
+  } else { o = 0 }
+  if sel {
+    mut x:U8 = d
+    wrap x = x + 1
+    p = x
+  } else { p = 1 }
+
+  mut acc:U8 = 0
+  for i in 0..<3 {
+    const done = d ^ i
+    wrap acc = acc + done
+  }
+  sum = acc
+  if en {
+    reg done:U8 = 3
+    q = done
+    done = d
+  } else { q = 0 }
+  if sel {
+    reg i:U8 = 5
+    n = i
+    i = d
+  } else { n = 0 }
+}

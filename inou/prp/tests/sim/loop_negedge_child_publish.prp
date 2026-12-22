@@ -36,7 +36,7 @@ pub mod nx_top(clk:Clock, en:U2, a:U8) -> (s:U8@[0], t:U8@[]) {
 }
 
 mod nn_state(clk:Clock, rst:Reset, en:Bool, d:U4) -> (q:U4@[0]) {
-  reg r:U4:[clock_pin=clk, posclk=false] = 8
+  reg r:U4:[clock_pin=clk, posclk=false, ordering="old"] = 8
   if en { r = d }
   q = r
 }
@@ -47,8 +47,8 @@ mod nn_arb::[timecheck=false](clk:Clock, rst:Reset, req:U4) -> (g:U4@[], s:U4@[]
   gr = req & ~m
   g  = gr
   reg sr:U4:[clock_pin=clk] = 0
-  sr = m
   s  = sr
+  sr = m
 }
 
 pub mod nn_top::[timecheck=false](clk:Clock, rst:Reset, req:U8) -> (g:U8@[], s:U8@[]) {

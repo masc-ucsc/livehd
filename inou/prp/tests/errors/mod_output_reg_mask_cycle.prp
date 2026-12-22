@@ -2,15 +2,15 @@
 :name: mod_output_reg_mask_cycle
 :type: error
 :tolg: 1
-:error: lands at cycle\(s\) \(0,0\) but \(1,1\) is declared at the interface
+:error: lands at cycle\(s\) \([01],[01]\) but \(2,2\) is declared at the interface
 */
 
-// A mod output reads a plain reg as a feedforward stage only through copies and
-// bit slices; through an `&` mask the reg is cycle-0 state. The tree aegraph
-// must not respell the mask as a slice (`r#[0..<4]`), which would turn the reg
-// into a stage and accept this.
-mod top(a:U8) -> (o:U4@[1]) {
+// A register read before its write is one cycle after the inputs it holds, also
+// through an `&` mask, so `@[1]` is right here (`low` in
+// equiv/reg_read_before_write_landing) and `@[2]` never is, whether or not the
+// tree aegraph respells the mask as a slice (`r#[0..<4]`).
+mod top(a:U8) -> (o:U4@[2]) {
   reg r:U8 = 0
-  r = a
   o = r & 0xF
+  r = a
 }

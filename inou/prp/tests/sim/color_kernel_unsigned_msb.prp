@@ -14,8 +14,8 @@ mod gate(v:U1, x:U3) -> (y:U3@[0]) {
 pub mod kernel_msb(d:U8, e:U8) -> (st0:U5@[0], st1:U5@[0]) {
   const g0 = gate(v=d#[7], x=d#[0..=2])
   const g1 = gate(v=e#[7], x=e#[0..=2])
-  reg r0:U5 = 0
-  reg r1:U5 = 0
+  reg r0:U5:[ordering="old"] = 0
+  reg r1:U5:[ordering="old"] = 0
   wrap r0 = r0 + g0.y
   wrap r1 = r1 + g1.y
   st0 = r0

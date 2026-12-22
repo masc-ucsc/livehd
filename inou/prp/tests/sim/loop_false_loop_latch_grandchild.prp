@@ -23,7 +23,7 @@ mod lx_leaf(len:Bool, x:U4) -> (q:U4@[]) {
 }
 
 mod lx_state(rst:Reset, en:Bool, d:U4, len:Bool, x:U4) -> (q:U4@[0], p:U4@[]) {
-  reg r:U4:[reset_pin=rst] = 8
+  reg r:U4:[reset_pin=rst, ordering="old"] = 8
   if en { r = d }
   q = r
   const l = lx_leaf(len=len, x=x)
@@ -36,8 +36,8 @@ mod lx_arb::[timecheck=false](rst:Reset, req:U4, len:Bool) -> (g:U4@[], s:U4@[])
   gr = req & ~m.q
   g  = gr
   reg sr:U4 = 0
-  sr = m.p
   s  = sr
+  sr = m.p
 }
 
 pub mod lx_top::[timecheck=false](rst:Reset, req:U8, len:Bool) -> (g:U8@[], s:U8@[]) {

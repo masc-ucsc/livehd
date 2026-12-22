@@ -8,11 +8,11 @@
 // module has three Clock variables (clk, w, g), so every register names its clock.
 pub mod clock_gate_wire_alias(clk:Clock, e:Bool, d:U8) -> (q:U8@[1], o:Clock@[]) {
   wire w:Clock = clk
-  reg e1:Bool:[clock_pin=clk] = nil   // a stage has no `clock_pin` spelling: a reg names it
+  reg e1:Bool:[clock_pin=clk, ordering="old"] = nil   // a stage has no `clock_pin` spelling: a reg names it
   e1 = e
   const g = Clock(clock_pin=w, enable=e1)
   reg f:U8:[clock_pin=g] = 0
-  f = d
   q = f
+  f = d
   o = w
 }

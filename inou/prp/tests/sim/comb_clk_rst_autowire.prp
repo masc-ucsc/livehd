@@ -35,8 +35,8 @@ mod pass8(clk:Clock, rst:Reset, a:U8) -> (o:U8@[0]) {
 pub mod comb_clk_rst_autowire(rst:Reset, v:U3, en:U1) -> (q:U8@[1], p:U8@[0], z:U8@[0]) {
   reg r:U8 = 0
   const e = enc(v=v, en=en)   // comb: clk and rst omitted
-  r = e
   q = r
+  r = e
   const c = pass8(a=e)        // mod: clk and rst omitted
   p = c.o
   z = clr(rst=U1(rst), a=e)   // a comb that reads its rst: the Reset passed as data

@@ -3,7 +3,7 @@
 :type: simulation
 */
 mod counter(clk:Clock, rst:Reset) -> (q:U8@[0]) {
-  reg edges:U8 = 0
+  reg edges:U8:[ordering="old"] = 0
   wrap edges += 1
   q = edges
 }

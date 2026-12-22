@@ -26,8 +26,8 @@
 // so the module has no implicit clock and each register names its own; the
 // single `Reset` input `rst` stays the implicit reset.
 pub mod implicit_clock_two_explicit(clock:Clock, clk:Clock, rst:Reset, d:U4) -> (q:U4@[1], p:U5@[1]) {
-  reg r:U4:[clock_pin=clk] = 5
-  reg s:U5:[clock_pin=clock] = 9
+  reg r:U4:[clock_pin=clk, ordering="old"] = 5
+  reg s:U5:[clock_pin=clock, ordering="old"] = 9
   r = d
   s = d + 1
   q = r

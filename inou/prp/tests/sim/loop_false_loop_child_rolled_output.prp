@@ -28,7 +28,7 @@
 //
 // Same values as `--set compile.unroll=true` (which passes today).
 mod fr_state(rst:Reset, en:Bool, d:U4) -> (q:U4@[0]) {
-  reg r:U4:[reset_pin=rst] = 8
+  reg r:U4:[reset_pin=rst, ordering="old"] = 8
   if en { r = d }
   // bit i: some bit of r at or above i is set (computed by a rolled loop)
   mut m:U4 = 0
@@ -61,8 +61,8 @@ pub mod fr_top_reg(rst:Reset, req:U8) -> (s:U8@[]) {
     wrap acc = acc | (a << (j * 4))
   }
   reg sr:U8 = 0
-  sr = acc
   s  = sr
+  sr = acc
 }
 
 test fr_top.rolled_child_output_is_state_only {

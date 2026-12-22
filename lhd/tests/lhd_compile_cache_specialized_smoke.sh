@@ -6,7 +6,7 @@ W=${TEST_TMPDIR:-$(mktemp -d)}
 mkdir -p "$W/src"
 cat > "$W/src/child.prp" <<'EOF'
 pub mod child(clk:Clock, a:U8, k:U1) -> (y:U8@[1]) {
-  reg q:U8 = 0
+  reg q:U8:[ordering="old"] = 0
   q = a ^ k
   y = q
 }
@@ -88,7 +88,7 @@ mkdir -p "$W/src"
 cat > "$W/src/child.prp" <<'EOF'
 type Request = (data:U8, valid:Bool)
 pub mod child<K>(clk:Clock, a:U8, replay:Bool) -> (y:U8@[]) {
-  reg saved:Request = nil
+  reg saved:Request:[ordering="old"] = nil
   const incoming:Request = (data=a, valid=a != 0)
   if !replay { saved = incoming }
   const req = if replay { saved } else { incoming }

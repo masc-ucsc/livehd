@@ -39,8 +39,8 @@ fail=0
 # ---- 1. dead bits -------------------------------------------------------------
 cat > "$WORK/dead_ref.prp" <<'EOF'
 pub mod top(en:Bool, d:U8) -> (q:U4@[0]) {
-  reg r:U8 = 0
-  reg s:U4 = 0
+  reg r:U8:[ordering="old"] = 0
+  reg s:U4:[ordering="old"] = 0
   if en { r = d }
   s = r#[4..<8] ^ s
   q = r#[0..<4]
@@ -48,8 +48,8 @@ pub mod top(en:Bool, d:U8) -> (q:U4@[0]) {
 EOF
 cat > "$WORK/dead_impl.prp" <<'EOF'
 pub mod top(en:Bool, d:U8) -> (q:U4@[0]) {
-  reg r:U8 = 0
-  reg s:U4 = 0
+  reg r:U8:[ordering="old"] = 0
+  reg s:U4:[ordering="old"] = 0
   if en { r = d & 0x0F }
   s = 0
   q = r#[0..<4]
@@ -59,8 +59,8 @@ EOF
 # ---- 2. live bits -------------------------------------------------------------
 cat > "$WORK/live_ref.prp" <<'EOF'
 pub mod top(en:Bool, d:U8) -> (q:U4@[0]) {
-  reg r:U8 = 0
-  reg s:U4 = 0
+  reg r:U8:[ordering="old"] = 0
+  reg s:U4:[ordering="old"] = 0
   if en {
     r = d
   } else {
@@ -87,7 +87,7 @@ endmodule
 EOF
 cat > "$WORK/rst_impl.prp" <<'EOF'
 pub mod top(rst:Reset, en:Bool, d:U4) -> (q:U4@[0]) {
-  reg acc:U8:[reset_pin = rst] = 0x5A
+  reg acc:U8:[reset_pin = rst, ordering="old"] = 0x5A
   if en { acc = d }
   q = acc#[0..<4] ^ ((acc#[0] << 3) | acc#[1..<4])
 }

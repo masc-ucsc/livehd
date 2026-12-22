@@ -16,6 +16,13 @@ namespace livehd::placement {
 namespace ph = physical;
 std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Floorplan& fp, const std::string& horizontal_layer,
                                        const std::string& vertical_layer) {
+  if (tech.layers.at(horizontal_layer).direction != "HORIZONTAL" || tech.layers.at(vertical_layer).direction != "VERTICAL") {
+    throw std::invalid_argument("IO handoff requires a horizontal layer followed by a vertical layer");
+  }
+  return handoff_pins(tech, fp, std::vector<std::string>{horizontal_layer, vertical_layer});
+}
+
+std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Floorplan& fp, const std::vector<std::string>& io_layers) {
   if (fp.dbu <= 0 || fp.dbu != tech.dbu || fp.die.empty()) {
     throw std::invalid_argument("IO handoff requires a valid die and matching DBU");
   }
@@ -37,14 +44,14 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
       t.shapes.clear();
     }
   }
-  // Pin rectangles and their escape stubs only query the two IO metals.
-  auto occupancy = ph::routing_occupancy(tech, seed, fp.dbu, {}, nullptr, ph::Signal_wires::include, {horizontal_layer, vertical_layer});
+  // Pin rectangles and their escape stubs only query the selected IO metals.
+  auto occupancy = ph::routing_occupancy(tech, seed, fp.dbu, {}, nullptr, ph::Signal_wires::include, {io_layers.begin(), io_layers.end()});
   // Each boundary pin is one rectangle. It cannot create a hole while isolated
   // from existing metal of its own net; keep checking spacing to every other net.
   ph::Technology pin_tech;
   pin_tech.manufacturing_grid = tech.manufacturing_grid;
   std::set<std::string> hole_rule_layers;
-  for (const auto& name : {horizontal_layer, vertical_layer}) {
+  for (const auto& name : io_layers) {
     auto& layer = pin_tech.layers[name];
     layer = tech.layers.at(name);
     if (layer.rules.unsupported.erase("MINENCLOSEDAREA")) {
@@ -57,15 +64,19 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
     double width, length;
     std::array<double, 2> side{};  // length at the low edge (left, bottom) and the high edge (right, top)
     int64_t clearance;
-    std::vector<int64_t> tracks;
+    bool horizontal;
   };
-  std::array<Layer, 2> layers;
+  std::vector<Layer> layers(io_layers.size());
+  // Coincident tracks on different metals are independent pin sites.
+  using Site = std::pair<int64_t, size_t>;
+  std::array<std::vector<Site>, 2> sites;
   for (size_t i = 0; i < layers.size(); ++i) {
     auto& l = layers[i];
-    l.name = i == 0 ? horizontal_layer : vertical_layer;
+    l.name = io_layers[i];
     const auto& source = tech.layers.at(l.name);
     const auto clearance = rules.clearance(l.name);
-    if (source.direction != (i == 0 ? "HORIZONTAL" : "VERTICAL") || !clearance) {
+    l.horizontal = source.direction == "HORIZONTAL";
+    if ((!l.horizontal && source.direction != "VERTICAL") || !clearance) {
       throw std::invalid_argument("unsupported IO handoff layer: " + l.name);
     }
     l.clearance = *clearance;
@@ -101,11 +112,11 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
       // Tracks can start away from the die edge. Extend each edge pin to the nearest crossing
       // track if its default length leaves less than half a wire width beyond the track.
       l.side.fill(l.length);
-      const double lo = i == 0 ? fp.die.xl : fp.die.yl, hi = i == 0 ? fp.die.xh : fp.die.yh, margin = l.width / 2;
+      const double lo = l.horizontal ? fp.die.xl : fp.die.yl, hi = l.horizontal ? fp.die.xh : fp.die.yh, margin = l.width / 2;
       std::array<double, 2> need{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
       bool covered[2] = {false, false};
       for (const auto& track : fp.tracks) {
-        if (track.axis != (i == 0 ? "X" : "Y") || track.count <= 0 || track.step <= 0
+        if (track.axis != (l.horizontal ? "X" : "Y") || track.count <= 0 || track.step <= 0
             || std::find(crossing.begin(), crossing.end(), track.layer) == crossing.end()) {
           continue;
         }
@@ -126,8 +137,10 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
         }
       }
     }
+    auto& tracks = sites[l.horizontal ? 0 : 1];
+    const size_t start = tracks.size();
     for (const auto& track : fp.tracks) {
-      if (track.layer != l.name || track.axis != (i == 0 ? "Y" : "X")) {
+      if (track.layer != l.name || track.axis != (l.horizontal ? "Y" : "X")) {
         continue;
       }
       if (track.mask || track.same_mask || track.count <= 0 || track.step <= 0
@@ -136,20 +149,25 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
           || double(track.start) + double(track.count - 1) * track.step > double(std::numeric_limits<int64_t>::max() / 2)) {
         throw std::invalid_argument("unsupported IO track pattern");
       }
-      const auto low = (i == 0 ? fp.die.yl : fp.die.xl) + l.width / 2;
-      const auto high = (i == 0 ? fp.die.yh : fp.die.xh) - l.width / 2;
+      const auto low = (l.horizontal ? fp.die.yl : fp.die.xl) + l.width / 2;
+      const auto high = (l.horizontal ? fp.die.yh : fp.die.xh) - l.width / 2;
       for (int64_t n = 0; n < track.count; ++n) {
         const auto position = track.start + n * track.step;
         if (position >= low && position <= high) {
-          l.tracks.push_back(position);
+          tracks.emplace_back(position, i);
         }
       }
     }
-    std::sort(l.tracks.begin(), l.tracks.end());
-    l.tracks.erase(std::unique(l.tracks.begin(), l.tracks.end()), l.tracks.end());
-    if (l.tracks.empty()) {
+    if (tracks.size() == start) {
       throw std::invalid_argument("no literal preferred tracks for IO layer " + l.name);
     }
+  }
+  for (auto& tracks : sites) {
+    if (tracks.empty()) {
+      throw std::invalid_argument("IO handoff requires horizontal and vertical layers");
+    }
+    std::ranges::sort(tracks);
+    tracks.erase(std::unique(tracks.begin(), tracks.end()), tracks.end());
   }
   struct Pin {
     size_t index, edge;
@@ -180,6 +198,10 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
     supply.insert(net.name);
   }
   auto result = fp.terminals;
+  std::array<std::vector<bool>, 4> occupied;
+  for (size_t edge = 0; edge < occupied.size(); ++edge) {
+    occupied[edge].resize(sites[edge < 2 ? 0 : 1].size());
+  }
   std::array<double, 4> previous;
   previous.fill(-std::numeric_limits<double>::infinity());
   // Place one pin on `edge` at the track nearest `coordinate` along it. `ordered`: past the previous pin of the edge
@@ -187,27 +209,37 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
   const auto place = [&](const Pin& pin, size_t edge, int64_t coordinate, bool ordered, std::string& reason) {
     auto& t = result[pin.index];
     const bool horizontal = edge < 2;
-    const auto& l = layers[horizontal ? 0 : 1];
-    const double length = l.side[edge == 1 || edge == 3 ? 1 : 0];
-    const double width = horizontal ? length : l.width, height = horizontal ? l.width : length;
-    if (width > fp.die.xh - fp.die.xl || height > fp.die.yh - fp.die.yl) {
-      throw std::invalid_argument("IO rectangle does not fit die");
-    }
-    const double xl = std::ceil((fp.die.xl + width / 2) / grid) * grid;
-    const double xh = std::floor((fp.die.xh - width / 2) / grid) * grid;
-    const double yl = std::ceil((fp.die.yl + height / 2) / grid) * grid;
-    const double yh = std::floor((fp.die.yh - height / 2) / grid) * grid;
-    if (xl > xh || yl > yh) {
-      throw std::invalid_argument("IO rectangle has no manufacturing-grid origin inside die");
-    }
-    auto right = std::lower_bound(l.tracks.begin(), l.tracks.end(), coordinate) - l.tracks.begin();
+    const auto& tracks = sites[horizontal ? 0 : 1];
+    auto right = std::ranges::lower_bound(tracks, coordinate, {}, &Site::first) - tracks.begin();
     auto left = right - 1;
-    while (left >= 0 || right < static_cast<std::ptrdiff_t>(l.tracks.size())) {
+    while (left >= 0 || right < static_cast<std::ptrdiff_t>(tracks.size())) {
       const bool take_left = left >= 0
-                             && (right == static_cast<std::ptrdiff_t>(l.tracks.size())
-                                 || std::abs(double(l.tracks[left]) - coordinate) <= std::abs(double(l.tracks[right]) - coordinate));
-      const auto coord = l.tracks[take_left ? left-- : right++];
-      if (ordered && coord <= previous[edge]) {
+                             && (right == static_cast<std::ptrdiff_t>(tracks.size())
+                                 || std::abs(double(tracks[left].first) - coordinate) <= std::abs(double(tracks[right].first) - coordinate));
+      const auto site = take_left ? left-- : right++;
+      const auto [coord, layer] = tracks[site];
+      if (occupied[edge][site] || (ordered && coord < previous[edge])) {
+        continue;
+      }
+      const auto& l = layers[layer];
+      const double length = l.side[edge == 1 || edge == 3 ? 1 : 0];
+      const double width = horizontal ? length : l.width, height = horizontal ? l.width : length;
+      if (width > fp.die.xh - fp.die.xl || height > fp.die.yh - fp.die.yl) {
+        if (layers.size() == 2) {
+          throw std::invalid_argument("IO rectangle does not fit die");
+        }
+        reason = "IO rectangle does not fit die";
+        continue;
+      }
+      const double xl = std::ceil((fp.die.xl + width / 2) / grid) * grid;
+      const double xh = std::floor((fp.die.xh - width / 2) / grid) * grid;
+      const double yl = std::ceil((fp.die.yl + height / 2) / grid) * grid;
+      const double yh = std::floor((fp.die.yh - height / 2) / grid) * grid;
+      if (xl > xh || yl > yh) {
+        if (layers.size() == 2) {
+          throw std::invalid_argument("IO rectangle has no manufacturing-grid origin inside die");
+        }
+        reason = "IO rectangle has no manufacturing-grid origin inside die";
         continue;
       }
       // the first pass keeps the pin's own distance to its edge; a spilled pin sits on the edge it moves to
@@ -258,6 +290,7 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
           continue;
         }
       }
+      occupied[edge][site] = true;
       occupancy.insert({shape, t.net});
       t.x = std::llround(x);
       t.y = std::llround(y);

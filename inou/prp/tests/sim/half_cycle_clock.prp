@@ -11,8 +11,8 @@
 // negedge) sees, and what an ordinary one-step-per-cycle test cannot drive.
 // Steps 0, 2, 4, .. are rising edges; 1, 3, 5, .. falling edges.
 mod half_cycle_clock::[timecheck=false](clk:Clock, d:U8) -> (qp:U8@[], qn:U8@[]) {
-  reg rp:U8:[clock_pin=clk] = 0
-  reg rn:U8:[clock_pin=clk, posclk=false] = 0
+  reg rp:U8:[clock_pin=clk, ordering="old"] = 0
+  reg rn:U8:[clock_pin=clk, posclk=false, ordering="old"] = 0
   rp = d
   rn = d
   qp = rp

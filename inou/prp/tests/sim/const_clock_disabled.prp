@@ -14,14 +14,14 @@
 
 mod ccs_leaf(clk:Clock, rst:Reset, d:U4) -> (q:U4@[1]) {
   reg r:U4 = 0
-  r = d
   q = r
+  r = d
 }
 
 mod ccs_async(clk:Clock, rst:Reset, d:U4) -> (q:U4@[1]) {
   reg r:U4:[async=true] = 5
-  r = d
   q = r
+  r = d
 }
 
 pub mod const_clock_disabled(d:U4) -> (q0:U4@[1], q1:U4@[1], q2:U4@[1]) {

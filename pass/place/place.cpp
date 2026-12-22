@@ -1023,6 +1023,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
       }
     }
   }
+  if (!o.io_layers.empty()) {
+    h = hash_text("io-layers:" + o.io_layers, h);
+  }
   if (o.io_spread) {
     h = hash_text("io:spread-on-routing-tracks", h);
   }
@@ -1680,10 +1683,27 @@ color::Floorplan_coloring analyze_floorplan_colors(const View& v, const ph::Tech
 // output whose constant source ignore_tie left logical: that net records the value).
 ph::Net terminal_net(const View& v, const std::string& net, const std::string& terminal) {
   ph::Net n{net, {{"PIN", terminal}}};
-  if (const auto it = v.tied_off_ports.find(terminal); it != v.tied_off_ports.end()) {
+  if (const auto it = v.logical_ties.find({"PIN", terminal}); it != v.logical_ties.end()) {
     n.tie = it->second;
   }
   return n;
+}
+// A separate single-pin net records each constant without creating a routable
+// connection between unrelated loads. Top outputs use their terminal net above.
+void append_cell_ties(ph::Floorplan& frame, const View& v, std::set<std::string>& names) {
+  size_t serial = 0;
+  for (const auto& [sink, value] : v.logical_ties) {
+    if (sink.instance == "PIN") {
+      continue;
+    }
+    std::string name;
+    do {
+      name = std::format("__lhd_tie_{}", serial++);
+    } while (!names.insert(name).second);
+    ph::Net net{name, {{sink.instance, sink.pin}}};
+    net.tie = value;
+    frame.nets.push_back(std::move(net));
+  }
 }
 // The stable global route and exported DEF must agree on the identity of an internal net.
 std::string handoff_net_name(const View& v, const Endpoint& driver, const std::vector<Endpoint>& sinks, size_t index, bool preserve_bus,
@@ -1742,6 +1762,7 @@ void snapshot_nets(ph::Floorplan& frame, const View& v, const Options* handoff =
     }
     frame.nets.push_back(std::move(net));
   }
+  append_cell_ties(frame, v, names);
   for (auto& terminal : frame.terminals) {
     if (terminal.net.empty()) {
       terminal.net = terminal.name;
@@ -1767,10 +1788,13 @@ void snapshot_frame(ph::Floorplan& frame, const Geometry_view& geometry) {
 }  // namespace place_impl
 namespace {
 // Chunk assembly keeps the seed DEF's IO geometry when it installs worker poses.
-bool prepare_handoff_pins(const ph::Technology& tech, ph::Floorplan& frame) {
-  if (std::ranges::none_of(frame.terminals,
-                           [](const auto& t) { return t.status != Status::FIXED && t.status != Status::LOCKED && t.use != "POWER" && t.use != "GROUND"; })) {
+bool prepare_handoff_pins(const ph::Technology& tech, ph::Floorplan& frame, const Options& options) {
+  if (std::ranges::none_of(frame.terminals, movable_io)) {
     return false;
+  }
+  if (!options.io_layers.empty()) {
+    frame.terminals = handoff_pins(tech, frame, options.io_layer_names(tech));
+    return true;
   }
   const auto* profile = ph::detect_tech_profile(tech, ph::Tech_policy::power_grid);
   if (!profile || !imported_tracks(frame, profile->io_pin_layers[0], false).imported || !imported_tracks(frame, profile->io_pin_layers[1], true).imported) {
@@ -2689,6 +2713,7 @@ void refresh_floorplan_view(View& v, const View& baseline, Result& state, const 
   }
   v.cells.clear();
   v.nets.clear();
+  v.logical_ties.clear();
   v.cohesion_owners.clear();
   std::map<uint64_t, std::string> memories;
   for (auto node : state.graph->body().nodes()) {
@@ -2758,22 +2783,14 @@ void refresh_floorplan_view(View& v, const View& baseline, Result& state, const 
   Resolver resolve(tech, memories, unknown_zero);
   collect_control_roles(*state.graph, resolve, v.prects);
   state.prects = v.prects;
-  // ignore_tie leaves constants without a tie master logical: no physical net for them.
-  const auto endpoint = [&](Pin p, int bit) -> std::optional<Endpoint> {
-    auto e = resolve.bit(p, bit);
-    if (e.constant >= 0) {
-      if (ignore_tie) {
-        return std::nullopt;
-      }
-      throw std::runtime_error("FP repair introduced an unmaterialized constant driver");
-    }
-    return e;
-  };
   const auto connect = [&](Pin p, int bit, Endpoint sink) {
-    if (const auto e = endpoint(p, bit)) {
-      v.nets[*e].push_back(std::move(sink));
-    } else if (sink.instance == "PIN") {
-      v.tied_off_ports.insert_or_assign(sink.pin.str(), resolve.bit(p, bit).constant);
+    const auto driver = resolve.bit(p, bit);
+    if (driver.constant < 0) {
+      v.nets[driver].push_back(std::move(sink));
+    } else if (ignore_tie) {
+      v.logical_ties.emplace(std::move(sink), driver.constant);
+    } else {
+      throw std::runtime_error("FP repair introduced an unmaterialized constant driver");
     }
   };
   for (const auto& decl : state.graph->get_io()->get_output_pin_decls()) {
@@ -4057,6 +4074,7 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
     }
     allowed_layers.insert(lo, std::next(hi));
   }
+  const auto contact_layers = options.io_layer_names(tech);
   for (const auto& track : v.fp.tracks) {
     if (!allowed_layers.empty() && !allowed_layers.contains(track.layer)) {
       continue;
@@ -4069,10 +4087,15 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
     if (track.axis != (axis ? "X" : "Y")) {
       continue;
     }
-    model.routing_patterns.push_back({track.layer, axis, double(track.start), double(track.step), track.count});
+    if (contact_layers.empty() || std::ranges::find(contact_layers, track.layer) != contact_layers.end()) {
+      model.routing_patterns.push_back({track.layer, axis, double(track.start), double(track.step), track.count});
+    }
     auto& entry = layers[track.layer];
     entry.first = axis;
     entry.second += static_cast<double>(track.count) / std::max(1., axis ? v.fp.die.xh - v.fp.die.xl : v.fp.die.yh - v.fp.die.yl);
+  }
+  if (!contact_layers.empty() && model.routing_patterns.empty()) {
+    throw std::invalid_argument("synth.route.io_layers and synth.place.chunk.route_layers have no common IO tracks");
   }
   for (const auto& [name, layer] : layers) {
     model.tracks_per_dbu[layer.first] += layer.second;
@@ -6427,11 +6450,12 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     previous.reset();
     cached_reference = false;
   }
+  const auto banks = io_banks(tech, options);
   const auto install_tracks = [&](ph::Floorplan& frame) {
     if (!options.tracks_file.empty()) {
       apply_routing_tracks(tech, frame, file_text(options.tracks_file));
     } else {
-      apply_default_routing_tracks(tech, frame, options.route_handoff);
+      apply_default_routing_tracks(tech, frame, options.route_handoff || !options.io_layers.empty());
     }
   };
   const bool generated_rows = options.floorplan.empty() && (!previous || cached_reference);
@@ -6512,14 +6536,13 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         return bits;
       };
       const auto required = count_pins(io->get_input_pin_decls()) + count_pins(io->get_output_pin_decls());
-      const auto [horizontal, vertical] = automatic_io_layers(tech, options);
       ph::Floorplan probe;
       probe.dbu = tech.dbu;
       for (;;) {
         probe.die = {0, 0, double(columns * sw + 2 * origin_x), double(rows * rh + 2 * origin_y)};
         probe.tracks.clear();
         install_tracks(probe);
-        const auto slots = io_perimeter_slots(tech, probe, horizontal, std::min(sw, rh), vertical).size();
+        const auto slots = io_track_slots(tech, probe, banks, std::min(sw, rh), !options.io_layers.empty()).size();
         if (slots >= required) {
           v.fp.die = probe.die;
           break;
@@ -6919,7 +6942,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // Terminals whose position came from the floorplan/previous frame; only the
   // rest get the default spread (and, on the ECO path, a slot from assign_io).
   std::unordered_set<std::string> imported_pos;
-  const auto io_signal_layers = routing::signal_routing_layers(tech, options.legroute_options.route_layers);
+  const auto io_signal_layers
+      = options.io_layers.empty() ? routing::signal_routing_layers(tech, options.legroute_options.route_layers) : options.io_layer_names(tech);
   auto add_terminal = [&](Pin p, const std::string& name, const std::string& direction, const std::string& bus, int bit) {
     ph::Terminal t;
     t.name = name;
@@ -7036,23 +7060,16 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   }
   std::map<Endpoint, Pin> tie_drivers;
   std::map<Endpoint, std::vector<Endpoint>> constant_nets;
-  // A constant bit gets a physical source unless ignore_tie leaves it logical
-  // (no usable tie master for its value). Without ignore_tie a missing master throws below.
-  const auto tied = [&](const Endpoint& e) {
-    if (e.constant >= 0) {
-      return !options.ignore_tie || tie_cells[e.constant].has_value();
-    }
-    return characterized_ties.contains(e) && !preserved_ties.contains(e);
-  };
+  const auto tied = [&](const Endpoint& e) { return e.constant >= 0 || (characterized_ties.contains(e) && !preserved_ties.contains(e)); };
   std::array<size_t, 2> untied_loads{0, 0};
   for (auto it = v.nets.begin(); it != v.nets.end();) {
     const auto& [driver, sinks] = *it;
-    if (driver.constant >= 0 && !tied(driver)) {
+    if (driver.constant >= 0 && options.ignore_tie && !tie_cells[driver.constant]) {
       untied_loads[driver.constant] += sinks.size();
+      const auto literal = gu::create_const(graph, *Dlop::create_integer(driver.constant));
       for (const auto& sink : sinks) {
-        if (sink.instance == "PIN") {
-          v.tied_off_ports.insert_or_assign(sink.pin.str(), driver.constant);
-        }
+        v.logical_ties.emplace(sink, driver.constant);
+        tie_drivers.emplace(sink, literal);
       }
       it = v.nets.erase(it);
       continue;
@@ -7137,6 +7154,14 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     }
   }
   previous_ties.clear();
+  // Keep existing logical constants unless the resolver refined X to zero.
+  // In that case the graph must also get the resolved value, including inside buses.
+  const auto driver_changed = [&](const Endpoint& endpoint, const Pin& driver) {
+    if (driver.is_const()) {
+      return endpoint.constant == 0 && resolver.unknown_tied() != 0;
+    }
+    return endpoint != Endpoint{std::string(driver.get_master_node().get_name()), pin_name(driver), -1};
+  };
   // Materialize tie sources inside bus aliases too, including memory ports.
   // Timing, DEF and the saved logical graph must see the same bit connectivity.
   for (const auto& c : v.cells) {
@@ -7179,7 +7204,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         if (constant) {
           const auto physical_pin = tie_sink_pin(b);
           const auto driver = tie_drivers.at(Endpoint{c.name, physical_pin, -1});
-          changed |= endpoint != Endpoint{std::string(driver.get_master_node().get_name()), pin_name(driver), -1};
+          changed |= driver_changed(endpoint, driver);
         }
       }
       if (!changed) {
@@ -7231,7 +7256,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       constants.push_back(constant);
       if (constant) {
         const auto driver = tie_drivers.at(Endpoint{"PIN", bit_name(decl.name, width, b), -1});
-        changed |= endpoint != Endpoint{std::string(driver.get_master_node().get_name()), pin_name(driver), -1};
+        changed |= driver_changed(endpoint, driver);
       }
     }
     if (!changed) {
@@ -7302,7 +7327,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   bool macro_solved = false;
   // Coordinate-only workdir seeds still need a metal shape from the current technology and die edge.
   std::optional<std::pair<std::string, std::string>> seed_layers;
-  if (options.legroute_options.history && options.restart_seed) {
+  if (options.legroute_options.history && options.restart_seed && options.io_layers.empty()) {
     seed_layers = automatic_io_layers(tech, options);
   }
   size_t macro_seeded_ios = 0;  // restart-seed IOs kept before macro planning
@@ -7729,7 +7754,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // timing, clock planning and routing consume the frame. A macro solve has
   // already assigned its own pins.
   const bool resized_seed = options.restart_seed && !macro_solved && !options.restart_seed->die.empty() && v.fp.die != options.restart_seed->die;
-  if (resized_seed || (chunk_stage && options.io_spread && !options.previous && !options.restart_seed && !cache.reused)) {
+  if (resized_seed || (!options.io_layers.empty() && options.restart_seed)
+      || (chunk_stage && (options.io_spread || !options.io_layers.empty()) && !options.previous && !options.restart_seed && !cache.reused)) {
     std::vector<Status> original;
     for (auto& terminal : v.fp.terminals) {
       original.push_back(terminal.status);
@@ -7753,7 +7779,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         pin_frame.components.push_back({c.name, c.macro, c.place});
       }
     }
-    if (prepare_handoff_pins(tech, pin_frame)) {
+    if (prepare_handoff_pins(tech, pin_frame, options)) {
       v.fp.terminals = std::move(pin_frame.terminals);
       make_arrays(v, tech);
     }
@@ -8347,7 +8373,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   const auto adjust_pins = [&](dp::Design& d, int iteration, bool initialize, bool macro) {
     const auto stats = adjust_fp_pins(d, v.fp, v.io_buses, v.io_bits, io_pitch, macro ? options.macro_pin_step : options.fp_pin_step,
                                       macro ? options.macro_pin_improvement : options.fp_pin_improvement, initialize,
-                                      options.io_macro_detour ? std::optional{lef_track_capacity(tech)} : std::nullopt);
+                                      options.io_macro_detour ? std::optional{lef_track_capacity(tech)} : std::nullopt,
+                                      options.io_layers.empty() ? std::vector<Io_slot>{} : available_io_slots(v, tech, options));
     auto& history = macro ? macro_pin_history : fp_pin_history;
     const auto stage = macro ? "macro" : "fp";
     const bool first = history.empty();
@@ -8638,43 +8665,11 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
             }
             frame.components.push_back({cell.name, cell.macro, place});
           }
-          std::set<std::string> net_names;
           for (size_t i = 0; i < frame.terminals.size(); ++i) {
             frame.terminals[i].x = std::llround(snapshot.node_x[v.terminal_begin + i]);
             frame.terminals[i].y = std::llround(snapshot.node_y[v.terminal_begin + i]);
-            // The imported DEF name is not evidence of current connectivity.
-            // Rebuild every terminal alias and reserve all port identities,
-            // including unused ports, before choosing internal net names.
-            frame.terminals[i].net.clear();
-            net_names.insert(frame.terminals[i].name);
           }
-          size_t index = 0;
-          for (const auto& [driver, sinks] : v.nets) {
-            auto net_name = driver.instance == "PIN" ? driver.pin.str() : "snapshot_net_" + std::to_string(index++);
-            if (driver.instance != "PIN") {
-              const auto base = net_name;
-              unsigned suffix = 0;
-              while (!net_names.insert(net_name).second) {
-                net_name = base + "_" + std::to_string(++suffix);
-              }
-            }
-            ph::Net net{net_name, {{driver.instance, driver.pin}}};
-            for (const auto& sink : sinks) {
-              net.connections.push_back({sink.instance, sink.pin});
-            }
-            for (const auto& endpoint : net.connections) {
-              if (endpoint.instance == "PIN") {
-                frame.terminals[v.terminal.at(endpoint.pin)].net = net.name;
-              }
-            }
-            frame.nets.push_back(std::move(net));
-          }
-          for (auto& terminal : frame.terminals) {
-            if (terminal.net.empty()) {
-              terminal.net = terminal.name;
-              frame.nets.push_back(terminal_net(v, terminal.net, terminal.name));
-            }
-          }
+          snapshot_nets(frame, v);
           const std::string name = stage == dp::PlacementStage::global_placement ? "before_legalization.def"
                                    : stage == dp::PlacementStage::legalization   ? "after_legalization.def"
                                                                                  : "after_detailed.def";
@@ -10706,13 +10701,14 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       }
       if (pg_profile) {
         auto grid = make_power_grid(tech, frame, *pg_profile);
-        if (profile && !profile->io_pin_layers[0].empty() && !profile->io_pin_layers[1].empty()) {
+        if (!options.io_layers.empty() || (profile && !profile->io_pin_layers[0].empty() && !profile->io_pin_layers[1].empty())) {
           for (auto& t : grid.terminals) {
             if (const auto it = options.stage_pin_status.find(t.name); it != options.stage_pin_status.end()) {
               t.status = it->second;
             }
           }
-          grid.terminals = handoff_pins(tech, grid, profile->io_pin_layers[0], profile->io_pin_layers[1]);
+          grid.terminals = options.io_layers.empty() ? handoff_pins(tech, grid, profile->io_pin_layers[0], profile->io_pin_layers[1])
+                                                     : handoff_pins(tech, grid, options.io_layer_names(tech));
         }
         auto terminals = std::move(grid.terminals);
         for (size_t i = 0; i < frame.terminals.size(); ++i) {
@@ -14017,6 +14013,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   }
   if (options.unresolved_def_nets && imported_frame) {
     restore_imported_source_nets(v.fp, *imported_frame);
+  } else {
+    append_cell_ties(v.fp, v, net_names);
   }
   // Unconnected input ports still need a DEF NET and stable terminal identity.
   for (auto& t : v.fp.terminals) {
@@ -14048,7 +14046,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   // FP bus/pin adjustment chooses perimeter positions but leaves the seed layer and
   // shape. Before handing unpowered placement to a router, put those movable IOs
   // on the preferred edge layers with legal track, metal area and spacing.
-  if (!pg_profile && final_handoff && !options.optimization_pending && prepare_handoff_pins(tech, v.fp)) {
+  if (!pg_profile && final_handoff && !options.optimization_pending && prepare_handoff_pins(tech, v.fp, options)) {
     for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
       v.design.node_x.at(v.cells.size() + i) = v.fp.terminals[i].x;
       v.design.node_y.at(v.cells.size() + i) = v.fp.terminals[i].y;
@@ -14061,7 +14059,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       v.fp.rows = handoff_rows;
     }
     handoff_grid = make_power_grid(tech, v.fp, *pg_profile, &handoff_channel_stats);
-    handoff_grid->terminals = handoff_pins(tech, *handoff_grid, tech_profile->io_pin_layers[0], tech_profile->io_pin_layers[1]);
+    handoff_grid->terminals = options.io_layers.empty() ? handoff_pins(tech, *handoff_grid, tech_profile->io_pin_layers[0], tech_profile->io_pin_layers[1])
+                                                        : handoff_pins(tech, *handoff_grid, options.io_layer_names(tech));
     // Power terminals are appended only to the exported frame. The placement
     // and RC arrays continue to contain the original signal IO suffix.
     for (size_t i = 0; i < v.fp.terminals.size(); ++i) {

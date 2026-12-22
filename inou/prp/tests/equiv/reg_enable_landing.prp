@@ -1,0 +1,29 @@
+/*
+:name: reg_enable_landing
+:type: equiv
+:verilog_top: reg_enable_landing
+:pyrope_top: reg_enable_landing
+*/
+
+// An enable decides when a register loads, it does not delay the data: two
+// enabled registers in a row land at 2, as they do without the enable. A
+// counter has no data input, so it lands one cycle after its enable.
+pub mod reg_enable_landing(en:Bool, kill:Bool, d:U8, e:U8) -> (two:U8@[2], arms:U8@[2], count:U8@[1]) {
+  reg a:U8 = 0
+  reg b:U8 = 0
+  two = b
+  if en {
+    b = a
+    a = d
+  }
+
+  reg p:U8 = 0
+  reg q:U8 = 0
+  arms = q
+  if kill { q = p } elif en { q = p ^ 1 }
+  if en { p = e }
+
+  reg n:U8 = 0
+  count = n
+  if en { wrap n = n + 1 }
+}

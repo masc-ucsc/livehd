@@ -6,8 +6,8 @@
 // its next valid like any other write (last write wins); the payload is not
 // touched. A register with a reset value reads `.[valid]` as 1.
 pub mod empty_reg_valid_write(push:Bool, kill:Bool, d:U8) -> (q:U8@[0], v:Bool@[0], c:Bool@[0]) {
-  reg s:U8 = nil
-  reg n:U8 = 0
+  reg s:U8:[ordering="old"] = nil
+  reg n:U8:[ordering="old"] = 0
   if push { s = d }
   if kill { s.[valid] = false }
   n = d

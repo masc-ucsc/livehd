@@ -5,7 +5,7 @@
 // A definition used by both an ordinary instance and a compact loop has one
 // shared storage layout. LLVM must use that layout at both call sites.
 mod shared_loop_lane(a:U8) -> (q:U128@[0]) {
-  reg acc:U128 = 0
+  reg acc:U128:[ordering="old"] = 0
   wrap acc = acc + a
   q = acc
 }

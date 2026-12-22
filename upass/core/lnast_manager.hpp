@@ -221,6 +221,12 @@ public:
   // caller's side of the splice (the prologue binding `inl3_b`, an output read
   // back). Inline tags are `inl<salt>_` (see make_inlined_name's callers).
   static std::string_view user_name(std::string_view name) {
+    // `r__next` / `r__next3`: the written value of the register `r`
+    // (upass/ssa/program_order.cpp).
+    if (const auto pos = name.rfind("__next");
+        pos != std::string_view::npos && pos > 0 && name.find_first_not_of("0123456789", pos + 6) == std::string_view::npos) {
+      name = name.substr(0, pos);
+    }
     for (;;) {
       std::size_t i = 3;
       if (!name.starts_with("inl") || name.size() <= i || name[i] < '0' || name[i] > '9') {

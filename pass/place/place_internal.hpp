@@ -170,9 +170,10 @@ std::string pin_name(Pin pin);                                                  
 std::string bit_name(const std::string& name, int bits, int bit);                                                                                   // place.cpp
 bool apply_row_orientation(Ann_place& place, const ph::Macro& master, Orientation row);                                                             // place.cpp
 double io_spread_dbu(const ph::Floorplan& fp, double dbu);                                                    // place_io.cpp
-std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& tech, const Options& options);  // place_io.cpp
 void set_auto_terminal_shape(ph::Terminal& t, const ph::Rect& die, const ph::Technology& tech,
                              const std::pair<std::string, std::string>& layers);    // place_io.cpp
+std::vector<Io_bank> io_banks(const ph::Technology&, const Options&);
+std::pair<std::string, std::string> automatic_io_layers(const ph::Technology& tech, const Options& options);  // place_io.cpp
 dp::RoutePolicy route_policy(const Options& options, const Stage_route& stage);     // place_io.cpp
 Wire_span placed_wire_span(const dp::Design& d, const double* x, const double* y);  // place_rc.cpp
 Region_options region_options_with_tracks(const ph::Technology& tech, const ph::Floorplan& fp, const Region_options& o,
@@ -495,9 +496,9 @@ struct View {
   std::map<int, Ware_macro> ware_macros;
   size_t terminal_begin = 0;  // after cells and placement-only mask geometry
   std::set<std::string> constant_masters;
-  // synth.place.ignore_tie: top output ports left driven by a logical constant (no tie
-  // master), with that value; their PIN-only nets carry it so a DEF round trip keeps it.
-  std::map<std::string, int> tied_off_ports;
+  // Loads without a physical tie master. Keep their values out of the placement
+  // nets and export one single-pin DEF net per load for logical reconstruction.
+  std::map<Endpoint, int> logical_ties;
   std::vector<Endpoint> pins;
   std::shared_ptr<const Rc_layout> rc_layout;
   std::vector<uint64_t> rc_pin_types;
@@ -592,6 +593,7 @@ Dead_space_limits dead_space_limits(const View& v, const ph::Technology& tech, c
 bool apply_row_orientation(Cell& c, const ph::Technology& tech, Orientation row);                                                         // place.cpp
 void capture(View& v, const ph::Technology& tech, bool full);                                                                             // place.cpp
 std::shared_ptr<const Input_row_frame> prepare_rows(const ph::Technology& tech, ph::Floorplan& fp);                                       // place_io.cpp
+std::vector<Io_slot> available_io_slots(const View&, const ph::Technology&, const Options&);
 void assign_io(View& v, const ph::Technology& tech, const Options& options, bool preserve_seed_order = false);                            // place_io.cpp
 Net_wire_rc placement_wire_rc(const View& view, const dp::Design& design, const ph::Technology& tech, const Options& options);            // place_rc.cpp
 std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options, ph::Pin_locations* pin_locations,

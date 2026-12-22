@@ -34,7 +34,7 @@
 // `reg_rw_rolled_loop_1.prp` proves the rolled build against the unrolled one.
 pub mod reg_rw_rolled_loop(v:U2, d:U2, e:U4, s:U1) -> (q:U2@[0], w:U4@[0], p:U2@[0], y:U2@[0], m:U4@[0], k:U2@[0], x:U1@[0], z:U4@[0]) {
   // per-bit read of Q, then a conditional per-bit write (two carries: out, r)
-  reg r:U2 = 0
+  reg r:U2:[ordering="old"] = 0
   mut out:U2 = 0
   for i in 0..<2 {
     out#[i] = r#[i]
@@ -45,7 +45,7 @@ pub mod reg_rw_rolled_loop(v:U2, d:U2, e:U4, s:U1) -> (q:U2@[0], w:U4@[0], p:U2@
   q = out
 
   // whole-word read of Q, conditional bit write
-  reg t:U4 = 0
+  reg t:U4:[ordering="old"] = 0
   for i in 0..<4 {
     if e#[i] == 1 {
       t#[i] = (t >> 3)#[0] ^ s
@@ -54,8 +54,8 @@ pub mod reg_rw_rolled_loop(v:U2, d:U2, e:U4, s:U1) -> (q:U2@[0], w:U4@[0], p:U2@
   w = t
 
   // two registers in one loop: a0 takes a1's Q, a1 takes d
-  reg a0:U2 = 0
-  reg a1:U2 = 0
+  reg a0:U2:[ordering="old"] = 0
+  reg a1:U2:[ordering="old"] = 0
   for i in 0..<2 {
     if v#[i] == 1 {
       a0#[i] = a1#[i]
@@ -66,7 +66,7 @@ pub mod reg_rw_rolled_loop(v:U2, d:U2, e:U4, s:U1) -> (q:U2@[0], w:U4@[0], p:U2@
   y = a1
 
   // nested loops, each bit reading the mirrored bit of Q
-  reg n:U4 = 0
+  reg n:U4:[ordering="old"] = 0
   for i in 0..<2 {
     for j in 0..<2 {
       if e#[i * 2 + j] == 1 {
@@ -77,7 +77,7 @@ pub mod reg_rw_rolled_loop(v:U2, d:U2, e:U4, s:U1) -> (q:U2@[0], w:U4@[0], p:U2@
   m = n
 
   // the write before the read: the read still sees Q
-  reg b:U2 = 0
+  reg b:U2:[ordering="old"] = 0
   mut got:U2 = 0
   for i in 0..<2 {
     if v#[i] == 1 {
@@ -89,7 +89,7 @@ pub mod reg_rw_rolled_loop(v:U2, d:U2, e:U4, s:U1) -> (q:U2@[0], w:U4@[0], p:U2@
 
   // written on every path of the loop body, never read in it: the last
   // iteration's value is the flop's D when the loop runs, and it holds when not
-  reg f:U4 = 0
+  reg f:U4:[ordering="old"] = 0
   mut par:U1 = 0
   if s == 1 {
     for i in 0..<2 {

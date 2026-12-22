@@ -10,6 +10,6 @@
 // to today's a — a cross-stage operand mix.
 pipe[1] bad_mix(a:U8, b:U8) -> (x:U10) {
   reg tmp:U9 = 0
-  tmp = a + b
   x = tmp + a
+  tmp = a + b
 }

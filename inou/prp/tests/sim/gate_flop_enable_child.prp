@@ -20,16 +20,16 @@
 
 mod cnt(gclk:Clock, rst:Bool) -> (o:U4@[]) {
   reg f:U4:[clock_pin=gclk, reset_pin=rst, async=true] = 0
-  f = (f + 1)#[0..<4]
   o = f
+  f = (f + 1)#[0..<4]
 }
 
 pub mod gfec(clk:Clock, rst:Bool, go:Bool) -> (local_o:U4@[], child_o:U4@[]) {
-  reg en:Bool:[clock_pin=clk, reset_pin=rst, async=true] = false
+  reg en:Bool:[clock_pin=clk, reset_pin=rst, async=true, ordering="old"] = false
   en = go
   const g = Clock(clock_pin=clk, enable=en)
   // CONTROL: the same counter on the same gate, in this module.
-  reg lf:U4:[clock_pin=g, reset_pin=rst, async=true] = 0
+  reg lf:U4:[clock_pin=g, reset_pin=rst, async=true, ordering="old"] = 0
   lf = (lf + 1)#[0..<4]
   mut c = cnt::[name=c](gclk = g, rst = rst)
   local_o = lf

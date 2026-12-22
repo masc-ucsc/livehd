@@ -145,7 +145,7 @@ N="$W/nonil"
 mkdir -p "$N/src"
 cat > "$N/src/leaf.prp" <<'EOF'
 pub mod leaf(clock:Clock, a:U8, b:U8) -> (o:U8@[1]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   r = a ^ b
   o = r
 }

@@ -6,7 +6,7 @@ comptime const small = (const queue=(const depth=2, const wide=false), const que
 comptime const wide = (const queue=(const depth=5, const wide=true), const queues=((const depth=3), (const depth=5)), const gain=2)
 comptime const same = (const queue=(const depth=2, const wide=false), const queues=((const depth=2), (const depth=4)), const gain=1)
 mod counter<C, I=0>(x:U8) -> (p:Unsigned(bits=C.queues[I].depth + 2)@[0]) {
-  reg acc:U8 = 0
+  reg acc:U8:[ordering="old"] = 0
   if C.queue.wide { wrap acc += x + C.queue.depth } else { wrap acc += x * C.gain }
   p = acc#[0..<(C.queues[I].depth + 2)]
 }

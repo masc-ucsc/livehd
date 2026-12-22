@@ -1311,6 +1311,19 @@ std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::Grap
       }
     }
   } drop_own{dlib, &own};
+  if (own) {
+    // A bodyless cell without a model (or the flattening depth limit)
+    // can leave instances in the design-library copy. Their graph IDs
+    // cannot be used in the scratch library. Leave the stage uncollapsed.
+    for (auto n : own->body().nodes()) {
+      if (gu::type_op_of(n) == Ntype_op::Sub) {
+        if (why != nullptr) {
+          *why = "its body still contains an unresolved instance";
+        }
+        return nullptr;
+      }
+    }
+  }
   // A port-only stand-in for the candidate def in `lib`: the instance points at
   // it, and the inline splices `def`'s own body in its place.
   static std::atomic<uint64_t> seq{0};

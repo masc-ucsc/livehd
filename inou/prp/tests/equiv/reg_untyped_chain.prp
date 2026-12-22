@@ -12,6 +12,6 @@ pub mod reg_untyped_chain(a:U8) -> (o:U8@[]) {
   reg r2 = 0
   const c = r1
   r1 = a
-  r2 = c
   o = r2
+  r2 = c
 }

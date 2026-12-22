@@ -10,8 +10,8 @@
 // still reaches it. The caller-side branch merge defines the visible output.
 mod inner(a:U8) -> (out:U8@[0]) {
   reg q:U8 = 0
-  q = q ^ a
   out = q
+  q = q ^ a
 }
 
 pub mod top(en:Bool, a:U8) -> (out:U8@[0]) {

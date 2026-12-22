@@ -1223,9 +1223,10 @@ with the number of affected loads for each missing value, including when a
 platform names an unavailable `place.tie_low` or `place.tie_high`. Those constants stay
 logical and contribute no tie cell area or tie connection timing. Affected cell
 inputs float in the physical view, so the layout cannot be fabricated.
-A constant top output keeps a PIN-only net whose `Net::tie` value (DEF
-`PROPERTY LHD_TIE`) restores the constant on DEF import. The option and library
-contents participate in placement-cache identity.
+Each affected cell input or top output gets a single-pin DEF net with
+`PROPERTY LHD_TIE 0` or `PROPERTY LHD_TIE 1`. LiveHD restores the constant on
+DEF import so exported Verilog preserves the value. These nets require no
+routing. The option and library contents participate in placement-cache identity.
 
 Full mode checks site/row alignment, cell overlap and core bounds independently,
 then writes and reads back `synth/place/out.def`. GP mode may overlap, reports
@@ -2551,6 +2552,18 @@ plan's leftover overflow may grow the core at most `synth.place.legroute.area_re
 driver's restarts. Under an interactive GUI session the main GP stays in the native GP owner (snapshot, fork and
 optimizer continuation), the plan rounds start their retained optimizer from its converged positions, and
 edit-mode moves are replayed on the final placement. `synth.place.legroute=false` turns the plan off.
+
+For a block whose ports force a larger die, set `--set synth.route.io_layers=LOW:HIGH`.
+Use the actual LEF layer names in bottom-to-top order. Both endpoints are included and must lie in
+the active signal stack selected by `synth.route.layers` or the technology default. Include at least one
+horizontal and one vertical layer with preferred tracks. The default keeps the existing horizontal
+and vertical pair. Left and right edges use horizontal wires, top and bottom edges use vertical wires.
+The generated die counts each metal separately, including coincident tracks. Pin assignment and router
+handoff use the same selection. Fixed, locked and supply pins retain their shapes.
+
+Shared chunk contact slots use the intersection with `synth.place.chunk.route_layers`. With no IO range
+the existing chunk policy applies. Internal region boundary pins are placement anchors without metal
+shapes. This setting leaves through-wire capacity and region cut estimates unchanged.
 
 Each plan round's global route seeds nets with FastRoute-style L/Z patterns on the remaining edge capacity
 (`synth.place.legroute.global_pattern`, on by default) and falls back to the negotiated maze only where a pattern

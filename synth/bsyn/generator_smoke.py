@@ -112,7 +112,7 @@ for method in ("tdm", "csa", "dadda"):
 source = root / "m.prp"
 for method, control in (("auto", csa), ("tdm", tdm), ("csa", csa), ("dadda", dadda)):
     source.write_text(f"""pub mod m::[timecheck=false,synth.multiplier="{method}"](clk:Clock, a:U6, b:U6) -> (y:U1@[]) {{
-  reg r:U1 = 0b?
+  reg r:U1:[ordering="old"] = 0b?
   r = (a*b)#[5..=5]
   y = r
 }}""")

@@ -10,13 +10,13 @@
 // CHANGE between steps are still an explicit waveform: one clock event a step.
 
 mod ccp_cnt(clk:Clock, en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
 }
 
 mod ccp_minted(en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
 }

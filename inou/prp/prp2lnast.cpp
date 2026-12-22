@@ -2132,13 +2132,17 @@ Lnast_nid prp_child_nid(const Lnast& src, const Lnast_nid& nid, int n) {
   }
   return Lnast_nid{};
 }
-// Sibling blocks may declare independent state with the same spelling. Both
-// simulation and graph lowering key registers by module-local identity.
+// Sibling blocks may declare independent state with the same spelling, or a
+// variable spelled like a register of another block. Everything after this
+// point keys a register by its module-local name.
 void rename_local_state(Lnast& ln, const Lnast_nid& nid, std::string_view from, std::string_view to) {
   const auto type = ln.get_type(nid);
   if (Lnast_ntype::is_ref(type)) {
-    if (ln.get_name(nid) == from) {
+    const auto name = ln.get_name(nid);
+    if (name == from) {
       ln.set_name(nid, to);
+    } else if (name.size() > from.size() && name.starts_with(from) && name[from.size()] == '.') {
+      ln.set_name(nid, absl::StrCat(to, name.substr(from.size())));  // a field of an inline tuple type
     }
     return;
   }
@@ -2167,7 +2171,12 @@ void Prp2lnast::rewrite_decls_to_declare() {
   absl::flat_hash_set<Lnast_nid> copied_shape_seeds;
   absl::flat_hash_set<std::string> declared_names;
   absl::flat_hash_set<std::string> state_names;
-  std::vector<std::pair<Lnast_nid, std::string>> sibling_state;
+  struct Local {
+    Lnast_nid scope;
+    std::string name;
+    bool state;
+  };
+  std::vector<Local> locals;  // every block-local declaration, in program order
 
   // Recursive copy; at each `stmts` block, fold the declaration cluster
   // (attr_set(t,"type",K) [+ attr_set(t,"comptime")] [+ type_spec(t,TYPE)])
@@ -2181,6 +2190,9 @@ void Prp2lnast::rewrite_decls_to_declare() {
       copied_shape_seeds.insert(nn);
     }
     if (!Lnast_ntype::is_stmts(type)) {
+      if (const auto index = lnast->get_first_child(src_nid); Lnast_ntype::is_for(type) && !index.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(index))) {
+        locals.push_back({nn, std::string(lnast->get_name(index)), false});
+      }
       for (auto c : lnast->children(src_nid)) {
         copy_merge(c, nn);
       }
@@ -2219,9 +2231,11 @@ void Prp2lnast::rewrite_decls_to_declare() {
       std::string target(prp_child_name(*lnast, k, 0));
       std::string kind(prp_child_name(*lnast, k, 2));
       declared_names.insert(target);
-      if ((kind == "reg" || kind == "stage") && !state_names.insert(target).second) {
-        sibling_state.emplace_back(nn, target);
+      const bool state = kind == "reg" || kind == "stage";
+      if (state) {
+        state_names.insert(target);
       }
+      locals.push_back({nn, target, state});
       bool comptime = false;
       Lnast_nid type_node = {};
       size_t j = i + 1;
@@ -2292,7 +2306,11 @@ void Prp2lnast::rewrite_decls_to_declare() {
     copy_merge(c, dst_root);
   }
   unsigned suffix = 0;
-  for (const auto& [scope, name] : sibling_state) {
+  absl::flat_hash_set<std::string> kept;
+  for (const auto& [scope, name, state] : locals) {
+    if (!state_names.contains(name) || (state && kept.insert(name).second)) {
+      continue;  // the first register of a name keeps it
+    }
     std::string fresh;
     do {
       fresh = std::format("{}__scope_{}", name, ++suffix);

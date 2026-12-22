@@ -21,9 +21,9 @@ mod preview_commit(clk:Clock, en_next:Bool, d:U8) -> (q:U8@[0]) {
 pub mod split_child_top(clk:Clock, launch:Bool, d:U8)
         -> (q:U8@[0], launch_q_o:Bool@[]) {
   reg launch_q:Bool:[clock_pin=clk] = false
-  launch_q = launch
   launch_q_o = launch_q
   q = preview_commit(clk=clk, en_next=launch_q, d=d)
+  launch_q = launch
 }
 
 test split_child_top.latch_samples_before_parent_posedge {

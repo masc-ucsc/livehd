@@ -21,9 +21,9 @@
 // upass.timecheck with no source span; the tolg form carries one.
 mod dly2(en:Bool, d:U4) -> (vld:Bool@[1], q:U4@[0]) {
   reg vr:Bool = false
-  vr = en
   vld = vr
-  reg r:U4 = 0
+  vr = en
+  reg r:U4:[ordering="old"] = 0
   if en { r = d }
   q = r
 }

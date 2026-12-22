@@ -11,8 +11,8 @@
 // clock-ambiguous error, not a silent clock swap.
 
 pub mod clock_pin_without_ref(clk1:Clock, clk2:Clock, d:U4) -> (q:U4@[1], p:U4@[1]) {
-  reg r:U4:[clock_pin=clk2] = 5
-  reg s:U4:[clock_pin=clk1] = 5
+  reg r:U4:[clock_pin=clk2, ordering="old"] = 5
+  reg s:U4:[clock_pin=clk1, ordering="old"] = 5
   r = d
   s = d
   q = r

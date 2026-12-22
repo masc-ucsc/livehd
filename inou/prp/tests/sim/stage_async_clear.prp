@@ -10,7 +10,7 @@
 // the reset value. (It used to be retimed with the path condition, so the clear
 // only landed when a token happened to be in flight.)
 pub mod stage_async_clear(flush:Clear, c:Bool, a:U8) -> (o:U8@[1]) {
-  reg n:U8:[async=true] = 5
+  reg n:U8:[async=true, ordering="old"] = 5
   stage[1] s = a
   if c { wrap n += s }
   o = n

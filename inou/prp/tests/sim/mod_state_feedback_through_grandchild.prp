@@ -18,7 +18,7 @@
 // fixtures (sim/mod_state_feedback_through_child.prp) but not this one.
 // No `::[timecheck=false]` anywhere: the fix must accept the plain spelling.
 mod st(en:Bool, d:U4) -> (q:U4@[0]) {
-  reg r:U4 = 8
+  reg r:U4:[ordering="old"] = 8
   if en { r = d }
   q = r
 }

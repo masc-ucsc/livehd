@@ -11,8 +11,8 @@ type MyClk = Clock
 
 fluid areg(c:MyClk, a:U8) -> (r:U9) {
   reg q:U8 = 0
-  q = a                        // updates only when the stage completes
   r = q + 1
+  q = a                        // updates only when the stage completes
 }
 
 fluid wtry(a:U8) -> (r:U8) {

@@ -19,7 +19,7 @@ lib, lef = seq_library(root)
 tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
 source = root / "banks.prp"
 source.write_text("""pub mod bank(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {
-  reg payload:U8:[clock_pin=clk, reset_pin=rst] = 0
+  reg payload:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and valid_in { payload = d }
   q = payload
 }

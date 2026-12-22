@@ -24,8 +24,8 @@
 // diagnostic is the cycle mix at the operation that combines the two cycles.
 mod st1(d:U4) -> (q:U4@[1]) {
   reg r:U4 = 8
-  r = d
   q = r
+  r = d
 }
 
 pub mod rtop(req:U4) -> (g:U4@[0]) {

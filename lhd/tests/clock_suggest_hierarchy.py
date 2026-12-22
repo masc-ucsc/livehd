@@ -16,8 +16,8 @@ call = "(advance=advance, clk=clk, d=d, flush=flush, rst=rst, valid_in=valid_in)
 leaf = (
     f"pub mod bank{ports}"
     + """ {
-  reg full:Bool:[clock_pin=clk, reset_pin=rst] = false
-  reg payload:U32:[clock_pin=clk, reset_pin=rst] = 0
+  reg full:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
+  reg payload:U32:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance {
     full = valid_in and !flush
   }
@@ -183,7 +183,7 @@ for protected in (False, True):
         reader = "flush and stage_a.valid and stage_a.q != 0"
     sticky = wrapper.replace(
         "  valid = stage_a.valid\n",
-        f"""  reg sticky:Bool:[clock_pin=clk, reset_pin=rst] = false
+        f"""  reg sticky:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
   if {reader} {{
     sticky = true
   }}
@@ -222,7 +222,7 @@ assert len(row["single"]) == 5 and all(p["full"] for p in row["single"].values()
 assert not analyze("computed_repeat", proposal)[2]
 unsafe = wrapper.replace(
     "  valid = stage_a.valid\n",
-    """  reg remembered:Bool:[clock_pin=clk, reset_pin=rst] = false
+    """  reg remembered:Bool:[clock_pin=clk, reset_pin=rst, ordering="old"] = false
   if flush and stage_a.q != 0 {
     remembered = true
   }

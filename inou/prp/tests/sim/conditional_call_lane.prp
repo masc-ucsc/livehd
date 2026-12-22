@@ -133,9 +133,9 @@ test conditional_nil.enabled_clears {
 // A conditional stateful call must not advance the child's state while its
 // arm is inactive, and its raw output must remain hidden by the caller merge.
 mod conditional_state_inner(a:U8) -> (out:U8@[0]) {
-  reg q:U8 = 0
-  q = q ^ a
+  reg q:U8:[ordering="old"] = 0
   out = q
+  q = q ^ a
 }
 
 pub mod conditional_state_top(en:Bool, a:U8) -> (out:U8@[0]) {
@@ -175,7 +175,7 @@ test conditional_state_top.hold_and_mask {
 // `clk_i` and an active-low `rst_ni` (`negreset=true`: the name carries no
 // polarity).
 mod named_clock_leaf(clk_i:Clock, rst_ni:Reset, a:U8) -> (out:U8@[0]) {
-  reg q:U8:[clock_pin=clk_i, reset_pin=rst_ni, negreset=true] = 0
+  reg q:U8:[clock_pin=clk_i, reset_pin=rst_ni, negreset=true, ordering="old"] = 0
   wrap q = q + a
   out = q
 }
@@ -189,8 +189,8 @@ pub mod conditional_named_top(clk_i:Clock, rst_ni:Reset, en:Bool, a:U8) ->
 
   // Non-vacuity control on the same explicit clock/reset domain.
   reg every:U8:[clock_pin=clk_i, reset_pin=rst_ni, negreset=true] = 0
-  every = a
   ctl = every
+  every = a
 }
 
 test conditional_named_top.hold_named_clock_and_open_gate_for_reset {

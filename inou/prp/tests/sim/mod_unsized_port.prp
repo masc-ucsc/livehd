@@ -6,7 +6,7 @@
 // actual at each call, as an untyped input does and as a comb's does once it is
 // inlined. It used to lower to a 1-bit port that truncated every actual.
 mod acc(a:Unsigned) -> (r:U16@[0]) {
-  reg total:U16 = 0
+  reg total:U16:[ordering="old"] = 0
   wrap total = total + a
   r = total
 }

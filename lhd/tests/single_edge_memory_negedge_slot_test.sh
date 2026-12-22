@@ -60,8 +60,8 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 cat > "$W/memneg.prp" <<'EOF'
 pub mod memneg(d:U8, we:Bool, wa:U2, ra:U2) -> (rd:U8@[1], qp:U8@[1], qn:U8@[2]) {
-  reg st:U8 = 0                          // posedge flop -> slot 0
-  reg nf:U8:[posclk=false] = 0           // negedge flop -> slot 1
+  reg st:U8:[ordering="old"] = 0                          // posedge flop -> slot 0
+  reg nf:U8:[posclk=false, ordering="old"] = 0           // negedge flop -> slot 1
   reg m:[4]U8:[posclk=false] = nil       // the memory COMMITS ON THE FALL
   st = d
   nf = st

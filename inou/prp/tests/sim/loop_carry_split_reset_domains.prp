@@ -21,10 +21,10 @@
 // (sim.init_zero=false, the default): it must HOLD that draw through reset and
 // until the first push, then take one byte per push.
 pub mod loop_carry_split_reset_domains(reset:Reset, en:U1, d:U8) -> (q:U32@[], v:U4@[]) {
-  reg snap:U32 = nil
-  reg valids:U4:[reset_pin = reset, async = true] = 0
+  reg snap:U32:[ordering="old"] = nil
+  reg valids:U4:[reset_pin = reset, async = true, ordering="old"] = 0
   reg ptr:U2:[reset_pin = reset, async = true] = 0
-  reg ren:U1:[reset_pin = reset, async = true] = 0
+  reg ren:U1:[reset_pin = reset, async = true, ordering="old"] = 0
   ren = en
   mut nxt:U32 = snap
   mut nv:U4 = valids

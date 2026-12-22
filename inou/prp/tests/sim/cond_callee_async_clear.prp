@@ -8,7 +8,7 @@
 // register is ORed back in after the token valid: a `flush` landing while no
 // token is in flight (the call absent) still restores `count`.
 mod alane2(x:U8) -> (q:U8@[1]) {
-  reg count:U8:[async=true] = 30
+  reg count:U8:[async=true, ordering="old"] = 30
   stage[1] y = x
   wrap count += y
   q = count

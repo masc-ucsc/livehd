@@ -11,7 +11,7 @@
 // raw wire (docs 04b), never an inverted one chosen by the `_n` name.
 
 mod rnr_cnt(clk:Clock, rst_n:Reset, en:Bool) -> (q:U8@[0]) {
-  reg c:U8:[negreset=false] = 7
+  reg c:U8:[negreset=false, ordering="old"] = 7
   if en { wrap c = c + 1 }
   q = c
 }

@@ -560,6 +560,7 @@ private:
   // slang attr vocabulary to the Pyrope source one: initial->init,
   // sync->async with the value inverted, everything else verbatim).
   void collect_folded_attrs(Lnast_nid stmts_nid);
+  void mark_flop_reads(Lnast_nid stmts);  // `ordering="old"` for a register read after a write
   // Clocks and resets bind BY TYPE in Pyrope (docs 07-typesystem "Clock and
   // Reset"): decide, per `Clock`/`Reset`-class input (io_meta sig; a Verilog
   // unit's clk/rst were stamped by upass.ssa), whether the signature prints it

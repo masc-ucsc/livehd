@@ -7,8 +7,8 @@
 // is minted. `reg x:T:[reset_pin=false] = 0b?` (what a bare `reg x:T` meant
 // before the owner ruling made it the error reg-needs-init) is raw the same way.
 pub mod empty_reg_raw(en:Bool, d:U8) -> (q:U8@[0], v:Bool@[0], w:Bool@[0]) {
-  reg s:U8:[reset_pin=false] = nil
-  reg b:U8:[reset_pin=false] = 0b?
+  reg s:U8:[reset_pin=false, ordering="old"] = nil
+  reg b:U8:[reset_pin=false, ordering="old"] = 0b?
   if en { s = d; b = d }
   q = s ^ b
   v = s.[valid]

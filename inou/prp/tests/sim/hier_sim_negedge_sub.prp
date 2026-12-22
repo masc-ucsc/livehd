@@ -36,9 +36,9 @@ mod negchild(din:U8) -> (o:U8@[1]) {
 }
 
 pub mod souter(d:U8) -> (qa:U8@[1], qn:U8@[2]) {
-  reg a:U8 = 0
-  a  = d
+  reg a:U8:[ordering="old"] = 0
   qa = a
+  a  = d
   stage[1] i = negchild(din=a)
   qn = i
 }

@@ -7,7 +7,7 @@
 // (!pick and rst_b), never on the unselected reset.
 mod inner(clk:Clock, rst_a:Reset, rst_b:Reset, pick:Bool) -> (q:U8@[0]) {
   const r = if pick { rst_a } else { rst_b }
-  reg c:U8:[clock_pin=clk, reset_pin=r] = 5
+  reg c:U8:[clock_pin=clk, reset_pin=r, ordering="old"] = 5
   wrap c += 1
   q = c
 }

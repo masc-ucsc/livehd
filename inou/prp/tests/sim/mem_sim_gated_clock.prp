@@ -43,8 +43,8 @@ pub mod memg(clk:Clock, en:Bool, a:U2, d:U8, we:Bool) -> (rd:U8@[0], ctl:U8@[1])
   // CONTROL: a flop on the UNGATED reference clock, so a failure on `rd` is
   // specifically the memory's clock and not a dead testbench.
   reg c:U8:[clock_pin=clk] = 0
-  c   = d
   ctl = c
+  c   = d
 }
 
 test memg.gated_memory_holds_while_the_gate_is_closed {

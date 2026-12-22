@@ -10,8 +10,8 @@
 // The child phase contract must prove before hierarchical collapse.
 pub mod phase_hier_latch_neg_cell::[timecheck=false](clk:Clock, d:U3) -> (q:U3@[]) {
   reg captured:U3:[clock_pin=clk, posclk=false, reset_pin=false] = 0b?
-  captured = d ^ 0ub101
   q = captured
+  captured = d ^ 0ub101
 }
 
 pub mod phase_hier_latch_neg::[timecheck=false](clk:Clock, d:U3, mask:U3) -> (q:U3@[]) {

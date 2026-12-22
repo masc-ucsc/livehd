@@ -6,8 +6,8 @@
 // is loaded where its first user needs it, which can be after the other register was already stored in place (an
 // early, immediate state store): each must still see the value from before the edge.
 pub mod early_store_deferred_cast(x:U4) -> (oa:U8@[], ob:U4@[]) {
-  reg a:U8 = 5
-  reg b:U4 = 3
+  reg a:U8:[ordering="old"] = 5
+  reg b:U4:[ordering="old"] = 3
   a = b
   b = a#[0..<4]
   oa = a

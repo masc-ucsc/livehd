@@ -41,8 +41,8 @@
 // tick sees the forwarded value and passes even though the array was never
 // written. The forwarding is what hid this bug from every existing fixture.
 pub mod mwe(d:U8) -> (rd:U10@[0], qn:U8@[1], we:Bool@[0]) {
-  reg st:U8 = 0                       // POSEDGE flop feeding the write cone
-  reg nf:U8:[posclk=false] = 0        // the NEGEDGE flop that engages phase 2
+  reg st:U8:[ordering="old"] = 0                       // POSEDGE flop feeding the write cone
+  reg nf:U8:[posclk=false, ordering="old"] = 0        // the NEGEDGE flop that engages phase 2
   reg m:[4]U10 = nil
   st = d
   nf = d
@@ -83,7 +83,7 @@ pub mod mixed(a:U2, d:U8) -> (sample:U8@[1], rd:U8@[0], fallword:U8@[0]) {
   reg data:U8 = 0
   reg rising:[4]U8:[ordering="fwd"] = 0
   reg falling:[4]U8:[posclk=false, ordering="old"] = 0
-  reg captured:U8:[posclk=false] = 0
+  reg captured:U8:[posclk=false, ordering="old"] = 0
   rising[a] = data
   captured = rising[a]
   falling[a] = d

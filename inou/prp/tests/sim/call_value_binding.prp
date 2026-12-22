@@ -10,8 +10,8 @@ type Pair = (v:U8, flags:U2)
 
 mod mk(a:U8) -> (r:Pair@[1]) {
   reg x:Pair = nil
-  x = (v=a, flags=2)
   r = x
+  x = (v=a, flags=2)
 }
 
 comb use(x:Pair) -> (o:U8) { wrap o = x.v + x.flags }
@@ -20,8 +20,8 @@ comb use(x:Pair) -> (o:U8) { wrap o = x.v + x.flags }
 // the output's type is only known per call, and the value form still reads it.
 mod hold<Word>(value:Word) -> (data:Word@[1]) {
   reg x:Word = nil
-  x = value
   data = x
+  x = value
 }
 
 mod top(a:U8) -> (v:U8@[1], w:U8@[1], g:U2@[1]) {

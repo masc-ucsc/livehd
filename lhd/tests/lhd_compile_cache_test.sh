@@ -284,7 +284,7 @@ has_phase "$W/damaged.json" pass.upass || fail "damaged cache did not recover th
 # stale no-clock boundary; the final mixed result must still equal cold.
 cat > "$W/src/leaf.prp" <<'EOF'
 pub mod add1(a:U8) -> (r:U9@[1]) {
-  reg q:U9 = 0
+  reg q:U9:[ordering="old"] = 0
   q = a + 2
   r = q
 }
@@ -327,7 +327,7 @@ grep -q 'input.*clock' "$W/v/"*.v || fail "restored stateful child lost the pare
 # fact into a false direct-declaration scan over the wrapper's empty stub.
 cat > "$W/src/deep.prp" <<'EOF'
 pub mod hold(a:U8) -> (r:U9@[1]) {
-  reg q:U9 = 0
+  reg q:U9:[ordering="old"] = 0
   q = a + 3
   r = q
 }
@@ -981,7 +981,7 @@ mcompile tbig "$MW/tbig.wide_cold.json" "$MW/cold_tbig_wide" "$MW/cw_tbig_wide" 
 # register and the warm compile used to stay silent.
 cat > "$MW/src/clklib.prp" <<'EOF'
 pub mod cleaf(clk:Clock, d:U4) -> (q:U4@[1]) {
-  reg r:U4 = 0
+  reg r:U4:[ordering="old"] = 0
   r = d
   q = r
 }

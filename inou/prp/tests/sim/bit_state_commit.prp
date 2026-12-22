@@ -6,8 +6,8 @@
 // Independent one-bit captures share the old-Q phase barrier. Inactive
 // captures must hold Q even when their previously staged D is different.
 pub mod bit_state_commit(en:Bool, d:U1, other:U1) -> (a:U1@[0], b:U1@[0], c:U1@[0]) {
-  reg first:U1 = 0
-  reg second:U1 = 1
+  reg first:U1:[ordering="old"] = 0
+  reg second:U1:[ordering="old"] = 1
   reg third:U1 = 0
   a = first
   b = second

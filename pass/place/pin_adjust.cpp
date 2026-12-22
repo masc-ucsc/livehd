@@ -14,7 +14,7 @@
 namespace livehd::placement {
 namespace dp = DreamPlace::native;
 namespace {
-using Point = std::pair<double, double>;
+using Point = Io_slot;
 struct Bounds {
   double xl, yl, xh, yh, weight;
 };
@@ -170,7 +170,8 @@ double Pin_detour_index::operator()(double px, double py, double xl, double yl, 
 }
 
 Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const std::vector<std::string>& buses, const std::vector<int>& bits, double pitch,
-                                double step_fraction, double improvement, bool initialize, std::optional<std::pair<double, double>> track_capacity) {
+                                double step_fraction, double improvement, bool initialize, std::optional<std::pair<double, double>> track_capacity,
+                                std::vector<Io_slot> slots) {
   const size_t count = fp.terminals.size();
   if (buses.size() != count || bits.size() != count || count > d.node_x.size() || !std::isfinite(pitch) || pitch <= 0 || !std::isfinite(step_fraction)
       || step_fraction <= 0 || step_fraction > .5 || !std::isfinite(improvement) || improvement < 0 || improvement >= 1) {
@@ -185,36 +186,42 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
     throw std::invalid_argument("invalid IO die boundary");
   }
   const auto edge_distance
-      = [&](Point p) { return std::min({std::abs(p.first - die.xl), std::abs(p.first - die.xh), std::abs(p.second - die.yl), std::abs(p.second - die.yh)}); };
-  const auto position = [&](Point p) {
+      = [&](const Point& p) { return std::min({std::abs(p.x - die.xl), std::abs(p.x - die.xh), std::abs(p.y - die.yl), std::abs(p.y - die.yh)}); };
+  const auto position = [&](const Point& p) {
     // Imported pin centers can be inset from the edge by half their shape.
     // Project those centers for circular ordering; retain their physical XY.
     const double offset = edge_distance(p);
     if (offset > pitch) {
       throw std::invalid_argument("adjustable bus has a pin away from the die perimeter");
     }
-    if (std::abs(p.first - die.xl) == offset) {
-      return std::clamp(p.second - die.yl, 0., height);
+    if (std::abs(p.x - die.xl) == offset) {
+      return std::clamp(p.y - die.yl, 0., height);
     }
-    if (std::abs(p.second - die.yh) == offset) {
-      return height + std::clamp(p.first - die.xl, 0., width);
+    if (std::abs(p.y - die.yh) == offset) {
+      return height + std::clamp(p.x - die.xl, 0., width);
     }
-    if (std::abs(p.first - die.xh) == offset) {
-      return height + width + std::clamp(die.yh - p.second, 0., height);
+    if (std::abs(p.x - die.xh) == offset) {
+      return height + width + std::clamp(die.yh - p.y, 0., height);
     }
-    return 2 * height + width + std::clamp(die.xh - p.first, 0., width);
+    return 2 * height + width + std::clamp(die.xh - p.x, 0., width);
   };
-  const auto distance = [&](Point a, Point b) {
+  const auto distance = [&](const Point& a, const Point& b) {
     const double delta = std::abs(position(a) - position(b));
     return std::min(delta, perimeter - delta);
   };
+  const bool layered = !slots.empty();
+  // Explicit sites are already spaced on each metal. Reserve only that metal at coincident coordinates.
+  const double gap = layered ? 1 : pitch;
+  const auto precedes
+      = [&](const Point& a, const Point& b) { return std::pair{position(a), std::string_view(a.layer)} < std::pair{position(b), std::string_view(b.layer)}; };
   std::vector<Point> xy;
   std::map<std::string, std::vector<int>> groups;
   for (size_t i = 0; i < count; ++i) {
     if (first + i < static_cast<size_t>(d.num_movable) || d.node_size_x[first + i] || d.node_size_y[first + i]) {
       throw std::invalid_argument("IO adjustment requires a zero-area fixed terminal suffix");
     }
-    xy.emplace_back(fp.terminals[i].x, fp.terminals[i].y);
+    const auto& t = fp.terminals[i];
+    xy.emplace_back(t.x, t.y, layered && !t.shapes.empty() ? t.shapes.front().layer : std::string{});
     groups[buses[i]].push_back(i);
   }
   for (auto& [name, group] : groups) {
@@ -226,16 +233,17 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       }
     }
   }
-  const auto fixed = [&](int pin) { return fp.terminals[pin].status == physical::Status::FIXED; };
+  const auto fixed = [&](int pin) { return !movable_io(fp.terminals[pin]); };
   // Corners have a full-pitch margin: adjacent-edge rectangles cannot collide.
-  std::vector<Point> slots;
-  for (double y = die.yl + pitch; y <= die.yh - pitch; y += pitch) {
-    slots.emplace_back(die.xl, std::round(y));
-    slots.emplace_back(die.xh, std::round(y));
-  }
-  for (double x = die.xl + pitch; x <= die.xh - pitch; x += pitch) {
-    slots.emplace_back(std::round(x), die.yl);
-    slots.emplace_back(std::round(x), die.yh);
+  if (!layered) {
+    for (double y = die.yl + pitch; y <= die.yh - pitch; y += pitch) {
+      slots.emplace_back(die.xl, std::round(y));
+      slots.emplace_back(die.xh, std::round(y));
+    }
+    for (double x = die.xl + pitch; x <= die.xh - pitch; x += pitch) {
+      slots.emplace_back(std::round(x), die.yl);
+      slots.emplace_back(std::round(x), die.yh);
+    }
   }
   // An imported fixed pin need not lie on our generated slot grid.
   for (size_t i = 0; i < count; ++i) {
@@ -247,10 +255,10 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       }
     }
   }
-  std::sort(slots.begin(), slots.end(), [&](Point a, Point b) { return position(a) < position(b); });
+  std::sort(slots.begin(), slots.end(), precedes);
   slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
   std::vector<double> slot_position;
-  for (Point p : slots) {
+  for (const auto& p : slots) {
     slot_position.push_back(position(p));
   }
   std::vector<std::vector<int>> incident(count);
@@ -284,12 +292,10 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
   }
   // Hard macros at their current positions (they may still be moving in a mixed-size GP).
   const Pin_detour_index detour(track_capacity ? pin_blockers(d, *track_capacity) : Pin_blockers{}, die);
-  const auto cost = [&](int pin, Point p) {
+  const auto cost = [&](int pin, const Point& p) {
     double value = 0;
     for (const auto& b : bounds[pin]) {
-      value += b.weight
-               * (std::max(b.xh, p.first) - std::min(b.xl, p.first) + std::max(b.yh, p.second) - std::min(b.yl, p.second)
-                  + detour(p.first, p.second, b.xl, b.yl, b.xh, b.yh));
+      value += b.weight * (std::max(b.xh, p.x) - std::min(b.xl, p.x) + std::max(b.yh, p.y) - std::min(b.yl, p.y) + detour(p.x, p.y, b.xl, b.yl, b.xh, b.yh));
     }
     return value;
   };
@@ -301,8 +307,8 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       double xl = INFINITY, yl = INFINITY, xh = -INFINITY, yh = -INFINITY;
       for (int k = d.flat_net2pin_start[net]; k < d.flat_net2pin_start[net + 1]; ++k) {
         const int p = d.flat_net2pin[k], n = d.pin2node[p];
-        const double x = (size_t(n) >= first ? xy[n - first].first : d.node_x[n]) + d.pin_offset_x[p];
-        const double y = (size_t(n) >= first ? xy[n - first].second : d.node_y[n]) + d.pin_offset_y[p];
+        const double x = (size_t(n) >= first ? xy[n - first].x : d.node_x[n]) + d.pin_offset_x[p];
+        const double y = (size_t(n) >= first ? xy[n - first].y : d.node_y[n]) + d.pin_offset_y[p];
         xl = std::min(xl, x);
         xh = std::max(xh, x);
         yl = std::min(yl, y);
@@ -327,15 +333,15 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
           if (n == t) {
             continue;
           }
-          const double x = (size_t(n) >= first ? xy[n - first].first : d.node_x[n]) + d.pin_offset_x[p];
-          const double y = (size_t(n) >= first ? xy[n - first].second : d.node_y[n]) + d.pin_offset_y[p];
+          const double x = (size_t(n) >= first ? xy[n - first].x : d.node_x[n]) + d.pin_offset_x[p];
+          const double y = (size_t(n) >= first ? xy[n - first].y : d.node_y[n]) + d.pin_offset_y[p];
           ol = std::min(ol, x);
           orr = std::max(orr, x);
           ob = std::min(ob, y);
           ot = std::max(ot, y);
         }
         if (std::isfinite(ol)) {
-          value += d.net_weights[net] * detour(xy[t - first].first, xy[t - first].second, ol, ob, orr, ot);
+          value += d.net_weights[net] * detour(xy[t - first].x, xy[t - first].y, ol, ob, orr, ot);
         }
       }
     }
@@ -343,8 +349,8 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
   };
   const auto apply = [&] {
     for (size_t i = 0; i < count; ++i) {
-      d.node_x[first + i] = xy[i].first;
-      d.node_y[first + i] = xy[i].second;
+      d.node_x[first + i] = xy[i].x;
+      d.node_y[first + i] = xy[i].y;
     }
   };
   const auto ordered = [&](const std::vector<int>& group) {
@@ -352,7 +358,7 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       return true;
     }
     std::vector<int> order = group;
-    std::sort(order.begin(), order.end(), [&](int a, int b) { return position(xy[a]) < position(xy[b]); });
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return precedes(xy[a], xy[b]); });
     const auto zero = std::find(order.begin(), order.end(), group.front()) - order.begin();
     bool up = true, down = true;
     for (size_t k = 0; k < group.size(); ++k) {
@@ -364,6 +370,13 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
   Pin_adjust_stats stats;
   stats.before = dp::hpwl(d);
   const auto original = xy;
+  const auto same_layer = [&](size_t i, const Point& slot) {
+    if (!layered || !fixed(i)) {
+      return xy[i].layer == slot.layer;
+    }
+    const auto& shapes = fp.terminals[i].shapes;
+    return shapes.empty() || std::ranges::any_of(shapes, [&](const auto& shape) { return shape.layer == slot.layer; });
+  };
   std::vector<bool> occupied(count);
   for (size_t i = 0; i < count; ++i) {
     occupied[i] = !initialize || fixed(i);
@@ -382,9 +395,9 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       }
       // A fully fixed imported pin may lie inside the die. It is an obstacle
       // only when its actual geometry reaches a perimeter slot.
-      if (edge_distance(xy[i]) > pitch) {
+      if (edge_distance(xy[i]) > gap) {
         for (size_t j = 0; j < slots.size(); ++j) {
-          if (std::abs(xy[i].first - slots[j].first) + std::abs(xy[i].second - slots[j].second) < pitch - .1) {
+          if (same_layer(i, slots[j]) && std::abs(xy[i].x - slots[j].x) + std::abs(xy[i].y - slots[j].y) < gap - .1) {
             ++blocked[j];
             blocker[j] = i;
           }
@@ -393,10 +406,13 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       }
       const double t = position(xy[i]);
       for (double shift : {-perimeter, 0., perimeter}) {
-        auto lo = std::upper_bound(slot_position.begin(), slot_position.end(), t + shift - pitch + .1);
-        auto hi = std::lower_bound(slot_position.begin(), slot_position.end(), t + shift + pitch - .1);
+        auto lo = std::upper_bound(slot_position.begin(), slot_position.end(), t + shift - gap + .1);
+        auto hi = std::lower_bound(slot_position.begin(), slot_position.end(), t + shift + gap - .1);
         for (auto it = lo; it != hi; ++it) {
           const size_t j = it - slot_position.begin();
+          if (!same_layer(i, slots[j])) {
+            continue;
+          }
           ++blocked[j];
           blocker[j] = i;
         }
@@ -413,7 +429,8 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       if (anchor != group.end()) {
         starts = {size_t(std::find(slots.begin(), slots.end(), xy[*anchor]) - slots.begin())};
       } else if (!slots.empty()) {
-        starts.push_back(std::min_element(slots.begin(), slots.end(), [&](Point a, Point b) { return cost(group[0], a) < cost(group[0], b); }) - slots.begin());
+        starts.push_back(std::min_element(slots.begin(), slots.end(), [&](const Point& a, const Point& b) { return cost(group[0], a) < cost(group[0], b); })
+                         - slots.begin());
       }
       double best = INFINITY;
       std::vector<Point> chosen;
@@ -428,7 +445,7 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
             sequence.push_back(group[(pivot + direction * int(k) + int(group.size())) % group.size()]);
           }
           const auto assigned = ordered_pin_slots(sequence.size(), m, [&](size_t k, size_t slot) {
-            const Point p = slots[(start + slot) % m];
+            const auto& p = slots[(start + slot) % m];
             const int pin = sequence[k];
             if ((fixed(pin) && p != xy[pin]) || !clear((start + slot) % m, pin)) {
               return double(INFINITY);
@@ -505,7 +522,7 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       // Other lanes of this bus may have moved since the occupancy map was
       // built. Check those few lanes explicitly; other-bus obstacles are static.
       for (size_t slot = 0; slot < slots.size(); ++slot) {
-        const Point p = slots[slot];
+        const auto& p = slots[slot];
         const double delta = std::abs(before_position - slot_position[slot]);
         if (std::min(delta, perimeter - delta) > limit || !clear(slot, pin)) {
           continue;
@@ -515,7 +532,7 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
           continue;
         }
         if (std::any_of(group.begin(), group.end(),
-                        [&](int q) { return q != pin && std::abs(xy[q].first - p.first) + std::abs(xy[q].second - p.second) < pitch - .1; })) {
+                        [&](int q) { return q != pin && same_layer(q, p) && std::abs(xy[q].x - p.x) + std::abs(xy[q].y - p.y) < gap - .1; })) {
           continue;
         }
         xy[pin] = p;
@@ -546,7 +563,7 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       // Reverse around each possible physical anchor. This includes reversals
       // around a fixed middle lane; unrelated interleaved pins retain positions.
       double best_cost = prior;
-      auto best = xy;
+      size_t best_shift = 0;
       for (size_t shift = 0; shift < group.size(); ++shift) {
         xy = saved;
         for (size_t k = 0; k < group.size(); ++k) {
@@ -562,7 +579,7 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
         const double value = net_cost(nets);
         if (value < best_cost) {
           best_cost = value;
-          best = xy;
+          best_shift = shift;
         }
       }
       double local = 0;
@@ -571,7 +588,17 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       }
       xy = saved;
       if (best_cost < prior - improvement * std::max(1., local)) {
-        xy = std::move(best);
+        // A reversal exchanges pairs of sites. Original sites carry their
+        // metal in the terminal, while newly selected slots install it below.
+        for (size_t k = 0; k < group.size(); ++k) {
+          const size_t other = (best_shift + group.size() - k) % group.size();
+          if (k < other) {
+            std::swap(xy[group[k]], xy[group[other]]);
+            if (layered) {
+              std::swap(fp.terminals[group[k]].shapes, fp.terminals[group[other]].shapes);
+            }
+          }
+        }
         ++stats.reversals;
       }
       apply();
@@ -583,8 +610,12 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       ++stats.moved;
       stats.travel += distance(xy[i], original[i]);
     }
-    fp.terminals[i].x = std::llround(xy[i].first);
-    fp.terminals[i].y = std::llround(xy[i].second);
+    if (layered && !fixed(i) && xy[i].half > 0) {
+      xy[i].install(fp.terminals[i]);
+      continue;
+    }
+    fp.terminals[i].x = std::llround(xy[i].x);
+    fp.terminals[i].y = std::llround(xy[i].y);
   }
   stats.after = dp::hpwl(d);
   return stats;

@@ -14,6 +14,6 @@ pub mod ring(a:U8) -> (out:U8@[0]) {
   reg  acc:U8 = 0
   const sum = a + fb     // reads fb BEFORE it is driven (legal: wire)
   out = acc
-  acc = sum              // the reg breaks the loop
   fb  = acc              // fb's single driver, textually last
+  acc = sum              // the reg breaks the loop
 }

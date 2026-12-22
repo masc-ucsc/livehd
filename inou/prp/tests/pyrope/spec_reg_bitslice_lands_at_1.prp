@@ -10,11 +10,11 @@
 //     @[0] is a BUG."
 // The @[0] twin is errors/spec_reg_bitslice_lands_at_1_decl0.prp.
 pub mod spec_reg_bitslice_lands_at_1(clk:Clock, we:Bool, x:U4) -> (q:U8@[1], lo:U4@[1], hold:U4@[0]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   r#[0..<4] = x      // the upper bits keep their value
   q  = r
   lo = r#[0..<4]
-  reg h:U16 = 0
+  reg h:U16:[ordering="old"] = 0
   if we {
     h#[0..<4] = x    // conditional: a hold path, so `h` is state
   }

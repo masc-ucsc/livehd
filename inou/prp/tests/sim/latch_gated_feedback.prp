@@ -16,8 +16,8 @@ pub mod gated_feedback(clk:Clock, clear:Bool, run:Bool, d:U8) -> (low:U8@[], hig
   const local_clock = Clock(clock_pin=clk, enable=run)
   reg lo:U8:[latch=true, enable=local_clock, enable_high=false, reset_pin=clear, async=true, initial=0] = nil
   reg hi:U8:[latch=true, enable=local_clock, reset_pin=clear, async=true, initial=0] = nil
-  reg sample:U8:[clock_pin=clk] = 0
-  reg observer:U8:[clock_pin=clk, posclk=false] = 0
+  reg sample:U8:[clock_pin=clk, ordering="old"] = 0
+  reg observer:U8:[clock_pin=clk, posclk=false, ordering="old"] = 0
   const shared_next = (hi + 1) & 255
   lo = shared_next
   hi = lo
@@ -59,14 +59,14 @@ test gated_feedback.reset_and_pause {
 // committed negedge flop, and each high latch sees the newly committed
 // posedge flop. A posedge reader samples the preceding low window.
 pub mod alternating_phases(clk:Clock, d:U8) -> (fall_q:U8@[], low_q:U8@[], rise_q:U8@[], high_q:U8@[]) {
-  reg falling:U8:[clock_pin=clk, posclk=false] = 0
+  reg falling:U8:[clock_pin=clk, posclk=false, ordering="old"] = 0
   reg low_latch:U8:[latch=true, enable=clk, enable_high=false] = 0
-  reg rising:U8:[clock_pin=clk] = 0
+  reg rising:U8:[clock_pin=clk, ordering="old"] = 0
   reg high_latch:U8:[latch=true, enable=clk] = 0
-  falling = d
   low_latch = falling
-  rising = low_latch
+  falling = d
   high_latch = rising
+  rising = low_latch
   fall_q = falling
   low_q = low_latch
   rise_q = rising
@@ -96,7 +96,7 @@ pub mod resettable_enable_feedback(clk:Clock, clear:Bool, run:Bool, d:U1) -> (q:
   const local_clock = Clock(clock_pin=clk, enable=run)
   reg value:U1:[latch=true, enable=local_clock, reset_pin=clear, async=true, initial=0] = nil
   reg can_write:U1:[latch=true, enable=local_clock, enable_high=false] = nil
-  reg sample:U1:[clock_pin=clk] = 0
+  reg sample:U1:[clock_pin=clk, ordering="old"] = 0
   can_write = if value == 0 { 1 } else { 0 }
   if can_write != 0 {
     value = d

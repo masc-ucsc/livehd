@@ -18,7 +18,7 @@
 // implicit auto-wire.
 
 mod spec_cbe_cnt(clk:Clock, en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
 }
@@ -110,13 +110,13 @@ test spec_cdn.declared {
 // placed ABOVE the step (k edges so far in iteration k).
 
 mod spec_drc_cnt(ck:Clock, en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
 }
 
 mod spec_drc_min(en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
 }
@@ -183,7 +183,7 @@ test spec_tci.index {
 // DUT state itself carries over: the counter keeps counting).
 
 mod spec_tcp_cnt(en:Bool) -> (q:U8@[0]) {
-  reg c:U8 = 0
+  reg c:U8:[ordering="old"] = 0
   if en { wrap c = c + 1 }
   q = c
 }

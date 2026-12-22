@@ -31,8 +31,8 @@ pub mod stall_acc(clk:Clock, we:Bool, wa:U2, wd:U8, stall:Bool, ra:U2) -> (acc:U
     rdport  = (1, 0),
   )
   reg sum:U16 = 0
-  sum = sum + res[0]
   acc = sum
+  sum = sum + res[0]
   q = res[0]
 }
 

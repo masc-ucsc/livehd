@@ -10,7 +10,7 @@
 pub mod clkrst_gated_clock_as_data(clk:Clock, en:Bool, x:Bool, d:U8) -> (q:U8@[1], o:Bool@[0]) {
   const g = Clock(clock_pin=clk, enable=en)
   reg f:U8:[clock_pin=g] = 0
-  f = d
   q = f
+  f = d
   o = g and x   // locate_error_here
 }

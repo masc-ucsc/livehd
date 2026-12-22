@@ -11,9 +11,9 @@
 // same way.
 mod hold(d:U8) -> (o:U8@[1], v:Bool@[1]) {
   stage[1] d1 = d
-  reg slot:U8 = nil
-  slot = d1
+  reg slot:U8:[ordering="old"] = nil
   v = slot.[valid]
+  slot = d1
   o = if slot.[valid] { slot } else { 0 }
 }
 

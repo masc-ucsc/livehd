@@ -16,7 +16,7 @@
 //   we_a -> r = adata
 //   none -> HOLD
 pub mod regfile(we_a:Bool, we_b:Bool, adata:U8, bdata:U8) -> (q:U8@[0]) {
-  reg r:U8 = 0
+  reg r:U8:[ordering="old"] = 0
   if we_b {
     r = bdata
   } elif we_a {
