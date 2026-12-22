@@ -28,8 +28,8 @@ struct Fixture {
   hhds::Node_class flop;
   std::vector<hhds::Node_class> muxes;
 
-  explicit Fixture(int tail, int head = 0) {
-    io = library.create_io("top");
+  explicit Fixture(int tail, int head = 0, const char* name = "top") {
+    io = library.create_io(name);
     io->add_input("clk", kClk);
     io->add_input("s", kSel);
     io->add_input("a", kA);
@@ -39,9 +39,9 @@ struct Fixture {
     io->set_bits("a", kWidth);
     io->set_bits("b", kWidth);
     for (int i = 0; i < kReaders; ++i) {
-      const auto name = "y" + std::to_string(i);
-      io->add_output(name, static_cast<hhds::Port_id>(kOut0 + i));
-      io->set_bits(name, kWidth);
+      const auto port = "y" + std::to_string(i);
+      io->add_output(port, static_cast<hhds::Port_id>(kOut0 + i));
+      io->set_bits(port, kWidth);
     }
     for (const char* port : {"clk", "s", "a", "b"}) {
       io->set_unsign(port, true);
@@ -154,6 +154,19 @@ TEST(CrossingFanoutShare, LocalReadersDoNotTurnASingleCrossingIntoABroadcast) {
   EXPECT_EQ(crossing_fanout_share(f.graph.get(), q, 4, none).receivers, 1U);
   gu::set_color(f.muxes[2], 3);
   EXPECT_EQ(crossing_fanout_share(f.graph.get(), q, 4, none).receivers, 2U);
+}
+
+TEST(CrossingFanoutShare, NetsOfTwoGraphsWithTheSamePinIdKeepTheirOwnShare) {
+  Fixture one(/*tail=*/1), two(/*tail=*/1, /*head=*/0, "two");
+  gu::set_color(one.muxes[0], 2);
+  gu::set_color(two.muxes[0], 2);
+  gu::set_color(two.muxes[1], 3);
+  const auto q1 = one.flop.create_driver_pin(0), q2 = two.flop.create_driver_pin(0);
+  ASSERT_EQ(q1, q2);
+  Instance_index none;
+  Fanout_shares shares;
+  EXPECT_EQ(shares.of(one.graph.get(), q1, none).receivers, 1U);
+  EXPECT_EQ(shares.of(two.graph.get(), q2, none).receivers, 2U);
 }
 
 TEST(RegisterReplicate, OffByDefault) {

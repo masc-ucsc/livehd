@@ -895,7 +895,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
       for (const auto* ports : {&rb.inputs, &rb.outputs}) {
         for (const auto& port : *ports) {
           if (!port.src_driver.is_invalid() && !port.src_driver.is_const()) {
-            fanout_share(rb.src, port.src_driver);
+            fanout_shares_.of(rb.src, port.src_driver, instances_);
           }
         }
       }
@@ -1273,15 +1273,6 @@ void replay_tune(Driver_options& o, std::string_view row) {
 }
 }  // namespace
 
-const Fanout_share& Region_driver::fanout_share(const hhds::Graph* graph, const hhds::Pin_class& driver) {
-  const auto [it, fresh] = fanout_shares_.try_emplace(std::pair{graph->get_gid(), driver});
-  if (fresh) {
-    constexpr uint32_t any_limit = 2;  // the asks do not depend on it
-    it->second = crossing_fanout_share(graph, driver, any_limit, instances_);
-  }
-  return it->second;
-}
-
 void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   std::unique_lock graph_lock(coordinator_ ? coordinator_->graph_mutex_ : graph_mutex_);
   if (!coordinator_) {
@@ -1552,7 +1543,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       if (driver.is_invalid() || driver.is_const() || primary.contains(driver)) {
         return {};  // a primary input keeps the whole cap: each region is one load of its virtual tree
       }
-      auto share = (coordinator_ ? *coordinator_ : *this).fanout_share(rb.src, driver);
+      auto share = (coordinator_ ? *coordinator_ : *this).fanout_shares_.of(rb.src, driver, instances_);
       share.cap = fanout_water_level(share.asks, opts_.post_fanout);
       return share;
     };

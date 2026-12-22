@@ -196,4 +196,13 @@ Fanout_share crossing_fanout_share(const hhds::Graph* graph, const hhds::Pin_cla
   return share;
 }
 
+const Fanout_share& Fanout_shares::of(const hhds::Graph* graph, const hhds::Pin_class& driver, const Instance_index& instances) {
+  const auto [it, fresh] = shares_.try_emplace(std::pair{graph->get_gid(), driver});
+  if (fresh) {
+    constexpr uint32_t any_limit = 2;  // the asks do not depend on it
+    it->second = crossing_fanout_share(graph, driver, any_limit, instances);
+  }
+  return it->second;
+}
+
 }  // namespace livehd::synth

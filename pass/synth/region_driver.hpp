@@ -213,12 +213,10 @@ private:
   absl::flat_hash_set<hhds::Gid> instantiated_;
   // Every instance of each instantiated graph: a crossing net's share walk leaves a definition through its ports.
   Instance_index instances_;
-  // The root cap each crossing net's driver pin got (crossing_fanout_share), per worker: regions read the same nets.
-  const Fanout_share& fanout_share(const hhds::Graph* graph, const hhds::Pin_class& driver);
-  // Per net, under any limit. A driver of lanes reads them all before the first region of a batch is mapped: the walk
-  // enters the other regions, and what it finds there must not depend on which of them a lane has mapped already.
-  // The key names the graph too: pins of two graphs can compare equal.
-  absl::flat_hash_map<std::pair<hhds::Gid, hhds::Pin_class>, Fanout_share> fanout_shares_;
+  // The share of each crossing net: regions read the same nets. A driver of lanes reads them all before the first region
+  // of a batch is mapped: the walk enters the other regions, and what it finds there must not depend on which of them a
+  // lane has mapped already.
+  Fanout_shares fanout_shares_;
   uint64_t design_state_bits_ = 0;  // register bits under the largest graph (primary-clock fanout)
   // rewrite_trivial_rems scans and rewrites a whole source def. A def is shared
   // by all of its colored Region_body callbacks, so doing it once per region is

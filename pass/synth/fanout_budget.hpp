@@ -5,6 +5,7 @@
 // Multiple receivers leave distribution to the driving color. The water level estimates each reader's
 // share before the integrated binding can count actual bit loads.
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -30,6 +31,16 @@ struct Fanout_share {
 // A sink that is wiring (a constant slice, a sign extension, a concatenation) passes its readers on; a clock pin is not
 // a data load.
 [[nodiscard]] Fanout_share crossing_fanout_share(const hhds::Graph* graph, const hhds::Pin_class& driver, uint32_t max_fanout, const Instance_index& instances);
+
+// The shares asked for so far, under any limit (`cap` is for a limit of 2; take the level from `asks`).
+class Fanout_shares {
+public:
+  const Fanout_share& of(const hhds::Graph* graph, const hhds::Pin_class& driver, const Instance_index& instances);
+
+private:
+  // The key names the graph too: pins of two graphs compare equal when their ids do.
+  absl::flat_hash_map<std::pair<hhds::Gid, hhds::Pin_class>, Fanout_share> shares_;
+};
 
 // The water level: the largest L with sum(min(ask_i, L)) <= cap, at least 1. 0 when every ask fits or there is one.
 [[nodiscard]] uint32_t fanout_water_level(std::vector<uint64_t> asks, uint32_t cap);
