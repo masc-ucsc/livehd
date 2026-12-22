@@ -54,6 +54,21 @@ TEST(Backsynth, CompareWholeDesignDelayAndArea) {
   }
 }
 
+TEST(Backsynth, ACoverPaysForTheBuffersThatRepairItsWeakGates) {
+  Score base{}, smaller{};
+  base.area = 100;
+  smaller.area = 95;
+  for (const float worst : {10.f, -10.f}) {
+    base.worst = smaller.worst = worst;
+    base.total = smaller.total = std::min(worst, 0.f);
+    for (const double repair : {0., 4., 6.}) {
+      smaller.repair_area = repair;
+      EXPECT_EQ(prefer_cover(smaller, base, 1000, {}), repair < 5);
+      EXPECT_EQ(accept(base, base, smaller, base, base, {}), repair < 5);
+    }
+  }
+}
+
 TEST(Backsynth, CellRoundsTradeAreaAndDelay) {
   Options opts;
   opts.trade_period = 100;

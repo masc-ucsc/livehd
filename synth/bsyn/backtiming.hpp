@@ -20,6 +20,10 @@ struct Score {
   float worst, total;
   double area = 0, electrical = 0, wire_cap_ff = 0;
   double buffer_area = 0;
+  // One smallest buffer for each gate over a transition or capacitance limit: what tree realization adds to repair it.
+  // Not part of `area`, which only counts what the netlist or its virtual trees hold.
+  double repair_area = 0;
+  double priced_area() const { return area + repair_area; }
   size_t buffer_count = 0, trees = 0;
   std::map<std::string, Endpoint> endpoints;
   std::map<std::string, float> loads;
@@ -92,7 +96,7 @@ public:
 private:
   Score capture(Loads loads = Loads::record);
   void space(fast::Wire_model& wires) const;
-  double reference = 0, reference_buffer_area = 0, scale = 1;
+  double reference = 0, reference_buffer_area = 0, scale = 1, repair_buffer_area = 0;
 };
 
 // Reuse one parsed timing library across covers. Keep the baseline for
@@ -168,6 +172,7 @@ public:
     bool coverage = false;                  // refused for its endpoint set, which no other plan of the same generator changes
     std::map<std::string, Block> blocks{};  // by the key of the generator's plan
     double buffer_area = 0;                 // included in area until the tree is realized
+    double repair_area = 0;                 // Score::repair_area, not included in area
     bool outranked = false;
   };
   // The area scale credits a smaller cover with shorter wires, which ranks covers of one design. Wires::nominal also

@@ -46,6 +46,15 @@ constexpr float kMinGain = 0.5F;
 // that band use the fewest cells under the cap.
 constexpr float kRelaxed = 0.2F;
 
+// The wire between a driver and a buffer put in front of all its loads: a net of one sink, priced at the share of one
+// sink in the present net. The loads keep their own wire behind the buffer.
+float branch_wire(const fast::Netlist& nl, const fast::Engine& engine, uint32_t net, size_t corner) {
+  const auto& caps = engine.wire().net_cap_ff;
+  const auto at = net * engine.corners() + corner;
+  const auto sinks = nl.sinks_of(net).size();
+  return at < caps.size() && sinks ? caps[at] / static_cast<float>(sinks) : 0.f;
+}
+
 // Even a single port can cost more to drive directly than through a buffer. Price the source into each
 // buffer input and propagate its transition into the buffer. Include launch arcs for exposed register Qs.
 uint32_t load_shield(const fast::Netlist& nl, const fast::Engine& engine, const Match_library& cells, uint32_t driver, uint32_t buffer) {
@@ -78,16 +87,93 @@ uint32_t load_shield(const fast::Netlist& nl, const fast::Engine& engine, const 
   auto best = kNone;
   const auto direct = delay(load, nullptr);
   float fastest = direct;
+  const float wire = branch_wire(nl, engine, net, 0);
   for (auto id : cells.sizes(buffer)) {
     const auto& stage = cells.gate(id);
-    if (stage.cap[0] >= load || stage.arcs[0].delay.empty() || (stage.max_fanout && nl.sinks_of(net).size() > *stage.max_fanout)) {
+    if (stage.cap[0] + wire >= load || stage.arcs[0].delay.empty() || (stage.max_fanout && nl.sinks_of(net).size() > *stage.max_fanout)) {
       continue;
     }
-    const auto buffered = delay(stage.cap[0], &stage);
+    const auto buffered = delay(stage.cap[0] + wire, &stage);
     // The sizer rechecks the realized branch. Use its 0.05 ps improvement threshold here too.
     if (buffered < fastest && direct - buffered > 0.05f) {
       best = id;
       fastest = buffered;
+    }
+  }
+  return best;
+}
+
+// The smallest buffer that brings a driver over a transition or capacitance limit back within it, and stays within the
+// limits itself. When none does, the one that leaves the least excess. kNone when no buffer helps.
+uint32_t limit_shield(const fast::Netlist& nl, const fast::Engine& engine, const Match_library& cells, uint32_t driver, uint32_t buffer) {
+  constexpr float inf = std::numeric_limits<float>::infinity();
+  const auto& types = nl.types();
+  const auto cell = nl.cell_of(driver);
+  const auto net = nl.net_of(driver);
+  // The largest ratio of a value to its limit at an output of `type` that drives `load`, and its slower transition.
+  const auto drive = [&](uint32_t type, uint32_t out, size_t corner, float load, const auto& input_slew, float receiver_limit) {
+    float slew = 0;
+    for (const auto& arc : types.arcs_into(type, out)) {
+      if (arc.kind != fast::Arc_kind::combinational && arc.kind != fast::Arc_kind::launch) {
+        continue;
+      }
+      const auto from = input_slew(arc.from);
+      for (unsigned t = 0; t < 2; ++t) {
+        if (const auto table = types.table(arc, corner, 1, t); table != kNone) {
+          slew = std::max(slew, types.lookup(table, {std::isfinite(from) ? from : cells.reference_slew_ps(), load}));
+        }
+      }
+    }
+    const auto over = [](float value, float limit) { return limit > 0 && limit != inf ? value / limit : 0.f; };
+    const auto limit = std::min(types.max_transition(type, out, corner), receiver_limit);
+    return std::pair{std::max(over(slew, limit), over(load, types.max_capacitance(type, out, corner))), slew};
+  };
+  const auto worst = [&](uint32_t gate) {
+    const auto stage = gate == kNone ? kNone : types.find(cells.gate(gate).name);
+    if (gate != kNone && stage == kNone) {
+      return inf;
+    }
+    float ratio = 0;
+    for (size_t corner = 0; corner < types.corners(); ++corner) {
+      const float load = engine.net_load_ff(net, corner);
+      float receivers = inf;
+      for (const auto sink : nl.sinks_of(net)) {
+        if (const auto limit = types.max_transition(nl.type_of(nl.cell_of(sink)), nl.local_of(sink), corner); limit > 0) {
+          receivers = std::min(receivers, limit);
+        }
+      }
+      const auto at_driver = [&](uint32_t from) { return std::max(engine.slew(nl.pin(cell, from), corner, 0), engine.slew(nl.pin(cell, from), corner, 1)); };
+      if (gate == kNone) {
+        ratio = std::max(ratio, drive(nl.type_of(cell), nl.local_of(driver), corner, load, at_driver, receivers).first);
+        continue;
+      }
+      const auto [front, slew] = drive(nl.type_of(cell), nl.local_of(driver), corner, cells.gate(gate).cap[0] + branch_wire(nl, engine, net, corner), at_driver, inf);
+      const auto out = types.type(stage).pin_count;
+      ratio = std::max(ratio, front);
+      for (uint32_t local = 0; local < out; ++local) {
+        if (!types.arcs_into(stage, local).empty()) {
+          ratio = std::max(ratio, drive(stage, local, corner, load, [&](uint32_t) { return slew; }, receivers).first);
+        }
+      }
+    }
+    return ratio;
+  };
+  std::vector<uint32_t> sizes;
+  for (const auto id : cells.sizes(buffer)) {
+    if (!cells.gate(id).max_fanout || nl.sinks_of(net).size() <= *cells.gate(id).max_fanout) {
+      sizes.push_back(id);
+    }
+  }
+  std::ranges::stable_sort(sizes, {}, [&](uint32_t id) { return cells.gate(id).area; });
+  auto best = kNone;
+  auto least = worst(kNone);
+  for (const auto id : sizes) {
+    if (const auto ratio = worst(id); ratio < least) {
+      best = id;
+      least = ratio;
+      if (ratio <= 1) {
+        break;
+      }
     }
   }
   return best;
@@ -1487,6 +1573,17 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         relaxed += std::max(0.f, session->engine().wns());
       }
     }
+    // Nets with a pin over a transition or capacitance limit. A virtual tree is planned around them. A netlist whose
+    // trees are already cells has no plan, and only this pass can add the stage a gate without a stronger size needs.
+    std::vector<bool> over_limit;
+    if (session && options.realize) {
+      over_limit.resize(netlist.nets());
+      for (const auto& e : session->engine().electrical_pins()) {
+        if (const auto net = netlist.net_of(e.pin); net != kNone) {
+          over_limit[net] = true;
+        }
+      }
+    }
     std::vector<bool> primary_clock;
     const auto roles = fanout_roles(bound, binding, cells, gate_of, &primary_clock);
     // The definition pins that carry a primary clock in some occurrence, from its loads up through the module inputs.
@@ -1624,6 +1721,12 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           net_slack = session->engine().slack(driver);
           if (net_slack <= shield_limit) {
             const auto cell = load_shield(netlist, session->engine(), cells, driver, *buffer);
+            if (cell != kNone && getenv("DBGS")) {
+              auto& en = session->engine();
+              fprintf(stderr, "SHIELD %s type %s sinks %zu load %.2f slack %.2f buf %s cap %.2f arr %.2f/%.2f outslew %.1f/%.1f sink0 %s slack %.2f\n", std::string(bound.name(netlist.cell_of(driver))).c_str(),
+                      types.type(netlist.type_of(netlist.cell_of(driver))).name.c_str(), sinks.size(), en.net_load_ff(net, 0), net_slack, cells.gate(cell).name.c_str(), cells.gate(cell).cap[0],
+                      en.arrival(driver, 0, 0), en.arrival(driver, 0, 1), en.slew(driver, 0, 0), en.slew(driver, 0, 1), types.type(netlist.type_of(netlist.cell_of(sinks[0]))).name.c_str(), en.slack(sinks[0]));
+            }
             if (cell != kNone && shield_met) {
               const auto root = node.get_driver_pin(netlist.pin_type(driver).name);
               const Shield shield{root, cell, net_slack};
@@ -1634,6 +1737,11 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
               plan_cell = cell;
             }
           }
+        }
+        // The sizer then replaces the buffer by a stronger driver when that costs less.
+        if (realize_data && plan_cell == kNone && over_limit[net] && node.is_valid() && source_it == binding.sources.end() && !sinks.empty()
+            && !session->engine().timed_as_tree(net)) {
+          plan_cell = limit_shield(netlist, session->engine(), cells, driver, *buffer);
         }
         if (plan_cell != kNone && node.is_valid() && source_it == binding.sources.end()) {
           const auto root = node.get_driver_pin(netlist.pin_type(driver).name);

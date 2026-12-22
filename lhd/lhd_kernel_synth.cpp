@@ -8513,6 +8513,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             && synth_set(opts, "backsynth.seed", "").empty() && !explicit_ware) {
           recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{"native", {{"backsynth.seed", "native"}}});
         }
+        // Weak wide gates on loads over their limit each take a repair buffer. When the first cover has some, also offer
+        // the covers of a mapping that charges for the first stage of every tree and so shares more of the logic.
+        if (finish_trees && met && area_covers && search && search->initial().repair_area > 0) {
+          for (const std::string seed : {"", "native"}) {
+            Cover_recipe shared{seed.empty() ? "shared" : seed + "_shared", {{"virtual_data", "true"}}};
+            if (!seed.empty()) {
+              shared.labels.emplace_back("backsynth.seed", seed);
+            }
+            recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), std::move(shared));
+          }
+        }
         const bool recover = met && (area_covers || std::ranges::any_of(recipes, &Cover_recipe::ware));
         const bool try_covers = price_covers ? search && (!met || recover) : small_enough && (base->wns_after_ps < 0 || recover_area);
         if (try_covers) {
@@ -8778,8 +8789,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                   stats.reset();
                 }
                 if (priced && opts.stats) {
-                  std::print("synth[stats]: backward cover {} WNS {:.3f} ps TNS {:.3f} ps area {:.4f} {}\n", recipes[i].name, priced->wns, priced->tns,
-                             priced->area, priced->reason);
+                  std::print("synth[stats]: backward cover {} WNS {:.3f} ps TNS {:.3f} ps area {:.4f} repair {:.4f} {}\n", recipes[i].name, priced->wns,
+                             priced->tns, priced->area, priced->repair_area, priced->reason);
                 }
               }
             } catch (const Lhd_error&) {  // a recipe the mapper refuses on this design is no cover

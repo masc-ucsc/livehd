@@ -335,8 +335,8 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
     const auto inner = members(mask);
     // Every netlist comes apart from its leaves one cell at a time, so the inner function is a cell, in either phase.
     const auto size = static_cast<unsigned>(inner.size());
-    const std::array<const Subs*, 2> cell{&one(g, size), &one(flip(g, size), size)};
-    if (cell[0]->empty() && cell[1]->empty()) {
+    const std::array<const Subs*, 2> inner_cells{&one(g, size), &one(flip(g, size), size)};
+    if (inner_cells[0]->empty() && inner_cells[1]->empty()) {
       continue;
     }
     // The new signal takes the place after the last leaf it depends on.
@@ -345,7 +345,7 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
     const auto hole = static_cast<unsigned>(std::ranges::count_if(outer, [&](unsigned v) { return v < inner.back(); }));
     outer.insert(outer.begin() + hole, n);
     for (unsigned phase = 0; phase < 2; ++phase) {
-      if (cell[phase]->empty()) {
+      if (inner_cells[phase]->empty()) {
         continue;
       }
       Table h{};
@@ -359,7 +359,7 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
         }
       }
       for (const auto& root : solve(h, m, false)) {
-        for (const auto& sub : *cell[phase]) {
+        for (const auto& sub : *inner_cells[phase]) {
           offer(out, root, outer, hole, sub, inner, n);
         }
       }

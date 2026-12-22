@@ -6,6 +6,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <set>
 #include <stdexcept>
 
 #include "backcontrol.hpp"
@@ -189,7 +190,7 @@ bool prefer_cover(const Score& a, const Score& b, double period, const Options& 
   const auto exponent = options.delay_exponent;
   // Slack past the constraint buys nothing. Once both covers close timing, area decides.
   if (exponent == 0 || (std::isfinite(exponent) && a.worst >= 0)) {
-    return a.area != b.area ? a.area < b.area : better(a, b);
+    return a.priced_area() != b.priced_area() ? a.priced_area() < b.priced_area() : better(a, b);
   }
   const double da = period - a.worst, db = period - b.worst;
   if (options.strict || !std::isfinite(exponent) || !(period > 0 && da > 0 && db > 0 && a.area > 0 && b.area > 0)) {
@@ -199,7 +200,7 @@ bool prefer_cover(const Score& a, const Score& b, double period, const Options& 
   if (exponent < 0 && (options.match_window_percent <= 0 || std::abs(da - db) > options.critical_band * std::min(da, db))) {
     return better(a, b);
   }
-  const double cost = std::log(a.area / b.area) + (exponent < 0 ? 2. : exponent) * std::log(da / db);
+  const double cost = std::log(a.priced_area() / b.priced_area()) + (exponent < 0 ? 2. : exponent) * std::log(da / db);
   return std::abs(cost) < 1e-10 ? better(a, b) : cost < 0;
 }
 
@@ -248,13 +249,13 @@ bool accept(const Score& seed, const Score& current, const Score& next, const Sc
   if (trade) {
     return true;
   }
-  if (next.area > seed.area + 1e-6 && next.worst <= seed.worst + eps) {
+  if (next.priced_area() > seed.priced_area() + 1e-6 && next.worst <= seed.worst + eps) {
     return false;
   }
   if (next.worst > current.worst + eps) {
     return true;
   }
-  return next.area < current.area - 1e-6 || (next.area <= current.area + 1e-6 && next.total > current.total + eps);
+  return next.priced_area() < current.priced_area() - 1e-6 || (next.priced_area() <= current.priced_area() + 1e-6 && next.total > current.total + eps);
 }
 
 Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Match_library& lib, const Options& limits, Stats& counts)
@@ -268,6 +269,13 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
       gate[t] = g;
     }
   }
+  double smallest = std::numeric_limits<double>::infinity();
+  for (uint32_t g = 0; g < cells.size(); ++g) {
+    if (cells.cells().is_identity(g)) {
+      smallest = std::min<double>(smallest, cells.gate(g).area);
+    }
+  }
+  repair_buffer_area = std::isfinite(smallest) ? smallest : 0;
   if (options.placement) {
     if (options.calls < 3) {
       throw std::invalid_argument("placed backward synthesis needs at least three timer calls");
@@ -439,6 +447,17 @@ Score Timer::capture(Loads loads) {
   s.unclocked = rep.unclocked_endpoints + rep.unclocked_flops;
   s.violations = rep.slew_violations + rep.capacitance_violations + rep.fanout_violations;
   s.electrical = rep.electrical_excess;
+  if (const auto& over = e.electrical_pins(); !over.empty()) {
+    std::set<uint32_t> nets;
+    for (const auto& pin : over) {
+      const auto net = nl.net_of(pin.pin);
+      const auto driver = net == fast::no_index ? fast::no_index : nl.driver_of(net);
+      if (driver != fast::no_index && b.cell_node[nl.cell_of(driver)].is_valid()) {
+        nets.insert(net);
+      }
+    }
+    s.repair_area = static_cast<double>(nets.size()) * repair_buffer_area;
+  }
   each_endpoint([&](uint32_t pin, const std::string& name) {
     auto [at, fresh] = s.endpoints.try_emplace(name, Endpoint{e.endpoint_setup_slack(pin), e.hold_slack(pin), {}, {}});
     if (!fresh) {
@@ -1042,11 +1061,12 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
   // A first, expensive cone edit can move the worst path and unlock
   // a much faster second round. Keep that search timing-first.
   const bool wins = wires == Wires::local                         ? better(score, incumbent)
-                    : met && std::isfinite(limits.delay_exponent) ? ranked.area < incumbent.area - 1e-6
+                    : met && std::isfinite(limits.delay_exponent) ? ranked.priced_area() < incumbent.priced_area() - 1e-6
                                                                   : prefer_cover(score, incumbent, period, limits);
   std::optional<Score> stretched;
   Trial trial{score.worst, score.total, score.area, false, "timing or coverage"};
   trial.buffer_area = score.buffer_area;
+  trial.repair_area = score.repair_area;
   if (score.endpoints.size() != base.endpoints.size() && !(nominal && !blocks.empty() && added_bank_checks(timer, base, score, *nominal))) {
     // Name one endpoint of the difference. A count alone does not say which checks a cover lost or added.
     const auto only_in = [](const Score& a, const Score& b) {

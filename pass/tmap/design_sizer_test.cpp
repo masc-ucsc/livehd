@@ -1060,6 +1060,61 @@ TEST(DesignSizer, RealizationCombinesDriverSizingAndBypassBeforeAnySweep) {
   }
 }
 
+TEST(DesignSizer, AGateOverItsLimitGetsABufferOrAStrongerDriver) {
+  // The trees of this netlist are cells already, so no virtual plan protects the weak gate on the output load.
+  for (const std::string_view scenario : {"legal", "stronger", "slew", "buffer", "large_buffer"}) {
+    SCOPED_TRACE(scenario);
+    Design d(2000, true, tmap::test::timed_cell("BUFx4", 3, 2, {"A"}, {20}, 1, "A"));
+    auto& lib = d.inputs.liberty_text;
+    const auto limit = [&](std::string_view name, std::string_view text) {
+      lib.insert(lib.find('{', lib.find("pin(Y)", lib.find(std::format("cell({})", name)))) + 1, text);
+    };
+    if (scenario == "slew") {
+      // 13 ps at 8 fF and 6 ps at the input of a buffer.
+      limit("INVx1", " max_transition : 10; ");
+      const std::string flat = "transition(t) { values(\"5, 5\", \"5, 5\"); }";
+      for (int edge = 0; edge < 2; ++edge) {
+        lib.replace(lib.find(flat, lib.find("cell(INVx1)")), flat.size(), "transition(t) { values(\"5, 105\", \"5, 105\"); }");
+      }
+    } else {
+      limit("INVx1", " max_capacitance : 3; ");
+    }
+    if (scenario != "stronger") {
+      limit("INVx2", " max_capacitance : 3; ");
+      limit("INVx4", " max_capacitance : 3; ");
+    }
+    if (scenario == "large_buffer") {
+      limit("BUFx1", " max_capacitance : 3; ");
+    }
+    d.cells = tmap::test::timed_library_of(lib);
+    d.inputs.io_load_ff = scenario == "legal" ? 2 : 8;
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    io->add_output("y", 2);
+    const auto graph = io->create_graph();
+    const auto root = d.cell(*graph, "INVx1", "g0_INVx1");
+    graph->get_input_pin("a").connect_sink(root.create_sink_pin("A"));
+    root.create_driver_pin("Y").connect_sink(graph->get_output_pin("y"));
+    const auto violations = [&] {
+      timing::fast::Synth_timing timed(*graph, d.inputs);
+      return timed.engine().report().capacitance_violations + timed.engine().report().slew_violations;
+    };
+    EXPECT_EQ(violations() > 0, scenario != "legal");
+    const auto built = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 16, {.realize = true, .color_edges = true, .area_priority = true});
+    EXPECT_EQ(built.buffers, scenario == "legal" ? 0u : 1u);
+    EXPECT_EQ(violations(), 0u);
+    if (built.buffers) {
+      EXPECT_EQ(cell_of(*graph, "xf"), scenario == "large_buffer" ? "BUFx4" : "BUFx1");
+    }
+    tmap::size_design(d.library, "top", d.inputs, d.cells,
+                      {.delay_sweeps = 0, .area_sweeps = 2, .max_fanout = 16, .realized_cells = built.realized_cells, .area_priority = true});
+    EXPECT_EQ(violations(), 0u);
+    // The stronger inverter costs less than the weak one with a buffer.
+    EXPECT_EQ(cell_of(*graph, "g0_"), scenario == "stronger" ? "INVx2" : "INVx1");
+    EXPECT_EQ(has(*graph, "xf"), scenario != "legal" && scenario != "stronger");
+  }
+}
+
 TEST(DesignSizer, RegisterCanDriveRemoteLogicButKeepsTreeIsolation) {
   for (const std::string_view scenario : {"logic", "tree", "missing_entry"}) {
     SCOPED_TRACE(scenario);
