@@ -503,9 +503,17 @@ public:
   // Slack of the setup check at an endpoint, excluding requirements propagated
   // back from downstream endpoints.
   [[nodiscard]] float endpoint_setup_slack(uint32_t pin) const {
-    const auto id = endpoint_of(pin);
-    return id == no_endpoint ? std::numeric_limits<float>::infinity()
-                             : endpoint_slack_[id];
+    return endpoint_slack_at(endpoint_of(pin));
+  }
+  // The same by the place of the endpoint, for a caller that reads many of them
+  // after every edit. Edits and replicas keep the places.
+  [[nodiscard]] size_t endpoint_place(uint32_t pin) const {
+    return endpoint_of(pin);
+  }
+  [[nodiscard]] float endpoint_slack_at(size_t place) const {
+    return place < endpoint_slack_.size()
+               ? endpoint_slack_[place]
+               : std::numeric_limits<float>::infinity();
   }
   // Hold slack of a data pin (after evaluate); +inf without a check.
   [[nodiscard]] float hold_slack(uint32_t pin) const {
@@ -683,6 +691,19 @@ public:
 
 private:
   Engine(const Engine &) = default; // see replica()
+  // A per-pin array whose copy has room to grow: a replica adds cells at once,
+  // and an exact copy would be copied a second time by the first of them.
+  template <class T> struct Roomy : std::vector<T> {
+    using std::vector<T>::vector;
+    Roomy(const Roomy &from) : std::vector<T>() {
+      this->reserve(from.size() + from.size() / 64 + 1024);
+      this->insert(this->end(), from.begin(), from.end());
+    }
+    Roomy(Roomy &&) noexcept = default;
+    Roomy &operator=(const Roomy &) = default;
+    Roomy &operator=(Roomy &&) noexcept = default;
+    ~Roomy() = default;
+  };
   struct Predecessor {
     uint32_t pin = no_index;
     uint8_t transition = 0;
@@ -836,7 +857,7 @@ private:
   Wire_model wire_;
 
   // Per pin.
-  std::vector<float> arrival_, slew_, required_, early_arrival_, early_slew_,
+  Roomy<float> arrival_, slew_, required_, early_arrival_, early_slew_,
       hold_slack_;
   std::vector<float> pin_criticality_;
   std::vector<Critical_arc> cell_criticality_;
@@ -857,8 +878,8 @@ private:
   std::vector<uint32_t>
       early_port_; // forward_early(true) only: per early arrival, the input
                    // port its path starts at
-  std::vector<uint16_t> depth_;
-  std::vector<Predecessor> predecessor_;
+  Roomy<uint16_t> depth_;
+  Roomy<Predecessor> predecessor_;
   std::vector<uint8_t>
       clock_pin_; // 0 data, 1 inside the clock network, 2 a flop's clock pin
   std::vector<uint8_t> pin_clock_;      // the clock id of a clock-network pin
@@ -884,7 +905,7 @@ private:
                                        // its tree; empty: none
   size_t virt_kept_count_ = 0;
   bool virt_ordered_ = false;          // the deadline order ran for this wire model
-  std::vector<float> virt_delay_;      // [index(pin, slot, t)] the tree delay a
+  Roomy<float> virt_delay_;            // [index(pin, slot, t)] the tree delay a
                                        // sink's arrival used; NaN: none
   std::vector<float> virt_stage_load_; // [(net * corners + corner) *
                                        // (max_virtual_levels + 1) + stage]
@@ -896,7 +917,7 @@ private:
   std::vector<uint32_t> port_input_; // per cell: the index of its input
                                      // constraint, no_index without one
   // Delay of every timed arc of every cell: [cell block][arc][slot][combo].
-  std::vector<float> arc_delay_;
+  Roomy<float> arc_delay_;
   std::vector<uint32_t> cell_base_,
       arc_offset_; // arc_offset_: per arc of the type table, in floats per
                    // corner
@@ -965,7 +986,7 @@ private:
   // connected).
   static constexpr uint64_t unset_key = ~uint64_t{0};
   using Heap_entry = std::pair<uint64_t, uint32_t>; // key, pin
-  std::vector<uint64_t> key_;
+  Roomy<uint64_t> key_;
   std::vector<uint64_t> key_undo_;
   // Journaled: what an edit can do does not depend on the trials before it.
   void set_key(uint32_t pin, uint64_t key) {

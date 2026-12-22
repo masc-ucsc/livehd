@@ -158,7 +158,7 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
     // An output the constraints leave unchecked is checked against the first clock with a zero output delay
     // (an unconstrained input already arrives at 0): a constraint file that only creates the clock still times
     // its input-to-output paths, as the OpenTimer flow did.
-    std::set<std::string> constrained;
+    absl::flat_hash_set<std::string> constrained;
     for (const auto& out : constraints.outputs) {
       if (out.check || out.min_delay_ps) {
         constrained.insert(out.port);
@@ -181,7 +181,8 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
   if (output_load_ff > 0) {
     // An output the constraints give no load (or none at all) sees synth.io_load: a primary output of the top. An
     // endpoint inside the design (a bit a native memory samples) is none, and drives nothing outside.
-    std::set<std::string> seen, internal;
+    absl::flat_hash_set<std::string> seen, internal;
+    seen.reserve(constraints.outputs.size());
     for (const auto& port : netlist.ports()) {
       if (port.internal) {
         internal.insert(port.name);

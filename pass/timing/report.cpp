@@ -1212,6 +1212,7 @@ struct Synth_timing::State {
   Report_inputs::Data_limits virtual_data_limits;
   std::vector<std::string> unsupported;
   std::unique_ptr<Engine> engine;
+  Sdc_reading sdc;
 };
 
 Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs, Fanout_binding* fanout) {
@@ -1270,7 +1271,7 @@ void Synth_timing::rebind(hhds::Graph& top, const Report_inputs& inputs, const W
   }
   {
     const Bound_names names(s.bound);
-    s.constraints = read_constraints(inputs.sdc_text, s.units, *s.bound.netlist, &names);
+    s.constraints = resolve(s.sdc.read(inputs.sdc_text, s.units, *s.bound.netlist, &names), *s.bound.netlist, &names);
   }
   complete_constraints(s.constraints, *s.bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps, inputs.io_load_ff);
   if (inputs.physical_clock_tree) {

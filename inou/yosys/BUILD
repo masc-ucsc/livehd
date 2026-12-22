@@ -16,7 +16,7 @@ cc_library(
         ],
     ),
     hdrs = glob(["*.hpp"]),
-    copts = COPTS + ["-Wno-shadow"],
+    copts = COPTS,
     visibility = ["//visibility:public"],
     deps = [
         "//graph",
@@ -67,7 +67,7 @@ cc_binary(
         ":dbg_macos": ["yosys2_dbg_exports.txt"],
         "//conditions:default": [],
     }),
-    copts = COPTS + ["-Wno-shadow"],
+    copts = COPTS,
     features = ["-use_header_modules"],
     # -rdynamic exports the Yosys API for user plugins. A -c dbg macOS build
     # exports nothing instead (same as //lhd:lhd): dyld otherwise spends ~4 s
