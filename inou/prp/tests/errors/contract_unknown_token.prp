@@ -1,0 +1,16 @@
+/*
+:name: contract_unknown_token
+:type: error
+:error: no token `y` is declared here
+*/
+// A claim names a token of the lambda.
+pub mod contract_unknown_token(v:Bool, a:U8) -> (o:U8@[])
+  token x(p=(valid=v, data=a), q=(valid=w), pair=stage)
+  ensures[y](o == a)  // locate_error_here
+{
+  reg w:Bool = false
+  reg r:U8 = 0
+  o = r
+  w = v
+  r = a
+}

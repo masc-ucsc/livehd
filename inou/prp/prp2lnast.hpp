@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <stack>
@@ -44,6 +45,8 @@ struct Prp_stmt_rw {
   bool                             opaque = false;
   std::string                      declared_type;
 };
+
+class Contract_goals;
 
 class Prp2lnast {
 protected:
@@ -630,8 +633,42 @@ protected:
   // construct into an ordinary body plus the handshake attributes, and drop the
   // `fluid` prefix of a fluid binding in the other bodies.
   friend class Fluid_desugar;
+  friend class ::Contract_goals;
   bool     fluid_signature_ = false;  // the lambda whose signature lowers is a `fluid`
   void     desugar_fluid(prpparse::Ast* root);
+  // Formal contracts (prp2lnast_contracts.cpp).
+  struct Contract_point {
+    std::string name;
+    std::string pair;  // how a token gets here; empty at the first point
+    std::map<std::string, const prpparse::Ast*> fields;
+    const prpparse::Ast* decl = nullptr;
+  };
+  struct Contract_token {
+    std::string name;
+    std::vector<Contract_point> points;
+    const prpparse::Ast* kill = nullptr;
+    const prpparse::Ast* decl = nullptr;
+
+    [[nodiscard]] const Contract_point* find(std::string_view point) const;
+  };
+  std::vector<std::vector<Contract_token>> contract_scopes_;  // signature, then nested bodies
+  std::set<std::string> contract_links_;                      // `serves`/`uses` names of the signature
+  void strip_contracts(prpparse::Ast* n);
+  void strip_lambda_contracts(prpparse::Ast* lambda);
+  void read_signature_contracts(prpparse::Ast* sig);
+  std::vector<std::string> move_debug_outputs(prpparse::Ast* outs, prpparse::Ast* code);
+  void drop_unread_models(prpparse::Ast* code, std::vector<std::string> models);
+  void check_protocol(prpparse::Ast* protocol);
+  void check_contract_claim(const prpparse::Ast* claim, const prpparse::Ast* select, const prpparse::Ast* args);
+  [[nodiscard]] bool is_contract_home(const prpparse::Ast* slot);
+  [[nodiscard]] Contract_token read_contract_token(const prpparse::Ast* decl);
+  [[nodiscard]] const Contract_token& contract_token_at(const prpparse::Ast* name);
+  [[nodiscard]] const Contract_token* find_contract_token(std::string_view name) const;
+  [[nodiscard]] std::string contract_text(const prpparse::Ast* n) const;
+  // Goals of the contracts, for `lhd formal verify` only (prp2lnast_goals.cpp).
+  [[nodiscard]] std::shared_ptr<void> contract_goals_of(prpparse::Ast* lambda);
+  void add_contract_goals(const std::shared_ptr<void>& goals);
+
   // r2 (fpu pyrope2): the declared output types of the non-generic fluid
   // lambdas lowered so far in this file (name -> (output, `:T`) in port
   // order), filled construct by construct by desugar_fluid.
@@ -1136,7 +1173,7 @@ protected:
   // CST node a later statement still needs is cloned here instead, keyed off the
   // same `prp_buf` bytes (which outlive the parse). Small: only const string /
   // tuple rvalues that an `enum(...)` spread might reference.
-  prpparse::Ast_arena                      retained_arena_;
+  mutable prpparse::Ast_arena              retained_arena_;
 
   // ── Parametric type aliases (see prp_type_alias.hpp) ─────────────────────────
   // `type Req<W=32> = (…)` registers a template (nothing is lowered for it); each
@@ -1359,6 +1396,14 @@ public:
             std::map<std::string, std::string> import_bindings = {});
 
   ~Prp2lnast();
+
+  // Turn the formal contracts of the sources parsed from now on into goals
+  // (`lhd formal verify`). `top` is the lambda whose `requires` are constraints
+  // on the environment; `helper_files` hold `formal` blocks.
+  static void set_contract_goals(bool on, std::string_view top = {}, std::vector<std::string> helper_files = {});
+  [[nodiscard]] static bool contract_goals();
+  // What the goals depend on besides the sources; empty when they are off.
+  [[nodiscard]] static std::string contract_goals_key();
 
   // `lhd sim --set sim.fluid.jitter=P`: every fluid stage
   // lowered to an fflop.v mod (`___fflop_*`, the default lowering) gets a

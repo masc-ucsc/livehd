@@ -4,11 +4,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <sstream>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "prp_import.hpp"
 #include "prpparse/ast.hpp"
 #include "prpparse/parser.hpp"
 #include "prpparse/prp_diag.hpp"
@@ -296,7 +299,193 @@ Block build_block(std::string_view src, const std::string& path, const Ast* fnod
   return b;
 }
 
+// The import spelling (`file.mod`) behind each alias; a bare same-file lambda
+// name stands for itself.
+using Specs = absl::flat_hash_map<std::string, std::string>;
+
+void note_spec(std::string_view src, const Ast* stmt, Specs& specs) {
+  const Ast* lv = find_field(stmt, Field::f_lvalue);
+  const Ast* rv = find_field(stmt, Field::f_rvalue);
+  if (lv == nullptr || rv == nullptr) {
+    return;
+  }
+  const std::string name(str_tools::canonical_escaped_ident(text_of(src, lv)));
+  std::string rhs(text_of(src, rv));
+  if (rhs.starts_with("import(")) {
+    const auto a = rhs.find_first_of("\"'");
+    const auto b = a == std::string::npos ? a : rhs.find(rhs[a], a + 1);
+    if (b != std::string::npos) {
+      specs[name] = rhs.substr(a + 1, b - a - 1);
+    }
+    return;
+  }
+  rhs = rhs.substr(0, rhs.find('<'));  // `core<C=…>`: the facts hold for every specialization
+  const auto it = specs.find(rhs);
+  specs.insert_or_assign(name, it != specs.end() ? std::string(it->second) : rhs);
+}
+
+// The file and lambda a spec names, seen from `path`.
+std::pair<std::string, std::string> resolve_spec(const std::string& path, const std::string& spec) {
+  const auto dot = spec.rfind('.');
+  if (dot == std::string::npos) {
+    return {path, spec};
+  }
+  livehd::prp_import::Resolver resolver;
+  return {resolver.find(livehd::prp_import::dir_of(path), spec.substr(0, dot)), spec.substr(dot + 1)};
+}
+
+bool has_kind(const Ast* n, std::initializer_list<Kind> kinds) {
+  if (std::find(kinds.begin(), kinds.end(), n->kind) != kinds.end()) {
+    return true;
+  }
+  return std::any_of(n->kids.begin(), n->kids.end(), [&](const Ast* k) { return has_kind(k, kinds); });
+}
+
+std::string read_file(const std::string& path) {
+  std::ifstream f(path);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
+
+// Does `lambda` of `file` carry a contract?
+bool has_contract(const std::string& file, const std::string& lambda) {
+  const std::string src = read_file(file);
+  if (!src.contains("ensures") && !src.contains("requires") && !src.contains("token")) {
+    return false;
+  }
+  try {
+    prpparse::Source_buffer buf(file, src);
+    prpparse::Parser parser(buf);
+    while (const Ast* top = parser.parse_next()) {
+      const Ast* name = top->kind == prpparse::Kind::lambda ? find_field(top, Field::f_name) : nullptr;
+      if (name != nullptr && str_tools::canonical_escaped_ident(text_of(src, name)) == lambda) {
+        return has_kind(top, {Kind::contract_clause, Kind::token_declaration});
+      }
+    }
+  } catch (const prpparse::Parse_error&) {  // the compile reports it
+  }
+  return false;
+}
+
+// The unique spec a block is about ("" when it uses none or several).
+std::string block_spec(std::string_view src, const Ast* code, Specs& specs) {
+  absl::flat_hash_set<std::string> used;
+  const auto walk = [&](const auto& self, const Ast* n) -> void {
+    if (n->kind == Kind::dot_expression && !n->kids.empty()) {
+      if (const auto it = specs.find(std::string(str_tools::canonical_escaped_ident(text_of(src, n->kids.front())))); it != specs.end()) {
+        used.insert(it->second);
+      }
+    }
+    for (const Ast* k : n->kids) {
+      self(self, k);
+    }
+  };
+  for (const Ast* k : code->kids) {
+    if (find_field(k, Field::f_decl) != nullptr) {
+      note_spec(src, k, specs);
+    } else {
+      walk(walk, k);
+    }
+  }
+  return used.size() == 1 ? *used.begin() : std::string{};
+}
+
+bool is_helper(std::string_view src, const std::string& path, const Ast* fnode, Specs specs) {
+  const Ast* code = find_field(fnode, Field::f_code);
+  if (code == nullptr || text_of(src, code).contains("assume_nocheck")) {
+    return false;
+  }
+  const auto spec = block_spec(src, code, specs);
+  if (spec.empty()) {
+    return false;
+  }
+  const auto [file, lambda] = resolve_spec(path, spec);
+  return !file.empty() && has_contract(file, lambda);
+}
+
 }  // namespace
+
+std::pair<std::string, std::string> resolve_import(const std::string& importer, const std::string& spec) { return resolve_spec(importer, spec); }
+
+std::vector<std::string> helper_statements(const std::string& path, const std::string& design_file, const std::string& lambda) {
+  std::vector<std::string> out;
+  const std::string src = read_file(path);
+  if (!src.contains("formal")) {
+    return out;
+  }
+  std::error_code ec;
+  try {
+    prpparse::Source_buffer buf(path, src);
+    prpparse::Parser parser(buf);
+    Specs file_specs;
+    while (const Ast* top = parser.parse_next()) {
+      if (find_field(top, Field::f_decl) != nullptr) {
+        note_spec(src, top, file_specs);
+        continue;
+      }
+      if (top->kind != Kind::formal_statement || !is_helper(src, path, top, file_specs)) {
+        continue;
+      }
+      Specs specs = file_specs;
+      const Ast* code = find_field(top, Field::f_code);
+      const auto spec = block_spec(src, code, specs);
+      const auto [file, target] = resolve_spec(path, spec);
+      if (target != lambda || !std::filesystem::equivalent(file, design_file, ec)) {
+        continue;
+      }
+      const auto text = [&](const Ast* n) {
+        std::string t;
+        uint32_t pos = n->start_byte;
+        const auto walk = [&](const auto& self, const Ast* k) -> void {
+          if (k->kind == Kind::dot_expression && k->kids.size() > 1 && k->kids[0]->kind == Kind::identifier
+              && specs.contains(str_tools::canonical_escaped_ident(text_of(src, k->kids[0])))) {
+            t += src.substr(pos, k->start_byte - pos);
+            pos = k->kids[1]->start_byte;
+          }
+          for (const Ast* c : k->kids) {
+            self(self, c);
+          }
+        };
+        walk(walk, n);
+        t += src.substr(pos, n->end_byte - pos);
+        return t;
+      };
+      for (const Ast* stmt : code->kids) {
+        const std::string_view kn = prpparse::kind_name(stmt->kind);
+        if (kn == "comment" || find_field(stmt, Field::f_decl) != nullptr) {
+          continue;
+        }
+        const Ast* branch = kn == "expression_item" && stmt->kids.size() == 1 ? stmt->kids.front() : stmt;
+        if (branch->kind != Kind::if_expression) {
+          out.push_back(text(stmt));
+          continue;
+        }
+        std::string before;  // the conditions of the branches above
+        std::string cond;
+        for (const Ast* k : branch->kids) {
+          if (k->field == Field::f_condition) {
+            cond = "(" + text(k) + ")";
+            continue;
+          }
+          if (k->kind != Kind::scope_statement) {
+            continue;
+          }
+          const auto guard = before + (before.empty() || cond.empty() ? "" : " and ") + cond;
+          for (const Ast* s : k->kids) {
+            if (s->kind != Kind::comment) {
+              out.push_back("if " + guard + " {\n" + text(s) + "\n}");
+            }
+          }
+          before += (before.empty() ? "!" : " and !") + cond;
+          cond.clear();
+        }
+      }
+    }
+  } catch (const prpparse::Parse_error&) {  // `extract` reports it
+  }
+  return out;
+}
 
 std::vector<Block> extract(const std::string& path, bool allow_nocheck) {
   std::vector<Block> out;
@@ -317,14 +506,24 @@ std::vector<Block> extract(const std::string& path, bool allow_nocheck) {
     // File-scope alias bindings (`const top = import("file.mod")` ABOVE the
     // blocks — the canonical sidecar shape) are visible to every later block.
     absl::flat_hash_map<std::string, std::string> file_aliases;
+    Specs file_specs;
     while (const Ast* top = parser.parse_next()) {
       std::string_view kn = prpparse::kind_name(top->kind);
       if (kn == "declaration_statement" || kn == "assignment") {
         std::string e;  // non-binding declarations are design code — ignore quietly
         (void)parse_alias_binding(text_of(src, top), file_aliases, e);
+        note_spec(src, top, file_specs);
         continue;
       }
       if (kn != "formal_statement") {
+        continue;
+      }
+      if (is_helper(src, path, top, file_specs)) {
+        Block b;
+        b.helper = true;
+        b.line = line_of(src, top->start_byte);
+        b.name = canonical_dotted(text_of(src, find_field(top, Field::f_name)));
+        out.push_back(std::move(b));
         continue;
       }
       // parse_next() recycles the arena on the NEXT call, so build now.

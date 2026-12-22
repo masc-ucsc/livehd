@@ -1,0 +1,11 @@
+/*
+:name: contract_token_no_pair
+:type: error
+:error: token `x` does not say how it gets from `p` to `q`
+*/
+pub mod contract_token_no_pair(v:Bool, a:U8) -> (o:U8@[]) {
+  token x(p=(valid=v, data=a), q=(valid=w))  // locate_error_here
+  reg w:Bool = false
+  o = 0
+  w = v
+}

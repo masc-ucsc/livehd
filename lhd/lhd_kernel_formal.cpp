@@ -31,6 +31,7 @@
 #include "file_utils.hpp"
 #include "fold_body.hpp"
 #include "formal_blocks.hpp"
+#include "prp2lnast.hpp"
 #include "formal_cache.hpp"
 #include "formal_salt.hpp"
 #include "graph_library_singleton.hpp"
@@ -8252,6 +8253,9 @@ void formal_verify_command(Options& opts, Result& res) {
         if (!blk.error.empty()) {
           throw Lhd_error{"usage", std::format("formal block error: {}", blk.error), ""};
         }
+        if (blk.helper) {
+          continue;  // facts of a contract, not a test of its own
+        }
         if (!opts.formal_filter.empty() && fnmatch(opts.formal_filter.c_str(), blk.name.c_str(), 0) != 0) {
           continue;
         }
@@ -8296,6 +8300,10 @@ void formal_verify_command(Options& opts, Result& res) {
     if (!o.assume_check) {
       opts.sets.emplace_back("compile.formal.assume_check", "false");
     }
+    // The clauses and tokens of a contract are goals here, and nowhere else.
+    std::string contract_top = opts.impl_top.empty() ? opts.top : opts.impl_top;
+    contract_top = contract_top.empty() ? std::filesystem::path(path).stem().string() : contract_top.substr(contract_top.rfind('.') + 1);
+    Prp2lnast::set_contract_goals(kind == "pyrope", contract_top, block_files);
     load_side_graphs(opts, res, kind, path, "impl", var);
     expand_fflop_cells(var);  // a fluid flop cell is checked as its fflop.v decomposition
     opts.compile_formal_preflight = saved_preflight;
@@ -8574,6 +8582,9 @@ void formal_verify_command(Options& opts, Result& res) {
         if (!blk.error.empty()) {
           throw Lhd_error{"usage", std::format("formal block error: {}", blk.error),
                           "formal blocks: alias bindings + assert/assume/assert_always/assume_nocheck over dotted signal paths"};
+        }
+        if (blk.helper) {
+          continue;  // its statements are in the body of the lambda (Prp2lnast::set_contract_goals)
         }
         all_names += (all_names.empty() ? "" : ", ") + blk.name;
         if (!opts.formal_filter.empty() && fnmatch(opts.formal_filter.c_str(), blk.name.c_str(), 0) != 0) {

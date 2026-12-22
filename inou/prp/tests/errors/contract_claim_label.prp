@@ -1,0 +1,10 @@
+/*
+:name: contract_claim_label
+:type: error
+:error: the label of a claim is a string
+*/
+pub mod contract_claim_label(a:U8) -> (o:U8@[])
+  ensures(o == a, a)  // locate_error_here
+{
+  o = a
+}

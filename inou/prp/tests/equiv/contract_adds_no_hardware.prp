@@ -1,0 +1,27 @@
+// A formal contract states facts; the netlist is the one of the design without
+// it (docs pyrope/16-formal_contracts). `token`, `requires` and `ensures` are
+// words of a contract only: here they also name wires.
+pub mod contract_adds_no_hardware(go:Bool, a:U8, hold:Bool) -> (o:U8@[], done:Bool@[],
+    reg last:U8@[0]:[debug] = 0)
+  requires(a != 255, "not_all_ones")
+  token t(s0=(valid=go, retry=hold and v1, data=a), s1=(valid=v1, retry=hold), s2=(valid=v2, data=o), pair=stage)
+  ensures[t](o == a, "payload")
+  ensures(done == v2)
+{
+  reg v1:Bool:[ordering="old"] = false
+  reg x1:U8@[t.s1]:[ordering="old"] = 0
+  reg v2:Bool = false
+  reg x2:U8@[t.s2] = 0
+  const token = x1
+  const ensures@[t.s1] ensures[t](self == a) = token
+  assert[t](x1 == a, "carry")
+  o = x2
+  done = v2
+  v2 = v1 and !hold
+  x2 = ensures
+  if !(hold and v1) {
+    v1 = go
+    x1 = a
+    last = a
+  }
+}

@@ -1915,6 +1915,11 @@ void Prp2lnast::process_description() {
       prev_end = c_ast->end_byte;
       continue;
     }
+    if (c_ast->kind == prpparse::Kind::protocol_statement) {  // a contract: no hardware
+      check_protocol(c_ast);
+      prev_end = c_ast->end_byte;
+      continue;
+    }
     // Per-construct alias state is dropped when the construct ends, normally or
     // by a diagnostic exception, so nothing leaks into a later construct.
     struct Construct_state_guard {
@@ -1927,6 +1932,8 @@ void Prp2lnast::process_description() {
         p.type_alias_depth_ = 0;
       }
     } construct_state_guard{*this};
+    strip_contracts(c_ast);
+    prpparse::link_parents(c_ast);
     reject_unlowered_type_words(c_ast);  // `fluid` signatures in any type position
     construct_expansions_.clear();
     expand_type_applications(c_ast);
@@ -2445,16 +2452,23 @@ std::string_view Prp2lnast::scan_overflow_in_gap(uint32_t prev_end, uint32_t gap
     return {};
   }
   // A statement the fluid desugar (or a type-alias expansion) synthesized lives in a
-  // segment past the end of the file: no source gap precedes it.
+  // segment past the end of the file: only the gap between two statements of one segment
+  // is source text.
+  std::string_view g;
   if (gap_end > prp_file.size()) {
-    return {};
+    const auto* seg = synth_segment_of(prev_end);
+    if (seg == nullptr || gap_end > seg->end) {
+      return {};
+    }
+    g = seg->buf->view().substr(prev_end - seg->base, gap_end - prev_end);
+  } else {
+    g = text_between(prev_end, gap_end);
   }
   // The `wrap`/`sat` overflow keyword is an anonymous prefix the prpparse CST
   // does not materialize, so recover it from the raw source gap before the
   // statement. The gap can also hold the enclosing scope's opening `{` (first
   // statement) or trailing `//`/`/* */` comments, so strip comments and take
   // the LAST identifier run rather than requiring the whole gap to equal it.
-  std::string_view g = text_between(prev_end, gap_end);
   std::string stripped;
   stripped.reserve(g.size());
   for (size_t k = 0; k < g.size();) {
@@ -9517,6 +9531,29 @@ Lnast_node Prp2lnast::expr_to_node(TSNode n) {
 }
 
 std::vector<prp_ast::Istring_piece> Prp2lnast::istring_pieces(TSNode n) const {
+  if (const auto* seg = synth_segment_of(ts_node_start_byte(n)); seg != nullptr) {
+    // a string of a synthetic segment: scan it at its place in the text of the
+    // segment, then move the hole expressions back to the virtual source space.
+    std::function<void(prpparse::Ast*, uint32_t)> shift = [&](prpparse::Ast* a, uint32_t delta) {
+      a->start_byte += delta;  // unsigned wrap subtracts
+      a->end_byte += delta;
+      for (auto* k : a->kids) {
+        shift(k, delta);
+      }
+    };
+    prpparse::Ast* local = clone_prp_subtree(retained_arena_, n.a);
+    shift(local, 0U - seg->base);
+    auto pieces = prp_ast::string_pieces(TSNode{local, seg->buf.get()}, seg->buf->view(), [&](TSNode, std::string_view) {
+      report_error(n, "syntax-error", "syntax", "a hole of an interpolated string holds one expression", "");
+    });
+    for (auto& p : pieces) {
+      if (p.is_hole) {
+        shift(const_cast<prpparse::Ast*>(p.expr.a), seg->base);
+        p.expr = TSNode{p.expr.a, n.buf};
+      }
+    }
+    return pieces;
+  }
   return prp_ast::string_pieces(n, prp_file, [&](TSNode expr, std::string_view gap) {
     report_error(expr, "bad-interpolation", "syntax", std::format("unexpected `{}` after the expression in a string interpolation hole", gap),
                  "a hole holds one expression and an optional `:format` spec: \"{expr}\" or \"{expr:b}\"");
