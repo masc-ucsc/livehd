@@ -61,7 +61,7 @@ class Scheduler {
   Requests out;
   const Cell_choices* choices = nullptr;
   double exchange = 0;                                      // area a path may add for each ps it gains, and has to return for each ps it loses
-  std::vector<Deep_forms>* deep = nullptr;                  // one per lane of the selections. Null: single cells and pairs on at most six leaves.
+  Deep_forms* deep = nullptr;                               // Null: single cells and pairs on at most six leaves.
   std::vector<std::shared_ptr<Path_arcs>>* arcs = nullptr;  // one per lane of the selections
   struct Built {
     Edit edit;
@@ -857,7 +857,7 @@ class Scheduler {
         std::vector<Path_window> windows;
         for (auto& item : waiting[i]) {
           if (item.larger) {
-            enlarge(item, (*deep)[at]);
+            enlarge(item, *deep);
           }
           windows.push_back(item.window);
         }
@@ -1426,7 +1426,7 @@ public:
   }
 
   Requests run(double area, const std::set<uint32_t>* restrict_to = nullptr, Control_audit* controls = nullptr, const Cell_choices* alternatives = nullptr,
-               std::vector<std::shared_ptr<Path_arcs>>* tables = nullptr, std::vector<Deep_forms>* larger = nullptr) {
+               std::vector<std::shared_ptr<Path_arcs>>* tables = nullptr, Deep_forms* larger = nullptr) {
     choices = alternatives;
     deep = larger;
     if (timer.options.cell_trade) {
@@ -2183,7 +2183,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       = static_cast<size_t>(std::ranges::count_if(reference.endpoints, [](const auto& e) { return std::isfinite(e.second.setup) && e.second.setup < 0; }));
   bool cells_cut = false;
   std::optional<Cell_choices> choices;
-  std::vector<Deep_forms> deep;
+  std::optional<Deep_forms> deep;
   std::vector<std::shared_ptr<Path_arcs>> arcs;
   for (unsigned lane = 0; cells_only && lane < std::max(1u, inputs.threads); ++lane) {
     arcs.push_back(path_arcs(cells));
@@ -2192,7 +2192,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // A large window takes the cells beside a path, and the paths through them wait. When a round gains nothing the next
   // one looks at the small windows alone. The large ones come back with the next gain.
   bool narrow = false;
-  const auto narrower = [&] { return !deep.empty() && !std::exchange(narrow, true); };
+  const auto narrower = [&] { return deep && !std::exchange(narrow, true); };
   for (unsigned round = 0; search && (!scoped || !open.empty()) && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
     if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
       stats.exhausted = true;
@@ -2204,12 +2204,11 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     if (cells_only && !choices) {
       choices.emplace(cells);
       if (options.cell_inputs > tmap::kMaxLeaves || options.cell_gates > 2) {
-        const Deep_forms first(*choices, cells, options.cell_gates);
-        deep.reserve(arcs.size());
-        while (deep.size() < arcs.size()) {
-          deep.push_back(first);
-        }
+        deep.emplace(*choices, cells, options.cell_gates);
       }
+    }
+    if (deep) {
+      deep->trim();
     }
     stats.cell_rounds += cells_only;
     const auto before_round = stats.calls;
@@ -2218,7 +2217,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     const bool in_place = !timer.geometry && !inputs.clock_plan && timer.timing.bound().netlist->types().corners() == 1;
     auto batch = Scheduler(timer, seeds, pairs, round_work, area_price, scoped ? &open : nullptr, !in_place)
                      .run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr, choices ? &*choices : nullptr, &arcs,
-                          deep.empty() || narrow ? nullptr : &deep);
+                          !deep || narrow ? nullptr : &*deep);
     work.absorb(round_work);
     // The single cell round has no later round to notice that its credits ran out on the index or the windows.
     cells_cut |= cells_only && (round_work.exhausted || !work.available());
@@ -2429,24 +2428,32 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       });
       auto now = start;
       unsigned next_revision = revision;
-      // Add the candidates up in order. The lanes look ahead: the next ones are tried on the same state, the first that
-      // gains is kept on every lane, and the ones after it are tried again behind it.
+      // Add the candidates up in order. The lanes try the next ones on the same state. The first that gains is kept on
+      // every lane, and the ones after it are tried behind it.
       enum class Outcome : uint8_t { blocked, refused, accepted };
       const size_t lanes = trials.lanes();
       for (unsigned pass = 0; pass < passes; ++pass) {
         const auto before = picked.size();
         std::vector<Candidate> again;
-        size_t ahead = lanes;
         for (size_t next = 0; next < pool.size();) {
-          const auto count = std::min(ahead, pool.size() - next);
+          const auto count = lanes > 1 ? pool.size() - next : 1;
           std::vector<Outcome> outcome(count, Outcome::blocked);  // an earlier pick took its window
           std::vector<Trial_session::Result> results(count);
+          std::atomic<size_t> accepted{count};
           trials.each(count, [&](Trial_session& session, size_t i) {
+            if (i > accepted.load(std::memory_order_relaxed)) {
+              return;  // behind a pick of this turn: tried again on the state it leaves
+            }
             const auto& candidate = pool[next + i];
             const auto at = session.mark();
             if (session.apply(*candidate.lead, candidate.others, next_revision)) {
               results[i] = session.result();
               outcome[i] = gains(results[i], now) && session.protects(results[i]) ? Outcome::accepted : Outcome::refused;
+              if (outcome[i] == Outcome::accepted) {
+                auto nearest = accepted.load();
+                while (i < nearest && !accepted.compare_exchange_weak(nearest, i)) {
+                }
+              }
             }
             if (lanes > 1 || outcome[i] != Outcome::accepted) {
               session.undo(at);
@@ -2461,7 +2468,6 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
             }
             ++used;
           }
-          ahead = std::min(2 * ahead, 8 * lanes);
           if (used < count) {
             const auto& candidate = pool[next + used];
             if (lanes > 1) {
@@ -2476,10 +2482,6 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
             now = results[used++];
             picked.emplace_back(candidate, now);
             next_revision += 1 + static_cast<unsigned>(candidate.others.size());
-            ahead = lanes;
-          }
-          if (lanes == 1) {
-            ahead = 1;
           }
           stats.journaled += static_cast<unsigned>(used);
           next += used;

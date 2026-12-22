@@ -1266,6 +1266,45 @@ uint32_t inverter_chain(Bench& b, const char* first_type = "INV", const char* se
 }
 }  // namespace
 
+TEST(FastEngineEdits, AReplicaStartsFromTheStateAndGoesItsOwnWay) {
+  for (uint32_t seed : {1u, 7u, 99u}) {
+    Bench base, twin, pristine;
+    const auto design = build_layered(base, seed, -1);
+    build_layered(twin, seed, -1);
+    build_layered(pristine, seed, -1);
+    fast::Engine engine(*base.netlist, layered_constraints());
+    fast::Engine reference(*pristine.netlist, layered_constraints());
+    engine.evaluate();
+    reference.evaluate();
+    const size_t pins = base.netlist->pins();
+    const auto resize = [&](Bench& bench, fast::Engine& e, int gate) {
+      const auto cell = design.gates[gate];
+      const auto& name = bench.types.type(bench.netlist->type_of(cell)).name;
+      e.resize_cell(cell, bench.types.find(name == "XOR2" ? "XOR2B" : "INV2"));
+    };
+    const auto start = engine.mark();
+    resize(base, engine, 3);
+    EXPECT_THROW((void)engine.replica(*twin.netlist), std::logic_error);  // the edit is only in the first netlist
+    engine.rollback(start);
+
+    const auto replica = engine.replica(*twin.netlist);
+    expect_same_state(*replica, reference, pins, "new replica");
+    for (const int gate : {3, 17, 22}) {
+      resize(twin, *replica, gate);
+      resize(pristine, reference, gate);
+    }
+    (void)replica->mark();
+    (void)reference.mark();
+    expect_same_state(*replica, reference, pins, "edited replica");
+    Bench untouched;
+    build_layered(untouched, seed, -1);
+    fast::Engine before(*untouched.netlist, layered_constraints());
+    before.evaluate();
+    expect_same_state(engine, before, pins, "original next to an edited replica");
+    EXPECT_NE(base.netlist->type_of(design.gates[3]), twin.netlist->type_of(design.gates[3]));
+  }
+}
+
 TEST(FastEngineEdits, SquashKeepsTheStateAndTheWayBack) {
   for (uint32_t seed : {1u, 7u, 99u}) {
     Bench base, twin, pristine;

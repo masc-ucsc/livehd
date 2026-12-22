@@ -506,6 +506,24 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
       }
     }
     type.arc_count = static_cast<uint16_t>(arcs_of_type);
+    if (type.conditional) {
+      // What the conditions cover per timed pair of pins, so that a wide cell with hundreds of arcs is read once.
+      std::map<std::tuple<uint16_t, uint16_t, uint16_t>, uint64_t> covered;
+      const std::span arcs(types.arcs_.begin() + type.first_arc, type.arc_count);
+      for (const auto& arc : arcs) {
+        if (arc.when != no_index) {
+          covered[{arc.from, arc.to, arc.role}] |= types.condition_truths_[arc.when].value_or(0);
+        }
+      }
+      for (auto& arc : arcs) {
+        if (arc.when != no_index) {
+          const auto& truth = types.condition_truths_[arc.when];
+          arc.open = !truth || *truth != 0;
+        } else if (const auto found = covered.find({arc.from, arc.to, arc.role}); found != covered.end()) {
+          arc.open = ~found->second != 0;
+        }
+      }
+    }
     if (type.clock_shape.kind == liberty::Clock_cell_kind::latch && !type.clock_gate) {
       const auto& shape = type.clock_shape;
       bool data = false, gate = false, closing = false;
@@ -553,6 +571,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     types.by_name_.emplace(cell_name, static_cast<uint32_t>(types.types_.size()));
     types.types_.push_back(std::move(type));
   }
+  types.index_arcs();
   return types;
 }
 
@@ -608,10 +627,40 @@ float Cell_types::lookup(uint32_t id, const Query& query) const {
   return liberty::timing::nldm_interpolate<float>(x, y, {values_.data() + table.values, count}, coordinate(table.x_var, query), coordinate(table.y_var, query));
 }
 
+void Cell_types::index_arcs() {
+  for (uint32_t t = 0; t < types_.size(); ++t) {
+    const auto all = arcs(t);
+    for (uint16_t p = 0; p < types_[t].pin_count; ++p) {
+      const auto link = [&](By_pin<Link>& list, uint16_t to, Arc_kind kind) {
+        const auto begin = list.items.begin() + list.first.back();
+        auto at = std::find_if(begin, list.items.end(), [&](const Link& l) { return l.pin == to; });
+        if (at == list.items.end()) {
+          at = list.items.insert(at, {.pin = to});
+        }
+        at->combinational += kind == Arc_kind::combinational;
+        at->timed += kind == Arc_kind::combinational || kind == Arc_kind::launch;
+      };
+      for (size_t a = 0; a < all.size(); ++a) {
+        if (all[a].from == p) {
+          leaving_.items.push_back(static_cast<uint16_t>(a));
+          link(links_from_, all[a].to, all[a].kind);
+        }
+        if (all[a].to == p) {
+          link(links_into_, all[a].from, all[a].kind);
+        }
+      }
+      leaving_.first.push_back(static_cast<uint32_t>(leaving_.items.size()));
+      links_from_.first.push_back(static_cast<uint32_t>(links_from_.items.size()));
+      links_into_.first.push_back(static_cast<uint32_t>(links_into_.items.size()));
+    }
+  }
+}
+
 size_t Cell_types::bytes() const {
   const auto of = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
   size_t total = of(types_) + of(pins_) + of(arcs_) + of(arc_tables_) + of(caps_) + of(max_cap_) + of(max_tran_) + of(tables_) + of(axes_) + of(axis_values_)
-                 + of(values_) + of(condition_truths_);
+                 + of(values_) + of(condition_truths_) + of(leaving_.first) + of(leaving_.items) + of(links_from_.first) + of(links_from_.items)
+                 + of(links_into_.first) + of(links_into_.items);
   for (const auto& type : types_) {
     total += type.name.capacity() + of(type.logic_inputs) + of(type.constant_outputs);
   }

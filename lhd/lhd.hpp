@@ -2365,7 +2365,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "off|timing selects a critical automatic multiplier before window search. Defaults to timing for every constrained BSYN seed without a DEF"},
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
-    {"backsynth.calls", "80", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
+    {"backsynth.calls", "110", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
     {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "backward search rounds, each installing one verified batch of edits"},
     {"backsynth.cell_work", "4000000", Synth_set_option::Kind::integer,
      "credits for final BSYN rounds that select the cell form, pin order and strength of every stage of a path together (0 = off)"},

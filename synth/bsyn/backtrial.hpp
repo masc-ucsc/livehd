@@ -66,8 +66,17 @@ private:
   void connect(uint32_t driver, std::vector<uint32_t> sinks);
   uint32_t find(const std::string& module, std::string_view name, uint32_t context);
   const std::vector<uint32_t>* named(const std::string& module, std::string_view name);
+  // The window over these cells, null when read_cut refuses it. The graph does not change while a session lives.
+  const Cut* window(const Edit& edit, const std::vector<uint32_t>& members);
   bool removed(uint32_t cell) const { return gone_set_.contains(cell); }
   void begin();
+  // What the graph says, read once for all the sessions on it.
+  using Names = absl::flat_hash_map<std::string_view, std::vector<uint32_t>>;
+  struct Read {
+    std::mutex guard;
+    absl::flat_hash_map<std::string, std::shared_ptr<const Names>> names;
+    absl::flat_hash_map<std::vector<uint32_t>, std::shared_ptr<const Cut>> cuts;
+  };
 
   Timer& timer_;
   const fast::Bound_graph& b_;
@@ -77,7 +86,9 @@ private:
   const Score &seed_, &current_;
   std::vector<uint32_t> type_;                                       // timing type per library gate
   absl::flat_hash_map<std::string, std::vector<uint32_t>> modules_;  // cells by definition name
-  absl::flat_hash_map<std::string, absl::flat_hash_map<std::string_view, std::vector<uint32_t>>> names_;
+  absl::flat_hash_map<std::string, std::shared_ptr<const Names>> names_;
+  absl::flat_hash_map<std::vector<uint32_t>, std::shared_ptr<const Cut>> cuts_;
+  std::shared_ptr<Read> read_;
   std::vector<Floor> floors_;
   std::vector<Added> added_;
   std::vector<uint32_t> gone_;

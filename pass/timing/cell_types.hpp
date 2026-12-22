@@ -66,6 +66,9 @@ struct Arc {
   // A missing corner can use the reference arc for estimation, but cannot
   // certify a clock edit. One bit per corner supported by the fast engine.
   uint32_t borrowed_corners = 0;
+  // Some state of the inputs uses this arc, when no input of the cell is constant. One without a `when` stands for
+  // the states that the conditions of its peers leave.
+  bool open = true;
 };
 
 struct Clock_shape {
@@ -138,6 +141,15 @@ public:
     const auto pin = types_[type].first_pin + local;
     return {arcs_.data() + pin_first_arc_[pin], pin_arc_count_[pin]};
   }
+  // The arcs that start at a pin, as offsets in arcs(type).
+  [[nodiscard]] std::span<const uint16_t> arcs_from(uint32_t type, uint32_t local) const { return leaving_.of(types_[type].first_pin + local); }
+  // The pins an arc connects a pin to, each once. A wide cell has dozens of arcs, one per condition, between two pins.
+  struct Link {
+    uint16_t pin = 0;
+    uint16_t combinational = 0, timed = 0;  // arcs that are combinational, and that are combinational or launch
+  };
+  [[nodiscard]] std::span<const Link> links_from(uint32_t type, uint32_t local) const { return links_from_.of(types_[type].first_pin + local); }
+  [[nodiscard]] std::span<const Link> links_into(uint32_t type, uint32_t local) const { return links_into_.of(types_[type].first_pin + local); }
   [[nodiscard]] size_t arc_total() const { return arcs_.size(); }
 
   // Input pin capacitance in fF, `transition` 0 rise, 1 fall; 0 for a pin without one.
@@ -198,6 +210,16 @@ private:
   std::vector<Arc> arcs_;
   std::vector<uint32_t> pin_first_arc_;  // per pin: index into arcs_
   std::vector<uint16_t> pin_arc_count_;
+  // Lists by pin, back to back.
+  template <class T>
+  struct By_pin {
+    std::vector<uint32_t> first{0};
+    std::vector<T> items;
+    [[nodiscard]] std::span<const T> of(uint32_t pin) const { return {items.data() + first[pin], first[pin + 1] - first[pin]}; }
+  };
+  By_pin<uint16_t> leaving_;
+  By_pin<Link> links_from_, links_into_;
+  void index_arcs();
   std::vector<uint32_t> arc_tables_;
   struct Pin_cap {
     float nominal = 0, minimum = 0, maximum = 0;

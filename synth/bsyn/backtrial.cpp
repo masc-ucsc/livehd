@@ -22,6 +22,7 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
     , star_(nl_, timer.in.wire)
     , seed_(seed)
     , current_(current)
+    , read_(std::make_shared<Read>())
     , area_(current.area - current.buffer_area) {
   for (uint32_t g = 0; g < timer.cells.size(); ++g) {
     type_.push_back(nl_.types().find(timer.cells.gate(g).name));
@@ -55,6 +56,7 @@ Trial_session::Trial_session(const Trial_session& from, const fast::Netlist& net
     , current_(from.current_)
     , type_(from.type_)
     , modules_(from.modules_)
+    , read_(from.read_)
     , floors_(from.floors_)
     , area_(from.area_)
     , graph_(&graph) {
@@ -134,15 +136,65 @@ bool Trial_session::protects(const Result& next) {
 const std::vector<uint32_t>* Trial_session::named(const std::string& module, std::string_view name) {
   auto [it, fresh] = names_.try_emplace(module);
   if (fresh) {
+    // Held while reading: the other lanes want the same module.
+    const std::scoped_lock found(read_->guard);
+    auto& names = read_->names[module];
+    if (!names) {
+      const auto lock = graph_ ? std::unique_lock(*graph_) : std::unique_lock<std::mutex>();
+      auto made = std::make_shared<Names>();
+      if (const auto cells = modules_.find(module); cells != modules_.end()) {
+        for (const auto c : cells->second) {
+          (*made)[b_.cell_node[c].get_name()].push_back(c);
+        }
+      }
+      names = std::move(made);
+    }
+    it->second = names;
+  }
+  const auto at = it->second->find(name);
+  return at == it->second->end() ? nullptr : &at->second;
+}
+
+const Cut* Trial_session::window(const Edit& edit, const std::vector<uint32_t>& members) {
+  const auto read = [&]() -> std::shared_ptr<const Cut> {
     const auto lock = graph_ ? std::unique_lock(*graph_) : std::unique_lock<std::mutex>();
-    if (const auto cells = modules_.find(module); cells != modules_.end()) {
-      for (const auto c : cells->second) {
-        it->second[b_.cell_node[c].get_name()].push_back(c);
+    std::vector<Node> nodes;
+    for (const auto c : members) {
+      if (b_.cell_node[c].is_invalid()) {
+        return nullptr;
+      }
+      nodes.push_back(b_.cell_node[c]);
+    }
+    Pin input;
+    if (edit.cross && edit.cone.size() > 1) {
+      input = nodes.back().get_sink_pin(edit.cross->input).get_driver_pin();
+    }
+    auto cut = read_cut(nodes, edit.cone, timer_.cells, input);
+    return cut ? std::make_shared<const Cut>(std::move(*cut)) : nullptr;
+  };
+  // A window that crosses a boundary also depends on the port it crosses at.
+  auto key = members;
+  if (edit.cross) {
+    key.push_back(none);
+    key.push_back(nl_.pin(members.back(), edit.cross->input));
+  }
+  auto [mine, fresh] = cuts_.try_emplace(key);
+  if (fresh) {
+    bool known = false;
+    {
+      const std::scoped_lock found(read_->guard);
+      if (const auto at = read_->cuts.find(key); at != read_->cuts.end()) {
+        mine->second = at->second;
+        known = true;
       }
     }
+    if (!known) {
+      mine->second = read();
+      const std::scoped_lock found(read_->guard);
+      read_->cuts.try_emplace(std::move(key), mine->second);
+    }
   }
-  const auto at = it->second.find(name);
-  return at == it->second.end() ? nullptr : &at->second;
+  return mine->second.get();
 }
 
 uint32_t Trial_session::find(const std::string& module, std::string_view name, uint32_t context) {
@@ -220,22 +272,7 @@ bool Trial_session::place(const Edit& edit, unsigned revision) {
     }
     members.push_back(c);
   }
-  std::optional<Cut> cut;
-  {
-    const auto lock = graph_ ? std::unique_lock(*graph_) : std::unique_lock<std::mutex>();
-    std::vector<Node> nodes;
-    for (const auto c : members) {
-      if (b_.cell_node[c].is_invalid()) {
-        return false;
-      }
-      nodes.push_back(b_.cell_node[c]);
-    }
-    Pin input;
-    if (edit.cross && edit.cone.size() > 1) {
-      input = b_.cell_node[occurrences.front()].get_sink_pin(edit.cross->input).get_driver_pin();
-    }
-    cut = read_cut(nodes, edit.cone, timer_.cells, input);
-  }
+  const auto* cut = window(edit, members);
   if (!cut || cut->leaves.size() != edit.request.variables) {
     return false;
   }
@@ -445,10 +482,10 @@ Trial_pool::Trial_pool(Timer& timer, const Score& seed, const Score& current, si
   // The copies come first: a session starts the edits of its engine.
   auto& engine = timer.timing.engine();
   std::vector<Lane> copies(std::max<size_t>(threads, 1) - 1);
-  for (auto& lane : copies) {
-    lane.netlist = std::make_unique<fast::Netlist>(*timer.timing.bound().netlist);
-  }
-  run_workers(copies.size(), [&](size_t i) { copies[i].engine = engine.replica(*copies[i].netlist); });
+  run_workers(copies.size(), [&](size_t i) {
+    copies[i].netlist = std::make_unique<fast::Netlist>(*timer.timing.bound().netlist);
+    copies[i].engine = engine.replica(*copies[i].netlist);
+  });
   lanes_.push_back({nullptr, nullptr, std::make_unique<Trial_session>(timer, seed, current)});
   for (auto& lane : copies) {
     if (lane.engine->wns() == engine.wns() && lane.engine->tns() == engine.tns() && lane.engine->virtual_buffer_area() == engine.virtual_buffer_area()) {

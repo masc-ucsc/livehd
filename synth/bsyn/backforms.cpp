@@ -10,7 +10,7 @@
 namespace livehd::bsyn {
 namespace {
 constexpr size_t front_limit = 12;
-constexpr size_t memo_limit = 1 << 16;  // functions kept between windows
+constexpr size_t memo_limit = 1 << 17;  // functions kept between rounds
 using Table = std::array<uint64_t, 8>;
 
 bool at(const Table& t, unsigned row) { return (t[row / 64] >> (row % 64)) & 1; }
@@ -24,17 +24,13 @@ Table flip(Table t, unsigned n) {
   }
   return t;
 }
-// The rows of a table spread over the variables of `mask`, in order.
-unsigned spread(unsigned row, unsigned mask) {
-  unsigned out = 0;
-  for (; mask; mask &= mask - 1, row >>= 1) {
-    out |= (row & 1) ? mask & -mask : 0;
-  }
-  return out;
-}
+// The rows of a table spread over the variables of `mask`, in order: 0, next(0), next(next(0)), ...
+unsigned next(unsigned row, unsigned mask) { return (row - mask) & mask; }
 bool depends(const Table& t, unsigned n, unsigned v) {
-  for (unsigned row = 0; row < (1u << n); ++row) {
-    if (!(row >> v & 1) && at(t, row) != at(t, row | 1u << v)) {
+  const unsigned words = std::max(1u, (1u << n) / 64);
+  for (unsigned i = 0; i < words; ++i) {
+    if (v < 6 ? ((t[i] >> (1u << v)) ^ t[i]) & ~tmap::kVar[v] & (n < 6 ? (uint64_t{1} << (1u << n)) - 1 : ~uint64_t{0})
+              : !(i >> (v - 6) & 1) && t[i] != t[i | 1u << (v - 6)]) {
       return true;
     }
   }
@@ -54,8 +50,8 @@ std::pair<Table, unsigned> reduce(const Table& t, unsigned n) {
     mask |= unsigned(depends(t, n, v)) << v;
   }
   Table out{};
-  for (unsigned row = 0; row < (1u << std::popcount(mask)); ++row) {
-    if (at(t, spread(row, mask))) {
+  for (unsigned row = 0, from = 0; row < (1u << std::popcount(mask)); ++row, from = next(from, mask)) {
+    if (at(t, from)) {
       set(out, row);
     }
   }
@@ -64,7 +60,35 @@ std::pair<Table, unsigned> reduce(const Table& t, unsigned n) {
 }  // namespace
 
 Deep_forms::Deep_forms(const Cell_choices& c, const tmap::Match_library& l, unsigned count)
-    : choices(c), lib(l), gates(count), shared(std::make_shared<Shared>()) {}
+    : choices(c), lib(l), gates(count), memo(std::make_unique<std::array<Shard, 64>>()) {}
+
+template <typename Solve>
+const Deep_forms::Subs& Deep_forms::known(const Table& f, unsigned n, Kind kind, const Solve& solve) {
+  const Key key{f, static_cast<uint8_t>(n), kind};
+  auto& shard = (*memo)[absl::HashOf(key) % memo->size()];
+  {
+    const std::scoped_lock lock(shard.guard);
+    if (const auto found = shard.found.find(key); found != shard.found.end()) {
+      return *found->second;
+    }
+  }
+  // Two callers can solve one function at a time. They find the same forms, and the first one stays.
+  auto made = std::make_unique<const Subs>(solve());
+  const std::scoped_lock lock(shard.guard);
+  return *shard.found.try_emplace(key, std::move(made)).first->second;
+}
+
+void Deep_forms::trim() {
+  size_t count = 0;
+  for (const auto& shard : *memo) {
+    count += shard.found.size();
+  }
+  if (count > memo_limit) {
+    for (auto& shard : *memo) {
+      shard.found.clear();
+    }
+  }
+}
 
 void Deep_forms::price(Sub& sub, unsigned n) const {
   sub.area = 0;
@@ -282,14 +306,13 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
     // f reads the leaves of the mask through one signal when their assignments leave just two functions of the rest.
     const unsigned rest = all & ~mask, inside = 1u << std::popcount(mask), outside = 1u << std::popcount(rest);
     std::array<unsigned, 512> places{};
-    for (unsigned r = 0; r < outside; ++r) {
-      places[r] = spread(r, rest);
+    for (unsigned r = 0, place = 0; r < outside; ++r, place = next(place, rest)) {
+      places[r] = place;
     }
     Table g{};
     unsigned other = 0;
     bool two = true;
-    for (unsigned a = 1; two && a < inside; ++a) {
-      const auto row = spread(a, mask);
+    for (unsigned a = 1, row = next(0, mask); two && a < inside; ++a, row = next(row, mask)) {
       bool as_zero = true, as_other = other != 0;
       for (unsigned r = 0; r < outside && (as_zero || as_other); ++r) {
         const auto value = at(f, row | places[r]);
@@ -345,14 +368,12 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
 }
 
 const Deep_forms::Subs& Deep_forms::one(const Table& f, unsigned n) {
-  const std::pair key{f, n};
-  if (const auto found = cells.find(key); found != cells.end()) {
-    return found->second;
-  }
-  Subs front;
-  single(f, n, front);
-  thin(front, n);
-  return cells.emplace(key, std::move(front)).first->second;
+  return known(f, n, cell, [&] {
+    Subs front;
+    single(f, n, front);
+    thin(front, n);
+    return front;
+  });
 }
 
 void Deep_forms::late(const Table& f, unsigned n, Subs& out) {
@@ -424,43 +445,39 @@ void Deep_forms::late(const Table& f, unsigned n, Subs& out) {
 }
 
 const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool select) {
-  const Key key{f, n, select};
-  if (const auto found = direct.find(key); found != direct.end()) {
-    return found->second;
-  }
-  Subs front = one(f, n);
-  if (n > 2) {
-    split(f, n, front);
-    if (select) {
-      late(f, n, front);
+  return known(f, n, select ? direct_select : direct, [&] {
+    Subs front = one(f, n);
+    if (n > 2) {
+      split(f, n, front);
+      if (select) {
+        late(f, n, front);
+      }
     }
-  }
-  thin(front, n);
-  return direct.emplace(key, std::move(front)).first->second;
+    thin(front, n);
+    return front;
+  });
 }
 
 const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool select) {
-  const Key key{f, n, select};
-  if (const auto found = memo.find(key); found != memo.end()) {
-    return found->second;
-  }
-  Subs front;
-  if (n == 1) {
-    if (at(f, 1)) {
-      front.push_back({.steps = {}, .out = 0});
-    } else {
-      offer(front, {.steps = {{lib.inverter(), {0}}}, .out = 1}, 1);
+  return known(f, n, select ? whole_select : whole, [&] {
+    Subs front;
+    if (n == 1) {
+      if (at(f, 1)) {
+        front.push_back({.steps = {}, .out = 0});
+      } else {
+        offer(front, {.steps = {{lib.inverter(), {0}}}, .out = 1}, 1);
+      }
+    } else if (n) {
+      front = rooted(f, n, select);
+      for (auto sub : rooted(flip(f, n), n, select)) {
+        sub.steps.push_back({lib.inverter(), {sub.out}});
+        sub.out = n + static_cast<unsigned>(sub.steps.size()) - 1;
+        offer(front, std::move(sub), n);
+      }
+      thin(front, n);
     }
-  } else if (n) {
-    front = rooted(f, n, select);
-    for (auto sub : rooted(flip(f, n), n, select)) {
-      sub.steps.push_back({lib.inverter(), {sub.out}});
-      sub.out = n + static_cast<unsigned>(sub.steps.size()) - 1;
-      offer(front, std::move(sub), n);
-    }
-    thin(front, n);
-  }
-  return memo.emplace(key, std::move(front)).first->second;
+    return front;
+  });
 }
 
 std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order) {
@@ -479,30 +496,13 @@ std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const
     }
   }
   const auto [table, mask] = reduce(sorted, n);
-  if (memo.size() + direct.size() + cells.size() > memo_limit) {
-    memo.clear();
-    direct.clear();
-    cells.clear();
-  }
   const auto kept = members(mask);
   const auto k = static_cast<unsigned>(kept.size());
   std::vector<std::vector<Step>> out;
   if (k < 2) {
     return out;
   }
-  Subs found;
-  {
-    std::scoped_lock lock(shared->guard);
-    if (const auto known = shared->forms.find({table, k}); known != shared->forms.end()) {
-      found = known->second;
-    }
-  }
-  if (found.empty()) {
-    found = solve(table, k, true);
-    std::scoped_lock lock(shared->guard);
-    shared->forms.try_emplace({table, k}, found);
-  }
-  for (const auto& sub : found) {
+  for (const auto& sub : solve(table, k, true)) {
     if (sub.steps.empty() || sub.out != k + sub.steps.size() - 1) {
       continue;
     }

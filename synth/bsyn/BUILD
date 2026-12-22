@@ -45,7 +45,12 @@ cc_library(
     hdrs = ["backforms.hpp", "backrequest.hpp", "backwire.hpp"],
     copts = COPTS,
     includes = ["."],
-    deps = ["//pass/tmap:mapper", "//pass/tmap:paired_cells", "//pass/usyn:usyn_logic"],
+    deps = [
+        "//pass/tmap:mapper",
+        "//pass/tmap:paired_cells",
+        "//pass/usyn:usyn_logic",
+        "@abseil-cpp//absl/container:flat_hash_map",
+    ],
 )
 
 cc_test(

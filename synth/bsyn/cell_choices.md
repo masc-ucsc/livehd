@@ -86,7 +86,8 @@ and the library's `max_fanout` constrain each choice.
 
 Each path offers the timer up to three plans with different tradeoffs
 between area and arrival time. The timer also considers individual edits
-from the fastest plan and up to eight alternatives per window.
+from the fastest plan and up to eight alternatives per window. An alternative
+is skipped when another one of its window is estimated no slower and no larger.
 A proposed batch must survive timing
 on the design, including the existing endpoint setup and hold checks. Without `cell_trade` it must
 keep or improve maximum endpoint arrival, WNS, TNS, cell area and electrical

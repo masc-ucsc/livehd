@@ -14,7 +14,7 @@ enum class Mode { sharing, split, upstream, cells };
 struct Cover_selection;
 struct Options {
   Mode mode = Mode::sharing;
-  unsigned calls = 80, rounds = 4, max_fanout = 0;
+  unsigned calls = 110, rounds = 4, max_fanout = 0;
   uint64_t work = 4000000;
   uint64_t cell_work = 4000000;
   unsigned cell_inputs = 9, cell_gates = 9;  // of a window of the cell rounds

@@ -1,13 +1,13 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 #include <array>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <span>
 #include <tuple>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "backrequest.hpp"
 
 namespace livehd::bsyn {
@@ -18,7 +18,8 @@ namespace livehd::bsyn {
 //  - the latest leaf as the select between, or the enable of, the two functions the others leave.
 // A form is dropped when another one is no larger and no slower from any leaf, at the reference load of the library.
 // Drive strengths and the order of equivalent pins stay open for the path selection (backpath.hpp).
-// It keeps what it found. Not for concurrent callers: give each its own copy, which shares the finished windows.
+// It keeps what it found: the paths of a round and the rounds after it ask for the same functions again. Any number of
+// callers may use one object at a time.
 class Deep_forms {
 public:
   Deep_forms(const Cell_choices& choices, const tmap::Match_library& library, unsigned gates);
@@ -26,6 +27,8 @@ public:
   // cannot tell apart the early ones go deeper. An input below `leaves` is a leaf, the others are earlier steps. The
   // last step is the root.
   std::vector<std::vector<Step>> forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order);
+  // Forgets the functions when there are too many. No other call may run.
+  void trim();
 
 private:
   using Table = std::array<uint64_t, 8>;
@@ -39,16 +42,17 @@ private:
   const Cell_choices& choices;
   const tmap::Match_library& lib;
   const unsigned gates;
-  using Key = std::tuple<Table, unsigned, bool>;
-  std::map<Key, Subs> memo, direct;
-  std::map<std::pair<Table, unsigned>, Subs> cells;  // one cell and inverters
-  // Finished windows, for every copy of this object: the paths of a round and the rounds after it ask for them again.
-  struct Shared {
+  // The functions solved so far, for every caller. An entry never changes and stays where it is until trim().
+  enum Kind : uint8_t { cell, direct, direct_select, whole, whole_select };
+  using Key = std::tuple<Table, uint8_t, Kind>;
+  struct Shard {
     std::mutex guard;
-    std::map<std::pair<Table, unsigned>, Subs> forms;
+    absl::flat_hash_map<Key, std::unique_ptr<const Subs>> found;
   };
-  std::shared_ptr<Shared> shared;
+  std::unique_ptr<std::array<Shard, 64>> memo;
 
+  template <typename Solve>
+  const Subs& known(const Table& f, unsigned n, Kind kind, const Solve& solve);
   const Subs& one(const Table& f, unsigned n);
   const Subs& rooted(const Table& f, unsigned n, bool select);  // without an inverter behind the root
   const Subs& solve(const Table& f, unsigned n, bool select);

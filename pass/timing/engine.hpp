@@ -290,9 +290,8 @@ class Ramp_curve; // engine.cpp: a precomputed ramp_through_pole
 class Engine {
 public:
   Engine(Netlist &netlist, Constraints constraints, Options options = {});
-  // An evaluated engine over `copy`, a copy of this engine's netlist: the same
-  // constraints, options and wires, so the same state, on one thread. This one
-  // must hold no edit.
+  // This evaluated engine over `copy`, a copy of its netlist, for edits on one
+  // thread. The state is copied, not timed again. This one must hold no edit.
   [[nodiscard]] std::unique_ptr<Engine> replica(Netlist &copy) const;
 
   void set_wire(Wire_model wire);
@@ -466,7 +465,7 @@ public:
     bool inverted = false; // Relative to the active edge of this domain.
   };
   [[nodiscard]] bool propagated_clock_sink(uint32_t pin) const {
-    return clock_pin_[pin] && netlist_.pin_type(pin).clock &&
+    return clock_pin_[pin] && netlist_->pin_type(pin).clock &&
            constraints_.clocks[pin_clock_[pin]].propagated;
   }
   [[nodiscard]] const Clock &clock_at(uint32_t pin) const {
@@ -683,6 +682,7 @@ public:
   [[nodiscard]] size_t bytes() const;
 
 private:
+  Engine(const Engine &) = default; // see replica()
   struct Predecessor {
     uint32_t pin = no_index;
     uint8_t transition = 0;
@@ -733,6 +733,11 @@ private:
   bool transition_enabled(uint32_t cell, const Arc &arc, unsigned in,
                           unsigned out) const;
   bool arc_enabled(uint32_t cell, const Arc &arc) const;
+  // No case value rules out an input state: every open timed arc of the cell
+  // counts, in each of its transitions.
+  bool unconstrained(uint32_t cell) const {
+    return cell >= case_rows_.size() || case_rows_[cell] == ~uint64_t{0};
+  }
   bool fixed(uint32_t pin) const {
     return pin < case_value_.size() && case_value_[pin] >= 0;
   }
@@ -823,7 +828,7 @@ private:
   [[nodiscard]] float virtual_delay(uint32_t net, uint32_t sink, size_t slot,
                                     unsigned t, float slew) const;
 
-  Netlist &netlist_;
+  Netlist *netlist_; // never null, replica() points its copy elsewhere
   const Cell_types &types_;
   Constraints constraints_;
   Options options_;

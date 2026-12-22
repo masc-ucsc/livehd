@@ -258,7 +258,7 @@ search alone selects the direct balanced seed.
 | `generator` | BSYN defaults to `timing`: with `seed=native` or `seed=usyn`, try one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. A direct seed has no such trial. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
-| `calls`, `rounds`, `work` | 80 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
+| `calls`, `rounds`, `work` | 110 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
 | `cell_work` | Defaults to 4000000. Zero turns it off. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, on windows that take in the cells beside the path, and the rounds repeat until no path gains. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and testing](cell_choices.md). |
 | `cell_inputs` | Defaults to 9, from 6. Inputs of the largest window of the cell rounds. |
 | `cell_gates` | Defaults to 9, from 2. Gates that a window of the cell rounds may replace, and that its new form may use. |

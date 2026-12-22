@@ -11,6 +11,7 @@
 
 namespace fast = livehd::timing::fast;
 namespace lt = livehd::liberty::timing;
+using livehd::timing::fast::test::comb;
 using livehd::timing::fast::test::library_text;
 
 TEST(CellTypes, ClockQualificationChecksOnlyInstantiatedModels) {
@@ -134,6 +135,70 @@ TEST(CellTypes, ArcKindsSensesAndConditions) {
   ASSERT_EQ(arcs.size(), 1u);
   ASSERT_NE(arcs[0].when, fast::no_index);
   EXPECT_EQ(types.condition(arcs[0].when), "S");
+}
+
+TEST(CellTypes, ArcsAreIndexedByPinAndKnowWhetherAnyStateOpensThem) {
+  // Two conditions between A and Y that cover every state of B leave nothing for the arc without one; between B and Y
+  // one condition leaves the states it does not name.
+  auto text = library_text(1.0);
+  text.insert(text.rfind('}'),
+              "cell(COND) { area : 9; pin(A) { direction : input; capacitance : 2; } pin(B) { direction : input; capacitance : 2; } "
+              "pin(Y) { direction : output; function : \"A^B\"; "
+                  + comb("A", "positive_unate", 10, 11, 1, "!B") + comb("A", "negative_unate", 12, 13, 1, "B") + comb("A", "non_unate", 14, 15, 1)
+                  + comb("B", "positive_unate", 10, 11, 1, "!A") + comb("B", "non_unate", 14, 15, 1) + " } }\n");
+  const auto corner = lt::parse(text);
+  const lt::Library* libs[] = {&corner};
+  const std::string names[] = {"typ"};
+  const auto types = fast::Cell_types::build(libs, names);
+
+  // The indexes say the same as a walk over all the arcs of the type.
+  for (uint32_t t = 0; t < types.types(); ++t) {
+    const auto arcs = types.arcs(t);
+    size_t leaving = 0;
+    for (uint16_t p = 0; p < types.type(t).pin_count; ++p) {
+      for (const auto a : types.arcs_from(t, p)) {
+        EXPECT_EQ(arcs[a].from, p);
+        ++leaving;
+      }
+      for (uint16_t q = 0; q < types.type(t).pin_count; ++q) {
+        size_t any = 0, combinational = 0, timed = 0;
+        for (const auto& arc : arcs) {
+          if (arc.from == p && arc.to == q) {
+            ++any;
+            combinational += arc.kind == fast::Arc_kind::combinational;
+            timed += arc.kind == fast::Arc_kind::combinational || arc.kind == fast::Arc_kind::launch;
+          }
+        }
+        const auto expect = [&](std::span<const fast::Cell_types::Link> links, uint16_t other) {
+          size_t found = 0;
+          for (const auto& link : links) {
+            if (link.pin == other) {
+              ++found;
+              EXPECT_EQ(link.combinational, combinational);
+              EXPECT_EQ(link.timed, timed);
+            }
+          }
+          EXPECT_EQ(found, any ? 1u : 0u);
+        };
+        expect(types.links_from(t, p), q);
+        expect(types.links_into(t, q), p);
+      }
+    }
+    EXPECT_EQ(leaving, arcs.size());
+  }
+
+  const auto cond = types.find("COND");
+  ASSERT_NE(cond, fast::no_index);
+  size_t open_a = 0, open_b = 0;
+  for (const auto& arc : types.arcs(cond)) {
+    const bool a = arc.from == types.find_pin(cond, "A");
+    if (arc.when == fast::no_index) {
+      EXPECT_EQ(arc.open, !a);
+    }
+    (a ? open_a : open_b) += arc.open;
+  }
+  EXPECT_EQ(open_a, 2u);
+  EXPECT_EQ(open_b, 2u);
 }
 
 TEST(CellTypes, ACellOrArcMissingFromACornerUsesTheReference) {

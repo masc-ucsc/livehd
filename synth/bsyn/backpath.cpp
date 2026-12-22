@@ -842,8 +842,13 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
       const bool pays = exchange > 0 && a.area + exchange * (a.arrival - now) < 0;
       return !pays && (a.area > 1e-9 || a.arrival > now + 0.1f * std::max(span, 1.f));
     });
+    // By arrival, then area: one that is no smaller than an earlier one of its window gains nothing over it.
+    double smallest = std::numeric_limits<double>::infinity();
     for (auto& a : list) {
-      result.singles.push_back({{std::move(a.choice)}, result.arrival + a.arrival - now, a.area});
+      if (a.area < smallest - 1e-9) {
+        smallest = a.area;
+        result.singles.push_back({{std::move(a.choice)}, result.arrival + a.arrival - now, a.area});
+      }
     }
   }
   return result;
