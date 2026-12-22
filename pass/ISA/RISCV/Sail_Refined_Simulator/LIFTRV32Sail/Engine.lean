@@ -11,11 +11,19 @@ Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_
 - `fastEngine` is the simulator `Fast_Engine`, unchanged: its run is `Fast_Engine.run`, the tail-recursive loop;
   its counters are the steps on the fast path and on the slow path; its commit line is
   `Fast_Engine.commitLine`;
-- `archEngine` is `Arch_Model` itself, run by `runByStep` on `Arch_Model.driverStep`: the reference, and slow.
-  Its state is the reference state. After each step it reads the 32 registers into an array
-  (`compactX`), so a register read never walks back through every earlier write; `compactX a = a`
-  (`EngineSound.lean`). Memory stays `Arch_Model`'s function of writes, so a read walks back through the
-  stores: a run of millions of stores is slow. Its one counter, `arch`, counts the steps.
+- `archEngine` is `Arch_Model` itself, run by `runByStep` on `Arch_Model.driverStep` (`IsaEngine.ofStep`): the
+  reference, and slow. Both of `Arch_Model`'s function-valued parts are kept compact, so a step takes the same time
+  however long the run (before, a run of `n` steps took time quadratic in `n`):
+  - the registers: after each step it reads the 32 registers into an array (`compactX`), so a register read never
+    walks back through every earlier write; `compactX a = a` (`EngineSound.lean`);
+  - the memory: its state (`ArchState`) is a page table of the bytes written so far (`Arch_Engine.Pages`, 4 KiB
+    pages in a hash map), a machine whose memory is the program image (`archStart`'s, built once when the engine
+    loads), and the tick count. The machine it steps reads the table first and the image below it
+    (`Arch_Engine.overlay`, the view `archView`); after each step, the bytes of the step's store go into the table
+    (`Arch_Engine.fold`), so a read never walks back through more than one step's writes. The view is the
+    reference state with no invariant: the fold keeps the memory for every table and every step
+    (`Arch_Engine.fold_mem`, from the frame of a step).
+  Its one counter, `arch`, counts the steps.
 - `generatedEngine` (milestone G3) runs `Fast_Engine`'s state with a step made of `Fast_Engine`'s guards and decoder, then
   the functions `isem_gen` generated from the `ISem` terms (`Generated_Engine/Step.lean`), else `Fast_Engine`'s slow path;
   its loop, load, view and commit line are built as `fast`'s; its counters are the steps on the
@@ -41,7 +49,7 @@ the same text for the same run.
 
 The six knob engines share `Fast_Engine`'s state `M`, so they share its checkpoints (`lift-ckpt v1`, milestone
 M6, `Fast_Engine/Ckpt.lean`): `save?` and `restore?` are `Fast_Engine.Ckpt.save` and `restore`, and a checkpoint
-saved by one resumes on any other. `arch` has none: its memory is a function of the writes.
+saved by one resumes on any other. `arch` has none: its image is a function.
 
 `selectEngine name` picks one by name (`lift_run engine:<name>`): the engines are composed of two knobs
 (`Engine_Knobs.lean`), the instruction code (`fast`: the hand-written arms; `generated`) and the dispatch
@@ -65,6 +73,7 @@ import LIFTRV32Sail.Engine_Knobs
 import LIFTRV32Sail.Block_Engine.Step
 import LIFTRV32Sail.Fast_Engine.Ckpt
 import LIFTRV32Sail.Profile_Fold
+import LIFTRV32Sail.Arch_Engine.Pages
 
 namespace LIFTRV32Sail
 
@@ -113,18 +122,41 @@ def compactX (a : Arch_Model.Machine) : Arch_Model.Machine :=
   let arr : Array (BitVec 32) := Array.ofFn (n := 32) fun j => a.x j
   { a with x := fun j => arr[j.val]'(by simp [arr, j.isLt]) }
 
-/-- `Arch_Model`'s driver step, with the registers compacted after it. -/
-def archStep (s : RefState) : Option RefState :=
-  (Arch_Model.driverStep s.1 s.2).map fun p => (compactX p.1, p.2)
+/-- The state of `arch`: the page table of the bytes written so far, `Arch_Model`'s machine whose memory is the
+program image (the bytes before any store: the table holds every byte written since), and the driver's tick
+count. -/
+structure ArchState where
+  pages : Arch_Engine.Pages
+  m     : Arch_Model.Machine
+  cnt   : Nat
 
-/-- The commit line of a step of `Arch_Model`: `Fast_Engine.commitLineOf` on the state before it, with the
+/-- The reference state an `arch` state stands for: its machine reading the page table first and the image below
+it (`Arch_Engine.overlay`), and the tick count. -/
+def archView (s : ArchState) : RefState :=
+  ({ s.m with mem := Arch_Engine.overlay s.pages s.m.mem }, s.cnt)
+
+/-- The start of `arch`: the reference's start (`archStart`: its memory reads the image's pages, built once here)
+and no byte written. -/
+def archLoad (img : HDLProof.Run.Image) (tohost : Option Nat) : ArchState :=
+  let s := archStart img tohost
+  ⟨{}, s.1, s.2⟩
+
+/-- One step of `arch`: `Arch_Model`'s driver step on the view, the bytes of the step's store into the page table
+(`Arch_Engine.fold`), and the registers compacted. The machine kept keeps the image as its memory. -/
+def archStep (s : ArchState) : Option ArchState :=
+  let a := (archView s).1
+  match Arch_Model.driverStep a s.cnt with
+  | none => none
+  | some (a', n') => some ⟨Arch_Engine.fold s.pages s.m.mem a a', { compactX a' with mem := s.m.mem }, n'⟩
+
+/-- The commit line of a step of `Arch_Model`: `Fast_Engine.commitLineOf` on the view before it, with the
 registers after it. -/
-def archCommitLine (s s' : RefState) : Option String :=
-  Fast_Engine.commitLineOf s.1 fun r => UInt32.ofBitVec (s'.1.x ⟨r % 32, Nat.mod_lt _ (by decide)⟩)
+def archCommitLine (s s' : ArchState) : Option String :=
+  Fast_Engine.commitLineOf (archView s).1 fun r => UInt32.ofBitVec (s'.m.x ⟨r % 32, Nat.mod_lt _ (by decide)⟩)
 
-/-- `Arch_Model` as an engine: its state is the reference state, its run `runByStep` on `archStep`. -/
-def archEngine : Engine RefState :=
-  IsaEngine.ofStep "arch" archStart archStep (fun s => s.1.htif.done) id archCommitLine
+/-- `Arch_Model` as an engine: its run is `runByStep` on `archStep`, its view `archView`. -/
+def archEngine : Engine ArchState :=
+  IsaEngine.ofStep "arch" archLoad archStep (fun s => s.m.htif.done) archView archCommitLine
 
 /-! ## `generated`: `Fast_Engine`'s decoder and the functions generated from the `ISem` terms (milestone G3) -/
 

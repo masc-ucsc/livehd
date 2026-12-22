@@ -159,12 +159,12 @@ theorem fastEngine_eq_sail_on_classI (n : Nat) (m : Fast_Engine.M) (hm : Fast_Ar
       Rel (Fast_Engine.view (fastEngine.run m n).1).1 s' ∧ Frame s s' ∧ (fastEngine.run m n).2 = (.fuel, 0) :=
   engine_eq_sail_on_classI fastEngine fastEngine_sound n m hm k s h hd hc
 
-/-- The instance for the engine `arch` (`lift_run engine:arch`): its state is `Arch_Model`'s, with no
-invariant. -/
-theorem archEngine_eq_sail_on_classI (n : Nat) (a : RefState) (k : Nat) (s : St)
-    (h : Rel a.1 s) (hd : a.1.htif.done = false) (hc : ClassIRun n a) :
-    ∃ s', loop.while_0 n (a.2, k) s = EStateM.Result.ok ((archEngine.run a n).1.2, k) s' ∧
-      Rel (archEngine.run a n).1.1 s' ∧ Frame s s' ∧ (archEngine.run a n).2 = (.fuel, 0) :=
+/-- The instance for the engine `arch` (`lift_run engine:arch`): its state is the page table of the bytes
+written and `Arch_Model`'s machine, seen through `archView`, with no invariant. -/
+theorem archEngine_eq_sail_on_classI (n : Nat) (a : ArchState) (k : Nat) (s : St)
+    (h : Rel (archView a).1 s) (hd : (archView a).1.htif.done = false) (hc : ClassIRun n (archView a)) :
+    ∃ s', loop.while_0 n ((archView a).2, k) s = EStateM.Result.ok ((archView (archEngine.run a n).1).2, k) s' ∧
+      Rel (archView (archEngine.run a n).1).1 s' ∧ Frame s s' ∧ (archEngine.run a n).2 = (.fuel, 0) :=
   engine_eq_sail_on_classI archEngine archEngine_sound n a trivial k s h hd hc
 
 /-- **Milestone M2: `Fast_Engine` equals Sail's model on ClassI** (the statement of M2, on `Fast_Engine.runN`):

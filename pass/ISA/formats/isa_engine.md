@@ -196,7 +196,7 @@ match selectEngine name with
 | name | engine | `σ` | its run | speed |
 |---|---|---|---|---|
 | `fast` (the default) | `fastEngine` | `Fast_Engine.M` | `Fast_Engine.run`, the tail-recursive loop, unchanged (compiled as `Profile_Fold.runFP`, the loop folded to the profile's `misa`, by a `@[csimp]` theorem) | 88 to 109 MIPS on M0's workloads (the server's census, `census/LIFT_speed.tsv`, 2026-12-14, with the speed passes of G4, of 2026-12-12 and of 2026-12-14) |
-| `arch` | `archEngine` | `RefState` | `runByStep` on `Arch_Model.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
+| `arch` | `archEngine` | `ArchState` (the page table of the bytes written, the machine, the tick count) | `runByStep` on `archStep`: `Arch_Model.driverStep` on the view, then the step's store into the page table (`Arch_Engine.fold`) and the registers into an array (`compactX`) | slow, and linear in the run's length (timed in the route README's speed section) |
 | `generated` (G3) | `generatedEngine` | `Fast_Engine.M` | `Generated_Engine.genRun`: `Fast_Engine.loop` with `Generated_Engine.genStepF` (`Fast_Engine`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast_Engine`'s slow path) | 92 to 119 MIPS, 1.03 to 1.09 times `fast` (census, 2026-12-14) |
 | `fast+cache` (M5b's `cached`) | `cachedEngine` = `knobEngine ⟨.hand, .cache⟩` | `Fast_Engine.M` | `Cache_Dispatch.run .hand` (`Cached_Engine.run`): `Fast_Engine`'s guards, arms and slow path with a decode cache; HTIF's `done` tested only after a slow step | 107 to 155 MIPS, 1.22 to 1.43 times `fast` (census, 2026-12-14) |
 | `fast+block` (M5c's `block`) | `blockEngine` = `knobEngine ⟨.hand, .block⟩` | `Fast_Engine.M` | `Block_Dispatch.run .hand` (`Block_Engine.run`): runs of basic blocks over the decode cache (the guards, the interrupt test, the fuel test and the counters once per run of blocks), then the cache's step | 198 to 353 MIPS, 2.26 to 3.27 times `fast` (census, 2026-12-14) |
@@ -211,10 +211,15 @@ match selectEngine name with
   they were 2% to 6% slower).
 - `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
   `Fast_Engine.commitLine`.
-- `arch` is the reference. Its state is the reference state, and `view` is the identity. After
-  each step it reads the 32 registers into an array (`compactX`), so a register read does not walk
-  back through every earlier write; `compactX_eq` proves this changes nothing. Its one counter is
-  `arch`.
+- `arch` is the reference, `Arch_Model` itself, kept compact so that a step takes the same time however long
+  the run (`Arch_Model`'s registers and memory are functions, and each write wraps the old function in one
+  more layer). After each step it reads the 32 registers into an array (`compactX`); `compactX_eq` proves this
+  changes nothing. Its state (`ArchState`) holds the bytes written so far in a page table (4 KiB pages in a
+  hash map, `Arch_Engine/Pages.lean`) and a machine whose memory is the program image; its view is that
+  machine reading the table first and the image below it (`Arch_Engine.overlay`). After each step the bytes
+  of the step's store (`Fast_Engine.footprint`) go into the table (`Arch_Engine.fold`). The view needs no
+  invariant: the fold keeps the memory for every table and every step (`Arch_Engine.fold_mem`, from the
+  frame of a step, `Fast_Arch_Proof.driverStep_frame`). Its one counter is `arch`.
 - `generated` (milestone G3) runs `Fast_Engine`'s state; its step's instruction semantics are the code of the
   `ISem` terms, compiled and specialized (`Generated_Engine/Funs.lean`), proved through the compiler's theorem. Its
   counters are `generated` (steps on the generated functions) and `slow`. Its commit line is
@@ -334,7 +339,8 @@ RISC-V route 1 (`LIFTRV32Sail/EngineSound.lean`, gate in `LIFTRV32Sail/Audit.lea
 | `fastEngine_load_inv` | `fast`'s loaded state has `Fast_Arch_Proof.Inv` | the loaded pages are well formed, `PagesOK (Fast_Engine.pagesOf img)` |
 | `archEngine_sound` | `archEngine.SoundWith archRef (fun _ => True)` | nothing |
 | `archEngine_run_view` | the same form for `arch` | nothing |
-| `compactX_eq`, `archStep_eq` | compacting `Arch_Model`'s registers changes nothing; `arch`'s step is `Arch_Model.driverStep` | nothing |
+| `compactX_eq`, `archView_load`, `archStep_view` | compacting `Arch_Model`'s registers changes nothing; `arch`'s loaded state stands for `archStart`; `arch`'s step, seen through `archView`, is `Arch_Model.driverStep` on the view, from every state | nothing |
+| `Arch_Engine.fold_mem` | from a machine whose memory is the page table's over a base, the table after the fold of a driver step holds the step's memory at every address (`Arch_Engine/Fold.lean`, with `overlay_setByte`, `overlay_setBytes_map`, `overlay_empty`, and the frame of each instruction table, `ISem.semOf_frame`, `ISem.semOfC_frame`) | nothing |
 | `generatedEngine_sound` | `generatedEngine.SoundWith archRef Fast_Arch_Proof.Inv` (the contract, with `Fast_Engine`'s invariant; from `Generated_Engine.genStep_view`, the compiler's theorem and `semOf.sound`) | nothing |
 | `generatedEngine_run_view` | the same form as `fastEngine_run_view` for `generated` | `Fast_Arch_Proof.Inv m` |
 | `generatedEngine_load_inv` | `generated`'s loaded state has `Fast_Arch_Proof.Inv` | `PagesOK (Fast_Engine.pagesOf img)` |
@@ -531,8 +537,8 @@ do: a restored checkpoint has `Inv` and stands for the state that was saved.
 **RISC-V route 1: `lift-ckpt v1`** (milestone M6; `LIFTRV32Sail/Fast_Engine/Ckpt.lean`). The six knob
 engines share `Fast_Engine`'s state `M` (their decode caches live inside one `run`), so they share one
 format: `save?` is `Fast_Engine.Ckpt.save` and `restore?` is `Fast_Engine.Ckpt.restore` on each, and a
-checkpoint written by one engine resumes on any other. `arch` has none (both `none`): its memory is a
-function of the writes, which cannot be listed.
+checkpoint written by one engine resumes on any other. `arch` has none (both `none`): the image below its
+page table is a function, which cannot be listed.
 
 The file, every number unsigned and little-endian:
 

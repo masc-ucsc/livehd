@@ -10,8 +10,10 @@ Kernel-only, gated in `LIFTRV32Sail/Audit.lean`.
   `archStart` on the view (M2.3's `view_init`), its run is `Arch_Model`'s driver loop on the view and
   keeps the invariant (M2.3's `step_view` and `loop_eq_runN`, through LIFT's `runByStep_view`), and
   its counting run `Fast_Engine.runStats` runs as `Fast_Engine.run` (`runStats_run`).
-- `archEngine_sound`: `arch` has the contract, with no invariant: `Arch_Model`'s step is the reference's
-  step, and `compactX a = a`.
+- `archEngine_sound`: `arch` has the contract, with no invariant: its load is `archStart` on the view (the empty
+  page table's memory is the image's, `Arch_Engine.overlay_empty`), and its step is `Arch_Model`'s driver step
+  on the view (`archStep_view`: the fold keeps the memory for every table and every step,
+  `Arch_Engine.fold_mem`, and `compactX a = a`).
 - `generatedEngine_sound` (milestone G3): `generated` has the contract, with `Fast_Engine`'s invariant: its step is
   `Arch_Model`'s driver step on the view (`Generated_Engine.genStep_view`, from the compiler's theorem, `semOf.sound` and
   the slow path's lemma, `Generated_Engine/Sound.lean`), its loop is `runByStep` on that step (`Generated_Engine.genLoop_eq`),
@@ -55,6 +57,7 @@ import LIFTRV32Sail.Cache_Dispatch.Sound
 import LIFTRV32Sail.Block_Engine.Sound
 import LIFTRV32Sail.Block_Dispatch.Sound
 import LIFTRV32Sail.Fast_Arch_Proof.Ckpt
+import LIFTRV32Sail.Arch_Engine.Fold
 
 namespace LIFTRV32Sail
 
@@ -154,19 +157,38 @@ theorem fastEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
 theorem compactX_eq (a : Arch_Model.Machine) : compactX a = a := by
   simp [compactX]
 
-/-- `archStep` is `Arch_Model`'s driver step. -/
-theorem archStep_eq (s : RefState) : archStep s = Arch_Model.driverStep s.1 s.2 := by
-  simp only [archStep, compactX_eq]
-  cases Arch_Model.driverStep s.1 s.2 <;> rfl
+/-- `arch`'s loaded state stands for the reference's start: the empty page table's memory is the image's. -/
+theorem archView_load (img : HDLProof.Run.Image) (tohost : Option Nat) :
+    archView (archLoad img tohost) = archStart img tohost := by
+  simp only [archView, archLoad, Arch_Engine.overlay_empty]
+
+/-- **`archStep` is `Arch_Model`'s driver step on the view**, from every state: the fold keeps the memory
+(`Arch_Engine.fold_mem`) and compacting the registers changes nothing (`compactX_eq`). -/
+theorem archStep_view (s : ArchState) :
+    (archStep s).map archView = Arch_Model.driverStep (archView s).1 (archView s).2 := by
+  have hc : (archView s).2 = s.cnt := rfl
+  have ha : (archView s).1.mem = Arch_Engine.overlay s.pages s.m.mem := rfl
+  rw [hc]
+  unfold archStep
+  dsimp only
+  generalize (archView s).1 = a at ha ⊢
+  cases hD : Arch_Model.driverStep a s.cnt with
+  | none => rfl
+  | some p =>
+    obtain ⟨a', n'⟩ := p
+    have hm := Arch_Engine.fold_mem s.pages s.m.mem a a' s.cnt n' ha hD
+    show some (archView ⟨Arch_Engine.fold s.pages s.m.mem a a', { compactX a' with mem := s.m.mem }, n'⟩) =
+      some (a', n')
+    simp only [archView, hm, compactX_eq]
 
 /-- **`arch` has the contract**, with no invariant. -/
 theorem archEngine_sound : archEngine.SoundWith archRef (fun _ => True) :=
-  IsaEngine.ofStep_sound "arch" archStart archStep (fun s => s.1.htif.done) id archCommitLine archRef
-    (fun _ => True) (fun _ _ => rfl)
-    (fun s _ => ⟨fun _ _ => trivial, by simp only [Option.map_id, id_eq]; exact archStep_eq s⟩) (fun _ => rfl)
+  IsaEngine.ofStep_sound "arch" archLoad archStep (fun s => s.m.htif.done) archView archCommitLine archRef
+    (fun _ => True) archView_load
+    (fun s _ => ⟨fun _ _ => trivial, archStep_view s⟩) (fun _ => rfl)
 
 /-- `arch`'s run in M2.3's form: it is `Arch_Model`'s driver loop. -/
-theorem archEngine_run_view (s : RefState) (n : Nat) :
+theorem archEngine_run_view (s : ArchState) (n : Nat) :
     (archEngine.view (archEngine.run s n).1, (archEngine.run s n).2) = Fast_Engine.archRunN n (archEngine.view s) := by
   rw [(archEngine_sound.run s trivial n).2, archRef_runN]
 

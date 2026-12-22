@@ -19,6 +19,7 @@ import LIFTRV32Sail.Fast_Arch_Proof.ArchFast
 import LIFTRV32Sail.Fast_Arch_Proof.Loader
 import LIFTRV32Sail.Engine
 import LIFTRV32Sail.EngineSound
+import LIFTRV32Sail.Arch_Engine.Fold
 import LIFTRV32Sail.ISemTerms
 import LIFTRV32Sail.ISemTerms_Compressed
 import LIFTRV32Sail.EngineLockstep
@@ -75,13 +76,43 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.fastEngine_run_view
 #audit_axioms LIFTRV32Sail.fastEngine_load_inv
 #audit_axioms LIFTRV32Sail.compactX_eq
-#audit_axioms LIFTRV32Sail.archStep_eq
+#audit_axioms LIFTRV32Sail.archView_load
+#audit_axioms LIFTRV32Sail.archStep_view
 #audit_axioms LIFTRV32Sail.archEngine_sound
 #audit_axioms LIFTRV32Sail.archEngine_run_view
 #audit_axioms LIFTRV32Sail.selectEngine_sound
 #audit_axioms LIFTRV32Sail.selectEngine_run
 #audit_axioms LIFTRV32Sail.fastEngine
 #audit_axioms LIFTRV32Sail.archEngine
+#audit_axioms LIFTRV32Sail.archStep
+-- the engine `arch`'s page table and fold (`Arch_Engine/Pages.lean`, `Arch_Engine/Fold.lean`): the frame of each
+-- instruction table, the table's memory after a write (no invariant), the fold keeps the step's memory
+#audit_axioms LIFTRV32Sail.Arch_Engine.fold
+#audit_axioms LIFTRV32Sail.ISem.semOf_frame
+#audit_axioms LIFTRV32Sail.ISem.semOfC_frame
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageByte_eq_bget
+#audit_axioms LIFTRV32Sail.Arch_Engine.mkPage_size
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageByte_mkPage
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageOf_size
+#audit_axioms LIFTRV32Sail.Arch_Engine.div_mod_page
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageByte_pageOf
+#audit_axioms LIFTRV32Sail.Arch_Engine.pageByte_pageSet
+#audit_axioms LIFTRV32Sail.Arch_Engine.overlay_setByte
+#audit_axioms LIFTRV32Sail.Arch_Engine.overlay_setBytes_map
+#audit_axioms LIFTRV32Sail.Arch_Engine.overlay_empty
+#audit_axioms LIFTRV32Sail.Arch_Engine.fold_mem
+-- the frame of a step's parts (`Fast_Arch_Proof/Frame.lean`, the frame `driverStep_frame` rests on): the handlers,
+-- the clock and the CSR file write no memory; a store writes only its bytes
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.trap_handler_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.exception_handler_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.handle_exception_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.handle_interrupt_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.tick_clock_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.write_CSR_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.doCSR_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.checked_mem_write_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.vmem_write_mem
+#audit_axioms LIFTRV32Sail.Fast_Arch_Proof.try_step_stepped
 -- milestone G1, `ISem` (`ISemIface.lean`, `ISemTerms.lean`): `Arch_Model`'s helpers as `ISem` operators; each
 -- instruction kind's term equals `Arch_Model.execute` (by definition since G5a, `isem_row_eqs`); the dispatch `semOf`
 #audit_axioms LIFTRV32Sail.ISem.translateAddr_eq
