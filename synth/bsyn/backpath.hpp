@@ -28,7 +28,7 @@ struct Path_window {
   int from = -1;                 // the leaf that stage first - 1 drives. Required when first > 0.
   std::vector<Path_leaf> leaves;
   // Pin bindings over the leaves. An input below the leaf count is a leaf, the others are earlier steps in order
-  // (Cell_choices::forms). The last step is the root. Every strength of every step competes.
+  // (Cell_choices::forms). The last step is the root. The strengths of the steps are chosen here.
   std::span<const std::vector<Step>> forms;
   // The cell of a one-stage window as it is: inputs are leaves. Every stage needs one.
   std::vector<Step> kept;

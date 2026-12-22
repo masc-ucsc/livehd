@@ -199,6 +199,8 @@ Deep_forms::Sub Deep_forms::join(const Sub& root, std::span<const unsigned> root
 }
 
 void Deep_forms::single(const Table& f, unsigned n, Subs& out) const {
+  // The smallest strength stands for all of a cell. The selection tries the others, and one form per strength here would
+  // multiply the forms of every function that has the cell inside.
   const auto add = [&](uint32_t gate, std::span<const uint8_t> leaf_pin, unsigned neg) {
     Sub sub;
     Step step{gate, std::vector<unsigned>(n)};
@@ -219,7 +221,8 @@ void Deep_forms::single(const Table& f, unsigned n, Subs& out) const {
     choices.singles(truth, n, [&](const Step& step) { offer(out, {.steps = {step}, .out = n}, n); });
     for (const auto& m : lib.matches(truth, n)) {
       if (!m.tied()) {
-        add(m.gate, m.leaf_pin, m.neg);
+        // The narrow index keeps only one match per phase. An area tie can select a faster sibling.
+        add(lib.sizes(m.gate).front(), m.leaf_pin, m.neg);
       }
     }
     return;
@@ -262,6 +265,9 @@ void Deep_forms::single(const Table& f, unsigned n, Subs& out) const {
     }
   }
   for (const auto& m : lib.matches(shape->truth, n)) {
+    if (lib.sizes(m.gate).front() != m.gate) {
+      continue;
+    }
     std::vector<unsigned> at_group(groups.size());
     std::iota(at_group.begin(), at_group.end(), 0);
     do {

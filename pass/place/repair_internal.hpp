@@ -42,6 +42,8 @@ bool identity(const Buffer& cell);
 bool matches_dont_use(const std::string& name, const Options& options);
 const Buffer* buffer(Node n, const Inventory& cells);
 bool fixed(Node n);
+bool keep_structure(Node n);
+bool can_size(Node n, const Options& options);
 Pin output(Node n, const Buffer& cell);
 std::vector<Pin> sinks(Pin driver);
 Inventory inventory(const Options& options, const physical::Technology& tech, const physical::Floorplan* frame = nullptr);

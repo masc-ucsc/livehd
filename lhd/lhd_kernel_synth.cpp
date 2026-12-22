@@ -5460,8 +5460,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     return percent;
   };
-  const livehd::timing::fast::Critical_target_policy target_policy{timing_percent("timing.window_percent", kDefaultTimingWindowPercent),
-                                                                   timing_percent("timing.max_cell_percent", "10")};
+  const livehd::timing::fast::Critical_target_policy target_policy{.window_percent = timing_percent("timing.window_percent", kDefaultTimingWindowPercent),
+                                                                   .max_cell_percent = timing_percent("timing.max_cell_percent", "10"),
+                                                                   .size_explicit_cells = truthy(synth_set(opts, "size_explicit_cells", "true"))};
   const bool use_critical_targets = truthy(synth_set(opts, "timing.targets", "false"));
   if (use_critical_targets && synth_set(opts, "timing.engine", "fast") != "fast") {
     throw Lhd_error{"usage", "synth.timing.targets requires native arc criticality", "set synth.timing.engine=fast"};
@@ -5642,6 +5643,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw Lhd_error{"usage", "synth.clock.fixed_outputs requires a fixed floorplan and clock report",
                     "enable synth.place, synth.place.floorplan and synth.clock.report"};
   }
+  place_options.size_explicit_cells = target_policy.size_explicit_cells;
   place_options.shared_timing_targets = use_critical_targets;
   place_options.timing_window_percent = target_policy.window_percent;
   place_options.timing_max_cell_percent = target_policy.max_cell_percent;

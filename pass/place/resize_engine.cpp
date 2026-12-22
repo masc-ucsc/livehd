@@ -185,6 +185,7 @@ struct Inst {
   std::string master;
   const Buffer* cell = nullptr;  // combinational inventory cell, else null
   bool editable = false;
+  bool explicit_cell = false;
   bool added = false;
   Point center{};
   std::vector<std::string> inputs;
@@ -471,8 +472,10 @@ private:
           scalar = scalar && drivers.size() == 1 && gu::bits_of(drivers.front()) == 1;
         }
         const auto c = components.find(name);
-        inst.editable = scalar && !fixed(n) && !protected_names.contains(name) && c != components.end() && c->second->place.status != Ann_place::Status::FIXED
-                        && c->second->place.status != Ann_place::Status::LOCKED && lib_.ladders.contains(cell->name);
+        inst.explicit_cell = n.attr(attrs::user_cell).has();
+        inst.editable = scalar && can_size(n, options_) && !protected_names.contains(name) && c != components.end()
+                        && c->second->place.status != Ann_place::Status::FIXED && c->second->place.status != Ann_place::Status::LOCKED
+                        && lib_.ladders.contains(cell->name);
       } else {
         bool combinational_outputs = !io->get_output_pin_decls().empty();
         for (const auto& d : io->get_output_pin_decls()) {
@@ -1688,7 +1691,7 @@ private:
       return false;
     }
     const auto inst = insts_.find(st.inst);
-    return inst != insts_.end() && inst->second.cell && inst->second.output == st.driver && identity(*inst->second.cell);
+    return inst != insts_.end() && !inst->second.explicit_cell && inst->second.cell && inst->second.output == st.driver && identity(*inst->second.cell);
   }
   // Synthesis buffer chains (a fanout tree built as a chain, each buffer driving
   // some loads and the next buffer): the on-path sink at the end of a run of
@@ -1742,7 +1745,7 @@ private:
       return;
     }
     const auto& inst = insts_.at(st.inst);
-    if (inst.output != st.driver) {
+    if (inst.explicit_cell || inst.output != st.driver) {
       return;
     }
     const auto groups = lib_.symmetric.find(inst.cell->name);
@@ -1809,7 +1812,7 @@ private:
     }
     const auto& inst = insts_.at(st.inst);
     const auto net = nets_.find(st.driver);
-    if (inst.added || inst.output != st.driver || net == nets_.end() || net->second.size() < 4 || net->second.size() > 256) {
+    if (inst.added || inst.explicit_cell || inst.output != st.driver || net == nets_.end() || net->second.size() < 4 || net->second.size() > 256) {
       ++clone_skips_[0];
       return;
     }

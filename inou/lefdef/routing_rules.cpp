@@ -353,6 +353,7 @@ public:
     }
   }
   bool peek(const std::string& word) const { return at_ < words_.size() && words_[at_] == word; }
+  bool numeric() const { return !end() && !words_[at_].empty() && std::string_view("0123456789.+-").contains(words_[at_].front()); }
   double value(bool signed_value = false) {
     if (at_ == words_.size()) {
       throw std::invalid_argument("missing numeric value");
@@ -457,7 +458,127 @@ Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> 
   }
   return {true, {}};
 }
-Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& fp) : dbu_(fp.dbu) {
+void Signal_metal_rules::Extension::parse_boundary(const std::string& key, const std::string& text, int64_t dbu) {
+  Property_tokens t(text);
+  do {
+    if (key == "LEF58_BOUNDARYBLOCKAGE") {
+      t.need("BOUNDARYBLOCKAGE");
+      boundary = std::max(boundary, rule_dbu(t.value(), dbu));
+    } else {
+      const bool alias = key == "LEF58_BOUNDARYOLDBLOCKAGE";
+      if (!alias || !t.take("BOUNDARYOLDBLOCKAGE")) {
+        t.need("BOUNDARYEOLBLOCKAGE");
+      }
+      const auto size = t.value();
+      double offset = 0;
+      if (!alias || t.peek("OFFSET")) {
+        t.need("OFFSET");
+        offset = t.value();
+      }
+      if (t.take("PARALLEL")) {
+        // Neighbour exemptions require more than this one rectangle.
+        // Conservatively retain the entire blocked interval.
+        t.value();
+        t.need("WITHIN");
+        t.value();
+        t.need("SPACING");
+        t.value();
+      }
+      end_bands.emplace_back(rule_dbu(offset, dbu), rule_dbu(offset + size, dbu));
+    }
+    t.need(";");
+  } while (!t.end());
+  std::ranges::sort(end_bands);
+}
+void Signal_metal_rules::Extension::parse_area(const std::string& text, int64_t dbu) {
+  Property_tokens t(text);
+  // Plain AREA is normally folded at import. A quoted property can
+  // also mix plain and conditional statements.
+  const auto distance = [&] { return rule_dbu(t.value(), dbu); };
+  do {
+    t.need("AREA");
+    Area_rule rule;
+    rule.area = t.value() * dbu * dbu;
+    if (!number(rule.area)) {
+      throw std::invalid_argument("invalid minimum area");
+    }
+    if (t.take("EXCEPTRECTANGLE")) {
+      t.need(";");
+      continue;
+    }
+    if (t.take("RECTWIDTH")) {
+      rule.rect_width = std::floor(t.value() * dbu + 1e-9);
+    } else if (t.take("EXCEPTMINWIDTH")) {
+      rule.except_width = distance();
+    } else {
+      if (t.take("EXCEPTEDGELENGTH")) {
+        rule.except_edge = distance();
+        if (t.numeric()) {
+          rule.min_edge = *rule.except_edge;
+          rule.except_edge = distance();
+          if (rule.min_edge > *rule.except_edge) {
+            throw std::invalid_argument("reversed edge lengths");
+          }
+        }
+      }
+      if (t.take("EXCEPTMINSIZE")) {
+        do {
+          const double w = distance(), h = distance();
+          rule.except_sizes.push_back({std::min(w, h), std::max(w, h)});
+        } while (t.numeric());
+      }
+      if (t.take("EXCEPTSTEP")) {
+        rule.except_step = {distance(), distance()};
+      }
+    }
+    t.need(";");
+    areas.push_back(std::move(rule));
+  } while (!t.end());
+}
+void Signal_metal_rules::Extension::parse_keepout(const std::string& text, const std::string& direction) {
+  Property_tokens t(text);
+  do {
+    t.need("EOLKEEPOUT");
+    double low = 0, high = t.value();
+    if (t.numeric()) {
+      low = high;
+      high = t.value();
+    }
+    if (low >= high) {
+      throw std::invalid_argument("invalid EOL width range");
+    }
+    std::optional<bool> vertical;
+    const bool preferred = t.take("RIGHTWAYONLY");
+    if (preferred || t.take("WRONGWAYONLY")) {
+      if (direction != "VERTICAL" && direction != "HORIZONTAL") {
+        throw std::invalid_argument("missing preferred direction");
+      }
+      vertical = preferred == (direction == "VERTICAL");
+    }
+    t.need("EXTENSION");
+    // LEF order is backward, side, forward (not x/y or wire direction).
+    const auto backward = t.value(), side = t.value(), forward = t.value();
+    std::optional<std::array<double, 2>> except_within;
+    if (t.take("EXCEPTWITHIN")) {
+      const double lo = t.value(true), hi = t.value(true);
+      if (lo > hi) {
+        throw std::invalid_argument("reversed EXCEPTWITHIN interval");
+      }
+      except_within = {lo, hi};
+    }
+    const bool corner_only = t.take("CORNERONLY");
+    t.take("EXCEPTSAMEMETAL");  // spacing() compares different nets
+    t.need(";");
+    keepouts.push_back({low, high, backward, side, forward, corner_only, vertical, except_within});
+    const auto reach = high + backward + side + forward;
+    if (!number(reach)) {
+      throw std::invalid_argument("unrepresentable keepout");
+    }
+    query_radius = std::max(query_radius, reach);
+    lateral = std::max(lateral, side);
+  } while (!t.end());
+}
+Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& fp) : die_(fp.die), dbu_(fp.dbu) {
   rules_.clearance_measure = tech.clearance_measure;
   rules_.manufacturing_grid = tech.manufacturing_grid;
   rules_.layers = tech.layers;
@@ -491,6 +612,21 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
           throw std::invalid_argument("empty property");
         }
         for (const auto& text : it->second) {
+          if (key == "LEF58_BOUNDARYBLOCKAGE" || key == "LEF58_BOUNDARYEOLBLOCKAGE" || key == "LEF58_BOUNDARYOLDBLOCKAGE") {
+            if (die_.empty() || !integral_dbu(die_) || (layer.direction != "HORIZONTAL" && layer.direction != "VERTICAL")) {
+              throw std::invalid_argument("boundary rule requires a die and preferred direction");
+            }
+            extension.parse_boundary(key, text, dbu_);
+            continue;
+          }
+          if (key == "LEF58_AREA") {
+            extension.parse_area(text, dbu_);
+            continue;
+          }
+          if (key == "LEF58_EOLKEEPOUT") {
+            extension.parse_keepout(text, layer.direction);
+            continue;
+          }
           Property_tokens t(text);
           double keepout = 0;
           if (key == "LEF58_SPACING") {
@@ -512,17 +648,6 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
               keepout = std::max({keepout, par_space, par_within});
               extension.lateral = std::max({extension.lateral, par_space, par_within});
             }
-            t.finish();
-          } else if (key == "LEF58_EOLKEEPOUT") {
-            t.need("EOLKEEPOUT");
-            const auto eol_width = t.value();
-            t.need("EXTENSION");
-            // LEF order is backward, side, forward (not x/y or wire direction).
-            const auto backward = t.value(), side = t.value(), forward = t.value();
-            const bool corner_only = t.take("CORNERONLY");
-            extension.keepouts.push_back({eol_width, backward, side, forward, corner_only});
-            keepout = eol_width + backward + side + forward;
-            extension.lateral = std::max(extension.lateral, side);
             t.finish();
           } else if (key == "LEF58_CORNERSPACING") {
             t.need("CORNERSPACING");
@@ -585,6 +710,12 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
       layer.rules.unsupported.erase("PROPERTY " + key);
       it = layer.rules.properties.erase(it);
     }
+    if (!extension.areas.empty() && number(layer.rules.area)) {
+      // A matching RECTWIDTH replaces even the classic minimum. Evaluate
+      // both in one place, leaving the imported technology untouched.
+      extension.areas.push_back({.area = layer.rules.area * dbu_ * dbu_});
+      layer.rules.area = 0;
+    }
   }
 }
 std::vector<int64_t> Signal_metal_rules::candidate_widths(const std::string& name) const {
@@ -607,6 +738,63 @@ std::vector<int64_t> Signal_metal_rules::candidate_widths(const std::string& nam
   }
   return result;
 }
+double Signal_metal_rules::minimum_area_length(const std::string& name, double width, double length, double quantum) const {
+  if (!number(width) || width == 0 || !number(length) || !number(quantum) || quantum == 0) {
+    throw std::invalid_argument("invalid area sizing dimensions");
+  }
+  length = std::ceil(std::max(width, length) / quantum) * quantum;
+  const auto& areas = extensions_.at(name).areas;
+  if (areas.empty()) {
+    return std::max(length, 2 * min_area_half_length(width, rules_.layers.at(name).rules.area * dbu_ * dbu_, quantum / 2));
+  }
+  std::optional<double> selected;
+  for (const auto& rule : areas) {
+    if (rule.rect_width && width <= *rule.rect_width && (!selected || *rule.rect_width < *selected)) {
+      selected = rule.rect_width;
+    }
+  }
+  // Jump to the first length satisfying each active minimum or one of
+  // its exemptions. A longer wire can enter a new edge-length range.
+  for (;;) {
+    double next = length;
+    for (const auto& rule : areas) {
+      if (rule.rect_width != selected || (rule.except_width && width >= *rule.except_width) || length < rule.min_edge || width * length + 1e-9 >= rule.area) {
+        continue;
+      }
+      double required = (rule.area - 1e-9) / width;
+      if (rule.except_edge) {
+        required = std::min(required, *rule.except_edge);
+      }
+      for (const auto& size : rule.except_sizes) {
+        if (width >= size[0]) {
+          required = std::min(required, size[1]);
+        }
+      }
+      if (rule.except_step) {
+        const auto [a, b] = *rule.except_step;
+        if (width >= a && length < b) {
+          continue;
+        }
+        if (width < b) {
+          required = std::min(required, a);
+        }
+      }
+      next = std::max(next, std::ceil(required / quantum) * quantum);
+    }
+    if (next == length) {
+      return length;
+    }
+    length = next;
+  }
+}
+double Signal_metal_rules::boundary_inset(const std::string& name, double distance, double grid) const {
+  for (const auto& [start, stop] : extensions_.at(name).end_bands) {
+    if (distance >= start && distance < stop) {
+      distance += std::ceil((stop - distance) / grid) * grid;
+    }
+  }
+  return distance;
+}
 Rule_check Signal_metal_rules::rectangle(const Shape& shape) const {
   const auto it = extensions_.find(shape.layer);
   if (it == extensions_.end()) {
@@ -626,6 +814,26 @@ Rule_check Signal_metal_rules::rectangle(const Shape& shape) const {
   }
   const auto& direction = rules_.layers.at(shape.layer).direction;
   const bool horizontal = direction == "HORIZONTAL";
+  const auto& r = shape.rect;
+  if (!extension.areas.empty()) {
+    const double length = std::max(r.xh - r.xl, r.yh - r.yl);
+    if (minimum_area_length(shape.layer, width(r), length, 1) > length) {
+      return reject("LEF58 minimum area");
+    }
+  }
+  if (extension.boundary > 0 || !extension.end_bands.empty()) {
+    const double dx = std::min(r.xl - die_.xl, die_.xh - r.xh), dy = std::min(r.yl - die_.yl, die_.yh - r.yh);
+    if (!die_.contains(r) || (horizontal ? dy : dx) < extension.boundary) {
+      return reject("LEF58 boundary blockage");
+    }
+    // At each end only the edge nearer that die boundary matters. A wire
+    // crossing the outer edge of the band toward the die edge is legal.
+    for (double inset : {horizontal ? r.xl - die_.xl : r.yl - die_.yl, horizontal ? die_.xh - r.xh : die_.yh - r.yh}) {
+      if (boundary_inset(shape.layer, inset, 1) != inset) {
+        return reject("LEF58 boundary EOL blockage");
+      }
+    }
+  }
   if ((extension.right_way || extension.explicit_tracks) && !horizontal && direction != "VERTICAL") {
     return reject("missing preferred routing direction");
   }
@@ -729,11 +937,22 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
     }
     for (const auto& rule : extension.keepouts) {
       for (const auto& edge : source_edges) {
-        if (end_width(source_shape, edge) >= rule_dbu(rule.width, dbu_)) {
+        const auto length = end_width(source_shape, edge);
+        if (length < rule_dbu(rule.min_width, dbu_) || length >= rule_dbu(rule.width, dbu_) || (rule.vertical_edge && edge.vertical != *rule.vertical_edge)) {
           continue;
         }
         const auto region = edge_region(edge, rule_dbu(rule.backward, dbu_), rule_dbu(rule.forward, dbu_), rule_dbu(rule.side, dbu_));
         if (rule.corner_only ? corner_inside(region, target) : region.overlaps(target)) {
+          if (rule.except_within) {
+            // Signed distances from either side of the EOL. A negative
+            // inner limit extends the exempt strip into the wire width.
+            const auto [lo, hi] = *rule.except_within;
+            const double start = edge.vertical ? target.yl : target.xl, end = edge.vertical ? target.yh : target.xh;
+            if ((end > edge.hi + lo * dbu_ + 1e-9 && start < edge.hi + hi * dbu_ - 1e-9)
+                || (start < edge.lo - lo * dbu_ - 1e-9 && end > edge.lo - hi * dbu_ + 1e-9)) {
+              continue;
+            }
+          }
           if (existing_source && existing_target && existing_target(region.intersection(target))) {
             continue;
           }

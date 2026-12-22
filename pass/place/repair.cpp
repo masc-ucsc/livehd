@@ -77,6 +77,8 @@ bool fixed(Node n) {
   const auto p = n.attr(attrs::place);
   return p.has() && (p.get().status == Ann_place::Status::FIXED || p.get().status == Ann_place::Status::LOCKED);
 }
+bool keep_structure(Node n) { return fixed(n) || n.attr(attrs::user_cell).has(); }
+bool can_size(Node n, const Options& options) { return !fixed(n) && (options.size_explicit_cells || !n.attr(attrs::user_cell).has()); }
 Pin input(Node n, const Buffer& cell) { return n.get_sink_pin(cell.inputs.front()).get_driver_pin(); }
 Pin output(Node n, const Buffer& cell) { return n.get_driver_pin(cell.output); }
 std::vector<Pin> sinks(Pin driver) {
@@ -449,7 +451,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
   const auto input_r = !timing.has_pins() ? std::unordered_map<std::string, double>{} : input_resistance(graph, cells, placed, output_drives);
   std::vector<Node> buffers;
   for (auto n : graph.body().nodes()) {
-    if (combinational(n, cells) && !fixed(n) && !protected_names.contains(std::string(n.get_name()))) {
+    if (combinational(n, cells) && can_size(n, options) && !protected_names.contains(std::string(n.get_name()))) {
       buffers.push_back(n);
     }
   }
@@ -558,7 +560,8 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       continue;
     }
     const bool is_buffer = identity(*current);
-    if (is_buffer) {
+    const bool removable = is_buffer && !n.attr(attrs::user_cell).has();
+    if (removable) {
       result.push_back({"remove", std::string(n.get_name()), {}, 0});
     }
     auto ladder = ladders.at(current->name);
@@ -637,7 +640,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
                         1,
                         pin != nullptr ? drive_stress(*current, *pin, timing.time_unit_ps) : 0.0});
     }
-    if (is_buffer) {
+    if (removable) {
       // Existing excluded masters still need characterization and may be
       // removed. Rebuilding would create new instances, so use allowed cells.
       if (!matches_dont_use(current->name, options)) {
@@ -717,7 +720,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
               continue;
             }
             const auto node = nodes.find(point.pin.substr(0, split));
-            if (node == nodes.end() || fixed(node->second)) {
+            if (node == nodes.end() || keep_structure(node->second)) {
               continue;
             }
             if (const auto* b = buffer(node->second, cells)) {
@@ -759,7 +762,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
         }
         // Movable buffer chains belong to their upstream forest. Fixed buffers
         // remain drivers and may have their downstream loads repaired.
-        if (const auto* b = buffer(node->second, cells); b && !fixed(node->second) && sinks(output(node->second, *b)).size() <= 1) {
+        if (const auto* b = buffer(node->second, cells); b && !keep_structure(node->second) && sinks(output(node->second, *b)).size() <= 1) {
           continue;
         }
         cell = combinational(node->second, cells);
@@ -829,7 +832,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
         const auto split = p.pin.rfind(':');
         if (split != std::string::npos) {
           const auto child = nodes.find(p.pin.substr(0, split));
-          if (child != nodes.end() && buffer(child->second, cells) && !fixed(child->second)) {
+          if (child != nodes.end() && buffer(child->second, cells) && !keep_structure(child->second)) {
             needed = true;
             why("chain");
           }
@@ -1182,7 +1185,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
         // can replace an existing shallow backbone with a long wire-minimal
         // path. Single-load chains remain removable/rebuildable as a unit.
         if (const auto* next = buffer(node, cells); next && !protected_leaf && !preserve_chains && !options.realizing_buffers && edit.kind != "preroute"
-                                                    && !fixed(node) && leaf.width == 1 && sinks(output(node, *next)).size() <= 1) {
+                                                    && !keep_structure(node) && leaf.width == 1 && sinks(output(node, *next)).size() <= 1) {
           removed.push_back(node);
           pending.push_back(physical_label(output(node, *next)));
         } else if (leaf_set.insert(point.pin).second) {
@@ -1571,7 +1574,7 @@ std::vector<Edit> final_buffer_candidates(const Result& state, const Inventory& 
   std::vector<std::pair<double, Edit>> ranked;
   for (auto node : state.graph->body().nodes()) {
     const auto* cell = buffer(node, cells);
-    if (!cell || fixed(node) || protected_names.contains(std::string(node.get_name()))) {
+    if (!cell || keep_structure(node) || protected_names.contains(std::string(node.get_name()))) {
       continue;
     }
     const auto in = incoming.find(physical_label(node.get_sink_pin(cell->inputs.front())));
@@ -2144,7 +2147,7 @@ static unsigned flatten_clock_gate_chains(hhds::Graph& graph, const Inventory& c
     const auto* c = combinational(n, cells);
     return c && and_arity(*c) ? c : nullptr;
   };
-  const auto keep = [&](Node n) { return fixed(n) || n.attr(attrs::user_cell).has(); };
+  const auto keep = keep_structure;
   const auto is_clock_sink = [&](Pin sink) {
     const auto n = sink.get_master_node();
     const auto op = gu::type_op_of(n);
@@ -2350,7 +2353,7 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     size_t total = 0;
     for (auto sink : sinks(driver)) {
       const auto n = sink.get_master_node();
-      total += is_buffer_cell(n) && !fixed(n) ? loads_of(output(n, *buffer(n, cells))) : 1;
+      total += is_buffer_cell(n) && !keep_structure(n) ? loads_of(output(n, *buffer(n, cells))) : 1;
     }
     tree_loads[driver] = total;
     return total;
@@ -2359,7 +2362,7 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     Pin driver = input(n, *buffer(n, cells));
     for (int guard = 0; guard < 64; ++guard) {
       const auto m = driver.get_master_node();
-      if (driver.is_const() || m.is_input_node() || !is_buffer_cell(m) || fixed(m)) {
+      if (driver.is_const() || m.is_input_node() || !is_buffer_cell(m) || keep_structure(m)) {
         break;
       }
       driver = input(m, *buffer(m, cells));
@@ -2393,8 +2396,7 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     }
     const auto original = origin.src_node;
     // A buffer the design instantiated (attrs::user_cell) is a timing anchor SDC can name: never bypassed.
-    if (fixed(node) || fixed(original) || protected_names.contains(std::string(node.get_name())) || node.attr(attrs::user_cell).has()
-        || original.attr(attrs::user_cell).has()) {
+    if (keep_structure(node) || keep_structure(original) || protected_names.contains(std::string(node.get_name()))) {
       ++result.protected_cells;
       continue;
     }
@@ -2480,7 +2482,7 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       const auto* c = combinational(n, cells);
       return c && c->inputs.size() == 1 && liberty::cell_truth(*c) == uint64_t{0x5555555555555555} ? c : nullptr;
     };
-    const auto keep = [&](Node n) { return fixed(n) || n.attr(attrs::user_cell).has() || protected_names.contains(std::string(n.get_name())); };
+    const auto keep = [&](Node n) { return keep_structure(n) || protected_names.contains(std::string(n.get_name())); };
     std::vector<Node> candidates;
     for (auto n : result.graph->body().nodes()) {
       if (inverter(n)) {
@@ -2641,7 +2643,7 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
     std::vector<Node> doomed;
     for (auto n : graph->body().nodes()) {
       const auto name = std::string(n.get_name());
-      if (!name.starts_with("__place_rebuffer_") || protected_names.contains(name) || fixed(n) || !n.attr(attrs::place).has()
+      if (!name.starts_with("__place_rebuffer_") || protected_names.contains(name) || keep_structure(n) || !n.attr(attrs::place).has()
           || !within(n.attr(attrs::place).get())) {
         continue;
       }
@@ -3230,7 +3232,7 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
     }
     const auto stage = [&](const std::string& name, const std::vector<Buffer_tree::Load>& loads, bool root) {
       const auto found = index.nodes.find(name);
-      if (found == index.nodes.end() || fixed(found->second) || found->second.attr(attrs::user_cell).has() || protected_names.contains(name)) {
+      if (found == index.nodes.end() || !can_size(found->second, options) || protected_names.contains(name)) {
         return;
       }
       const auto* from = combinational(found->second, cells);
@@ -3292,7 +3294,7 @@ static void size_realized_trees(Repair_result& result, const Options& options, c
         const auto& child = tree.buffers.at(load.index);
         const auto node = index.nodes.at(child);
         const auto* buf = buffer(node, cells);
-        if (!buf || fixed(node) || buf->input_capacitance_ff.empty()) {
+        if (!buf || keep_structure(node) || buf->input_capacitance_ff.empty()) {
           continue;
         }
         const auto* out = before.find_label(physical_label(output(node, *buf)));

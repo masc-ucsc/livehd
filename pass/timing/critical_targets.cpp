@@ -132,7 +132,7 @@ Critical_targets Critical_targets::collect(const fast::Engine& engine, const fas
         }
       }
     }
-    if (!bound.target_editable(c)) {
+    if (!bound.target_editable(c, policy.size_explicit_cells)) {
       continue;
     }
     if (type.sequential || type.clock_gate || type.memory || type.latch || !engine.timed_combinational()[c]) {

@@ -1,8 +1,9 @@
 # lhdfake2n
 
 Use this synthetic technology for technology-independent synthesis, timing,
-placement and routing regressions. All views come from [generate.py](generate.py).
-It runs with the Python standard library and has no external PDK inputs.
+placement and routing regressions. [generate.py](generate.py) supplies the shared
+technology and the lane examples. [sized.py](sized.py) uses the same technology
+for a larger cell library. Both use only the Python standard library.
 
 ```sh
 bazel build -c opt //lhd //tech/lhdfake2n:all
@@ -17,6 +18,7 @@ run `python3 tech/lhdfake2n/generate.py /tmp/mycells --profile mixed --seed 47`.
 | Target | Masters | Intended use |
 | --- | ---: | --- |
 | `base` | 61 | Single-height cells, four usable buffer strengths, two timing engines and full flow replay |
+| `sized` | 544 | Longer drive-strength ladders, clock gates and sequential cells for synthesis and placement |
 | `single` | 58 | B17 is the sole usable noninverting single-output buffer |
 | `tall` | 66 | B99 spans two rows and eight sites. B06 spans eight rows and sixteen sites. BANK4 holds four bits in three rows. POR0 and POR1 guarantee startup values. |
 | `tracks` | 64 | One placement row equals one 28 nm M2 pitch. AND2 and B99 span two rows, BANK4 three, XOR2 four and B06 eight. Other logic spans six rows and ties span one. |
@@ -26,11 +28,43 @@ run `python3 tech/lhdfake2n/generate.py /tmp/mycells --profile mixed --seed 47`.
 Every profile has the AO, AOI, OA and OAI gates of the groups 2222, 332 and 333,
 with eight and nine inputs, for the paths that a six-input truth table cannot hold.
 
-Each target generates the three library views above, functional Verilog in
-`cells.v`, and one five-instance circuit as mapped `lane.v`, placed `lane.def`
+Each target generates the three library views above and functional Verilog in
+`cells.v`. All except `sized` also supply a five-instance circuit as mapped `lane.v`, placed `lane.def`
 and a 500 ps constraint in `lane.sdc`. The mapped and placed forms share a
 connectivity description. The DEF supplies legal row bands, tracks and M4 ports.
 The Verilog lets the tool generate its own rows.
+
+All profiles share the M4 and M5 routing rules. Boundary strips exclude the
+outermost tracks. Offset line-end bands allow pins to reach the die edge.
+A 24 nm wide pin needs 100 nm of length to meet the conditional minimum area.
+The corner keepout prevents adjacent tracks from holding aligned pin ends.
+Use `--set synth.route.io_layers=M4:M5` to exercise these rules in IO handoff.
+
+## The sized library
+
+The other profiles have few cells and one strength per gate, so a pass that is
+slow on a large library looks fast on them. Measure synthesis on `sized`:
+
+```sh
+python3 tech/lhdfake2n/sized.py /tmp/sized
+bazel-bin/lhd/lhd synth design.v --set synth.liberty=/tmp/sized/cells.lib --set synth.sdc=design.sdc
+```
+
+- Inverters, buffers, gates of up to four inputs, XOR2, MUX2 and the plain
+  clock gate come in X1, X2, X3, X4, X6, X8, X10 and X12. Wider gates, adders,
+  registers, latches and the other clock gates come in X1, X2, X4, X6 and X8.
+- The AO, AOI, OA and OAI gates have the groups 21, 22, 31, 32, 33, 211, 221,
+  222, 332, 333 and 2222.
+- `CG` holds its enable in a latch. `CGT` and `CGP` add a test pin before and
+  after that latch. `CGN` parks its clock high for falling edge registers. The
+  mapper uses `CG` and `CGT`.
+- An intrinsic delay, the drive resistance times the load and a share of the
+  input slew make up each delay. Strong gates with many inputs have a small
+  input stage and an output buffer, so their input load drops and their delay
+  jumps between two strengths.
+- A fixed pseudo random factor moves every function, strength, pin and edge.
+  About one gate in eight is slow, heavy on its inputs or too wide. The
+  numbers are the same on every host.
 
 ## Reproduce fresh floorplan generation
 
@@ -76,8 +110,11 @@ real capacity independently of the step status.
   A second pair of runs checks the same planned tree with insertion blocked
   by capacity and with successful insertion and a fresh capacity verdict.
 
+* [sized_smoke.py](sized_smoke.py) checks the combinational models against Liberty,
+  verifies the mapped design and checks all 28 legalized M4 and M5 port rectangles.
 * [views_smoke.cpp](views_smoke.cpp) checks the footprint area, direction and
-  clock binding of every Liberty cell against LEF. It checks horizontal
+  clock binding of every Liberty cell against LEF. It verifies fixed port geometry
+  and spacing in each generated lane DEF. It checks horizontal
   ROWPATTERN phase and orientation, and blocks the only access point of one
   HA pin with a neighbouring cut while leaving the other pin accessible.
 * [logic_smoke.py](logic_smoke.py) proves instantiated AND8, FA and HA against

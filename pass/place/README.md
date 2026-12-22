@@ -2560,6 +2560,9 @@ horizontal and one vertical layer with preferred tracks. The default keeps the e
 and vertical pair. Left and right edges use horizontal wires, top and bottom edges use vertical wires.
 The generated die counts each metal separately, including coincident tracks. Pin assignment and router
 handoff use the same selection. Fixed, locked and supply pins retain their shapes.
+Movable pins skip tracks that overlap a LEF58 boundary strip and keep their ends out of
+blocked intervals. Handoff applies [rectangular area and end-of-line rules](../../inou/lefdef/README.md#lef57-and-lef58-properties)
+to the pin after accounting for crossing tracks. Every `lhdfake2n` technology view exercises both directions on M4 and M5.
 
 Shared chunk contact slots use the intersection with `synth.place.chunk.route_layers`. With no IO range
 the existing chunk policy applies. Internal region boundary pins are placement anchors without metal

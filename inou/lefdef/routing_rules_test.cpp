@@ -317,6 +317,98 @@ TEST(RoutingRules, QueryClearanceIncludesAllTableEntriesAndFailsForUnknownRules)
   tech.layers["M2"].rules.properties["LEF58_NEW_RULE"] = {"UNKNOWN ;"};
   EXPECT_FALSE(Signal_metal_rules(tech, {}).clearance("M2"));
 }
+TEST(RoutingRules, BoundaryBandsFollowTheDieOriginAndLayerDirection) {
+  auto tech = technology();
+  auto& layer = tech.layers.at("M2");
+  layer.rules.properties["LEF58_BOUNDARYBLOCKAGE"] = {"BOUNDARYBLOCKAGE .0195 ;"};
+  layer.rules.properties["LEF58_BOUNDARYEOLBLOCKAGE"] = {"BOUNDARYEOLBLOCKAGE .050 OFFSET .010 PARALLEL .030 WITHIN .020 SPACING .010 ;"};
+  Floorplan fp;
+  fp.die = {-100, -100, 500, 500};
+  for (bool horizontal : {true, false}) {
+    layer.direction = horizontal ? "HORIZONTAL" : "VERTICAL";
+    const Signal_metal_rules rules(tech, fp);
+    EXPECT_EQ(rules.clearance("M2"), 18);
+    const auto legal = [&](double start, double end, double side) {
+      return rules.rectangle(horizontal ? metal(start, side, end, side + 18) : metal(side, start, side + 18, end)).legal;
+    };
+    EXPECT_TRUE(legal(-100, -55, -80));  // crosses the band toward the die boundary
+    EXPECT_FALSE(legal(-100, -55, -81));
+    EXPECT_FALSE(legal(-89, -45, -80));  // wholly in the band
+    EXPECT_FALSE(legal(-41, 0, -80));
+    EXPECT_TRUE(legal(-40, 0, -80));
+    EXPECT_TRUE(legal(0, 440, 462));
+    EXPECT_FALSE(legal(0, 441, 462));
+    EXPECT_TRUE(legal(0, 500, 462));
+    EXPECT_FALSE(legal(0, 500, 463));
+  }
+}
+TEST(RoutingRules, AreaExceptionsAndWidthPrecedenceUseTheFinalRectangle) {
+  auto tech = technology();
+  auto& r = tech.layers.at("M2").rules;
+  r.properties["LEF58_AREA"] = {"AREA .0018 EXCEPTMINWIDTH .025 ; AREA .004 EXCEPTRECTANGLE ;"};
+  const Signal_metal_rules narrow(tech, {});
+  EXPECT_FALSE(narrow.rectangle(metal(0, 0, 99, 18)).legal);
+  EXPECT_TRUE(narrow.rectangle(metal(0, 0, 100, 18)).legal);
+  EXPECT_TRUE(narrow.rectangle(metal(0, 0, 25, 37)).legal);
+  r.properties["LEF58_AREA"] = {"AREA .003 EXCEPTEDGELENGTH .050 .090 EXCEPTMINSIZE .025 .055 .018 .070 ;"};
+  const Signal_metal_rules edges(tech, {});
+  EXPECT_TRUE(edges.rectangle(metal(0, 0, 49, 18)).legal);
+  EXPECT_FALSE(edges.rectangle(metal(0, 0, 50, 18)).legal);
+  EXPECT_EQ(edges.minimum_area_length("M2", 18, 50, 4), 72);
+  EXPECT_TRUE(edges.rectangle(metal(0, 0, 25, 55)).legal);
+  r.area = .003;
+  r.properties["LEF58_AREA"] = {"AREA .002 RECTWIDTH .030 ; AREA .0009 RECTWIDTH .018 ;"};
+  const Signal_metal_rules widths(tech, {});
+  EXPECT_TRUE(widths.rectangle(metal(0, 0, 50, 18)).legal);
+  EXPECT_FALSE(widths.rectangle(metal(0, 0, 50, 19)).legal);
+  EXPECT_TRUE(widths.rectangle(metal(0, 0, 70, 30)).legal);
+  EXPECT_FALSE(widths.rectangle(metal(0, 0, 70, 31)).legal);
+}
+TEST(RoutingRules, EolKeepoutHonorsWidthRangeDirectionAndMultipleStatements) {
+  auto tech = technology();
+  auto& layer = tech.layers.at("M2");
+  layer.direction = "HORIZONTAL";
+  layer.rules.properties["LEF58_EOLKEEPOUT"]
+      = {"EOLKEEPOUT .018 .021 WRONGWAYONLY EXTENSION 0 .003 .040 EXCEPTSAMEMETAL ; EOLKEEPOUT .012 EXTENSION 0 .007 .020 ;"};
+  const Signal_metal_rules rules(tech, {});
+  EXPECT_EQ(rules.clearance("M2"), 64);
+  const auto target = metal(139, 0, 210, 50);
+  EXPECT_TRUE(rules.spacing(metal(0, 0, 100, 17), target).legal);
+  EXPECT_FALSE(rules.spacing(metal(0, 0, 100, 18), target).legal);
+  EXPECT_TRUE(rules.spacing(metal(0, 0, 100, 21), target).legal);
+  EXPECT_TRUE(rules.spacing(metal(0, 0, 18, 100), metal(0, 139, 50, 210)).legal);
+  EXPECT_FALSE(rules.spacing(metal(0, 0, 100, 11), metal(119, 0, 210, 50)).legal);
+}
+TEST(RoutingRules, SignedExceptWithinExemptsAlignedButNotOffsetNeighbors) {
+  auto tech = technology();
+  tech.layers.at("M2").rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .020 EXTENSION 0 .030 .040 EXCEPTWITHIN -.002 .010 ;"};
+  const Signal_metal_rules rules(tech, {});
+  const auto source = metal(0, 0, 100, 18);
+  EXPECT_TRUE(rules.spacing(source, metal(120, 0, 220, 18)).legal);
+  EXPECT_FALSE(rules.spacing(source, metal(120, 30, 220, 48)).legal);
+  EXPECT_FALSE(rules.spacing(source, metal(120, -30, 220, -12)).legal);
+}
+TEST(RoutingRules, BadStatementsDoNotSilentlyDisableGeometryChecks) {
+  auto tech = technology();
+  auto& layer = tech.layers.at("M2");
+  layer.direction = "HORIZONTAL";
+  Floorplan fp;
+  fp.die = {0, 0, 500, 500};
+  for (const auto& [name, value] : std::vector<std::pair<std::string, std::string>>{
+           {   "LEF58_BOUNDARYBLOCKAGE",                                                       "BOUNDARYBLOCKAGE -.1 ;"},
+           {"LEF58_BOUNDARYOLDBLOCKAGE",                                             "BOUNDARYOLDBLOCKAGE .01 OFFSET ;"},
+           {"LEF58_BOUNDARYEOLBLOCKAGE",                                                    "BOUNDARYEOLBLOCKAGE .01 ;"},
+           {               "LEF58_AREA",                         "AREA .001 EXCEPTEDGELENGTH .02 ; AREA .002 UNKNOWN ;"},
+           {         "LEF58_EOLKEEPOUT", "EOLKEEPOUT .018 EXTENSION 0 0 .020 ; EOLKEEPOUT .03 .02 EXTENSION 0 0 .040 ;"}
+  }) {
+    layer.rules.properties = {
+        {name, {value}}
+    };
+    const Signal_metal_rules rules(tech, fp);
+    EXPECT_FALSE(rules.clearance("M2")) << name;
+    EXPECT_FALSE(rules.rectangle(metal(10, 10, 110, 30)).legal) << name;
+  }
+}
 TEST(RoutingRules, EolKeepoutUsesBackwardSideForwardOrderAndBothDirections) {
   auto tech = technology();
   tech.layers["M2"].rules.spacing = {

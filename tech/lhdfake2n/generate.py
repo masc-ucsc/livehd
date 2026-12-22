@@ -314,6 +314,11 @@ PROPERTYDEFINITIONS
   LAYER LEF58_CUTCLASS STRING ;
   LAYER LEF58_ENCLOSURE STRING ;
   LAYER LEF58_SPACINGTABLE STRING ;
+  LAYER LEF58_BOUNDARYBLOCKAGE STRING ;
+  LAYER LEF58_BOUNDARYEOLBLOCKAGE STRING ;
+  LAYER LEF58_BOUNDARYOLDBLOCKAGE STRING ;
+  LAYER LEF58_AREA STRING ;
+  LAYER LEF58_EOLKEEPOUT STRING ;
 END PROPERTYDEFINITIONS""",
     ]
     for name in ["reed", "fern"] if mixed else ["reed"]:
@@ -343,6 +348,16 @@ END weave""")
             lines.append("  MINIMUMCUT 2 WIDTH 0.020 FROMBELOW ;")
         if i == 5:
             lines.append("  SPACING 0.018 ENDOFLINE 0.030 WITHIN 0.024 ;")
+        if i in (4, 5):
+            end_rule = "BOUNDARYEOLBLOCKAGE" if i == 4 else "BOUNDARYOLDBLOCKAGE"
+            lines += [
+                "  AREA 0.000576 ;",
+                '  PROPERTY LEF58_BOUNDARYBLOCKAGE "BOUNDARYBLOCKAGE 0.020 ;" ;',
+                f'  PROPERTY LEF58_{end_rule} "{end_rule} 0.030 OFFSET 0.010 ;" ;',
+                '  PROPERTY LEF58_AREA "AREA 0.0024 EXCEPTMINWIDTH 0.032 ; AREA 0.0036 EXCEPTRECTANGLE ;" ;',
+                '  PROPERTY LEF58_EOLKEEPOUT "EOLKEEPOUT 0.020 0.028 EXTENSION 0.008 0.030 0.040 CORNERONLY ;'
+                ' EOLKEEPOUT 0.020 EXTENSION 0.000 0.010 0.020 ;" ;',
+            ]
         lines.append(f"END M{i}")
         if i == len(METALS):
             break
@@ -530,13 +545,15 @@ DIEAREA ( 0 0 ) ( 3840 1344 ) ;"""
         for pin, net in pins.items():
             nets.setdefault(net, []).append(f"( {instance} {pin} )")
     lines += ["END COMPONENTS", "PINS 3 ;"]
+    # A 24 nm M4 wire needs 100 nm of length for the narrow-wire AREA.
+    # Keep the outer ends flush with the die, across the offset EOL band.
     for port, direction, x, y in [
-        ("clk", "INPUT", 24, 1224),
-        ("data", "INPUT", 24, 216),
-        ("sum", "OUTPUT", 3816, 408),
+        ("clk", "INPUT", 50, 1224),
+        ("data", "INPUT", 50, 216),
+        ("sum", "OUTPUT", 3790, 408),
     ]:
         lines.append(
-            f"- {port} + NET {port} + DIRECTION {direction} + USE SIGNAL + LAYER M4 ( -24 -12 ) ( 24 12 ) + FIXED ( {x} {y} ) N ;"
+            f"- {port} + NET {port} + DIRECTION {direction} + USE SIGNAL + LAYER M4 ( -50 -12 ) ( 50 12 ) + FIXED ( {x} {y} ) N ;"
         )
         nets[port].append(f"( PIN {port} )")
     lines += ["END PINS", f"NETS {len(nets)} ;"]

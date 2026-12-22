@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <exception>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -73,6 +74,10 @@ int main(int argc, char** argv) {
 
   ph::Floorplan fp;
   fp.dbu = dbu;
+  // The origin probe represents interior metal. Give boundary rules a
+  // rectangular frame without placing the probe on a blocked die edge.
+  constexpr double bound = std::numeric_limits<int32_t>::max();
+  fp.die = {-bound, -bound, bound, bound};
   int issues = 0;
   try {
     const ph::Signal_metal_rules oracle(tech, fp);
@@ -92,9 +97,11 @@ int main(int argc, char** argv) {
         verdict = check.legal ? "ok" : check.reason;
       }
       const bool clear = oracle.clearance(name).has_value();
-      issues += verdict != "ok" || !clear || !layer.rules.unsupported.empty() || !layer.rules.properties.empty();
-      std::cout << "metal " << name << ": oracle=" << verdict << " clearance=" << (clear ? "ok" : "none") << " unsupported=[" << join(layer.rules.unsupported)
-                << "] unmodeled-properties=[" << keys(layer.rules.properties) << "] modeled=[" << keys(layer.rules.modeled_properties) << "]\n";
+      // The oracle compiles the retained extensions and fails closed on
+      // any remaining unsupported flag, including malformed properties.
+      issues += verdict != "ok" || !clear;
+      std::cout << "metal " << name << ": oracle=" << verdict << " clearance=" << (clear ? "ok" : "none") << " import-flags=[" << join(layer.rules.unsupported)
+                << "] retained-properties=[" << keys(layer.rules.properties) << "] modeled=[" << keys(layer.rules.modeled_properties) << "]\n";
     }
   } catch (const std::exception& e) {
     ++issues;

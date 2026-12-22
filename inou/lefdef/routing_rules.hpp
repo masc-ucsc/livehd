@@ -47,22 +47,38 @@ class Signal_metal_rules {
     double width, spacing, within, end_to_end;
   };
   struct Eol_keepout {
-    double width, backward, side, forward;
-    bool   corner_only;
+    double min_width, width, backward, side, forward;
+    bool corner_only;
+    std::optional<bool> vertical_edge;
+    std::optional<std::array<double, 2>> except_within;
+  };
+  // Rectangular AREA tests, in DBU. An edge range applies to the longest edge.
+  struct Area_rule {
+    double area = 0, min_edge = 0;
+    std::optional<double> except_width, except_edge, rect_width;
+    std::vector<std::array<double, 2>> except_sizes;
+    std::optional<std::array<double, 2>> except_step;
   };
   struct Extension {
-    std::vector<Eol_rule>    eol;
+    std::vector<Eol_rule> eol;
     std::vector<Eol_keepout> keepouts;
-    std::vector<double>      corner_spacing;
-    double                   query_radius = 0;
-    double                   lateral      = 0;  // largest across-track extent of any parsed extension rule
-    std::vector<double>      widths;
-    std::vector<Track>       tracks;
-    bool                     right_way = false, explicit_tracks = false;
-    std::string              error;
+    std::vector<Area_rule> areas;
+    double boundary = 0;
+    std::vector<std::pair<double, double>> end_bands;
+    std::vector<double> corner_spacing;
+    double query_radius = 0;
+    double lateral = 0;  // largest across-track extent of any parsed extension rule
+    std::vector<double> widths;
+    std::vector<Track> tracks;
+    bool right_way = false, explicit_tracks = false;
+    std::string error;
+    void parse_area(const std::string& text, int64_t dbu);
+    void parse_boundary(const std::string& key, const std::string& text, int64_t dbu);
+    void parse_keepout(const std::string& text, const std::string& direction);
   };
   std::map<std::string, int64_t>   obstruction_clearance_;
   Technology                       rules_;
+  Rect                             die_;
   int64_t                          dbu_;
   std::map<std::string, Extension> extensions_;
   Rule_check                       spacing_context(const Shape&, const Shape&, std::span<const Shape>, std::span<const Shape>,
@@ -71,6 +87,14 @@ class Signal_metal_rules {
 public:
   Signal_metal_rules(const Technology&, const Floorplan&);
   Rule_check             rectangle(const Shape&) const;
+  const std::string& property_error(const std::string& layer) const { return extensions_.at(layer).error; }
+  // Shortest rectangle at least as long as requested, rounded to a multiple
+  // of quantum. All arguments and the result are in DBU.
+  double minimum_area_length(const std::string& layer, double width, double length, double quantum) const;
+  // First possible grid-aligned wire end at this distance or farther from the die edge.
+  double boundary_inset(const std::string& layer, double distance, double grid) const;
+  // Width in DBU of each blocked strip parallel to the preferred direction.
+  double boundary_strip(const std::string& layer) const { return extensions_.at(layer).boundary; }
   // Finite preferred-width candidates in DEF DBU, ascending. Uses the LEF58
   // width table when present, otherwise nominal width. Every placed rectangle
   // still requires rectangle()/spacing() validation.

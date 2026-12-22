@@ -43,13 +43,16 @@ cells. It works on the exact truth table of the window and uses no SAT:
   when it is fixed to zero and one.
 
 A form goes only when another one is no larger and no slower from any leaf at
-the reference load. Near ties merge when more than twelve remain. A function
+the reference load. The smallest strength of a cell stands for all of them
+here. Near ties merge when more than twelve remain. A function
 that reads a leaf on several branches comes apart only through the last rule.
 Each window has one output. A cell whose result is also read elsewhere stays,
 and two-output cells are not considered.
 
-With more than three steps the strengths start at the smallest, and the one
-that gains the most delay per area goes up while one gains. When a round of
+A form with up to 24 combinations of strengths is priced with each of them. A
+form with more starts at the smallest strengths, and the one that gains the
+most delay per area goes up while one gains. So the work grows with the sum of
+the strengths of its cells, not with their product. When a round of
 large windows gains nothing, the next one tries the small windows alone.
 Set `cell_inputs=6` and `cell_gates=2` for single cells and pairs of cells only.
 
@@ -71,9 +74,9 @@ signals arrive at known times except for the one of the path, so each group
 takes them in the order whose latest contribution to the output is the
 earliest, then the next latest, and so on. That is a bottleneck assignment on
 at most six signals. Larger groups give the latest signal the fastest pin. It is solved with the path input at its latest, at its
-earliest and as it is now, and each distinct order is priced. Every form of
-every window competes at every drive strength of each of its cells, next to
-the present cell at every strength. Arc delays and transitions are read from
+earliest and as it is now, and each distinct order is priced. The forms of
+every window compete at the strengths found this way, next to the present cell
+at every strength. Arc delays and transitions are read from
 one grid per cell pin, the worst of the rise, fall and conditional tables of
 the Liberty at each point.
 

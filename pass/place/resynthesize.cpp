@@ -55,10 +55,6 @@ const liberty::Comb_cell* cell(Node n, const Cells& cells) {
   }
   return &it->second;
 }
-bool fixed(Node n) {
-  const auto p = n.attr(attrs::place);
-  return p.has() && (p.get().status == Ann_place::Status::FIXED || p.get().status == Ann_place::Status::LOCKED);
-}
 struct Cut_limit : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
@@ -77,8 +73,7 @@ Cone extract(hhds::Graph& graph, const std::string& root, const Cells& cells, co
   const auto admit = [&](Node n, unsigned depth) {
     const auto* c = cell(n, cells);
     const auto name = std::string(n.get_name());
-    if (!c || fixed(n) || protected_names.contains(name) || (targets && n.attr(attrs::user_cell).has()) || selected.contains(name) || depth > 16
-        || selected.size() == max_cells) {
+    if (!c || detail::keep_structure(n) || protected_names.contains(name) || selected.contains(name) || depth > 16 || selected.size() == max_cells) {
       return false;
     }
     const auto out = n.get_driver_pin(c->output);
@@ -1414,7 +1409,7 @@ struct Block_view {
 };
 bool replaceable(Node n, const Cells& cells, const std::set<std::string>& protected_names) {
   const auto* c = cell(n, cells);
-  if (!c || fixed(n) || protected_names.contains(std::string(n.get_name()))) {
+  if (!c || detail::keep_structure(n) || protected_names.contains(std::string(n.get_name()))) {
     return false;
   }
   const auto out = n.get_driver_pin(c->output);

@@ -394,6 +394,7 @@ struct Options {
   // incremental what-if timer (resize_engine.hpp); "legacy" = batch sweeps.
   std::string resize_engine = "legacy";
   // synth.place.resize.pick: "fastest" (the lowest-delay cell) or "cover" (the smallest cell covering the slack deficit).
+  bool size_explicit_cells = true;  // permit drive changes only on named Liberty instances
   std::string resize_pick = "cover";
   bool resize_design_rules = false;  // synth.place.resize.design_rules: the design-rule pass before timing repair
   // The electrical cleanup before the final global route, all opt-in:

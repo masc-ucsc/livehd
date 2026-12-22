@@ -97,6 +97,16 @@ TEST(HandoffPins, ReservesPowerAndOtherPinSpacing) {
   EXPECT_EQ(pins[1].x, 210);
   EXPECT_EQ(pins.back(), fp.terminals.back());
 }
+TEST(HandoffPins, DiagonalPinSpacingUsesTheTechnologyClearanceMeasure) {
+  auto tech = technology();
+  auto fp = floorplan();
+  fp.terminals.resize(1);
+  fp.terminals.push_back({.name = "fixed", .net = "fixed", .x = 145, .y = 165, .status = ph::Status::FIXED, .shapes = {{"M5", {-10, -50, 10, 50}}}});
+  // A gap of 15 on each axis clears a Euclidean spacing of 20, but fails MAXXY.
+  EXPECT_EQ(handoff_pins(tech, fp, "M4", "M5")[0].x, 110);
+  tech.clearance_measure = ph::Clearance_measure::max_xy;
+  EXPECT_EQ(handoff_pins(tech, fp, "M4", "M5")[0].x, 10);
+}
 TEST(HandoffPins, IsolatedRectangularPinMeetsMinimumEnclosedArea) {
   auto tech = technology();
   tech.layers["M4"].rules.unsupported.insert("MINENCLOSEDAREA");
@@ -159,6 +169,66 @@ TEST(HandoffPins, PinReachesTheNearestCrossingTrackAtItsEdge) {
   EXPECT_EQ(pins[0].shapes.at(0).rect, (ph::Rect{-10, -25, 10, 25})) << "bottom: the M4 track at 10 is covered";
   EXPECT_EQ(pins.back().shapes.at(0).rect, (ph::Rect{-10, -50, 10, 50})) << "top: down to the M4 track at 910";
   EXPECT_EQ(pins.back().y, 950);
+}
+TEST(HandoffPins, InsetPinReachesAnUnblockedCrossingTrack) {
+  auto tech = technology();
+  tech.routing_layers = {"M4", "M5"};
+  tech.layers.at("M4").rules.properties["LEF58_BOUNDARYEOLBLOCKAGE"] = {"BOUNDARYEOLBLOCKAGE .016 OFFSET 0 ;"};
+  tech.layers.at("M5").rules.properties["LEF58_BOUNDARYBLOCKAGE"] = {"BOUNDARYBLOCKAGE .040 ;"};
+  auto fp = floorplan();
+  fp.tracks[1] = {"X", "M5", 30, 5, 200};
+  // The track at 30 is inside the M5 boundary strip. The pin starts at 16 and needs 10 beyond the track at 230.
+  const auto pins = handoff_pins(tech, fp, "M4", "M5");
+  const auto& pin = pins[2];
+  EXPECT_EQ(pin.x + pin.shapes.at(0).rect.xl, 16);
+  EXPECT_EQ(pin.x + pin.shapes.at(0).rect.xh, 240);
+  // An inset requested between two crossing tracks must still leave a landing.
+  fp.tracks[1] = {"X", "M5", 50, 5, 200};
+  fp.terminals[2].x = 100;
+  const auto moved = handoff_pins(tech, fp, "M4", "M5");
+  EXPECT_EQ(moved[2].x, 66);
+  EXPECT_EQ(moved[2].shapes.at(0).rect, (ph::Rect{-50, -10, 50, 10}));
+}
+
+TEST(HandoffPins, LefBoundaryAreaAndKeepoutChooseLegalTracksAndLengths) {
+  const auto tech = ph::read_lef({"tech/lhdfake2n/base/tech.lef"});
+  auto fp = floorplan();
+  fp.tracks = {
+      {"Y", "M4", 24, 20, 48},
+      {"X", "M5", 24, 20, 48}
+  };
+  fp.terminals[0].x = fp.terminals[1].x = 10;
+  fp.terminals[2].y = 10;
+  const auto pins = handoff_pins(tech, fp, "M4", "M5");
+  // The first track overlaps the parallel boundary strip. The next pin
+  // must skip one more track for the corner keepout, beyond ordinary spacing.
+  EXPECT_EQ(pins[0].x, 72);
+  EXPECT_EQ(pins[1].x, 168);
+  EXPECT_EQ(pins[0].y, 50);
+  EXPECT_EQ(pins[0].shapes.at(0).rect, (ph::Rect{-12, -50, 12, 50}));
+  EXPECT_EQ(pins[2].y, 72);
+  EXPECT_EQ(pins[2].x, 50);
+  EXPECT_EQ(pins[3], fp.terminals[3]);
+  // A requested pin inset leaves the outer end in the offset band.
+  fp.terminals[2].x = 70;
+  fp.terminals[2].y = 168;
+  const auto moved = handoff_pins(tech, fp, "M4", "M5");
+  EXPECT_EQ(moved[2].x, 50);
+  EXPECT_EQ(moved[2].y, 168);
+}
+TEST(HandoffPins, EndBandsAtTheDieEdgeMovePinsInwardOnGrid) {
+  auto tech = technology();
+  tech.manufacturing_grid = .002;
+  tech.layers.at("M4").rules.properties["LEF58_BOUNDARYEOLBLOCKAGE"] = {"BOUNDARYEOLBLOCKAGE .010 OFFSET .005 ; BOUNDARYEOLBLOCKAGE .008 OFFSET 0 ;"};
+  tech.layers.at("M5").rules.properties["LEF58_BOUNDARYOLDBLOCKAGE"] = {"BOUNDARYOLDBLOCKAGE .015 ;"};
+  auto fp = floorplan();
+  fp.terminals.push_back({.name = "right", .net = "right", .x = 1000, .y = 310, .status = ph::Status::PLACED});
+  fp.terminals.push_back({.name = "top", .net = "top", .x = 310, .y = 1000, .status = ph::Status::PLACED});
+  const auto pins = handoff_pins(tech, fp, "M4", "M5");
+  EXPECT_EQ(pins[0].y, 66);
+  EXPECT_EQ(pins[2].x, 66);
+  EXPECT_EQ(pins[4].x, 934);
+  EXPECT_EQ(pins[5].y, 934);
 }
 TEST(HandoffPins, LefAntennaPropertyWarnsWithoutChangingClearance) {
   const auto path = std::filesystem::path(testing::TempDir()) / "antenna.lef";

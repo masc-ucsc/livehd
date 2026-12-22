@@ -1185,7 +1185,7 @@ public:
     if (write_policy) {
       std::vector<uint8_t> editable(net.cells());
       for (uint32_t cell = 0; cell < net.cells(); ++cell) {
-        editable[cell] = o_.bound_->target_editable(cell);
+        editable[cell] = o_.bound_->target_editable(cell, targets && targets->size_explicit_cells);
       }
       binary_message::put(a, targets, editable);
     }

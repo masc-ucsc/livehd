@@ -213,6 +213,7 @@ struct Critical_target_policy {
   double max_cell_percent = 10;
   bool include_violations = false;
   bool record_arcs = false;
+  bool size_explicit_cells = false;  // rank named Liberty instances for sizing, without granting structural edits
 };
 
 struct Critical_arc {

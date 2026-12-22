@@ -263,6 +263,19 @@ TEST(DesignSizer, SlackBeyondTheGuardBandIsTradedForArea) {
   EXPECT_GT(stats.wns_after_ps, 48);
 }
 
+TEST(DesignSizer, AreaRecoveryRespectsExplicitCellPermission) {
+  for (bool enable : {false, true}) {
+    Design d(480);
+    d.inputs.critical_targets->size_explicit_cells = enable;
+    const auto graph = d.chain("INVx1", "INVx4");
+    auto named = graph->get_output_pin("y").get_driver_pin().get_master_node();
+    named.attr(attrs::user_cell).set({});
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
+    EXPECT_EQ(stats.downsized, enable ? 1u : 0u);
+    EXPECT_EQ(cell_of(*graph, "g1_INVx4"), enable ? "INVx1" : "INVx4");
+  }
+}
+
 TEST(DesignSizer, AreaOnlySweepMeasuresItsInitialViolation) {
   Design d(300);
   const auto g = d.chain("INVx1", "INVx1");
@@ -394,6 +407,29 @@ TEST(DesignSizer, ALateInputTakesTheFasterOfTwoPinsThatReadTheSameWay) {
   EXPECT_NEAR(written.engine().tns(), stats.tns_after_ps, 0.01);
 }
 
+TEST(DesignSizer, ExplicitGateKeepsTheLateInputOnItsOriginalPin) {
+  Design d(200);
+  d.inputs.critical_targets->size_explicit_cells = true;
+  auto top = d.library.create_io("top");
+  top->add_input("a", 1);
+  top->add_input("b", 2);
+  top->add_output("y", 3);
+  auto g = top->create_graph();
+  const auto inv = d.cell(*g, "INVx1", "inv"), nand = d.cell(*g, "NAND2x1", "named");
+  nand.attr(attrs::user_cell).set({});
+  g->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
+  g->get_input_pin("b").connect_sink(nand.create_sink_pin("A"));
+  inv.create_driver_pin("Y").connect_sink(nand.create_sink_pin("B"));
+  nand.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
+
+  const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+  EXPECT_EQ(stats.swapped, 0u);
+  EXPECT_EQ(stats.flipped, 0u);
+  EXPECT_EQ(cell_of(*g, "named"), "NAND2x2");
+  EXPECT_EQ(nand.get_sink_pin("B").get_driver_pin().get_master_node(), inv);
+  EXPECT_EQ(nand.get_sink_pin("A").get_driver_pin(), g->get_input_pin("b"));
+}
+
 TEST(DesignSizer, ReplayCanStartWithAPinTrade) {
   // Neither cell has another size and there is no wire model: the replayed trade is the timer's first edit, and reads
   // a wire table that is still empty. Late on B: 20 + 4 * 1 + 30 + 400; after the trade b on B is the worst, 30 + 400.
@@ -519,6 +555,78 @@ TEST(DesignSizer, ACriticalInputMovesAboveItsTreeBuffer) {
   EXPECT_FALSE(has(*g, "t0_"));
   EXPECT_LT(stats.wns_after_ps, 300);
   EXPECT_GT(stats.wns_after_ps, stats.wns_before_ps + 20);
+}
+
+TEST(DesignSizer, ExplicitGatesKeepTheirNamesPinsAndFootprint) {
+  auto other = tmap::test::timed_cell("Other", 1, 1, {"A"}, {1}, 0.1, "!A");
+  other.insert(other.find('{') + 1, " cell_footprint : other;");
+  for (bool enable : {false, true}) {
+    Design d(180, true, other);
+    d.inputs.critical_targets->size_explicit_cells = enable;
+    const auto graph = buffered(d);
+    for (auto node : graph->body().nodes()) {
+      node.attr(attrs::user_cell).set({});
+    }
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+    EXPECT_EQ(stats.upsized, enable ? 1u : 0u);
+    EXPECT_EQ(stats.removed, 0u);
+    EXPECT_EQ(cell_of(*graph, "g1_INVx1"), enable ? "INVx4" : "INVx1");
+    EXPECT_EQ(driver_of(*graph, "g1_INVx1", "A"), "t0_BUFx1");
+    EXPECT_EQ(cell_of(*graph, "t0_BUFx1"), "BUFx1");
+    for (auto node : graph->body().nodes()) {
+      EXPECT_TRUE(node.attr(attrs::user_cell).has());
+    }
+  }
+}
+
+TEST(DesignSizer, ReplayDistinguishesExplicitAndMappedCellsWithIdenticalNames) {
+  auto other = tmap::test::timed_cell("Other", 1, 1, {"A"}, {1}, 0.1, "!A");
+  other.insert(other.find('{') + 1, " cell_footprint : other;");
+  const tmap::Design_size_options options{.history = testing::TempDir() + "/sizing/explicit"};
+  for (bool named : {true, false}) {
+    Design d(180, true, other);
+    d.inputs.critical_targets->size_explicit_cells = true;
+    const auto graph = d.chain("INVx1", "INVx1");
+    if (named) {
+      graph->get_output_pin("y").get_driver_pin().get_master_node().attr(attrs::user_cell).set({});
+    }
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, options);
+    EXPECT_EQ(stats.reused, 0u);
+    EXPECT_EQ(cell_of(*graph, "g1_"), named ? "INVx4" : "Other");
+  }
+}
+
+TEST(DesignSizer, MappedReaderCannotBypassExplicitBuffer) {
+  for (bool enable : {false, true}) {
+    Design d(300);
+    d.inputs.critical_targets->size_explicit_cells = enable;
+    const auto graph = buffered(d);
+    for (auto node : graph->body().nodes()) {
+      if (node.get_name() == "t0_BUFx1") {
+        node.attr(attrs::user_cell).set({});
+      }
+    }
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+    EXPECT_EQ(stats.upsized, 1u);
+    EXPECT_EQ(stats.hoisted, 0u);
+    EXPECT_EQ(driver_of(*graph, "g1_", "A"), "t0_BUFx1");
+  }
+}
+
+TEST(DesignSizer, MappedReaderCannotBypassImmovableBuffer) {
+  for (auto status : {Ann_place::Status::FIXED, Ann_place::Status::LOCKED}) {
+    Design d(300);
+    d.inputs.critical_targets->size_explicit_cells = true;
+    const auto graph = buffered(d);
+    Ann_place pose;
+    pose.status = status;
+    for (const auto& edge : graph->get_input_pin("a").out_edges()) {
+      edge.sink.get_master_node().attr(attrs::place).set(pose);
+    }
+    const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.max_fanout = 16});
+    EXPECT_EQ(stats.hoisted, 0u);
+    EXPECT_EQ(driver_of(*graph, "g1_", "A"), "t0_BUFx1");
+  }
 }
 
 TEST(DesignSizer, TimingAliasIsNotADirectBufferEdge) {

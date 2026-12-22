@@ -42,6 +42,7 @@ cc_library(
 cc_test(
     name = "handoff_pins_test",
     srcs = ["handoff_pins_test.cpp"],
+    data = ["//tech/lhdfake2n:base"],
     copts = COPTS,
     deps = [":handoff_pins", "//core", "@googletest//:gtest_main"],
 )

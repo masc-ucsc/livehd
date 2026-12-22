@@ -27,6 +27,7 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
   key = combine64(key, fnv1a64(in.sdc_text));
   key = combine64(key, fnv1a64(in.hold_liberty_text));
   key = combine64(key, in.physical_clock_tree);
+  key = combine64(key, t.size_explicit_cells);
   key = combine64(key, options.work.per_pin);
   key = combine64(key, options.work.minimum);
   key = combine64(key, bool(in.virtual_data_limits));
@@ -67,7 +68,8 @@ Size_plan::Size_plan(const Bound_graph& bound, const Groups& groups, const Wire_
   for (uint32_t c = 0; c < netlist.cells(); ++c) {
     const auto& node = bound.cell_node[c];
     const auto name = node.is_invalid() ? fnv1a64(bound.name(c)) : combine64(fnv1a64(node.get_graph()->get_name()), fnv1a64(node.get_name()));
-    identity[c] = combine64(name, fnv1a64(types.type(netlist.type_of(c)).name));
+    // Identical names and masters can have different pin-swap, bypass and footprint permissions.
+    identity[c] = combine64(combine64(name, fnv1a64(types.type(netlist.type_of(c)).name)), bound.target_editable(c));
   }
   for (uint32_t g = 0; g < groups.size(); ++g) {
     auto& members = definitions[bound.cell_node[groups[g].front()].get_definition_index().gid];

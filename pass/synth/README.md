@@ -480,6 +480,15 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   rechecks physical loads across instances and retries structural repairs
   while the total excess decreases. Unresolved violations still fail the run.
 
+- **Explicit Liberty gates.** `synth.size_explicit_cells=true` (default) lets
+  whole-design and physical sizing adjust the drive strength of a combinational
+  gate instantiated in the source as load and wire RC estimates improve.
+  Variants must match the function, pin names and Liberty `cell_footprint`.
+  The instance keeps its name and pin assignments. Explicit buffers and
+  inverters remain in the netlist. Use `--set synth.size_explicit_cells=false`
+  to keep the original masters while still sizing mapper-created gates.
+  This permission does not start a sizing pass or override fixed placement.
+
 - **Color policy.** A Pyrope block can pin a tighter limit with
   `::[synth.color="lane",synth.fanout.max=8]`. The entire driving color
   inherits it, even across separate snippets. Conflicting pins in a

@@ -45,6 +45,7 @@ struct Gate {
     std::vector<liberty::timing::Table> delay, slew;  // every table of the arcs from this pin (rise, fall, each `when`)
   };
   std::array<Arc, kMaxGatePins> arcs;
+  std::string footprint;  // Liberty cell_footprint for sizing an explicit instance
 };
 
 // A cell realizing a cut function: cut leaf i is read by pin leaf_pin[i], complemented when bit i of neg is set.

@@ -52,7 +52,7 @@ struct Bound_graph {
   [[nodiscard]] bool mapping_complete() const { return unsupported.empty() && !memory_nodes && !undriven_sinks; }
 
   std::vector<uint8_t> frozen_editable;
-  [[nodiscard]] bool target_editable(uint32_t cell) const;
+  [[nodiscard]] bool target_editable(uint32_t cell, bool size_explicit_cells = false) const;
 
   [[nodiscard]] bool hierarchical() const { return !cell_name.empty(); }
   // The name of a cell: its hierarchical name after bind_hier, the graph node name after bind_graph.

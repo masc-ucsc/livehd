@@ -1352,6 +1352,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   // A plain buffer at the root of a gated subtree may have been sized for a data load.
   // Before planning the tree, give a source with at least 64 sinks the strongest buffer with the same pins.
   if (options.clock_source_upsize && !drivers.empty() && drivers.front().paired_input_delay_ps < 0) {
+    std::map<std::string_view, std::string_view> footprints;
     for (size_t ni = 0; ni < fp.nets.size(); ++ni) {
       const auto& net = fp.nets[ni];
       if (ni >= roles.clock_nets.size() || !roles.clock_nets[ni] || net.connections.size() < 65) {
@@ -1367,14 +1368,26 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
         if (cur == drivers.end() || conn.pin.str() != cur->output) {
           continue;
         }
+        const auto node = nodes.find(name);
+        if (node == nodes.end() || !detail::can_size(node->second, options)) {
+          break;
+        }
+        const bool explicit_cell = node->second.attr(attrs::user_cell).has();
+        if (explicit_cell && footprints.empty()) {
+          for (const auto& cell : tech.cells.combinational) {
+            if (cell.inputs.size() == 1) {
+              footprints.emplace(cell.name, cell.footprint);
+            }
+          }
+        }
         const pcrs::Clock_driver* best = &*cur;
         for (const auto& dr : drivers) {
-          if (dr.input == best->input && dr.output == best->output && dr.resistance_ohm > 0 && dr.resistance_ohm < best->resistance_ohm) {
+          if (dr.input == best->input && dr.output == best->output && dr.resistance_ohm > 0 && dr.resistance_ohm < best->resistance_ohm
+              && (!explicit_cell || footprints.at(dr.master) == footprints.at(cur->master))) {
             best = &dr;
           }
         }
-        const auto node = nodes.find(name);
-        if (best->master == cur->master || node == nodes.end()) {
+        if (best->master == cur->master) {
           break;
         }
         auto n = node->second;
@@ -1943,6 +1956,15 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   // A path exception through a gate output can reach more flops after a merge
   // even if the SDC still resolves to the same net or pin name.
   std::set<std::string> constrained_cells, constrained_nets;
+  // A named clock gate must survive merge and clone searches, even without SDC references.
+  for (const auto& distribution : plans) {
+    if (distribution.source_connection) {
+      const auto source = nodes.find(distribution.source_connection->instance.str());
+      if (source != nodes.end() && source->second.attr(attrs::user_cell).has()) {
+        constrained_cells.insert(source->first);
+      }
+    }
+  }
   const auto protect = [&](const auto& objects) {
     using Kind = timing::fast::Sdc_object::Kind;
     for (const auto& obj : objects) {

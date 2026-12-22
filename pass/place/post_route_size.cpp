@@ -270,7 +270,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     std::vector<Pick> setup, recovery;
     for (const auto& [name, n] : nodes) {
       const auto* c = detail::combinational(n, cells);
-      if (c == nullptr || detail::fixed(n) || guarded.contains(name) || tried.contains(name) || !comp_of.contains(name)) {
+      if (c == nullptr || !detail::can_size(n, options) || guarded.contains(name) || tried.contains(name) || !comp_of.contains(name)) {
         continue;
       }
       const auto* p = score.find_label(detail::physical_label(detail::output(n, *c)));

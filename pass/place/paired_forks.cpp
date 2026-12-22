@@ -360,7 +360,7 @@ unsigned pack_virtual_forks(Repair_result& result, const Options& options, const
     }
     std::map<uint64_t, std::vector<Branch>> forks;
     for (auto node : trial.graph->body().nodes()) {
-      if (gu::type_op_of(node) != Ntype_op::Sub || fixed(node)) {
+      if (gu::type_op_of(node) != Ntype_op::Sub || keep_structure(node)) {
         continue;
       }
       const auto name = std::string(node.get_name());

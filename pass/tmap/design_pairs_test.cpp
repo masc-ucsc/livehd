@@ -124,6 +124,19 @@ TEST(DesignPairs, SharedPinMustMatchBothLanesAfterPermutation) {
   }
 }
 
+TEST(DesignPairs, ExplicitBufferCannotBePackedIntoAFork) {
+  auto text = test::rich_library();
+  text.insert(text.rfind('}'), two_outputs("fork", {"I"}, "I", "I"));
+  Example e(text);
+  e.gate("BUF", "x", {"a"});
+  e.gate("BUF", "y", {"a"});
+  auto named = e.graph->get_output_pin("x").get_driver_pin().get_master_node();
+  named.attr(attrs::user_cell).set({});
+  const auto stats = pack_design_pairs(e.library, "top", e.inputs, e.cells, {.timing = false});
+  EXPECT_EQ(stats.buffers, 0u);
+  e.check("fork", false);
+}
+
 TEST(DesignPairs, SameAndOppositePhaseUseOneParentLoad) {
   for (unsigned trial = 0; trial < 6; ++trial) {
     auto text = test::rich_library();

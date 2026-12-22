@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,7 @@ tm::Library timing(const std::string& profile) {
 }
 
 TEST(LhdFake2n, MatchingFootprintsAndPins) {
-  for (const std::string profile : {"base", "single", "mixed", "renamed", "tall", "tracks"}) {
+  for (const std::string profile : {"base", "single", "sized", "mixed", "renamed", "tall", "tracks"}) {
     SCOPED_TRACE(profile);
     const auto dir = root + profile + "/";
     const auto tech = ph::read_lef({dir + "tech.lef", dir + "cells.lef"});
@@ -41,6 +42,35 @@ TEST(LhdFake2n, MatchingFootprintsAndPins) {
         EXPECT_EQ(p.direction, signal.direction == "input" ? "INPUT" : "OUTPUT");
         EXPECT_EQ(p.use == "CLOCK", signal.clock);
       }
+    }
+  }
+}
+
+TEST(LhdFake2n, FixedLanePortsMeetTheSharedMetalRules) {
+  for (const std::string profile : {"base", "single", "mixed", "renamed", "tall", "tracks"}) {
+    SCOPED_TRACE(profile);
+    const auto dir = root + profile + "/";
+    const auto tech = ph::read_lef({dir + "tech.lef"});
+    const auto fp = ph::read_def(dir + "lane.def");
+    const ph::Signal_metal_rules rules(tech, fp);
+    for (const auto& layer : {"M4", "M5"}) {
+      ASSERT_TRUE(rules.clearance(layer)) << rules.property_error(layer);
+      EXPECT_EQ(rules.minimum_area_length(layer, 24, 24, 2), 100);
+    }
+    ASSERT_EQ(fp.terminals.size(), 3u);
+    std::vector<ph::Shape> placed;
+    for (const auto& pin : fp.terminals) {
+      SCOPED_TRACE(pin.name);
+      ASSERT_EQ(pin.shapes.size(), 1u);
+      auto shape = pin.shapes.front();
+      shape.rect = ph::orient_rect(shape.rect, 0, 0, pin.orientation).translated(pin.x, pin.y);
+      const auto check = rules.rectangle(shape);
+      EXPECT_TRUE(check.legal) << check.reason;
+      EXPECT_TRUE(shape.rect.xl == fp.die.xl || shape.rect.xh == fp.die.xh);
+      for (const auto& other : placed) {
+        EXPECT_TRUE(rules.spacing(shape, other).legal);
+      }
+      placed.push_back(shape);
     }
   }
 }
@@ -110,6 +140,76 @@ TEST(LhdFake2n, LoadChangesFastestEligibleBuffer) {
     EXPECT_NEAR(fa.at("S").arcs.at(0).delay[0]->lookup(query) - fa.at("CO").arcs.at(0).delay[0]->lookup(query), 12., 1e-6);
     EXPECT_NEAR(nand.at(1).delay[0]->lookup(query) - nand.at(0).delay[0]->lookup(query), 18., 1e-6);
   }
+}
+
+// Every function has the full ladder or the short one, wider and stronger at each step. The tables stay monotonic, and
+// some strengths do not pay off.
+TEST(LhdFake2n, SizedLadders) {
+  const auto path = root + "sized/cells.lib";
+  const auto library = timing("sized");
+  std::map<std::string, std::map<int, const tm::Cell*>> functions;
+  for (const auto& [name, cell] : library.cells) {
+    if (const auto x = name.rfind("_X"); x != std::string::npos) {
+      functions[name.substr(0, x)].emplace(std::stoi(name.substr(x + 2)), &cell);
+    }
+  }
+  EXPECT_EQ(functions.size(), 88u);
+  size_t slower = 0, steps = 0;
+  for (const auto& [name, ladder] : functions) {
+    SCOPED_TRACE(name);
+    std::vector<int> strengths;
+    double area = 0, limit = 0, last = 0;
+    for (const auto& [strength, cell] : ladder) {
+      strengths.push_back(strength);
+      EXPECT_GT(cell->area, area);
+      area = cell->area;
+      for (const auto& [pin, signal] : cell->pins) {
+        if (signal.direction != "output" || signal.arcs.empty()) {
+          continue;
+        }
+        const auto& table = signal.arcs.front().delay[0].value();
+        const auto at = [&](double slew, double load) { return table.lookup({.input_slew_ps = slew, .output_load_ff = load}); };
+        for (const double load : {1., 4., 16.}) {
+          EXPECT_LT(at(5, load), at(5, 1.5 * load));
+          EXPECT_LT(at(5, load), at(40, load));
+        }
+        EXPECT_GT(*signal.max_capacitance_ff, limit * 1.05);
+        if (last > 0) {
+          ++steps;
+          slower += at(12, 3. * strength) > last * 1.1;
+        }
+        limit = *signal.max_capacitance_ff;
+        last = at(12, 3. * strength);
+        break;
+      }
+    }
+    const bool full = strengths == std::vector<int>{1, 2, 3, 4, 6, 8, 10, 12};
+    EXPECT_TRUE(full || strengths == (std::vector<int>{1, 2, 4, 6, 8}));
+  }
+  EXPECT_GT(slower, steps / 20);
+  EXPECT_LT(slower, steps / 3);
+
+  // Four kinds of clock gate. The mapper drives the ones with an AND of the clock and the held enable.
+  std::map<std::string, int> styles;
+  for (const auto& [name, cell] : library.cells) {
+    if (cell.clock_gate) {
+      ++styles[cell.gate_style];
+    }
+  }
+  EXPECT_EQ(styles, (std::map<std::string, int>{
+                        {            "latch_negedge", 5},
+                        {            "latch_posedge", 8},
+                        {"latch_posedge_postcontrol", 5},
+                        { "latch_posedge_precontrol", 5}
+  }));
+  const auto picks = lib::resolve_dff_cells(path);
+  ASSERT_EQ(picks.icg_ladder.size(), 5u);
+  EXPECT_EQ(picks.icg_ladder.front().name, "CG_X1");
+  EXPECT_EQ(lib::scan_icg_cells(path).size(), 13u);
+  EXPECT_FALSE(picks.areset_ladder[0].empty());
+  EXPECT_FALSE(picks.areset_ladder[1].empty());
+  EXPECT_FALSE(picks.latch_ladder[0][0].empty());
+  EXPECT_FALSE(picks.latch_ladder[1][0].empty());
 }
 
 TEST(LhdFake2n, RowPatternAndBlockedAccess) {

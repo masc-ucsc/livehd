@@ -17,7 +17,7 @@ constexpr size_t front_limit = 24;
 constexpr size_t alone_limit = 8;  // single changes of one window offered to the timer
 
 constexpr size_t max_steps = 9;
-constexpr size_t all_strengths = 3;  // steps up to which every combination of strengths is priced
+constexpr size_t all_strengths = 24;  // combinations of strengths up to which a form is priced with each of them
 using Gates = std::array<uint32_t, max_steps>;
 
 struct Solution {
@@ -729,10 +729,12 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
         std::array<std::span<const uint32_t>, max_steps> sizes;
         std::array<size_t, max_steps> at{};
         Gates gates{};
+        size_t combinations = 1;  // no more than just above the limit
         for (size_t i = 0; i < form.size(); ++i) {
           sizes[i] = cells.sizes(form[i].gate);
+          combinations = std::min(all_strengths + 1, combinations * sizes[i].size());
         }
-        if (form.size() > all_strengths) {
+        if (combinations > all_strengths) {
           // From the smallest strengths, the one step up that helps the output most per area, while one helps.
           for (size_t i = 0; i < form.size(); ++i) {
             gates[i] = sizes[i][0];

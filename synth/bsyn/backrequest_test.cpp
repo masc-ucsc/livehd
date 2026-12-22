@@ -78,6 +78,33 @@ TEST(Deep_forms, WideCellAloneAndBehindAGate) {
   EXPECT_TRUE(std::ranges::any_of(behind, [&](const auto& f) { return f.size() == 2 && uses(f, "AOI332") && uses(f, "NAND2"); }));
 }
 
+TEST(Deep_forms, OneStrengthStandsForAll) {
+  const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
+  bool ladder = false;
+  for (uint32_t id = 0; id < lib.size(); ++id) {
+    ladder |= lib.sizes(id).size() > 1;
+  }
+  ASSERT_TRUE(ladder);
+  const auto forms = deep(lib, 3, table_of(3, [](unsigned r) { return r != 7; }));
+  ASSERT_FALSE(forms.empty());
+  for (const auto& form : forms) {
+    for (const auto& step : form) {
+      EXPECT_EQ(lib.sizes(step.gate).front(), step.gate) << lib.gate(step.gate).name;
+    }
+    EXPECT_EQ(std::ranges::count(forms, form), 1);
+  }
+}
+
+TEST(Deep_forms, EqualAreaMatchStillOffersInvertedInputs) {
+  // The match index prefers the faster NAND, while the strength list keeps library order on an area tie.
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("FastNand", 2, 1, {"A", "B"}, {5, 5}, 1, "!(A&B)"));
+  const auto lib = tmap::test::timed_library_of(text);
+  const auto forms = deep(lib, 2, table_of(2, [](unsigned r) { return r != 0; }), 3);
+  ASSERT_FALSE(forms.empty());  // OR(a,b) = NAND(!a,!b)
+  EXPECT_EQ(forms.front().size(), 3u);
+}
+
 TEST(Deep_forms, FormsComputeTheFunctionWithinTheGates) {
   const auto lib = tmap::test::library_of(wide_library());
   std::mt19937 random(7);

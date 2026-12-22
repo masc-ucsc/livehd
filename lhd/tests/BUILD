@@ -3749,6 +3749,18 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_size_explicit_cells_smoke",
+    size = "small",
+    timeout = "short",
+    srcs = ["lhd_size_explicit_cells_smoke.py"],
+    args = select({
+        "//:without_abc": ["bsyn"],
+        "//conditions:default": ["abc"],
+    }),
+    data = ["//tech/lhdfake2n:base", "//lhd"],
+)
+
+sh_test(
     name = "lhd_user_cell_resynth_smoke",
     size = "small",
     timeout = "short",

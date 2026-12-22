@@ -2412,6 +2412,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "native mapper (pass.usyn.tmap=native): after the cover, replace cones of up to five mapped cells by one or two "
      "cells and absorb inverters into their readers or drivers, when area drops without making a cell with little "
      "slack later (pass/tmap/peephole.hpp)"},
+    {"size_explicit_cells", "true", Synth_set_option::Kind::boolean,
+     "allow gate sizing to change the drive strength of explicitly instantiated Liberty gates with the same function, "
+     "pins and footprint. Keep instance names and pin assignments. false preserves their original masters"},
     {"design_size", "auto", Synth_set_option::Kind::file,
      "auto|true|false: whole-design gate sizing after mapping, on the native timer with the SDC (needs synth.sdc): the drive "
      "strength of the cells in the setup window, judged on the real endpoints across region boundaries. auto: after the "

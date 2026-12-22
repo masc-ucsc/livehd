@@ -50,10 +50,12 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
   // from existing metal of its own net; keep checking spacing to every other net.
   ph::Technology pin_tech;
   pin_tech.manufacturing_grid = tech.manufacturing_grid;
+  pin_tech.clearance_measure = tech.clearance_measure;
+  // Crossing tracks may be on a neighbour outside the selected IO layers.
+  pin_tech.layers = tech.layers;
   std::set<std::string> hole_rule_layers;
   for (const auto& name : io_layers) {
-    auto& layer = pin_tech.layers[name];
-    layer = tech.layers.at(name);
+    auto& layer = pin_tech.layers.at(name);
     if (layer.rules.unsupported.erase("MINENCLOSEDAREA")) {
       hole_rule_layers.insert(name);
     }
@@ -61,8 +63,11 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
   const ph::Signal_metal_rules rules(pin_tech, fp);
   struct Layer {
     std::string name;
-    double width, length;
+    double width;
     std::array<double, 2> side{};  // length at the low edge (left, bottom) and the high edge (right, top)
+    double low, high;              // outermost legal grid edges along the wire
+    std::vector<ph::Track> crossings;
+    bool has_crossing_tracks = false;
     int64_t clearance;
     bool horizontal;
   };
@@ -77,7 +82,8 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
     const auto clearance = rules.clearance(l.name);
     l.horizontal = source.direction == "HORIZONTAL";
     if ((!l.horizontal && source.direction != "VERTICAL") || !clearance) {
-      throw std::invalid_argument("unsupported IO handoff layer: " + l.name);
+      const auto& error = rules.property_error(l.name);
+      throw std::invalid_argument("unsupported IO handoff layer: " + l.name + (error.empty() ? "" : " (" + error + ")"));
     }
     l.clearance = *clearance;
     const auto width = std::max(source.width, source.rules.min_width.value_or(0.)) * fp.dbu;
@@ -86,7 +92,6 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
       throw std::invalid_argument("invalid IO width/area rule");
     }
     l.width = std::ceil(width / (2 * grid)) * 2 * grid;
-    l.length = 2 * ph::min_area_half_length(l.width, area, grid);
     // A via reaches the pin from a crossing track on an adjacent layer. Span at least one pitch
     // of the more closely spaced crossing tracks so there is a landing.
     {
@@ -108,33 +113,45 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
           cross = cross == 0 ? pitch : std::min(cross, pitch);
         }
       }
-      l.length = std::max(l.length, std::ceil(cross / (2 * grid)) * 2 * grid);
       // Tracks can start away from the die edge. Extend each edge pin to the nearest crossing
       // track if its default length leaves less than half a wire width beyond the track.
-      l.side.fill(l.length);
-      const double lo = l.horizontal ? fp.die.xl : fp.die.yl, hi = l.horizontal ? fp.die.xh : fp.die.yh, margin = l.width / 2;
-      std::array<double, 2> need{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
-      bool covered[2] = {false, false};
+      l.side.fill(std::max(l.width, cross));
+      const double start = l.horizontal ? fp.die.xl : fp.die.yl, end = l.horizontal ? fp.die.xh : fp.die.yh;
+      l.low = start + rules.boundary_inset(l.name, std::ceil(start / grid) * grid - start, grid);
+      l.high = end - rules.boundary_inset(l.name, end - std::floor(end / grid) * grid, grid);
+      const double margin = l.width / 2;
+      double nearest_low = l.high, nearest_high = l.low;
       for (const auto& track : fp.tracks) {
-        if (track.axis != (l.horizontal ? "X" : "Y") || track.count <= 0 || track.step <= 0
-            || std::find(crossing.begin(), crossing.end(), track.layer) == crossing.end()) {
+        if (track.axis != (l.horizontal ? "X" : "Y") || !std::ranges::contains(crossing, track.layer)) {
           continue;
         }
-        for (int64_t n = 0; n < track.count; ++n) {
-          const double t = double(track.start + n * track.step);
-          if (t < lo + margin || t > hi - margin) {
-            continue;
-          }
-          covered[0] = covered[0] || t + margin <= lo + l.length;
-          covered[1] = covered[1] || t - margin >= hi - l.length;
-          need[0] = std::min(need[0], t + margin - lo);
-          need[1] = std::min(need[1], hi - t + margin);
+        l.has_crossing_tracks = true;
+        if (!track.supported()) {
+          continue;
         }
+        const auto& other = tech.layers.at(track.layer);
+        const double half = std::ceil(std::max(other.width, other.rules.min_width.value_or(0.)) * fp.dbu / (2 * grid)) * grid;
+        const double inset = rules.boundary_strip(track.layer) + half;
+        const auto lo = std::max(l.low + margin, start + inset), hi = std::min(l.high - margin, end - inset);
+        if (lo > hi) {
+          continue;
+        }
+        const auto [first, last] = track.index_range(lo, hi);
+        if (first > last) {
+          continue;
+        }
+        auto& clipped = l.crossings.emplace_back(track);
+        clipped.start += first * track.step;
+        clipped.count = last - first + 1;
+        nearest_low = std::min(nearest_low, double(clipped.start));
+        nearest_high = std::max(nearest_high, double(track.start + last * track.step));
       }
-      for (size_t k = 0; k < 2; ++k) {
-        if (!covered[k] && std::isfinite(need[k])) {
-          l.side[k] = std::max(l.length, std::ceil(need[k] / (2 * grid)) * 2 * grid);
-        }
+      if (!l.crossings.empty()) {
+        l.side[0] = std::max(l.side[0], nearest_low + margin - l.low);
+        l.side[1] = std::max(l.side[1], l.high - nearest_high + margin);
+      }
+      for (auto& length : l.side) {
+        length = rules.minimum_area_length(l.name, l.width, length, 2 * grid);
       }
     }
     auto& tracks = sites[l.horizontal ? 0 : 1];
@@ -222,6 +239,10 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
         continue;
       }
       const auto& l = layers[layer];
+      if (l.has_crossing_tracks && l.crossings.empty()) {
+        reason = "no unblocked crossing track";
+        continue;
+      }
       const double length = l.side[edge == 1 || edge == 3 ? 1 : 0];
       const double width = horizontal ? length : l.width, height = horizontal ? l.width : length;
       if (width > fp.die.xh - fp.die.xl || height > fp.die.yh - fp.die.yl) {
@@ -231,10 +252,10 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
         reason = "IO rectangle does not fit die";
         continue;
       }
-      const double xl = std::ceil((fp.die.xl + width / 2) / grid) * grid;
-      const double xh = std::floor((fp.die.xh - width / 2) / grid) * grid;
-      const double yl = std::ceil((fp.die.yl + height / 2) / grid) * grid;
-      const double yh = std::floor((fp.die.yh - height / 2) / grid) * grid;
+      const double xl = horizontal ? l.low + width / 2 : std::ceil((fp.die.xl + width / 2) / grid) * grid;
+      const double xh = horizontal ? l.high - width / 2 : std::floor((fp.die.xh - width / 2) / grid) * grid;
+      const double yl = horizontal ? std::ceil((fp.die.yl + height / 2) / grid) * grid : l.low + height / 2;
+      const double yh = horizontal ? std::floor((fp.die.yh - height / 2) / grid) * grid : l.high - height / 2;
       if (xl > xh || yl > yh) {
         if (layers.size() == 2) {
           throw std::invalid_argument("IO rectangle has no manufacturing-grid origin inside die");
@@ -243,8 +264,18 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
         continue;
       }
       // the first pass keeps the pin's own distance to its edge; a spilled pin sits on the edge it moves to
-      const double x = horizontal ? (ordered ? std::clamp(std::round(t.x / grid) * grid, xl, xh) : edge == 0 ? xl : xh) : coord;
-      const double y = horizontal ? coord : (ordered ? std::clamp(std::round(t.y / grid) * grid, yl, yh) : edge == 2 ? yl : yh);
+      const double low = horizontal ? xl : yl, high = horizontal ? xh : yh;
+      const double outer = edge == 0 || edge == 2 ? low : high;
+      double center = ordered ? std::clamp(std::round((horizontal ? t.x : t.y) / grid) * grid, low, high) : outer;
+      // A requested inset can move the pin off the crossing used to size it.
+      const double reach = (length - l.width) / 2;
+      if (center != outer && !l.crossings.empty() && std::ranges::none_of(l.crossings, [&](const auto& track) {
+            const auto [first, last] = track.index_range(center - reach, center + reach);
+            return first <= last;
+          })) {
+        center = outer;
+      }
+      const double x = horizontal ? center : coord, y = horizontal ? coord : center;
       const ph::Shape shape{
           l.name, {x - width / 2, y - height / 2, x + width / 2, y + height / 2}
       };

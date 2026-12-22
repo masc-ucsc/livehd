@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -176,6 +177,10 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     return options.reset_max && net < roles.size() && (roles[net] & attrs::signal_reset) && !(roles[net] & attrs::signal_clock) ? options.reset_max
                                                                                                                                 : net_limits.at(net);
   };
+  // Explicit gates participate in drive selection only. They are never tree
+  // stages to bypass, pin-swap candidates or input-complemented twins.
+  std::vector<bool> explicit_cell(netlist.cells());
+  const auto sizable_target = [&](uint32_t c) { return bound.target_editable(c, inputs.critical_targets->size_explicit_cells); };
   // The occurrences of one definition cell are one decision.
   std::vector<std::vector<uint32_t>> groups;
   std::vector<uint32_t> original;
@@ -187,9 +192,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   {
     for (uint32_t c = 0; c < netlist.cells(); ++c) {
       const auto &node = bound.cell_node[c];
+      explicit_cell[c] = node.is_valid() && node.attr(attrs::user_cell).has();
       const auto type = netlist.type_of(c);
-      if (node.is_invalid() || gate_of[type] == kNone ||
-          !bound.target_editable(c)) {
+      if (node.is_invalid() || gate_of[type] == kNone || !sizable_target(c)) {
         continue;
       }
       const auto key = node.get_definition_index();
@@ -198,7 +203,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         const auto &gate = cells.gate(gate_of[type]);
         const auto &ports = cells.cells().type(gate_of[type]);
         std::vector<Alike> alike;
-        for (unsigned i = 0; i < gate.pins; ++i) {
+        for (unsigned i = 0; !explicit_cell[c] && i < gate.pins; ++i) {
           for (unsigned j = i + 1; j < gate.pins; ++j) {
             const auto a = netlist.pin(c, ports.inputs[i]),
                        b = netlist.pin(c, ports.inputs[j]);
@@ -212,10 +217,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           }
         }
         const auto declared = node.get_subnode_io();
-        if (declared &&
-            (ladder_of[type] != kNone || !alike.empty() ||
-             options.max_fanout >= 2) &&
-            same_ports(*declared, ports)) {
+        if (declared && (ladder_of[type] != kNone || !alike.empty() || (options.max_fanout >= 2 && !explicit_cell[c])) && same_ports(*declared, ports)) {
           found->second = static_cast<uint32_t>(groups.size());
           groups.emplace_back();
           original.push_back(type);
@@ -229,6 +231,14 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       groups[found->second].push_back(c);
     }
   }
+  // The mapper may choose freely among equal functions. A named instance
+  // also keeps its Liberty footprint, even if another family has the same pins.
+  const auto compatible = [&](uint32_t group, uint32_t type) {
+    return !explicit_cell[groups[group].front()] || cells.gate(gate_of[original[group]]).footprint == cells.gate(gate_of[type]).footprint;
+  };
+  const auto sizes = [&](uint32_t group, uint32_t type) {
+    return ladders[ladder_of[type]] | std::views::filter([&, group](const Size& size) { return compatible(group, size.type); });
+  };
   const auto area = [&] {
     double sum = 0;
     for (uint32_t c = 0; c < netlist.cells(); ++c) {
@@ -524,7 +534,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   const auto tree_kind =
       [&](uint32_t cell) -> int { // 1: buffer, -1: inverter, 0: neither
     const auto gate = gate_of[netlist.type_of(cell)];
-    if (gate == kNone || bound.cell_node[cell].is_invalid()) {
+    // A reader can bypass an upstream stage even when that stage has no sizing group.
+    if (gate == kNone || !bound.target_editable(cell)) {
       return 0;
     }
     return cells.cells().is_identity(gate)   ? 1
@@ -581,7 +592,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   };
   const auto above = [&](uint32_t c, uint32_t pin, unsigned i, bool primary = false) -> Above {
     const auto net = netlist.net_of(pin);
-    if (options.max_fanout < 2 || net == kNone) {
+    if (options.max_fanout < 2 || net == kNone || explicit_cell[c]) {
       return {};
     }
     const auto driver = netlist.driver_of(net);
@@ -845,8 +856,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       if (type == from) {
         continue;
       }
-      if (type == kNone || ladder_of[from] == kNone ||
-          ladder_of[from] != ladder_of[type]) {
+      if (type == kNone || ladder_of[from] == kNone || ladder_of[from] != ladder_of[type] || !compatible(group, type)) {
         return std::nullopt;
       }
       try {
@@ -1202,7 +1212,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       uint32_t best = allowed(old) ? old : kNone;
       if (best == kNone && ladder_of[old] != kNone) {
         const auto saved = types.type(original[branch]).area * groups[branch].size();
-        for (const auto& size : ladders[ladder_of[old]]) {
+        for (const auto& size : sizes(parent, old)) {
           if (size.type == old || (size.area - types.type(old).area) * groups[parent].size() > saved + kTie) {
             continue;
           }
@@ -1246,7 +1256,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         if (dissolved[group] || ladder_of[old] == kNone || !electrical(engine, group)) {
           continue;
         }
-        for (const auto& size : ladders[ladder_of[old]]) {
+        for (const auto& size : sizes(group, old)) {
           if (size.type == old) {
             continue;
           }
@@ -1319,7 +1329,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       std::vector<std::pair<float, uint32_t>> ranked;
       for (auto it = order.rbegin(); it != order.rend(); ++it) {
         const auto c = netlist.cell_of(*it);
-        if (netlist.is_driver(*it) && engine.timed_combinational()[c] && bound.cell_node[c].is_valid() && bound.target_editable(c) && !engine.clock_network(*it)
+        if (netlist.is_driver(*it) && engine.timed_combinational()[c] && bound.cell_node[c].is_valid() && sizable_target(c) && !engine.clock_network(*it)
             && engine.slack(*it) < limit) {
           ranked.emplace_back(std::floor(engine.slack(*it) - wns), c);
         }
@@ -1606,7 +1616,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       // the fastest first.
       const auto now = arrival_as(engine, cell, current);
       std::vector<std::pair<float, uint32_t>> faster;
-      for (const auto &size : ladders[ladder_of[current]]) {
+      for (const auto& size : sizes(group, current)) {
         if (folded_input[group] && cells.gate(size.gate).cap[0] > cells.gate(gate_of[current]).cap[0] + kTie) {
           continue;
         }
@@ -1837,7 +1847,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         const auto group = order[at];
         const auto current = netlist.type_of(groups[group].front());
         Shrink cell{group, 0, {}};
-        for (const auto &size : ladders[ladder_of[current]]) {
+        for (const auto& size : sizes(group, current)) {
           if (size.type == current ||
               size.area >= types.type(current).area ||
               cell.sizes.size() == kTries) {
@@ -1967,7 +1977,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       const auto count = engine.virtual_buffer_count();
       const auto wns = engine.wns();
       const auto tns = engine.tns();
-      for (const auto& size : ladders[ladder_of[old]]) {
+      for (const auto& size : sizes(group, old)) {
         const auto& gate = cells.gate(size.gate);
         if (size.type == old || (gate.max_fanout && loads > *gate.max_fanout)) {
           continue;
@@ -2137,7 +2147,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     // the cell.
     if (auto name = node.attr(hhds::attrs::name); name.has()) {
       const std::string_view text = name.get();
-      if (text.starts_with("g") && text.ends_with("_" + old)) {
+      if (!explicit_cell[groups[group].front()] && text.starts_with("g") && text.ends_with("_" + old)) {
         name.set(std::format("{}{}", text.substr(0, text.size() - old.size()),
                              decl.name));
       }

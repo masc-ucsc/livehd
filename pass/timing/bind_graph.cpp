@@ -791,12 +791,12 @@ Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash
   return out;
 }
 
-bool Bound_graph::target_editable(uint32_t cell) const {
+bool Bound_graph::target_editable(uint32_t cell, bool size_explicit_cells) const {
   if (!frozen_editable.empty()) {
     return frozen_editable[cell] != 0;
   }
   const auto node = cell_node[cell];
-  if (node.is_invalid() || node.attr(livehd::attrs::user_cell).has()) {
+  if (node.is_invalid() || (!size_explicit_cells && node.attr(livehd::attrs::user_cell).has())) {
     return false;
   }
   const auto placed = node.attr(livehd::attrs::place);

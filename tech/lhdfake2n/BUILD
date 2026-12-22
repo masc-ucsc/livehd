@@ -25,6 +25,33 @@ py_binary(
     ]
 ]
 
+py_binary(
+    name = "generate_sized",
+    srcs = [
+        "generate.py",
+        "sized.py",
+    ],
+    legacy_create_init = 0,
+    main = "sized.py",
+)
+
+# A library as large as a real one, for the speed and quality of synthesis. No lane example.
+genrule(
+    name = "sized",
+    outs = ["sized/" + f for f in ["tech.lef", "cells.lef", "cells.lib", "cells.v"]],
+    cmd = "$(execpath :generate_sized) $(RULEDIR)/sized",
+    tools = [":generate_sized"],
+    visibility = ["//visibility:public"],
+)
+
+py_test(
+    name = "sized_smoke",
+    size = "small",
+    srcs = ["sized_smoke.py"],
+    data = [":sized", "//lhd"],
+    legacy_create_init = 0,
+)
+
 py_test(
     name = "logic_smoke",
     size = "small",
@@ -41,7 +68,7 @@ cc_test(
     name = "views_smoke",
     size = "small",
     srcs = ["views_smoke.cpp"],
-    data = [":base", ":mixed", ":renamed", ":single", ":tall", ":tracks"],
+    data = [":base", ":mixed", ":renamed", ":single", ":sized", ":tall", ":tracks"],
     deps = [
         "//inou/lefdef:inou_lefdef",
         "//pass/liberty:liberty_dff",

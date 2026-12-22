@@ -211,7 +211,7 @@ Pair_stats pack_design_pairs(hhds::GraphLibrary& library, std::string_view top, 
         continue;
       }
       const auto at = types.find(io->get_name());
-      if (at == types.end()) {
+      if (at == types.end() || node.attr(attrs::user_cell).has()) {
         continue;
       }
       const auto& type = cells.cells().type(at->second);

@@ -706,6 +706,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text("wl-resynth-v1", h);
   }
   h = hash_text(std::format("timing-slack-weights:{}:{}", o.timing_margin, o.timing_exponent), h);
+  if (!o.size_explicit_cells) {
+    h = hash_text("preserve-explicit-masters", h);
+  }
   if (o.shared_timing_targets) {  // absent when off, so existing identities stay valid
     h = hash_text(std::format("shared-timing-targets:{}:{}", o.timing_window_percent, o.timing_max_cell_percent), h);
   }
