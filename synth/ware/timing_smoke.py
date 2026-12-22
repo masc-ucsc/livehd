@@ -80,7 +80,8 @@ assert "backward cover ware2 " in narrow and "backward cover ware3 " not in narr
 # comparison must include the same data buffers as the standalone run.
 decision, = (s for s in auto["recipe"] if s.startswith("synth.ware.auto "))
 assert "kept=generated" in decision, decision
-native, _ = registered("native", "synth.ware.direct=false")
+# The tree estimate describes the netlist before the cell rounds.
+native, _ = registered("native", "synth.ware.direct=false", "synth.backsynth.cell_work=0")
 built, = (s for s in native["recipe"] if s.startswith("synth.fanout.realized "))
 count, estimate = map(int, re.search(r"buffers=(\d+).*estimated: buffers=(\d+)", built).groups())
 score = native["qor"]["bsyn"]["selected"]

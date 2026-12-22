@@ -76,6 +76,16 @@ def catalog(profile):
                 )
     yield Cell("AOI21", "ABC", {"Y": "!((A&B)|C)"}, 4)
     yield Cell("OAI22", "ABCD", {"Y": "!((A|B)&(C|D))"}, 6)
+    # Compound gates of eight and nine inputs, wider than a six-input truth table.
+    for groups in ("2222", "332", "333"):
+        letters = iter("ABCDEFGHI")
+        terms = [[next(letters) for _ in range(int(n))] for n in groups]
+        pins = "".join(sum(terms, []))
+        n = len(pins)
+        for first, then, name in [("&", "|", "AO"), ("|", "&", "OA")]:
+            expr = then.join(f"({first.join(term)})" for term in terms)
+            yield Cell(f"{name}I{groups}", pins, {"Y": f"!({expr})"}, n + 1, n + 1)
+            yield Cell(f"{name}{groups}", pins, {"Y": expr}, n + 2, n + 3)
     yield Cell("MUX2", "ABS", {"Y": "(!S&A)|(S&B)"}, 5)
     yield Cell("MUX4", "ABCDST", {"Y": "(!T&!S&A)|(!T&S&B)|(T&!S&C)|(T&S&D)"}, 9)
     yield Cell("HA", "AB", {"S": "A^B", "CO": "A&B"}, 6)

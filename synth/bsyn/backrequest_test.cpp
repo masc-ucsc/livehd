@@ -1,6 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "backrequest.hpp"
 
+#include <random>
+
+#include "backforms.hpp"
 #include "gtest/gtest.h"
 #include "pass/tmap/test_library.hpp"
 #include "truth.hpp"
@@ -24,6 +27,95 @@ TEST(Backrequest, LatePinAndDeadlines) {
   auto bad = p;
   bad.steps[0].inputs[0] = 0;
   EXPECT_FALSE(verify(r, lib, bad));
+}
+
+// The rows of a function of the nine leaves given as bits.
+template <typename F>
+std::vector<uint64_t> table_of(unsigned leaves, const F& f) {
+  std::vector<uint64_t> words(std::max(1u, (1u << leaves) / 64));
+  for (unsigned row = 0; row < 64 * words.size(); ++row) {
+    words[row / 64] |= uint64_t(f(row & ((1u << leaves) - 1))) << (row % 64);
+  }
+  return words;
+}
+std::vector<std::vector<Step>> deep(const tmap::Match_library& lib, unsigned leaves, const std::vector<uint64_t>& words, unsigned gates = 9) {
+  const Cell_choices choices(lib);
+  Deep_forms search(choices, lib, gates);
+  std::vector<unsigned> order(leaves);
+  std::iota(order.begin(), order.end(), 0u);
+  const auto forms = search.forms(words[0], std::span(words).subspan(1), order);
+  Request r{
+      .variables = leaves, .available = std::vector<Value>(leaves), .truth = words[0], .late = 0, .high = {words.begin() + 1, words.end()}
+  };
+  for (unsigned i = 0; i < leaves && i < tmap::kMaxLeaves; ++i) {
+    r.available[i].truth = tmap::kVar[i];
+  }
+  for (const auto& form : forms) {
+    EXPECT_LE(form.size(), gates);
+    EXPECT_TRUE(verify(r, lib, {.steps = form, .output = leaves + static_cast<unsigned>(form.size()) - 1}));
+  }
+  return forms;
+}
+std::string wide_library() {
+  return "library(wide) {\n" + tmap::test::cell("INV", 1, {"A"}, "!A") + tmap::test::cell("NAND2", 2, {"A", "B"}, "!(A&B)")
+         + tmap::test::cell("NOR2", 2, {"A", "B"}, "!(A|B)") + tmap::test::cell("XOR2", 4, {"A", "B"}, "A^B")
+         + tmap::test::cell("MUX2", 5, {"A", "B", "S"}, "(S&B)|(!S&A)")
+         + tmap::test::cell("AOI332", 5, {"A", "B", "C", "D", "E", "F", "G", "H"}, "!((A&B&C)|(D&E&F)|(G&H))")
+         + tmap::test::cell("AOI333", 6, {"A", "B", "C", "D", "E", "F", "G", "H", "I"}, "!((A&B&C)|(D&E&F)|(G&H&I))") + "}\n";
+}
+
+TEST(Deep_forms, WideCellAloneAndBehindAGate) {
+  const auto lib = tmap::test::library_of(wide_library());
+  const auto bit = [](unsigned row, unsigned i) { return (row >> i & 1) != 0; };
+  const auto uses = [&](const std::vector<Step>& form, std::string_view name) {
+    return std::ranges::any_of(form, [&](const Step& s) { return lib.gate(s.gate).name == name; });
+  };
+  const auto alone = deep(lib, 9, table_of(9, [&](unsigned r) { return !((r & 7) == 7 || (r >> 3 & 7) == 7 || (r >> 6 & 7) == 7); }));
+  EXPECT_TRUE(std::ranges::any_of(alone, [&](const auto& f) { return f.size() == 1 && uses(f, "AOI333"); }));
+  // A NAND2 on one pin of an eight-input cell: nine leaves, two gates.
+  const auto behind = deep(
+      lib, 9, table_of(9, [&](unsigned r) { return !((!(bit(r, 0) && bit(r, 8)) && bit(r, 1) && bit(r, 2)) || (r >> 3 & 7) == 7 || (r >> 6 & 3) == 3); }));
+  EXPECT_TRUE(std::ranges::any_of(behind, [&](const auto& f) { return f.size() == 2 && uses(f, "AOI332") && uses(f, "NAND2"); }));
+}
+
+TEST(Deep_forms, FormsComputeTheFunctionWithinTheGates) {
+  const auto lib = tmap::test::library_of(wide_library());
+  std::mt19937 random(7);
+  for (unsigned trial = 0; trial < 120; ++trial) {
+    // Gates over signals drawn from a pool. Read once, the function always comes apart. With a leaf read again there
+    // may be no form, and those listed still have to be right.
+    const bool once = trial % 2 == 0;
+    const unsigned leaves = once ? 2 + trial / 2 % 5 : 3 + trial / 2 % 7;
+    std::vector<unsigned> pool(leaves);
+    std::iota(pool.begin(), pool.end(), 0u);
+    if (!once) {
+      pool.push_back(random() % leaves);
+    }
+    std::vector<std::array<unsigned, 3>> ops;
+    while (pool.size() > 1) {
+      std::array<unsigned, 3> op{static_cast<unsigned>(random() % 3)};
+      for (unsigned i = 1; i < 3; ++i) {
+        const auto at = pool.begin() + static_cast<ptrdiff_t>(random() % pool.size());
+        op[i] = *at;
+        pool.erase(at);
+      }
+      pool.push_back(leaves + static_cast<unsigned>(ops.size()));
+      ops.push_back(op);
+    }
+    const auto words = table_of(leaves, [&](unsigned row) {
+      unsigned last = 0, next = leaves;
+      for (const auto& [op, a, b] : ops) {
+        const unsigned x = row >> a & 1, y = row >> b & 1;
+        last = op == 0 ? !(x & y) : op == 1 ? !(x | y) : x ^ y;
+        row |= last << next++;
+      }
+      return last;
+    });
+    const auto forms = deep(lib, leaves, words, once ? 9 : 2 + trial % 8);
+    if (once) {
+      EXPECT_FALSE(forms.empty()) << trial;
+    }
+  }
 }
 
 TEST(Backrequest, ReuseAndDecompose) {

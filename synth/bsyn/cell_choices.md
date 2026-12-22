@@ -1,7 +1,7 @@
 # Timing-driven cell choices in BSYN
 
-Enable the experiment with `--set synth.backsynth.cell_work=1000000`.
-Zero is the default. The extra rounds run on the selected, sized and fanout-repaired
+These rounds are on by default. `--set synth.backsynth.cell_work=0` turns them
+off. The extra rounds run on the selected, sized and fanout-repaired
 netlist, so they can also see logic produced by arithmetic generators. They need
 an active backward search, at least one configured round and at least four
 remaining timer calls. They skip placement, DEF timing and replay-only or recovery runs.
@@ -14,17 +14,55 @@ present. A choice that looks bad now can be the best one once the next stage
 is resized, so no candidate is dropped by rank, by an area allowance or by a
 count per window.
 
-Each traced path is a chain of stages, launch first. A window replaces one to
-three consecutive stages, together with the cells beside the path that only
-those stages read, with an equivalent implementation on two to six leaves.
+Each traced path is a chain of stages, launch first. A window replaces
+consecutive stages, together with the cells beside the path that only
+those stages read, with an equivalent implementation. It has at most
+`synth.backsynth.cell_inputs` leaves (default 9) and
+`synth.backsynth.cell_gates` gates (default 9, inverters not counted).
 Including side cells lets wider gates compete. For example, two AND2
 gates feeding an OR2 can become one AO22, or an AOI22 and an inverter.
-For each window function the index lists matching single cells with at
+For a function of up to six leaves the index lists matching single cells with at
 most six inputs and pairs of such cells where the first feeds the second.
 Both cells may read the same leaves. For example,
 `!(a & b | !(a | b))` implements XOR with a NOR2 and an AOI21. The forms are
 found on demand and cached. The index omits redundant buffers and cells
 whose output could be replaced by a leaf without changing the function.
+
+### Larger windows
+
+[`backforms.cpp`](backforms.cpp) adds the forms that need more leaves or more than two
+cells. It works on the exact truth table of the window and uses no SAT:
+
+- The whole function as one cell, in either phase of each leaf and of the
+  output. From seven leaves on this covers the cells with disjoint AND or OR
+  groups, such as an eight-input AOI332 or a nine-input OAI333.
+- A set of leaves that the function reads through one signal becomes a cell
+  of its own, and the rest is solved again on that signal. Of the
+  leaves that can trade places, the early ones go in first.
+- The latest leaf selects between, or enables, the two functions that remain
+  when it is fixed to zero and one.
+
+A form goes only when another one is no larger and no slower from any leaf at
+the reference load. Near ties merge when more than twelve remain. A function
+that reads a leaf on several branches comes apart only through the last rule.
+Each window has one output. A cell whose result is also read elsewhere stays,
+and two-output cells are not considered.
+
+With more than three steps the strengths start at the smallest, and the one
+that gains the most delay per area goes up while one gains. When a round of
+large windows gains nothing, the next one tries the small windows alone.
+Set `cell_inputs=6` and `cell_gates=2` for single cells and pairs of cells only.
+
+### Trading area and delay
+
+With `synth.backsynth.cell_trade=false` no edit may add area or delay. By default
+an edit is also accepted when it lowers
+area × delay^`synth.backsynth.delay_exponent` for the whole design. The delay
+is the period minus the worst slack, plus the mean miss of the endpoints that
+failed at the start, so a gain on one of many tied paths counts for its share.
+On a design that fails setup, worst and total slack still may not get worse.
+A design that meets setup may give slack back for area and has to keep
+meeting it. The option needs a single clock period.
 
 Pins that the function of a cell cannot tell apart form a group. Examples include
 the two pins of each product of an AO22 and all three of a NAND3. A form says which signals go
@@ -32,7 +70,7 @@ to which group. The order inside a group is solved instead of enumerated. The
 signals arrive at known times except for the one of the path, so each group
 takes them in the order whose latest contribution to the output is the
 earliest, then the next latest, and so on. That is a bottleneck assignment on
-at most six signals. It is solved with the path input at its latest, at its
+at most six signals. Larger groups give the latest signal the fastest pin. It is solved with the path input at its latest, at its
 earliest and as it is now, and each distinct order is priced. Every form of
 every window competes at every drive strength of each of its cells, next to
 the present cell at every strength. Arc delays and transitions are read from
@@ -50,7 +88,7 @@ Each path offers the timer up to three plans with different tradeoffs
 between area and arrival time. The timer also considers individual edits
 from the fastest plan and up to eight alternatives per window.
 A proposed batch must survive timing
-on the design, including the existing endpoint setup and hold checks. It must
+on the design, including the existing endpoint setup and hold checks. Without `cell_trade` it must
 keep or improve maximum endpoint arrival, WNS, TNS, cell area and electrical
 violation count, and pass the fanout check. The search preserves distribution
 buffers and uses the wire scale of final STA.

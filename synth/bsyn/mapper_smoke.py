@@ -81,7 +81,8 @@ assert any("backsynth.seed:balanced" in step for step in seed["recipe"]), seed["
 assert not seed["qor"].get("bsyn"), seed["qor"].get("bsyn")
 
 # The default and an explicit BSYN request must share the timed search journal.
-cold = run(*args, "--result-json", root / "cold.json")
+plain = ["--set", "synth.backsynth.cell_work=0"]
+cold = run(*args, *plain, "--result-json", root / "cold.json")
 check_register_names()
 search = json.loads((root / "cold.json").read_text())["qor"]["bsyn"]
 assert search["selected"]["timed_endpoints"] >= search["seed"]["timed_endpoints"] > 0, search
@@ -110,19 +111,19 @@ run(*args, "--set", "synth.backsynth.cell_work=1", "--set", "synth.backsynth.rep
 starved = json.loads((root / "starved.json").read_text())["qor"]["bsyn"]["cell_choices"]
 assert starved["exhausted"] and not starved["commits"], starved
 assert starved["stop"] == "work" and not starved["paths"] and starved["interrupted"], starved
-run(*args, "--set", "synth.backsynth.cell_work=1000000", "--set", "synth.backsynth.replay=off",
-    "--result-json", root / "choices.json")
+assert json.loads(run("describe", "synth.backsynth.cell_work"))["default"] == "4000000"
+assert json.loads(run("describe", "synth.backsynth.cell_trade"))["default"] == "true"
+run(*args, "--set", "synth.backsynth.replay=off", "--result-json", root / "choices.json")
 extra = json.loads((root / "choices.json").read_text())["qor"]["bsyn"]
 choices = extra["cell_choices"]
-assert 0 < choices["work"] <= 1000000 and choices["calls"] + extra["calls"] <= 80, extra
+assert 0 < choices["work"] <= 4000000 and choices["calls"] + extra["calls"] <= 80, extra
 assert not choices["exhausted"], choices
 # The rounds end when no traced path gains, with credits to spare. Every path was selected as a whole.
 assert choices["stop"] == "converged" and choices["rounds"] >= 1 and choices["paths"] > 0, choices
 assert not choices["interrupted"] and choices["candidates"] > 0, choices
-assert choices["delay_after_ps"] <= choices["delay_before_ps"], choices
-assert choices["selected"]["cell_area"] <= choices["seed"]["cell_area"] + 1e-6, choices
-for key in ("wns_ps", "tns_ps"):
-    assert choices["selected"][key] >= choices["seed"][key], choices
+# The design meets setup, so slack may go for area while it still meets it and area x delay^2 falls.
+cost = [s["cell_area"] * (1000 - s["wns_ps"]) ** 2 for s in (choices["seed"], choices["selected"])]
+assert cost[1] <= cost[0] * (1 + 1e-6) and choices["selected"]["tns_ps"] == 0, choices
 run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
     "--top", "alu", "--set", "formal.effort=proof", "--workdir", root / "choices-proof", "--result-json", report)
 assert json.loads(report.read_text())["lec"]["verdict"] == "proven-full"

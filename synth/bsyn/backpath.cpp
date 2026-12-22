@@ -7,6 +7,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 
 namespace livehd::bsyn {
@@ -15,7 +16,8 @@ constexpr float inf = std::numeric_limits<float>::infinity();
 constexpr size_t front_limit = 24;
 constexpr size_t alone_limit = 8;  // single changes of one window offered to the timer
 
-constexpr size_t max_steps = 3;
+constexpr size_t max_steps = 9;
+constexpr size_t all_strengths = 3;  // steps up to which every combination of strengths is priced
 using Gates = std::array<uint32_t, max_steps>;
 
 struct Solution {
@@ -48,7 +50,7 @@ public:
   struct Arc {
     float arrival = 0, slew = 0;  // the delay and the output transition
   };
-  using Groups = std::array<uint8_t, tmap::kMaxLeaves>;
+  using Groups = Pin_groups;
 
 private:
   struct Grid {
@@ -128,7 +130,7 @@ public:
       has_groups.resize(cells.size());
     }
     if (!has_groups[id]) {
-      grouped[id] = pin_groups(cells.gate(id).truth, cells.gate(id).pins);
+      grouped[id] = pin_groups(cells.cells().type(id));
       has_groups[id] = 1;
     }
     return grouped[id];
@@ -160,7 +162,8 @@ bool beats(const Solution& a, const Solution& b, float time, double area) {
 }
 }  // namespace
 
-Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, usyn::Budget& work, size_t limit, Path_arcs* shared) {
+Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, usyn::Budget& work, size_t limit, Path_arcs* shared,
+                           double exchange) {
   Path_selection result;
   unsigned stages = 0;
   for (const auto& w : windows) {
@@ -343,6 +346,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
       };
       // One sized form behind each solution in front that it can follow. `chain` is the present cell behind the
       // present chain, which stays a solution whatever the fronts keep.
+      float reached = inf;  // the earliest output of the sized forms priced since it was reset
       const auto evaluate = [&](const std::vector<Step>& form, const Gates& gates, bool chain) {
         const size_t steps = form.size();
         const auto root_id = gates[steps - 1];
@@ -482,7 +486,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
           return;
         }
         // Behind the present cells alone, at the load of the moment: what the timer is asked when a whole plan fails.
-        if (present[stage] >= 0 && area <= 1e-9) {
+        if (present[stage] >= 0 && (area <= 1e-9 || exchange > 0)) {
           Before own{-1, 0, 0, 0};
           if (w.first) {
             const auto id = present[w.first - 1];
@@ -516,6 +520,9 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
         for (size_t at = 0; at < list.size(); ++at) {
           const auto& b = list[at];
           behind(b, at);
+          if (std::isfinite(s.high)) {
+            reached = std::min(reached, s.high);
+          }
           if (!std::isfinite(s.high) || !std::isfinite(s.low)
               || (s.low >= best_low - 1e-4f && s.high >= best_high - 1e-4f && s.high_slew >= best_slew - 1e-3f)) {
             continue;
@@ -562,12 +569,12 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
           return;
         }
         // The arcs of the signals off the path do not depend on the front: read once for all three.
-        std::array<std::array<std::array<Path_arcs::Arc, tmap::kMaxLeaves>, tmap::kMaxLeaves>, max_steps> side_arc;
-        std::array<std::array<uint8_t, tmap::kMaxLeaves>, max_steps> side_known{};
+        static thread_local std::array<std::array<std::array<Path_arcs::Arc, tmap::kMaxGatePins>, tmap::kMaxGatePins>, max_steps> side_arc;
+        std::array<std::array<uint16_t, tmap::kMaxGatePins>, max_steps> side_known{};
         std::array<uint64_t, 3> codes{};
         for (unsigned f = 0; f < count; ++f) {
           std::array<Output, max_steps> out{};
-          std::array<std::array<uint8_t, tmap::kMaxLeaves>, max_steps> order{};  // per pin, the input of the form it reads
+          std::array<std::array<uint8_t, tmap::kMaxGatePins>, max_steps> order{};  // per pin, the input of the form it reads
           for (size_t i = 0; i < steps; ++i) {
             const auto& gate = cells.gate(gates[i]);
             const float load = i + 1 == steps ? high : inner_load[i];
@@ -592,7 +599,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
                 arc = arcs(gates[i], pin, in.slew, load);
                 if (fixed) {
                   side_arc[i][j][pin] = arc;
-                  side_known[i][j] |= static_cast<uint8_t>(1u << pin);
+                  side_known[i][j] |= static_cast<uint16_t>(1u << pin);
                 }
               }
               return Output{in.arrival + arc.arrival, arc.slew};
@@ -601,7 +608,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
               order[i][k] = static_cast<uint8_t>(k);
             }
             for (unsigned lead = 0; lead < gate.pins; ++lead) {
-              std::array<uint8_t, tmap::kMaxLeaves> pins{};
+              std::array<uint8_t, tmap::kMaxGatePins> pins{};
               unsigned n = 0;
               for (unsigned k = lead; k < gate.pins && (*groups[i])[lead] == lead; ++k) {
                 if ((*groups[i])[k] == lead) {
@@ -611,15 +618,15 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
               if (n < 2) {
                 continue;
               }
-              std::array<std::array<float, tmap::kMaxLeaves>, tmap::kMaxLeaves> cost{};  // signal a on pin b of the group
+              std::array<std::array<float, tmap::kMaxGatePins>, tmap::kMaxGatePins> cost{};  // signal a on pin b of the group
               for (unsigned a = 0; a < n; ++a) {
                 for (unsigned d = 0; d < n; ++d) {
                   cost[a][d] = through(pins[a], pins[d]).arrival;
                 }
               }
               // The latest contribution as early as it can be, then the next latest, and so on down.
-              std::array<uint8_t, tmap::kMaxLeaves> now{}, best{};
-              std::array<float, tmap::kMaxLeaves> held{}, best_held{};
+              std::array<uint8_t, tmap::kMaxGatePins> now{}, best{};
+              std::array<float, tmap::kMaxGatePins> held{}, best_held{};
               float best_worst = inf;
               unsigned used = 0;
               const auto place = [&](auto&& self, unsigned slot, float worst) -> void {
@@ -646,7 +653,20 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
                   }
                 }
               };
-              place(place, 0, -inf);
+              if (n <= tmap::kMaxLeaves) {
+                place(place, 0, -inf);
+              } else {
+                // Too many orders to visit: the latest signal takes the fastest pin left, and so on.
+                std::array<uint8_t, tmap::kMaxGatePins> signals{}, slots{};
+                std::iota(signals.begin(), signals.begin() + n, uint8_t{0});
+                std::iota(slots.begin(), slots.begin() + n, uint8_t{0});
+                std::stable_sort(signals.begin(), signals.begin() + n, [&](auto x, auto y) { return cost[x][0] > cost[y][0]; });
+                std::stable_sort(slots.begin(), slots.begin() + n, [&](auto x, auto y) { return cost[signals[0]][x] < cost[signals[0]][y]; });
+                best_worst = 0;
+                for (unsigned d = 0; d < n; ++d) {
+                  best[slots[d]] = signals[d];
+                }
+              }
               for (unsigned d = 0; d < n && std::isfinite(best_worst); ++d) {
                 order[i][pins[d]] = pins[best[d]];
               }
@@ -657,7 +677,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
               out[i].slew = std::max(out[i].slew, at.slew);
             }
             for (unsigned k = 0; k < gate.pins; ++k) {
-              codes[f] = codes[f] << 3 | order[i][k];
+              codes[f] = (codes[f] ^ (order[i][k] + 1u)) * 0x100000001B3ULL;
             }
           }
           if (std::ranges::find(codes.begin(), codes.begin() + f, codes[f]) != codes.begin() + f) {
@@ -712,6 +732,39 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
         for (size_t i = 0; i < form.size(); ++i) {
           sizes[i] = cells.sizes(form[i].gate);
         }
+        if (form.size() > all_strengths) {
+          // From the smallest strengths, the one step up that helps the output most per area, while one helps.
+          for (size_t i = 0; i < form.size(); ++i) {
+            gates[i] = sizes[i][0];
+          }
+          reached = inf;
+          price(form, gates);
+          for (float now = reached; std::isfinite(now);) {
+            size_t up = form.size();
+            float best = now, rate = 0;
+            for (size_t i = 0; i < form.size(); ++i) {
+              if (at[i] + 1 == sizes[i].size()) {
+                continue;
+              }
+              auto larger = gates;
+              larger[i] = sizes[i][at[i] + 1];
+              reached = inf;
+              price(form, larger);
+              const float gain = (now - reached) / static_cast<float>(std::max(1e-6, cells.gate(larger[i]).area - cells.gate(gates[i]).area));
+              if (reached < now - 1e-3f && gain > rate) {
+                up = i;
+                rate = gain;
+                best = reached;
+              }
+            }
+            if (up == form.size()) {
+              break;
+            }
+            gates[up] = sizes[up][++at[up]];
+            now = best;
+          }
+          continue;
+        }
         for (bool more = true; more;) {
           for (size_t i = 0; i < form.size(); ++i) {
             gates[i] = sizes[i][at[i]];
@@ -742,7 +795,8 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
   std::vector<Final> finals;
   for (const auto id : front[stages - 1]) {
     const Final f{arena[id].high, arena[id].area, id};
-    if (f.area <= 1e-9 && f.arrival <= result.arrival + 1e-4f && (f.arrival < result.arrival - 1e-3f || f.area < -1e-9)) {
+    const bool pays = exchange > 0 && f.area + exchange * (f.arrival - result.arrival) < -1e-6;
+    if (pays || (f.area <= 1e-9 && f.arrival <= result.arrival + 1e-4f && (f.arrival < result.arrival - 1e-3f || f.area < -1e-9))) {
       finals.push_back(f);
     }
   }
@@ -784,7 +838,10 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
     }
     const float now = output_at(arena[present[w.last]], w.last, w.load).arrival;
     const float span = now - (w.first ? output_at(arena[present[w.first - 1]], w.first - 1, w.leaves[w.from].load).arrival : now - 20);
-    std::erase_if(list, [&](const Alone& a) { return a.arrival > now + 0.1f * std::max(span, 1.f); });
+    std::erase_if(list, [&](const Alone& a) {
+      const bool pays = exchange > 0 && a.area + exchange * (a.arrival - now) < 0;
+      return !pays && (a.area > 1e-9 || a.arrival > now + 0.1f * std::max(span, 1.f));
+    });
     for (auto& a : list) {
       result.singles.push_back({{std::move(a.choice)}, result.arrival + a.arrival - now, a.area});
     }

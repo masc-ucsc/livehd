@@ -41,8 +41,8 @@ cc_test(
 
 cc_library(
     name = "backrequest",
-    srcs = ["backrequest.cpp"],
-    hdrs = ["backrequest.hpp", "backwire.hpp"],
+    srcs = ["backforms.cpp", "backrequest.cpp"],
+    hdrs = ["backforms.hpp", "backrequest.hpp", "backwire.hpp"],
     copts = COPTS,
     includes = ["."],
     deps = ["//pass/tmap:mapper", "//pass/tmap:paired_cells", "//pass/usyn:usyn_logic"],

@@ -54,6 +54,26 @@ TEST(Backsynth, CompareWholeDesignDelayAndArea) {
   }
 }
 
+TEST(Backsynth, CellRoundsTradeAreaAndDelay) {
+  Options opts;
+  opts.trade_period = 100;
+  opts.cell_trade = false;
+  EXPECT_FALSE(trade_pays(-10, -10, 100, -5, -5, 100.1, opts));
+  opts.cell_trade = true;
+  EXPECT_TRUE(trade_pays(-10, -10, 100, -5, -5, 100.1, opts));
+  opts.trade_period = 0;  // no single period to weigh the delay with
+  EXPECT_FALSE(trade_pays(-10, -10, 100, -5, -5, 100.1, opts));
+  opts.trade_period = 100;
+  EXPECT_TRUE(trade_pays(-10, -10, 100, -5, -5, 101, opts));
+  EXPECT_FALSE(trade_pays(-10, -10, 100, -9.9f, -9.9f, 110, opts));
+  EXPECT_FALSE(trade_pays(-10, -10, 100, -11, -11, 50, opts));  // a failing design gives no slack away
+  EXPECT_FALSE(trade_pays(-10, -20, 100, -9, -21, 90, opts));
+  EXPECT_TRUE(trade_pays(20, 0, 100, 15, 0, 80, opts));  // a passing one may, down to the constraint
+  EXPECT_FALSE(trade_pays(20, 0, 100, -1, -1, 10, opts));
+  opts.trade_failing = 10;  // one of ten tied endpoints improves
+  EXPECT_TRUE(trade_pays(-10, -100, 100, -10, -95, 100.1, opts));
+}
+
 TEST(Backsynth, GrowthPastTheConstraintPaysInAreaTimesDelay) {
   Options opts;
   // While setup fails, worst slack decides.

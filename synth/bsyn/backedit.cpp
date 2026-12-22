@@ -21,7 +21,7 @@ std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<In
   // opposite sides of a color boundary need not denote the same wire.
   const auto find_pin = [](const auto& pins, Pin p) { return std::ranges::find_if(pins, [&](Pin q) { return q.get_graph() == p.get_graph() && q == p; }); };
   Cut cut;
-  if (nodes.empty() || nodes.size() > 8 || nodes.size() != cone.size()) {
+  if (nodes.empty() || nodes.size() > kMaxCone || nodes.size() != cone.size()) {
     return {};
   }
   for (size_t i = 0; i < nodes.size(); ++i) {

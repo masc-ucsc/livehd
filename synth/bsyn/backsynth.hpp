@@ -16,7 +16,13 @@ struct Options {
   Mode mode = Mode::sharing;
   unsigned calls = 80, rounds = 4, max_fanout = 0;
   uint64_t work = 4000000;
-  uint64_t cell_work = 0;
+  uint64_t cell_work = 4000000;
+  unsigned cell_inputs = 9, cell_gates = 9;  // of a window of the cell rounds
+  // Let a cell round exchange area and delay where area x delay^exponent falls. optimize() turns it off for a design
+  // without one period or with a ranking on timing or area alone, and counts the endpoints that fail at the start.
+  bool cell_trade = true;
+  double trade_period = 0;
+  size_t trade_failing = 1;
   tmap::Design_fanout_options fanout;
   double quadratic = 0.4, max_area = 0;
   double delay_exponent = 2;  // whole-cover ranking only, -1 selects automatic weighting

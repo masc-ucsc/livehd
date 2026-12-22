@@ -1,0 +1,519 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "backforms.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <numeric>
+
+#include "truth.hpp"
+
+namespace livehd::bsyn {
+namespace {
+constexpr size_t front_limit = 12;
+constexpr size_t memo_limit = 1 << 16;  // functions kept between windows
+using Table = std::array<uint64_t, 8>;
+
+bool at(const Table& t, unsigned row) { return (t[row / 64] >> (row % 64)) & 1; }
+void set(Table& t, unsigned row) { t[row / 64] |= uint64_t{1} << (row % 64); }
+Table flip(Table t, unsigned n) {
+  for (unsigned i = 0; i < 8; ++i) {
+    t[i] = i < std::max(1u, (1u << n) / 64) ? ~t[i] : 0;
+  }
+  if (n < 6) {
+    t[0] &= (uint64_t{1} << (1u << n)) - 1;
+  }
+  return t;
+}
+// The rows of a table spread over the variables of `mask`, in order.
+unsigned spread(unsigned row, unsigned mask) {
+  unsigned out = 0;
+  for (; mask; mask &= mask - 1, row >>= 1) {
+    out |= (row & 1) ? mask & -mask : 0;
+  }
+  return out;
+}
+bool depends(const Table& t, unsigned n, unsigned v) {
+  for (unsigned row = 0; row < (1u << n); ++row) {
+    if (!(row >> v & 1) && at(t, row) != at(t, row | 1u << v)) {
+      return true;
+    }
+  }
+  return false;
+}
+std::vector<unsigned> members(unsigned mask) {
+  std::vector<unsigned> out;
+  for (; mask; mask &= mask - 1) {
+    out.push_back(static_cast<unsigned>(std::countr_zero(mask)));
+  }
+  return out;
+}
+// A table over the variables it depends on, and which they are.
+std::pair<Table, unsigned> reduce(const Table& t, unsigned n) {
+  unsigned mask = 0;
+  for (unsigned v = 0; v < n; ++v) {
+    mask |= unsigned(depends(t, n, v)) << v;
+  }
+  Table out{};
+  for (unsigned row = 0; row < (1u << std::popcount(mask)); ++row) {
+    if (at(t, spread(row, mask))) {
+      set(out, row);
+    }
+  }
+  return {out, mask};
+}
+}  // namespace
+
+Deep_forms::Deep_forms(const Cell_choices& c, const tmap::Match_library& l, unsigned count)
+    : choices(c), lib(l), gates(count), shared(std::make_shared<Shared>()) {}
+
+void Deep_forms::price(Sub& sub, unsigned n) const {
+  sub.area = 0;
+  sub.depth.fill(0);
+  std::vector<float> to_out(n + sub.steps.size(), -1);
+  to_out[sub.out] = 0;
+  for (size_t i = sub.steps.size(); i--;) {
+    const auto& gate = lib.gate(sub.steps[i].gate);
+    sub.area += gate.area;
+    for (unsigned k = 0; k < gate.pins; ++k) {
+      auto& t = to_out[sub.steps[i].inputs[k]];
+      t = std::max(t, to_out[n + i] + gate.delay[k]);
+    }
+  }
+  for (unsigned v = 0; v < n; ++v) {
+    sub.depth[v] = std::max(0.f, to_out[v]);
+  }
+}
+
+namespace {
+bool covers(const auto& a, const auto& b, unsigned n, float time, double area) {
+  if (a.area > b.area + area) {
+    return false;
+  }
+  for (unsigned v = 0; v < n; ++v) {
+    if (a.depth[v] > b.depth[v] + time) {
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
+void Deep_forms::offer(Subs& front, Sub sub, unsigned n) const {
+  if (sub.steps.size() > gates) {
+    return;
+  }
+  price(sub, n);
+  if (std::ranges::any_of(front, [&](const Sub& other) { return covers(other, sub, n, 1e-4f, 1e-9); })) {
+    return;
+  }
+  std::erase_if(front, [&](const Sub& other) { return covers(sub, other, n, 0, 0); });
+  front.push_back(std::move(sub));
+  if (front.size() > 3 * front_limit) {
+    thin(front, n);
+  }
+}
+
+void Deep_forms::offer(Subs& front, const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner,
+                       std::span<const unsigned> inner_leaves, unsigned n) const {
+  if (root.steps.size() + inner.steps.size() > gates) {
+    return;
+  }
+  struct {
+    double area;
+    std::array<float, tmap::kMaxGatePins + 1> depth{};
+  } sum{root.area + inner.area};
+  for (unsigned i = 0; i < root_leaves.size(); ++i) {
+    if (i != hole) {
+      sum.depth[root_leaves[i]] = root.depth[i];
+    }
+  }
+  for (unsigned i = 0; i < inner_leaves.size(); ++i) {
+    auto& depth = sum.depth[inner_leaves[i]];
+    depth = std::max(depth, root.depth[hole] + inner.depth[i]);
+  }
+  if (std::ranges::none_of(front, [&](const Sub& other) { return covers(other, sum, n, 1e-4f, 1e-9); })) {
+    offer(front, join(root, root_leaves, hole, inner, inner_leaves, n), n);
+  }
+}
+
+// Near ties merge until the front fits. The tolerance doubles, so what differs most stays.
+void Deep_forms::thin(Subs& front, unsigned n) const {
+  const auto& inverter = lib.gate(lib.inverter());
+  float time = inverter.delay[0] / 16;
+  double area = inverter.area / 16;
+  while (front.size() > front_limit) {
+    time *= 2;
+    area *= 2;
+    std::ranges::stable_sort(front, {}, &Sub::area);
+    Subs fewer;
+    for (auto& sub : front) {
+      if (std::ranges::none_of(fewer, [&](const Sub& other) { return covers(other, sub, n, time, area); })) {
+        fewer.push_back(std::move(sub));
+      }
+    }
+    front = std::move(fewer);
+  }
+}
+
+Deep_forms::Sub Deep_forms::join(const Sub& root, std::span<const unsigned> root_leaves, unsigned hole, const Sub& inner,
+                                 std::span<const unsigned> inner_leaves, unsigned n) const {
+  Sub out;
+  out.steps.reserve(root.steps.size() + inner.steps.size());
+  const auto put = [&](const Sub& from, std::span<const unsigned> leaves, unsigned gap, unsigned fill) {
+    const auto base = n + static_cast<unsigned>(out.steps.size());
+    const auto count = static_cast<unsigned>(leaves.size());
+    const auto name = [&](unsigned ref) { return ref >= count ? base + ref - count : ref == gap ? fill : leaves[ref]; };
+    for (auto step : from.steps) {
+      std::ranges::transform(step.inputs, step.inputs.begin(), name);
+      out.steps.push_back(std::move(step));
+    }
+    return name(from.out);
+  };
+  const auto fill = put(inner, inner_leaves, ~0u, 0);
+  out.out = put(root, root_leaves, hole, fill);
+  return out;
+}
+
+void Deep_forms::single(const Table& f, unsigned n, Subs& out) const {
+  const auto add = [&](uint32_t gate, std::span<const uint8_t> leaf_pin, unsigned neg) {
+    Sub sub;
+    Step step{gate, std::vector<unsigned>(n)};
+    for (unsigned leaf = 0; leaf < n; ++leaf) {
+      unsigned ref = leaf;
+      if (neg >> leaf & 1) {
+        ref = n + static_cast<unsigned>(sub.steps.size());
+        sub.steps.push_back({lib.inverter(), {leaf}});
+      }
+      step.inputs[leaf_pin[leaf]] = ref;
+    }
+    sub.steps.push_back(std::move(step));
+    sub.out = n + static_cast<unsigned>(sub.steps.size()) - 1;
+    offer(out, std::move(sub), n);
+  };
+  if (n <= tmap::kMaxLeaves) {
+    const auto truth = tmap::replicate(f[0], n);
+    choices.singles(truth, n, [&](const Step& step) { offer(out, {.steps = {step}, .out = n}, n); });
+    for (const auto& m : lib.matches(truth, n)) {
+      if (!m.tied()) {
+        add(m.gate, m.leaf_pin, m.neg);
+      }
+    }
+    return;
+  }
+  if (!lib.has_grouped()) {
+    return;
+  }
+  // Normalize the phase of each leaf before reading the disjoint groups.
+  const unsigned rows = 1u << n;
+  unsigned neg = 0;
+  for (unsigned v = 0; v < n; ++v) {
+    for (unsigned row = 0; row < rows; ++row) {
+      if (!(row >> v & 1) && at(f, row) != at(f, row | 1u << v)) {
+        neg |= unsigned(at(f, row)) << v;
+        break;
+      }
+    }
+  }
+  Table plain{};
+  for (unsigned row = 0; row < rows; ++row) {
+    if (at(f, row ^ neg)) {
+      set(plain, row);
+    }
+  }
+  const auto shape = tmap::grouped_shape(std::span(plain).first(rows / 64), n);
+  if (!shape) {
+    return;
+  }
+  // The groups in canonical order, and every way to exchange those of one size.
+  std::vector<std::vector<unsigned>> groups;
+  const auto sizes = shape->truth >> 63 ? ~shape->truth : shape->truth;
+  for (unsigned shift = 64, leaf = 0; shift;) {
+    shift -= 4;
+    const auto size = static_cast<unsigned>(sizes >> shift & 15);
+    if (size) {
+      auto& group = groups.emplace_back();
+      for (unsigned i = 0; i < size; ++i) {
+        group.push_back(shape->match.leaf_pin[leaf++]);
+      }
+    }
+  }
+  for (const auto& m : lib.matches(shape->truth, n)) {
+    std::vector<unsigned> at_group(groups.size());
+    std::iota(at_group.begin(), at_group.end(), 0);
+    do {
+      bool same = true;
+      for (unsigned g = 0; g < groups.size(); ++g) {
+        same &= groups[g].size() == groups[at_group[g]].size();
+      }
+      if (!same) {
+        continue;
+      }
+      std::array<uint8_t, tmap::kMaxGatePins> pin{};
+      unsigned flips = 0, position = 0;
+      for (const auto g : at_group) {
+        for (const auto leaf : groups[g]) {
+          pin[leaf] = m.leaf_pin[position];
+          flips |= (((m.neg ^ shape->match.neg) >> position ^ neg >> leaf) & 1u) << leaf;
+          ++position;
+        }
+      }
+      add(m.gate, pin, flips);
+    } while (std::ranges::next_permutation(at_group).found);
+  }
+}
+
+void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
+  // Among leaves that can trade places the early ones go behind the inner function.
+  std::array<unsigned, tmap::kMaxGatePins> before{};
+  for (unsigned b = 1; b < n; ++b) {
+    for (unsigned a = 0; a < b; ++a) {
+      bool same = true;
+      for (unsigned row = 0; same && row < (1u << n); ++row) {
+        same = (row >> a & 1) == (row >> b & 1) || at(f, row) == at(f, row ^ (1u << a | 1u << b));
+      }
+      before[b] |= same ? 1u << a : 0;
+    }
+  }
+  const unsigned all = (1u << n) - 1;
+  for (unsigned mask = 1; mask < all; ++mask) {
+    if (std::popcount(mask) < 2 || std::ranges::any_of(members(mask), [&](unsigned v) { return before[v] & ~mask; })) {
+      continue;
+    }
+    // f reads the leaves of the mask through one signal when their assignments leave just two functions of the rest.
+    const unsigned rest = all & ~mask, inside = 1u << std::popcount(mask), outside = 1u << std::popcount(rest);
+    std::array<unsigned, 512> places{};
+    for (unsigned r = 0; r < outside; ++r) {
+      places[r] = spread(r, rest);
+    }
+    Table g{};
+    unsigned other = 0;
+    bool two = true;
+    for (unsigned a = 1; two && a < inside; ++a) {
+      const auto row = spread(a, mask);
+      bool as_zero = true, as_other = other != 0;
+      for (unsigned r = 0; r < outside && (as_zero || as_other); ++r) {
+        const auto value = at(f, row | places[r]);
+        as_zero &= value == at(f, places[r]);
+        as_other = as_other && value == at(f, other | places[r]);
+      }
+      if (as_zero) {
+        continue;
+      }
+      if (!other) {
+        other = row;
+      } else if (!as_other) {
+        two = false;
+      }
+      set(g, a);
+    }
+    if (!two || !other) {
+      continue;
+    }
+    const auto inner = members(mask);
+    // Every netlist comes apart from its leaves one cell at a time, so the inner function is a cell, in either phase.
+    const auto size = static_cast<unsigned>(inner.size());
+    const std::array<const Subs*, 2> cell{&one(g, size), &one(flip(g, size), size)};
+    if (cell[0]->empty() && cell[1]->empty()) {
+      continue;
+    }
+    // The new signal takes the place after the last leaf it depends on.
+    auto outer = members(rest);
+    const auto m = static_cast<unsigned>(outer.size()) + 1;
+    const auto hole = static_cast<unsigned>(std::ranges::count_if(outer, [&](unsigned v) { return v < inner.back(); }));
+    outer.insert(outer.begin() + hole, n);
+    for (unsigned phase = 0; phase < 2; ++phase) {
+      if (cell[phase]->empty()) {
+        continue;
+      }
+      Table h{};
+      for (unsigned row = 0; row < (1u << m); ++row) {
+        unsigned full = (row >> hole & 1) != phase ? other : 0;
+        for (unsigned i = 0; i < m; ++i) {
+          full |= i != hole && (row >> i & 1) ? 1u << outer[i] : 0;
+        }
+        if (at(f, full)) {
+          set(h, row);
+        }
+      }
+      for (const auto& root : solve(h, m, false)) {
+        for (const auto& sub : *cell[phase]) {
+          offer(out, root, outer, hole, sub, inner, n);
+        }
+      }
+    }
+  }
+}
+
+const Deep_forms::Subs& Deep_forms::one(const Table& f, unsigned n) {
+  const std::pair key{f, n};
+  if (const auto found = cells.find(key); found != cells.end()) {
+    return found->second;
+  }
+  Subs front;
+  single(f, n, front);
+  thin(front, n);
+  return cells.emplace(key, std::move(front)).first->second;
+}
+
+void Deep_forms::late(const Table& f, unsigned n, Subs& out) {
+  const unsigned last = n - 1;
+  std::array<Table, 2> part{};
+  bool rising = true, falling = true;
+  for (unsigned row = 0; row < (1u << last); ++row) {
+    const bool low = at(f, row), high = at(f, row | 1u << last);
+    if (low) {
+      set(part[0], row);
+    }
+    if (high) {
+      set(part[1], row);
+    }
+    rising &= !low || high;
+    falling &= !high || low;
+  }
+  std::array<std::pair<Table, unsigned>, 2> sub{reduce(part[0], last), reduce(part[1], last)};
+  if (!sub[0].second || !sub[1].second) {
+    return;  // a constant side is a split already
+  }
+  // Rows of (last, low, high): the select, and for a function that only rises or falls the enable of one side.
+  std::vector<Table> tops(1);
+  for (unsigned row = 0; row < 8; ++row) {
+    if ((row & 1) ? row >> 2 & 1 : row >> 1 & 1) {
+      set(tops.back(), row);
+    }
+  }
+  if (rising || falling) {
+    Table t{};
+    for (unsigned row = 0; row < 8; ++row) {
+      const bool s = row & 1, low = row >> 1 & 1, high = row >> 2 & 1;
+      if (rising ? low || (s && high) : high || (!s && low)) {
+        set(t, row);
+      }
+    }
+    tops.push_back(t);
+  }
+  const auto low_leaves = members(sub[0].second), high_leaves = members(sub[1].second);
+  const auto nl = static_cast<unsigned>(low_leaves.size()), nh = static_cast<unsigned>(high_leaves.size());
+  for (const auto& top : tops) {
+    for (unsigned phase = 0; phase < 4; ++phase) {
+      Table h{};
+      for (unsigned row = 0; row < 8; ++row) {
+        if (at(top, row ^ phase << 1)) {
+          set(h, row);
+        }
+      }
+      const auto& roots = solve(h, 3, false);
+      const auto& lows = solve(phase & 1 ? flip(sub[0].first, nl) : sub[0].first, nl, false);
+      const auto& highs = solve(phase & 2 ? flip(sub[1].first, nh) : sub[1].first, nh, false);
+      // First the low side: leaf n stands for the high side until it is filled in.
+      Subs half;
+      std::vector<unsigned> names{last, 0, n};
+      for (const auto& root : roots) {
+        for (const auto& low : lows) {
+          offer(half, root, names, 1, low, low_leaves, n + 1);
+        }
+      }
+      std::vector<unsigned> all(n + 1);
+      std::iota(all.begin(), all.end(), 0);
+      for (const auto& root : half) {
+        for (const auto& high : highs) {
+          offer(out, root, all, n, high, high_leaves, n);
+        }
+      }
+    }
+  }
+}
+
+const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool select) {
+  const Key key{f, n, select};
+  if (const auto found = direct.find(key); found != direct.end()) {
+    return found->second;
+  }
+  Subs front = one(f, n);
+  if (n > 2) {
+    split(f, n, front);
+    if (select) {
+      late(f, n, front);
+    }
+  }
+  thin(front, n);
+  return direct.emplace(key, std::move(front)).first->second;
+}
+
+const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool select) {
+  const Key key{f, n, select};
+  if (const auto found = memo.find(key); found != memo.end()) {
+    return found->second;
+  }
+  Subs front;
+  if (n == 1) {
+    if (at(f, 1)) {
+      front.push_back({.steps = {}, .out = 0});
+    } else {
+      offer(front, {.steps = {{lib.inverter(), {0}}}, .out = 1}, 1);
+    }
+  } else if (n) {
+    front = rooted(f, n, select);
+    for (auto sub : rooted(flip(f, n), n, select)) {
+      sub.steps.push_back({lib.inverter(), {sub.out}});
+      sub.out = n + static_cast<unsigned>(sub.steps.size()) - 1;
+      offer(front, std::move(sub), n);
+    }
+    thin(front, n);
+  }
+  return memo.emplace(key, std::move(front)).first->second;
+}
+
+std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order) {
+  const auto n = static_cast<unsigned>(order.size());
+  if (n < 2 || n > tmap::kMaxGatePins || high.size() != std::max(1u, (1u << n) / 64) - 1) {
+    return {};
+  }
+  Table sorted{};
+  for (unsigned row = 0; row < (1u << n); ++row) {
+    unsigned from = 0;
+    for (unsigned i = 0; i < n; ++i) {
+      from |= (row >> i & 1) << order[i];
+    }
+    if (((from < 64 ? truth : high[from / 64 - 1]) >> (from % 64)) & 1) {
+      set(sorted, row);
+    }
+  }
+  const auto [table, mask] = reduce(sorted, n);
+  if (memo.size() + direct.size() + cells.size() > memo_limit) {
+    memo.clear();
+    direct.clear();
+    cells.clear();
+  }
+  const auto kept = members(mask);
+  const auto k = static_cast<unsigned>(kept.size());
+  std::vector<std::vector<Step>> out;
+  if (k < 2) {
+    return out;
+  }
+  Subs found;
+  {
+    std::scoped_lock lock(shared->guard);
+    if (const auto known = shared->forms.find({table, k}); known != shared->forms.end()) {
+      found = known->second;
+    }
+  }
+  if (found.empty()) {
+    found = solve(table, k, true);
+    std::scoped_lock lock(shared->guard);
+    shared->forms.try_emplace({table, k}, found);
+  }
+  for (const auto& sub : found) {
+    if (sub.steps.empty() || sub.out != k + sub.steps.size() - 1) {
+      continue;
+    }
+    auto steps = sub.steps;
+    for (auto& step : steps) {
+      for (auto& ref : step.inputs) {
+        ref = ref < k ? order[kept[ref]] : n + ref - k;
+      }
+    }
+    out.push_back(std::move(steps));
+  }
+  return out;
+}
+}  // namespace livehd::bsyn

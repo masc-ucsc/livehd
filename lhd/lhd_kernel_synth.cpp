@@ -7939,6 +7939,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       };
       read_back("backsynth.work", config.work);
       read_back("backsynth.cell_work", config.cell_work);
+      read_back("backsynth.cell_inputs", config.cell_inputs);
+      read_back("backsynth.cell_gates", config.cell_gates);
+      config.cell_trade = truthy(synth_set(opts, "backsynth.cell_trade", "true"));
+      if (config.cell_inputs < 6 || config.cell_inputs > 9 || config.cell_gates < 2 || config.cell_gates > 9) {
+        throw Lhd_error{"usage", "synth.backsynth.cell_inputs is 6 to 9 and synth.backsynth.cell_gates 2 to 9", ""};
+      }
       read_back("backsynth.rounds", config.rounds);
       read_back("backsynth.max_area", config.max_area);
       const auto exponent = synth_set(opts, "backsynth.delay_exponent", kDefaultBsynDelayExponent);

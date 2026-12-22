@@ -39,6 +39,13 @@ bool prefer_cover(const Score& candidate, const Score& incumbent, double period_
 // on timing alone, worst slack decides there too.
 bool growth_pays(float worst, double area, float next_worst, double next_area, double period_ps, const Options& options);
 
+// The logarithm of area x delay^exponent for the cell rounds. The delay is the period minus the worst slack, plus the
+// mean miss of the endpoints that failed at the start: a gain on one of many tied paths counts for its share.
+double trade_cost(float worst, float total, double area, const Options& options);
+// Whether a cell round may exchange area and delay: worst and total slack hold on a design that fails setup, and a design
+// that meets it still does.
+bool trade_pays(float worst, float total, double area, float next_worst, float next_total, double next_area, const Options& options);
+
 struct Edit;
 struct Cover_selection {
   Score base;

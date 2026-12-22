@@ -409,13 +409,11 @@ std::vector<Plan> solve(const Request& r, const tmap::Match_library& cells, usyn
   return plans;
 }
 
-std::array<uint8_t, tmap::kMaxLeaves> pin_groups(uint64_t truth, unsigned pins) {
-  std::array<uint8_t, tmap::kMaxLeaves> group{};
-  for (unsigned pin = 0; pin < tmap::kMaxLeaves; ++pin) {
+Pin_groups pin_groups(const synth::Cell_type& type) {
+  const auto pins = static_cast<unsigned>(type.inputs.size());
+  Pin_groups group{};
+  for (unsigned pin = 0; pin < group.size(); ++pin) {
     group[pin] = static_cast<uint8_t>(pin);
-  }
-  if (pins > tmap::kMaxLeaves) {
-    return group;
   }
   // Trading two pins is a symmetry or not, and the pins it holds for form classes.
   for (unsigned high = 1; high < pins; ++high) {
@@ -427,7 +425,7 @@ std::array<uint8_t, tmap::kMaxLeaves> pin_groups(uint64_t truth, unsigned pins) 
       for (unsigned row = 0; same && row < (1u << pins); ++row) {
         const unsigned a = (row >> low) & 1, d = (row >> high) & 1;
         const unsigned traded = (row & ~((1u << low) | (1u << high))) | (d << low) | (a << high);
-        same = ((truth >> row) & 1) == ((truth >> traded) & 1);
+        same = type.evaluate(row) == type.evaluate(traded);
       }
       if (same) {
         group[high] = static_cast<uint8_t>(low);
@@ -449,7 +447,7 @@ Cell_choices::Cell_choices(const tmap::Match_library& cells) : lib(cells) {
       continue;  // a buffer is a matter of the load on a net, not a form of a function
     }
     // Pins take distinct leaves; `with` puts the cell in front on one pin.
-    const auto groups = pin_groups(g.truth, g.pins);
+    const auto groups = pin_groups(lib.cells().type(id));
     Step step{id, std::vector<unsigned>(g.pins)};
     const auto assign = [&](auto&& self, unsigned pin, unsigned used, bool with) -> void {
       if (pin == g.pins) {

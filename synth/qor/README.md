@@ -50,6 +50,8 @@ any inverter or buffer):
 * `slower`: synthesis is slower, at the same or smaller area.
 * `bigger`: synthesis meets the clock with slack it does not need, but its
   area grows by more than the delay gains.
+* `wide`: the reference uses an AO, AOI, OA or OAI gate of eight or nine inputs.
+  Some sources are chained or factored, so the gate does not follow from their structure.
 
 ### Whole-window SAT experiment
 

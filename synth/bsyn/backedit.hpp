@@ -48,6 +48,8 @@ struct Edit {
   uint32_t origin = ~0u;  // scheduler bookkeeping: the window the proposal came from. Not stored.
 };
 
+// Cells of one window: nine gates and an inverter for each of them.
+inline constexpr size_t kMaxCone = 18;
 struct Cut {
   std::vector<Pin> leaves, outputs;
   std::vector<std::vector<unsigned>> inputs;

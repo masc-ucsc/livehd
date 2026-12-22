@@ -1,0 +1,9 @@
+/*
+:name: 37_wide_ao333_chain
+*/
+comb top(i0:U1, i1:U1, i2:U1, i3:U1, i4:U1, i5:U1, i6:U1, i7:U1, i8:U1) -> (n0_q:U1) {
+  const t0:U1 = ~(i0&i1&i2)
+  const t1:U1 = t0&~(i3&i4&i5)
+  const n0:U1 = ~(t1&~(i6&i7&i8))
+  n0_q = n0
+}

@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <functional>
 #include <limits>
 #include <map>
 
@@ -45,8 +46,9 @@ struct Plan {
 std::vector<Plan> solve(const Request& request, const tmap::Match_library& cells, usyn::Budget& work, size_t limit);
 bool verify(const Request& request, const tmap::Match_library& cells, const Plan& plan);
 // The pins of a cell that its function cannot tell apart: the signals on the pins of one group can trade places.
-// Per pin, the lowest pin of its group. A cell wider than six pins has no groups here.
-std::array<uint8_t, tmap::kMaxLeaves> pin_groups(uint64_t truth, unsigned pins);
+// Per pin, the lowest pin of its group.
+using Pin_groups = std::array<uint8_t, tmap::kMaxGatePins>;
+Pin_groups pin_groups(const synth::Cell_type& type);
 
 // Positive-phase bindings of a function on up to six leaves: one cell of any width, or two cells where the first
 // feeds the second and both may read the same leaves. A binding says which signals go to which group of pins, with
@@ -61,6 +63,14 @@ public:
   // input below `leaves` is a leaf, `leaves` is the first step. Found on the first request and kept: the span
   // stays valid for the life of the index. Not for concurrent callers.
   std::span<const std::vector<Step>> forms(uint64_t truth, unsigned leaves) const;
+  // The one-cell bindings among them, without the search for pairs.
+  void singles(uint64_t truth, unsigned leaves, const std::function<void(const Step&)>& take) const {
+    for (const auto at : by_mask_[(1u << leaves) - 1]) {
+      if (cells_[at].truth == truth) {
+        take(cells_[at].step);
+      }
+    }
+  }
 
 private:
   struct Cell {

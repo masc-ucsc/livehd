@@ -215,9 +215,25 @@ bool growth_pays(float worst, double area, float next_worst, double next_area, d
   return std::log(next_area / area) + (exponent < 0 ? 2. : exponent) * std::log(after / before) < 0;
 }
 
+double trade_cost(float worst, float total, double area, const Options& options) {
+  const double delay = options.trade_period - worst - total / static_cast<double>(std::max<size_t>(1, options.trade_failing));
+  const auto exponent = options.delay_exponent;
+  return std::log(std::max(1e-12, area)) + (exponent < 0 ? 2. : exponent) * std::log(std::max(1e-6, delay));
+}
+
+bool trade_pays(float worst, float total, double area, float next_worst, float next_total, double next_area, const Options& options) {
+  if (!options.cell_trade || options.trade_period <= 0 || !std::isfinite(next_worst) || !std::isfinite(next_total) || next_worst + eps < std::min(worst, 0.f)
+      || next_total + eps < total) {
+    return false;
+  }
+  return trade_cost(next_worst, next_total, next_area, options) < trade_cost(worst, total, area, options) - 1e-9;
+}
+
 bool accept(const Score& seed, const Score& current, const Score& next, const Score& seed_stretched, const Score& current_stretched, const Options& options,
             std::string* reason) {
-  if (options.mode == Mode::cells
+  const bool trade = options.mode == Mode::cells && next.violations <= current.violations
+                     && trade_pays(current.worst, current.total, current.area, next.worst, next.total, next.area, options);
+  if (options.mode == Mode::cells && !trade
       && (next.max_arrival > current.max_arrival || next.worst < current.worst || next.total < current.total || next.area > current.area + 1e-6
           || next.violations > current.violations)) {
     return false;
@@ -228,6 +244,9 @@ bool accept(const Score& seed, const Score& current, const Score& next, const Sc
   if (!protects(seed, seed_stretched, next, options, reason)
       || ((&seed != &current || &seed_stretched != &current_stretched) && !protects(current, current_stretched, next, options, reason))) {
     return false;
+  }
+  if (trade) {
+    return true;
   }
   if (next.area > seed.area + 1e-6 && next.worst <= seed.worst + eps) {
     return false;

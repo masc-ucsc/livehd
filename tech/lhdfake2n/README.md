@@ -16,12 +16,15 @@ run `python3 tech/lhdfake2n/generate.py /tmp/mycells --profile mixed --seed 47`.
 
 | Target | Masters | Intended use |
 | --- | ---: | --- |
-| `base` | 49 | Single-height cells, four usable buffer strengths, two timing engines and full flow replay |
-| `single` | 46 | B17 is the sole usable noninverting single-output buffer |
-| `tall` | 54 | B99 spans two rows and eight sites. B06 spans eight rows and sixteen sites. BANK4 holds four bits in three rows. POR0 and POR1 guarantee startup values. |
-| `tracks` | 52 | One placement row equals one 28 nm M2 pitch. AND2 and B99 span two rows, BANK4 three, XOR2 four and B06 eight. Other logic spans six rows and ties span one. |
-| `mixed` | 51 | B06 spans two reed rows and FD2 spans two fern rows. Both sites have the same dimensions. Only M1 through M3 have a one-via stack limit. |
-| `renamed` | 51 | The mixed case with seed 19. Master and site names change and cell declarations are reordered. |
+| `base` | 61 | Single-height cells, four usable buffer strengths, two timing engines and full flow replay |
+| `single` | 58 | B17 is the sole usable noninverting single-output buffer |
+| `tall` | 66 | B99 spans two rows and eight sites. B06 spans eight rows and sixteen sites. BANK4 holds four bits in three rows. POR0 and POR1 guarantee startup values. |
+| `tracks` | 64 | One placement row equals one 28 nm M2 pitch. AND2 and B99 span two rows, BANK4 three, XOR2 four and B06 eight. Other logic spans six rows and ties span one. |
+| `mixed` | 63 | B06 spans two reed rows and FD2 spans two fern rows. Both sites have the same dimensions. Only M1 through M3 have a one-via stack limit. |
+| `renamed` | 63 | The mixed case with seed 19. Master and site names change and cell declarations are reordered. |
+
+Every profile has the AO, AOI, OA and OAI gates of the groups 2222, 332 and 333,
+with eight and nine inputs, for the paths that a six-input truth table cannot hold.
 
 Each target generates the three library views above, functional Verilog in
 `cells.v`, and one five-instance circuit as mapped `lane.v`, placed `lane.def`

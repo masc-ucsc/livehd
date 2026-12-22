@@ -14,6 +14,12 @@ uint32_t named(const tmap::Match_library& lib, std::string_view name) {
   }
   throw std::runtime_error("no test cell");
 }
+Pin_groups groups_of(uint64_t truth, unsigned pins) {
+  synth::Cell_type type;
+  type.inputs.resize(pins);
+  type.truth = truth;
+  return pin_groups(type);
+}
 
 // A strong inverter in front of a weak one that drives 40 fF. Swapping the two strengths keeps the area and is 105 ps
 // faster, yet each half alone is refused: the first slows its stage, the second grows the path.
@@ -138,11 +144,11 @@ TEST(Backpath, OverlappingCellsCompeteWithNativeXorAtActualLoad) {
 // Pins the function cannot tell apart form a group: the two pins of each product of an AO22, not one of each.
 TEST(Backpath, PinGroupsFollowTheFunction) {
   using tmap::kVar;
-  const auto all = pin_groups(kVar[0] & kVar[1] & kVar[2] & kVar[3], 4);
+  const auto all = groups_of(kVar[0] & kVar[1] & kVar[2] & kVar[3], 4);
   EXPECT_EQ((std::array<uint8_t, 4>{all[0], all[1], all[2], all[3]}), (std::array<uint8_t, 4>{0, 0, 0, 0}));
-  const auto ao22 = pin_groups((kVar[0] & kVar[1]) | (kVar[2] & kVar[3]), 4);
+  const auto ao22 = groups_of((kVar[0] & kVar[1]) | (kVar[2] & kVar[3]), 4);
   EXPECT_EQ((std::array<uint8_t, 4>{ao22[0], ao22[1], ao22[2], ao22[3]}), (std::array<uint8_t, 4>{0, 0, 2, 2}));
-  const auto aoi21 = pin_groups(~((kVar[0] & kVar[1]) | kVar[2]), 3);
+  const auto aoi21 = groups_of(~((kVar[0] & kVar[1]) | kVar[2]), 3);
   EXPECT_EQ((std::array<uint8_t, 3>{aoi21[0], aoi21[1], aoi21[2]}), (std::array<uint8_t, 3>{0, 0, 2}));
 }
 

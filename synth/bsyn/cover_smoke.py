@@ -96,12 +96,13 @@ rtl.write_text("""module m(input clk, input c, output z, input [31:0] a,b, outpu
 endmodule
 """)
 clock = root / "publication.sdc"
-clock.write_text("""create_clock -name clk -period 0.14 [get_ports clk]
+# At each period the generated adder wins, with 10 ps left on the pass-through.
+for name, mode, period in (("pairs", "synth.tmap_pairs=true", 0.10), ("native", "synth.backsynth.seed=native", 0.14)):
+    clock.write_text(f"""create_clock -name clk -period {period} [get_ports clk]
 set_input_delay -clock clk 0 [all_inputs]
 set_output_delay -clock clk 0 [all_outputs]
-set_output_delay -clock clk 0.13 [get_ports z]
+set_output_delay -clock clk {period - 0.01:.2f} [get_ports z]
 """)
-for name, mode in (("pairs", "synth.tmap_pairs=true"), ("native", "synth.backsynth.seed=native")):
     work = root / name
     result = root / "publication.json"
     net = root / "publication.vout"
