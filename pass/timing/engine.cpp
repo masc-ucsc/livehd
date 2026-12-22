@@ -4668,7 +4668,7 @@ void Engine::stale_slack(size_t e) {
 void Engine::total_slack() {
   const size_t blocks = (endpoint_slack_.size() + slack_block - 1) / slack_block;
   const auto total = [&](size_t block) {
-    double sum = 0;
+    double sum = 0, below = 0;
     float worst = inf;
     const size_t end = std::min(endpoint_slack_.size(), (block + 1) * slack_block);
     edit_work_ += end - block * slack_block;
@@ -4678,12 +4678,17 @@ void Engine::total_slack() {
       if (s < 0) {
         sum += s;
       }
+      if (s < slack_limit_) {
+        below += static_cast<double>(s) - slack_limit_;
+      }
     }
     slack_sum_[block] = sum;
+    slack_below_[block] = below;
     slack_min_[block] = worst;
   };
   if (slack_all_stale_ || slack_sum_.size() != blocks) {
     slack_sum_.assign(blocks, 0);
+    slack_below_.assign(blocks, 0);
     slack_min_.assign(blocks, inf);
     slack_is_stale_.assign(blocks, 0);
     for (size_t block = 0; block < blocks; ++block) {
@@ -5264,12 +5269,17 @@ float Engine::tns() {
 
 float Engine::tns_below(float limit_ps) {
   settle_slack();
+  if (limit_ps != slack_limit_) {
+    slack_limit_ = limit_ps;
+    slack_all_stale_ = true;
+  }
+  total_slack();
+  // Charged as a walk over the endpoints: the budgets of the callers are set
+  // for that, and a cheaper query must not turn into more trials.
   edit_work_ += endpoint_slack_.size();
   double sum = 0;
-  for (const auto s : endpoint_slack_) {
-    if (s < limit_ps) {
-      sum += static_cast<double>(s) - limit_ps;
-    }
+  for (const auto s : slack_below_) {
+    sum += s;
   }
   return static_cast<float>(sum);
 }

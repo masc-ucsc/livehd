@@ -45,23 +45,9 @@ std::string number(float v) { return std::isfinite(v) ? std::format("{}", v) : "
 
 // Read the actual post-edit connectivity, including the two output pins of a packed cell. Stream
 // details instead of retaining copies of the hierarchical names for every pin of the design.
-static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
-                                   Design_fanout_options options) {
+static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph& bound, const fast::Fanout_binding& binding, fast::Engine* engine_of,
+                                   const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max, const Design_fanout_options& options) {
   Fanout_audit result;
-  fast::Fanout_binding binding;
-  std::optional<fast::Synth_timing> session;
-  std::optional<fast::Cell_types> logic_types;
-  fast::Bound_graph structural;
-  if (options.timing) {
-    session.emplace(top, inputs, &binding);
-  } else {
-    const auto lib = liberty::timing::parse(inputs.liberty_text);
-    const std::array<const liberty::timing::Library*, 1> libraries{&lib};
-    const std::array<std::string, 1> names{"mapping"};
-    logic_types.emplace(fast::Cell_types::build(libraries, names));
-    structural = fast::bind_hier(top, *logic_types, nullptr, &binding);
-  }
-  const auto& bound = session ? session->bound() : structural;
   const auto& nl = *bound.netlist;
   const auto& types = nl.types();
   std::vector<uint32_t> gates(types.types(), fast::no_index);
@@ -218,7 +204,7 @@ static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const
     first = false;
     // BSYN can defer the whole design while timing only the nets that actually need a tree.
     // Keep the timing report's virtual bit distinct from ownership of the pending realization.
-    const bool modeled = !clock && session && inputs.virtual_data_limits ? session->engine().timed_as_tree(n) : deferred;
+    const bool modeled = !clock && engine_of && inputs.virtual_data_limits ? engine_of->timed_as_tree(n) : deferred;
     out << std::format(R"({{"driver":{},"type":{},"kind":"{}","role":"{}","color":{},"crossing":{},"limit":{},"origin":"{}","virtual":{},"loads":{})",
                        quote(id), quote(cell.name), kind, role, bound.cell_color[c], crossing, limit, origin, modeled, count);
     if (crossing || deferred) {
@@ -234,8 +220,8 @@ static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const
       }
       out << ']';
     }
-    if (session) {
-      auto& engine = session->engine();
+    if (engine_of) {
+      auto& engine = *engine_of;
       out << std::format(R"(,"load_ff":{},"slew_ps":{},"slack_ps":{},"electrical":{})", number(engine.net_load_ff(n, 0)),
                          number(std::max(engine.slew(driver, 0, 0), engine.slew(driver, 0, 1))), number(engine.slack(driver)),
                          engine.pin_electrical(driver).count);
@@ -263,10 +249,10 @@ static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const
   }
   auto& out = *report;
   out << std::format(R"(],"color_fanout":{{"single":{},"broadcast":{},"virtual_buffers":{}}})", result.single, result.broadcast, result.virtual_buffers);
-  if (session) {
+  if (engine_of) {
     // Rank paths by their capture checks. A shared driver's slack is the worst
     // across its sinks and cannot tell which endpoints a different cut slowed.
-    const auto& engine = session->engine();
+    const auto& engine = *engine_of;
     out << R"(,"setup_endpoints":[)";
     bool comma = false;
     for (const auto pin : engine.endpoint_pins()) {
@@ -284,14 +270,35 @@ static Fanout_audit inspect_fanout(std::ostream* report, hhds::Graph& top, const
   return result;
 }
 
+// Bind the connectivity alone.
+static Fanout_audit inspect_structure(std::ostream* report, hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
+                                      const Design_fanout_options& options) {
+  const auto lib = liberty::timing::parse(inputs.liberty_text);
+  const std::array<const liberty::timing::Library*, 1> libraries{&lib};
+  const std::array<std::string, 1> names{"mapping"};
+  const auto types = fast::Cell_types::build(libraries, names);
+  fast::Fanout_binding binding;
+  const auto bound = fast::bind_hier(top, types, nullptr, &binding);
+  return inspect_fanout(report, bound, binding, nullptr, inputs, cells, data_max, options);
+}
+
 Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
                                  Design_fanout_options options) {
-  return inspect_fanout(&out, top, inputs, cells, data_max, options);
+  if (!options.timing) {
+    return inspect_structure(&out, top, inputs, cells, data_max, options);
+  }
+  fast::Fanout_binding binding;
+  fast::Synth_timing session(top, inputs, &binding);
+  return inspect_fanout(&out, session.bound(), binding, &session.engine(), inputs, cells, data_max, options);
 }
 
 Fanout_audit check_design_fanout(hhds::Graph& top, const fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
                                  Design_fanout_options options) {
-  options.timing = false;
-  return inspect_fanout(nullptr, top, inputs, cells, data_max, options);
+  return inspect_structure(nullptr, top, inputs, cells, data_max, options);
+}
+
+Fanout_audit check_design_fanout(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const fast::Report_inputs& inputs,
+                                 const Match_library& cells, uint32_t data_max, const Design_fanout_options& options) {
+  return inspect_fanout(nullptr, bound, binding, nullptr, inputs, cells, data_max, options);
 }
 }  // namespace livehd::tmap

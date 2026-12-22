@@ -122,6 +122,9 @@ struct Fanout_audit {
 // Structural check without formatting a pin report or running timing.
 Fanout_audit check_design_fanout(hhds::Graph& top, const timing::fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,
                                  Design_fanout_options options);
+// The same check on a design that is already bound, with the fanout binding of that bind.
+Fanout_audit check_design_fanout(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const timing::fast::Report_inputs& inputs,
+                                 const Match_library& cells, uint32_t data_max, const Design_fanout_options& options);
 Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const timing::fast::Report_inputs& inputs, const Match_library& cells,
                                   uint32_t data_max, Design_fanout_options options = {});
 

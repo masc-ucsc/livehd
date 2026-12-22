@@ -65,6 +65,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <span>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -627,6 +628,13 @@ struct Cover_recipe {
   std::string seed_cache{};  // the region cache of the round this one extends: its own starts as a copy
 
   [[nodiscard]] bool memoizable() const { return !ware || seed_cache.empty(); }
+  // The same forms for the same regions. The arrivals the regions are told may differ.
+  [[nodiscard]] bool same_forms(const livehd::synth::Cone_plan& plan) const {
+    return cones && !ware && std::ranges::equal(cones->regions, plan.regions, [](const auto& a, const auto& b) {
+             const auto &x = a.second, &y = b.second;
+             return a.first == b.first && std::tie(x.prefix, x.reverse, x.clean, x.split_late) == std::tie(y.prefix, y.reverse, y.clean, y.split_late);
+           });
+  }
 };
 // Which covers lost the last complete search of this design. A small edit rarely changes the winner, so the next run maps
 // and times the winner alone, and searches again when that one no longer reaches the result the search recorded.
@@ -8185,6 +8193,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     constexpr size_t kSizerStepSumCells = 20000;
     constexpr unsigned kWareRounds = 6;
     constexpr unsigned kConeRounds = 4;
+    constexpr size_t kManyRegions = 16;
     const std::string kClockedCones = "cones_clock";
     double cone_target = 0;
     {
@@ -8475,6 +8484,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         bool localized = false;
+        // Few of many regions hold the failing paths. A cover of the whole design then maps all the others again to change
+        // those few, which the cone covers already do one by one.
+        bool few_critical = false;
         // A multi-region direct seed already supplies a legal, sized area
         // baseline. Join choices along the critical paths and time the join
         // once. Keep whole recipes for an indivisible or unattributable cone.
@@ -8485,6 +8497,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto trials = search->cone_trials(available, backseed == "balanced", widen_late);
           if (trials.critical) {
             localized = true;
+            few_critical = available.regions.size() >= kManyRegions && trials.critical->regions.size() * 10 < available.regions.size();
             std::erase_if(recipes, [&](const Cover_recipe& recipe) { return !recipe.ware || (!has_operators && (!has_memory || !available.register_file)); });
             if (!trials.critical->regions.empty()) {
               recipes.insert(recipes.begin(), Cover_recipe{"cones", {}, false, trials.critical});
@@ -8673,6 +8686,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               continue;
             }
             if ((met && !area_covers && !recipes[i].ware) || (recipes[i].cones && !recipes[i].ware && recipes[i].round == 0 && best != 0)) {
+              continue;
+            }
+            // Only when a cone cover leads. Without one the design still needs another structure.
+            if (few_critical && !explicit_ware && !recipes[i].cones && kept != kNone && recipes[kept].cones && !recipes[kept].ware) {
+              if (opts.stats) {
+                std::print("synth[stats]: covers: {} skipped, few regions are critical\n", recipes[i].name);
+              }
               continue;
             }
             if (recipes[i].name == kClockedCones) {
@@ -8875,9 +8895,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                     std::print("synth[stats]: critical cones: {} more region(s) after {}\n", more->regions.size() - recipes[i].cones->regions.size(),
                                recipes[i].name);
                   }
-                  const auto& done = recipes[i];
-                  Cover_recipe next{std::format("cones_round{}", done.round + 2), {}, false, std::move(more), done.round + 1, cache_of(done)};
-                  recipes.insert(recipes.begin() + static_cast<ptrdiff_t>(i) + 1, std::move(next));
+                  // A cleaned region that fails again goes back to its first form. When that gives a selection this run
+                  // has already mapped, mapping it again costs a whole cover for the result that lost.
+                  if (std::ranges::none_of(std::span(recipes).first(i), [&](const Cover_recipe& r) { return r.same_forms(*more); })) {
+                    const auto& done = recipes[i];
+                    Cover_recipe next{std::format("cones_round{}", done.round + 2), {}, false, std::move(more), done.round + 1, cache_of(done)};
+                    recipes.insert(recipes.begin() + static_cast<ptrdiff_t>(i) + 1, std::move(next));
+                  } else if (opts.stats) {
+                    std::print("synth[stats]: critical cones: selection already tried\n");
+                  }
                 }
               }
             }
@@ -9625,10 +9651,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         auto actual = trial_inputs(timing_copy);
         final_cells->fanout = policy;
+        if (opts.stats) {
+          std::print("synth[stats]: cell rounds: up to {} rounds, {} timer calls\n", final_cells->rounds, final_cells->calls);
+          std::fflush(stdout);
+        }
         auto result = livehd::bsyn::optimize(library, top, actual, *cells, {}, *final_cells);
         backsynth_report.pop_back();
         backsynth_report += R"(,"cell_choices":)" + result.report_json + "}";
         res.recipe_steps.emplace_back(std::format("synth.backsynth.cells.trials={}.commits={}", result.trials, result.commits));
+        if (opts.stats) {
+          std::print("synth[stats]: cell rounds: {} rounds {} commits WNS {:.3f} -> {:.3f} ps area {:.4f} -> {:.4f}\n", result.cell_rounds, result.commits,
+                     result.before, result.after, result.area_before, result.area_after);
+        }
       }
       const auto io = library.find_io(top);
       auto audit = livehd::tmap::check_design_fanout(*io->get_graph(), in, *cells, design_fanout, policy);

@@ -2249,6 +2249,12 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     const auto legal = [&](Library& candidate) {
       return !cells_only || tmap::check_design_fanout(*root(candidate, top), inputs, cells, options.max_fanout, options.fanout).error.empty();
     };
+    // The same for the graph the timer holds.
+    const auto timed_legal = [&] {
+      return !cells_only || tmap::check_design_fanout(timer.timing.bound(), timer.fanout, inputs, cells, options.max_fanout, options.fanout).error.empty();
+    };
+    // Set while the timer still holds the winner, timed in full.
+    bool timed_winner = false;
     Score best = incumbent;
     std::unique_ptr<Library> winner;
     Batch chosen;
@@ -2532,23 +2538,6 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         break;
       }
       auto [scratch, members, failed] = assemble(take);
-      // Shorter prefixes keep the first picks. One pick that breaks the fanout rules there would refuse them all, so
-      // find the pick that breaks them and drop it alone. This needs no timing.
-      if (!failed && illegal < max_illegal && !legal(*scratch)) {
-        size_t good = 0, bad = take;
-        while (bad - good > 1 && !failed) {
-          const auto middle = good + (bad - good) / 2;
-          auto prefix = assemble(middle);
-          failed = prefix.failed;
-          (legal(*prefix.graph) ? good : bad) = middle;
-        }
-        if (!failed) {
-          failed = bad - 1;
-        }
-        ++illegal;
-        ++stats.rejected;
-        --tries;  // the batch was not timed
-      }
       if (failed) {
         picked.erase(picked.begin() + static_cast<std::ptrdiff_t>(*failed));
         take = std::min(take, picked.size());
@@ -2567,9 +2556,31 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
                members.size(), incumbent.worst, result.worst, expected.worst, incumbent.total, result.total, expected.total, incumbent.area, result.area)
           .emit();
       bool ok = better(result, incumbent) || trade_pays(incumbent.worst, incumbent.total, incumbent.area, result.worst, result.total, result.area, options);
+      if (ok && !timed_legal()) {
+        ok = false;
+        // Shorter prefixes keep the first picks. One pick that breaks the fanout rules there would refuse them all, so
+        // find the pick that breaks them and drop it alone. This needs no timing.
+        if (illegal < max_illegal) {
+          size_t good = 0, bad = take;
+          while (bad - good > 1 && !failed) {
+            const auto middle = good + (bad - good) / 2;
+            auto prefix = assemble(middle);
+            failed = prefix.failed;
+            (legal(*prefix.graph) ? good : bad) = middle;
+          }
+          ++illegal;
+          ++stats.rejected;
+          --tries;
+          picked.erase(picked.begin() + static_cast<std::ptrdiff_t>(failed.value_or(bad - 1)));
+          take = std::min(take, picked.size());
+          continue;
+        }
+      }
       if (ok) {
+        const auto calls = stats.calls;
         timer.record_loads(result);
-        ok = admissible(*current, result) && legal(*scratch);
+        ok = admissible(*current, result);
+        timed_winner = ok && stats.calls == calls;
       }
       if (ok) {
         best = std::move(result);
@@ -2647,8 +2658,9 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       cells_stop = stats.exhausted ? "calls" : "converged";
       break;
     }
-    auto check = timer.measure(*root(*winner, top));
-    if (check != best) {
+    // The batch check may leave the timer on the winner. Otherwise bind it again.
+    auto check = timed_winner ? std::move(best) : timer.measure(*root(*winner, top));
+    if (!timed_winner && check != best) {
       throw std::runtime_error("backward trial changed on full rebind");
     }
     kept = std::move(winner);

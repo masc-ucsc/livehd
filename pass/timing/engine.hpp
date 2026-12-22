@@ -1012,6 +1012,8 @@ private:
   // does not depend on the edits that came before it.
   static constexpr size_t slack_block = 64;
   std::vector<double> slack_sum_;
+  std::vector<double> slack_below_;  // what lies below slack_limit_, the limit of the last tns_below()
+  float slack_limit_ = 0;
   std::vector<float> slack_min_;
   std::vector<uint32_t> slack_stale_;  // blocks to total again
   std::vector<uint8_t> slack_is_stale_;

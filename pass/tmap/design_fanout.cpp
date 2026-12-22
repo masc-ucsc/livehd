@@ -1639,6 +1639,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     const auto limits = fanout_limits(bound, data_max);
     float relaxed = std::numeric_limits<float>::infinity();
     float shield_limit = 0;
+    bool setup_met = false;
     if (session && options.realize) {
       float period = 0;
       for (const auto& clock : session->engine().constraints().clocks) {
@@ -1650,6 +1651,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       // Optional isolation follows the actual worst path even when setup is failing. The window is a fraction of the
       // time that path takes: a fraction of a period no path can meet selects nothing beyond the worst path itself.
       shield_limit = session->engine().wns() + std::min(kRelaxed, options.shield_window) * (period - std::min(0.f, session->engine().wns()));
+      setup_met = session->engine().wns() >= 0 && std::isfinite(session->engine().wns());
       if (!options.area_priority && std::isfinite(session->engine().wns())) {
         relaxed += std::max(0.f, session->engine().wns());
       }
@@ -1803,15 +1805,14 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
           if (net_slack <= shield_limit) {
             const auto from = node.get_driver_pin(netlist.pin_type(driver).name);
             // The urgent loads next to the driver can stay on it. One behind a port of the region moves with that port.
-            const auto on_driver = [&](uint32_t sink) {
-              const auto& reader = bound.cell_node[netlist.cell_of(sink)];
-              return reader.is_valid() && bound.cell_context[netlist.cell_of(sink)] == bound.cell_context[netlist.cell_of(driver)]
-                     && key_of(reader.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin()) == key_of(from);
-            };
             // Moving only the relaxed loads costs a buffer on nearly every net of the path. Slack past the constraint does
             // not pay for it.
-            const auto split = shield_met ? Split_shield{load_shield(netlist, session->engine(), cells, driver, *buffer), {}}
-                                          : split_shield(netlist, session->engine(), cells, driver, *buffer, on_driver);
+            const auto on_driver = [&](uint32_t sink) {
+              const auto& reader = bound.cell_node[netlist.cell_of(sink)];
+              return !setup_met && reader.is_valid() && bound.cell_context[netlist.cell_of(sink)] == bound.cell_context[netlist.cell_of(driver)]
+                     && key_of(reader.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin()) == key_of(from);
+            };
+            const auto split = split_shield(netlist, session->engine(), cells, driver, *buffer, on_driver);
             const auto cell = split.cell;
             std::set<Key> kept;
             for (const auto sink : split.direct) {
