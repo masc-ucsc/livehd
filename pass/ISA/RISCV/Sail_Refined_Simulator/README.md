@@ -1224,9 +1224,13 @@ second are `minstret` over the timer; `census/LIFT_speed.tsv`, rows `lift_run_ar
 | before (LiveHD db3bbd22a9) | 9.31 s (537 steps/s) | 40.8 s (245) | 151.8 s (132) | about 4.4 days (extrapolated: 4 times per doubling) |
 | after | 0.050 s (100,600 steps/s) | 0.092 s (108,400) | 0.187 s (107,200) | 8.74 s (114,400) |
 
-| MIPS, `max:1000000` | count | memcpy | crc | sort |
+| MIPS | count | memcpy | crc | sort |
 |---|---|---|---|---|
-| `arch` | 0.114 | 0.114 | 0.132 | 0.108 |
+| `arch`, `max:1000000` | 0.114 | 0.114 | 0.132 | 0.108 |
+| `arch`, whole runs (about 10^8 steps each; one round) | 0.129 | 0.128 | 0.142 | 0.115 |
+
+The whole runs (793 to 886 s each, peak RSS 85 MB, each loop's exit code) step as fast as their first 10^6
+steps: the time is linear in the run's length. One round only: seven would hold the machine lock about six hours.
 
 The time of a step is now `Arch_Model`'s own: gdb samples of `count` land in its `BitVec` arithmetic (each
 `BitVec.ofNat` computes `2^w` with GMP) and, for about a third of them, in the fold's second fetch and decode of
