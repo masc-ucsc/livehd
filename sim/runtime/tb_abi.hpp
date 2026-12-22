@@ -57,12 +57,13 @@ struct Rt {
   // Typed integer valueplusarg. The buffer arrives initialized to its fallback.
   void (*integer_plusarg)(Rt* rt, int64_t key, uint32_t bits, uint32_t flags, uint64_t* words);
   void (*step_done)(Rt* rt, const uint64_t* state);
+  int64_t loop_budget;
 };
 // Indices of the fields above in 64-bit words (the generated code addresses them that way).
 constexpr int kRtAssert = 0, kRtPrint = 1, kRtCheckpoint = 2, kRtTrace = 3, kRtUnknown = 4, kRtStr = 5, kRtUndefined = 6, kRtPlusarg = 7, kRtUser = 8,
               kRtCycle = 9, kRtCkptLeft = 10, kRtResume = 11, kRtResumeStmt = 12, kRtStop = 13, kRtFrame = 14, kRtPeriod = 15, kRtTickIndex = 16,
               kRtResolvedParams = 17;
-constexpr int kRtIntegerPlusarg = 18, kRtStepDone = 19;
+constexpr int kRtIntegerPlusarg = 18, kRtStepDone = 19, kRtLoopBudget = 20;
 constexpr uint32_t kPlusargDefault = 1, kPlusargSigned = 2;
 constexpr const char* kTraceObject = "drv.tb.trace.o";
 

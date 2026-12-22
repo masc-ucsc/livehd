@@ -24,6 +24,7 @@ struct Run_request {
 
   std::string ckpt_dir, ckpt_min_secs, ckpt_max, ckpt_max_overhead, ckpt_every;
   long restart_cycle = -1;
+  std::string restart_from;
 
   bool list_signals = false;
   std::string probe;

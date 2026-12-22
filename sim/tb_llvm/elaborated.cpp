@@ -1071,6 +1071,25 @@ private:
     }
   }
 
+  void spend_loop_budget() {
+    if (trace_) {
+      return;
+    }
+    const auto budget = word(rt_, prp_tb::kRtLoopBudget);
+    b_.CreateStore(b_.CreateSub(b_.CreateLoad(module_.i64_, budget), i64(1)), budget);
+    return_if_spent();
+  }
+
+  void return_if_spent() {
+    auto* fn = b_.GetInsertBlock()->getParent();
+    auto* spent = BasicBlock::Create(module_.ctx(), "budget.spent", fn);
+    auto* next = BasicBlock::Create(module_.ctx(), "budget.next", fn);
+    b_.CreateCondBr(b_.CreateICmpSLT(b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtLoopBudget)), i64(0)), spent, next);
+    b_.SetInsertPoint(spent);
+    b_.CreateRet(b_.CreateLoad(module_.i64_, failures_));
+    b_.SetInsertPoint(next);
+  }
+
   void step_done() {
     auto* fn = b_.GetInsertBlock()->getParent();
     auto* due = BasicBlock::Create(module_.ctx(), "step.due", fn);
@@ -1150,6 +1169,9 @@ private:
         offset += words;
       }
     }
+    if (!restore && offset < frame_words_) {
+      b_.CreateMemSet(word(frame, offset), b_.getInt8(0), 8 * (frame_words_ - offset), llvm::Align(8));
+    }
     frame_words_ = std::max(frame_words_, offset);
   }
 
@@ -1169,6 +1191,7 @@ private:
     const auto type = llvm::FunctionType::get(module_.void_, {module_.ptr_, module_.ptr_, module_.i64_, module_.i64_}, false);
     const auto cycle = b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtCycle));
     b_.CreateCall(type, callback, {rt_, state_, cycle, i64(statement)});
+    return_if_spent();
     b_.CreateBr(decrement);
     b_.SetInsertPoint(decrement);
     b_.CreateStore(b_.CreateSub(b_.CreateLoad(module_.i64_, until), i64(1)), until);
@@ -1210,6 +1233,18 @@ private:
       frame.push_back(local);
     };
     if (top_index) {
+      std::set<std::string, std::less<>> used;
+      for (const auto& name : instance_order_) {
+        used.insert({"%clock_level." + name, "%clock_previous." + name});
+      }
+      for (auto later = stmt; later.is_valid(); later = ln_.get_sibling_next(later)) {
+        for (auto node : ln_.depth_preorder(later)) {
+          used.emplace(ln_.get_name(node));
+        }
+      }
+      const auto unused = [&](const auto& entry) { return !used.contains(entry.first); };
+      std::erase_if(locals_, unused);
+      std::erase_if(arrays_, unused);
       const Type count_type{64, false};
       keep("", {failures_, count_type});
       for (const auto& [name, local] : locals_) {
@@ -1258,6 +1293,9 @@ private:
         [&](Scalar index, BasicBlock* next, BasicBlock* exit) {
           continue_target_ = next;
           break_target_ = exit;
+          if (!top_index) {
+            spend_loop_budget();
+          }
           assign(clock, index);
           advance_cycle();
           if (callback) {
@@ -1795,7 +1833,10 @@ private:
         if (N::is_const(ln_.get_type(first)) && ln_.get_name(first) == "1") {
           advance();
         } else {
-          counted_loop(read(first), "step", [&](Scalar, BasicBlock*, BasicBlock*) { advance(); });
+          counted_loop(read(first), "step", [&](Scalar, BasicBlock*, BasicBlock*) {
+            spend_loop_budget();
+            advance();
+          });
         }
         return;
       case N::Lnast_ntype_if        :

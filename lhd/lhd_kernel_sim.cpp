@@ -561,6 +561,15 @@ void sim_command(Options& opts, Result& res) {
     throw Lhd_error{"usage", "--restart-cycle needs checkpoints — do not combine it with --set sim.checkpoint=false",
                     "run once with checkpointing on to create them, then --restart-cycle"};
   }
+  if (!opts.sim_restart_from.empty()) {
+    if (opts.sim_restart_cycle >= 0 || eval_counts) {
+      throw Lhd_error{"usage", std::format("--restart-from cannot be combined with {}", eval_counts ? "evaluation counts" : "--restart-cycle"), ""};
+    }
+    if (!fs::is_directory(opts.sim_restart_from)) {
+      throw Lhd_error{"missing_file", std::format("--restart-from directory '{}' does not exist", opts.sim_restart_from),
+                      "pass the --workdir of an earlier run of the same test"};
+    }
+  }
 
   size_t test_count = 0;
 
@@ -750,6 +759,9 @@ void sim_command(Options& opts, Result& res) {
   request.ckpt_max_overhead = ckpt_max_overhead;
   request.ckpt_every = ckpt_every;
   request.restart_cycle = opts.sim_restart_cycle;
+  if (!opts.sim_restart_from.empty()) {
+    request.restart_from = (fs::absolute(opts.sim_restart_from) / "ckpt").lexically_normal().string();
+  }
   request.list_signals = opts.sim_list_signals;
   request.probe = opts.sim_probe;
   request.probe_from = opts.sim_probe_from;

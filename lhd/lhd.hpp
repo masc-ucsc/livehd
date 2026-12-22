@@ -230,6 +230,7 @@ struct Options {
   // `sim` debug-replay flags (sim_checkpoint_debug_plan). The driver loads the
   // nearest checkpoint <= the target and resumes from there. -1 = not requested.
   long                     sim_restart_cycle   = -1;     // --restart-cycle N: jump to cycle N
+  std::string              sim_restart_from;
   long                     sim_vcd_from        = -1;     // --vcd-from Y: trace VCD starting at cycle Y
   long                     sim_vcd_to          = -1;     // --vcd-to Z: trace VCD up to cycle Z (with --vcd-from)
   bool                     sim_vcd_on_fail     = false;  // --vcd-on-fail: re-run a failed test with a VCD of the failure region

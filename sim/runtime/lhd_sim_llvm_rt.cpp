@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -336,6 +337,13 @@ public:
 
 using Step_values = std::map<std::pair<size_t, const Field*>, std::vector<uint64_t>>;
 
+struct Site_report {
+  std::string what, where, text;
+  bool fatal = false;
+};
+
+struct Checkpoint;
+
 struct Rt_ctx : prp_tb::Rt {
   const std::vector<Site>* sites = nullptr;
   const std::vector<Print_site>* prints = nullptr;
@@ -379,9 +387,13 @@ struct Rt_ctx : prp_tb::Rt {
   std::string test_id;
   const std::vector<std::pair<std::string, std::string>>* descriptors = nullptr;
   std::vector<Settle> mark, settle;
+  std::vector<std::string> inst_names;
   std::vector<uint64_t> step_words;
   int64_t step_cycle = -2;
   int64_t iteration = 0, armed = 0;
+  std::string* segment_out = nullptr;
+  std::vector<Site_report>* segment_sites = nullptr;
+  Checkpoint* segment_end = nullptr;
 };
 
 long poll_period(const Ckpt_cfg& c) { return c.every > 0 ? c.every : 256; }
@@ -879,12 +891,37 @@ std::expected<Start, std::string> read_start(const Rt_ctx& rt, const fs::path& d
   return start;
 }
 
-void fill_start(const Rt_ctx& rt, Start& start, const Checkpoint& known) {
-  for (const auto& f : start.fields) {
-    if (!f.given) {
-      std::ranges::copy(words_of(rt, f.inst, *f.field, known.state), words_of(rt, f.inst, *f.field, start.at.state).begin());
+std::span<const uint64_t> stepped_words(const Checkpoint& at, const Start_field& f) {
+  if (at.last_step) {
+    if (const auto it = at.last_step->find({f.inst, f.field}); it != at.last_step->end()) {
+      return it->second;
     }
   }
+  return {};
+}
+
+bool same_value(const Rt_ctx& rt, const Start_field& f, const Checkpoint& a, const Checkpoint& b) {
+  return f.field->kind == Field::output
+         || (std::ranges::equal(words_of(rt, f.inst, *f.field, a.state), words_of(rt, f.inst, *f.field, b.state))
+             && (!a.last_step || std::ranges::equal(stepped_words(a, f), stepped_words(b, f))));
+}
+
+bool fill_start(const Rt_ctx& rt, Start& start, const Checkpoint& known) {
+  auto& at = start.at;
+  bool changed = false;
+  for (const auto& f : start.fields) {
+    if (f.given || same_value(rt, f, at, known)) {
+      continue;
+    }
+    changed = true;
+    std::ranges::copy(words_of(rt, f.inst, *f.field, known.state), words_of(rt, f.inst, *f.field, at.state).begin());
+    if (const auto words = stepped_words(known, f); words.empty()) {
+      at.last_step->erase({f.inst, f.field});
+    } else {
+      at.last_step->insert_or_assign({f.inst, f.field}, std::vector(words.begin(), words.end()));
+    }
+  }
+  return changed;
 }
 
 void settle_start(const Rt_ctx& rt, Step_values last_step, std::vector<uint64_t>& state) {
@@ -905,12 +942,248 @@ void settle_start(const Rt_ctx& rt, Step_values last_step, std::vector<uint64_t>
   each_instance(rt.mark);
 }
 
+struct Segment {
+  Start start;
+  std::vector<uint64_t> settled;
+  Checkpoint end;
+  int64_t to = 0, loop_budget = 0;
+  bool ran = false, informed = false;
+  int64_t fails = 0, cycle = -1;
+  Fail_info first;
+  std::string out, plusarg_err;
+  std::vector<Site_report> sites;
+  std::vector<uint64_t> resolved;
+  std::vector<std::string> pool;
+  std::set<std::string> consumed;
+  std::exception_ptr error;
+};
+
+void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stmt);
+
+void run_segment(const Rt_ctx& original, const std::vector<int64_t>& args, Test_fn run, Segment& s, bool front) {
+  try {
+    auto rt = original;
+    auto state = front ? std::move(s.start.at.state) : s.start.at.state;
+    auto frame = s.start.at.frame;
+    s.resolved.assign(args.size(), 0);
+    s.end = {};
+    s.first = {};
+    s.out.clear();
+    s.sites.clear();
+    s.consumed.clear();
+    s.error = nullptr;
+    rt.first = &s.first;
+    rt.consumed = &s.consumed;
+    rt.resolved_params = s.resolved.data();
+    rt.segment_out = &s.out;
+    rt.segment_sites = &s.sites;
+    rt.segment_end = &s.end;
+    rt.frame = frame.data();
+    rt.checkpoint = checkpoint_cb;
+    rt.step_done = step_done_cb;
+    rt.plusarg_err.clear();
+    start_at(rt, s.start.at);
+    rt.armed = rt.ckpt_left = s.to - s.start.at.iteration;
+    if (!front) {
+      rt.loop_budget = s.loop_budget;
+      settle_start(rt, *s.start.at.last_step, state);
+      s.settled = scalar_words(rt, state.data());
+    }
+    s.fails = run(&rt, state.data(), args.data());
+    s.end.state = std::move(state);
+    s.cycle = rt.cycle;
+    s.pool = rt.pool.values();
+    s.plusarg_err = std::move(rt.plusarg_err);
+    s.ran = front || s.end.iteration >= 0 || rt.loop_budget >= 0;
+  } catch (...) {
+    s.error = std::current_exception();
+    s.ran = front;
+  }
+}
+
+enum class Match { same, missing, differs };
+
+Match match(const Rt_ctx& rt, const Checkpoint& reached, const Segment& s, std::string& where) {
+  const auto& fields = s.start.fields;
+  const auto& at = s.start.at;
+  const bool test_same = reached.last_step
+                         && std::tie(reached.iteration, reached.cycle, reached.stmt, reached.tick_index, reached.period, reached.pool)
+                                == std::tie(at.iteration, at.cycle, at.stmt, at.tick_index, at.period, at.pool)
+                         && std::ranges::equal(reached.frame | std::views::drop(1), at.frame | std::views::drop(1));
+  for (const auto& f : fields) {
+    if (f.given && !same_value(rt, f, reached, at)) {
+      where = rt.inst_names[f.inst] + "." + f.field->name;
+      return Match::differs;
+    }
+  }
+  if (!test_same) {
+    where = "the test's own variables";
+    return Match::differs;
+  }
+  const bool filled_same = std::ranges::all_of(fields, [&](const Start_field& f) { return f.given || same_value(rt, f, reached, at); });
+  return filled_same && (!s.ran || s.settled == scalar_words(rt, reached.state.data())) ? Match::same : Match::missing;
+}
+
+struct Restart_report {
+  size_t checkpoints = 0, same = 0;
+  int64_t cycle = -1;
+  std::string where;
+};
+
+void take_results(Rt_ctx& rt, const Segment& s) {
+  if (s.error) {
+    std::rethrow_exception(s.error);
+  }
+  std::fwrite(s.out.data(), 1, s.out.size(), stdout);
+  for (const auto& site : s.sites) {
+    if (rt.reported.insert({site.what, site.where}).second) {
+      std::fwrite(site.text.data(), 1, site.text.size(), stderr);
+      rt.undefined_errors += site.fatal ? 1 : 0;
+    }
+  }
+  if (!rt.first->has) {
+    *rt.first = s.first;
+  }
+  if (rt.plusarg_err.empty()) {
+    rt.plusarg_err = s.plusarg_err;
+  }
+  rt.consumed->insert(s.consumed.begin(), s.consumed.end());
+  rt.pool.restore(s.pool);
+  rt.cycle = s.cycle;
+}
+
+void save_checkpoint(Rt_ctx& rt, const Checkpoint& at) {
+  const auto dir = rt.test_dir + "/c" + std::to_string(at.cycle);
+  std::error_code ec;
+  fs::create_directories(rt.test_dir, ec);
+  if (!write_checkpoint_files(rt, dir, at.state.data(), at)) {
+    std::fprintf(stderr, "lhd sim: checkpoint write failed in %s\n", dir.c_str());
+  }
+  rt.wrote_checkpoint = true;
+}
+
+int64_t run_from_checkpoints(Rt_ctx& rt, const std::string& dir, Checkpoint power_on, const std::vector<int64_t>& args, std::vector<uint64_t>& resolved,
+                             Test_fn run, size_t jobs, Restart_report& report) {
+  const auto saved = list_checkpoints(dir);
+  std::deque<Segment> line(1);
+  line.front().start.at = std::move(power_on);
+  size_t next = 0;
+  int64_t stride = 0, rate = 0;
+  std::string refused;
+  const auto load = [&] {
+    while (next < saved.size()) {
+      const auto& [cycle, path] = saved[next++];
+      auto start = read_start(rt, path);
+      if (!start) {
+        refused = std::format("c{} {}", cycle, start.error());
+      } else if (auto& last = line.back(); start->at.iteration > last.start.at.iteration) {
+        last.to = start->at.iteration;
+        last.loop_budget = start->at.period - last.start.at.period + start->at.cycle - last.start.at.cycle;
+        const auto iterations = last.to - last.start.at.iteration;
+        stride = std::max(stride, iterations);
+        rate = std::max(rate, last.loop_budget / iterations + 1);
+        line.emplace_back().start = std::move(*start);
+        report.checkpoints = saved.size();
+        return true;
+      }
+    }
+    return false;
+  };
+  int64_t fails = 0;
+  bool ahead = true;
+  while (true) {
+    while (line.size() <= jobs && load()) {
+    }
+    if (report.checkpoints == 0) {
+      std::fprintf(stderr, "lhd sim: no checkpoint in %s can start this run%s; running from cycle 0\n", dir.c_str(),
+                   refused.empty() ? "" : std::format(" ({})", refused).c_str());
+      return run(&rt, line.front().start.at.state.data(), args.data());
+    }
+    if (line.size() <= jobs) {
+      auto& last = line.back();
+      const auto iterations = rt.ckpt.every > 0 ? rt.ckpt.every : std::max<int64_t>(stride, poll_period(rt.ckpt));
+      last.to = last.start.at.iteration + iterations;
+      last.loop_budget = rate * iterations;
+    }
+    {
+      std::vector<std::jthread> threads;
+      const auto active = ahead ? std::min(jobs, line.size()) : 1;
+      for (size_t i = 1; i <= active && i < line.size(); ++i) {
+        auto& s = line[i];
+        s.informed = line[i - 1].end.iteration == s.start.at.iteration;
+        if (fill_start(rt, s.start, s.informed ? line[i - 1].end : line.front().start.at)) {
+          s.ran = false;
+        }
+      }
+      try {
+        for (size_t i = 1; i < active; ++i) {
+          if (!line[i].ran) {
+            threads.emplace_back([&, i] { run_segment(rt, args, run, line[i], false); });
+          }
+        }
+      } catch (const std::exception&) {
+        ahead = false;
+      }
+      run_segment(rt, args, run, line.front(), true);
+    }
+    while (line.front().ran) {
+      auto s = std::move(line.front());
+      line.pop_front();
+      take_results(rt, s);
+      if (s.start.at.iteration == 0) {
+        resolved = s.resolved;
+      }
+      fails += s.fails;
+      auto& here = s.end;
+      if (here.iteration < 0) {
+        if (!line.empty() && report.cycle < 0) {
+          report.cycle = s.cycle + 1;
+          report.where = "the length of the test";
+        }
+        return fails;
+      }
+      if (rt.ckpt.enabled && here.last_step) {
+        here.frame[0] = fails;
+        save_checkpoint(rt, here);
+        if (next == saved.size()) {
+          reap_checkpoint(rt);
+        }
+      }
+      here.frame[0] = 0;
+      if (line.empty()) {
+        line.emplace_back().start.at = std::move(here);
+        break;
+      }
+      auto& following = line.front();
+      std::string where;
+      const auto found = match(rt, here, following, where);
+      ahead = found == Match::same || (ahead && found == Match::missing && !following.informed);
+      if (found != Match::differs) {
+        ++report.same;
+      } else if (report.cycle < 0) {
+        report.cycle = here.cycle;
+        report.where = where;
+      }
+      if (found == Match::same && following.ran) {
+        continue;
+      }
+      following.start.at = std::move(here);
+      following.ran = false;
+    }
+  }
+}
+
 void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stmt) {
   auto* rt = static_cast<Rt_ctx*>(base);
   if (rt->iteration >= 0) {
     rt->iteration += rt->armed;
   }
   rt->armed = rt->ckpt_left = poll_period(rt->ckpt);
+  if (rt->segment_end != nullptr) {
+    *rt->segment_end = checkpoint_here(*rt, state, cycle, stmt);
+    rt->loop_budget = -1;
+    return;
+  }
   if (!rt->ckpt.enabled) {
     return;
   }
@@ -1204,6 +1477,22 @@ std::string format_site(const Rt_ctx& rt, const Print_site& s, const uint64_t* w
   return line;
 }
 
+void print_text(const Rt_ctx& rt, const std::string& text) {
+  if (rt.segment_out != nullptr) {
+    *rt.segment_out += text;
+  } else {
+    std::fwrite(text.data(), 1, text.size(), stdout);
+  }
+}
+
+void report_site(const Rt_ctx& rt, const Dut::Undefined& site, std::string text) {
+  if (rt.segment_sites != nullptr) {
+    rt.segment_sites->push_back({site.what, site.where, std::move(text), site.fatal});
+  } else {
+    std::fwrite(text.data(), 1, text.size(), stderr);
+  }
+}
+
 void print_cb(prp_tb::Rt* base, uint32_t site, const uint64_t* words) {
   auto* rt = static_cast<Rt_ctx*>(base);
   if (rt->replaying) {
@@ -1214,7 +1503,7 @@ void print_cb(prp_tb::Rt* base, uint32_t site, const uint64_t* words) {
   if (s.newline) {
     line += '\n';
   }
-  std::fwrite(line.data(), 1, line.size(), stdout);
+  print_text(*rt, line);
 }
 
 // A string value: formatted now, interned so equal text has an equal handle (a comparison is an integer compare).
@@ -1337,10 +1626,10 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
     if (u.fatal) {
       // A value that may be invalid (`nil`) reached a
       // commit point the compiler could not prove valid, and it was invalid.
-      std::fprintf(stderr,
-                   "lhd sim: error: %s at %s%s: the committed value is invalid (nil); later occurrences at this site are not "
-                   "reported (--set sim.warn_undefined=false silences)\n",
-                   u.what.c_str(), u.where.c_str(), when);
+      report_site(*rt, u,
+                  std::format("lhd sim: error: {} at {}{}: the committed value is invalid (nil); later occurrences at this site are not "
+                              "reported (--set sim.warn_undefined=false silences)\n",
+                              u.what, u.where, when));
       ++rt->undefined_errors;
       if (!rt->first->has) {
         rt->first->has = true;
@@ -1360,10 +1649,10 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
       }
       continue;
     }
-    std::fprintf(stderr,
-                 "lhd sim: warning: %s at %s%s: the value is undefined; later occurrences at this site are not reported "
-                 "(--set sim.warn_undefined=false silences)\n",
-                 u.what.c_str(), u.where.c_str(), when);
+    report_site(*rt, u,
+                std::format("lhd sim: warning: {} at {}{}: the value is undefined; later occurrences at this site are not reported "
+                            "(--set sim.warn_undefined=false silences)\n",
+                            u.what, u.where, when));
   }
 }
 
@@ -1373,17 +1662,15 @@ void assert_fail(prp_tb::Rt* base, uint32_t site, int64_t cycle, const uint64_t*
     return;
   }
   const auto& s = (*rt->sites)[site];
-  if (s.cmp) {
-    std::printf("%s:assert fail: clock=%ld: %s%s%s %s %s%s%s", s.loc.c_str(), static_cast<long>(cycle), s.lhs.c_str(), s.lhs_lit ? "" : "=",
-                s.lhs_lit ? "" : wide_decimal(lhs, s.lhs_bits).c_str(), s.op.c_str(), s.rhs.c_str(), s.rhs_lit ? "" : "=",
-                s.rhs_lit ? "" : wide_decimal(rhs, s.rhs_bits).c_str());
-  } else {
-    std::printf("%s:assert fail: clock=%ld: condition `%s` is false", s.loc.c_str(), static_cast<long>(cycle), s.cond.c_str());
-  }
+  const auto operand
+      = [](const std::string& text, bool literal, const uint64_t* words, unsigned bits) { return literal ? text : text + "=" + wide_decimal(words, bits); };
+  auto line = std::format("{}:assert fail: clock={}: ", s.loc, cycle);
+  line += s.cmp ? std::format("{} {} {}", operand(s.lhs, s.lhs_lit, lhs, s.lhs_bits), s.op, operand(s.rhs, s.rhs_lit, rhs, s.rhs_bits))
+                : std::format("condition `{}` is false", s.cond);
   if (!s.msg.empty()) {
-    std::printf("  [%s]", s.msg.c_str());
+    line += std::format("  [{}]", s.msg);
   }
-  std::printf("\n");
+  print_text(*rt, line + "\n");
   if (!rt->first->has) {
     rt->first->has = true;
     rt->first->cycle = cycle;
@@ -1794,7 +2081,7 @@ int main(int argc, char** argv) {
   uint64_t seed = 1;
   Ckpt_cfg ckpt;
   long restart_cycle = -1;
-  std::string restore_from;
+  std::string restore_from, restart_from;
   Replay_config replay;
   bool check_observation = false;
   std::map<std::string, std::string> plus;
@@ -1842,6 +2129,8 @@ int main(int argc, char** argv) {
       restart_cycle = std::strtol(next().c_str(), nullptr, 10);
     } else if (a == "--restore-from") {
       restore_from = next();
+    } else if (a == "--restart-from") {
+      restart_from = next();
     } else if (a == "--vcd-out") {
       replay.vcd_out = next();
     } else if (a == "--vcd-from") {
@@ -1893,8 +2182,8 @@ int main(int argc, char** argv) {
     }
   }
 
-  if ((restart_cycle >= 0) + !restore_from.empty() + replay.requested() > 1) {
-    std::fprintf(stderr, "lhd sim: --restart-cycle, --restore-from and observation options cannot be combined\n");
+  if ((restart_cycle >= 0) + !restore_from.empty() + !restart_from.empty() + replay.requested() > 1) {
+    std::fprintf(stderr, "lhd sim: --restart-cycle, --restore-from, --restart-from and observation options cannot be combined\n");
     return 2;
   }
 
@@ -1932,8 +2221,8 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  if (schema < prp_tb::kRestartSchema && !restore_from.empty()) {
-    std::fprintf(stderr, "lhd sim: --restore-from needs a current simulation setup; rerun the setup\n");
+  if (schema < prp_tb::kRestartSchema && !(restore_from.empty() && restart_from.empty())) {
+    std::fprintf(stderr, "lhd sim: --restore-from and --restart-from need a current simulation setup; rerun the setup\n");
     return 2;
   }
   const bool legacy = schema < 2;
@@ -2171,7 +2460,7 @@ int main(int argc, char** argv) {
     long fails = -1;
     long invalid_reads = 0;  // invalid-read checks hit (part of `fails`)
     Fail_info first;
-    std::string eval_json;
+    std::string eval_json, restart_json;
     uint64_t sim_cycles = 0;
     const auto t0 = std::chrono::steady_clock::now();
     if (err.empty()) {
@@ -2293,6 +2582,7 @@ int main(int argc, char** argv) {
           rt.resume = -1;
           rt.resume_stmt = -1;
           rt.stop = 0;
+          rt.loop_budget = std::numeric_limits<int64_t>::max();
           rt.frame = frame.data();
           // checkpoints: <dir>/<test>/c<cycle>/{state.bin,frame.bin,meta.json,complete}
           rt.ckpt = ckpt;
@@ -2327,6 +2617,7 @@ int main(int argc, char** argv) {
           for (const auto& in : t["instances"].GetArray()) {
             rt.inst_duts.push_back(&duts.at(in["stem"].GetString()));
             rt.inst_bases.push_back(in["base"].GetUint64());
+            rt.inst_names.emplace_back(in["var"].GetString());
             rt.inst_seen.emplace_back(rt.inst_duts.back()->undefined.size(), uint8_t{0});
           }
           if (restart_cycle >= 0) {
@@ -2342,6 +2633,9 @@ int main(int argc, char** argv) {
               std::fprintf(stderr, "lhd sim: no compatible checkpoint <= %ld; replaying from cycle 0\n", restart_cycle);
             }
           }
+          if (!restart_from.empty() && t["instances"].Size() > 0 && t["instances"][0].HasMember("eval_word")) {
+            err = "--restart-from cannot count evaluations";
+          }
           if (!restore_from.empty()) {
             if (auto start = read_start(rt, restore_from); !start) {
               err = std::format("the checkpoint {} {}", restore_from, start.error());
@@ -2356,7 +2650,7 @@ int main(int argc, char** argv) {
               rt.design_id += "+restored";
               std::fprintf(stderr,
                            "lhd sim: warning: started at cycle %lld from %s: nothing shows that this design gets to that state, so the results may be "
-                           "wrong\n",
+                           "wrong (lhd sim --restart-from goes from cycle 0)\n",
                            static_cast<long long>(start->at.cycle), restore_from.c_str());
             }
           }
@@ -2375,7 +2669,29 @@ int main(int argc, char** argv) {
           if (err.empty()) {
             std::vector<uint64_t> resolved(args.size());
             rt.resolved_params = resolved.data();
-            fails = run(&rt, state.data(), args.data());
+            if (restart_from.empty()) {
+              fails = run(&rt, state.data(), args.data());
+            } else {
+              Checkpoint power_on{.tick_index = 0};
+              power_on.iteration = 0;
+              power_on.pool = rt.pool.values();
+              power_on.state = std::move(state);
+              power_on.frame = frame;
+              Restart_report report;
+              const auto folder = restart_from + "/" + safe;
+              fails = run_from_checkpoints(rt, folder, std::move(power_on), args, resolved, run, std::max(1U, replay.jobs), report);
+              std::string difference;
+              restart_json = std::format(",\"restart\":{{\"checkpoints\":{},\"same\":{}", report.checkpoints, report.same);
+              if (report.cycle >= 0) {
+                difference = std::format("; first difference at cycle {} in {}", report.cycle, report.where);
+                restart_json += std::format(",\"cycle\":{},\"signal\":\"{}\"", report.cycle, escape(report.where));
+              }
+              restart_json += "}";
+              if (report.checkpoints > 0) {
+                std::fprintf(stderr, "lhd sim: %zu of %zu checkpoints in %s agree with this run%s\n", report.same, report.checkpoints, folder.c_str(),
+                             difference.c_str());
+              }
+            }
             if (fails >= 0 && rt.undefined_errors > 0) {
               invalid_reads = static_cast<long>(rt.undefined_errors);
               fails += invalid_reads;  // An invalid read fails the test
@@ -2501,7 +2817,7 @@ int main(int argc, char** argv) {
       if (!eval_json.empty()) {
         rj += ",\"evaluations\":[" + eval_json + "]";
       }
-      rj += ",\"sim_cycles\":" + std::to_string(sim_cycles) + ",\"sim_ns\":" + std::to_string(sim_ns) + "}";
+      rj += restart_json + ",\"sim_cycles\":" + std::to_string(sim_cycles) + ",\"sim_ns\":" + std::to_string(sim_ns) + "}";
     }
     std::fflush(stdout);
   }

@@ -221,6 +221,7 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
   rt.user = &run;
   rt.cycle = rt.resume = rt.resume_stmt = -1;
   rt.frame = frame.data();
+  rt.loop_budget = 15;
   rt.assert_fail = [](prp_tb::Rt* runtime, uint32_t, int64_t, const uint64_t*, const uint64_t*) { ++static_cast<Run*>(runtime->user)->assertions; };
   rt.str = [](prp_tb::Rt*, uint32_t site, const uint64_t* words) -> int64_t {
     EXPECT_EQ(site, 0);
@@ -250,6 +251,7 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
   const std::array<uint64_t, 2> override_value{0, 1};
   EXPECT_EQ(test(&rt, state.data(), matched.data()), 0);
   EXPECT_EQ(rt.period, 15);
+  EXPECT_EQ(std::exchange(rt.loop_budget, 15), 0);
   EXPECT_EQ(std::exchange(run.steps, 0U), 15U);
   EXPECT_EQ(state[1], 5);
   ASSERT_EQ(run.cycle, 2);
@@ -273,6 +275,23 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
   EXPECT_EQ(test(&spaced, again.data(), matched.data()), 0);
   EXPECT_EQ(again, state);
   EXPECT_EQ(std::exchange(run.steps, 0U), 6U);
+  auto stopped = rt;
+  stopped.cycle = -1;
+  stopped.period = 0;
+  stopped.checkpoint = [](prp_tb::Rt* runtime, uint64_t*, int64_t cycle, int64_t) { runtime->loop_budget = cycle == 2 ? -1 : 15; };
+  std::array<uint64_t, 4> partial{255, 0, 0, 0};
+  EXPECT_EQ(test(&stopped, partial.data(), matched.data()), 0);
+  EXPECT_EQ(stopped.period, 6);
+  EXPECT_EQ(partial[1], 2);
+  EXPECT_EQ(std::exchange(run.steps, 0U), 6U);
+  auto limited = rt;
+  limited.cycle = -1;
+  limited.period = 0;
+  limited.loop_budget = 4;
+  std::array<uint64_t, 4> first{255, 0, 0, 0};
+  EXPECT_EQ(test(&limited, first.data(), matched.data()), 0);
+  EXPECT_EQ(limited.period, 4);
+  EXPECT_EQ(run.steps, 4U);
   rt.step_done = nullptr;
   rt.period = 0;
   state = {};

@@ -782,6 +782,8 @@ Options parse_args(int argc, char** argv) {
       opts.sim_plusargs.emplace_back("+" + v);
     } else if (a == "--restart-cycle") {  // `sim`: resume from the nearest checkpoint <= N
       opts.sim_restart_cycle = parse_nonneg(a, need_value(a, i, argc, argv, inl));
+    } else if (a == "--restart-from") {
+      opts.sim_restart_from = need_value(a, i, argc, argv, inl);
     } else if (a == "--vcd-from") {  // `sim`: trace VCD starting at cycle N (restart to N first)
       opts.sim_vcd_from = parse_nonneg(a, need_value(a, i, argc, argv, inl));
     } else if (a == "--vcd-to") {  // `sim`: trace VCD up to cycle N (with --vcd-from)

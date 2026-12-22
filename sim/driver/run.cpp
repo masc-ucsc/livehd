@@ -222,6 +222,9 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
   if (request.restart_cycle >= 0) {
     run_args += " --restart-cycle " + std::to_string(request.restart_cycle);
   }
+  if (!request.restart_from.empty()) {
+    run_args += " --restart-from " + shell_quote(request.restart_from) + " --jobs " + std::to_string(request.jobs);
+  }
   int rc = 0;
   int killed_by = 0;
   std::string out;
