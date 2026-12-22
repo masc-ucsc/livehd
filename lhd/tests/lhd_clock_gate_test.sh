@@ -265,7 +265,7 @@ RTL
 for mapper in abc usyn bsyn; do
   tag="bank_$mapper"
   synth "$tag" "$W/bank.v" bank --set "synth.mapper=$mapper" --set synth.clock.gate_min_bits=32 --set synth.fanout.audit=true
-  python3 - "$W/$tag/synth" <<'PY' || fail "$tag: expected clk -> one gate -> four buffers -> 40 flops"
+  python3 - "$W/$tag/synth" <<'PY' || fail "$tag: expected clk -> one gate -> two buffers -> 40 flops"
 import json
 import sys
 from pathlib import Path
@@ -279,7 +279,7 @@ gate, = [n for n in nets if n["kind"] == "icg"]
 buffers = [n for n in nets if n["kind"] == "buffer"]
 assert clk["loads"] == 1 and clk["sinks"][0]["pin"] == gate["driver"].rsplit(".", 1)[0] + ".CLK", clk
 assert {s["pin"] for s in gate["sinks"]} == {n["driver"].rsplit(".", 1)[0] + ".A" for n in buffers}, gate
-assert [n["loads"] for n in buffers] == [10] * 4 and all(s["clock"] for n in buffers for s in n["sinks"]), buffers
+assert [n["loads"] for n in buffers] == [20] * 2 and all(s["clock"] for n in buffers for s in n["sinks"]), buffers
 PY
   "$LHD" lec --impl lg:"$W/net_$tag" --ref lg:"$W/ref_bank" --lib lg:"$W/models" --top bank --set formal.effort=proof \
     --workdir "$W/lec_$tag" --result-json "$W/lec_$tag.json" >"$W/lec_$tag.log" 2>&1 || fail "$tag: bank LEC"

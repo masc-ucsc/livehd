@@ -773,7 +773,7 @@ TEST(LhdOptions, AdaptiveReplayFollowsIncrementalBsynSearch) {
 
 TEST(LhdOptions, ClockLeafFanoutInheritsTheClockCap) {
   lhd::Options opts;
-  EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "12");
+  EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "24");
   opts.sets.emplace_back("synth.fanout.clock_max", "5");
   EXPECT_EQ(lhd::synth_set(opts, "clock.tree.leaf_fanout", "auto"), "5");
   opts.sets.emplace_back("synth.clock.tree.leaf_fanout", "3");
@@ -1030,9 +1030,9 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                        "compile.specialize_modules",  "true"},
            {                                  "synth.area_relax",   "100"},
            {                                    "synth.boundary", "false"},
-           {                                  "synth.fanout.max",    "24"},
+           {                                  "synth.fanout.max",    "32"},
            {                            "synth.fanout.reset_max",    "32"},
-           {                            "synth.fanout.clock_max",    "12"},
+           {                            "synth.fanout.clock_max",    "24"},
            {                                  "synth.delay_frac",   "0.4"},
            {                   "synth.place.pcrs.reset_pipeline",  "true"},
            {                                  "synth.place.pcrs",  "true"},

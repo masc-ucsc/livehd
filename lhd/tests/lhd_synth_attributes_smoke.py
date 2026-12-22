@@ -71,7 +71,7 @@ for mapper in (["synth.mapper=abc"], ["synth.mapper=usyn", "pass.usyn.tmap=nativ
     check_caps(json.loads((work / "guided/synth/synth_groups.json").read_text())["definitions"], (6, "cli"))
     audit = json.loads((work / "guided/synth/fanout.json").read_text())
     owners = {(n["color"], n["limit"], n["origin"]) for n in audit["nets"]}
-    assert owners == {(0, 24, "design"), (lane_id, 8, "source"), (other_id, 6, "cli")}, owners
+    assert owners == {(0, 32, "design"), (lane_id, 8, "source"), (other_id, 6, "cli")}, owners
     assert all(n["loads"] <= n["limit"] for n in audit["nets"]), audit["checked"]
 
 conflicting = work / "conflict.prp"

@@ -5,7 +5,7 @@
 #   1. synth.fanout.replicate=3 with a 16-load cap copies the Q-critical register `sel` (64 loads) three times, for both mappers, and
 #      the mapped netlist is LEC-proven against the source (LEC pairs each replica with the register it copies).
 #   2. The default (0) adds no replica.
-#   3. A net read by four regions splits synth.fanout.max: each reading region keeps a share of 6 (-d fanout-share),
+#   3. A net read by four regions splits synth.fanout.max: each reading region keeps a share of 8 (-d fanout-share),
 #      and the netlist is LEC-proven.
 set -euo pipefail
 LHD="${LHD:-lhd/lhd}"
@@ -52,10 +52,10 @@ echo "PASS: no replica by default"
 "$LHD" synth "$SHARE" --top fanw --result-json "$W/r_share.json" --workdir "$W/W_share" --emit-dir lg:"$W/net_share" \
   --set synth.mapper=abc --set synth.liberty="$LIB" -d fanout-share >"$W/share.log" 2>&1 \
   || fail "share synth -> $(cat "$W/r_share.json" 2>/dev/null)"
-n=$(grep -c "keep this share of max_fanout 24 (i=input, o=output): i[0-9]*:6," "$W/share.log" || true)
-[ "$n" = 4 ] || fail "expected four reading regions with a share of 6, got $n: $(grep fanout-share "$W/share.log")"
+n=$(grep -c "keep this share of max_fanout 32 (i=input, o=output): i[0-9]*:8," "$W/share.log" || true)
+[ "$n" = 4 ] || fail "expected four reading regions with a share of 8, got $n: $(grep fanout-share "$W/share.log")"
 "$LHD" lec --set formal.effort=proof --impl lg:"$W/net_share" --ref verilog:"$SHARE" --lib lg:"$W/models" --top fanw \
   --workdir "$W/lec_share" -q --result-json "$W/lec_share.json" >"$W/lec_share.log" 2>&1 || fail "share LEC -> $(cat "$W/lec_share.json" 2>/dev/null)"
 proven "$W/lec_share.json" || exit 1
-echo "PASS: a net read by four regions keeps a share of 6 in each, LEC-proven"
+echo "PASS: a net read by four regions keeps a share of 8 in each, LEC-proven"
 echo PASS

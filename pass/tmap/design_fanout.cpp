@@ -103,6 +103,83 @@ uint32_t load_shield(const fast::Netlist& nl, const fast::Engine& engine, const 
   return best;
 }
 
+struct Split_shield {
+  uint32_t cell = kNone;
+  std::vector<uint32_t> direct;  // the loads that stay on the driver, empty when the buffer takes them all
+};
+
+// As load_shield, but a load with enough slack to pay for the buffer can move alone. The urgent loads then stay on the
+// driver, lose the moved load and wait for no buffer. `direct` tells whether a load can be left on the driver.
+template <typename Direct>
+Split_shield split_shield(const fast::Netlist& nl, const fast::Engine& engine, const Match_library& cells, uint32_t driver, uint32_t buffer, const Direct& direct) {
+  const auto& types = nl.types();
+  const auto cell = nl.cell_of(driver);
+  const auto net = nl.net_of(driver);
+  const auto all = nl.sinks_of(net);
+  Split_shield best{load_shield(nl, engine, cells, driver, buffer), {}};
+  if (all.size() < 2 || types.corners() != 1 || !cells.timed()) {
+    return best;
+  }
+  std::vector<uint32_t> loads(all.begin(), all.end());
+  std::ranges::stable_sort(loads, {}, [&](uint32_t pin) { return engine.slack(pin); });
+  const float total = engine.net_load_ff(net, 0);
+  const float wire = branch_wire(nl, engine, net, 0);
+  // The largest delay and transition at the driver under a load.
+  const auto drive = [&](float cap) {
+    std::pair<float, float> worst{0, 0};
+    for (const auto& arc : types.arcs_into(nl.type_of(cell), nl.local_of(driver))) {
+      if (arc.kind != fast::Arc_kind::combinational && arc.kind != fast::Arc_kind::launch) {
+        continue;
+      }
+      const auto pin = nl.pin(cell, arc.from);
+      const auto slew = std::max(engine.slew(pin, 0, 0), engine.slew(pin, 0, 1));
+      const fast::Query q{std::isfinite(slew) ? slew : cells.reference_slew_ps(), cap};
+      for (unsigned t = 0; t < 2; ++t) {
+        const auto d = types.table(arc, 0, 0, t), s = types.table(arc, 0, 1, t);
+        if (d != kNone && s != kNone) {
+          worst = {std::max(worst.first, types.lookup(d, q)), std::max(worst.second, types.lookup(s, q))};
+        }
+      }
+    }
+    return worst;
+  };
+  const float before = drive(total).first;
+  const float urgent = engine.slack(loads.front());
+  // What the worst load of the net gains from the isolation of all of them.
+  float gain = 0;
+  if (best.cell != kNone) {
+    const auto& stage = cells.gate(best.cell);
+    const auto [delay, slew] = drive(stage.cap[0] + wire);
+    gain = std::max(0.f, before - delay - stage.loaded_delay(0, slew, total));
+  }
+  float kept = 0;
+  for (size_t count = 1; count < loads.size(); ++count) {
+    const auto pin = loads[count - 1];
+    if (!direct(pin)) {
+      break;  // nothing can move without it
+    }
+    const auto type = nl.type_of(nl.cell_of(pin));
+    kept += std::max(types.pin_cap(type, nl.local_of(pin), 0, 0), types.pin_cap(type, nl.local_of(pin), 0, 1)) + wire;
+    const float moved = total - kept;
+    for (auto id : cells.sizes(buffer)) {
+      const auto& stage = cells.gate(id);
+      if (stage.cap[0] + wire >= moved || stage.arcs[0].delay.empty() || (stage.max_fanout && loads.size() - count > *stage.max_fanout)) {
+        continue;
+      }
+      const auto [delay, slew] = drive(kept + stage.cap[0] + wire);
+      const float later = delay + stage.loaded_delay(0, slew, moved) - before;
+      // The worst load of the net afterwards, on either side of the buffer.
+      const float after = std::min(urgent + before - delay, engine.slack(loads[count]) - later);
+      if (after - urgent > gain + 0.05f) {
+        gain = after - urgent;
+        best.cell = id;
+        best.direct.assign(loads.begin(), loads.begin() + static_cast<std::ptrdiff_t>(count));
+      }
+    }
+  }
+  return best;
+}
+
 // The smallest buffer that brings a driver over a transition or capacitance limit back within it, and stays within the
 // limits itself. When none does, the one that leaves the least excess. kNone when no buffer helps.
 uint32_t limit_shield(const fast::Netlist& nl, const fast::Engine& engine, const Match_library& cells, uint32_t driver, uint32_t buffer) {
@@ -802,6 +879,7 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     hhds::Pin_class root;
     uint32_t cell;
     float slack;
+    std::set<Key> direct;  // urgent loads that stay on the driver, empty when every load moves behind the buffer
   };
   std::map<Key, Shield> shields; // drivers whose planned tree starts with one
                                  // isolating buffer
@@ -1567,8 +1645,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         }
       }
       relaxed = kRelaxed * period;
-      // Optional isolation follows the actual worst path even when setup is failing.
-      shield_limit = session->engine().wns() + std::min(relaxed, period * options.shield_window);
+      // Optional isolation follows the actual worst path even when setup is failing. The window is a fraction of the
+      // time that path takes: a fraction of a period no path can meet selects nothing beyond the worst path itself.
+      shield_limit = session->engine().wns() + std::min(kRelaxed, options.shield_window) * (period - std::min(0.f, session->engine().wns()));
       shield_met = session->engine().wns() >= 0 && std::isfinite(session->engine().wns());
       if (!options.area_priority && std::isfinite(session->engine().wns())) {
         relaxed += std::max(0.f, session->engine().wns());
@@ -1717,24 +1796,35 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         // A weak cell can exceed its Liberty load or slew limit below the fanout cap, even driving a single port.
         // Honor the timing plan on this path instead of leaving the cell to drive the entire load.
         const auto& node = bound.cell_node[netlist.cell_of(driver)];
+        bool isolated = false;
         if (realize_data && options.shield_window > 0 && !options.area_priority && !branch && plan_cell == kNone && node.is_valid()
             && source_it == binding.sources.end() && !sinks.empty()) {
           net_slack = session->engine().slack(driver);
           if (net_slack <= shield_limit) {
-            const auto cell = load_shield(netlist, session->engine(), cells, driver, *buffer);
-            if (cell != kNone && shield_met) {
-              const auto root = node.get_driver_pin(netlist.pin_type(driver).name);
-              const Shield shield{root, cell, net_slack};
-              if (auto [at, fresh] = optional_shields.try_emplace(key_of(root), shield); !fresh && net_slack < at->second.slack) {
+            const auto root = node.get_driver_pin(netlist.pin_type(driver).name);
+            // The urgent loads next to the driver can stay on it. One behind a port of the region moves with that port.
+            const auto direct = [&](uint32_t sink) {
+              const auto& reader = bound.cell_node[netlist.cell_of(sink)];
+              return reader.is_valid() && bound.cell_context[netlist.cell_of(sink)] == bound.cell_context[netlist.cell_of(driver)]
+                     && key_of(reader.get_sink_pin(netlist.pin_type(sink).name).get_driver_pin()) == key_of(root);
+            };
+            const auto split = split_shield(netlist, session->engine(), cells, driver, *buffer, direct);
+            const auto cell = split.cell;
+            std::set<Key> kept;
+            for (const auto sink : split.direct) {
+              kept.insert(key_of(bound.cell_node[netlist.cell_of(sink)].get_sink_pin(netlist.pin_type(sink).name)));
+            }
+            if (cell != kNone) {
+              const Shield shield{root, cell, net_slack, std::move(kept)};
+              if (auto [at, fresh] = (shield_met ? optional_shields : shields).try_emplace(key_of(root), shield); !fresh && net_slack < at->second.slack) {
                 at->second = shield;
               }
-            } else {
-              plan_cell = cell;
+              isolated = !shield_met;
             }
           }
         }
         // The sizer then replaces the buffer by a stronger driver when that costs less.
-        if (realize_data && plan_cell == kNone && over_limit[net] && node.is_valid() && source_it == binding.sources.end() && !sinks.empty()
+        if (realize_data && plan_cell == kNone && !isolated && over_limit[net] && node.is_valid() && source_it == binding.sources.end() && !sinks.empty()
             && !session->engine().timed_as_tree(net)) {
           plan_cell = limit_shield(netlist, session->engine(), cells, driver, *buffer);
         }
@@ -2424,7 +2514,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
   for (const auto &[key, shield] : shields) {
     std::vector<hhds::Pin_class> sinks;
     for (const auto &edge : shield.root.out_edges()) {
-      sinks.push_back(edge.sink);
+      if (!shield.direct.contains(key_of(edge.sink))) {
+        sinks.push_back(edge.sink);
+      }
     }
     if (sinks.empty() || (sinks.size() < 2 && !options.color_edges)) {
       continue;

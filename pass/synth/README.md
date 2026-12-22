@@ -446,7 +446,7 @@ number of affected bits with diagnostic `dff-init-dropped`. The
 
 ## Fanout buffering and placement
 
-`synth.fanout.max` defaults to 24 data loads per driver. Set it to zero
+`synth.fanout.max` defaults to 32 data loads per driver. Set it to zero
 to keep data nets flat through synthesis and placement, including primary
 inputs. Clock and reset limits remain independent.
 
@@ -509,7 +509,7 @@ netlist, and the logical definitions, their cache keys and LEC see the trees.
   Early realization leaves primary clocks ideal up to ICG inputs and
   ungated registers, including in a synthesis-only export. The audit
   records their actual loads with `virtual=true`, `limit=0` and a CTS
-  budget of `synth.fanout.clock_max` (12 by default). Clock trees from
+  budget of `synth.fanout.clock_max` (24 by default). Clock trees from
   ICG outputs still follow `synth.clock.icg_fanout`. The existing
   `synth.clock.icg_input_min` threshold can opt into primary clock
   buffering at mapping time.

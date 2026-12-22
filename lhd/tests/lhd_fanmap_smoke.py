@@ -320,8 +320,8 @@ subprocess.run(["lhd/lhd", "synth", str(source), "--top", "clockenable", "--work
                 "--set", "synth.fanout.audit=true", "--emit", f"verilog:{work}/mapped.v", "-q"], check=True)
 audit = json.loads((work / "synth/fanout.json").read_text())
 assert audit["checked"]["over"] == audit["unresolved"] == 0, audit["checked"]
-assert [(n["role"], n["limit"], n["budget"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 0, 12, 1)]
-assert [(n["limit"], n["loads"]) for n in audit["nets"] if n["kind"] == "icg"] == [(12, 4)]
+assert [(n["role"], n["limit"], n["budget"], n["loads"]) for n in audit["nets"] if n["driver"] == "clk"] == [("clock", 0, 24, 1)]
+assert [(n["limit"], n["loads"]) for n in audit["nets"] if n["kind"] == "icg"] == [(24, 2)]
 for role, limit in [("data", 32), ("reset", 32), ("clock", 24)]:
     stages = [n for n in audit["nets"] if n["kind"] == "buffer" and n["role"] == role]
     assert stages and all(n["limit"] == limit and n["loads"] <= limit for n in stages), (role, stages)
