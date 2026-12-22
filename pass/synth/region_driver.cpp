@@ -1274,7 +1274,7 @@ void replay_tune(Driver_options& o, std::string_view row) {
 }  // namespace
 
 const Fanout_share& Region_driver::fanout_share(const hhds::Graph* graph, const hhds::Pin_class& driver) {
-  const auto [it, fresh] = fanout_shares_.try_emplace(driver);
+  const auto [it, fresh] = fanout_shares_.try_emplace(std::pair{graph->get_gid(), driver});
   if (fresh) {
     constexpr uint32_t any_limit = 2;  // the asks do not depend on it
     it->second = crossing_fanout_share(graph, driver, any_limit, instances_);
