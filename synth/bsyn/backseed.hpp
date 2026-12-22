@@ -76,6 +76,9 @@ struct Cone_choice {
   // remap the region.
   std::map<std::string, uint32_t, std::less<>> late;
   bool split_late = false;
+  // Delay target of the region in ps, from the same clock edge as `late`. Zero keeps the budget of the flow, which
+  // starts at the region inputs: with late inputs almost every output would miss it and lose its area recovery.
+  float target = 0;
 };
 struct Cone_plan {
   std::map<std::string, Cone_choice, std::less<>> regions;

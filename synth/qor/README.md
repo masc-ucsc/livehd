@@ -6,14 +6,18 @@ tool improves. They carry the `qor` tag: no default selection runs them
 (plain, `--config=frontend`, `--config=backend` or `--config=all`).
 
 ```sh
-bazel test -c opt --config=qor //synth/qor:all
-bazel test -c opt --config=qor //synth/qor:revmap-02_both_xnor2_oai22
+bazel test -c opt --config=all --config=qor //synth/qor:all
+bazel test -c opt --config=all --config=qor //synth/qor:revmap-02_both_xnor2_oai22
 ```
 
 ## Reverse-mapped cases (`revmap/`)
 
 Each case is three files with the same stem, and each `revmap/<case>.prp`
-becomes the test `revmap-<case>`. To add a case, add the three files; `BUILD`
+becomes two QoR tests. `revmap-<case>` uses the default mapper and
+`ssyn-<case>` selects [SSyn](../ssyn/README.md) with the same inputs
+and tolerance. SSyn also has to prove its emitted Verilog against the
+Pyrope source. The `ssyn_smoke` functional check runs independently of
+the QoR group. To add a case, add the three files. `BUILD`
 picks it up from the file name, as the `inou/prp/tests/equiv` pairs do.
 
 | File | Content |

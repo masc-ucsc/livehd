@@ -351,7 +351,7 @@ std::string read_file(const std::string& path) {
 // Does `lambda` of `file` carry a contract?
 bool has_contract(const std::string& file, const std::string& lambda) {
   const std::string src = read_file(file);
-  if (!src.contains("ensures") && !src.contains("requires") && !src.contains("token")) {
+  if (!src.contains("ensures") && !src.contains("requires") && !src.contains("token") && !src.contains("serves") && !src.contains("uses")) {
     return false;
   }
   try {
@@ -360,7 +360,7 @@ bool has_contract(const std::string& file, const std::string& lambda) {
     while (const Ast* top = parser.parse_next()) {
       const Ast* name = top->kind == prpparse::Kind::lambda ? find_field(top, Field::f_name) : nullptr;
       if (name != nullptr && str_tools::canonical_escaped_ident(text_of(src, name)) == lambda) {
-        return has_kind(top, {Kind::contract_clause, Kind::token_declaration});
+        return has_kind(top, {Kind::contract_clause, Kind::token_declaration, Kind::protocol_clause});
       }
     }
   } catch (const prpparse::Parse_error&) {  // the compile reports it
@@ -391,9 +391,19 @@ std::string block_spec(std::string_view src, const Ast* code, Specs& specs) {
   return used.size() == 1 ? *used.begin() : std::string{};
 }
 
+// Helpers are spliced into the design after stripping the instance alias.
+// Leave writes to the ordinary block validator, which rejects them. Tuple
+// fields use assignment syntax too, but do not write the enclosing scope.
+bool writes_design(const Ast* n, Kind parent) {
+  if (n->kind == Kind::assignment && parent != Kind::tuple && find_field(n, Field::f_decl) == nullptr) {
+    return true;
+  }
+  return std::ranges::any_of(n->kids, [&](const Ast* k) { return writes_design(k, n->kind); });
+}
+
 bool is_helper(std::string_view src, const std::string& path, const Ast* fnode, Specs specs) {
   const Ast* code = find_field(fnode, Field::f_code);
-  if (code == nullptr || text_of(src, code).contains("assume_nocheck")) {
+  if (code == nullptr || text_of(src, code).contains("assume_nocheck") || writes_design(code, fnode->kind)) {
     return false;
   }
   const auto spec = block_spec(src, code, specs);

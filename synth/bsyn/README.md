@@ -245,7 +245,7 @@ still apply when generating the individual operations.
 ## Options
 
 All names below use the `synth.backsynth.` prefix. `synth.mapper=bsyn` selects
-`seed=balanced`, `virtual_buffers=true` and `generator=timing` by default.
+`seed=balanced`, `virtual_buffers=auto`, `cone_target=0.8` and `generator=timing` by default.
 In a full flow with an SDC and fast timing it also selects `search=upstream`.
 Otherwise search defaults to `off`. The `synth.mapper=usyn` control leaves all four off. With that control an explicit
 search alone selects the direct balanced seed.
@@ -253,7 +253,8 @@ search alone selects the direct balanced seed.
 | Option | Meaning |
 | --- | --- |
 | `seed` | `native` keeps the ordinary USYN + native cover and its configured peephole pass. `usyn` imports USYN logic with peepholes off. `raw`, `balanced`, `clean`, `no_mux`, `no_resub` use the direct blast and select the amount of XAG cleanup. |
-| `virtual_buffers` | Data trees stay virtual through synthesis by default. Placement builds them, or the end of a synthesis-only run. Set `false` for the ordinary fanout flow. |
+| `virtual_buffers` | `auto` keeps data trees virtual when the run places, and builds them before sizing in a synthesis-only run. Such a run then adds the stages that shield loaded registers and sizes the netlist once more. `true` keeps the trees virtual until placement or the end of synthesis. `false` is the ordinary fanout flow without that last step. |
+| `cone_target` | Defaults to `0.8`: try the best critical-cone cover once more with this fraction of the longest clock period as its delay target, and keep the better one. `0` skips that trial. |
 | `generator` | BSYN defaults to `timing`: with `seed=native` or `seed=usyn`, try one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. A direct seed has no such trial. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
@@ -390,7 +391,7 @@ splits dropped (`priced_out`).
 
 ## Virtual data trees
 
-With `--set synth.mapper=bsyn`, synthesis keeps data connections intact and times each wide net as a tree. The unplaced
+With placement, or with `--set synth.backsynth.virtual_buffers=true`, synthesis keeps data connections intact and times each wide net as a tree. The unplaced
 run requires a Liberty buffer, fast STA, the usual post-mapping fanout
 policy and a cap of at least two. With placement, use the all-data
 virtual repeater model.
@@ -681,6 +682,13 @@ no product trial, try cleanup on failing paths first, with the original
 operators. The first win ends the local logic search. Register-file generation
 requires a lowered array. Meeting timing still permits the existing area
 recovery search. See the [PicoRV32 and operator measurements](cone_selection.md).
+
+After them, `cones_clock` maps the regions of the best of these covers again. Late
+inputs carry arrivals measured from the clock edge, but the ordinary target of a
+region is a budget that starts at its inputs. Nearly every output then looks late
+and the region keeps no area recovery. This trial measures both from the clock
+edge, with `synth.backsynth.cone_target` of the longest period as the target. It
+can recover too much on some designs, so it is one more cover and not a replacement.
 
 When the ordinary regional trials lose, the automatic balanced search
 can try `cones_late` on regions with measured late inputs. If the default

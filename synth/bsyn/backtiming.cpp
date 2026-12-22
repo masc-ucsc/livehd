@@ -801,6 +801,26 @@ Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& avai
   return trials;
 }
 
+std::shared_ptr<const synth::Cone_plan> Cover_search::clocked(const synth::Cone_plan& plan, double fraction) {
+  float period = 0;
+  for (const auto& clock : timer.timing.engine().constraints().clocks) {
+    if (std::isfinite(clock.period_ps)) {
+      period = std::max(period, clock.period_ps);
+    }
+  }
+  const auto target = static_cast<float>(fraction * period);
+  if (!(target > 0) || std::ranges::none_of(plan.regions, [](const auto& r) { return !r.second.late.empty(); })) {
+    return {};
+  }
+  auto next = std::make_shared<synth::Cone_plan>(plan);
+  for (auto& [name, choice] : next->regions) {
+    if (!choice.late.empty()) {
+      choice.target = target;
+    }
+  }
+  return next;
+}
+
 bool Cover_search::relaxed_setup() {
   // Compare the worst actual setup slack (including clock controls) with
   // the longest period so a short unrelated clock cannot trigger recovery.

@@ -19,6 +19,7 @@ namespace livehd::tmap {
 
 struct Backend_options : synth::Driver_options {
   uint32_t max_fanout = 16;  // 0: no buffer trees
+  std::shared_ptr<const synth::Aig_mapper> aig_mapper;
   bool prove_seed = false;
   std::string backsynth_seed = "off";
   std::string backsynth_topology{synth::kDefaultBsynTopology};

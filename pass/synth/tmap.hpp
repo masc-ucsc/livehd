@@ -21,7 +21,23 @@ namespace livehd::partition {
 enum class Flatten_mode;
 }
 
+namespace livehd::tmap {
+struct Subject;
+struct Map_result;
+struct Map_options;
+class Match_library;
+}
+
 namespace livehd::synth {
+
+// A direct mapper receives the optimized, unbound AIG, or with `choices` one
+// graph with the original operators beside it. The caller owns cut selection
+// and the version of its algorithm in the region cache.
+struct Aig_mapper {
+  tmap::Map_result (*map)(const tmap::Subject&, const tmap::Match_library&, const tmap::Map_options&);
+  uint64_t salt;
+  bool choices = false;
+};
 
 struct State_options;
 
@@ -92,6 +108,7 @@ struct Tmap_options {
   // The post-cover peephole of the native mapper (pass/tmap; the ABC provider ignores it) that replaces small mapped
   // cones and absorbs inverters when area drops (synth.tmap_peephole; pass.usyn and lhd synth turn it on by default).
   bool peephole = false;
+  std::shared_ptr<const Aig_mapper> aig_mapper;
   std::shared_ptr<const State_options> seed_state;
   std::shared_ptr<Preparation_memo> preparation;  // the prepared source of the direct seeds of one command
   // Direct seeds bypass USYN's logical region driver. Carry explicit lowerings

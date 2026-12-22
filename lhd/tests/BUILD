@@ -568,6 +568,12 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "lhd_formal_token_test",
+    srcs = ["lhd_formal_token_test.sh"],
+    data = ["//lhd"],
+)
+
 # `past(x, n)` in a formal block: the first temporal operator. History is
 # resolved by the ENGINE indexing the unroll (Monitor::Bind::delay), so the
 # monitor stays combinational and the "property holds STATE" refusal must not

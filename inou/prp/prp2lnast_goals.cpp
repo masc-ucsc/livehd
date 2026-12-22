@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
@@ -138,6 +139,8 @@ private:
     std::vector<Value> values;
     bool indexed = false;  // some claim reads `t[tag]`
     bool assumed = false;  // some claim about it is used as a fact
+
+    [[nodiscard]] int depth(size_t point) const { return t.points[point].pair == "one" ? 1 : max; }
   };
   struct Claim {
     const Ast* node = nullptr;  // where diagnostics point
@@ -380,8 +383,41 @@ private:
   void check(const Ast* scope, std::string_view verb, const std::string& cond, const std::string& name, const Ast* at) {
     add(scope, std::format("{}({}, \"{}\")", verb, cond, name), at);
   }
+  [[nodiscard]] bool is_top() const {
+    if (!p_.contract_scopes_.empty()) {
+      return false;  // nested lambda
+    }
+    if (!g_top.empty()) {
+      return g_top == lambda_name_ || g_top == std::format("{}.{}", p_.lnast->get_top_module_name(), lambda_name_);
+    }
+    // Without --top the driver accepts only a sole module. An inlined
+    // generic can contribute goals to that graph without being the top.
+    std::error_code ec;
+    if (g_helpers.empty() || !std::filesystem::equivalent(p_.src_filename, g_helpers.front(), ec)) {
+      return false;
+    }
+    prpparse::Parser parser(*p_.prp_buf);
+    size_t count = 0;
+    while (const auto* item = parser.parse_next()) {
+      const auto* sig = item->kind == Kind::lambda ? kid(item, Kind::function_definition_decl) : nullptr;
+      if (sig == nullptr) {
+        continue;
+      }
+      ++count;
+      if (item->start_byte != lambda_->start_byte && kid(sig, Field::f_generic) == nullptr) {
+        return false;
+      }
+    }
+    return count == 1 || kid(kid(lambda_, Kind::function_definition_decl), Field::f_generic) == nullptr;
+  }
   // A fact the environment owes: proven at an instance, a disclosed constraint at the top.
-  [[nodiscard]] std::string_view environment() const { return lambda_name_ == g_top ? "assume_nocheck" : "assume"; }
+  std::optional<bool> top_;
+  [[nodiscard]] std::string_view environment() {
+    if (!top_) {
+      top_ = is_top();
+    }
+    return *top_ ? "assume_nocheck" : "assume";
+  }
   [[nodiscard]] std::string field(Tok& t, size_t point, std::string_view name, std::string_view missing) {
     const auto& f = t.t.points[point].fields;
     const auto it = f.find(std::string(name));
@@ -396,6 +432,11 @@ private:
     }
     return text;
   }
+  [[nodiscard]] bool checks_stability(const Point& q) const {
+    const auto it = q.fields.find("stable");
+    return it != q.fields.end() && word(it->second) != "false";
+  }
+
   // A register placed as early as its type allows.
   void ghost_reg(const Tok& t, const std::string& name, const std::string& type, const std::string& init, const Ast* at, bool inferred) {
     const auto text = std::format("reg {}:{}{} = {}", name, type, t.attrs.empty() ? "" : ":[" + t.attrs + "]", init);
@@ -805,11 +846,12 @@ std::optional<std::string> Contract_goals::model(const std::string& user_path, s
   if (!index.empty() && std::all_of(index.begin(), index.end(), [](char c) { return c >= '0' && c <= '9'; })) {
     return std::format("{}_v{}_{}", name, *v, index);
   }
+  const int depth = t->depth(*point);
   std::string sel = "(if ";
-  for (int i = 0; i + 1 < t->max; ++i) {
+  for (int i = 0; i + 1 < depth; ++i) {
     sel += std::format("{}({}) == {} {{ {}_v{}_{} }}", i == 0 ? "" : " elif ", index, i, name, *v, i);
   }
-  return t->max == 1 ? std::format("{}_v{}_0", name, *v) : sel + std::format(" else {{ {}_v{}_{} }})", name, *v, t->max - 1);
+  return depth == 1 ? std::format("{}_v{}_0", name, *v) : sel + std::format(" else {{ {}_v{}_{} }})", name, *v, depth - 1);
 }
 
 std::string Contract_goals::render(const Ast* n, Read& r) {
@@ -1108,16 +1150,15 @@ void Contract_goals::expand_protocol(const Ast* clause) {
     }
     for (const Ast* c : tokens) {
       const auto token = in(src, kid(c, Field::f_name));
-      std::string text = std::format("token {}_{}(", l.name, token);
+      const auto* attrs = kid(c, Field::f_attribute);
+      std::string text = std::format("token {}_{}{}(", l.name, token, attrs ? "::" + substitute(attrs, l) : "");
       const auto port_fields = [&](const std::string& port) {
         std::string out;
         if (!l.ports.contains(port)) {
           throw Open{std::format("`{}` is not a port of the protocol", port)};
         }
         for (const auto& [f, e] : l.ports.at(port)) {
-          if (f != "data") {
-            out += std::format("{}={}, ", f, raw(e));
-          }
+          out += std::format("{}={}, ", f, raw(e));
         }
         return out;
       };
@@ -1227,6 +1268,7 @@ void Contract_goals::lower_token(Tok& t) {
   const auto label = [&](std::string_view rule) { return std::format("token.{}.{}", t.label.empty() ? t.t.name : t.label, rule); };
   const auto size_edits = edits_.size();
   std::vector<std::string> enters(pts.size());
+  std::vector<std::string> offered(pts.size());
   std::vector<std::string> tag_in(pts.size());
   try {
     if (t.t.kill != nullptr) {
@@ -1252,16 +1294,19 @@ void Contract_goals::lower_token(Tok& t) {
       }
       if (i > 0) {
         enters[i] = std::format("{}_leaves", pre(t, i - 1));
+        offered[i] = std::format("{}_here", pre(t, i - 1));
         if (const auto w = pts[i].fields.find("when"); w != pts[i].fields.end()) {
           Read r{.tok = &t, .point = i - 1, .scope = t.scope};
-          enters[i] = std::format("({} and ({}))", enters[i], render(w->second, r));
+          const auto when = render(w->second, r);
+          enters[i] = std::format("({} and ({}))", enters[i], when);
+          offered[i] = std::format("({} and ({}))", offered[i], when);
         }
       }
     }
     // The state of each hop.
     for (size_t i = 1; i < pts.size(); ++i) {
       const auto n = pre(t, i);
-      const int depth = pts[i].pair == "one" ? 1 : t.max;
+      const int depth = t.depth(i);
       if (pts[i].pair == "stage") {
         ghost_reg(t, n + "_occ", "Bool", "false", at, false);
       } else if (pts[i].pair != "tag") {
@@ -1307,7 +1352,7 @@ void Contract_goals::lower_token(Tok& t) {
         } else if (tag) {
           ghost_reg(t, name, std::format("[1 << {}_nb]{}", n, type), "nil", at, true);
         } else {
-          for (int e = 0; e < (pts[i].pair == "one" ? 1 : t.max); ++e) {
+          for (int e = 0; e < t.depth(i); ++e) {
             ghost_reg(t, std::format("{}_{}", name, e), type, "nil", at, val.type.empty());
           }
         }
@@ -1316,6 +1361,9 @@ void Contract_goals::lower_token(Tok& t) {
       add(t.scope, std::format("const {}_drop = {}", n, field(t, i, "drop", "false")), at);
       add(t.scope, std::format("const {0}_here = {0}_valid and !{0}_drop", n), at);
       add(t.scope, std::format("const {0}_takes = {0}_here and !{1}", n, field(t, i, "retry", "false")), at);
+      if (checks_stability(pts[i])) {
+        add(t.scope, std::format("const {}_stable = {}", n, field(t, i, "stable", "false")), at);
+      }
       if (!pts[i].fields.contains("beats")) {
         add(t.scope, std::format("const {0}_leaves = {0}_takes", n), at);
         add(t.scope, std::format("const {0}_gone = {0}_takes or ({0}_valid and {0}_drop)", n), at);
@@ -1341,21 +1389,22 @@ void Contract_goals::lower_token(Tok& t) {
   }
   for (size_t i = 0; i < pts.size(); ++i) {
     const auto n = pre(t, i);
-    if (pts[i].fields.contains("stable")) {
+    if (checks_stability(pts[i])) {
       const std::string verb(from_environment(t, i) ? environment() : "assert");
       ghost_reg(t, n + "_held", "Bool", "false", at, false);
       std::string same;
-      if (const auto d = pts[i].fields.find("data"); d != pts[i].fields.end()) {
-        Read r{.scope = t.scope};
-        std::string type;
-        if (const auto path = dotted(d->second)) {
-          if (const auto* decl = lookup(*path, t.scope)) {
-            type = decl->type;
-          }
+      for (const auto* key : {"data", "tag"}) {
+        const auto d = pts[i].fields.find(key);
+        if (d == pts[i].fields.end()) {
+          continue;
         }
-        add(t.scope, std::format("const {}_now = {}", n, render(d->second, r)), at);
-        ghost_reg(t, n + "_was", type.empty() ? n + "_now" : type, "nil", at, type.empty());
-        same = std::format(" and {0}_now == {0}_was", n);
+        Read r{.scope = t.scope};
+        const auto path = dotted(d->second);
+        const auto type = path ? type_of(*path, t.scope) : std::string{};
+        const auto base = n + "_" + key;
+        add(t.scope, std::format("const {}_now = {}", base, render(d->second, r)), at);
+        ghost_reg(t, base + "_was", type.empty() ? base + "_now" : type, "nil", at, type.empty());
+        same += std::format(" and {0}_now == {0}_was", base);
       }
       check(t.scope, verb, std::format("!{0}_held or ({0}_valid{1})", n, same), label(std::format("stable.{}", pts[i].name)), at);
     }
@@ -1367,7 +1416,6 @@ void Contract_goals::lower_token(Tok& t) {
       continue;
     }
     const auto& pair = pts[i].pair;
-    const auto prev = pre(t, i - 1);
     const std::string arrives(from_environment(t, i) ? environment() : "assert");
     if (pair == "stage") {
       if (pts[i].fields.contains("valid")) {
@@ -1381,9 +1429,9 @@ void Contract_goals::lower_token(Tok& t) {
             std::format("!({1} and {0}_set#[{0}_tin] != 0 and !({0}_gone and {0}_tin == {0}_tag))", n, enters[i]),
             label(std::format("tag_reuse.{}", pts[i].name)), at);
     } else {
-      const int depth = pair == "one" ? 1 : t.max;
+      const int depth = t.depth(i);
       const auto suffix = pts.size() == 2 ? std::string{} : "." + pts[i].name;
-      check(t.scope, arrives, std::format("(!{0}_valid or {0}_len != 0 or {1}_here) and !({0}_gone and {0}_len == 0 and !{2})", n, prev, enters[i]),
+      check(t.scope, arrives, std::format("(!{0}_valid or {0}_len != 0 or {1}) and !({0}_gone and {0}_len == 0 and !{2})", n, offered[i], enters[i]),
             label("order" + suffix), at);
       check(t.scope, "assert", std::format("!({1} and !{0}_gone and {0}_len == {2})", n, enters[i], depth),
             label((pair == "one" ? "one" : "capacity") + suffix), at);
@@ -1525,10 +1573,12 @@ void Contract_goals::build() {
     const auto& pts = t.t.points;
     for (size_t i = 0; i < pts.size(); ++i) {
       const auto n = pre(t, i);
-      if (pts[i].fields.contains("stable")) {
-        add(t.scope, std::format("{0}_held = {0}_here and !{0}_takes", n), t.t.decl);
-        if (pts[i].fields.contains("data")) {
-          add(t.scope, std::format("{0}_was = {0}_now", n), t.t.decl);
+      if (checks_stability(pts[i])) {
+        add(t.scope, std::format("{0}_held = {0}_stable and {0}_here and !{0}_takes", n), t.t.decl);
+        for (const auto* key : {"data", "tag"}) {
+          if (pts[i].fields.contains(key)) {
+            add(t.scope, std::format("{0}_{1}_was = {0}_{1}_now", n, key), t.t.decl);
+          }
         }
       }
     }
@@ -1584,7 +1634,7 @@ void Contract_goals::build() {
         add(t.scope, std::format("if {0}_gone {{ {0}_set#[{0}_tag] = 0 }}", n), t.t.decl);
         add(t.scope, std::format("if {0}_enter and !{0}_through {1}", n, body_of(in)), t.t.decl);
       } else {
-        const int depth = pts[i].pair == "one" ? 1 : t.max;
+        const int depth = t.depth(i);
         std::vector<std::string> out;
         for (const auto v : vals) {
           for (int e = 0; e + 1 < depth; ++e) {

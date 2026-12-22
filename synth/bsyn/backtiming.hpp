@@ -128,6 +128,9 @@ public:
     unsigned prefix = 0, reverse = 0, clean = 0;
   };
   Cone_trials cone_trials(const synth::Cone_plan& available, bool balanced, bool widen_late = false);
+  // The same regions with a delay target of `fraction` of the longest clock period, from the clock edge as their late
+  // inputs are. Null without a clock or a late input.
+  std::shared_ptr<const synth::Cone_plan> clocked(const synth::Cone_plan& plan, double fraction);
   // Two baseline calls plus one trial, a spacing control and publication.
   static unsigned minimum_calls(bool virtual_data) { return virtual_data ? 8 : 6; }
   // wires: what Trial times, see consider.

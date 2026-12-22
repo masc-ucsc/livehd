@@ -168,6 +168,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.choices = request.choices;
   options.adaptive_cuts = request.adaptive_cuts;
   options.wire_cost = request.wire_cost;
+  options.aig_mapper = request.aig_mapper;
   options.backsynth_seed = request.backsynth_seed;
   options.backsynth_topology = request.backsynth_topology;
   options.backsynth_prefix = request.seed_prefix;
@@ -184,7 +185,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     options.reverse_barrel = arith.reverse_barrel.value_or(options.reverse_barrel);
     options.block_size = arith.block_size.value_or(options.block_size);
   }
-  if (request.backsynth_seed != "off") {
+  if (!request.aig_mapper && request.backsynth_seed != "off") {
     output->backsynth_seeds = std::make_shared<synth::Backsynth_seeds>();
     options.backsynth_seeds = output->backsynth_seeds;
   }
@@ -201,21 +202,26 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   if (request.virtual_data) {
     options.region_hook_recipe += "|virtual-data";
   }
-  if (options.backsynth_seeds) {
-    options.backsynth_seeds->recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed,
-                                                  static_cast<unsigned>(request.seed_flatten), request.seed_unroll, request.seed_specialize, request.max_fanout,
-                                                  request.input_trees, request.post_cap_only, request.icg_fanout, request.reg_margin);
+  if (options.backsynth_seeds || options.aig_mapper) {
+    auto recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed, static_cast<unsigned>(request.seed_flatten),
+                              request.seed_unroll, request.seed_specialize, request.max_fanout, request.input_trees, request.post_cap_only, request.icg_fanout,
+                              request.reg_margin);
     if (request.backsynth_topology != "xag") {
-      options.backsynth_seeds->recipe += "|topology=" + request.backsynth_topology;
+      recipe += "|topology=" + request.backsynth_topology;
     }
     if (request.seed_prefix) {
-      options.backsynth_seeds->recipe += "|chains=prefix";
+      recipe += "|chains=prefix";
     }
     if (request.seed_state) {
-      options.backsynth_seeds->recipe += std::format("|carry={}", request.seed_sum_min_width);
-      options.backsynth_seeds->recipe += std::format("|arith={}/{}/{}/{}", options.auto_adder ? -1 : static_cast<int>(options.adder),
-                                                     options.auto_multiplier ? -1 : static_cast<int>(options.multiplier),
-                                                     options.auto_barrel ? -1 : static_cast<int>(options.reverse_barrel), options.block_size);
+      recipe += std::format("|carry={}", request.seed_sum_min_width);
+      recipe += std::format("|arith={}/{}/{}/{}", options.auto_adder ? -1 : static_cast<int>(options.adder),
+                            options.auto_multiplier ? -1 : static_cast<int>(options.multiplier),
+                            options.auto_barrel ? -1 : static_cast<int>(options.reverse_barrel), options.block_size);
+    }
+    if (options.aig_mapper) {
+      options.region_hook_recipe += std::format("|aig={}/{}/{}/{}", bsyn::kBsynSrcSalt, usyn::kUsynSrcSalt, options.aig_mapper->salt, recipe);
+    } else {
+      options.backsynth_seeds->recipe = std::move(recipe);
     }
   }
   // The caller's network is mapped as it stands: no restructuring before the cover.
@@ -248,23 +254,29 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
                                                      options.memory_max_bits,
                                                      liberty::dff_selection_descriptor(cells, options.dff_cell) + "|" + options.region_hook_recipe);
     // Beside the ABC provider's regions, not over them: one workdir can alternate providers and keep both warm.
-    cache = std::make_unique<synth::Tmap_cache>(cache_directory + (options.backsynth_seeds ? "/bsyn" : "/native"), salt,
-                                                livehd::cost::configured_budget_bytes(), request.admission);
+    cache = std::make_unique<synth::Tmap_cache>(cache_directory
+                                                    + (options.aig_mapper        ? "/aig"
+                                                       : options.backsynth_seeds ? "/bsyn"
+                                                                                 : "/native"),
+                                                salt, livehd::cost::configured_budget_bytes(), request.admission);
     output->cache_invalid = cache->invalid();
     if (cache->refused()) {
       return {Tmap_status::refused, {}, "caller refused mapping cache admission"};
     }
     if (borrowed && !request.cache_directory.empty()) {
-      changed = std::make_unique<synth::Tmap_cache>(request.cache_directory + "/bsyn", salt, livehd::cost::configured_budget_bytes(), request.admission);
+      changed = std::make_unique<synth::Tmap_cache>(request.cache_directory + (options.aig_mapper ? "/aig" : "/bsyn"), salt,
+                                                    livehd::cost::configured_budget_bytes(), request.admission);
       output->cache_invalid += changed->invalid();
       if (changed->refused()) {
         return {Tmap_status::refused, {}, "caller refused cone cache admission"};
       }
     }
   }
-  if (auto seeds = options.backsynth_seeds; seeds && request.seed_state) {
-    seeds->available.cache_directory = cache_directory;
-    seeds->available.register_file = register_file;
+  if (auto seeds = options.backsynth_seeds; (seeds || (options.aig_mapper && plan)) && request.seed_state) {
+    if (seeds) {
+      seeds->available.cache_directory = cache_directory;
+      seeds->available.register_file = register_file;
+    }
     // Keep the original cache salt above. Only a changed region gets a
     // different recipe, and this speculative view never replaces the baseline.
     options.configure_region = [&, seeds](const partition::Region_body& rb, synth::Driver_options& o) {
@@ -288,12 +300,16 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       o.clean_seed = choice.clean;
       o.split_late = choice.split_late;
       o.late_inputs = choice.late;
+      o.late_target = choice.target;
       // Only this region's recipe. The choices are not part of the design's journal key (seeds->recipe): they follow
       // the critical path, and one changed color would drop the edits and slacks of every other. Replay compares the
       // structure of each edited region instead.
       o.region_hook_recipe += std::format("|cone={}/{}/{}", choice.prefix, choice.reverse, choice.clean);
       if (choice.split_late) {
         o.region_hook_recipe += "|split_late";
+      }
+      if (choice.target > 0) {
+        o.region_hook_recipe += std::format("|target={}", choice.target);
       }
       for (const auto& [name, units] : choice.late) {
         o.region_hook_recipe += std::format("|late={}:{}", name, units);

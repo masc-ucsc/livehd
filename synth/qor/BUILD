@@ -11,9 +11,9 @@ load("//tools:regression.bzl", "py_test")
 # <case>.v (reference mapping) and <case>.sdc beside it. A new case is three
 # new files; this file does not change.
 [py_test(
-    name = "revmap-" + f[len("revmap/"):-len(".prp")],
+    name = prefix + f[len("revmap/"):-len(".prp")],
     srcs = ["revmap_check.py"],
-    args = ["synth/qor/" + f],
+    args = ["synth/qor/" + f] + options,
     data = [
         f,
         f[:-len(".prp")] + ".v",
@@ -24,4 +24,21 @@ load("//tools:regression.bzl", "py_test")
     legacy_create_init = 0,
     main = "revmap_check.py",
     tags = ["qor"],
-) for f in glob(["revmap/*.prp"])]
+) for f in glob(["revmap/*.prp"]) for prefix, options in [
+    ("revmap-", []),
+    (
+        "ssyn-",
+        ["ssyn"],
+    ),
+]]
+
+# Functional CLI coverage, independent of the optional QoR thresholds.
+py_test(
+    name = "ssyn_smoke",
+    srcs = ["ssyn_smoke.py"],
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
+    legacy_create_init = 0,
+)

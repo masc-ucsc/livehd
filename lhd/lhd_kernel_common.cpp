@@ -759,9 +759,9 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
   // opportunity, and the log is where its own output already is.
   set_crash_context(method, opts.workdir_scratch ? std::string_view{} : std::string_view{log});
   {
-    // The phase time is the pass body alone, under the BARE method name (the
-    // recipe line below adds the label decorations; "phases" stays keyable).
-    Phase_timer phase(res, method);
+    // SSyn uses the same region driver but replaces the entire USyn search.
+    // Keep the pass name in the recipe and time the actual algorithm here.
+    Phase_timer phase(res, method == "pass.usyn" && var.aig_mapper ? "synth.ssyn.aig" : method);
     Stdout_to_log redirect(log);
     // Caught, not left to unwind: everything below (mirroring the log, naming
     // it in the hint) has to happen with fd 1 already restored, and the
@@ -1874,7 +1874,7 @@ void check_known_set_passes(const Options& opts) {
                                     known)};
       }
       if (opt->kind == Synth_set_option::Kind::mapper && synth_mapper(value) == nullptr) {
-        throw Lhd_error{"usage", std::format("synth.mapper expects abc|usyn|bsyn, got '{}'", value),
+        throw Lhd_error{"usage", std::format("synth.mapper expects abc|usyn|bsyn|ssyn, got '{}'", value),
                         value == "synth" ? "the unate-synthesis mapper was renamed: use --set synth.mapper=usyn" : ""};
       }
       if (opt->kind == Synth_set_option::Kind::source_only) {

@@ -746,6 +746,9 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       stats.estimated_tns_ps = engine.tns();
       stats.estimated_tree_area = engine.virtual_buffer_area();
       stats.estimated_buffers = engine.virtual_buffer_count();
+      if (options.shield_with_trees_only && !stats.estimated_buffers) {
+        options.shield_window = 0;
+      }
     }
     const auto& bound = session ? session->bound() : structural;
     const auto& netlist = *bound.netlist;

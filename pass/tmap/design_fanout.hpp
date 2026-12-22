@@ -76,6 +76,7 @@ struct Design_fanout_options {
   // Fraction of a period above worst slack for optional data isolation. A design that meets setup takes it only
   // when one of the isolated drivers is on the worst path.
   float shield_window = 0;
+  bool shield_with_trees_only = false;  // avoid starting a sizing pass for optional isolation alone
 };
 
 // A color is an occurrence. Two instances of one definition can both read the same bit.

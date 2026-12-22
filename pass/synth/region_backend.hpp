@@ -164,6 +164,7 @@ struct Driver_options {
   bool clean_seed = false;
   bool split_late = false;
   std::map<std::string, uint32_t, std::less<>> late_inputs;  // Cone_choice::late of the region
+  float late_target = 0;  // Cone_choice::target of the region
   bool auto_adder = true;
   bool auto_multiplier = true;
   bool auto_barrel = true;

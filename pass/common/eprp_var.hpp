@@ -26,6 +26,7 @@ struct Unplaced_wire;
 namespace livehd::synth {
 struct Depth_feedback;
 struct Backsynth_seeds;
+struct Aig_mapper;
 struct Cone_plan;
 class Preparation_memo;
 class Io_store;
@@ -78,6 +79,7 @@ public:
   // Share the resolved unplaced Liberty wire model across BSYN ware trials.
   std::shared_ptr<const livehd::physical::Unplaced_wire> ware_wire;
   std::shared_ptr<livehd::synth::Backsynth_seeds> backsynth_seeds;
+  std::shared_ptr<const livehd::synth::Aig_mapper> aig_mapper;
   std::shared_ptr<const livehd::synth::Cone_plan> cone_plan;
   // The source prepared once for every mapping of one command. Never shared with a concurrent worker.
   std::shared_ptr<livehd::synth::Preparation_memo> preparation;
@@ -122,6 +124,7 @@ public:
   [[nodiscard]] std::string_view get(std::string_view name, std::string_view default_value = "") const;
 
   void clear() {
+    aig_mapper.reset();
     cone_plan.reset();
     preparation.reset();
     cover_refusal.reset();

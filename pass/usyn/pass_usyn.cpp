@@ -311,7 +311,8 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!flag("backsynth.area", area_cover, "false")) {
     return invalid_option("backsynth.area", "true|false");
   }
-  mapping.backsynth_seed = var.get_stage("backsynth.seed", "off");
+  mapping.aig_mapper = var.aig_mapper;
+  mapping.backsynth_seed = mapping.aig_mapper ? "balanced" : var.get_stage("backsynth.seed", "off");
   const auto& seed_mode = mapping.backsynth_seed;
   if (seed_mode != "off"
       && (options.tmap != "native"
@@ -320,7 +321,8 @@ bool read_options(const Eprp_var& var, Options& options) {
     return invalid_option("backsynth.seed", "off or, with native tmap, raw|balanced|clean|no_mux|no_resub|usyn|native");
   }
   // Ordinary USYN has no direct seed to compare. Keep explicit topology requests subject to validation.
-  mapping.backsynth_topology = var.get_stage("backsynth.topology", seed_mode == "off" ? "xag" : livehd::synth::kDefaultBsynTopology);
+  mapping.backsynth_topology = mapping.aig_mapper ? (mapping.aig_mapper->choices ? "mixed" : "aig")
+                                                  : var.get_stage("backsynth.topology", seed_mode == "off" ? "xag" : livehd::synth::kDefaultBsynTopology);
   if (mapping.backsynth_topology != "xag"
       && (seed_mode == "off" || (mapping.backsynth_topology != "aig" && mapping.backsynth_topology != "best" && mapping.backsynth_topology != "mixed"))) {
     return invalid_option("backsynth.topology", "xag or, with a direct seed, aig|best|mixed");
@@ -333,9 +335,9 @@ bool read_options(const Eprp_var& var, Options& options) {
   } else {
     return invalid_option("tmap_peephole", "true|false");
   }
-  // Delay search needs the pre-rewrite cuts. A direct area trial
-  // publishes the mapped cover without further timing-driven edits.
-  mapping.peephole &= seed_mode == "off" || seed_mode == "native" || (area_cover && seed_mode != "usyn");
+  // Backward delay search needs the pre-rewrite cuts. A caller that
+  // maps the AIG directly has no backward bindings to preserve.
+  mapping.peephole &= mapping.aig_mapper || seed_mode == "off" || seed_mode == "native" || (area_cover && seed_mode != "usyn");
   if (!read("io_load", "-1", mapping.io_load) || !std::isfinite(mapping.io_load)) {
     return invalid_option("io_load", "a load in fF; negative = one typical input pin of the library");
   }

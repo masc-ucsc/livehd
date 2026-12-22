@@ -208,13 +208,6 @@ constexpr uint32_t kNone = std::numeric_limits<uint32_t>::max();
 // An output a cell or a source drives: not a constant, not undriven.
 constexpr bool driven(uint32_t lit) { return lit > 1 && lit != Subject::kUndriven; }
 
-struct Cut {
-  uint64_t truth = 0;
-  std::array<uint32_t, kMaxGatePins> leaves{};
-  uint16_t neg = 0;  // wide cuts only, truth holds the group sizes
-  uint8_t k = 0;
-};
-
 // One additional cut for a pair of associative levels. A positive subject node is an AND.
 // Each negative AND below it is an OR of the complemented inputs. Keep the actual phases
 // and pin order so both the direct and De Morgan cell see their correct input arrivals.
@@ -746,6 +739,12 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
         fresh_.push_back(cut);
       }
     }
+  }
+  if (opt_.select_cuts) {
+    opt_.select_cuts(node, fresh_);
+    cuts_.insert(cuts_.end(), fresh_.begin(), fresh_.end());
+    cut_begin_[node + 1] = static_cast<uint32_t>(cuts_.size());
+    return;
   }
   struct Ranked {
     uint32_t index;
@@ -1974,13 +1973,15 @@ Map_result Mapper::run() {
       }
       // The cuts are rebuilt for area, node by node: a node reads the new cuts of its fanins, and until it is
       // reached its phases still name cuts of the round before.
-      previous_.swap(cuts_);
-      cuts_.clear();
+      if (!opt_.select_cuts) {
+        previous_.swap(cuts_);
+        cuts_.clear();
+      }
     }
     uint32_t retired = 0;
     for (uint32_t node = 1; node < nodes; ++node) {
       const auto prior_end = cut_begin_[node + 1];
-      if (!exact) {
+      if (!exact && !opt_.select_cuts) {
         cut_begin_[node + 1] = cut_begin_[node];
       }
       if (!is_gate(node)) {
@@ -1994,7 +1995,7 @@ Map_result Mapper::run() {
         // unreferenced cone for every cut; the node that may adopt it prices that cone once.
         continue;
       }
-      if (!exact) {
+      if (!exact && !opt_.select_cuts) {
         std::array<Cut, 2> held;
         size_t count = 0;
         for (unsigned phase = 0; phase < 2; ++phase) {

@@ -556,7 +556,7 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
   w.Key("kind");
   text(w, "technology-map");
   w.Key("mapper");  // the synthesis pass (provider: its cell-mapping engine)
-  text(w, "usyn");
+  text(w, options.aig_mapper ? "ssyn" : "usyn");
   w.Key("provider");
   text(w, provider);
   w.Key("top");

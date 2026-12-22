@@ -178,6 +178,9 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
     for (size_t i = 0; i < late.size(); ++i) {
       options.arrival[i] = unit * late[i];
     }
+    if (ctx.options.late_target > 0) {
+      options.target = ctx.options.late_target;
+    }
   }
   // What a placement measured on this region (the workdir physical record). In the structure it measured, every root
   // drives the wire the placement gave it. In another structure of the region no literal names the same node: every
@@ -335,6 +338,14 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
     refused.refused = true;
     return refused;
   }
+  if (base_.aig_mapper) {
+    auto result = base_.aig_mapper->map(subject, *library_, options);
+    livehd::diag::stat("synth.ssyn", "ssyn-aig", "progress")
+        .msg("region {} {} ANDs, {} selected cuts, {} bound cells", ctx.rb.module_name, subject.nodes.size() - subject.sources.size() - 1, result.stats.cuts,
+             result.stats.gates)
+        .emit();
+    return result;
+  }
   return tmap::map(subject, *library_, options);
 }
 
@@ -406,7 +417,8 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       }
       // The compact area cover can trade depth for shared reductions.
       const bool factor = mode == "balanced" && base_.peephole && !base_.backsynth_prefix;
-      seed = bsyn::build_backseed(net, *blast.source_state, library_->maps_xor(), mode, work, reason, chains, late, factor, ctx.options.split_late);
+      seed = bsyn::build_backseed(net, *blast.source_state, base_.aig_mapper || library_->maps_xor(), mode, work, reason, chains, late, factor,
+                                  ctx.options.split_late);
     }
     if (!seed) {
       resume();
@@ -424,6 +436,8 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   std::unique_ptr<bsyn::Backseed> aig;
   using Clock = std::chrono::steady_clock;
   const auto since = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
+  // Replacing the imported graph discards its preparation counters.
+  const double seed_ms = seed ? seed->import_ms + seed->balance_ms + seed->cleanup_ms : 0;
   double aig_ms = 0, map_ms = 0, other_ms = 0;
   const bool compare = base_.backsynth_topology == "best";
   if (seed && base_.backsynth_topology != "xag" && seed->subject.nodes.size() > seed->subject.sources.size() + 1) {
@@ -468,8 +482,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   map_ms = since(map_start);
   if (seed && livehd::diag::stat_enabled("pass.tmap", "backseed-time")) {
     livehd::diag::stat("pass.tmap", "backseed-time", "progress")
-        .msg("region {} nodes {} seed {:.3f} ms aig {:.3f} ms map {:.3f} ms", ctx.rb.module_name, seed->subject.nodes.size(),
-             seed->import_ms + seed->balance_ms + seed->cleanup_ms, aig_ms, map_ms)
+        .msg("region {} nodes {} seed {:.3f} ms aig {:.3f} ms map {:.3f} ms", ctx.rb.module_name, seed->subject.nodes.size(), seed_ms, aig_ms, map_ms)
         .emit();
   }
   if (seed && result.ok && base_.backsynth_topology == "mixed" && livehd::diag::stat_enabled("pass.tmap", "backseed-topology")) {

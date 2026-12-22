@@ -63,6 +63,13 @@ Subject subject_from_lnet(const synth::Lnet& net, bool xor_nodes);
 // translated the same way has the same digest, and then the same literals.
 [[nodiscard]] uint64_t digest(const Subject& subject);
 
+struct Cut {
+  uint64_t truth = 0;
+  std::array<uint32_t, kMaxGatePins> leaves{};
+  uint16_t neg = 0;  // wide cuts only, truth holds the group sizes
+  uint8_t k = 0;
+};
+
 struct Map_options {
   uint32_t cut_limit = 12;  // priority cuts kept per node, besides the node's fanin cut
   uint32_t flow_rounds = 2, exact_rounds = 2;
@@ -113,6 +120,9 @@ struct Map_options {
   // Size the gates of the cover against the same target, arrivals and loads (sizer.hpp). Timed libraries only.
   bool size = false;
   std::function<bool()> admit;  // polled between nodes; false abandons the mapping
+  // Optional caller-owned cut policy. The first cut is always the fanin
+  // pair. The chosen frontier is reused for all area rounds.
+  std::function<void(uint32_t, std::vector<Cut>&)> select_cuts;
 };
 
 // The same boundary order at every step, including D inputs. Measurements use actual

@@ -159,6 +159,7 @@ genrule(
         "//pass/usyn:usyn_salt",
         "//pass/tmap:tmap_salt",
         "//synth/bsyn:bsyn_salt",
+        "//synth/ssyn:sources",
         "//pass/domplace:domplace_salt",
     ] + select({
         # An ABC-removed source checkout has no pass/abc to hash.
@@ -289,6 +290,7 @@ cc_library(
         "//pass/liberty:pass_liberty",  # gensim cell models, from LiveHD's own Liberty reader (no ABC)
         "//pass/tmap:pass_tmap",  # the `native` technology-mapping and cone providers (no ABC)
         "//synth/bsyn:bsyn",
+        "//synth/ssyn",
         "//synth/bsyn:wire_profile",
         "//synth/ware:generator",
         "//synth/ware:identity",

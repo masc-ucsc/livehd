@@ -158,6 +158,8 @@
 #include "synth/bsyn/backsynth.hpp"
 #include "synth/bsyn/generator.hpp"
 #include "synth/bsyn/wire_profile.hpp"
+#include "synth/ssyn/aig.hpp"
+#include "synth/ssyn/ssyn.hpp"
 #include "synth/ware/generator.hpp"
 #include "synth_policy.hpp"
 #include "synth_rcx.hpp"
@@ -4071,8 +4073,15 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
   // Persist the provider even when omitted. Old implicit ABC manifests must not match a native run.
   const auto mapper = synth_set(opts, "mapper", kDefaultSynthMapper);
   given["synth.mapper"] = mapper;
-  if (mapper == "usyn" || mapper == "bsyn") {
+  if (mapper == "usyn" || mapper == "bsyn" || mapper == "ssyn") {
     given.try_emplace("pass.usyn.tmap", kDefaultUsynTmap);
+  }
+  if (mapper == "ssyn") {
+    for (const auto& option : kSynthSetOptions) {
+      if (std::string_view(option.name).starts_with("ssyn.")) {
+        given.try_emplace(std::format("synth.{}", option.name), option.default_value);
+      }
+    }
   }
   if (mapper == "bsyn") {
     // bsyn changes these defaults: record them, so an explicit search=off differs from the implicit upstream search.
@@ -4086,7 +4095,11 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     if (given.at("synth.backsynth.seed") != "off") {
       given.try_emplace("pass.backsynth.topology", livehd::synth::kDefaultBsynTopology);
     }
-    given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
+    // Record what auto means here: a netlist with built trees is not the start of a placement that plans them.
+    if (auto& trees = given.try_emplace("synth.backsynth.virtual_buffers", kDefaultBsynVirtualBuffers).first->second; trees == "auto") {
+      trees = truthy(synth_set(opts, "place", "false")) ? "true" : "false";
+    }
+    given.try_emplace("synth.backsynth.cone_target", kDefaultBsynConeTarget);
     given.try_emplace("synth.backsynth.generator", kDefaultBsynGenerator);
   }
   // Keep the effective trade policy in the restart key, including for implicit BSYN runs.
@@ -4103,7 +4116,7 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
       const auto it = std::ranges::find_if(kSynthSetOptions, [&](const auto& o) { return o.name == flag; });
       // Keep mapper-specific defaults in the manifest, including across a change to a BSYN default.
       // An explicit 0.5 seeds automatic placement, while an omitted target follows utilization.
-      if (flag != "place.density" && flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.generator"
+      if (!flag.starts_with("ssyn.") && flag != "place.density" && flag != "mapper" && flag != "backsynth.virtual_buffers" && flag != "backsynth.generator" && flag != "backsynth.cone_target"
           && flag != "backsynth.critical_band_percent" && it != std::end(kSynthSetOptions) && it->default_value == v) {
         continue;
       }
@@ -5460,7 +5473,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       throw Lhd_error{"usage", "synth.timing.work_per_pin expects auto or a nonnegative integer", ""};
     }
   }
-  std::string backsynth_report;
+  std::string backsynth_report, ssyn_report;
   const auto* mapper = synth_mapper(mapper_name);  // validated by check_known_set_passes
   const auto mapper_method = std::string{mapper->method};
   Eprp_var::Eprp_dict usyn_sets;
@@ -5493,6 +5506,36 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   if (backsearch == "off" && !synth_set(opts, "backsynth.def", "").empty()) {
     throw Lhd_error{"usage", "synth.backsynth.def requires backward timing", "select synth.mapper=bsyn or enable synth.backsynth.search"};
+  }
+  if (mapper_name == "ssyn" && (!native_tmap || backseed != "off" || !mapped_def.empty())) {
+    throw Lhd_error{"usage", "synth.mapper=ssyn requires native tmap without backward synthesis or DEF input", ""};
+  }
+  livehd::ssyn::Options ssyn_options;
+  if (mapper_name == "ssyn") {
+    auto& config = ssyn_options;
+    const auto read = [&](const char* key, unsigned& value) {
+      const auto text = synth_set(opts, key, std::to_string(value));
+      const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+      if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) {
+        throw Lhd_error{"usage", std::format("invalid synth.{}", key), ""};
+      }
+    };
+    config.choices = truthy(synth_set(opts, "ssyn.choices", "true"));
+    config.cones = truthy(synth_set(opts, "ssyn.cones", "true"));
+    config.virtual_buffers = truthy(synth_set(opts, "ssyn.virtual_buffers", "false"));
+    read("ssyn.remap", config.remap);
+    read("ssyn.windows", config.windows);
+    read("ssyn.slots", config.slots);
+    read("ssyn.inputs", config.inputs);
+    read("ssyn.conflicts", config.conflicts);
+    read("ssyn.calls", config.calls);
+    read("ssyn.proposals", config.proposals);
+    config.search = synth_set(opts, "ssyn.search", "depth");
+    if (!config.inputs || !config.slots || config.inputs > 32 || config.slots > 32 || config.conflicts > 2147483647
+        || (config.search != "staged" && config.search != "depth" && config.search != "depth_drive" && config.search != "guarded" && config.search != "free"
+            && config.search != "fixed")) {
+      throw Lhd_error{"usage", "invalid SSyn bounds or search mode", "see lhd describe synth.ssyn.slots"};
+    }
   }
   if (bsyn && backseed == "off") {
     throw Lhd_error{"usage", "synth.mapper=bsyn needs a mapped XAG seed", "select synth.mapper=usyn to disable backward synthesis"};
@@ -6310,17 +6353,26 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const auto realize_opt = synth_set(opts, "place.virtual_buffers.realize", "auto");
   const bool defer_to_place
       = run_place ? place_options.virtual_buffers && place_options.virtual_repeater_model : true;
-  const bool virtual_data = truthy(synth_set(opts, "backsynth.virtual_buffers", bsyn && backseed != "off" && can_defer && defer_to_place ? kDefaultBsynVirtualBuffers : "false"));
+  const bool ssyn_virtual = ssyn_options.virtual_buffers && ssyn_options.windows;
+  if (ssyn_virtual && (input_mapped || !can_defer)) {
+    throw Lhd_error{"usage", "SSyn virtual buffers require RTL input, fast STA, post-mapping trees and a data cap of at least two", ""};
+  }
+  // Without a placement to plan the trees, size the cells on the trees the netlist will have.
+  const auto data_trees = synth_set(opts, "backsynth.virtual_buffers", kDefaultBsynVirtualBuffers);
+  const bool virtual_data
+      = ssyn_virtual || (data_trees == "auto" ? run_place && bsyn && backseed != "off" && can_defer && defer_to_place : truthy(data_trees));
   if (virtual_data) {
-    if (backseed == "off" || !can_defer) {
+    if ((!ssyn_virtual && backseed == "off") || !can_defer) {
       throw Lhd_error{"usage", "BSYN virtual buffers require a BSYN seed, fast STA, post-mapping trees and a data cap of at least two", ""};
     }
     if (run_place && !defer_to_place) {
-      throw Lhd_error{"usage", "BSYN virtual buffers require placement's all-data virtual repeater model", ""};
+      throw Lhd_error{"usage", "Virtual buffers require placement's all-data virtual repeater model", ""};
     }
   }
   // A synthesis-only run works with virtual trees until its netlist is final, then builds them: no later stage will.
-  const bool realize_at_end = virtual_data && !run_place && (realize_opt == "auto" || truthy(realize_opt));
+  // With the data trees already built, the same step adds the stages that shield a loaded register and sizes the result.
+  const bool finish_trees = bsyn && !virtual_data && data_trees == "auto" && backseed != "off" && can_defer;
+  const bool realize_at_end = (virtual_data || finish_trees) && !run_place && (realize_opt == "auto" || truthy(realize_opt));
   bool trees_built = false;
   const bool realize_input_trees = !virtual_data && !run_place && (realize_opt == "auto" || truthy(realize_opt));
   const auto timing_libraries = std::make_shared<livehd::timing::fast::Synth_library_cache>();
@@ -6343,7 +6395,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         in.virtual_input_strengths.push_back(cells->gate(id).name);
       }
     } else if (virtual_data) {
-      throw Lhd_error{"usage", "BSYN virtual buffers require a characterized Liberty buffer", why};
+      throw Lhd_error{"usage", "Virtual buffers require a characterized Liberty buffer", why};
     }
   };
   if (domino) {
@@ -7226,6 +7278,32 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     return tech;
   };
+  const auto run_ssyn = [&](auto make_inputs) {
+    auto& config = ssyn_options;
+    if (config.windows && config.conflicts && config.calls) {
+      if (!fast_sta || !run_sta || sdc.empty() || liberty.empty()) {
+        throw Lhd_error{"usage", "SSyn window search requires fast timing, synth.liberty and synth.sdc", ""};
+      }
+      Phase_timer phase(res, "synth.ssyn");
+      auto in = make_inputs();
+      config.fanout = std::stoul(synth_set(opts, "fanout.max", kDefaultFanoutMax));
+      config.reset = reset_max;
+      config.clock = icg_fanout;
+      std::string why;
+      const auto cells = livehd::tmap::shared_match_library(liberty, why, true);
+      if (!cells) {
+        throw Lhd_error{"config", "SSyn cannot read the mapping library", why};
+      }
+      auto result = livehd::ssyn::optimize(livehd::Hhds_graph_library::instance(net_dir), top, in, *cells, config);
+      ssyn_report = std::move(result.json);
+      res.recipe_steps.emplace_back(std::format("synth.ssyn.windows={}.calls={}.commits={}", result.windows, result.calls, result.commits));
+      if (!ssyn_virtual && result.commits && (publish_net || input_mapped)) {
+        livehd::Hhds_graph_library::save(net_dir);
+      }
+    } else {
+      ssyn_report = R"({"windows":0,"calls":0,"commits":0})";
+    }
+  };
   var.synthesis_feedback = io_store;
   std::map<std::string, std::string> io_mapper_options;
   if (steps_resume) {  // the mapped netlist of the recorded run (its entry checkpoint references it)
@@ -7340,6 +7418,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // against the design (a placed run sizes from positions).
     const bool size_design
         = (design_size == "true" || (design_size == "auto" && ((native_tmap && use_critical_targets) || (!run_place && !sdc.empty())))) && run_sta && !domino;
+    // Zero windows retains the original USYN comparison control. For RTL,
+    // take one optimized AIG per region without running USYN endpoint search
+    // or preselecting a complete generated implementation of the design.
+    const bool ssyn_aig = mapper_name == "ssyn" && ssyn_options.windows != 0;
+    if (ssyn_aig) {
+      var.aig_mapper = std::make_shared<const livehd::synth::Aig_mapper>(ssyn_options.choices ? &livehd::tmap::map : &livehd::ssyn::map_aig, kPhysicalSrcSalt,
+                                                                         ssyn_options.choices);
+    }
     const auto ware_mode = synth_set(opts, "ware.direct", kDefaultWareDirect);
     const bool explicit_ware = ware_mode == "smallest" || ware_mode == "fastest";
     // Map the ordinary BSYN seed first. Only the generated trial extracts
@@ -7369,9 +7455,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const bool ware_all
             = !timed_ware
               && (explicit_ware
-                  || (ware_mode == "auto"
+                  || (ware_mode == "auto" && (!ssyn_aig || labels.contains("ware_plan"))
                       && (run_place || synth_set(opts, "covers", "auto") == "false" || !synth_set(opts, "delay", "").empty() || labels.contains("ware_plan"))));
-        const bool local_pairs = !ware_all && ware_mode == "auto" && !size_design && !bsyn && !usyn_liberty.empty() && paired_arithmetic();
+        const bool local_pairs = !ssyn_aig && !ware_all && ware_mode == "auto" && !size_design && !bsyn && !usyn_liberty.empty() && paired_arithmetic();
         const bool ware_pins = !ware_all && !local_pairs && source_ware_pins(lg_dir);
         if (ware_mode != "false" || ware_pins) {
           const auto& wire = wire_estimate();
@@ -8093,6 +8179,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     constexpr size_t kSizerStepSumCells = 20000;
     constexpr unsigned kWareRounds = 6;
     constexpr unsigned kConeRounds = 4;
+    const std::string kClockedCones = "cones_clock";
+    double cone_target = 0;
+    {
+      const auto text = synth_set(opts, "backsynth.cone_target", kDefaultBsynConeTarget);
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), cone_target);
+      if (error != std::errc{} || end != text.data() + text.size() || !(cone_target >= 0 && cone_target <= 1)) {
+        throw Lhd_error{"usage", "synth.backsynth.cone_target is a fraction of the clock period from 0 to 1", ""};
+      }
+    }
     std::unique_ptr<Candidate> generated;
     auto direct_labels = requested;
     std::string generated_cover;
@@ -8101,7 +8196,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::optional<hhds::Node_class> single_sum;
     bool compare_ware = false, covering = false, has_operators = false, has_memory = false, step_sum = false, control_only = false;
     if (const auto covers = synth_set(opts, "covers", "auto");
-        labels.at("flatten") != "true" && ((size_design && !run_place && covers != "false") || timed_ware)) {
+        (!ssyn_aig || covers == "full") && labels.at("flatten") != "true" && ((size_design && !run_place && covers != "false") || timed_ware)) {
       recipes = cover_recipes(mapper_method, labels, native_tmap);
       // Direct seeds change the blast itself. Avoid another whole-design
       // map when the operator is absent or its implementation is pinned.
@@ -8393,6 +8488,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (trials.late && synth_set(opts, "backsynth.seed", "").empty()) {
                 recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{"cones_late", {}, false, trials.late});
               }
+              // After every other cone cover, so that it starts from the best of them. Round: it extends that one.
+              if (cone_target > 0) {
+                recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{kClockedCones, {}, false, trials.critical, kConeRounds});
+              }
             }
             if (opts.stats) {
               std::print("synth[stats]: critical cones: {}/{} regions, {} prefix, {} reverse, {} clean\n", trials.critical->regions.size(),
@@ -8558,6 +8657,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             if ((met && !area_covers && !recipes[i].ware) || (recipes[i].cones && !recipes[i].ware && recipes[i].round == 0 && best != 0)) {
               continue;
+            }
+            if (recipes[i].name == kClockedCones) {
+              const auto& from = kept != kNone && recipes[kept].cones && !recipes[kept].ware ? recipes[kept] : recipes[i];
+              auto plan = search->clocked(*from.cones, cone_target);
+              if (!plan) {
+                continue;
+              }
+              if (&from != &recipes[i]) {
+                recipes[i].labels = from.labels;
+                recipes[i].seed_cache = cache_of(from);
+              }
+              recipes[i].cones = std::move(plan);
             }
             if (recipes[i].ware && ware_base.empty()) {
               if (search && kept != kNone) {
@@ -8965,6 +9076,95 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     var.prefer_mapping = {};
     var.depth_feedback.reset();
+    // The first cover maps every region as if its inputs arrived together. Once
+    // the assembled design is timed, map the regions on failing paths again.
+    if (ssyn_aig && ssyn_options.remap && size_design && !run_place && !domino && !sdc.empty() && synth_set(opts, "timing.engine", "fast") == "fast") {
+      auto config = ssyn_options;
+      config.fanout = design_fanout;
+      config.reset = reset_max;
+      config.clock = icg_fanout;
+      const auto cells = design_cells("SSyn remap");
+      const auto measure = [&](const std::string& dir) {
+        Phase_timer phase(res, "synth.ssyn.remap");
+        auto in = hold_inputs();
+        in.clock_plan = clock_plan;
+        return livehd::ssyn::late_regions(livehd::Hhds_graph_library::instance(dir), top, in, *cells, config, target_policy.window_percent);
+      };
+      auto best = measure(net_dir);
+      auto regions = best.inputs;
+      std::unique_ptr<Candidate> kept;
+      for (unsigned round = 0; round < config.remap && !best.inputs.empty(); ++round) {
+        auto plan = std::make_shared<livehd::synth::Cone_plan>();
+        for (const auto& [name, late] : regions) {
+          auto& choice = plan->regions[name];
+          choice.target = static_cast<float>(best.target);
+          choice.clean = true;
+          choice.late.insert(late.begin(), late.end());
+        }
+        auto with = labels;
+        auto candidate = std::make_unique<Candidate>();
+        candidate->path = std::format("{}/cover/ssyn_{}", root, round + 1);
+        std::error_code cleanup;
+        fs::remove_all(candidate->path, cleanup);
+        with["out"] = candidate->path + "/net";
+        with["qor"] = candidate->path + "/qor.json";
+        if (labels.contains("cache_dir")) {
+          // Read the unchanged regions of the first cover, store the others apart.
+          plan->cache_directory = labels.at("cache_dir");
+          with["cache_dir"] = std::format("{}/remap_{}", labels.at("cache_dir"), round + 1);
+        }
+        ensure_dir(with["out"]);
+        candidate->scope = std::make_unique<livehd::Hhds_graph_library::Scoped_instance>(with["out"]);
+        const auto steps = res.recipe_steps.size(), outputs = res.outputs.size();
+        std::optional<livehd::ssyn::Late_regions> next;
+        std::string why = "the mapper declined";
+        try {
+          if (map_design(with, with["out"], false, "remap", candidate.get(), false, plan)) {
+            next = measure(with["out"]);
+          }
+        } catch (const Lhd_error& error) {  // the first cover stays
+          if (error.cls == "usage") {
+            throw;
+          }
+          why = error.msg;
+        } catch (const std::runtime_error& error) {
+          why = error.what();
+        }
+        res.recipe_steps.resize(steps);
+        res.outputs.resize(outputs);
+        const bool keep = next && livehd::ssyn::prefers(*next, best);
+        const auto summary
+            = next ? std::format("synth.ssyn.remap round={} regions={} WNS={:.3f}->{:.3f} TNS={:.3f}->{:.3f} area={:.4f}->{:.4f} {}", round + 1, regions.size(),
+                                 livehd::ssyn::slack_of(best).first, livehd::ssyn::slack_of(*next).first, livehd::ssyn::slack_of(best).second,
+                                 livehd::ssyn::slack_of(*next).second, livehd::ssyn::area_of(best), livehd::ssyn::area_of(*next), keep ? "kept" : "rejected")
+                   : std::format("synth.ssyn.remap round={} regions={} refused: {}", round + 1, regions.size(), why);
+        res.recipe_steps.push_back(summary);
+        if (opts.stats) {
+          std::print("synth[stats]: {}\n", summary);
+        }
+        if (!keep) {
+          break;
+        }
+        kept = std::move(candidate);
+        best = std::move(*next);
+        for (const auto& [name, late] : best.inputs) {
+          regions[name] = late;
+        }
+      }
+      if (kept) {
+        Phase_timer phase(res, "synth.ssyn.remap");
+        auto& output = livehd::Hhds_graph_library::instance(net_dir);
+        const auto gids = output.all_gids();
+        for (const auto gid : gids) {
+          output.delete_graphio(output.find_io(gid));
+        }
+        if (!livehd::copy_with_callees(output, livehd::Hhds_graph_library::instance(kept->path + "/net"), top)) {
+          throw Lhd_error{"internal", "cannot publish the remapped regions", ""};
+        }
+        publish_reports(kept->path + "/qor.json");
+        finish_mapping(net_dir, true, std::move(kept->refinement));
+      }
+    }
     // Keep a generated contender separate through backward edits and
     // realization. A faster seed can lose once BSYN optimizes its control.
     if (compare_ware && replay_mode != "only" && backward_limits().calls >= 6) {
@@ -9193,6 +9393,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     var.backsynth_seeds.reset();
     bool direct_data = false, generated_direct = false;
+    if (ssyn_virtual) {
+      run_ssyn([&] {
+        auto in = hold_inputs();
+        in.clock_plan = clock_plan;
+        return in;
+      });
+    }
     if (realize_at_end && mapped_output) {
       const auto realize = [&](const std::string& dir, bool publish) {
         trees_built = false;
@@ -9200,8 +9407,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto in = design_inputs("fanout trees");
         const auto cells = design_cells("fanout trees");
         const auto limits = backward_limits();
-        const bool resize = size_design && backsearch != "check" && backsearch != "off" && !limits.strict && limits.max_area == 0;
-        const bool speed = bsyn && resize && !area_priority && backseed == "balanced" && target_policy.window_percent > 0 && target_policy.max_cell_percent > 0;
+        const bool resize = size_design && (ssyn_virtual || (backsearch != "check" && backsearch != "off" && !limits.strict && limits.max_area == 0));
+        const bool speed = (ssyn_virtual || (bsyn && backseed == "balanced")) && resize && !area_priority && target_policy.window_percent > 0
+                           && target_policy.max_cell_percent > 0;
         livehd::tmap::Design_fanout_stats built;
         try {
           built = livehd::tmap::bound_design_fanout(livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
@@ -9211,7 +9419,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                      .realize = true,
                                                      .color_edges = true,
                                                      .area_priority = area_priority,
-                                                     .shield_window = speed ? static_cast<float>(target_policy.window_percent / 100) : 0.f});
+                                                     .shield_window = speed ? static_cast<float>(target_policy.window_percent / 100) : 0.f,
+                                                     .shield_with_trees_only = ssyn_virtual});
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("fanout trees: ") + error.what(), ""};
         }
@@ -9228,7 +9437,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         // A hierarchy can force a different branch count or load distribution from the virtual plan.
         // Let the sizer see the actual tree before publishing the netlist.
-        if (resize && (built.buffers || area_priority || (speed && (built.data_chain || built.estimated_wns_ps >= 0)))) {
+        if (resize && (built.buffers || area_priority || (!ssyn_virtual && speed && (built.data_chain || built.estimated_wns_ps >= 0)))) {
           auto actual = design_inputs("realized fanout");
           actual.critical_targets = target_policy;
           livehd::tmap::Design_size_options sizing;
@@ -9454,6 +9663,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       res.outputs.push_back(qor_path);
     }
   }
+  var.aig_mapper.reset();
   const std::string abc_qor = mapped_output && !input_mapped ? slurp_json(qor_path) : std::string{};
   // The mapper's own report (USYN endpoint selection and residual optimization).
   const bool has_report = !mapper->report.empty();
@@ -9625,12 +9835,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
     }
   }
-  // The selected logical or mapped netlist in the output library (in memory).
-  Eprp_var net;
-  load_lg_into_var(net_dir, net);
-  if (net.graphs.empty()) {
-    throw Lhd_error{"internal", mapper_method + " produced an empty netlist library", ""};
-  }
   const auto read_timing_inputs = [&](livehd::timing::fast::Report_inputs& in) {
     const auto read_corner = [&](const std::string& corner) {
       std::string result;
@@ -9659,6 +9863,24 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     in.io_load_ff = static_cast<float>(std::max(0.0, std::strtod(resolve_io_load(opts, liberty).c_str(), nullptr)));
     in.time_unit_ps = liberty_sdc_units(liberty).time_ps;
   };
+  if (mapper_name == "ssyn" && !steps_resume && !ssyn_virtual) {
+    run_ssyn([&] {
+      livehd::timing::fast::Report_inputs in;
+      in.library_cache = timing_libraries;
+      in.threads = std::max(1u, livehd::Job_manager::global().ceiling());
+      read_timing_inputs(in);
+      in.wire = wire_estimate();
+      add_virtual_inputs(in);
+      in.clock_plan = clock_plan;
+      return in;
+    });
+  }
+  // The selected logical or mapped netlist in the output library (in memory).
+  Eprp_var net;
+  load_lg_into_var(net_dir, net);
+  if (net.graphs.empty()) {
+    throw Lhd_error{"internal", mapper_method + " produced an empty netlist library", ""};
+  }
   Sram_gate_result sram_gates;
   if (const auto memory_mode = effective_memory_mode(opts); mapped_output && (memory_mode == "sram" || memory_mode == "sram_fit")) {
     const auto tech = sram_tech(true);
@@ -16045,6 +16267,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   // The search report exists only in the run that mapped the design. Keep it beside the mapper's
   // report, so a restart past synthesis returns the same QoR as the run it resumes.
+  if (mapper_name == "ssyn") {
+    const auto path = qor_path + ".ssyn.json";
+    if (user_workdir && steps_resume) {
+      ssyn_report = slurp_json(path);
+    } else if (user_workdir) {
+      std::ofstream(path) << ssyn_report << '\n';
+    }
+    if (!ssyn_report.empty()) {
+      res.qor_json.pop_back();
+      res.qor_json += R"(,"ssyn":)" + ssyn_report + "}";
+    }
+  }
   if (bsyn && user_workdir) {
     const auto path = qor_path + ".bsyn.json";
     if (!backsynth_report.empty()) {

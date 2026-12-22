@@ -8301,9 +8301,11 @@ void formal_verify_command(Options& opts, Result& res) {
       opts.sets.emplace_back("compile.formal.assume_check", "false");
     }
     // The clauses and tokens of a contract are goals here, and nowhere else.
-    std::string contract_top = opts.impl_top.empty() ? opts.top : opts.impl_top;
-    contract_top = contract_top.empty() ? std::filesystem::path(path).stem().string() : contract_top.substr(contract_top.rfind('.') + 1);
+    const auto& contract_top = opts.impl_top.empty() ? opts.top : opts.impl_top;
     Prp2lnast::set_contract_goals(kind == "pyrope", contract_top, block_files);
+    struct Reset_contract_goals {
+      ~Reset_contract_goals() { Prp2lnast::set_contract_goals(false); }
+    } reset_contract_goals;
     load_side_graphs(opts, res, kind, path, "impl", var);
     expand_fflop_cells(var);  // a fluid flop cell is checked as its fflop.v decomposition
     opts.compile_formal_preflight = saved_preflight;

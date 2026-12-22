@@ -840,7 +840,8 @@ inline constexpr std::string_view kDefaultUsynTmap = "native";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";
 inline constexpr std::string_view kDefaultWareDirect = "auto";
 inline constexpr std::string_view kDefaultTimingWindowPercent = "10";
-inline constexpr std::string_view kDefaultBsynVirtualBuffers = "true";
+inline constexpr std::string_view kDefaultBsynVirtualBuffers = "auto";
+inline constexpr std::string_view kDefaultBsynConeTarget = "0.8";
 inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";
 inline constexpr std::string_view kDefaultBsynDelayExponent = "2";
@@ -858,7 +859,7 @@ inline constexpr Mapper kMappers[] = {
 }
 // BSYN uses the USYN region reader and a design-wide timer. It only
 // exists in the fused flow, where a complete hierarchy is available.
-[[nodiscard]] constexpr const Mapper* synth_mapper(std::string_view name) { return find_mapper(name == "bsyn" ? "usyn" : name); }
+[[nodiscard]] constexpr const Mapper* synth_mapper(std::string_view name) { return find_mapper(name == "bsyn" || name == "ssyn" ? "usyn" : name); }
 [[nodiscard]] constexpr const Mapper* mapper_of_method(std::string_view method) {
   for (const auto& m : kMappers) {
     if (m.method == method) {
@@ -2354,9 +2355,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"ware.seed", "true", Synth_set_option::Kind::boolean, "initialize movable generated cells in relative row and bit order"},
     {"tmap_wire_cost", "0", Synth_set_option::Kind::integer,
      "native mapping cost per live net as a percentage of inverter area (0 to 100). Positive values also price input loads. Post-mapping buffer trees always contribute area"},
-    {"backsynth.virtual_buffers", kDefaultBsynVirtualBuffers, Synth_set_option::Kind::boolean,
-     "default on for BSYN with fast timing and post-mapping trees. Data buffers stay virtual through synthesis, charged in timing "
-     "and area, until placement builds them, or a synthesis-only run writes its netlist (place.virtual_buffers.realize)"},
+    {"backsynth.virtual_buffers", kDefaultBsynVirtualBuffers, Synth_set_option::Kind::auto_boolean,
+     "true keeps the data buffers of BSYN virtual through synthesis, charged in timing and area, until placement builds them or a "
+     "synthesis-only run writes its netlist (place.virtual_buffers.realize). false builds them before sizing. auto is true with "
+     "placement and false without. Needs fast timing and post-mapping trees"},
+    {"backsynth.cone_target", kDefaultBsynConeTarget, Synth_set_option::Kind::file,
+     "try the best critical-cone cover again with this fraction of the clock period as its delay target, and keep the better one (0 = off)"},
     {"backsynth.generator", kDefaultBsynGenerator, Synth_set_option::Kind::file,
      "off|timing selects a critical automatic multiplier before window search. Defaults to timing for every constrained BSYN seed without a DEF"},
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},
@@ -2460,7 +2464,18 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"tune.min_share", "0.02", Synth_set_option::Kind::file,
      "skip regions below this fraction of the mapped area (area objective); regions are explored most-critical / largest first"},
     {"mapper", kDefaultSynthMapper, Synth_set_option::Kind::mapper,
-     "bsyn|usyn|abc: balanced XAG seed and backward synthesis with native STA and synth.sdc (default), register-rooted XAG, or ABC"},
+     "bsyn|usyn|ssyn|abc: backward synthesis (default), register-rooted XAG, optimized AIG with SAT window search, or ABC"},
+    {"ssyn.choices", "true", Synth_set_option::Kind::boolean, "cover the original operators and the optimized AIG as one graph with choices (false: the AIG alone)"},
+    {"ssyn.cones", "true", Synth_set_option::Kind::boolean, "select SSyn windows by endpoint slack and shared fanin"},
+    {"ssyn.virtual_buffers", "false", Synth_set_option::Kind::boolean, "time virtual data trees during SSyn and realize after search"},
+    {"ssyn.remap", "1", Synth_set_option::Kind::integer, "rounds that remap the regions on failing paths with their measured input arrivals (0 disables)"},
+    {"ssyn.windows", "512", Synth_set_option::Kind::integer, "maximum windows per design (0 keeps native USyn for comparison)"},
+    {"ssyn.slots", "8", Synth_set_option::Kind::integer, "SAT gate slots per window (1..32)"},
+    {"ssyn.inputs", "10", Synth_set_option::Kind::integer, "maximum distinct inputs per window (1..32)"},
+    {"ssyn.conflicts", "20000", Synth_set_option::Kind::integer, "SAT conflict budget per window (0 disables search)"},
+    {"ssyn.calls", "4096", Synth_set_option::Kind::integer, "candidate timing evaluations per design (0 disables trials)"},
+    {"ssyn.proposals", "200000", Synth_set_option::Kind::integer, "maximum function bindings examined per window (0 skips decomposition)"},
+    {"ssyn.search", "depth", Synth_set_option::Kind::file, "window search staged|depth|depth_drive|guarded|free|fixed (preselected AIG cuts)"},
     {"macro_liberty", "", Synth_set_option::Kind::file,
      "comma-separated Liberty files of hard macros (blackbox modules with a MACRO in synth.lef), read by the timers "
      "after synth.liberty"},
