@@ -114,13 +114,33 @@ std::filesystem::path executable_path(const char* argv0) {
 
 int main(int argc, char** argv) {
   raise_main_stack_limit();
+  // The launcher supplies the role first, before the role-specific arguments. Consume it here so
+  // neither the role nor the private arguments enter option files, cache keys or recorded invocations.
+  std::string_view role = "main";
+  constexpr std::string_view role_key = "lhd.role=";
+  if (argc >= 3 && std::string_view(argv[1]) == "--set" && std::string_view(argv[2]).starts_with(role_key)) {
+    role = std::string_view(argv[2]).substr(role_key.size());
+    argv[2] = argv[0];
+    argv += 2;
+    argc -= 2;
+  }
+  const bool worker = role != "main";
+  if (!worker) {
+    if (const char* root = livehd::debug::env<"LHD_SOURCE_ROOT">()) {
+      std::error_code ec;
+      if (!*root || !std::filesystem::is_regular_file(std::filesystem::path(root) / "tech/rtl/add_csa.v", ec)) {
+        std::fprintf(stderr, "lhd: error: LHD_SOURCE_ROOT='%s' must point to a LiveHD checkout containing tech/rtl/add_csa.v\n", root);
+        return lhd::exit_code_for("config");
+      }
+    }
+  }
   Bench_guard bench_guard;
   std::error_code bench_dir_error;
   if (const char* dir = livehd::debug::env<"LHD_BENCH_CHILDREN">(); dir != nullptr && std::filesystem::is_directory(dir, bench_dir_error)) {
     livehd::bench::Config config;
     config.children_dir = dir;
     config.fragment = true;
-    config.process = argc >= 2 ? std::string("lhd ") + argv[1] : std::string("lhd");
+    config.process = worker ? "lhd " + std::string(role) : argc >= 2 ? std::string("lhd ") + argv[1] : std::string("lhd");
     bench_guard.active = livehd::bench::start(config);
     bench_guard.run.begin_phase(config.process);
   }
@@ -128,10 +148,7 @@ int main(int argc, char** argv) {
   // expand_option_files). The internal worker modes take the arguments their parent already expanded.
   std::vector<std::string> expanded_args;
   std::vector<char*> expanded_argv;
-  if (const bool worker = argc >= 2
-                          && (std::string_view(argv[1]).starts_with("--placement-") || std::string_view(argv[1]) == "--route-worker"
-                              || std::string_view(argv[1]) == "--place-one-chunk");
-      !worker && std::any_of(argv + 1, argv + argc, [](const char* arg) { return arg[0] == '@' && arg[1] != '\0'; })) {
+  if (!worker && std::any_of(argv + 1, argv + argc, [](const char* arg) { return arg[0] == '@' && arg[1] != '\0'; })) {
     try {
       expanded_args = lhd::expand_option_files(std::vector<std::string>(argv, argv + argc));
     } catch (const lhd::Lhd_error& e) {
@@ -153,7 +170,8 @@ int main(int argc, char** argv) {
   // `lhd step STEP --workdir W [--set k=v]...` is `lhd synth --only STEP --workdir W ...`: with no sources, the workdir's
   // recorded invocation supplies the run's arguments.
   std::vector<char*> step_argv;
-  if (argc >= 2 && std::string_view(argv[1]) == "step") {
+  const std::string_view command = !worker && argc >= 2 ? argv[1] : "";
+  if (command == "step") {
     if (argc < 3 || std::string_view(argv[2]).starts_with("-")) {
       std::fprintf(stderr,
                    "usage: lhd step STEP --workdir W [--set k=v]...   (= lhd synth --only STEP --workdir W; "
@@ -167,7 +185,7 @@ int main(int argc, char** argv) {
     step_argv.push_back(nullptr);
     argv = step_argv.data();
   }
-  if (argc >= 2 && std::string_view(argv[1]) == "--route-worker") {
+  if (role == "route_worker") {
     // A route worker belongs to its coordinator: it stops when the coordinator goes away, also when that is killed.
 #ifdef __linux__
     const pid_t coordinator = ::getppid();
@@ -178,10 +196,10 @@ int main(int argc, char** argv) {
 #endif
     (void)livehd::cost::install_memory_backstop();
     livehd::cost::start_memory_watchdog();
-    return livehd::routing::worker(argc - 1, argv + 1);
+    return livehd::routing::worker(argc, argv);
   }
   const bool clock_fallback = argc >= 3 && std::string_view(argv[2]) == "clock-fallback";
-  if (argc >= 3 && std::string_view(argv[1]) == "synth" && (clock_fallback || std::string_view(argv[2]) == "chunk")
+  if (argc >= 3 && command == "synth" && (clock_fallback || std::string_view(argv[2]) == "chunk")
       && !(argc > 3 && (std::string_view(argv[3]) == "--help" || std::string_view(argv[3]) == "-h" || std::string_view(argv[3]).starts_with("--diag-fmt")))) {
     using rules_cc::cc::runfiles::Runfiles;
     std::string error;
@@ -266,15 +284,14 @@ int main(int argc, char** argv) {
     std::perror("lhd synth chunk: python3");
     return 1;
   }
-  if (argc >= 2 && (std::string_view(argv[1]) == "place-chunks" || std::string_view(argv[1]) == "--place-one-chunk")) {
+  if (command == "place-chunks" || (role == "place_chunk" && argc == 4)) {
     try {
       (void)livehd::cost::install_memory_backstop();
       livehd::cost::start_memory_watchdog();
-      if (std::string_view(argv[1]) == "--place-one-chunk" && argc == 5) {
-        return livehd::placement::place_chunk_worker(argv[2], argv[3], argv[4]);
+      if (role == "place_chunk") {
+        return livehd::placement::place_chunk_worker(argv[1], argv[2], argv[3]);
       }
-      if (std::string_view(argv[1]) == "place-chunks" && (argc == 5 || (argc == 7 && std::string_view(argv[5]) == "--chunk"))
-          && std::string_view(argv[3]) == "--out") {
+      if ((argc == 5 || (argc == 7 && std::string_view(argv[5]) == "--chunk")) && std::string_view(argv[3]) == "--out") {
         std::error_code ec;
         // Spawn workers from the running image if the build replaces lhd during a long queue.
         const auto self = std::filesystem::exists("/proc/self/exe", ec) ? "/proc/self/exe" : argv[0];
@@ -287,7 +304,7 @@ int main(int argc, char** argv) {
       return 1;
     }
   }
-  if (argc >= 2 && std::string_view(argv[1]) == "pcrs-replay") {
+  if (command == "pcrs-replay") {
     I_setup();
     // The foreign-DEF form stays for runs without step checkpoints (it rebuilds the graph from the DEF: no clock roles,
     // not byte-identical to the flow). A workdir run with lhd.steps=light restarts the real step instead.
@@ -296,17 +313,17 @@ int main(int argc, char** argv) {
                  "`lhd step final_plan.clock_tree --workdir W` (the flow's own state, byte-identical)\n");
     return lhd::pcrs_replay(argc, argv);
   }
-  if (argc == 4 && std::string_view(argv[1]) == "--placement-snapshot-owner") {
-    return livehd::placement::gui::serve_frozen_owner(std::atoi(argv[2]), std::atoi(argv[3]));
+  if (role == "place_snapshot" && argc == 3) {
+    return livehd::placement::gui::serve_frozen_owner(std::atoi(argv[1]), std::atoi(argv[2]));
   }
-  if (argc >= 5 && std::string_view(argv[1]) == "--placement-validation") {
-    const auto parent = std::atoi(argv[2]);
+  if (role == "place_validation" && argc >= 4) {
+    const auto parent = std::atoi(argv[1]);
     if (parent <= 1 || getppid() != parent) {
       return 1;
     }
     livehd::process_group::watch_parent(parent);
     pid_t child = -1;
-    if (posix_spawnp(&child, argv[3], nullptr, nullptr, argv + 3, environ) != 0) {
+    if (posix_spawnp(&child, argv[2], nullptr, nullptr, argv + 2, environ) != 0) {
       return 1;
     }
     int status = 0;
@@ -317,34 +334,37 @@ int main(int argc, char** argv) {
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
   }
-  if (argc == 4 && std::string_view(argv[1]) == "--placement-controller") {
+  if (role == "place_controller" && argc == 3) {
     livehd::Job_manager::Probe admission_probe;
 #ifdef LHD_TEST_GUI_JOB_PROBE
     // Smoke tests run concurrently with thousands of unrelated Bazel jobs.
     // Exercise actual shared-table admission using a measured-host fixture.
     admission_probe = [] { return livehd::Host_resources{4, 0, 16ULL << 30, 8ULL << 30, 64ULL << 20}; };
 #endif
-    return livehd::placement::gui::serve_controller(std::atoi(argv[2]), std::atoi(argv[3]), std::move(admission_probe));
+    return livehd::placement::gui::serve_controller(std::atoi(argv[1]), std::atoi(argv[2]), std::move(admission_probe));
   }
   std::string worker_socket, worker_id, worker_tier, repair_mode;
   unsigned repair_limit = 0;
   int timing_call_limit = -1;
-  if (argc >= 11 && std::string_view(argv[1]) == "--placement-worker") {
-    const auto parent = std::atoi(argv[2]);
+  if (role == "place_worker" && argc >= 10) {
+    const auto parent = std::atoi(argv[1]);
     if (parent <= 1 || getppid() != parent) {
       return 1;
     }
     livehd::process_group::watch_parent(parent);
-    worker_socket = argv[3];
-    worker_id = argv[4];
-    livehd::Job_manager::global(std::atoi(argv[5]));
-    worker_tier = argv[6];
-    repair_limit = std::atoi(argv[7]);
-    repair_mode = argv[8];
-    timing_call_limit = std::atoi(argv[9]);
-    argv[9] = argv[0];
-    argv += 9;
-    argc -= 9;
+    worker_socket = argv[2];
+    worker_id = argv[3];
+    livehd::Job_manager::global(std::atoi(argv[4]));
+    worker_tier = argv[5];
+    repair_limit = std::atoi(argv[6]);
+    repair_mode = argv[7];
+    timing_call_limit = std::atoi(argv[8]);
+    argv[8] = argv[0];
+    argv += 8;
+    argc -= 8;
+  } else if (worker) {
+    std::fprintf(stderr, "lhd: invalid role or arguments for --set lhd.role=%.*s\n", static_cast<int>(role.size()), role.data());
+    return lhd::exit_code_for("usage");
   }
   const auto invocation_started = std::chrono::steady_clock::now();
   I_setup();

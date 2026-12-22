@@ -97,7 +97,7 @@ TEST(GuiSession, StopsAnAdmittedWorkerWhenTheCombinedSessionExceedsItsBudget) {
   const auto root = std::filesystem::temp_directory_path() / ("gui_memory_" + std::to_string(getpid()));
   ASSERT_TRUE(std::filesystem::create_directory(root));
   const auto wrapper = root / "validator";
-  ASSERT_TRUE(std::ofstream(wrapper) << "#!/bin/sh\nshift 2\nexec \"$1\" \"$2\"\n");
+  ASSERT_TRUE(std::ofstream(wrapper) << "#!/bin/sh\nshift 3\nexec \"$1\" \"$2\"\n");
   ASSERT_EQ(chmod(wrapper.c_str(), 0700), 0);
   cfg.worker_args = {wrapper.string()};
   cfg.session_memory_bytes = livehd::process_tree_rss(getpid()) + (32ULL << 20);
@@ -135,7 +135,8 @@ TEST(GuiSession, RoutedWorkerRequiresPositivePoseAndLegalityChecks) {
   ASSERT_TRUE(std::filesystem::create_directories(root));
   const auto wrapper = root / "score";
   ASSERT_TRUE(std::ofstream(wrapper) << R"(#!/bin/sh
-shift 2
+[ "$1" = --set ] && [ "$2" = lhd.role=place_validation ] || exit 1
+shift 3
 source_file=$1
 while [ "$#" -ge 2 ]; do
   if [ "$1" = --receipt ]; then exec cp "$source_file" "$2"; fi

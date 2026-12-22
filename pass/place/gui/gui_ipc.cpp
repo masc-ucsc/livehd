@@ -231,8 +231,12 @@ Controller_link::Controller_link(const Config& cfg) : config_(cfg) {
   std::string admission = std::to_string(child_table);
   posix_spawn_file_actions_adddup2(&actions, pair[1], child_fd);
   std::string descriptor = std::to_string(child_fd);
-  char* argv[]
-      = {const_cast<char*>(cfg.controller_executable.c_str()), const_cast<char*>("--placement-controller"), descriptor.data(), admission.data(), nullptr};
+  char* argv[] = {const_cast<char*>(cfg.controller_executable.c_str()),
+                  const_cast<char*>("--set"),
+                  const_cast<char*>("lhd.role=place_controller"),
+                  descriptor.data(),
+                  admission.data(),
+                  nullptr};
   const int rc = posix_spawnp(&pid_, argv[0], &actions, nullptr, argv, environ);
   posix_spawn_file_actions_destroy(&actions);
   ::close(pair[1]);

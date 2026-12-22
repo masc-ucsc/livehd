@@ -11,6 +11,21 @@ is 5% of the target clock period; targets come from SDC or
 `--set pass.opentimer.targets=core:1ns,bus:4ns`. See
 [STA annotations and queries](../pass/opentimer/README.md#critical-path-annotations-and-queries).
 
+## Driver startup
+
+If you set `LHD_SOURCE_ROOT`, point it at a LiveHD checkout containing
+`tech/rtl/add_csa.v`. The main process checks this file once at startup.
+Leave the variable unset to use automatic discovery.
+
+Internal launchers put `--set lhd.role=ROLE` immediately after the executable,
+before the worker arguments. The default is `main`. The placement GUI uses
+`place_controller` for the session, `place_worker` for trials and replay,
+`place_snapshot` to hold a checkpoint and `place_validation` to supervise
+downstream scoring. The chunk scheduler uses `place_chunk` for one placement
+job. Routing coordinators use `route_worker` to route or verify a DEF.
+The driver consumes this prefix before option-file expansion. Keep it out
+of configuration files and saved synthesis commands.
+
 ## Synthesis lint
 
 `lhd compile --workdir W` and `lhd synth --workdir W` write `W/lint.json`

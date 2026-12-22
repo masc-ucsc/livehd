@@ -287,7 +287,12 @@ Snapshot_owner::Snapshot_owner(const Config& cfg, const std::string& checkpoint,
     const int fd = std::max(local.fd, remote.fd) + 1;
     posix_spawn_file_actions_adddup2(&actions, remote.fd, fd);
     auto descriptor = std::to_string(fd), parent = std::to_string(getpid());
-    char* args[]{const_cast<char*>(cfg.worker_args.at(0).c_str()), const_cast<char*>("--placement-snapshot-owner"), descriptor.data(), parent.data(), nullptr};
+    char* args[]{const_cast<char*>(cfg.worker_args.at(0).c_str()),
+                 const_cast<char*>("--set"),
+                 const_cast<char*>("lhd.role=place_snapshot"),
+                 descriptor.data(),
+                 parent.data(),
+                 nullptr};
     const int rc = posix_spawnp(&pid_, args[0], &actions, nullptr, args, environ);
     posix_spawn_file_actions_destroy(&actions);
     if (rc) {
@@ -483,7 +488,7 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
     auto args = cfg.validation_args;
     args.insert(args.end(), {"--coords", (dir_ / "coords.json").string(), "--workdir", (dir_ / "score").string(), "--receipt", (dir_ / "receipt.json").string(),
                              "--placement-seconds", std::to_string(placement_seconds), "--threads", std::to_string(threads_)});
-    args.insert(args.begin(), {cfg.worker_args.at(0), "--placement-validation", std::to_string(getpid())});
+    args.insert(args.begin(), {cfg.worker_args.at(0), "--set", "lhd.role=place_validation", std::to_string(getpid())});
     std::vector<char*> argv;
     for (auto& arg : args) {
       argv.push_back(arg.data());
@@ -676,7 +681,7 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
       throw std::runtime_error("no shared placement admission table");
     }
     const int child_table = table + 1;
-    args.insert(args.begin() + 1, {"--placement-worker", std::to_string(::getpid()), socket_, id_, std::to_string(child_table),
+    args.insert(args.begin() + 1, {"--set", "lhd.role=place_worker", std::to_string(::getpid()), socket_, id_, std::to_string(child_table),
                                    tier_.empty()                             ? "foreground"
                                    : tier_ == "T3" && !relax_request.empty() ? "T3-scoped"
                                    : until_gate == "end"                     ? "T2-end"
@@ -1053,7 +1058,8 @@ Replay_worker::Replay_worker(const Config& cfg, std::string id, const Fork_files
   }
   const int child_table = table + 1;
   socket_ = worker_socket(dir_).string();
-  args.insert(args.begin() + 1, {"--placement-worker", std::to_string(getpid()), socket_, "main", std::to_string(child_table), "region", "0", "", "-1"});
+  args.insert(args.begin() + 1,
+              {"--set", "lhd.role=place_worker", std::to_string(getpid()), socket_, "main", std::to_string(child_table), "region", "0", "", "-1"});
   args.insert(args.end(), {"lg:" + files.net_dir, "--top", files.top, "--workdir", (dir_ / "W").string(), "--gui", "--gui-no-open", "--result-json",
                            (dir_ / "result.json").string(), "--set", "synth.place.floorplan=" + files.floorplan, "--set", "synth.place.start_map=" + files.seed,
                            "--set", std::format("lhd.jobs={}", threads_)});  // the worker's thread budget

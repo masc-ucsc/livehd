@@ -19,6 +19,28 @@ fail() {
   exit 1
 }
 
+# Reject a bad checkout before any flow starts, even when runfiles are available.
+root="$W/checkout"
+mkdir -p "$root/tech/rtl"
+for invalid in "" "$root"; do
+  out=$(LHD_SOURCE_ROOT="$invalid" "$LHD" compile "$PRP" --workdir "$W/bad_root" 2>&1)
+  [ $? -eq 4 ] || fail "expected a source root config error: $out"
+  [[ "$out" == *LHD_SOURCE_ROOT*"LiveHD checkout"*tech/rtl/add_csa.v* ]] || fail "missing checkout guidance: $out"
+  [ ! -e "$W/bad_root" ] || fail "compile started before checking LHD_SOURCE_ROOT"
+done
+touch "$root/tech/rtl/add_csa.v"
+LHD_SOURCE_ROOT="$root" "$LHD" --version >/dev/null || fail "valid LHD_SOURCE_ROOT rejected"
+
+# Worker dispatch is private to the launcher. A bad role or a missing worker
+# payload must never fall through to a normal command.
+for role in unknown place_controller place_worker place_snapshot place_validation place_chunk; do
+  out=$("$LHD" --set "lhd.role=$role" version 2>&1)
+  [ $? -eq 2 ] && [[ "$out" == *"lhd.role=$role"* ]] || fail "bad worker dispatch for $role: $out"
+done
+"$LHD" --set lhd.role=main version >/dev/null || fail "explicit main role rejected"
+"$LHD" --set lhd.role=place_validation "$$" /bin/sh -c 'exit 7'
+[ $? -eq 7 ] || fail "validation worker lost the child exit status"
+
 printf '# comment survives\n[upass]\norder = "noop"\nverifier = false\n' > "$W/lhd.toml"
 
 # The [upass] table reaches pass.upass (compile lowers, so upass runs).

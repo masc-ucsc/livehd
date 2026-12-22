@@ -1249,7 +1249,8 @@ int place_chunk_batch(const std::string& exe, const fs::path& manifest, const fs
       why = "missing chunk input: " + src;
     } else {
       auto sum = string_field(j, "checksum");
-      char* argv[] = {const_cast<char*>(exe.c_str()), const_cast<char*>("--place-one-chunk"), src.data(), dst.data(), sum.data(), nullptr};
+      char* argv[] = {
+          const_cast<char*>(exe.c_str()), const_cast<char*>("--set"), const_cast<char*>("lhd.role=place_chunk"), src.data(), dst.data(), sum.data(), nullptr};
       pid_t pid;
       int rc = posix_spawnp(&pid, argv[0], nullptr, nullptr, argv, environ);
       if (rc) {

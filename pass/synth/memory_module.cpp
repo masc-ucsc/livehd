@@ -72,8 +72,10 @@ struct Scratch {
 // layouts. Use the same roots as inou.yosys's bundled-script resolver.
 fs::path memory_rtl_dir() {
   std::vector<fs::path> roots{fs::current_path()};
-  for (auto env : {"LHD_SOURCE_ROOT", "BUILD_WORKSPACE_DIRECTORY", "RUNFILES_DIR", "TEST_SRCDIR"}) {
-    if (const auto* p = std::getenv(env); p && *p) {
+  const char* env_roots[]
+      = {livehd::debug::env<"LHD_SOURCE_ROOT">(), std::getenv("BUILD_WORKSPACE_DIRECTORY"), std::getenv("RUNFILES_DIR"), std::getenv("TEST_SRCDIR")};
+  for (const char* p : env_roots) {
+    if (p && *p) {
       roots.emplace_back(p);
       // livehd's own repo directory inside the runfiles tree. `_main` is the
       // ROOT module, so it is only right when livehd IS the root; as a

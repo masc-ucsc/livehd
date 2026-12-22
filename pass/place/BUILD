@@ -43,7 +43,7 @@ cc_test(
     name = "handoff_pins_test",
     srcs = ["handoff_pins_test.cpp"],
     copts = COPTS,
-    deps = [":handoff_pins", "@googletest//:gtest_main"],
+    deps = [":handoff_pins", "//core", "@googletest//:gtest_main"],
 )
 
 filegroup(

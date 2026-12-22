@@ -334,7 +334,7 @@ def worker_command(args):
         from python.runfiles import Runfiles
 
         binary = Path(Runfiles.Create().Rlocation("_main/lhd/lhd"))
-    return [binary.resolve(), "--route-worker"]
+    return [binary.resolve(), "--set", "lhd.role=route_worker"]
 
 
 def route(args, folder, agent=False, socket_path=None):

@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "core/diag.hpp"
 #include "cut_rules.hpp"
 #include "routing_geometry.hpp"
 #include "routing_rules.hpp"
@@ -2327,6 +2328,25 @@ Technology read_lef(const std::vector<std::string> &paths) {
       }
     });
   }
+  // Antenna limits apply to connected nets. Keep their raw text separate
+  // from local geometry rules after merging all layer extensions.
+  std::map<std::string, std::string> antenna_layers;
+  const auto retain_antenna = [&](const std::string& name, auto& rules) {
+    for (auto it = rules.properties.begin(); it != rules.properties.end();) {
+      const auto& key = it->first;
+      if (!key.starts_with("LEF58_ANTENNA") && !key.starts_with("LEF57_ANTENNA")) {
+        ++it;
+        continue;
+      }
+      auto& layers = antenna_layers[key];
+      if (!layers.empty()) {
+        layers += ", ";
+      }
+      layers += name;
+      rules.unsupported.erase("PROPERTY " + key);
+      c.tech.other_layer_properties[name].insert(rules.properties.extract(it++));
+    }
+  };
   const auto backside = [](const auto &name, auto &rules) {
     const auto it = rules.properties.find("LEF58_BACKSIDE");
     if (it == rules.properties.end()) {
@@ -2342,12 +2362,14 @@ Technology read_lef(const std::vector<std::string> &paths) {
   };
   for (auto &[name, layer] : c.tech.layers) {
     auto &rules = layer.rules;
+    retain_antenna(name, rules);
     if (backside(name, rules)) {
       rules.modeled_properties.insert(
           rules.properties.extract("LEF58_BACKSIDE"));
     }
   }
   for (auto &[name, layer] : c.tech.cut_layers) {
+    retain_antenna(name, layer);
     const bool back = backside(name, layer);
     const auto types = layer.properties.find("LEF58_TYPE");
     if (types == layer.properties.end()) {
@@ -2392,6 +2414,11 @@ Technology read_lef(const std::vector<std::string> &paths) {
       throw std::invalid_argument("multiple LEF LHD_POLICY definitions");
     }
     c.tech.policy = parse_tech_policy(it->second.front());
+  }
+  for (const auto& [key, layers] : antenna_layers) {
+    diag::warn("inou.lefdef", "antenna-property-unchecked", "unsupported")
+        .msg("Retained {} on {} without checking it. LiveHD does not perform antenna analysis or repair", key, layers)
+        .emit();
   }
   return std::move(c.tech);
 }

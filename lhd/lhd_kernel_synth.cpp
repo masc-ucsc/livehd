@@ -6137,8 +6137,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (inherited_table < 0) {
           return "could not retain admission table across restart";
         }
-        args.insert(args.begin() + 1, {"--placement-worker", std::to_string(getppid()), worker_socket, worker_id, std::to_string(inherited_table), worker_tier,
-                                       std::to_string(repair_limit), repair_mode, std::to_string(timing_limit)});
+        args.insert(args.begin() + 1, {"--set", "lhd.role=place_worker", std::to_string(getppid()), worker_socket, worker_id, std::to_string(inherited_table),
+                                       worker_tier, std::to_string(repair_limit), repair_mode, std::to_string(timing_limit)});
       }
       std::vector<char*> cargs;
       for (auto& a : args) {

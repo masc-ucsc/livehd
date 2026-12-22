@@ -430,7 +430,7 @@ struct Technology {
   std::map<std::string, int>                                             layer_masks{};
   std::map<std::string, std::string>                                     layer_types{};
   std::map<std::string, std::map<std::string, Layer_antenna>>            layer_antenna{};
-  // Properties on non-signal layers, including IMPLANT and MASTERSLICE.
+  // Non-signal layer properties and unmodeled antenna properties on routing and cut layers.
   std::map<std::string, std::map<std::string, std::vector<std::string>>> other_layer_properties{};
   double                                                                 lef_version = 5.8;
   bool        use_min_spacing_pin = false, case_sensitive = true, no_wire_extension_at_pin = false;

@@ -99,7 +99,7 @@ class RouteTest(unittest.TestCase):
 
     def run_router(self, frame, *opts, output="out.def", success=True):
         (self.root / "in.def").write_text(frame)
-        run = subprocess.run([ROUTER, "--route-worker", *opts, "in.def", output, "tech.lef", "cells.lef"],
+        run = subprocess.run([ROUTER, "--set", "lhd.role=route_worker", *opts, "in.def", output, "tech.lef", "cells.lef"],
                              cwd=self.root, capture_output=True, text=True, timeout=10)
         if success:
             self.assertEqual(run.returncode, 0, run.stderr)
@@ -543,7 +543,7 @@ END STRAP
         for _ in range(2):  # the same count and the same DEF every time
             # These reciprocal nets share the same two pin-access columns. Price through traffic there
             # so the first connection leaves a landing for the deferred one on retry.
-            run = subprocess.run([ROUTER, "--route-worker", "--agent", "--work-limit", "1", "--pin-cost", "5",
+            run = subprocess.run([ROUTER, "--set", "lhd.role=route_worker", "--agent", "--work-limit", "1", "--pin-cost", "5",
                                   "--pin-tile", "1", "--verify",
                                   "in.def", "out.def", "tech.lef", "cells.lef"],
                                  cwd=self.root, input="retry 300000 1 1 2\nretry 300000 1 1 work=0\nfinish\n",
@@ -576,7 +576,7 @@ END STRAP
     def test_live_release_and_retry(self):
         self.with_vias()
         (self.root / "in.def").write_text(self.two_cells())
-        run = subprocess.run([ROUTER, "--route-worker", "--agent", "--verify", "in.def", "out.def", "tech.lef", "cells.lef"],
+        run = subprocess.run([ROUTER, "--set", "lhd.role=route_worker", "--agent", "--verify", "in.def", "out.def", "tech.lef", "cells.lef"],
                              cwd=self.root, input="release n\nretry 300000 1 1 work=0\nfinish\n",
                              capture_output=True, text=True, check=True, timeout=10)
         ready, released, retried, final = run.stdout.split("\n", 3)
@@ -661,7 +661,7 @@ END STRAP
             if components:
                 frame = frame.replace("COMPONENTS 0 ;", "COMPONENTS 1 ;\n" + components)
             defs.write_text(frame)
-            result = subprocess.run([ROUTER, "--route-worker", "--frame-step", dim, defs, "-", lib, "cells.lef"],
+            result = subprocess.run([ROUTER, "--set", "lhd.role=route_worker", "--frame-step", dim, defs, "-", lib, "cells.lef"],
                                     capture_output=True, cwd=self.root, text=True, timeout=10)
             if isinstance(expected, int):
                 self.assertEqual(result.returncode, 0, result.stderr)

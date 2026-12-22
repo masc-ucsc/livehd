@@ -476,7 +476,8 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
   }
   const int link = std::max(pair[0], pair[1]) + 1;
   std::string number = std::to_string(link), parent = std::to_string(getpid());
-  char* argv[] = {const_cast<char*>(executable.c_str()), const_cast<char*>("--placement-snapshot-owner"), number.data(), parent.data(), nullptr};
+  char* argv[] = {
+      const_cast<char*>(executable.c_str()), const_cast<char*>("--set"), const_cast<char*>("lhd.role=place_snapshot"), number.data(), parent.data(), nullptr};
   posix_spawn_file_actions_t actions;
   int rc = posix_spawn_file_actions_init(&actions);
   if (rc) {

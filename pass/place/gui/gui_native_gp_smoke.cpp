@@ -161,7 +161,7 @@ int main(int argc, char** argv) {
     int targetfd = std::max(pair[0], pair[1]) + 1;
     posix_spawn_file_actions_adddup2(&actions, pair[1], targetfd);
     std::string fdarg = std::to_string(targetfd), parentarg = std::to_string(getpid());
-    char* args[] = {argv[1], const_cast<char*>("--placement-snapshot-owner"), fdarg.data(), parentarg.data(), nullptr};
+    char* args[] = {argv[1], const_cast<char*>("--set"), const_cast<char*>("lhd.role=place_snapshot"), fdarg.data(), parentarg.data(), nullptr};
     pid_t pid;
     require(!posix_spawn(&pid, args[0], &actions, nullptr, args, environ), "exec clean LHD failed");
     posix_spawn_file_actions_destroy(&actions);

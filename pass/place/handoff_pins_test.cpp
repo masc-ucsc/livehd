@@ -2,9 +2,13 @@
 
 #include "handoff_pins.hpp"
 
+#include <filesystem>
+#include <fstream>
 #include <tuple>
 
+#include "core/diag.hpp"
 #include "gtest/gtest.h"
+#include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/routing_rules.hpp"
 
 namespace livehd::placement {
@@ -155,6 +159,40 @@ TEST(HandoffPins, PinReachesTheNearestCrossingTrackAtItsEdge) {
   EXPECT_EQ(pins[0].shapes.at(0).rect, (ph::Rect{-10, -25, 10, 25})) << "bottom: the M4 track at 10 is covered";
   EXPECT_EQ(pins.back().shapes.at(0).rect, (ph::Rect{-10, -50, 10, 50})) << "top: down to the M4 track at 910";
   EXPECT_EQ(pins.back().y, 950);
+}
+TEST(HandoffPins, LefAntennaPropertyWarnsWithoutChangingClearance) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "antenna.lef";
+  std::ofstream(path) << R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+  LAYER LEF58_ANTENNADIFFGATEPWL STRING ;
+END PROPERTYDEFINITIONS
+MANUFACTURINGGRID 0.001 ;
+LAYER M4 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.002 ; SPACING 0.02 ;
+  PROPERTY LEF58_ANTENNADIFFGATEPWL "ANTENNADIFFGATEPWL ( ( 0 1 ) ( 1 2 ) ) ;" ;
+END M4
+LAYER V4 TYPE CUT ; WIDTH 0.02 ; SPACING 0.03 ;
+  PROPERTY LEF58_ANTENNADIFFGATEPWL "ANTENNADIFFGATEPWL ( ( 0 1 ) ( 1 3 ) ) ;" ;
+END V4
+LAYER M5 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.002 ; SPACING 0.02 ; END M5
+END LIBRARY
+)";
+  const auto before = diag::sink().records().size();
+  auto tech = ph::read_lef({path.string()});
+  const auto fp = floorplan();
+  EXPECT_EQ(ph::Signal_metal_rules(tech, fp).clearance("M4"), 20);
+  EXPECT_EQ(ph::signal_cut_spacing(tech.cut_layers.at("V4"), fp.dbu), 30);
+  EXPECT_EQ(handoff_pins(tech, fp, "M4", "M5"), handoff_pins(technology(), fp, "M4", "M5"));
+  const auto& records = diag::sink().records();
+  ASSERT_EQ(records.size(), before + 1);
+  EXPECT_EQ(records.back().severity, diag::Severity::warning);
+  EXPECT_EQ(records.back().code, "antenna-property-unchecked");
+  EXPECT_TRUE(records.back().message.contains("LEF58_ANTENNADIFFGATEPWL"));
+  EXPECT_TRUE(records.back().message.contains("M4"));
+  EXPECT_TRUE(records.back().message.contains("V4"));
+  EXPECT_EQ(tech.other_layer_properties.at("M4").at("LEF58_ANTENNADIFFGATEPWL").at(0), "ANTENNADIFFGATEPWL ( ( 0 1 ) ( 1 2 ) ) ;");
+
+  tech.layers.at("M4").rules.properties["LEF58_SPACING"] = {"SPACING 0.1 UNKNOWN ;"};
+  EXPECT_THROW(handoff_pins(tech, fp, "M4", "M5"), std::invalid_argument);
 }
 TEST(HandoffPins, MissingTracksAndUnsupportedRulesFailWithoutChangingInput) {
   auto fp = floorplan();
