@@ -1750,6 +1750,44 @@ private:
         });
         return;
       }
+      case N::Lnast_ntype_range:
+        // Iterator bounds have already been consumed by uPass. A range
+        // cannot be read as a scalar by the emitted program.
+        return;
+      case N::Lnast_ntype_concat: {
+        // uPass has resolved the layout. As in lnast_llvm, the first lane is
+        // the most significant and the signedness belongs to each lane.
+        Value* packed = nullptr;
+        unsigned bits = 0;
+        for (auto lane = second; lane.is_valid();) {
+          const auto size = ln_.get_sibling_next(lane);
+          if (size.is_invalid() || !N::is_const(ln_.get_type(size))) {
+            fail(stmt, "missing concatenation lane width");
+          }
+          const auto text = ln_.get_name(size);
+          unsigned width = 0;
+          const auto [end, err] = std::from_chars(text.data(), text.data() + text.size(), width);
+          if (err != std::errc{} || end != text.data() + text.size() || !width || width > livehd::kMaxIntTypeWidth - bits) {
+            fail(size, "invalid concatenation lane width");
+          }
+          bits += width;
+          auto* part = resize(read(lane), width);
+          if (packed) {
+            auto* type = module_.ity(bits);
+            packed = b_.CreateOr(b_.CreateShl(b_.CreateZExt(packed, type), width), b_.CreateZExt(part, type));
+          } else {
+            packed = part;
+          }
+          lane = ln_.get_sibling_next(size);
+        }
+        if (!packed) {
+          fail(stmt, "empty test concatenation");
+        }
+        assign(name, {
+                         packed, {bits, false}
+        });
+        return;
+      }
       case N::Lnast_ntype_get_mask: {
         const auto hi = third.is_invalid() ? third : ln_.get_sibling_next(third);
         const auto window = upass::selection_window(ln_, third, hi, true);

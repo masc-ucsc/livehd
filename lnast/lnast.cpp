@@ -272,6 +272,47 @@ Lnast_ntype::Lnast_ntype_int Lnast::get_type(const Lnast_nid& nid) const { retur
 
 void Lnast::set_type(const Lnast_nid& nid, Lnast_ntype::Lnast_ntype_int t) { nid.set_type(static_cast<hhds::Type>(t)); }
 
+void Lnast::record_inline_site(const std::string& tag, const Lnast& callee, const std::string& site) {
+  inline_sites_.insert_or_assign(tag, site);
+  // Previously elaborated callees may already contain renamed locals.
+  if (&callee != this) {
+    for (const auto& [inner, chain] : callee.inline_sites_) {
+      inline_sites_.insert_or_assign(tag + inner, site + " -> " + chain);
+    }
+  }
+}
+
+void Lnast::record_carry_seed(const std::string& name, std::string seed) { carry_seeds_.insert_or_assign(name, std::move(seed)); }
+
+std::string Lnast::diagnostic_name(std::string_view name) const {
+  // Strip only prefixes for which this unit has a recorded call site. Users
+  // may legitimately have a signal named inl1_counter.
+  std::string_view local = name;
+  std::string trace;
+  size_t offset = 0;
+  while (name.substr(offset).starts_with("inl")) {
+    const auto end = name.find('_', offset);
+    if (end == std::string_view::npos) {
+      break;
+    }
+    offset = end + 1;
+    const auto it = inline_sites_.find(name.substr(0, offset));
+    if (it == inline_sites_.end()) {
+      break;
+    }
+    local = name.substr(offset);
+    trace = it->second;
+  }
+  std::string result(local);
+  if (!trace.empty()) {
+    result += " (inlined through " + trace + ")";
+  }
+  if (const auto seed = carry_seeds_.find(name); seed != carry_seeds_.end()) {
+    result += " (loop initializer: " + seed->second + ")";
+  }
+  return result;
+}
+
 std::string_view Lnast::get_name(const Lnast_nid& nid) const {
   // lnast_name uses HHDS dense_layout: the authoritative attribute is a direct
   // vector lookup, while the interned id keeps each node payload to int32_t.

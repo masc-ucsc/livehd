@@ -232,6 +232,25 @@ protected:
   bool next_block_uncertain_{false};
   bool elaborate_test_ticks_{false};
   std::string tick_cycle_name_;
+  static constexpr size_t kTestIterations = 4096;
+  size_t test_iterations_ = 0;
+  void defer_test_loop_error();
+  struct Clock_bounds {
+    int64_t lo = 0;
+    int64_t hi = INT64_MAX;
+    void intersect(const Clock_bounds& b) {
+      lo = std::max(lo, b.lo);
+      hi = std::min(hi, b.hi);
+    }
+  };
+  struct Clock_guard {
+    Clock_bounds positive;
+    Clock_bounds negative;
+  };
+  absl::flat_hash_map<std::string, Clock_guard> clock_guards_;
+  std::string active_clock_guard_;
+  void note_clock_guard();
+  void walk_clock_arm(const std::vector<std::string>& conditions, bool trailing_else);
 
   // Cache of parsed const-operand literals (resolve_node_operands). Dlop::from_pyrope
   // is a pure function of the literal text but is shln-heavy for wide values, and
@@ -1741,6 +1760,7 @@ protected:
   // Callee bodies currently being spliced (innermost last). Re-entering one
   // means recursion — bailed to the evaluator until Phase D adds fuel.
   std::vector<const Lnast*> active_inline_callees_;
+  std::vector<std::string> inline_trace_;
   // Hierarchical instance-name prefix stack (innermost last), pushed per
   // inlined comb. The level is the call-site `name=` (if any) else the dst
   // variable name — mirroring tolg's Sub-instance naming so a reg's

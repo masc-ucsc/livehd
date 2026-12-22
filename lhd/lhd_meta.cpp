@@ -20,7 +20,7 @@ constexpr std::string_view kJsonPassUsyn
     = R"json({"schema_version":1,"name":"pass usyn","description":"Native register-rooted XAG synthesis with bounded endpoint selection and residual rewriting/resubstitution. target=cmos preserves original state. tmap=none emits logical CMOS without Liberty; tmap=abc requests only technology mapping from an optional provider; tmap=native (default) maps with the LiveHD mapper of pass/tmap and sizes gates against the region timing budget. USYN invokes no ABC synthesis or SATOPT and has no ABC fallback. Logical and optional mapped-region reuse follow lhd.incremental with a named workdir; changing Liberty or mapping policy preserves native logical reuse.","inputs":["lg"],"outputs":["lg","verilog"],"examples":["lhd pass usyn lg:design --top top --set pass.usyn.tmap=none --emit-dir lg:net --workdir W","lhd synth design.v --top top --set synth.mapper=usyn --set synth.liberty=cells.lib --workdir W"]})json";
 
 constexpr std::string_view kSteps
-    = R"json(["compile verilog","compile pyrope","synth","synth chunk","synth clock-fallback","route","route chunk","route repair","route verify","sim","lec","formal verify","formal lec","scan","tool","pass","pyrope fmt","pyrope lsp","pyrope style"])json";
+    = R"json(["compile verilog","compile pyrope","synth","synth chunk","synth clock-fallback","route","route chunk","route repair","route verify","sim","lec","formal verify","formal lec","scan","tool","pass","pyrope fmt","pyrope lsp","pyrope style","pyrope inspect","pyrope adapt"])json";
 constexpr std::string_view kEmitKinds
     = R"json(["ln","lg","verilog","pyrope","lnast-dump","isabelle","lean","sim","graphviz","metadata","results","report","def","rcx-rules","diagnostics"])json";
 constexpr std::string_view kErrorClasses
@@ -665,6 +665,14 @@ int describe_command(const Options& opts) {
         R"json({"schema_version":1,"name":"pyrope fmt","description":"Format Pyrope source (a clang-format for Pyrope): the prpfmt formatter walks the tree-sitter-pyrope grammar and re-emits standardized Pyrope (indentation, spacing). Two layouts: --mode ai (the default) has no width limit and no vertical alignment, so edits stay local in diffs; --mode human wraps at --width and aligns repeated shapes (--width in ai mode warns and has no effect). Prints to stdout by default; -i/--inplace rewrites each file; -o/--output writes one file. No result envelope (the output is the formatted source). Exit 0 ok; 1 if any file failed to parse, failed --verify, or could not be read/written","args":{"required":[{"name":"files","type":"path[]","positional":true}],"optional":[{"name":"inplace","type":"flag","aliases":["-i"]},{"name":"output","type":"path","aliases":["-o"]},{"name":"mode","type":"enum","values":["ai","human"],"default":"ai"},{"name":"indent","type":"int","default":2},{"name":"width","type":"int (--mode human only)","default":132},{"name":"verify","type":"flag"}]},"inputs":["pyrope"],"outputs":["stdout","pyrope"],"examples":["lhd pyrope fmt foo.prp","lhd pyrope fmt -i foo.prp bar.prp","lhd pyrope fmt foo.prp --mode human --width 100 -o foo.fmt.prp"]})json");
     return 0;
   }
+  if (name == "pyrope inspect") {
+    print_json_line(R"json({"schema_version":1,"name":"pyrope inspect","description":"Resolve a source closure and compare flattened port groups before elaboration.","examples":["lhd pyrope inspect Top.prp"]})json");
+    return 0;
+  }
+  if (name == "pyrope adapt") {
+    print_json_line(R"json({"schema_version":1,"name":"pyrope adapt","description":"Generate a concrete Pyrope LEC adapter and print its port mapping and LEC arguments.","examples":["lhd pyrope adapt Ref.prp Impl.prp map.json -o Adapter.prp"]})json");
+    return 0;
+  }
   if (name == "pyrope style") {
     print_json_line(
         R"json({"schema_version":1,"name":"pyrope style","description":"Find repetition, whole-tuple copy candidates, flattened bundle arguments, single-destination conditionals, hand-written resets that should be reset_pin, reset ports not typed Reset, narrowly used single-assignment mut variables, redundant aliases, and complete contiguous bit packing using Tree-sitter, without compiling or resolving imports. Reports likely unrolled loops when numeric literals and identifier indices follow affine progressions. Skips damaged sequences in partial code. Advisory only; no rewrites. Findings and summary use the diagnostics stream, with rule-specific attrs, source spans, and related locations. Exit 0 when clean (including partial parses without findings); 2 when any suggestion is reported (usage errors also exit 2); 1 for input/parser failures (wins over 2)","args":{"required":[{"name":"files","type":"path[]","positional":true}],"optional":[{"name":"min-repeats","type":"int","default":7,"min":3,"max":1000000},{"name":"max-block-statements","type":"int","default":128,"min":1,"max":4096},{"name":"max-findings","type":"int","default":20,"min":1,"max":1000000}]},"inputs":["pyrope"],"outputs":["diagnostics"],"examples":["lhd pyrope style foo.prp","lhd pyrope style foo.prp --diag-fmt pretty","lhd pyrope style foo.prp --emit diagnostics:style.jsonl"]})json");
@@ -869,6 +877,20 @@ void print_general_help() {
 // `lhd pyrope [SUB] --help` — the Pyrope developer tools. `sub` is the
 // subcommand word ("fmt"/"lsp"/"style"), empty for the `pyrope` overview.
 int help_pyrope(const std::string& sub) {
+  if (sub == "inspect") {
+    std::print("usage: lhd pyrope inspect FILE…\n"
+               "  Print JSON sources and import edges before elaboration. A null target denotes an external or unresolved import.\n"
+               "  Record fields list type, direction and default in interface order. A null variant means absent.\n");
+    return 0;
+  }
+  if (sub == "adapt") {
+    std::print("usage: lhd pyrope adapt REF.prp IMPL.prp MAP.json -o ADAPTER.prp\n"
+               "  Map concrete reference ports to specialized implementation ports or record paths.\n"
+               "  JSON keys: reference, implementation (declaration names), generics, ports, records (input types).\n"
+               "  Use adapted.Type for a type exported by IMPL. Unmapped names pair by identity.\n"
+               "  The JSON report includes lec_args for a separate lhd lec check.\n");
+    return 0;
+  }
   if (sub == "style") {
     std::print(
         "lhd pyrope style — suggest source cleanups with Tree-sitter\n\n"
@@ -941,6 +963,8 @@ int help_pyrope(const std::string& sub) {
       "usage: lhd pyrope <subcommand> [args]\n"
       "\n"
       "subcommands (run `lhd pyrope <subcommand> --help` for details):\n"
+      "  inspect FILE… list resolved imports and compare flattened interfaces as JSON\n"
+      "  adapt REF IMPL MAP -o FILE  specialize a Pyrope implementation for LEC\n"
       "  style FILE… suggest loops for repeated statement blocks\n"
       "  fmt FILE…   format Pyrope source (clang-format-like): -i in place, else stdout\n"
       "  lsp         the Pyrope LSP server over stdio (JSON-RPC; .prp only)\n"
@@ -1374,7 +1398,7 @@ std::string json_version() {
 }
 
 constexpr std::string_view kJsonPyropeOverview
-    = R"json({"schema_version":1,"name":"pyrope","description":"Pyrope developer tools (language-adjacent, not the compile/synth flow)","subcommands":[{"name":"style","summary":"suggest loops for repeated statement blocks using Tree-sitter"},{"name":"fmt","summary":"format Pyrope source (clang-format-like): -i in place, else stdout"},{"name":"lsp","summary":"the Pyrope LSP server over stdio (JSON-RPC; .prp only)"}],"examples":["lhd pyrope fmt -i foo.prp","lhd pyrope lsp"]})json";
+    = R"json({"schema_version":1,"name":"pyrope","description":"Pyrope developer tools (language-adjacent, not the compile/synth flow)","subcommands":[{"name":"inspect","summary":"report resolved imports and compare port groups"},{"name":"adapt","summary":"specialize an implementation for LEC"},{"name":"style","summary":"suggest loops for repeated statement blocks using Tree-sitter"},{"name":"fmt","summary":"format Pyrope source (clang-format-like): -i in place, else stdout"},{"name":"lsp","summary":"the Pyrope LSP server over stdio (JSON-RPC; .prp only)"}],"examples":["lhd pyrope fmt -i foo.prp","lhd pyrope lsp"]})json";
 
 constexpr std::string_view kJsonPassColor
     = R"json({"schema_version":1,"name":"pass color","description":"Node coloring over an lg: library, in place: acyclic|cgen|synth|path|mincut|flat|clear (alg defaults to acyclic). flat gives the whole --top hierarchy one color (the flatten equivalent). The coloring is written back into the input lg:","args":{"required":[{"name":"alg","type":"enum","values":["acyclic","cgen","synth","path","mincut","flat","clear"],"default":"acyclic","positional":true},{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"set","type":"pass.color.flag=value","repeatable":true}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass color flat --top m lg:dir"]})json";

@@ -9169,7 +9169,7 @@ void Prp2lnast::process_test_statement(TSNode n) {
       return {};
     }
     const std::string_view kind(ts_node_type(node));
-    if (kind == "for_statement" || kind == "while_statement" || kind == "loop_statement") {
+    if (kind == "while_statement" || kind == "loop_statement") {
       return node;
     }
     if (kind != "lambda") {

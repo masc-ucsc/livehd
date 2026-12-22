@@ -820,6 +820,55 @@ aligns consecutive same-kind assignments. `--indent` applies to both modes;
 `--width` in AI mode has no effect and warns (`width-ignored`). `--verify`
 re-parses the output.
 
+## Inspect imports and port groups
+
+```sh
+lhd pyrope inspect Top.prp > closure.json
+```
+
+This walks the same source files and import bindings as compilation, before
+elaboration. Pass multiple seed files to include separately supplied units.
+`sources` maps unit names to paths. Each `imports` edge has `from`, the
+original `import` spelling and `to`. A null target denotes an external or
+unresolved import. The parser handles wrapped imports and ignores comments.
+
+`calls` records named arguments containing underscores, with the caller's
+declared type, direction and default when the actual is a direct port.
+`records` groups flattened names by underscore prefix. Each field's
+`variants` array follows `interfaces` order. Null means a missing field.
+Inspect type, direction and default conflicts before introducing a shared
+record. Types are source expressions. A match does not establish equal
+elaborated widths under different generic bindings.
+
+## Adapt a specialization for equivalence checking
+
+```sh
+lhd pyrope adapt Ref.prp Impl.prp mapping.json -o Adapter.prp > mapping-report.json
+lhd lec --ref Ref.prp --impl Adapter.prp --top Ref --set formal.effort=proof \
+  --set formal.phase=after_reset --set formal.reset_cycles=2
+```
+
+For a concrete reference with two eight-bit inputs and an output, this map
+calls `calc<W=8>` with a record input and selects its `out` result.
+
+```json
+{
+  "implementation": "calc",
+  "generics": {"W": 8},
+  "records": {"item": "adapted.Pair<8>"},
+  "ports": {"io_req_a": "item.a", "io_req_b": "item.b", "io_ans": "out"}
+}
+```
+
+`reference` and `implementation` default to the file stems. The generated
+adapter imports the implementation as `adapted`. Use this alias for exported
+record types. Names omitted from `ports` pair by identity. Dotted paths can
+select input and output fields. Use a self-contained concrete reference
+signature and trusted mapping files, since generic and type expressions
+become source code. The report lists the pairs, clock and reset ports and
+the `lec_args` for the follow-up check. Inspect the resulting LEC verdict.
+Generating the adapter alone establishes no equivalence.
+
 ## Pyrope style suggestions
 
 ```sh

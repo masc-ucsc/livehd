@@ -47,6 +47,7 @@
 #include "prp2lnast.hpp"
 #include "prp_import.hpp"
 #include "prp_type_alias.hpp"
+#include "pyrope_migration.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -491,7 +492,7 @@ std::string normalized_user_path(std::string_view p) { return fs::path(p).lexica
 using Dependents = std::map<std::string, std::set<std::string>>;
 
 std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, const Eprp_var& var, const Prior_cache* prior, const std::string& scope,
-                                         Dependents& importers) {
+                                         Dependents& importers, std::vector<Pyrope_edge>* edges = nullptr) {
   if (seeds.empty()) {
     return {};
   }
@@ -576,12 +577,18 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
         try {
           unit.imports = Prp2lnast::scan_imports(unit.path, unit.bytes);
         } catch (...) {
+          if (edges) {
+            throw;
+          }
           // The full parser below owns syntax diagnostics. An unterminated token
           // means this compile will fail before any missing import can matter.
           unit.imports.clear();
         }
       }
       for (const auto& raw : unit.imports) {
+        if (edges) {
+          edges->push_back({name, raw, {}});
+        }
         if (raw.starts_with("lg:") || raw.starts_with("ln:")) {
           continue;
         }
@@ -589,6 +596,9 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
         const auto bind = [&](const std::string& candidate, const std::string& target) {
           if (candidate != target) {
             unit.import_bindings.emplace(raw, target + raw.substr(candidate.size()));
+          }
+          if (edges) {
+            edges->back().target = target;
           }
           importers[target].insert(name);
         };
@@ -2828,6 +2838,17 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
 }
 
 }  // namespace
+
+Pyrope_closure discover_pyrope(const std::vector<std::string>& seeds) {
+  Eprp_var var;
+  Dependents importers;
+  Pyrope_closure result;
+  auto units = capture_closure(seeds, var, nullptr, {}, importers, &result.edges);
+  for (auto& u : units) {
+    result.sources.push_back({std::move(u.name), std::move(u.path), std::move(u.bytes)});
+  }
+  return result;
+}
 
 // The uncached frontend and LEC use the same package binding and parse order
 // as incremental compilation. Parsing can run independently after discovery.

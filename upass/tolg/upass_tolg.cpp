@@ -3598,7 +3598,7 @@ private:
           "upass.tolg: unresolved reference '{}' — it has no driver "
           "(often an unassigned variable or a value that "
           "resolved to nil)",
-          source);
+          lnast_->diagnostic_name(source));
     } else {
       warn_at(Lnast_nid{}, {"unresolved-ref", "name"}, "unresolved ref '{}' — wiring nil (0sb?)", source);
     }

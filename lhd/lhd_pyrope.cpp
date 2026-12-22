@@ -15,6 +15,7 @@
 #include "lhd.hpp"
 #include "livehd_lsp.hpp"
 #include "prpfmt_api.h"
+#include "pyrope_migration.hpp"
 #include "pyrope_style.hpp"
 
 namespace livehd::pyrope {
@@ -239,13 +240,16 @@ int run(const lhd::Options& opts) {
   if (sub == "fmt") {
     return run_fmt(opts);
   }
+  if (sub == "inspect" || sub == "adapt") {
+    return lhd::run_pyrope_migration(opts);
+  }
   if (sub == "style") {
     return run_style(opts);
   }
   if (sub.empty()) {
-    livehd::diag::err("lhd.pyrope", "missing-subcommand", "io").msg("a sub-command is required").hint("lsp | fmt | style").emit();
+    livehd::diag::err("lhd.pyrope", "missing-subcommand", "io").msg("a sub-command is required").hint("lsp | fmt | style | inspect | adapt").emit();
   } else {
-    livehd::diag::err("lhd.pyrope", "unknown-subcommand", "io").msg("unknown sub-command '{}'", sub).hint("lsp | fmt | style").emit();
+    livehd::diag::err("lhd.pyrope", "unknown-subcommand", "io").msg("unknown sub-command '{}'", sub).hint("lsp | fmt | style | inspect | adapt").emit();
   }
   return 1;
 }

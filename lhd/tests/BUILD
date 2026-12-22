@@ -1553,6 +1553,13 @@ sh_test(
 )
 
 sh_test(
+    name = "pyrope_migration_test",
+    size = "small",
+    srcs = ["pyrope_migration_test.sh"],
+    data = ["//lhd"],
+)
+
+sh_test(
     name = "inline_loop_record_test",
     size = "small",
     srcs = ["inline_loop_record_test.sh"],

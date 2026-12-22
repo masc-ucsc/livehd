@@ -93,6 +93,18 @@ differ between the two flows on purpose, and a read during a write that the
 design leaves undefined may read differently in each: item 5 of the
 [duplication list](formats/README.md#known-duplication) says what and why.
 
+## Fixed testbench iteration
+
+Use `tick` to advance through cycles. A fixed `for` loop in a test expands
+during elaboration, including inside `tick`. The expansion limit is 4096
+iterations across the test, counting nested iterations. Assignments execute
+in order. In a typed tuple pack `(lo, hi)#[..]` the first element occupies
+the low bits. The lane widths come from the same layout as the design.
+
+Within `tick 320`, the guard `clock >= 80 and clock < 144` restricts a
+poke of `7 - (clock-80)/8` to 0 through 7. Clock bounds are local to the
+branch. Sized casts still check the full range of independent operands.
+
 ## Integer widths
 
 Testbench integer ranges are inferred or bounded at compile time. Integer

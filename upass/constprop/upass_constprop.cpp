@@ -1038,6 +1038,13 @@ void uPass_constprop::process_assign() {
                 }
               }
             } else if (!positional.empty()) {
+              // A record-valued conditional may still be just the type's
+              // positional shape when its parameter has no binding. Leave
+              // the value unknown until the concrete walk can bind it.
+              if (in_template_body() && !lm->in_inline_frame() && current_text().starts_with("%") && base->non_attr_entries().size() < slot_names.size()) {
+                move_to_parent();
+                return;
+              }
               std::sort(positional.begin(), positional.end(), [](const auto& l, const auto& r) { return l.first < r.first; });
               const auto field_kind = [&](const std::string& f) { return merged->get_entry(bundle_path::of_string(f)).kind; };
               // An UNTYPED field could take any value, so no value is type-unique.

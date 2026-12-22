@@ -5573,7 +5573,8 @@ bool uPass_runner::try_lower_typecast() {
       if (vmax->gt_op(tmax)->is_known_true() || vmin->lt_op(tmin)->is_known_true()) {
         cast_error("cast-overflow",
                    std::format("value range [{}, {}] does not fit the `{}` cast range [{}, {}]", vmin->to_decimal_string(), vmax->to_decimal_string(), callee,
-                               tmin.to_decimal_string(), tmax.to_decimal_string()),
+                               tmin.to_decimal_string(), tmax.to_decimal_string())
+                       + active_clock_guard_,
                    "a sized cast (`U<N>`/`S<N>`) is checked, not truncating; use a `wrap` or `sat` prefix to drop bits");
         return true;
       }
@@ -9298,6 +9299,21 @@ bool uPass_runner::try_inline_func_call() {
   // cursor regardless of how the body walk left it.
   hier_prefix_stack_.push_back(inline_level);
   active_inline_callees_.push_back(callee.get());
+  std::string site(callee->get_top_module_name());
+  if (!gbinds.empty()) {
+    std::vector<std::string> params;
+    for (const auto& [key, gb] : gbinds) {
+      auto value = !gb.const_text.empty() ? gb.const_text : !gb.func_name.empty() ? gb.func_name : generic_cast_token(gb);
+      params.push_back(key + "=" + (value.empty() ? gb.from : value));
+    }
+    std::sort(params.begin(), params.end());
+    site += "<" + absl::StrJoin(params, ", ") + ">";
+  }
+  if (call_span.start_line) {
+    site += std::format(" at {}:{}", call_span.file, *call_span.start_line);
+  }
+  inline_trace_.push_back(std::move(site));
+  root_lnast_->record_inline_site(tag, *callee, absl::StrJoin(inline_trace_, " -> "));
   flush_deferred_emits();  // flush caller-tree parked writes before entering
   if (synth_framed) {
     // The call-site policy (empty when only the callee's module scope applies).
@@ -9467,6 +9483,7 @@ bool uPass_runner::try_inline_func_call() {
   unroll_requested_ = saved_unroll;
   inline_call_sites_.pop_back();
   active_inline_callees_.pop_back();
+  inline_trace_.pop_back();
   hier_prefix_stack_.pop_back();
   // Un-register this frame's callee-port ABI (only the names it actually added,
   // so a nested frame that shares a prefix keeps its own).
@@ -9906,6 +9923,11 @@ void uPass_runner::split_runtime_tuple_store(const std::optional<std::vector<std
       }
     }
     if (!missing.empty()) {
+      // A template's call arm may have no return layout before binding.
+      // Only the concrete walk knows which leaves participate in the mux.
+      if ((lm->get_lnast()->is_template() && !lm->in_inline_frame()) || symbol_table_.import_pending) {
+        return;
+      }
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
           .code = "tuple-cond-write-unsplit",
@@ -10539,7 +10561,34 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
     // not exist (`add2(inl1_a = inl1_a)`), so copy it verbatim.
     const auto is_key_ref = [&]() {
       const auto parent = src->get_parent(src_nid);
-      if (parent.is_invalid() || !Lnast_ntype::is_store(src->get_type(parent)) || src->get_first_child(parent) != src_nid) {
+      if (parent.is_invalid()) {
+        return false;
+      }
+      // A type's tuple_add shape uses bare field labels. A generic may
+      // supply the width of a field of the same name. Substitute the
+      // bound in the type_spec, never the label in the shape.
+      if (Lnast_ntype::is_type_spec(src->get_type(parent)) && src->get_first_child(parent) == src_nid) {
+        return true;
+      }
+      if (Lnast_ntype::is_tuple_add(src->get_type(parent)) && src->get_first_child(parent) != src_nid && type_subst
+          && type_subst->contains(std::string(src->get_name(src_nid)))) {
+        const auto store = src->get_sibling_next(parent);
+        if (store.is_valid() && Lnast_ntype::is_store(src->get_type(store))) {
+          const auto name = src->get_first_child(store);
+          const auto rhs = name.is_invalid() ? name : src->get_sibling_next(name);
+          if (rhs.is_valid() && src->get_name(rhs) == src->get_name(src->get_first_child(parent))) {
+            const auto field = std::format("{}.{}", src->get_name(name), src->get_name(src_nid));
+            for (auto prev = src->get_sibling_prev(parent); prev.is_valid() && Lnast_ntype::is_type_spec(src->get_type(prev));
+                 prev = src->get_sibling_prev(prev)) {
+              const auto target = src->get_first_child(prev);
+              if (target.is_valid() && (src->get_name(target) == field || src->get_name(target) == src->get_name(src_nid))) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+      if (!Lnast_ntype::is_store(src->get_type(parent)) || src->get_first_child(parent) != src_nid) {
         return false;
       }
       const auto gp = src->get_parent(parent);
@@ -15667,6 +15716,28 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
       const auto& actual = plan.actual_names.at(n);
       const auto  seed   = symbol_table_.known_const_scalar(actual);
       const bool  fold   = seed && (seed->is_integer() || seed->is_bool()) && plan.types.at(n).array_size == 0;
+      std::string initializer = fold ? seed->to_pyrope() : "incoming value";
+      if (!fold) {
+        for (auto prev = src->get_sibling_prev(src->get_parent(source_body)); prev.is_valid(); prev = src->get_sibling_prev(prev)) {
+          if (!Lnast_ntype::is_store(src->get_type(prev))) {
+            continue;
+          }
+          const auto dst = src->get_first_child(prev);
+          if (dst.is_invalid() || src->get_name(dst) != n) {
+            continue;
+          }
+          const auto value = src->get_sibling_next(dst);
+          if (value.is_valid() && src->get_sibling_next(value).is_invalid()) {
+            initializer = src->diagnostic_name(src->get_name(value));
+            const auto span = src->span_of(prev);
+            if (span.start_line) {
+              initializer += std::format(" at {}:{}", span.file, *span.start_line);
+            }
+          }
+          break;
+        }
+      }
+      root_lnast_->record_carry_seed(actual, std::move(initializer));
       actuals.emplace_back(n + std::string(kCarryInSuffix), fold ? Lnast_node::create_const(seed->to_pyrope()) : Lnast_node::create_ref(actual));
     }
   }
@@ -18341,8 +18412,23 @@ std::string uPass_runner::loop_inst_suffix() const {
   return s;
 }
 
+// All test bodies are visited before test selection. Keep an error in
+// the offending body, like the front end's dynamic loop diagnostic.
+void uPass_runner::defer_test_loop_error() {
+  flush_deferred_emits();
+  emit_push(Lnast_ntype::create_func_call());
+  emit_leaf(Lnast_node::create_ref(std::format("%loop_error{}", ++inline_seq_)));
+  emit_leaf(Lnast_node::create_const("__sim_unsupported_statement"));
+  emit_leaf(Lnast_node::create_const("for_statement"));
+  emit_pop();
+}
+
 bool uPass_runner::walk_loop_iteration(const std::function<void()>& emit_binds, const std::function<void()>& emit_post) {
   // Precondition: the read cursor is on the loop body `stmts` node.
+  if (elaborate_test_ticks_ && lm->unit_lnast()->is_test() && ++test_iterations_ > kTestIterations) {
+    defer_test_loop_error();
+    return false;
+  }
   if (inline_budget_ == 0 || loop_depth_ > static_cast<int>(kInlineMaxDepth)) {
     return false;  // fuel / depth guard — a non-terminating comptime loop bails (like recursion)
   }
@@ -18368,6 +18454,9 @@ bool uPass_runner::walk_loop_iteration(const std::function<void()>& emit_binds, 
   if (lm->move_to_child()) {
     do {
       process_lnast();
+      if (elaborate_test_ticks_ && lm->unit_lnast()->is_test()) {
+        flush_deferred_emits();
+      }
       if (loop_break_hit_ || loop_continue_hit_) {
         break;  // a comptime `break`/`continue` fired — skip the rest of this iteration's body
       }
@@ -18471,7 +18560,16 @@ void uPass_runner::unroll_for() {
     to_body();
     const auto body_nid = lm->get_current_nid();
     lm->restore_cursor(for_bm);
-    if (!unroll_requested_ || subtree_has_runtime_loop_control(*lm->get_lnast(), body_nid, tagged_i)) {
+    // Test code is an ordered software program. Expand its fixed loops via
+    // the ordinary iterator binder, never as a hardware module instance.
+    const bool test_loop = elaborate_test_ticks_ && lm->unit_lnast()->is_test();
+    if (test_loop
+        && ((hi >= lo && (static_cast<uint64_t>(hi) - static_cast<uint64_t>(lo)) / static_cast<uint64_t>(step) >= kTestIterations)
+            || subtree_has_runtime_loop_control(*lm->get_lnast(), body_nid, tagged_i))) {
+      defer_test_loop_error();
+      return;
+    }
+    if (!test_loop && (!unroll_requested_ || subtree_has_runtime_loop_control(*lm->get_lnast(), body_nid, tagged_i))) {
       Loop_roll_plan plan;
       lm->move_to_nid(lm->get_lnast()->get_first_child(lm->get_lnast()->get_parent(body_nid)));
       const std::string body_index(lm->current_raw_text());
@@ -20113,11 +20211,36 @@ void uPass_runner::detuple_flatten_tuple_value(const std::string& rhs, const std
   }
   for (const auto& [key, value] : it->second.fields) {
     const std::string path = prefix.empty() ? key : prefix + "." + key;
-    if (value.is_ref() && detuple_tuple_values_.contains(std::string(value.get_name()))) {
-      detuple_flatten_tuple_value(std::string(value.get_name()), path, out, depth + 1);
-    } else {
-      out.emplace_back(path, value);
+    if (value.is_ref()) {
+      // A nested typed record may have been split (and subsequently
+      // updated) since its construction. Its current leaves take precedence
+      // over any initializer retained in the tuple literal table.
+      const auto base = detuple_split_name(value.get_name());
+      if (const auto split = detuple_splits_.find(base); split != detuple_splits_.end() && !split->second.memory) {
+        for (const auto& field : split->second.fields) {
+          out.emplace_back(path + "." + field.name, Lnast_node::create_ref(base + "." + field.name));
+        }
+        continue;
+      }
+      if (const auto port = resolve_stream_port_path(base); port && stream_port_prefix_.contains(*port)) {
+        const auto start = out.size();
+        const auto root = *port + ".";
+        for (const auto& leaf : stream_port_in_leaf_) {
+          if (leaf.starts_with(root)) {
+            out.emplace_back(path + "." + leaf.substr(root.size()), Lnast_node::create_ref(leaf));
+          }
+        }
+        if (out.size() != start) {
+          std::sort(out.begin() + start, out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+          continue;
+        }
+      }
+      if (detuple_tuple_values_.contains(value.get_name())) {
+        detuple_flatten_tuple_value(std::string(value.get_name()), path, out, depth + 1);
+        continue;
+      }
     }
+    out.emplace_back(path, value);
   }
 }
 
@@ -20655,6 +20778,18 @@ bool uPass_runner::try_detuple_store_impl() {
     detuple_flush_pending_decl();
   }
 
+  // An inferred mutable copy owns fresh fields. Reusing the source's
+  // bundle would also copy its const binding and per-field write markers.
+  if (!detuple_splits_.contains(var) && !var.starts_with("%") && rest.size() == 1 && rest.front().is_ref()) {
+    const auto src = detuple_splits_.find(detuple_split_name(rest.front().get_name()));
+    if (src != detuple_splits_.end() && !src->second.memory && src->second.mode.starts_with("const")) {
+      const auto facts = upass::decl_facts::lookup(symbol_table_, ln.get(), var);
+      if (facts && facts->mode == upass::Mode::mut_kind) {
+        Detuple_pending_decl pending{.nid = node, .name = var, .mode = "mut", .fields = src->second.fields};
+        detuple_commit_pending_split(pending);
+      }
+    }
+  }
   const auto split_it = detuple_splits_.find(var);
   if (split_it == detuple_splits_.end()) {
     // A typed tuple lives in its scalar leaves. Copying its bare name to
@@ -20726,6 +20861,25 @@ bool uPass_runner::try_detuple_store_impl() {
     }
   }
   auto& split = selected ? *selected : split_it->second;
+  const auto shape_hint = [&](const auto& supplied) {
+    std::vector<std::string> expected, actual;
+    for (const auto& f : split.fields) {
+      expected.push_back(f.name);
+    }
+    for (const auto& f : supplied) {
+      if constexpr (requires { f.first; }) {
+        actual.emplace_back(f.first);
+      } else if constexpr (requires { f.name; }) {
+        actual.emplace_back(f.name);
+      } else {
+        actual.emplace_back(f);
+      }
+    }
+    std::sort(expected.begin(), expected.end());
+    std::sort(actual.begin(), actual.end());
+    return std::format("selected `{}`, expected {{{}}}, got {{{}}}", root_lnast_->diagnostic_name(var), absl::StrJoin(expected, ", "),
+                       absl::StrJoin(actual, ", "));
+  };
   auto field_exists
       = [&](std::string_view name) { return std::any_of(split.fields.begin(), split.fields.end(), [&](const auto& field) { return field.name == name; }); };
 
@@ -20851,10 +21005,26 @@ bool uPass_runner::try_detuple_store_impl() {
           }
         }
       }
+      // In a template a generic instance's output may still be opaque.
+      // A projection naming a real subtree is a deferred value, not an
+      // unknown field. The specialized walk checks the concrete shape.
+      if ((ln->is_template() && !lm->in_inline_frame()) || symbol_table_.import_pending) {
+        const auto unresolved = std::ranges::any_of(rhs_fields, [&](const auto& entry) {
+          return entry.second.is_ref() && entry.second.get_name().starts_with("%")
+                 && std::ranges::any_of(split.fields, [&](const auto& field) { return field.name.starts_with(entry.first + "."); });
+        });
+        if (unresolved) {
+          const auto unit = lm->unit_lnast()->get_top_module_name();
+          for (const auto& field : split.fields) {
+            symbol_table_.field_touched.insert(Symbol_table::field_touch_key(unit, var + "." + field.name));
+          }
+          return false;
+        }
+      }
       for (const auto& [key, node_value] : rhs_fields) {
         (void)node_value;
         if (!field_exists(key)) {
-          detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, key));
+          detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, key), shape_hint(rhs_fields));
           return true;
         }
       }
@@ -20877,7 +21047,8 @@ bool uPass_runner::try_detuple_store_impl() {
         }
         for (std::size_t i = 0; i < split.fields.size(); ++i) {
           if (!bound[i]) {
-            detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` does not provide field `{}`", var, split.fields[i].name));
+            detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` does not provide field `{}`", var, split.fields[i].name),
+                          shape_hint(rhs_fields));
             return true;
           }
           const auto leaf_name = var + "." + split.fields[i].name;
@@ -20900,7 +21071,7 @@ bool uPass_runner::try_detuple_store_impl() {
           value = values->second.positional[i];
         }
         if (!value) {
-          detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` does not provide field `{}`", var, field.name));
+          detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` does not provide field `{}`", var, field.name), shape_hint(rhs_fields));
           return true;
         }
         const auto leaf_name = var + "." + field.name;
@@ -20919,7 +21090,8 @@ bool uPass_runner::try_detuple_store_impl() {
       for (const auto& field : split.fields) {
         if (!std::any_of(rhs_split->second.fields.begin(), rhs_split->second.fields.end(),
                          [&](const auto& rhs_field) { return rhs_field.name == field.name; })) {
-          detuple_error("tuple-assignment-shape", std::format("tuple `{}` has no field `{}` required by `{}`", rhs, field.name, var));
+          detuple_error("tuple-assignment-shape", std::format("tuple `{}` has no field `{}` required by `{}`", rhs, field.name, var),
+                        shape_hint(rhs_split->second.fields));
           return true;
         }
         write_leaf(var + "." + field.name, Lnast_node::create_ref(rhs + "." + field.name));
@@ -21024,7 +21196,7 @@ bool uPass_runner::try_detuple_store_impl() {
       const bool known = std::ranges::any_of(
           split.fields, [&](const auto& f) { return f.name == key || (f.name.size() > key.size() && f.name.starts_with(key) && f.name[key.size()] == '.'); });
       if (named && !known) {
-        detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, key));
+        detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, key), shape_hint(*src_shape));
         return true;
       }
     }
@@ -21086,7 +21258,7 @@ bool uPass_runner::try_detuple_store_impl() {
                  || (o.size() > f.name.size() && o.starts_with(f.name) && o[f.name.size()] == '.');
         });
         if (!known) {
-          detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, o));
+          detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, o), shape_hint(outs));
           return true;
         }
       }
@@ -21107,7 +21279,8 @@ bool uPass_runner::try_detuple_store_impl() {
         return true;
       }
       detuple_error("tuple-assignment-shape",
-                    std::format("tuple assignment to `{}` leaves field `{}` unset: the call has no output `{}`", var, missing->name, missing->name));
+                    std::format("tuple assignment to `{}` leaves field `{}` unset: the call has no output `{}`", var, missing->name, missing->name),
+                    shape_hint(outs));
       return true;
     }
   }
@@ -21422,7 +21595,113 @@ bool uPass_runner::try_detuple_typespec() {
 
 // ── Node dispatch ─────────────────────────────────────────────────────────────
 
+// Record only single-definition temporaries. A named predicate can be
+// reassigned between its definition and the branch that consumes it.
+void uPass_runner::note_clock_guard() {
+  using N = Lnast_ntype;
+  const auto op = lm->get_raw_ntype();
+  if (!N::is_ge(op) && !N::is_gt(op) && !N::is_le(op) && !N::is_lt(op) && !N::is_eq(op) && !N::is_ne(op) && !N::is_log_and(op) && !N::is_log_or(op)
+      && !N::is_log_not(op)) {
+    return;
+  }
+  const auto saved = lm->save_cursor();
+  lm->move_to_child();
+  const std::string dst(lm->current_text());
+  std::vector<Lnast_node> args;
+  while (lm->move_to_sibling()) {
+    args.emplace_back(lm->current_node());
+  }
+  lm->restore_cursor(saved);
+  if (!Lnast::is_tmp(dst) || args.empty()) {
+    return;
+  }
+  Clock_guard fact;
+  if (N::is_log_and(op) || N::is_log_or(op) || N::is_log_not(op)) {
+    for (const auto& arg : args) {
+      auto it = clock_guards_.find(arg.get_name());
+      if (it == clock_guards_.end()) {
+        continue;
+      }
+      // A false conjunction (true disjunction) does not imply either operand.
+      if (N::is_log_and(op)) {
+        fact.positive.intersect(it->second.positive);
+      }
+      if (N::is_log_or(op)) {
+        fact.negative.intersect(it->second.negative);
+      }
+      if (N::is_log_not(op)) {
+        fact = {it->second.negative, it->second.positive};
+      }
+    }
+  } else {
+    if (args.size() != 2) {
+      return;
+    }
+    const bool reverse = args[1].is_ref() && args[1].get_name() == tick_cycle_name_;
+    const auto& cycle = reverse ? args[1] : args[0];
+    const auto& bound = reverse ? args[0] : args[1];
+    if (!cycle.is_ref() || cycle.get_name() != tick_cycle_name_) {
+      return;
+    }
+    const auto v = bound.is_const() ? std::optional<Dlop>(Dlop::from_pyrope_cached(bound.get_name())) : symbol_table_.known_const_scalar(bound.get_name());
+    if (!v || !v->is_just_i64()) {
+      return;
+    }
+    const auto n = v->to_just_i64();
+    if (n < 0 || n == INT64_MAX) {
+      return;
+    }
+    if (N::is_eq(op) || N::is_ne(op)) {
+      (N::is_eq(op) ? fact.positive : fact.negative) = {n, n};
+    } else {
+      const bool lower = (N::is_gt(op) || N::is_ge(op)) != reverse;
+      const bool strict = N::is_gt(op) || N::is_lt(op);
+      const auto boundary = n + (lower == strict);
+      (lower ? fact.positive : fact.negative).lo = boundary;
+      (lower ? fact.negative : fact.positive).hi = boundary - 1;
+    }
+  }
+  clock_guards_.insert_or_assign(dst, fact);
+}
+
+void uPass_runner::walk_clock_arm(const std::vector<std::string>& conditions, bool trailing_else) {
+  Clock_bounds bounds;
+  for (size_t i = 0; i < conditions.size(); ++i) {
+    const auto it = clock_guards_.find(conditions[i]);
+    if (it != clock_guards_.end()) {
+      bounds.intersect(!trailing_else && i + 1 == conditions.size() ? it->second.positive : it->second.negative);
+    }
+  }
+  if (!bounds.lo && bounds.hi == INT64_MAX) {
+    process_lnast();
+    return;
+  }
+  const auto field = bundle_path::of_string("0");
+  auto cycle = symbol_table_.get_bundle_for_write(tick_cycle_name_);
+  const auto saved = cycle->get_entry(field);
+  if (!saved.bw_min.is_just_i64() || !saved.bw_max.is_just_i64()) {
+    process_lnast();
+    return;
+  }
+  bounds.intersect({saved.bw_min.to_just_i64(), saved.bw_max.to_just_i64()});
+  if (bounds.lo > bounds.hi) {
+    process_lnast();
+    return;
+  }
+  auto entry = saved;
+  entry.bw_min = *Dlop::create_integer(bounds.lo);
+  entry.bw_max = *Dlop::create_integer(bounds.hi);
+  cycle->set(field, std::move(entry));
+  const auto previous = std::exchange(active_clock_guard_, std::format(" under guard {} <= clock <= {}", bounds.lo, bounds.hi));
+  process_lnast();
+  active_clock_guard_ = previous;
+  cycle->set(field, saved);
+}
+
 void uPass_runner::process_lnast() {
+  if (!tick_cycle_name_.empty()) {
+    note_clock_guard();
+  }
   using Ntype = Lnast_ntype;
 
   // An ambiguous hardware declaration is held only across its immediately
@@ -23104,6 +23383,7 @@ void uPass_runner::tick_uncertain_body() {
         next_block_uncertain_ = true;
         walk_stmts(&max);
         tick_cycle_name_.clear();
+        clock_guards_.clear();
         dispatch_to_passes(&upass::uPass::notify_uncertain_arm_end);
         for (auto& e : upasses) {
           e.pass->notify_if_merge_end(/*all_paths_covered=*/false);
@@ -23311,7 +23591,8 @@ void uPass_runner::check_instance_poke(const std::shared_ptr<Lnast>& unit, std::
                    std::format("poke of input `{}` of `{}` ({}) {} not fit its declared range [{}, {}]", e.name, bare,
                                amin.same_repr(amax) ? std::format("value {}", amin.to_decimal_string())
                                                     : std::format("range [{}, {}]", amin.to_decimal_string(), amax.to_decimal_string()),
-                               disjoint ? "does" : "may", declared->first.to_decimal_string(), declared->second.to_decimal_string()),
+                               disjoint ? "does" : "may", declared->first.to_decimal_string(), declared->second.to_decimal_string())
+                       + active_clock_guard_,
                    "a poke never narrows implicitly: slice the value (`x#[0..<N]`) or `wrap` it into a typed local first", "type");
   }
 }
@@ -23901,7 +24182,11 @@ void uPass_runner::process_if() {
           }
           dispatch_to_passes(&upass::uPass::notify_uncertain_arm_begin);
         }
-        process_lnast();
+        if (uncertain && !tick_cycle_name_.empty()) {
+          walk_clock_arm(cond_refs, is_trailing_else);
+        } else {
+          process_lnast();
+        }
         if (uncertain) {
           dispatch_to_passes(&upass::uPass::notify_uncertain_arm_end);
         }

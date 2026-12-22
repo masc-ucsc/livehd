@@ -524,6 +524,10 @@ private:
   // enclosing statement's span). Only producers (prp2lnast) drive it; copies
   // and staging rebuilds leave it 0 and carry srcid explicitly.
   hhds::SourceId pending_srcid_{0};
+  // Diagnostic-only provenance per inlining site and per lifted carry. Never
+  // part of the hardware namespace, structural hash or elaboration decisions.
+  absl::flat_hash_map<std::string, std::string> inline_sites_;
+  absl::flat_hash_map<std::string, std::string> carry_seeds_;
   // Name interner. Node names ride as an int32 id (attrs::lnast_name) resolved
   // through here. The id is POOL-RELATIVE, and trees/nodes move freely between
   // Lnasts within a compile (staging swaps, cross-unit import resolution,
@@ -726,6 +730,9 @@ public:
 
   // ── module metadata ─────────────────────────────────────────────────────
   std::string_view get_top_module_name() const { return top_module_name; }
+  void record_inline_site(const std::string& tag, const Lnast& callee, const std::string& site);
+  void record_carry_seed(const std::string& name, std::string seed);
+  [[nodiscard]] std::string diagnostic_name(std::string_view name) const;
 
   // ── lambda kind (stamped by func_extract on extracted trees) ───
   std::string_view get_lambda_kind() const noexcept { return lambda_kind_; }
