@@ -278,8 +278,15 @@ clk, = [n for n in nets if n["kind"] == "input"]
 gate, = [n for n in nets if n["kind"] == "icg"]
 buffers = [n for n in nets if n["kind"] == "buffer"]
 assert clk["loads"] == 1 and clk["sinks"][0]["pin"] == gate["driver"].rsplit(".", 1)[0] + ".CLK", clk
-assert {s["pin"] for s in gate["sinks"]} == {n["driver"].rsplit(".", 1)[0] + ".A" for n in buffers}, gate
-assert [n["loads"] for n in buffers] == [20] * 2 and all(s["clock"] for n in buffers for s in n["sinks"]), buffers
+leaves = [n for n in buffers if all(s["clock"] for s in n["sinks"])]
+assert [n["loads"] for n in leaves] == [20] * 2, buffers
+# The gate drives the leaves itself or through one stem.
+pins = {n["driver"].rsplit(".", 1)[0] + ".A" for n in leaves}
+stem = [n for n in buffers if n not in leaves]
+if stem:
+    assert len(stem) == 1 and {s["pin"] for s in stem[0]["sinks"]} == pins, buffers
+    pins = {stem[0]["driver"].rsplit(".", 1)[0] + ".A"}
+assert {s["pin"] for s in gate["sinks"]} == pins, gate
 PY
   "$LHD" lec --impl lg:"$W/net_$tag" --ref lg:"$W/ref_bank" --lib lg:"$W/models" --top bank --set formal.effort=proof \
     --workdir "$W/lec_$tag" --result-json "$W/lec_$tag.json" >"$W/lec_$tag.log" 2>&1 || fail "$tag: bank LEC"

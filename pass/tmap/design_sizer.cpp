@@ -680,9 +680,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   };
   // Every occurrence of a buffer group hands all its loads to the net in front
   // of it (the realization with real required times decides how many tree cells
-  // a net needs). The buffer stays on that net in the timer, driving nothing,
-  // and is deleted when the result is written. In a joint sizing trial disconnect
-  // its input too. An identity bypass only rewires edges inside the buffer's
+  // a net needs). The buffer stays in the timer without a connection and is
+  // deleted when the result is written. An identity bypass only rewires edges inside the buffer's
   // definition, even when the timer sees a driver or sinks across ports.
   const auto dissolve = [&](fast::Engine& engine, uint32_t group, bool joint = false, bool fold = false) {
     const size_t corners = types.corners();
@@ -741,8 +740,8 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       for (const auto net : {to, from}) {
         for (const auto sink : netlist.sinks_of(net)) {
-          if (joint && netlist.cell_of(sink) == c) {
-            continue;  // omit the retired buffer input from both fanout and pin capacitance
+          if (netlist.cell_of(sink) == c) {
+            continue;  // the retired buffer input is neither a load nor a pin capacitance
           }
           sinks.push_back(sink);
           wire_slice(corners, wire.sink_delay_ps, sink, delay);
@@ -1864,8 +1863,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       shrink(shrink, batch);
     }
-    // Then the buffers outside the window whose loads fit on the net in front
-    // of them.
+    // Then the buffers whose loads fit on the net in front of them. One on an
+    // urgent path goes only when no endpoint pays for it: a mapped tree serves
+    // the driver its region assumed, and the actual one can be stronger.
     if (options.max_fanout >= 2) {
       for (uint32_t group = 0; group < groups.size() && !stats.stopped && !out_of_work();
            ++group) {
@@ -1873,12 +1873,13 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
             tree_kind(groups[group].front()) != 1) {
           continue;
         }
-        bool clear = true;
+        bool clear = true, timed = true;
         engine.settle();
         for (const auto c : groups[group]) {
           clear = clear && can_shrink(c);
+          timed = timed && std::isfinite(slack_of(engine, c));
         }
-        if (!clear || !admitted()) {
+        if (!timed || (!clear && options.area_priority) || !admitted()) {
           continue;
         }
         engine.accept_edits();
@@ -1906,8 +1907,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           after += net_electrical(engine, net);
         }
         if (const float below = after > limits || relative ? 0.f : engine.tns_below(area_guard);
-            after <= limits && below >= base - kTie && safe_area(mark) &&
-            engine.wns() >= area_wns - kTie) {
+            after <= limits && below >= base - kTie && safe_area(mark) && engine.wns() >= area_wns - kTie && (clear || engine.preserves_setup(mark, 0))) {
           base = below;
           dissolved[group] = true;
           rewires.push_back({group, 0, 0, kDissolve});

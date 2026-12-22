@@ -447,21 +447,27 @@ deadline ordering, shared entries and long-wire repeaters can constrain
 the topology. The flat count is a lower bound in those cases.
 
 For the direct balanced seed with a delay objective, a load below the cap can
-still dominate a path. Within `synth.timing.window_percent` of the worst
-slack (capped at 20% of the longest period), BSYN compares the direct delay
-of a data driver with the delay through each available buffer strength.
+still dominate a path. BSYN looks at the drivers within
+`synth.timing.window_percent` (capped at 20%) of the time the worst path
+takes, so an unreachable period does not shrink the window. It compares the
+direct delay of a data driver with the delay through each available buffer
+strength. A heavy load with slack to spare, such as an output port, can move
+behind the buffer alone. The urgent loads then stay on the driver.
 It uses the Liberty arcs for combinational outputs and register launches,
 including the transition at the buffer input. The estimated saving must exceed
 0.05 ps. This optional step requires single-corner timing,
-design sizing and a nonzero critical window and cell budget. A design
-that already meets setup takes these buffers only when one of the
-isolated drivers is on the worst path. Otherwise the design gets no
-faster and the cells are area alone.
+design sizing and a nonzero critical window and cell budget. The
+savings of the drivers on the worst path set how far that path can improve.
+A driver with more slack than that keeps its loads, and so does every
+driver when none is on the worst path. The design would get no faster and
+the cells would be area alone.
 
 A hierarchy can force a different grouping of loads from the virtual plan.
 With design sizing enabled, realization first sizes the new stages and their
 drivers on the actual loads, including paths outside the critical window.
-It tries removing a data buffer and changing its driver strength together,
+The area sweep also tries every buffer whose loads fit on the net in front of
+it, primary inputs included. One on an urgent path goes only when no endpoint
+loses setup. It tries removing a data buffer and changing its driver strength together,
 including when the driver and sinks belong to different colors. Removing
 an identity buffer reconnects its local edges without changing the region
 ports. Cached regions therefore keep their interfaces. For a shared

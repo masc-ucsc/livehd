@@ -953,6 +953,69 @@ TEST(DesignSizer, NoOutputIsolationOffTheWorstPathWhenSetupAlreadyPasses) {
   }
 }
 
+TEST(DesignSizer, AHeavyPortIsIsolatedAndTheUrgentLoadStaysOnTheDriver) {
+  // Each INVx1 root drives a port of 12 fF and a chain to a second port. No path meets the 1 ps period. One chain is
+  // 2 ps slower than the other: both are within a tenth of the worst path, though not within a tenth of the period.
+  Design d(1, true, tmap::test::timed_cell("BUFx4", 3, 1, {"A"}, {4}, 0.25, "A"));
+  d.inputs.io_load_ff = 12;
+  d.inputs.sdc_text += "set_output_delay -clock v 0 [all_outputs]\n";
+  const auto io = d.library.create_io("top");
+  for (int i = 0; i < 2; ++i) {
+    io->add_input(std::format("a{}", i), 3 * i + 1);
+    io->add_output(std::format("y{}", i), 3 * i + 2);
+    io->add_output(std::format("z{}", i), 3 * i + 3);
+  }
+  const auto graph = io->create_graph();
+  for (int i = 0; i < 2; ++i) {
+    const auto root = d.cell(*graph, "INVx1", std::format("root{}", i));
+    graph->get_input_pin(std::format("a{}", i)).connect_sink(root.create_sink_pin("A"));
+    auto from = root.create_driver_pin("Y");
+    from.connect_sink(graph->get_output_pin(std::format("y{}", i)));
+    for (int j = 0; j < 3; ++j) {
+      const auto stage = d.cell(*graph, i == 1 && j == 1 ? "INVx2" : "INVx1", std::format("s{}_{}", i, j));
+      from.connect_sink(stage.create_sink_pin("A"));
+      from = stage.create_driver_pin("Y");
+    }
+    from.connect_sink(graph->get_output_pin(std::format("z{}", i)));
+  }
+  const auto before = timing::fast::Synth_timing(*graph, d.inputs).engine().wns();
+  const auto built = tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 16, {.realize = true, .color_edges = true, .shield_window = 0.1f});
+  EXPECT_EQ(built.buffers, 4u);  // one per root, one per chain end
+  for (int i = 0; i < 2; ++i) {
+    EXPECT_EQ(driver_of(*graph, std::format("s{}_0", i), "A"), std::format("root{}", i));
+    EXPECT_TRUE(graph->get_output_pin(std::format("y{}", i)).get_driver_pin().get_master_node().get_name().starts_with("xf"));
+  }
+  EXPECT_GT(timing::fast::Synth_timing(*graph, d.inputs).engine().wns(), before + 40);
+}
+
+TEST(DesignSizer, EveryBufferOfAnUrgentInputGoesWhenItsLoadsFitTheCap) {
+  // Two buffers split four loads of an input. The input drives all four within the cap once both are gone, and the
+  // second one goes only if the first no longer counts as a load.
+  for (const unsigned cap : {4u, 3u}) {
+    Design d(1);
+    d.inputs.io_load_ff = 1;
+    const auto io = d.library.create_io("top");
+    io->add_input("a", 1);
+    const auto graph = io->create_graph();
+    for (int i = 0; i < 2; ++i) {
+      const auto buffer = d.cell(*graph, "BUFx1", std::format("b{}", i));
+      graph->get_input_pin("a").connect_sink(buffer.create_sink_pin("A"));
+      const auto out = buffer.create_driver_pin("Y");
+      for (int j = 0; j < 2; ++j) {
+        const auto name = std::format("y{}", 2 * i + j);
+        io->add_output(name, 2 * i + j + 2);
+        const auto leaf = d.cell(*graph, "INVx1", std::format("leaf{}", 2 * i + j));
+        out.connect_sink(leaf.create_sink_pin("A"));
+        leaf.create_driver_pin("Y").connect_sink(graph->get_output_pin(name));
+      }
+    }
+    const auto sized = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0, .area_sweeps = 1, .max_fanout = cap, .setup_guard = 0});
+    EXPECT_EQ(sized.dissolved, cap == 4 ? 2u : 1u);
+    EXPECT_EQ(has(*graph, "b"), cap == 3);
+    EXPECT_GE(sized.wns_after_ps, sized.wns_before_ps);
+  }
+}
+
 TEST(DesignSizer, DirectDriveCompetesWithTheVirtualStageBeforeRealization) {
   for (const std::string_view scenario : {"capacitance", "fanout", "upstream", "expensive"}) {
     SCOPED_TRACE(scenario);

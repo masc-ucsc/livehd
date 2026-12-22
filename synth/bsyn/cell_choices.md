@@ -91,7 +91,9 @@ is skipped when another one of its window is estimated no slower and no larger.
 A proposed batch must survive timing
 on the design, including the existing endpoint setup and hold checks. Without `cell_trade` it must
 keep or improve maximum endpoint arrival, WNS, TNS, cell area and electrical
-violation count, and pass the fanout check. The search preserves distribution
+violation count, and pass the fanout check. An edit that breaks the fanout
+rules is found by bisection and dropped alone, so the other edits of its batch
+can still land. The search preserves distribution
 buffers and uses the wire scale of final STA.
 
 The rounds repeat on the new netlist until no path gains (`stop` is

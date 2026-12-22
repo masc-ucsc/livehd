@@ -106,6 +106,7 @@ uint32_t load_shield(const fast::Netlist& nl, const fast::Engine& engine, const 
 struct Split_shield {
   uint32_t cell = kNone;
   std::vector<uint32_t> direct;  // the loads that stay on the driver, empty when the buffer takes them all
+  float gain = 0;                // ps the worst load of the net gains
 };
 
 // As load_shield, but a load with enough slack to pay for the buffer can move alone. The urgent loads then stay on the
@@ -117,7 +118,7 @@ Split_shield split_shield(const fast::Netlist& nl, const fast::Engine& engine, c
   const auto net = nl.net_of(driver);
   const auto all = nl.sinks_of(net);
   Split_shield best{load_shield(nl, engine, cells, driver, buffer), {}};
-  if (all.size() < 2 || types.corners() != 1 || !cells.timed()) {
+  if (types.corners() != 1 || !cells.timed()) {
     return best;
   }
   std::vector<uint32_t> loads(all.begin(), all.end());
@@ -177,6 +178,7 @@ Split_shield split_shield(const fast::Netlist& nl, const fast::Engine& engine, c
       }
     }
   }
+  best.gain = gain;
   return best;
 }
 
@@ -879,11 +881,12 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     hhds::Pin_class root;
     uint32_t cell;
     float slack;
-    std::set<Key> direct;  // urgent loads that stay on the driver, empty when every load moves behind the buffer
+    std::set<Key> direct = {};  // urgent loads that stay on the driver, empty when every load moves behind the buffer
+    float gain = 0;             // ps
   };
   std::map<Key, Shield> shields; // drivers whose planned tree starts with one
                                  // isolating buffer
-  // Optional isolation of a design that meets setup. Judged together once every net is seen.
+  // Optional isolation. Judged together once every net is seen.
   std::map<Key, Shield> optional_shields;
   std::map<Key, float> slack_of; // of the sink pins of the nets the pass looks
                                  // at, the worst occurrence's
@@ -1636,7 +1639,6 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
     const auto limits = fanout_limits(bound, data_max);
     float relaxed = std::numeric_limits<float>::infinity();
     float shield_limit = 0;
-    bool shield_met = false;
     if (session && options.realize) {
       float period = 0;
       for (const auto& clock : session->engine().constraints().clocks) {
@@ -1648,7 +1650,6 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       // Optional isolation follows the actual worst path even when setup is failing. The window is a fraction of the
       // time that path takes: a fraction of a period no path can meet selects nothing beyond the worst path itself.
       shield_limit = session->engine().wns() + std::min(kRelaxed, options.shield_window) * (period - std::min(0.f, session->engine().wns()));
-      shield_met = session->engine().wns() >= 0 && std::isfinite(session->engine().wns());
       if (!options.area_priority && std::isfinite(session->engine().wns())) {
         relaxed += std::max(0.f, session->engine().wns());
       }
@@ -1796,7 +1797,6 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
         // A weak cell can exceed its Liberty load or slew limit below the fanout cap, even driving a single port.
         // Honor the timing plan on this path instead of leaving the cell to drive the entire load.
         const auto& node = bound.cell_node[netlist.cell_of(driver)];
-        bool isolated = false;
         if (realize_data && options.shield_window > 0 && !options.area_priority && !branch && plan_cell == kNone && node.is_valid()
             && source_it == binding.sources.end() && !sinks.empty()) {
           net_slack = session->engine().slack(driver);
@@ -1818,16 +1818,15 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
               kept.insert(key_of(bound.cell_node[netlist.cell_of(sink)].get_sink_pin(netlist.pin_type(sink).name)));
             }
             if (cell != kNone) {
-              const Shield shield{from, cell, net_slack, std::move(kept)};
-              if (auto [at, fresh] = (shield_met ? optional_shields : shields).try_emplace(key_of(from), shield); !fresh && net_slack < at->second.slack) {
+              const Shield shield{from, cell, net_slack, std::move(kept), split.gain};
+              if (auto [at, fresh] = optional_shields.try_emplace(key_of(from), shield); !fresh && net_slack < at->second.slack) {
                 at->second = shield;
               }
-              isolated = !shield_met;
             }
           }
         }
         // The sizer then replaces the buffer by a stronger driver when that costs less.
-        if (realize_data && plan_cell == kNone && !isolated && over_limit[net] && node.is_valid() && source_it == binding.sources.end() && !sinks.empty()
+        if (realize_data && plan_cell == kNone && over_limit[net] && node.is_valid() && source_it == binding.sources.end() && !sinks.empty()
             && !session->engine().timed_as_tree(net)) {
           plan_cell = limit_shield(netlist, session->engine(), cells, driver, *buffer);
         }
@@ -2092,15 +2091,21 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
     }
     if (!optional_shields.empty()) {
-      // Isolation speeds up the paths through its drivers. When the worst path runs through none of them the design
-      // gets no faster, and a design that already meets setup has nothing else to gain from the cells.
+      // Isolation speeds up the paths through its drivers. The design gets no faster than its worst path does, so a
+      // driver with more slack than that path can reach keeps its loads. The drivers on it share its slack and add up.
       const float worst = static_cast<float>(session->engine().wns());
-      const bool on_worst = std::ranges::any_of(optional_shields, [&](const auto& entry) { return entry.second.slack <= worst + 0.05f; });
-      if (on_worst) {
-        for (const auto& [key, shield] : optional_shields) {
-          if (auto [at, fresh] = shields.try_emplace(key, shield); !fresh && shield.slack < at->second.slack) {
-            at->second = shield;
-          }
+      float reach = worst;
+      for (const auto& [key, shield] : optional_shields) {
+        if (shield.slack <= worst + 0.05f) {
+          reach += shield.gain;
+        }
+      }
+      for (const auto& [key, shield] : optional_shields) {
+        if (shield.slack >= reach) {
+          continue;
+        }
+        if (auto [at, fresh] = shields.try_emplace(key, shield); !fresh && shield.slack < at->second.slack) {
+          at->second = shield;
         }
       }
     }

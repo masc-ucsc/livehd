@@ -462,10 +462,7 @@ TEST(Backsynth, CoversRetainOriginalWireScaleThroughPublication) {
   EXPECT_THROW(optimize(*big, "top", in, *cells, f.seeds, opts), std::runtime_error);
 }
 
-// Unnamed state is called by its node id, which another cover of the same design gives to something else.
-TEST(Backsynth, UnnamedStateKeepsItsEndpointAcrossCovers) {
-  auto text = tmap::test::sized_library();
-  text.insert(text.rfind('}'), R"lib(
+constexpr std::string_view kFlopCell = R"lib(
     cell(DFF) {
       area : 4;
       pin(CLK) { direction : input; capacitance : 1; clock : true; }
@@ -479,17 +476,27 @@ TEST(Backsynth, UnnamedStateKeepsItsEndpointAcrossCovers) {
           rise_transition(scalar) { values("1"); } fall_transition(scalar) { values("1"); } }
       }
       ff(IQ, IQN) { clocked_on : "CLK"; next_state : "D"; }
-    })lib");
+    })lib";
+
+std::shared_ptr<hhds::GraphIO> flop_master(hhds::GraphLibrary& library) {
+  auto master = library.create_io("DFF");
+  master->add_input("CLK", 1);
+  master->add_input("D", 2);
+  master->add_output("Q", 3);
+  for (const auto* port : {"CLK", "D", "Q"}) {
+    master->set_bits(port, 1);
+  }
+  return master;
+}
+
+// Unnamed state is called by its node id, which another cover of the same design gives to something else.
+TEST(Backsynth, UnnamedStateKeepsItsEndpointAcrossCovers) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), kFlopCell);
   const auto endpoints = [&](std::vector<std::string> names) {
     Fixture f(static_cast<unsigned>(names.size()), text);
     f.inputs.sdc_text = "create_clock -name a -period 40 [get_ports a]\nset_output_delay -clock a 0 [all_outputs]\n";
-    auto master = f.library.create_io("DFF");
-    master->add_input("CLK", 1);
-    master->add_input("D", 2);
-    master->add_output("Q", 3);
-    for (const auto* port : {"CLK", "D", "Q"}) {
-      master->set_bits(port, 1);
-    }
+    const auto master = flop_master(f.library);
     for (size_t i = 0; i < names.size(); ++i) {
       auto node = gu::create_typed_node(*f.top, Ntype_op::Sub);
       node.set_subnode(master);
@@ -520,6 +527,55 @@ TEST(Backsynth, UnnamedStateKeepsItsEndpointAcrossCovers) {
   EXPECT_EQ(endpoints({"a.__flat___sub_20.flag", "b.__flat___sub_40.flag"}), endpoints({"a.flag", "b.flag"}));
   EXPECT_EQ(endpoints({"__flat___sub_20.flag", "__flat___sub_40.flag"}),
             (std::vector<std::string>{"__flat___sub_20.flag:D", "__flat___sub_40.flag:D"}));
+}
+
+// A flop may drive several loads of another color directly while none of them is a buffer or an inverter. The best
+// edit here makes one an inverter. It is dropped alone, and the edits behind it still land.
+TEST(Backsynth, OneIllegalCellEditDoesNotHoldBackTheOthers) {
+  constexpr unsigned others = 48;
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), kFlopCell);
+  text.insert(text.rfind('}'), tmap::test::timed_cell("INVslow", 1, 1, {"A"}, {25}, 4, "!A")
+                                   + tmap::test::timed_cell("ANDN", 4, 1, {"A", "B"}, {100, 100}, 4, "!A&B")
+                                   + tmap::test::timed_cell("AND2", 1, 1, {"A", "B"}, {5, 5}, 4, "A&B"));
+  Fixture f(others + 2, text);
+  f.inputs.sdc_text = "create_clock -name a -period 5 [get_ports a]\nset_output_delay -clock a 0 [all_outputs]\n";
+  const auto b = f.top->get_input_pin("b");
+  auto flop = gu::create_typed_node(*f.top, Ntype_op::Sub);
+  flop.set_subnode(flop_master(f.library));
+  flop.attr(hhds::attrs::name).set("state");
+  gu::set_color(flop, 1);
+  f.top->get_input_pin("a").connect_sink(flop.create_sink_pin("CLK"));
+  b.connect_sink(flop.create_sink_pin("D"));
+  auto q = flop.create_driver_pin("Q");
+  gu::set_ubits(q, 1);
+  const auto gate = [&](std::string name, std::string type, std::vector<hhds::Pin_class> from, unsigned output) {
+    auto out = f.make(std::move(name), std::move(type), std::move(from));
+    gu::set_color(out.get_master_node(), 2);
+    out.connect_sink(f.top->get_output_pin("y" + std::to_string(output)));
+  };
+  gate("late", "ANDN", {q, b}, 0);  // faster and smaller as an inverter and AND2
+  gate("both", "NAND2x1", {q, b}, 1);
+  for (unsigned i = 0; i < others; ++i) {
+    gate("slow" + std::to_string(i), "INVslow", {b}, i + 2);
+  }
+  Options options{.mode = Mode::cells};
+  options.rounds = 8;
+  options.max_fanout = 64;
+  options.fanout = {.color_edges = true, .direct_data = true};
+  const auto count = [&](std::string_view type) {
+    unsigned n = 0;
+    for (auto node : f.library.find_io("top")->get_graph()->body().nodes()) {
+      n += gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_io()->get_name() == type;
+    }
+    return n;
+  };
+  ASSERT_TRUE(tmap::check_design_fanout(*f.top, f.inputs, f.cells, options.max_fanout, options.fanout).error.empty());
+  const auto stats = optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
+  EXPECT_GT(stats.rejected, 0u) << stats.report_json;
+  EXPECT_EQ(count("INVslow"), 0u) << stats.report_json;
+  const auto after = f.library.find_io("top")->get_graph();
+  EXPECT_TRUE(tmap::check_design_fanout(*after, f.inputs, f.cells, options.max_fanout, options.fanout).error.empty());
 }
 
 TEST(Backsynth, RepairOnlyTheBlockedCoverThatCanStillWin) {

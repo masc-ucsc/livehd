@@ -2492,38 +2492,65 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
         }
       }
     }
-    // Bind and time the picked edits together. The full check also covers hold, the electrical limits and the real
-    // spacing. If it refuses the batch, try shorter prefixes, then go on without the first pick.
-    for (size_t take = picked.size(), tries = 0; take && tries < 6; ++tries) {
-      if (stats.calls + 3 * rebind_calls > options.calls) {
-        stats.exhausted = true;
-        break;
-      }
-      auto scratch = std::make_unique<Library>();
-      if (!copy_with_callees(*scratch, *current, top)) {
+    // Install the first `count` picks on a copy. A pick that does not install is returned in `failed`.
+    struct Picked_batch {
+      std::unique_ptr<Library> graph;
+      Batch members;
+      std::optional<size_t> failed;
+    };
+    const auto assemble = [&](size_t count) {
+      Picked_batch out{.graph = std::make_unique<Library>()};
+      if (!copy_with_callees(*out.graph, *current, top)) {
         throw std::runtime_error("cannot copy backward mapping trial");
       }
-      Batch members;
-      size_t failed = take;
-      for (size_t i = 0; i < take && failed == take; ++i) {
-        const auto& [pick, result] = picked[i];
+      for (size_t i = 0; i < count; ++i) {
+        const auto& pick = picked[i].first;
         for (size_t j = 0; j <= pick.others.size(); ++j) {
           auto edit = j ? pick.others[j - 1] : *pick.lead;
           const auto at = seeds.regions.find(edit.module);
           const auto from = edit.cross ? seeds.regions.find(edit.cross->source) : seeds.regions.end();
           const bool known = at != seeds.regions.end() && !edit.support.empty() && (!edit.cross || from != seeds.regions.end());
-          if (!install(*scratch, edit, cells, revision + static_cast<unsigned>(members.size()), known ? at->second.get() : nullptr,
+          if (!install(*out.graph, edit, cells, revision + static_cast<unsigned>(out.members.size()), known ? at->second.get() : nullptr,
                        known && edit.cross ? from->second.get() : nullptr, known ? &edit.support : nullptr)) {
             stats.boundary.invalid += edit.cross.has_value();
             ++stats.invalid;
-            failed = i;
-            break;
+            out.failed = i;
+            return out;
           }
-          members.push_back(std::move(edit));
+          out.members.push_back(std::move(edit));
         }
       }
-      if (failed != take) {
-        picked.erase(picked.begin() + static_cast<std::ptrdiff_t>(failed));
+      return out;
+    };
+    // Bind and time the picked edits together. The full check also covers hold, the electrical limits and the real
+    // spacing. If it refuses the batch, try shorter prefixes, then go on without the first pick.
+    constexpr unsigned max_illegal = 32;
+    unsigned illegal = 0;
+    for (size_t take = picked.size(), tries = 0; take && tries < 6; ++tries) {
+      if (stats.calls + 3 * rebind_calls > options.calls) {
+        stats.exhausted = true;
+        break;
+      }
+      auto [scratch, members, failed] = assemble(take);
+      // Shorter prefixes keep the first picks. One pick that breaks the fanout rules there would refuse them all, so
+      // find the pick that breaks them and drop it alone. This needs no timing.
+      if (!failed && illegal < max_illegal && !legal(*scratch)) {
+        size_t good = 0, bad = take;
+        while (bad - good > 1 && !failed) {
+          const auto middle = good + (bad - good) / 2;
+          auto prefix = assemble(middle);
+          failed = prefix.failed;
+          (legal(*prefix.graph) ? good : bad) = middle;
+        }
+        if (!failed) {
+          failed = bad - 1;
+        }
+        ++illegal;
+        ++stats.rejected;
+        --tries;  // the batch was not timed
+      }
+      if (failed) {
+        picked.erase(picked.begin() + static_cast<std::ptrdiff_t>(*failed));
         take = std::min(take, picked.size());
         continue;
       }
