@@ -1,0 +1,17 @@
+/*
+:name: const_mask_wide
+:type: simulation
+*/
+pub comb const_mask_wide(data:U128) -> (result:U128) {
+  comptime mut mask:U128 = 0
+  for i in 0..<128 {
+    mask |= 1 << i
+  }
+  result = data & mask
+}
+test const_mask_wide.crossWord {
+  mut d = const_mask_wide
+  d.data = 0xf000000000000000f000000000000003
+  step
+  assert(d.result == 0xf000000000000000f000000000000003)
+}

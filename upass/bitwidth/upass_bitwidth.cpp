@@ -249,7 +249,10 @@ void uPass_bitwidth::write_bw(std::string_view name, Bundle& dst, Lnast_range r,
   if (!replace && !cur.is_unbounded() && !r.is_narrower_than(cur)) {
     return;
   }
-  if (cur.min == r.min && cur.max == r.max && cur.is_unbounded() == r.is_unbounded()) {
+  // A wide Dlop and absent bounds both project to an unbounded range.
+  // Only absent bounds can be left in place on an unbounded store.
+  if (r.is_unbounded() ? e0.bw_min.is_invalid() && e0.bw_max.is_invalid()
+                       : (!cur.is_unbounded() && cur.min == r.min && cur.max == r.max)) {
     // bw fields unchanged; still write through to bw_meta below on first sight.
   } else if (dst.is_empty() || dst.has_trivial(bundle_path::of_string("0"))) {
     Bundle::Entry e = dst.get_entry(bundle_path::of_string("0"));
