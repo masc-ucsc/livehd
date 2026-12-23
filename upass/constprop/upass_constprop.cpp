@@ -5687,15 +5687,20 @@ void uPass_constprop::process_tuple_set() {
       check_unsigned_positive_overflow(tuple_var + "." + name, *v);  // ... and fit its declared range (cat 3)
       // Update bundle in place; scalar values are propagated by tuple_get.
       bundle->set(bundle_path::of_string(name), *v);
+    } else if (val_child.is_ref && bundle->has_named_top() && !bundle->has_top_named(name) && bundle_key::is_single_level(name)
+               && bundle_key::is_single_level(tuple_var)) {
+      // Only inferred mutable records can grow. A ref formal (e.g. a
+      // method's self) may have no shape yet, and a dotted lane path is
+      // already a flattened key. Never install placeholders on either.
+      const auto facts = upass::decl_facts::lookup(st(), lm->get_lnast().get(), tuple_var);
+      if (facts && facts->mode == upass::Mode::mut_kind && !facts->has_type_spec) {
+        const auto sub = st().get_bundle(val_child.text);
+        bundle->set(bundle_path::of_string(name), sub);
+        if (!sub) {
+          st().tuple_slot_ref[tuple_var][name] = val_child.text;
+        }
+      }
     }
-    // NOTE: a runtime value is deliberately NOT invalidated on this
-    // named-positional path. Writing `Symbol_table::invalid_lconst` into the
-    // Bundle slot does not mark it unknown — it makes the FIELD itself
-    // unreadable, and `apply_each`'s `self.a = f(self.a); … self.c` then fails
-    // with "unknown field `c` on tuple `self`" (inou/prp comptime/fcall6). The
-    // stale-fold hazard this file cares about is the ARRAY-ELEMENT one, which
-    // takes the keyed path below (a decimal path segment is not
-    // named-positional).
     move_to_parent();
     return;
   }

@@ -35,6 +35,7 @@ translation must preserve and which changes the caller requested.
 lhd pyrope fmt --verify -i file.prp
 lhd pyrope style file.prp --diag-fmt pretty
 lhd pyrope style dir/*.prp --emit diagnostics:style.jsonl
+lhd pyrope style pipe.prp --register-order --diag-fmt pretty
 ```
 
 Format changed sources and testbenches after each edit pass. Run style on
@@ -159,6 +160,11 @@ findings says nothing about naming, types, structure or correctness.
   `v & -v`, an AND-OR select over a decoded index instead of a wide shift.
 
 **State**
+
+* Use `--register-order` when auditing a pipeline. Each finding links a
+  later read to a preceding write and the declaration. It reports lexical
+  order, including intentional forwarding. It cannot establish reachability
+  or prove equivalence. Check the cycle trace after moving an update.
 
 * Keep arbitration, translation and faults, associative searches, and
   retirement separate. Name each grant by the resource it consumes.

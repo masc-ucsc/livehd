@@ -251,6 +251,9 @@ mut arr = [1, 2, 3]                    // [] = array: all entries same type
 
   To change an existing writable field, copy the record into a local
   `mut next = current`, then write `next.mask = current.mask & ~resolved`.
+  An inferred mutable copy can also add a runtime scalar field with
+  `mut packet = request` followed by `packet.payload = data`. The
+  original request keeps its shape.
   An explicitly typed record has a fixed shape. A splice cannot overwrite
   a field. For a computed generic argument, group the expression, as in
   `Completion<(std.clog2(rows) + std.clog2(width))>`.

@@ -151,7 +151,7 @@ int run_style(const lhd::Options& opts) {
   // The info-severity findings ARE this command's output: select its pass so
   // they reach stderr without an explicit `-d` (info is otherwise -d only).
   livehd::diag::add_debug("lhd.pyrope.style");
-  const style::Options config{opts.style_min_repeats, opts.style_max_block_statements, opts.style_max_findings};
+  const style::Options config{opts.style_min_repeats, opts.style_max_block_statements, opts.style_max_findings, opts.style_register_order};
   int status = 0;
   bool suggestions = false;
   for (size_t i = 1; i < opts.files.size(); ++i) {

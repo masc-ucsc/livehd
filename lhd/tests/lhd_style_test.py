@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="lhd_style_", dir=os.environ.get("TEST_T
         assert proc.returncode in (0, 2), proc.stderr
         codes_all = {"likely-unrolled-loop", "repeated-code", "whole-tuple-copy", "flattened-bundle-arguments",
                      "single-destination-conditional", "hardcoded-reset", "reset-port-type", "clock-port-type", "unneeded-backtick",
-                     "narrow-scoped-mut", "compact-bit-packing", "redundant-alias"}
+                     "narrow-scoped-mut", "compact-bit-packing", "redundant-alias", "register-order"}
         codes = {"likely-unrolled-loop", "repeated-code"}
         if rule == "all":
             codes |= {"whole-tuple-copy", "flattened-bundle-arguments", "single-destination-conditional"}
@@ -215,6 +215,37 @@ with tempfile.TemporaryDirectory(prefix="lhd_style_", dir=os.environ.get("TEST_T
     tuple_rule = "whole-tuple-copy"
     argument_rule = "flattened-bundle-arguments"
     conditional_rule = "single-destination-conditional"
+    # A whole-record replacement must cover the leaves of both endpoints.
+    def copies(source, target):
+        return f"""type Packet = (x:U8, y:U8, valid:U1)
+comb copy(a:{source}) -> (b:{target}) {{
+  b.x = a.x
+  b.y = a.y
+}}
+"""
+    pair = "(x:U8, y:U8)"
+    assert len(run(copies(pair, pair), rule=tuple_rule)[0]) == 1
+    for s_type, t_type in [(pair, "Packet"), ("Packet", pair), ("Packet", "Packet"), (pair, "(x:U8, y:U12)")]:
+        assert not run(copies(s_type, t_type), rule=tuple_rule)[0]
+
+    # Register ordering is opt-in. A register's own RHS precedes its write.
+    order = "register-order"
+    pipeline = """mod pipe_step(data:U8) -> (out:U8) {
+  reg q:U8 = 0
+  q = data
+  out = q
+}
+"""
+    assert not run(pipeline, rule=order)[0]
+    for attr, mode in [("", "program"), (':[ordering="old"]', "old")]:
+        findings = run(pipeline.replace("q:U8", "q:U8" + attr), "--register-order", rule=order)[0]
+        assert len(findings) == 1 and findings[0]["attrs"]["ordering"] == mode, findings
+        assert findings[0]["span"]["start_line"] == 4
+        assert [n["span"]["start_line"] for n in findings[0]["notes"]] == [3, 2]
+    assert run(pipeline.replace("q = data\n  out = q", "if data != 0 { q = data; out = q }"), "--register-order", rule=order)[0]
+    for body in ["out = q\n  q = data", "out = data\n  q = q ^ data", "if data != 0 { q = data } else { out = q }"]:
+        assert not run(pipeline.replace("q = data\n  out = q", body), "--register-order", rule=order)[0]
+
     tuple_source = "dst.ctrl.valid = src.ctrl.valid\n// boundary\ndst.ctrl.data = src.ctrl.data\n"
     findings, _, _ = run(tuple_source, "--min-repeats", "100", rule=tuple_rule)
     assert len(findings) == 1, findings

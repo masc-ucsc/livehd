@@ -454,12 +454,111 @@ class Detector {
     Path destination, source;
   };
 
+  // Resolve locally declared shapes only. Unknown imports and expressions
+  // cannot establish that copying two leaves would replace a whole record.
+  using Shape = std::map<Path, std::string_view>;
+  std::unordered_map<std::string_view, TSNode> aliases;
+  std::map<std::pair<uint32_t, std::string_view>, TSNode> types;
+
+  void index_shapes(TSNode root) {
+    descend(root, [&](TSNode n) {
+      if (kind_of(n) == "type_statement") {
+        auto [it, fresh] = aliases.emplace(text(field(n, "name")), field(n, "alias"));
+        if (!fresh) {
+          it->second = {};
+        }
+      }
+      if (kind_of(n) == "typed_identifier") {
+        auto fn = enclosing(n, "lambda");
+        if (!ts_node_is_null(fn)) {
+          const auto key = std::pair{ts_node_start_byte(fn), text(field(n, "identifier"))};
+          auto [it, fresh] = types.emplace(key, field(field(n, "type"), "type"));
+          if (!fresh) {
+            it->second = {};
+          }
+        }
+      }
+      return true;
+    });
+  }
+
+  bool leaves(TSNode ty, Path& key, Shape& shape, unsigned depth = 0) const {
+    if (depth > 32 || ts_node_is_null(ty) || shape.size() > 4096) {
+      return false;
+    }
+    if (kind_of(ty) == "expression_type" && ts_node_named_child_count(ty) == 1) {
+      ty = ts_node_named_child(ty, 0);
+    }
+    if (kind_of(ty) == "identifier") {
+      const auto it = aliases.find(text(ty));
+      if (it != aliases.end()) {
+        return leaves(it->second, key, shape, depth + 1);
+      }
+    }
+    if (kind_of(ty) != "tuple") {
+      return !key.empty() && shape.emplace(key, text(ty)).second;
+    }
+    for (uint32_t i = 0; i < ts_node_named_child_count(ty); ++i) {
+      const auto child = ts_node_named_child(ty, i);
+      if (kind_of(child) == "comment") {
+        continue;
+      }
+      if (kind_of(child) != "typed_field") {
+        return false;
+      }
+      key.emplace_back(text(field(child, "identifier")));
+      if (!leaves(field(field(child, "type"), "type"), key, shape, depth + 1)) {
+        return false;
+      }
+      key.pop_back();
+    }
+    return true;
+  }
+
+  Shape shape_of(TSNode at, const Path& path, size_t len) const {
+    auto fn = enclosing(at, "lambda");
+    if (ts_node_is_null(fn)) {
+      return {};
+    }
+    const auto it = types.find({ts_node_start_byte(fn), path.front()});
+    if (it == types.end()) {
+      return {};
+    }
+    Shape all, result;
+    Path key;
+    if (!leaves(it->second, key, all)) {
+      return {};
+    }
+    for (const auto& [name, ty] : all) {
+      if (name.size() >= len && std::equal(path.begin() + 1, path.begin() + len, name.begin())) {
+        result.emplace(Path(name.begin() + len - 1, name.end()), ty);
+      }
+    }
+    return result;
+  }
+
+  static bool covered(const Shape& shape, const std::vector<Copy>& copies, size_t dp) {
+    for (const auto& [leaf, ty] : shape) {
+      if (std::none_of(copies.begin(), copies.end(), [&](const Copy& c) { return prefix(Path(c.destination.begin() + dp, c.destination.end()), leaf); })) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void tuple_copies(const std::vector<Statement>& stmts) {
     std::vector<Copy> run;
     std::set<Path> destinations;
     size_t dp = 0, sp = 0;
     auto flush = [&] {
       if (run.size() >= 2) {
+        const auto to = shape_of(run.front().node, run.front().destination, dp);
+        const auto from = shape_of(run.front().node, run.front().source, sp);
+        if (!covered(to, run, dp) || !covered(from, run, dp) || (!to.empty() && !from.empty() && to != from)) {
+          run.clear();
+          destinations.clear();
+          return;
+        }
         Finding f{};
         f.rule = Rule::WholeTupleCopy;
         f.range = range(run.front().node, run.back().node);
@@ -470,6 +569,9 @@ class Detector {
             "consider '{} = {}' only if these fields form the complete compatible bundle; "
             "check assignment semantics and LEC the collapsed copy against the original",
             dst, src);
+        if (to.empty() || from.empty()) {
+          f.hint = "source-only analysis cannot confirm a complete compatible bundle here; check both shapes and LEC before changing the copy";
+        }
         f.attributes = {
             {"destination",                        dst},
             {     "source",                        src},
@@ -1483,10 +1585,91 @@ class Detector {
     return std::ranges::all_of(v.uses, [&](TSNode use) { return ts_node_eq(use, v.id) || ordinary_value_use(use, false); });
   }
 
+  // A write takes effect *after* its RHS. Compare static access paths,
+  // skipping disjoint fields and mutually exclusive arms. Dynamic indices
+  // may alias, so report the array as a whole rather than guessing a lane.
+  void register_order(TSNode lambda) {
+    for (const auto& [name, v] : local_values) {
+      if (v.bindings != 1 || kind_of(field(field(v.declaration, "decl"), "storage")) != "reg_decl" || !ts_node_eq(enclosing(v.id, "lambda"), lambda)) {
+        continue;
+      }
+      bool old = false, other = false;
+      descend(v.declaration, [&](TSNode n) {
+        if (kind_of(n) == "attribute_assignment" && text(field(n, "lvalue")) == "ordering") {
+          const auto order = text(field(n, "rvalue"));
+          old = order == "\"old\"";
+          other = !old && order != "\"program\"";
+        }
+        return true;
+      });
+      if (other) {
+        continue;
+      }
+      std::vector<std::pair<TSNode, Path>> writes;
+      for (TSNode id : v.uses) {
+        if (contains(v.declaration, id) || !ts_node_eq(enclosing(id, "lambda"), lambda)) {
+          continue;
+        }
+        auto access = id;
+        while (kind_of(ts_node_parent(access)) == "dot_expression") {
+          access = ts_node_parent(access);
+        }
+        Path parts;
+        if (!path(access, parts)) {
+          continue;
+        }
+        const auto stmt = enclosing(id, "assignment");
+        if (!ts_node_is_null(stmt) && contains(field(stmt, "lvalue"), id)) {
+          if (text(field(stmt, "lvalue")).starts_with(name)) {
+            writes.emplace_back(stmt, parts);
+          }
+          continue;
+        }
+        for (auto it = writes.rbegin(); it != writes.rend(); ++it) {
+          const auto& [write, which] = *it;
+          if (ts_node_end_byte(write) > ts_node_start_byte(id) || (!prefix(parts, which) && !prefix(which, parts))) {
+            continue;
+          }
+          bool exclusive = false;
+          auto branch = write;
+          for (auto ancestor = ts_node_parent(write); !ts_node_is_null(ancestor) && !ts_node_eq(ancestor, lambda);
+               branch = ancestor, ancestor = ts_node_parent(ancestor)) {
+            if ((kind_of(ancestor) == "if_expression" || kind_of(ancestor) == "match_expression") && contains(ancestor, id) && !contains(branch, id)) {
+              exclusive = true;
+              break;
+            }
+          }
+          if (exclusive) {
+            continue;
+          }
+          Finding f{};
+          f.rule = Rule::RegisterOrder;
+          f.range = range(access, access);
+          f.message = std::format("read of register '{}' follows a write on line {} ({})", name, ts_node_start_point(write).row + 1,
+                                  old ? "old data" : "program order");
+          f.hint = old ? "read the previous value before the update, then check every consumer before removing ordering=\"old\""
+                       : "this read may see the same-cycle update; read before the write if the previous value was intended";
+          related(f, write, "preceding register write");
+          related(f, v.declaration, "register declared here");
+          f.attributes = {
+              {    "name",       std::string(name)},
+              {"ordering", old ? "old" : "program"}
+          };
+          f.score = 1;
+          candidates.push_back(std::move(f));
+          break;
+        }
+      }
+    }
+  }
+
   void redundant_aliases(TSNode lambda) {
     // Reuse the def/use index, but count independently in sibling modules.
     // Nested lambdas stay in the index so captures and shadowing disqualify a name.
     index_values(lambda);
+    if (options.register_order) {
+      register_order(lambda);
+    }
     std::unordered_map<std::string_view, bool> stable;
     for (const auto& [name, v] : local_values) {
       if (v.bindings != 1 || ts_node_is_null(v.declaration) || !ts_node_is_null(v.cast) || v.uses.size() < 2) {
@@ -1776,6 +1959,7 @@ public:
   }
 
   Report run(TSNode root) {
+    index_shapes(root);
     unneeded_backticks(root);
     std::unordered_map<std::string_view, size_t> io_names;
     track_ios(root, io_names);
@@ -1843,6 +2027,7 @@ std::string_view rule_name(Rule rule) {
   switch (rule) {
     case Rule::RepeatedCode                : return "repeated-code";
     case Rule::LikelyUnrolledLoop          : return "likely-unrolled-loop";
+    case Rule::RegisterOrder               : return "register-order";
     case Rule::WholeTupleCopy              : return "whole-tuple-copy";
     case Rule::FlattenedBundleArguments    : return "flattened-bundle-arguments";
     case Rule::SingleDestinationConditional: return "single-destination-conditional";

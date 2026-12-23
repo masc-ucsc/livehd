@@ -48,3 +48,13 @@ silencing and partial parses.
 
 To add a rule: add a positive fixture, a near-miss `none` fixture, and extend
 `lhd/tests/lhd_style_test.py` for the detailed corner cases.
+
+The opt-in `--register-order` check reports a later read of the same register
+or overlapping field. Its notes point to the write and declaration. A same-cycle
+read may be intentional. The check uses lexical order and skips separate arms of
+a conditional. The default style checks remain enabled.
+
+For `whole-tuple-copy`, the checker compares locally resolved port shapes and
+requires coverage of their leaves. If it cannot resolve a shape (for example,
+an imported type), the report requests a manual check. The CLI tests cover
+partial and mismatched shapes as well as the optional register report.

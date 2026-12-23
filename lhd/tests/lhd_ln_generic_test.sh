@@ -163,3 +163,65 @@ test link.forward {
 }
 PRP
 "$LHD" sim "$W/link.prp" --workdir "$W/linked"
+
+# Adding a hardware leaf to an inferred mutable copy must preserve the source.
+cat > "$W/extend.prp" <<'PRP'
+pub mod extend(tag:U4, data:U8) -> (result:U12@[]) {
+  const request = (const tag=tag, const valid=tag!=0)
+  mut packet = request
+  packet.payload = data
+  cassert(!(request has "payload"))
+  result = (packet.payload << 4) | packet.tag
+}
+test extend.read {
+  mut dut = extend
+  tick 16 {
+    dut.tag = clock
+    dut.data = clock + 128
+    step
+    assert(dut.result == ((clock + 128) << 4) + clock)
+  }
+}
+PRP
+"$LHD" sim "$W/extend.prp" --workdir "$W/extension"
+
+cat > "$W/narrow.prp" <<'PRP'
+type Slot<bits> = (data:Unsigned(bits=bits), valid:U1)
+mod sink<n,bits>(items:[n]Slot<bits>) -> (out:Unsigned(bits=bits)@[]) {
+  out = items[1].data
+}
+pub mod bridge(x:U12) -> (result:U8@[]) {
+  mut payload:[2]Slot<12> = nil
+  for i in 0..<2 { payload[i] = (data=x, valid=1) }
+  result = sink<n=2,bits=8>(items=payload)
+}
+PRP
+if "$LHD" compile "$W/narrow.prp" --workdir "$W/mismatch" --diag-fmt pretty > "$W/log" 2>&1; then
+  echo "record-array port silently narrowed a payload"
+  exit 1
+fi
+grep -F 'payload[0].data' "$W/log"
+grep -F 'items[0].data' "$W/log"
+grep -F '12 bits' "$W/log"
+grep -F '8 bits' "$W/log"
+
+cat > "$W/drivers.prp" <<'PRP'
+type Slot = (data:U8, valid:U1)
+pub mod bridge(x:U8) -> (result:U8@[]) {
+  wire payload:[2]Slot = nil
+  payload[0] = (data=x, valid=1)
+  result = payload[1].data
+}
+PRP
+check_driver() {
+  if "$LHD" compile "$W/drivers.prp" --workdir "$W/$1" --diag-fmt pretty > "$W/log" 2>&1; then
+    echo "expected array driver error ($1)"
+    exit 1
+  fi
+  grep -F "$2" "$W/log"
+}
+check_driver missing "payload[1].data' is never driven"
+sed -i '/  result =/i\  payload[0].data = 1' "$W/drivers.prp"
+check_driver duplicate 'overlapping drivers at payload[0].data'
+grep -F 'first driver' "$W/log"
+grep -F 'overlapping driver' "$W/log"

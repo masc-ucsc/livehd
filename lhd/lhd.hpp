@@ -170,6 +170,7 @@ struct Options {
   bool        fmt_verify = false;   // --verify: re-parse the formatted output
 
   // Source-only repetition analysis (`pyrope style`).
+  bool style_register_order = false;
   size_t style_min_repeats          = 7;
   size_t style_max_block_statements = 128;
   size_t style_max_findings         = 20;

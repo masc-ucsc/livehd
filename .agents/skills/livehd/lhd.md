@@ -52,6 +52,7 @@ lhd pass opentimer lg:net cells.lib design.sdc --top foo.foo --set pass.opentime
 lhd tool sta paths=5 'slack<0' lg:net --top foo.foo
 lhd pyrope fmt --verify -i foo.prp
 lhd pyrope style foo.prp --diag-fmt pretty
+lhd pyrope style foo.prp --register-order --diag-fmt pretty
 ```
 
 A comptime-only file (no hardware entity) needs

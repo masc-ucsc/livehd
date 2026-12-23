@@ -14,6 +14,7 @@ struct Options {
   size_t min_repeats          = 7;
   size_t max_block_statements = 128;
   size_t max_findings         = 20;
+  bool register_order = false;
 };
 
 struct Range {
@@ -25,6 +26,7 @@ enum class Rule {
   RepeatedCode,
   LikelyUnrolledLoop,
   WholeTupleCopy,
+  RegisterOrder,
   FlattenedBundleArguments,
   SingleDestinationConditional,
   HardcodedReset,

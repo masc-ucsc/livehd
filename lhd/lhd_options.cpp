@@ -852,6 +852,8 @@ Options parse_args(int argc, char** argv) {
       } else {
         opts.fmt_width = static_cast<int>(n);
       }
+    } else if (a == "--register-order") {
+      opts.style_register_order = true;
     } else if (a == "--min-repeats" || a == "--max-block-statements" || a == "--max-findings") {
       auto v = std::string{need_value(a, i, argc, argv, inl)};
       size_t consumed = 0;

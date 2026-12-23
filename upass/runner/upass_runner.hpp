@@ -833,6 +833,7 @@ protected:
     bool whole_bound{false};
     // `reg t:T = nil`: its leaves are empty registers sharing one
     // valid, so a whole-tuple write also writes `t.[valid]`.
+    livehd::diag::Span declaration{};
     bool init_nil{false};
   };
   struct Detuple_index_alias {

@@ -386,7 +386,8 @@ livehd::diag::Span Prp2lnast::span_of_node(const TSNode& node) const {
   return span;
 }
 
-void Prp2lnast::stage_error(livehd::diag::Span span, std::string_view code, std::string_view category, std::string message, std::string_view hint) const {
+void Prp2lnast::stage_error(livehd::diag::Span span, std::string_view code, std::string_view category, std::string message, std::string_view hint,
+                            std::vector<livehd::diag::Note> notes) const {
   auto msg_copy = message;
   // Stage the rich record; the throw path (parser_error_int -> sink.flush) emits
   // it exactly once and prints the `livehd: error:` line.
@@ -396,7 +397,8 @@ void Prp2lnast::stage_error(livehd::diag::Span span, std::string_view code, std:
                                                       .pass = "inou.prp",
                                                       .message = std::move(message),
                                                       .span = std::move(span),
-                                                      .hint = std::string(hint)});
+                                                      .hint = std::string(hint),
+                                                      .notes = std::move(notes)});
   throw Eprp::parser_error(Pass::eprp, msg_copy);
 }
 
@@ -1546,8 +1548,17 @@ void gather_count_wire_drivers(const Lnast& ln, const Lnast_nid& stmts, absl::fl
 // Static record-array writes drive subtrees. A whole-value write
 // conflicts with every descendant. Merge sibling arms only after
 // checking each independently, as for disjoint bit-slice drivers.
-using Wire_paths = std::vector<std::string>;
-bool overlapping_wire_paths(const Lnast& ln, const Lnast_nid& block, std::string_view wire, Wire_paths& paths, const Driver_scope* outer = nullptr) {
+struct Wire_write {
+  std::string path;
+  Lnast_nid stmt;
+};
+using Wire_paths = std::vector<Wire_write>;
+struct Wire_conflict {
+  Wire_write first;
+  Wire_write second;
+};
+bool overlapping_wire_paths(const Lnast& ln, const Lnast_nid& block, std::string_view wire, Wire_paths& paths, Wire_conflict& conflict,
+                            const Driver_scope* outer = nullptr) {
   const Driver_scope scope(ln, block, outer);
   if (scope.hides(wire)) {
     return false;
@@ -1564,23 +1575,26 @@ bool overlapping_wire_paths(const Lnast& ln, const Lnast_nid& block, std::string
         path.append(ln.get_name(part));
         path += '.';
       }
-      writes.emplace_back(std::move(path));
+      writes.push_back({std::move(path), stmt});
     } else if (Lnast_ntype::is_if_like(kind)) {
       for (auto arm : ln.children(stmt)) {
         if (Lnast_ntype::is_stmts(ln.get_type(arm))) {
           Wire_paths branch;
-          if (overlapping_wire_paths(ln, arm, wire, branch, &scope)) {
+          if (overlapping_wire_paths(ln, arm, wire, branch, conflict, &scope)) {
             return true;
           }
           writes.insert(writes.end(), branch.begin(), branch.end());
         }
       }
-    } else if (Lnast_ntype::is_stmts(kind) && overlapping_wire_paths(ln, stmt, wire, writes, &scope)) {
+    } else if (Lnast_ntype::is_stmts(kind) && overlapping_wire_paths(ln, stmt, wire, writes, conflict, &scope)) {
       return true;
     }
-    for (const auto& path : writes) {
-      if (std::ranges::any_of(paths, [&](const auto& prev) { return prev.starts_with(path) || path.starts_with(prev); })) {
-        return true;
+    for (const auto& write : writes) {
+      for (const auto& prev : paths) {
+        if (prev.path.starts_with(write.path) || write.path.starts_with(prev.path)) {
+          conflict = {prev, write};
+          return true;
+        }
       }
     }
     paths.insert(paths.end(), writes.begin(), writes.end());
@@ -1786,9 +1800,21 @@ void Prp2lnast::check_wire_scope(const Lnast_nid& node) const {
         if (field_wires.contains(wname)) {
           const auto type = lnast->get_sibling_next(lnast->get_first_child(c));
           Wire_paths paths;
-          if (Lnast_ntype::is_comp_type_array(lnast->get_type(type)) && overlapping_wire_paths(*lnast, node, wname, paths)) {
-            report_error(c, "wire-multiple-drivers", "name", std::format("array wire '{}' has overlapping drivers", wname),
-                         "drive each lane and field once, or put alternatives in one if/match");
+          Wire_conflict conflict;
+          if (Lnast_ntype::is_comp_type_array(lnast->get_type(type)) && overlapping_wire_paths(*lnast, node, wname, paths, conflict)) {
+            auto path = std::max(conflict.first.path, conflict.second.path);
+            if (!path.empty()) {
+              path.pop_back();
+            }
+            const auto dot = path.find('.');
+            const auto field = (dot == std::string::npos) ? std::string{} : path.substr(dot);
+            stage_error(lnast->span_of(c), "wire-multiple-drivers", "name",
+                        std::format("array wire '{}' has overlapping drivers at {}[{}]{}", wname, wname, path.empty() ? "*" : path.substr(0, dot), field),
+                        "drive each lane and field once, or put alternatives in one if/match",
+                        {
+                            {      "first driver",  lnast->span_of(conflict.first.stmt)},
+                            {"overlapping driver", lnast->span_of(conflict.second.stmt)}
+            });
           }
           continue;
         }

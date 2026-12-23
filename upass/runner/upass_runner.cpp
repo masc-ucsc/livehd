@@ -1470,9 +1470,7 @@ bool uPass_runner::emit_concrete_type_slot() {
 // The DECLARED bit width of ONE element of a positional array, or 0 when the
 // bundle carries no element envelope. The envelope rides the bundle as the
 // internal `__elem_max`/`__elem_min` attrs the array declare bakes.
-static uint32_t array_elem_declared_bits(const Bundle& b) {
-  const auto& elem_max = b.get_attr("__elem_max");
-  const auto& elem_min = b.get_attr("__elem_min");
+static uint32_t element_bits(const Dlop& elem_min, const Dlop& elem_max) {
   if (!elem_max.is_integer() || !elem_min.is_integer()) {
     return 0;
   }
@@ -1481,6 +1479,8 @@ static uint32_t array_elem_declared_bits(const Bundle& b) {
   }
   return static_cast<uint32_t>(elem_max.get_payload_bits());
 }
+
+static uint32_t array_elem_declared_bits(const Bundle& b) { return element_bits(b.get_attr("__elem_min"), b.get_attr("__elem_max")); }
 
 // The total width of a DECLARED positional array spliced as ONE concat lane:
 // every entry of the array, each a window of the element type. Returns 0 when
@@ -8172,7 +8172,9 @@ bool uPass_runner::check_call_array_arg(const std::shared_ptr<Lnast>& callee, co
                    std::format("argument `{}` (elements in [{}, {}]) in call to `{}` may not fit its declared element range "
                                "[{}, {}]",
                                e.name, amin->to_decimal_string(), amax->to_decimal_string(), callee_name, shape->elem_min.to_decimal_string(),
-                               shape->elem_max.to_decimal_string()),
+                               shape->elem_max.to_decimal_string())
+                       + std::format(" ({}[{}] has {} bits per lane, {}.{}[{}] expects {} bits)", actual.get_name(), lanes, element_bits(*amin, *amax),
+                                     callee_name, e.name, shape->lanes, element_bits(shape->elem_min, shape->elem_max)),
                    "an argument never narrows implicitly: copy it lane by lane into an array of the declared element type "
                    "first, narrowing each lane with a bit-select or a `wrap`/`sat` variable",
                    "type");
@@ -8763,6 +8765,45 @@ bool uPass_runner::try_inline_func_call() {
   check_call_args_fit(callee, io, param_val, param_set, nbind, gbinds, callee_name, call_span);
   check_array_port_dims(callee, io, gbinds, callee_name, call_span);
 
+  // A comb with only comptime actuals must remain foldable, including
+  // when it returns an array of records. A hardware instance would lose
+  // the lane values needed by cassert and other elaboration consumers.
+  auto actual_is_const = [&](std::size_t i) -> bool {
+    if (!param_set[i] || !param_func[i].empty()) {
+      return true;  // unset or function-valued param — not a numeric driver
+    }
+    const auto& pv = param_val[i];
+    if (pv.is_const()) {
+      return true;
+    }
+    if (pv.is_ref()) {
+      auto fv = try_fold_ref(pv.get_name());
+      if (fv && !fv->is_invalid() && !fv->has_unknowns()) {
+        return true;
+      }
+      // A bundle actual (e.g. `tree_sum(v = data4, …)`) folds via the shared
+      // ST instead of scalar fold_ref: const when every field is a concrete
+      // comptime value.
+      if (auto bf = try_bundle_fields(pv.get_name()); bf && !bf->empty()) {
+        for (const auto& [k, v] : *bf) {
+          if (v.is_invalid() || v.has_unknowns()) {
+            return false;
+          }
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+  const auto all_constant = [&]() {
+    for (std::size_t i = 0; i < nparams; ++i) {
+      if (!actual_is_const(i)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   // `in_identity_respecialize_`: this IS the call an identity specialization
   // just emitted, coming back through emit_named_instance_call's re-walk. The
   // clone it names carries the template's own name, so re-entering here would
@@ -8776,8 +8817,8 @@ bool uPass_runner::try_inline_func_call() {
     const auto has_record_array = [&](const auto& entries, bool output) {
       return std::ranges::any_of(entries, [&](const auto& e) { return !record_array_fields(callee, e, output, gbinds).empty(); });
     };
-    if ((k == "mod" || k == "pipe" || k == "fluid" || (k == "comb" && (has_record_array(io.outputs, true) || has_record_array(io.inputs, false))))
-        && !is_method) {
+    const bool array_instance = k == "comb" && (has_record_array(io.outputs, true) || has_record_array(io.inputs, false)) && !all_constant();
+    if ((k == "mod" || k == "pipe" || k == "fluid" || array_instance) && !is_method) {
       // Template mod/pipe/fluid specialization returns true unconditionally, so
       // the general missing-arg check below (3527) is unreachable for these
       // callees. Run the same check here so an omitted required arg errors
@@ -8940,47 +8981,8 @@ bool uPass_runner::try_inline_func_call() {
                    "a `ref` parameter writes back into the caller's variable; use a `mut` value");
   }
 
-  // Whether a numeric actual is a comptime constant. Drives two gates: the
-  // recursion base-case (a recursive callee only unrolls when every actual
-  // folds) and the inline=false Sub decision (a call with a runtime actual is
-  // the one that produces hardware worth keeping as an instance).
-  auto actual_is_const = [&](std::size_t i) -> bool {
-    if (!param_set[i] || !param_func[i].empty()) {
-      return true;  // unset or function-valued param — not a numeric driver
-    }
-    const auto& pv = param_val[i];
-    if (pv.is_const()) {
-      return true;
-    }
-    if (pv.is_ref()) {
-      auto fv = try_fold_ref(pv.get_name());
-      if (fv && !fv->is_invalid() && !fv->has_unknowns()) {
-        return true;
-      }
-      // A bundle actual (e.g. `tree_sum(v = data4, …)`) folds via the shared
-      // ST instead of scalar fold_ref: const when every field is a concrete
-      // comptime value.
-      if (auto bf = try_bundle_fields(pv.get_name()); bf && !bf->empty()) {
-        for (const auto& [k, v] : *bf) {
-          if (v.is_invalid() || v.has_unknowns()) {
-            return false;
-          }
-        }
-        return true;
-      }
-    }
-    return false;
-  };
   const bool is_recursive_callee = reg().recursive_callees.contains(std::string(callee->get_top_module_name()));
-  bool all_actuals_const = true;
-  if (is_recursive_callee || consider_sub_instance) {
-    for (std::size_t i = 0; i < nparams; ++i) {
-      if (!actual_is_const(i)) {
-        all_actuals_const = false;
-        break;
-      }
-    }
-  }
+  const bool all_actuals_const = (!is_recursive_callee && !consider_sub_instance) || all_constant();
 
   // Recursive callees may only be spliced when every actual is a comptime
   // constant — only then does the body's base-case condition fold so
@@ -10169,7 +10171,22 @@ bool uPass_runner::try_split_leaf_field_store() {
   const auto slots = symbol_table_.tuple_slot_ref.find(var);
   const bool routed = slots != symbol_table_.tuple_slot_ref.end() && slots->second.contains(path) && slots->second.at(path) == leaf;
   if (!routed && !split_tuple_leaves_.at(base).contains(path)) {
-    return false;  // a field the split gave no leaf (a positional comptime entry)
+    // A scalar runtime extension of an inferred mutable record needs a
+    // new hardware leaf as well as a name for structural operations. Keep
+    // explicitly typed records, positional slots and dynamic paths closed.
+    const auto facts = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), var);
+    const auto b = symbol_table_.get_bundle(var);
+    if (!facts || facts->mode != upass::Mode::mut_kind || facts->has_type_spec || !b || !b->has_named_top() || path.find('.') != std::string::npos
+        || std::isdigit(static_cast<unsigned char>(path.front())) || b->has_top_named(path) || !value.is_ref()
+        || symbol_table_.is_known_const(value.get_name())) {
+      return false;
+    }
+    const auto rhs = symbol_table_.get_bundle(value.get_name());
+    if (rhs && (rhs->has_named_top() || rhs->unnamed_top_count() > 1)) {
+      return false;
+    }
+    split_tuple_leaves_.at(base).insert(path);
+    symbol_table_.get_bundle_for_write(var)->set(bundle_path::of_string(path), Symbol_table::invalid_lconst);
   }
   if (!(value.is_const() && value.get_name() == "nil")) {
     symbol_table_.field_touched.insert(Symbol_table::field_touch_key(root_lnast_->get_top_module_name(), leaf));
@@ -17317,6 +17334,63 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       continue;
     }
     const std::string source{param_val[i].get_name()};
+    // Check the declared types before specialization turns the array
+    // into individual pins. All lanes share the same record layout.
+    const auto actual_split = detuple_splits_.find(source);
+    if (fields.front().name.starts_with("0.") && actual_split != detuple_splits_.end() && !lm->get_lnast()->is_verilog_origin()) {
+      const auto& layout = actual_split->second;
+      const auto array = unsized_array_port(*callee, io.inputs[i], false);
+      const auto fail = [&](std::string_view code, const std::string& message) {
+        livehd::diag::sink().emit(livehd::diag::Diagnostic{
+            .severity = livehd::diag::Severity::error,
+            .code = std::string(code),
+            .category = "type",
+            .pass = "upass.runner",
+            .message = message,
+            .span = call_span,
+            .hint = "match the lane count and field types, and explicitly select bits when narrowing",
+            .notes = {{"array declared here", layout.declaration}, {"input port declared here", callee->span_of_nearest(array)}}
+        });
+        throw std::runtime_error(message);
+      };
+      const auto& port = io.inputs[i].name;
+      const auto leaves = std::ranges::count_if(fields, [](const auto& f) { return f.name.starts_with("0."); });
+      const auto want = fields.size() / static_cast<size_t>(leaves);
+      if (layout.dimension.is_const()) {
+        const auto lanes = upass::array_dim_lanes(layout.dimension.get_name());
+        if (lanes && !std::cmp_equal(*lanes, want)) {
+          fail("fcall-arg-shape", std::format("array `{}` has {} lanes, input `{}.{}` expects {}", source, *lanes, callee_name, port, want));
+        }
+      }
+      for (const auto& field : fields) {
+        if (!field.name.starts_with("0.")) {
+          break;
+        }
+        const auto leaf = field.name.substr(2);
+        const auto& local = layout.memory ? leaf : field.name;
+        const auto found = std::ranges::find_if(layout.fields, [&](const auto& f) { return f.name == local; });
+        const auto target = std::format("{}.{}[0].{}", callee_name, port, leaf);
+        if (found == layout.fields.end()) {
+          fail("fcall-tuple-field", std::format("array `{}` lacks `{}[0].{}` required by `{}`", source, source, leaf, target));
+        }
+        const auto& src = found->type;
+        const auto& dst = field.type;
+        if (!src.valid() || !dst.valid()) {
+          continue;
+        }
+        if (src.kind != dst.kind) {
+          fail("fcall-arg-kind", std::format("field `{}[0].{}` and input `{}` differ in kind (Bool vs integer)", source, leaf, target));
+        }
+        if (src.kind != upass::Kind::integer || !src.min.is_integer() || !src.max.is_integer() || !dst.min.is_integer() || !dst.max.is_integer()) {
+          continue;
+        }
+        if (src.max.gt_op(dst.max)->is_known_true() || src.min.lt_op(dst.min)->is_known_true()) {
+          fail("fcall-arg-overflow", std::format("array field `{}[0].{}` ({} bits, {}..{}) may not fit input `{}` ({} bits, {}..{})", source, leaf,
+                                                 element_bits(src.min, src.max), src.min.to_decimal_string(), src.max.to_decimal_string(), target,
+                                                 element_bits(dst.min, dst.max), dst.min.to_decimal_string(), dst.max.to_decimal_string()));
+        }
+      }
+    }
     auto values = record_memory_values(source);
     if (values.empty()) {
       detuple_flatten_tuple_value(source, "", values);
@@ -18561,7 +18635,16 @@ void uPass_runner::emit_inline_tuple_pick(const std::string& dst, const std::str
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
   s->add_child(root, Lnast_node::create_ref(src));
-  s->add_child(root, Lnast_node::create_const(index_text));
+  // Emit the same segments as a source-level rows[0].data access.
+  // A flattened path such as 0.data is not a numeric literal.
+  std::string_view rest = index_text;
+  if (!rest.empty() && std::isdigit(static_cast<unsigned char>(rest.front()))) {
+    for (auto dot = rest.find('.'); dot != std::string_view::npos; dot = rest.find('.')) {
+      s->add_child(root, Lnast_node::create_const(rest.substr(0, dot)));
+      rest.remove_prefix(dot + 1);
+    }
+  }
+  s->add_child(root, Lnast_node::create_const(rest));
   flush_deferred_emits();
   // A position the compiler picked (a loop's `t[k]`, an `in` operand), never a
   // user index: an index-range array is not rebased.
@@ -20195,7 +20278,7 @@ bool uPass_runner::try_detuple_declare() {
             dim_node = Lnast_node::create_const(std::format("[{}]", n->to_just_i64()));
           }
         }
-        Detuple_split split{.fields = it->second, .mode = mode_text, .memory = is_array, .dimension = dim_node};
+        Detuple_split split{.fields = it->second, .mode = mode_text, .memory = is_array, .dimension = dim_node, .declaration = lm->current_span()};
         // Wires and mutable locals are combinational. Keep a fixed lane as
         // an ordinary subrecord so writes to it take effect in program
         // order. Only registers need addressed, stateful field memories.

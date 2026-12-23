@@ -4142,10 +4142,28 @@ private:
         mw = 1;
       } else {
         if (!undriven_is_x) {
+          // Undo detupling for the diagnostic, e.g. req.0.tag -> req[0].tag.
+          std::string path;
+          for (size_t i = 0; i < name.size();) {
+            const auto end = name.find('.', i);
+            const auto part = std::string_view(name).substr(i, end - i);
+            if (i && !part.empty() && part.find_first_not_of("0123456789") == std::string_view::npos) {
+              path += std::format("[{}]", part);
+            } else {
+              if (i) {
+                path += '.';
+              }
+              path += part;
+            }
+            if (end == std::string_view::npos) {
+              break;
+            }
+            i = end + 1;
+          }
           error_here(
               "upass.tolg: wire '{}' is never driven in '{}' — a `wire` "
               "must have exactly one driver",
-              name, lnast_->get_top_module_name());
+              path, lnast_->get_top_module_name());
         }
         din = nil_pin();  // Verilog net defaults to X; a loop-built undriven
                           // wire falls here too

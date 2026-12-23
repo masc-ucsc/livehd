@@ -1566,6 +1566,9 @@ _STATEMATCH_BY_DESIGN = [
     "fstage_mod",
     "mem_fwd_selfwrite",
     "mem_pending_sync_init",
+    # Two field memories vs the golden's two scalar flops plus XORs.
+    # The independent prp-equiv-record_array_register still checks all outputs.
+    "record_array_register",
     "state_window_delay",
     "state_window_valid_next",
     "state_window_valid_next_mut",

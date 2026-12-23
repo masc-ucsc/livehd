@@ -130,8 +130,8 @@ protected:
   // Stage an error diagnostic (pass = "inou.prp") into the sink and abort the
   // parse. Every report_error/report_prpparse_error overload funnels through
   // here so the stage+throw shape lives in exactly one place.
-  [[noreturn]] void stage_error(livehd::diag::Span span, std::string_view code, std::string_view category, std::string message,
-                                std::string_view hint) const;
+  [[noreturn]] void stage_error(livehd::diag::Span span, std::string_view code, std::string_view category, std::string message, std::string_view hint,
+                                std::vector<livehd::diag::Note> notes = {}) const;
 
   // True when `n` (the CST subtree of a statement-position expression) can have
   // an observable side effect — a function call, an assignment, an attribute
