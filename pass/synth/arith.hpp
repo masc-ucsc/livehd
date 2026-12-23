@@ -576,13 +576,12 @@ inline std::vector<Bit> build_shr(Ops& ops, const std::vector<Bit>& a, const std
 // barrel over the truncated amount net would.
 template <class Bit, class Ops>
 inline std::vector<Bit> build_table_shr_prefix(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& index, Bit fill,
-                                               const std::vector<uint64_t>& amounts, int out_w) {
+                                               const std::vector<uint64_t>& amounts, int out_w, bool decode = false) {
   const int w = static_cast<int>(a.size());
   out_w = std::clamp(out_w, 0, w);
   const size_t choices = size_t{1} << index.size();
   std::vector<Bit> result(static_cast<size_t>(out_w));
-  static const char* dec = getenv("LHD_DEC");
-  if (dec && out_w >= atoi(dec) && index.size() >= 2) {
+  if (decode && index.size() >= 2) {
     // One decoder for the word: hit[v] is the product of the index literals of the value v.
     std::vector<Bit> hit{};
     for (size_t k = 0; k < index.size(); ++k) {

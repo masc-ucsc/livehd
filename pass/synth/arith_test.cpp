@@ -496,9 +496,11 @@ TEST(abc_arith, table_shift_right_prefix) {
   std::vector<uint64_t> amounts = {8, 16, 24, 0};
   for (int out_w = 1; out_w <= 8; ++out_w) {
     for (uint64_t index = 0; index < 4; ++index) {
-      auto r = build_table_shr_prefix(ops, to_bits(value, w), to_bits(index, 2), ops.zero(), amounts, out_w);
       const uint64_t mask = (uint64_t{1} << out_w) - 1;
-      EXPECT_EQ(from_bits(r), (value >> amounts[index]) & mask) << "index=" << index << " out_w=" << out_w;
+      for (bool decode : {false, true}) {
+        auto r = build_table_shr_prefix(ops, to_bits(value, w), to_bits(index, 2), ops.zero(), amounts, out_w, decode);
+        EXPECT_EQ(from_bits(r), (value >> amounts[index]) & mask) << "index=" << index << " out_w=" << out_w << " decode=" << decode;
+      }
     }
   }
   // An amount at or past the width fills.

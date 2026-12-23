@@ -11,6 +11,7 @@
 #include <optional>
 #include <print>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "absl/container/btree_map.h"
@@ -19,6 +20,7 @@
 #include "affine_amount.hpp"
 #include "arith.hpp"
 #include "cell.hpp"
+#include "decoder_debug.hpp"
 #include "dlop.hpp"
 #include "node_util.hpp"
 #include "pass_partition.hpp"
@@ -947,7 +949,8 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         for (int i = 0; i < index_w; ++i) {
           iv[i] = abc_bit(index, i);
         }
-        res = arith::build_table_shr_prefix(ops, av, iv, fill, amounts, demand_w);
+        const auto width = decoder_threshold<"LHD_DEC">();
+        res = arith::build_table_shr_prefix(ops, av, iv, fill, amounts, demand_w, width && std::cmp_greater_equal(demand_w, *width));
         if (opts_.verbose) {
           std::print("[pass.abc] region '{}': affine right shift selected ({} output bits, {}-bit index)\n", rb.module_name, demand_w, index_w);
         }

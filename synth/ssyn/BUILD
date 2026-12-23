@@ -54,6 +54,8 @@ cc_test(
     data = ["//tech/lhdfake2n:base"],
     deps = [
         ":ssyn",
+        "//graph",
+        "//pass/synth",
         "//pass/tmap:mapper",
         "@googletest//:gtest_main",
     ],

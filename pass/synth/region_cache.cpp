@@ -21,6 +21,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "cell.hpp"  // Ntype_op
 #include "debug_env.hpp"
+#include "decoder_debug.hpp"
 #include "diag.hpp"
 #include "file_utils.hpp"
 #include "graph_library_singleton.hpp"
@@ -1008,6 +1009,9 @@ uint64_t Region_cache::make_salt(uint64_t engine_salt, std::string_view library_
   // (g<index>_<cell>, region_writer.cpp), no longer by ABC object ids.
   uint64_t h = fnv1a64("abc-incr-v11");
   h = combine64(h, engine_salt);
+  if (const auto recipe = decoder_recipe(); !recipe.empty()) {
+    h = combine64(h, fnv1a64(recipe));
+  }
   std::ifstream f{std::string{library_path}, std::ios::binary};
   if (f) {
     // Block reads, never istreambuf_iterator: the iterator form goes through the streambuf one character at a time, which on

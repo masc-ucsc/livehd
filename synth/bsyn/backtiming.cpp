@@ -598,7 +598,13 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
     connect(copy, moved);
     changed[copy].assign(moved.begin(), moved.end());
     if (in.wire.active()) {
-      const auto wires = fast::star_wire(nl, in.wire, timing.bound().cell_context);
+      std::vector<uint32_t> contexts;
+      if (in.wire.block) {
+        contexts = timing.bound().cell_context;
+        contexts.resize(nl.cells());
+        contexts[clone] = contexts[cell];
+      }
+      const auto wires = fast::star_wire(nl, in.wire, contexts);
       const double factor = spread(area);
       for (const auto& [driver, pins] : changed) {
         auto n = nl.net_of(driver);

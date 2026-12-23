@@ -321,11 +321,17 @@ Rect edge_region(const Rect_edge& e, double backward, double forward, double sid
   const auto hi = e.coordinate + (e.positive ? forward : backward);
   return e.vertical ? Rect{lo, e.lo - side, hi, e.hi + side} : Rect{e.lo - side, lo, e.hi + side, hi};
 }
-bool corner_inside(const Rect& bounds, const Rect& shape) {
+bool corner_inside(const Rect& bounds, const Rect& shape, std::span<const Rect_edge> contour) {
   for (auto x : {shape.xl, shape.xh}) {
     for (auto y : {shape.yl, shape.yh}) {
       if (x > bounds.xl && x < bounds.xh && y > bounds.yl && y < bounds.yh) {
-        return true;
+        // A joint in the middle of a straight union edge is not a metal corner.
+        if (std::ranges::any_of(contour, [&](const Rect_edge& edge) {
+              const double along = edge.vertical ? y : x;
+              return edge.coordinate == (edge.vertical ? x : y) && (edge.lo == along || edge.hi == along);
+            })) {
+          return true;
+        }
       }
     }
   }
@@ -1004,21 +1010,24 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
           const double lo = edge.vertical ? target.yl : target.xl, hi = edge.vertical ? target.yh : target.xh;
           const double facing = edge.vertical ? (edge.positive ? target.xl : target.xh) : (edge.positive ? target.yl : target.yh);
           const auto distance = (facing - edge.coordinate) * (edge.positive ? 1 : -1);
-          // The facing side must itself be an exposed end, not an interior side of a larger shape.
-          const bool aligned = distance >= 0 && lo == edge.lo && hi == edge.hi && std::ranges::any_of(target_edges, [&](const Rect_edge& other) {
-                                 return other.vertical == edge.vertical && other.positive != edge.positive && other.coordinate == facing && other.lo == lo
-                                        && other.hi == hi && end_width(target_shape, other) == length;
+          // Compare the exposed ends of both unions. A rectangle can cover only a slice of the facing end.
+          const bool aligned = distance >= 0 && std::ranges::any_of(target_edges, [&](const Rect_edge& other) {
+                                 return other.vertical == edge.vertical && other.positive != edge.positive && other.coordinate == facing && other.lo == edge.lo
+                                        && other.hi == edge.hi && end_width(target_shape, other) == length;
                                });
           if (aligned) {
             const auto exact = rule_dbu(*rule.exact_aligned, dbu_);
-            if (distance >= exact || (existing_source && existing_target && existing_target(edge_region(edge, 0, exact, 0).intersection(target)))) {
+            if (distance < exact && !(existing_source && existing_target && existing_target(edge_region(edge, 0, exact, 0).intersection(target)))) {
+              return reject("LEF58 EOL keepout");
+            }
+            // A wider rectangle can contribute other corners that still need the ordinary keepout.
+            if (lo >= edge.lo && hi <= edge.hi) {
               continue;
             }
-            return reject("LEF58 EOL keepout");
           }
         }
         const auto region = edge_region(edge, rule_dbu(rule.backward, dbu_), rule_dbu(rule.forward, dbu_), rule_dbu(rule.side, dbu_));
-        if (rule.corner_only ? corner_inside(region, target) : region.overlaps(target)) {
+        if (rule.corner_only ? corner_inside(region, target, target_edges) : region.overlaps(target)) {
           if (rule.except_from_front) {
             // The neighbor comes from an edge of the window when it runs along the wire and
             // crosses that edge. One that is wider than long comes from the side.

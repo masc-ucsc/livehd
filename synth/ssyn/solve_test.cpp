@@ -1,7 +1,13 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include <fstream>
+#include <iterator>
+
 #include "aig.hpp"
+#include "cell.hpp"
+#include "cell_netlist.hpp"
 #include "encode.hpp"
 #include "gtest/gtest.h"
+#include "node_util.hpp"
 #include "timer.hpp"
 
 namespace livehd::ssyn {
@@ -44,6 +50,58 @@ protected:
     }
   }
 };
+TEST_F(Solve, KeptReplacementsPreserveBlockWireLoads) {
+  hhds::GraphLibrary graphs;
+  auto io = graphs.create_io("top");
+  io->add_input("a", 1);
+  io->add_output("y", 2);
+  auto top = io->create_graph();
+  const auto type = lib.index.at("B17");
+  const auto decl = synth::declare_cell(graphs, cells->cells().type(lib.types[type].gate));
+  auto pin = top->get_input_pin("a");
+  for (int i = 0; i < 2; ++i) {
+    auto node = graph_util::create_typed_node(*top, Ntype_op::Sub);
+    node.set_subnode(decl.io);
+    pin.connect_sink(node.create_sink_pin("A"));
+    pin = node.create_driver_pin("Y");
+    graph_util::set_ubits(pin, 1);
+  }
+  pin.connect_sink(top->get_output_pin("y"));
+  fast::Report_inputs inputs;
+  std::ifstream file("tech/lhdfake2n/base/cells.lib");
+  inputs.liberty_text.assign(std::istreambuf_iterator<char>(file), {});
+  inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+  inputs.wire.cap_ff_um = 1;
+  inputs.wire.reference_liberty_area = inputs.wire.reference_area_um2 = 1;
+  inputs.wire.fanout_um[1] = .001;
+  inputs.wire.block = true;
+  const Options options;
+  Timer timer(*top, inputs, *cells, options);
+  const auto& nl = *timer.timing.bound().netlist;
+  const auto& wire = timer.timing.engine().wire();
+  const auto baseline = wire.net_cap_ff.at(0);
+  ASSERT_GT(baseline, .001f);
+  w.inputs.resize(1);
+  w.outputs.resize(1);
+  w.original.outputs = {add("B17", {0})};
+  const Change change{&w, &w.original};
+  // Replacing each buffer with itself must leave every net at its original length.
+  const auto count = nl.cells();
+  for (unsigned c = 0; c < count; ++c) {
+    if (nl.type_of(c) == nl.types().find("B17")) {
+      w.occurrences = {{c}};
+      ASSERT_TRUE(trial(timer, lib, std::array{change}, true));
+      for (auto port : {"A", "Y"}) {
+        const auto net = nl.net_of(nl.pin(nl.cells() - 1, port));
+        EXPECT_FLOAT_EQ(wire.net_cap_ff.at(net * nl.types().corners()), baseline);
+      }
+    }
+  }
+  EXPECT_EQ(nl.cells(), count + 2);
+  timer.undo();
+  EXPECT_EQ(nl.cells(), count);
+}
+
 TEST_F(Solve, AigCutsPreserveOutputsAndState) {
   tmap::Subject g;
   g.xor_nodes = false;
