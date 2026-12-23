@@ -22694,7 +22694,10 @@ void uPass_runner::process_lnast() {
           process_drop_candidate_push(&upass::uPass::process_store, /*fold_all=*/false);
           split_runtime_tuple_store(prior);
           if (fill) {
+            // All synthesized lane stores belong to the original scalar initializer.
+            dispatch_to_passes(&upass::uPass::notify_init_construction_begin);
             emit_array_prefill(*fill);
+            dispatch_to_passes(&upass::uPass::notify_init_construction_end);
           }
         }
         // A file-level `type T=(a:A,b:B)` has now populated T's real

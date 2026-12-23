@@ -4005,7 +4005,9 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
     // contents on the Memory `initial` pin); pre-fill stores would lower as
     // unconditional every-cycle write ports, and reg element reads are
     // runtime q reads that never fold regardless.
-    if (has_decl && reg_decl_head.is_invalid() && !ts_node_is_null(tc) && rvalue.is_const()) {
+    // Const arrays are filled by the runner as one binding, once all
+    // dimensions (including generic extents) have been resolved.
+    if (has_decl && kind_sv != "const" && reg_decl_head.is_invalid() && !ts_node_is_null(tc) && rvalue.is_const()) {
       std::vector<int64_t> dims = extract_array_dims(tc);
       if (!dims.empty()) {
         std::string_view rv_text = rvalue.get_name();

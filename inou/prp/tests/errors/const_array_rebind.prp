@@ -1,0 +1,10 @@
+/*
+:name: const_array_rebind
+:type: error
+:error: rebind
+*/
+pub comb const_array_rebind(x:U8) -> (out:U8) {
+  const arr:[4]U8 = 5
+  arr[0] = x
+  out = arr[0]
+}

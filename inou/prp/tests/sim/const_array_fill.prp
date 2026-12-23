@@ -1,0 +1,18 @@
+/*
+:name: const_array_fill
+:type: simulation
+*/
+pub mod const_array_fill<n=4>(clock:Clock, addr:U2) -> (a:U8@[], b:U8@[]) {
+  const literal:[4]U8 = 17
+  const generic:[n]U8 = 43
+  a = literal[addr]
+  b = generic[addr]
+}
+test const_array_fill.allLanes {
+  mut d = const_array_fill
+  tick 4 {
+    d.addr = clock
+    step
+    assert(d.a == 17 and d.b == 43)
+  }
+}
