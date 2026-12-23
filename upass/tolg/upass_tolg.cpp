@@ -65,6 +65,16 @@ using livehd::graph_util::set_ubits;
 using livehd::graph_util::set_unsign;
 using livehd::graph_util::setup_sink_by_name;
 
+std::string_view strip_inl_tag(std::string_view name) {
+  if (name.starts_with("inl")) {
+    const auto pos = name.find_first_not_of("0123456789", 3);
+    if (pos != std::string_view::npos && pos > 3 && name[pos] == '_') {
+      return name.substr(pos + 1);
+    }
+  }
+  return name;
+}
+
 using Pin = hhds::Pin_class;
 
 namespace {
@@ -5272,18 +5282,6 @@ private:
       if (!info.hier_prefix.empty() || !info.name_override.empty()) {
         // Recover the clean source-local name from the connectivity name by
         // stripping the inliner's frame tag (`inl<salt>_`) and any SSA suffix.
-        auto strip_inl_tag = [](std::string_view s) -> std::string_view {
-          if (s.size() > 4 && s.compare(0, 3, "inl") == 0) {
-            std::size_t i = 3;
-            while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
-              ++i;
-            }
-            if (i > 3 && i < s.size() && s[i] == '_') {
-              return s.substr(i + 1);
-            }
-          }
-          return s;
-        };
         std::string local;
         if (!info.name_override.empty()) {
           local = info.name_override;
@@ -13060,6 +13058,8 @@ private:
               "`Signed(x)`/`Unsigned(x)` to reinterpret a value's sign, "
               "or a sized cast `U<N>(x)`/`S<N>(x)`",
               callee_name);
+        } else if (const auto policy = strip_inl_tag(cn); policy == "wrap" || policy == "sat") {
+          error_here("cannot apply `{}` without a known destination width. Declare the destination or its record field with an explicit integer type", policy);
         } else if (upass::classify_typecast(cn)) {
           // The runner lowers a built-in cast wherever its operand has ONE
           // declared scalar type; a cast still here had none to convert.

@@ -1,0 +1,22 @@
+/*
+:name: import_record_reset
+:type: simulation
+*/
+const r = import("lib_record_value")
+comb combine(p:r.Pair) -> (y:U8) {
+  y = p.x ^ p.y
+}
+pub mod import_record_reset(clock:Clock, reset:Reset, x:U8) -> (out:U8@[]) {
+  reg saved:r.Pair:[reset_pin=reset] = r.initialPair
+  out     = combine(p=saved)
+  saved.x = x
+}
+test import_record_reset.resetValue {
+  mut d = import_record_reset
+  tick 4 {
+    d.reset = clock%2 == 0
+    d.x     = 39
+    step
+    assert(d.out == if clock%2 == 0 { 24 } else { 52 })
+  }
+}

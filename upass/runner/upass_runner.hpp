@@ -1173,6 +1173,7 @@ protected:
   // The kind of a call actual: a literal's, the value's own, or the declared
   // kind of an IO port / Sub instance output. `unknown` when nothing says.
   upass::Kind value_kind_of(const Lnast_node& v) const;
+  bool has_local_value(std::string_view name, std::string_view raw) const;
   // User ruling 2026-09-27 (2): booleans never mix with integers at a call
   // boundary. A bit, a bit-select or a literal bound to a `bool` input needs
   // `boolean(x)`; a bool bound to an integer input needs `u1(x)`. Fatal

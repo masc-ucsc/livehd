@@ -731,6 +731,14 @@ void uPass_runner::emit_subtree_verbatim() {
   }
 }
 
+// A call result can shadow a function in the registry even when its
+// inferred record type has no explicit declaration in this scope.
+bool uPass_runner::has_local_value(std::string_view name, std::string_view raw) const {
+  return declared_typed_.contains(name) || lm->unit_lnast()->io_meta().find(raw) || detuple_tuple_values_.contains(name)
+         || symbol_table_.tuple_slot_ref.contains(name) || symbol_table_.sub_output_names.contains(name) || detuple_splits_.contains(name)
+         || symbol_table_.has_bundle(name);
+}
+
 std::optional<Dlop> uPass_runner::fold_frame_ref(std::string_view name) const {
   // A local constant (or bound generic) shadows a caller with the same
   // spelling. Already-qualified refs and captures use the ordinary lookup.
@@ -18570,7 +18578,7 @@ bool uPass_runner::try_init_construction() {
   // reference does not match the declared type. The old "the named `ref self`
   // mod IS the constructor" sugar is gone — construct with a `T(...)` call or
   // an `init` method inside the type instead.
-  if (v_is_ref && !v_raw.empty() && !declared_typed_.contains(v_text) && !lm->unit_lnast()->io_meta().find(v_raw) && lookup_callee(v_raw)) {
+  if (v_is_ref && !v_raw.empty() && !has_local_value(v_text, v_raw) && lookup_callee(v_raw)) {
     if (tn.empty()) {
       return false;  // untyped binding — a plain function-value alias, allowed
     }
@@ -20324,18 +20332,32 @@ bool uPass_runner::try_detuple_declare() {
         // Resolve the initializer BEFORE committing the split. A ref init is a
         // whole-ELEMENT tuple value: fanning the un-projected aggregate into
         // every leaf silently gave each field-memory the whole tuple temp as
-        // its reset. Project per field; a ref that is not a recorded tuple
-        // literal cannot be projected here, so decline the split and let the
-        // ordinary aggregate machinery own (and loudly reject) it.
+        // its reset. Imported constants reach us as a folded bundle instead
+        // of a local tuple literal. Apply the same shape and range checks.
         std::vector<std::optional<Lnast_node>> field_inits(layout.size());
         std::optional<Lnast_node> broadcast_init;
         if (!init.is_invalid()) {
           if (Lnast_ntype::is_ref(ln->get_type(init))) {
-            const auto vit = detuple_tuple_values_.find(std::string(detuple_text(init)));
+            const std::string source(detuple_text(init));
+            const auto vit = detuple_tuple_values_.find(source);
+            Detuple_tuple_value folded;
             if (vit == detuple_tuple_values_.end()) {
-              return false;
+              const auto bundle = symbol_table_.get_bundle(source);
+              const auto shape = try_tuple_shape(source);
+              if (!bundle || !shape || shape->empty()) {
+                return false;
+              }
+              folded.named = true;
+              for (const auto& [slot_name, positional] : *shape) {
+                const auto& value = bundle->get_trivial(bundle_path::of_string(slot_name));
+                if (positional || value.is_invalid()) {
+                  return false;
+                }
+                folded.fields.emplace_back(slot_name, Lnast_node::create_const(std::string(value.to_pyrope())));
+              }
             }
-            if (!detuple_project_init(var, vit->second, layout, field_inits, ln->get_name(elem))) {
+            const auto& record = folded.named ? folded : vit->second;
+            if (!detuple_project_init(var, record, layout, field_inits, ln->get_name(elem))) {
               return true;  // reported
             }
           } else if (Lnast_ntype::is_const(ln->get_type(init))) {
@@ -21715,8 +21737,8 @@ bool uPass_runner::try_detuple_store_impl() {
   // val:Signed = 0)`, `mut t:Tone = 5`) names no field: the single-field
   // exception of the call naming rules (06-functions.md "Argument naming")
   // binds it to that field. A function reference stays an error (below).
-  const bool rhs_is_function = rest.size() == 1 && rest[0].is_ref() && !declared_typed_.contains(std::string(rest[0].get_name()))
-                               && !lm->unit_lnast()->io_meta().find(rest[0].get_name()) && lookup_callee(rest[0].get_name());
+  const bool rhs_is_function
+      = rest.size() == 1 && rest[0].is_ref() && !has_local_value(rest[0].get_name(), rest[0].get_name()) && lookup_callee(rest[0].get_name());
   if (rest.size() == 1 && split.fields.size() == 1 && split.fields.front().name.find('.') == std::string::npos
       && (rest[0].is_const() || (rest[0].is_ref() && !rhs_is_function))) {
     const auto& only = split.fields.front();

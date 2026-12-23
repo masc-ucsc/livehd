@@ -1,0 +1,20 @@
+/*
+:name: inferred_record_shadow
+:type: simulation
+*/
+type Pair = (x:U3, y:U3)
+comb update(a:U3) -> (r:Pair) {
+  r = (x=a, y=1)
+}
+pub mod inferred_record_shadow(a:U3) -> (o:U3@[]) {
+  reg held:Pair = nil
+  const update = update(a)
+  o    = held.x
+  held = update
+}
+test inferred_record_shadow.keep {
+  mut d = inferred_record_shadow
+  d.a = 6
+  step
+  assert(d.o == 6)
+}

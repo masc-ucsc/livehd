@@ -1,0 +1,17 @@
+/*
+:name: wrap_inferred_field
+:type: error
+:tolg: 1
+:error: cannot apply .wrap. without a known destination width
+*/
+type Pair = (n:U8, other:U8)
+comb count(p:Pair) -> (r:Pair) {
+  mut next = p
+  wrap next.n += 1
+  r = next
+}
+pub mod wrap_inferred_field(x:U8) -> (y:U8@[0]) {
+  const p:Pair = (n=x, other=0)
+  const q = count(p)
+  y = q.n
+}
