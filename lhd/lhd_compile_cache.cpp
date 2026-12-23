@@ -2044,6 +2044,17 @@ bool compact_lnast_header_valid(const fs::path& dir, uint64_t expected_hash) {
   return is && stored_hash == expected_hash;
 }
 
+// Compact source maps load lazily by path. If the import closure changes
+// snapshot ordinals, the old path will point at a different unit after
+// publication. Pin maps for the live trees that move, including streamed
+// lambdas. Unopened trees are decoded later from the new directory.
+void materialize_source_maps(const Lnast& ln) {
+  (void)ln.source_locator().size();
+  for (const auto& child : ln.streamed_lambdas()) {
+    materialize_source_maps(*child);
+  }
+}
+
 void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, bool metadata_only = false) {
   if (!ln) {
     throw Lhd_error{"config", "cannot store a null compile-cache LNAST", ""};
@@ -2803,6 +2814,9 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
 
         const auto unit_dir = lnast_unit_dir(unit.snapshot_file);
         if (unit.exact_prior_match && old != prior.units.end()) {
+          if (unit.lnast && old->second.snapshot_file != unit.snapshot_file) {
+            materialize_source_maps(*unit.lnast);
+          }
           hardlink_tree(fs::path(scope) / "ln" / lnast_unit_dir(old->second.snapshot_file), ln_new / unit_dir);
         } else {
           save_compact_lnast(unit.lnast, ln_new / unit_dir);

@@ -449,6 +449,21 @@ EOF
 "$LHD" sim "$W/src/shared_tb.prp" --setup-only --workdir "$W/w" -q \
   --result-json "$W/shared_sim.json" || fail "shared-workdir sim failed"
 
+# Adding an earlier-sorting dependency moves the unchanged testbench's
+# compact snapshot. Both the partial and the next full restore need its
+# original source path to select the test.
+cat > "$W/src/added.prp" <<'EOF'
+pub comb added(a:U8) -> (r:U8) { r = a }
+EOF
+cat > "$W/src/shared_leaf.prp" <<'EOF'
+const helper = import("added.added")
+pub comb shared_leaf(a:U8) -> (r:U8) { r = helper(a) }
+EOF
+for pass in partial full; do
+  "$LHD" sim "$W/src/shared_tb.prp" --setup-only --workdir "$W/w" -q \
+    --result-json "$W/moved_$pass.json" || fail "lost test after snapshot renumbering ($pass)"
+done
+
 compile "$W/post_shared.json"
 [ "$(field "$W/post_shared.json" incremental.compile.misses)" = 0 ] \
   || fail "sibling workdir tenants evicted the compile scope"
