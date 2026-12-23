@@ -65,6 +65,9 @@ void uPass_coalescer::begin_iteration() {
   // "SSA-shaped" that mis-charged SSA-shaped Pyrope and needed the `::[hdl]`
   // origin bit. An explicit `coalescer:0/1` (enabled_forced) still wins.
   if (enabled_forced) {
+    if (enabled) {
+      prescan_repeat_writes();
+    }
     return;
   }
 
@@ -169,10 +172,14 @@ void uPass_coalescer::handle_op() {
     return;
   }
 
+  bool reads_mutable = false;
   while (move_to_sibling()) {
     if (is_type(Lnast_ntype::Lnast_ntype_ref)) {
       auto ref_text = current_text();
       std::string_view key = strip_io_prefix(ref_text);
+      if (key != strip_io_prefix(lhs_text) && repeat_names_.contains(key)) {
+        reads_mutable = true;
+      }
       // Fast path: most refs have no pending entry — probe by string_view
       // (absl's transparent hashing skips the std::string allocation).
       // Avoids one allocation per ref read on the bulk-arithmetic loop.
@@ -237,6 +244,13 @@ void uPass_coalescer::handle_op() {
     return;
   }
 
+  // A parked op keeps operand names, not values. For "a = b; b = x"
+  // replaying the first store at scope exit could read the new b, or
+  // fold it to x. Consume a changeable operand at the source location.
+  if (reads_mutable) {
+    stat_dse_dropped += pending.erase(lhs_text);
+    return;
+  }
   park_current(lhs_text);
 }
 

@@ -1,0 +1,46 @@
+/*
+:name: record_memory_snapshot
+:type: simulation
+*/
+type Packet = (data:U8, tag:U3)
+
+pub mod record_memory_snapshot(
+  clock:Clock,
+  addr:U2,
+  data:U8,
+  tag:U3,
+  read:U2,
+  write:U1,
+) -> (forwarded:U8@[], id:U3@[], value:U8@[]) {
+  reg bank:[3]Packet = nil
+  mut next = bank
+  const packet:Packet = (data=data, tag=tag)
+  if write != 0 {
+    next[addr%3] = packet
+  }
+  const row = bank[read%3]
+  value     = row.data
+  id        = row.tag
+  forwarded = next[1].data
+  bank      = next
+}
+
+test record_memory_snapshot.preserve {
+  mut d = record_memory_snapshot
+  d.write = 1
+  d.addr  = 1
+  d.read  = 1
+  d.data  = 19
+  d.tag   = 3
+  step
+  assert(d.value == 19 and d.id == 3 and d.forwarded == 19)
+  d.addr = 2
+  d.data = 42
+  d.tag  = 6
+  step
+  assert(d.value == 19 and d.id == 3 and d.forwarded == 19)
+  d.write = 0
+  d.read  = 2
+  step
+  assert(d.value == 42 and d.id == 6 and d.forwarded == 19)
+}

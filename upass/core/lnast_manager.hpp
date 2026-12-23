@@ -87,7 +87,9 @@ public:
       // but sets a fresh per-iteration salt so the body can be re-walked once
       // per iteration. Rename tmps under that salt so iterations don't collide
       // on `___N`; user vars stay raw (they resolve to the enclosing scope).
-      if (active_salt_ != 0 && Lnast::is_tmp(raw) && !is_tuple_field_key(current_nid)) {
+      // A synthetic block also has a scope salt, but its operands already
+      // name the caller's temporaries. Only an iteration renames them.
+      if (!frames_.empty() && frames_.back().iteration && Lnast::is_tmp(raw) && !is_tuple_field_key(current_nid)) {
         return rename_tmp(raw);
       }
       return raw;

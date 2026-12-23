@@ -1,0 +1,39 @@
+/*
+:name: record_payload
+:type: simulation
+*/
+type Payload = (tag:U3, bits:U12)
+type Item<T> = (data:T, present:U1)
+
+mod hold<T>(clock:Clock, item:Item<T>) -> (out:T@[]) {
+  reg entries:[2]Item<T> = nil
+  out = entries[0].data
+  if item.present != 0 {
+    entries[0] = item
+  }
+}
+pub mod record_payload(clock:Clock, a:Payload, select:U1, valid:U1) -> (bits:U12@[], tag:U3@[]) {
+  const b:Payload            = (bits=0xa55, tag=3)
+  const payload              = if select != 0 { a } else { b }
+  const packet:Item<Payload> = (data=payload, present=valid)
+  const u                    = hold<T=Payload>(clock, item=packet)
+  tag  = u.out.tag
+  bits = u.out.bits
+}
+
+test record_payload.projection {
+  mut d = record_payload
+  d.a.tag  = 6
+  d.a.bits = 0xbad
+  d.select = 0
+  d.valid  = 1
+  step
+  assert(d.tag == 3 and d.bits == 0xa55)
+  d.select = 1
+  step
+  assert(d.tag == 6 and d.bits == 0xbad)
+  d.valid  = 0
+  d.select = 0
+  step
+  assert(d.bits == 0xbad)
+}

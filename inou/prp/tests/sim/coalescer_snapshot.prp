@@ -1,0 +1,24 @@
+pub mod coalescer_snapshot(v:U3) -> (one:U1@[0], y:U1@[0]) {
+  mut found = false
+  mut many  = false
+  for i in 0..<3 {
+    if v#[i] != 0 {
+      many  = found
+      found = true
+    }
+  }
+  one = U1(found)
+  y   = U1(!found or many)
+}
+test coalescer_snapshot.bits {
+  mut d = coalescer_snapshot
+  tick 8 {
+    d.v = clock
+    step
+    if clock == 1 or clock == 2 or clock == 4 {
+      assert(d.y == 0)
+    } else {
+      assert(d.y == 1)
+    }
+  }
+}

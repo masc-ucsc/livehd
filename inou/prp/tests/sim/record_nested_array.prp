@@ -1,0 +1,29 @@
+/*
+:name: record_nested_array
+:type: simulation
+*/
+// The local name "hit" is also a field of a nested, hoisted array type.
+type Hit<W>   = (valid:U1, data:Unsigned(bits=W))
+type Query<W> = (id:U3, hit:Hit<W>)
+mod pick<W>(q:[2]Query<W>) -> (v:Unsigned(bits=W)@[0]) {
+  v = if q[0].hit.valid != 0 { q[0].hit.data } else { q[1].hit.data }
+}
+pub mod record_nested_array(x:U7, select:U1) -> (value:U7@[0]) {
+  const hit:Hit<7>   = (data=x, valid=select)
+  const other:Hit<7> = (data=42, valid=1)
+  mut q:[2]Query<7> = nil
+  q[0] = (id=1, hit=hit)
+  q[1] = (hit=other, id=2)
+  const p = pick<7>(q)
+  value = p.v
+}
+test record_nested_array.project {
+  mut d = record_nested_array
+  d.x      = 81
+  d.select = 1
+  step
+  assert(d.value == 81)
+  d.select = 0
+  step
+  assert(d.value == 42)
+}

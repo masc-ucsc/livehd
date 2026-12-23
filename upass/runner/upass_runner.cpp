@@ -5831,17 +5831,43 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       if (values.empty()) {
         return false;
       }
-      std::vector<std::size_t> slots;
+      // A generic field (packet.data:T) still occupies a single formal
+      // until specialization. Group the actual's leaves by that formal
+      // and project the subrecord only after all slots have matched.
+      std::map<size_t, std::vector<std::pair<std::string, Lnast_node>>> groups;
+      std::vector<std::pair<size_t, Lnast_node>> bound;
       for (const auto& [field, value] : values) {
-        const auto idx = param_index(std::string(prefix) + "." + field);
-        if (idx == nbind || param_set[idx]) {
+        auto idx = param_index(std::string(prefix) + "." + field);
+        if (idx != nbind) {
+          if (param_set[idx]) {
+            return false;
+          }
+          bound.emplace_back(idx, value);
+          continue;
+        }
+        auto dot = field.rfind('.');
+        while (dot != std::string::npos) {
+          idx = param_index(std::string(prefix) + "." + field.substr(0, dot));
+          if (idx != nbind) {
+            break;
+          }
+          dot = field.rfind('.', dot - 1);
+        }
+        if (idx == nbind || param_set[idx] || io.inputs[idx].type_name.empty()) {
           return false;
         }
-        slots.emplace_back(idx);
+        groups[idx].emplace_back(field.substr(dot + 1), value);
       }
-      for (size_t i = 0; i < values.size(); ++i) {
-        param_val[slots[i]] = values[i].second;
-        param_set[slots[i]] = true;
+      for (const auto& [idx, leaves] : groups) {
+        const auto tmp = commit ? std::format("%argrecord{}", ++inline_seq_) : root;
+        if (commit) {
+          emit_inline_tuple(tmp, leaves);
+        }
+        bound.emplace_back(idx, Lnast_node::create_ref(tmp));
+      }
+      for (const auto& [idx, value] : bound) {
+        param_val[idx] = value;
+        param_set[idx] = true;
       }
       if (out_tuple_expanded != nullptr) {
         *out_tuple_expanded = true;
@@ -11759,21 +11785,31 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
           if (elem.is_invalid() || !Lnast_ntype::is_tuple_add(clone->get_type(elem))) {
             continue;
           }
-          for (auto field : clone->children(elem)) {
-            for (auto type : clone->children(field)) {
-              if (!Lnast_ntype::is_prim_type_int(clone->get_type(type))) {
-                continue;
+          std::vector<std::pair<Lnast_nid, std::string>> fields{
+              {elem, full}
+          };
+          for (size_t i = 0; i < fields.size(); ++i) {
+            const auto [record, path] = fields[i];
+            for (auto field : clone->children(record)) {
+              const auto name = path + "." + std::string(clone->get_name(clone->get_first_child(field)));
+              for (auto type : clone->children(field)) {
+                if (Lnast_ntype::is_tuple_add(clone->get_type(type))) {
+                  fields.emplace_back(type, name);
+                }
+                if (!Lnast_ntype::is_prim_type_int(clone->get_type(type))) {
+                  continue;
+                }
+                const auto hi = clone->get_first_child(type);
+                const auto lo = hi.is_invalid() ? hi : clone->get_sibling_next(hi);
+                if (lo.is_invalid() || !(Lnast_ntype::is_ref(clone->get_type(hi)) || Lnast_ntype::is_ref(clone->get_type(lo)))) {
+                  continue;
+                }
+                Lnast_io_entry leaf;
+                leaf.name = name;
+                leaf.bound_max_text = clone->get_name(hi);
+                leaf.bound_min_text = clone->get_name(lo);
+                patch_ref_bounds(field, deferred_port_type(tmpl, leaf, type_subst, std::string(tmpl->get_top_module_name()), {}));
               }
-              const auto hi = clone->get_first_child(type);
-              const auto lo = hi.is_invalid() ? hi : clone->get_sibling_next(hi);
-              if (lo.is_invalid() || !(Lnast_ntype::is_ref(clone->get_type(hi)) || Lnast_ntype::is_ref(clone->get_type(lo)))) {
-                continue;
-              }
-              Lnast_io_entry leaf;
-              leaf.name = full + "." + std::string(clone->get_name(clone->get_first_child(field)));
-              leaf.bound_max_text = clone->get_name(hi);
-              leaf.bound_min_text = clone->get_name(lo);
-              patch_ref_bounds(field, deferred_port_type(tmpl, leaf, type_subst, std::string(tmpl->get_top_module_name()), {}));
             }
           }
           continue;
@@ -16869,32 +16905,46 @@ uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shar
       layout = it->second;
     }
   } else if (Lnast_ntype::is_tuple_add(callee->get_type(elem))) {
-    for (auto field : callee->children(elem)) {
-      const auto name = callee->get_first_child(field);
-      const auto value = name.is_invalid() ? name : callee->get_sibling_next(name);
-      const auto type = value.is_invalid() ? value : callee->get_sibling_next(value);
-      if (type.is_invalid()) {
-        return {};
-      }
-      uPass_detuple_registry::Scalar_type scalar;
-      if (Lnast_ntype::is_prim_type_bool(callee->get_type(type))) {
-        scalar.kind = upass::Kind::boolean;
-      } else if (Lnast_ntype::is_prim_type_int(callee->get_type(type))) {
-        scalar.kind = upass::Kind::integer;
-        const auto hi = callee->get_first_child(type);
-        const auto lo = hi.is_invalid() ? hi : callee->get_sibling_next(hi);
-        if (!lo.is_invalid()) {
-          if (auto v = fold_template_bound(callee, callee->get_name(hi), binds)) {
-            scalar.max = *v;
-          }
-          if (auto v = fold_template_bound(callee, callee->get_name(lo), binds)) {
-            scalar.min = *v;
-          }
+    // Nested records occupy one pin per leaf in every array lane.
+    const auto collect = [&](auto&& self, const Lnast_nid& record, const std::string& prefix) -> bool {
+      for (auto field : callee->children(record)) {
+        const auto name = callee->get_first_child(field);
+        const auto value = name.is_invalid() ? name : callee->get_sibling_next(name);
+        const auto type = value.is_invalid() ? value : callee->get_sibling_next(value);
+        if (type.is_invalid()) {
+          return false;
         }
-      } else {
-        return {};
+        const auto path = prefix + std::string(callee->get_name(name));
+        if (Lnast_ntype::is_tuple_add(callee->get_type(type))) {
+          if (!self(self, type, path + ".")) {
+            return false;
+          }
+          continue;
+        }
+        uPass_detuple_registry::Scalar_type scalar;
+        if (Lnast_ntype::is_prim_type_bool(callee->get_type(type))) {
+          scalar.kind = upass::Kind::boolean;
+        } else if (Lnast_ntype::is_prim_type_int(callee->get_type(type))) {
+          scalar.kind = upass::Kind::integer;
+          const auto hi = callee->get_first_child(type);
+          const auto lo = hi.is_invalid() ? hi : callee->get_sibling_next(hi);
+          if (!lo.is_invalid()) {
+            if (auto v = fold_template_bound(callee, callee->get_name(hi), binds)) {
+              scalar.max = *v;
+            }
+            if (auto v = fold_template_bound(callee, callee->get_name(lo), binds)) {
+              scalar.min = *v;
+            }
+          }
+        } else {
+          return false;
+        }
+        layout.push_back({path, scalar});
       }
-      layout.push_back({std::string(callee->get_name(name)), scalar});
+      return true;
+    };
+    if (!collect(collect, elem, "")) {
+      return {};
     }
   }
   if (layout.empty()) {
@@ -20243,15 +20293,23 @@ bool uPass_runner::try_detuple_declare() {
       elem = type;  // `reg instr:Decode` — the named type IS the type slot
     }
     if (!elem.is_invalid() && Lnast_ntype::is_ref(ln->get_type(elem))) {
-      if (const auto it = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(ln->get_name(elem))));
-          it != detuple_registry_->named_types.end()) {
+      // For a hoisted local record the declaration can precede the type's
+      // store after SSA scheduling. Its dotted type specs already describe
+      // the complete element, including nested aliases. Keep those specs
+      // local to this specialization instead of publishing an early layout.
+      const auto named = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(ln->get_name(elem))));
+      const auto local = detuple_predecl_fields_.find(detuple_text(elem));
+      const bool hoisted = ln->get_name(elem).starts_with("__tya_") && local != detuple_predecl_fields_.end() && !local->second.empty()
+                           && std::ranges::all_of(local->second, [](const auto& field) { return field.type.valid(); });
+      if (hoisted || named != detuple_registry_->named_types.end()) {
+        const auto layout = hoisted ? local->second : named->second;
         // Resolve the initializer BEFORE committing the split. A ref init is a
         // whole-ELEMENT tuple value: fanning the un-projected aggregate into
         // every leaf silently gave each field-memory the whole tuple temp as
         // its reset. Project per field; a ref that is not a recorded tuple
         // literal cannot be projected here, so decline the split and let the
         // ordinary aggregate machinery own (and loudly reject) it.
-        std::vector<std::optional<Lnast_node>> field_inits(it->second.size());
+        std::vector<std::optional<Lnast_node>> field_inits(layout.size());
         std::optional<Lnast_node> broadcast_init;
         if (!init.is_invalid()) {
           if (Lnast_ntype::is_ref(ln->get_type(init))) {
@@ -20259,7 +20317,7 @@ bool uPass_runner::try_detuple_declare() {
             if (vit == detuple_tuple_values_.end()) {
               return false;
             }
-            if (!detuple_project_init(var, vit->second, it->second, field_inits, ln->get_name(elem))) {
+            if (!detuple_project_init(var, vit->second, layout, field_inits, ln->get_name(elem))) {
               return true;  // reported
             }
           } else if (Lnast_ntype::is_const(ln->get_type(init))) {
@@ -20269,11 +20327,11 @@ bool uPass_runner::try_detuple_declare() {
         // A register's reset value must fit each leaf's declared range, like
         // a scalar `reg r:u4 = 20` (the reset was silently truncated).
         if (mode_text == "reg" || mode_text.starts_with("reg ")) {
-          for (std::size_t i = 0; i < it->second.size(); ++i) {
-            const auto& leaf_type = it->second[i].type;
+          for (std::size_t i = 0; i < layout.size(); ++i) {
+            const auto& leaf_type = layout[i].type;
             // A scalar fill (`= 0`) resets every leaf; only its range matters.
             const auto& value = broadcast_init && leaf_type.kind == upass::Kind::integer ? broadcast_init : field_inits[i];
-            if (value && !detuple_validate_scalar_store(var + "." + it->second[i].name, leaf_type, *value)) {
+            if (value && !detuple_validate_scalar_store(var + "." + layout[i].name, leaf_type, *value)) {
               return true;  // reported
             }
           }
@@ -20297,7 +20355,7 @@ bool uPass_runner::try_detuple_declare() {
             dim_node = Lnast_node::create_const(std::format("[{}]", n->to_just_i64()));
           }
         }
-        Detuple_split split{.fields = it->second, .mode = mode_text, .memory = is_array, .dimension = dim_node, .declaration = lm->current_span()};
+        Detuple_split split{.fields = layout, .mode = mode_text, .memory = is_array, .dimension = dim_node, .declaration = lm->current_span()};
         // Wires and mutable locals are combinational. Keep a fixed lane as
         // an ordinary subrecord so writes to it take effect in program
         // order. Only registers need addressed, stateful field memories.
@@ -20309,7 +20367,7 @@ bool uPass_runner::try_detuple_declare() {
             split.memory = false;
             split.fields.clear();
             for (int64_t i = 0; i < *n; ++i) {
-              for (const auto& field : it->second) {
+              for (const auto& field : layout) {
                 split.fields.push_back({std::to_string(i) + "." + field.name, field.type});
               }
             }
@@ -20600,6 +20658,16 @@ void uPass_runner::detuple_flatten_tuple_value(const std::string& rhs, const std
         }
         continue;
       }
+      // A record selected by a runtime conditional also has scalar
+      // leaves when nested in another record literal.
+      if (const auto merged = split_tuple_leaves_.find(base); merged != split_tuple_leaves_.end() && !merged->second.empty()) {
+        const auto start = out.size();
+        for (const auto& field : merged->second) {
+          out.emplace_back(path + "." + field, Lnast_node::create_ref(base + "." + field));
+        }
+        std::sort(out.begin() + start, out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        continue;
+      }
       if (const auto port = resolve_stream_port_path(base); port && stream_port_prefix_.contains(*port)) {
         const auto start = out.size();
         const auto root = *port + ".";
@@ -20610,6 +20678,14 @@ void uPass_runner::detuple_flatten_tuple_value(const std::string& rhs, const std
         }
         if (out.size() != start) {
           std::sort(out.begin() + start, out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+          continue;
+        }
+      }
+      if (symbol_table_.tuple_slot_ref.contains(value.get_name())) {
+        if (auto fields = tuple_value_fields(value.get_name()); !fields.empty()) {
+          for (const auto& [field, v] : fields) {
+            out.emplace_back(path + "." + field, v);
+          }
           continue;
         }
       }
@@ -21160,7 +21236,23 @@ bool uPass_runner::try_detuple_store_impl() {
   // bundle would also copy its const binding and per-field write markers.
   if (!detuple_splits_.contains(var) && !var.starts_with("%") && rest.size() == 1 && rest.front().is_ref()) {
     const auto src = detuple_splits_.find(detuple_split_name(rest.front().get_name()));
-    if (src != detuple_splits_.end() && !src->second.memory && src->second.mode.starts_with("const")) {
+    if (src != detuple_splits_.end() && src->second.memory && src->second.dimension.is_const()) {
+      // A by-value snapshot of a register array is a local array of records.
+      // Use the same lane.field layout as an explicitly declared local.
+      const auto facts = upass::decl_facts::lookup(symbol_table_, ln.get(), var);
+      const auto dim = src->second.dimension;
+      const auto n = upass::array_dim_lanes(dim.get_name());
+      if (facts && facts->mode == upass::Mode::mut_kind && n && *n > 0 && src->second.fields.size() <= (1U << 16) / static_cast<size_t>(*n)) {
+        Detuple_pending_decl pending{.nid = node, .name = var, .mode = "mut"};
+        for (int64_t i = 0; i < *n; ++i) {
+          for (const auto& field : src->second.fields) {
+            pending.fields.push_back({std::to_string(i) + "." + field.name, field.type});
+          }
+        }
+        detuple_commit_pending_split(pending);
+        detuple_splits_.at(var).dimension = dim;
+      }
+    } else if (src != detuple_splits_.end() && !src->second.memory && src->second.mode.starts_with("const")) {
       const auto facts = upass::decl_facts::lookup(symbol_table_, ln.get(), var);
       if (facts && facts->mode == upass::Mode::mut_kind) {
         Detuple_pending_decl pending{.nid = node, .name = var, .mode = "mut", .fields = src->second.fields};
@@ -21213,6 +21305,54 @@ bool uPass_runner::try_detuple_store_impl() {
     if (const auto lane = try_fold_ref(rest.front().get_name());
         lane && (lane->is_string() || (split_it->second.dimension.is_const() && lane->is_integer() && !lane->has_unknowns()))) {
       rest.front() = Lnast_node::create_const(lane->to_field());
+    }
+  }
+  if (!split_it->second.memory && split_it->second.dimension.is_const() && split_it->second.mode.starts_with("mut") && rest.size() >= 2
+      && rest.front().is_ref()) {
+    // A variable row write is a guarded static write per lane. Dispatch the
+    // original path again with a fixed index to retain field and shape checks.
+    const auto n = upass::array_dim_lanes(split_it->second.dimension.get_name());
+    if (n && *n > 0) {
+      for (int64_t i = 0; i < *n; ++i) {
+        const auto cmp = std::format("%rowmatch{}", ++inline_seq_);
+        const auto lane = Lnast_node::create_const(std::to_string(i));
+        emit_inline_op(Lnast_ntype::create_eq(), cmp, {rest.front(), lane});
+        auto body = scratch_forest_->create_tree_temp("row-write");
+        auto s = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
+        auto guard = s->set_root(Lnast_ntype::create_if());
+        stamp_scratch_srcid(s, guard);
+        s->add_child(guard, Lnast_node::create_ref(cmp));
+        auto stmts = s->add_child(guard, Lnast_ntype::create_stmts());
+        auto store = s->add_child(stmts, Lnast_ntype::create_store());
+        stamp_scratch_srcid(s, store);
+        s->add_child(store, Lnast_node::create_ref(var));
+        s->add_child(store, lane);
+        for (size_t k = 1; k < rest.size(); ++k) {
+          s->add_child(store, rest[k]);
+        }
+        // The synthetic block needs a distinct scope even when the caller has no inline frame.
+        lm->push_source(s, "", ++inline_seq_);
+        process_lnast();
+        flush_deferred_emits();
+        lm->pop_source();
+      }
+      return true;
+    }
+  }
+  if (!split_it->second.memory && split_it->second.dimension.is_const() && rest.size() == 1 && rest.front().is_ref()) {
+    const auto rhs = detuple_split_name(rest.front().get_name());
+    const auto layout = split_it->second.fields;
+    const auto values = record_memory_values(rhs);
+    if (!values.empty()) {
+      std::map<std::string, Lnast_node> leaves(values.begin(), values.end());
+      if (leaves.size() != layout.size() || !std::ranges::all_of(layout, [&](const auto& field) { return leaves.contains(field.name); })) {
+        detuple_error("tuple-assignment-shape", std::format("record array shape mismatch copying {} to {}", rhs, var));
+        return true;
+      }
+      for (const auto& field : layout) {
+        detuple_emit_store(var + "." + field.name, {leaves.at(field.name)});
+      }
+      return true;
     }
   }
   std::optional<Detuple_split> selected;
@@ -21808,6 +21948,23 @@ bool uPass_runner::try_detuple_tuple_get() {
     const auto split_it = detuple_splits_.find(alias_it->second.memory);
     if (split_it == detuple_splits_.end()
         || !std::any_of(split_it->second.fields.begin(), split_it->second.fields.end(), [&](const auto& f) { return f.name == key_node.get_name(); })) {
+      // A row projection can itself be a record. The row read already
+      // materialized its leaves under dotted keys, so strip the selected
+      // prefix and forward those values without issuing more memory reads.
+      const auto prefix = std::string(key_node.get_name()) + ".";
+      std::vector<std::pair<std::string, Lnast_node>> sub;
+      if (const auto row = detuple_tuple_values_.find(src_name); row != detuple_tuple_values_.end()) {
+        for (const auto& [path, value] : row->second.fields) {
+          if (path.starts_with(prefix)) {
+            sub.emplace_back(path.substr(prefix.size()), value);
+          }
+        }
+      }
+      if (!sub.empty()) {
+        detuple_index_aliases_.erase(alias_it);
+        emit_inline_tuple(dst_name, sub);
+        return true;
+      }
       detuple_error("tuple-field", std::format("tuple memory `{}` has no field `{}`", alias_it->second.memory, key_node.get_name()));
       return true;
     }
@@ -21990,19 +22147,24 @@ bool uPass_runner::try_detuple_typespec() {
   }
   if (!scalar.valid()) {
     const auto binding = aliased_field ? nullptr : symbol_table_.get_bundle(root);
-    if (binding && binding->get_mode() == upass::Mode::type_kind) {
-      // A field typed by another NAMED tuple type (`type Outer = (inner:Inner,
-      // tag:u2)`): once `Inner` published its layout, the field contributes
-      // Inner's leaves under its own name (`inner.d`, `inner.v`).
+    const bool pending = !aliased_field && detuple_pending_decl_ && detuple_pending_decl_->name == root;
+    const bool named = binding && binding->get_mode() == upass::Mode::type_kind;
+    if (pending || named) {
+      // A named subrecord contributes the same dotted leaves to a local
+      // variable's pending declaration as to a named type definition.
       const auto field = std::string(text.substr(dot + 1));
       if (Lnast_ntype::is_ref(ln->get_type(type))) {
         if (const auto nested = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(detuple_text(type))));
             nested != detuple_registry_->named_types.end()) {
+          auto& fields = pending ? detuple_pending_decl_->fields : detuple_predecl_fields_[root];
           for (const auto& leaf : nested->second) {
-            detuple_predecl_fields_[root].push_back({field + "." + leaf.name, leaf.type});
+            fields.push_back({field + "." + leaf.name, leaf.type});
           }
-          return false;
+          return pending;
         }
+      }
+      if (!named) {
+        return false;
       }
       // Keep unsupported leaves in a named type's shape so a sibling scalar
       // cannot make a partially decoded nested field look complete.
