@@ -86,4 +86,42 @@ fi
 grep -q 'unsupported-hierarchical-reference' "$W/c_dyn.jsonl" \
   || { cat "$W/c_dyn.log"; fail "a runtime index into a child's array: expected a refusal by name"; }
 echo "ok a runtime index into a child's array refused"
+
+# A named record default specializes the depth. The two fields exercise
+# packed five-bit entries and padded 40-bit entries in the same array.
+cat >"$W/records.prp" <<'PRP'
+type Row = (tag:U5, address:U40)
+mod file<C=(const entries=4, const invert=false)>(x:U5, y:U40, i:U2) -> (tag:U5@[], address:U40@[]) {
+  reg slots:[C.entries]Row:[ordering="old"] = nil
+  tag = slots[i].tag
+  address = slots[i].address
+  for lane in 0..<C.entries {
+    slots[lane] = (tag=x ^ lane, address=if C.invert { y ^ 1 } else { y })
+  }
+}
+pub mod probe(x:U5, y:U40, i:U2) -> (tag:U5@[], address:U40@[]) {
+  const bank = file(x, y, i)
+  tag = bank.tag
+  address = bank.address
+}
+test probe.read {
+  mut d = probe
+  tick 4 {
+    d.x = 13
+    d.y = 0x123456789a
+    d.i = 1
+    step
+    if clock >= 1 {
+      assert(d.bank.slots[3].tag == 14)
+      assert(d.bank.slots[1].address == 0x123456789a)
+    }
+  }
+}
+PRP
+"$LHD" sim "$W/records.prp" --workdir "$W/records"
+sed 's/slots\[3\].tag/slots[4].tag/' "$W/records.prp" >"$W/bad_lane.prp"
+if "$LHD" sim "$W/bad_lane.prp" --workdir "$W/bad" >"$W/bad.log" 2>&1; then
+  fail "out-of-range lane of a record array was accepted"
+fi
+grep -q "index 4 outside memory 'bank.slots.tag'" "$W/bad.log" || { cat "$W/bad.log"; fail "missing lane bounds diagnostic"; }
 echo "PASS sim_hier_array_element"

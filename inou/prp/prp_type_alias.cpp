@@ -157,7 +157,7 @@ bool might_have_templates(std::string_view s) {
     while (j < s.size() && (s[j] == ' ' || s[j] == '\t')) {
       ++j;
     }
-    if (j < s.size() && s[j] == '<') {
+    if (j < s.size() && (s[j] == '<' || s[j] == '=')) {
       return true;
     }
   }
@@ -217,6 +217,14 @@ Unit_templates scan_unit(std::string_view path, std::string_view source) {
       }
       if (auto t = template_from_statement(src, st)) {
         out.by_name.emplace(t->name, std::move(*t));
+      } else if (const auto* alias = kid_with_field(st, Field::f_alias); alias && kid_with_field(st, Field::f_pub)) {
+        // Imported records also supply contextual widths for field fills.
+        const auto* name = kid_with_field(st, Field::f_name);
+        const auto body = trim(text_of(src, alias));
+        if (name && body.starts_with('(')) {
+          Template record{.name = std::string(text_of(src, name)), .params = {}, .body = std::string(body), .is_pub = true};
+          out.by_name.emplace(record.name, std::move(record));
+        }
       }
     }
   } catch (...) {

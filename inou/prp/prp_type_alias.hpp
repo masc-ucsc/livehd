@@ -53,7 +53,7 @@ struct Unit_templates {
 // text its byte offsets index.
 [[nodiscard]] std::optional<Template> template_from_statement(std::string_view src, const prpparse::Ast* type_statement);
 
-// A cheap text screen (no parse): can `source` declare a parametric alias at all?
+// A cheap text screen for parametric aliases and ordinary imported record shapes.
 [[nodiscard]] bool might_have_templates(std::string_view source);
 
 // Parse `source` and collect its templates. Returns an empty set when the file

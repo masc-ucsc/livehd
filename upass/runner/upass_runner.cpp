@@ -16418,7 +16418,9 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
           binds[gens[i]] = std::move(gb);
           continue;
         }
-        if (auto rec = lookup_callee_default_record(def)) {
+        auto rec = def.front() == '(' ? eval_lnast_record(callee, std::format("%generic_default_{}", gens[i]), 0, registry_)
+                                      : lookup_callee_default_record(def);
+        if (rec) {
           Generic_bind gb;
           gb.from = std::move(from);
           gb.const_record = std::move(rec);

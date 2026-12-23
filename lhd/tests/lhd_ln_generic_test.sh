@@ -65,3 +65,29 @@ mv "$W/templates.prp" "$W/templates.hidden"
   --workdir "$W/proof" --result-json "$W/proof.json"
 grep -q '"verdict":"proven-full".*"bounded":false' "$W/proof.json"
 echo 'PASS: saved generic templates and fresh importer'
+
+# A plain imported tuple has the same contextual fill widths as a local one.
+cat >"$W/Bus.prp" <<'PRP'
+pub type Row = (addr:U20, tag:U1)
+PRP
+cat >"$W/fill.prp" <<'PRP'
+const bus = import("Bus")
+pub mod fill(a:U20, valid:Bool) -> (out:bus.Row@[]) {
+  out.addr = if valid { a } else { 0b? }
+  // A forward wire must keep the same imported shape nested inside a record.
+  wire feedback:(enabled:Bool, row:bus.Row) = nil
+  out.tag = feedback.row.tag & U1(feedback.enabled)
+  feedback = (enabled=valid, row=(tag=U1(valid), addr=a))
+}
+test fill.width {
+  mut d = fill
+  tick 2 {
+    d.a = 0xabcde
+    d.valid = clock == 1
+    step
+    assert(d.out.tag == U1(clock == 1))
+    assert(d.out.addr == (if clock == 1 { 0xabcde } else { 0 }))
+  }
+}
+PRP
+"$LHD" sim "$W/fill.prp" --set compile.unknown_zero=true --workdir "$W/filled"

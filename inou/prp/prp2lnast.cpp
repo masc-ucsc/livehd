@@ -6833,6 +6833,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   Lnast_nid gen_idx;
   std::vector<std::string> streamed_generics;
   std::vector<std::string> streamed_generic_defaults;
+  std::vector<std::pair<std::string, TSNode>> record_defaults;
   if (!stream_lambda) {
     gen_idx = lnast->add_child(fd_idx, Lnast_ntype::create_tuple_add());
   }
@@ -6903,7 +6904,13 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
             while (std::string_view(ts_node_type(literal)) == "expression_type" && ts_node_named_child_count(literal) == 1) {
               literal = ts_node_named_child(literal, 0);
             }
-            if (const auto value = plain_string_literal_text(literal); value) {
+            if (std::string_view(ts_node_type(literal)) == "tuple" && ts_node_named_child_count(literal) != 0
+                && std::string_view(ts_node_type(ts_node_named_child(literal, 0))) == "assignment") {
+              // Keep the source spelling for the writer. The runner evaluates the
+              // lowered tuple in the declaring lambda, like a named record.
+              default_text = std::string(trim(get_text(def)));
+              record_defaults.emplace_back(std::format("%generic_default_{}", generic_name), literal);
+            } else if (const auto value = plain_string_literal_text(literal); value) {
               default_text = Dlop::from_string(*value)->to_pyrope();
             } else if (const auto folded = std::string_view(ts_node_type(literal)) == "identifier" ? std::nullopt : resolve_type_int_value(def); folded) {
               // A comptime integer written as an expression (`<N=Z.[bits]>`,
@@ -7263,6 +7270,12 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     // The comptime consts the lambda reads, computed as the enclosing scopes
     // compute them.
     emit_capture_plan(capture_plan, body_idx);
+  }
+  for (const auto& [local, literal] : record_defaults) {
+    const auto value = expr_to_node(literal);
+    const auto store = lnast->add_child(body_idx, Lnast_ntype::create_store());
+    lnast->add_child(store, Lnast_node::create_ref(local));
+    lnast->add_child(store, value);
   }
   // Comb INPUT defaults: the FIRST body statements, in declaration
   // order, so the default evaluates in param-tuple scope (an earlier param is
@@ -8833,7 +8846,7 @@ prpparse::Ast* Prp2lnast::parse_synth(const std::string& text, const prpparse::A
   return copy;
 }
 
-prpparse::Ast* Prp2lnast::expand_type_application(prpparse::Ast* use, std::string_view name_text, const std::vector<prp_type_alias::Arg>& args,
+prpparse::Ast* Prp2lnast::expand_type_application(const prpparse::Ast* use, std::string_view name_text, const std::vector<prp_type_alias::Arg>& args,
                                                   std::string* expanded_text) {
   const TSNode use_node{use, prp_buf.get()};
   const auto ref = find_type_template(name_text);
@@ -8963,7 +8976,13 @@ void Prp2lnast::expand_type_applications(prpparse::Ast* node) {
       }
       if (plain) {
         const auto name_text = trim(source_bytes(k->start_byte, k->end_byte));
-        if (const auto ref = find_type_template(name_text)) {
+        // An inline tuple declaration needs dotted leaf type specs before
+        // the detupler sees its shape seed. Resolve imported record fields
+        // here, retaining nominal names in stand-alone declarations.
+        const auto* field = node->kind == prpparse::Kind::type_cast ? node->parent : node;
+        const bool nested = field && field->parent && field->parent->kind == prpparse::Kind::tuple
+                            && (field->kind == prpparse::Kind::typed_field || field->kind == prpparse::Kind::typed_identifier);
+        if (const auto ref = find_type_template(name_text); ref && (!ref->tmpl->params.empty() || nested)) {
           std::string expanded;
           prpparse::Ast* repl = expand_type_application(k, name_text, {}, &expanded);
           if (in_call_generic_position(node) && repl->kind == prpparse::Kind::expression_type && repl->kids.size() == 1
@@ -9719,8 +9738,17 @@ TSNode Prp2lnast::retain_fill_type(TSNode type) {
 
 TSNode Prp2lnast::resolve_fill_type(TSNode type, TSNode literal) {
   for (unsigned i = 0; i < 128; ++i) {
-    if (std::string_view(ts_node_type(type)) == "expression_type" && ts_node_named_child_count(type) == 1) {
-      type = ts_node_named_child(type, 0);
+    if (std::string_view(ts_node_type(type)) == "expression_type") {
+      // A non-parametric imported record normally retains its nominal type.
+      // Only materialize its shape when a literal needs a field's width.
+      const auto spelling = trim(get_text(type));
+      if (const auto ref = find_type_template(spelling); ref && ref->tmpl->params.empty()) {
+        type = TSNode{expand_type_application(type.a, spelling, {}, nullptr), prp_buf.get()};
+        continue;
+      }
+      if (ts_node_named_child_count(type) == 1) {
+        type = ts_node_named_child(type, 0);
+      }
     }
     if (std::string_view(ts_node_type(type)) != "identifier") {
       return type;

@@ -20,6 +20,7 @@
 #include "lnast_ranges.hpp"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#include "sim_native_abi.hpp"
 #include "sim_tb_module.hpp"
 #include "tb_abi.hpp"
 #include "tb_integer.hpp"
@@ -939,6 +940,60 @@ private:
     return std::nullopt;
   }
 
+  // A record array lowers to one memory per field. The test LNAST
+  // splits d.q[i].data across tuple_get nodes. Accumulate the member
+  // path until a memory leaf can be read with the kernel's lane layout.
+  struct Memory_path {
+    const Instance* instance;
+    std::string path;
+    std::optional<uint64_t> lane;
+  };
+  std::map<std::string, Memory_path, std::less<>> memory_paths_;
+
+  bool read_memory_path(Lnast_nid stmt, std::string_view name, Memory_path path, Lnast_nid member) {
+    for (; member.is_valid(); member = ln_.get_sibling_next(member)) {
+      if (!N::is_const(ln_.get_type(member))) {
+        return false;
+      }
+      const auto key = ln_.get_name(member);
+      uint64_t lane = 0;
+      const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), lane);
+      if (error == std::errc{} && end == key.data() + key.size()) {
+        if (path.lane) {
+          return false;
+        }
+        path.lane = lane;
+      } else {
+        if (!path.path.empty()) {
+          path.path += '.';
+        }
+        path.path += key;
+      }
+    }
+    const auto& dut = path.instance->dut;
+    if (const auto* field = dut.find(path.path); field && field->kind == Dut_field::memory && path.lane) {
+      if (*path.lane >= field->entries) {
+        fail(stmt, std::format("index {} outside memory '{}' with {} entries", *path.lane, path.path, field->entries));
+      }
+      const Native_array_layout layout(field->bits, field->entries);
+      const auto offset = layout.bit_offset(*path.lane);
+      const auto shift = offset % 64;
+      const auto source = word(state_, path.instance->base + field->word + offset / 64);
+      auto* bits = b_.CreateAlignedLoad(module_.ity(field->bits + shift), source, llvm::Align(8));
+      auto* value = b_.CreateTruncOrBitCast(b_.CreateLShr(bits, shift), module_.ity(field->bits));
+      assign(name, {value, {field->bits, field->sign}});
+      return true;
+    }
+    const auto prefix = path.path + '.';
+    if (!path.path.empty() && std::ranges::any_of(dut.fields, [&](const auto& f) {
+          return f.kind == Dut_field::memory && (f.name == path.path || f.name.starts_with(prefix));
+        })) {
+      memory_paths_.insert_or_assign(std::string(name), std::move(path));
+      return true;
+    }
+    return false;
+  }
+
   Scalar read_field(const Instance& instance, const Dut_field& field) {
     const auto value = b_.CreateAlignedLoad(module_.ity(field.bits), word(state_, instance.base + field.word), llvm::Align(8));
     return {
@@ -1666,8 +1721,17 @@ private:
               });
               return;
             }
+            if (const auto* field = d.dut.find(path); !field || field->kind == Dut_field::memory) {
+              if (read_memory_path(stmt, name, {&d, {}, std::nullopt}, third)) {
+                return;
+              }
+            }
             const auto& f = port(stmt, d, path);
             assign(name, read_field(d, f));
+            return;
+          }
+          if (const auto prefix = memory_paths_.find(ln_.get_name(second)); prefix != memory_paths_.end()
+              && read_memory_path(stmt, name, prefix->second, third)) {
             return;
           }
           if (const auto hit = arrays_.find(ln_.get_name(second)); hit != arrays_.end() && third.is_valid() && ln_.get_sibling_next(third).is_invalid()) {

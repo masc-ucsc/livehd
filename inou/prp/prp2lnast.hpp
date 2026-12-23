@@ -1222,7 +1222,7 @@ protected:
   [[nodiscard]] std::string_view     source_bytes(uint32_t start, uint32_t end) const;
   void                               register_type_template(const prpparse::Ast* statement, bool file_scope);
   void                               expand_type_applications(prpparse::Ast* node);
-  [[nodiscard]] prpparse::Ast*       expand_type_application(prpparse::Ast* use, std::string_view name_text,
+  [[nodiscard]] prpparse::Ast*       expand_type_application(const prpparse::Ast* use, std::string_view name_text,
                                                              const std::vector<prp_type_alias::Arg>& args, std::string* expanded_text = nullptr);
   // Parse expanded text (a type, or a whole statement) in a synthetic segment and
   // return a fresh copy of the root node.
