@@ -1,0 +1,28 @@
+/*
+:name: generic_record_dimension
+:type: simulation
+*/
+pub mod generic_record_dimension<C=(rows=4, width=8), N=C.rows, B=C.width>(
+  clock:Clock,
+  index:U2,
+  data:U8,
+  enable:U1,
+) -> (value:U8@[]) {
+  reg table:[N]Unsigned(bits=B) = nil
+  if enable != 0 {
+    table[index] = data
+  }
+  value = table[index]
+}
+test generic_record_dimension.depth {
+  mut d = generic_record_dimension
+  tick 8 {
+    d.index  = clock%4
+    d.data   = clock + 9
+    d.enable = U1(clock < 4)
+    step
+    if clock >= 4 {
+      assert(d.value == clock + 5)
+    }
+  }
+}

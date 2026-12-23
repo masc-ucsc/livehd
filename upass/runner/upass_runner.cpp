@@ -16574,6 +16574,23 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
           binds[gens[i]] = std::move(gb);
           continue;
         }
+        // Defaults such as N=C.rows refer to the already bound record,
+        // including a caller's override of C. Resolve the value before
+        // specializing array extents, which are copied as bracketed text.
+        if (const auto dot = def.find('.'); dot != std::string::npos && dot + 1 < def.size()) {
+          const auto root = def.substr(0, dot);
+          if (const auto earlier = binds.find(root); earlier != binds.end() && earlier->second.const_record
+              && std::find(gens.begin(), earlier_end, root) != earlier_end) {
+            const auto& record = *earlier->second.const_record;
+            const auto field = record.get_entry(bundle_path::of_string(std::string_view(def).substr(dot + 1)));
+            if (field.trivial.is_numeric() && !field.trivial.has_unknowns()) {
+              auto gb = bind_of_explicit_arg(std::string(field.trivial.to_pyrope()), std::move(from));
+              gb.from_default = true;
+              binds[gens[i]] = std::move(gb);
+              continue;
+            }
+          }
+        }
         auto rec = def.front() == '(' ? eval_lnast_record(callee, std::format("%generic_default_{}", gens[i]), 0, registry_)
                                       : lookup_callee_default_record(def);
         if (rec) {
