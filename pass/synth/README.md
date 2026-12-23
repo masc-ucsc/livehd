@@ -396,6 +396,13 @@ gated by `lhd.incremental` and a named workdir) with `usyn_salt`; its optional
 tmap sub-cache uses the region cache below. The region cache takes the
 engine salt from its caller, so an edit here invalidates every backend's rows.
 
+For developer comparisons, `LHD_DEC` sets the minimum output width in bits
+for the shared decoder in a table shift. `LHD_SHD` sets the minimum number
+of mux trees sharing selects before mixed BSYN offers a decoder alternative.
+Both are disabled when unset. A nonnegative decimal integer enables the
+experiment, with zero including all widths. Set them before starting the
+process. Synthesis replay and mapped region caches include the thresholds.
+
 ## Tests
 
 `lnet_test` (Lnet, `Lnet_ops`, STRASH), `arith_test`, `lane_scheduler_test`,

@@ -28,6 +28,8 @@ Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& esti
 class Star_estimate {
 public:
   Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {});
+  // Assign each appended trial cell to the block it replaces. The baseline block areas stay fixed during a trial.
+  void inherit_block(uint32_t cell, uint32_t original);
   double length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
   // cap_ff: one value per corner. delay_ps: [sink][corner], also the slew.
   void net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> delay_ps);
@@ -36,9 +38,9 @@ private:
   physical::Unplaced_wire estimate_;
   std::vector<double> area_;  // per type, um2
   double design_area_ = 0;
-  std::vector<uint32_t> context_;    // per cell of the netlist given to the constructor
-  std::vector<double> block_area_;   // per context, um2
-  std::vector<uint32_t> blocks_;     // the contexts of one net
+  std::vector<uint32_t> context_;   // per cell, including trial cells
+  std::vector<double> block_area_;  // per context, um2
+  std::vector<uint32_t> block_stamp_;
   std::vector<uint32_t> stamp_;
   uint32_t mark_ = 0;
 };

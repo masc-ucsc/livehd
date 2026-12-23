@@ -150,7 +150,7 @@ struct Map_stats {
   bool early_cover = false;  // the cover of the first area round was kept (Map_options::early_cover)
   uint32_t gates = 0, inverters = 0, buffers = 0, depth = 0;
   uint32_t upsized = 0, downsized = 0, swapped = 0;  // sizing moves
-  uint32_t wired = 0;                                // cells loaded with a recorded wire (Map_options::wire_ff, wire_default_ff)
+  uint32_t wired = 0;                                // cells loaded with measured or estimated wire capacitance
   Peephole_stats peephole;                           // Map_options::peephole
   double area = 0;
   // Worst arrival of the mapped netlist under its own loads (ps), or its cell depth for an untimed library.

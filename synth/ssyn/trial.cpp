@@ -159,7 +159,12 @@ std::optional<Score> trial(Timer& timer, const Library& lib, std::span<const Cha
   e.defer_required(true);
   e.group_edits(true);
   double area = timer.cell_area;
-  fast::Star_estimate star(nl, timer.in.wire, timer.timing.bound().cell_context);
+  // A kept trial appends cells but leaves the replaced cells in the netlist until rebind.
+  // Retain the original areas and the inherited block of each appended cell across trials.
+  if (!timer.trial_wires_) {
+    timer.trial_wires_.emplace(nl, timer.in.wire, timer.timing.bound().cell_context);
+  }
+  auto& star = *timer.trial_wires_;
   std::set<unsigned> removed;
   std::vector<std::tuple<const Window*, const Plan*, Pins>> instances;
   std::map<unsigned, Pins> joins;
@@ -246,6 +251,7 @@ std::optional<Score> trial(Timer& timer, const Library& lib, std::span<const Cha
             return {};
           }
           auto c = e.add_cell(type);
+          star.inherit_block(c, copy.front());
           area += t.area;
           for (unsigned j = 0; j < step.pins.size(); ++j) {
             auto d = values[step.pins[j]], sink = nl.pin(c, t.inputs[j]);

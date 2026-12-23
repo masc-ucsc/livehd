@@ -17,7 +17,7 @@ no_curve = re.sub(r'default_wire_load\s*:[^;]+;', '', original)
 with_node = no_curve.replace('{', '{\n technology_node_nm : 20;', 1)
 
 
-def run(*settings, warning=False):
+def run(*settings, warning=False, invalid=False):
     if any(setting.startswith('lef=') for setting in settings):
         settings += ('rcx_rules=',)
     report = root / 'result.json'
@@ -28,6 +28,10 @@ def run(*settings, warning=False):
                            '--emit', f'diagnostics:{diagnostics}', '--set', f'synth.liberty={liberty}',
                            *[arg for setting in settings for arg in ('--set', 'synth.' + setting)], '-q'],
                           capture_output=True, text=True)
+    if invalid:
+        assert proc.returncode == 2, proc
+        assert 'synth.wire_spread' in proc.stderr + report.read_text()
+        return
     assert proc.returncode == 0, (proc.stderr[-2000:], report.read_text()[-2000:])
     messages = [json.loads(line) for line in diagnostics.read_text().splitlines()] if diagnostics.exists() else []
     assert sum(m.get('code') == 'unplaced-wire-estimate' for m in messages) == int(warning), messages
@@ -58,6 +62,8 @@ assert (signal['resistance_ohm_um'], signal['capacitance_ff_um']) == (8, 6)
 nominal, _, _ = run(warning=True)
 assert nominal['rc_source'] == 'nominal_local_metal' and nominal['capacitance_ff_um'] > 0
 assert run('wire_rc=0')[0]['model'] == 'disabled'
+run('wire_rc=0', 'wire_spread=typo', invalid=True)
+run('wire_spread=typo', invalid=True)
 lefs = f'lef={tech}/tech.lef,{tech}/cells.lef'
 physical, delay, _ = run(lefs)
 assert physical['model'] == 'lef_footprints' and physical['rc_source'] == 'LEF'
@@ -74,11 +80,13 @@ single = run(lefs)[1]
 design.write_text('module dut(input a, input [7:0] b, input [63:0] c, d, output [7:0] y, output [63:0] z); '
                   'assign y = b & {8{a}}; assign z = c & d; endmodule\n')
 packed = run(lefs)[1]
+assert run(lefs, 'wire_spread=off')[1] == packed
 spread, spread_delay, cache = run(lefs, 'wire_spread=true')
 assert spread_delay > packed and cache['misses'] == 1
 assert spread['reference_area_um2'] == physical['reference_area_um2']
 # A color is one block: every net stretches with the area of the cells around it, and with the size of those cells.
 crowded, crowded_delay, cache = run(lefs, 'wire_spread=block')
+assert crowded['wire_spread'] == 'block'
 assert crowded_delay > packed and cache['misses'] == 1
 assert run(f'lef={tech}/tech.lef,{wider}', 'wire_spread=block')[1] > crowded_delay
 design.write_text('module dut(input a, input [7:0] b, output [7:0] y); assign y = b & {8{a}}; endmodule\n')
@@ -93,3 +101,5 @@ assert curve['capacitance_ff_um'] > 0
 liberty.write_text(no_curve)
 missing, _, _ = run(warning=True)
 assert missing['model'] == missing['rc_source'] == 'unavailable'
+block, _, _ = run('wire_spread=block', 'wire_rc=10,2', warning=True)
+assert block['model'] == 'liberty_footprints' and block['reference_area_um2'] > 0

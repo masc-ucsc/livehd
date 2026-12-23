@@ -574,20 +574,23 @@ private:
   [[nodiscard]] float wire_delay(uint32_t literal) const {
     return literal < placed_delay_.size() ? placed_delay_[literal] : literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f;
   }
-  [[nodiscard]] float wire_load(uint32_t literal) const {
+  [[nodiscard]] float wire_load(uint32_t literal, float block) const {
     if (literal < placed_wire_.size()) {
       return placed_wire_[literal];
     }
-    return literal < opt_.wire_ff.size() && opt_.wire_ff[literal] > 0 ? opt_.wire_ff[literal]
-           : opt_.wire_default_ff > 0                                      ? opt_.wire_default_ff
-                                                                           : block_wire_ff_;
+    return literal < opt_.wire_ff.size() && opt_.wire_ff[literal] > 0 ? opt_.wire_ff[literal] : opt_.wire_default_ff > 0 ? opt_.wire_default_ff : block;
   }
+  struct Cover_wires {
+    std::vector<double> load, delay;
+  };
+  [[nodiscard]] Cover_wires cover_wires(const Map_result& result) const;
+  void record_timing(Map_result& result, const Cover_wires& wires) const;
   [[nodiscard]] float pin_delay(uint32_t literal, const Gate& gate, unsigned pin, uint32_t leaf = kNone) const {
     if (literal < pin_load_.size() && pin_load_[literal] > 0) {
       const float slew = leaf < slew_.size() ? slew_[leaf] : lib_.reference_slew_ps();
       return gate.loaded_delay(pin, slew, pin_load_[literal]) + branch_delay_[literal];
     }
-    const float wire = opt_.cover_wires ? wire_load(literal) : 0;
+    const float wire = opt_.cover_wires ? wire_load(literal, block_wire_ff_) : 0;
     if (wire > 0) {
       return gate.loaded_delay(pin, lib_.price_slew_ps(), lib_.price_load_ff() + wire);
     }
@@ -1128,7 +1131,9 @@ void Mapper::refresh_prices() {
   pin_load_.assign(n, 0);
   slew_.assign(n, lib_.reference_slew_ps());
   branch_delay_.assign(n, 0);
+  std::vector<bool> external;
   if (!opt_.wire_by_fanout.empty()) {
+    external.resize(n);
     placed_wire_.assign(n, 0);
     placed_delay_.assign(n, 0);
   }
@@ -1137,6 +1142,9 @@ void Mapper::refresh_prices() {
   }
   for (size_t i = 0; i < g_.outputs.size(); ++i) {
     if (driven(g_.outputs[i])) {
+      if (!external.empty() && i < g_.outputs.size() - g_.latches) {
+        external[g_.outputs[i]] = true;
+      }
       pin_load_[g_.outputs[i]] += i < opt_.output_load_ff.size() ? opt_.output_load_ff[i] : lib_.reference_load_ff();
     }
   }
@@ -1162,7 +1170,7 @@ void Mapper::refresh_prices() {
     if (!refs_[v]) {
       continue;
     }
-    if (!opt_.wire_by_fanout.empty() && impl_[v].kind != Kind::source) {
+    if (!external.empty() && !external[v] && impl_[v].kind != Kind::source) {
       auto it = opt_.wire_by_fanout.lower_bound(refs_[v]);
       if (it == opt_.wire_by_fanout.end()) {
         --it;
@@ -1172,7 +1180,7 @@ void Mapper::refresh_prices() {
       const float sinks = refs_[v];
       placed_delay_[v] = .001f * res * (.5f * cap + pin_load_[v]) / (sinks * sinks);
     }
-    const auto price = price_tree(lib_, branch_cap_, refs_[v], pin_load_[v], wire_load(v));
+    const auto price = price_tree(lib_, branch_cap_, refs_[v], pin_load_[v], wire_load(v, block_wire_ff_));
     pin_load_[v] = price.load;
     branch_delay_[v] = price.delay;
   }
@@ -1225,6 +1233,9 @@ bool Mapper::price_block(double area) {
 
 // The wires of a cover follow its area, and the arrival of every node follows the wires.
 void Mapper::stretch_block() {
+  if (opt_.block_wire <= 0 || !lib_.timed()) {
+    return;
+  }
   double area = 0;
   for (uint32_t v = 2; v < refs_.size(); ++v) {
     if (refs_[v]) {
@@ -1430,10 +1441,11 @@ uint32_t buffer_fanout(synth::Cell_netlist& net, const Match_library& lib, uint3
   return added;
 }
 
-// Re-time all boundary signals on a common load basis. A change to a shared input can
-// make a sibling slower even when each replacement meets the local pin-delay estimate.
-Cover_stage Mapper::measure(const Map_result& result) const {
-  std::vector<double> wire, delays;
+// Recovery, splicing, rewriting and sizing can all change the area, fanout and pin loads.
+// Price the actual netlist for both cover comparisons and final timing.
+Mapper::Cover_wires Mapper::cover_wires(const Map_result& result) const {
+  Cover_wires wires;
+  auto& [wire, delays] = wires;
   if (!opt_.wire_by_fanout.empty()) {
     // Count actual readers in this cover, including new roots introduced by
     // duplication and choices. Neither subject fanout nor the last cover's
@@ -1447,11 +1459,13 @@ Cover_stage Mapper::measure(const Map_result& result) const {
         external[id] = true;
       }
     }
+    size_t boundary = net.outputs.size();
     for (const auto& latch : net.latches) {
       if (latch.d != synth::Cell_netlist::kNone) {
         ++count[latch.d];
-        pins[latch.d] += lib_.reference_load_ff();
+        pins[latch.d] += boundary < opt_.output_load_ff.size() ? opt_.output_load_ff[boundary] : lib_.reference_load_ff();
       }
+      ++boundary;
     }
     for (const auto& cell : net.cells) {
       for (unsigned p = 0; p < cell.fanins.size(); ++p) {
@@ -1478,12 +1492,50 @@ Cover_stage Mapper::measure(const Map_result& result) const {
       wire[i] = cap;
       delays[i] = .001 * res * (.5 * cap + pins[id]) / (n * n);
     }
-  } else if (!opt_.wire_ff.empty() || opt_.wire_default_ff > 0 || !opt_.wire_delay_ps.empty()) {
-    for (const auto root : result.roots) {
-      wire.push_back(wire_load(root));
-      delays.push_back(wire_delay(root));
+    return wires;
+  }
+  float block = 0;
+  if (opt_.block_wire > 0 && lib_.timed() && opt_.wire_default_ff == 0) {
+    double area = 0;
+    for (const auto& cell : result.netlist.cells) {
+      area += lib_.cells().type(cell.type).area;
+    }
+    block = static_cast<float>(opt_.block_wire * std::sqrt(area));
+  }
+  const bool load = !opt_.wire_ff.empty() || opt_.wire_default_ff > 0 || block > 0;
+  if (!load && opt_.wire_delay_ps.empty()) {
+    return wires;
+  }
+  if (load) {
+    wire.resize(result.netlist.cells.size());
+  }
+  if (!opt_.wire_delay_ps.empty()) {
+    delays.resize(result.netlist.cells.size());
+  }
+  for (size_t i = 0; i < result.netlist.cells.size(); ++i) {
+    const auto root = i < result.roots.size() ? result.roots[i] : Map_result::kNoRoot;
+    if (load) {
+      wire[i] = wire_load(root, block);
+    }
+    if (!delays.empty()) {
+      delays[i] = wire_delay(root);
     }
   }
+  return wires;
+}
+
+void Mapper::record_timing(Map_result& result, const Cover_wires& wires) const {
+  result.stats.wired = std::ranges::count_if(wires.load, [](double load) { return load > 0; });
+  const auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wires.load, wires.delay, opt_.post_fanout);
+  result.stats.depth = timing.depth;
+  result.stats.delay = timing.delay;
+  result.stats.worst_output = timing.worst_output;
+}
+
+// Re-time all boundary signals on a common load basis. A change to a shared input can
+// make a sibling slower even when each replacement meets the local pin-delay estimate.
+Cover_stage Mapper::measure(const Map_result& result) const {
+  const auto [wire, delays] = cover_wires(result);
   std::vector<Delay_parts> parts;
   auto timing
       = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire, delays, opt_.post_fanout, opt_.input_depth, &parts);
@@ -1685,7 +1737,7 @@ void Mapper::choose_windows(Map_stats& stats) {
     std::vector<float> arrivals;
     for (unsigned j = 0; j < expanded.k; ++j) {
       const auto pos = 2 * expanded.leaves[j];
-      const auto unit = lib_.timed() && inv_.delay[0] > 0 ? inv_.delay[0] : 1.f;
+      const auto unit = lib_.reference_delay_ps() > 0 ? lib_.reference_delay_ps() : 1.f;
       arrivals.push_back(std::min(arr_[pos] + wire_delay(pos), arr_[pos + 1] + wire_delay(pos + 1)) / unit);
     }
     ++stats.windows;
@@ -1878,10 +1930,7 @@ void Mapper::compare_covers(Map_result& result, Map_result& trial, bool local) {
       if (rank(measured, mixed.stats) >= rank(base, result.stats)) {
         continue;
       }
-      const auto timing = time_netlist(mixed.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps);
-      mixed.stats.depth = timing.depth;
-      mixed.stats.delay = timing.delay;
-      mixed.stats.worst_output = timing.worst_output;
+      record_timing(mixed, cover_wires(mixed));
       mixed.stats.choices_selected = trial.stats.choices_selected;
       mixed.stats.choice_work = trial.stats.choice_work;
       mixed.stats.alternatives = trial.stats.alternatives;
@@ -1951,9 +2000,12 @@ Map_result Mapper::run() {
       }
     }
   }
+  const auto is_gate = [&](uint32_t node) { return g_.nodes[node].kind == Subject::Kind::and2 || g_.nodes[node].kind == Subject::Kind::xor2; };
+  size_t gate_count = 0;
   for (uint32_t node = 1; node < nodes; ++node) {
     const auto& n = g_.nodes[node];
-    if (n.kind == Subject::Kind::and2 || n.kind == Subject::Kind::xor2) {
+    if (is_gate(node)) {
+      ++gate_count;
       for (const auto lit : n.in) {
         if (lit >> 1U >= node || lit < 2) {
           result.reason = "the subject graph is not in topological order";
@@ -1979,6 +2031,8 @@ Map_result Mapper::run() {
     est_[2 * node] = std::max(1.0F, est_[2 * node]);
     est_[2 * node + 1] = est_[2 * node];
   }
+  // Price the initial cover before computing the inverted phases of the inputs.
+  price_block(2. * inv_.area * gate_count);
   for (size_t i = 0; i < g_.sources.size(); ++i) {
     const auto v = 2 * g_.sources[i];
     impl_[v] = {Kind::source, kNone, nullptr};
@@ -1989,7 +2043,6 @@ Map_result Mapper::run() {
     flow_[v] = tree_flow(v, nullptr);
     set_inverter(v + 1);
   }
-  const auto is_gate = [&](uint32_t node) { return g_.nodes[node].kind == Subject::Kind::and2 || g_.nodes[node].kind == Subject::Kind::xor2; };
   const auto refused = [&] {
     result.refused = true;
     result.reason = "the caller refused the mapping";
@@ -1999,8 +2052,6 @@ Map_result Mapper::run() {
     result.reason = "no library cell covers node " + std::to_string(node);
     return result;
   };
-  // Until there is a cover, a node takes about the area of two inverters.
-  price_block(2. * inv_.area * std::ranges::count_if(std::views::iota(1U, static_cast<uint32_t>(nodes)), is_gate));
   // --- delay round, with the cuts ---
   for (uint32_t node = 1; node < nodes; ++node) {
     cut_begin_[node + 1] = cut_begin_[node];
@@ -2026,18 +2077,10 @@ Map_result Mapper::run() {
     r.stats.buffers = buffer_fanout(r.netlist, lib_, opt_.max_fanout);
     r.roots.resize(r.netlist.cells.size(), Map_result::kNoRoot);  // the buffers of a tree realize no node
     // The measured wire of a literal loads the cell that realizes it now.
-    std::vector<double> wire;
-    if (!placed_wire_.empty() || !opt_.wire_ff.empty() || wire_load(Map_result::kNoRoot) > 0) {
-      wire.assign(r.netlist.cells.size(), 0.0);
-      for (size_t c = 0; c < wire.size(); ++c) {
-        const auto root = r.roots[c];
-        wire[c] = wire_load(root);
-        r.stats.wired += wire[c] > 0 ? 1 : 0;
-      }
-    }
+    auto wires = cover_wires(r);
     if (opt_.size && (opt_.target > 0 || !opt_.required.empty())) {
       Size_options sizing;
-      sizing.wire_ff = wire;
+      sizing.wire_ff = wires.load;
       sizing.target = opt_.target;
       sizing.arrival = opt_.arrival;
       sizing.input_slew_ps = opt_.input_slew_ps;
@@ -2051,6 +2094,9 @@ Map_result Mapper::run() {
       r.stats.upsized = sized.upsized;
       r.stats.downsized = sized.downsized;
       r.stats.swapped = sized.swapped;
+      if (opt_.block_wire > 0 || !opt_.wire_by_fanout.empty()) {
+        wires = cover_wires(r);
+      }
     }
     r.stats.gates = static_cast<uint32_t>(r.netlist.cells.size());
     for (const auto& cell : r.netlist.cells) {
@@ -2061,10 +2107,7 @@ Map_result Mapper::run() {
     }
     // The trees synthesis builds after mapping are priced here as the cover priced them: a net over the cap is timed
     // behind its tree, not as one unbuffered load.
-    const auto timing = time_netlist(r.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire, {}, opt_.post_fanout);
-    r.stats.delay = timing.delay;
-    r.stats.depth = timing.depth;
-    r.stats.worst_output = timing.worst_output;
+    record_timing(r, wires);
     r.ok = true;
     return true;
   };

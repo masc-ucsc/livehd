@@ -497,6 +497,36 @@ TEST(RoutingRules, EolKeepoutExactAlignedReplacesTheExtensionsForMatchingEnds) {
   EXPECT_TRUE(longer.spacing(source, metal(190, 0, 290, 18)).legal);
   EXPECT_TRUE(longer.spacing(source, metal(150, 1, 250, 19)).legal);
 }
+TEST(RoutingRules, ExactAlignedUsesBothExposedContoursWhenEndsAreSplit) {
+  auto tech = technology();
+  tech.layers.at("M2").rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .020 EXTENSION 0 .010 .040 CORNERONLY EXCEPTFROM BACKEDGE EXACTALIGNED .090 ;"};
+  const Signal_metal_rules rules(tech, {});
+  const std::vector<Shape> left{metal(0, 0, 100, 9), metal(0, 9, 100, 18)};
+  for (const int gap : {89, 90}) {
+    const std::vector<Shape> right{metal(100 + gap, 0, 200 + gap, 6), metal(100 + gap, 6, 200 + gap, 18)};
+    for (const auto& a : left) {
+      for (const auto& b : right) {
+        EXPECT_EQ(rules.spacing_with_union(a, b, left, right).legal, gap >= 90);
+      }
+    }
+  }
+  // An aligned piece alone does not qualify when its neighbor makes the end wider.
+  const std::vector<Shape> wide{metal(150, 0, 250, 18), metal(150, 18, 250, 30)};
+  EXPECT_TRUE(rules.spacing_with_union(metal(0, 0, 100, 18), wide.front(), {}, wide).legal);
+  tech.layers.at("M2").rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .020 EXTENSION 0 .010 .040 CORNERONLY EXCEPTFROM BACKEDGE EXACTALIGNED .030 ;"};
+  const Signal_metal_rules shorter(tech, {});
+  EXPECT_TRUE(shorter.spacing_with_union(left.front(), metal(130, 0, 230, 18), left).legal);
+  // Splitting the wire along its length also leaves the contour unchanged. The seam at x=135
+  // lies inside the ordinary extension but contributes no corner.
+  const auto source = metal(0, 0, 100, 18);
+  const std::vector<Shape> split{metal(130, 0, 135, 18), metal(135, 0, 230, 18)};
+  for (const auto& piece : split) {
+    EXPECT_TRUE(shorter.spacing_with_union(source, piece, {}, split).legal);
+    EXPECT_TRUE(shorter.spacing_with_union(piece, source, split).legal);
+  }
+  const std::vector<Shape> step{split.front(), metal(135, 0, 230, 24)};
+  EXPECT_FALSE(shorter.spacing_with_union(source, step.back(), {}, step).legal);
+}
 TEST(RoutingRules, BadStatementsDoNotSilentlyDisableGeometryChecks) {
   auto tech = technology();
   auto& layer = tech.layers.at("M2");

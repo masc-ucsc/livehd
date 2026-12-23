@@ -1,5 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <optional>
+
 #include "pass/timing/bind_graph.hpp"
 #include "window.hpp"
 namespace livehd::ssyn {
@@ -35,6 +37,7 @@ private:
   friend std::optional<Score> trial(Timer&, const Library&, std::span<const std::pair<const Window*, const Plan*>>, bool);
   size_t start_ = none;  // journal position before the first kept trial
   size_t kept_ = 0;
+  std::optional<fast::Star_estimate> trial_wires_;
   Score capture();
   void each_endpoint(const std::function<void(uint32_t, const std::string&)>& visit) const;
 };

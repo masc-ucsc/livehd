@@ -138,6 +138,7 @@
 #include "pass/route/route.hpp"
 #include "pass/semdiff/semdiff.hpp"
 #include "pass/synth/clock_trial.hpp"
+#include "pass/synth/decoder_debug.hpp"
 #include "pass/synth/design_prepare.hpp"
 #include "pass/synth/region_qor.hpp"
 #include "pass/synth/sram_macro.hpp"
@@ -374,6 +375,7 @@ std::string physical_descriptor(const Options& opts, const livehd::placement::Op
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartArray();
   w.Uint64(kPhysicalSrcSalt);
+  w.String(livehd::synth::decoder_recipe().c_str());
   w.String(top.c_str());
   if (!plan_key.empty()) {
     w.String(plan_key.c_str());
@@ -4783,7 +4785,8 @@ std::unique_ptr<lhd::steps::Workdir_steps> steps_open(const Options& opts) {
   }
   const auto salts = std::format("{:x}:{:x}:{:x}:{:x}:{:x}", livehd::kCompileSrcSalt, kAbcMapperSalt, livehd::opentimer::kStaSrcSalt, kPhysicalSrcSalt,
                                  livehd::domplace::timing::kStageTimingSalt);
-  return std::make_unique<st::Workdir_steps>(fs::absolute(opts.workdir), mode, std::move(plan), steps_effective_options(opts), salts);
+  return std::make_unique<st::Workdir_steps>(fs::absolute(opts.workdir), mode, std::move(plan), steps_effective_options(opts),
+                                             salts + livehd::synth::decoder_recipe());
 }
 }  // namespace
 
@@ -4822,6 +4825,7 @@ uint64_t file_content_hash(const std::string& path) {
 // Everything the synthesis options bring in, by content, and the versions of the passes that read it.
 std::string option_identity(std::vector<std::pair<std::string, std::string>> sets) {
   auto buf = std::format("|mapper-defaults:{}:{}", kDefaultSynthMapper, kDefaultUsynTmap);
+  buf += livehd::synth::decoder_recipe();
   buf += std::format("|salts:{:x}:{:x}:{:x}:{:x}:{:x}", livehd::kCompileSrcSalt, kAbcMapperSalt, livehd::opentimer::kStaSrcSalt, kPhysicalSrcSalt,
                      livehd::domplace::timing::kStageTimingSalt);
   // Every file named by an option (liberty, sdc, ...) is an input whose CONTENT

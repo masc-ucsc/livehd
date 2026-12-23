@@ -544,6 +544,48 @@ TEST(Mapper, ProtectedCoversIncludeTheBlockLoadEvenWithoutRecordedWires) {
     ASSERT_EQ(stage->arrival.size(), 1U);
     EXPECT_DOUBLE_EQ(stage->arrival.front(), mapped.stats.delay);
   }
+  options.size = true;
+  options.target = 1;
+  options.output_load_ff = {40};
+  const auto sized = map(g, lib, options);
+  expect_equivalent(g, sized, lib, 0);
+  ASSERT_EQ(sized.stats.area, 4);
+  // Four times the area doubles the wire load. A recorded load still takes precedence.
+  EXPECT_DOUBLE_EQ(sized.stats.delay, 10 + 40 + 6);
+  options.wire_default_ff = 2;
+  EXPECT_DOUBLE_EQ(map(g, lib, options).stats.delay, 10 + 40 + 2);
+}
+
+TEST(Mapper, FinalTimingKeepsTheWireModelOfTheProtectedCover) {
+  const auto lib = test::timed_library_of(test::sized_library());
+  Subject g;
+  const auto root = g.add_source() ^ 1U;
+  g.outputs = {root};
+  Map_options options;
+  options.depth_protect = options.cover_wires = true;
+  options.output_load_ff = {5};
+  options.wire_delay_ps.resize(root + 1);
+  options.wire_delay_ps[root] = 7;
+  const auto recorded = map(g, lib, options);
+  expect_equivalent(g, recorded, lib, 0);
+  EXPECT_DOUBLE_EQ(recorded.stats.recovered.arrival.at(0), 10 + 4 * 5 + 7);
+  EXPECT_DOUBLE_EQ(recorded.stats.delay, recorded.stats.recovered.arrival.at(0));
+
+  // The fanout profile covers internal nets only. An external output already includes its wire load.
+  options.wire_delay_ps.clear();
+  options.wire_by_fanout[1] = {2, 1000};
+  const auto external = map(g, lib, options);
+  expect_equivalent(g, external, lib, 0);
+  EXPECT_EQ(external.stats.wired, 0U);
+  EXPECT_DOUBLE_EQ(external.stats.delay, 10 + 4 * 5);
+
+  // A latch input is internal. Its 5 fF load and half the 2 fF wire give 6 ps of wire delay.
+  g.latches = 1;
+  const auto internal = map(g, lib, options);
+  expect_equivalent(g, internal, lib, 0);
+  EXPECT_EQ(internal.stats.wired, 1U);
+  EXPECT_DOUBLE_EQ(internal.stats.recovered.arrival.at(0), 10 + 4 * (5 + 2) + 6);
+  EXPECT_DOUBLE_EQ(internal.stats.delay, internal.stats.recovered.arrival.at(0));
 }
 
 TEST(Mapper, TimedLibraryMapsAndReportsPicoseconds) {

@@ -225,6 +225,8 @@ A placed net uses its pin-based Steiner tree and directional routing-layer RC.
 `0.158 × sqrt(area / 0.5) × fanout^0.6`, when that is longer than the local estimate or the Liberty curve. A color that
 takes four times the area is twice as wide, and all of its nets are twice as long. A net between colors uses the
 area of the colors it connects. The share and the exponent are means over placed netlists.
+Without cell LEF, block mode uses Liberty cell areas directly when the reference inverter has a positive area.
+The report calls this `liberty_footprints` when there is no wire-load curve.
 
 Without cell LEF, synthesis warns and uses the Liberty default wire-load curve if present. Otherwise it estimates a
 reference inverter side of 16 process-node lengths, then scales its area by Liberty cell-to-inverter area ratios.

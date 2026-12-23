@@ -12,6 +12,7 @@
 
 #include "backchoice.hpp"
 #include "cmos_cleanup.hpp"
+#include "pass/synth/decoder_debug.hpp"
 #include "xag_balance.hpp"
 
 namespace livehd::bsyn {
@@ -771,8 +772,8 @@ std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& w
     logic.graph = std::move(both->graph);
     balanced.outputs = std::move(both->roots);
     choices = std::move(both->choices);
-    if (static const char* word = getenv("LHD_SHD"); word) {
-      share_decoders(logic.graph, balanced.outputs, choices, atoi(word), work);
+    if (const auto word = synth::decoder_threshold<"LHD_SHD">()) {
+      share_decoders(logic.graph, balanced.outputs, choices, *word, work);
     }
   } else {
     seed->aig_roots = balanced.outputs.size();

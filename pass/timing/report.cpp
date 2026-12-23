@@ -92,6 +92,7 @@ Star_estimate::Star_estimate(const Netlist& netlist, const physical::Unplaced_wi
     context_.assign(netlist.cells(), 0);
     std::copy_n(context.begin(), std::min(context.size(), context_.size()), context_.begin());
     block_area_.assign(context_.empty() ? 0 : *std::ranges::max_element(context_) + 1, 0);
+    block_stamp_.resize(block_area_.size());
   }
   if (wire.spread || wire.block) {
     for (uint32_t cell = 0; cell < netlist.cells(); ++cell) {
@@ -106,15 +107,30 @@ Star_estimate::Star_estimate(const Netlist& netlist, const physical::Unplaced_wi
   }
 }
 
+void Star_estimate::inherit_block(uint32_t cell, uint32_t original) {
+  if (!estimate_.block) {
+    return;
+  }
+  if (cell >= context_.size()) {
+    context_.resize(cell + 1);
+  }
+  // Rollback can reuse this index in a different block.
+  context_[cell] = context_.at(original);
+}
+
 double Star_estimate::length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks) {
   size_t cells = 0, ports = 0;
   double footprint = 0;
-  blocks_.clear();
+  double area = 0;
   // The order of the sinks fixes the rounding of the sum: each cell counts where it first appears.
   if (stamp_.size() < netlist.cells()) {
     stamp_.resize(netlist.cells(), 0);
   }
-  ++mark_;
+  if (++mark_ == 0) {
+    std::ranges::fill(stamp_, 0);
+    std::ranges::fill(block_stamp_, 0);
+    ++mark_;
+  }
   const auto count = [&](uint32_t cell) {
     if (stamp_[cell] == mark_) {
       return;
@@ -126,9 +142,9 @@ double Star_estimate::length(const Netlist& netlist, uint32_t driver, std::span<
     } else {
       ++cells;
       footprint += area_[type];
-      // A cell an edit adds joins the blocks of the cells it connects to.
-      if (cell < context_.size() && std::ranges::find(blocks_, context_[cell]) == blocks_.end()) {
-        blocks_.push_back(context_[cell]);
+      if (cell < context_.size() && block_stamp_[context_[cell]] != mark_) {
+        block_stamp_[context_[cell]] = mark_;
+        area += block_area_[context_[cell]];
       }
     }
   };
@@ -145,10 +161,6 @@ double Star_estimate::length(const Netlist& netlist, uint32_t driver, std::span<
     return length;
   }
   // The blocks a net connects are neighbors.
-  double area = 0;
-  for (const auto block : blocks_) {
-    area += block_area_[block];
-  }
   return std::max(length, physical::block_wire_length(sinks.size(), area));
 }
 

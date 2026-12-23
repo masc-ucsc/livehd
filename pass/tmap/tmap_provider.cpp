@@ -14,6 +14,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "color_boundary.hpp"
 #include "cone_map.hpp"
+#include "decoder_debug.hpp"
 #include "design_prepare.hpp"
 #include "diag.hpp"
 #include "fold_engine.hpp"
@@ -207,6 +208,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     auto recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed, static_cast<unsigned>(request.seed_flatten),
                               request.seed_unroll, request.seed_specialize, request.max_fanout, request.input_trees, request.post_cap_only, request.icg_fanout,
                               request.reg_margin);
+    recipe += synth::decoder_recipe();
     if (request.backsynth_topology != "xag") {
       recipe += "|topology=" + request.backsynth_topology;
     }
