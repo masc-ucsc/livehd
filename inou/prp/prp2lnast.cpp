@@ -8891,6 +8891,20 @@ bool in_call_generic_position(const prpparse::Ast* node) {
   return node != nullptr && node->kind == prpparse::Kind::generic_type_list && node->parent != nullptr
          && node->parent->kind == prpparse::Kind::function_call_expression;
 }
+
+// A local array needs a named element for field-memory lowering. Port
+// elements stay inline so specialization can derive the lane ABI.
+bool local_record_element(const prpparse::Ast* node, const prpparse::Ast* type) {
+  using K = prpparse::Kind;
+  if (node->kind != K::array_type || type->kind != K::expression_type || type->kids.size() != 1 || type->kids.front()->kind != K::tuple) {
+    return false;
+  }
+  const auto* parent = node->parent;
+  while (parent && (parent->kind == K::type_cast || parent->kind == K::typed_identifier)) {
+    parent = parent->parent;
+  }
+  return parent && parent->kind == K::assignment;
+}
 }  // namespace
 
 prpparse::Ast* Prp2lnast::hoist_type_alias(prpparse::Ast* node, const prpparse::Ast* use, const std::string& expanded_text) {
@@ -8905,6 +8919,8 @@ prpparse::Ast* Prp2lnast::hoist_type_alias(prpparse::Ast* node, const prpparse::
   if (stmt == nullptr) {
     report_error(TSNode{use, prp_buf.get()}, "type-alias-expansion", "type", "cannot hoist the type alias expansion", "");
   }
+  // The expansion can itself name another record alias.
+  expand_type_applications(stmt);
   pending_hoists_.push_back(Hoist{.list = statement->parent, .before = statement, .stmt = stmt});
   return parse_synth_type(name, use);
 }
@@ -8958,7 +8974,7 @@ void Prp2lnast::expand_type_applications(prpparse::Ast* node) {
       }
       std::string expanded;
       prpparse::Ast* repl = expand_type_application(k, name_text, args, &expanded);
-      if (in_call_generic_position(node) && repl->kind == prpparse::Kind::expression_type && repl->kids.size() == 1
+      if ((in_call_generic_position(node) || local_record_element(node, repl)) && repl->kind == prpparse::Kind::expression_type && repl->kids.size() == 1
           && repl->kids.front()->kind != prpparse::Kind::identifier) {
         repl = hoist_type_alias(node, k, expanded);
       }
@@ -8985,7 +9001,7 @@ void Prp2lnast::expand_type_applications(prpparse::Ast* node) {
         if (const auto ref = find_type_template(name_text); ref && (!ref->tmpl->params.empty() || nested)) {
           std::string expanded;
           prpparse::Ast* repl = expand_type_application(k, name_text, {}, &expanded);
-          if (in_call_generic_position(node) && repl->kind == prpparse::Kind::expression_type && repl->kids.size() == 1
+          if ((in_call_generic_position(node) || local_record_element(node, repl)) && repl->kind == prpparse::Kind::expression_type && repl->kids.size() == 1
               && repl->kids.front()->kind != prpparse::Kind::identifier) {
             repl = hoist_type_alias(node, k, expanded);
           }

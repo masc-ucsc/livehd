@@ -2296,6 +2296,11 @@ void uPass_constprop::process_stmts_post() {
     const auto unit = std::string(lm->unit_lnast()->get_top_module_name());
     const auto touched = [&](const std::string& path) { return st().field_touched.contains(Symbol_table::field_touch_key(unit, path)); };
     const auto emit_unset_unused = [&](const std::string& path, const std::string& var) {
+      // A deferred loop like 0..<n has no iterations until n is bound.
+      // Check its fields when the body is specialized, with actual writes.
+      if (in_template_body()) {
+        return;
+      }
       // Point at the field's declaration/first-touch line: current_span()
       // here has walked off the end of the block and would name the closing
       // brace. The per-field declare/seed store records the exact field

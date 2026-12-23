@@ -91,3 +91,75 @@ test fill.width {
 }
 PRP
 "$LHD" sim "$W/fill.prp" --set compile.unknown_zero=true --workdir "$W/filled"
+
+# Exercise both directions of a generic record-array port. Upper bits
+# distinguish an eight-bit field from the old signed one-bit fallback.
+cat > "$W/rows.prp" <<'PRP'
+pub type Item<b> = (a:Unsigned(bits=b), aux:U3)
+pub comb pick<n, b>(idx:U2, valid:Bool, x:[n]Item<b>) -> (y:[n]Item<b>, z:Item<b>) {
+  comptime const ports = n
+  mut tmp:[ports]Item<b> = nil
+  mut blank:Item<b>  = nil
+  for key in blank.keys() {
+    blank[key] = 0
+  }
+  for i in 0..<n {
+    tmp[i] = x[i]
+  }
+  for i in 0..<n {
+    y[i] = if valid { tmp[i] } else { blank }
+  }
+  z = tmp[idx]
+}
+pub mod probe(a:U8, idx:U2) -> (out:U8@[], second:U8@[]) {
+  comptime const ports = 1
+  mut v:[4]Item<8> = nil
+  for i in 0..<4 {
+    v[i] = (a=a ^ i, aux=i)
+  }
+  const r = pick<b=8, n=4>(idx, valid=a != 0, x=v)
+  out    = r.z.a
+  second = r.y[2].a
+}
+test probe.check {
+  mut d = probe
+  tick 4 {
+    d.a   = if clock == 0 { 0 } else { 0xa8 }
+    d.idx = clock
+    step
+    assert(d.out == (d.a ^ clock))
+    assert(d.second == (if clock == 0 { 0 } else { 0xaa }))
+  }
+}
+PRP
+"$LHD" sim "$W/rows.prp" --workdir "$W/arrays" >"$W/rows.log" 2>&1 || { cat "$W/rows.log"; exit 1; }
+if grep -F 'declared but never set and never used' "$W/rows.log"; then exit 1; fi
+
+# A projected output contains named subrecords alongside scalar fields.
+cat > "$W/link.prp" <<'PRP'
+pub type Flush<bits> = (valid:U1, addr:Unsigned(bits=bits))
+pub type Link<bits>  = (active:U1, flush:Flush<bits>)
+pub mod produce<bits>(x:Unsigned(bits=bits)) -> (y:Link<bits>@[], z:U1@[]) {
+  y.active = x#[0]
+  y.flush  = (addr=x, valid=x#[1])
+  z        = x#[2]
+}
+pub mod consume<bits>(y:Link<bits>) -> (v:Unsigned(bits=bits)@[]) {
+  v = if y.active != 0 and y.flush.valid != 0 { y.flush.addr } else { 0 }
+}
+pub mod link(a:U8) -> (out:U8@[], fixed:U8@[]) {
+  const src = produce<bits=8>(x=a)
+  out = consume<bits=8>(y=src.y)
+  fixed = consume<bits=8>(y=(active=a#[0], flush=(valid=1, addr=0xac)))
+}
+test link.forward {
+  mut d = link
+  tick 4 {
+    d.a = 0xa0 + clock
+    step
+    assert(d.out == (if clock == 3 { 0xa3 } else { 0 }))
+    assert(d.fixed == (if clock%2 == 1 { 0xac } else { 0 }))
+  }
+}
+PRP
+"$LHD" sim "$W/link.prp" --workdir "$W/linked"
