@@ -1542,6 +1542,52 @@ void gather_count_wire_drivers(const Lnast& ln, const Lnast_nid& stmts, absl::fl
     }
   }
 }
+
+// Static record-array writes drive subtrees. A whole-value write
+// conflicts with every descendant. Merge sibling arms only after
+// checking each independently, as for disjoint bit-slice drivers.
+using Wire_paths = std::vector<std::string>;
+bool overlapping_wire_paths(const Lnast& ln, const Lnast_nid& block, std::string_view wire, Wire_paths& paths, const Driver_scope* outer = nullptr) {
+  const Driver_scope scope(ln, block, outer);
+  if (scope.hides(wire)) {
+    return false;
+  }
+  for (const auto stmt : ln.children(block)) {
+    Wire_paths writes;
+    const auto kind = ln.get_type(stmt);
+    if (prp_wire_driver_store(ln, stmt, wire)) {
+      std::string path;
+      for (auto part = ln.get_sibling_next(ln.get_first_child(stmt)); ln.get_sibling_next(part).is_valid(); part = ln.get_sibling_next(part)) {
+        if (!Lnast_ntype::is_const(ln.get_type(part))) {
+          break;  // a dynamic write covers every index below this prefix
+        }
+        path.append(ln.get_name(part));
+        path += '.';
+      }
+      writes.emplace_back(std::move(path));
+    } else if (Lnast_ntype::is_if_like(kind)) {
+      for (auto arm : ln.children(stmt)) {
+        if (Lnast_ntype::is_stmts(ln.get_type(arm))) {
+          Wire_paths branch;
+          if (overlapping_wire_paths(ln, arm, wire, branch, &scope)) {
+            return true;
+          }
+          writes.insert(writes.end(), branch.begin(), branch.end());
+        }
+      }
+    } else if (Lnast_ntype::is_stmts(kind) && overlapping_wire_paths(ln, stmt, wire, writes, &scope)) {
+      return true;
+    }
+    for (const auto& path : writes) {
+      if (std::ranges::any_of(paths, [&](const auto& prev) { return prev.starts_with(path) || path.starts_with(prev); })) {
+        return true;
+      }
+    }
+    paths.insert(paths.end(), writes.begin(), writes.end());
+  }
+  return false;
+}
+
 }  // namespace
 
 void Prp2lnast::check_wire_drivers() const {
@@ -1738,6 +1784,12 @@ void Prp2lnast::check_wire_scope(const Lnast_nid& node) const {
         // single-driver PER LEAF; the base-level count is meaningless. detuple
         // splits it into per-leaf `wire io.a` nets, each checked downstream.
         if (field_wires.contains(wname)) {
+          const auto type = lnast->get_sibling_next(lnast->get_first_child(c));
+          Wire_paths paths;
+          if (Lnast_ntype::is_comp_type_array(lnast->get_type(type)) && overlapping_wire_paths(*lnast, node, wname, paths)) {
+            report_error(c, "wire-multiple-drivers", "name", std::format("array wire '{}' has overlapping drivers", wname),
+                         "drive each lane and field once, or put alternatives in one if/match");
+          }
           continue;
         }
         // A wire driven inside a loop is unrolled later — its multiplicity is
@@ -11933,6 +11985,22 @@ void Prp2lnast::emit_arg_type(const Lnast_nid& assign_parent, TSNode type_node) 
   // `typed_field`; `name:T = default` is an `assignment` whose lvalue is a
   // `typed_identifier`.
   std::string_view t(ts_node_type(type_node));
+  // Generic record aliases expand to inline tuples. Keep their field
+  // declarations inside the array, just as for a standalone tuple port.
+  if (t == "array_type") {
+    const auto base = child_by_field(type_node, "base");
+    const auto length = child_by_field(type_node, "length");
+    if (!ts_node_is_null(base) && !ts_node_is_null(length) && std::string_view(ts_node_type(base)) == "expression_type") {
+      for (const auto inner : ts_node_named_children(base)) {
+        if (std::string_view(ts_node_type(inner)) == "tuple") {
+          const auto array = lnast->add_child(assign_parent, Lnast_ntype::create_comp_type_array());
+          emit_arg_type(array, base);
+          lnast->add_child(array, array_dim_to_node(length));
+          return;
+        }
+      }
+    }
+  }
   if (t == "expression_type") {
     for (TSNode inner : ts_node_named_children(type_node)) {
       if (std::string_view(ts_node_type(inner)) != "tuple") {

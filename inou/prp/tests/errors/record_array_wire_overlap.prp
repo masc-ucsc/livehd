@@ -1,0 +1,14 @@
+/*
+:name: record_array_wire_overlap
+:type: error
+:error: overlapping drivers
+*/
+type Op = (tag:U4, data:U8)
+
+pub comb top(x:U4, y:U8) -> (z:U8) {
+  wire rows:[2]Op = nil // locate_error_here
+  rows[0] = (tag=x, data=y)
+  rows[1] = (tag=x, data=y)
+  rows[0].tag = 1
+  z = rows[0].tag ^ rows[1].data
+}

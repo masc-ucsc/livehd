@@ -900,6 +900,62 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       }
     }
     if (!type_nid.is_invalid() && Lnast_ntype::is_comp_type_array(lnast->get_type(type_nid))) {
+      // A record has no implicit bit order. Expose each fixed lane as
+      // a subtree of the same named ABI used for a nested record. Retain
+      // unresolved dimensions in the structural IO until specialization.
+      const auto elem = lnast->get_first_child(type_nid);
+      const auto dim = upass::array_level_dim(*lnast, type_nid);
+      if (elem.is_valid() && dim.is_valid() && Lnast_ntype::is_const(lnast->get_type(dim))) {
+        const auto n = upass::array_dim_lanes(lnast->get_name(dim));
+        if (n && *n > 0) {
+          const auto before = out.size();
+          const auto first = full + ".0";
+          if (Lnast_ntype::is_tuple_add(lnast->get_type(elem))) {
+            for (auto inner : lnast->children(elem)) {
+              flatten_assign(inner, first, collect_is_ref, out, smin, smax);
+            }
+            saw_composite_port = true;
+          } else if (Lnast_ntype::is_ref(lnast->get_type(elem))) {
+            const std::string element(lnast->get_name(elem));
+            if (std::ranges::find(gens, element) == gens.end()) {
+              std::string why;
+              Type_info lane;
+              if (!expand_named_type(lnast, element, first, true, out, smin, smax, lane, 0, why)) {
+                out.resize(before);
+              }
+            }
+          }
+          if (out.size() > before) {
+            const auto fields = out.size() - before;
+            constexpr size_t kMaxRecordLeaves = 1U << 16;
+            if (fields > kMaxRecordLeaves / *n) {
+              const auto msg = std::format("array port `{}` exceeds {} scalar fields", full, kMaxRecordLeaves);
+              livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                                 .code = "width-too-large",
+                                                                 .category = "bitwidth",
+                                                                 .pass = "upass.ssa",
+                                                                 .message = msg,
+                                                                 .span = lnast->span_of_nearest(assign_nid)});
+              throw std::runtime_error(msg);
+            }
+            for (int64_t i = 1; i < *n; ++i) {
+              const auto lane_prefix = full + "." + std::to_string(i);
+              for (size_t j = 0; j < fields; ++j) {
+                auto f = out[before + j];
+                const auto source = f.name;
+                f.name = lane_prefix + source.substr(first.size());
+                if (const auto it = array_type.find(source); it != array_type.end()) {
+                  auto origin = it->second;
+                  array_type.emplace(f.name, origin);
+                }
+                out.emplace_back(std::move(f));
+              }
+            }
+            inherit_default(full, rhs_nid, out, before);
+            return;
+          }
+        }
+      }
       array_type.insert_or_assign(full, Array_type_source{lnast, type_nid});
     }
     if (ti.bits == 0 && array_type.contains(full)) {

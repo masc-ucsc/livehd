@@ -1,0 +1,35 @@
+/*
+:name: record_array_ports
+:type: equiv
+:verilog_top: top
+:pyrope_top: top
+*/
+
+// Split a generic array by lane and field. Cross-connect the lanes so a
+// swapped index, truncated field or lost update changes the observable result.
+type Op = (tag:U4, data:U8)
+type Packet<w> = (tag:Unsigned(bits=w), data:U8)
+
+mod create<n>(x:U4, y:U8) -> (rows:[n]Packet<4>@[0]) {
+  for i in 0..<n {
+    const item:Packet<4> = (tag=x ^ i, data=y ^ (i*7))
+    rows[i] = item
+  }
+}
+
+comb consume<n,T>(rows:[n]T) -> (hi:U8, lo:U8) {
+  hi = rows[0].data ^ rows[1].tag
+  lo = rows[1].data ^ rows[0].tag
+}
+
+pub mod top(x:U4, y:U8) -> (a:U8@[0], b:U8@[0], c:U8@[0], d:U8@[0]) {
+  wire bus:[2]Op = nil
+  const delayed = consume<n=2,T=Op>(rows=bus)
+  const source = create<2>(x,y)
+  bus = source.rows
+  const direct = consume<n=2,T=Op>(rows=source.rows)
+  a = delayed.hi
+  b = direct.lo
+  c = bus[1].data
+  d = bus[x#[0]].data
+}

@@ -887,6 +887,7 @@ protected:
   bool try_detuple_tuple_add();
   bool try_detuple_tuple_get();
   bool try_detuple_typespec();
+  std::vector<std::pair<std::string, Lnast_node>> record_memory_values(const std::string& name);
   std::vector<std::pair<std::string, Lnast_node>> tuple_value_fields(std::string_view name);
   bool try_detuple_compare(bool negate);
   std::string detuple_text(const Lnast_nid& nid) const;
@@ -1071,6 +1072,8 @@ protected:
     // specialization (see maybe_specialize_template_call).
     bool from_default = false;
   };
+  uPass_detuple_registry::Layout record_array_fields(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& entry, bool output,
+                                                     const absl::flat_hash_map<std::string, Generic_bind>& binds);
   // One explicit `<…>` argument at a call site. `value` is the bound entity's
   // text (a type ref / tmp, a constant, or a lambda name); `name` is set for a
   // NAMED bind (`f<T=u8>`) and empty for a positional one.
@@ -1422,7 +1425,7 @@ protected:
   // explicit `<…>` generic refs, honoring the UFCS-receiver drop. Saves and
   // restores the cursor. Returns false on a malformed call shape (the caller
   // then declines the inline).
-  bool gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& actuals, std::vector<Generic_actual>& explicit_generics);
+  bool gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& actuals, std::vector<Generic_actual>& explicit_generics, bool* spread_expanded = nullptr);
   // Shared actual→param binding ladder (06-functions.md §"Argument naming"),
   // used by BOTH the real inline bind (try_inline_func_call, commit=true) and the
   // overload probe (signature_matches, commit=false) so the two can never drift.

@@ -1,0 +1,41 @@
+/*
+:name: record_array_register
+:type: equiv
+:verilog_top: reglanes
+:pyrope_top: reglanes
+*/
+
+type Op = (tag:U4, data:U8)
+
+mod create<n>(x:U4, y:U8) -> (rows:[n]Op@[0]) {
+  for i in 0..<n {
+    const item:Op = (tag=x ^ i, data=y ^ (i*7))
+    rows[i] = item
+  }
+}
+
+comb consume<n>(rows:[n]Op) -> (hi:U8, lo:U8) {
+  hi = rows[0].data ^ rows[1].tag
+  lo = rows[1].data ^ rows[0].tag
+}
+
+// The port carries individual lane fields. The local array must retain its
+// record type across specialization so indexed reads use per-field memories.
+mod capture<n,T>(rows:[n]T, index:U1) -> (a:U8@[0], c:U8@[0], d:U8@[0]) {
+  reg bus:[n]T = nil
+  const delayed = consume<2>(rows=bus)
+  a = delayed.hi
+  c = bus[1].data
+  d = bus[index].data
+  bus = rows
+}
+
+pub mod reglanes(x:U4, y:U8) -> (a:U8@[0], b:U8@[0], c:U8@[0], d:U8@[0]) {
+  const source = create<2>(x,y)
+  const saved = capture<n=2,T=Op>(rows=source.rows, index=x#[0])
+  const direct = consume<2>(rows=source.rows)
+  a = saved.a
+  b = direct.lo
+  c = saved.c
+  d = saved.d
+}

@@ -1,0 +1,13 @@
+/*
+:name: runtime_spread_duplicate
+:type: error
+:error: duplicate argument
+*/
+comb combine(a:U8, b:U8) -> (z:U8) {
+  z = a ^ b
+}
+pub comb top(x:U8, y:U8) -> (z:U8) {
+  const left = (const a=x, const b=y)
+  const right = (const a=y)
+  z = combine(...left, ...right) // locate_error_here
+}

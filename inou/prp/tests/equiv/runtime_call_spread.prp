@@ -1,0 +1,16 @@
+/*
+:name: runtime_call_spread
+:type: equiv
+:verilog_top: top
+:pyrope_top: top
+*/
+
+comb combine(a:U8, b:U8, c:U8, d:U8) -> (z:U8) {
+  z = (a & b) ^ (c | d)
+}
+
+pub comb top(x:U8, y:U8) -> (z:U8) {
+  const left = (const b=15, const a=x)
+  const right = (const c=y, const d=32)
+  z = combine(...left, ...right)
+}
