@@ -1,0 +1,23 @@
+/*
+:name: nested_out
+:type: simulation
+*/
+type Field<W> = (bits:Unsigned(bits=W), active:U1)
+type Fault    = (id:U3, bad:U1)
+type Lane<W>  = (inner:Field<W>, flag:Fault)
+mod make<W, N=2>(x:Unsigned(bits=W)) -> (lanes:[N]Lane<W>@[0], ready:U1@[0]) {
+  ready = 1
+  for i in 0..<N {
+    lanes[i] = (flag=(bad=0, id=i), inner=(active=1, bits=x))
+  }
+}
+pub mod nested_out(x:U7) -> (y:U7@[0]) {
+  const q = make<W=7>(x)
+  y = q.lanes[1].inner.bits
+}
+test nested_out.pass {
+  mut d = nested_out
+  d.x = 99
+  step
+  assert(d.y == 99)
+}

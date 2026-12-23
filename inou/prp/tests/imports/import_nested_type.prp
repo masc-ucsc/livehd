@@ -1,0 +1,21 @@
+/*
+:name: import_nested_type
+:type: simulation
+*/
+const queue = import("lib_nested_entry")
+// The caller has its own unrelated binding with the same name.
+const fields = 1
+pub mod import_nested_type(x:U7) -> (y:U7@[0]) {
+  mut row:[1]queue.Entry<7> = nil
+  row[0] = (offset=x, valid=fields)
+  y      = if row[0].valid != 0 { row[0].offset } else { 0 }
+}
+
+test import_nested_type.offset {
+  mut dut = import_nested_type
+  tick 2 {
+    dut.x = 99
+    step
+    assert(dut.y == 99)
+  }
+}

@@ -60,6 +60,25 @@ const Ast* first_identifier(const Ast* n) {
   return nullptr;
 }
 
+std::optional<std::string_view> imported_unit(std::string_view src, const Ast* rhs) {
+  if (!rhs || rhs->kind != Kind::function_call_expression) {
+    return std::nullopt;
+  }
+  const auto call = trim(text_of(src, rhs));
+  if (!call.starts_with("import(")) {
+    return std::nullopt;
+  }
+  const auto q = call.find_first_of("\"'", 7);
+  if (q == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto end = call.find(call[q], q + 1);
+  if (end == std::string_view::npos) {
+    return std::nullopt;
+  }
+  return call.substr(q + 1, end - q - 1);
+}
+
 // One generic parameter (`W`, `W=32`, `W:U8=32`): the name is the first token, the
 // default is the text after the first depth-0 `=`.
 Param parse_param(std::string_view node_text) {
@@ -205,10 +224,23 @@ Unit_templates scan_unit(std::string_view path, std::string_view source) {
         if (const Ast* nm = kid_with_field(st, Field::f_name)) {
           out.top_names.emplace(text_of(src, nm));
         }
+      } else if (st->kind == Kind::import_statement) {
+        const auto* alias = kid_with_field(st, Field::f_alias);
+        const auto* unit = kid_with_field(st, Field::f_module);
+        if (alias && unit) {
+          const auto literal = trim(text_of(src, unit));
+          const auto name = std::string(text_of(src, alias));
+          if (literal.size() > 2) {
+            out.top_names.emplace(name);
+            out.imports.emplace(name, literal.substr(1, literal.size() - 2));
+          }
+        }
       } else if (st->kind == Kind::assignment) {
-        if (const Ast* lv = kid_with_field(st, Field::f_lvalue)) {
-          if (const Ast* id = first_identifier(lv)) {
-            out.top_names.emplace(text_of(src, id));
+        if (const auto* id = first_identifier(kid_with_field(st, Field::f_lvalue))) {
+          const auto name = std::string(text_of(src, id));
+          out.top_names.emplace(name);
+          if (auto unit = imported_unit(src, kid_with_field(st, Field::f_rvalue))) {
+            out.imports.emplace(name, *unit);
           }
         }
       }

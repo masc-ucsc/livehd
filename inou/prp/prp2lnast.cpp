@@ -8706,47 +8706,69 @@ std::optional<Prp2lnast::Template_ref> Prp2lnast::find_type_template(std::string
     }
   }
   // An import binding names the unit (`prefix`) or one of its entries (the bare name).
-  const auto binding = prefix.empty() ? last : prefix;
-  const auto raw = import_raw_of(binding);
-  if (!raw || raw->starts_with("lg:") || raw->starts_with("ln:")) {
+  // Expansion of an imported record may produce e.g. queue.bounds.Position.
+  // Follow each import in its declaring file, even if the caller happens to
+  // have a different binding with that name. Only expansions introduce paths
+  // through another unit's private import bindings.
+  auto binding = prefix.empty() ? last : prefix;
+  if (type_alias_depth_ == 0 && binding.contains('.')) {
     return std::nullopt;
   }
-  std::string entry(prefix.empty() ? std::string_view{} : last);
-  // Resolving an import touches the file system: do it once per import spelling.
-  auto resolved = import_path_cache_.find(*raw);
-  if (resolved == import_path_cache_.end()) {
-    Resolved_import found;
-    livehd::prp_import::Resolver resolver;
-    for (const auto& candidate : livehd::prp_import::candidates(*raw)) {
-      found.path = resolver.find(livehd::prp_import::dir_of(src_filename), candidate);
-      if (!found.path.empty()) {
-        found.candidate_size = candidate.size();
-        break;
+  auto raw = import_raw_of(binding.substr(0, binding.find('.')));
+  std::string from(src_filename);
+  std::string entry(last);
+  std::shared_ptr<prp_type_alias::Unit_templates> slot;
+  while (raw && !raw->starts_with("lg:") && !raw->starts_with("ln:")) {
+    const auto dir = livehd::prp_import::dir_of(from);
+    const auto key = from == src_filename ? *raw : absl::StrCat(dir, "\n", *raw);
+    auto resolved = import_path_cache_.find(key);
+    if (resolved == import_path_cache_.end()) {
+      Resolved_import found;
+      livehd::prp_import::Resolver resolver;
+      for (const auto& candidate : livehd::prp_import::candidates(*raw)) {
+        found.path = resolver.find(dir, candidate);
+        if (!found.path.empty()) {
+          found.candidate_size = candidate.size();
+          break;
+        }
       }
+      if (found.path.empty()) {
+        return std::nullopt;
+      }
+      resolved = import_path_cache_.emplace(key, std::move(found)).first;
     }
-    if (found.path.empty()) {
-      return std::nullopt;  // not cached: the unit may become resolvable later
+    const auto& path = resolved->second.path;
+    auto& cached = unit_templates_cache_[path];
+    if (!cached) {
+      std::ifstream ifs(path, std::ios::binary);
+      std::stringstream ss;
+      ss << ifs.rdbuf();
+      const std::string bytes = ss.str();
+      cached = std::make_shared<prp_type_alias::Unit_templates>(prp_type_alias::might_have_templates(bytes) ? prp_type_alias::scan_unit(path, bytes)
+                                                                                                            : prp_type_alias::Unit_templates{});
     }
-    resolved = import_path_cache_.emplace(*raw, std::move(found)).first;
-  }
-  const std::string& path = resolved->second.path;
-  if (path.empty()) {
-    return std::nullopt;
-  }
-  if (prefix.empty()) {
-    if (resolved->second.candidate_size >= raw->size()) {
-      return std::nullopt;  // a whole-unit binding used as a bare type name
+    slot = cached;
+    const auto sep = binding.find('.');
+    if (sep == std::string_view::npos) {
+      if (prefix.empty()) {
+        if (resolved->second.candidate_size >= raw->size()) {
+          return std::nullopt;
+        }
+        entry = raw->substr(resolved->second.candidate_size + 1);
+      }
+      break;
     }
-    entry = raw->substr(resolved->second.candidate_size + 1);  // `import("unit.Entry")`
+    binding.remove_prefix(sep + 1);
+    const auto nested = slot->imports.find(std::string(binding.substr(0, binding.find('.'))));
+    if (nested == slot->imports.end()) {
+      return std::nullopt;
+    }
+    from = path;
+    raw = nested->second;
+    slot.reset();
   }
-  auto& slot = unit_templates_cache_[path];
   if (!slot) {
-    std::ifstream ifs(path, std::ios::binary);
-    std::stringstream ss;
-    ss << ifs.rdbuf();
-    const std::string bytes = ss.str();
-    slot = std::make_shared<prp_type_alias::Unit_templates>(prp_type_alias::might_have_templates(bytes) ? prp_type_alias::scan_unit(path, bytes)
-                                                                                                        : prp_type_alias::Unit_templates{});
+    return std::nullopt;
   }
   const auto it = slot->by_name.find(entry);
   if (it == slot->by_name.end()) {
@@ -8945,8 +8967,11 @@ prpparse::Ast* Prp2lnast::hoist_type_alias(prpparse::Ast* node, const prpparse::
   if (stmt == nullptr) {
     report_error(TSNode{use, prp_buf.get()}, "type-alias-expansion", "type", "cannot hoist the type alias expansion", "");
   }
-  // The expansion can itself name another record alias.
+  // Hoisting reparses the expansion. Retain its declaration scope when
+  // resolving members such as queue.bounds.Position a second time.
+  ++type_alias_depth_;
   expand_type_applications(stmt);
+  --type_alias_depth_;
   pending_hoists_.push_back(Hoist{.list = statement->parent, .before = statement, .stmt = stmt});
   return parse_synth_type(name, use);
 }

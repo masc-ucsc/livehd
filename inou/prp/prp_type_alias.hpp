@@ -45,7 +45,8 @@ struct Template {
 // mention and an importer must therefore qualify (`unit.Name`).
 struct Unit_templates {
   std::map<std::string, Template> by_name;
-  std::set<std::string>           top_names;
+  std::set<std::string> top_names;
+  std::map<std::string, std::string> imports;  // file-scope binding to source spelling
 };
 
 // The template a `type` statement declares: it must have generics and an aliased

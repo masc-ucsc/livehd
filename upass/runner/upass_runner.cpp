@@ -16896,14 +16896,25 @@ uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shar
     return {};
   }
   uPass_detuple_registry::Layout layout;
-  if (Lnast_ntype::is_ref(callee->get_type(elem))) {
-    const auto name = callee->get_name(elem);
+  const auto append_named = [&](const Lnast_nid& node, const std::string& prefix) {
+    const auto name = callee->get_name(node);
     const auto key = std::string(detuple_file_name(callee->get_top_module_name())) + "\n" + std::string(name);
+    const uPass_detuple_registry::Layout* fields = nullptr;
     if (const auto binding = binds.find(name); binding != binds.end()) {
-      layout = binding->second.tuple_fields;
+      fields = &binding->second.tuple_fields;
     } else if (const auto it = detuple_registry_->named_types.find(detuple_resolve_alias(key)); it != detuple_registry_->named_types.end()) {
-      layout = it->second;
+      fields = &it->second;
     }
+    if (!fields || fields->empty()) {
+      return false;
+    }
+    for (const auto& f : *fields) {
+      layout.push_back({prefix + f.name, f.type});
+    }
+    return true;
+  };
+  if (Lnast_ntype::is_ref(callee->get_type(elem))) {
+    append_named(elem, "");
   } else if (Lnast_ntype::is_tuple_add(callee->get_type(elem))) {
     // Nested records occupy one pin per leaf in every array lane.
     const auto collect = [&](auto&& self, const Lnast_nid& record, const std::string& prefix) -> bool {
@@ -16917,6 +16928,13 @@ uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shar
         const auto path = prefix + std::string(callee->get_name(name));
         if (Lnast_ntype::is_tuple_add(callee->get_type(type))) {
           if (!self(self, type, path + ".")) {
+            return false;
+          }
+          continue;
+        }
+        // An inline record may itself contain a file-local named record.
+        if (Lnast_ntype::is_ref(callee->get_type(type))) {
+          if (!append_named(type, path + ".")) {
             return false;
           }
           continue;

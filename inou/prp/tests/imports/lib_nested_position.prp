@@ -1,0 +1,1 @@
+pub type Position<W> = Unsigned(bits=W)

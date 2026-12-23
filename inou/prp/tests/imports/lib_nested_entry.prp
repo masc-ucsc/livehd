@@ -1,0 +1,2 @@
+const fields = import("lib_nested_position")
+pub type Entry<W> = (offset:fields.Position<W>, valid:U1)
