@@ -237,6 +237,23 @@ mut arr = [1, 2, 3]                    // [] = array: all entries same type
 * Access: `p.x`, `t[0]`, `a['r1']`. Integer indices select *positional*
   entries only; named fields are name-access only.
 * `(...a, b=2)` splices in place (duplicate name = error).
+  Write `(...a, ...b)` to merge two disjoint sets of fields. In
+  `(a, ...b)` the first element remains positional. Use `...b` in a
+  call to supply its named arguments. An inferred literal can declare
+  its fields explicitly. A literal assigned to a known record type can
+  use that type's field names directly.
+
+  ```pyrope
+  const request = (const tag=tag, const valid=valid)
+  const payload = (const data=data)
+  const result = (...request, ...payload)
+  ```
+
+  To change an existing writable field, copy the record into a local
+  `mut next = current`, then write `next.mask = current.mask & ~resolved`.
+  An explicitly typed record has a fixed shape. A splice cannot overwrite
+  a field. For a computed generic argument, group the expression, as in
+  `Completion<(std.clog2(rows) + std.clog2(width))>`.
 * A selector `[...]` takes ONE expression (integer, string, range, or a
   conditional) — `a[0,1]` is not allowed.
 * Mutability: outer `const` freezes every field; inner `const` pins one field
@@ -336,6 +353,23 @@ lane widths. There is no `concat`/`{a,b}` form.
   `sat d += 1`); an unannotated narrowing assignment is a compile error.
 
 ## Registers and timing
+
+With default program ordering, read the current value before its first
+write. A later read can see the update in the same cycle. Advance a delay
+line from the consumer back to the producer after the last use of each
+old value. This example assumes `blocked` and `delayed` are eight-bit ports.
+
+```pyrope
+reg previous:U8 = 0
+reg older:U8 = 0
+delayed = older
+older = previous
+previous = blocked
+```
+
+For an array, also check dynamic addresses that can alias. Use
+`ordering="old"` when the contract requires committed data throughout
+the cycle and the reads cannot conveniently precede the writes.
 
 ```pyrope
 reg counter:U8 = 0            // '= 0' is the RESET value (nil ⇒ no reset)
@@ -484,6 +518,14 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   `reg arr:[1024]Tag = my_reset_mod`.
 
 ## Wire — single-driver combinational nets
+
+A fixed array of records can carry feedback to an earlier consumer.
+Declare `wire reports:[ports]Report<C> = nil`, fill every lane of
+`mut collected:[ports]Report<C> = nil` inside the producer loop, then
+drive `reports = collected` once after the loop. A disabled producer
+still needs defined outputs. Drive an idle record with `valid=0` and
+defined payload fields in every lane. Assigning `nil` leaves an output
+undriven.
 
 `wire` declares ONE combinational net with **exactly one driver** (a Verilog
 continuous-assign). Unlike `mut` (last write in *program order*), a `wire` may

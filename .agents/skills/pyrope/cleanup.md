@@ -94,11 +94,41 @@ findings says nothing about naming, types, structure or correctness.
   build a named one. Change callee and callers together.
 * Assign whole tuples instead of field-by-field copies; make producer and
   consumer agree on field names and nesting.
+* Group fields by consumer and cycle. A request, an early wakeup, a
+  writeback and a redirect can name the same instruction and still have
+  different valid and kill conditions. Give each its own record. Use
+  `[ports]Result<C>` when the next block selects a port. Drop redundant
+  `io_` prefixes on internal fields. Pass `reports` directly when both ends
+  call the port `reports`. Keep adapters close to packed consumers.
+* Derive a field's width from the protocol it belongs to. For example, a
+  completion carries a ROB tag and five FP flags. An immediate tag width
+  that happens to equal five in the default configuration cannot set the
+  stride of a flags vector.
 * Keep explicit bit packing only for real encodings, bit-vector operations and
   external boundaries; document lane order and widths there. A compiler failure
   on a valid bundle connection calls for a reproducer, not a packed interface.
 
 **Expressions**
+
+* Recover the selection rule before replacing a mux tree. A branch unit
+  may select metadata from the first surviving port while combining target
+  bits from every survivor. Preserve both rules and the no-hit value.
+* For decoders, separate instruction patterns from operand selection and
+  exception priority. Give control fields names. Use independent tests
+  for overlapping mask rows that contribute bits together. For example,
+  with a comptime tuple of `(mask, value, flags)` rows and a typed
+  accumulator initialized to zero, use
+
+  ```pyrope
+  for row in table {
+    if (inst & row[0]) == row[1] {
+      selected = selected | row[2]
+    }
+  }
+  ```
+
+  Reserve `match` for disjoint cases such as immediate formats. Use
+  `if/elif` when only the highest-priority fault supplies the cause.
 
 * Loops, reductions and whole-vector operations instead of per-bit statements:
   `bin#[i] = gray#^[i..]`, `count = v#+[..]`, `mask#[i] = last#|[i..]`,
@@ -129,6 +159,20 @@ findings says nothing about naming, types, structure or correctness.
   `v & -v`, an AND-OR select over a decoded index instead of a wide shift.
 
 **State**
+
+* Keep arbitration, translation and faults, associative searches, and
+  retirement separate. Name each grant by the resource it consumes.
+  A store can drain while a load translates. One global winner would
+  suppress a legal pair. Keep parallel search masks packed.
+* For a queue, read the current row, edit a local copy in priority order
+  and write it once after all current-state consumers. Share common
+  occupancy and branch-mask rules between queues. Specify what happens
+  when allocation, retirement, retry and a kill coincide.
+* Read downstream stages before writing upstream registers. Check **all**
+  readers, including later priority encoders and debug outputs, before
+  removing `ordering="old"`. A wakeup selector may need both this cycle's
+  blocked mask and the previous one. Writing the history register between
+  readers silently shortens that delay. See [register timing](semantics.md#registers-and-timing).
 
 * Declare reset value and pins on the register:
   `reg last:U16:[reset_pin=rst] = 0x8000` (sync, active-high by default;
@@ -184,6 +228,15 @@ mod wrapper<C=profile>(active:Bool, d:Unsigned(bits=C.width))
 ```
 
 ## 4. Verify each step
+
+* For a combinational rewrite, wrap both versions with the same concrete
+  ports and compare all output fields with `lhd lec`. Leave instruction,
+  status, exception and shadow inputs free. Check more than one width and
+  feature set. Include reserved encodings when preserving emitted behavior.
+* Exercise concurrent requests, simultaneous redirects, a killed producer,
+  a disabled unit, and same-slot retirement and reuse. Check data as well
+  as valid bits. Run a long comparison against the original after focused
+  tests. A passing driver alone can miss a changed checksum.
 
 * **Behavior-preserving edits** can be checked against the latest verified snapshot
   (compile each with `--set compile.upass.inline=false` and its own

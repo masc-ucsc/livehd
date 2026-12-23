@@ -16,6 +16,10 @@ simulation, proof and placement workflows, see the [LiveHD skill](../livehd/SKIL
 
 ## Rules that apply to every task
 
+For a generated datapath, start with the [cleanup guide](cleanup.md#3-what-clean-pyrope-looks-like).
+It covers per-port records, queue updates, overlapping decode rows and how to
+check that a register reordering preserves the observed cycle.
+
 * Run `lhd pyrope fmt --verify -i` on each edited Pyrope source and testbench.
   Run `lhd pyrope style` on the formatted files, address its findings, and
   format again after any further edits.
