@@ -15,11 +15,19 @@
 tolg connects the per-port <code>clock_pin</code> sinks, cgen emits the multiclock
 memory wrapper, and the Pyrope regression verifies distinct write/read clock bindings.</p>
 
-<h2>Pending Verilog-reader gap</h2>
-<p>Verify and fix the <code>--reader slang</code> path for an inferred 2-read/1-write
-memory whose ports use three distinct clocks. The driving XiangShan
+<h2>Slang regression still needed</h2>
+<p>The original XiangShan
 <code>data_mem_8x4</code> case historically compiled without a diagnostic while dropping
 the two read clocks and binding every port to the write clock.</p>
+
+<p><strong>Local check, 2026-12-23.</strong> On an 8 × 4 array with two registered
+reads and one synchronous write, <code>--reader slang</code> emitted a zero-latency
+read wrapper with <code>wclk</code> for writes. Separate output registers kept
+<code>r0clk</code> and <code>r1clk</code>. With and without read enables, the emitted
+Verilog proved equivalent to a Yosys import of the source. On the version without
+read enables, replacing either read clock with <code>wclk</code> produced a
+counterexample. This covers the register form only. The three-clock wrapper
+and the original design still need verification.</p>
 
 <ol>
 <li><strong>Add a self-contained regression.</strong> Check in a small SystemVerilog

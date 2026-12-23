@@ -5,7 +5,7 @@
 
 #include "backseed.hpp"
 
-// The pinned CaDiCaL bridge shared with pass/usyn/xag_satsweep.cpp.
+// The pinned CaDiCaL bridge shared with synth/xag/xag_satsweep.cpp.
 extern "C" {
 void* lhd_sat_create(int);
 void lhd_sat_destroy(void*);

@@ -85,13 +85,12 @@ local resource counts are reproducible for both backends, but cross-platform
 resource allowances have not been calibrated.
 
 `lhd.jobs=0` selects affinity-visible CPUs (at most two under Bazel tests).
-It is a shared ceiling for formal arms, LLVM object workers and native USYN.
+It is a shared ceiling for formal arms, LLVM object workers and native synthesis.
 Admission can fall below it based on external CPU load, measured free memory,
 and an EWMA of memory per work unit. A manager always admits one job globally;
 additional work must fit below half the effective physical/cgroup RAM and
 available memory. Forked arms share reservations, and parents release killed
-workers. Native USYN currently admits one whole-design job; the legacy region
-scheduler is not its execution path. Host C++/ninja compilation samples a fixed
+workers. Host C++/ninja compilation samples a fixed
 limit at launch. ABC keeps independent `abc.threads` scheduling. Retired
 `formal.jobs`, `sim.jobs` and `synth.threads` give directed `lhd.jobs` errors.
 `--stats` reports admission and per-arm engine/profile/verdict/time/queue/cancel

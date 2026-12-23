@@ -449,10 +449,10 @@ hhds::Pin_class replicate_enable(hhds::Graph& g, const hhds::Pin_class& cond, co
   return out;
 }
 
-// `instances`: every Sub node that instantiates `parent` (prune_reads only). A port the parent drives from one of its
+// `instances`: every Sub node that instantiates `parent` . A port the parent drives from one of its
 // own inputs is then read through what each instance drives that input with, so the zeros a parent of `parent`
-// provably feeds still reach the lowering (a usyn region boundary between the enable logic and the memory).
-std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& mem, bool lower, Scratch* scratch, const fs::path& rtl_dir, bool prune_reads,
+// provably feeds still reach the lowering (a region boundary between the enable logic and the memory).
+std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& mem, bool lower, Scratch* scratch, const fs::path& rtl_dir,
                                      const std::vector<hhds::Node_class>& instances = {}, const Direct_memory& direct = {}) {
   std::map<int, bool> read;
   std::map<int, std::string> port_names;
@@ -553,7 +553,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // A write-enable lane vector that is one condition on a constant lane pattern
       // enters the module as that one bit (see lane_enable_of).
       std::optional<Lane_enable> lanes;
-      if (prune_reads && lower && off == 4 && !in_drv.is_const()) {
+      if (lower && off == 4 && !in_drv.is_const()) {
         lanes = lane_enable_of(in_drv);
       }
       if (!input_pins.contains(pname)) {
@@ -595,7 +595,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
           }
         }
         driver = replicate_enable(*body, driver, lanes->lanes, width);
-      } else if (prune_reads && lower && !in_drv.is_const() && (off == 0 || off == 3 || off == 4)) {
+      } else if (lower && !in_drv.is_const() && (off == 0 || off == 3 || off == 4)) {
         // Bits the parent provably drives with 0 (a write-enable lane vector is
         // `cond ? lanes : 0` with a constant lane pattern, an address is
         // narrower than its port, ...) are fed to the memory as constants, so
@@ -640,7 +640,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   std::map<std::string, std::vector<bool>> observed;
   for (const auto& [pid, pin] : douts) {
     auto pname = pid == Ntype::Memory_readall_pid ? std::string("read_all") : std::format("rd_dout_{}", int(pid) - nw);
-    if (prune_reads && lower && pid != Ntype::Memory_readall_pid) {
+    if (lower && pid != Ntype::Memory_readall_pid) {
       if (auto bits = observed_bits(pin, std::max(gu::bits_of(pin), 1)); bits) {
         observed.emplace(pname, std::move(*bits));
       }
@@ -980,27 +980,24 @@ std::shared_ptr<hhds::Graph> enclose_native_memory(hhds::Graph& parent, const hh
   if (!gu::has_name(mem)) {
     mem.attr(hhds::attrs::name).set(gu::default_instance_name(mem));
   }
-  return enclose(parent, mem, false, nullptr, fs::path{}, false);
+  return enclose(parent, mem, false, nullptr, fs::path{});
 }
 
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold pass_mode,
-                                                               uint64_t max_bits, std::vector<Memory_row>* report, bool prune_reads,
-                                                               const Direct_memory& direct) {
+                                                               uint64_t max_bits, std::vector<Memory_row>* report, const Direct_memory& direct) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
   std::unique_ptr<Scratch> scratch;
   fs::path rtl;
-  // prune_reads: who instantiates each definition, for the facts a port reads across its parent's inputs.
+  // Who instantiates each definition, for the facts a port reads across its parent's inputs.
   std::map<const hhds::Graph*, std::vector<hhds::Node_class>> instances_of;
-  if (prune_reads) {
-    for (const auto& graph : graphs) {
-      if (!graph) {
-        continue;
-      }
-      for (const auto node : graph->body().nodes()) {
-        if (gu::type_op_of(node) == Ntype_op::Sub && !node.is_loop_subnode()) {
-          if (const auto callee = node.get_subnode_graph()) {
-            instances_of[callee.get()].push_back(node);
-          }
+  for (const auto& graph : graphs) {
+    if (!graph) {
+      continue;
+    }
+    for (const auto node : graph->body().nodes()) {
+      if (gu::type_op_of(node) == Ntype_op::Sub && !node.is_loop_subnode()) {
+        if (const auto callee = node.get_subnode_graph()) {
+          instances_of[callee.get()].push_back(node);
         }
       }
     }
@@ -1111,7 +1108,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         if (!inline_array) {
           continue;
         }
-        modules.push_back(enclose(*graph, mem, false, nullptr, rtl, prune_reads));
+        modules.push_back(enclose(*graph, mem, false, nullptr, rtl));
         continue;
       }
       // The division form never overflows; an unknown `bits` is not oversized.
@@ -1193,7 +1190,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         fs::create_directory_symlink(memory_rtl_dir(), scratch->path / "rtl");
         rtl = scratch->path / "rtl";
       }
-      modules.push_back(enclose(*graph, mem, map, scratch.get(), rtl, prune_reads, instances, direct));
+      modules.push_back(enclose(*graph, mem, map, scratch.get(), rtl, instances, direct));
     }
   }
   return modules;

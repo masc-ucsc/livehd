@@ -1,5 +1,7 @@
 # Repair a rejected mapping or spend the calls on its successor?
 
+The `synth.backsynth.repair` option measured here was removed: no automatic run of the CPU pairs used it.
+
 **Try repair after the ordinary cover competition. Keep it opt-in.**
 One local edit unlocked a 55.77 ps improvement in final setup slack on a
 16-bit multiply/XOR datapath. Most attempts consumed calls that the

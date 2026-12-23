@@ -35,8 +35,7 @@ public:
   [[nodiscard]] bool started() const override { return lib_loaded_; }
   [[nodiscard]] std::shared_ptr<void> region_scope() override;
   [[nodiscard]] synth::Region_plan plan(const synth::Region_ctx& ctx) override;
-  [[nodiscard]] std::optional<synth::Cell_netlist> map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const synth::Region_rewrite& rewrite,
-                                                       synth::Region_qor& q) override;
+  [[nodiscard]] std::optional<synth::Cell_netlist> map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, synth::Region_qor& q) override;
   [[nodiscard]] const synth::Cell_library& cells() const override { return cell_library_; }
   void end_region() override;
   [[nodiscard]] uint64_t projected_memory(uint64_t aig_nodes) const override;

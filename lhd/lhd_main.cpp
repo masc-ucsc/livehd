@@ -381,7 +381,7 @@ int main(int argc, char** argv) {
   // `lhd`. Silent by default; LHD_MEMORY_DEBUG reports the armed ceiling.
   // This is a backstop, not a clean error by itself. What makes it clean: pass/abc's
   // sampled admission refuses a region before it allocates, the std::bad_alloc a
-  // failed allocation raises is caught at the pass.abc/pass.usyn entry (a
+  // failed allocation raises is caught at the pass.abc/pass.bsyn entry (a
   // `memory-exhausted` TIMEOUT-memory error) and in the formal engines, and a
   // forked prover child killed at this ceiling is decoded by its parent -- all
   // of them report TIMEOUT-memory (lec / formal verify exit 0 with a warning)

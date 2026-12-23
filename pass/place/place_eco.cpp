@@ -169,7 +169,7 @@ bool eco_dirty(const std::map<std::string, const ph::Component*>& reference, con
 }
 // Nearest-whitespace ECO legalization of the dirty single-row CORE cells
 // around every other cell. Multi-row obstacles keep multirow_padding_sites
-// free on both sides, as the two-row ECO (multirow_eco.hpp) keeps them.
+// free on both sides.
 // Wished positions of the cells an optimization step added or moved. Nothing legalizes them, so a step that seeds
 // many cells at one spot (the buffers of one net, the repairs of one cone) leaves a pile several times denser than
 // the rows hold, and the router would have to carry it out. A pile is spread here the way global placement would

@@ -10,10 +10,10 @@
 namespace livehd::bsyn {
 
 enum class Replay { off, only, recover, resume, adaptive };
-enum class Mode { sharing, split, upstream, cells };
+enum class Mode { upstream, cells };
 struct Cover_selection;
 struct Options {
-  Mode mode = Mode::sharing;
+  Mode mode = Mode::upstream;
   unsigned calls = 110, rounds = 4, max_fanout = 0;
   uint64_t work = 4000000;
   uint64_t cell_work = 4000000;
@@ -28,7 +28,6 @@ struct Options {
   double delay_exponent = 2;  // whole-cover ranking only, -1 selects automatic weighting
   double respace = 0.01;  // area change, as a fraction, below which the wires keep their length
   bool strict = false;
-  bool repair = false;              // spend at most an eighth of each search budget on a blocked cover
   double critical_band = 0.05;      // fraction of each setup budget protected above WNS, zero disables trades
   double match_window_percent = 0;  // measured setup window for cone and cut selection, independent of slack trades
   bool band_passing = false;        // let an endpoint that meets its requirement trade slack by the same band

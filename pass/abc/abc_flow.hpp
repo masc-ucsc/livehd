@@ -17,10 +17,6 @@ struct Flow_plan {
   // Empty flow accepts an already mapped network for cell sizing only.
   std::string flow, size_to_budget, map_step, remap_post, area_flow;
   bool ladder = false, remappable = false, area_candidate = false;
-  // With an empty flow: the caller already ran exactly the mapping-only
-  // `map_step` (after `&st`) and `remap_post`, so area recovery may `&undo`
-  // and re-run that mapper. No Boolean restructuring is involved.
-  bool mapped_remap = false;
   bool wire_loads = false, annotate_wire_commands = false;
   float budget = 0;
   uint32_t area_relax_pct = 0;
@@ -49,8 +45,6 @@ Flow_qor physical_flow_qor(void* mapped, bool wire_loads = false);
 // `dnsize` tails, the boundary re-size and the SCL QoR timer): the parsed
 // Liberty (an SC_Lib*) carries 2-D NLDM slew/load surfaces. See abc_flow.cpp.
 bool lib_has_nldm_timing(const void* scl_lib);
-// lib_has_nldm_timing of the entered frame's SCL library.
-bool frame_has_nldm_timing();
 
 // Convert measured slack to ABC's bounded area-recovery percentage.
 int area_relax_percent(float target, float achieved, uint32_t cap);

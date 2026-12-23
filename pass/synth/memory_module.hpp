@@ -95,13 +95,10 @@ using Direct_memory = std::function<bool(std::string_view, const hhds::Node_clas
 // memories whose cgen form is an inline array are also enclosed in a module.
 // The returned definitions belong to the parents' scratch graph library.
 // `max_bits` (0 = no limit) is the `auto` storage threshold only.
-// `prune_reads` (pass.abc.memory_prune_reads): a lowered memory's read port whose
-// readers all take constant Get_mask windows of its word has every bit outside
-// those windows cleared at the module output, so the mapper drops the read mux
-// logic of the bits nobody observes. Off by default.
+// A lowered memory's read port whose readers all take constant Get_mask windows of its word has every bit outside
+// those windows cleared at the module output, so the mapper drops the read mux logic of the bits nobody observes.
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold mode, uint64_t max_bits,
-                                                               std::vector<Memory_row>* report = nullptr, bool prune_reads = false,
-                                                               const Direct_memory& direct = {});
+                                                               std::vector<Memory_row>* report = nullptr, const Direct_memory& direct = {});
 
 // Enclose one Memory node of `parent` in its native instance module (the `cgen_memory_*` shape an
 // inline-array memory gets from build_memory_modules): the node becomes a Sub of a new module in

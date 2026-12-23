@@ -576,50 +576,11 @@ inline std::vector<Bit> build_shr(Ops& ops, const std::vector<Bit>& a, const std
 // barrel over the truncated amount net would.
 template <class Bit, class Ops>
 inline std::vector<Bit> build_table_shr_prefix(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& index, Bit fill,
-                                               const std::vector<uint64_t>& amounts, int out_w, bool decode = false) {
+                                               const std::vector<uint64_t>& amounts, int out_w) {
   const int w = static_cast<int>(a.size());
   out_w = std::clamp(out_w, 0, w);
   const size_t choices = size_t{1} << index.size();
   std::vector<Bit> result(static_cast<size_t>(out_w));
-  if (decode && index.size() >= 2) {
-    // One decoder for the word: hit[v] is the product of the index literals of the value v.
-    std::vector<Bit> hit{};
-    for (size_t k = 0; k < index.size(); ++k) {
-      const Bit yes = index[k], no = ops.inv(yes);
-      if (k == 0) {
-        hit = {no, yes};
-        continue;
-      }
-      std::vector<Bit> next(2 * hit.size());
-      for (size_t v = 0; v < hit.size(); ++v) {
-        next[v] = ops.and_(hit[v], no);
-        next[v + hit.size()] = ops.and_(hit[v], yes);
-      }
-      hit = std::move(next);
-    }
-    for (int bit = 0; bit < out_w; ++bit) {
-      std::vector<Bit> level;
-      for (size_t v = 0; v < choices; ++v) {
-        const uint64_t amt = v < amounts.size() ? amounts[v] : static_cast<uint64_t>(w);
-        const Bit data = amt < static_cast<uint64_t>(w - bit) ? a[static_cast<size_t>(bit) + amt] : fill;
-        if (data != ops.zero()) {
-          level.push_back(ops.and_(hit[v], data));
-        }
-      }
-      if (level.empty()) {
-        level.push_back(ops.zero());
-      }
-      while (level.size() > 1) {
-        std::vector<Bit> next;
-        for (size_t i = 0; i < level.size(); i += 2) {
-          next.push_back(i + 1 < level.size() ? ops.or_(level[i], level[i + 1]) : level[i]);
-        }
-        level = std::move(next);
-      }
-      result[static_cast<size_t>(bit)] = level[0];
-    }
-    return result;
-  }
   for (int bit = 0; bit < out_w; ++bit) {
     std::vector<Bit> level(choices);
     for (size_t v = 0; v < choices; ++v) {
@@ -897,38 +858,18 @@ inline std::vector<Bit> build_mul(Mult_kind kind, Adder_kind adder, int block_si
 
 // All operands equal the first, bitwise (n-ary ==). Operands equal length.
 template <class Bit, class Ops>
-inline Bit build_eq(Ops& ops, const std::vector<std::vector<Bit>>& operands, bool balanced = false) {
+inline Bit build_eq(Ops& ops, const std::vector<std::vector<Bit>>& operands) {
   if (operands.size() <= 1) {
     return ops.one();
   }
   const int w = static_cast<int>(operands[0].size());
-  if (!balanced) {
-    Bit eq = ops.one();
-    for (size_t k = 1; k < operands.size(); ++k) {
-      for (int b = 0; b < w; ++b) {
-        eq = ops.and_(eq, ops.inv(ops.xor_(operands[k][b], operands[0][b])));
-      }
-    }
-    return eq;
-  }
-  std::vector<Bit> matches;
+  Bit eq = ops.one();
   for (size_t k = 1; k < operands.size(); ++k) {
     for (int b = 0; b < w; ++b) {
-      matches.push_back(ops.inv(ops.xor_(operands[k][b], operands[0][b])));
+      eq = ops.and_(eq, ops.inv(ops.xor_(operands[k][b], operands[0][b])));
     }
   }
-  // Keep all bit comparisons, including the caller's signed-extension/guard
-  // bits. Only regroup the associative conjunction, avoiding a serial path
-  // through every bit and operand before native optimization or mapping.
-  while (matches.size() > 1) {
-    std::vector<Bit> next;
-    next.reserve((matches.size() + 1) / 2);
-    for (size_t i = 0; i < matches.size(); i += 2) {
-      next.push_back(i + 1 < matches.size() ? ops.and_(matches[i], matches[i + 1]) : matches[i]);
-    }
-    matches = std::move(next);
-  }
-  return matches.empty() ? ops.one() : matches.front();
+  return eq;
 }
 
 }  // namespace livehd::synth::arith

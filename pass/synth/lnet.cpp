@@ -63,19 +63,6 @@ Lid Lnet::add_lut(std::span<const Lid> fanins, std::span<const uint64_t> table) 
   return add_node(Kind::lut, fanins, wide_.size() - 1, 0);
 }
 
-void Lnet::set_sop(Lid n, Sop sop) {
-  I(n < size() && kind_[n] == Kind::lut);
-  if (sop_of_.size() < size()) {
-    sop_of_.resize(size(), kNone);
-  }
-  if (sop_of_[n] == kNone) {
-    sop_of_[n] = static_cast<uint32_t>(sops_.size());
-    sops_.push_back(std::move(sop));
-  } else {
-    sops_[sop_of_[n]] = std::move(sop);
-  }
-}
-
 Lid Lnet::add_input(std::string name) {
   const auto node = add_node(Kind::source, {}, 0, static_cast<uint32_t>(inputs_.size()));
   inputs_.push_back({node, std::move(name)});

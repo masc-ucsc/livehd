@@ -253,7 +253,7 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
       const double pin_width = ph::pin_width_through(shapes, tech.layers.at(pin_layer).direction == "HORIZONTAL", x, y) / dbu;
       const double lw = lower ? pin_width : layer.width, uw = lower ? layer.width : pin_width;
       if (!ph::mapped_via(tech, via->name, lw, uw, false, via->via).value_or(tech.vias.at(via->via).is_default)
-          || ph::minimum_cuts(tech, via->lower, via->upper, lw, uw) > 1) {
+          || ph::minimum_cuts(tech, via->lower, via->upper, lw, uw, via->cut_class) > via->cuts) {
         return false;
       }
     }

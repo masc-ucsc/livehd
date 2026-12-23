@@ -20,10 +20,9 @@ struct Resize_edit {
   // interchangeable input pins sinks[0] and sinks[1] (Liberty names); no cell.
   // clone (synth.place.resize.clone): new instance of master, a copy of owner
   // reading the same input nets, takes over sinks of owner's output (driver).
-  enum class Kind { resize, buffer, rewire, variant, swap, clone };
+  enum class Kind { resize, buffer, rewire, swap, clone };
   Kind kind = Kind::resize;
-  // resize: instance -> master; buffer: new instance of master; variant:
-  // instance -> master, a same-family variant of Options::custom_cells
+  // resize: instance -> master; buffer: new instance of master
   std::string instance, master;
   std::string driver;              // buffer: driver label of the net it cuts; rewire: the sinks' new driver
   std::vector<std::string> sinks;  // buffer: sink labels moved behind the buffer; rewire: moved sinks

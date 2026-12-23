@@ -27,21 +27,14 @@
 # synchronous in the reference (lgyosys; the graph-native LEC abstracts one
 # commit per step and cannot tell async from sync at P==1).
 #
-# MAPPER=usyn runs the native USYN entry (Liberty => tmap=native) through the
-# same cell/pin/polarity, proof and broken-twin checks. Only one claim is
-# ABC-internal: pass.abc's reset tracer follows the in-region `~rst_n` of c
-# back to rst_n and reuses the shared abc_reset_inv. USYN keeps a computed
-# async-reset control as a protected region output realized as mapped logic,
-# so there the analogue is asserted instead: one INVx1 of rst_n drives every
-# c preset pin. USYN also asserts its schema-5 decision report: one flat
-# logical region and exactly the 19 source register bits as endpoints.
+# Both mappers (MAPPER=abc|bsyn) run the same cell/pin/polarity, proof and broken-twin checks.
 set -u
 
 MAPPER="${MAPPER:-abc}"
 case "$MAPPER" in
-  abc | usyn) ;;
+  abc | bsyn) ;;
   *)
-    echo "FAIL: bad MAPPER=$MAPPER (expected abc|usyn)" >&2
+    echo "FAIL: bad MAPPER=$MAPPER (expected abc|bsyn)" >&2
     exit 1
     ;;
 esac
@@ -82,21 +75,6 @@ run_lib() {
     || fail "$tag: an async-reset register stayed native: $(grep '"reset-native"' "$d/diag.jsonl")"
   cat "$d/netv/"*.v > "$d/net.v"
   ! grep -q "always @" "$d/net.v" || fail "$tag: a native flop survived: $(grep 'always @' "$d/net.v")"
-  if [ "$MAPPER" = usyn ]; then
-    # The native decision report: the flat coloring gives ONE logical region,
-    # and every source register bit (15 async + 4 sync) is a crossed endpoint.
-    python3 - "$d/W/qor.json.usyn.json" > "$d/report.log" 2>&1 <<'PY' || fail "$tag: USYN report: $(cat "$d/report.log")"
-import json, sys
-r = json.load(open(sys.argv[1]))
-assert r.get('schema_version') == 5 and r.get('kind') == 'usyn', (r.get('schema_version'), r.get('kind'))
-t = r['totals']
-assert t['regions'] == 1, f"flat coloring must give one logical region: {t}"
-assert t['register_bits'] == 19 and t['eligible_endpoints'] == 19, f"expected 19 register bits: {t}"
-names = sorted(e['name'] for g in r['regions'] for e in g['endpoints'])
-want = sorted([f'{v}[{i}]' for v in 'abcs' for i in range(4)] + ['e[0]', 'e[1]', 'rst_q'])
-assert names == want, f"endpoints {names} != source registers {want}"
-PY
-  fi
   run pass liberty gensim "$lib" --emit-dir lg:"$d/models" --emit verilog:"$d/models.v" --workdir "$d/Wm"
   run lec --set formal.effort=proof --impl lg:"$d/net" --ref lg:"$d/ref" --lib lg:"$d/models" --top "$TOP" --workdir "$d/Wlec"
   grep -qE '"verdict":"proven-(full|bounded)"' "$r" || fail "$tag: graph LEC did not prove: $(cat "$r")"

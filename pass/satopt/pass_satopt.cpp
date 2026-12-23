@@ -6,7 +6,7 @@
 // observable check (satopt_stages.hpp, Profile::shared). The optimized graphs
 // are what later emits, simulation, LEC and synthesis read. lhd synth also
 // runs it on its in-memory design ahead of either mapper (pass.abc or
-// pass.usyn): profile=synthesis before pass.color, then the colored
+// pass.bsyn): profile=synthesis before pass.color, then the colored
 // `boundary` stage after it. No mapper runs satopt itself and ABC is optional.
 #include <fstream>
 #include <print>

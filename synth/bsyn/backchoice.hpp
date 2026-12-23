@@ -24,17 +24,17 @@ namespace livehd::bsyn {
 // base node: all the readers read one node, which names the other as a
 // choice. An XOR written with ANDs is no choice next to its XOR node.
 struct Choice_graph {
-  usyn::Xag graph;
-  std::vector<usyn::Xsignal> roots;  // the roots of both, in their order
+  xag::Xag graph;
+  std::vector<xag::Xsignal> roots;  // the roots of both, in their order
   // A representative and an equal signal whose node precedes it. Readers of the function read the representative.
-  std::vector<std::pair<usyn::Xsignal, usyn::Xsignal>> choices;
+  std::vector<std::pair<xag::Xsignal, xag::Xsignal>> choices;
   size_t candidates = 0;  // new nodes with the patterns, or the AND operands, of a base node
   size_t merged = 0;      // the ones proven equal to it
   size_t cycles = 0;      // implementations dropped because they read their own function
 };
 
 // `base` and `other` have the same sources in the same order and equal roots. Nothing when the work runs out.
-std::optional<Choice_graph> choice_graph(const usyn::Xag& base, std::span<const usyn::Xsignal> base_roots, const usyn::Xag& other,
-                                         std::span<const usyn::Xsignal> other_roots, usyn::Budget& work);
+std::optional<Choice_graph> choice_graph(const xag::Xag& base, std::span<const xag::Xsignal> base_roots, const xag::Xag& other,
+                                         std::span<const xag::Xsignal> other_roots, xag::Budget& work);
 
 }  // namespace livehd::bsyn

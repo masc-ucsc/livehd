@@ -18,7 +18,6 @@ using synth::Region_qor;
 
 // The region driver's options plus ABC's own.
 struct Map_options : synth::Driver_options {
-  bool native_tmap = false;  // ABC AIG optimization followed by a native cover
   std::string flow;  // ABC command string (empty => built-in default)
   // `;`-separated optimization steps run before the BUILT-IN flow's mapper
   // (pass.abc.pre / synth.abc_pre / per-region `pre`). Ignored under a custom
@@ -27,18 +26,16 @@ struct Map_options : synth::Driver_options {
   // Cap on the fanout of any net ABC MAPS, enforced by appending
   // `buffer -N <n>; dnsize` to a built-in flow. 0 disables the tail.
   // Nets driven by native (unblasted) nodes are outside ABC and keep their
-  // fanout regardless. Default 16 (pass.usyn's too).
+  // fanout regardless. Default 16.
   uint32_t max_fanout = 16;
   // One wide operation can be orders of magnitude larger than a typical color. The default large tier (at or above Driver_options::large_ge)
   // skips ABC's unbounded structural-choice synthesis and maps the already
   // bit-blasted AIG directly. Empty or large_ge==0 disables the tier; an
   // explicit global/per-region flow wins.
   std::string large_flow;
-  // The size tier's flow is a user-visible command list, so by default a region it maps
-  // is treated like any custom flow: it "may reshape latches", and clock-gated, derived-clock
-  // and asynchronously reset registers stay native flops (unplaceable). The tool's own default
-  // large_flow only strashes and maps, which keeps every latch: true treats a region mapped by
-  // the tier's flow like the built-in flow (a user-supplied large_flow keeps the old rule).
+  // The size tier's flow is a user-visible command list, so a region it maps is treated like any custom flow: it "may
+  // reshape latches", and clock-gated, derived-clock and asynchronously reset registers stay native flops (unplaceable).
+  // True for the tool's own default, which only strashes and maps and so keeps every latch.
   bool large_flow_latches = false;
   std::string load;  // {L} substitution
   // Where the library ABC maps with is kept between runs (abc_scl.hpp); empty: this process only.
@@ -53,11 +50,8 @@ struct Map_options : synth::Driver_options {
   // mapping. Needs a physical (NLDM) Liberty and a `delay` target: with neither
   // there is no budget to be inside of.
   uint32_t area_relax_pct = 0;
-  // tmap regions only (pass.usyn.tmap_pre): `;`-separated GIA commands run
-  // before `&nf` (empty: none).
-  std::string tmap_pre;
-  // The mapper covers with the delay of each cell instead of unit delays (pass.abc.cells=timed,
-  // pass.usyn.tmap_cells=timed). A unit-delay cover counts a two-stage AND-OR cell as one level, like an inverter:
+  // The mapper covers with the delay of each cell instead of unit delays (pass.abc.cells=timed).
+  // A unit-delay cover counts a two-stage AND-OR cell as one level, like an inverter:
   // the fewest levels, on cells several times slower than the inverting ones. The timed cover is the faster one on
   // most small control and steering logic and costs area (larger and duplicated cells), so it is a choice per run.
   bool timed_cells = false;

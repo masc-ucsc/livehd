@@ -23,7 +23,6 @@
 
 #include "abc_backend.hpp"
 #include "abc_map.hpp"
-#include "abc_native.hpp"
 #include "abc_salt.hpp"
 #include "abc_satopt.hpp"
 #include "color_boundary.hpp"
@@ -70,9 +69,6 @@ void Pass_abc::setup() {
 void Pass_abc::add_mapping_labels(Eprp_method& m) {
   // The top module is the shared kernel `--top` flag (lhd plumbs it into the
   // `top` label), not a per-pass --set option.
-  m.add_label_optional("tmap", "abc|native technology mapper after ABC synthesis. Native uses latch-preserving AIG balancing and rewriting", "abc");
-  m.add_label_optional("tmap_wire_cost", "Native cover cost per live net in percent of inverter area (0..100)", "0");
-  m.add_label_optional("tmap_peephole", "Enable small native cover rewrites", "true");
   m.add_label_optional("pre",
                        "`;`-separated ABC optimization steps run before the built-in flow's mapper, e.g. `dc2; &dch -f` "
                        "(AIG commands after the first strash, `&` commands after `&get -n`). Allow-listed vocabulary: "
@@ -129,12 +125,6 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "instance boundaries (what compile.flatten + compile.sweep do, without touching the compiled graphs or their "
                        "incremental cache; default false; the synth.flat_sweep spelling)",
                        "false");
-  m.add_label_optional("reassoc",
-                       "true|false: merge the And/Or/Xor chains an expanded carried loop leaves (`acc |= x` per "
-                       "iteration, also the guarded `if c { acc |= x }`) into balanced n-ary cells before blasting "
-                       "(pass/synth/reassoc.hpp; default true). False hands ABC the chains as expanded (A/B runs); the "
-                       "region cache compares the prepared region bodies, so either setting reuses only its own rows",
-                       "true");
   m.add_label_optional("out", "output graph_library directory (the --emit-dir lg: slot)", "");
   m.add_label_optional("library", "INTERNAL Liberty from synth.liberty, required for technology mapping", "");
   m.add_label_optional("flow",
@@ -226,13 +216,6 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "(a region with one always runs the built-in timing flow); empty disables the tier. "
                        "An explicit global flow or region_opts flow wins",
                        kDefaultLargeFlow);
-  m.add_label_optional("large_flow_latches",
-                       "true|false: treat a region mapped by the tool's own default large_flow like the built-in flow: it only "
-                       "strashes and maps, so clock-gated, derived-clock and asynchronously reset registers map to cells instead "
-                       "of staying native flops (which cannot be placed). False keeps the size tier's regions on the "
-                       "\"user command list may reshape latches\" rule. A user-supplied large_flow always keeps that rule "
-                       "(true, the default)",
-                       "true");
   m.add_label_optional("large_ge",
                        "inclusive synthesis-GE threshold for large_flow (0 disables it); default protects wide indivisible "
                        "operations from unbounded &dch choice synthesis",
@@ -261,11 +244,6 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "plain DFF cell whose clock pin the mapped logic drives, instead of keeping a native flop that physical "
                        "synthesis cannot place (true, the default)",
                        "true");
-  m.add_label_optional("register_max_bits",
-                       "with register=true, keep a region's flops native when their total Q width exceeds this many bits "
-                       "(0, the default, disables the guard: every flop maps, a bit-blasted 64x64 memory alone is 4096 "
-                       "bits)",
-                       "0");
   m.add_label_optional("memory",
                        "true|false|auto lower memory RTL and ABC-map its body in a separate module (true, whatever its "
                        "size), keep the native memory instance (false), or (auto) fold only a memory no macro could be: "
@@ -276,22 +254,6 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "larger one native, saying which (0 = no size limit, fold every memory). memory=true/false do not "
                        "consult it",
                        "1024");
-  m.add_label_optional("memory_prune_reads",
-                       "true|false with a lowered (bit-blasted) memory, clear at the memory module's output every bit of a "
-                       "read port that no reader observes (all readers take constant Get_mask windows of the word, or "
-                       "there is no reader), feed constants for the input bits the parent provably drives with 0 (a lane "
-                       "enable of `cond ? K : 0`, a narrow address), and pass a lane-enable vector that is one condition on "
-                       "a constant lane pattern as that one bit, so the read and write logic of those bits is dropped. The "
-                       "mapped function of every observed bit is unchanged. Memory modules are then built before ware "
-                       "modules (true, the default; false keeps the historical ware-first order and full-width ports)",
-                       "true");
-  m.add_label_optional("ware_zero_bits",
-                       "true|false clear, inside an extracted ware shifter, the data-operand bits its parent provably drives "
-                       "with 0 (a lane placed by a constant left shift, a value narrower than the port), so the mapper sees the "
-                       "constants the module boundary hides; a data operand only when at least an eighth of its bits are provably 0, "
-                       "the shift amount whenever any bit is (each is a whole barrel stage). The cleared-bit pattern is part "
-                       "of the module identity (false, the default)",
-                       "false");
   m.add_label_optional("dff_cell",
                        "explicit Liberty DFF cell name for register=true; unused asynchronous controls are tied inactive "
                        "(empty => auto-detect a plain posedge D-flop)",
@@ -527,9 +489,9 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     return;
   }
   std::string j = "{";
-  // The shared technology-map report (the same core as pass.usyn's: kind, provider, top, library, delay target,
+  // The shared technology-map report (the same core as pass.bsyn's: kind, top, library, delay target,
   // physical knobs, scope, total, regions, incremental); register/memory/dff/parallel are ABC's own fields.
-  j += std::format("\"schema_version\":2,\"kind\":\"technology-map\",\"mapper\":\"abc\",\"provider\":\"{}\",", opts.native_tmap ? "native" : "abc");
+  j += std::format("\"schema_version\":2,\"kind\":\"technology-map\",\"mapper\":\"abc\",");
   j += std::format("\"top\":\"{}\",", jesc(top));
   j += std::format("\"library\":\"{}\",", jesc(opts.library));
   {
@@ -540,16 +502,12 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     j += std::format(
         "\"physical\":{{\"max_fanout\":{},\"fanout_trees\":\"{}\",\"boundary\":{},\"port_bypass\":{},\"drop_init\":{},"
         "\"derived_clock\":{},\"memory\":\"{}\",\"boundary_drive\":\"{}\",\"io_load\":{:.6g},\"boundary_rounds\":{},"
-        "\"reg_margin\":\"{}\",\"area_relax\":{},\"tmap_pre\":\"{}\"}},",
+        "\"reg_margin\":\"{}\",\"area_relax\":{}}},",
         opts.max_fanout, opts.max_fanout == 0 ? "disabled" : (opts.post_fanout ? "post" : "mapper"), opts.boundary, opts.port_bypass, opts.drop_init,
         opts.derived_clock, livehd::synth::memory_fold_name(opts.memory_fold), jesc(opts.boundary_drive), opts.io_load, opts.boundary_rounds,
-        jesc(opts.reg_margin), opts.area_relax_pct, jesc(opts.pre));
+        jesc(opts.reg_margin), opts.area_relax_pct);
   }
   j += std::format("\"register\":{},\"memory\":\"{}\",", opts.map_register ? "true" : "false", livehd::synth::memory_fold_name(opts.memory_fold));
-  // The per-region register guard (0 = every flop maps), so a QoR reader can
-  // tell "kept native by limit" from "kept native by contract" (an
-  // asynchronous reset) without the diagnostics stream.
-  j += std::format("\"register_max_bits\":{},", opts.register_max_bits);
   // The `auto` fold threshold, so a QoR reader can tell a memory kept native by
   // size from one kept native by contract (memory=false) without the diagnostics.
   j += std::format("\"memory_max_bits\":{},", opts.memory_max_bits);
@@ -801,11 +759,6 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     livehd::diag::err("pass.abc", "bad-unroll-carry", "syntax").msg("synth.unroll_carry expects true|false, got '{}'", unroll_carry_text).emit();
     return;
   }
-  const auto reassoc_text = var.get("reassoc", "true");
-  if (reassoc_text != "true" && reassoc_text != "false") {
-    livehd::diag::err("pass.abc", "bad-reassoc", "syntax").msg("pass.abc.reassoc expects true|false, got '{}'", reassoc_text).emit();
-    return;
-  }
   for (const char* name : {"state_sweep", "merge_registers", "flat_sweep", "clock_gate"}) {
     // A misspelt switch must not silently leave the dead state in the netlist.
     const auto text = var.get(name, "false");
@@ -827,8 +780,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     }
   }
   auto prepared = livehd::synth::prepare_design(var.graphs, unroll_carry_text == "true" || unroll_carry_text == "1" || unroll_carry_text == "on", "pass.abc",
-                                                nullptr, var.get("specialize", "true") != "false",
-                                                reassoc_text == "true" ? livehd::synth::Loop_reassoc::all : livehd::synth::Loop_reassoc::none,
+                                                nullptr, var.get("specialize", "true") != "false", livehd::synth::Loop_reassoc::all,
                                                 livehd::synth::State_options{.state_sweep = var.get("state_sweep", "false") == "true",
                                                                              .merge_registers = var.get("merge_registers", "false") == "true",
                                                                              .flat_sweep = var.get("flat_sweep", "false") == "true",
@@ -859,11 +811,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   bool map_register = truthy(var.get("register", "true"));
   bool drop_init = truthy(var.get("drop_init", "false"));
   bool derived_clock = truthy(var.get("derived_clock", "true"));
-  const bool memory_prune_reads = truthy(var.get("memory_prune_reads", "true"));
-  const bool ware_zero_bits = truthy(var.get("ware_zero_bits", "false"));
   auto memory_s = std::string{var.get("memory", "auto")};
   auto memory_max_bits_s = std::string{var.get("memory_max_bits", "1024")};
-  auto register_max_bits_s = std::string{var.get("register_max_bits", "0")};
   auto delay = std::string{var.get("delay", "")};
   auto load = std::string{var.get("load", "")};
   bool boundary = truthy(var.get("boundary", "false"));
@@ -1019,18 +968,6 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
       return;
     }
   }
-  uint64_t register_max_bits = 0;
-  {
-    auto* b = register_max_bits_s.data();
-    auto* e = register_max_bits_s.data() + register_max_bits_s.size();
-    auto [p, ec] = std::from_chars(b, e, register_max_bits);
-    if (ec != std::errc{} || p != e) {
-      livehd::diag::err("pass.abc", "bad-register-max-bits", "io")
-          .msg("pass.abc: register_max_bits must be a non-negative integer, got '{}'", register_max_bits_s)
-          .fatal();
-      return;
-    }
-  }
   const auto memory_fold = livehd::synth::parse_memory_fold(memory_s);
   if (!memory_fold.has_value()) {
     livehd::diag::err("pass.abc", "bad-memory", "io").msg("pass.abc: memory must be true|false|auto, got '{}'", memory_s).fatal();
@@ -1116,7 +1053,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.area_flow = area_flow;
   opts.reg_margin = reg_margin;
   opts.large_flow = large_flow;
-  opts.large_flow_latches = truthy(var.get("large_flow_latches", "true")) && large_flow == kDefaultLargeFlow;
+  opts.large_flow_latches = large_flow == kDefaultLargeFlow;
   opts.large_ge = large_ge;
   opts.ware_max_cells = ware_max_cells;
   opts.map_register = map_register;
@@ -1125,7 +1062,6 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.derived_clock = derived_clock;
   opts.memory_fold = *memory_fold;
   opts.memory_max_bits = memory_max_bits;
-  opts.register_max_bits = register_max_bits;
   opts.dff_cell = std::string{var.get("dff_cell", "")};
   opts.delay = delay;
   opts.load = load;
@@ -1218,21 +1154,13 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     for (const auto& [color, ro] : region_opts) {
       option_colors.insert(color);
     }
-    return livehd::synth::build_ware_modules(scratch_graphs, option_colors, ware_zero_bits);
+    return livehd::synth::build_ware_modules(scratch_graphs, option_colors);
   };
-  // Order matters only for memory_prune_reads: it reads the shapes that feed a
-  // memory's ports (a cprop `cond * lanes` enable, a constant lane pattern),
-  // which a ware extraction would turn into an opaque instance. Without it the
-  // historical order (ware first) is unchanged.
+  // Memories first: their lowering reads the shapes that feed the ports (a cprop `cond * lanes` enable, a constant lane
+  // pattern), which a ware extraction would turn into an opaque instance.
   std::vector<livehd::synth::Memory_row> memory_table;
-  std::vector<std::shared_ptr<hhds::Graph>> memory_modules, ware_modules;
-  if (memory_prune_reads) {
-    memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table, true);
-    ware_modules = extract_ware();
-  } else {
-    ware_modules = extract_ware();
-    memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table);
-  }
+  const auto memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table);
+  const auto ware_modules = extract_ware();
   resolve_graphs.insert(resolve_graphs.end(), ware_modules.begin(), ware_modules.end());
   resolve_graphs.insert(resolve_graphs.end(), memory_modules.begin(), memory_modules.end());
   if (var.get("state_sweep", "false") == "true" && !memory_modules.empty()) {
@@ -1278,7 +1206,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   if (map_register) {
     dff_sel = livehd::liberty::resolve_dff_cells(opts.library, opts.dff_cell);
   }
-  // As in USYN, leave these new banks alone when a top-level input must stay on D.
+  // Leave these new banks alone when a top-level input must stay on D.
   if (!dff_sel.icg_ladder.empty() && var.get("clock_gate", "false") == "true" && var.get("clock_data_input", "").empty()
       && !livehd::synth::gate_memory_modules(memory_modules, clock_gate_min_bits, clock_gate_depth, "pass.abc")) {
     return;
@@ -1298,31 +1226,10 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     }
   }
   std::unique_ptr<livehd::synth::Region_backend> backend;
-  const auto provider = var.get("tmap", "abc");
-  if (provider == "native") {
-    if (opts.region_hook || !opts.flow.empty() || opts.io_feedback || opts.ware_trials) {
-      livehd::diag::err("pass.abc", "abc-native-options", "unsupported")
-          .msg("pass.abc.tmap=native uses a fixed AIG flow and requires custom flows, ABC boundary feedback and ware trials to be off").fatal();
-      return;
-    }
-    const auto cost = var.get("tmap_wire_cost", "0");
-    const auto peephole = var.get("tmap_peephole", "true");
-    unsigned price = 0;
-    const auto [ptr, err] = std::from_chars(cost.data(), cost.data() + cost.size(), price);
-    if (err != std::errc{} || ptr != cost.data() + cost.size() || price > 100 || (peephole != "false" && peephole != "true")) {
-      livehd::diag::err("pass.abc", "abc-native-options", "syntax").msg("expected tmap_wire_cost in [0,100] and tmap_peephole true|false").fatal();
-      return;
-    }
-    opts.native_tmap = true;
-    backend = livehd::abc::native_cover(opts, price, peephole == "true");
-  } else if (provider != "abc") {
-    livehd::diag::err("pass.abc", "bad-tmap", "syntax").msg("pass.abc.tmap expects abc|native").fatal();
-    return;
-  }
   opts.tune_salt = livehd::synth::Region_cache::make_salt(
       livehd::fold_salt_mix(livehd::abc::kAbcSrcSalt), opts.library, opts.map_register, opts.memory_fold, opts.memory_max_bits,
       livehd::liberty::dff_selection_descriptor(dff_sel, opts.dff_cell) + (opts.drop_init ? "+drop_init" : "") + (opts.port_bypass ? "+port_bypass" : "")
-          + (opts.derived_clock ? "+derived_clock" : "") + (opts.timed_cells ? "+timed_cells" : "") + (opts.native_tmap ? opts.region_hook_recipe : ""));
+          + (opts.derived_clock ? "+derived_clock" : "") + (opts.timed_cells ? "+timed_cells" : ""));
   if (!cache_dir.empty()) {
     std::error_code ec;
     const auto canon_cache = std::filesystem::weakly_canonical(cache_dir, ec);

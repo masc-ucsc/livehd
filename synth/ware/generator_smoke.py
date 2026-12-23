@@ -1,5 +1,5 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-"""Prove generated and fallback circuits through both native adapters."""
+"""Prove generated and fallback circuits."""
 
 import re
 
@@ -11,21 +11,20 @@ from generator_fixture import base, cells, check, liberty, root
 minimal = root / "minimal.lib"
 minimal.write_text(base.read_text().replace("cell(XOR2) {", "cell(XOR2) { dont_use : true;"))
 
-for mapper in ("usyn", "bsyn"):
-    check(mapper, "add", "paired-add")
-    check(mapper, "mul", "paired-product")
-    check(mapper, "rf", "register-file-onehot1")
-    check(mapper, "add", "fallback", "synth.adder=rca")
-    check(mapper, "mul", "fallback", "synth.multiplier=tree")
-    check(mapper, "add", "gate-add", library=base)
-    check(mapper, "add", "fallback", library=minimal)
-    check(mapper, "add", "paired-add")
-    mixed = source("add", 4).replace("a+b", "(a+b)^5'h1b")
-    net = check(mapper, "add", "paired-add", rtl=mixed)
-    assert "module __ware_sum_" in net
-    block, = set(re.findall(r"\b_g_add_[0-9a-f]{8}_\d+\b", net))
-    check(mapper, "add", "paired-add-carry1", f"pass.usyn.ware_plan=*=logic,{block}=carry1", rtl=mixed)
-    check(mapper, "add", "fallback", "synth.ware.direct=false", rtl=mixed)
+check("bsyn", "add", "paired-add")
+check("bsyn", "mul", "paired-product")
+check("bsyn", "rf", "register-file-onehot1")
+check("bsyn", "add", "fallback", "synth.adder=rca")
+check("bsyn", "mul", "fallback", "synth.multiplier=tree")
+check("bsyn", "add", "gate-add", library=base)
+check("bsyn", "add", "fallback", library=minimal)
+check("bsyn", "add", "paired-add")
+mixed = source("add", 4).replace("a+b", "(a+b)^5'h1b")
+net = check("bsyn", "add", "paired-add", rtl=mixed)
+assert "module __ware_sum_" in net
+block, = set(re.findall(r"\b_g_add_[0-9a-f]{8}_\d+\b", net))
+check("bsyn", "add", "paired-add-carry1", f"pass.bsyn.ware_plan=*=logic,{block}=carry1", rtl=mixed)
+check("bsyn", "add", "fallback", "synth.ware.direct=false", rtl=mixed)
 
 # The NAND-only basis still supports arithmetic and binary selection.
 # Price the decoded alternative as well, with no legal NOR for its reduction.

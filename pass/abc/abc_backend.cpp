@@ -571,8 +571,7 @@ synth::Region_plan Abc_backend::plan(const synth::Region_ctx& ctx) {
   synth::Region_plan plan;
   plan.resolved_flow = comb_flow();
   plan.custom_flow = !tool_owned_flow_;
-  // pass.abc.large_flow_latches: the tool's default size-tier flow is combinational too (the option is only ever set while
-  // large_flow is that default, so a tier region keeps its latches exactly then).
+  // The tool's default size-tier flow is combinational too, so a tier region keeps its latches under it.
   const bool keeps_latches = builtin_flow_ || (large_tier && region_.large_flow_latches);
   plan.preserves_latches = keeps_latches;
   plan.recipe = resolve_recipe(ctx);
@@ -627,8 +626,7 @@ uint64_t Abc_backend::projected_memory(uint64_t aig_nodes) const {
 
 const synth::Cell_decl& Abc_backend::cell_desc_for(hhds::GraphLibrary& outlib, void* mio_gate) { return cell_library_.decl(outlib, gate_type_.at(mio_gate)); }
 
-std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const synth::Region_rewrite& rewrite,
-                                                    synth::Region_qor& q) {
+std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, synth::Region_qor& q) {
   using synth::Pi_kind;
   const auto& rb = ctx.rb;
   const auto& region = blast.region;
@@ -639,10 +637,6 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   const auto rss_before = blast.rss_before;
   const auto blast_total = blast.blast_total;
   const float budget = ctx.budget;
-  if (rewrite.map == synth::Region_rewrite::Map::refused) {
-    return std::nullopt;  // the hook recorded the refusal; publish nothing
-  }
-
   // The ABC objects are allocated here, not while blasting (the loop above
   // only estimated them), so this is where their footprint first shows.
   auto* manNtk = static_cast<Abc_Ntk_t*>(lnet_to_abc(blast.lnet, rb.module_name));
@@ -751,8 +745,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
         warned_no_scl_ = true;
         // A plain note, not a diagnostic: this is a property of the LIBRARY, not
         // of the design, so it must not move `diagnostics_count` for every run
-        // against a template-less Liberty (the same channel the register_max_bits
-        // fallback above uses).
+        // against a template-less Liberty.
         std::print(
             "[pass.abc] max_fanout={}: '{}' has no 2-D slew/load NLDM timing tables, so ABC cannot size "
             "cells -- {}\n",
@@ -789,105 +782,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   plan.budget = budget;
   plan.area_relax_pct = region_.area_relax_pct;
   const auto& flow_admission = ctx.admission;
-  // A region hook's rewrite (pass/usyn) replaces the region's logic: in the
-  // region's own PI/PO/latch skeleton, as the flow's input, or technology-
-  // mapped only (`&nf`, no restructuring). A tmap result only gets the
-  // fanout/sizing tail (buffering and gate sizing), like every built-in flow,
-  // then the budget ladder: sizing to the budget and slack-to-area re-mapping.
-  bool rewrite_mapped = false;
-  // A tmap result may still convert measured slack into area by re-running the
-  // same mapping-only `&nf` with ABC's relaxation ratio (`area_relax`); `&st`
-  // saves the GIA that `&undo` restores. It needs the sizing ladder's budget.
-  const bool tmap_remap = rewrite.map == synth::Region_rewrite::Map::tmap && ladder_on && region_.area_relax_pct > 0;
-  const auto tmap_nf = region_.delay.empty() ? std::string{"&nf"} : std::format("&nf -D {}", region_.delay);
-  if (rewrite.map != synth::Region_rewrite::Map::region) {
-    auto* logic = static_cast<Abc_Ntk_t*>(lnet_into_logic(rewrite.logic, Abc_FrameReadNtk(frame)));
-    if (logic == nullptr) {
-      livehd::diag::err("pass.abc", "invalid-rewrite", "internal")
-          .msg("the region hook's logic for region '{}' does not match the region boundary", rb.module_name)
-          .fatal();
-      return std::nullopt;
-    }
-    Abc_FrameReplaceCurrentNetwork(frame, logic);
-  }
-  if (rewrite.map == synth::Region_rewrite::Map::tmap) {
-    std::vector<std::string> tmap_cmds{"strash", "&get -n", "&st"};
-    for (std::string_view rest = region_.tmap_pre; !rest.empty();) {
-      const auto cut = rest.find(';');
-      auto cmd = rest.substr(0, cut);
-      while (!cmd.empty() && cmd.front() == ' ') {
-        cmd.remove_prefix(1);
-      }
-      if (!cmd.empty()) {
-        tmap_cmds.emplace_back(cmd);
-      }
-      rest = cut == std::string_view::npos ? std::string_view{} : rest.substr(cut + 1);
-    }
-    tmap_cmds.emplace_back(tmap_nf);
-    tmap_cmds.emplace_back("&put -o");
-    for (size_t step = 0; step < tmap_cmds.size(); ++step) {
-      const auto* command = tmap_cmds[step].c_str();
-      if (step == 2 && !tmap_remap) {  // the `&st` that only saves the GIA for the remap's `&undo`
-        continue;
-      }
-      if (flow_admission && !flow_admission(command)) {
-        return std::nullopt;
-      }
-      if (Cmd_CommandExecute(frame, command) != 0) {
-        livehd::diag::err("pass.abc", "abc-tmap", "internal").msg("ABC '{}' failed on the rewritten logic of region '{}'", command, rb.module_name).fatal();
-        return std::nullopt;
-      }
-      if (flow_admission && !flow_admission(command)) {
-        return std::nullopt;
-      }
-    }
-    auto* current = Abc_FrameReadNtk(frame);
-    rewrite_mapped = current != nullptr && Abc_NtkIsMappedLogic(current);
-    if (!rewrite_mapped) {
-      livehd::diag::err("pass.abc", "abc-tmap", "internal").msg("ABC left no mapped network for region '{}'", rb.module_name).fatal();
-      return std::nullopt;
-    }
-    if (tail_on) {
-      std::string_view rest = flow_tail;
-      while (!rest.empty()) {
-        const auto end = rest.find(';');
-        auto command = rest.substr(0, end);
-        rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
-        while (!command.empty() && command.front() == ' ') {
-          command.remove_prefix(1);
-        }
-        if (!command.empty() && flow_admission && !flow_admission(command)) {
-          return std::nullopt;
-        }
-        if (!command.empty() && Cmd_CommandExecute(frame, std::string{command}.c_str()) != 0) {
-          livehd::diag::err("pass.abc", "abc-flow", "internal")
-              .msg("ABC '{}' failed on the technology-mapped rewrite of region '{}'", command, rb.module_name)
-              .fatal();
-          return std::nullopt;
-        }
-        if (!command.empty() && flow_admission && !flow_admission(command)) {
-          return std::nullopt;
-        }
-      }
-    }
-  }
-  Flow_result flow_result;
-  if (!rewrite_mapped) {
-    flow_result = execute_flow(frame, plan, flow_admission);
-  } else {
-    // A native rewrite owns the Boolean network. Run only the shared physical
-    // sizing ladder: the mapping-only branch used to stop after downsizing,
-    // even when its weak cells missed the region's timing budget.
-    plan.flow.clear();
-    plan.remappable = tmap_remap;
-    plan.mapped_remap = tmap_remap;
-    plan.area_candidate = false;
-    if (tmap_remap) {
-      plan.map_step = tmap_nf;
-      plan.remap_post = put_step + (tail_on ? flow_tail : "");
-    }
-    flow_result = execute_flow(frame, plan, flow_admission);
-  }
+  const auto flow_result = execute_flow(frame, plan, flow_admission);
   if (flow_result.status == Flow_status::refused) {
     if (flow_result.refusal == Flow_refusal::memory) {
       ctx.refuse_memory(flow_result.command);

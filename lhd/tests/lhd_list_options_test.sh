@@ -41,10 +41,6 @@ for sweep_opt in compile.flatten compile.unknown_zero compile.sweep; do
   echo "$out" | grep -q "\"name\":\"$sweep_opt\",\"method\":\"compile\",\"default\":\"false\"" \
     || fail "$sweep_opt must be listed and default false: $out"
 done
-echo "$out" | grep -q '"name":"pass.abc.ware_zero_bits","method":"pass.abc","default":"false"' \
-  || fail "pass.abc.ware_zero_bits must be listed and default false: $out"
-echo "$out" | grep -q '"name":"pass.abc.memory_prune_reads","method":"pass.abc","default":"true"' \
-  || fail "pass.abc.memory_prune_reads must be listed and default true: $out"
 for obsolete in roll roll_arrays roll_cap unroll; do
   "$LHD" compile "$PRP" --set "compile.upass.$obsolete=true" --workdir "$W/removed_$obsolete" -q \
     >"$W/removed_$obsolete.json" 2>&1 && fail "compile.upass.$obsolete must be rejected"
@@ -92,7 +88,7 @@ echo "$out" | grep -q '"name":"pass.opentimer.top"' && fail "pass.opentimer.top 
 echo "$out" | grep -q '"name":"lhd.top"' || fail "lhd.top missing: $out"
 echo "$out" | grep -q '"name":"lhd.stats"' || fail "lhd.stats missing: $out"
 # Incremental partition defaults and the separate per-color memory target.
-for entry in 'synth.mapper:bsyn' 'pass.usyn.tmap:native' 'pass.abc.tmap:abc' 'lhd.ram_budget_gb:8'; do
+for entry in 'synth.mapper:bsyn' 'lhd.ram_budget_gb:8'; do
   flag=${entry%:*}
   expected=${entry##*:}
   description=$("$LHD" describe "$flag") || fail "cannot describe $flag"

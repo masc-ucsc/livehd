@@ -49,7 +49,7 @@ class Scheduler {
   Timer& timer;
   const synth::Backsynth_seeds& seeds;
   const std::vector<tmap::Paired_cell>& pairs;
-  usyn::Budget& work;
+  xag::Budget& work;
   std::optional<float> area_price;
   bool rank_splits;
   // Incremental scope: the colors the search may edit. Null searches every seeded color.
@@ -97,7 +97,7 @@ class Scheduler {
   unsigned at_transition = 0, at_group = 0;
   // Tying spends its own credits: the windows of a round can use all of the round's, and a shortlist that
   // cannot move its endpoints alone would then be timed for nothing.
-  usyn::Budget tie{200000};
+  xag::Budget tie{200000};
 
   uint32_t gate(uint32_t c) const { return timer.gate[nl.type_of(c)]; }
   bool eligible(uint32_t c) const {
@@ -856,7 +856,7 @@ class Scheduler {
     const auto lanes = std::min<size_t>({std::max<size_t>(1, timer.in.threads), std::max<size_t>(1, arcs ? arcs->size() : 1), waiting.size()});
     std::atomic<size_t> next{0};
     const auto lane = [&](size_t at) {
-      usyn::Budget paid{usyn::unlimited_work};  // select() has charged the windows
+      xag::Budget paid{xag::unlimited_work};  // select() has charged the windows
       for (size_t i = 0; (i = next.fetch_add(1, std::memory_order_relaxed)) < waiting.size();) {
         std::vector<Path_window> windows;
         for (auto& item : waiting[i]) {
@@ -1544,7 +1544,7 @@ class Scheduler {
   // Try both assignments to the original and clone. The one extra
   // upstream cell is considered only after the complete root trials.
   void splits(uint32_t root, uint32_t parent, unsigned t, unsigned group) {
-    if (timer.options.mode == Mode::sharing || !timing_match(engine.slack(output(root)))) {
+    if (!timing_match(engine.slack(output(root)))) {
       return;
     }
     auto base = window(std::array{root}, t, group);
@@ -1568,7 +1568,7 @@ class Scheduler {
       return;
     }
     std::optional<Edit> chain;
-    if (timer.options.mode == Mode::upstream && parent != none && eligible(parent)) {
+    if (parent != none && eligible(parent)) {
       chain = window(std::array{parent, root}, t, group);
       if (chain && make_copy(*chain, {b.cell_node[parent], b.cell_node[root]})) {
         chain->upstream = true;
@@ -1669,7 +1669,7 @@ class Scheduler {
 
 public:
   // `price`: what the worst slack pays for the design growing by its own area, in ps. None: splits are not priced.
-  Scheduler(Timer& tm, const synth::Backsynth_seeds& snapshots, const std::vector<tmap::Paired_cell>& masters, usyn::Budget& budget,
+  Scheduler(Timer& tm, const synth::Backsynth_seeds& snapshots, const std::vector<tmap::Paired_cell>& masters, xag::Budget& budget,
             std::optional<float> price = {}, const std::set<std::string, std::less<>>* scope = nullptr, bool rank = true)
       : timer(tm)
       , seeds(snapshots)
@@ -2025,74 +2025,6 @@ std::shared_ptr<hhds::Graph> root(Library& lib, std::string_view name) {
 }
 }  // namespace
 
-const Score* Cover_search::repair() {
-  const auto& base = timer.initial;
-  const auto& incumbent = winner ? *winner : base;
-  const unsigned cost = inputs.virtual_data_limits ? 2 : 1;
-  // Reserve the remapped seed check. A trial can also need a spacing control.
-  const unsigned reserve = 1 + cost;
-  if (!deferred || deferred_slack <= incumbent.worst || deferred_total < incumbent.total || repair_calls || limits.calls <= stats.calls + reserve) {
-    return nullptr;
-  }
-  constexpr unsigned fraction = 8;
-  const unsigned allowance = std::min(limits.calls / fraction, limits.calls - stats.calls - reserve);
-  if (allowance < 2 * cost + 1 || limits.work < fraction) {
-    return nullptr;
-  }
-  const unsigned begin = stats.calls;
-  auto candidate = timer.measure(*root(*deferred, top), 0, Timer::Loads::defer);
-  const auto& b = timer.timing.bound();
-  const auto& nl = *b.netlist;
-  std::map<uint32_t, std::string> ports;
-  for (const auto& p : nl.ports()) {
-    ports.emplace(p.cell, p.name);
-  }
-  std::set<uint32_t> blocked;
-  for (auto pin : timer.timing.engine().endpoint_pins()) {
-    const auto c = nl.cell_of(pin);
-    auto name = b.cell_node[c].is_valid() ? std::format("{}:{}", b.name(c), nl.pin_type(pin).name) : "port:" + ports.at(c);
-    if (std::ranges::binary_search(blockers, name)) {
-      blocked.insert(pin);
-    }
-  }
-  repair_calls = stats.calls - begin;
-  if (blocked.size() != blockers.size() || candidate.worst != deferred_slack || candidate.total < incumbent.total) {
-    return nullptr;
-  }
-  // No seed is published for this recipe yet. Restrict the repair to ordinary local cuts.
-  usyn::Budget work{limits.work / fraction};
-  synth::Backsynth_seeds snapshots;
-  auto batch = Scheduler(timer, snapshots, {}, work).run(candidate.area, &blocked);
-  stats.work = work.consumed;
-  for (const auto& edit : batch.sharing) {
-    if (repair_calls + cost + 1 > allowance) {
-      break;
-    }
-    auto probe = std::make_unique<Library>();
-    if (!copy_with_callees(*probe, *deferred, top) || !install(*probe, edit, *cells, none)) {
-      continue;
-    }
-    // Keep the last graph alive across a rebind. This edit belongs to the seed,
-    // outside the numbered transactions recorded by the subsequent search.
-    retired = std::move(bound);
-    bound = std::move(probe);
-    auto after = timer.measure(*root(*bound, top));
-    std::optional<Score> spaced;
-    if (!limits.strict && after.area > base.area + 1e-6) {
-      spaced = timer.measure(*root(*baseline, top), after.area, Timer::Loads::defer);
-    }
-    repair_calls = stats.calls - begin;
-    const auto& ref = spaced ? *spaced : base;
-    if (after.worst > incumbent.worst && after.total >= incumbent.total && after.endpoints.size() == base.endpoints.size()
-        && accept(base, base, after, ref, ref, limits)) {
-      repaired = std::make_shared<Edit>(edit);
-      winner = std::move(after);
-      return &*winner;
-    }
-  }
-  return nullptr;
-}
-
 Stats optimize(Library& library, std::string_view top, const fast::Report_inputs& inputs, const tmap::Match_library& cells, const synth::Backsynth_seeds& seeds,
                const Options& requested) {
   // Timer and the scheduler observe the same invocation-local call limit.
@@ -2103,10 +2035,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   if (options.calls < cover_calls + 2) {
     throw std::invalid_argument("backward synthesis needs at least two timing calls");
   }
-  usyn::Budget work{options.work};
-  if (options.covers && options.covers->work && !work.spend(options.covers->work)) {
-    throw std::invalid_argument("cover repair exceeded backward work budget");
-  }
+  xag::Budget work{options.work};
   std::unique_ptr<Library> kept;
   Library seed;
   const auto prepare = [&](Library& copy, Library& source) {
@@ -2117,18 +2046,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       options.prepare_timing(copy);
     }
   };
-  // Reconstruct the winning repair on the pre-SRAM graph. Timer checks this
-  // exact seed against the privately timed winner before any publication.
-  const auto* patch = options.covers ? options.covers->repaired.get() : nullptr;
-  std::unique_ptr<Library> amended;
-  if (patch) {
-    amended = std::make_unique<Library>();
-    if (!copy_with_callees(*amended, library, top) || !install(*amended, *patch, cells, none)) {
-      throw std::runtime_error("backward cover repair has stale bindings");
-    }
-  }
-  auto& selected = amended ? *amended : library;
-  prepare(seed, selected);
+  prepare(seed, library);
   std::vector<Edit> installed;
   auto* current = &seed;
   Timer timer(*root(seed, top), inputs, cells, options, stats);
@@ -2423,8 +2341,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // One exchange rate between area and time for this design: the slack lost when the same netlist is spaced for 1%
   // more area. Every copy is charged its own area at that rate before it may spend a trial.
   std::optional<float> area_price;
-  if (search && options.price_copies && !timer.geometry && (options.mode == Mode::split || options.mode == Mode::upstream) && options.rounds
-      && incumbent.area > 0 && std::isfinite(incumbent.worst) && incumbent.worst < 0 && stats.calls + 1 + 4 * rebind_calls <= options.calls) {
+  if (search && options.price_copies && !timer.geometry && options.mode != Mode::cells && options.rounds && incumbent.area > 0 && std::isfinite(incumbent.worst)
+      && incumbent.worst < 0 && stats.calls + 1 + 4 * rebind_calls <= options.calls) {
     constexpr double grown = 0.01;
     const double at = timer.spaced();
     const auto spaced = timer.respace(at * (1 + grown));
@@ -2467,8 +2385,8 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     // The cell rounds end when no path gains. Their credits are one ceiling for all of them, not a share per round.
     // The round of the paired masters visits each cell once. It has no share in them.
     const bool pairing = std::exchange(adders, false);
-    usyn::Budget sweep{usyn::unlimited_work};
-    auto round_work = pairing ? sweep : work.slice(usyn::unlimited_work, cells_only ? 1 : options.rounds - round);
+    xag::Budget sweep{xag::unlimited_work};
+    auto round_work = pairing ? sweep : work.slice(xag::unlimited_work, cells_only ? 1 : options.rounds - round);
     if (cells_only && !choices) {
       choices.emplace(cells);
       if (options.cell_inputs > tmap::kMaxLeaves || options.cell_gates > 2) {
@@ -3006,16 +2924,16 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     // generation consumes memory bodies, so verify a separate copy before
     // publishing the netlist that the ordinary downstream stages expect.
     Library verify;
-    auto published = std::make_unique<Library>();
-    if (!copy_with_callees(*published, selected, top)) {
+    Library published;
+    if (!copy_with_callees(published, library, top)) {
       throw std::runtime_error("cannot copy backward publication");
     }
     for (unsigned index = 0; index < installed.size(); ++index) {
-      if (!install(*published, installed[index], cells, installed[index].transaction)) {
+      if (!install(published, installed[index], cells, installed[index].transaction)) {
         throw std::runtime_error("backward publication has stale bindings");
       }
     }
-    prepare(verify, *published);
+    prepare(verify, published);
     const auto check = timer.measure(*root(verify, top));
     if (check != incumbent) {
       throw std::runtime_error(std::format(
@@ -3030,13 +2948,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     if (journal) {
       entry.regions = Replay_timing::region_slack(timer);  // the published graph
     }
-    amended = std::move(published);
-  }
-  if (amended) {
     for (const auto gid : library.all_gids()) {
       library.delete_graphio(library.find_io(gid));
     }
-    if (!copy_with_callees(library, *amended, top)) {
+    if (!copy_with_callees(library, published, top)) {
       throw std::runtime_error("cannot publish backward mapping");
     }
   }
@@ -3080,15 +2995,15 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       cross.edges, cross.ineligible, cross.limited, cross.repeated, cross.nested, cross.packed, cross.ports, cross.search_wire_delta_ff, cross.wiring,
       cross.cut, cross.unbound, cross.untimed, cross.plans, cross.invalid, cross.timed);
   stats.report_json = std::format(
-      R"({{"schema_version":1,"baseline":{},"cover_calls":{},"repair_calls":{},"repaired":{},"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"tie_work":{},"exhausted":{},)"
+      R"({{"schema_version":1,"baseline":{},"cover_calls":{},"seed":{},"selected":{},"windows":{},"trials":{},"calls":{},"work":{},"tie_work":{},"exhausted":{},)"
       R"("boundary":{},"cross_windows":{},"crossed":{},"read_only_sources":{},"commits":{},"splits":{},"upstream":{},"paired":{},"tied":{},"rejected":{},"invalid":{},"anchors":{},"journaled":{},)"
       R"("call_limit":{},"budget_reason":"{}",)"
       R"("matched":{},"fallback":{},"replayed":{},"skipped":{},"reverted":{},"retries":{},"stored":{},"open_colors":{},"colors":{},"reopened":{}}})",
-      audit(options.covers ? options.covers->base : timer.initial), cover_calls, options.covers ? options.covers->repair_calls : 0, patch != nullptr,
-      audit(timer.initial), audit(incumbent), stats.windows, stats.trials, stats.calls, stats.work, stats.tie_work, stats.exhausted, boundary,
-      stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits, stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid,
-      stats.anchors, stats.journaled, stats.call_limit, stats.budget_reason, stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted,
-      stats.retries, stats.stored, stats.open_colors, stats.colors, stats.reopened);
+      audit(options.covers ? options.covers->base : timer.initial), cover_calls, audit(timer.initial), audit(incumbent), stats.windows, stats.trials,
+      stats.calls, stats.work, stats.tie_work, stats.exhausted, boundary, stats.cross_windows, stats.crossed, stats.read_only, stats.commits, stats.splits,
+      stats.upstream, stats.paired, stats.tied, stats.rejected, stats.invalid, stats.anchors, stats.journaled, stats.call_limit, stats.budget_reason,
+      stats.matched, stats.fallback, stats.replayed, stats.skipped, stats.reverted, stats.retries, stats.stored, stats.open_colors, stats.colors,
+      stats.reopened);
   if (cells_only) {
     unsigned compound = 0, reordered = 0;
     unsigned wide = 0;

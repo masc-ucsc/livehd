@@ -52,7 +52,7 @@ inline constexpr Attr_spec kAttributes[] = {
     {     "ware.direct",      "\"fastest\"",      "Sum, Mult, Memory: auto|false|smallest|fastest circuit"},
     {         "abc_pre", "\"dc2; &dch -f\"",
      "a region: ABC optimization steps run before the mapper (abc mapper only; "
-     "usyn ignores it)"                                                                                   },
+     "bsyn ignores it)"                                                                                   },
 };
 inline std::string json(const rapidjson::Value& v) {
   rapidjson::StringBuffer b;

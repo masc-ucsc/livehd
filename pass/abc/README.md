@@ -3,16 +3,8 @@
 ## Choosing the technology mapper
 
 Use `--set synth.mapper=abc` to select ABC synthesis with ABC mapping.
-The default `lhd synth` flow uses BSYN and native mapping. To use ABC only
-for the mapping step of USYN, set `pass.usyn.tmap=abc`.
-
-`--set synth.mapper=abc --set pass.abc.tmap=native` runs ABC AIG balancing
-and rewriting followed by the [native Liberty cover](../tmap/README.md).
-The bridge preserves register boundaries and initial values. It accepts
-allow-listed `pre` steps, including source overrides. A custom ABC mapping
-flow or ABC ware trials require `pass.abc.tmap=abc` (the default). The
-technology report names the provider and changing it invalidates mapped
-regions. A native cover can use `synth.tmap_wire_cost` and `synth.tmap_pairs`.
+The default `lhd synth` flow uses [BSYN](../../synth/bsyn/README.md) with the
+[native mapper](../tmap/README.md) and runs no ABC.
 
 ## Code organization
 
@@ -29,31 +21,12 @@ trials -- is backend-neutral and lives in [`pass/synth`](../synth/README.md).
 | `pass_abc.cpp` | the `pass.abc` entry: options, the private copy, dead-logic drop, extraction, the driver run |
 | `abc_map.hpp` | `Map_options` (the driver's options plus ABC's) and `Mapper` (driver + ABC backend) |
 | `abc_backend.{hpp,cpp}` | `Abc_backend`: the session per lane, flow strings, the budget ladder, `map()` of one region, whole-design refine and score |
-| `abc_native.cpp` | ABC combinational optimization and transfer of the resulting AIG to `Tmap_backend` |
 | `abc_flow.{hpp,cpp}` | `execute_flow`: the flow, budget ladder and area candidate in one entered frame; SCL QoR |
 | `abc_boundary.{hpp,cpp}` | the partition-boundary environment (static estimate, exact re-size) |
 | `abc_io.cpp` | placement-aware whole-color remapper registration; typed IO/RC feedback, native-state cuts, and exact boundary re-size |
 | `abc_lnet.{hpp,cpp}` | Lnet → ABC: `lnet_to_abc` (object-for-object replay) and `lnet_into_logic` (a hook's cover network as SOP nodes) |
 | `abc_cells.{hpp,cpp}` | ABC mapped network → backend-neutral `Cell_netlist`; the Mio gate library as a `Cell_library` |
 | `abc_satopt.{hpp,cpp}` | `prove_const0`: the satopt mux-fact proof network swept by `&fraig`, registered as satopt's bit prover |
-| `abc_tmap.cpp` | optional `abc` technology-mapping provider for a complete logical design; owned output and mapping-only region handoff |
-
-The native unate synthesis entry (`pass.usyn`,
-[`pass/usyn`](../usyn/README.md)) requests mapping through the optional
-`pass/synth/tmap.hpp` provider. `abc_tmap.cpp` registers it when this package is
-linked; the independent synthesis closure has no dependency on that registration.
-The provider maps the complete selected logical network using the mapping-only
-handoff (`strash; &get -n; &nf; &put -o`, plus applicable buffering/sizing).
-It runs no ware trials, alternate synthesis recipe, SATOPT or sequential rewrite.
-Source graphs and the USYN selection artifact remain unchanged. Refusal discards
-the private output, with time/memory/caller admission checked around tmap commands.
-The public CMOS entry uses this provider with a separate persistent mapped-region
-cache when a named workdir and `lhd.incremental=true` are supplied. Its identity
-includes the provider code, Liberty content, resolved state-cell choices and
-mapping recipe. The shared `tmap_cache` wrapper checks complete snapshot integrity
-before loading graph bodies and atomically publishes new generations. A warm hit
-restores mapped regions without starting ABC; native USYN decisions stay in their
-independent logical cache and artifact.
 
 `lhd pass abc --top <mod> lg:dir --emit-dir lg:netlist` technology-maps a
 design to a standard-cell netlist. `--emit-dir verilog:DIR` or
@@ -97,13 +70,13 @@ The body-builder hook replaces each region with an ABC-mapped netlist.
 
 ## SAT simplification
 
-pass.abc runs no satopt of its own, and neither does pass.usyn: the engine
+pass.abc runs no satopt of its own, and neither does BSYN: the engine
 ([`pass/satopt`](../satopt/README.md)) is an independent pass. With
 `--set pass.satopt=true` it runs in the compile step and, under `lhd synth`, ahead
 of either mapper (a synthesis-profile run before pass.color, the colored
 `boundary` stage after it), so both mappers receive the same optimized design. It
 is off by default, including for `lhd synth` and `lhd lec`. A standalone
-`lhd pass abc|usyn` maps its lg: input as given. `abc_satopt.cpp` registers the
+`lhd pass abc|bsyn` maps its lg: input as given. `abc_satopt.cpp` registers the
 ABC `&fraig` mux-fact prover that satopt uses when ABC is linked (without it,
 satopt skips mux-arm bit facts only). pass.abc still drops dead logic from its
 private copy before partitioning.
@@ -177,9 +150,8 @@ Per region (`Region_body` from the partition seam):
 1. **to ABC** — bit-blast each comb cell into the region's RAW `Lnet`
    (`pass/synth/lnet.hpp`: 1-bit AND/OR/XOR/INV gates, inputs, latches and
    outputs in creation order), then replay it into a 1-bit AIG netlist
-   (`ABC_NTK_NETLIST`/`ABC_FUNC_AIG`, `abc_lnet.cpp`), object for object. The
-   same Lnet is what `pass.usyn` (`synth.mapper=usyn`) covers, with no ABC
-   logic synthesis in between. Multi-bit module IO becomes per-bit ABC
+   (`ABC_NTK_NETLIST`/`ABC_FUNC_AIG`, `abc_lnet.cpp`), object for object. BSYN
+   (`synth.mapper=bsyn`) starts from the same Lnet, with no ABC logic synthesis. Multi-bit module IO becomes per-bit ABC
    PIs/POs (the bit-blast boundary). Supported cells: `and/or/xor/not/ror`,
    `mux/hotmux`, `get_mask/set_mask/sext` (constant endpoints/position), `sum` +
    `lt/gt/eq` (via the selectable adder library), `mult` (a simple
@@ -323,11 +295,11 @@ keeps working. Anything else (the active-low `clk | ~latch` flavour, a latch
 with a reset or open on the wrong phase, a Liberty without such a cell) keeps
 the gate native (`icg-native` for a recognized gate without a usable cell); pass.color
 keeps a gate's latch in its AND's color so the two meet in one region.
-`synth.clock.derived=true` (the default, shared with pass.usyn) maps those registers to ordinary
+`synth.clock.derived=true` (the default, shared with BSYN) maps those registers to ordinary
 DFF / clear / preset cells instead, clocked by the mapped clock logic: the clock
 net crosses ABC as one PO per net (`__dclk<n>`, after the latch-cell POs), the
 read-back wires every cell's clock pin to that mapped net in pass 2b and the
-clock fanout tree buffers it like an ICG output. As with USYN, early realization uses
+clock fanout tree buffers it like an ICG output. As with BSYN, early realization uses
 `synth.clock.icg_fanout=auto` to inherit `synth.fanout.clock_max` (default 24).
 When PCRS will build the tree, automatic mode leaves the gated sinks together for placement.
 An explicit zero defers gated clocks, and a value of at least two forces early buffering.
@@ -633,12 +605,9 @@ The option namespace matches the command path (`lhd pass abc`); after the
 |------|---------|---------|
 | `flow` | ABC command string (`{D}`/`{L}` substituted), run verbatim — see below | built-in comb/seq default |
 | `register` | map flops to Liberty DFF cells (`true`; falls back to native flops when the library has none) vs keep them native `always @(posedge)` (`false`) | `true` |
-| `register_max_bits` | with `register=true`, keep a region's flops native when their total Q width exceeds this many bits (`register-kept-native` diagnostic; `0` disables — the default, since a bit-blasted 64x64 memory alone is 4096 bits and a native register is one the downstream normalize maps instead of pass.abc) | `0` |
 | `dff_cell` | explicit Liberty DFF cell for `register=true`, with unused asynchronous controls tied inactive (empty selects the smallest-area plain posedge D-flop, including QN cells, falling back to a clear/preset flop when necessary). An explicit name disables the drive ladder. | `` |
 | `memory` | kernel-owned: set from `synth.memory` (flops = `true`, macro = `false`, auto, sram; `pass.abc.memory` is retired). Lower memory RTL and ABC-map its body in a separate module (`true`), preserve its native implementation (`false`), or decide per memory (`auto`: fold within `memory_max_bits`, or over 3 ports whatever the size); every mode retains the memory instance boundary | `auto` |
 | `memory_max_bits` | kernel-owned: set from `synth.memory.max_bits` (`pass.abc.memory_max_bits` is retired). With `memory=auto`, fold a memory whose `bits x size` is within this many bits and keep a larger one native, with a one-line note naming it (`0` = no size limit); `true`/`false` ignore it | `1024` |
-| `memory_prune_reads` | with a lowered memory, clear at the memory module's output every bit of a read port that no reader observes (all readers are constant `Get_mask` windows of the word, or there is none), and feed constants for the input bits the parent provably drives with 0 (a lane-enable vector of `cond ? K : 0`, a narrow address), so the mapper drops the read-mux and write logic of those bits; the observed bits are unchanged. With it set the memory modules are built before the ware modules, so the shapes that feed a port are still visible | `true` |
-| `ware_zero_bits` | clear, inside an extracted ware shifter, the data-operand bits its parent provably drives with 0 (a lane placed by a constant left shift, a value narrower than its port), when at least an eighth of the operand's bits are, and every provably-zero bit of the shift amount (the five low bits of a word select's `idx * 32`, each a whole barrel stage): the module boundary otherwise hides the constants from the mapper. The cleared-bit pattern is part of the module identity; the mask cell takes the shifter's color so it maps in the same region | `false` |
 | `adder` | `auto` starts with RCA for an untimed map and with Brent-Kung when a `delay` budget is set (an SDC clock gives one), and trials the others under `synth.tune.profile=on`; an explicit `rca`/`cska`/`cla`/`prefix`/`brent` disables adder selection | `auto` |
 | `cells` | the delay of a cell in the mapper's cover. `unit` counts every cell as one level (`read_lib -s`'s unit-delay GENLIB): the smallest area, and the least delay when the levels are alike. `timed` gives each cell its own delay (the gain-100 GENLIB): faster when the unit cover leans on two-stage AND-OR cells, and larger (lhdsuite with an unreachable period: a little faster, noticeably larger). `synth.covers` tries its recipes with `timed` | `unit` |
 | `mfs` | keep the built-in timing flow's `&mfs` steps (don't-care resubstitution after each of its four LUT mappings). Area work: on the lhdsuite `mul_three` they are 75% of the pass (117 s against 28 s) for 1% of slack. `false` drops them; `synth.covers` maps its recipes without | `true` |
@@ -647,23 +616,22 @@ The option namespace matches the command path (`lhd pass abc`); after the
 | `block_size` | CSKA/CLA block width (`synth.block_size`; `auto` derives it from the width) | `auto` |
 | `multiplier` | `auto` starts with `tdm`. An explicit `array`, `tree`, `csa`, `tdm` (alias `sn`) or `dadda` locks the multiplier family | `auto` |
 | `delay` / `load` | the timing BUDGET in ps / the load: `{D}` / `{L}` expand to the full flag (`-D <val>` / `-L <val>`) when set, to nothing when empty — `&nf {D}` needs `-D`, a bare value is silently ignored by ABC. `delay` is also the target the built-in objective sizes to and judges the area candidate against (see below); `{B}` is the per-region budget (`delay` minus `reg_margin` when the region holds flops) as `-D <ps>` | empty |
-| `synth.area_relax` | max percent of a MET delay budget to trade back for area, via ABC's `&nf -R` (bounded by the real slack too); `0` disables that remap — see below; shared with pass.usyn | `100` |
+| `synth.area_relax` | max percent of a MET delay budget to trade back for area, via ABC's `&nf -R` (bounded by the real slack too); `0` disables that remap — see below; shared with BSYN | `100` |
 | `area_flow` | AREA command string: empty = the former baseline (`&fraig`/`dc2`/`&dch`/`&nf`); used without delay or as a second candidate after meeting a delay budget. Built-ins append `buffer -N {F}; dnsize {B}`, adding `upsize {B}` before `dnsize` for a timed candidate. `none` disables only the second candidate. Custom strings run verbatim (`{D}`/`{L}`/`{F}`/`{B}` substituted, no tail appended); explicit `flow` takes precedence | empty |
 | `reg_margin` | register overhead subtracted from `delay` to form a flop-bearing region's budget: `auto` = the mapped DFF cell's clk→Q + setup read off its Liberty timing tables, a number = that many ps, `0` = no margin — see below | `auto` |
-| `synth.boundary` (shared with pass.usyn) | size every region against what lies beyond its partition (see "Partition boundaries" above): the static estimate while it maps, the exact re-size once every region exists | `false` |
+| `synth.boundary` (shared with BSYN) | size every region against what lies beyond its partition (see "Partition boundaries" above): the static estimate while it maps, the exact re-size once every region exists | `false` |
 | `fanout_trees` | `post` builds data fanout trees after mapping, exempts design primary inputs (their fanout stays a virtual tree unless the INTERNAL `input_trees` label asks for it: `lhd synth` sets it in a synthesis-only run unless `synth.place.virtual_buffers.realize=false`) and keeps deeper paths on shallow branches. The `lhd synth` setting `synth.fanout.trees=auto` selects this mode. `mapper` uses ABC buffering. | `mapper` (standalone pass) |
 | `fanout_replicate` | `synth.fanout.replicate`: replicas allowed per register whose Q fans out past `max_fanout` (0 to 64), added before the regions are cut and only when the logic after Q is deeper than the logic before D (see "Fanout buffering and placement" in pass/synth/README.md). Region inputs are always fanout-treed (the former `boundary_buffer` is retired): a crossing net's region keeps its share of `max_fanout`, a primary input's the whole cap | `0` |
 | `boundary_drive` | stand-in Liberty cell driving a region input whose real driver is not a mapped cell (a primary input, a flop, a memory or child output, every input under the estimate): empty = the library's smallest ordinary buffer, `none` = an ideal driver | `` |
 | `boundary_rounds` | rounds of the exact re-size (a path through k regions needs k rounds) | `1` |
-| `synth.io_load` | load in fF on a primary output of `--top` (and on a port whose sink cannot be resolved), shared with pass.usyn and pass.opentimer; `auto` = 16 input capacitances of the smallest NOT cell (4xFO4) | `auto` |
+| `synth.io_load` | load in fF on a primary output of `--top` (and on a port whose sink cannot be resolved), shared with BSYN and pass.opentimer; `auto` = 16 input capacitances of the smallest NOT cell (4xFO4) | `auto` |
 | `verbose` | extra per-region prints (assume constraints, …) | `false` |
-| `synth.flatten_debug_only` | debug/benchmark-only whole-design flatten, shared with pass.usyn and pass.partition — see above | `false` |
+| `synth.flatten_debug_only` | debug/benchmark-only whole-design flatten, shared with BSYN and pass.partition — see above | `false` |
 | `qor` | write the QoR JSON (below) to this file | empty (`lhd pass abc` defaults it to `<workdir>/qor.json` under `--workdir`) |
 | `region_opts` | per-region (color-keyed) overrides, JSON — see below | empty |
-| `state_sweep` | delete the registers (and the cells behind them) that no top output, memory or body-less cell can observe, and keep of the other registers only the bits something reads, on the private copy, tracking the demand per bit across the instance hierarchy (`pass/synth/state_sweep.hpp`). Also spelled `synth.state_sweep`; `pass.usyn` takes it too. Opt-in: Yosys gets the same from flattening and `opt_clean`, LiveHD kept dead counters, unread status words and the unused upper half of wide output registers | `false` |
-| `flat_sweep` | flatten the mapper's private top, refine undriven bits to zero, and fold constant registers across instance boundaries; compiled graphs and their cache stay hierarchical. Also spelled `synth.flat_sweep`; supported by ABC and USYN | `false` |
-| `merge_registers` | merge registers that are the same machine (same clock, enable, reset and reset value, width, sign and D driver) on the private copy, repeating until nothing merges (`pass/synth/register_merge.hpp`): Yosys's `opt_merge` on flops. Also spelled `synth.merge_registers`; `pass.usyn` takes it too. Opt-in: NVDLA's SRAM wrappers hold twin read-data registers LiveHD kept (528 flops in partition_a) | `false` |
-| `large_flow_latches` | a region at or above `large_ge` is mapped by the size tier's flow, which counts as a user command list that may reshape latches: clock-gated, derived-clock and asynchronously reset registers stay native flops (`icg-native`, `derived-clock-native`, `reset-native`), which placement cannot take. The tool's own default `large_flow` only strashes and maps, so `true` treats such a region like the built-in flow and maps those registers to cells. A user-supplied `large_flow` keeps the old rule. Opt-in: coralnpu's coarse-partition region is one such region (8.2k registers) | `false` |
+| `state_sweep` | delete the registers (and the cells behind them) that no top output, memory or body-less cell can observe, and keep of the other registers only the bits something reads, on the private copy, tracking the demand per bit across the instance hierarchy (`pass/synth/state_sweep.hpp`). Also spelled `synth.state_sweep`; BSYN takes it too. Opt-in: Yosys gets the same from flattening and `opt_clean`, LiveHD kept dead counters, unread status words and the unused upper half of wide output registers | `false` |
+| `flat_sweep` | flatten the mapper's private top, refine undriven bits to zero, and fold constant registers across instance boundaries; compiled graphs and their cache stay hierarchical. Also spelled `synth.flat_sweep`; supported by ABC and BSYN | `false` |
+| `merge_registers` | merge registers that are the same machine (same clock, enable, reset and reset value, width, sign and D driver) on the private copy, repeating until nothing merges (`pass/synth/register_merge.hpp`): Yosys's `opt_merge` on flops. Also spelled `synth.merge_registers`; BSYN takes it too. Opt-in: NVDLA's SRAM wrappers hold twin read-data registers LiveHD kept (528 flops in partition_a) | `false` |
 
 Technology mapping requires a Liberty cell library. Set `synth.liberty=cells.lib`
 on the command line or in the config file. The CLI passes the resolved library
@@ -752,8 +720,7 @@ the budget, the mapping from before the remap (which met it, kept as a
 duplicate) is restored -- otherwise the region came back upsized past its
 budget and, no longer meeting it, also lost its area candidate (a 256-term
 guarded XOR accumulator overshot badly on its remap and came back sized both
-larger and slower than the restored mapping; on the lhdtrack corpus no ABC
-region overshot, two `usyn` tmap regions did).
+larger and slower than the restored mapping).
 
 **The area candidate.** A region that met its budget is then mapped a second
 time from a duplicate of the same pre-flow logic network with `area_flow` —

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """The workdir physical record of the native mapper (pass/tmap).
 
-A: a placed run with pass.usyn.tmap=native writes <workdir>/usyn_cache/physical_record.json: every measured root is
+A: a placed run writes <workdir>/bsyn_cache/physical_record.json: every measured root is
    a literal of the cover of its region, measured after the final placement, with the row of its timing relation;
    the registers of the bodies are there by name, the port bits with their boundary times.
 B: the same run again restores the placement and leaves the record as it was.
-C: with the mapped cache and the placement removed, the same logic maps again: no mapping reads the record by default,
+C: with the mapped cache, the kept edits and the placement removed, the same logic maps again: no mapping reads the record by default,
    so the netlist and its placement are those of A.
-D: the same with pass.usyn.record_wires=true: the cells are sized with the wires the placement measured, the run
+D: the same with pass.bsyn.record_wires=true: the cells are sized with the wires the placement measured, the run
    places and records again, and the netlist is PROVEN-full against the source."""
 import json
 import os
@@ -47,7 +47,7 @@ endmodule
 ''')
 (root / 'alu.sdc').write_text('create_clock -name clk -period 1.5 [get_ports clk]\n')
 work = root / 'W'
-shard = work / 'usyn_cache' / 'physical_record.json'
+shard = work / 'bsyn_cache' / 'physical_record.json'
 
 
 # The record is measured on the final placement whatever spread it: the routability gate (covered by the placement
@@ -55,7 +55,7 @@ shard = work / 'usyn_cache' / 'physical_record.json'
 def place(tag, *extra):
     result = root / f'{tag}.json'
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
-                                f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+                                f'synth.liberty={lib}', '--set', 'synth.mapper=bsyn',
                                 '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.place=true', '--set', 'synth.rcx_rules=', '--set',
                                 f'synth.lef={data_dir}/sky130hd.tlef,{data_dir}/sky130hd.lef', '--set',
                                 'synth.place.iterations=40', '--set', 'synth.place.legroute=false', *extra,
@@ -122,12 +122,12 @@ assert shard.read_text() == first
 
 
 def again(tag, *extra):
-    for stale in ('usyn_cache/tmap', 'physical_cache', 'place_cache', 'sta_cache', 'logs'):
+    for stale in ('bsyn_cache/tmap', 'bsyn_cache/backsynth', 'physical_cache', 'place_cache', 'sta_cache', 'logs'):
         shutil.rmtree(work / stale, ignore_errors=True)
     data = place(tag, *extra)
     assert data['qor']['abc']['incremental']['misses'] > 0, data['qor']['abc']['incremental']
-    logs = ''.join(p.read_text(errors='replace') for p in sorted((work / 'logs').glob('*pass_usyn*')))
-    return data, re.findall(r'pass\.usyn: (\d+) cell\(s\) mapped with the wire the workdir physical record measured', logs)
+    logs = ''.join(p.read_text(errors='replace') for p in sorted((work / 'logs').glob('*pass_bsyn*')))
+    return data, re.findall(r'pass\.bsyn: (\d+) cell\(s\) mapped with the wire the workdir physical record measured', logs)
 
 
 # C: the same logic maps again. The record is there and no mapping reads it: the mapping of A, the sizing of A.
@@ -138,7 +138,7 @@ assert [s for s in data['recipe'] if s.startswith('synth.tmap.size')] == sizing,
 assert recorded(data) == [regions, roots, ports], (recorded(data), regions, roots, ports)
 
 # D: on request the regions that map again are sized with the measured wires.
-data, wired = again('wires', '--set', 'pass.usyn.record_wires=true')
+data, wired = again('wires', '--set', 'pass.bsyn.record_wires=true')
 assert wired and int(wired[-1]) >= roots, (wired, roots)  # every measured root, and the mean wire for the other cells
 regions, roots, ports = recorded(data)
 check(json.loads(shard.read_text()), roots, ports)
@@ -156,7 +156,7 @@ def prove(tag):
 prove('wires')
 
 # E: replay the measured roots and boundary budgets through a cold native cover.
-work.joinpath('usyn_cache/physical_record.json').write_text(first)
+work.joinpath('bsyn_cache/physical_record.json').write_text(first)
 data, wired = again('targets', '--set', 'synth.timing.targets=true', '-d', 'cover-feedback',
                     '--emit', f'diagnostics:{root}/cover.jsonl')
 logs = (root / 'cover.jsonl').read_text()

@@ -9,7 +9,7 @@
 # into the cell's window and data: GATE = !(!gclk & !rst) (rst | gclk) and
 # D = d & !rst (RV bit 0) or !(!d & !rst) (RV bit 1), all NAND2/AND2/INV
 # cells. The phase schedule matches no gate shape on `rst | gclk` and refused
-# the run (REFUTED-unsupported, minion's prim_write_commit_rst_en under usyn).
+# the run (REFUTED-unsupported, minion's prim_write_commit_rst_en).
 # lhd lec now splices those latch cells and their window/data cells and lifts
 # the reset back onto reset_pin (graph/latch_contract.hpp
 # lift_latch_level_resets), the form the RTL side carries natively:
@@ -101,7 +101,7 @@ mapper() {
 
 mapper abc &
 pa=$!
-mapper usyn &
+mapper bsyn &
 pu=$!
 wait "$pa" "$pu"
 
@@ -109,5 +109,5 @@ if [ -s "$FAILS" ]; then
   echo "FAIL: $(wc -l <"$FAILS" | tr -d ' ') check(s) failed"
   exit 1
 fi
-echo "PASS: ABC and USYN netlists of a level-reset latch on reset-less latch cells PROVE (lg: and Verilog);"
+echo "PASS: ABC and BSYN netlists of a level-reset latch on reset-less latch cells PROVE (lg: and Verilog);"
 echo "PASS: a flipped reset value and a complemented D REFUTE"

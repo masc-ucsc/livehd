@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 
 namespace livehd::physical {
@@ -22,20 +23,15 @@ inline double footprint_wire_length(size_t fanout, double endpoint_area_um2, dou
   return (2.0 / 3.0) * std::sqrt(double(fanout) * endpoint_area_um2 / utilization);
 }
 
-// The endpoints of a shared net are not neighbors: each one sits with the cells it feeds. Let the region grow by one
-// endpoint footprint per sink, up to the area of all cells. A net with one sink keeps its footprint.
-inline double spread_footprint(double endpoint_area_um2, size_t fanout, double design_area_um2) {
-  return std::max(endpoint_area_um2, std::min(design_area_um2, endpoint_area_um2 * double(fanout)));
+// A color is placed as one region, half of it cells, and its nets take a share of the side of that region. The share and
+// the growth with the fanout are means over placed netlists, where the readers of a wide net are spread over most of it.
+inline double color_wire_length(size_t fanout, double cell_area_um2) {
+  constexpr double density = .5;
+  return .158 * std::sqrt(cell_area_um2 / density) * std::pow(double(fanout), .75);
 }
 
-// A color is placed as one block. Its nets keep their share of the side of the block, so all of them stretch when the
-// block takes more area: four times the area doubles every net. The share of a net with one sink and the growth with
-// the fanout are means over placed netlists of 100 to 5000 cells. Half of the block is cells, whatever the utilization
-// of the core: the wires of a color need the rest.
-inline double block_wire_length(size_t fanout, double cell_area_um2) {
-  constexpr double density = .5;
-  return .158 * std::sqrt(cell_area_um2 / density) * std::pow(double(fanout), .6);
-}
+// Cells of a color mix with their neighbors, so its nets cover about twice the area of its own cells.
+inline constexpr double kColorEscape = 2;
 
 // Each sink gets an equal-length pi section, with half its metal capacitance at each end.
 struct Estimated_branch {
@@ -50,9 +46,9 @@ inline Estimated_branch estimated_branch(double total_um, size_t fanout, double 
 struct Unplaced_wire {
   double cap_ff_um = 0, res_ohm_um = 0;
   double utilization = 1;
-  bool spread = false;  // spread_footprint for a net with several sinks
-  bool block = false;   // block_wire_length over the colors a net connects, when it is longer than the footprint estimate
+  bool color = false;  // color_wire_length over the region of a net, when it is longer than the footprint estimate
   std::map<std::string, double, std::less<>> master_area_um2;
+  std::set<std::string, std::less<>> macros;  // LEF masters that are not placed in rows
   double reference_area_um2 = 0, reference_liberty_area = 0;
   std::map<unsigned, double> fanout_um;
   double slope_um = 0;

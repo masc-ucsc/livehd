@@ -718,9 +718,9 @@ sh_test(
 )
 
 # One mapped netlist, one verdict. A latch enabled by a latch-based clock gate,
-# mapped by ABC (a latch-based clock gate cell, whose gensim graph numbers its ports differently from
+# mapped onto a clock gate cell (a latch-based one, whose gensim graph numbers its ports differently from
 # a Verilog re-read: graph/inline_sub.cpp binds a --lib model by port name) and
-# by USYN (a two-input AND cell the phase schedule could not see through:
+# onto a two-input AND cell (which the phase schedule could not see through:
 # pass/lec/lib_cell_prep.cpp), proves as lg:, as Verilog and against its own
 # Verilog emission; broken twins refute against every representation, and a
 # --lib model missing a port the netlist uses refuses the run.

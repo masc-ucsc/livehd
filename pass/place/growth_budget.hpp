@@ -23,7 +23,7 @@ struct Physical_size {
   uint64_t charged_cells() const { return cells - constant_cells; }
 };
 // Standard-cell inventory: fixed macro area cannot subsidize logic growth.
-// Reset and domino rail tree buffers (reset_tree.hpp) are structural fanout
+// Reset tree buffers (reset_tree.hpp) are structural fanout
 // restructuring, not growth: they count no cell, and their area is tallied
 // apart so that only what upsizing adds above the master they were minted
 // with (Growth_budget::tree_master_um2) is charged.

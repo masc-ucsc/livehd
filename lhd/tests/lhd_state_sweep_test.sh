@@ -5,7 +5,7 @@
 # copy, registers read in part keep only what is read (a prefix is narrowed, scattered
 # bits become single-bit registers named after the source bits), across the instance
 # hierarchy; the graph-native LEC proves the mapped netlist against the source. The
-# explicit off case maps every register. synth.mapper=usyn honors the option too.
+# explicit off case maps every register. synth.mapper=bsyn honors the option too.
 # synth.merge_registers merges twin registers.
 set -u
 
@@ -16,7 +16,7 @@ W="${TEST_TMPDIR:-/tmp/lhd_state_sweep_$$}"
 mkdir -p "$W"
 part="${1:-all}"
 case "$part" in
-  all | registers | compile_sweep | both | flat | usyn | validation | merge | memory | memory_compile) ;;
+  all | registers | compile_sweep | both | flat | bsyn | validation | merge | memory | memory_compile) ;;
   *) echo "FAIL: unknown test part $part" >&2; exit 1 ;;
 esac
 
@@ -32,7 +32,7 @@ synth() { # <tag> <state_sweep> [extra --set ...]
   local d="$W/$1" sweep="$2"
   shift 2
   mkdir -p "$d"
-  "$LHD" synth -d pass.abc,pass.usyn --result-json "$d/r.json" --reader slang --top sweep --workdir "$d/W" --emit-dir lg:"$d/net" \
+  "$LHD" synth -d pass.abc,pass.bsyn --result-json "$d/r.json" --reader slang --top sweep --workdir "$d/W" --emit-dir lg:"$d/net" \
     --emit-dir verilog:"$d/netv" --set synth.liberty="$LIB" --set synth.flat_sweep=false --set synth.state_sweep="$sweep" "$@" \
     -- "$SRC" > "$d/synth.log" 2>&1 || fail "$1: synth -> $(cat "$d/r.json" 2>/dev/null)"
   cat "$d/netv/"*.v > "$d/net.v"
@@ -106,19 +106,13 @@ lec flat
 fi
 
 
-# The native unate mapper shares the sweep: its logical netlist keeps the same registers.
-usyn() { # <tag> <state_sweep>
-  local d="$W/usyn_$1"
-  mkdir -p "$d"
-  "$LHD" synth --result-json "$d/r.json" --reader slang --top sweep --workdir "$d/W" --emit verilog:"$d/net.v" \
-    --set synth.mapper=usyn --set pass.usyn.tmap=none --set synth.flat_sweep=false --set synth.state_sweep="$2" -- "$SRC" > "$d/synth.log" 2>&1 \
-    || fail "usyn $1: synth -> $(cat "$d/r.json" 2>/dev/null)"
-}
-if [ "$part" = all ] || [ "$part" = usyn ]; then
-usyn off false
-usyn on true
-[ "$(count "$W/usyn_off/net.v" '^always @')" = 184 ] || fail "usyn off: expected 184 registers, got $(count "$W/usyn_off/net.v" '^always @')"
-[ "$(count "$W/usyn_on/net.v" '^always @')" = 99 ] || fail "usyn on: expected 99 registers, got $(count "$W/usyn_on/net.v" '^always @')"
+# The native mapper shares the sweep: its netlist keeps the same registers.
+if [ "$part" = all ] || [ "$part" = bsyn ]; then
+synth bsyn_off false --set synth.mapper=bsyn
+synth bsyn_on true --set synth.mapper=bsyn
+[ "$(count "$W/bsyn_off/net.v" '^DFF')" = 184 ] || fail "bsyn off: expected 184 registers, got $(count "$W/bsyn_off/net.v" '^DFF')"
+[ "$(count "$W/bsyn_on/net.v" '^DFF')" = 99 ] || fail "bsyn on: expected 99 registers, got $(count "$W/bsyn_on/net.v" '^DFF')"
+lec bsyn_on
 
 fi
 
@@ -127,7 +121,7 @@ if [ "$part" = all ] || [ "$part" = validation ]; then
 # A misspelt pass-level switch is an error, not a silent "off" that keeps the dead state.
 for spelling in synth.state_sweep synth.merge_registers; do
   if "$LHD" synth --result-json "$W/bad.json" --reader slang --top sweep --workdir "$W/bad" --emit verilog:"$W/bad.v" \
-    --set synth.mapper=usyn --set pass.usyn.tmap=none --set "$spelling=maybe" -- "$SRC" > "$W/bad.log" 2>&1; then
+    --set synth.mapper=bsyn --set synth.liberty="$LIB" --set "$spelling=maybe" -- "$SRC" > "$W/bad.log" 2>&1; then
     fail "$spelling=maybe was accepted"
   fi
 done
@@ -143,7 +137,7 @@ MERGE_SRC="$PWD/lhd/tests/reg_merge.v"
 for mode in false true; do
   d="$W/merge_$mode"
   mkdir -p "$d"
-  "$LHD" synth -d pass.abc,pass.usyn --result-json "$d/r.json" --reader slang --top reg_merge --workdir "$d/W" --emit-dir lg:"$d/net" \
+  "$LHD" synth -d pass.abc,pass.bsyn --result-json "$d/r.json" --reader slang --top reg_merge --workdir "$d/W" --emit-dir lg:"$d/net" \
     --emit-dir verilog:"$d/netv" --set synth.liberty="$LIB" --set synth.merge_registers="$mode" -- "$MERGE_SRC" > "$d/synth.log" 2>&1 \
     || fail "merge $mode: synth -> $(cat "$d/r.json" 2>/dev/null)"
   cat "$d/netv/"*.v > "$d/net.v"
@@ -171,7 +165,7 @@ if [ "$part" = all ] || [ "$part" = memory ]; then
 for mode in false true; do
   d="$W/mem_$mode"
   mkdir -p "$d"
-  "$LHD" synth -d pass.abc,pass.usyn --result-json "$d/r.json" --reader slang --top sweep_mem --workdir "$d/W" --emit-dir lg:"$d/net" \
+  "$LHD" synth -d pass.abc,pass.bsyn --result-json "$d/r.json" --reader slang --top sweep_mem --workdir "$d/W" --emit-dir lg:"$d/net" \
     --emit-dir verilog:"$d/netv" --set synth.mapper=abc --set synth.liberty="$LIB" --set synth.memory=flops --set synth.state_sweep="$mode" \
     -- "$MEM_SRC" > "$d/synth.log" 2>&1 || fail "mem $mode: synth -> $(cat "$d/r.json" 2>/dev/null)"
   cat "$d/netv/"*.v > "$d/net.v"

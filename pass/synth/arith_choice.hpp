@@ -2,7 +2,7 @@
 #pragma once
 
 // The arithmetic-architecture vocabulary shared by every mapper (pass.abc and
-// pass.usyn): the spellings, the canonical JSON of a choice, and the candidate
+// pass.bsyn): the spellings, the canonical JSON of a choice, and the candidate
 // families an exploration tries. The generators themselves live in arith.hpp
 // and are consumed through blast.hpp by both mappers; keeping the *selection*
 // vocabulary here is what stops the two from drifting (different candidate

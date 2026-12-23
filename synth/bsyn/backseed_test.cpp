@@ -23,10 +23,10 @@ TEST(Backseed, LateSelectSharesBothCofactorsAcrossInvertedOutputs) {
   }
   net.add_output(value, "y");
   net.add_output(net.add_lut({value}, Lnet::kNot), "yn");
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   std::string why;
   const std::array<uint32_t, 6> late{20};
-  auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, late, false, true);
+  auto seed = build_backseed(net, {}, true, "balanced", work, why, xag::Chain_prefix::ripple, late, false, true);
   ASSERT_TRUE(seed) << why;
   const auto& logic = seed->region.logic;
   ASSERT_EQ(logic.outputs.size(), 2u);
@@ -55,9 +55,9 @@ TEST(Backseed, CompactReductions) {
     net.add_output(net.add_lut({abc}, Lnet::kNot), "complement");
     net.add_output(ab, "short");
     auto lib = tmap::test::library_of(tmap::test::rich_library());
-    usyn::Budget work{usyn::unlimited_work};
+    xag::Budget work{xag::unlimited_work};
     std::string why;
-    auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, true);
+    auto seed = build_backseed(net, {}, true, "balanced", work, why, xag::Chain_prefix::ripple, {}, true);
     ASSERT_TRUE(seed) << why;
     EXPECT_EQ(seed->subject.nodes.size(), 8u);  // constant, four inputs, three shared gates
     auto mapped = map(seed->subject, lib, {});
@@ -84,9 +84,9 @@ TEST(Backseed, CompactEnabledUpdates) {
       const auto update = net.add_lut({write, hold}, Lnet::kOr2);
       net.add_output(q == q0 ? update : net.add_lut({mask, update}, ~Lnet::kAnd2), q == q0 ? "direct" : "masked");
     }
-    usyn::Budget work{usyn::unlimited_work};
+    xag::Budget work{xag::unlimited_work};
     std::string why;
-    auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, true);
+    auto seed = build_backseed(net, {}, true, "balanced", work, why, xag::Chain_prefix::ripple, {}, true);
     ASSERT_TRUE(seed) << why;
     // Six inputs, constant, two shared enabled controls, two gates per update and one mask.
     EXPECT_LE(seed->subject.nodes.size(), 14u);
@@ -115,12 +115,12 @@ TEST(Backseed, AWordFormSavesGatesAndKeepsItsFunctions) {
     }
     net.add_output(any, "y" + std::to_string(i));
   }
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   std::string why;
   const auto plain = build_backseed(net, {}, true, "balanced", work, why);
   ASSERT_TRUE(plain) << why;
   EXPECT_GT(plain->word_saved, 0U);
-  const auto word = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, false, false, true);
+  const auto word = build_backseed(net, {}, true, "balanced", work, why, xag::Chain_prefix::ripple, {}, false, false, true);
   ASSERT_TRUE(word) << why;
   EXPECT_LT(word->subject.nodes.size(), plain->subject.nodes.size());
   const auto lib = tmap::test::library_of(tmap::test::rich_library());
@@ -155,9 +155,9 @@ TEST(Backseed, SharedMaskedSelect) {
     const auto y = net.add_lut({enable, selected}, Lnet::kAnd2);
     net.add_output(y, "y" + std::to_string(i));
   }
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   std::string why;
-  auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, true);
+  auto seed = build_backseed(net, {}, true, "balanced", work, why, xag::Chain_prefix::ripple, {}, true);
   ASSERT_TRUE(seed) << why;
   // Constant, ten pins, two decoded selects and three gates per lane.
   EXPECT_LE(seed->subject.nodes.size(), 25u);
@@ -184,9 +184,9 @@ TEST(Backseed, CompactOverlappingMasks) {
   net.add_output(mask({4, 0, 1, 5, 2, 3}), "left");
   net.add_output(mask({5, 2, 3, 6, 0, 1}), "middle");
   net.add_output(net.add_lut({mask({6, 3, 1, 7, 0, 2})}, Lnet::kNot), "right");
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   std::string why;
-  auto seed = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, true);
+  auto seed = build_backseed(net, {}, true, "balanced", work, why, xag::Chain_prefix::ripple, {}, true);
   ASSERT_TRUE(seed) << why;
   // Constant, eight inputs, three common ANDs and two ANDs per output.
   EXPECT_LE(seed->subject.nodes.size(), 18u);
@@ -204,15 +204,15 @@ TEST(Backseed, BalanceAfterExpansionPreservesArrivalAndOriginalSeed) {
     x = net.add_lut({x, y}, i == 0 ? Lnet::kXor2 : Lnet::kAnd2);
   }
   net.add_output(x, "z");
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   const std::array<uint32_t, 8> late{10};
   std::string why;
-  auto seed = build_backseed(net, {}, true, "raw", work, why, usyn::Chain_prefix::ripple, late);
+  auto seed = build_backseed(net, {}, true, "balanced", work, why, xag::Chain_prefix::ripple, late);
   ASSERT_TRUE(seed) << why;
   const auto old = seed->subject.nodes.size();
-  usyn::Budget none{0};
-  EXPECT_FALSE(optimize_aig(*seed, none, why));
-  auto aig = optimize_aig(*seed, work, why);
+  xag::Budget none{0};
+  EXPECT_FALSE(mix_topologies(*seed, none, why));
+  auto aig = mix_topologies(*seed, work, why);
   ASSERT_TRUE(aig) << why;
   EXPECT_EQ(seed->subject.nodes.size(), old);
   const auto& logic = aig->region.logic;
@@ -227,22 +227,22 @@ TEST(Backseed, BalanceAfterExpansionPreservesArrivalAndOriginalSeed) {
 }
 
 // The 64 assignments of at most six inputs, per node.
-std::vector<uint64_t> values_of(const usyn::Xag& graph) {
+std::vector<uint64_t> values_of(const xag::Xag& graph) {
   std::vector<uint64_t> value(graph.size());
   for (uint32_t id = 1; id < graph.size(); ++id) {
     const auto& n = graph.node(id);
-    if (n.kind == usyn::Xag::Kind::source) {
+    if (n.kind == xag::Xag::Kind::source) {
       value[id] = tmap::kVar[n.source_index];
       continue;
     }
     const auto a = value[n.inputs[0].id] ^ (n.inputs[0].inverted ? ~uint64_t{0} : 0);
     const auto b = value[n.inputs[1].id] ^ (n.inputs[1].inverted ? ~uint64_t{0} : 0);
-    value[id] = n.kind == usyn::Xag::Kind::and_gate ? a & b : a ^ b;
+    value[id] = n.kind == xag::Xag::Kind::and_gate ? a & b : a ^ b;
   }
   return value;
 }
-uint64_t value_of(const std::vector<uint64_t>& values, usyn::Xsignal x) { return values[x.id] ^ (x.inverted ? ~uint64_t{0} : 0); }
-size_t count_of(const usyn::Xag& graph, usyn::Xag::Kind kind) {
+uint64_t value_of(const std::vector<uint64_t>& values, xag::Xsignal x) { return values[x.id] ^ (x.inverted ? ~uint64_t{0} : 0); }
+size_t count_of(const xag::Xag& graph, xag::Xag::Kind kind) {
   size_t n = 0;
   for (uint32_t id = 1; id < graph.size(); ++id) {
     n += graph.node(id).kind == kind ? 1 : 0;
@@ -250,7 +250,7 @@ size_t count_of(const usyn::Xag& graph, usyn::Xag::Kind kind) {
   return n;
 }
 // The roots keep their functions, and a choice is an earlier node with the function of its representative.
-void expect_sound(const usyn::Xag& base, std::span<const usyn::Xsignal> roots, const Choice_graph& both) {
+void expect_sound(const xag::Xag& base, std::span<const xag::Xsignal> roots, const Choice_graph& both) {
   const auto before = values_of(base), after = values_of(both.graph);
   ASSERT_EQ(both.roots.size(), roots.size());
   for (size_t i = 0; i < roots.size(); ++i) {
@@ -263,8 +263,8 @@ void expect_sound(const usyn::Xag& base, std::span<const usyn::Xsignal> roots, c
 }
 
 TEST(Backchoice, AReassociatedProductIsAChoiceAndItsReadersAreShared) {
-  usyn::Xag chain, tree;
-  std::vector<usyn::Xsignal> x, y;
+  xag::Xag chain, tree;
+  std::vector<xag::Xsignal> x, y;
   for (int i = 0; i < 6; ++i) {
     x.push_back(chain.input(std::format("x{}", i)));
     y.push_back(tree.input(std::format("x{}", i)));
@@ -276,7 +276,7 @@ TEST(Backchoice, AReassociatedProductIsAChoiceAndItsReadersAreShared) {
   const auto q = tree.land(tree.land(y[0], y[1]), tree.land(y[2], tree.land(y[3], y[4])));
   const std::array roots{chain.lxor(p, x[5]), ~p};
   const std::array other{tree.lxor(q, y[5]), ~q};
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   const auto both = choice_graph(chain, roots, tree, other, work);
   ASSERT_TRUE(both);
   expect_sound(chain, roots, *both);
@@ -284,13 +284,13 @@ TEST(Backchoice, AReassociatedProductIsAChoiceAndItsReadersAreShared) {
   EXPECT_EQ(both->merged, 1u);
   EXPECT_EQ(both->cycles, 0u);
   EXPECT_EQ(both->choices.size(), 1u);
-  EXPECT_EQ(count_of(both->graph, usyn::Xag::Kind::xor_gate), 1u);
-  EXPECT_EQ(count_of(both->graph, usyn::Xag::Kind::and_gate), 4u + 3u);
+  EXPECT_EQ(count_of(both->graph, xag::Xag::Kind::xor_gate), 1u);
+  EXPECT_EQ(count_of(both->graph, xag::Xag::Kind::and_gate), 4u + 3u);
 }
 
 TEST(Backchoice, EqualTablesAreFoundBelowLeavesThatDependOnEachOther) {
-  usyn::Xag xag, aig;
-  std::vector<usyn::Xsignal> x, y;
+  xag::Xag xag, aig;
+  std::vector<xag::Xsignal> x, y;
   for (int i = 0; i < 4; ++i) {
     x.push_back(xag.input(std::format("x{}", i)));
     y.push_back(aig.input(std::format("x{}", i)));
@@ -301,15 +301,15 @@ TEST(Backchoice, EqualTablesAreFoundBelowLeavesThatDependOnEachOther) {
   const auto products = aig.lor(aig.lor(aig.land(y[0], y[1]), aig.land(y[0], y[2])), aig.land(y[1], y[2]));
   const std::array roots{xag.land(parity, x[3])};
   const std::array other{aig.land(products, y[3])};
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   const auto both = choice_graph(xag, roots, aig, other, work);
   ASSERT_TRUE(both);
   expect_sound(xag, roots, *both);
   EXPECT_EQ(both->merged, 1u);
   EXPECT_EQ(both->choices.size(), 1u);
-  EXPECT_EQ(count_of(both->graph, usyn::Xag::Kind::xor_gate), 1u);
+  EXPECT_EQ(count_of(both->graph, xag::Xag::Kind::xor_gate), 1u);
   // Nothing is added above the majority: its reader is the same node in both.
-  EXPECT_EQ(both->graph.node(both->roots[0].id).kind, usyn::Xag::Kind::and_gate);
+  EXPECT_EQ(both->graph.node(both->roots[0].id).kind, xag::Xag::Kind::and_gate);
   EXPECT_EQ(both->choices[0].first.id, std::max(both->graph.node(both->roots[0].id).inputs[0].id, both->graph.node(both->roots[0].id).inputs[1].id));
 }
 
@@ -317,8 +317,8 @@ TEST(Backchoice, RandomRestructuredGraphsStaySound) {
   size_t merged = 0, choices = 0;
   for (uint64_t seed = 1; seed <= 40; ++seed) {
     std::mt19937_64 rng(seed);
-    usyn::Xag base, other;
-    std::vector<usyn::Xsignal> x, y;
+    xag::Xag base, other;
+    std::vector<xag::Xsignal> x, y;
     for (int i = 0; i < 6; ++i) {
       x.push_back(base.input(std::format("x{}", i)));
       y.push_back(other.input(std::format("x{}", i)));
@@ -340,14 +340,14 @@ TEST(Backchoice, RandomRestructuredGraphsStaySound) {
       }
       x.push_back(base.land(xa, xb));
       const auto& n = other.node(ya.id);
-      if (!ya.inverted && n.kind == usyn::Xag::Kind::and_gate) {
+      if (!ya.inverted && n.kind == xag::Xag::Kind::and_gate) {
         y.push_back(other.land(n.inputs[0], other.land(n.inputs[1], yb)));
       } else {
         y.push_back(other.land(yb, ya));
       }
     }
-    const std::vector<usyn::Xsignal> roots(x.end() - 5, x.end()), other_roots(y.end() - 5, y.end());
-    usyn::Budget work{usyn::unlimited_work};
+    const std::vector<xag::Xsignal> roots(x.end() - 5, x.end()), other_roots(y.end() - 5, y.end());
+    xag::Budget work{xag::unlimited_work};
     const auto both = choice_graph(base, roots, other, other_roots, work);
     ASSERT_TRUE(both) << seed;
     expect_sound(base, roots, *both);
@@ -369,18 +369,18 @@ TEST(Backseed, MixedBalancesTheReductionAndKeepsTheParity) {
   net.add_output(net.add_lut({a, b}, Lnet::kXor2), "parity");
   net.add_output(net.add_lut({x}, Lnet::kNot), "complement");
   net.add_output(Lnet::kConst0, "zero");
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   std::string why;
-  auto seed = build_backseed(net, {}, true, "raw", work, why);
+  auto seed = build_backseed(net, {}, true, "native", work, why);
   ASSERT_TRUE(seed) << why;
   auto lib = tmap::test::library_of(tmap::test::rich_library());
-  auto mixed = optimize_aig(*seed, work, why, true);
+  auto mixed = mix_topologies(*seed, work, why);
   ASSERT_TRUE(mixed) << why;
   // Both implementations of the two real cones are in one graph. The original root names the other as its choice.
   EXPECT_EQ(mixed->aig_roots, 2u);
   EXPECT_EQ(mixed->subject.choices.size(), 2u);
   const auto& logic = mixed->region.logic;
-  EXPECT_EQ(logic.graph.node(logic.outputs[0].signal.id).kind, usyn::Xag::Kind::xor_gate);
+  EXPECT_EQ(logic.graph.node(logic.outputs[0].signal.id).kind, xag::Xag::Kind::xor_gate);
   EXPECT_EQ(logic.graph.node(logic.outputs[1].signal.id).level, 7u);
   const auto chain = map(seed->subject, lib, {});
   auto mapped = map(mixed->subject, lib, {});
@@ -403,12 +403,12 @@ TEST(Backseed, MixedKeepsTheParityCell) {
   const auto a = net.add_input("a");
   const auto b = net.add_input("b");
   net.add_output(net.add_lut({a, b}, Lnet::kXor2), "parity");
-  usyn::Budget work{usyn::unlimited_work};
+  xag::Budget work{xag::unlimited_work};
   std::string why;
-  auto seed = build_backseed(net, {}, true, "raw", work, why);
+  auto seed = build_backseed(net, {}, true, "native", work, why);
   ASSERT_TRUE(seed) << why;
   // The three ANDs of the expansion are no choice next to the XOR node.
-  auto mixed = optimize_aig(*seed, work, why, true);
+  auto mixed = mix_topologies(*seed, work, why);
   ASSERT_TRUE(mixed) << why;
   EXPECT_EQ(mixed->aig_roots, 0u);
   EXPECT_EQ(mixed->subject.nodes.size(), seed->subject.nodes.size());
@@ -459,8 +459,8 @@ TEST(Backseed, CompleteBoundary) {
   });
   for (bool native : {true, false}) {
     auto lib = tmap::test::library_of(native ? tmap::test::rich_library() : tmap::test::nand_library());
-    for (const auto mode : {"native", "raw", "balanced", "clean", "no_mux", "no_resub"}) {
-      usyn::Budget work{usyn::unlimited_work};
+    for (const auto mode : {"native", "balanced", "clean"}) {
+      xag::Budget work{xag::unlimited_work};
       std::string why;
       auto seed = build_backseed(net, table, native, mode, work, why);
       ASSERT_TRUE(seed) << mode << " " << why;
@@ -468,7 +468,6 @@ TEST(Backseed, CompleteBoundary) {
       ASSERT_EQ(r.source.sources.size(), 3u);
       EXPECT_TRUE(r.source.sources[0].async_reset);
       EXPECT_EQ(r.state_bits, (std::vector<uint32_t>{1, 0}));
-      EXPECT_NE(r.domains[0], r.domains[1]);
       EXPECT_EQ(r.logic.state[0].init, '1');
       EXPECT_EQ(r.logic.state[1].init, '0');
       EXPECT_EQ(seed->literal(r.logic.state[0].d), seed->subject.outputs[0]);
@@ -477,11 +476,8 @@ TEST(Backseed, CompleteBoundary) {
       const std::vector<uint64_t> expected{u, ~u, 0, v, ~u, v};
       EXPECT_EQ(tmap::test::simulate(seed->subject, inputs), expected);
       if (std::string_view(mode) == "balanced" || std::string_view(mode) == "clean") {
-        auto aig = optimize_aig(*seed, work, why);
+        auto aig = mix_topologies(*seed, work, why);
         ASSERT_TRUE(aig) << why;
-        for (const auto& node : aig->subject.nodes) {
-          EXPECT_NE(node.kind, tmap::Subject::Kind::xor2);
-        }
         EXPECT_EQ(tmap::test::simulate(aig->subject, inputs), expected);
         auto trial = map(aig->subject, lib, {});
         ASSERT_TRUE(trial.ok) << trial.reason;
@@ -509,9 +505,9 @@ TEST(Backseed, CompleteBoundary) {
     }
   }
   std::string why;
-  usyn::Budget none{0}, work{usyn::unlimited_work};
+  xag::Budget none{0}, work{xag::unlimited_work};
   EXPECT_FALSE(build_backseed(net, table, true, "balanced", none, why));
-  EXPECT_FALSE(usyn::import_semantic_region(net, table, synth::State_target::cmos, work).region);
+  EXPECT_FALSE(build_backseed(net, table, true, "raw", work, why));
   table.bits[1].latch = j;
   EXPECT_FALSE(build_backseed(net, table, true, "balanced", work, why));
 }
@@ -528,9 +524,9 @@ TEST(Backseed, LateInputIsReadNearTheOutput) {
   }
   net.add_output(root, "y");
   const auto gates_behind = [&](std::span<const uint32_t> late) {
-    usyn::Budget work{usyn::unlimited_work};
+    xag::Budget work{xag::unlimited_work};
     std::string why;
-    auto seed = build_backseed(net, {}, false, "balanced", work, why, usyn::Chain_prefix::ripple, late);
+    auto seed = build_backseed(net, {}, false, "balanced", work, why, xag::Chain_prefix::ripple, late);
     EXPECT_TRUE(seed) << why;
     const auto& subject = seed->subject;
     std::vector<int> gates(subject.nodes.size(), -1);  // gates between input 0 and a node, -1 when it is not behind it
@@ -578,8 +574,8 @@ TEST(Backseed, ShortSharedChainKeepsItsGates) {
     return level[g.outputs.front() / 2];
   };
   auto lib = tmap::test::library_of(tmap::test::rich_library());
-  for (const auto chains : {usyn::Chain_prefix::ripple, usyn::Chain_prefix::brent}) {
-    usyn::Budget work{usyn::unlimited_work};
+  for (const auto chains : {xag::Chain_prefix::ripple, xag::Chain_prefix::brent}) {
+    xag::Budget work{xag::unlimited_work};
     std::string why;
     auto seed = build_backseed(net, table, true, "balanced", work, why, chains);
     ASSERT_TRUE(seed) << why;
@@ -610,8 +606,8 @@ TEST(Backseed, PrefixNetworkServesAChainReadAtEveryStage) {
   }
   const synth::Source_state_table table;
   auto lib = tmap::test::library_of(tmap::test::rich_library());
-  for (const auto chains : {usyn::Chain_prefix::ripple, usyn::Chain_prefix::brent, usyn::Chain_prefix::sklansky, usyn::Chain_prefix::kogge}) {
-    usyn::Budget work{usyn::unlimited_work};
+  for (const auto chains : {xag::Chain_prefix::ripple, xag::Chain_prefix::brent, xag::Chain_prefix::sklansky, xag::Chain_prefix::kogge}) {
+    xag::Budget work{xag::unlimited_work};
     std::string why;
     auto seed = build_backseed(net, table, true, "balanced", work, why, chains);
     ASSERT_TRUE(seed) << why;
@@ -625,15 +621,15 @@ TEST(Backseed, PrefixNetworkServesAChainReadAtEveryStage) {
       }
     }
     const auto depth = level[g.outputs.front() / 2];
-    if (chains == usyn::Chain_prefix::ripple) {
+    if (chains == xag::Chain_prefix::ripple) {
       EXPECT_EQ(seed->chains, 0u);
       EXPECT_EQ(depth, 15u);
       EXPECT_EQ(ands, 15u);
     } else {
       EXPECT_EQ(seed->chains, 1u);
       EXPECT_GT(seed->chain_taps, 4u);
-      EXPECT_LE(depth, chains == usyn::Chain_prefix::brent ? 7u : 5u);  // the first stage is a gate of its own
-      EXPECT_LE(ands, chains == usyn::Chain_prefix::kogge ? 64u : 32u);
+      EXPECT_LE(depth, chains == xag::Chain_prefix::brent ? 7u : 5u);  // the first stage is a gate of its own
+      EXPECT_LE(ands, chains == xag::Chain_prefix::kogge ? 64u : 32u);
     }
     auto mapped = map(seed->subject, lib, {});
     ASSERT_TRUE(mapped.ok) << mapped.reason;

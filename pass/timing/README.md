@@ -5,7 +5,7 @@ several Liberty corners in one walk.
 OpenTimer stays for the report and for validation. Namespace `livehd::timing::fast`.
 
 Placement passes numeric Steiner trees to the engine at GP checkpoints. OpenTimer and file exports
-can request named parasitics from the same trees. USYN and tmap consume timing feedback saved by synthesis.
+can request named parasitics from the same trees. BSYN and tmap consume timing feedback saved by synthesis.
 
 ## Layers
 
@@ -218,17 +218,23 @@ longest endpoints are all behind them. Without the cut those pins were untimed a
 
 ## Wire, SDC and placement ranking
 
-Before placement, the fast timer estimates a local net's total metal length as
-`(2/3) × sqrt(fanout × endpoint_area / utilization)`. Each distinct connected cell contributes its LEF footprint once.
-Each sink receives one equal-length branch. The driver sees the total metal capacitance plus the Liberty pin loads.
-A placed net uses its pin-based Steiner tree and directional routing-layer RC.
+Before placement, a net has one estimated length. The driver sees the capacitance of all of it plus the Liberty pin
+loads. The pin loads are not part of the estimate: they follow the size of the cells. Every sink is behind the mean
+distance `length / sqrt(fanout)` and its own pin. A placed net uses its pin-based Steiner tree and directional
+routing-layer RC.
 
-`synth.wire_spread=block` places every color as one square, half of it cells. A net takes a fixed share of the side,
-`0.158 × sqrt(area / 0.5) × fanout^0.6`, when that is longer than the local estimate or the Liberty curve. A color that
-takes four times the area is twice as wide, and all of its nets are twice as long. A net between colors uses the
-area of the colors it connects. The share and the exponent are means over placed netlists.
-Without cell LEF, block mode uses Liberty cell areas directly when the reference inverter has a positive area.
-The report calls this `liberty_footprints` when there is no wire-load curve.
+`synth.wire_spread=color` (the default) gives the net a share of the side of a region that is half cells:
+`0.158 × sqrt(area / 0.5) × fanout^0.75`. The area is twice the cells of the colors the net connects, because a color
+mixes with its neighbors, and never more than all the cells. Macros do not count: they do not come between the cells of
+a color. A net that reaches a port of the design can go anywhere around it and takes the area of the whole design, macros
+included. The constants are means over placed netlists of 100 to 15,000 cells. They
+leave about a factor of two on a single net.
+
+`synth.wire_spread=none` packs the cells of the net together: `(2/3) × sqrt(fanout × endpoint_area / utilization)`, where
+each distinct connected cell contributes its LEF footprint once. Placement is several times longer. It is also the floor
+of the color estimate, for a net that takes most of a small color, and so is a Liberty wire-load curve.
+Without cell LEF, the color estimate reads Liberty cell areas as square microns when the reference inverter has a
+positive area. The report calls this `liberty_footprints` when there is no wire-load curve.
 
 Without cell LEF, synthesis warns and uses the Liberty default wire-load curve if present. Otherwise it estimates a
 reference inverter side of 16 process-node lengths, then scales its area by Liberty cell-to-inverter area ratios.
@@ -289,7 +295,7 @@ WNS 0 to 1.7 ps worse and hold TNS 0.6% to 6% worse (both slacks drop: a same-di
 up). One
 round gives 99% of it (seed 0: -1471.6 ps against -1474.2 ps with 2 and 4). About 0.1 s per routed evaluation.
 
-The default (estimated profile, N=1), picorv32 usyn 5 ns routed, seeds 0 and 1: setup WNS -1388 to -1638 ps and -1523
+The default (estimated profile, N=1), picorv32 5 ns routed, seeds 0 and 1: setup WNS -1388 to -1638 ps and -1523
 to -1757 ps (234 to 250 ps worse), TNS 37% worse, hold WNS 2 ps worse; about 48,600 coupled pairs found in 0.03 s,
 run time 1% to 3% longer.
 

@@ -35,7 +35,6 @@ struct Cone_boundary {
   uint32_t depth_max = 0;
   bool protect = false, adaptive_cuts = false;
   double guard = 0.02, growth = 0.01;
-  Cut_choices choices;
 };
 struct Cone_mapping {
   Cell_netlist netlist;

@@ -249,6 +249,25 @@ TEST(RouteTech, EolKeepoutForwardAndExactAlignedDistancesSeparateWireEnds) {
   EXPECT_EQ(e2e(), 52);
 }
 
+TEST(RouteTech, MinimumCutAtWidePinUsesTheSelectedClassAndItsCutCount) {
+  auto tech = staggered_like();
+  auto& metal = tech.layers.at("M1").rules;
+  ASSERT_TRUE(
+      livehd::physical::compile_lef58_metal_property(metal, "LEF58_MINIMUMCUT", "MINIMUMCUT CUTCLASS dot 2 CUTCLASS bar 3 WIDTH .020 WITHIN .05 FROMABOVE ;"));
+  auto& classes = tech.cut_layers.at("V1").properties["LEF58_CUTCLASS"];
+  classes = {"CUTCLASS dot WIDTH .018 CUTS 2 ; CUTCLASS bar WIDTH .018 LENGTH .024 ;"};
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  // The default wire is only .018 wide. The .022 pin triggers the rule during access.
+  master.pins["A"].shapes = {
+      {"M1", {.089, .085, .111, .115}}
+  };
+  EXPECT_TRUE(livehd::routing::Row_pin_access(tech, {}).allows(master, {"A"}));
+  classes = {"CUTCLASS dot WIDTH .018 ; CUTCLASS bar WIDTH .018 LENGTH .024 ;"};
+  EXPECT_FALSE(livehd::routing::Row_pin_access(tech, {}).allows(master, {"A"}));
+}
+
 TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
   auto tech = staggered_like();
   const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };

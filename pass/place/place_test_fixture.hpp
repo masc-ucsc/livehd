@@ -1,7 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// Placement fixtures shared by place_test and the engines that re-place
-// through it (custom_sizing_test).
+// Placement fixtures of place_test.
 #include <algorithm>
 #include <cmath>
 #include <map>

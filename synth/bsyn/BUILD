@@ -26,10 +26,35 @@ cc_library(
         "@abseil-cpp//absl/container:flat_hash_map",
         "//pass/tmap:mapper",
         "//pass/synth",
-        "//pass/usyn:usyn_logic",
+        "//synth/xag:xag",
         "@cvc5//:sat_solver",
-        "//pass/usyn:usyn_semantic",
+        "//synth/xag:region",
     ],
+)
+
+# The pass.bsyn registration: options, the mapping of a colored design and its report.
+cc_library(
+    name = "pass_bsyn",
+    srcs = ["pass_bsyn.cpp"],
+    hdrs = ["pass_bsyn.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":backseed",
+        "//core",
+        "//graph",
+        "//inou/lefdef:inou_lefdef",
+        "//pass/common:pass",
+        "//pass/cost:host_mem",
+        "//pass/lec:lec_query",
+        "//pass/partition:pass_partition",
+        "//pass/synth",
+        "//pass/tmap:pass_tmap",
+        "//synth/ware:generator",
+        "@rapidjson",
+    ],
+    alwayslink = True,  # static Pass_plugin registration
 )
 
 cc_test(
@@ -55,7 +80,7 @@ cc_library(
     deps = [
         "//pass/tmap:mapper",
         "//pass/tmap:paired_cells",
-        "//pass/usyn:usyn_logic",
+        "//synth/xag:xag",
         "@abseil-cpp//absl/container:flat_hash_map",
     ],
 )
@@ -73,7 +98,7 @@ cc_library(
     hdrs = ["backpath.hpp"],
     copts = COPTS,
     includes = ["."],
-    deps = [":backrequest", "//pass/tmap:mapper", "//pass/usyn:usyn_logic", "@abseil-cpp//absl/container:flat_hash_map"],
+    deps = [":backrequest", "//pass/tmap:mapper", "//synth/xag:xag", "@abseil-cpp//absl/container:flat_hash_map"],
 )
 
 cc_test(
@@ -102,8 +127,8 @@ cc_test(
 
 cc_library(
     name = "bsyn",
-    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "generator.cpp", "geometry.cpp"],
-    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "generator.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt"],
+    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp",  "geometry.cpp"],
+    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp",  "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -112,7 +137,7 @@ cc_library(
         ":backrequest",
         ":backseed",
         "//core",
-        "//pass/usyn:usyn_semantic",
+        "//synth/xag:region",
         "//pass/tmap:design_fanout",
         "//pass/tmap:mapper",
         "//pass/tmap:paired_cells",
@@ -177,13 +202,6 @@ py_test(
     name = "cover_smoke",
     srcs = ["cover_smoke.py"],
     data = ["//lhd", "//tech/lhdfake2n:base"],
-    legacy_create_init = 0,
-)
-
-py_test(
-    name = "generator_smoke",
-    srcs = ["generator_smoke.py"],
-    data = ["//inou/lefdef:test_data", "//lhd"],
     legacy_create_init = 0,
 )
 

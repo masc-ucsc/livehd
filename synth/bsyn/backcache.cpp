@@ -13,7 +13,7 @@
 #include "core/fnv1a.hpp"
 #include "diag.hpp"
 #include "pass/tmap/tmap_salt.hpp"
-#include "usyn_salt.hpp"
+#include "synth/xag/xag_salt.hpp"
 
 namespace livehd::bsyn {
 namespace fs = std::filesystem;
@@ -27,7 +27,6 @@ Replay_timing Replay_timing::capture(Timer& timer, const Score& score) {
     return result;
   }
   result.worst = score.worst;
-  result.repaired = timer.options.covers && timer.options.covers->repaired;
   result.constraints = fnv1a64(timer.in.sdc_text);
   // The score is ordered by endpoint name. Include the finite launch-group
   // and transition masks so equal counts cannot hide a lost timed check.
@@ -105,9 +104,6 @@ std::string_view Replay_timing::compare(const Replay_timing& now) const {
   if (constraints != now.constraints) {
     return "constraints";
   }
-  if (repaired != now.repaired) {
-    return "repair_changed";
-  }
   if (path != now.path) {
     return "path_changed";
   }
@@ -123,9 +119,9 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
   }
   // A tie-disabled control must not replay a group recorded by the default search, including unary lanes.
   // Nor may a run with another critical band: its edits fail the other run's acceptance and the replay is lost.
-  identity = std::format("bs6 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} repair={} band={}/{}", kBsynSrcSalt, usyn::kUsynSrcSalt,
-                         tmap::kTmapSrcSalt, fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies, options.repair,
-                         options.strict ? 0.0 : options.critical_band, !options.strict && options.band_passing);
+  identity = std::format("bs6 {:016x} {:016x} {:016x} {:016x} {:016x} {:016x} tie={} price={} band={}/{}", kBsynSrcSalt, xag::kXagSrcSalt, tmap::kTmapSrcSalt,
+                         fnv1a64(liberty), fnv1a64(seeds.recipe), fnv1a64(top), options.tie, options.price_copies, options.strict ? 0.0 : options.critical_band,
+                         !options.strict && options.band_passing);
   if (options.match_window_percent > 0) {
     identity += std::format(" match={}", options.match_window_percent);
   }
@@ -155,7 +151,7 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
   if (!kept) {
     return;
   }
-  os << std::format("{} {} {} {} {} {}\n", kept, published.constraints, published.coverage, published.path, published.worst, int(published.repaired));
+  os << std::format("{} {} {} {} {}\n", kept, published.constraints, published.coverage, published.path, published.worst);
   for (const auto& edit : edits) {
     const auto& r = edit.request;
     if (!bindable(edit)) {
@@ -253,8 +249,7 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
   std::string row;
   size_t stored_count = 0;
   Replay_timing timing;
-  if (!std::getline(is, row)
-      || !(std::istringstream(row) >> stored_count >> timing.constraints >> timing.coverage >> timing.path >> timing.worst >> timing.repaired)
+  if (!std::getline(is, row) || !(std::istringstream(row) >> stored_count >> timing.constraints >> timing.coverage >> timing.path >> timing.worst)
       || !std::isfinite(timing.worst)) {
     return {};
   }

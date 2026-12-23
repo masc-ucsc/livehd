@@ -127,15 +127,17 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
   }
   // LEF58 cut class of the cuts: ORIENT can forbid this cut, one cut counts as the CUTS of its class, and
   // MAXSPACING keeps a cut from standing alone.
-  int64_t equivalent_cuts = count[0] * count[1];
+  ph::Cut_array array{{}, 1, count, c.pitch, c.size, dbu};
+  std::shared_ptr<const ph::Cut_rule_set> rules;
   if (const auto layer = tech.cut_layers.find(c.cut); layer != tech.cut_layers.end()) {
-    const auto rules = ph::compiled_cut_rules(layer->second, dbu);
+    rules = ph::compiled_cut_rules(layer->second, dbu);
     const int cut_class = rules->class_of(c.size);
     if (cut_class == ph::Cut_rule_set::illegal_orientation) {
       return {};
     }
     if (cut_class >= 0) {
-      equivalent_cuts *= rules->classes[cut_class].cuts;
+      array.cuts_per_site = rules->classes[cut_class].cuts;
+      array.cut_class = rules->classes[cut_class].name;
     }
     if (const auto lonely = rules->lonely_distance(cut_class)) {
       const auto near = [&](int axis) { return count[axis] > 1 && c.pitch[axis] - c.size[axis] <= *lonely; };
@@ -145,8 +147,8 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
     }
   }
   // MINIMUMCUT: a strap wider than the rule width takes at least that many cuts, or no via at this crossing.
-  if (equivalent_cuts < ph::minimum_cuts(tech, req.lower, req.upper, double(std::min(req.lower_size[0], req.lower_size[1])) / double(dbu),
-                                         double(std::min(req.upper_size[0], req.upper_size[1])) / double(dbu))) {
+  if (!ph::meets_minimum_cuts(tech, req.lower, req.upper, double(std::min(req.lower_size[0], req.lower_size[1])) / double(dbu),
+                              double(std::min(req.upper_size[0], req.upper_size[1])) / double(dbu), array)) {
     return {};
   }
   std::array<int64_t, 2> span{(count[0] - 1) * c.pitch[0] + c.size[0], (count[1] - 1) * c.pitch[1] + c.size[1]};

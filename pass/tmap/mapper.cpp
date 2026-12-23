@@ -699,11 +699,11 @@ private:
 
   std::vector<float> pin_load_, slew_, branch_delay_, placed_wire_, placed_delay_;
   void refresh_prices();
-  // Map_options::block_wire at the area of the current cover, and Gate::delay behind that wire.
-  float block_wire_ff_ = 0;
-  std::vector<std::array<float, kMaxGatePins>> block_delay_;
-  bool price_block(double area);
-  void stretch_block();
+  // Map_options::color_wire at the area of the current cover, and Gate::delay behind that wire.
+  float color_wire_ff_ = 0;
+  std::vector<std::array<float, kMaxGatePins>> color_delay_;
+  bool price_color(double area);
+  void stretch_color();
   [[nodiscard]] float wire_delay(uint32_t literal) const {
     return literal < placed_delay_.size() ? placed_delay_[literal] : literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f;
   }
@@ -723,11 +723,11 @@ private:
       const float slew = leaf < slew_.size() ? slew_[leaf] : lib_.reference_slew_ps();
       return gate.loaded_delay(pin, slew, pin_load_[literal]) + branch_delay_[literal];
     }
-    const float wire = opt_.cover_wires ? wire_load(literal, block_wire_ff_) : 0;
+    const float wire = opt_.cover_wires ? wire_load(literal, color_wire_ff_) : 0;
     if (wire > 0) {
       return gate.loaded_delay(pin, lib_.price_slew_ps(), lib_.price_load_ff() + wire);
     }
-    return block_delay_.empty() ? gate.delay[pin] : block_delay_[&gate - &lib_.gate(0)][pin];
+    return color_delay_.empty() ? gate.delay[pin] : color_delay_[&gate - &lib_.gate(0)][pin];
   }
   [[nodiscard]] float match_arrival(uint32_t literal, const Cut& cut, const Match& match) const {
     const auto& gate = lib_.gate(match.gate);
@@ -833,17 +833,8 @@ private:
     flow_[v] = (static_cast<float>(inv_.area) + flow_[v ^ 1U]) / est_[v] + tree_flow(v, &inv_);
   }
 
-  struct Window {
-    uint32_t node;
-    Cut cut;
-    synth::Cut_choices::Truth truth;
-    synth::Lnet members;
-  };
-  std::vector<Window> windows_;
   std::vector<bool> primary_;  // with choices: the nodes the outputs reach through fanins, not through an alternative
-  void choose_windows(Map_stats& stats);
-  void try_windows(Map_result& result);
-  void compare_covers(Map_result& result, Map_result& trial, bool local);
+  void compare_covers(Map_result& result, Map_result& trial);
   void enumerate(uint32_t node, Mode mode, std::span<const Cut> forced);
   bool select(uint32_t node, Mode mode);
   bool select_exact(uint32_t node);
@@ -943,7 +934,7 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
   // Keep the fastest, shallowest and cheapest cut of each polarity. The
   // two phases compete under the same cut cap, with no extra reference loads.
   std::array<std::array<Cand, 3>, 2> held{};
-  const bool diversify = opt_.depth_max || opt_.choices.limit;
+  const bool diversify = opt_.depth_max != 0;
   std::vector<Ranked> order;
   order.reserve(fresh_.size());
   for (uint32_t c = 1; c < fresh_.size(); ++c) {  // fresh_[0] is the fanin cut (trivial x trivial)
@@ -1319,7 +1310,7 @@ void Mapper::refresh_prices() {
       const float sinks = refs_[v];
       placed_delay_[v] = .001f * res * (.5f * cap + pin_load_[v]) / (sinks * sinks);
     }
-    const auto price = price_tree(lib_, branch_cap_, refs_[v], pin_load_[v], wire_load(v, block_wire_ff_));
+    const auto price = price_tree(lib_, branch_cap_, refs_[v], pin_load_[v], wire_load(v, color_wire_ff_));
     pin_load_[v] = price.load;
     branch_delay_[v] = price.delay;
   }
@@ -1354,25 +1345,25 @@ void Mapper::refresh_prices() {
 }
 
 // False when the wire is close to the one already priced.
-bool Mapper::price_block(double area) {
-  const auto wire = static_cast<float>(opt_.block_wire * std::sqrt(area));
-  if (opt_.block_wire <= 0 || !lib_.timed() || std::abs(wire - block_wire_ff_) <= .02F * block_wire_ff_) {
+bool Mapper::price_color(double area) {
+  const auto wire = static_cast<float>(opt_.color_wire * std::sqrt(area));
+  if (opt_.color_wire <= 0 || !lib_.timed() || std::abs(wire - color_wire_ff_) <= .02F * color_wire_ff_) {
     return false;
   }
-  block_wire_ff_ = wire;
-  block_delay_.resize(lib_.size());
+  color_wire_ff_ = wire;
+  color_delay_.resize(lib_.size());
   for (uint32_t id = 0; id < lib_.size(); ++id) {
     const auto& gate = lib_.gate(id);
     for (unsigned pin = 0; pin < gate.pins; ++pin) {
-      block_delay_[id][pin] = gate.arcs[pin].delay.empty() ? gate.delay[pin] : gate.loaded_delay(pin, lib_.price_slew_ps(), lib_.price_load_ff() + wire);
+      color_delay_[id][pin] = gate.arcs[pin].delay.empty() ? gate.delay[pin] : gate.loaded_delay(pin, lib_.price_slew_ps(), lib_.price_load_ff() + wire);
     }
   }
   return true;
 }
 
 // The wires of a cover follow its area, and the arrival of every node follows the wires.
-void Mapper::stretch_block() {
-  if (opt_.block_wire <= 0 || !lib_.timed()) {
+void Mapper::stretch_color() {
+  if (opt_.color_wire <= 0 || !lib_.timed()) {
     return;
   }
   double area = 0;
@@ -1381,7 +1372,7 @@ void Mapper::stretch_block() {
       area += impl_[v].kind == Kind::inverter ? inv_.area : impl_[v].kind == Kind::gate ? lib_.gate(impl_[v].match->gate).area : 0.;
     }
   }
-  if (!price_block(area)) {
+  if (!price_color(area)) {
     return;
   }
   for (uint32_t first = 2; first < refs_.size(); first += 2) {
@@ -1404,7 +1395,7 @@ void Mapper::cover() {
       acquire(out);
     }
   }
-  stretch_block();
+  stretch_color();
   refresh_prices();
   std::fill(req_.begin(), req_.end(), kInf);
   if (opt_.depth_max) {
@@ -1634,12 +1625,12 @@ Mapper::Cover_wires Mapper::cover_wires(const Map_result& result) const {
     return wires;
   }
   float block = 0;
-  if (opt_.block_wire > 0 && lib_.timed() && opt_.wire_default_ff == 0) {
+  if (opt_.color_wire > 0 && lib_.timed() && opt_.wire_default_ff == 0) {
     double area = 0;
     for (const auto& cell : result.netlist.cells) {
       area += lib_.cells().type(cell.type).area;
     }
-    block = static_cast<float>(opt_.block_wire * std::sqrt(area));
+    block = static_cast<float>(opt_.color_wire * std::sqrt(area));
   }
   const bool load = !opt_.wire_ff.empty() || opt_.wire_default_ff > 0 || block > 0;
   if (!load && opt_.wire_delay_ps.empty()) {
@@ -1664,7 +1655,8 @@ Mapper::Cover_wires Mapper::cover_wires(const Map_result& result) const {
 }
 
 void Mapper::record_timing(Map_result& result, const Cover_wires& wires) const {
-  result.stats.wired = std::ranges::count_if(wires.load, [](double load) { return load > 0; });
+  const bool recorded = !opt_.wire_ff.empty() || opt_.wire_default_ff > 0 || !opt_.wire_by_fanout.empty();
+  result.stats.wired = recorded ? std::ranges::count_if(wires.load, [](double load) { return load > 0; }) : 0;
   const auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wires.load, wires.delay, opt_.post_fanout);
   result.stats.depth = timing.depth;
   result.stats.delay = timing.delay;
@@ -1790,222 +1782,7 @@ Map_result splice_covers(const Map_result& fast, const Map_result& small, const 
   return mixed;
 }
 
-using Window_truth = synth::Cut_choices::Truth;
-
-Window_truth input_pattern(unsigned var) {
-  Window_truth result;
-  for (unsigned i = 0; i < result.size(); ++i) {
-    result[i] = (i >> var) & 1U;
-  }
-  return result;
-}
-
-// Expand at most two non-XOR leaves of an ordinary cut. Compose on the
-// independent basis, including signed edges and reconvergent fanins. These
-// larger tables never enter the NP match index.
-void grow_window(const Subject& g, Cut& cut, Window_truth& truth) {
-  if (cut.k != kMaxLeaves) {
-    return;
-  }
-  for (int i = cut.k - 1; i >= 0 && cut.k < 8; --i) {
-    const auto& gate = g.nodes[cut.leaves[i]];
-    if (gate.kind != Subject::Kind::and2) {
-      continue;
-    }
-    const auto [a, b] = gate.in;
-    const auto duplicate = [&](uint32_t lit) { return std::find(cut.leaves.begin(), cut.leaves.begin() + cut.k, lit >> 1U) != cut.leaves.begin() + cut.k; };
-    if (duplicate(a) || duplicate(b)) {
-      continue;
-    }
-    const unsigned high = cut.k++;
-    cut.leaves[i] = a >> 1U;
-    cut.leaves[high] = b >> 1U;
-    const auto old = truth;
-    for (unsigned x = 0; x < truth.size(); ++x) {
-      const unsigned y = (((x >> i) ^ a) & ((x >> high) ^ b)) & 1U;
-      truth[x] = old[(x & ~(1U << i)) | (y << i)];
-    }
-    i = cut.k;  // revisit both new leaves, including the head of a deep chain
-  }
-}
-
-// Select live roots only, before a second cover changes their delay or fanout.
-// Violations of both limits lead. Ties go to the largest downstream arrival.
-void Mapper::choose_windows(Map_stats& stats) {
-  struct Root {
-    uint32_t node;
-    int priority;
-    float slack, arrival;
-  };
-  std::vector<Root> roots;
-  for (uint32_t node = 1; node < g_.nodes.size(); ++node) {
-    Root best{node, -1, kInf, 0};
-    for (const auto v : {2 * node, 2 * node + 1}) {
-      if (!refs_[v] || impl_[v].kind != Kind::gate) {
-        continue;
-      }
-      const auto slack = req_[v] - arr_[v];
-      const bool deep = opt_.depth_max && depth_[v] >= opt_.depth_max;
-      if (!deep && slack > .1F * std::max(1.f, req_[v])) {
-        continue;
-      }
-      const int priority = 2 * static_cast<int>(slack <= kEps) + static_cast<int>(deep);
-      if (priority > best.priority || (priority == best.priority && slack < best.slack)) {
-        best = {node, priority, slack, arr_[v]};
-      }
-    }
-    if (best.priority >= 0) {
-      roots.push_back(best);
-    }
-  }
-  std::stable_sort(roots.begin(), roots.end(),
-                   [](const Root& a, const Root& b) { return std::tuple{-a.priority, a.slack, -a.arrival} < std::tuple{-b.priority, b.slack, -b.arrival}; });
-  auto credits = opt_.choices.credits;
-  for (const auto& root : roots) {
-    if (stats.windows >= opt_.choices.limit || credits < 256) {
-      break;
-    }
-    const auto node = root.node;
-    const Cut* window = nullptr;
-    for (auto i = cut_begin_[node]; i < cut_begin_[node + 1]; ++i) {
-      const auto& cut = cuts_[i];
-      if (cut.k >= 3 && cut.k <= kMaxLeaves && (!window || cut.k > window->k)) {
-        window = &cut;
-      }
-    }
-    if (!window) {
-      continue;
-    }
-    auto expanded = *window;
-    Window_truth truth;
-    for (unsigned x = 0; x < truth.size(); ++x) {
-      truth[x] = (window->truth >> (x % 64)) & 1U;
-    }
-    if (g_.nodes[node].kind == Subject::Kind::and2 && credits >= 65536 && window->k == kMaxLeaves) {
-      grow_window(g_, expanded, truth);
-      credits -= 512;
-    }
-    std::vector<float> arrivals;
-    for (unsigned j = 0; j < expanded.k; ++j) {
-      const auto pos = 2 * expanded.leaves[j];
-      const auto unit = lib_.reference_delay_ps() > 0 ? lib_.reference_delay_ps() : 1.f;
-      arrivals.push_back(std::min(arr_[pos] + wire_delay(pos), arr_[pos + 1] + wire_delay(pos + 1)) / unit);
-    }
-    ++stats.windows;
-    auto choices = opt_.choices.build(truth, arrivals, credits);
-    if (!choices || !choices->latches().empty() || choices->inputs().size() != expanded.k || choices->outputs().empty()) {
-      continue;
-    }
-    windows_.push_back({node, expanded, truth, std::move(*choices)});
-  }
-  stats.choice_work = opt_.choices.credits - credits;
-}
-
-// Insert a member's implementation before the corresponding original node.
-// Every imported edge is strictly backward. Validate truth again on the exact
-// ordered cut after translation, before making the member visible to covering.
-void Mapper::try_windows(Map_result& result) {
-  std::ranges::sort(windows_, {}, &Window::node);
-  Subject graph;
-  graph.xor_nodes = g_.xor_nodes;
-  graph.latches = g_.latches;
-  std::vector<uint32_t> index(g_.nodes.size());
-  auto lit = [&](uint32_t v) { return v == Subject::kUndriven ? v : 2 * index[v >> 1U] + (v & 1U); };
-  auto next = windows_.begin();
-  for (uint32_t node = 1; node < g_.nodes.size(); ++node) {
-    const auto& n = g_.nodes[node];
-    std::vector<uint32_t> members;
-    if (next != windows_.end() && next->node == node) {
-      const auto& cut = next->cut;
-      const auto alt = subject_from_lnet(next->members, g_.xor_nodes);
-      std::vector<uint32_t> ids(alt.nodes.size());
-      std::vector<Window_truth> values(alt.nodes.size());
-      for (unsigned i = 0; i < cut.k; ++i) {
-        ids[alt.sources[i]] = 2 * index[cut.leaves[i]];
-        values[alt.sources[i]] = input_pattern(i);
-      }
-      auto value = [&](uint32_t v) { return v & 1U ? ~values[v >> 1U] : values[v >> 1U]; };
-      auto id = [&](uint32_t v) { return ids[v >> 1U] ^ (v & 1U); };
-      for (uint32_t j = 1; j < alt.nodes.size(); ++j) {
-        const auto& gate = alt.nodes[j];
-        if (gate.kind == Subject::Kind::source) {
-          continue;
-        }
-        const auto [a, b] = gate.in;
-        const bool is_and = gate.kind == Subject::Kind::and2;
-        values[j] = is_and ? value(a) & value(b) : value(a) ^ value(b);
-        ids[j] = is_and ? graph.add_and(id(a), id(b)) : graph.add_xor(id(a), id(b));
-      }
-      for (auto out : alt.outputs) {
-        if (!driven(out) || value(out) != next->truth) {
-          continue;
-        }
-        const auto v = id(out);
-        if (driven(v) && std::ranges::find(members, v) == members.end()) {
-          members.push_back(v);
-        }
-      }
-      ++next;
-    }
-    index[node] = static_cast<uint32_t>(graph.nodes.size());
-    if (n.kind == Subject::Kind::source) {
-      graph.add_source();
-    } else {
-      graph.nodes.push_back({
-          n.kind, {lit(n.in[0]), lit(n.in[1])}
-      });
-    }
-    if (!members.empty()) {
-      result.stats.alternatives += static_cast<uint32_t>(members.size());
-      graph.choices.emplace(index[node], std::move(members));
-    }
-  }
-  if (!result.stats.alternatives) {
-    return;
-  }
-  for (auto out : g_.outputs) {
-    graph.outputs.push_back(lit(out));
-  }
-  auto opts = opt_;
-  opts.choices.build = {};
-  opts.control = nullptr;
-  for (auto& root : opts.critical_roots) {
-    root = lit(root);
-  }
-  const auto remap = [&](std::vector<float>& a) {
-    if (a.empty()) {
-      return;
-    }
-    std::vector<float> b(2 * graph.nodes.size());
-    for (uint32_t v = 0; v < a.size() && v < 2 * index.size(); ++v) {
-      b[lit(v)] = a[v];
-    }
-    a.swap(b);
-  };
-  remap(opts.wire_ff);
-  remap(opts.wire_delay_ps);
-  auto trial = Mapper(graph, lib_, opts).run();
-  if (trial.refused) {
-    result = std::move(trial);
-    return;
-  }
-  if (!trial.ok) {
-    return;
-  }
-  std::vector<uint32_t> reverse(graph.nodes.size(), kNone);
-  for (uint32_t i = 0; i < index.size(); ++i) {
-    reverse[index[i]] = i;
-  }
-  for (auto& v : trial.roots) {
-    if (v != kNone) {
-      const auto original = reverse[v >> 1U];
-      v = original == kNone ? kNone : 2 * original + (v & 1U);
-    }
-  }
-  compare_covers(result, trial, false);
-}
-
-void Mapper::compare_covers(Map_result& result, Map_result& trial, bool local) {
+void Mapper::compare_covers(Map_result& result, Map_result& trial) {
   const auto base = measure(result), now = measure(trial);
   std::vector<double> bounds;
   const auto max = base.arrival.empty() ? 0. : *std::ranges::max_element(base.arrival);
@@ -2029,7 +1806,7 @@ void Mapper::compare_covers(Map_result& result, Map_result& trial, bool local) {
     return std::tuple{worst, total, excess, stats.area, stats.gates};
   };
   const auto allowed = result.stats.area * (1.0 + opt_.growth);
-  if ((local && trial.stats.area > allowed) || !within_bounds(now, bounds, base) || rank(now, trial.stats) >= rank(base, result.stats)) {
+  if (trial.stats.area > allowed || !within_bounds(now, bounds, base) || rank(now, trial.stats) >= rank(base, result.stats)) {
     // A single regression outside the critical cone should not discard a
     // useful split. First restore all off-path outputs, then try just one
     // improving output. Bound replication and re-time every sibling.
@@ -2075,17 +1852,13 @@ void Mapper::compare_covers(Map_result& result, Map_result& trial, bool local) {
         mixed.stats.area += lib_.cells().type(cell.type).area;
         mixed.stats.gates += !cell.fanins.empty();
       }
-      if (local && mixed.stats.area > allowed) {
+      if (mixed.stats.area > allowed) {
         continue;
       }
       if (rank(measured, mixed.stats) >= rank(base, result.stats)) {
         continue;
       }
       record_timing(mixed, cover_wires(mixed));
-      mixed.stats.choices_selected = trial.stats.choices_selected;
-      mixed.stats.choice_work = trial.stats.choice_work;
-      mixed.stats.alternatives = trial.stats.alternatives;
-      mixed.stats.windows = trial.stats.windows;
       mixed.stats.cuts = trial.stats.cuts;
       mixed.stats.fastest = result.stats.fastest;
       mixed.stats.recovered = result.stats.recovered;
@@ -2098,12 +1871,6 @@ void Mapper::compare_covers(Map_result& result, Map_result& trial, bool local) {
     if (!accepted) {
       return;
     }
-  }
-  if (!local) {
-    trial.stats.windows = result.stats.windows;
-    trial.stats.alternatives = result.stats.alternatives;
-    trial.stats.choice_work = result.stats.choice_work;
-    trial.stats.choices_selected = true;
   }
   result = std::move(trial);
 }
@@ -2132,20 +1899,19 @@ Map_result Mapper::run() {
   refs_.assign(2 * nodes, 0);
   // The first reference estimate is the fanout in the subject graph, for both phases. An alternative structure is
   // no load on the cones of the outputs: its nodes count as readers only inside the alternative.
-  auto& primary = primary_;
   if (!g_.choices.empty()) {
-    primary.assign(nodes, false);
+    primary_.assign(nodes, false);
     for (const auto out : g_.outputs) {
       if (out != Subject::kUndriven && out >> 1U < nodes) {
-        primary[out >> 1U] = true;
+        primary_[out >> 1U] = true;
       }
     }
     for (uint32_t node = static_cast<uint32_t>(nodes); --node;) {
       const auto& n = g_.nodes[node];
-      if (primary[node] && (n.kind == Subject::Kind::and2 || n.kind == Subject::Kind::xor2)) {
+      if (primary_[node] && (n.kind == Subject::Kind::and2 || n.kind == Subject::Kind::xor2)) {
         for (const auto lit : n.in) {
           if (lit >> 1U < node) {
-            primary[lit >> 1U] = true;
+            primary_[lit >> 1U] = true;
           }
         }
       }
@@ -2162,7 +1928,7 @@ Map_result Mapper::run() {
           result.reason = "the subject graph is not in topological order";
           return result;
         }
-        if (primary.empty() || primary[node] || !primary[lit >> 1U]) {
+        if (primary_.empty() || primary_[node] || !primary_[lit >> 1U]) {
           est_[lit & ~1U] += 1;
         }
       }
@@ -2183,7 +1949,7 @@ Map_result Mapper::run() {
     est_[2 * node + 1] = est_[2 * node];
   }
   // Price the initial cover before computing the inverted phases of the inputs.
-  price_block(2. * inv_.area * gate_count);
+  price_color(2. * inv_.area * gate_count);
   for (size_t i = 0; i < g_.sources.size(); ++i) {
     const auto v = 2 * g_.sources[i];
     impl_[v] = {Kind::source, kNone, nullptr};
@@ -2219,9 +1985,6 @@ Map_result Mapper::run() {
   }
   result.stats.cuts = cuts_.size();
   cover();
-  if (opt_.choices.build && opt_.choices.credits && opt_.choices.limit) {
-    choose_windows(result.stats);
-  }
   // The cells behind a cover: its fanout trees and drive strengths, then its area and its time. False when the
   // sizing is refused.
   const auto finish = [&](Map_result& r) {
@@ -2245,7 +2008,7 @@ Map_result Mapper::run() {
       r.stats.upsized = sized.upsized;
       r.stats.downsized = sized.downsized;
       r.stats.swapped = sized.swapped;
-      if (opt_.block_wire > 0 || !opt_.wire_by_fanout.empty()) {
+      if (opt_.color_wire > 0 || !opt_.wire_by_fanout.empty()) {
         wires = cover_wires(r);
       }
     }
@@ -2440,9 +2203,6 @@ Map_result Mapper::run() {
     result = std::move(*early);
     result.stats.early_cover = true;
   }
-  if (!windows_.empty()) {
-    try_windows(result);
-  }
   if (opt_.control) {
     auto original = Mapper(g_, lib_, *opt_.control).run();
     if (original.refused) {
@@ -2452,10 +2212,7 @@ Map_result Mapper::run() {
       original.stats.fastest = result.stats.fastest;
       original.stats.recovered = result.stats.recovered;
       original.stats.rewritten = result.stats.rewritten;
-      original.stats.windows = result.stats.windows;
-      original.stats.alternatives = result.stats.alternatives;
-      original.stats.choice_work = result.stats.choice_work;
-      compare_covers(original, result, true);
+      compare_covers(original, result);
       return original;
     }
   }

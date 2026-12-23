@@ -6,7 +6,7 @@ combinational cells (lhd/tests/sky130hd_comb7.{lib,lef}.part: inv_2, nand3_1, an
 xnor2_1, copied unchanged from the OpenROAD-flow-scripts sky130hd platform files, which redistribute the SkyWater PDK
 under Apache-2.0).
 
-A: a placed run with pass.usyn.tmap=native and synth.timing.targets=true cuts the fanout-free cone of every shared
+A: a placed run with synth.timing.targets=true cuts the fanout-free cone of every shared
    target that is a root of mapped logic, maps and proves it, and tries it on the what-if timer of the placement
    that is delivered: after the final solve (global_router.resynth, qor.place.resynth_final), not before it.
    Every root is accounted for, the plan never leaves the slack worse than it found it, the kept cones are spliced
@@ -59,8 +59,8 @@ def place(tag, *extra):
     # restore an earlier winner and report only the physical cache lookup.
     result = root / f'{tag}.json'
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(root / tag),
-                                '--set', f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set',
-                                'pass.usyn.tmap=native', '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.place=true',
+                                '--set', f'synth.liberty={lib}', '--set', 'synth.mapper=bsyn',
+                                '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.place=true',
                                 '--set', 'synth.place.legalize=true', '--set', 'synth.place.utilization=0.30',
                                 '--set', 'synth.rcx_rules=',
                                 '--set', f'synth.lef={data_dir}/sky130hd.tlef,{lef}', '--set',
@@ -128,7 +128,7 @@ assert 'resynth_final' not in data['qor']['place'] and 'plan' not in report and 
 # The depth candidate is tried only if neither ordinary cover was kept.
 extra = place('depth', '--set', 'synth.timing.targets=true', '--set', 'synth.timing.window_percent=100',
               '--set', 'synth.timing.max_cell_percent=100', '--set', 'synth.depth.max=8',
-              '--set', 'synth.depth.choices=16', '--set', 'synth.covers=false')
+              '--set', 'synth.covers=false')
 detail = extra['qor']['place']['resynth_final']['plan']
 assert 0 < detail['depth_trials'] <= detail['roots'], detail
 assert detail['depth_kept'] + detail['depth_no_room'] <= detail['depth_trials'], detail

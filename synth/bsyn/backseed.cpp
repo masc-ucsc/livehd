@@ -12,9 +12,8 @@
 
 #include "backchoice.hpp"
 #include "backfactor.hpp"
-#include "cmos_cleanup.hpp"
-#include "pass/synth/decoder_debug.hpp"
 #include "xag_balance.hpp"
+#include "xag_cleanup.hpp"
 
 namespace livehd::bsyn {
 
@@ -23,15 +22,15 @@ namespace {
 // Evaluate both cofactors on the same cut, keeping every other leaf and
 // sharing equal subexpressions across output bits. Only the trial seed
 // pays for duplication. The mapped design still has to win on actual load.
-void split_late_inputs(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budget& work) {
-  using Signal = usyn::Xsignal;
-  using Kind = usyn::Xag::Kind;
+void split_late_inputs(xag::Xag& graph, std::span<xag::Xsignal> roots, xag::Budget& work) {
+  using Signal = xag::Xsignal;
+  using Kind = xag::Xag::Kind;
   for (auto& root : roots) {
     if (!work.available()) {
       break;
     }
-    const auto cut = usyn::grow_window(graph, root, {.inputs = 8, .nodes = 32}, work);
-    if (cut.status != usyn::Status::feasible || cut.leaves.size() < 3 || cut.interior.size() < 3) {
+    const auto cut = xag::grow_window(graph, root, {.inputs = 8, .nodes = 32}, work);
+    if (cut.status != xag::Status::feasible || cut.leaves.size() < 3 || cut.interior.size() < 3) {
       continue;
     }
     const auto level = [&](auto id) { return graph.node(id).level; };
@@ -39,7 +38,7 @@ void split_late_inputs(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::B
     if (graph.node(pivot).kind != Kind::source || !level(pivot) || level(root.id) <= level(pivot) + 2 || !work.spend(2 * cut.interior.size())) {
       continue;
     }
-    std::map<usyn::Id, std::array<Signal, 2>> arms;
+    std::map<xag::Id, std::array<Signal, 2>> arms;
     arms[pivot] = {graph.constant(false), graph.constant(true)};
     const auto read = [&](Signal x, unsigned bit) {
       const auto it = arms.find(x.id);
@@ -70,11 +69,11 @@ void split_late_inputs(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::B
 // hashing can share them across the bank. For example,
 //   en ? ((q | set) & ~clear) : q  =  (q | (en & set)) & ~(en & clear).
 // This is a combinational identity, including when q is a region input.
-void factor_updates(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budget& work) {
-  using Kind = usyn::Xag::Kind;
-  using Signal = usyn::Xsignal;
+void factor_updates(xag::Xag& graph, std::span<xag::Xsignal> roots, xag::Budget& work) {
+  using Kind = xag::Xag::Kind;
+  using Signal = xag::Xsignal;
   const auto update = [&](Signal output) -> std::optional<Signal> {
-    const auto mux = usyn::match_mux(graph, output.id);
+    const auto mux = xag::match_mux(graph, output.id);
     if (!mux || graph.node(mux->select.id).fanouts < 3) {
       return {};
     }
@@ -132,9 +131,9 @@ void factor_updates(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budg
 
 // Distribute a common mask over a bank of muxes. This turns a per-bit
 // post-shift mask into two shared decoded selects.
-void factor_masked_muxes(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budget& work) {
-  using Signal = usyn::Xsignal;
-  using Kind = usyn::Xag::Kind;
+void factor_masked_muxes(xag::Xag& graph, std::span<xag::Xsignal> roots, xag::Budget& work) {
+  using Signal = xag::Xsignal;
+  using Kind = xag::Xag::Kind;
   const auto rewrite = [&](auto&& self, Signal term, unsigned depth) -> Signal {
     if (graph.node(term.id).kind != Kind::and_gate || !work.spend()) {
       return term;
@@ -145,7 +144,7 @@ void factor_masked_muxes(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn:
       if (graph.node(mask.id).fanouts < 4 || graph.node(data.id).fanouts > 1) {
         continue;
       }
-      const auto mux = usyn::match_mux(graph, data.id);
+      const auto mux = xag::match_mux(graph, data.id);
       if (!mux || graph.node(mux->select.id).fanouts < 4) {
         continue;
       }
@@ -180,9 +179,9 @@ void factor_masked_muxes(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn:
 // buries the common result in different trees. For the compact cover only,
 // reuse that output as one operand. The subsequent balance removes unused
 // nodes and treats the shared result as a boundary.
-void factor_reductions(usyn::Xag& graph, std::span<usyn::Xsignal> roots, usyn::Budget& work) {
-  using Kind = usyn::Xag::Kind;
-  using Signal = usyn::Xsignal;
+void factor_reductions(xag::Xag& graph, std::span<xag::Xsignal> roots, xag::Budget& work) {
+  using Kind = xag::Xag::Kind;
+  using Signal = xag::Xsignal;
   struct Reduction {
     size_t index;
     bool inverted;
@@ -331,122 +330,10 @@ bool mirror(Backseed& seed) {
   return true;
 }
 
-// The bits of a word are often selected by the same tree of muxes. One decoder can serve all of them: every bit is then
-// a sum of its data, each gated by a decoded select. One bit alone never shows this form, because it would pay for
-// the whole decoder. Offer it as a choice of each bit when at least `word` of them share the selects.
-void share_decoders(usyn::Xag& graph, std::vector<usyn::Xsignal>& roots, std::vector<std::pair<usyn::Xsignal, usyn::Xsignal>>& choices, unsigned word,
-                    usyn::Budget& work) {
-  using Signal = usyn::Xsignal;
-  using Kind = usyn::Xag::Kind;
-  constexpr size_t max_products = 32;
-  if (!work.spend(3 * graph.size())) {
-    return;
-  }
-  // A path of the tree: its place among the products of the decoder, as the selects from the root down.
-  struct Leaf {
-    Signal data;
-    std::vector<Signal> path;
-  };
-  std::vector<bool> inner(graph.size());
-  std::map<std::vector<uint32_t>, std::vector<uint32_t>> words;
-  std::map<uint32_t, std::vector<Leaf>> trees;
-  for (auto id = static_cast<uint32_t>(graph.size()); --id > 0;) {
-    if (inner[id] || graph.node(id).kind != Kind::and_gate) {
-      continue;
-    }
-    const auto top = usyn::match_mux(graph, id);
-    if (!top) {
-      continue;
-    }
-    std::vector<Leaf> leaves{{{id, false}, {}}};
-    std::vector<uint32_t> shape;
-    for (size_t at = 0; at < leaves.size() && leaves.size() < max_products;) {
-      const auto data = leaves[at].data;
-      const auto mux = at == 0 && leaves.size() == 1                                                            ? top
-                       : graph.node(data.id).kind == Kind::and_gate && graph.node(data.id).fanouts <= 1 ? usyn::match_mux(graph, data.id)
-                                                                                                        : std::nullopt;
-      if (!mux) {
-        shape.push_back(0);
-        ++at;
-        continue;
-      }
-      inner[data.id] = true;
-      const bool flip = data.inverted != mux->inverted;
-      const auto yes = mux->select.inverted ? mux->when_false : mux->when_true, no = mux->select.inverted ? mux->when_true : mux->when_false;
-      const Signal select{mux->select.id, false};
-      shape.push_back(select.id);
-      auto other = leaves[at];
-      leaves[at].data = flip ? ~yes : yes;
-      leaves[at].path.push_back(select);
-      other.data = flip ? ~no : no;
-      other.path.push_back(~select);
-      leaves.push_back(std::move(other));
-    }
-    if (leaves.size() > 2) {
-      words[shape].push_back(id);
-      trees.emplace(id, std::move(leaves));
-    }
-  }
-  std::erase_if(words, [&](const auto& w) { return w.second.size() < word; });
-  if (words.empty()) {
-    return;
-  }
-  std::vector<bool> shared(graph.size());
-  for (const auto& [shape, ids] : words) {
-    for (const auto id : ids) {
-      shared[id] = true;
-    }
-  }
-  usyn::Xag next;
-  std::vector<Signal> map(graph.size());
-  const auto value = [&](Signal x) { return x.inverted ? ~map[x.id] : map[x.id]; };
-  std::vector<std::pair<Signal, Signal>> found;
-  for (uint32_t id = 1; id < graph.size(); ++id) {
-    const auto& n = graph.node(id);
-    if (n.kind == Kind::source) {
-      map[id] = next.input(graph.input_names()[n.source_index], n.level);
-      continue;
-    }
-    std::optional<Signal> sum;
-    if (shared[id] && work.spend(trees.at(id).size())) {
-      std::vector<Signal> products;
-      for (const auto& leaf : trees.at(id)) {
-        auto hit = value(leaf.path.front());
-        for (size_t i = 1; i < leaf.path.size(); ++i) {
-          hit = next.land(hit, value(leaf.path[i]));
-        }
-        products.push_back(next.land(hit, value(leaf.data)));
-      }
-      while (products.size() > 1) {
-        std::vector<Signal> level;
-        for (size_t i = 0; i < products.size(); i += 2) {
-          level.push_back(i + 1 < products.size() ? next.lor(products[i], products[i + 1]) : products[i]);
-        }
-        products = std::move(level);
-      }
-      sum = products.front();
-    }
-    const auto a = value(n.inputs[0]), b = value(n.inputs[1]);
-    map[id] = n.kind == Kind::xor_gate ? next.lxor(a, b) : next.land(a, b);
-    if (sum && sum->id != map[id].id) {
-      found.emplace_back(map[id], *sum);
-    }
-  }
-  for (auto& [rep, member] : choices) {
-    rep = value(rep);
-    member = value(member);
-  }
-  choices.insert(choices.end(), found.begin(), found.end());
-  for (auto& root : roots) {
-    root = value(root);
-  }
-  graph = std::move(next);
-}
-
 // `choices` pairs a signal with an equal one earlier in the graph: the mapper may cover the first from the second.
-std::unique_ptr<Backseed> translate(std::unique_ptr<Backseed> seed, bool native_xor, usyn::Budget& work, std::string& reason,
-                                    std::span<const std::pair<usyn::Xsignal, usyn::Xsignal>> choices = {}) {
-  using Kind = usyn::Xag::Kind;
+std::unique_ptr<Backseed> translate(std::unique_ptr<Backseed> seed, bool native_xor, xag::Budget& work, std::string& reason,
+                                    std::span<const std::pair<xag::Xsignal, xag::Xsignal>> choices = {}) {
+  using Kind = xag::Xag::Kind;
   auto& logic = seed->region.logic;
   auto& g = seed->subject;
   if (!work.spend(logic.graph.size() + logic.outputs.size() + logic.state.size())) {
@@ -461,7 +348,7 @@ std::unique_ptr<Backseed> translate(std::unique_ptr<Backseed> seed, bool native_
     if (n.kind == Kind::source) {
       const auto i = g.sources.size();
       if (n.source_index != i || i >= logic.inputs.size() + logic.state.size()
-          || (i < logic.inputs.size() ? logic.inputs[i] : logic.state[i - logic.inputs.size()].q) != usyn::Xsignal{id, false}) {
+          || (i < logic.inputs.size() ? logic.inputs[i] : logic.state[i - logic.inputs.size()].q) != xag::Xsignal{id, false}) {
         reason = "changed XAG source binding";
         return {};
       }
@@ -530,8 +417,12 @@ std::unique_ptr<Backseed> translate(std::unique_ptr<Backseed> seed, bool native_
 }  // namespace
 
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains, std::span<const uint32_t> late, bool factor,
+                                         xag::Budget& work, std::string& reason, xag::Chain_prefix chains, std::span<const uint32_t> late, bool factor,
                                          bool split_late, bool word) {
+  if (mode != "balanced" && mode != "clean" && mode != "native") {
+    reason = "unknown XAG seed";
+    return {};
+  }
   using Clock = std::chrono::steady_clock;
   auto start = Clock::now();
   const auto elapsed = [&] {
@@ -545,7 +436,7 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
   // allowance for smaller networks and the high bit for literal polarity.
   // Process admission and the separate optimization budgets still apply.
   const auto structural_limit = static_cast<uint32_t>(std::clamp<uint64_t>(3ULL * net.size() + 1, 2000000, UINT32_MAX >> 1));
-  auto imported = usyn::import_mapped_region(net, source, work, structural_limit);
+  auto imported = xag::import_region(net, source, work, structural_limit);
   if (!imported.region) {
     reason = imported.reason;
     return {};
@@ -570,7 +461,7 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
       reason = "native source count or budget";
       return {};
     }
-    logic.graph = usyn::Xag{};
+    logic.graph = xag::Xag{};
     logic.original_nodes.clear();
     seed->reverse.emplace_back();
     seed->literals.push_back(0);
@@ -598,91 +489,83 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
     }
     return seed;
   }
-  if (mode != "raw" && mode != "usyn") {
-    std::vector<usyn::Xsignal> roots;
-    for (const auto& o : logic.outputs) {
-      roots.push_back(o.signal);
+  std::vector<xag::Xsignal> roots;
+  for (const auto& o : logic.outputs) {
+    roots.push_back(o.signal);
+  }
+  for (const auto& s : logic.state) {
+    roots.push_back(s.d);
+  }
+  if (split_late && !late.empty()) {
+    auto trial = work.slice(65536);
+    split_late_inputs(logic.graph, roots, trial);
+    work.absorb(trial);
+  }
+  if (roots.size() > 1) {
+    // Other forms of a word. The caller asks for this seed when the first one says that it saves gates.
+    auto trial = work.slice(4000000);
+    if (word) {
+      seed->word_saved = factor_word(logic.graph, roots, trial);
+    } else {
+      auto graph = logic.graph;
+      auto ends = roots;
+      seed->word_saved = factor_word(graph, ends, trial);
     }
-    for (const auto& s : logic.state) {
-      roots.push_back(s.d);
-    }
-    if (split_late && !late.empty()) {
-      auto trial = work.slice(65536);
-      split_late_inputs(logic.graph, roots, trial);
-      work.absorb(trial);
-    }
-    if (roots.size() > 1) {
-      // Other forms of a word. The caller asks for this seed when the first one says that it saves gates.
-      auto trial = work.slice(4000000);
-      if (word) {
-        seed->word_saved = factor_word(logic.graph, roots, trial);
-      } else {
-        auto graph = logic.graph;
-        auto ends = roots;
-        seed->word_saved = factor_word(graph, ends, trial);
-      }
-      work.absorb(trial);
-    }
-    if (factor && roots.size() > 1 && roots.size() <= 4096) {
-      auto trial = work.slice(2000000);
-      factor_updates(logic.graph, roots, trial);
-      factor_masked_muxes(logic.graph, roots, trial);
-      factor_reductions(logic.graph, roots, trial);
-      work.absorb(trial);
-    }
-    // A shared node is a boundary of the balance. A chain read at every stage is a prefix computation and gets one
-    // prefix network for all its stages. Nothing is copied here: copies are timed one at a time on the mapped design.
-    auto balanced = usyn::balance_xag(logic.graph, roots, work, structural_limit, 128, 0, chains);
-    if (balanced.status != usyn::Status::feasible || balanced.outputs.size() != roots.size() || balanced.duplications
-        || balanced.graph.input_names() != logic.graph.input_names()) {
-      reason = "incomplete XAG balance or changed boundary";
+    work.absorb(trial);
+  }
+  if (factor && roots.size() > 1 && roots.size() <= 4096) {
+    auto trial = work.slice(2000000);
+    factor_updates(logic.graph, roots, trial);
+    factor_masked_muxes(logic.graph, roots, trial);
+    factor_reductions(logic.graph, roots, trial);
+    work.absorb(trial);
+  }
+  // A shared node is a boundary of the balance. A chain read at every stage is a prefix computation and gets one
+  // prefix network for all its stages. Nothing is copied here: copies are timed one at a time on the mapped design.
+  auto balanced = xag::balance_xag(logic.graph, roots, work, structural_limit, 128, chains);
+  if (balanced.status != xag::Status::feasible || balanced.outputs.size() != roots.size() || balanced.graph.input_names() != logic.graph.input_names()) {
+    reason = "incomplete XAG balance or changed boundary";
+    return {};
+  }
+  logic.graph = std::move(balanced.graph);
+  logic.original_nodes.clear();
+  seed->chains = balanced.chains;
+  seed->chain_taps = balanced.chain_taps;
+  size_t i = 0;
+  for (auto& o : logic.outputs) {
+    o.signal = balanced.outputs[i++];
+  }
+  for (auto& s : logic.state) {
+    s.d = balanced.outputs[i++];
+  }
+  uint32_t next = 1;
+  for (auto& x : logic.inputs) {
+    x = {next++, false};
+  }
+  for (auto& s : logic.state) {
+    s.q = {next++, false};
+  }
+  seed->balance_ms = elapsed();
+  if (mode == "clean") {
+    xag::Residual_options options;
+    options.sat_sweep = true;
+    options.mux_balance = true;
+    options.mux_balance_per_chain = true;
+    // A priority tree can add one group-select OR per three-AND mux. Allow that
+    // full third (rounded up) in the trial seed. BSYN checks mapped area and
+    // timing when comparing covers, including the original balanced seed.
+    options.mux_balance_area_pct = 34;
+    auto search = work.slice(200000000);
+    auto cleaned = xag::clean_region(logic, options, search);
+    work.absorb(search);
+    if (search.resource_exhausted || (!cleaned.region && cleaned.status != xag::Status::search_exhausted)) {
+      reason = cleaned.reason;
       return {};
     }
-    logic.graph = std::move(balanced.graph);
-    logic.original_nodes.clear();
-    seed->chains = balanced.chains;
-    seed->chain_taps = balanced.chain_taps;
-    size_t i = 0;
-    for (auto& o : logic.outputs) {
-      o.signal = balanced.outputs[i++];
+    if (cleaned.region) {
+      logic = std::move(*cleaned.region);
     }
-    for (auto& s : logic.state) {
-      s.d = balanced.outputs[i++];
-    }
-    uint32_t next = 1;
-    for (auto& x : logic.inputs) {
-      x = {next++, false};
-    }
-    for (auto& s : logic.state) {
-      s.q = {next++, false};
-    }
-    seed->balance_ms = elapsed();
-    if (mode != "balanced") {
-      if (mode != "clean" && mode != "no_mux" && mode != "no_resub") {
-        reason = "unknown XAG seed";
-        return {};
-      }
-      usyn::Residual_options options;
-      options.sat_sweep = true;
-      options.mux_balance = mode != "no_mux";
-      options.mux_balance_per_chain = true;
-      // A priority tree can add one group-select OR per three-AND mux. Allow that
-      // full third (rounded up) in the trial seed. BSYN checks mapped area and
-      // timing when comparing covers, including the original balanced seed.
-      options.mux_balance_area_pct = 34;
-      options.resubstitute = mode != "no_resub";
-      auto search = work.slice(200000000);
-      auto cleaned = usyn::clean_cmos_expansion(logic, options, search);
-      work.absorb(search);
-      if (search.resource_exhausted || (!cleaned.region && cleaned.status != usyn::Status::search_exhausted)) {
-        reason = cleaned.reason;
-        return {};
-      }
-      if (cleaned.region) {
-        logic = std::move(*cleaned.region);
-      }
-      seed->cleanup_ms = elapsed();
-    }
+    seed->cleanup_ms = elapsed();
   }
   if (logic.inputs.size() != net.inputs().size() || logic.state.size() != net.latches().size() || logic.outputs.size() != net.outputs().size()) {
     reason = "changed XAG boundary";
@@ -691,8 +574,8 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
   return translate(std::move(seed), native_xor, work, reason);
 }
 
-std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& work, std::string& reason, bool mixed) {
-  using Kind = usyn::Xag::Kind;
+std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& work, std::string& reason) {
+  using Kind = xag::Xag::Kind;
   const auto& source = original.region.logic;
   const auto& graph = source.graph;
   constexpr uint32_t limit = 2000000;
@@ -700,9 +583,9 @@ std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& w
     reason = "AIG expansion budget";
     return {};
   }
-  usyn::Xag aig;
-  std::vector<usyn::Xsignal> signals(graph.size());
-  const auto value = [&](usyn::Xsignal x) { return x.inverted ? ~signals[x.id] : signals[x.id]; };
+  xag::Xag aig;
+  std::vector<xag::Xsignal> signals(graph.size());
+  const auto value = [&](xag::Xsignal x) { return x.inverted ? ~signals[x.id] : signals[x.id]; };
   for (uint32_t i = 1; i < graph.size(); ++i) {
     const auto& n = graph.node(i);
     if (n.kind == Kind::source) {
@@ -722,34 +605,30 @@ std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& w
       return {};
     }
   }
-  std::vector<usyn::Residual_output> outputs;
+  std::vector<xag::Xsignal> outputs;
   for (const auto& o : source.outputs) {
-    outputs.push_back({value(o.signal)});
+    outputs.push_back(value(o.signal));
   }
   for (const auto& s : source.state) {
-    outputs.push_back({value(s.d)});
+    outputs.push_back(value(s.d));
   }
 
   // Sweep, balance, rewrite four-input cuts and resubstitute with at most
   // two inserted ANDs. Keep the divisor set small at this stage because
   // the two-node search is cubic in its size.
-  usyn::Residual_options options;
+  xag::Residual_options options;
   options.allow_xor = false;
   options.sweep = options.balance = options.mux_balance = options.mux_balance_per_chain = true;
   options.sweep_inputs = options.resub_inputs = 6;
   options.divisors = 8;
-  auto optimized = usyn::optimize_residual(aig, outputs, options, work);
+  auto optimized = xag::optimize_residual(aig, outputs, options, work);
   if (work.resource_exhausted || !optimized.network || optimized.network->outputs.size() != outputs.size()) {
     reason = "incomplete AIG optimization";
     return {};
   }
-  std::vector<usyn::Xsignal> roots;
-  for (const auto& output : optimized.network->outputs) {
-    roots.push_back(output.signal);
-  }
-  auto balanced = usyn::balance_xag(optimized.network->graph, roots, work, limit, 128, 0);
-  if (balanced.status != usyn::Status::feasible || balanced.outputs.size() != roots.size() || balanced.duplications
-      || balanced.graph.input_names() != graph.input_names()) {
+  const auto& roots = optimized.network->outputs;
+  auto balanced = xag::balance_xag(optimized.network->graph, roots, work, limit, 128);
+  if (balanced.status != xag::Status::feasible || balanced.outputs.size() != roots.size() || balanced.graph.input_names() != graph.input_names()) {
     reason = "incomplete AIG balance or changed boundary";
     return {};
   }
@@ -759,39 +638,29 @@ std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& w
   seed->aig_resubs = optimized.report.resub_wins;
   seed->region.source = original.region.source;
   seed->region.state_bits = original.region.state_bits;
-  seed->region.eligible = original.region.eligible;
-  seed->region.domains = original.region.domains;
   auto& logic = seed->region.logic;
   logic.status = source.status;
   logic.inputs.resize(source.inputs.size());
   logic.outputs = source.outputs;
   logic.state = source.state;
-  std::vector<std::pair<usyn::Xsignal, usyn::Xsignal>> choices;
-  if (mixed) {
-    std::vector<usyn::Xsignal> original_roots;
-    for (const auto& o : source.outputs) {
-      original_roots.push_back(o.signal);
-    }
-    for (const auto& s : source.state) {
-      original_roots.push_back(s.d);
-    }
-    auto both = choice_graph(graph, original_roots, balanced.graph, balanced.outputs, work);
-    if (!both) {
-      reason = "incomplete mixed graph";
-      return {};
-    }
-    seed->aig_merged = both->merged;
-    seed->aig_alike = both->candidates;
-    logic.graph = std::move(both->graph);
-    balanced.outputs = std::move(both->roots);
-    choices = std::move(both->choices);
-    if (const auto word = synth::decoder_threshold<"LHD_SHD">()) {
-      share_decoders(logic.graph, balanced.outputs, choices, *word, work);
-    }
-  } else {
-    seed->aig_roots = balanced.outputs.size();
-    logic.graph = std::move(balanced.graph);
+  std::vector<std::pair<xag::Xsignal, xag::Xsignal>> choices;
+  std::vector<xag::Xsignal> original_roots;
+  for (const auto& o : source.outputs) {
+    original_roots.push_back(o.signal);
   }
+  for (const auto& s : source.state) {
+    original_roots.push_back(s.d);
+  }
+  auto both = choice_graph(graph, original_roots, balanced.graph, balanced.outputs, work);
+  if (!both) {
+    reason = "incomplete mixed graph";
+    return {};
+  }
+  seed->aig_merged = both->merged;
+  seed->aig_alike = both->candidates;
+  logic.graph = std::move(both->graph);
+  balanced.outputs = std::move(both->roots);
+  choices = std::move(both->choices);
   uint32_t next = 1;
   for (auto& input : logic.inputs) {
     input = {next++, false};
@@ -804,7 +673,7 @@ std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& w
     s.q = {next++, false};
     s.d = balanced.outputs[index++];
   }
-  return translate(std::move(seed), mixed && original.subject.xor_nodes, work, reason, choices);
+  return translate(std::move(seed), original.subject.xor_nodes, work, reason, choices);
 }
 
 std::string Backseed::bindings() const {

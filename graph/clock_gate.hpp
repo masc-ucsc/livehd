@@ -49,8 +49,6 @@ struct Clock_gate_options {
   // enable at every level. Stop at state and instance boundaries.
   hhds::Pin_class data_term{};
   std::optional<int> data_bit{};
-  // A mapper that folds gates back onto a root clock may require a separate synchronous reset pin.
-  bool gate_sync_reset = true;
 
   // Accept an exact scalar port or one indexed bit of a top-level bus.
   [[nodiscard]] bool select_data_input(hhds::Graph& graph, std::string_view input);

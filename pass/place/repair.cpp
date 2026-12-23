@@ -3758,9 +3758,6 @@ static Repair_result expand_buffer_plans(Result initial, const Options& options,
   auto trial_options = options;
   trial_options.legalize_cells = true;
   trial_options.cache_dir.clear();
-  if (options.optimization_multirow_eco) {
-    trial_options.multirow_eco = options.optimization_multirow_eco;
-  }
   const auto directory = options.output_dir + "/virtual_buffers";
   fs::create_directories(directory);
   trial_options.net_weights = std::move(index.weights);
@@ -4925,9 +4922,6 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
             auto trial_options = options;
             trial_options.cache_dir.clear();
             trial_options.legalize_cells = true;
-            if (options.optimization_multirow_eco) {
-              trial_options.multirow_eco = options.optimization_multirow_eco;
-            }
             trial_options.net_weights = std::move(draft_index.weights);
             trial_options.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
             trial_options.changed_cells = std::move(changed_names);
@@ -5243,9 +5237,6 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
         auto trial_options = options;
         trial_options.cache_dir.clear();
         trial_options.legalize_cells = true;
-        if (options.optimization_multirow_eco) {
-          trial_options.multirow_eco = options.optimization_multirow_eco;
-        }
         trial_options.net_weights = std::move(trial_index.weights);
         trial_options.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
         trial_options.changed_cells = std::move(changed_names);

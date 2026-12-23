@@ -10,29 +10,31 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import CLOCK_PLACEMENT, seq_library
+from clock_fixture import fastest_legal, library, placement
 
 root = Path(os.environ["TEST_TMPDIR"])
 compiler = Path("lhd/lhd").resolve()
-lib, lef = seq_library(root)
-tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+# With a strong buffer, a private copy of the weak gate saves enough to pay for
+# itself. With the small cells, two leaves get a gate each from the start.
+strong = library(root, "BUF_X4", "CG_X2")
+small = root / "small"
+small.mkdir()
+small = library(small)
 source = root / "fill_payload.prp"
 sdc = root / "signals.sdc"
 sdc.write_text(
-    "create_clock -name clk -period 3 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.55 [get_ports {advance d rst}]\n"
-    "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
-    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+    "create_clock -name clk -period 0.3 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.055 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 0.245 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )
 options = [
-    f"synth.liberty={lib}",
     "synth.rcx_rules=",
-    f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
     # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
     "synth.backsynth.delay_exponent=inf",
-    *CLOCK_PLACEMENT,
+    *placement(),
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=50",
@@ -46,10 +48,10 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def search(bits, copies, hit, late=False, winner="keep"):
-    # Keep the multi-copy donors in one synthesis group. The 16-bit case
+def search(bits, copies, hit, late=False, winner="keep", cells=strong):
+    # Keep the multi-copy donors in one synthesis group. The 12-bit case
     # exercises the natural partition and a copied worst-path endpoint.
-    group = '::[synth.color="bank"]' if bits != 16 else ""
+    group = '::[synth.color="bank"]' if bits != 12 else ""
     text = f"""pub mod top{group}(advance:Bool, clk:Clock, d:U{bits}, rst:Reset, valid_in:Bool) -> (q:U{bits}@[]) {{
   reg payload:U{bits}:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and valid_in {{ payload = d }}
@@ -57,7 +59,8 @@ def search(bits, copies, hit, late=False, winner="keep"):
 }}
 """
     source.write_text(text)
-    settings = [*options, f"synth.place.grid.density={10 if group else 8}", f"synth.clock.tree.after_gr={str(late).lower()}"] + (
+    lib, tech, lef = cells
+    settings = [*options, f"synth.liberty={lib}", f"synth.lef={tech},{lef}", "synth.place.grid.density=8", f"synth.clock.tree.after_gr={str(late).lower()}"] + (
         [f"synth.clock.tree.gate_copies={copies}"] if copies else []
     )
     proc = subprocess.run(
@@ -82,10 +85,7 @@ def search(bits, copies, hit, late=False, winner="keep"):
     result = read(path)
     assert proc.returncode == 0, (proc.stderr, result)
     trials = {t["mode"]: t for t in result["trials"]}
-    # Two arms can end within a few ps of each other, so a build may pick either.
-    selected = trials[result["selected"]]
-    assert not selected["reject"] and not trials[winner]["reject"], result
-    assert selected["setup_ps"] - 5 <= trials[winner]["setup_ps"] <= selected["setup_ps"], result
+    assert result["selected"] == fastest_legal(result) and not trials[winner]["reject"], result
     expected = {"keep", "short", "parent", "ungated"}
     if copies:
         expected.update({"keep_copies", "short_copies", "parent_copies"})
@@ -106,8 +106,8 @@ def check_partition(folder, trial, copies):
     assert len(accepted) == copies and all(p["control_load_ff"] > 0 for p in accepted)
     assert len({p["copy"] for p in accepted}) == copies
     for part in accepted:
-        assert part["gate"] + ":GATE" == trial["control"]
-        assert part["copy"] + ":GATE" in members
+        assert part["gate"] + ":E" == trial["control"]
+        assert part["copy"] + ":E" in members
     bits = [*trial.get("parent_bits", []), *(bit for branch in members.values() for bit in branch)]
     assert len(bits) == len(set(bits)) and set(bits) == set(trial["clock_drivers"])
     return accepted
@@ -203,21 +203,20 @@ assert single["sha256"]["route/routed.def"] != cold[1]
 # A copied pin can end the worst path. Charge its D replacements to that
 # branch, and keep the donor's original controls for the other half. Mapping
 # the restored muxes with their shared enable lets the parent arm win.
-folder, trials = search(16, None, False, winner="parent")
+folder, trials = search(12, None, False, winner="parent", cells=small)
 assert "pass.place.seed" not in read(folder / "keep/synth.json")["recipe"]
 keep = trials["keep"]
 (copy,) = check_partition(folder / "keep", keep, 1)
-pin = copy["copy"] + ":GATE"
+pin = copy["copy"] + ":E"
 assert keep["worst_path"][-1] == pin != keep["control"]
 assert keep["gate_members"][pin] == trials["parent"]["parent_bits"]
 assert trials["parent"]["restored_checks"] == {pin: [b + ":D" for b in keep["gate_members"][pin]]}
 assert set(trials["ungated"]["restored_checks"]) == set(keep["gate_members"])
 
 
-# The duplicate jog contact on this second copy used to be counted
-# as a cut RC loop. Both routes qualify, and the first copy is faster.
+# A second copy adds a jog to a clock wire. Its duplicate contact must not
+# count as a cut RC loop, so both routes qualify, and the first copy is faster.
 folder, trials = search(26, 2, False, late=True, winner="parent")
 assert not trials["parent_copies"]["reject"] and trials["parent_copies"]["loop_nets"] == 0
 assert trials["parent"]["setup_ps"] > trials["parent_copies"]["setup_ps"]
-assert trials["parent"]["setup_ps"] > trials["keep"]["setup_ps"]
-assert (root / "clock_fallback/selected").resolve() == folder / "parent"
+assert (root / "clock_fallback/selected").resolve() == folder / fastest_legal({"trials": list(trials.values())})

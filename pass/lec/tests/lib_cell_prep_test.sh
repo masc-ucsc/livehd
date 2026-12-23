@@ -2,20 +2,21 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # ONE mapped netlist gets ONE verdict, however it is read. A data latch enabled
-# by a latch-based clock gate is synthesized by both mappers onto the Liberty
-# cells of lib_cell_prep.lib, and each netlist is checked in three
+# by a latch-based clock gate is synthesized onto the Liberty cells of
+# lib_cell_prep.lib (abc) and of the same library without its clock gate cell
+# (bsyn), and each netlist is checked in three
 # representations:
 #   graph  lg: netlist            vs the source graph
 #   vnet   its Verilog emission   vs the source graph
 #   self   lg: netlist            vs its own Verilog emission
 # All six must PROVE. They used to depend on the representation:
-#   * ABC maps the gate onto DLCLKPx1, whose gensim graph numbers GCLK after the
+#   * With a clock gate in the library the gate maps onto DLCLKPx1, whose gensim graph numbers GCLK after the
 #     internal IQ pin (port 4) while the Verilog re-read numbers it 3. The time
 #     base spliced the Verilog instance from the --lib graph BY PORT ID, lost
 #     GCLK, and every latch it enabled read as always-transparent: vnet and
 #     self REFUTED (qg ref=15 impl=0). graph/inline_sub.cpp now binds a --lib
 #     model by port NAME (graph:inline_sub_test pins the binding itself).
-#   * USYN maps the gate onto INVx1 + DLXTPx1 + AND2x1. The phase schedule saw
+#   * Without one it maps onto INVx1 + DLXTPx1 + AND2x1. The phase schedule saw
 #     `clk & en_l` as a clock-role latch in the source (and in the Verilog
 #     re-read, whose comb inlining dissolves AND2x1) but an opaque AND2x1 as a
 #     DATA latch reading the clock as a free input: graph and self REFUTED
@@ -29,7 +30,7 @@
 # An lg: netlist that carries its OWN cell bodies is compared as ITS design:
 # the --lib model stands in only for a body-less instance, exactly as the
 # encoder resolves a Sub. With the correct bodies it PROVES; with a broken one
-# (ABC: DLCLKPx1 spelled GCLK = CLK, the gate bypassed; USYN: INVx1 spelled
+# (abc: DLCLKPx1 spelled GCLK = CLK, the gate bypassed; bsyn: INVx1 spelled
 # Y = A) it must REFUTE. The time base used to splice the --lib model over the
 # design's own body and PROVED both broken netlists.
 
@@ -75,6 +76,9 @@ awk '/cell\(DLXTPx1\)/{c=1} /cell\(DFFx1\)/{c=0} c{gsub(/"D"/,"\"DIN\""); gsub(/
 awk '/cell\(AND2x1\)/{c=1} /cell\(DLCLKPx1\)/{c=0} c{gsub(/"B"/,"\"BB\""); gsub(/pin\(B\)/,"pin(BB)"); gsub(/\(A B\)/,"(A BB)")} {print}' \
   "$LIB" >"$W/ren_and.lib"
 
+# The library without the clock gate cell.
+awk '/cell\(DLCLKPx1\)/{c=1} /cell\(DLXTPx1\)/{c=0} !c{print}' "$LIB" >"$W/no_icg.lib"
+
 # lec <dir> <tag> <want: proven|refuted> <lec args...>
 #   proven  = "proven-full" or "proven-bounded" (n), exit 0: one consistent
 #             verdict is the point here, not its depth (the latch state stays
@@ -110,10 +114,11 @@ refused() {
 # One job per mapper: synthesis, the gensim models, the representation matrix,
 # the broken twins and the mechanism checks.
 mapper() {
-  local m=$1 d="$W/$1" p=()
+  local m=$1 d="$W/$1" p=() cells="$LIB"
+  [ "$m" = abc ] || cells="$W/no_icg.lib"
   mkdir -p "$d"
   "$LHD" synth --reader slang --top "$TOP" --workdir "$d/W" --emit-dir lg:"$d/net" --emit-dir verilog:"$d/netv" \
-    --set synth.mapper="$m" --set synth.liberty="$LIB" -q -- "$W/src.v" >"$d/synth.log" 2>&1 || {
+    --set synth.mapper="$m" --set synth.liberty="$cells" -q -- "$W/src.v" >"$d/synth.log" 2>&1 || {
     bad "$m: synth: $(tail -3 "$d/synth.log")"
     return
   }
@@ -131,7 +136,7 @@ mapper() {
   if [ "$m" = abc ]; then
     grep -q '^DLCLKPx1 ' "$d/net.v" || bad "abc: the clock gate must map onto DLCLKPx1"
   else
-    grep -q '^AND2x1 ' "$d/net.v" || bad "usyn: the gate must map onto an AND2x1 cell"
+    grep -q '^AND2x1 ' "$d/net.v" || bad "bsyn: the gate must map onto an AND2x1 cell"
   fi
   [ "$(grep -c '^DLXTPx1 ' "$d/net.v")" -ge 4 ] || bad "$m: g must map onto DLXTPx1 cells"
   for t in notd enlpol; do
@@ -143,7 +148,7 @@ mapper() {
   "$LHD" compile -q lg:"$d/models" --emit-dir verilog:"$d/cells" --workdir "$d/Wcells" >"$d/cells.log" 2>&1 \
     || bad "$m: emit the cell models as Verilog"
   local broken=DLCLKPx1 fix='module DLCLKPx1(input CLK, input GATE, output GCLK); assign GCLK = CLK; endmodule'
-  if [ "$m" = usyn ]; then
+  if [ "$m" = bsyn ]; then
     broken=INVx1 fix='module INVx1(input A, output Y); assign Y = A; endmodule'
   fi
   [ -f "$d/cells/$broken.v" ] || bad "$m: no $broken model to break"
@@ -174,23 +179,23 @@ mapper() {
   refused "$d" ren_latch "input 'D' of the instance is not an input of 'DLXTPx1'" \
     --impl lg:"$d/net" --ref lg:"$d/W/synth/lg" --lib lg:"$d/ren_latch" &
   p+=($!)
-  if [ "$m" = usyn ]; then
+  if [ "$m" = bsyn ]; then
     refused "$d" ren_and "latch-enable --lib cell instance" \
       --impl lg:"$d/net" --ref lg:"$d/W/synth/lg" --lib lg:"$d/ren_and" &
     p+=($!)
   fi
   wait "${p[@]}"
-  if [ "$m" = usyn ]; then
+  if [ "$m" = bsyn ]; then
     grep -q 'clock-dependent --lib cell(s) on latch enables' "$d/graph.json" \
-      || bad "usyn graph: the AND2x1 on the latch enable was not exposed to the phase schedule"
+      || bad "bsyn graph: the AND2x1 on the latch enable was not exposed to the phase schedule"
     grep -qF "input 'B' of the instance is not an input of 'AND2x1'" "$d/ren_and.json" \
-      || bad "usyn ren_and: the refusal must name AND2x1's port B"
+      || bad "bsyn ren_and: the refusal must name AND2x1's port B"
   fi
 }
 
 mapper abc &
 pa=$!
-mapper usyn &
+mapper bsyn &
 pu=$!
 wait "$pa" "$pu"
 
@@ -198,7 +203,7 @@ if [ -s "$FAILS" ]; then
   echo "FAIL: $(wc -l <"$FAILS" | tr -d ' ') check(s) failed"
   exit 1
 fi
-echo "PASS: ABC and USYN netlists of a clock-gated data latch PROVE as lg:, as Verilog and against their own Verilog;"
+echo "PASS: ABC and BSYN netlists of a clock-gated data latch PROVE as lg:, as Verilog and against their own Verilog;"
 echo "PASS: a complemented D and a complemented gate enable REFUTE against every representation;"
 echo "PASS: a --lib model missing a port the netlist uses REFUSES the run;"
 echo "PASS: an lg: netlist with its own cell bodies PROVES with correct cells and REFUTES with a broken one"

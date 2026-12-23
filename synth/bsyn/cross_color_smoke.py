@@ -82,7 +82,7 @@ run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/models", "--work
 cold = synth("cold", "~(a & b)")
 assert cold["budget_reason"] == "no_edits" and cold["replayed"] == 0, cold
 assert cold["crossed"] == cold["stored"] == 1 and cold["selected"]["wns_ps"] > cold["seed"]["wns_ps"], cold
-record, = (work / "usyn_cache/backsynth").glob("*.edits")
+record, = (work / "bsyn_cache/backsynth").glob("*.edits")
 assert all(f'write "fold.fold__c{i}"' in record.read_text() for i in (1, 2))
 warm = synth("warm", "~(a & b)", "only")
 assert warm["replayed"] == 1 and warm["trials"] == 0 and warm["selected"] == cold["selected"], warm
@@ -116,8 +116,6 @@ for changed_id in (1, 2):
     hits = {row["module"]: row["cache"] for row in rows}
     neighbor = f"fold.fold__c{3 - changed_id}"
     assert hits[f"fold.fold__c{changed_id}"] == "miss" and hits[neighbor] == "hit", hits
-    logical = json.loads((work / "synth/qor.json.usyn.json").read_text())["regions"]
-    assert any(row["module"] == neighbor and row["cache_reused"] for row in logical), logical
     original = (root / label / f"{neighbor}.v").read_text()
     assert "bsx_" not in original and "NAND2" in original, original
 

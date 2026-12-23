@@ -1267,8 +1267,8 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupPreservesFixedAndControlCones) {
   EXPECT_EQ(cleaned.removed, 0U);
   EXPECT_EQ(cleaned.protected_cells, 4U);
 }
-TEST_F(Buffer_repair, FrozenRailDistributionDoesNotReuseBufferedPlacement) {
-  auto driver = gate("sky130_fd_sc_hd__buf_1", "rail_source", graph->get_input_pin("a"));
+TEST_F(Buffer_repair, FrozenResetDistributionDoesNotReuseBufferedPlacement) {
+  auto driver = gate("sky130_fd_sc_hd__buf_1", "reset_source", graph->get_input_pin("a"));
   for (int i = 0; i < 9; ++i) {
     const auto name = i ? "y" + std::to_string(i) : std::string("y");
     if (i) {
@@ -1277,8 +1277,9 @@ TEST_F(Buffer_repair, FrozenRailDistributionDoesNotReuseBufferedPlacement) {
     }
     graph->get_output_pin(name).connect_driver(gate("sky130_fd_sc_hd__inv_1", "sink" + std::to_string(i), driver));
   }
-  options.domino_rail_pins["sky130_fd_sc_hd__inv_1"] = {"A"};
-  options.domino_rail_fanout = 3;
+  gu::add_signal_roles(driver, attrs::signal_reset);
+  options.pcrs = false;
+  options.reset_fanout = 3;
   options.cache_dir = options.output_dir + "/cache";
   std::filesystem::create_directories(options.cache_dir);
   options.runtime_policy = std::make_shared<Mutation_policy>();
@@ -1287,7 +1288,7 @@ TEST_F(Buffer_repair, FrozenRailDistributionDoesNotReuseBufferedPlacement) {
     options.runtime_policy->no_sizing = size_freeze;
     hhds::GraphLibrary owner;
     const auto result = place(*graph, owner, options);
-    const auto buffers = count(result, "__place_railtree");
+    const auto buffers = count(result, "__place_rsttree");
     if (buffer_freeze) {
       EXPECT_EQ(buffers, 0u);
     } else {

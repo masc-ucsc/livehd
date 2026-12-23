@@ -12,7 +12,7 @@
 #   2. the same cells on a QN-only cell (test_qn.lib DFFNx1, `Flop(Not(D))`
 #      model): the model's state must BE the pin, or the tie shares the
 #      complement and the unwritten read refutes on ASAP7's DFFHQNx1 only;
-#   3. whole bits-wide native flops `mem._mem[i]` (register_max_bits=1 keeps the
+#   3. whole bits-wide native flops `mem._mem[i]` (register=false keeps the
 #      region's registers native, so mem_lower's storage flops survive as
 #      `always @(posedge)` registers).
 # Storage lives inside the named memory module as the bus `_mem`: entry i is
@@ -139,12 +139,12 @@ grep -q '"bounded":false' "$D/lec.json" || fail "qn: proof is only BOUNDED: $(ve
 echo "PASS: the same register file on QN-only DFFNx1 cells is PROVEN (unbounded) through the Flop(Not(D)) model"
 
 # ---------------------------------------------------------------------------
-# 3. whole native storage flops mem._mem[i] (register_max_bits=1)
+# 3. whole native storage flops mem._mem[i] (register=false)
 # ---------------------------------------------------------------------------
 D="$W/native"
 mkdir -p "$D" && cp -r "$GOOD/lg" "$D/lg"
-map_design "$D" "$LIB" --set pass.abc.register_max_bits=1
-[ "$(ncell "$D" DFFx1)" -eq 0 ] || fail "native: register_max_bits=1 still mapped DFF cells"
+map_design "$D" "$LIB" --set pass.abc.register=false
+[ "$(ncell "$D" DFFx1)" -eq 0 ] || fail "native: register=false still mapped DFF cells"
 nhas "$D" "_mem\[3\] " || fail "native: no whole storage register _mem[i] in the netlist: $(cat "$D/netv/"*.v | grep -m3 posedge)"
 rc=$(lec_cvc5 "$D" "$GOOD" "$D/lec.json")
 [ "$rc" -eq 0 ] || fail "native: cvc5 lec exited $rc: $(cat "$D/lec.json" 2>/dev/null)"

@@ -19,8 +19,7 @@ lhd pass opentimer --top 'm__c0' lg:net cells.lib --workdir W
   kernel-managed label — the kernel assembles it, `--set` cannot.
 - `extra_libs` (kernel-set, comma list of `.lib`): more cells for **both**
   corners, loaded after the max/min pair of `files` and part of the STA cache
-  key. `lhd synth` uses it for the provisional domino cells, whose Liberty it
-  generates from the bundle (`pass/domplace/README.md`, "Timing for OpenTimer").
+  key.
 - **One design per run** (one `ot::Timer` holds one design): `--top` picks the
   def out of the netlist library. Time a region module (`<mod>__c<N>`), a
   single flat module (`pass.color flat` + `pass.abc` map the whole design as
@@ -197,15 +196,14 @@ cache hit is 0. Pretty mode renders each object on one `sta[stats]` line.
 - Primary inputs arrive at 0 with slew 0 unless an `.sdc` overrides them
   (`create_clock -period`, `set_input_delay/-transition`, `set_output_delay`;
   `[get_ports X]`, `[all_inputs]` and `[all_outputs]` targeting).
-- `synth.io_load` (shared with pass.abc and pass.usyn) sets primary-output load
+- `synth.io_load` (shared with pass.abc and pass.bsyn) sets primary-output load
   in fF; `auto` = 16 input capacitances of the Liberty's smallest NOT cell (a
   4xFO4 load). The load participates in the STA cache key.
   Outputs attach to resolved driver nets after wiring-node traversal, so output
   aliases and internal readers all contribute load to their shared producer.
 - Timing JSON includes physical cell area/count, native-state and opaque-logic
   counts, and cell-timing/constraint coverage flags. Missing Liberty area is
-  omitted rather than counted as zero. These flags support the whole-design
-  `pass.usyn` comparison; they do not certify physical signoff. A single ideal
+  omitted rather than counted as zero. They do not certify physical signoff. A single ideal
   virtual clock can certify combinational I/O constraints as described below.
   Physical/multiple clocks, ignored commands/modifiers, unmatched ports and
   SPEF coverage remain uncertified.
@@ -232,13 +230,6 @@ a positive hold requirement. The report's `clock_constraints` object includes
 the period, worst setup/hold slack and a completeness flag. These fields are
 retained on STA cache hits. The existing `max_delay` remains the raw maximum
 internal arrival; it does not include the external output delay.
-
-`pass.usyn` uses `period - setup_slack` (clamped at zero) for its clocked delay
-comparison, includes the clock period as a timing target, and respects any
-stricter explicit mapper delay target. It rejects introducing a hold violation
-when the baseline meets hold, or worsening a baseline hold violation. This
-retains the existing policy of preferring an improved delay when neither design
-meets setup; a published improvement is not a claim that timing is met.
 
 This certificate requires both corner libraries' cell timing coverage and no
 native state, physical clock pins, or sequential/non-combinational Liberty arcs.

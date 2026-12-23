@@ -13,14 +13,14 @@ namespace livehd::bsyn {
 // A signal read many times inside one fanout-free cone selects between two simpler functions: f = s ? f1 : f0. The split
 // is kept when both sides cost at most the added mux more than the cone, because the cones of a word share their sides. An arbiter that gates each request with
 // the same mask bit becomes one mux behind two plain sums. Returns the cones split.
-size_t split_repeated(usyn::Xag& graph, std::vector<usyn::Xsignal>& roots, usyn::Budget& work);
+size_t split_repeated(xag::Xag& graph, std::vector<xag::Xsignal>& roots, xag::Budget& work);
 
 // Wide AND (OR) and XOR trees often read overlapping sets of signals, and each tree alone hides it in its own order.
 // The pair of operands that most trees have in common becomes one gate, until no pair is read twice. Sums over growing
 // ranges end as one chain read at every stage, which the balance then builds as a prefix network. Returns the gates shared.
-size_t share_operands(usyn::Xag& graph, std::vector<usyn::Xsignal>& roots, usyn::Budget& work);
+size_t share_operands(xag::Xag& graph, std::vector<xag::Xsignal>& roots, xag::Budget& work);
 
 // Both rewrites, or the second one alone when that leaves fewer gates. Returns the gates saved: zero keeps the graph.
-size_t factor_word(usyn::Xag& graph, std::vector<usyn::Xsignal>& roots, usyn::Budget& work);
+size_t factor_word(xag::Xag& graph, std::vector<xag::Xsignal>& roots, xag::Budget& work);
 
 }  // namespace livehd::bsyn

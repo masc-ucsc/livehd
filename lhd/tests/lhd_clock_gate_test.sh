@@ -10,7 +10,7 @@
 #   3. clock_gate_chain.prp: a cascade of user gates (c2 below c1 with `a & b` against `a`, c3 below c1 with `a` again) collapses
 #      to two gates on the clock, and the collapsed netlist PROVES (the cascade itself does not: pass.lec recognizes an inline
 #      ICG only on an input clock).
-#   4. ABC and USYN both infer ICGs for words that appear only after memory lowering.
+#   4. ABC and BSYN both infer ICGs for words that appear only after memory lowering.
 #   5. clock_gate_tokens.prp: the token valids are register enables. The two payload stages of a pipe called under
 #      `if start` (one flop each, loading under `start` and under its one-bit chain) and an empty register's payload (loading
 #      on a valid write) each get a gate beside the accumulator's: 4 gates over 58 bits, where the one depth-2 payload flop of
@@ -34,7 +34,7 @@ synth() {
   shift 3
   local reader=()
   case "$in" in *.v) reader=(--reader slang) ;; esac
-  "$LHD" synth -d pass.abc,pass.usyn "$in" ${reader[@]+"${reader[@]}"} --top "$top" --workdir "$W/$tag" --set synth.liberty="$LIB" --set synth.timing=false \
+  "$LHD" synth -d pass.abc,pass.bsyn "$in" ${reader[@]+"${reader[@]}"} --top "$top" --workdir "$W/$tag" --set synth.liberty="$LIB" --set synth.timing=false \
     --set lhd.incremental=false --set synth.clock.report=true "$@" --emit-dir lg:"$W/net_$tag" >"$W/$tag.log" 2>&1 || fail "$tag: synth failed: $(tail -5 "$W/$tag.log")"
 }
 check_share() {
@@ -76,7 +76,7 @@ synth off "$SHARE" clock_gate_share --set synth.clock.gate=false
 grep -q "clock gating inferred" "$W/off.log" && fail "synth.clock.gate=false must infer nothing"
 check_share off off
 prove off clock_gate_share
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   tag="on_$mapper"
   synth "$tag" "$SHARE" clock_gate_share --set "synth.mapper=$mapper" --set synth.clock.gate_min_bits=8
   grep -q "clock gating inferred 4 gate(s) over 4 register(s) (32 bit(s); 4 enable(s) absorbed)" "$W/$tag.log" || fail "$tag: expected four complete enables"
@@ -106,7 +106,7 @@ module gate_min(input clk, load, small_load, input [6:0] d, output reg [1:0] lo,
   end
 endmodule
 RTL
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   tag="minimum_$mapper"
   synth "$tag" "$W/gate_min.v" gate_min --set "synth.mapper=$mapper"
   python3 - "$W/$tag/synth/pcrs_clock_structure.json" <<'PY' || fail "$mapper: expected one shared four-bit gate"
@@ -162,7 +162,7 @@ module nested(input clk, rst, a, b, c, d, input [7:0] x, y, output reg [7:0] q, 
 endmodule
 RTL
 "$LHD" compile "$W/nested_ref.v" --reader slang --top nested --emit-dir lg:"$W/ref_nested" --workdir "$W/golden" >"$W/golden.log" 2>&1 || fail "nested reference"
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   tag="nested_$mapper"
   synth "$tag" "$W/nested.v" nested --set "synth.mapper=$mapper"
   "$LHD" tool cat lg:"$W/$tag/synth/lg" >"$W/$tag.graph" || fail "$tag: graph dump"
@@ -209,7 +209,7 @@ module warp(input clk, load, a, b, c, d, e, input [7:0] x, y, z, output logic [7
 endmodule
 RTL
 "$LHD" compile "$W/priority_ref.sv" --top warp --emit-dir lg:"$W/ref_priority" --workdir "$W/gold_priority" >"$W/gold_priority.log" 2>&1 || fail "priority reference"
-for mapper in abc usyn bsyn; do
+for mapper in abc bsyn; do
   tag="priority_$mapper"
   synth "$tag" "$W/priority.sv" warp --set "synth.mapper=$mapper"
   "$LHD" tool cat --max 0 lg:"$W/$tag/synth/lg" >"$W/$tag.graph" || fail "$tag: graph dump"
@@ -262,7 +262,7 @@ module bank(input clk, rst, a, b, c, input [39:0] d, output reg [19:0] q, r);
 endmodule
 RTL
 "$LHD" compile "$W/bank_ref.v" --top bank --emit-dir lg:"$W/ref_bank" --workdir "$W/gold_bank" >"$W/gold_bank.log" 2>&1 || fail "bank reference"
-for mapper in abc usyn bsyn; do
+for mapper in abc bsyn; do
   tag="bank_$mapper"
   synth "$tag" "$W/bank.v" bank --set "synth.mapper=$mapper" --set synth.clock.gate_min_bits=32 --set synth.fanout.audit=true
   python3 - "$W/$tag/synth" <<'PY' || fail "$tag: expected clk -> one gate -> two buffers -> 40 flops"
@@ -306,7 +306,7 @@ RTL
 "$LHD" compile "$W/local_gate.v" --top local_gate --emit-dir lg:"$W/local_lg" --workdir "$W/local_c" >"$W/local_c.log" 2>&1 || fail "local ICG"
 for cap in 0 4 12; do
   tag=local_$cap
-  "$LHD" pass usyn lg:"$W/local_lg" --top local_gate --set synth.liberty="$LIB" --set synth.clock.icg_fanout="$cap" \
+  "$LHD" pass bsyn lg:"$W/local_lg" --top local_gate --set synth.liberty="$LIB" --set synth.clock.icg_fanout="$cap" \
     --emit-dir verilog:"$W/v_$tag" --workdir "$W/$tag" >"$W/$tag.log" 2>&1 || fail "$tag: local mapping"
   case $cap in
     0) cell=DLCLKPx2; count=0 ;;
@@ -333,7 +333,7 @@ module mem_gate(input clk, we, input [1:0] wa, ra, input [7:0] d, output [7:0] q
   assign q = mem[ra];
 endmodule
 RTL
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   tag="memory_$mapper"
   synth "$tag" "$W/mem_gate.v" mem_gate --set "synth.mapper=$mapper" --set synth.memory=flops
   grep -q "lowered memories: clock gating inferred 4 gate(s)" "$W/$tag.log" || fail "$tag: missing late inference"
@@ -356,7 +356,7 @@ prove tokens cg_tokens
 echo "ok: token valids gate the payload stages and the empty register"
 
 # Reject malformed and overflowing thresholds consistently in both mapper entry points.
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   for option in clock.gate_min_bits clock.gate_depth; do
     for value in 0 -1 4294967296 999999999999999999999999 2junk; do
       tag="invalid_${mapper}_${option}_${value}"

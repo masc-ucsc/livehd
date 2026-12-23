@@ -1,13 +1,12 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 """Synthesize a reverse-mapped Pyrope fixture and compare it with its reference mapping.
 
-Usage: revmap_check.py synth/qor/revmap/<case>.prp [ssyn]
+Usage: revmap_check.py synth/qor/revmap/<case>.prp
 
 <case>.v is a mapped netlist in lhdfake2n base cells, <case>.prp the same logic
 in Pyrope and <case>.sdc the constraints. The check proves that the Pyrope
 matches the netlist, times the netlist unchanged with synth.input_mapped, then
-synthesizes the Pyrope with the default flow or, with the ssyn argument,
-proves the SAT mapper output against the Pyrope. Synthesis passes when its
+synthesizes the Pyrope with the default flow. Synthesis passes when its
 area x delay^2 is at most (1 + tolerance) times the reference. Delay is the
 clock period minus the worst setup slack, so port delays count.
 
@@ -62,13 +61,7 @@ proof = lhd("fixture_lec", "lec", "--impl", f"verilog:{netlist}", "--ref", prp, 
 assert proof["verdict"] == "proven-full", (f"{prp} and {netlist} differ", proof)
 
 ref = measure("reference", netlist, "--set", "compile.slang.liberty_cells=true", "--set", "synth.input_mapped=true")
-if sys.argv[2:] == ["ssyn"]:
-    extra.extend(["--set", "synth.mapper=ssyn"])
 syn = measure("synthesis", prp, *extra)
-if sys.argv[2:] == ["ssyn"]:
-    proof = lhd("mapping_lec", "lec", "--impl", f"verilog:{root}/synthesis.v", "--ref", prp, "--top", top,
-                "--lib", f"lg:{root}/cells", "--set", "formal.effort=proof")["lec"]
-    assert proof["verdict"] == "proven-full", (case, proof)
 ratio = syn["adp2"] / ref["adp2"]
 for label, m in (("reference", ref), ("synthesis", syn)):
     print(f"{label:9s} area {m['area']:.6f} delay {m['delay_ps']:7.2f} ps cells {m['cells']:3d} area*delay^2 {m['adp2']:.4e}")

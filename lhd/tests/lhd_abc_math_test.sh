@@ -14,8 +14,7 @@
 #   pass liberty gensim test.lib --emit-dir lg:models
 #   pass <mapper> --emit-dir lg:net              (bit-blast mult/sra/div)
 #   lhd lec --impl lg:net --ref lg:re --lib lg:models   (complete hierarchy)
-#   MAPPER=abc: + a non-default adder (synth.adder=cska), lec --lib
-#   MAPPER=usyn: + pass usyn --set pass.usyn.tmap=none, lec without --lib
+#   again with a non-default adder (synth.adder=cska), lec --lib
 #
 # Coverage: unsigned + signed + n-ary multiply (array multiplier), logical +
 # arithmetic right shift (barrel shifter), and unsigned + signed division.
@@ -27,16 +26,13 @@
 set -u
 
 # One script, both technology mappers: MAPPER=abc (default) runs `lhd pass abc`
-# and MAPPER=usyn runs `lhd pass usyn`; lhd/tests/BUILD generates the `_usyn`
-# twin from this same file. The mapped-hierarchy equivalence, the mapped divider
-# and the no---lib control hold for both. The USYN leg proves its logical
-# tmap=none output with native CSKA lowering (no Liberty, no cells) equivalent
-# without --lib and checks that an unregistered flag is refused.
+# and MAPPER=bsyn runs `lhd pass bsyn`; lhd/tests/BUILD generates the `_bsyn`
+# twin from this same file and every claim holds for both.
 MAPPER="${MAPPER:-abc}"
 case "$MAPPER" in
-  abc | usyn) ;;
+  abc | bsyn) ;;
   *)
-    echo "FAIL: bad MAPPER=$MAPPER (expected abc|usyn)" >&2
+    echo "FAIL: bad MAPPER=$MAPPER (expected abc|bsyn)" >&2
     exit 1
     ;;
 esac
@@ -82,35 +78,14 @@ run lec --set formal.effort=proof --impl lg:"$W/net" --ref lg:"$W/re" --lib lg:"
 grep -qE '"verdict":"proven-(full|bounded)"' "$W/r.json" \
   || fail "default LEC did not prove mapped hierarchy with --lib models: $(cat "$W/r.json")"
 
-if [ "$MAPPER" = abc ]; then
-  # A non-default adder still proves equivalent (the multiplier's partial-product
-  # additions use synth.adder).
-  rm -rf "$W/net_cska"
-  run pass "$MAPPER" --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_cska" --set synth.liberty="$LIB" --set adder=cska \
-    --workdir "$W/w6"
-  run lec --set formal.effort=proof --impl lg:"$W/net_cska" --ref lg:"$W/re" --lib lg:"$W/models" --top "$TOP" --workdir "$W/wlec_cska"
-  grep -qE '"verdict":"proven-(full|bounded)"' "$W/r.json" \
-    || fail "cska adder LEC did not prove mapped hierarchy with --lib models: $(cat "$W/r.json")"
-else
-  # Native logical CMOS output (tmap=none): the XAG expansion of mult/sra/div
-  # has no Liberty cells, so it proves equivalent WITHOUT --lib.
-  rm -rf "$W/net_none"
-  run pass usyn --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_none" --set pass.usyn.tmap=none --set adder=cska --workdir "$W/w6"
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if (d["schema_version"],d["kind"],d["tmap"],d["output"])==(5,"usyn","none","logical-cmos") else 1)' \
-    "$W/w6/qor.json" || fail "usyn tmap=none: qor.json is not the schema-5 logical-cmos decision report"
-  divs="$("$LHD" tool grep kind=div lg:"$W/net_none" 2>/dev/null)"
-  [ -z "$divs" ] || fail "tmap=none kept a native divider: $divs"
-  run lec --set formal.effort=proof --impl lg:"$W/net_none" --ref lg:"$W/re" --top "$TOP" --workdir "$W/wlec_none"
-  grep -qE '"verdict":"proven-(full|bounded)"' "$W/r.json" \
-    || fail "usyn tmap=none LEC did not prove the logical hierarchy: $(cat "$W/r.json")"
-  # A flag pass.usyn does not register is a usage error (exit 2). block_size is
-  # the shared registry spelling of adder_block and is accepted.
-  rc=0
-  "$LHD" pass usyn --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_bad" --set synth.liberty="$LIB" --set not_a_usyn_flag=4 \
-    --workdir "$W/w7" -q --result-json "$W/rr.json" 2>/dev/null || rc=$?
-  [ "$rc" = 2 ] || fail "usyn: unknown option --set not_a_usyn_flag=4 exited $rc (expected usage error 2)"
-  grep -q "unknown flag 'not_a_usyn_flag'" "$W/rr.json" || fail "usyn: --set not_a_usyn_flag=4: no unknown-flag diagnostic: $(cat "$W/rr.json")"
-fi
+# A non-default adder still proves equivalent (the multiplier's partial-product
+# additions use synth.adder).
+rm -rf "$W/net_cska"
+run pass "$MAPPER" --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_cska" --set synth.liberty="$LIB" --set adder=cska \
+  --workdir "$W/w6"
+run lec --set formal.effort=proof --impl lg:"$W/net_cska" --ref lg:"$W/re" --lib lg:"$W/models" --top "$TOP" --workdir "$W/wlec_cska"
+grep -qE '"verdict":"proven-(full|bounded)"' "$W/r.json" \
+  || fail "cska adder LEC did not prove mapped hierarchy with --lib models: $(cat "$W/r.json")"
 
 # Negative control: the cell models are load-bearing. Without --lib the netlist's
 # blackbox cell Subs are unresolved, so lec must NOT prove equivalence — a

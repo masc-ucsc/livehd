@@ -9,7 +9,7 @@
 # -- a clock phase, a gate cone -- is filed as Clock-role first, so a data-gated
 # window that still reaches a clock input reads it through logic the pass could
 # not resolve; lowering it would read the clock AS DATA. The case that exposed
-# it: lhd_abc_latch_test_usyn's mapped `abc_latch_gated`, whose gate is an AND2
+# it: a mapped gated latch, whose gate is an AND2
 # cell under a wrapper module. The netlist side normalized that way and was
 # REFUTED against its correctly normalized RTL; refused, `lhd lec` declines edge
 # normalization on both sides and proves through the phase schedule.

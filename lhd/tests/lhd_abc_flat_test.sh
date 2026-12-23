@@ -20,14 +20,14 @@
 set -u
 
 # One script, both technology mappers: MAPPER=abc (default) runs `lhd pass abc`
-# and MAPPER=usyn runs `lhd pass usyn`. Every claim below is mapper-agnostic
+# and MAPPER=bsyn runs `lhd pass bsyn`. Every claim below is mapper-agnostic
 # (equivalence, netlist shape, option handling); lhd/tests/BUILD generates the
-# `_usyn` twin from this same file.
+# `_bsyn` twin from this same file.
 MAPPER="${MAPPER:-abc}"
 case "$MAPPER" in
-  abc | usyn) ;;
+  abc | bsyn) ;;
   *)
-    echo "FAIL: bad MAPPER=$MAPPER (expected abc|usyn)" >&2
+    echo "FAIL: bad MAPPER=$MAPPER (expected abc|bsyn)" >&2
     exit 1
     ;;
 esac

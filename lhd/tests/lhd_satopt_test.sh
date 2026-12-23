@@ -104,8 +104,8 @@ done
 run synth "$SRC" --top top --set synth.liberty="$LIB" --set synth.timing=false \
   --set pass.satopt=true --set lhd.jobs=1 --workdir "$W/on" --result-json "$W/warm.json"
 # The same satopt steps run ahead of the native mapper (no mapper runs satopt itself).
-run synth "$SRC" --top top --set synth.liberty="$LIB" --set synth.timing=false --set synth.mapper=usyn \
-  --set pass.satopt=true --set lhd.jobs=1 --workdir "$W/usyn-on" --result-json "$W/usyn-on.json"
+run synth "$SRC" --top top --set synth.liberty="$LIB" --set synth.timing=false --set synth.mapper=bsyn \
+  --set pass.satopt=true --set lhd.jobs=1 --workdir "$W/bsyn-on" --result-json "$W/bsyn-on.json"
 # Synthesis of an lg: input maps what compile produced: no satopt by default.
 run synth lg:"$W/original" --top instance_out_struct_ident.top --set synth.liberty="$LIB" --set synth.timing=false \
   --set lhd.jobs=1 --workdir "$W/lgin" --result-json "$W/lgin.json"
@@ -160,20 +160,20 @@ assert semantic['reused'] == 0 and semantic['proven'] > 0, semantic
 # mapper runs no satopt of its own.
 def satopt_recipe(name):
     return [re.sub(r' (cache_dir|report):\S+', '', s) for s in data(name)['recipe'] if s.startswith('pass.satopt')]
-for name in ('on', 'explicit', 'usyn-on'):
+for name in ('on', 'explicit', 'bsyn-on'):
     steps = satopt_recipe(name)
     assert len(steps) == 3, data(name)['recipe']
     assert 'profile:synthesis' in steps[1] and 'stages:boundary' in steps[2], steps
     recipe = data(name)['recipe']
     color = next(i for i, s in enumerate(recipe) if s.startswith('pass.color'))
-    mapper = next(i for i, s in enumerate(recipe) if s.startswith('pass.abc') or s.startswith('pass.usyn'))
+    mapper = next(i for i, s in enumerate(recipe) if s.startswith('pass.abc') or s.startswith('pass.bsyn'))
     sat = [i for i, s in enumerate(recipe) if s.startswith('pass.satopt')]
     assert sat[1] < color < sat[2] < mapper, recipe
     stages = data(name)['satopt']['stages']
     assert not any(s['state'] == 'disabled' for s in stages.values()), stages
     assert sum(s['applied'] for s in stages.values()) > 0, stages
     assert 'satopt' not in data(name)['qor'].get('abc', {}), name
-assert satopt_recipe('on') == satopt_recipe('usyn-on'), (satopt_recipe('on'), satopt_recipe('usyn-on'))
+assert satopt_recipe('on') == satopt_recipe('bsyn-on'), (satopt_recipe('on'), satopt_recipe('bsyn-on'))
 # The default runs only satopt's memory stage, and only on a design with a memory (this one has none).
 for name in ('off', 'default-synth', 'lgin'):
     assert satopt_steps(name) == 0, data(name)['recipe']
@@ -202,7 +202,7 @@ module top(input clk, input rst, input flush, input we, input [3:0] wa, input [3
   assign q = m[ra];
 endmodule
 EOF
-  for mapper in abc usyn; do
+  for mapper in abc bsyn; do
     "$LHD" synth "$W/clear_$kind.v" --top top --set synth.liberty="$LIB" --set synth.timing=false --set synth.mapper=$mapper \
       --set pass.satopt=true --set lhd.jobs=1 --emit-dir lg:"$W/clear-$kind-$mapper" --workdir "$W/clear-$kind-$mapper-w" \
       --result-json "$W/clear-$kind-$mapper.json" -q
@@ -223,7 +223,7 @@ assert len(steps) == 1 and 'stages:memory' in steps[0] and 'profile:synthesis' i
 stages = d['satopt']['stages']
 assert stages['memory']['applied'] == 32, stages['memory']
 assert all(s['state'] == 'disabled' for k, s in stages.items() if k != 'memory'), stages
-for mapper in ('abc', 'usyn'):
+for mapper in ('abc', 'bsyn'):
     for kind, folded in (('fold', 32), ('block', 0)):
         d = json.loads((w / f'clear-{kind}-{mapper}.json').read_text())
         memory = d['satopt']['stages']['memory']

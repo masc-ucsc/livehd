@@ -42,7 +42,7 @@ TEST(DesignPrepare, CopiesUnlistedCalleesAndOpaquePortsWithoutChangingSources) {
   const std::array<std::shared_ptr<hhds::Graph>, 3> sources{nullptr, top, top};
   Preparation_budget budget;
   budget.max_source_nodes = top_nodes + child_nodes;
-  auto prepared = prepare_design(sources, true, "pass.usyn", &budget);
+  auto prepared = prepare_design(sources, true, "pass.bsyn", &budget);
   EXPECT_FALSE(budget.refused);
   EXPECT_EQ(budget.source_nodes, top_nodes + child_nodes);  // duplicate roots are not charged twice
   ASSERT_TRUE(prepared);
@@ -157,11 +157,11 @@ TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy
       }
       return true;
     };
-    EXPECT_FALSE(prepare_design(sources, false, "pass.usyn", &budget));
+    EXPECT_FALSE(prepare_design(sources, false, "pass.bsyn", &budget));
     EXPECT_TRUE(hit);
     EXPECT_TRUE(budget.refused);
     const auto stopped_calls = calls;
-    EXPECT_FALSE(prepare_design(sources, false, "pass.usyn", &budget));
+    EXPECT_FALSE(prepare_design(sources, false, "pass.bsyn", &budget));
     EXPECT_EQ(calls, stopped_calls);  // a later successful callback cannot erase refusal
     EXPECT_EQ(graph->get_output_pin("y").get_driver_pin(), driver);
     EXPECT_EQ(macro.get_subnode_io(), opaque);
@@ -170,12 +170,12 @@ TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy
   }
   Preparation_budget too_small;
   too_small.max_source_nodes = 0;
-  EXPECT_FALSE(prepare_design(sources, false, "pass.usyn", &too_small));
+  EXPECT_FALSE(prepare_design(sources, false, "pass.bsyn", &too_small));
   EXPECT_TRUE(too_small.refused);
   EXPECT_EQ(too_small.source_nodes, 0U);
   Preparation_budget retry;
   retry.max_source_nodes = 1;  // exactly the opaque instance; primary IO nodes are not body nodes
-  auto prepared = prepare_design(sources, false, "pass.usyn", &retry);
+  auto prepared = prepare_design(sources, false, "pass.bsyn", &retry);
   ASSERT_TRUE(prepared);
   EXPECT_FALSE(retry.refused);
   EXPECT_EQ(graph->get_output_pin("y").get_driver_pin(), driver);
@@ -198,7 +198,7 @@ TEST(DesignPrepare, ZeroNodeFeedthroughStillChargesPrimaryPortsAndEdges) {
     edges += stage == "source-edge" ? work : 0;
     return true;
   };
-  ASSERT_TRUE(prepare_design(sources, false, "pass.usyn", &budget));
+  ASSERT_TRUE(prepare_design(sources, false, "pass.bsyn", &budget));
   EXPECT_EQ(budget.source_nodes, 0U);
   EXPECT_EQ(ports, 2U);
   EXPECT_EQ(edges, 1U);
@@ -208,7 +208,7 @@ TEST(DesignPrepare, ZeroNodeFeedthroughStillChargesPrimaryPortsAndEdges) {
     copied |= stage == "copied";
     return stage != "source-edge";
   };
-  EXPECT_FALSE(prepare_design(sources, false, "pass.usyn", &stopped));
+  EXPECT_FALSE(prepare_design(sources, false, "pass.bsyn", &stopped));
   EXPECT_TRUE(stopped.refused);
   EXPECT_FALSE(copied);
   EXPECT_EQ(graph->get_output_pin("y").get_driver_pin(), graph->get_input_pin("a"));
@@ -236,7 +236,7 @@ TEST(DesignPrepare, SharedOpaqueDeclarationIsAdmittedOnlyOnce) {
     copies += stage == "opaque-copy";
     return true;
   };
-  auto prepared = prepare_design(sources, false, "pass.usyn", &budget);
+  auto prepared = prepare_design(sources, false, "pass.bsyn", &budget);
   ASSERT_TRUE(prepared);
   EXPECT_EQ(budget.source_nodes, 8U);
   EXPECT_EQ(ports, 17U);
@@ -254,14 +254,14 @@ TEST(DesignPrepare, MemoryGateScansPollPeriodicallyAndHonorRefusal) {
   }
   const std::array sources{graph};
   int scans = 0;
-  EXPECT_TRUE(gate_memory_modules(sources, 8, 1, "pass.usyn", [&](std::string_view stage) {
+  EXPECT_TRUE(gate_memory_modules(sources, 8, 1, "pass.bsyn", [&](std::string_view stage) {
     scans += stage == "clock-gate-scan";
     return true;
   }));
   EXPECT_GT(scans, 1);
   EXPECT_LT(scans, 100);
   scans = 0;
-  EXPECT_FALSE(gate_memory_modules(sources, 8, 1, "pass.usyn", [&](std::string_view stage) { return stage != "clock-gate-scan" || ++scans < 2; }));
+  EXPECT_FALSE(gate_memory_modules(sources, 8, 1, "pass.bsyn", [&](std::string_view stage) { return stage != "clock-gate-scan" || ++scans < 2; }));
   EXPECT_EQ(scans, 2);
 }
 
@@ -287,13 +287,13 @@ TEST(DesignPrepare, ClockExpansionRefusalDiscardsPrivateCopyAndPreservesSource) 
       hit |= stage == stop;
       return stage != stop;
     };
-    EXPECT_FALSE(prepare_design(sources, false, "pass.usyn", &budget));
+    EXPECT_FALSE(prepare_design(sources, false, "pass.bsyn", &budget));
     EXPECT_TRUE(hit);
     EXPECT_TRUE(budget.refused);
     EXPECT_EQ(graph->get_output_pin("gclk").get_driver_pin(), output);
     EXPECT_EQ(graph_util::type_op_of(clock), Ntype_op::Clock_cell);
   }
-  auto prepared = prepare_design(sources, false, "pass.usyn");
+  auto prepared = prepare_design(sources, false, "pass.bsyn");
   ASSERT_TRUE(prepared);
   EXPECT_EQ(graph_util::type_op_of(prepared->roots[0]->get_output_pin("gclk").get_driver_pin().get_master_node()), Ntype_op::And);
   EXPECT_EQ(graph->get_output_pin("gclk").get_driver_pin(), output);
@@ -403,7 +403,7 @@ TEST(DesignPrepare, LoopReassocMergesGuardedChainsForGuardedAndEveryChainForAll)
       SCOPED_TRACE(std::string(guarded ? "guarded" : "plain") + " mode " + std::to_string(static_cast<int>(mode)));
       Loop_design d(guarded);
       const std::array sources{d.top};
-      auto prepared = prepare_design(sources, true, "pass.usyn", nullptr, false, mode);
+      auto prepared = prepare_design(sources, true, "pass.bsyn", nullptr, false, mode);
       ASSERT_TRUE(prepared);
       EXPECT_EQ(prepared->loops.expanded, 1U);
       EXPECT_EQ(ors(*prepared->roots[0]), 1U) << "the fold merges the expanded chain into one n-ary Or";

@@ -140,7 +140,9 @@ struct Renamed_ns {
   bool             formal_split = false;
 };
 inline constexpr Renamed_ns kRenamedSetPasses[] = {
-    {      "pass.synth",       "pass.usyn", false},
+    {      "pass.synth",       "pass.bsyn", false},
+    {       "pass.usyn",       "pass.bsyn", false},
+    {  "pass.backsynth",       "pass.bsyn", false},
     {             "lec",          "formal",  true},
     {     "compile.sim",             "sim", false},
     {"compile.isabelle", "formal.isabelle", false},
@@ -199,7 +201,6 @@ inline constexpr Retired_set_option kRetiredSetOptions[] = {
     {            "synth",                  "stop_cmp",                                 "The synthesis partition has one rule set now (lhd pass color synth). Drop the setting."},
     {            "synth",                  "stop_mux",                                 "The synthesis partition has one rule set now (lhd pass color synth). Drop the setting."},
     {            "synth",                "stop_shift",                                 "The synthesis partition has one rule set now (lhd pass color synth). Drop the setting."},
-    {        "pass.usyn",                   "threads",                                                            "Use --set lhd.jobs=N for shared native synthesis admission."},
     {"inou.cgen.verilog",                   "verbose",                                                               "This option had no implemented effect; drop the setting."},
     {        "pass.lean",                 "normalize",                                                               "This option had no implemented effect; drop the setting."},
     {     "pass.semdiff",                       "alg",                                                               "This option had no implemented effect; drop the setting."},
@@ -249,62 +250,16 @@ inline constexpr Retired_set_option kRetiredSetOptions[] = {
      "formal.strict was removed. Every verdict now carries a modifier: TIMEOUT-budget/-memory exit 0 with a warning (no proof "
      "claimed), REFUTED-cex exits 10, and every other REFUTED-<why> (interface, unsupported, unchecked, vacuous, unexplained) "
      "exits 7; a contradictory assume set or a check with nothing to compare is REFUTED-vacuous. Drop the setting."                                                            },
-    {        "pass.usyn",                   "recipes",       "pass.usyn runs one native recipe; tune logical_inputs, stack, branches and cut_inputs instead. Drop the setting."},
-    {        "pass.usyn",             "proof_seconds", "pass.usyn no longer proves equivalence; verify the mapped netlist with `lhd lec` as a separate step. Drop the setting."},
-    {        "pass.usyn",               "proof_nodes", "pass.usyn no longer proves equivalence; verify the mapped netlist with `lhd lec` as a separate step. Drop the setting."},
-    {        "pass.usyn",           "delay_tolerance",                                     "pass.usyn no longer compares its result against an ABC baseline. Drop the setting."},
-    {        "pass.usyn",                 "max_depth",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",                      "cuts",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",               "joint_limit",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",             "joint_windows",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",              "image_inputs",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",             "reshape_limit",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",            "encoding_limit",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",       "encoding_code_limit",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",       "encoding_pair_limit",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",            "symbolic_nodes",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",               "cover_limit",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",             "divisor_limit",
-     "The unate search this bounded was removed; native USYN is bounded by work, endpoint_work, cut_inputs and window_nodes. Drop "
-     "the setting."                                                                                                                                                            },
-    {        "pass.usyn",                     "split",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
-    {        "pass.usyn",               "split_exact",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
-    {        "pass.usyn",              "split_factor",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
-    {        "pass.usyn",                 "split_cut",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
-    {        "pass.usyn",               "split_share",                       "The per-cone split mode was removed; pass.usyn always covers the whole region. Drop the setting."},
-    {        "pass.usyn",                 "reference",                                                             "The ABC `&if` LUT reference was removed. Drop the setting."},
-    {        "pass.usyn",             "witness_bytes",              "pass.usyn no longer writes a witness archive; verify the mapped netlist with `lhd lec`. Drop the setting."},
 };
 // synth.<synth_key> options both mappers read as their label <label> (merge_mapper_sets forwards them to `lhd synth`
-// and to `lhd pass abc|usyn` alike). The pass.abc.<label> / pass.usyn.<label> spellings are retired: one knob,
+// and to `lhd pass abc|bsyn` alike). The pass.abc.<label> / pass.bsyn.<label> spellings are retired: one knob,
 // one name, whichever mapper runs. The clock options live under synth.clock.*, the data fanout cap under
 // synth.fanout.*; `hint` is the retired pass spelling's message.
 struct Synth_mapper_label {
-  std::string_view label;      // the mapper's label (pass.abc / pass.usyn)
+  std::string_view label;      // the mapper's label (pass.abc / pass.bsyn)
   std::string_view synth_key;  // its one user spelling, synth.<synth_key>
-  std::string_view hint = "use --set synth.<same name>: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
+  std::string_view hint = "use --set synth.<same name>: one spelling shared by `lhd synth` and `lhd pass abc|bsyn`";
+  std::string_view only = {};  // the one method that reads it; empty: both
 };
 inline constexpr Synth_mapper_label kSynthMapperLabels[] = {
     {"adder", "adder"},
@@ -315,31 +270,39 @@ inline constexpr Synth_mapper_label kSynthMapperLabels[] = {
     {"state_sweep", "state_sweep"},
     {"merge_registers", "merge_registers"},
     {"flat_sweep", "flat_sweep"},
+    {"boundary_bits", "boundary_bits", "use --set synth.boundary_bits"},
     {"unroll_carry", "unroll_carry"},
     {"drop_init", "drop_init"},
     {"port_bypass", "port_bypass"},
-    {"boundary_drive", "boundary_drive"},
-    {"boundary_rounds", "boundary_rounds"},
+    {"boundary_drive", "boundary_drive", "use --set synth.boundary_drive", "pass.abc"},
+    {"boundary_rounds", "boundary_rounds", "use --set synth.boundary_rounds", "pass.abc"},
     {"reg_margin", "reg_margin"},
     {"region_opts", "region_opts"},
-    {"area_relax", "area_relax"},
-    {"boundary", "boundary"},
+    {"area_relax", "area_relax", "use --set synth.area_relax", "pass.abc"},
+    {"boundary", "boundary", "use --set synth.boundary", "pass.abc"},
     {"flatten", "flatten_debug_only", "use --set synth.flatten_debug_only=true for a single debug region"},
-    {"clock_gate", "clock.gate", "use --set synth.clock.gate: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
-    {"clock_gate_depth", "clock.gate_depth", "use --set synth.clock.gate_depth: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"clock_gate", "clock.gate", "use --set synth.clock.gate: one spelling shared by `lhd synth` and `lhd pass abc|bsyn`"},
+    {"clock_gate_depth", "clock.gate_depth", "use --set synth.clock.gate_depth: one spelling shared by `lhd synth` and `lhd pass abc|bsyn`"},
     {"clock_data_input", "clock.data_input", "use --set synth.clock.data_input for both mappers"},
-    {"clock_gate_min_bits", "clock.gate_min_bits", "use --set synth.clock.gate_min_bits: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
-    {"derived_clock", "clock.derived", "use --set synth.clock.derived: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"clock_gate_min_bits", "clock.gate_min_bits", "use --set synth.clock.gate_min_bits: one spelling shared by `lhd synth` and `lhd pass abc|bsyn`"},
+    {"derived_clock", "clock.derived", "use --set synth.clock.derived: one spelling shared by `lhd synth` and `lhd pass abc|bsyn`"},
     {"icg_fanout", "clock.icg_fanout", "use --set synth.clock.icg_fanout: one clock fanout cap for either mapper"},
     {"icg_input_min", "clock.icg_input_min", "use --set synth.clock.icg_input_min: one spelling for either mapper"},
     {"max_fanout", "fanout.max", "use --set synth.fanout.max: data fanout cap and fallback for synth.fanout.reset_max"},
-    {"fanout_trees", "fanout.trees", "use --set synth.fanout.trees: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
-    {"fanout_replicate", "fanout.replicate", "use --set synth.fanout.replicate: one spelling shared by `lhd synth` and `lhd pass abc|usyn`"},
+    {"fanout_trees", "fanout.trees", "use --set synth.fanout.trees: one spelling shared by `lhd synth` and `lhd pass abc|bsyn`"},
+    {"fanout_replicate", "fanout.replicate", "use --set synth.fanout.replicate", "pass.abc"},
+    {"seed", "backsynth.seed", "use --set synth.backsynth.seed", "pass.bsyn"},
+    {"prove", "backsynth.prove", "use --set synth.backsynth.prove", "pass.bsyn"},
+    {"peephole", "tmap_peephole", "use --set synth.tmap_peephole", "pass.bsyn"},
+    {"wire_cost", "tmap_wire_cost", "use --set synth.tmap_wire_cost", "pass.bsyn"},
+    {"depth_max", "depth.max", "use --set synth.depth.max", "pass.bsyn"},
+    {"depth_protect", "depth.protect", "use --set synth.depth.protect", "pass.bsyn"},
+    {"depth_adaptive", "depth.adaptive_cuts", "use --set synth.depth.adaptive_cuts", "pass.bsyn"},
 };
 // The mapper label synth.<synth_key> forwards to, or nullptr.
-inline const Synth_mapper_label* synth_mapper_label_of_label(std::string_view label) {
+inline const Synth_mapper_label* synth_mapper_label_of_label(std::string_view method, std::string_view label) {
   for (const auto& m : kSynthMapperLabels) {
-    if (m.label == label) {
+    if (m.label == label && (m.only.empty() || m.only == method)) {
       return &m;
     }
   }
@@ -414,23 +377,23 @@ inline constexpr std::string_view kRetiredPlaceTimeOptions[] = {
     "place.preroute.stage_budget_ms",
 };
 inline std::string_view retired_set_hint(std::string_view method, std::string_view flag) {
-  if ((method == "pass.abc" && flag == "threads") || (method == "synth" && flag == "place.threads")) {
-    return "use --set lhd.jobs=<N> (0 = the available CPUs): the one concurrency knob for ABC, placement, USYN, formal "
+  if (((method == "pass.abc" || method == "pass.bsyn") && flag == "threads") || (method == "synth" && flag == "place.threads")) {
+    return "use --set lhd.jobs=<N> (0 = the available CPUs): the one concurrency knob for ABC, placement, BSYN, formal "
            "and the LLVM build";
   }
-  if ((method == "pass.abc" || method == "pass.usyn" || method == "pass.opentimer") && flag == "qor") {
+  if ((method == "pass.abc" || method == "pass.bsyn" || method == "pass.opentimer") && flag == "qor") {
     return "the report path is not an option: qor.json (timing.json) is written under --workdir; use --workdir DIR "
            "or --emit-dir report:DIR to keep it";
   }
-  if ((method == "pass.abc" || method == "pass.usyn") && flag == "satopt") {
+  if ((method == "pass.abc" || method == "pass.bsyn") && flag == "satopt") {
     return "use --set pass.satopt=true|false (satopt runs in the compile step, default false; unset, lhd synth runs its memory stage ahead of the mapper)";
   }
-  if (method == "pass.abc" || method == "pass.usyn") {
-    if (const auto* m = synth_mapper_label_of_label(flag)) {
+  if (method == "pass.abc" || method == "pass.bsyn") {
+    if (const auto* m = synth_mapper_label_of_label(method, flag)) {
       return m->hint;
     }
     if (flag == "delay") {
-      return "use --set synth.delay (ps) or synth.delay_frac: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
+      return "use --set synth.delay (ps) or synth.delay_frac: one spelling shared by `lhd synth` and `lhd pass abc|bsyn`";
     }
     if (flag == "reset_fanout") {
       return "use synth.fanout.reset_max for synthesis and placement (0 inherits synth.fanout.max)";
@@ -440,7 +403,7 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
              "under the whole cap); drop the setting";
     }
     if (flag == "io_load") {
-      return "use --set synth.io_load=<fF>|auto: one primary-output load for pass.abc, pass.usyn and pass.opentimer";
+      return "use --set synth.io_load=<fF>|auto: one primary-output load for pass.abc, pass.bsyn and pass.opentimer";
     }
     if (flag == "memory_budget_mb") {
       return "the per-color/per-invocation memory-growth gate was removed: use --set lhd.ram_max_gb=<GiB> (the measured "
@@ -453,26 +416,20 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
       return "the wall-clock tuning cap was retired (load-dependent results): tuning is bounded by synth.tune.attempts "
              "and synth.tune.patience (counts); drop the setting";
     }
-    if (method == "pass.usyn" && flag.starts_with("backsynth_")) {
-      return "direct seed settings have their own namespace: use --set pass.backsynth.<name> (seed, topology, area, prefix, prove)";
-    }
-    if (method == "pass.usyn" && flag == "adder_block") {
-      return "use --set synth.block_size: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
-    }
   }
   if (method == "pass.partition" && flag == "flatten") {
-    return "use --set synth.flatten_debug_only=true|false: one whole-design flatten switch for pass.partition, pass.abc and pass.usyn";
+    return "use --set synth.flatten_debug_only=true|false: one whole-design flatten switch for pass.partition, pass.abc and pass.bsyn";
   }
   if (method == "pass.opentimer" && flag == "io_load") {
-    return "use --set synth.io_load=<fF>|auto: one primary-output load for pass.abc, pass.usyn and pass.opentimer";
+    return "use --set synth.io_load=<fF>|auto: one primary-output load for pass.abc, pass.bsyn and pass.opentimer";
   }
-  if ((method == "pass.abc" || method == "pass.usyn") && flag == "memory") {
-    return "use --set synth.memory=auto|flops|macro|sram: one storage knob shared by `lhd synth` and `lhd pass abc|usyn` "
+  if ((method == "pass.abc" || method == "pass.bsyn") && flag == "memory") {
+    return "use --set synth.memory=auto|flops|macro|sram: one storage knob shared by `lhd synth` and `lhd pass abc|bsyn` "
            "(flops = the old memory=true, macro = memory=false)";
   }
-  if ((method == "pass.abc" || method == "pass.usyn") && flag == "memory_max_bits") {
+  if ((method == "pass.abc" || method == "pass.bsyn") && flag == "memory_max_bits") {
     return "use --set synth.memory.max_bits=<bits>|auto: one memory size threshold for synth.memory=auto and sram, "
-           "shared by `lhd synth` and `lhd pass abc|usyn`";
+           "shared by `lhd synth` and `lhd pass abc|bsyn`";
   }
   if (method == "synth" && flag == "memory.min_bits") {
     return "use --set synth.memory.max_bits=<bits>|auto: one memory size threshold (auto = 2048 under synth.memory=sram)";
@@ -599,7 +556,7 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
         return option.hint;
       }
     }
-    if (method != "pass.usyn") {
+    if (method != "pass.bsyn") {
       break;
     }
     method = "pass.abc";  // shared mapping labels have the same kernel-owned slots
@@ -627,8 +584,7 @@ inline constexpr Set_pass kSetPasses[] = {
     {  "pass.single_edge",     "pass.single_edge",      Set_pass::List::all},
     {          "pass.abc",             "pass.abc",      Set_pass::List::all},
     {       "pass.satopt",          "pass.satopt",      Set_pass::List::all},
-    {         "pass.usyn",            "pass.usyn",      Set_pass::List::all},
-    {    "pass.backsynth",            "pass.usyn",      Set_pass::List::all},
+    {         "pass.bsyn",            "pass.bsyn",      Set_pass::List::all},
     {      "pass.liberty",         "pass.liberty",      Set_pass::List::all},
     {    "pass.opentimer",       "pass.opentimer",      Set_pass::List::all},
     {            "formal",             "pass.lec",   Set_pass::List::common},
@@ -800,23 +756,20 @@ void              expand_fflop_cells(Eprp_var& var);
 // options, the workdir proof cache and the report harvest (res.satopt_json).
 // `forced` labels are applied after the user's pass.satopt.* sets (a step that must run one stage).
 void              run_satopt_step(Eprp_var& var, Eprp_var::Eprp_dict labels, Options& opts, Result& res, const Eprp_var::Eprp_dict& forced = {});
-std::string       synth_invocation_context(const Options& opts, const Result& res, const Eprp_var::Eprp_dict& labels);
 // Park "which step, which log" where the SIGSEGV handler can read it without
 // allocating (see install_crash_reporter). Empty strings clear the slot.
 void              set_crash_context(std::string_view step, std::string_view log);
 std::string_view  set_pass_method(std::string_view set_name);
 bool              is_kernel_label(std::string_view flag);
 void              merge_sets(const Options& opts, std::string_view pass_name, Eprp_var::Eprp_dict& labels);
-// Merge mapper options using kMappers. Native USYN has its own vocabulary and
-// does not inherit ABC synthesis recipes. Both CLI entry points use this seam.
+// The labels of one mapper: its own pass.* options plus the synth.* ones it reads. Both CLI entry points use this seam.
 void              merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::Eprp_dict& labels);
-// synth.io_load as the io_load label every reader shares (pass.abc, pass.usyn, pass.opentimer): an explicit fF value,
+// synth.io_load as the io_load label every reader shares (pass.abc, pass.opentimer): an explicit fF value,
 // else auto = 16 input capacitances of `liberty`'s smallest NOT (a 4xFO4 load), else "-1" (each pass's fallback).
 std::string       resolve_io_load(const Options& opts, const std::string& liberty);
-// synth.flatten_debug_only as the flatten label of pass.partition/abc/usyn: "true" (one region for the whole design) or "auto"
+// synth.flatten_debug_only as the flatten label of pass.partition/abc/bsyn: "true" (one region for the whole design) or "auto"
 // (a color graph is always flat: re-inline exactly where the coloring spans modules or is one color).
 std::string       flatten_label(const Options& opts);
-bool mapper_maps_cells(const Options& opts, std::string_view method);
 void              check_known_set_passes(const Options& opts);
 // The `synth.*` command namespace, readable from any command: `synth.liberty`
 // is THE one Liberty spelling (`lhd synth`, `lhd pass abc`, `lhd pass
@@ -860,15 +813,6 @@ struct Sdc_clock {
   std::optional<std::array<double, 2>> waveform;  // rise, fall
 };
 std::vector<Sdc_clock>   sdc_clocks(const std::string& sdc_path);
-// The SDC's one clock: exactly one clock, on one resolved port; nullopt
-// otherwise.
-std::optional<Sdc_clock> sdc_single_clock(const std::string& sdc_path);
-// The provisional domino profile (pass.usyn.physical=domino_provisional, see
-// pass/domplace): whether the merged pass.usyn labels request it, and its
-// INTERNAL labels -- the comma-joined LEFs, positional row-access metadata, and, when
-// pass.usyn.domino_clock is unset, the port of the SDC's one clock.
-bool                     domino_profile(const Eprp_var::Eprp_dict& usyn_labels);
-void                     domino_profile_labels(const Options& opts, const std::string& lefs, Eprp_var::Eprp_dict& labels);
 bool                     lnastfmt_enabled(const Options& opts);
 // `compile.verify_frozen`: freeze every legalized def and re-check it after the
 // emits (pass/legalize). A full structural digest per graph twice, so on by

@@ -110,7 +110,6 @@
 #include "planning_selection.hpp"
 #include "power_grid.hpp"
 #include "power_grid_rules.hpp"
-#include "provisional_cell.hpp"
 #include "quadratic_seed.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"

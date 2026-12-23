@@ -225,14 +225,6 @@ TEST(Lnet, WideTablesAndSops) {
   EXPECT_EQ(net.table(h).size(), 2u);
   EXPECT_FALSE(net.eval(h, 0));
   EXPECT_TRUE(net.eval(h, 127));
-  EXPECT_EQ(net.sop(h), nullptr);
-  net.set_sop(h, {
-                     {{1, 1}, {2, 2}},
-                     false
-  });
-  ASSERT_NE(net.sop(h), nullptr);
-  EXPECT_EQ(net.sop(h)->cubes.size(), 2u);
-  EXPECT_EQ(net.sop(g), nullptr);
   // A narrow table is replicated from its low bits.
   const auto n = net.add_lut({in[0]}, 0x1);  // NOT
   EXPECT_EQ(net.fn(n), Lnet::kNot);

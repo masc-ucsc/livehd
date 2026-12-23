@@ -32,19 +32,7 @@
 # (derived-clock-native); the default maps them to DFFs on the inverted derived
 # clock. Both forms must prove.
 #
-# MAPPER=usyn (native USYN, default tmap=native): a recognized clock gate is a
-# native ICG barrier (clock-control state, never a USYN endpoint), so no ICG
-# cell appears; with these ICG-cell libraries (no data-latch cell) its latch
-# stays an always_latch and the `clk & latch` gating is ordinary mapped logic.
-# (A Liberty with data-latch cells lets tmap map that latch onto one; see
-# lhd_abc_latch_test.sh's gated fixture.) Every other claim holds:
-# the same proofs, broken twins and reset-cell picks, all 12 source register
-# bits kept by name as mapped DFF cells (none native), exactly the 4 gate
-# latches native, and the schema-5 report's 12 register bits / 10 endpoints
-# (the negedge `f` bits are not endpoints) for every library. The ABC-only
-# claims (ICG cell picks and pins, pass.abc icg-native / derived-clock-native
-# reason text) run only for MAPPER=abc; abc_icg_n checks both mapped registers
-# and the explicit native fallback beside the native latch.
+# Both mappers (MAPPER=abc|bsyn) make the same claims.
 set -u
 
 MAPPER="${MAPPER:-abc}"
@@ -54,9 +42,9 @@ case "$ICG_CHECK" in
   *) echo "FAIL: invalid ICG_CHECK=$ICG_CHECK" >&2; exit 1 ;;
 esac
 case "$MAPPER" in
-  abc | usyn) ;;
+  abc | bsyn) ;;
   *)
-    echo "FAIL: bad MAPPER=$MAPPER (expected abc|usyn)" >&2
+    echo "FAIL: bad MAPPER=$MAPPER (expected abc|bsyn)" >&2
     exit 1
     ;;
 esac
@@ -78,53 +66,12 @@ fail() {
 
 count() { grep -h "$2" "$1" | wc -l | tr -d ' '; }
 
-# usyn_field <synth dir> <python-expr over d>: one field of the schema-5 native
-# decision report (`<qor>.usyn.json`, written for any tmap).
-usyn_field() {
-  local rep="$1/W/synth/qor.json.usyn.json"
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$rep" "$2" \
-    || fail "unreadable USYN report $rep"
-}
-
-# usyn_state <synth dir> <tag> <register bits> <endpoints> <endpoint names>:
-# the report's register/endpoint totals and endpoint names (the ICG latches are
-# never endpoints), independent of the Liberty.
-usyn_state() {
-  local d="$1" tag="$2" v
-  v="$(usyn_field "$d" 'd["schema_version"],d["kind"],d["output"],d["totals"]["register_bits"],d["totals"]["eligible_endpoints"]')"
-  [ "$v" = "(5, 'usyn', 'mapped-cmos', $3, $4)" ] || fail "$tag: USYN report (schema,kind,output,register_bits,endpoints) = $v"
-  v="$(usyn_field "$d" '" ".join(sorted(e["name"] for r in d["regions"] for e in r["endpoints"]))')"
-  [ "$v" = "$5" ] || fail "$tag: USYN endpoints '$v', expected '$5'"
-}
-
-# The fixture's 12 register bits and the 4 gate latches (hierarchical names).
-REG_BITS=('a[0]' 'a[1]' 'b[0]' 'b[1]' 'c[0]' 'c[1]' 'e[0]' 'e[1]' 'f[0]' 'f[1]' 'h[0]' 'h[1]')
-GATE_LATCHES=(u0.en_latch u1.en_l u2.en_l u3.q)
-
 # re <text>: <text> as a literal basic regular expression.
 re() { printf '%s' "$1" | sed 's/[][\.*^$]/\\&/g'; }
 
 # latch_enable <net.v> <latch>: the enable net of a native `always_latch`.
 latch_enable() {
   grep -A1 '^always_latch' "$1" | sed -n "s/^ *if (\([^)]*\)) \\\\\{0,1\}$(re "$2")  *<=.*/\1/p"
-}
-
-# usyn_native_gates <tag> <synth dir>: the MAPPER=usyn form of "no native state
-# survives": each gate latch is a native ICG barrier (always_latch, no ICG
-# cell), and every source register bit is a mapped cell under its source name.
-usyn_native_gates() {
-  local tag="$1" d="$2" N="$2/net.v" l r
-  ! grep -q "always @" "$N" || fail "$tag: a register stayed a native flop: $(grep 'always @' "$N" | head -3)"
-  [ "$(count "$N" '^always_latch')" = 4 ] || fail "$tag: expected exactly the 4 gate latches native, got $(count "$N" '^always_latch')"
-  for l in "${GATE_LATCHES[@]}"; do
-    [ -n "$(latch_enable "$N" "$l")" ] || fail "$tag: gate latch $l is not a native always_latch"
-  done
-  ! grep -q "^S*DLCLK[A-Za-z0-9]* \|^ICG[A-Za-z0-9]* " "$N" || fail "$tag: an ICG cell replaced a native ICG barrier"
-  for r in "${REG_BITS[@]}"; do
-    [ "$(grep -c "^DFF[A-Za-z0-9]* \\\\$(re "$r") (" "$N")" = 1 ] || fail "$tag: register bit $r is not one mapped DFF cell"
-  done
-  grep -q '"native_state_nodes":4' "$d/r.json" || fail "$tag: the STA must see exactly the 4 native gate latches"
-  usyn_state "$d" "$tag" 12 10 "a[0] a[1] b[0] b[1] c[0] c[1] e[0] e[1] h[0] h[1]"
 }
 
 # lgcheck <impl.v> <ref.v> <top> <dir>: the lhdtrack lec_netlist_verilog oracle;
@@ -141,7 +88,7 @@ lgcheck() {
   esac
 }
 
-# Preserve the gate modules: USYN's native-barrier assertions inspect that hierarchy.
+# Preserve the gate modules: the assertions inspect that hierarchy.
 # Each negative-control case needs the mapped netlist/models, but the positive
 # case owns the original-vs-mapped proof and independent Verilog check.
 prepare() {
@@ -185,12 +132,8 @@ run_lib() {
   synth "$d" "$PWD/lhd/tests/abc_icg_$tag.lib" "$TOP"
   ! grep -q '"derived-clock-native"' "$d/synth.log" \
     || fail "$tag: a gated register stayed native: $(grep -o '"derived-clock-native[^}]*' "$d/synth.log" | head -1)"
-  if [ "$MAPPER" = abc ]; then
-    ! grep -q "always @\|always_latch" "$d/net.v" || fail "$tag: native state survived: $(grep 'always @\|always_latch' "$d/net.v")"
-    grep -q '"native_state_nodes":0' "$d/r.json" || fail "$tag: the STA still sees native state"
-  else
-    usyn_native_gates "$tag" "$d"
-  fi
+  ! grep -q "always @\|always_latch" "$d/net.v" || fail "$tag: native state survived: $(grep 'always @\|always_latch' "$d/net.v")"
+  grep -q '"native_state_nodes":0' "$d/r.json" || fail "$tag: the STA still sees native state"
 }
 
 # neg <tag> <name> <sed> <cvc5|lgcheck>: the source with one clock gate broken
@@ -220,63 +163,33 @@ neg() {
 case_q() {
   run_lib q || exit 1
   N="$W/q/net.v"
-  if [ "$MAPPER" = abc ]; then
-    [ "$(count "$N" '^DLCLKPx1 ')" = 4 ] || fail "q: expected 4 DLCLKPx1 (one per gate), got $(grep -h '^[A-Z]*CLK' "$N")"
-  fi
+  [ "$(count "$N" '^DLCLKPx1 ')" = 4 ] || fail "q: expected 4 DLCLKPx1 (one per gate), got $(grep -h '^[A-Z]*CLK' "$N")"
   ! grep -q "^DLCLKPx0 \|^DLCLKNx1 \|^DLCLKOx1 \|^SDLCLKPx1 " "$N" || fail "q: a dont_use / negedge / OR / dearer ICG was used"
   [ "$(count "$N" '^DFFRx1 ')" = 1 ] || fail "q: the reset-zero bit must map to a clear cell"
   [ "$(count "$N" '^DFFSx1 ')" = 1 ] || fail "q: the reset-one bit must map to a preset cell"
   # The chained gate's clock is the first gate's output, not the region clock.
-  if [ "$MAPPER" = abc ]; then
-    # u0's gate is a region of its own (two registers' clocks read it), so its clock reaches u2's region through a port:
-    # u2 reads no region's `clk`, the other three do. The equivalence proof says which clock that port carries.
-    ! grep -A3 "^DLCLKPx1 .u2.en_l__icg" "$N" | grep -q "\.CLK(clk)" || fail "q: u2's cell must be clocked by u0's cell"
-    for g in u0.en_latch u1.en_l u3.q; do
-      grep -A3 "^DLCLKPx1 .$(re "$g")__icg" "$N" | grep -q "\.CLK(clk)" || fail "q: $g's cell must be clocked by the root clock"
-    done
-    echo "PASS: sky130-shaped ICG cells, chained gate, $ICG_CHECK checks"
-  else
-    # Native barriers. Each is a region of its own, so the enables are region ports with unrelated names: that u2 is
-    # really clocked by u0's gated clock is established by this case's equivalence proof ($ICG_CHECK: graph LEC
-    # and/or lgcheck against the source).
-    echo "PASS: usyn native ICG barriers on sky130-shaped cells, chained gate, $ICG_CHECK checks"
-  fi
+  # u0's gate is a region of its own (two registers' clocks read it), so its clock reaches u2's region through a port:
+  # u2 reads no region's `clk`, the other three do. The equivalence proof says which clock that port carries.
+  ! grep -A3 "^DLCLKPx1 .u2.en_l__icg" "$N" | grep -q "\.CLK(clk)" || fail "q: u2's cell must be clocked by u0's cell"
+  for g in u0.en_latch u1.en_l u3.q; do
+    grep -A3 "^DLCLKPx1 .$(re "$g")__icg" "$N" | grep -q "\.CLK(clk)" || fail "q: $g's cell must be clocked by the root clock"
+  done
+  echo "PASS: sky130-shaped ICG cells, chained gate, $ICG_CHECK checks"
 }
 
 case_qn() {
   run_lib qn || exit 1
   N="$W/qn/net.v"
-  if [ "$MAPPER" = abc ]; then
-    [ "$(count "$N" '^ICGx1 ')" = 4 ] || fail "qn: expected 4 ICGx1, got $(grep -h '^ICG' "$N")"
-    [ "$(grep -A4 '^ICGx1 ' "$N" | grep -c "\.SE(1'h0)")" = 4 ] || fail "qn: every ICG test pin must be tied inactive"
-  fi
+  [ "$(count "$N" '^ICGx1 ')" = 4 ] || fail "qn: expected 4 ICGx1, got $(grep -h '^ICG' "$N")"
+  [ "$(grep -A4 '^ICGx1 ' "$N" | grep -c "\.SE(1'h0)")" = 4 ] || fail "qn: every ICG test pin must be tied inactive"
   [ "$(count "$N" '^DFFASRNx1 ')" = 2 ] || fail "qn: both async-reset bits on a gated clock must map to DFFASRNx1"
-  if [ "$MAPPER" = abc ]; then
-    echo "PASS: ASAP7-shaped ICG cells (SE tied 0), $ICG_CHECK checks"
-  else
-    echo "PASS: usyn native ICG barriers on ASAP7-shaped cells, $ICG_CHECK checks"
-  fi
+  echo "PASS: ASAP7-shaped ICG cells (SE tied 0), $ICG_CHECK checks"
 }
 
 case_n() {
   synth "$W/n" "$PWD/lhd/tests/abc_icg_q.lib" abc_icg_n --set synth.clock.derived=false
-  if [ "$MAPPER" = abc ]; then
-    grep -q 'derived-clock-native.*an OR (`clk | ~latch`' "$W/n/synth.log" \
-      || fail "n: the OR-flavour gate must stay native with its reason: $(grep -o '"derived-clock-native[^}]*' "$W/n/synth.log")"
-  else
-    # Not an ICG: the register keeps its 4 source bits as native negedge flops
-    # on the derived clock (no negedge endpoint), beside the native latch.
-    local N="$W/n/net.v" r
-    [ "$(count "$N" '^always @(negedge ')" = 4 ] || fail "n: expected 4 native negedge flops: $(grep 'always @' "$N")"
-    for r in 'r[0]' 'r[1]' 'r[2]' 'r[3]'; do
-      grep -A1 '^always @(negedge ' "$N" | grep -q "^\\\\$(re "$r")  *<=" || fail "n: register bit $r is not a native flop"
-    done
-    [ "$(count "$N" '^always_latch')" = 1 ] && [ -n "$(latch_enable "$N" en_latch)" ] \
-      || fail "n: the gate latch en_latch must stay native"
-    ! grep -q "^S*DLCLK[A-Za-z0-9]* \|^ICG[A-Za-z0-9]* \|^DFF[A-Za-z0-9]* " "$N" || fail "n: the OR-flavour gate or its register was mapped to a cell"
-    grep -q '"native_state_nodes":5' "$W/n/r.json" || fail "n: the STA must see the 4 native flop bits and the latch"
-    usyn_state "$W/n" n 4 0 ""
-  fi
+  grep -q 'derived-clock-native.*an OR (`clk | ~latch`' "$W/n/synth.log" \
+    || fail "n: the OR-flavour gate must stay native with its reason: $(grep -o '"derived-clock-native[^}]*' "$W/n/synth.log")"
 
   echo "PASS: OR-flavour clock gate stays native"
 }
@@ -293,27 +206,16 @@ case_n_mapped() {
     || fail "n_mapped: the gate latch en_latch must stay native"
   ! grep -q "^S*DLCLK[A-Za-z0-9]* \|^ICG[A-Za-z0-9]* " "$N" || fail "n_mapped: an ICG cell replaced the OR-flavour gate"
   grep -q '"native_state_nodes":1' "$W/n_mapped/r.json" || fail "n_mapped: the STA must see only the native gate latch"
-  if [ "$MAPPER" = usyn ]; then
-    # Technology mapping supports the derived falling edge, but it is still
-    # not an eligible endpoint for USYN's register-rooted optimization.
-    usyn_state "$W/n_mapped" n_mapped 4 0 ""
-  fi
   echo "PASS: OR-flavour clock gate clocks mapped falling-edge registers"
 }
 
 case_none() {
   synth "$W/none" "$PWD/lhd/tests/abc_arst_q.lib" "$TOP"
-  if [ "$MAPPER" = abc ]; then
-    # One message per region that holds gates.
-    local kept
-    kept="$(grep '"icg-native".*no usable integrated clock-gate cell' "$W/none/synth.log" \
-      | sed -n "s/.*: \([0-9]*\) latch-based clock gate(s) kept as a native latch.*/\1/p" | awk '{ n += $1 } END { print n + 0 }')"
-    [ "$kept" = 4 ] || fail "none: the gates must stay native, naming the missing ICG cell ($kept of 4)"
-  else
-    # A missing ICG cell cannot change the classification: the same native
-    # barriers, registers and endpoints as with an ICG library.
-    usyn_native_gates none "$W/none"
-  fi
+  # One message per region that holds gates.
+  local kept
+  kept="$(grep '"icg-native".*no usable integrated clock-gate cell' "$W/none/synth.log" \
+    | sed -n "s/.*: \([0-9]*\) latch-based clock gate(s) kept as a native latch.*/\1/p" | awk '{ n += $1 } END { print n + 0 }')"
+  [ "$kept" = 4 ] || fail "none: the gates must stay native, naming the missing ICG cell ($kept of 4)"
   grep -q "always_latch" "$W/none/net.v" || fail "none: the gate latches must stay native"
   ! grep -q "DLCLK\|ICGx" "$W/none/net.v" || fail "none: an ICG cell appeared without one in the library"
 

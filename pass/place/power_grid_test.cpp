@@ -54,7 +54,7 @@ TEST(PowerGrid, StaggeredRailAndStripePlanningBeforeVias) {
   EXPECT_TRUE(contains("VDD", "M6", {2700, 3453, 15552, 3741}));
 }
 TEST(PowerGrid, TwoRowMastersDoNotDefineTheRowRails) {
-  // Two-row domino abstracts on the core site repeat one polarity on their
+  // Two-row masters on the core site repeat one polarity on their
   // outer edges (t0 VSS-VDD-VSS, t1 VDD-VSS-VDD). Only one-row cells define
   // a row's rails, so the plan is that of the one-row library alone.
   const auto reference = technology();

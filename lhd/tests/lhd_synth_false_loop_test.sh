@@ -30,17 +30,17 @@ if grep -q 'bitwidth-unbounded' "$W/latest.log"; then
   fail "bitwidth left the per-element can_grant reassembly unbounded: $(grep bitwidth-unbounded "$W/latest.log")"
 fi
 
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   run synth "$FIX" --reader slang --top "$TOP" --workdir "$W/w_$mapper" --emit-dir lg:"$W/net_$mapper" \
     --set synth.liberty="$LIB" --set synth.mapper="$mapper" --set synth.timing=false
 done
 
 run pass liberty gensim "$LIB" --emit-dir lg:"$W/models" --workdir "$W/w_models"
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   run lec --set formal.effort=proof --impl lg:"$W/net_$mapper" --ref lg:"$W/w_$mapper/synth/lg" --lib lg:"$W/models" --top "$TOP" \
     --workdir "$W/w_lec_$mapper"
   run lec --set formal.effort=proof --impl lg:"$W/net_$mapper" --ref verilog:"$FIX" --lib lg:"$W/models" --top "$TOP" \
     --workdir "$W/w_lec_src_$mapper"
 done
 
-echo "PASS: false word-level instance loop is width-bounded, mapped (abc+usyn) and LEC-proven"
+echo "PASS: false word-level instance loop is width-bounded, mapped (abc+bsyn) and LEC-proven"

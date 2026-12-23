@@ -117,10 +117,10 @@ std::string canonical_set_key(std::string_view key, std::string_view ctx) {
       const auto dot = candidate.rfind('.');
       const auto pass = std::string_view{candidate}.substr(0, dot);
       const auto flag = std::string_view{candidate}.substr(dot + 1);
-      if ((pass == "pass.abc" || pass == "pass.usyn") && flag == "delay") {
+      if (mapper_of_method(pass) != nullptr && flag == "delay") {
         return "synth.delay";
       }
-      if (const auto* m = (pass == "pass.abc" || pass == "pass.usyn") ? synth_mapper_label_of_label(flag) : nullptr) {
+      if (const auto* m = mapper_of_method(pass) != nullptr ? synth_mapper_label_of_label(pass, flag) : nullptr) {
         return "synth." + std::string{m->synth_key};
       }
       return candidate;
@@ -140,8 +140,8 @@ Lhd_error classify_engine_failure(std::string_view fallback_msg) {
     if (it->severity == livehd::diag::Severity::error) {
       // A REFUTED-cex (a real design counterexample) exits 10 from every
       // command (owner ruling 2026-10-14), including a pass that reports it
-      // through a diag: `pass.lec` (lec-refuted-cex) and the pass.abc /
-      // pass.usyn tuning validation (synth-tune-refuted-cex). The code, not the
+      // through a diag: `pass.lec` (lec-refuted-cex) and the pass.abc
+      // tuning validation (synth-tune-refuted-cex). The code, not the
       // category, names it, so every other diag keeps its category mapping.
       if (std::string_view{it->code}.ends_with("-refuted-cex")) {
         return Lhd_error{"equiv_fail", it->message, it->hint};
@@ -209,25 +209,14 @@ std::vector<Set_option> list_set_options() {
       if (sp.list == Set_pass::List::specific && is_common) {
         continue;
       }
-      // The native mapping method owns both namespaces. Only direct seed labels carry the backsynth prefix.
-      std::string_view name = flag;
-      if (sp.method == "pass.usyn") {
-        constexpr std::string_view prefix = "backsynth.";
-        if (name.starts_with(prefix) != (sp.set_name == "pass.backsynth")) {
-          continue;
-        }
-        if (name.starts_with(prefix)) {
-          name.remove_prefix(prefix.size());
-        }
-      }
-      out.push_back(Set_option{std::format("{}.{}", sp.set_name, name), std::string{sp.method}, attr.default_value, attr.help});
+      out.push_back(Set_option{std::format("{}.{}", sp.set_name, flag), std::string{sp.method}, attr.default_value, attr.help});
     }
   }
   // The `lhd.*` kernel namespace: shared, cross-pass settings the kernel folds
   // into Options (apply_lhd_settings), not labels of any single EPRP method.
   // Keep in sync with check_known_set_passes / apply_lhd_settings.
   out.push_back(Set_option{"lhd.jobs", "lhd", "0",
-                           "maximum concurrent jobs across formal, LLVM compilation and USYN; 0 selects affinity-aware CPUs; load "
+                           "maximum concurrent jobs across formal, LLVM compilation and BSYN; 0 selects affinity-aware CPUs; load "
                            "and measured memory can lower admission"});
   out.push_back(Set_option{"lhd.ram_max_gb", "lhd", "auto",
                            "hard RAM ceiling in GiB (fractions allowed) for this lhd process and its children, FIXED for the run (owner rule "

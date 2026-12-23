@@ -2020,34 +2020,8 @@ void Generator::extract(synth::Prepared_design& design) const {
     }
     return synth::Direct_ware{recipe, std::move(instance), n.attr(attrs::synth_policy).has()};
   };
-  auto children = synth::build_ware_modules(graphs, {}, false, accept);
+  auto children = synth::build_ware_modules(graphs, {}, accept);
   design.resolve_graphs.insert(design.resolve_graphs.end(), children.begin(), children.end());
-}
-
-bool Generator::defer(const partition::Region_body& rb) const {
-  if (recipe_of(rb) == Plan::kLogic || !eligible(rb, half, full, products, *tech)) {
-    return false;
-  }
-  const auto& out = rb.outputs.front();
-  auto original = out.src_driver.get_master_node();
-  auto n = gu::create_typed_node(*rb.body, gu::type_op_of(original));
-  gu::carry_node_attrs(original, n);
-  for (auto p : original.inp_sorted_pins()) {
-    const auto d = p.get_driver_pin();
-    if (d.is_const()) {
-      auto value = gu::create_const(*rb.body, gu::const_of(d));
-      gu::carry_pin_attrs(d, value);
-      value.connect_sink(n.create_sink_pin(p.get_port_id()));
-      continue;
-    }
-    const auto& input = *std::ranges::find(rb.inputs, d, &partition::Region_body::Port::src_driver);
-    rb.body->get_input_pin(input.name).connect_sink(n.create_sink_pin(p.get_port_id()));
-  }
-  auto y = n.create_driver_pin(0);
-  gu::set_bits(y, out.bits);
-  out.sign ? gu::set_sign(y) : gu::set_unsign(y);
-  y.connect_sink(rb.body->get_output_pin(out.name));
-  return true;
 }
 
 std::string Generator::recipe_of(const partition::Region_body& rb) const {

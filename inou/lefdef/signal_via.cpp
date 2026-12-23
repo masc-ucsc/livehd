@@ -94,7 +94,8 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
     // MINIMUMCUT: a wide landing needs more cuts than a signal via has.
     const auto width_um = [&](const Shape& s) { return std::min(s.rect.xh - s.rect.xl, s.rect.yh - s.rect.yl) / double(dbu); };
     const bool swapped = b < a;
-    if (minimum_cuts(tech, *std::min(a, b), *std::max(a, b), width_um(landings[swapped]), width_um(landings[!swapped])) > equivalent_cuts) {
+    const std::string_view cls = cut_class < 0 ? std::string_view{} : cut_rules->classes[cut_class].name;
+    if (minimum_cuts(tech, *std::min(a, b), *std::max(a, b), width_um(landings[swapped]), width_um(landings[!swapped]), cls) > equivalent_cuts) {
       return fail("MINIMUMCUT needs a multi-cut via");
     }
     const auto spacing = signal_cut_spacing(rule, dbu);

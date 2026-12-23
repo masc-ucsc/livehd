@@ -25,7 +25,7 @@ synth() { # <tag> [extra --set ...]
   shift
   mkdir -p "$d"
   "$LHD" synth --result-json "$d/r.json" --reader slang --top sweep_hier_const --workdir "$d/W" --emit-dir verilog:"$d/netv" \
-    --set synth.mapper=abc --set synth.liberty="$LIB" "$@" -- "$SRC" > "$d/synth.log" 2>&1 || fail "$d: synth -> $(cat "$d/r.json" 2>/dev/null)"
+    --set synth.mapper="${MAPPER:-abc}" --set synth.liberty="$LIB" "$@" -- "$SRC" > "$d/synth.log" 2>&1 || fail "$d: synth -> $(cat "$d/r.json" 2>/dev/null)"
   cat "$d/netv/"*.v > "$d/net.v"
 }
 flops() { grep -h '^DFF' "$1" | wc -l | tr -d ' '; }
@@ -46,13 +46,10 @@ synth on --set synth.flat_sweep=false --set compile.sweep=true
 # The mapper-private flat sweep must be reachable through both mapper APIs.
 synth flat --set synth.flat_sweep=true
 [ "$(flops "$W/flat/net.v")" = 0 ] || fail "flat: expected the constant register chain to fold"
-"$LHD" synth -d pass.usyn --reader slang --top sweep_hier_const --workdir "$W/usyn" --emit verilog:"$W/usyn.v" \
-  --set synth.mapper=usyn --set pass.usyn.tmap=none --set synth.flat_sweep=true -- "$SRC" > "$W/usyn.log" 2>&1 \
-  || fail "usyn: flat_sweep failed"
-grep -q 'flat-swept' "$W/usyn.log" || fail "usyn: flat_sweep was not applied"
-grep -q '^always @' "$W/usyn.v" && fail "usyn: the constant register chain survived flat_sweep"
+MAPPER=bsyn synth bsyn --set synth.flat_sweep=true
+[ "$(flops "$W/bsyn/net.v")" = 0 ] || fail "bsyn: the constant register chain survived flat_sweep"
 if "$LHD" synth --reader slang --top sweep_hier_const --workdir "$W/bad" \
-  --set synth.mapper=usyn --set pass.usyn.tmap=none --set synth.flat_sweep=maybe -- "$SRC" > "$W/bad.log" 2>&1; then
-  fail "usyn: invalid flat_sweep value was accepted"
+  --set synth.mapper=bsyn --set synth.liberty="$LIB" --set synth.flat_sweep=maybe -- "$SRC" > "$W/bad.log" 2>&1; then
+  fail "bsyn: invalid flat_sweep value was accepted"
 fi
 echo "PASS: compile.sweep crosses registers through pass.specialize (18 flops -> 0, hierarchy kept)"

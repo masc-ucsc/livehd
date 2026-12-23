@@ -27,7 +27,7 @@ void Pass_opentimer::setup() {
   Eprp_method m1("pass.opentimer", "timing analysis on lgraph", &Pass_opentimer::time_work);
   m1.add_label_required("files", "Liberty, spef, sdc file[s] for timing");
   m1.add_label_optional("extra_libs",
-                        "Liberty file[s] with more cells for BOTH corners (e.g. the provisional domino cells), loaded after "
+                        "Liberty file[s] with more cells for BOTH corners, loaded after "
                         "`files`' own max/min library pair",
                         "");
   m1.add_label_optional("margin", "% arrival time marging (0-100)", "0");

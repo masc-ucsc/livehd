@@ -8,10 +8,10 @@
 
 namespace livehd::bsyn {
 namespace {
-using Signal = usyn::Xsignal;
-using Kind = usyn::Xag::Kind;
+using Signal = xag::Xsignal;
+using Kind = xag::Xag::Kind;
 
-std::vector<uint64_t> simulate(const usyn::Xag& graph, const std::vector<Signal>& roots) {
+std::vector<uint64_t> simulate(const xag::Xag& graph, const std::vector<Signal>& roots) {
   std::vector<uint64_t> value(graph.size());
   std::mt19937_64 random(7);
   std::vector<uint64_t> inputs(graph.input_names().size());
@@ -32,7 +32,7 @@ std::vector<uint64_t> simulate(const usyn::Xag& graph, const std::vector<Signal>
   return out;
 }
 
-size_t gates(const usyn::Xag& graph, const std::vector<Signal>& roots) {
+size_t gates(const xag::Xag& graph, const std::vector<Signal>& roots) {
   std::vector<bool> seen(graph.size());
   size_t count = 0;
   std::function<void(uint32_t)> visit = [&](uint32_t id) {
@@ -52,7 +52,7 @@ size_t gates(const usyn::Xag& graph, const std::vector<Signal>& roots) {
 }
 
 // Bit i of a round-robin arbiter: any request ahead of it, in one of two orders that a mask bit selects.
-std::vector<Signal> arbiter(usyn::Xag& graph, unsigned n, bool gated) {
+std::vector<Signal> arbiter(xag::Xag& graph, unsigned n, bool gated) {
   std::vector<Signal> request, mask, roots;
   for (unsigned i = 0; i < n; ++i) {
     request.push_back(graph.input("r" + std::to_string(i)));
@@ -76,11 +76,11 @@ std::vector<Signal> arbiter(usyn::Xag& graph, unsigned n, bool gated) {
 
 TEST(Backfactor, OverlappingSumsBehindOneSelectShareTheirLogic) {
   for (const bool gated : {false, true}) {
-    usyn::Xag graph;
+    xag::Xag graph;
     auto roots = arbiter(graph, 16, gated);
     const auto before = simulate(graph, roots);
     const auto written = gates(graph, roots);
-    usyn::Budget work{10000000};
+    xag::Budget work{10000000};
     EXPECT_GT(split_repeated(graph, roots, work), 8U);
     EXPECT_EQ(simulate(graph, roots), before);
     const auto split = gates(graph, roots);
@@ -95,7 +95,7 @@ TEST(Backfactor, OverlappingSumsBehindOneSelectShareTheirLogic) {
 TEST(Backfactor, RandomLogicKeepsItsFunctions) {
   std::mt19937 random(3);
   for (unsigned round = 0; round < 200; ++round) {
-    usyn::Xag graph;
+    xag::Xag graph;
     std::vector<Signal> pool{graph.constant(false)};
     for (unsigned i = 0; i < 6; ++i) {
       pool.push_back(graph.input("i" + std::to_string(i)));
@@ -113,7 +113,7 @@ TEST(Backfactor, RandomLogicKeepsItsFunctions) {
       roots.push_back(pick());
     }
     const auto before = simulate(graph, roots);
-    usyn::Budget work{10000000};
+    xag::Budget work{10000000};
     split_repeated(graph, roots, work);
     ASSERT_EQ(simulate(graph, roots), before) << round;
     share_operands(graph, roots, work);
@@ -126,7 +126,7 @@ TEST(Backfactor, RandomLogicKeepsItsFunctions) {
 }
 
 TEST(Backfactor, ParityTreesShareOperandsWithTheirInversions) {
-  usyn::Xag graph;
+  xag::Xag graph;
   std::vector<Signal> in;
   for (unsigned i = 0; i < 8; ++i) {
     in.push_back(graph.input("i" + std::to_string(i)));
@@ -143,7 +143,7 @@ TEST(Backfactor, ParityTreesShareOperandsWithTheirInversions) {
   }
   const auto before = simulate(graph, roots);
   const auto written = gates(graph, roots);
-  usyn::Budget work{10000000};
+  xag::Budget work{10000000};
   EXPECT_GT(share_operands(graph, roots, work), 0U);
   EXPECT_EQ(simulate(graph, roots), before);
   EXPECT_LE(gates(graph, roots), written);

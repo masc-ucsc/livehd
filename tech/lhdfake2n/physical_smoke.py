@@ -322,7 +322,7 @@ def startup():
         assert len(re.findall(r"^- q\[\d\] POR[01] ", layout, re.MULTILINE)) == 4, (
             layout
         )
-        if mapper == "usyn":
+        if mapper == "bsyn":
             for i in range(4):
                 assert f"- q[{i}] POR{i % 2} " in layout
         err = run(

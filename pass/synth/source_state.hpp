@@ -18,7 +18,6 @@ struct Region_blast;
 
 enum class State_scope { logic, memory, opaque };
 enum class State_role { register_candidate, transparent_latch, icg, memory, opaque, hierarchy };
-enum class State_target { cmos, domino };
 
 // Owned snapshot: hooks may read this while the graph lock is released.
 // Local node/port numbers identify controls within source_graph; they are not
@@ -71,16 +70,6 @@ struct Source_clock_gate {
   diag::Span span;
 };
 
-enum class State_control_kind { clock, async_reset, initial_value };
-struct State_control {
-  uint32_t source = 0;
-  State_control_kind kind = State_control_kind::clock;
-  // Raw control bits, low bit first, as Lnet OUTPUT indices. Shared controls
-  // may reference the same outputs. Unlike Semantic_lid these indices survive
-  // boundary-preserving logic rewrites/export. Reset polarity stays in source.
-  std::vector<uint32_t> outputs;
-};
-
 // Signal roles and routing exclusions refer to preserved output positions,
 // never unstable Lnet IDs. Routing-only entries have roles == 0.
 struct Control_signal {
@@ -100,16 +89,8 @@ struct Source_state_table {
   State_scope scope = State_scope::logic;
   std::vector<Source_state> sources;
   std::vector<Source_clock_gate> clocks;
-  // Crossed bits only. Uncrossed native state is still in sources, so mapping
-  // choices cannot hide it or change eligibility. Logical translation includes
-  // every register_candidate, even when no Liberty cell exists.
+  // Crossed bits only. Uncrossed native state is still in sources, so mapping choices cannot hide it.
   std::vector<State_bit> bits;
-  // Logical translation keeps clocks and asynchronous events outside D and
-  // exposes their nonconstant functions (and dynamic initialization values)
-  // as protected combinational outputs.
-  // Constants (including unknown reset bits) remain in the owned source row.
-  bool logical_boundary = false;
-  std::vector<State_control> controls;
   std::vector<Control_signal> control_signals;
 };
 
@@ -118,19 +99,11 @@ struct Source_state_table {
 Source_signal source_signal(hhds::Pin_class pin);
 Source_state_table inspect_source_state(hhds::Graph& graph);
 Source_state_table inspect_source_state(const partition::Region_body& region, const Clock_gates& clocks, State_scope scope = State_scope::logic);
-// All diagnostics use the snapshotted span, including locationless input.
-// CMOS has no DOMINO-only clock/storage restriction.
-bool validate_state_target(const Source_state_table& table, State_target target, std::string_view pass = "pass.usyn");
-// Validate reachable source definitions before partitioning/lowering can hide
-// a latch or clock polarity behind a native boundary or cached mapped body.
-// Opaque definitions remain barriers; shared definitions are visited once.
-bool validate_source_design(std::span<const std::shared_ptr<hhds::Graph>> roots, State_target target, std::string_view pass = "pass.usyn");
 // Connect the RAW Lnet to source rows after blasting. d explicitly undoes the
 // backend's QN-only encoding; semantic Q and next-state D remain authoritative.
 // Refuse malformed/duplicate correspondence instead of guessing by a name.
 bool bind_source_state(Source_state_table& table, const Region_blast& blast);
-// Validate the complete control interface of a logical boundary. Legacy
-// mapped snapshots have no such interface and return true only if it is empty.
+// The routing roles name real outputs and known role bits.
 bool validate_state_controls(const Source_state_table& table, const Lnet& net);
 
 }  // namespace livehd::synth

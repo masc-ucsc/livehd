@@ -2,19 +2,15 @@
 
 `pass/tmap` covers a logic network with the combinational cells of a Liberty
 library. It is LiveHD code and links no ABC. It also holds the
-gate sizing that follows the cover and accepts structural choices from USYN.
+gate sizing that follows the cover and accepts structural choices from its caller.
 
-BSYN is the default synthesis flow. Both BSYN and USYN use native technology mapping by default.
-Explicit ABC synthesis still defaults to ABC mapping.
-[Backward synthesis](../../synth/bsyn/README.md) reuses the native cover and
-match library in the fused flow. Use `synth.mapper=usyn` for register-rooted synthesis.
+[BSYN](../../synth/bsyn/README.md), the default synthesis flow, maps with it and
+reuses its match library in the backward search. `synth.mapper=abc` maps with ABC.
 The [physical ware generators](../../synth/ware/README.md) share the same
 technology catalog and can bind arithmetic and register files before bit blasting.
 
 ```
 lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W
-lhd synth design.v --top top --set synth.mapper=abc --set pass.abc.tmap=native \
-    --set synth.liberty=cells.lib --workdir W_abc
 ```
 
 ## Opt-in depth recovery
@@ -22,11 +18,11 @@ lhd synth design.v --top top --set synth.mapper=abc --set pass.abc.tmap=native \
 ```
 lhd synth design.v --top top --workdir W --stats --result-json result.json \
     --set synth.liberty=cells.lib --set synth.sdc=top.sdc \
-    --set synth.depth.max=24 --set synth.depth.choices=64 \
+    --set synth.depth.max=24 \
     --set synth.fanout.max=12 --set synth.fanout.audit=true
 ```
 
-The native USYN flow keeps its ordinary mapping as a control. The following
+The flow keeps its ordinary mapping as a control. The following
 settings are experimental. The values in the command are examples.
 
 | Setting | Default | Effect |
@@ -34,13 +30,12 @@ settings are experimental. The values in the command are examples.
 | `synth.depth.report` | false | Report structural witnesses and setup timing without requesting a mapping change. |
 | `synth.depth.max` | 0 | Soft gate target. Count inverters. Count identity buffers only in stage depth. |
 | `synth.depth.protect` | false | Protect arrival through recovery even when no depth goal is set. |
-| `synth.depth.choices` | 0 | Upper bound on verified windows per region, up to 1024. Search credits may limit this further. |
 | `synth.depth.adaptive_cuts` | false | Widen the priority cut list at critical nodes. |
 | `synth.depth.guard_percent` | 2 | Minimum retained positive slack, capped at the original slack, in percent of setup budget. |
 | `synth.depth.area_percent` | 1 | Maximum whole-design area increase. |
 | `synth.depth.relax` | false | Allow a bounded loss on a non-worst failing endpoint only with compensating WNS, TNS and worst-ten improvements. |
 
-A depth target, protection or choice search enables reporting. Read
+A depth target or protection enables reporting. Read
 `designs[0].logic_depth` in `W/synth/timing.json` and the
 `synth.depth.accepted` or `synth.depth.rejected` entry in the result recipe.
 Each launch class is counted separately per capture. A structural witness
@@ -48,8 +43,8 @@ follows Boolean support. Its `structural_estimate` replays compatible transition
 in a single launch group at the path corner using the computed slews. The
 `setup_predecessors` witness follows the actual worst setup path. Missing arcs
 leave the structural delay unavailable. A structural path need not be sensitizable. Check `unsupported`, `timing_cells_complete` and
-`constraints_complete` before interpreting a slack. Use `-d depth-cover,depth-choices`
-on a cold run for per-output stages and choice statistics. The stage breakdown
+`constraints_complete` before interpreting a slack. Use `-d depth-cover`
+on a cold run for per-output stages. The stage breakdown
 separates launch arrival, logic, wire and buffer delay along the latest branch.
 The `hold` section includes ideal-clock checks and reports null slack when no
 endpoints are checked. Its units are ps regardless of Liberty units.
@@ -62,7 +57,6 @@ the driver checks the original and candidate designs under the same constraints
 and wire model. It keeps the original when the check fails. This additional
 mapping and timing work can be expensive. A depth target remains a goal even
 when all allowed transformations miss it. Report the remaining excess.
-See [experiments and limitations](../../todo/livehd/2f-depth.html#trials).
 
 For SRAM benchmarks use `synth.memory=sram` with
 `synth.memory.require_sram=true`. Set `synth.memory.max_bits` to the first
@@ -71,19 +65,19 @@ actual number of instances in the mapped hierarchy.
 
 ## Where it plugs in
 
-| Interface (`pass/synth`) | Name | Used by |
-|---|---|---|
-| `Tmap_provider` (`tmap.hpp`) | `native` | `pass.usyn.tmap=native` |
-| `Cone_provider` (`cone_map.hpp`) | `native`, `native.area`, `native.color`, `native.color.delay` | native placement cone and whole-color trials |
+| Entry | Used by |
+|---|---|
+| `map_design` (`pass/synth/tmap.hpp`, `tmap_provider.cpp`) | BSYN, once per seed, cover and remap round |
+| `Cone_provider` `native`, `native.area`, `native.color`, `native.color.delay` (`pass/synth/cone_map.hpp`) | native placement cone and whole-color trials |
 
 Both run the shared region pipeline (`synth::Region_driver`) over
 `Tmap_backend`, a `synth::Region_backend`. Preparation, partition, memory
-modules, registers, clock gates and read-back are the ones the ABC provider
+modules, registers, clock gates and read-back are the ones pass.abc
 uses. The backend keeps latches as they cross (`preserves_latches`).
 
-The library `//pass/tmap:pass_tmap` is `alwayslink` and registers the providers
+The library `//pass/tmap:pass_tmap` is `alwayslink` and registers the cone providers
 at load. `//lhd` links it in every build. With `--define=livehd_abc=false` the
-whole path runs with no ABC in the binary: `pass.usyn.tmap=native`,
+whole path runs with no ABC in the binary: `lhd synth`,
 `lhd pass liberty gensim` for the cell models, and `lhd lec` on the mapped
 netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 
@@ -101,7 +95,7 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |
 | `size_plan.{hpp,cpp}` | incremental BSYN sizing decisions by mapped definition, with one-edge boundary selection |
 | `tmap_backend.{hpp,cpp}` | the `Region_backend`; it reports the cover and reads the workdir physical record |
-| `tmap_provider.cpp` | the `Tmap_provider` and the cone providers |
+| `tmap_provider.cpp` | the whole-design mapping and the cone providers |
 | `test_library.hpp` | test support: small libraries and bit-parallel simulation |
 
 ## Method
@@ -165,8 +159,8 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    net drives before its readers are known. At four, cells of several stages
    look faster than the single stages they replace: a three-input XOR beats two
    two-input ones there and loses behind its real load.
-   With `synth.wire_spread=block` the net also drives wire. The region is
-   placed as one block, so the wire follows the square root of the area of
+   With `synth.wire_spread=color` the net also drives wire. The color is
+   placed as one region, so the wire follows the square root of the area of
    the current cover, and every round reprices the cells behind it.
    The rounds price a cover cell by cell at reference loads, so the cover of
    the last round is not always the smaller one once its cells are rewritten,
@@ -195,7 +189,7 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    nets outweigh the extra logic and upstream loads. This is a connectivity
    estimate. Measure the repaired, routed result separately. Automatic
    cover trials include a zero-wire-surcharge control when enabled.
-6. **Fanout.** Past `pass.usyn.max_fanout` cell readers a net is driven
+6. **Fanout.** Past `synth.fanout.max` cell readers a net is driven
    through a balanced tree of the library buffer.
 6b. **Peephole** (`synth.tmap_peephole`, on by default since 2026-12-11,
    `peephole.hpp`). After the cover, before the fanout trees and the sizing:
@@ -233,17 +227,13 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    The single-output plan remains the fallback. An overloaded root
    without a tree can spend a single remaining slot on a shared fork.
    With a cap of four, three direct loads plus the shared input fit
-   alongside two groups of four. Both [synthetic buffer
-   forks](../../todo/livehd/2f-fanmap.html#multi-output-buffers) reduced
-   routed wire. The [NAND and NOR pairs](../../todo/livehd/2f-fanmap.html#multi-output-logic)
+   alongside two groups of four. Both synthetic buffer forks reduced
+   routed wire. The NAND and NOR pairs
    saved area in both experiments, but saved wire only in the unconstrained
    runs. Check a candidate library with its actual timing constraints.
 
-   On the 500 ps ASAP7 PicoRV32 run recorded in
-   [2f-fanmap](../../todo/livehd/2f-fanmap.html#implementation), a price of 20
-   saved 50 checked signal nets at data cap 4 and reset cap 8, but reduced
-   mapped WNS by 15.95 ps. Keep the price opt-in. These are pre-placement
-   estimates.
+   The [fanout measurements](#fanout-measurements) show how a higher wire
+   price can reduce net count at the expense of mapped slack.
 7. **Sizing.** With NLDM tables and a required time, the cells of the cover
    are sized (`sizer.hpp`). A full timing of the netlist precedes every sweep.
    One sweep moves the latest input of a cell with negative slack to another
@@ -347,33 +337,31 @@ best delay and not sized. A cone provider call reads the arrival
 and slew of every input and the required time and load of every output from its
 `Cone_boundary`.
 
-The ABC provider's physical tail is not read: `tmap_pre`, `area_relax`,
-`boundary`, `boundary_drive`, `boundary_rounds` and
-`io_load` have no effect with `tmap=native`.
+The ABC-only options are not read: `area_relax`, `boundary`,
+`boundary_drive`, `boundary_rounds` and `pre`.
 
 ## Cache
 
-Regions are cached like the ABC provider's, under `usyn_cache/tmap/native`
-(beside the ABC regions, so one workdir can alternate providers and keep both
-warm). The key includes `//pass/tmap:tmap_salt`, a hash of the mapper sources
+Regions are cached under `bsyn_cache/tmap`, apart from the regions of
+`synth.mapper=abc`, so one workdir can alternate mappers and keep both warm. The key includes `//pass/tmap:tmap_salt`, a hash of the mapper sources
 over `//pass/synth:synth_salt`: the first run after a change to this directory
 is a full miss.
 
 ## Physical record
 
-Step 5 of the plan, its first part. A placed run leaves what it measured at
+A placed run leaves what it measured at
 the mapped roots of every region in
-`<workdir>/usyn_cache/physical_record.json`
+`<workdir>/bsyn_cache/physical_record.json`
 (`pass/synth/physical_record.{hpp,cpp}`). Nothing is written without a
 user workdir. No mapping reads the record by default: the one reader is
-behind the internal label `pass.usyn.record_wires` (default false), for the
+behind `pass.bsyn.record_wires` (default false), for the
 reason measured below.
 
 - **Cover.** `map` returns, per cell, the subject literal the cell realizes
   (`Map_result::roots`), and `digest(Subject)` names the logic. The backend
   puts both in the region's QoR row (`Region_qor::structure`, `cover`). The
   region cache stores them with the mapped body, so a cache hit reports the
-  cover of the body it reuses. `pass.usyn` writes the covers of the mapping
+  cover of the body it reuses. `pass.bsyn` writes the covers of the mapping
   it selected to the record.
 - **Measure.** After the final placement `lhd synth` times the placed design
   once more (phase `pass.tmap.record`, fast timing engine) and records, for
@@ -396,14 +384,14 @@ reason measured below.
   to the recorded slack at every use, so a run with another
   `synth.timing.window_percent` reads the same record. The rule is one pair
   of functions, `pass/timing/window.hpp`, that the timing engine calls too.
-  With `synth.timing.targets=true`, the cold USYN arithmetic choice uses the violating output cone and tmap protects matching subject literals during cover recovery.
-- **Recorded sizing loads** (`pass.usyn.record_wires=true`). When a region is
+  With `synth.timing.targets=true`, tmap protects matching subject literals during cover recovery.
+- **Recorded sizing loads** (`pass.bsyn.record_wires=true`). When a region is
   mapped in the structure the record measured,
   the wire capacitance of each root loads the cell that realizes that
   literal, in the region sizing and in the region timing
   (`Map_options::wire_ff`). A cell with no measured root, and every cell of
   another structure of the region, drives the mean wire of the region
-  (`wire_default_ff`). `pass.usyn` compares two mappings of a design by
+  (`wire_default_ff`). BSYN compares two mappings of a design by
   mapped cost, so both must carry wire: with wire on the measured one only,
   it lost the comparison for that reason alone. The shared-selector opt-in additionally applies measured capacitance and Elmore delay in the cover rounds. For single-period records, each output receives its measured arrival plus the recorded slack divided by the number of measured region occurrences.
 - **Join.** Placed cells are matched to region cells through the hierarchy
@@ -484,37 +472,12 @@ it.
 
 ## Measured (2026-12-05)
 
-asap7 RVT FF, `synth.mapper=usyn`, the lhdsuite SDC of each core, `tmap_trials=2`
-(the default then). Area is combinational cell area, delay the worst path of
-`lhd` STA after mapping (no placement), time the mapping of all regions.
-The timing columns are from after the two timer fixes listed under design
-sizing below.
+These numbers predate BSYN: the mapper covered the logic of an earlier
+register-rooted flow, with the lhdsuite SDC of each core. Read them for the
+effect of a step, not for the quality of the current flow.
 
-| Design | Provider | Cells | Area | Worst path (ps) | WNS (ps) | Map (ms) |
-|---|---|---|---|---|---|---|
-| picorv32 | native | 6,495 | 702.7 | 660 | +326 | 184 |
-| picorv32 | native, not sized | 6,495 | 685.9 | 738 | +250 | 143 |
-| picorv32 | abc | 4,939 | 534.8 | 801 | +190 | 1,008 |
-| picorv32 | abc, `tmap_pre=` | 6,228 | 666.4 | 638 | +347 | 510 |
-| ibex | native | 16,057 | 1,721.9 | 1,342 | −471 | 556 |
-| ibex | native, not sized | 16,057 | 1,678.8 | 1,427 | −555 | 422 |
-| ibex | abc | 12,564 | 1,290.1 | 1,508 | −692 | 3,602 |
-| ibex | abc, `tmap_pre=` | 15,632 | 1,636.2 | 1,790 | −962 | 1,221 |
-| dino | native | 17,100 | 1,711.0 | 707 | +281 | 492 |
-| dino | native, not sized | 17,100 | 1,685.2 | 789 | +197 | 392 |
-| dino | abc | 15,093 | 1,477.8 | 1,118 | −130 | 1,970 |
-| dino | abc, `tmap_pre=` | 17,315 | 1,665.2 | 893 | +93 | 1,414 |
-| minion | native | 237,490 | 24,893.1 | 1,463 | −608 | 8,565 |
-| minion | native, not sized | 237,490 | 24,226.3 | 1,556 | −728 | 6,778 |
-| minion | abc | 184,744 | 18,951.0 | 1,636 | −648 | 35,864 |
-
-- Against the ABC provider the native netlist is 11 to 37% faster and
-  16 to 34% larger, and maps 4 to 6.5 times faster.
 - Region sizing buys 6 to 11% of the worst path for 1.5 to 2.8% of the area.
-- Against ABC without its `&dch` step (`tmap_pre=`) the unsized area is
-  within 3%. Most of the area gap is therefore the structural choices the
-  native mapper does not read yet (step 4 of the plan), not the cover.
-- Design sizing (item 9), same setup with `synth.timing.targets=true`. Area
+- Design sizing (item 9) with `synth.timing.targets=true`. Area
   is all cells of the design here, registers included; time is the phase
   `pass.tmap.size`.
 
@@ -559,7 +522,7 @@ sizing below.
 - `lhd lec` proves the mapped netlists of the 8-bit ALU of the smoke test and
   of the dino ALU and control at `formal.effort=proof`, the last two also
   sized under `synth.delay=100` (a quarter of the ALU cells are then x2 or
-  larger). Whole dino ends in `timeout-budget` for both providers.
+  larger). Whole dino ends in `timeout-budget`.
 - Tried and not kept: a load term in the delay of the cover rounds, from the
   fanout of the subject graph (step 3 without calibrated weights). It made ibex
   and dino slower and 4 to 7% larger.
@@ -645,8 +608,6 @@ sizing line after sizing, area the design area after sizing.
   `lhd synth` instead, where the SDC and the wire estimate are; `refine`
   still returns 0. Registers and macros are not sized.
 - The load-slew delay model of the cover rounds (step 3).
-- Structural choices and the direct `Xag` + `Xag_choice` handoff from USYN
-  (step 4). The mapper sees the CMOS-expanded network USYN emits.
 - General multi-output cuts, including full and half adders. The paired-cell pass handles the cases listed in 6c.
 - One pin assignment per function, input order and negation in the cover
   rounds. The pin swap of the sizing moves the latest input afterwards.
@@ -666,11 +627,10 @@ sizing line after sizing, area the design area after sizing.
   step also supports native area and delay trials. `native_proof.cpp` checks
   their combinational boundaries with CaDiCaL. A mismatch or an exhausted
   SAT budget keeps the original color.
-- The mapping report still prints the ABC-only physical knobs.
 
 ## Guarded cut trials
 
-`pass.usyn.tmap_cut_limit` sets the native priority cut budget per node (1–64, default 12).
+`pass.bsyn.cut_limit` sets the native priority cut budget per node (1–64, default 12).
 The direct fanin cut, retained choices and grouped matches have separate slots. Changing the
 budget can change which phases and shared terms survive area recovery. Fewer cuts do not
 always mean fewer buffers. Compare the actual cell mix after tree realization and sizing.
@@ -683,7 +643,7 @@ python3 pass/tmap/guarded_cuts.py --workdir trials --protect 5 --cuts 12 7 10 --
   design.v --top top --set synth.liberty=cells.lib --set synth.sdc=top.sdc --set synth.fanout.max=12
 ```
 
-Each budget runs a complete USYN + native synthesis with realized buffers and a fanout audit.
+Each budget runs a complete BSYN synthesis with realized buffers and a fanout audit.
 Use `--set synth.covers=false` after `--` to hold the cover recipe fixed. The script counts
 buffer and inverter instances by library function. It selects the lowest combined count
 that improves on the baseline without increasing area or degrading setup WNS or TNS.
@@ -748,12 +708,11 @@ Each arm had two seeds with negative hold slack. Median elapsed time
 was 29.45 s at zero and 27.36 s at 20 with some concurrent build load.
 These are pre-route measurements.
 
-The [PicoRV32 sweep](../../todo/livehd/2f-fanmap.html#implementation)
+The PicoRV32 sweep
 used fresh workdirs, a 500 ps clock and a reset limit of eight on ASAP7.
-At a data cap of 12, native mapping after USYN produced 6,454 timed
-cells and −21.45 ps WNS in 11.96 s (470 MiB peak RSS). ABC synthesis
+At a data cap of 12, ABC synthesis
 and mapping produced 6,797 cells and +13.56 ps WNS in 7.28 s (468 MiB).
-All three compared flows met all six caps. The earlier cap-four wire-price
+All compared flows met all six caps. The earlier cap-four wire-price
 trial reduced net count and lost slack. Keep the price selectable until
 matched routed timing and density results are available. On the small
 Sky130 adder, all eight paired GP seeds produced identical routed DEFs

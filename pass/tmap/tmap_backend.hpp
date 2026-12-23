@@ -19,9 +19,8 @@ namespace livehd::tmap {
 
 struct Backend_options : synth::Driver_options {
   uint32_t max_fanout = 16;  // 0: no buffer trees
-  std::shared_ptr<const synth::Aig_mapper> aig_mapper;
   bool prove_seed = false;
-  std::string backsynth_seed = "off";
+  std::string backsynth_seed = "off";  // off: the ordinary cover of a placed cone
   std::string backsynth_topology{synth::kDefaultBsynTopology};
   bool backsynth_prefix = true;  // Tmap_options::seed_prefix
   std::shared_ptr<synth::Backsynth_seeds> backsynth_seeds;
@@ -30,10 +29,9 @@ struct Backend_options : synth::Driver_options {
   bool sizing = true;                          // size the gates of every region against its budget (sizer.hpp)
   uint32_t depth_max = 0;
   bool depth_protect = false;
-  synth::Cut_choices choices;
   bool adaptive_cuts = false;
   uint32_t wire_cost = 0;                      // price of a live net in percent of minimum inverter area
-  float block_wire = 0;                        // Map_options::block_wire
+  float color_wire = 0;                        // Map_options::color_wire
   bool peephole = false;                       // rewrite small cones after the cover (Map_options::peephole)
   // The workdir physical record: a region with the measured logic is timed and sized with the measured wires.
   std::shared_ptr<const synth::Depth_feedback> feedback;
@@ -51,8 +49,7 @@ public:
   [[nodiscard]] bool started() const override { return library_ != nullptr; }
   [[nodiscard]] std::shared_ptr<void> region_scope() override;
   [[nodiscard]] synth::Region_plan plan(const synth::Region_ctx& ctx) override;
-  [[nodiscard]] std::optional<synth::Cell_netlist> map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const synth::Region_rewrite& rewrite,
-                                                       synth::Region_qor& q) override;
+  [[nodiscard]] std::optional<synth::Cell_netlist> map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, synth::Region_qor& q) override;
   [[nodiscard]] const synth::Cell_library& cells() const override;
   void end_region() override {}
   [[nodiscard]] uint64_t projected_memory(uint64_t aig_nodes) const override;
@@ -69,7 +66,6 @@ private:
   // Cell_library caches graph declarations on first use. Keep those with the backend that owns the output.
   synth::Cell_library cells_;
   Backend_options base_;
-  uint64_t assigned_ = 0, region_credits_ = 0;
   uint64_t measured_occurrences_ = 0;
   std::shared_ptr<const Match_library> library_;
 };

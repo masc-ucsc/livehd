@@ -225,7 +225,6 @@ cc_library(
     hdrs = ["timing_circuit_fixture.hpp"],
     copts = COPTS,
     visibility = [
-        "//pass/domplace/timing:__pkg__",
         "//pass/place:__subpackages__",
     ],
     deps = ["//graph", "//pass/liberty:timing_model"],
@@ -452,8 +451,6 @@ filegroup(
         "custom_cells.hpp",
         "multirow.cpp",
         "multirow.hpp",
-        "multirow_eco.cpp",
-        "multirow_eco.hpp",
         "multirow_packer.hpp",
         "cell_criticality.cpp",
         "cell_criticality.hpp",
@@ -552,8 +549,6 @@ filegroup(
         "wirelength_register.hpp",
         "reset_tree.cpp",
         "reset_tree.hpp",
-        "custom_sizing.cpp",
-        "custom_sizing.hpp",
         "resize_engine.cpp",
         "resize_engine.hpp",
         "satlegalize.cpp",
@@ -764,39 +759,25 @@ cc_test(
     deps = [":row_occupancy", "@googletest//:gtest_main"],
 )
 
-# Same-interface custom cell variants: data and the swap.
+# Renames the body-less declaration of a placed cell.
 cc_library(
     name = "custom_cells",
     srcs = ["custom_cells.cpp"],
     hdrs = ["custom_cells.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = ["//core", "//pass/liberty:liberty_dff", "@hhds//hhds:core"],
-)
-cc_test(
-    name = "custom_cells_test",
-    size = "small",
-    srcs = ["custom_cells_test.cpp"],
-    copts = COPTS,
-    deps = [
-        ":custom_cells",
-        "//graph",
-        "//pass/usyn:usyn_semantic",  # the generator's declaration, for comparison only
-        "@googletest//:gtest_main",
-    ],
+    deps = ["@hhds//hhds:graph"],
 )
 
 cc_library(
     name = "multirow",
     srcs = [
         "multirow.cpp",
-        "multirow_eco.cpp",
         "multirow_packer.hpp",
         "pg_rails.cpp",
     ],
     hdrs = [
         "multirow.hpp",
-        "multirow_eco.hpp",
         "pg_rails.hpp",
     ],
     copts = COPTS,
@@ -813,17 +794,6 @@ cc_test(
     copts = COPTS,
     deps = [":multirow", ":place", ":terminal_legalize", "@googletest//:gtest_main"],
 )
-cc_test(
-    name = "multirow_eco_test",
-    size = "small",
-    srcs = [
-        "multirow_eco_test.cpp",
-        "multirow_test_frame.hpp",
-    ],
-    copts = COPTS,
-    deps = [":multirow", ":place", "@googletest//:gtest_main"],
-)
-
 cc_library(
     name = "cell_criticality",
     srcs = ["cell_criticality.cpp"],
@@ -982,7 +952,6 @@ cc_library(
         "repair.cpp",
         "growth_budget.cpp",
         "reset_tree.cpp",
-        "custom_sizing.cpp",
         "resize_engine.cpp",
         "resynthesize.cpp",
         "wirelength_resynth.cpp",
@@ -1040,7 +1009,6 @@ cc_library(
         "wirelength_factor.hpp",
         "wirelength_register.hpp",
         "reset_tree.hpp",
-        "custom_sizing.hpp",
         "resize_engine.hpp",
         "steiner_repair.hpp",
         "routing_tracks.hpp",
@@ -1052,7 +1020,7 @@ cc_library(
         "//synth/ware:layout",
         ":row_occupancy",
         ":work_budget",
-        "//pass/usyn:usyn_logic",
+        "//synth/xag:xag",
         ":centroid_record",
         ":gui",
         ":macro_dead_space",
@@ -1297,23 +1265,6 @@ cc_test(
     deps = [
         ":place",
         "@googletest//:gtest_main",
-    ],
-)
-
-cc_test(
-    name = "custom_sizing_test",
-    size = "small",
-    srcs = [
-        "custom_sizing_test.cpp",
-        "place_test_fixture.hpp",
-    ],
-    copts = COPTS,
-    data = ["//inou/lefdef:test_data"],
-    deps = [
-        ":place",
-        "//inou/lefdef:inou_lefdef",
-        "@googletest//:gtest_main",
-        "@rapidjson",
     ],
 )
 

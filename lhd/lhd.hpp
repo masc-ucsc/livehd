@@ -827,29 +827,22 @@ struct Mapper {
   std::string_view name;           // the synth.mapper value and the `lhd pass` subcommand
   std::string_view method;         // its EPRP pass
   std::string_view cache_dir;      // <workdir>/<cache_dir>: its incremental region cache
-  bool             inherits_abc;   // also reads the pass.abc.* vocabulary (its own namespace wins)
-  bool             timing_files;   // receives the synth.liberty/sdc/spef timing environment
-  // Its own report: `<qor>.<report>.json` (with a `<qor>.provenance` archive)
-  // and the fused envelope's `qor.<report>` member. Empty: none.
-  std::string_view report;
 };
 inline constexpr std::string_view kDefaultSynthMapper = "bsyn";
 inline constexpr std::string_view kDefaultFanoutMax = "32";
 inline constexpr std::string_view kDefaultFanoutResetMax = "32";
 inline constexpr std::string_view kDefaultFanoutClockMax = "24";
 inline constexpr std::string_view kDefaultClockGateMinBits = "4";
-inline constexpr std::string_view kDefaultUsynTmap = "native";
 inline constexpr std::string_view kDefaultBsynSeed = "balanced";
 inline constexpr std::string_view kDefaultWareDirect = "auto";
 inline constexpr std::string_view kDefaultTimingWindowPercent = "10";
 inline constexpr std::string_view kDefaultBsynVirtualBuffers = "auto";
 inline constexpr std::string_view kDefaultBsynConeTarget = "0.8";
-inline constexpr std::string_view kDefaultBsynGenerator = "timing";
 inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";
 inline constexpr std::string_view kDefaultBsynDelayExponent = "2";
 inline constexpr Mapper kMappers[] = {
-    { "abc",  "pass.abc",  "abc_cache", false, false,     ""},
-    {"usyn", "pass.usyn", "usyn_cache", false,  true, "usyn"},
+    { "abc",  "pass.abc",  "abc_cache"},
+    {"bsyn", "pass.bsyn", "bsyn_cache"},
 };
 [[nodiscard]] constexpr const Mapper* find_mapper(std::string_view name) {
   for (const auto& m : kMappers) {
@@ -859,9 +852,6 @@ inline constexpr Mapper kMappers[] = {
   }
   return nullptr;
 }
-// BSYN uses the USYN region reader and a design-wide timer. It only
-// exists in the fused flow, where a complete hierarchy is available.
-[[nodiscard]] constexpr const Mapper* synth_mapper(std::string_view name) { return find_mapper(name == "bsyn" || name == "ssyn" ? "usyn" : name); }
 [[nodiscard]] constexpr const Mapper* mapper_of_method(std::string_view method) {
   for (const auto& m : kMappers) {
     if (m.method == method) {
@@ -1431,27 +1421,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.refine_critical_trees", "false", Synth_set_option::Kind::boolean, "refine GP Steiner trees against critical-sink wire delay"},
     {"place.rc_pessimism", "1", Synth_set_option::Kind::file, "wire RC product multiplier >=1; scales wire R and C by its square root"},
     {"place.tracks", "", Synth_set_option::Kind::file, "routing grid file: literal make_tracks data; overrides DEF/LEF track grids"},
-    {"place.stage_timing", "false", Synth_set_option::Kind::boolean,
-     "report-only native stage timing of the final placement (place/stage_timing.json, qor.place.stage_timing): one ideal "
-     "clock, T/2 domino captures with the provisional cells of pass.usyn.physical=domino_provisional, unconstrained IO cut "
-     "with listed reasons, setup only (hold unknown)"},
-    {"place.stage_timing.require_complete", "false", Synth_set_option::Kind::boolean,
-     "fail unless stage timing coverage is complete (no excluded endpoint, no unmeasured coefficient)"},
-    {"place.stage_timing.clock_uncertainty_ps", "0", Synth_set_option::Kind::file,
-     "full-cycle clock uncertainty of stage timing in ps (labeled; domino captures use pass.usyn.domino_uncertainty_*)"},
-    {"place.stage_timing.clock_port", "", Synth_set_option::Kind::file,
-     "stage timing clock port at the SDC clock period; empty: pass.usyn.domino_clock, else the SDC's one clock port"},
-    {"place.domino_rail_fanout", "32", Synth_set_option::Kind::integer,
-     "pass.usyn.physical=domino_provisional: a net on domino data rails with more cell loads is dealt through the "
-     "pre-placement buffer tree, at most this many loads per buffer (the per-region mapping "
-     "never buffers a rail); 0 leaves rails as the mapping emitted them. No effect without domino cells"},
-    {"place.domino_sizing", "false", Synth_set_option::Kind::boolean,
-     "post-legal sizing of the provisional domino cells (pass.usyn.physical=domino_provisional, with "
-     "synth.place.stage_timing): drive-variant swaps within each master family and output buffers, each re-placed through "
-     "the two-row ECO and accepted on native stage timing (place/domino_sizing.json, qor.place.domino_sizing)"},
-    {"place.domino_sizing.buffers", "true", Synth_set_option::Kind::boolean,
-     "domino sizing may buffer an output once its top variant is in place or an up-size was rejected"},
-    {"place.domino_sizing.trials", "64", Synth_set_option::Kind::integer, "most domino sizing trials (each a full ECO re-placement and stage timing), 1..4096"},
     {"place.iterations", "1500", Synth_set_option::Kind::integer, "GP iteration budget per call (0 runs legalization only in full mode)"},
     {"place.grid.density", "64", Synth_set_option::Kind::integer, "GP density-grid bins per axis (the uniform force grid)"},
     {"place.grid.density_mode", "auto", Synth_set_option::Kind::file,
@@ -1840,11 +1809,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "synth.lef and synth.wire_rc. For synth.map.spef, ware_stretch scales local generated wire lengths by role and fanout. "
      "A fit with every per-technology input skips the derivation. Each run writes the fit it used to "
      "<workdir>/synth/wire_fit.json"},
-    {"wire_spread", "false", Synth_set_option::Kind::file,
-     "unplaced estimate of a net with several sinks: grow the region its endpoints occupy with its fanout, up to the area of all "
-     "cells. false packs the endpoints together, several times short of placement on wide nets. Applies to cell footprint lengths, not to "
-     "a Liberty fanout curve. block places each color as one square and gives every net a share of its side, so its nets stretch with "
-     "its area; it also applies to a Liberty fanout curve that is shorter"},
+    {"wire_spread", "color", Synth_set_option::Kind::file,
+     "unplaced length of a net. color gives a net a share of the side of its region, which grows with its fanout: twice the area of the "
+     "colors it connects, or the whole design when it reaches a port. It also applies to a Liberty fanout curve that is shorter. "
+     "none packs the cells of the net together, several times short of placement"},
     {"timing.work_per_pin", "auto", Synth_set_option::Kind::file,
      "incremental timing work per bound pin per whole-design sizing pass, auto for BSYN, 0 for unlimited. Final checks always run"},
     {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},
@@ -2291,12 +2259,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "instead of a native flop that physical synthesis cannot place (either mapper)"},
     {"io_load", "auto", Synth_set_option::Kind::file,
      "load in fF on every primary output of --top (and on a port whose sink cannot be resolved), the same for pass.abc, "
-     "pass.usyn and pass.opentimer: the mappers size against the load the timer measures. auto = 16 input capacitances of "
+     "pass.bsyn and pass.opentimer: the mappers size against the load the timer measures. auto = 16 input capacitances of "
      "the synth.liberty smallest NOT cell (a 4xFO4 load)"},
     {"flatten_debug_only", "false", Synth_set_option::Kind::boolean,
      "debugging and benchmarking only; optimization never selects it. Normal synthesis flattens per color: a color may "
      "span module boundaries, its hierarchy is inlined with dotted instance names, and distinct colors stay separate. "
-     "true makes `lhd synth` map the whole design as one region. The standalone `lhd pass partition|abc|usyn` "
+     "true makes `lhd synth` map the whole design as one region. The standalone `lhd pass partition|abc|bsyn` "
      "inline the whole hierarchy but keep one region per existing color (`lhd pass color flat` first for one region)."},
     {"unroll_carry", "true", Synth_set_option::Kind::boolean,
      "expand carry-dependent loops before mapping (either mapper). false maps their bodies separately and stitches the "
@@ -2336,17 +2304,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "replicas a register may get when its Q drives more than synth.fanout.max loads and the logic after Q is at least two "
      "levels deeper than the logic before D (a word-level estimate before mapping). Each replica reads the same D, clock, "
      "reset, enable and initial value; one goes into each other color that reads the register (the crossing net becomes "
-     "one per color), the rest split the register's own readers. 0 = off, at most 64"},
+     "one per color), the rest split the register's own readers. 0 = off, at most 64. Read by the abc mapper only"},
     {"tmap_pairs", "false", Synth_set_option::Kind::boolean,
      "try two-output NAND/NOR and buffer cells in native mapping when the area decreases and timing permits"},
     {"depth.guard_percent", "2", Synth_set_option::Kind::file, "minimum passing setup margin as a percentage of the applicable timing budget for depth trials"},
     {"depth.relax", "false", Synth_set_option::Kind::boolean, "allow a bounded loss on non-worst failing endpoints when WNS, TNS and worst-ten slack improve"},
     {"depth.area_percent", "1", Synth_set_option::Kind::file, "maximum whole-design area growth in percent for depth trials"},
-    {"depth.care", "false", Synth_set_option::Kind::boolean, "reserved for mapped window don't-cares (unsupported)"},
-    {"depth.divisors", "false", Synth_set_option::Kind::boolean, "reserved for mapped divisor searches (unsupported)"},
-    {"depth.blocks", "false", Synth_set_option::Kind::boolean, "preserve recognized muxes and adder slices in USYN residual searches"},
-    {"depth.pins", "false", Synth_set_option::Kind::boolean, "reserved for mapped pin rewiring (unsupported)"},
-    {"depth.choices", "0", Synth_set_option::Kind::integer, "maximum verified logic windows per native mapping region (0 off)"},
     {"depth.adaptive_cuts", "false", Synth_set_option::Kind::boolean, "keep more native cuts near or beyond time and depth limits"},
     {"depth.report", "false", Synth_set_option::Kind::boolean, "report structural gate depth, physical stages, and timing witnesses across the bound design"},
     {"depth.max", "0", Synth_set_option::Kind::integer, "native tmap logic depth goal in gates (0 off). Also protects timing during area recovery"},
@@ -2365,9 +2328,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.cone_target", kDefaultBsynConeTarget, Synth_set_option::Kind::file,
      "remap the critical regions against their measured times with this fraction of the clock period as the target, and repeat while it "
      "pays (0 = one remap against the ordinary budgets)"},
-    {"backsynth.generator", kDefaultBsynGenerator, Synth_set_option::Kind::file,
-     "off|timing selects a critical automatic multiplier before window search. Defaults to timing for every constrained BSYN seed without a DEF"},
-    {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},
+    {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|upstream"},
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
     {"backsynth.calls", "110", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},
     {"backsynth.rounds", "4", Synth_set_option::Kind::integer, "backward search rounds, each installing one verified batch of edits"},
@@ -2382,8 +2343,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.strict", "false", Synth_set_option::Kind::boolean, "protect the unstretched failing endpoint floors during growth"},
     {"backsynth.critical_band_percent", kDefaultBsynCriticalBandPercent, Synth_set_option::Kind::file,
      "protect this percent of each setup budget above WNS when trading late slack for WNS and TNS gains (0 disabled, strict overrides)"},
-    {"backsynth.repair", "false", Synth_set_option::Kind::boolean,
-     "try a local repair of a faster cover blocked by setup floors, within the same timing and work budgets"},
     {"backsynth.price_copies", "true", Synth_set_option::Kind::boolean,
      "charge each reader split its area at the slack one spacing control says the design loses, drop those that cannot pay and "
      "try the rest by what they leave. false ranks without the area charge after checking the journal against a rebuild"},
@@ -2410,10 +2369,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with a journal from the same workdir, search only colors mapped again, colors whose journaled edits did not replay, "
      "unchanged colors whose worst slack got worse by over 1 ps, and edges with one such side"},
     {"backsynth.prove", "false", Synth_set_option::Kind::boolean, "SAT check every seed boundary, also enabled by backsynth.search=check"},
-    {"backsynth.seed", "off", Synth_set_option::Kind::file,
-     "mapped XAG seed: off|raw|balanced|clean|no_mux|no_resub|usyn|native. Defaults to balanced for synth.mapper=bsyn"},
+    {"backsynth.seed", kDefaultBsynSeed, Synth_set_option::Kind::file,
+     "how a region is restructured before its cover: balanced (associative balance and prefix chains), clean (also SAT sweep, "
+     "rewriting and resubstitution) or native (the graph as blasted)"},
     {"tmap_peephole", "true", Synth_set_option::Kind::boolean,
-     "native mapper (pass.usyn.tmap=native): after the cover, replace cones of up to five mapped cells by one or two "
+     "native mapper: after the cover, replace cones of up to five mapped cells by one or two "
      "cells and absorb inverters into their readers or drivers, when area drops without making a cell with little "
      "slack later (pass/tmap/peephole.hpp)"},
     {"size_explicit_cells", "true", Synth_set_option::Kind::boolean,
@@ -2422,7 +2382,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"design_size", "auto", Synth_set_option::Kind::file,
      "auto|true|false: whole-design gate sizing after mapping, on the native timer with the SDC (needs synth.sdc): the drive "
      "strength of the cells in the setup window, judged on the real endpoints across region boundaries. auto: after the "
-     "native mapper (pass.usyn.tmap=native with synth.timing.targets), and in any synthesis-only run that has an SDC (a "
+     "native mapper (synth.mapper=bsyn with synth.timing.targets), and in any synthesis-only run that has an SDC (a "
      "placed run sizes from positions). Only the cells in the window are sized, at most synth.timing.max_cell_percent of "
      "them in one sweep"},
     {"covers", "auto", Synth_set_option::Kind::file,
@@ -2452,13 +2412,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "generated-macro shapes (what auto does with synth.place); "
      "source pins override it per memory"},
     {"delay", "", Synth_set_option::Kind::file,
-     "timing budget in ps for every region, read by either mapper (`lhd synth`, `lhd pass abc|usyn`); source pins override it"},
+     "timing budget in ps for every region, read by either mapper (`lhd synth`, `lhd pass abc|bsyn`); source pins override it"},
     {"delay_frac", "0.4", Synth_set_option::Kind::file,
      "timing budget as a fraction of the smallest create_clock period of synth.sdc (e.g. 0.4); used only when no "
      "synth.delay is set, so one value can be shared by designs with different clocks"},
     {"abc_pre", "", Synth_set_option::Kind::file,
      "`;`-separated ABC optimization steps run before the abc mapper of every region, e.g. `dc2; &dch -f` "
-     "(= pass.abc.pre; ignored by usyn); a source pin overrides it per region, and one color is one run, so "
+     "(= pass.abc.pre; ignored by bsyn); a source pin overrides it per region, and one color is one run, so "
      "cells of a color that disagree are an error"},
     {"color", "", Synth_set_option::Kind::source_only, "no run-wide value; names one explicit synthesis group (a name or integer)"},
     {"preroute_exclude", "", Synth_set_option::Kind::source_only,
@@ -2468,27 +2428,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "no run-wide value; true|false whether the region's arithmetic/shift modules are explored; run-wide control is "
      "synth.tune.profile"},
     {"abc", "", Synth_set_option::Kind::source_only, "no run-wide value; the ABC flow script for the region (run-wide: pass.abc.flow)"},
-    {"tune.profile", "auto", Synth_set_option::Kind::file, "auto replays compatible decisions; on explicitly explores; off ignores stored decisions"},
+    {"tune.profile", "auto", Synth_set_option::Kind::file,
+     "auto replays compatible decisions; on explicitly explores; off ignores stored decisions. Read by the abc mapper only"},
     {"tune.validate", "structural", Synth_set_option::Kind::file, "structural|region|design: validation required before storing a tuned choice"},
     {"tune.export", "", Synth_set_option::Kind::file, "export compatible synthesis decisions as versioned JSON"},
     {"tune.attempts", "24", Synth_set_option::Kind::integer, "maximum arithmetic candidates per region during explicit profiling"},
     {"tune.patience", "3", Synth_set_option::Kind::integer, "stop exploring a region after this many consecutive non-improving candidates (0 = never)"},
     {"tune.min_share", "0.02", Synth_set_option::Kind::file,
      "skip regions below this fraction of the mapped area (area objective); regions are explored most-critical / largest first"},
-    {"mapper", kDefaultSynthMapper, Synth_set_option::Kind::mapper,
-     "bsyn|usyn|ssyn|abc: backward synthesis (default), register-rooted XAG, optimized AIG with SAT window search, or ABC"},
-    {"ssyn.choices", "true", Synth_set_option::Kind::boolean,
-     "cover the original operators and the optimized AIG as one graph with choices (false: the AIG alone)"},
-    {"ssyn.cones", "true", Synth_set_option::Kind::boolean, "select SSyn windows by endpoint slack and shared fanin"},
-    {"ssyn.virtual_buffers", "false", Synth_set_option::Kind::boolean, "time virtual data trees during SSyn and realize after search"},
-    {"ssyn.remap", "1", Synth_set_option::Kind::integer, "rounds that remap the regions on failing paths with their measured input arrivals (0 disables)"},
-    {"ssyn.windows", "512", Synth_set_option::Kind::integer, "maximum windows per design (0 keeps native USyn for comparison)"},
-    {"ssyn.slots", "8", Synth_set_option::Kind::integer, "SAT gate slots per window (1..32)"},
-    {"ssyn.inputs", "10", Synth_set_option::Kind::integer, "maximum distinct inputs per window (1..32)"},
-    {"ssyn.conflicts", "20000", Synth_set_option::Kind::integer, "SAT conflict budget per window (0 disables search)"},
-    {"ssyn.calls", "4096", Synth_set_option::Kind::integer, "candidate timing evaluations per design (0 disables trials)"},
-    {"ssyn.proposals", "200000", Synth_set_option::Kind::integer, "maximum function bindings examined per window (0 skips decomposition)"},
-    {"ssyn.search", "depth", Synth_set_option::Kind::file, "window search staged|depth|depth_drive|guarded|free|fixed (preselected AIG cuts)"},
+    {"mapper", kDefaultSynthMapper, Synth_set_option::Kind::mapper, "bsyn|abc: native mapping with backward synthesis (default), or ABC"},
     {"macro_liberty", "", Synth_set_option::Kind::file,
      "comma-separated Liberty files of hard macros (blackbox modules with a MACRO in synth.lef), read by the timers "
      "after synth.liberty"},
@@ -2781,7 +2729,7 @@ inline constexpr Synth_set_rename kSynthSetRenames[] = {
 // the unknown-subcommand hints, the general help and the machine records --
 // so the lists can never disagree again.
 inline constexpr std::string_view kPassSubcommands
-    = "color <alg> | partition | single_edge | fflop | satopt | abc | usyn | opentimer | formal | liberty gensim | semdiff | analyze | lg2lnast | lnast-llvm";
+    = "color <alg> | partition | single_edge | fflop | satopt | abc | bsyn | opentimer | formal | liberty gensim | semdiff | analyze | lg2lnast | lnast-llvm";
 
 // One --set/--config option in the `pass.flag` vocabulary: an EPRP label of
 // the method that consumes it. Enumerated from the live registry, so

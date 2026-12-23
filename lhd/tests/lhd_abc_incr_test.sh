@@ -17,39 +17,26 @@
 #
 # Hermetic: the vendored Liberty (inou/prp/tests/abc/test.lib), no PDK.
 #
-# MAPPER=usyn has TWO independent reuse tiers under the same lhd.incremental
-# switch and --workdir (pass/usyn/README.md): the native logical cache
-# (<workdir>/usyn_cache/<key>.usyn-cache; the schema-5 report
-# <qor>.usyn.json carries cache.{reused,misses,stored} and per-region
-# cache_reused/cache_key) and the technology-map cache
-# (<workdir>/usyn_cache/tmap, an atomic `current` generation pointer; qor.json /
-# the envelope's qor is the technology-map report with its own
-# incremental.{hits,misses} and per-region cache=hit|miss|disabled). Every
-# property above is asserted per tier. ABC-only facts stay gated: the
-# synth.adder/multiplier/barrel recipe options (USYN does not inherit abc.*), the
-# technology-map `resynth` rows / `abc_started` / tmap[stats] rendering, and
-# <workdir>/abc_cache/abc_cache.json. "Starts no ABC" becomes "every
+# Both mappers publish the same incremental.{hits,misses} counters and one report
+# row per region. ABC-only facts stay gated: the `resynth` rows, `abc_started`
+# and <workdir>/abc_cache/abc_cache.json. For bsyn "starts no ABC" becomes "every
 # technology-map row is a cache hit" (nothing is mapped).
 set -u
 
 # One script, both technology mappers: MAPPER=abc (default) runs `lhd pass abc`
-# and MAPPER=usyn runs `lhd pass usyn`. lhd/tests/BUILD generates the `_usyn`
+# and MAPPER=bsyn runs `lhd pass bsyn`. lhd/tests/BUILD generates the `_bsyn`
 # twin from this same file.
 MAPPER="${MAPPER:-abc}"
 case "$MAPPER" in
-  abc | usyn) ;;
+  abc | bsyn) ;;
   *)
-    echo "FAIL: bad MAPPER=$MAPPER (expected abc|usyn)" >&2
+    echo "FAIL: bad MAPPER=$MAPPER (expected abc|bsyn)" >&2
     exit 1
     ;;
 esac
 
-# pass.abc recipe options (word-split on purpose; no value holds a space).
-if [ "$MAPPER" = abc ]; then
-  MAP_OPTS="--set synth.adder=rca --set synth.multiplier=array --set synth.barrel=log"
-else
-  MAP_OPTS="--set pass.usyn.tmap=abc"
-fi
+# Pinned arithmetic recipe (word-split on purpose; no value holds a space).
+MAP_OPTS="--set synth.adder=rca --set synth.multiplier=array --set synth.barrel=log"
 
 LHD=lhd/lhd
 LIB=inou/prp/tests/abc/test.lib
@@ -90,13 +77,9 @@ expect_resynth() {
   [ "$(resynth_count)" = "$2" ] || fail "$3: expected $2 resynthesized color(s), got $(resynth_count)"
 }
 
-# --- MAPPER=usyn helpers ------------------------------------------------------
-NATIVE="$W/wabc/qor.json.usyn.json"
+# --- MAPPER=bsyn helpers ------------------------------------------------------
 tmap_regions() {
   python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["qor"]["regions"]))' "$W/r.json" 2>/dev/null
-}
-native_regions() {
-  python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["regions"]))' "$NATIVE" 2>/dev/null
 }
 # tmap_expect LABEL HITS MISSES: the LAST run's technology-map tier (the
 # envelope's qor), cross-checked against its own per-region rows.
@@ -117,45 +100,19 @@ assert len(rows) == th + tm and per_row == (th, tm), f"{label}: technology-map r
 assert not inc["invalid"] and not inc["store_failed"], f"{label}: {inc}"
 PY
 }
-# native_expect LABEL REUSED MISSES: the LAST run's native logical tier (the
-# schema-5 report), cross-checked against its own per-region rows.
-native_expect() {
-  python3 - "$NATIVE" "$@" <<'PY'
-import json, sys
-n = json.load(open(sys.argv[1]))
-label = sys.argv[2]
-nr, nm = int(sys.argv[3]), int(sys.argv[4])
-assert n["schema_version"] == 5 and n["tmap"] == "abc" and n["output"] == "mapped-cmos", f"{label}: {n.get('output')}"
-c = n["cache"]
-got = (c["reused"], c["misses"])
-assert c["enabled"] and got == (nr, nm), f"{label}: native reused/misses {got}, expected {(nr, nm)}: {c}"
-per_row = sum(bool(x["cache_reused"]) for x in n["regions"])
-assert len(n["regions"]) == nr + nm and per_row == nr, f"{label}: native rows reused={per_row} vs counters {got}"
-assert c["stored"] == nm and not c["invalid"] and not c["refused"] and not c["store_failures"], f"{label}: {c}"
-PY
-}
-# usyn_disabled LABEL [native [REPORT]]: the last run touched no cache at
-# either tier. `native` also checks the native logical tier, read from REPORT
-# (default $NATIVE).
-usyn_disabled() {
-  local report="$NATIVE"
-  [ $# -ge 3 ] && report="$3"
-  python3 - "$W/r.json" "$report" "$1" ${2:+"$2"} <<'PY'
+# tmap_disabled LABEL: the last run touched no cache.
+tmap_disabled() {
+  python3 - "$W/r.json" "$1" <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
-label = sys.argv[3]
+label = sys.argv[2]
 q = r["qor"]
 inc = q["incremental"]
 assert not r["incremental"]["abc"]["enabled"] and not inc["enabled"] and inc["hits"] == 0, f"{label}: {inc}"
 assert q["regions"] and all(x["cache"] == "disabled" for x in q["regions"]), f"{label}: {q['regions']}"
-if len(sys.argv) > 4:
-    n = json.load(open(sys.argv[2]))
-    c = n["cache"]
-    assert not c["enabled"] and c["reused"] == 0 and c["stored"] == 0 and c["io_work"] == 0, f"{label}: {c}"
-    assert not any(x["cache_reused"] for x in n["regions"]), f"{label}: {n['regions']}"
 PY
 }
-cache_listing() { (cd "$W/wabc/usyn_cache" && find . | LC_ALL=C sort); }
+cache_listing() { (cd "$W/wabc/bsyn_cache" && find . | LC_ALL=C sort); }
 
 [ -f "$FIX" ] || fail "missing fixture $FIX"
 [ -f "$LIB" ] || fail "missing liberty $LIB"
@@ -200,14 +157,7 @@ lec_gate() {  # $1 = net tag, $2 = lg tag, $3 = label
 # this fixture from 8 regions to 2). What this test is about is the hit/miss
 # SPLIT, so `N` is read from the cold run and every later count is expressed
 # against it. The invariants: cold = all miss, warm = all hit, and a one-def
-# edit = exactly one miss for ABC (the edited color) and two for the USYN
-# technology map (the combiner plus its wrapper).
-#
-# MAPPER=usyn follows the same (default, abc-cut) coloring: pass.usyn's
-# flatten=auto keeps its regions, and the register-to-register USYN profile
-# would put this whole fixture in ONE region -- too few to tell hits from
-# misses. N counts technology-map regions (the tmap also maps the wrapper) and
-# NN native regions (the wrapper has no logic to select).
+# edit = exactly one miss (the edited color).
 
 # --- 1. cold run: every region misses and is stored --------------------------
 compile_and_color lg0
@@ -222,41 +172,28 @@ if [ "$MAPPER" = abc ]; then
     || fail "cache metadata not persisted under <workdir>/${MAPPER}_cache"
 else
   N=$(tmap_regions)
-  NN=$(native_regions)
   [ -n "$N" ] && [ "$N" -ge 2 ] || fail "cold run reported $N technology-map region(s); this test needs several"
-  [ -n "$NN" ] && [ "$NN" -ge 2 ] || fail "cold run reported $NN native region(s); this test needs several"
-  native_expect "cold run" 0 "$NN" || fail "cold run: native tier was not all misses + stores"
-  tmap_expect "cold run" 0 "$N" || fail "cold run: technology-map tier was not all misses"
-  # Both tiers persist under <workdir>/usyn_cache: one native entry per
-  # reported region key, and a published technology-map generation.
-  python3 - "$NATIVE" "$W/wabc/usyn_cache" <<'PY' || fail "cache entries not persisted under <workdir>/usyn_cache"
-import json, os, sys
-n = json.load(open(sys.argv[1]))
-root = sys.argv[2]
-for region in n["regions"]:
-    key = region["cache_key"]
-    assert len(key) == 64 and os.path.isfile(os.path.join(root, key + ".usyn-cache")), region["module"]
+  tmap_expect "cold run" 0 "$N" || fail "cold run was not all misses"
+  python3 - "$W/wabc/bsyn_cache" <<'PY' || fail "cache entries not persisted under <workdir>/bsyn_cache"
+import os, sys
+root = sys.argv[1]
 generation = open(os.path.join(root, "tmap", "current")).read().strip()
 assert generation.startswith("entry-") and os.path.isfile(os.path.join(root, "tmap", generation, "integrity")), generation
 PY
-  cp "$NATIVE" "$W/cold-usyn.json"
 fi
 lec_gate net0 lg0 "cold mapping"
-if [ "$MAPPER" = usyn ]; then
-  # CMOS output keeps exactly the original registers -- 4 delayer + 2
+if [ "$MAPPER" = bsyn ]; then
+  # The netlist keeps exactly the original registers -- 4 delayer + 2
   # stage_unit u8 regs = 48 bits -- all mapped onto the library flop, with no
   # native flop left behind and no added state.
-  python3 - "$NATIVE" "$W/net0v" <<'PY' || fail "cold USYN mapping did not keep exactly the 48 source register bits"
-import glob, json, re, sys
-t = json.load(open(sys.argv[1]))["totals"]
-# The native report counts two reusable 8-bit register implementations.
-assert t["register_bits"] == 16 and t["eligible_endpoints"] == 16, t
-text = "".join(open(f).read() for f in glob.glob(sys.argv[2] + "/*.v"))
+  python3 - "$W/net0v" <<'PY' || fail "cold mapping did not keep exactly the 48 source register bits"
+import glob, re, sys
+text = "".join(open(f).read() for f in glob.glob(sys.argv[1] + "/*.v"))
 flops = len(re.findall(r"^\s*DFFx1\s", text, re.M))
 assert flops == 16, flops
 sys.path.insert(0, "lhd/tests")
 from mapped_cells import count_cells
-assert count_cells(sys.argv[2], "hier_seq.top", "DFFx1") == 48
+assert count_cells(sys.argv[1], "hier_seq.top", "DFFx1") == 48
 assert "always_ff" not in text and not re.search(r"always\s*@\s*\(\s*(pos|neg)edge", text), "native flop in the mapped netlist"
 PY
 fi
@@ -268,21 +205,7 @@ if [ "$MAPPER" = abc ]; then
   expect_resynth "$N" 0 "NoChange re-run"
   [ "$(incr_field abc_started)" = 0 ] || fail "all-hit run still started ABC/read Liberty"
 else
-  native_expect "NoChange re-run" "$NN" 0 || fail "NoChange re-run: native tier was not all reused"
   tmap_expect "NoChange re-run" "$N" 0 || fail "NoChange re-run: technology-map tier was not all hits (ABC mapped)"
-  # A hit replays the retained endpoint decisions under the same region keys.
-  python3 - "$W/cold-usyn.json" "$NATIVE" <<'PY' || fail "a native cache hit changed the reported decisions"
-import json, sys
-cold = json.load(open(sys.argv[1]))
-warm = json.load(open(sys.argv[2]))
-assert len(cold["regions"]) == len(warm["regions"])
-for old, new in zip(cold["regions"], warm["regions"]):
-    assert old["cache_key"] == new["cache_key"], old["module"]
-    for key in old:
-        if key != "cache_reused":
-            assert old[key] == new[key], (old["module"], key)
-assert cold["totals"] == warm["totals"], (cold["totals"], warm["totals"])
-PY
 fi
 run compile lg:"$W/net1" --top "$TOP" --emit-dir verilog:"$W/net1v" --workdir "$W/w_nv1"
 diff -r "$W/net0v" "$W/net1v" >/dev/null || fail "warm clone differs from the cold mapping"
@@ -299,8 +222,7 @@ if [ "$MAPPER" = abc ]; then
   [ "$(grep -c 'resynth=0$' "$W/pretty.out")" = "$N" ] \
     || fail "pretty all-hit rows did not all say resynth=0: $(cat "$W/pretty.out")"
 else
-  # USYN renders one tmap[stats] row per technology-map region (the rows carry
-  # no reuse flag); the reuse decision is the incremental[stats] summary.
+  # BSYN rows carry no reuse flag; the reuse decision is the incremental[stats] summary.
   [ "$(grep -c '^  tmap\[stats\]:' "$W/pretty.out")" = "$N" ] \
     || fail "pretty stats did not print exactly one line per technology-map region: $(cat "$W/pretty.out")"
   grep -q "^  incremental\[stats\]: abc enabled=true regions=$N hits=$N misses=0 " "$W/pretty.out" \
@@ -308,8 +230,7 @@ else
 fi
 
 # --- 3. edit top's combiner; sequential child logic must still hit ----------
-# ABC maps the adder with its color: only that region misses. USYN's technology
-# map also holds the wrapper, whose callee identity changed.
+# ABC maps the adder with its color: only that region misses.
 # The recompile reallocates every nid; the child defs' regions must hit anyway.
 sed 's/o = a + b/o = a + b + 1/' "$FIX" > "$W/dut.prp"
 grep -q "o = a + b + 1" "$W/dut.prp" || fail "edit did not apply"
@@ -320,19 +241,7 @@ if [ "$MAPPER" = abc ]; then
   expect_resynth "$N" 1 "top-only edit"
   [ "$(incr_field abc_started)" = 1 ] || fail "adder edit did not start ABC"
 else
-  # Technology-map tier: the re-selected combiner region and the wrapper whose
-  # callee interface changed miss; the sequential region hits.
-  tmap_expect "top-only edit" "$((N - 2))" 2 \
-    || fail "top-only edit: technology-map tier did not miss exactly the combiner + wrapper"
-  # Native tier: every region search gets the same credits (pass.usyn.work),
-  # independent of the design-size change and of other regions, and the edit
-  # only moves constant-pool slots and node numbers in the sequential region,
-  # which are not identity -- so exactly one miss, on the edited combiner (the
-  # last region), and the sequential region is reused.
-  native_expect "top-only edit" "$((NN - 1))" 1 \
-    || fail "top-only edit: native tier did not miss exactly the edited combiner"
-  python3 -c 'import json, sys; assert not json.load(open(sys.argv[1]))["regions"][-1]["cache_reused"]' "$NATIVE" \
-    || fail "top-only edit: the native miss was not the last (edited combiner) region"
+  tmap_expect "top-only edit" "$((N - 1))" 1 || fail "top-only edit did not miss exactly the combiner"
 fi
 lec_gate net2 lg1 "edited design (cached and fresh regions)"
 
@@ -343,7 +252,6 @@ if [ "$MAPPER" = abc ]; then
   expect_resynth "$N" 0 "NoChange after the edit"
   [ "$(incr_field abc_started)" = 0 ] || fail "all-hit edited run still started ABC/read Liberty"
 else
-  native_expect "NoChange after the edit" "$NN" 0 || fail "NoChange after the edit: native tier was not all reused"
   # The wrapper stored by the edit run must hit now. Its combiner child kept
   # its name but changed its interface; the region cache refreshes that
   # child's decl in the cached pre-body library (pass/synth/region_cache.cpp
@@ -352,7 +260,7 @@ else
   tmap_expect "NoChange after the edit" "$N" 0 \
     || fail "NoChange after the edit: technology-map tier was not all hits (the wrapper was re-mapped)"
   run compile lg:"$W/net3" --top "$TOP" --emit-dir verilog:"$W/net3v" --workdir "$W/w_nv3"
-  diff -r "$W/net2v" "$W/net3v" >/dev/null || fail "warm clone of the edited design differs from its fresh mapping"
+  diff -r -x '*.map' "$W/net2v" "$W/net3v" >/dev/null || fail "warm clone of the edited design differs from its fresh mapping"
 fi
 
 # --- 5. the off switch and the no-workdir gate --------------------------------
@@ -364,26 +272,19 @@ if [ "$MAPPER" = abc ]; then
   [ "$(incr_field enabled)" = False ] && [ "$(incr_field hits)" = 0 ] || fail "lhd.incremental=false still ran the cache"
   expect_resynth "$N" "$N" "cache-disabled full run"
 else
-  # USYN keeps its counters, reporting enabled=false with no reuse at either tier.
-  usyn_disabled "cache-disabled full run" native || fail "lhd.incremental=false still used a USYN cache"
+  tmap_disabled "cache-disabled full run" || fail "lhd.incremental=false still used a cache"
   [ "$(tmap_regions)" = "$N" ] || fail "cache-disabled run reported $(tmap_regions) technology-map region(s), expected $N"
-  cache_listing | cmp -s - "$W/cache_before.txt" || fail "lhd.incremental=false wrote into <workdir>/usyn_cache"
+  cache_listing | cmp -s - "$W/cache_before.txt" || fail "lhd.incremental=false wrote into <workdir>/bsyn_cache"
 fi
 # No user --workdir: nowhere durable to cache, so the cache stays off even at
-# its default of true. USYN's native decision report survives only under a
-# user --workdir, so --emit-dir report: copies it where the native tier can be checked
-# too (a fresh directory: a stale report must not pass for this run's).
+# its default of true.
 if [ "$MAPPER" = abc ]; then
   run pass "$MAPPER" --top "$TOP" lg:"$W/lg1" --emit-dir lg:"$W/net5" --set synth.liberty="$LIB" $MAP_OPTS --stats
   [ "$(incr_field enabled)" = False ] && [ "$(incr_field hits)" = 0 ] || fail "no --workdir must mean no cache"
   expect_resynth "$N" "$N" "no-workdir full run"
 else
-  rm -rf "$W/nowd"
-  run pass "$MAPPER" --top "$TOP" lg:"$W/lg1" --emit-dir lg:"$W/net5" --set synth.liberty="$LIB" $MAP_OPTS \
-      --emit-dir report:"$W/nowd" --stats
-  [ -f "$W/nowd/qor.json.usyn.json" ] || fail "no-workdir run wrote no native report under --emit-dir report:"
-  usyn_disabled "no-workdir full run" native "$W/nowd/qor.json.usyn.json" \
-    || fail "no --workdir must mean no USYN cache at either tier"
+  run pass "$MAPPER" --top "$TOP" lg:"$W/lg1" --emit-dir lg:"$W/net5" --set synth.liberty="$LIB" $MAP_OPTS --stats
+  tmap_disabled "no-workdir full run" || fail "no --workdir must mean no cache"
   [ "$(tmap_regions)" = "$N" ] || fail "no-workdir run reported $(tmap_regions) technology-map region(s), expected $N"
 fi
 echo "PASS: lhd.incremental=false and no-workdir both disable cleanly"

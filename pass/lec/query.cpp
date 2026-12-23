@@ -3118,7 +3118,7 @@ inline void merge_top_in(Top_in& slot, int w, bool sgn) {
 // map_dff_cell) then splits each into one-bit library cells `<mem>._mem[i][b]`
 // (b = 0..bits-1, LSB first) -- the bus-expansion standard, core/bus_name.hpp.
 // The mapped design thus carries EITHER shape per entry -- the whole flop when the register stayed
-// native (a Liberty without a DFF cell, register_max_bits), the bit cells
+// native (a Liberty without a DFF cell, pass.abc.register=false), the bit cells
 // otherwise -- while the source design carries the Memory. Both LEC engines
 // need that correspondence: without it the entry cuts and the Memory's array
 // are unrelated free symbols, and a read of a never-written entry (a resetless

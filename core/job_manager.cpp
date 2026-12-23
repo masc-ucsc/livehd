@@ -545,7 +545,7 @@ std::array<Job_stats, classes> Job_manager::stats() const {
 }
 void Job_manager::report() const {
   const auto all = stats();
-  const char* names[] = {"formal", "sim_compile", "usyn", "place_explore"};
+  const char* names[] = {"formal", "sim_compile", "bsyn", "place_explore"};
   for (unsigned i = 0; i < classes; ++i) {
     if (all[i].admitted) {
       std::printf("jobs[stats]: %s %llu admitted, %u peak, %llu queued, %llu memory waits, %llu CPU waits, %.1f bytes/unit\n", names[i],

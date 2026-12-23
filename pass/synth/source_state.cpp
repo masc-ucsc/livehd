@@ -134,39 +134,10 @@ Source_state_table inspect_source_state(const partition::Region_body& rb, const 
   return table;
 }
 
-bool validate_state_target(const Source_state_table& table, State_target target, std::string_view pass) {
-  if (target == State_target::cmos) {
-    return true;
-  }
-  bool valid = true;
-  for (const auto& s : table.sources) {
-    if (s.role == State_role::transparent_latch) {
-      diag::err(pass, "domino-source-latch", "unsupported")
-          .at(s.span)
-          .msg("DOMINO target cannot convert source latch '{}' in '{}'; only recognized ICG latches are supported", s.name, table.source_graph)
-          .emit();
-      valid = false;
-    } else if (s.role == State_role::register_candidate && (!s.clock_edge_known || s.neg_clock)) {
-      diag::err(pass, s.neg_clock ? "domino-negedge-clock" : "domino-clock-edge", "unsupported")
-          .at(s.span)
-          .msg("DOMINO target requires a positive-edge clock for register '{}' in '{}'", s.name, table.source_graph)
-          .emit();
-      valid = false;
-    }
-  }
-  return valid;
-}
-
-namespace {
-Source_state_table inspect_definition(hhds::Graph& graph, std::vector<std::shared_ptr<hhds::Graph>>* pending) {
+Source_state_table inspect_source_state(hhds::Graph& graph) {
   std::vector<hhds::Node_class> nodes;
   for (auto node : graph.body().nodes()) {
     nodes.push_back(node);
-    if (pending && gu::type_op_of(node) == Ntype_op::Sub) {
-      if (auto child = node.get_subnode_graph()) {
-        pending->push_back(std::move(child));
-      }
-    }
   }
   partition::Region_body rb;
   rb.src = &graph;
@@ -176,29 +147,6 @@ Source_state_table inspect_definition(hhds::Graph& graph, std::vector<std::share
     rb.inputs.push_back({{}, pin, gu::bits_of(pin), !gu::is_unsign(pin)});
   }
   return inspect_source_state(rb, analyze_clock_gates(rb));
-}
-
-}  // namespace
-
-Source_state_table inspect_source_state(hhds::Graph& graph) { return inspect_definition(graph, nullptr); }
-
-bool validate_source_design(std::span<const std::shared_ptr<hhds::Graph>> roots, State_target target, std::string_view pass) {
-  if (target == State_target::cmos) {
-    return true;
-  }
-  std::vector<std::shared_ptr<hhds::Graph>> pending(roots.begin(), roots.end());
-  absl::flat_hash_set<const hhds::Graph*> visited;
-  bool valid = true;
-  while (!pending.empty()) {
-    auto graph = std::move(pending.back());
-    pending.pop_back();
-    if (!graph || !visited.insert(graph.get()).second) {
-      continue;
-    }
-    const auto table = inspect_definition(*graph, &pending);
-    valid = validate_state_target(table, target, pass) && valid;
-  }
-  return valid;
 }
 
 bool bind_source_state(Source_state_table& table, const Region_blast& blast) {
@@ -263,41 +211,6 @@ bool validate_state_controls(const Source_state_table& table, const Lnet& net) {
   for (const auto& signal : table.control_signals) {
     if (signal.output >= net.outputs().size() || (!signal.roles && !signal.preroute_excluded) || (signal.roles & ~(attrs::signal_clock | attrs::signal_reset))
         || ((signal.preroute_root || signal.preroute_cut) && !signal.preroute_excluded)) {
-      return false;
-    }
-  }
-  if (!table.logical_boundary) {
-    return table.controls.empty();
-  }
-  std::vector<std::array<bool, 3>> seen(table.sources.size());
-  for (const auto& control : table.controls) {
-    const auto kind = static_cast<size_t>(control.kind);
-    if (control.source >= table.sources.size() || kind >= 3 || seen[control.source][kind]) {
-      return false;
-    }
-    seen[control.source][kind] = true;
-    const auto& source = table.sources[control.source];
-    const auto& signal = control.kind == State_control_kind::clock         ? source.clock
-                         : control.kind == State_control_kind::async_reset ? source.reset
-                                                                           : source.initial;
-    if (source.role != State_role::register_candidate || !signal.present || signal.constant
-        || (control.kind == State_control_kind::async_reset && !source.async_reset)
-        || (control.kind == State_control_kind::initial_value && !source.async_reset && !source.power_on)
-        || control.outputs.size() != (control.kind == State_control_kind::initial_value ? source.bits : signal.bits)) {
-      return false;
-    }
-    if (control.outputs.empty() || std::any_of(control.outputs.begin(), control.outputs.end(), [&](uint32_t index) { return index >= net.outputs().size(); })) {
-      return false;
-    }
-  }
-  for (size_t i = 0; i < table.sources.size(); ++i) {
-    const auto& source = table.sources[i];
-    if (source.role != State_role::register_candidate) {
-      continue;
-    }
-    const auto required = [](const Source_signal& signal) { return signal.present && !signal.constant; };
-    if (seen[i][0] != required(source.clock) || seen[i][1] != (source.async_reset && required(source.reset))
-        || seen[i][2] != ((source.async_reset || source.power_on) && required(source.initial))) {
       return false;
     }
   }

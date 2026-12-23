@@ -929,6 +929,7 @@ protected:
   void detuple_emit_declare(std::string_view name, const uPass_detuple_registry::Scalar_type& type, std::string_view mode, const Lnast_node* init = nullptr,
                             const Lnast_node* dimension = nullptr, const std::pair<std::string, std::string>* stages = nullptr);
   void detuple_emit_store(std::string_view name, const std::vector<Lnast_node>& operands);
+  void detuple_emit_row_store(const std::string& var, const std::string& field, int64_t lanes, const Lnast_node& row, const Lnast_node& value);
   void detuple_snapshot_fields(std::string_view mode, std::vector<std::pair<std::string, Lnast_node>>& fields);
   bool detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type, const Lnast_node& value);
   void detuple_error(std::string code, std::string message, std::string hint = {});

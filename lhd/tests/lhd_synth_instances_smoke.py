@@ -2,11 +2,8 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 """Shared definitions, occurrence specialization, and incremental source edits.
 
-USYN with a Liberty library runs native logical selection and then the separate
-native technology map. The fused envelope keeps
-the schema-5 native decision report under qor.usyn (regions, cache counters,
-per-region cache_key/artifact) and the technology-map report under qor.abc.
-The logical cache lives in <workdir>/usyn_cache, the mapping cache beside it.
+The report under qor.abc has one row per mapped region with its cache state. The
+mapping cache lives in <workdir>/bsyn_cache.
 """
 import json
 import os
@@ -17,7 +14,6 @@ import tempfile
 
 root = Path(tempfile.mkdtemp(prefix="synth-instances-", dir=os.environ.get("TEST_TMPDIR")))
 lhd = str(Path("lhd/lhd").resolve())
-monitor = str(Path("pass/usyn/measure_synth").resolve())
 source = root / "instances.v"
 reference = root / "reference.v"
 library = "inou/prp/tests/abc/test.lib"
@@ -57,12 +53,8 @@ endmodule
 
 def run(label, args):
     envelope = root / (label + ".result.json")
-    archive = root / (label + ".measurement")
-    command = [lhd, *args, "--result-json", str(envelope), "-q"]
-    result = subprocess.run([monitor, "--archive", str(archive), "--seconds", "20", "--memory-gb", "4",
-                             "--", *command], capture_output=True, text=True, timeout=25)
-    log = (archive / "command.log").read_text()
-    assert result.returncode == 0, (label, result.stdout, result.stderr, log, envelope.read_text() if envelope.exists() else "no result")
+    result = subprocess.run([lhd, *args, "--result-json", str(envelope), "-q"], capture_output=True, text=True, timeout=25)
+    assert result.returncode == 0, (label, result.stdout, result.stderr, envelope.read_text() if envelope.exists() else "no result")
     value = json.loads(envelope.read_text())
     assert value["status"] == "pass", (label, value)
     return value
@@ -71,64 +63,32 @@ def run(label, args):
 run("models", ["pass", "liberty", "gensim", library, "--emit-dir", "lg:" + str(root / "models")])
 # Shared definitions and occurrence colors must survive into the mapper cache.
 base = ["synth", str(source), "--top", "top", "--set", "compile.upass.inline=false",
-        "--set", "synth.flat_sweep=false", "--set", "synth.mapper=usyn", "--set", "synth.liberty=" + library, "--set", "synth.timing=false",
+        "--set", "synth.flat_sweep=false", "--set", "synth.mapper=bsyn", "--set", "synth.liberty=" + library, "--set", "synth.timing=false",
         # The fixture is smaller than the reuse threshold (pass.color.reuse_min_ge, default 64 GE): pin reuse on.
         "--set", "pass.color.reuse_min_ge=0"]
 
 
-def keys(report):
-    return {row["module"]: row["cache_key"] for row in report["regions"]}
-
-
-def costs(report):
-    return {row["module"]: row["after"]["total"] for row in report["regions"]}
-
-
-def decisions(report):
-    # A content-addressed frozen artifact plus the region name identifies one decision.
-    return {(row["module"], row["artifact"]["path"]) for row in report["regions"]}
-
-
-def summary(report):
-    return [(row["module"], row["cache_reused"], row["cache_key"][:16], row["artifact"]["path"][-24:])
-            for row in report["regions"]]
-
-
-def mapped(value):
-    rows = value["qor"]["abc"]["regions"]
-    return {"gates": sum(row["gates"] for row in rows), "area": round(sum(row["area"] for row in rows), 6)}
+def mapped(report):
+    return sorted((row["gates"], round(row["area"], 6)) for row in report["regions"])
 
 
 def synth(label, directory):
     value = run(label, base + ["--workdir", str(directory), "--emit", "verilog:" + str(root / (label + ".v"))])
-    report, mapping = value["qor"]["usyn"], value["qor"]["abc"]
-    # Synthesis proves nothing itself: prove() below is the separate `lhd lec`.
-    # With Liberty, native selection is followed by the separate technology map.
-    assert (report["schema_version"], report["kind"], report["target"], report["tmap"], report["output"]) == (
-        5, "usyn", "cmos", "native", "mapped-cmos"), (label, report)
-    assert mapping["kind"] == "technology-map" and mapping["provider"] == "native" and mapping["regions"], (label, mapping)
-    assert mapping["incremental"]["enabled"] and mapping["incremental"]["regions"] == len(mapping["regions"]), (label, mapping)
-    rows = report["regions"]
-    assert rows and report["totals"]["regions"] == len(rows) and len(keys(report)) == len(rows), (label, report)
-    assert all(row.get("artifact", {}).get("path") for row in rows), (label, rows)
-    cache = report["cache"]
-    hits = sum(row["cache_reused"] for row in rows)
-    assert cache["enabled"] and (cache["invalid"], cache["refused"], cache["store_failures"]) == (0, 0, 0), (label, cache)
-    assert (cache["reused"], cache["misses"], cache["stored"]) == (hits, len(rows) - hits, len(rows) - hits), (label, cache)
-    for row in rows:
-        entry = directory / "usyn_cache" / (row["cache_key"] + ".usyn-cache")
-        assert entry.is_file(), (label, row["module"], entry)
-    return value, report
+    report = value["qor"]["abc"]
+    assert report["kind"] == "technology-map" and report["mapper"] == "bsyn" and report["regions"], (label, report)
+    cache, rows = report["incremental"], report["regions"]
+    assert cache["enabled"] and (cache["invalid"], cache["store_failed"]) == (0, 0), (label, cache)
+    hits = sum(row["cache"] == "hit" for row in rows)
+    assert (cache["regions"], cache["hits"], cache["misses"]) == (len(rows), hits, len(rows) - hits), (label, cache)
+    return report
 
 
 def cold_run(label, directory):
-    value, report = synth(label, directory)
-    assert not any(row["cache_reused"] for row in report["regions"]), (label, report["cache"])
-    assert report["cache"]["replayed_search_work"] == 0, (label, report["cache"])
+    report = synth(label, directory)
     # A fresh workdir replays nothing from an earlier run. The one hit allowed is WITHIN the run: `right` and `spare` are the
     # same function and the e-graph engine canonicalizes them to the same region body, so the second maps from the first.
-    assert value["qor"]["abc"]["incremental"]["hits"] <= 1, (label, value["qor"]["abc"]["incremental"])
-    return value, report
+    assert report["incremental"]["hits"] <= 1, (label, report["incremental"])
+    return report
 
 
 def prove(label, directory):
@@ -140,44 +100,24 @@ def prove(label, directory):
 
 work = root / "incremental"
 write_design()
-cold, cold_report = cold_run("cold", work)
-assert len(cold_report["regions"]) > 1, cold_report["regions"]
+cold = cold_run("cold", work)
+assert len(cold["regions"]) > 1, cold["regions"]
 prove("cold-oracle", work)
 for label in ("warm1", "warm2", "comment"):
     if label == "comment":
         source.write_text(source.read_text() + "// comment without semantic change\n")
-    value, report = synth(label, work)
-    # Every region replays its stored decision under the cold identity.
-    assert all(row["cache_reused"] for row in report["regions"]), (label, report["cache"])
-    assert keys(report) == keys(cold_report) and decisions(report) == decisions(cold_report), (label, report["regions"])
-    assert costs(report) == costs(cold_report), (label, costs(report), costs(cold_report))
-    assert report["cache"]["replayed_search_work"] > 0, (label, report["cache"])
-    tmap = value["qor"]["abc"]["incremental"]
-    assert tmap["hits"] == tmap["regions"] and tmap["misses"] == 0, (label, tmap)
+    report = synth(label, work)
+    assert report["incremental"]["misses"] == 0 and mapped(report) == mapped(cold), (label, report)
     assert (root / (label + ".v")).read_bytes() == (root / "cold.v").read_bytes(), label
 write_design(edited=True)
-edited, edited_report = synth("edited", work)
-# The edited definition is searched again under a new identity.
-assert edited_report["cache"]["misses"], edited_report["cache"]
-assert set(keys(edited_report).values()) - set(keys(cold_report).values()), (keys(edited_report), keys(cold_report))
+edited = synth("edited", work)
+# Only `left` changes: its definition is mapped again and the unchanged shared implementation is reused.
+assert edited["incremental"]["misses"] and edited["incremental"]["hits"], edited
 prove("edited-oracle", work)
-fresh = root / "fresh"
-fresh_value, fresh_report = cold_run("fresh", fresh)
-prove("fresh-oracle", fresh)
+fresh_dir = root / "fresh"
+fresh = cold_run("fresh", fresh_dir)
+prove("fresh-oracle", fresh_dir)
 # Reusing unchanged regions must yield the same design as a fresh run.
-assert costs(edited_report) == costs(fresh_report), (costs(edited_report), costs(fresh_report))
-assert mapped(edited) == mapped(fresh_value), (edited["qor"]["abc"], fresh_value["qor"]["abc"])
-# Shared definitions remain synthesis units in the default flow too.
-# Editing one occurrence leaves the unchanged implementation reusable.
-evidence = ("edited", summary(edited_report), "cold", summary(cold_report), edited_report["cache"])
-reused = [row for row in edited_report["regions"] if row["cache_reused"]]
-if per_occurrence:
-    # Only `left` changes. Elaboration may rename the unchanged shared
-    # definition when the new specialization appears; its semantic cache key
-    # must still replay the cold decision. The independent oracle and fresh
-    # synthesis above also check the reconstructed implementation.
-    cold_keys = set(keys(cold_report).values())
-    untouched = [row for row in edited_report["regions"] if row["cache_key"] in cold_keys]
-    assert untouched and all(row["cache_reused"] for row in untouched), evidence
-assert reused, evidence
+assert mapped(edited) == mapped(fresh), (edited, fresh)
+assert (root / "edited.v").read_bytes() == (root / "fresh.v").read_bytes()
 print("shared-instance synthesis and independent flat-oracle LEC passed:", root)

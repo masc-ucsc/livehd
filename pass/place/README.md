@@ -783,13 +783,12 @@ growth is bounded by whether it still helps, not by a fixed cap. Measured (pre-C
 (OpenROAD: -7.5 ns, -12.1M), for +8..14% cells and roughly 35 minutes more on these 270k-cell designs.
 `qor.place.repair_loop` reports every iteration. The inventory precedes
 synthesis-buffer cleanup and counts every occurrence of a shared color; macro
-area cannot subsidize standard-cell growth. The reset and domino rail tree
-buffers (`__place_rsttree*`, `__place_railtree*`, below) are structural fanout
+area cannot subsidize standard-cell growth. The reset tree
+buffers (`__place_rsttree*`, below) are structural fanout
 restructuring done before the first cell is read, not growth: the inventory
 leaves them out, so a default-on tree does not spend the repair headroom.
 Whole-color replacement and boundary
-master changes are checked before publication. Placement sizing (including
-`synth.place.domino_sizing` variant steps and output buffers, `rejected_growth`),
+master changes are checked before publication. Placement sizing,
 buffer repair and cone resynthesis check their private candidates before RC/timing evaluation.
 Oversized candidates retain the accepted graph. With detailed per-pin electrical
 feedback, batch repair visits the largest electrical excess first, then the worst
@@ -894,7 +893,7 @@ or `--set synth.place.resynth=false`, respectively. After global placement, Live
 roots and long data nets using the technology's repeater length. It measures
 where the loads cluster and what ordinary buffer expansion costs. Candidates
 can move a driver, copy logic or a resettable register near a load cluster,
-factor a gate with USYN, or move a common inversion ahead of the fanout.
+factor a gate, or move a common inversion ahead of the fanout.
 For example, one complemented driver can replace a bank of sink inverters.
 For multi-input sinks, their distinct side inputs retain their original connections.
 Each rewritten term binds directly to an available Liberty cell. An XAG
@@ -922,7 +921,7 @@ Ordinary buffer counts are in
 
 ### Cones planned on the incremental timer (opt-in)
 
-With `synth.timing.targets=true` and `pass.usyn.tmap=native` the critical-cone
+With `synth.timing.targets=true` and `synth.mapper=bsyn` the critical-cone
 step changes: the fanout-free cones of the failing shared targets are mapped
 again (delay mapping, then the mapping with area recovery), proved, and tried
 on the what-if timer without copying or placing anything. The cones the timer
@@ -1127,7 +1126,7 @@ The imported-GP diagnostic exposes the same operation through
 `remove_synthesis_buffers=true`; its component-count check accounts for exactly
 those removals while retaining fixed-cell and master checks.
 
-Reset and domino rail buffer trees reuse the placement technology snapshot for
+Reset buffer trees reuse the placement technology snapshot for
 Liberty cell models. Repeated placement phases do not reopen the library to
 identify asynchronous reset pins or choose the smallest placeable buffer.
 
@@ -1178,7 +1177,7 @@ and runs GP plus legalization/detail. Flattened names keep every instance scope
 so they stay unique across separately mapped regions. A named instance keeps
 its name. An anonymous one (a `pass.partition` region wrapper) is spelled
 `__flat___sub_<id>`: a reserved transparent component that `logical_hier_name`
-drops, so a placed register, memory or domino cell carries exactly its source
+drops, so a placed register or memory carries exactly its source
 state name and `lhd lec` pairs it by name. Netlists placed before this used
 `sub_<id>`, which hid the source names from the state pairing (NVDLA
 partition_m: 2074 unpaired states). Integer DBU positions and orientation live

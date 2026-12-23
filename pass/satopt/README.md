@@ -13,7 +13,7 @@ these places:
 | `lhd synth`, ahead of either mapper, before `pass.color` (in-memory design; `<root>/lg` is not rewritten) | synthesis | same; `memory` only when `pass.satopt` is unset (and the design has a memory) |
 | `lhd synth`, after `pass.color`, before the mapper | shared | `boundary` only, when selected |
 
-The two `lhd synth` steps are identical for `synth.mapper=abc` and `usyn`: both
+The two `lhd synth` steps are identical for `synth.mapper=abc` and `bsyn`: both
 mappers receive the same optimized design.
 
 `pass.satopt` is the single public enable switch for the compile step. It is
@@ -24,7 +24,7 @@ unset runs the `memory` stage alone ahead of the mapper (synthesis profile, no
 -5..-28% area, other memory tiles within +-2%, `abc_memall` +2..8%.
 `pass.satopt=false` turns that off too. Enable it with `--set pass.satopt=true` or a
 configuration setting, or run `lhd pass satopt` explicitly. The mappers never
-run satopt themselves; mapper-local `pass.abc.satopt`/`pass.usyn.satopt` options
+run satopt themselves; the mapper-local `pass.abc.satopt` option
 and pass.abc's `satopt_boundary` label are retired. When enabled, all stages run unless `pass.satopt.stages` narrows them.
 
 SAT proofs preserve behavior, but simplifying the graph does not guarantee

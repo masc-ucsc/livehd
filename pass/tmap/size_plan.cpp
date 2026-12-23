@@ -35,13 +35,16 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
   key = fnv1a64(std::format(" {} {} {} {} {}", options.delay_sweeps, options.area_sweeps, options.max_fanout, options.reset_max, options.cross_boundary), key);
   key = fnv1a64(std::format(" {} {} {} {}", t.window_percent, t.max_cell_percent, t.include_violations, t.record_arcs), key);
   key = fnv1a64(
-      std::format(" {} {} {} {} {} {} {} {}", w.cap_ff_um, w.res_ohm_um, w.utilization, w.spread, w.block, w.slope_um, w.reference_area_um2, w.reference_liberty_area),
+      std::format(" {} {} {} {} {} {} {}", w.cap_ff_um, w.res_ohm_um, w.utilization, w.color, w.slope_um, w.reference_area_um2, w.reference_liberty_area),
       key);
   for (const auto& name : in.virtual_input_strengths) {
     key = combine64(key, fnv1a64(name));
   }
   for (const auto& [fanout, length] : w.fanout_um) {
     key = fnv1a64(std::format(" {} {}", fanout, length), key);
+  }
+  for (const auto& macro : w.macros) {
+    key = combine64(key, fnv1a64(macro));
   }
   for (const auto& [master, area] : w.master_area_um2) {
     key = fnv1a64(std::format(" {} {}", master, area), key);

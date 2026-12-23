@@ -2,6 +2,7 @@
 #include "routing_rules.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -383,9 +384,39 @@ public:
     }
   }
 };
+// Each CUTCLASS has its own count but shares the width and side of the statement.
+void parse_minimum_cut(Property_tokens& tokens, std::vector<Minimum_cut>& rules) {
+  tokens.need("MINIMUMCUT");
+  const auto first = rules.size();
+  const bool by_class = tokens.peek("CUTCLASS");
+  do {
+    auto& rule = rules.emplace_back();
+    if (by_class) {
+      tokens.need("CUTCLASS");
+      rule.cut_class = tokens.name();
+    }
+    const auto count = tokens.name();
+    const auto end = count.data() + count.size();
+    const auto parsed = std::from_chars(count.data(), end, rule.cuts);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || rule.cuts <= 0) {
+      throw std::invalid_argument("expected positive cut count");
+    }
+  } while (by_class && tokens.peek("CUTCLASS"));
+  tokens.need("WIDTH");
+  const auto width_um = tokens.value();
+  const auto within = tokens.take("WITHIN") ? std::optional(tokens.value()) : std::nullopt;
+  const auto side = tokens.peek("FROMABOVE") || tokens.peek("FROMBELOW") ? tokens.name() : std::string{};
+  const auto except_width = tokens.take("EXCEPTOTHERWIDTH") ? std::optional(tokens.value()) : std::nullopt;
+  for (auto& rule : std::span(rules).subspan(first)) {
+    rule.width = width_um;
+    rule.within = within;
+    rule.connection = side;
+    rule.except_other_width = except_width;
+  }
+}
 }  // namespace
 bool compile_lef58_metal_property(Metal_rules& rules, const std::string& name, const std::string& value) {
-  if (name != "LEF58_MINWIDTH" && name != "LEF58_SPACINGTABLE" && name != "LEF58_SPACING" && name != "LEF58_AREA") {
+  if (name != "LEF58_MINWIDTH" && name != "LEF58_SPACINGTABLE" && name != "LEF58_SPACING" && name != "LEF58_AREA" && name != "LEF58_MINIMUMCUT") {
     return false;
   }
   Property_tokens tokens(value);
@@ -394,11 +425,14 @@ bool compile_lef58_metal_property(Metal_rules& rules, const std::string& name, c
   }
   std::vector<Parallel_spacing> tables;
   std::vector<Metal_spacing> spacing;
+  std::vector<Minimum_cut> minimum_cut;
   auto min_width = rules.min_width, wrong_width = rules.wrong_way_min_width;
   auto area = rules.area;
   try {
     while (!tokens.end()) {
-      if (name == "LEF58_MINWIDTH") {
+      if (name == "LEF58_MINIMUMCUT") {
+        parse_minimum_cut(tokens, minimum_cut);
+      } else if (name == "LEF58_MINWIDTH") {
         tokens.need("MINWIDTH");
         const auto w = tokens.value();
         auto& target = tokens.take("WRONGDIRECTION") ? wrong_width : min_width;
@@ -455,6 +489,9 @@ bool compile_lef58_metal_property(Metal_rules& rules, const std::string& name, c
   rules.wrong_way_min_width = wrong_width;
   rules.area = area;
   rules.spacing.insert(rules.spacing.end(), spacing.begin(), spacing.end());
+  for (auto& rule : minimum_cut) {
+    rules.minimum_cut.push_back(std::move(rule));
+  }
   for (auto& table : tables) {
     rules.parallel.push_back(std::move(table));
   }

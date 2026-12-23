@@ -40,7 +40,7 @@ uint64_t cofactor(uint64_t truth, unsigned i, bool high) {
 class Search {
   const Request& r;
   const tmap::Match_library& lib;
-  usyn::Budget& work;
+  xag::Budget& work;
   std::map<uint64_t, std::vector<Plan>> memo;
   const unsigned base;
   const size_t limit;
@@ -289,7 +289,7 @@ private:
   }
 
 public:
-  Search(const Request& req, const tmap::Match_library& cells, usyn::Budget& budget, size_t count)
+  Search(const Request& req, const tmap::Match_library& cells, xag::Budget& budget, size_t count)
       : r(req), lib(cells), work(budget), base(static_cast<unsigned>(r.available.size())), limit(count) {}
   std::vector<Plan> run() {
     if (r.variables <= tmap::kMaxLeaves) {
@@ -395,7 +395,7 @@ bool verify(const Request& request, const tmap::Match_library& cells, const Plan
   return plan.output < values.size() && values[plan.output] == request.truth;
 }
 
-std::vector<Plan> solve(const Request& r, const tmap::Match_library& cells, usyn::Budget& work, size_t limit) {
+std::vector<Plan> solve(const Request& r, const tmap::Match_library& cells, xag::Budget& work, size_t limit) {
   if (!limit || !r.variables || r.variables > tmap::kMaxGatePins || r.high.size() != std::max(1u, (1u << r.variables) / 64) - 1
       || (r.variables > tmap::kMaxLeaves && r.available.size() != r.variables) || r.available.size() < r.variables || r.late >= r.variables) {
     return {};
@@ -538,7 +538,7 @@ std::span<const std::vector<Step>> Cell_choices::forms(uint64_t truth, unsigned 
   return list;
 }
 
-std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, usyn::Budget& work) {
+std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, xag::Budget& work) {
   std::vector<Pair_binding> result;
   if (leaves != cell.inputs.size() || leaves > 6) {
     return result;

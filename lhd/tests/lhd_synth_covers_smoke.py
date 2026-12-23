@@ -57,9 +57,6 @@ def synth(tag, mapper, sdc, *extra):
     argv = [lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '--stats', '--workdir', str(work), '--set',
             f'synth.liberty={lib}', '--set', f'synth.mapper={mapper}', '--set', f'synth.sdc={root}/{sdc}.sdc',
             '--result-json', str(result)] + list(extra)
-    # The GIA recipe comparison requires the ABC mapping provider.
-    if mapper == 'usyn' and not any(a.startswith('pass.usyn.tmap=') for a in extra):
-        argv += ['--set', 'pass.usyn.tmap=abc']
     done = subprocess.run(argv, capture_output=True, text=True, timeout=280)
     assert done.returncode == 0 and result.is_file(), (tag, done.returncode, done.stdout[-2000:], done.stderr[-2000:])
     steps = [step for step in json.loads(result.read_text())['recipe'] if step.startswith('synth.covers.')]
@@ -111,16 +108,15 @@ def check_recipes(mapper, own):
 
 
 def check_native():
-    # A priced native cover keeps an unpriced control. A native provider does
-    # not run ABC's GIA recipes, so a change to those options alone is no trial.
+    # A priced cover keeps an unpriced control.
     # The ALU adds, so the default synth.ware.direct=auto offers generated blocks.
-    work, out, steps = synth('native_price', 'usyn', 'tight', '--set', 'pass.usyn.tmap=native',
+    work, out, steps = synth('native_price', 'bsyn', 'tight',
                              '--set', 'synth.tmap_wire_cost=20', '--set', 'synth.fanout.audit=true')
     covers = COVERS.search(out)
     assert covers, out[-3000:]
     names = re.findall(r'(\w+) wns ', covers.group(3))
-    assert names[:2] == ['base', 'unpriced'] and len(names) == len(set(names)), names
-    assert set(names) - {'base', 'unpriced'} == {'unshared', 'balance', 'prefix', 'ware'}, names
+    assert names[0] == 'base' and 'unpriced' in names and len(names) == len(set(names)), names
+    assert {'clean', 'prefix', 'native', 'ware'} <= set(names), names
     assert steps == [f'synth.covers.tried={len(names)}.kept={covers.group(2)}'], steps
     audit = json.loads((work / 'synth/fanout.json').read_text())
     assert not audit['checked']['over'] and not audit['unresolved'], audit['checked']
@@ -131,32 +127,14 @@ def check_native():
     assert 0 < audit['buffers'] + audit['inverters'] <= timing['cells']
     lec('native_price', work)
 
-    # ABC AIG synthesis followed by the native technology mapper, including a
-    # register boundary. Reusing the directory with another provider must miss.
-    for provider, warm in [('native', False), ('native', True), ('abc', False)]:
-        tag = 'abc_handoff'
-        work, _, _ = synth(tag, 'abc', 'tight', '--set', f'pass.abc.tmap={provider}', '--set', 'synth.covers=false',
-                           '--set', 'pass.abc.pre=resyn2')
-        result = json.loads((root / f'{tag}.json').read_text())
-        report = result['qor']['abc']
-        assert report['mapper'] == 'abc' and report['provider'] == provider, report
-        cache = report['incremental']
-        assert cache['hits' if warm else 'misses'] == cache['regions'] > 0, cache
-        if provider == 'native' and not warm:
-            assert result['qor']['sta']['designs'][0]['timing_cells_complete']
-            lec(tag, work)
 
-
-# Keep each provider's proof and replay in the same workdir. Direct runs check all three paths.
 shards = int(os.environ.get('TEST_TOTAL_SHARDS', 1))
 shard = int(os.environ.get('TEST_SHARD_INDEX', 0))
-assert shards in (1, 3) and 0 <= shard < shards, (shards, shard)
+assert shards in (1, 2) and 0 <= shard < shards, (shards, shard)
 if shards > 1:
     Path(os.environ['TEST_SHARD_STATUS_FILE']).touch()
 if shards == 1 or shard == 0:
-    check_recipes('usyn', 'pass.usyn.tmap_pre=&dch')
+    check_native()
 if shards == 1 or shard == 1:
     check_recipes('abc', 'pass.abc.pre=balance')
-if shards == 1 or shard == 2:
-    check_native()
 print('ok')

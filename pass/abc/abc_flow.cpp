@@ -49,8 +49,6 @@ bool lib_has_nldm_timing(const void* opaque) {
   return timing != nullptr && Vec_FltSize(&timing->pCellRise.vIndex0) > 1 && Vec_FltSize(&timing->pCellRise.vIndex1) > 1;
 }
 
-bool frame_has_nldm_timing() { return lib_has_nldm_timing(Abc_FrameReadLibScl()); }
-
 int area_relax_percent(float target, float achieved, uint32_t cap) {
   if (cap == 0 || target <= 0.0f || achieved <= 0.0f || achieved > target) {
     return 0;
@@ -139,7 +137,7 @@ Flow_result execute_flow(void* opaque, const Flow_plan& plan, const std::functio
   if (!admit("entry")) {
     return result;
   }
-  if (plan.flow.empty() && (!Abc_NtkIsMappedLogic(Abc_FrameReadNtk(frame)) || (plan.remappable && !plan.mapped_remap) || plan.area_candidate)) {
+  if (plan.flow.empty() && (!Abc_NtkIsMappedLogic(Abc_FrameReadNtk(frame)) || plan.remappable || plan.area_candidate)) {
     result.status = Flow_status::failed;
     result.stage = "invalid-mapped-sizing-plan";
     return result;

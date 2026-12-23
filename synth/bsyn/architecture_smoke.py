@@ -29,10 +29,7 @@ def synth(key, source, *options, mapper="bsyn", covers=False):
     result = subprocess.run(args, capture_output=True, text=True)
     report = json.loads((root / "r.json").read_text())
     assert result.returncode == 0, (report.get("error"), result.stderr[-1000:])
-    if mapper == "bsyn":
-        assert not (work / "synth/qor.json.usyn.json").exists()
-    trials = [s for s in report["recipe"] if s.startswith("synth.backsynth.generator ")]
-    return (root / "mapped.v").read_bytes(), trials, result.stdout
+    return (root / "mapped.v").read_bytes(), result.stdout
 
 
 product = """module m(input clk, input [5:0] a,b, output reg y);
@@ -41,17 +38,14 @@ product = """module m(input clk, input [5:0] a,b, output reg y);
 endmodule
 """
 # Alternate requests in one workdir. An automatic product of a direct seed is a
-# Dadda reduction, with no retry to time, and a pinned choice stays.
+# Dadda reduction, and a pinned choice stays.
 forced = {}
 for kind in ("tdm", "csa", "tree", "array", "dadda"):
-    net, trials, _ = synth("mult", product, "synth.multiplier=" + kind)
-    assert not trials
-    forced[kind] = net
+    forced[kind] = synth("mult", product, "synth.multiplier=" + kind)[0]
 assert len(set(forced.values())) == len(forced)
-net, trials, _ = synth("mult", product)
-assert not trials and net == forced["dadda"], trials
-assert "backward cover prefix" in synth("auto_mult", product, covers=True)[2]
-assert "backward cover dadda" not in synth("auto_mult", product, covers=True)[2]
+assert synth("mult", product)[0] == forced["dadda"]
+assert "backward cover prefix" in synth("auto_mult", product, covers=True)[1]
+assert "backward cover dadda" not in synth("auto_mult", product, covers=True)[1]
 assert synth("mult", product, "synth.multiplier=csa")[0] == forced["csa"]
 
 small = """module m(input clk, input [2:0] a,b, output reg y);
@@ -87,18 +81,17 @@ endmodule
 """
 synth("dot", dot, "synth.multiplier=dadda")
 prove("dot")
-assert "backward cover prefix" in synth("auto_dot", dot, covers=True)[2]
-assert "backward cover prefix" not in synth("pin_dot", dot, "synth.adder=brent", covers=True)[2]
+assert "backward cover prefix" in synth("auto_dot", dot, covers=True)[1]
+assert "backward cover prefix" not in synth("pin_dot", dot, "synth.adder=brent", covers=True)[1]
 # A sum in front of a product also gets the carry network with the fewest levels at a lower fanout.
 preadd = """module m(input clk, input [2:0] a,b,a2, output reg [6:0] y);
   wire [3:0] s=a+a2;
   always @(posedge clk) y<=s*b;
 endmodule
 """
-assert "backward cover sklansky" in synth("auto_preadd", preadd, covers=True)[2]
-for mapper in ("abc", "usyn"):
-    synth(mapper + "_dot", dot, "synth.multiplier=dadda", mapper=mapper)
-    prove(mapper + "_dot")
+assert "backward cover sklansky" in synth("auto_preadd", preadd, covers=True)[1]
+synth("abc_dot", dot, "synth.multiplier=dadda", mapper="abc")
+prove("abc_dot")
 
 # Not wide enough for a color of its own: the covers of a one-color design are whole-design trials.
 add = """module m(input clk, input [10:0] a,b, output reg [10:0] y);
@@ -108,12 +101,12 @@ endmodule
 auto = synth("adder", add)[0]
 assert auto == synth("adder", add, "synth.adder=brent")[0]
 assert auto != synth("adder", add, "synth.adder=rca")[0]
-assert "backward cover prefix" in synth("adder", add, "synth.adder=auto", covers=True)[2]
-assert "backward cover prefix" not in synth("adder", add, "synth.adder=rca", covers=True)[2]
+assert "backward cover prefix" in synth("adder", add, "synth.adder=auto", covers=True)[1]
+assert "backward cover prefix" not in synth("adder", add, "synth.adder=rca", covers=True)[1]
 # With a delay target the automatic generator runs before cleanup. Whole-design
 # carry trials must still be available on a miss and respect explicit pinning.
-trials = synth("budget", add, "synth.delay=100", covers=True)[2]
-pinned = synth("budget", add, "synth.delay=100", "synth.adder=rca", covers=True)[2]
+trials = synth("budget", add, "synth.delay=100", covers=True)[1]
+pinned = synth("budget", add, "synth.delay=100", "synth.adder=rca", covers=True)[1]
 for kind in ("brent", "sklansky", "prefix"):
     assert "backward cover " + kind in trials, trials
     assert "backward cover " + kind not in pinned, pinned
@@ -122,8 +115,8 @@ shift = """module m(input clk, input [15:0] a, input [3:0] b, output reg [15:0] 
   always @(posedge clk) y<=a<<b;
 endmodule
 """
-assert "backward cover reverse" in synth("shift", shift, covers=True)[2]
-assert "backward cover reverse" not in synth("shift", shift, "synth.barrel=log", covers=True)[2]
+assert "backward cover reverse" in synth("shift", shift, covers=True)[1]
+assert "backward cover reverse" not in synth("shift", shift, "synth.barrel=log", covers=True)[1]
 
 memory = """module m(input clk, input [5:0] a,b, input [7:0] d, input we, output [7:0] q);
   reg [7:0] rf [0:63];
@@ -131,7 +124,7 @@ memory = """module m(input clk, input [5:0] a,b, input [7:0] d, input we, output
   assign q=rf[b];
 endmodule
 """
-for mapper in ("abc", "usyn", "bsyn"):
+for mapper in ("abc", "bsyn"):
     def storage(mode, bits=257):
         return synth(mapper + mode, memory, "synth.memory=" + mode, f"synth.memory.max_bits={bits}", mapper=mapper)[0]
 

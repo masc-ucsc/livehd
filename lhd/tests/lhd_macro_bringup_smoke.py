@@ -15,8 +15,7 @@ def lhd(name, command, *, success=True):
     result = root / (name + '.json')
     diag = root / (name + '.diagnostics.jsonl')
     split = command.index('--') if '--' in command else len(command)  # reader args stay last
-    # A hang watchdog, not a runtime budget: bazel's own timeout bounds the test. The flattened
-    # state-array synth spends ~70 s in usyn's endpoint search on a fastbuild binary (8 s in opt).
+    # A hang watchdog, not a runtime budget: bazel's own timeout bounds the test.
     run = subprocess.run(['lhd/lhd', *command[:split], '--result-json', str(result), '--emit', f'diagnostics:{diag}', '-q', *command[split:]],
                          capture_output=True, text=True, timeout=240)
     data = json.loads(result.read_text())

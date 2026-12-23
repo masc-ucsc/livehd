@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plain USYN (no domino profile) on gated clocks whose gate and registers sit in
+"""BSYN on gated clocks whose gate and registers sit in
 different definitions: NVDLA's CKLNQD12 (a negedge flop sampling the enable, ANDed
 with the clock) shared by two instances, and a latch gate whose output clocks a
 register through a definition port. Both mapped netlists must prove against their
@@ -65,7 +65,7 @@ def synth(name):
     work = root / f'W_{name}'
     result = work / 'r.json'
     argv = [lhd, 'synth', str(root / f'{name}.v'), '--top', name, '-q', '--workdir', str(work),
-            '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc',
+            '--set', 'synth.mapper=bsyn',
             '--set', f'synth.liberty={root}/seq.lib', '--set', 'synth.rcx_rules=', '--set', f'synth.lef={libdir}/sky130hd.tlef,{root}/seq.lef',
             '--set', f'synth.sdc={sdc}', '--set', 'synth.timing=false', '--set', 'compile.slang.liberty_cells=true',
             '--result-json', str(result)]
@@ -90,4 +90,4 @@ for name in designs:
     assert v == 'proven-full' and not bounded, (name, v, bounded)
     v, _ = verdict(work, name, root / f'{name}_bad.v')
     assert v.startswith('refuted'), (name, 'bad', v)
-print('PASS: gated clocks across definitions prove after plain USYN, and a moved gate refutes')
+print('PASS: gated clocks across definitions prove after BSYN, and a moved gate refutes')

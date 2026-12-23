@@ -107,9 +107,9 @@ TEST(GrowthBudget, ResetAndRailTreeBuffersAreNotGrowth) {
     instance(*top, buf);
   }
   const Growth_budget budget{physical_size(*top, tech)};
-  // The placement trees (the reset tree under synth.fanout.reset_max, domino_rail_fanout) mint
+  // The placement trees (the reset tree under synth.fanout.reset_max) mint
   // these names, flattened with or without a hierarchy prefix.
-  for (const auto* name : {"__place_rsttree0", "u0.__place_rsttree3", "__place_railtree1"}) {
+  for (const auto* name : {"__place_rsttree0", "u0.__place_rsttree3"}) {
     instance(*top, buf).set_name(name);
   }
   EXPECT_EQ(physical_size(*top, tech).cells, 10U);
@@ -168,7 +168,7 @@ TEST(GrowthBudget, OnlyTheLeafNamesATreeBufferAndUpsizingIsGrowth) {
   budget.tree_master_um2 = 1;
   // A repair buffer named after a tree buffer, and a tree prefix inside a
   // hierarchy segment, are ordinary cells.
-  for (const auto* name : {"__place_rebuffer___place_railtree0_1_0", "__place_rsttree0.u_mem.q", "a.b___place_rsttree"}) {
+  for (const auto* name : {"__place_rebuffer___place_rsttree0_1_0", "__place_rsttree0.u_mem.q", "a.b___place_rsttree"}) {
     auto candidate = physical_size(*top, tech);
     const auto cell = instance(*top, buf);
     cell.set_name(name);
@@ -176,7 +176,7 @@ TEST(GrowthBudget, OnlyTheLeafNamesATreeBufferAndUpsizingIsGrowth) {
     cell.del_node();
   }
   const auto tree = instance(*top, buf);
-  tree.set_name("u0.__place_railtree0_2");
+  tree.set_name("u0.__place_rsttree0_2");
   auto size = physical_size(*top, tech);
   EXPECT_EQ(size.cells, 100U);
   EXPECT_EQ(size.tree_cells, 1U);

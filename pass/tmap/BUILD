@@ -3,13 +3,6 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 load("//tools:regression.bzl", "cc_test", "py_test")
 
-cc_test(
-    name = "depth_choices_smoke",
-    srcs = ["depth_choices_smoke.cpp", "test_library.hpp"],
-    copts = COPTS,
-    deps = [":mapper", "//pass/usyn:depth_choices", "@googletest//:gtest_main"],
-)
-
 py_test(
     name = "guarded_cuts_test",
     srcs = [
@@ -22,8 +15,8 @@ py_test(
 
 # The native technology mapper: Liberty cells and an AND/XOR
 # subject graph in, a synth::Cell_netlist out. No ABC, no graph, no pass
-# registration: `mapper` is the algorithm, `pass_tmap` plugs it into the
-# shared region pipeline as the `native` providers.
+# registration: `mapper` is the algorithm, `pass_tmap` runs it in the shared
+# region pipeline for BSYN and the placement.
 filegroup(
     name = "mapper_srcs",
     srcs = glob(
@@ -179,8 +172,9 @@ cc_library(
     ],
     hdrs = [
         "tmap_backend.hpp",
+        "tmap_provider.hpp",
         "//synth/bsyn:bsyn_salt",
-        "//pass/usyn:usyn_salt",
+        "//synth/xag:xag_salt",
         ":tmap_salt",
     ],
     copts = COPTS,
@@ -199,7 +193,7 @@ cc_library(
         "//pass/synth",
         "@cvc5//:sat_solver",
     ],
-    alwayslink = True,  # static provider registration
+    alwayslink = True,  # static cone provider registration
 )
 
 cc_test(
@@ -301,7 +295,7 @@ cc_test(
     ],
 )
 
-# The `native` providers through the interfaces pass.usyn and the placement use, with no ABC linked.
+# The interfaces BSYN and the placement use, with no ABC linked.
 cc_test(
     name = "tmap_provider_test",
     size = "small",
@@ -315,8 +309,6 @@ cc_test(
         "//graph",
         "//pass/partition:flatten",
         "//pass/synth",
-        "//pass/usyn:usyn_logic",
-        "//pass/usyn:usyn_semantic",
         "@googletest//:gtest_main",
         "@hhds//hhds:core",
     ],

@@ -390,39 +390,7 @@ bool write_pretty_sta(const rapidjson::Value& d, bool stats) {
   return true;
 }
 
-bool write_pretty_usyn(const rapidjson::Value& d, bool stats) {
-  const auto totals = d.FindMember("totals");
-  if (totals == d.MemberEnd() || !totals->value.IsObject()) {
-    return false;
-  }
-  double regions = 0, registers = 0, endpoints = 0, cells = 0;
-  json_num(totals->value, "regions", regions);
-  json_num(totals->value, "register_bits", registers);
-  json_num(totals->value, "eligible_endpoints", endpoints);
-  json_num(totals->value, "selected_cells", cells);
-  std::print("  qor: usyn '{}' ({}): {:.0f} definition region(s), {:.0f} register bits, {:.0f} endpoints, {:.0f} selected cells\n", json_str(d, "top"),
-             json_str(d, "output"), regions, registers, endpoints, cells);
-  if (stats) {
-    if (auto rows = d.FindMember("regions"); rows != d.MemberEnd() && rows->value.IsArray()) {
-      for (const auto& row : rows->value.GetArray()) {
-        if (!row.IsObject()) {
-          continue;
-        }
-        double before = 0, after = 0;
-        if (auto c = row.FindMember("before"); c != row.MemberEnd() && c->value.IsObject()) {
-          json_num(c->value, "total", before);
-        }
-        if (auto c = row.FindMember("after"); c != row.MemberEnd() && c->value.IsObject()) {
-          json_num(c->value, "total", after);
-        }
-        std::print("  usyn[stats]: module='{}' estimated_cost={:.0f}->{:.0f}\n", json_str(row, "module"), before, after);
-      }
-    }
-  }
-  return true;
-}
-
-// kind:"technology-map" (pass.abc and pass.usyn qor.json, one shared core): the one-line summary from `total`
+// kind:"technology-map" (pass.abc and pass.bsyn qor.json): the one-line summary from `total`
 // (the same shape as the pass's own step-log line), then one tmap[stats] row per region under --stats.
 bool write_pretty_tmap(const rapidjson::Value& d, bool stats) {
   const auto rows = d.FindMember("regions");
@@ -439,9 +407,8 @@ bool write_pretty_tmap(const rapidjson::Value& d, bool stats) {
     json_num(t, "gates", gates);
     json_num(t, "area", area);
   }
-  const auto provider = json_str(d, "provider");
-  line = std::format("  qor: technology-map '{}' provider={}: {:.0f} region(s), {:.0f} gates, area {:.2f}", json_str(d, "top"),
-                     provider.empty() ? std::string{"abc"} : provider, regions, gates, area);
+  line = std::format("  qor: technology-map '{}' mapper={}: {:.0f} region(s), {:.0f} gates, area {:.2f}", json_str(d, "top"), json_str(d, "mapper"), regions,
+                     gates, area);
   if (has_total) {
     const auto& t = tit->value;
     if (double md = 0; json_num(t, "max_delay", md)) {
@@ -514,8 +481,6 @@ void write_pretty_qor(const std::string& qor_json, bool stats) {
       rendered = write_pretty_sta(d, stats);
     } else if (kind == "abc-map") {  // a report stored by an older binary (replayed from a workdir)
       rendered = write_pretty_tmap(d, stats);
-    } else if (kind == "usyn") {
-      rendered = write_pretty_usyn(d, stats);
     } else if (kind == "technology-map") {
       rendered = write_pretty_tmap(d, stats);
     } else if (kind == "synth") {
@@ -536,12 +501,8 @@ void write_pretty_qor(const std::string& qor_json, bool stats) {
         }
         std::print("\n");
       }
-      // Logical selection, optional mapping and optional STA have separate
-      // reports. Render each just as its standalone pass would.
+      // The mapping and the optional STA have separate reports. Render each just as its standalone pass would.
       rendered = true;
-      if (auto u = d.FindMember("usyn"); u != d.MemberEnd() && u->value.IsObject()) {
-        rendered = write_pretty_usyn(u->value, stats) && rendered;
-      }
       if (auto a = d.FindMember("abc"); a != d.MemberEnd() && a->value.IsObject()) {
         rendered = write_pretty_tmap(a->value, stats) && rendered;
       }

@@ -24,7 +24,6 @@ class RegressionSelection(unittest.TestCase):
             (['inou/lefdef/lef.cpp'], 'backend'),
             (['tools/routetruth/extract.py'], 'backend'),
             (['pass/abc/abc.cpp'], 'all'),
-            (['pass/usyn/usyn.cpp'], 'all'),
             (['pass/synth/map.cpp'], 'all'),
             (['pass/tmap/mapper.cpp'], 'all'),
             (['lhd/lhd.cpp'], 'all'),

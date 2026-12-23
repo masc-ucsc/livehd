@@ -759,9 +759,7 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
   // opportunity, and the log is where its own output already is.
   set_crash_context(method, opts.workdir_scratch ? std::string_view{} : std::string_view{log});
   {
-    // SSyn uses the same region driver but replaces the entire USyn search.
-    // Keep the pass name in the recipe and time the actual algorithm here.
-    Phase_timer phase(res, method == "pass.usyn" && var.aig_mapper ? "synth.ssyn.aig" : method);
+    Phase_timer phase(res, method);
     Stdout_to_log redirect(log);
     // Caught, not left to unwind: everything below (mirroring the log, naming
     // it in the hint) has to happen with fd 1 already restored, and the
@@ -779,14 +777,7 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
           }
         }
       }
-      if (const auto* mapper = mapper_of_method(method); mapper != nullptr && !mapper->report.empty()) {
-        // A mapper with its own report archives its provenance: the lhd invocation record.
-        auto contextual = labels;
-        contextual["invocation_context"] = synth_invocation_context(opts, res, labels);
-        Pass::eprp.run_method_now(method, var, contextual);
-      } else {
-        Pass::eprp.run_method_now(method, var, labels);
-      }
+      Pass::eprp.run_method_now(method, var, labels);
     } catch (...) {
       failure = std::current_exception();
     }
@@ -865,11 +856,6 @@ std::string_view set_pass_method(std::string_view set_name) {
 // options and --set/--config rejects them.
 bool is_kernel_label(std::string_view flag) { return flag == "files" || flag == "path" || flag == "odir"; }
 
-// Direct BSYN settings share the native mapper's stage dictionary with USYN.
-static std::string mapper_label(std::string_view pass, std::string_view flag) {
-  return pass == "pass.backsynth" ? std::format("backsynth.{}", flag) : std::string{flag};
-}
-
 // canonical `<pass>.flag=value` set entries for `pass_name` -> EPRP labels.
 // Keys arrive canonicalized (canonical_set_key, at parse time), so the pass
 // token may itself contain dots (e.g. `pass.abc`); split on the LAST dot so
@@ -885,10 +871,10 @@ void merge_sets(const Options& opts, std::string_view pass_name, Eprp_var::Eprp_
     if (flag == "log") {
       continue;  // `<channel>.log` is a livehd::log channel (apply_log_settings), not a pass label
     }
-    if (pass != pass_name && !(pass_name == "pass.usyn" && pass == "pass.backsynth")) {
+    if (pass != pass_name) {
       continue;
     }
-    labels[mapper_label(pass, flag)] = value;
+    labels[flag] = value;
   }
 }
 
@@ -1319,42 +1305,6 @@ std::optional<double> sdc_min_clock_period_ps(const std::string& sdc_path, const
   return best;
 }
 
-bool domino_profile(const Eprp_var::Eprp_dict& usyn_labels) {
-  const auto it = usyn_labels.find("physical");
-  return it != usyn_labels.end() && it->second == "domino_provisional";
-}
-
-void domino_profile_labels(const Options& opts, const std::string& lefs, Eprp_var::Eprp_dict& labels) {
-  labels["lef"] = lefs;
-  labels["row_access"] = "default";
-  if (opts.metadata) {
-    const auto records = opts.metadata->select("livehd.physical.row_access", opts.top);
-    if (records.size() > 1) {
-      throw Lhd_error{"config", "multiple row-access conventions match this design", "keep one convention per design"};
-    }
-    if (!records.empty()) {
-      const auto& record = *records.front();
-      if (!record.HasMember("convention") || !record["convention"].IsObject()) {
-        throw Lhd_error{"config", "row-access metadata needs a convention object", ""};
-      }
-      labels["row_access"] = livehd::metadata::canonical(record["convention"]);
-    }
-  }
-  if (labels.contains("domino_clock") && !labels["domino_clock"].empty()) {
-    return;
-  }
-  // The one constrained domain: an SDC whose only clock is defined on one
-  // port. Anything else leaves domino_clock unset, which pass.usyn refuses
-  // with a hint to name it.
-  const auto sdc = synth_set(opts, "sdc", "");
-  if (sdc.empty()) {
-    return;
-  }
-  if (const auto clock = sdc_single_clock(sdc)) {
-    labels["domino_clock"] = clock->port;
-  }
-}
-
 std::vector<Sdc_clock> sdc_clocks(const std::string& sdc_path) {
   std::vector<Sdc_clock> found;
   for (const auto& clock : sdc_alone(sdc_path).clocks) {
@@ -1372,14 +1322,6 @@ std::vector<Sdc_clock> sdc_clocks(const std::string& sdc_path) {
     }
   }
   return found;
-}
-
-std::optional<Sdc_clock> sdc_single_clock(const std::string& sdc_path) {
-  auto clocks = sdc_clocks(sdc_path);
-  if (clocks.size() == 1 && clocks.front().port_resolved) {
-    return std::move(clocks.front());
-  }
-  return std::nullopt;
 }
 
 std::string flatten_label(const Options& opts) {
@@ -1441,9 +1383,10 @@ uint64_t memory_max_bits(const Options& opts) {
 }
 
 void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::Eprp_dict& labels) {
+  const bool abc = method == "pass.abc";
   // Concurrency is lhd.jobs alone (0 = the available CPUs): ABC's worker cap follows it; its RAM admission still
   // gates each worker.
-  if (method == "pass.abc") {
+  if (abc) {
     labels["threads"] = std::to_string(std::max(1u, livehd::Job_manager::global().ceiling()));
   }
   // synth.delay / synth.memory are the run-wide spellings of source attributes;
@@ -1453,19 +1396,17 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
     if (k == "synth.delay" && !v.empty()) {
       labels["delay"] = v;
       have_delay = true;
-    } else if (k == "synth.abc_pre" && method == "pass.abc" && !v.empty()) {
+    } else if (k == "synth.abc_pre" && abc && !v.empty()) {
       labels["pre"] = v;
     }
   }
   // synth.memory.max_bits is the one memory size threshold of both mappers (auto: 1024, or 2048 under sram).
-  if (method == "pass.abc" || method == "pass.usyn") {
-    labels["memory_max_bits"] = std::to_string(memory_max_bits(opts));
-  }
-  // synth.memory is the one storage knob of both mappers (pass.abc.memory / pass.usyn.memory are retired):
+  labels["memory_max_bits"] = std::to_string(memory_max_bits(opts));
+  // synth.memory is the one storage knob of both mappers (pass.abc.memory / pass.bsyn.memory are retired):
   // flops = fold every memory, macro = keep every memory native, auto = fold within synth.memory.max_bits (or over
   // 3 ports), sram = generated macros (pass/synth/sram_macro.hpp), folding only a memory below the smallest macro or
   // one no macro can realize.
-  if (method == "pass.abc" || method == "pass.usyn") {
+  {
     // effective_memory_mode: with placement, `auto` is `sram_fit` (generated macros for macro-shaped memories,
     // flops for the rest); synth.memory=macro still keeps a memory native on purpose.
     const auto memory = effective_memory_mode(opts);
@@ -1513,17 +1454,12 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
       }
     }
   }
-  if (const auto* mapper = mapper_of_method(method); mapper != nullptr && mapper->inherits_abc) {
-    // The mapper exposes ABC's whole mapping vocabulary, so the ABC namespace is
-    // the shared spelling; the pass's own namespace is merged last and wins.
-    merge_sets(opts, "pass.abc", labels);
-  }
   // The shared synth.<key> spellings (kSynthMapperLabels). A label the caller already resolved (`lhd synth`
   // reads synth_set with its own defaults, and gates clock_gate on the Liberty's ICG cell) stays.
   for (const auto& m : kSynthMapperLabels) {
     const auto full  = std::string("synth.") + std::string(m.synth_key);
     const auto label = std::string(m.label);
-    if (labels.contains(label)) {
+    if (labels.contains(label) || (!m.only.empty() && m.only != method)) {
       continue;
     }
     for (const auto& [k, v] : opts.sets) {
@@ -1550,7 +1486,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
       throw Lhd_error{"usage", "synth.block_size=0 is no longer the automatic value", "use synth.block_size=auto"};
     }
   }
-  if (!labels.contains("io_load")) {
+  if (abc && !labels.contains("io_load")) {
     labels["io_load"] = resolve_io_load(opts, configured_setup_liberty(opts));
   }
   // One default for both mappers where the passes used to differ (an explicit synth.<key> was forwarded above).
@@ -1559,7 +1495,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
            std::tuple{     "boundary",      "boundary", "false"},
            std::tuple{"derived_clock", "clock.derived",  "true"}
   }) {
-    if (!labels.contains(key)) {
+    if (!labels.contains(key) && synth_mapper_label_of_label(method, key) != nullptr) {
       labels[key] = synth_set(opts, synth_key, def);
     }
   }
@@ -1567,8 +1503,8 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   // color), only true forces the whole design into one region. There is no never-flatten mode.
   labels["flatten"] = flatten_label(opts);
   merge_sets(opts, method, labels);
-  if (method == "pass.usyn") {
-    labels.try_emplace("tmap", kDefaultUsynTmap);
+  if (!abc) {
+    return;  // the tuning store below holds ABC recipes
   }
   const auto profile = synth_set(opts, "tune.profile", "auto");
   const auto validate = synth_set(opts, "tune.validate", "structural");
@@ -1600,27 +1536,6 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   labels["tune_persist"] = opts.incremental ? "true" : "false";
   // No satopt labels: satopt runs only in the compile graph pipeline, and a
   // mapper maps what compile produced.
-}
-
-bool mapper_maps_cells(const Options& opts, std::string_view method) {
-  if (method == "pass.abc") {
-    Eprp_var::Eprp_dict labels;
-    merge_sets(opts, method, labels);
-    if (const auto it = labels.find("tmap"); it != labels.end() && it->second != "abc" && it->second != "native") {
-      throw Lhd_error{"usage", "pass.abc.tmap expects abc|native", ""};
-    }
-  }
-  if (method != "pass.usyn") {
-    return true;
-  }
-  Eprp_var::Eprp_dict labels;
-  merge_sets(opts, method, labels);
-  const auto it = labels.find("tmap");
-  const auto mode = it == labels.end() ? kDefaultUsynTmap : std::string_view{it->second};
-  if (mode != "none" && mode != "abc" && mode != "native") {
-    throw Lhd_error{"usage", "pass.usyn.tmap expects none|abc|native", ""};
-  }
-  return mode != "none";
 }
 
 // Validate every --set/--config entry against the live registry: a typo'd
@@ -1672,7 +1587,7 @@ void check_known_set_passes(const Options& opts) {
                          && synth_set(opts, "input_mapped_def", "").empty();
   if (abc_pass || abc_synth) {
     throw Lhd_error{"unsupported", "ABC synthesis is unavailable in this build",
-                    abc_pass ? "use lhd pass usyn or build with ABC enabled" : "use synth.mapper=usyn or build with ABC enabled"};
+                    abc_pass ? "use lhd pass bsyn or build with ABC enabled" : "use synth.mapper=bsyn or build with ABC enabled"};
   }
 #endif
   for (const auto& [key, value] : opts.sets) {
@@ -1784,21 +1699,13 @@ void check_known_set_passes(const Options& opts) {
     if (mapper_of_method(pass) != nullptr && flag == "library") {
       throw Lhd_error{"usage", std::format("--set/--config '{}.library' was removed", pass),
                       std::format("use --set synth.liberty={0} instead (the one Liberty every reader shares: pass.abc, "
-                                  "pass.usyn, pass.opentimer and `lhd synth`)",
+                                  "pass.bsyn, pass.opentimer and `lhd synth`)",
                                   value)};
     }
-    if (pass == "pass.usyn" && (flag == "timing_files" || flag == "invocation_context" || flag == "cache_dir" || flag == "lef" || flag == "row_access")) {
-      // INTERNAL kernel-plumbed labels (synth.liberty/sdc/spef, the lhd
-      // invocation record, the persistent cache root, and synth.lef /
-      // positional livehd.physical.row_access metadata for the domino profile). A user --set either
-      // did nothing or bypassed the one lhd.incremental switch; refuse it and
-      // name the real spelling.
-      throw Lhd_error{"usage", std::format("--set/--config 'pass.usyn.{}' is INTERNAL", flag),
-                      flag == "timing_files" ? "the timing environment comes from --set synth.liberty / synth.sdc / synth.spef"
-                      : flag == "cache_dir"  ? "the logical/tmap cache lives under a named --workdir and follows --set lhd.incremental=true|false"
-                      : flag == "lef"        ? "the LEFs come from --set synth.lef"
-                      : flag == "row_access" ? "the row-access convention comes from positional livehd.physical.row_access metadata"
-                                             : "the invocation record is captured by the lhd kernel, not by a --set"};
+    if (pass == "pass.bsyn" && (flag == "cache_dir" || flag == "lef")) {
+      throw Lhd_error{
+          "usage", std::format("--set/--config 'pass.bsyn.{}' is INTERNAL", flag),
+          flag == "lef" ? "the LEFs come from --set synth.lef" : "the region cache lives under a named --workdir and follows --set lhd.incremental=true|false"};
     }
     if (pass == "compile.yosys" && flag == "liberty") {
       // The yosys front-end's Liberty tech-map knob was dead code (the label was
@@ -1873,9 +1780,9 @@ void check_known_set_passes(const Options& opts) {
                                     "opentimer.*)",
                                     known)};
       }
-      if (opt->kind == Synth_set_option::Kind::mapper && synth_mapper(value) == nullptr) {
-        throw Lhd_error{"usage", std::format("synth.mapper expects abc|usyn|bsyn|ssyn, got '{}'", value),
-                        value == "synth" ? "the unate-synthesis mapper was renamed: use --set synth.mapper=usyn" : ""};
+      if (opt->kind == Synth_set_option::Kind::mapper && find_mapper(value) == nullptr) {
+        throw Lhd_error{"usage", std::format("synth.mapper expects bsyn|abc, got '{}'", value),
+                        value == "usyn" || value == "ssyn" ? "this experimental mapper was removed: use bsyn" : ""};
       }
       if (opt->kind == Synth_set_option::Kind::source_only) {
         throw Lhd_error{"usage", std::format("synth.{} is a source attribute with no run-wide value", flag),
@@ -1918,8 +1825,8 @@ void check_known_set_passes(const Options& opts) {
           throw Lhd_error{"usage", std::format("--set/--config synth.{} expects a non-negative integer, got '{}'", flag, value), ""};
         }
       }
-      if (flag == "wire_spread" && value != "block" && !str_tools::parse_bool(value).has_value()) {
-        throw Lhd_error{"usage", std::format("--set/--config synth.wire_spread expects true|false|block, got '{}'", value), ""};
+      if (flag == "wire_spread" && value != "none" && value != "color") {
+        throw Lhd_error{"usage", std::format("--set/--config synth.wire_spread expects none|color, got '{}'", value), ""};
       }
       if ((opt->kind == Synth_set_option::Kind::boolean || (opt->kind == Synth_set_option::Kind::auto_boolean && value != "auto")
            || (flag == "clock.tree.balance" && value != "verified"))
@@ -1997,6 +1904,9 @@ void check_known_set_passes(const Options& opts) {
         std::string_view f2 = renamed_flag(flag_full);
         std::string ns2 = std::string{rn.new_ns};
         std::string v2 = value;
+        if (pass == "pass.usyn" && f2.starts_with("tmap_")) {
+          f2.remove_prefix(std::string_view{"tmap_"}.size());
+        }
         // An old sim.* spelling reached through the removed namespace goes
         // straight to its CURRENT name: `compile.sim.color_dirty=1` -> use
         // sim.tune.dirty=on, never the rejected sim.color_dirty (a two-step dead end).
@@ -2043,6 +1953,21 @@ void check_known_set_passes(const Options& opts) {
               throw Lhd_error{"usage", std::format("--set/--config '{}.{}' was removed", pass, flag), std::string{why}};
             }
           }
+        }
+        if (ns2 == "pass.bsyn") {
+          // Some old labels moved to synth.*, others disappeared with the mapper.
+          const auto replacement = canonical_set_key(f2, ns2);
+          const auto message = std::format("--set/--config '{}' was removed", key);
+          if (f2 == "topology" && value != "mixed" && value != "xag") {
+            throw Lhd_error{"usage", message, "pass.bsyn.topology supports mixed or xag"};
+          }
+          if (f2 == "seed" && value != "balanced" && value != "clean" && value != "native") {
+            throw Lhd_error{"usage", message, "synth.backsynth.seed supports balanced, clean or native"};
+          }
+          if (std::ranges::any_of(list_set_options(), [&](const auto& option) { return option.name == replacement; })) {
+            throw Lhd_error{"usage", message, std::format("use --set {}={} instead", replacement, value)};
+          }
+          throw Lhd_error{"usage", message, "see `lhd help pass bsyn` for supported options"};
         }
         throw Lhd_error{"usage", std::format("--set/--config '{}.{}' was removed (the {}.* spelling no longer exists)", pass, flag, rn.old_ns),
                         std::format("use --set {}.{}={} instead", ns2, f2, v2)};
@@ -2105,7 +2030,7 @@ void check_known_set_passes(const Options& opts) {
                       "outputs ride typed slots (--emit/--emit-dir) and inputs are positional; see `lhd help`"};
     }
     const auto* m = Pass::eprp.get_method(method);
-    if (m == nullptr || !m->has_label(mapper_label(pass, flag))) {
+    if (m == nullptr || !m->has_label(flag)) {
       if (auto f2 = renamed_flag(flag); m != nullptr && f2 != flag && m->has_label(f2)) {
         std::string replacement_pass{pass};
         for (const auto& common : kFormalCommonFlags) {

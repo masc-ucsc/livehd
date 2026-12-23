@@ -36,7 +36,7 @@ sdc.write_text('create_clock -name clk -period 10 [get_ports clk]\n'
 work = root / 'work'
 result = root / 'result.json'
 command = ['lhd/lhd', 'synth', str(rtl), '--top', 'dut', '--workdir', str(work), '--result-json', str(result)]
-for option in ('synth.mapper=usyn', 'pass.usyn.tmap=native', 'synth.timing.targets=true',
+for option in ('synth.mapper=bsyn', 'synth.timing.targets=true',
                'synth.place=true', 'synth.place.utilization=0.30', 'synth.route=true', 'synth.fanout.max=4', 'synth.place.snapshots=true',
                'synth.place.pcrs=true', 'synth.clock.tree=true',
                'synth.place.virtual_buffers.after_gr=true', 'synth.place.virtual_buffers.repeaters=true',

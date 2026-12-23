@@ -62,9 +62,9 @@ enum class Loop_reassoc {
 // `reassociate_loops` merges the associative chains an expanded carried loop
 // leaves into balanced n-ary cells (reassoc.hpp). pass.abc asks for `all`:
 // ABC maps the structure it is handed and does not rebalance a 16-link chain.
-// pass.usyn asks for `guarded`: its XAG flow measured neutral to worse on
-// balanced plain loop chains (lhdtrack br_arb_lru +8% delay), but a guarded
-// accumulation's chain it maps linearly (Reassoc_trees::guarded).
+// pass.bsyn asks for `guarded`: balanced plain loop chains measured neutral to
+// worse there, a guarded accumulation's chain is better merged
+// (Reassoc_trees::guarded).
 // `state` runs the register clean-ups of the private copy, after specialization and before
 // the loops are prepared: `merge_registers` (synth.merge_registers, on under `lhd synth`) merges
 // registers that are the same machine (register_merge.hpp), then `state_sweep`
@@ -81,7 +81,6 @@ struct State_options {
   bool clock_gate = false;
   uint32_t clock_gate_min_bits = 4;
   uint32_t clock_gate_depth = 1;
-  bool gate_sync_reset = true;
   std::string_view clock_data_input{};
   std::string_view top;  // the definition whose outputs the sweep must keep in full
 };

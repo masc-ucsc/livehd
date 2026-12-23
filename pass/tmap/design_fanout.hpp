@@ -77,7 +77,6 @@ struct Design_fanout_options {
   // Window above worst slack for optional data isolation, a fraction of the time the worst path takes. Drivers with
   // more slack than the worst path can reach by its own isolation are left alone.
   float shield_window = 0;
-  bool shield_with_trees_only = false;  // avoid starting a sizing pass for optional isolation alone
   std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
 };
 

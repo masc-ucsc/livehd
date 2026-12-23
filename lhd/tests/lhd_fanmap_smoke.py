@@ -30,7 +30,7 @@ for name, op in pairs:
     work = root / name
     for enabled in ("false", "true", "true"):
         cmd = ["lhd/lhd", "synth", str(rtl), "--top", "both", "--workdir", str(work), "--set", f"synth.liberty={lib}",
-               "--set", "synth.timing=false", "--set", "synth.mapper=usyn", "--set", "pass.usyn.tmap=native",
+               "--set", "synth.timing=false", "--set", "synth.mapper=bsyn",
                "--set", f"synth.tmap_pairs={enabled}", "--set", "synth.fanout.audit=true", "--emit", f"verilog:{net}", "-q"]
         subprocess.run(cmd, check=True)
         text = net.read_text()
@@ -83,7 +83,7 @@ for name, width, groups in [("AO2222", 2, 4), ("AOI333", 3, 3)]:
             cell = cell.replace('fall_transition(scalar){values("0.1");}', '')
         lib.write_text(base[:base.rfind("}")] + cell + "}\n")
         subprocess.run(["lhd/lhd", "synth", str(rtl), "--top", "wide", "--workdir", str(work), "--set", f"synth.liberty={lib}",
-                        "--set", "synth.mapper=usyn", "--set", "pass.usyn.tmap=native", "--set", "synth.covers=false",
+                        "--set", "synth.mapper=bsyn", "--set", "synth.covers=false",
                         "--set", "synth.timing=true", "--set", "synth.fanout.audit=true", "--emit", f"verilog:{net}", "-q"], check=True)
         text = net.read_text()
         instances = re.findall(rf"^{name}\s+\w+\s*\((.*?)\);", text, re.M | re.S)
@@ -135,7 +135,7 @@ for name, op in pairs:
            "--set", "synth.rcx_rules=",
            "--set", f"synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}", "--set", "synth.place=true", "--set", "synth.place.iterations=20",
            "--set", "synth.place.grid.density=8", "--set", "synth.place.timing_driven=false", "--set", "synth.place.legalize=true",
-           "--set", "synth.tmap_pairs=true", "--set", "synth.mapper=usyn", "--set", "pass.usyn.tmap=native", "--set", "synth.covers=false",
+           "--set", "synth.tmap_pairs=true", "--set", "synth.mapper=bsyn", "--set", "synth.covers=false",
            "--set", "synth.fanout.audit=true", "--emit", f"verilog:{net}", "-q"]
     result = json.loads(subprocess.check_output(cmd))
     assert result["qor"]["place"]["legal"], result["qor"]["place"]
@@ -262,8 +262,8 @@ for mixed in (False, True):
         net = root / "fork.v"
         report = root / "fork.json"
         options = [f"synth.liberty={fork}", "synth.rcx_rules=", f"synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef,{lef}", f"synth.sdc={sdc}",
-                   "synth.mapper=usyn", "pass.usyn.tmap=native", "synth.covers=false", f"synth.tmap_pairs={enabled}",
-                   "synth.fanout.max=4", "synth.fanout.audit=true", "synth.place=true", "synth.place.utilization=0.30", "synth.route=true",
+                   "synth.mapper=bsyn", "synth.covers=false", "synth.backsynth.virtual_buffers=true", "synth.backsynth.rounds=0", f"synth.tmap_pairs={enabled}",
+                   "synth.fanout.max=4", "synth.fanout.audit=true", "synth.place=true", "synth.place.utilization=0.40", "synth.route=true",
                    "synth.place.iterations=20", "synth.place.grid.density=8", "synth.place.timing_driven=false", "synth.place.legalize=true",
                    "synth.place.io_resynth=0", "synth.place.growth=0", f"synth.place.growth.electrical={0.35 if mixed else 0.10}",
                    f"synth.place.legroute.tile_rows={4 if mixed else 8}", "synth.place.legroute.tile_flops=8"]

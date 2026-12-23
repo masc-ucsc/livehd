@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The flat k-LUT network (`Lnet`, abc_cleanup.md section 4, domino.md 5.1):
+// The flat k-LUT network (`Lnet`):
 // one region's (or one proof cone's) logic, owned by one worker. Nodes are
 // numbered densely in topological order; node 0 is the constant 0. A node is
 // a constant, a source (a PI or a latch output) or a LUT of at most
@@ -15,8 +15,7 @@
 // object. A STRASH network (strash()) is its normalized form: the sources in
 // CI order (inputs, then latch outputs), then structurally hashed 2-input
 // gates with complemented edges folded into their tables, and nothing no
-// output reaches. A cover (pass/usyn) is a coarse network over the same
-// boundary: one LUT per gate, with its SOP as side data.
+// output reaches.
 #include <array>
 #include <bitset>
 #include <cstdint>
@@ -61,17 +60,6 @@ public:
     std::string name;
     Lid created = 0;  // the network size when it was recorded: its creation position
   };
-  // A sum of products over a LUT's fanins (bit i of care/ones = fanin i):
-  // f = OR of the cubes, or its complement when `complemented`.
-  struct Cube {
-    uint32_t care = 0;
-    uint32_t ones = 0;
-  };
-  struct Sop {
-    std::vector<Cube> cubes;
-    bool complemented = false;
-  };
-
   Lnet();
 
   [[nodiscard]] size_t size() const { return kind_.size(); }
@@ -89,8 +77,6 @@ public:
   }
   // f(x) for the fanin assignment x (bit i = fanin i).
   [[nodiscard]] bool eval(Lid n, uint32_t x) const { return (table(n)[x >> 6] >> (x & 63)) & 1; }
-  // The LUT's SOP side data, or null.
-  [[nodiscard]] const Sop* sop(Lid n) const { return n < sop_of_.size() && sop_of_[n] != kNone ? &sops_[sop_of_[n]] : nullptr; }
   // Readers among nodes, outputs and latch inputs.
   [[nodiscard]] uint32_t fanout_count(Lid n) const { return fanout_[n]; }
   // LUT levels from the sources and constants (0).
@@ -106,7 +92,6 @@ public:
   Lid add_lut(std::span<const Lid> fanins, uint64_t fn);
   Lid add_lut(std::initializer_list<Lid> fanins, uint64_t fn) { return add_lut(std::span<const Lid>(fanins.begin(), fanins.size()), fn); }
   Lid add_lut(std::span<const Lid> fanins, std::span<const uint64_t> table);
-  void set_sop(Lid n, Sop sop);
 
   // A primary input: a demanded bit of a region input or of a black-box output.
   Lid add_input(std::string name);
@@ -135,24 +120,11 @@ private:
   std::vector<Latch> latches_;
   std::vector<Output> outputs_;
   std::vector<std::array<uint64_t, 4>> wide_;  // tables of 7-8 fanin LUTs (fn_ indexes)
-  std::vector<Sop> sops_;
-  std::vector<uint32_t> sop_of_;  // node -> sops_ index or kNone (sized on demand)
 };
 
 // The combinational outputs of a network in CO order: its outputs, then its
 // latch inputs (kNone for a latch whose input was never set).
 [[nodiscard]] std::vector<Lid> combinational_outputs(const Lnet& net);
-
-// The native mapper asks the logical producer for alternate implementations
-// of a small, ordered cut after partitioning. All outputs must equal the same
-// replicated truth table. No persisted graph or graph node ids cross this API.
-struct Cut_choices {
-  using Truth = std::bitset<256>;  // bounded eight-leaf synthesis, independent of ordinary NP matches
-  using Build = std::function<std::optional<Lnet>(const Truth&, std::span<const float>, uint64_t&)>;
-  Build build;
-  uint64_t producer = 0, credits = 0;
-  uint32_t limit = 0;
-};
 
 struct Strash_options {
   // Keep an XOR as one 2-input node; false builds it from three ANDs.

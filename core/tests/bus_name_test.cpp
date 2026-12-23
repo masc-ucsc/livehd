@@ -55,6 +55,8 @@ TEST(Bus_name, ModelSuffix) {
 TEST(Bus_name, CellStateOwner) {
   EXPECT_EQ(bn::cell_state_owner("u.pop_valid.flop_16").value_or("-"), "u.pop_valid");
   EXPECT_EQ(bn::cell_state_owner("pop_valid_cgen1.flop_16").value_or("-"), "pop_valid");  // cgen uniquifier undone
+  EXPECT_EQ(bn::cell_state_owner("u.z__inst.IQ").value_or("-"), "u.z");                   // placement's rename undone
+  EXPECT_EQ(bn::cell_state_owner("z__inst").value_or("-"), "z");
   EXPECT_EQ(bn::cell_state_owner("q.IQ").value_or("-"), "q");
   EXPECT_EQ(bn::cell_state_owner("x_cgen.IQ").value_or("-"), "x_cgen");  // no digits: a real name
   EXPECT_FALSE(bn::cell_state_owner("q").has_value());

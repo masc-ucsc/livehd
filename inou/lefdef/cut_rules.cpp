@@ -1496,22 +1496,53 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
                                                    Cut_enclosure_policy policy) {
   return cut_enclosures(cut, dbu, cut_size, above, metal, extent, Cut_enclosure_query{.policy = policy});
 }
-int minimum_cuts(const Technology& tech, const std::string& lower, const std::string& upper, double lower_width, double upper_width) {
-  int cuts = 1;
-  const auto apply = [&](const std::string& layer, double width, const char* other_side) {
+namespace {
+void visit_minimum_cuts(const Technology& tech, const std::string& lower, const std::string& upper, double lower_width, double upper_width,
+                        std::string_view cut_class, const auto& visit) {
+  const auto apply = [&](const std::string& layer, double width, double other_width, const char* other_side) {
     const auto it = tech.layers.find(layer);
     if (it == tech.layers.end()) {
       return;
     }
     for (const auto& rule : it->second.rules.minimum_cut) {
-      if (rule.connection != other_side && width > rule.width + 1e-9) {
-        cuts = std::max(cuts, rule.cuts);
+      if (rule.connection != other_side && width > rule.width + 1e-9 && (!rule.except_other_width || other_width < *rule.except_other_width)
+          && (rule.cut_class.empty() || cut_class.empty() || rule.cut_class == cut_class)) {
+        visit(rule);
       }
     }
   };
-  apply(lower, lower_width, "FROMBELOW");  // the via reaches the lower layer from above
-  apply(upper, upper_width, "FROMABOVE");
+  apply(lower, lower_width, upper_width, "FROMBELOW");  // the via reaches the lower layer from above
+  apply(upper, upper_width, lower_width, "FROMABOVE");
+}
+}  // namespace
+int minimum_cuts(const Technology& tech, const std::string& lower, const std::string& upper, double lower_width, double upper_width,
+                 std::string_view cut_class) {
+  int cuts = 1;
+  visit_minimum_cuts(tech, lower, upper, lower_width, upper_width, cut_class, [&](const Minimum_cut& rule) { cuts = std::max(cuts, rule.cuts); });
   return cuts;
+}
+bool meets_minimum_cuts(const Technology& tech, const std::string& lower, const std::string& upper, double lower_width, double upper_width,
+                        const Cut_array& array) {
+  bool legal = true;
+  visit_minimum_cuts(tech, lower, upper, lower_width, upper_width, array.cut_class, [&](const Minimum_cut& rule) {
+    const int64_t sites = 1 + (rule.cuts - 1) / array.cuts_per_site;
+    if (sites > array.count[0] * array.count[1]) {
+      legal = false;
+    } else if (rule.within && sites > 1) {
+      // Every cut belongs to a block of this size. Even its opposite corners must be close
+      // enough, so all cuts counted together meet WITHIN. Try the shorter axis first.
+      const int axis = array.count[0] < array.count[1] ? 0 : 1;
+      const auto gap = [&](int i, int64_t n) { return std::max<int64_t>(0, (n - 1) * array.pitch[i] - array.size[i]); };
+      for (int64_t a = 1; a <= std::min(sites, array.count[axis]); ++a) {
+        const int64_t b = 1 + (sites - 1) / a;
+        if (b <= array.count[1 - axis] && std::hypot(gap(axis, a), gap(1 - axis, b)) < *rule.within * array.dbu) {
+          return;
+        }
+      }
+      legal = false;
+    }
+  });
+  return legal;
 }
 std::optional<int64_t> unqualified_cut_spacing(const Cut_layer& cut, int64_t dbu, std::string* error) {
   const auto reject = [&](const char* reason) -> std::optional<int64_t> {

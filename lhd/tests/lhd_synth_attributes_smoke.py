@@ -3,6 +3,7 @@
 """Source membership, per-operation pins, explicit exploration, proof and replay."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -66,7 +67,7 @@ proof, _ = run("lec", "--set", "formal.effort=proof", "--impl", "lg:" + str(work
 assert proof["lec"]["verdict"] == "proven-full", proof
 
 overrides = "synth.region_opts=" + json.dumps({lane_id: {"fanout.max": 4}, other_id: {"fanout.max": 6}})
-for mapper in (["synth.mapper=abc"], ["synth.mapper=usyn", "pass.usyn.tmap=native"]):
+for mapper in (["synth.mapper=abc"], ["synth.mapper=bsyn"]):
     synth("guided", guided, overrides, "synth.fanout.audit=true", *mapper)
     check_caps(json.loads((work / "guided/synth/synth_groups.json").read_text())["definitions"], (6, "cli"))
     audit = json.loads((work / "guided/synth/fanout.json").read_text())
@@ -127,13 +128,11 @@ shared_groups = json.loads((work / "shared/synth/synth_groups.json").read_text()
 assert any(d["physical_instances"] == 2 for d in shared_groups["definitions"]), shared_groups
 
 for validation in ("structural", "region", "design"):
- native, _ = synth("auto", source, "synth.mapper=usyn", "pass.usyn.tmap=none",
-                   "synth.tune.profile=on", "synth.tune.validate=" + validation,
-                   "synth.tune.attempts=1")
- store = json.loads((work / "auto/synth_tune/state.json").read_text())
- assert any(k.startswith("usyn-") and v["validation"] == validation
-            for k,v in store["decisions"].items()), store
-print("local auto, shared implementation reuse and native mapper validation passed")
+    shutil.rmtree(work / "auto/synth_tune", ignore_errors=True)
+    synth("auto", source, "synth.mapper=abc", "synth.tune.profile=on", "synth.tune.validate=" + validation, "synth.tune.attempts=1")
+    store = json.loads((work / "auto/synth_tune/state.json").read_text())
+    assert any(v["validation"] == validation for v in store["decisions"].values()), store
+print("local auto, shared implementation reuse and tuning validation passed")
 
 cycle = work / "cycle.prp"
 cycle.write_text('''pub comb cycle::[timecheck=false](a:U8,b:U8,c:U8,d:U8)->(y:U8) {
@@ -225,7 +224,7 @@ full = explore("full", "synth.tune.patience=0", "synth.tune.min_share=0")
 assert full > 2, full
 assert explore("patient", "synth.tune.patience=1", "synth.tune.min_share=0") < full
 assert explore("share", "synth.tune.patience=0", "synth.tune.min_share=0.5") < full
-bad_doc, bad_log = run("synth", work / "rank_full.prp", "--top", "rank_full", "--set", "synth.liberty=" + lib,
+bad_doc, bad_log = run("synth", work / "rank_full.prp", "--top", "rank_full", "--set", "synth.mapper=abc", "--set", "synth.liberty=" + lib,
                       "--set", "synth.tune.min_share=2", ok=False)
 assert "min_share" in (json.dumps(bad_doc) + bad_log), (bad_doc, bad_log)
 
@@ -347,7 +346,7 @@ plain_sh = inlined("inl_plain", "comb sh(a:U32,n:U5)->(y:U32) { y=(a<<n)#[0..=31
 pinned_sh = inlined("inl_pinned", 'comb sh::[synth.barrel="log"](a:U32,n:U5)->(y:U32) { y=(a<<n)#[0..=31] }')
 assert plain_sh[0] == pinned_sh[0], (plain_sh, pinned_sh)
 # ABC optimization steps per region: distinct colors may differ, one color may not,
-# the vocabulary is closed, and usyn keeps its own flow (warning, no error).
+# the vocabulary is closed, and bsyn keeps its own flow (warning, no error).
 pre_ok = work / "pre_ok.prp"
 pre_ok.write_text('''pub comb pre_ok::[timecheck=false](a:U16,b:U16,c:U16)->(x:U16,y:U16) {
   {::[synth.color="p",synth.abc_pre="dc2"]
@@ -358,9 +357,9 @@ pre_ok.write_text('''pub comb pre_ok::[timecheck=false](a:U16,b:U16,c:U16)->(x:U
   }
 }''')
 synth("pre_ok", pre_ok)
-_, usyn_log = run("synth", pre_ok, "--top", "pre_ok", "--workdir", work / "pre_ok_usyn", "--set", "synth.liberty=" + lib,
-                  "--set", "synth.timing=false", "--set", "synth.mapper=usyn")
-assert "synth-abc-ignored" in usyn_log, usyn_log
+_, bsyn_log = run("synth", pre_ok, "--top", "pre_ok", "--workdir", work / "pre_ok_bsyn", "--set", "synth.liberty=" + lib,
+                  "--set", "synth.timing=false", "--set", "synth.mapper=bsyn")
+assert "synth-abc-ignored" in bsyn_log, bsyn_log
 pre_bad = work / "pre_bad.prp"
 pre_bad.write_text('''pub comb pre_bad::[timecheck=false](a:U16,b:U16,c:U16)->(x:U16,y:U16) {
   {::[synth.color="p",synth.abc_pre="dc2"]
@@ -370,7 +369,7 @@ pre_bad.write_text('''pub comb pre_bad::[timecheck=false](a:U16,b:U16,c:U16)->(x
     y = (a ^ b) ^ c
   }
 }''')
-for mapper in ("abc", "usyn"):
+for mapper in ("abc", "bsyn"):
     _, log = run("synth", pre_bad, "--top", "pre_bad", "--workdir", work / ("pre_bad_" + mapper),
                  "--set", "synth.liberty=" + lib, "--set", "synth.timing=false", "--set", "synth.mapper=" + mapper, ok=False)
     conflict = [json.loads(l) for l in log.splitlines() if '"synth-group-conflict"' in l]
@@ -403,16 +402,13 @@ wide.write_text('''pub mod wide_clk::[timecheck=false](clk:Clock, d:U200, rst:Re
   q = r
 }''')
 def clock_gates(mapper, tag, *settings):
-    # Compare fanout policies within a mapper. The two seeds can produce
-    # different reset trees even with an ideal primary clock.
-    if mapper != "default":
-        settings = (*settings, "synth.mapper=" + mapper)
+    settings = (*settings, "synth.mapper=" + mapper)
     doc, _ = run("synth", wide, "--top", "wide_clk", "--workdir", work / f"wide_clk_{mapper}_{tag}",
                  "--set", "synth.liberty=" + lib, "--set", "synth.timing=false",
                  *[a for value in settings for a in ("--set", value)])
     return doc["qor"]["abc"]["total"]["gates"]
 
-for mapper in ("default", "usyn"):
+for mapper in ("abc", "bsyn"):
     small = clock_gates(mapper, "small")
     flat = clock_gates(mapper, "flat", "synth.clock.icg_fanout=0")
     tree = clock_gates(mapper, "tree", "synth.clock.icg_input_min=1")

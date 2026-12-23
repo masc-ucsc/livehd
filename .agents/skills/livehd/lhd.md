@@ -109,7 +109,7 @@ blocks with `--formal '<glob>'`.
 ## Synthesis and timing
 
 `lhd synth` is the one-shot flow: compile, partition into regions, map each
-region (`--set synth.mapper=abc|usyn`), then STA over a Liberty
+region (`--set synth.mapper=bsyn|abc`, default `bsyn`), then STA over a Liberty
 (`--set synth.liberty=...`).
 
 - `--stats` prints per-region rows; the result JSON carries total gates and

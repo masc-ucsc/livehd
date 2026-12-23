@@ -16,7 +16,7 @@ exports_files([
     "scripts/macro_seed.py",
 ])
 
-# Keep the normal build unchanged; the native USYN CLI also builds without
+# Keep the normal build unchanged; the native BSYN flow also builds without
 # optional ABC-backed tools, even when the ABC package/repository is absent.
 config_setting(
     name = "without_abc",

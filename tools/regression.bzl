@@ -5,10 +5,10 @@ load("@rules_python//python:defs.bzl", _py_test = "py_test")
 load("@rules_shell//shell:sh_test.bzl", _sh_test = "sh_test")
 
 _BACKEND = [
-    "inou/lefdef", "pass/place", "pass/domplace", "pass/opentimer", "pass/route",
-    "pass/liberty", "pass/timing", "tools/routefirst", "tools/routetruth", "tools/spef", "scripts/domplace",
+    "inou/lefdef", "pass/place", "pass/opentimer", "pass/route",
+    "pass/liberty", "pass/timing", "tools/routefirst", "tools/routetruth", "tools/spef",
 ]
-_BOTH = ["tech", "lhd", "synth", "pass/abc", "pass/usyn", "pass/synth", "pass/tmap", "pass/domino", "tools", "benchmark"]
+_BOTH = ["tech", "lhd", "synth", "pass/abc", "pass/synth", "pass/tmap", "tools", "benchmark"]
 _SMOKE = [
     "//:regression_selection_smoke",
     "//graph:cell_test",

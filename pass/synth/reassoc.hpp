@@ -54,23 +54,19 @@ struct Reassoc_stats {
 // "minted by the loop expansion": the merge exists for the chains an expanded
 // carried loop leaves, and the source's own And/Or/Xor structure (and a
 // mapped netlist re-prepared for technology mapping) is the mapper's to read
-// as written -- flattening it measured as a wash for ABC and a loss for usyn,
-// whose region trees encode arrival order the RAW levels cannot see.
+// as written -- flattening it measured as a wash for ABC and a loss for BSYN,
+// which balances by arrival times the RAW levels cannot see.
 using Reassoc_scope = std::function<bool(const hhds::Node_class&)>;
 
 // Which trees merge. `all` (pass.abc): every in-scope tree. `guarded`
-// (pass.usyn): only a tree whose every link -- the root and each absorbed
+// (pass.bsyn): only a tree whose every link -- the root and each absorbed
 // cell -- has a guard operand, Mux(c, x, id) or Mux(c, id, x) with the
 // operator's identity (0 for Or/Xor, all ones for And) on one arm. That is
 // what an unrolled `if c { acc |= x }` leaves once its guard moved onto the
-// term (cprop's guard_accumulation, guard_terms here): the rewrite is a
-// depth win only when the chain it makes is then lowered balanced, and usyn
-// does not rebalance a chain itself (gacc128, 128 guarded 8-bit ORs: the
-// merged tree is far shallower than the chain or the MUX chain before the
-// guard). A
-// plain `acc &= term` chain (no guard) stays as written for usyn, whose
-// region trees encode an arrival order the merge cannot see (lhdtrack
-// br_arb_lru is slower merged). guard_terms runs in both modes.
+// term (cprop's guard_accumulation, guard_terms here): the
+// merged tree is far shallower than the chain, or the MUX chain before the
+// guard. A plain `acc &= term` chain (no guard) stays as written there: its
+// order can carry arrival times the merge cannot see. guard_terms runs in both modes.
 enum class Reassoc_trees { all, guarded };
 
 [[nodiscard]] bool reassociate_chains(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget = nullptr, const Reassoc_scope& scope = {},

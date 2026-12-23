@@ -564,20 +564,20 @@ TEST(Mapper, TheWireOfABlockFollowsItsArea) {
     Map_options options;
     options.output_load_ff.assign(g.outputs.size(), 1);
     EXPECT_EQ(count_cells(map(g, lib, options), lib, "XOR3"), 0U);
-    options.block_wire = .1F;
+    options.color_wire = .1F;
     const auto mapped = map(g, lib, options);
     expect_equivalent(g, mapped, lib, 0);
     EXPECT_EQ(count_cells(mapped, lib, "XOR3"), copies > 1 ? copies : 0U);
   }
 }
 
-TEST(Mapper, ProtectedCoversIncludeTheBlockLoadEvenWithoutRecordedWires) {
+TEST(Mapper, ProtectedCoversIncludeTheColorLoadEvenWithoutRecordedWires) {
   const auto lib = test::timed_library_of(test::sized_library());
   Subject g;
   g.outputs.push_back(g.add_source() ^ 1U);
   Map_options options;
   options.depth_protect = true;
-  options.block_wire = 3;
+  options.color_wire = 3;
   options.output_load_ff = {1};
   options.peephole = true;
   const auto mapped = map(g, lib, options);

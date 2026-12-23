@@ -266,10 +266,18 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer&, int64_t dbu
                                                    const std::array<int64_t, 2>& cut_size, bool above, const Layer&,
                                                    const std::array<int64_t, 2>& metal_extent,
                                                    Cut_enclosure_policy policy = Cut_enclosure_policy::lef);
-// Cuts a via between two neighbouring routing layers needs: classic MINIMUMCUT numCuts WIDTH width
-// [FROMABOVE|FROMBELOW] applies to a wire wider than its width (microns), for a via from the stated side.
-int minimum_cuts(const Technology&, const std::string& lower, const std::string& upper, double lower_width_um,
-                 double upper_width_um);
+// Classic and LEF58 MINIMUMCUT on both landings (widths in microns). Without a known class,
+// use the largest requirement. A single physical cut never needs a neighbour to earn its own CUTS.
+int minimum_cuts(const Technology&, const std::string& lower, const std::string& upper, double lower_width_um, double upper_width_um,
+                 std::string_view cut_class = {});
+// In a regular array, WITHIN limits which cuts can be counted together.
+struct Cut_array {
+  std::string_view cut_class;
+  int cuts_per_site;
+  std::array<int64_t, 2> count, pitch, size;
+  int64_t dbu;
+};
+bool meets_minimum_cuts(const Technology&, const std::string& lower, const std::string& upper, double lower_width_um, double upper_width_um, const Cut_array&);
 // Largest unqualified cut SPACING as a DBU rule distance (0 without any). Empty,
 // with *error set when given, for a negative or non-finite spacing ("invalid cut
 // spacing") or a result beyond the signed 32-bit range ("unrepresentable cut spacing").

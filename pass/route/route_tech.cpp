@@ -84,7 +84,10 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
     if (cls < 0 && !rules->classes.empty()) {
       return "the cut of " + c.via + " is in no cut class of " + c.name;
     }
-    c.cuts = cls < 0 ? 1 : rules->classes[cls].cuts;
+    if (cls >= 0) {
+      c.cuts = rules->classes[cls].cuts;
+      c.cut_class = rules->classes[cls].name;
+    }
     const auto add_note = [&](const std::string& text) { c.note += (c.note.empty() ? c.name + ": " : "; ") + text; };
     if (const auto lonely = rules->lonely_distance(cls)) {
       c.lonely = int(std::max<int64_t>(1, *lonely));
@@ -200,7 +203,6 @@ using Via_entry = decltype(ph::Technology::vias)::value_type;
 // candidate out when none is left.
 std::optional<Tech_cut> connecting_via(const ph::Technology& tech, const std::string& lower, const std::string& upper, bool lower_h, bool upper_h, int64_t dbu,
                                        const std::vector<const Via_entry*>& choices, bool lower_is_pin, std::string& why) {
-  const int minimum_cuts = ph::minimum_cuts(tech, lower, upper, tech.layers.at(lower).width, tech.layers.at(upper).width);
   const auto at = [&](double um) { return int(std::llround(um * double(dbu))); };
   std::optional<Tech_cut> best;
   double best_score = 0;
@@ -251,6 +253,7 @@ std::optional<Tech_cut> connecting_via(const ph::Technology& tech, const std::st
       why = std::move(*reason);
       continue;
     }
+    const int minimum_cuts = ph::minimum_cuts(tech, lower, upper, tech.layers.at(lower).width, tech.layers.at(upper).width, c.cut_class);
     if (minimum_cuts > c.cuts) {
       why = "MINIMUMCUT requires " + std::to_string(minimum_cuts) + " cuts between " + lower + " and " + upper;
       continue;

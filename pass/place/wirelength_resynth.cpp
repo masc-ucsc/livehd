@@ -132,7 +132,7 @@ struct Candidate {
   double gain = 0, area = 0;
 };
 // An ordinary combinational gate or the single observable output of a
-// recognized mapped register. Sequential functions never enter USYN's
+// recognized mapped register. Sequential functions never enter the
 // combinational inventory. A copy must bind every control and data pin.
 Inventory root_types(const Inventory& combinational_cells, const liberty::Cell_library& tech) {
   auto roots = combinational_cells;
@@ -1199,9 +1199,6 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     trial_options.cache_dir.clear();
     trial_options.net_weights = initial.net_weights;
     trial_options.legalize_cells = true;
-    if (options.optimization_multirow_eco) {
-      trial_options.multirow_eco = options.optimization_multirow_eco;
-    }
     trial_options.own_frame = options.own_frame || options.floorplan.empty();
     trial_options.floorplan = (directory / "floorplan.def").string();
     if (!wrote_floorplan) {

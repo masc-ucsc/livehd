@@ -6,8 +6,8 @@ from generator_fixture import base, check, full, half, lib, pair, root, single, 
 
 # A relaxed and a tight per-operation deadline choose different points
 # from the same library, with unchanged RTL and run-wide clock.
-check("bsyn", "add", "paired-add", "pass.usyn.ware_plan=*=auto@20000")
-check("bsyn", "add", "parallel-add-kogge_stone", "pass.usyn.ware_plan=*=auto@20")
+check("bsyn", "add", "paired-add", "pass.bsyn.ware_plan=*=auto@20000")
+check("bsyn", "add", "parallel-add-kogge_stone", "pass.bsyn.ware_plan=*=auto@20")
 
 for expr in ("a-b", "a+b+a_cin"):
     rtl = source("add", 4).replace("a+b", expr)
@@ -16,7 +16,7 @@ for expr in ("a-b", "a+b+a_cin"):
     check("bsyn", "add", "paired-add", rtl=rtl)
 for sign in ("", "signed "):
     unequal = f"module m(input clk, input {sign}[8:0] a, input {sign}[4:0] b, output [9:0] y); assign y=a-b; endmodule"
-    check("bsyn", "add", "paired-add-brent", "pass.usyn.ware_plan=*=brent", rtl=unequal)
+    check("bsyn", "add", "paired-add-brent", "pass.bsyn.ware_plan=*=brent", rtl=unequal)
 
 check("bsyn", "add", "gate-add", library=single)
 check("bsyn", "rf", "register-file-onehot1", library=single)
@@ -26,12 +26,12 @@ ha_only = root / "ha_only.lib"
 ha_only.write_text(base.read_text().rstrip()[:-1] + tables
                    + pair("two", "yx", half) + pair("forbidden", "xyz", full, True) + "}\n")
 for kind in ("add", "mul"):
-    result = measure("lhd/lhd", root, ha_only, "usyn", kind, 4, True, verify=True)
-    net = (root / f"usyn_{kind}4_1.mapped.v").read_text()
+    result = measure("lhd/lhd", root, ha_only, "bsyn", kind, 4, True, verify=True)
+    net = (root / f"bsyn_{kind}4_1.mapped.v").read_text()
     assert result[0].startswith("paired-") and "two " in net and "forbidden" not in net, result[:5]
 
 # Meeting a loose clock in the initial mapping should still allow a generated adder to compete.
-result = measure("lhd/lhd", root, lib, "usyn", "add", 8, True, verify=True,
+result = measure("lhd/lhd", root, lib, "bsyn", "add", 8, True, verify=True,
                  extra=["synth.ware.direct=auto", "synth.covers=auto"], period=50)
 assert "paired-add" in result[0], result[:5]
 
@@ -44,34 +44,34 @@ for width, recipe, truncate in ((5, "ripple", False), (6, "ripple", False), (8, 
     rtl = source("add", width)
     if truncate:
         rtl = rtl.replace(f"[{width}:0]", f"[{width-1}:0]")
-    result = measure("lhd/lhd", root, negative, "usyn", "add", width, True, verify=True, text=rtl,
-                     extra=[f"pass.usyn.ware_plan=*={recipe}"])
+    result = measure("lhd/lhd", root, negative, "bsyn", "add", width, True, verify=True, text=rtl,
+                     extra=[f"pass.bsyn.ware_plan=*={recipe}"])
     assert result[0].startswith("paired-add"), result[:5]
 
 # Increment and decrement have only one nonzero addend bit. In a prefix
 # schedule the high columns propagate carry or borrow without generating it.
 for recipe, op, high in (("ripple", "+", 8), ("brent", "+", 8), ("carry2", "-", 7), ("brent", "-", 7)):
     rtl = f"module m(input clk, input [7:0] a, input b, output [{high}:0] y); assign y=a{op}b; endmodule"
-    result = measure("lhd/lhd", root, lib, "usyn", "add", 8, True, verify=True, text=rtl,
-                     extra=[f"pass.usyn.ware_plan=*={recipe}"])
-    net = (root / "usyn_add8_1.mapped.v").read_text()
+    result = measure("lhd/lhd", root, lib, "bsyn", "add", 8, True, verify=True, text=rtl,
+                     extra=[f"pass.bsyn.ware_plan=*={recipe}"])
+    net = (root / "bsyn_add8_1.mapped.v").read_text()
     assert "two " in net and "three " not in net, result[:5]
 
 
-def check_sum(inputs, expr, width, recipe="ripple", library=lib, mapper="bsyn"):
+def check_sum(inputs, expr, width, recipe="ripple", library=lib):
     rtl = f"module m(input clk, {inputs}, output [{width-1}:0] y); assign y={expr}; endmodule"
-    result = measure("lhd/lhd", root, library, mapper, "add", width, True, verify=True, text=rtl, ports="a*",
-                     extra=[f"pass.usyn.ware_plan=*={recipe}"])
+    result = measure("lhd/lhd", root, library, "bsyn", "add", width, True, verify=True, text=rtl, ports="a*",
+                     extra=[f"pass.bsyn.ware_plan=*={recipe}"])
     # A single Sum must reach the generator, including when the RTL has several operators.
     assert result[0].startswith(("paired-add", "gate-add")) and "+" not in result[0], result[:5]
-    return (root / f"{mapper}_add{width}_1.mapped.v").read_text()
+    return (root / f"bsyn_add{width}_1.mapped.v").read_text()
 
 
 # The bottom five bits pass through and bit five only needs an inverter.
 net = check_sum("input [7:0] a", "a+32", 9)
 assert net.count("two _g_cpa_") == 2 and "three " not in net
 for expr, recipe in (("a-1", "brent"), ("125-a", "carry2"), ("a+173", "kogge_stone"), ("a+32", "cska"), ("a+32", "csla")):
-    net = check_sum("input [7:0] a", expr, 10, recipe, mapper="usyn")
+    net = check_sum("input [7:0] a", expr, 10, recipe)
     assert "three " not in net
 check_sum("input [71:0] a", "a+72'hf00000000000000040", 73, "brent", single)
 

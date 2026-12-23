@@ -44,7 +44,7 @@ assert recipe.startswith("register-file-binary-mux4") and "MUX4 _g_rd" in net, r
 def constant(width, expr, plan, extra_bit=False):
     rtl = f"module m(input clk, input [{width-1}:0] a, output [{width-1+int(extra_bit)}:0] y); assign y={expr}; endmodule"
     result = measure("lhd/lhd", root, lib, "bsyn", "add", width, True, node="2", verify=True, ports="a*",
-                     extra=[f"pass.usyn.ware_plan=*={plan}"], text=rtl)
+                     extra=[f"pass.bsyn.ware_plan=*={plan}"], text=rtl)
     assert result[0] == ("constant-add-csla" if plan == "csla" else "constant-add-prefix"), result[:5]
     return (root / f"bsyn_add{width}_1.mapped.v").read_text()
 

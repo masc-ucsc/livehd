@@ -752,7 +752,7 @@ same shape. Two causes of a divergence are repaired before the first query:
   (`graph/latch_contract.cpp`), and a posedge register on an inverted clock
   inside a definition (the gate's sampling flop) is scheduled at the fall
   (the phase plan's fast reject used to miss it). `lhd/tests/lhd_lec_gated_clock_smoke.py`
-  pins both shapes after plain USYN.
+  pins both shapes after plain BSYN.
 
 Known gaps, where the two forms can still be classified differently (observed
 as a false REFUTED):
@@ -768,7 +768,7 @@ as a false REFUTED):
   `always_latch if (!clk && held_en)`, with no cell involved.
 
 `tests/lib_cell_prep_test.sh` pins the repaired cases on a clock-gated data latch
-mapped by ABC and USYN: the `lg:` netlist, its Verilog emission, and the netlist
+mapped onto a clock gate cell and onto an AND2 cell: the `lg:` netlist, its Verilog emission, and the netlist
 against its own emission all prove; broken twins refute against each; a `--lib`
 model with a renamed port refuses; an `lg:` netlist compiled with its own cell
 bodies proves, and with one broken cell body refutes. `//graph:inline_sub_test`

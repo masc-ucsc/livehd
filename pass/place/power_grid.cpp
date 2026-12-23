@@ -37,9 +37,8 @@ struct Rails {
 // Read the physical lower/upper rails from ordinary standard-cell PG pins.
 // A second followpin layer without PG pins uses the same rail
 // width. Polarities must agree across the masters that share the row.
-// Only one-row masters define a row's rails: a multi-row master (a two-row
-// domino abstract) spans several rows, and its PG rail parity is a placement
-// legality check (pg_rails.hpp), not a property of the site.
+// Only one-row masters define a row's rails: a multi-row master spans
+// several rows, and its PG rail parity is a property of its placement (pg_rails.hpp), not of the site.
 Rails site_rails(const ph::Technology& tech, const Pg_profile& p, const std::string& site, int64_t dbu, const std::set<std::string>& used) {
   Rails result;
   const auto row = tech.sites.find(site);

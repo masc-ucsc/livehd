@@ -174,7 +174,7 @@ assert check(checkpoint)[0]
 # A completed physical cache entry cannot supply the intermediate guides.
 run("no_dump", *physical, "synth.route=true")
 gr_probe("no_dump")
-gr_probe("ot_probe", "synth.mapper=usyn", "synth.timing.engine=opentimer")
+gr_probe("ot_probe", "synth.mapper=bsyn", "synth.timing.engine=opentimer")
 run("untimed_probe", *physical, "synth.route=true", "synth.timing=false", f"synth.gr.spef={untimed}", steps=("--until", "global_router"))
 assert check(untimed)[0] and not (root / "untimed_probe/synth/timing.json").exists()
 # The per-metal profile must reach both estimates even without detailed routing.
@@ -256,8 +256,8 @@ endmodule
 """)
 # One netlist under two timers. The default mapper selects its cover with the fast timer, so its
 # netlist follows the engine: pin the mapper whose netlist does not.
-fast = run("regions", "synth.mapper=usyn", f"synth.map.spef={syn}")
-opentimer = run("opentimer", "synth.mapper=usyn", "synth.timing.engine=opentimer", f"synth.map.spef={repeat}")
+fast = run("regions", "synth.mapper=bsyn", f"synth.map.spef={syn}")
+opentimer = run("opentimer", "synth.mapper=bsyn", "synth.timing.engine=opentimer", f"synth.map.spef={repeat}")
 assert opentimer["parasitics"]["model"] == "rcpred"
 assert opentimer["parasitics"]["identity"] == fast["parasitics"]["identity"]
 

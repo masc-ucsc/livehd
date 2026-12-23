@@ -844,7 +844,7 @@ bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, si
             ? std::format(
                   "process address space {} MiB{} is within {} MiB of the RLIMIT_AS memory backstop {} MiB (virtual "
                   "memory, above the footprint: malloc arenas, stacks, reservations) -- a further allocation there "
-                  "would crash ABC instead of failing cleanly",
+                  "would crash the mapper instead of failing cleanly",
                   mib(as_used), pending_bytes ? std::format(" (+{} MiB pending)", mib(pending_bytes)) : std::string{}, mib(as_margin), mib(as_cap))
         : coordinator_ ? std::format(
                              "parallel process RAM ceiling {:.4g} GiB (half of physical RAM or lhd.ram_max_gb, whichever "
@@ -1239,7 +1239,7 @@ std::string tune_key(const partition::Region_body& rb, const Driver_options& opt
     }
   }
   std::sort(hints.begin(), hints.end());
-  std::string recipe = tune_options(options) + options.delay + options.region_hook_recipe
+  std::string recipe = tune_options(options) + options.delay + options.backend_recipe
                        + std::format("|inherited={}/{}/{}", options.inherited_adder ? static_cast<int>(*options.inherited_adder) : -1,
                                      options.inherited_multiplier ? static_cast<int>(*options.inherited_multiplier) : -1,
                                      options.inherited_barrel ? static_cast<int>(*options.inherited_barrel) : -1);
@@ -1397,22 +1397,6 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     const int bits = gu::bits_of(node.create_driver_pin(0));
     register_bits += static_cast<uint64_t>(std::max(bits, 1)) * pipeline_depth(node);
   }
-  // Off by default (register_max_bits=0): every flop maps, as yosys does. The
-  // old 4096-bit default was tripped by a single bit-blasted 64x64 memory
-  // (mem_lower puts the entry flops in the memory's region) and silently
-  // handed those flops to lhdtrack's yosys normalize instead of pass.abc. A
-  // diag, not a print: the decision changes the netlist's cell mix and has to
-  // land in the diagnostics stream next to memory-max-bits, where a QoR
-  // reader looks for "why is this register native".
-  if (opts_.map_register && opts_.register_max_bits != 0 && register_bits > opts_.register_max_bits) {
-    opts_.map_register = false;
-    livehd::diag::info("pass.abc", "register-kept-native", "unsupported")
-        .msg(
-            "pass.abc region '{}': keeping {} register bits native (above register_max_bits={}); the data cones are still "
-            "mapped",
-            rb.module_name, register_bits, opts_.register_max_bits)
-        .emit();
-  }
 
   // The backend's own command-string overrides of this region (region_opts
   // `flow`/`load`); a ware trial reuses the ones recorded with the region.
@@ -1514,7 +1498,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // carries them: nothing fact-specific reaches the blaster or the cache key.
   // The backend's recipe for this region, and the hook's, verbatim in the
   // cache key.
-  std::string recipe = opts_.region_hook ? std::format("{}|hook={}", plan.recipe, opts_.region_hook_recipe) : plan.recipe;
+  std::string recipe = opts_.backend_recipe.empty() ? plan.recipe : std::format("{}|backend={}", plan.recipe, opts_.backend_recipe);
   recipe += std::format("|inherited={}/{}/{}", opts_.inherited_adder ? static_cast<int>(*opts_.inherited_adder) : -1,
                         opts_.inherited_multiplier ? static_cast<int>(*opts_.inherited_multiplier) : -1,
                         opts_.inherited_barrel ? static_cast<int>(*opts_.inherited_barrel) : -1);
@@ -1754,7 +1738,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
 
   // The region's logic, translated onto a backend-neutral RAW Lnet.
   Blast_options blast_options;
-  blast_options.capture_state = static_cast<bool>(opts_.region_hook);
+  blast_options.capture_state = opts_.capture_state;
   blast_options.source_adder = opts_.source_adder;
   blast_options.source_multiplier = opts_.source_multiplier;
   blast_options.source_barrel = opts_.source_barrel;
@@ -1886,18 +1870,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       ++q.div_blackbox;
     }
   }
-  // The hook sees Lnet plus the owned source-state snapshot. Both can be read
-  // with the graph lock released; never dereference source HHDS handles there.
-  ctx.source_state = blast.source_state ? &*blast.source_state : nullptr;
-  Region_rewrite rewrite;
-  if (opts_.region_hook) {
-    graph_pause.pause();
-    rewrite = opts_.region_hook(blast.lnet, ctx);
-    graph_pause.resume();
-    q.hook_evidence = std::make_shared<const std::string>(std::move(rewrite.evidence));
-  }
   const auto identity = q;
-  auto cells = backend_->map(ctx, blast, rewrite, q);
+  auto cells = backend_->map(ctx, blast, q);
   graph_pause.resume();
   if (!cells) {
     return;  // refused (recorded; work() raises it after stop()) or failed (diagnosed)
@@ -1932,17 +1906,12 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
         }
       }
       auto& logic = other ? *other : blast;
-      ctx.source_state = logic.source_state ? &*logic.source_state : nullptr;
-      Region_rewrite changed;
-      if (opts_.region_hook) {
-        changed = opts_.region_hook(logic.lnet, ctx);
-      }
       opts_.clean_seed = clean;
       opts_.split_late = split;
       opts_.form = next_form;
       opts_.known_structure = q.structure;
       auto trial = identity;
-      auto mapped = backend_->map(ctx, logic, changed, trial);
+      auto mapped = backend_->map(ctx, logic, trial);
       graph_pause.resume();
       const bool better = mapped && cost(trial) < cost(q) * (1 - 1e-6);
       if (livehd::diag::stat_enabled("pass.tmap", "region-forms")) {
@@ -1991,7 +1960,6 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     if (opts_.form_price > 0 && std::ranges::any_of(opts_.late_inputs, [](const auto& in) { return in.second != 0; })) {
       attempt("split_late", Region_form::split_late, best_blast, best_clean, true);
     }
-    ctx.source_state = blast.source_state ? &*blast.source_state : nullptr;
   }
   if (q.publish) {
     std::exchange(q.publish, {})();
@@ -2088,7 +2056,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // QoR's peak sample is intentionally taken before this trim.
   //
   // Rate-limited like the Darwin path below: malloc_trim(0) walks the WHOLE
-  // heap, so trimming after every color costs colors x heap. A usyn design that
+  // heap, so trimming after every color costs colors x heap. A design that
   // mapped thousands of colors under a ~9 GB live heap spent hours in madvise.
   // Trim every 64 colors, or whenever the process is near its memory ceiling.
   {

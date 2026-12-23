@@ -13,11 +13,7 @@ bazel test -c opt --config=all --config=qor //synth/qor:revmap-02_both_xnor2_oai
 ## Reverse-mapped cases (`revmap/`)
 
 Each case is three files with the same stem, and each `revmap/<case>.prp`
-becomes two QoR tests. `revmap-<case>` uses the default mapper and
-`ssyn-<case>` selects [SSyn](../ssyn/README.md) with the same inputs
-and tolerance. SSyn also has to prove its emitted Verilog against the
-Pyrope source. The `ssyn_smoke` functional check runs independently of
-the QoR group. To add a case, add the three files. `BUILD`
+becomes the QoR test `revmap-<case>`, which runs the default mapper. To add a case, add the three files. `BUILD`
 picks it up from the file name, as the `inou/prp/tests/equiv` pairs do.
 
 | File | Content |
@@ -189,7 +185,7 @@ The script times up to `--models` distinct mappings (default 16) and proves
 the fastest. In `summary.csv`, `first_s` and `winner_found_s` include setup.
 `wall_s` adds candidate timing and winner LEC, excluding shared library and
 reference setup. Inspect the per-run JSON for each candidate and `run.json`
-for options and file hashes. See the [SSyn results](../../ssynth.md#five-second-search-on-14-and-34).
+for options and file hashes.
 
 ### Making more cases
 
@@ -202,9 +198,9 @@ wins, its netlist becomes the reference and the case repeats at the new period
 
 [`revmap_polish.py`](revmap_polish.py) runs the default flow twice to check
 determinism and proves each kept case. It also synthesizes the case with these
-variants: `pass.backsynth.topology=xag|aig`,
-`synth.backsynth.cell_work=1000000`, `synth.covers=false`,
-`synth.backsynth.delay_exponent=1` and `synth.mapper=usyn`. A variant that
+variants: `pass.bsyn.topology=xag`,
+`synth.backsynth.cell_work=1000000`, `synth.covers=false` and
+`synth.backsynth.delay_exponent=1`. A variant that
 beats the reference replaces it, so each reference is the best mapping found.
 Prefer cases where no variant cut area below 90% of the generated netlist.
 Otherwise redundant logic was removed, which tests logic optimization rather

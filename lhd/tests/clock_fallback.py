@@ -12,19 +12,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import CLOCK_PLACEMENT, seq_library
+from clock_fixture import library, placement
 
 root = Path(os.environ["TEST_TMPDIR"])
 compiler = Path("lhd/lhd").resolve()
-lib, lef = seq_library(root)
-tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+lib, tech, lef = library(root)
 source = root / "fill_payload.prp"
 sdc = root / "signals.sdc"
 sdc.write_text(
-    "create_clock -name clk -period 2 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.3 [get_ports {advance d rst}]\n"
-    "set_input_delay -clock clk 1.95 [get_ports valid_in]\n"
-    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+    "create_clock -name clk -period 0.24 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.04 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 0.235 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )
 options = [
     f"synth.liberty={lib}",
@@ -32,7 +31,7 @@ options = [
     "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     "synth.covers=false",
-    *CLOCK_PLACEMENT,
+    *placement(),
     "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
@@ -107,7 +106,7 @@ if sys.argv[1:] == ["controls"]:
     selected = work / "clock_fallback/selected"
     write(required.replace("and valid_in", "and !valid_in"))
     inverted = compare("short", "--set", "synth.backsynth.replay=off")
-    assert inverted["keep"]["control"].endswith(":GATE")
+    assert inverted["keep"]["control"].endswith(":E")
     assert inverted["short"]["late_loads"] == inverted["short"]["data"]
     assert inverted["short"]["worst_path"][-1].endswith(":D")
 
@@ -132,20 +131,20 @@ if sys.argv[1:] == ["controls"]:
 
     work = root / "mixed"
     selected = work / "clock_fallback/selected"
-    source.write_text("""pub mod top(advance:Bool, clk:Clock, force_in:Bool, d:U16, rst:Reset, valid_in:Bool) -> (q:U16@[]) {
-  reg payload:U16:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
+    source.write_text("""pub mod top(advance:Bool, clk:Clock, force_in:Bool, d:U12, rst:Reset, valid_in:Bool) -> (q:U12@[]) {
+  reg payload:U12:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
   if advance and (force_in or !valid_in) { payload = d }
   q = payload
 }
 """)
     sdc.write_text(
-        "create_clock -name clk -period 3 [get_ports clk]\n"
-        "set_input_delay -clock clk 0.55 [get_ports {advance force_in d rst}]\n"
-        "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
-        "set_output_delay -clock clk 0.1 [all_outputs]\n"
+        "create_clock -name clk -period 0.3 [get_ports clk]\n"
+        "set_input_delay -clock clk 0.055 [get_ports {advance force_in d rst}]\n"
+        "set_input_delay -clock clk 0.245 [get_ports valid_in]\n"
+        "set_output_delay -clock clk 0.01 [all_outputs]\n"
     )
-    # Give both donor groups enough placement iterations to separate the two leaves.
-    mixed = compare("short", "--set", "synth.backsynth.replay=off", bits=16, iterations=120)
+    # Two leaves of six registers each: one shared gate may shift their clocks more than the default share of a period.
+    mixed = compare("short", "--set", "synth.backsynth.replay=off", "--set", "synth.clock.tree.skew_period_fraction=0.2", bits=12, iterations=80)
     members = mixed["keep"]["gate_members"]
     assert len(members) == 2 and mixed["keep"]["donor_groups"] == 2
     assert mixed["short"]["late_loads"] == mixed["short"]["data"]
@@ -222,7 +221,7 @@ subprocess.run(
 )
 assert json.loads((swapped / "verify.json").read_text())["qor"] == warm["short"]["route_verify"]
 audit = json.loads((previous / "route/clock_audit.json").read_text())
-pins = {name: name + ":CLK" for name in warm["short"]["clock_drivers"]}
+pins = {name: name + ":K" for name in warm["short"]["clock_drivers"]}
 try:
     driver["routed_nets"](swapped, pins, warm["short"]["clock_drivers"], audit)
 except ValueError as error:
@@ -288,12 +287,14 @@ for damage in ("open", "def", "net", "stale", "replaced", "reference", "margin")
         assert short["route_verify"]["complete"]
         assert any("changed during verification" in reason for reason in short["reject"])
 
-# A positive setup result after global routing still fails hold. The final
+# With earlier data, a positive setup result after global routing still fails hold. The final
 # audit must start SI from the same state as signoff after the failed repair.
+sdc.write_text(sdc.read_text().replace("clk 0.04 ", "clk 0.02 "))
 after_gr = compare(None, "--set", "synth.clock.tree.after_gr=true")
 assert after_gr["short"]["setup_ps"] > 0 and after_gr["short"]["hold_ps"] < 0
 assert "hold" in after_gr["short"]["reject"] and selected.resolve() == previous
 
+sdc.write_text(sdc.read_text().replace("clk 0.02 ", "clk 0.04 "))
 write(optional)
 tight = compare("bypass")
 assert list(tight) == ["keep", "bypass", "ungated"]

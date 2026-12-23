@@ -41,12 +41,13 @@ def run(*settings, warning=False, invalid=False):
 
 
 liberty.write_text(with_node)
-small, small_delay, _ = run('wire_rc=10,2', warning=True)
-large, large_delay, cache = run('wire_rc=10,2', 'tech_node_nm=40', warning=True)
+node = ('wire_rc=10,2', 'wire_spread=none')
+small, small_delay, _ = run(*node, warning=True)
+large, large_delay, cache = run(*node, 'tech_node_nm=40', warning=True)
 assert small['model'] == large['model'] == 'node_scaled_footprints'
 assert math.isclose(large['reference_area_um2'], 4 * small['reference_area_um2'])
 assert large_delay > small_delay and cache['misses'] == 1
-assert run('wire_rc=10,2', 'tech_node_nm=40', warning=True)[2]['hits'] == 1
+assert run(*node, 'tech_node_nm=40', warning=True)[2]['hits'] == 1
 
 rc_file = root / 'wires.tcl'
 layers = ('set_cmd_units -resistance ohm -capacitance ff\n'
@@ -63,7 +64,7 @@ nominal, _, _ = run(warning=True)
 assert nominal['rc_source'] == 'nominal_local_metal' and nominal['capacitance_ff_um'] > 0
 assert run('wire_rc=0')[0]['model'] == 'disabled'
 run('wire_rc=0', 'wire_spread=typo', invalid=True)
-run('wire_spread=typo', invalid=True)
+run('wire_spread=true', invalid=True)
 lefs = f'lef={tech}/tech.lef,{tech}/cells.lef'
 physical, delay, _ = run(lefs)
 assert physical['model'] == 'lef_footprints' and physical['rc_source'] == 'LEF'
@@ -74,25 +75,20 @@ wider.write_text(re.sub(r'(\bSIZE\s+)([.\d]+)(\s+BY\s+)', lambda m: m[1] + str(4
                         (tech / 'cells.lef').read_text()))
 assert run(f'lef={tech}/tech.lef,{wider}')[1] > delay
 
-# Spread moves only nets with several sinks, and a cached report of the other model is not reused. The region stops at
-# the area of all cells, so the shared net needs unrelated ones around it.
-single = run(lefs)[1]
+# A color is one region: every net stretches with the area of the cells around it, and with the size of those cells. A
+# cached report of the other model is not reused.
 design.write_text('module dut(input a, input [7:0] b, input [63:0] c, d, output [7:0] y, output [63:0] z); '
                   'assign y = b & {8{a}}; assign z = c & d; endmodule\n')
-packed = run(lefs)[1]
-assert run(lefs, 'wire_spread=off')[1] == packed
-spread, spread_delay, cache = run(lefs, 'wire_spread=true')
-assert spread_delay > packed and cache['misses'] == 1
-assert spread['reference_area_um2'] == physical['reference_area_um2']
-# A color is one block: every net stretches with the area of the cells around it, and with the size of those cells.
-crowded, crowded_delay, cache = run(lefs, 'wire_spread=block')
-assert crowded['wire_spread'] == 'block'
-assert crowded_delay > packed and cache['misses'] == 1
-assert run(f'lef={tech}/tech.lef,{wider}', 'wire_spread=block')[1] > crowded_delay
+packed, packed_delay, _ = run(lefs, 'wire_spread=none')
+assert packed['wire_spread'] == 'none'
+crowded, crowded_delay, cache = run(lefs, 'wire_spread=color')
+assert crowded['wire_spread'] == 'color'
+assert crowded_delay > packed_delay and cache['misses'] == 1
+assert run(lefs)[1] == crowded_delay
+assert run(f'lef={tech}/tech.lef,{wider}')[1] > crowded_delay
 design.write_text('module dut(input a, input [7:0] b, output [7:0] y); assign y = b & {8{a}}; endmodule\n')
-assert run(lefs, 'wire_spread=block')[1] < crowded_delay
+assert run(lefs)[1] < crowded_delay
 design.write_text('module dut(input a, b, c, output y); assign y = (a ^ b) & c; endmodule\n')
-assert math.isclose(run(lefs, 'wire_spread=true')[1], single)
 
 liberty.write_text(original)
 curve, _, _ = run(warning=True)
@@ -100,6 +96,6 @@ assert curve['model'] == curve['rc_source'] == 'liberty_wire_load'
 assert curve['capacitance_ff_um'] > 0
 liberty.write_text(no_curve)
 missing, _, _ = run(warning=True)
-assert missing['model'] == missing['rc_source'] == 'unavailable'
-block, _, _ = run('wire_spread=block', 'wire_rc=10,2', warning=True)
-assert block['model'] == 'liberty_footprints' and block['reference_area_um2'] > 0
+assert missing['rc_source'] == 'unavailable' and missing['capacitance_ff_um'] == 0
+color, _, _ = run('wire_rc=10,2', warning=True)
+assert color['model'] == 'liberty_footprints' and color['reference_area_um2'] > 0

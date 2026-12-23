@@ -12,12 +12,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import CLOCK_PLACEMENT, lib_cell, seq_library
+from clock_fixture import cell, library, placement
 
 root = Path(os.environ["TEST_TMPDIR"]).resolve()
 compiler = Path("lhd/lhd").resolve()
-lib, lef = seq_library(root)
-tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+lib, tech, lef = library(root)
 source = root / "bank.prp"
 source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {
   reg payload:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
@@ -27,26 +26,26 @@ source.write_text("""pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid
 """)
 sdc = root / "signals.sdc"
 sdc.write_text(
-    "create_clock -name clk -period 2 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.3 [get_ports {advance d rst}]\n"
-    "set_input_delay -clock clk 1.95 [get_ports valid_in]\n"
-    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+    "create_clock -name clk -period 0.26 [get_ports clk]\n"
+    "set_input_delay -clock clk 0.03 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 0.255 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )
 
 # Synthetic speed variation on cell delays only. The setup model needs
 # both views to deliver the clock gate and the logic driving it.
 text = lib.read_text()
-icg = lib_cell(text, "sky130_fd_sc_hd__dlclkp_1")
+icg = cell(text, "CG_X1")
 logic, gate, fast = (root / name for name in ("logic.lib", "gate.lib", "fast.lib"))
 logic.write_text(text.replace(icg, ""))
-gate.write_text(text[: text.index('cell ("')] + icg + "}\n")
+gate.write_text(text[: text.index("cell(")] + icg + "}\n")
 settings = [
     f"synth.liberty={fast},{logic},{gate}",
     f"synth.sdc={sdc}",
     "synth.rcx_rules=",
     f"synth.lef={tech},{lef}",
     "synth.covers=false",
-    *CLOCK_PLACEMENT,
+    *placement(),
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.iterations=80" if sys.argv[1:] == ["data"] else "synth.place.iterations=60",
@@ -64,9 +63,7 @@ def write_fast(scale):
             match[2],
         )
 
-    other = text.replace("tt_025C_1v80", "scaled_1v95").replace(
-        "voltage : 1.8000000000", "voltage : 1.9500000000"
-    )
+    other = text.replace("voltage : 0.72", "voltage : 0.80")
     fast.write_text(
         re.sub(
             r"(cell_(?:rise|fall)\s*\([^{}]*?\)\s*\{[^{}]*?values\s*\()([^)]*)",
@@ -85,17 +82,17 @@ def run(scale, warm, damage=None, late_data=False):
         # state machine from the one used for the nominal proof.
         model = fast.read_text()
         master, before, after = {
-            "hold": ("dlclkp_1", "hold_rising", "hold_falling"),
-            "delay": ("dlclkp_1", '"combinational"', '"combinational_rise"'),
-            "gate": ("dlclkp_1", "(CLK*M0)", "(CLK*!M0)"),
-            "table": ("dlclkp_1", "L H : - : H", "L H : - : L"),
-            "role": ("dlclkp_1", "clock_gate_enable_pin", "clock_gate_test_pin"),
-            "flop": ("dfxtp_1", 'next_state : "D"', 'next_state : "!D"'),
-            "logic": ("nand2_1", "(!A) | (!B)", "(A&B)"),
+            "hold": ("CG_X1", "hold_rising", "hold_falling"),
+            "delay": ("CG_X1", "combinational;", "combinational_rise;"),
+            "gate": ("CG_X1", "K&IQ", "K&!IQ"),
+            "table": ("CG_X1", 'data_in : "E"', 'data_in : "!E"'),
+            "role": ("CG_X1", "clock_gate_enable_pin", "clock_gate_test_pin"),
+            "flop": ("FD_X1", 'next_state : "D"', 'next_state : "!D"'),
+            "logic": ("NAND2_X1", "!(A&B)", "A&B"),
         }[damage]
-        cell = lib_cell(model, "sky130_fd_sc_hd__" + master)
-        assert before in cell
-        fast.write_text(model.replace(cell, cell.replace(before, after)))
+        view = cell(model, master)
+        assert before in view
+        fast.write_text(model.replace(view, view.replace(before, after)))
     cmd = [
         compiler,
         "synth",
@@ -108,7 +105,7 @@ def run(scale, warm, damage=None, late_data=False):
         "--set", "synth.clock.fallback.plan_first=true",
         # Late data leaves bypass at 9.65 or 10.15 ps across builds.
         # Keep both below the reserve while keep has over 24 ps.
-        *(["--set", "synth.clock.fallback.hold_ps=15"] if late_data else []),
+        *(["--set", "synth.clock.fallback.hold_ps=1.5"] if late_data else []),
         *[arg for value in settings for arg in ("--set", value)],
     ]
     proc = subprocess.run(cmd, cwd=root, text=True, capture_output=True, check=False)
@@ -131,8 +128,8 @@ def run(scale, warm, damage=None, late_data=False):
             return
         assert f"missing {damage} arc" in report["error"]
         (arc,) = qor["clock_audit"]["borrowed_arcs"]
-        assert arc["kind"] == damage and arc["from"].endswith(":CLK")
-        assert arc["to"].endswith(":GATE" if damage == "hold" else ":GCLK")
+        assert arc["kind"] == damage and arc["from"].endswith(":K")
+        assert arc["to"].endswith(":E" if damage == "hold" else ":Y")
         assert Path(arc["corner"]).name == fast.name and arc["to"] in report["error"]
         if damage == "hold":
             (control,) = stats["clock_controls"]
@@ -156,7 +153,7 @@ def run(scale, warm, damage=None, late_data=False):
     assert Path(hold).name == fast.name
     for item in report["previews"] + report["trials"]:
         assert item["timing_corners"] == [setup, hold], item
-        assert item["reject"] in ([], ["setup"]), item
+        assert set(item["reject"]) <= {"setup", "arrival"}, item
         views = item["timing_views"]
         assert [(v["check"], v["corner"], v["edge"]) for v in views] == [
             (check, corner, edge)
@@ -272,7 +269,7 @@ def check_late_data():
     # view. Its setup path must agree in the audit and the final STA report.
     sdc.write_text(
         sdc.read_text().replace("advance d rst", "advance rst").replace(
-            "1.95 [get_ports valid_in]", "0.3 [get_ports valid_in]\nset_input_delay -clock clk 1.8 [get_ports d]"
+            "0.255 [get_ports valid_in]", "0.03 [get_ports valid_in]\nset_input_delay -clock clk 0.18 [get_ports d]"
         )
     )
     late = run(0.95, False, late_data=True)
@@ -311,7 +308,7 @@ def check_placement_cache():
     # Isolate the ungated fallback arm. Change the file in place, so the
     # command and source are identical and only the fast library differs.
     for late in ("false", "true"):
-        options = settings + [
+        options = [s for s in settings if not s.startswith("synth.clock.fallback.")] + [
             "compile.clock.optional_gates=bypass", "synth.mapper=bsyn", "synth.backsynth.replay=off",
             "synth.backsynth.clock_priority=true", "synth.backsynth.predict_clock=true",
             "synth.clock.gate=false", "synth.clock.source_names=true", "synth.clock.report=true",

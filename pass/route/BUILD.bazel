@@ -64,6 +64,13 @@ cc_test(
     deps = [":route", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
 )
 
+cc_test(
+    name = "verify_spacing_test",
+    srcs = ["verify_spacing_test.cpp"],
+    data = ["//inou/lefdef:test_data"],
+    deps = [":route", "@googletest//:gtest_main"],
+)
+
 # LEF58 cut-class rules end to end: routes a design on the synthetic technology of inou/lefdef/tests/data.
 cc_test(
     name = "cut_rules_route_test",

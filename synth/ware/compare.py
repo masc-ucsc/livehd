@@ -62,7 +62,7 @@ set_output_delay -clock clk 0 [all_outputs]
     args = [lhd, "synth", rtl, "--top", "m", "--workdir", work, "--result-json", report,
             "--stats", "-d", "ware-direct,ware-seed", "--emit", f"verilog:{root}/{stem}.mapped.v"]
     settings = [f"synth.liberty={lib}", f"synth.sdc={sdc}", f"synth.tech_node_nm={node}", f"synth.mapper={mapper}",
-                "pass.usyn.tmap=native", "synth.memory=flops", f"synth.ware.direct={'smallest' if direct else 'false'}"]
+                "synth.memory=flops", f"synth.ware.direct={'smallest' if direct else 'false'}"]
     if not search:
         settings.append("synth.covers=false")
         if mapper == "bsyn":
@@ -100,7 +100,6 @@ def main():
     parser.add_argument("--lhd", default="bazel-bin/lhd/lhd")
     parser.add_argument("--period", type=float, default=1, help="clock period in the Liberty time unit")
     parser.add_argument("--node", default="auto", help="process node in nm")
-    parser.add_argument("--mapper", choices=["bsyn", "usyn"], default="bsyn")
     parser.add_argument("--blocks", nargs="+", choices=["add", "mul", "rf"], default=["add", "mul", "rf"])
     parser.add_argument("--widths", type=int, nargs="+", default=[4, 8])
     parser.add_argument("--recipes", nargs="+", default=[""], help="direct recipes, e.g. smallest auto fastest or explicit prefix families")
@@ -117,10 +116,10 @@ def main():
                     # Each arm owns its compile, mapping, timing and proof caches.
                     root = Path(tmp) / f"{kind}_{width}_{index}"
                     root.mkdir()
-                    plan = [f"pass.usyn.ware_plan=*={choice}"] if choice else []
+                    plan = [f"pass.bsyn.ware_plan=*={choice}"] if choice else []
                     if args.search and choice in ("smallest", "fastest", "auto"):
                         plan = [f"synth.ware.direct={choice}"]
-                    recipe, cells, area, period, elapsed, _ = measure(args.lhd, root, args.liberty, args.mapper, kind, width,
+                    recipe, cells, area, period, elapsed, _ = measure(args.lhd, root, args.liberty, "bsyn", kind, width,
                                                                      choice is not None, args.node, args.prove, [*plan, *args.set], period=args.period, search=args.search)
                     if choice is None:
                         base, base_area = period, area

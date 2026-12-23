@@ -2,16 +2,14 @@
 
 `pass/synth` is the backend-neutral part of LiveHD synthesis: everything
 between a colored design and a mapped region, shared by every mapper. It
-includes and links no ABC (abc_cleanup.md); ABC lives in
+includes and links no ABC; ABC lives in
 [`pass/abc`](../abc/README.md), which binds this pipeline to its backend as
-`pass.abc`. Native unate synthesis ([`pass/usyn`](../usyn/README.md)) reuses
-preparation, partitioning and logical translation with its own design driver. `docs/synthesis.html` describes the method; this file maps it to
-code.
+`pass.abc`. [BSYN](../../synth/bsyn/README.md) binds it to the
+[native mapper](../tmap/README.md).
 
 The shared library's dependency closure is ABC-free: its single-design formal
 helpers use `//pass/lec:lec_encode`, which is separate from the relational query
-engine and ABC cone services. The public USYN pass is also independent; the
-full CLI has an [ABC-free build configuration](../../lhd/README.md#abc-free-build).
+engine and ABC cone services. BSYN is also independent of ABC. The full CLI has an [ABC-free build configuration](../../lhd/README.md#abc-free-build).
 
 ## Rebuilding a clock choice
 
@@ -61,8 +59,8 @@ lost-hold counterexample.
    and prepares compact loops. Optional `Preparation_budget` admission counts
    each copied definition's source nodes once, charges ports/pins/edges and
    traversal work, and brackets bulk copies and loop operations with process/time
-   checkpoints. Refusal is sticky and discards the private result. Native USYN
-   supplies this budget; existing callers may omit it. This does not predict
+   checkpoints. Refusal is sticky and discards the private result. Callers may
+   omit the budget. This does not predict
    allocation bytes or interrupt an individual HHDS copy/helper operation.
    The native design driver also supplies optional partition admission for
    collection, naming and reconstruction, with forced checks around builders,
@@ -75,8 +73,8 @@ lost-hold counterexample.
    ([`pass/satopt`](../satopt/README.md)) already ran in the compile step when
    explicitly enabled (`pass.satopt` defaults off for every command); the mapper maps what
    compile produced.
-   **Flat constant-state sweep** (`synth.flat_sweep`, default false everywhere: the flattened private top loses its region colors, so the whole inlined hierarchy maps as one region and incremental reuse collapses). ABC and native
-   USYN can flatten the mapper's private top, refine undriven bits to zero, and
+   **Flat constant-state sweep** (`synth.flat_sweep`, default false everywhere: the flattened private top loses its region colors, so the whole inlined hierarchy maps as one region and incremental reuse collapses). ABC and
+   BSYN can flatten the mapper's private top, refine undriven bits to zero, and
    alternate constant folding with constant-register proofs for up to 16 rounds.
    This lets constants cross instance boundaries while the compiled graphs and
    compile cache remain hierarchical. It includes unknown-bit
@@ -118,7 +116,7 @@ lost-hold counterexample.
    the compile output: it works on the mapper's private copy, follows the per-bit demand across
    instance boundaries *without* flattening (a child output bit no instance reads), also
    sweeps the memories `synth` lowers to flops (a column no reader looks at; those exist only
-   after the first sweep), and `pass.usyn` takes it too. Run together, the second finds only
+   after the first sweep), and both mappers take it. Run together, the second finds only
    what the first could not (`//lhd/tests:lhd_state_sweep_test` runs both and proves the
    result against the source).
    **Constant bits across instances** are the shared global pass, not synthesis code: `pass.specialize` (the per-bit
@@ -167,9 +165,7 @@ lost-hold counterexample.
    Each register keeps any remaining enable terms on the data path. A register with a synchronous reset sits behind
    `common | reset`, because the reset wins over the enable. Inference ignores the inactive reset term even through
    one-bit width adapters, so a reset qualifier cannot make that gate permanently open.
-   USYN's domino profile keeps the enable on the register for synchronous resets. Folding that gate back
-   to a root-clock enable would let the reset take effect while the original clock was stopped.
-   ABC and USYN repeat inference on the new flop banks created by memory lowering, before partitioning.
+   ABC and BSYN repeat inference on the new flop banks created by memory lowering, before partitioning.
    This step leaves native memories and directly generated implementations alone. It skips trials with
    `synth.clock.data_input` because the lowered module ports no longer identify the selected top input.
    Use `-d clock-gated-memory` for the additional inferred gates and register bits.
@@ -235,31 +231,19 @@ lost-hold counterexample.
    blaster's truncate/extend semantics, after first moving an expanded
    `if c { acc |= x }` guard onto its term (cprop's rule, for links that share
    a region); one O(V + E) pass. The blaster lowers an n-ary And/Or/Xor as a
-   balanced pairwise tree. `pass.usyn` merges only the guarded-accumulation
+   balanced pairwise tree. BSYN merges only the guarded-accumulation
    chains (`Reassoc_trees::guarded`: every link ORs/XORs/ANDs in a guard
-   `Mux(c, x, identity)`) and keeps every other chain: its XAG flow measured
-   neutral to worse on balanced plain loop chains (lhdtrack `br_arb_lru`
-   slower), but maps a guarded chain linearly once the guard moved onto its
-   term (128 guarded 8-bit ORs/ANDs/XORs: the merged tree is far shallower than
-   the chain or the MUX chain before the guard rule; on the lhdtrack loop
-   designs area and delay are neutral overall, and loop-free designs stay
-   byte-identical since only expansion-minted cells are in scope).
-   `--set pass.abc.reassoc=false` hands ABC the chains as expanded (A/B
-   runs; the region cache compares the prepared bodies, so each setting reuses
-   only its own rows), and `--stats` reports what merged on the
-   `pass.abc loops:` line. Two alternatives were measured on lhdtrack
-   designs (abc and usyn) and dropped: an arrival-aware n-ary
-   reduction in the blaster (a wash for ABC, a small loss for usyn: RAW levels
-   see only the region's own logic), and re-running the source's
-   `pass.color` on the copy once carried loops are expanded (it closes the
-   `br_mux_bin_array` / `br_apb_demux_select_onehot` delay gaps but loses as
-   often elsewhere: `br_arb_lru` much slower, `br_multi_xfer_distributor_rr`
-   much larger), as `compile.unroll=true` does.
-   `bit_facts.cpp` answers "which bits of this value are provably 0" for the two
-   module boundaries that would otherwise hide the answer from the mapper, both
-   opt-in: `pass.abc.ware_zero_bits` clears, inside an extracted ware shifter, the
-   data-operand bits and the shift-amount bits its parent drives with 0 (one live lane of a
-   word-select vector; the five low bits of `idx * 32`), and `pass.abc.memory_prune_reads` clears at a lowered memory's output
+   `Mux(c, x, identity)`) and keeps every other chain: its order can carry
+   arrival times the merge cannot see, and balanced plain loop chains measured
+   neutral to worse there. Loop-free designs are untouched, since only cells
+   minted by the expansion are in scope. `--stats` reports what merged on the
+   `pass.abc loops:` line. Two alternatives were measured and dropped: an
+   arrival-aware n-ary reduction in the blaster (RAW levels see only the
+   region's own logic), and re-running the source's `pass.color` on the copy
+   once carried loops are expanded, which loses as often as it wins.
+   `bit_facts.cpp` answers "which bits of this value are provably 0" for the
+   module boundary of a lowered memory, which would otherwise hide the answer
+   from the mapper. The lowering clears at the memory's output
    the read-port bits no reader observes, feeds the bits a parent drives with 0
    to the module as constants, and passes a write-enable lane vector that is one
    condition on a constant lane pattern (`cond * K`) as that one bit, so the
@@ -320,30 +304,12 @@ lost-hold counterexample.
    state/control identities, source spans, reset/init semantics, bit/stage
    correspondence and structural memory/ICG barriers. Native demotion never
    removes a source row; a signed semantic D reference undoes QN-only encoding.
-   The standalone target validator walks source definitions before partitioning
-   and diagnoses unsupported DOMINO clocks/latches at their declaration sites.
-   `Blast_options::logical_state` translates all ordinary register bits/stages
-   independently of Liberty and `map_register`, retaining semantic D and native
-   special-state barriers. Nonconstant clocks, asynchronous resets and initial
-   values cross as protected output indices in the owned snapshot; constants
-   retain their exact values, including unknown bits. This mode validates its
-   target before translation and applies state/control admission bounds.
-   The public USYN CMOS entry uses logical translation; whole-design DOMINO
-   validation remains pending there. The mapped writer rejects logical-state input;
-   `pass/usyn/logical_writer` supplies independent bit-level CMOS emission;
-   `region_emit` reconnects packed ports and native structures. The callable
-   `design_synth` CMOS driver connects these to private-copy preparation and
-   children-first partitioning and is used by the public USYN pass.
 5. **Mapping** is the backend's (`region_backend.hpp`, below).
-   `tmap.hpp` also exposes an optional complete-design technology-mapping
-   capability. Providers register by name; an unavailable provider returns an
-   explicit status. The interface validates an owned output library and the
-   top's port identities/widths/signs before returning it, and discards partial
-   failed results. `pass/abc/abc_tmap.cpp` supplies the optional ABC provider;
-   the shared target links no provider. Logical synthesis retains its own
-   authoritative artifact independently of the mapped result.
+   `tmap.hpp` declares the request and the result of a whole-design mapping. It
+   runs on the private graphs, checks the owned output library and the top's port
+   identities, widths and signs before returning it, and discards partial results.
    `tmap_cache` wraps the existing region cache with bounded snapshot integrity
-   checks and atomic generation publication for optional mapping providers. It
+   checks and atomic generation publication for the native mapping. It
    retains old generations for concurrent readers, uses scoped graph libraries,
    and propagates process/time refusal independently of ordinary cache I/O failure.
 6. **Read-back.** `region_writer.cpp` writes the backend's `Cell_netlist`
@@ -390,25 +356,16 @@ decision evidence stored with the cache row.
 outside its backend (the graph library, memory RTL generators and importers,
 cprop, enableopt, bitwidth, color, the DFF pick, formal, the partitioner).
 `//pass/abc:abc_salt` folds it in with pass/abc, `MODULE.bazel` and the ABC
-patch; `//pass/usyn:usyn_salt` folds in `synth_salt` directly, without ABC.
-USYN keys its own persistent logical-region cache (`pass/usyn/logical_cache.cpp`,
-gated by `lhd.incremental` and a named workdir) with `usyn_salt`; its optional
-tmap sub-cache uses the region cache below. The region cache takes the
-engine salt from its caller, so an edit here invalidates every backend's rows.
-
-For developer comparisons, `LHD_DEC` sets the minimum output width in bits
-for the shared decoder in a table shift. `LHD_SHD` sets the minimum number
-of mux trees sharing selects before mixed BSYN offers a decoder alternative.
-Both are disabled when unset. A nonnegative decimal integer enables the
-experiment, with zero including all widths. Set them before starting the
-process. Synthesis replay and mapped region caches include the thresholds.
+patch, and `//pass/tmap:tmap_salt` does so for the native mapper, without ABC.
+The region cache takes the engine salt from its caller, so an edit here
+invalidates every backend's rows.
 
 ## Tests
 
 `lnet_test` (Lnet, `Lnet_ops`, STRASH), `arith_test`, `lane_scheduler_test`,
 `reassoc_test` (chain merging, guarded links, region/width/clock-gate/scope
 guards) and `region_cache_test` are unit tests here (satopt's are in `pass/satopt`). The pipeline
-end to end runs through `pass.abc` and `pass.usyn`: `//pass/abc:*`,
+end to end runs through `pass.abc` and `pass.bsyn`: `//pass/abc:*`,
 `//lhd/tests:lhd_abc_*` and the `prp-synth-*` fixtures of
 `//inou/prp:integration`, each proved with `lhd lec`.
 
@@ -632,21 +589,18 @@ mapping.
 The recipes are in `cover_recipes` (`lhd/lhd_kernel_synth.cpp`). The mapper
 skips any recipe that would override an explicit option.
 
-- **Native technology mapping.** USYN can disable shared-cone boundaries,
-  balance with duplication or use prefix adders. ABC synthesis followed by
-  native mapping tries prefix adders. When `synth.tmap_wire_cost` is positive, both try a
-  control with the wire surcharge disabled first. Virtual buffers still contribute area. The native mapper skips trials that would
-  change only ABC's GIA preprocessing or cell delay selector.
+- **BSYN.** The base `balanced` seed competes with `clean` and, on timed runs, with
+  `native`, the logic as elaborated. Arithmetic, shifter and ware alternatives join when
+  the design has such operators. See [the BSYN covers](../../synth/bsyn/README.md#whole-design-control).
 - **ABC cell delays.** The default ABC cover counts every cell as one level
-  (`pass.abc.cells=unit`, `pass.usyn.tmap_cells=unit`): the smallest area, and
+  (`pass.abc.cells=unit`): the smallest area, and
   the least delay when the levels are alike. They are not: a complex AND-OR cell
   can cost several NANDs' worth of delay, and the unit cover takes it wherever
-  it saves a level. Every recipe covers with `timed` cell delays instead.
+  it saves a level. Every ABC recipe covers with `timed` cell delays instead.
   Timed alone gains frequency at a clear area cost, which is why it is a cover
   and not the default; fixed-priority arbiters, one-hot muxes and shifters gain
   the most.
-- **Restructuring ahead of the mapper** (`pass.usyn.tmap_pre`, `pass.abc.pre`),
-  with unshared cones, prefix adders or native balancing.
+- **ABC restructuring ahead of the mapper** (`pass.abc.pre`) with prefix adders.
 
 Flattening is per color: a color can span module boundaries, its hierarchy is
 inlined with dotted instance names, and distinct colors remain separate
@@ -654,12 +608,9 @@ mapping regions. `synth.flatten_debug_only` (default `false`) is for
 debugging and benchmarking only: `true` asks `lhd synth` for one color and
 disables cover search. Optimization never selects whole-design flattening.
 
-The recipes were picked by greedy forward selection over a larger candidate
-set (USYN and ABC, unit and timed cell delays) on the geomean of the best
-slack per design with an unreachable period: a handful of recipes captures
-nearly all of what the whole set gains. One USYN recipe maps the design as
-elaborated, with no restructuring, the only one that keeps a wide AND of
-independent inputs as written. The ABC recipes map with
+The ABC recipes were picked by greedy forward selection over a larger candidate
+set on the geomean of the best slack per design with an unreachable period: a
+handful of recipes captures nearly all of what the whole set gains. The ABC recipes map with
 `pass.abc.mfs=false`, disabling area work that costs much of the pass's run
 time on arithmetic for little slack. No recipe is a good default: each loses
 on a good share of the designs, and the timed ones cost area.

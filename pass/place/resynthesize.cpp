@@ -1113,9 +1113,6 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
         trial.legalize_cells = true;
         trial.net_weights = result.placed.net_weights;
         trial.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
-        if (options.optimization_multirow_eco) {
-          trial.multirow_eco = options.optimization_multirow_eco;
-        }
         trial.changed_cells.clear();
         for (const auto& c : result.placed.floorplan.components) {
           if (replaced.contains(std::string(c.name.view()))) {
@@ -1311,9 +1308,6 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
       trial.legalize_cells = true;
       trial.net_weights = result.placed.net_weights;
       trial.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
-      if (options.optimization_multirow_eco) {
-        trial.multirow_eco = options.optimization_multirow_eco;
-      }
       trial.changed_cells.clear();
       for (const auto& c : result.placed.floorplan.components) {
         if (c.name == root) {
@@ -2314,9 +2308,6 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
           trial.placement_session.reset();
           trial.handoff_taps = false;
           trial.iterations = std::min(trial.iterations, 24);
-        }
-        if (options.optimization_multirow_eco) {
-          trial.multirow_eco = options.optimization_multirow_eco;
         }
         trial.changed_cells.clear();
         for (const auto& c : result.placed.floorplan.components) {

@@ -64,6 +64,6 @@ std::shared_ptr<Path_arcs> path_arcs(const tmap::Match_library& cells);
 // Stages are numbered from zero without gaps and every stage is the last one of a window with `kept`.
 // At most `limit` plans. None is slower or larger than the present cells unless `exchange` is positive: then a plan may
 // add that much area for each ps the path gains, or lose a ps for that much area returned.
-Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, usyn::Budget& work, size_t limit = 4,
+Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, xag::Budget& work, size_t limit = 4,
                            Path_arcs* arcs = nullptr, double exchange = 0);
 }  // namespace livehd::bsyn

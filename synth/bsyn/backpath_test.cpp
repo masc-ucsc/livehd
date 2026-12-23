@@ -29,7 +29,7 @@ TEST(Backpath, StrengthMovesAlongThePathAtEqualArea) {
   std::vector<Path_window> windows(2);
   windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.arrival = 0, .slew = 5, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
   windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
-  usyn::Budget work{1000};
+  xag::Budget work{1000};
   const auto found = select_path(windows, lib, work);
   ASSERT_TRUE(found.complete);
   EXPECT_NEAR(found.arrival, 10 + 4 * 0.25f + 10 + 4 * 40, 0.01);  // x4 at 1 fF, x1 at 40 fF
@@ -56,7 +56,7 @@ TEST(Backpath, ReportsAnInterruptedSelectionWithoutAPartialPlan) {
   std::vector<Path_window> windows(2);
   windows[0] = {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = 5, .load = 4, .own = 4}}, .kept = {{x4, {0}}}, .retired = 4, .load = 1};
   windows[1] = {.first = 1, .last = 1, .from = 0, .leaves = {{.slew = 5, .load = 1, .own = 1}}, .kept = {{x1, {0}}}, .retired = 1, .load = 40};
-  usyn::Budget work{1};  // one credit a window
+  xag::Budget work{1};  // one credit a window
   const auto found = select_path(windows, lib, work);
   EXPECT_FALSE(found.complete);
   EXPECT_TRUE(found.plans.empty());
@@ -82,7 +82,7 @@ TEST(Backpath, FormsCompeteWithThePresentCell) {
       .retired = 2,
       .load = 1
   };
-  usyn::Budget work{100000};
+  xag::Budget work{100000};
   const auto found = select_path(windows, lib, work);
   ASSERT_TRUE(found.complete);
   ASSERT_FALSE(found.plans.empty());
@@ -121,7 +121,7 @@ TEST(Backpath, OverlappingCellsCompeteWithNativeXorAtActualLoad) {
         .retired = 2,
         .load = load
     };
-    usyn::Budget work{1000};
+    xag::Budget work{1000};
     const auto found = select_path(windows, lib, work);
     ASSERT_TRUE(found.complete);
     if (load < 5) {
@@ -210,7 +210,7 @@ TEST(Backpath, TheLateSignalTakesTheFastPin) {
       .retired = 3,
       .load = 1
   };
-  usyn::Budget work{1000};
+  xag::Budget work{1000};
   const auto found = select_path(windows, lib, work);
   ASSERT_TRUE(found.complete);
   EXPECT_NEAR(found.arrival, 100 + 50 + 4, 0.01);
@@ -259,7 +259,7 @@ TEST(Backpath, AWindowWithItsSideCellTakesTheWideCell) {
       .retired = 6,
       .load = 1
   };
-  usyn::Budget work{1000};
+  xag::Budget work{1000};
   const auto found = select_path(windows, lib, work);
   ASSERT_TRUE(found.complete);
   EXPECT_NEAR(found.arrival, 24 + 24, 0.01);

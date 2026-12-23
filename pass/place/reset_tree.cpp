@@ -67,13 +67,12 @@ bool is_core_cell(Node n, const physical::Technology& tech) {
   return macro != tech.macros.end() && macro->second.klass.starts_with("CORE");
 }
 
-// Every driver of a trigger pin (and, with `roles`, every driver carrying the synthesis reset role) in
+// Every driver of a trigger pin (and every driver carrying the synthesis reset role) in
 // graph order (the minted names follow it), then the tree under each one with more than `cap` loads.
 Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tech, const std::vector<liberty::Comb_cell>& cells, unsigned cap,
-                             const Constant_test& is_constant, const Reset_pins& trigger_pins, bool roles, std::string_view tag,
-                             std::string_view route_layers) {
+                             const Constant_test& is_constant, const Reset_pins& trigger_pins, std::string_view route_layers) {
   Reset_tree_stats stats;
-  if (cap < 2 || (trigger_pins.empty() && !roles)) {
+  if (cap < 2) {
     return stats;
   }
   const auto buffer = smallest_buffer(cells, tech, route_layers);
@@ -130,24 +129,22 @@ Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tec
       add_driver(drv.front(), true);
     }
   }
-  if (roles) {
-    // A reset net that reaches no reset pin: a synchronous reset folded into data logic keeps the
-    // synthesis reset role on its driver (collect_control_roles reads the same metadata).
-    const auto role_drivers = [&](const hhds::Node_class& node) {
-      for (auto pin : node.out_sorted_pins()) {
-        const auto r = gu::signal_roles_of(pin);
-        if ((r & attrs::signal_reset) && !(r & attrs::signal_clock)) {
-          add_driver(pin, false);  // a multi-bit bus alias is not the net; its 1-bit source is
-        }
+  // A reset net that reaches no reset pin: a synchronous reset folded into data logic keeps the
+  // synthesis reset role on its driver (collect_control_roles reads the same metadata).
+  const auto role_drivers = [&](const hhds::Node_class& node) {
+    for (auto pin : node.out_sorted_pins()) {
+      const auto r = gu::signal_roles_of(pin);
+      if ((r & attrs::signal_reset) && !(r & attrs::signal_clock)) {
+        add_driver(pin, false);  // a multi-bit bus alias is not the net; its 1-bit source is
       }
-    };
-    role_drivers(graph.get_input_node());
-    for (auto n : graph.body().nodes()) {
-      role_drivers(n);
     }
+  };
+  role_drivers(graph.get_input_node());
+  for (auto n : graph.body().nodes()) {
+    role_drivers(n);
   }
 
-  const auto prefix = std::format("__place_{}", tag);
+  constexpr std::string_view prefix = "__place_rsttree";
   const auto io = buffer_io(graph, *buffer);
   std::set<std::string> names;  // a rerun over a graph that already holds trees must not reuse a minted name
   bool names_read = false;
@@ -236,8 +233,8 @@ Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tec
   }
   return stats;
 }
-Reset_pins reset_pins_for(const std::vector<liberty::Dff_cell>& cells, const Reset_pins& extra_reset_pins) {
-  Reset_pins reset_pins = extra_reset_pins;
+Reset_pins reset_pins_for(const std::vector<liberty::Dff_cell>& cells) {
+  Reset_pins reset_pins;
   for (const auto& cell : cells) {
     auto& pins = reset_pins[cell.name];
     for (const auto* pin : {&cell.reset0_pin, &cell.reset1_pin}) {
@@ -251,33 +248,20 @@ Reset_pins reset_pins_for(const std::vector<liberty::Dff_cell>& cells, const Res
 }  // namespace
 
 Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap,
-                                   const Constant_test& is_constant, const Reset_pins& extra_reset_pins, std::string_view route_layers) {
+                                   const Constant_test& is_constant, std::string_view route_layers) {
   if (cap < 2) {
     return {};
   }
-  const auto pins = reset_pins_for(liberty::scan_async_dff_cells(liberty), extra_reset_pins);
-  return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, true, "rsttree", route_layers);
+  const auto pins = reset_pins_for(liberty::scan_async_dff_cells(liberty));
+  return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, route_layers);
 }
 
 Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap,
-                                   const Constant_test& is_constant, const Reset_pins& extra_reset_pins, std::string_view route_layers) {
+                                   const Constant_test& is_constant, std::string_view route_layers) {
   if (cap < 2) {
     return {};
   }
-  return buffer_nets(graph, tech, cells.combinational, cap, is_constant, reset_pins_for(cells.async_dffs, extra_reset_pins), true, "rsttree", route_layers);
-}
-
-Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap, const Reset_pins& pins,
-                                 std::string_view tag, const Constant_test& is_constant, std::string_view route_layers) {
-  if (cap < 2 || pins.empty()) {
-    return {};
-  }
-  return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, false, tag, route_layers);
-}
-
-Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap, const Reset_pins& pins,
-                                 std::string_view tag, const Constant_test& is_constant, std::string_view route_layers) {
-  return buffer_nets(graph, tech, cells.combinational, cap, is_constant, pins, false, tag, route_layers);
+  return buffer_nets(graph, tech, cells.combinational, cap, is_constant, reset_pins_for(cells.async_dffs), route_layers);
 }
 
 Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,

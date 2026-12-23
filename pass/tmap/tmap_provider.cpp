@@ -1,34 +1,35 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// The native mapper as providers of the shared synthesis interfaces: the `native`
-// technology-mapping provider pass.usyn selects with pass.usyn.tmap=native, and the `native` cone providers.
-// Both run the shared region pipeline (synth::Region_driver) over tmap::Tmap_backend.
+// The two uses of the native mapper: map_design() for BSYN, and the `native` cone providers of the placement. Both run
+// the shared region pipeline (synth::Region_driver) over tmap::Tmap_backend.
+#include "tmap_provider.hpp"
+
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <limits>
 #include <mutex>
 #include <ranges>
+#include <tuple>
 
 #include "absl/container/flat_hash_map.h"
 #include "color_boundary.hpp"
 #include "cone_map.hpp"
-#include "decoder_debug.hpp"
 #include "design_prepare.hpp"
 #include "diag.hpp"
 #include "fold_engine.hpp"
 #include "host_mem.hpp"
 #include "memory_module.hpp"
 #include "node_util.hpp"
-#include "pass/usyn/usyn_salt.hpp"
 #include "pass_partition.hpp"
 #include "region_driver.hpp"
 #include "sharing_hint.hpp"
 #include "synth/bsyn/backseed.hpp"
 #include "synth/bsyn/bsyn_salt.hpp"
 #include "synth/ware/generator.hpp"
-#include "tmap.hpp"
+#include "synth/xag/xag_salt.hpp"
 #include "tmap_backend.hpp"
 #include "tmap_cache.hpp"
 #include "tmap_salt.hpp"
@@ -65,11 +66,28 @@ synth::Cone_choice available_choices(const partition::Region_body& rb, const syn
   return choices;
 }
 
-synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const synth::Tmap_options& request) {
+bool same_ports(const std::vector<hhds::GraphIO::DeclaredIoPin>& left, const std::vector<hhds::GraphIO::DeclaredIoPin>& right) {
+  const auto keys = [](const auto& ports) {
+    std::vector<std::tuple<std::string, hhds::Port_id, uint32_t, bool, bool>> result;
+    result.reserve(ports.size());
+    for (const auto& port : ports) {
+      result.emplace_back(port.name, port.port_id, port.bits, port.unsign, port.loop_break);
+    }
+    std::ranges::sort(result);
+    return result;
+  };
+  return left.size() == right.size() && keys(left) == keys(right);
+}
+
+bool valid_margin(std::string_view text) {
+  double margin = 0;
+  const auto* end = text.data() + text.size();
+  const auto parsed = std::from_chars(text.data(), end, margin);
+  return text == "auto" || (parsed.ec == std::errc{} && parsed.ptr == end && std::isfinite(margin) && margin >= 0);
+}
+
+synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const synth::Tmap_options& request) {
   using synth::Tmap_status;
-  if (!std::isfinite(request.delay_ps) || request.delay_ps < 0 || request.delay_ps > std::numeric_limits<float>::max()) {
-    return {Tmap_status::invalid, {}, "delay target is outside the supported timing range"};
-  }
   if (!std::filesystem::is_regular_file(request.library)) {
     return {Tmap_status::invalid, {}, "technology-mapping Liberty file does not exist: " + request.library};
   }
@@ -77,12 +95,10 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     return {Tmap_status::refused, {}, "caller refused technology-mapping preparation"};
   }
   const std::array roots{top};
-  auto prepared = request.seed_state && request.preparation
-                      ? request.preparation->prepare(roots, request.seed_unroll, "pass.usyn.tmap", request.seed_specialize, synth::Loop_reassoc::guarded,
-                                                     *request.seed_state)
-                  : request.seed_state ? synth::prepare_design(roots, request.seed_unroll, "pass.usyn.tmap", nullptr, request.seed_specialize,
-                                                               synth::Loop_reassoc::guarded, *request.seed_state)
-                                       : synth::prepare_design(roots, false, "pass.usyn.tmap");
+  const auto state = request.seed_state ? *request.seed_state : synth::State_options{};
+  auto prepared = request.preparation
+                      ? request.preparation->prepare(roots, request.seed_unroll, "pass.bsyn", request.seed_specialize, synth::Loop_reassoc::guarded, state)
+                      : synth::prepare_design(roots, request.seed_unroll, "pass.bsyn", nullptr, request.seed_specialize, synth::Loop_reassoc::guarded, state);
   if (!prepared) {
     return {Tmap_status::invalid, {}, "technology-mapping preparation failed"};
   }
@@ -110,22 +126,20 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
           std::move(technology), cells.base,
           (!request.seed_arithmetic.adder || request.ware_over_adder) && !request.seed_arithmetic.block_size.value_or(0) && request.seed_regions.empty(),
           !request.seed_arithmetic.multiplier || request.ware_over_multiplier, ware::Plan(request.ware_plan), &cells, &request);
-      if (request.seed_state) {
-        generator->extract(*prepared);
-      }
+      generator->extract(*prepared);
     }
   }
   bool register_file = false;
   if (*memory_mode != synth::Memory_fold::Never) {
-    // prune_reads as pass.abc does by default (memory_prune_reads): constant-0 enable lanes / address bits enter the
+    // Constant-0 enable lanes / address bits enter the
     // module as constants and unread dout bits are cleared, so the mapper drops their write and read-mux logic.
-    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr, true,
+    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr,
                                                      [&](std::string_view name, const hhds::Node_class& memory, const hhds::Node_class& source) {
                                                        register_file = true;  // a lowered array, not an SRAM macro
                                                        return generator && generator->claim(name, memory, source);
                                                      });
     if (!cells.icg_ladder.empty()
-        && !synth::gate_memory_modules(modules, request.memory_gate_min_bits, request.memory_gate_depth, "pass.usyn.tmap", request.admission)) {
+        && !synth::gate_memory_modules(modules, request.memory_gate_min_bits, request.memory_gate_depth, "pass.bsyn", request.admission)) {
       return {Tmap_status::refused, {}, "lowered memory clock gating refused"};
     }
     prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
@@ -134,8 +148,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   Backend_options options;
   options.library = request.library;
   options.delay = request.delay_ps > 0 ? std::format("{}", std::max(1.0, request.delay_ps)) : "";
-  // A feedback run hands its choice credits from region to region, in partition order.
-  const unsigned threads = request.feedback || request.choices.limit || request.prove_seed ? 1 : std::max(1u, request.threads);
+  const unsigned threads = request.feedback || request.prove_seed ? 1 : std::max(1u, request.threads);
   std::mutex admission_mutex;
   options.admission = request.admission;
   if (request.admission && threads > 1) {
@@ -166,74 +179,54 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.depth_max = request.depth_max;
   options.feedback = request.feedback;
   options.depth_protect = request.depth_protect;
-  options.choices = request.choices;
   options.adaptive_cuts = request.adaptive_cuts;
   options.wire_cost = request.wire_cost;
-  options.block_wire = request.block_wire;
-  options.aig_mapper = request.aig_mapper;
+  options.color_wire = request.color_wire;
   options.backsynth_seed = request.backsynth_seed;
   options.backsynth_topology = request.backsynth_topology;
   options.backsynth_prefix = request.seed_prefix;
   options.prove_seed = request.prove_seed;
   const auto* plan = request.cone_plan.get();
-  if (request.seed_state) {
-    const auto& arith = request.seed_arithmetic;
-    options.auto_adder = !arith.adder;
-    options.adder = arith.adder.value_or(options.adder);
-    options.auto_multiplier = !arith.multiplier;
-    options.multiplier = arith.multiplier.value_or(synth::arith::Mult_kind::dadda);
-    options.sum_min_width = request.seed_sum_min_width;
-    options.auto_barrel = !arith.reverse_barrel;
-    options.reverse_barrel = arith.reverse_barrel.value_or(options.reverse_barrel);
-    options.block_size = arith.block_size.value_or(options.block_size);
-  }
-  if (!request.aig_mapper && request.backsynth_seed != "off") {
-    output->backsynth_seeds = std::make_shared<synth::Backsynth_seeds>();
-    options.backsynth_seeds = output->backsynth_seeds;
-  }
+  const auto& arith = request.seed_arithmetic;
+  options.auto_adder = !arith.adder;
+  options.adder = arith.adder.value_or(options.adder);
+  options.auto_multiplier = !arith.multiplier;
+  options.multiplier = arith.multiplier.value_or(synth::arith::Mult_kind::dadda);
+  options.sum_min_width = request.seed_sum_min_width;
+  options.auto_barrel = !arith.reverse_barrel;
+  options.reverse_barrel = arith.reverse_barrel.value_or(options.reverse_barrel);
+  options.block_size = arith.block_size.value_or(options.block_size);
+  const auto seeds = std::make_shared<synth::Backsynth_seeds>();
+  output->backsynth_seeds = seeds;
+  options.backsynth_seeds = seeds;
   options.peephole = request.peephole;
-  // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
-  // counterpart yet: sizing against the boundary is step 6 of the plan. Those request fields are not read.
-  options.region_hook_recipe
+  options.backend_recipe
       = std::format("native-tmap-v1/sharing-{}/{}{}{}{}{}", request.sharing_fanout, Tmap_backend::recipe(options), request.port_bypass ? "|port_bypass=1" : "",
                     request.drop_init ? "|drop_init=1" : "", request.derived_clock ? "|derived_clock=1" : "",
                     *memory_mode != synth::Memory_fold::Never ? std::format("|memory={}/{}", request.memory, request.memory_max_bits) : std::string{});
   if (generator) {
-    options.region_hook_recipe += "|ware-direct-v1";
+    options.backend_recipe += "|ware-direct-v1";
   }
   if (request.virtual_data) {
-    options.region_hook_recipe += "|virtual-data";
+    options.backend_recipe += "|virtual-data";
   }
-  if (options.backsynth_seeds || options.aig_mapper) {
-    auto recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.region_hook_recipe, request.backsynth_seed, static_cast<unsigned>(request.seed_flatten),
+  {
+    auto recipe = std::format("{}|{}|{}|{}/{}/{}|{}|{}|{}|{}", options.backend_recipe, request.backsynth_seed, static_cast<unsigned>(request.seed_flatten),
                               request.seed_unroll, request.seed_specialize, request.max_fanout, request.input_trees, request.post_cap_only, request.icg_fanout,
                               request.reg_margin);
-    recipe += synth::decoder_recipe();
     if (request.backsynth_topology != "xag") {
       recipe += "|topology=" + request.backsynth_topology;
     }
     if (request.seed_prefix) {
       recipe += "|chains=prefix";
     }
-    if (request.seed_state) {
-      recipe += std::format("|carry={}", request.seed_sum_min_width);
-      recipe += std::format("|arith={}/{}/{}/{}", options.auto_adder ? -1 : static_cast<int>(options.adder),
-                            options.auto_multiplier ? -1 : static_cast<int>(options.multiplier),
-                            options.auto_barrel ? -1 : static_cast<int>(options.reverse_barrel), options.block_size);
-    }
-    if (options.aig_mapper) {
-      options.region_hook_recipe += std::format("|aig={}/{}/{}/{}", bsyn::kBsynSrcSalt, usyn::kUsynSrcSalt, options.aig_mapper->salt, recipe);
-    } else {
-      options.backsynth_seeds->recipe = std::move(recipe);
-    }
+    recipe += std::format("|carry={}", request.seed_sum_min_width);
+    recipe += std::format("|arith={}/{}/{}/{}", options.auto_adder ? -1 : static_cast<int>(options.adder),
+                          options.auto_multiplier ? -1 : static_cast<int>(options.multiplier),
+                          options.auto_barrel ? -1 : static_cast<int>(options.reverse_barrel), options.block_size);
+    seeds->recipe = std::move(recipe);
   }
-  // The caller's network is mapped as it stands: no restructuring before the cover.
-  options.region_hook = [](const synth::Lnet& net, const synth::Region_ctx&) {
-    synth::Region_rewrite result;
-    result.map = synth::Region_rewrite::Map::tmap;
-    result.logic = net;
-    return result;
-  };
+  options.capture_state = true;
   std::unique_ptr<synth::Tmap_cache> cache, changed;
   // Store the mapped body BEFORE any backward edits. The region driver
   // validates its binding evidence before stitching the body into a new
@@ -243,101 +236,89 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   const auto& cache_directory = borrowed ? plan->cache_directory : request.cache_directory;
   output->cache_enabled = !cache_directory.empty();
   if (output->cache_enabled) {
-    if (auto seeds = options.backsynth_seeds) {
-      options.cache_numeric_ports = true;
-      options.region_hook_recipe += std::format("|bsyn={}/{}/{}/{}", bsyn::kBsynSrcSalt, usyn::kUsynSrcSalt, seeds->recipe, options.prove_seed);
-      options.evidence_valid = [](std::string_view, std::string_view bytes) { return bool(bsyn::Backseed::restore(bytes)); };
-      options.evidence_replay = [seeds](std::string_view module, std::string_view, std::string_view bytes) {
-        auto seed = bsyn::Backseed::restore(bytes);
-        std::lock_guard guard(seeds->mutex);
-        seeds->regions.insert_or_assign(std::string(module), std::move(seed));
-      };
-    }
-    const auto salt = synth::Region_cache::make_salt(livehd::fold_salt_mix(kTmapSrcSalt), options.library, options.map_register, options.memory_fold,
-                                                     options.memory_max_bits,
-                                                     liberty::dff_selection_descriptor(cells, options.dff_cell) + "|" + options.region_hook_recipe);
-    // Beside the ABC provider's regions, not over them: one workdir can alternate providers and keep both warm.
-    cache = std::make_unique<synth::Tmap_cache>(cache_directory
-                                                    + (options.aig_mapper        ? "/aig"
-                                                       : options.backsynth_seeds ? "/bsyn"
-                                                                                 : "/native"),
-                                                salt, livehd::cost::configured_budget_bytes(), request.admission);
+    options.cache_numeric_ports = true;
+    options.backend_recipe += std::format("|bsyn={}/{}/{}/{}", bsyn::kBsynSrcSalt, xag::kXagSrcSalt, seeds->recipe, options.prove_seed);
+    options.evidence_valid = [](std::string_view, std::string_view bytes) { return bool(bsyn::Backseed::restore(bytes)); };
+    options.evidence_replay = [seeds](std::string_view module, std::string_view, std::string_view bytes) {
+      auto seed = bsyn::Backseed::restore(bytes);
+      std::lock_guard guard(seeds->mutex);
+      seeds->regions.insert_or_assign(std::string(module), std::move(seed));
+    };
+    const auto salt
+        = synth::Region_cache::make_salt(livehd::fold_salt_mix(kTmapSrcSalt), options.library, options.map_register, options.memory_fold,
+                                         options.memory_max_bits, liberty::dff_selection_descriptor(cells, options.dff_cell) + "|" + options.backend_recipe);
+    cache = std::make_unique<synth::Tmap_cache>(cache_directory, salt, livehd::cost::configured_budget_bytes(), request.admission);
     output->cache_invalid = cache->invalid();
     if (cache->refused()) {
       return {Tmap_status::refused, {}, "caller refused mapping cache admission"};
     }
     if (borrowed && !request.cache_directory.empty()) {
-      changed = std::make_unique<synth::Tmap_cache>(request.cache_directory + (options.aig_mapper ? "/aig" : "/bsyn"), salt,
-                                                    livehd::cost::configured_budget_bytes(), request.admission);
+      changed = std::make_unique<synth::Tmap_cache>(request.cache_directory, salt, livehd::cost::configured_budget_bytes(), request.admission);
       output->cache_invalid += changed->invalid();
       if (changed->refused()) {
         return {Tmap_status::refused, {}, "caller refused cone cache admission"};
       }
     }
   }
-  if (auto seeds = options.backsynth_seeds; (seeds || (options.aig_mapper && plan)) && request.seed_state) {
-    if (seeds) {
-      seeds->available.cache_directory = cache_directory;
-      seeds->available.register_file = register_file;
+  seeds->available.cache_directory = cache_directory;
+  seeds->available.register_file = register_file;
+  // Keep the original cache salt above. Only a changed region gets a
+  // different recipe, and this speculative view never replaces the baseline.
+  options.configure_region = [&, seeds](const partition::Region_body& rb, synth::Driver_options& o) {
+    if (!plan) {
+      seeds->available.regions.emplace(rb.module_name, available_choices(rb, o, request.backsynth_seed == "balanced"));
+      return;
     }
-    // Keep the original cache salt above. Only a changed region gets a
-    // different recipe, and this speculative view never replaces the baseline.
-    options.configure_region = [&, seeds](const partition::Region_body& rb, synth::Driver_options& o) {
-      if (!plan) {
-        seeds->available.regions.emplace(rb.module_name, available_choices(rb, o, request.backsynth_seed == "balanced"));
-        return;
+    const auto at = plan->regions.find(rb.module_name);
+    if (at == plan->regions.end()) {
+      return;
+    }
+    const auto& choice = at->second;
+    if (choice.price > 0) {
+      o.form_price = choice.price;
+      o.settled_form = choice.form;
+      o.clean_form = request.backsynth_seed == "balanced";
+      o.adder_forms = choice.prefix && o.auto_adder;
+      o.barrel_forms = choice.reverse && o.auto_barrel;
+    }
+    if (choice.prefix && o.auto_adder && !(choice.price > 0)) {
+      o.auto_adder = false;
+      o.adder = synth::arith::Adder_kind::prefix;
+    }
+    if (choice.reverse && o.auto_barrel && !(choice.price > 0)) {
+      o.auto_barrel = false;
+      o.reverse_barrel = true;
+    }
+    o.clean_seed = choice.clean && !(choice.price > 0);
+    o.split_late = choice.split_late;
+    o.late_inputs = choice.late;
+    o.late_target = choice.target;
+    if (choice.target > 0) {
+      o.due_outputs = choice.due;
+    }
+    // Only this region's recipe. The choices are not part of the design's journal key (seeds->recipe): they follow
+    // the critical path, and one changed color would drop the edits and slacks of every other. Replay compares the
+    // structure of each edited region instead.
+    o.backend_recipe += std::format("|cone={}/{}/{}", choice.prefix, choice.reverse, choice.clean);
+    if (choice.price > 0) {
+      o.backend_recipe += std::format("|forms={}", choice.price);
+      if (choice.form) {
+        o.backend_recipe += std::format("|form={}", *choice.form);
       }
-      const auto at = plan->regions.find(rb.module_name);
-      if (at == plan->regions.end()) {
-        return;
-      }
-      const auto& choice = at->second;
-      if (choice.price > 0) {
-        o.form_price = choice.price;
-        o.settled_form = choice.form;
-        o.clean_form = request.backsynth_seed == "balanced";
-        o.adder_forms = choice.prefix && o.auto_adder;
-        o.barrel_forms = choice.reverse && o.auto_barrel;
-      }
-      if (choice.prefix && o.auto_adder && !(choice.price > 0)) {
-        o.auto_adder = false;
-        o.adder = synth::arith::Adder_kind::prefix;
-      }
-      if (choice.reverse && o.auto_barrel && !(choice.price > 0)) {
-        o.auto_barrel = false;
-        o.reverse_barrel = true;
-      }
-      o.clean_seed = choice.clean && !(choice.price > 0);
-      o.split_late = choice.split_late;
-      o.late_inputs = choice.late;
-      o.late_target = choice.target;
-      if (choice.target > 0) {
-        o.due_outputs = choice.due;
-      }
-      // Only this region's recipe. The choices are not part of the design's journal key (seeds->recipe): they follow
-      // the critical path, and one changed color would drop the edits and slacks of every other. Replay compares the
-      // structure of each edited region instead.
-      o.region_hook_recipe += std::format("|cone={}/{}/{}", choice.prefix, choice.reverse, choice.clean);
-      if (choice.price > 0) {
-        o.region_hook_recipe += std::format("|forms={}", choice.price);
-        if (choice.form) {
-          o.region_hook_recipe += std::format("|form={}", *choice.form);
-        }
-      }
-      if (choice.split_late) {
-        o.region_hook_recipe += "|split_late";
-      }
-      if (choice.target > 0) {
-        o.region_hook_recipe += std::format("|target={}", choice.target);
-      }
-      for (const auto& [name, units] : choice.late) {
-        o.region_hook_recipe += std::format("|late={}:{}", name, units);
-      }
-      for (const auto& [name, units] : o.due_outputs) {
-        o.region_hook_recipe += std::format("|due={}:{}", name, units);
-      }
-    };
-  }
+    }
+    if (choice.split_late) {
+      o.backend_recipe += "|split_late";
+    }
+    if (choice.target > 0) {
+      o.backend_recipe += std::format("|target={}", choice.target);
+    }
+    for (const auto& [name, units] : choice.late) {
+      o.backend_recipe += std::format("|late={}:{}", name, units);
+    }
+    for (const auto& [name, units] : o.due_outputs) {
+      o.backend_recipe += std::format("|due={}:{}", name, units);
+    }
+  };
   synth::Region_driver mapper{options, std::make_unique<Tmap_backend>(options)};
   mapper.set_outlib(&output->library);
   mapper.set_dff_cells(cells);
@@ -373,19 +354,19 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   };
   const auto build = [&](const partition::Region_body& rb) { build_all(std::span<const partition::Region_body>(&rb, 1)); };
   std::function<void(hhds::Graph*)> prepare_src;
-  if (request.seed_state && request.seed_boundary_bits) {
+  if (request.seed_boundary_bits) {
     prepare_src = [](hhds::Graph* source) { (void)synth::trim_color_boundaries(source); };
   }
-  const bool partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs, &output->library, top->get_name(), false, build,
-                                                               request.seed_state ? request.seed_flatten : partition::Flatten_mode::off, mapper.incremental(),
-                                                               threads > 1 ? partition::Body_batch_builder{build_all} : partition::Body_batch_builder{},
-                                                               64 * size_t{threads}, prepared->loops.preserved_defs, prepare_src);
+  const bool partitioned
+      = Pass_partition::build_decomposition(prepared->resolve_graphs, &output->library, top->get_name(), false, build, request.seed_flatten,
+                                            mapper.incremental(), threads > 1 ? partition::Body_batch_builder{build_all} : partition::Body_batch_builder{},
+                                            64 * size_t{threads}, prepared->loops.preserved_defs, prepare_src);
   mapper.stop();
   if (refused) {
     return {Tmap_status::refused, {}, "caller refused technology-mapping region"};
   }
   if (const auto* reason = mapper.admission_refusal()) {
-    return {Tmap_status::refused, {}, *reason};
+    return {Tmap_status::refused, {}, *reason, true};
   }
   if (!partitioned || failed) {
     return {Tmap_status::invalid, {}, "technology mapping failed"};
@@ -400,12 +381,10 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       return {Tmap_status::refused, {}, "unbound generated memory region " + missing};
     }
   }
-  if (output->backsynth_seeds) {
-    // Every block built under "auto" already is its fastest form: asking for "fastest" would repeat the cover.
-    const auto is_auto = [](const auto& q) { return q.ware_auto; };
-    output->backsynth_seeds->ware_already_fastest
-        = std::ranges::any_of(generated, is_auto) && std::ranges::all_of(generated, [](const auto& q) { return !q.ware_auto || q.ware_already_fastest; });
-  }
+  // Every block built under "auto" already is its fastest form: asking for "fastest" would repeat the cover.
+  const auto is_auto = [](const auto& q) { return q.ware_auto; };
+  seeds->ware_already_fastest
+      = std::ranges::any_of(generated, is_auto) && std::ranges::all_of(generated, [](const auto& q) { return !q.ware_auto || q.ware_already_fastest; });
   output->regions = mapper.qor();
   output->regions.insert(output->regions.end(), generated.begin(), generated.end());
   output->delay_ps
@@ -449,7 +428,6 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
   options.depth_max = boundary.depth_max;
   options.depth_protect = boundary.protect;
   options.adaptive_cuts = boundary.adaptive_cuts;
-  options.choices = boundary.choices;
   if (!profile.area_recovery) {
     options.flow_rounds = options.exact_rounds = 0;
   }
@@ -481,7 +459,7 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
     blast.lnet = logic;
     blast.blast_total = logic.size();
     synth::Region_qor qor;
-    auto mapped = backend.map(ctx, blast, {}, qor);
+    auto mapped = backend.map(ctx, blast, qor);
     if (!mapped) {
       sink.rollback(mark);
       return {};
@@ -495,11 +473,10 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
 }
 
 [[maybe_unused]] const bool registered
-    = synth::register_tmap_provider("native", map_design)
-      && synth::register_cone_provider("native",
-                                       [](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& liberty) {
-                                         return map_cut(logic, boundary, liberty, {12, 8, 128, false, "placed_critical_cone"});
-                                       })
+    = synth::register_cone_provider("native",
+                                    [](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& liberty) {
+                                      return map_cut(logic, boundary, liberty, {12, 8, 128, false, "placed_critical_cone"});
+                                    })
       // The same cone with the area recovery of ordinary mapping: the candidate that fits when the design may not grow.
       && synth::register_cone_provider("native.area",
                                        [](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& liberty) {
@@ -515,5 +492,23 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
            return map_cut(logic, boundary, liberty, {none, none, none, false, "placed_color_delay"});
          });
 }  // namespace
+
+synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const synth::Tmap_options& request) {
+  using synth::Tmap_status;
+  if (!top || !top->get_io() || !top->get_io()->get_library() || request.library.empty() || !std::isfinite(request.delay_ps) || request.delay_ps < 0
+      || request.delay_ps > std::numeric_limits<int>::max() || !valid_margin(request.reg_margin)
+      || (request.sharing_fanout && (request.sharing_fanout < 2 || request.sharing_fanout > 4096))) {
+    return {Tmap_status::invalid, {}, "invalid technology-mapping source, library or limits"};
+  }
+  auto result = map_prepared(top, request);
+  if (result.design) {
+    const auto source = top->get_io(), mapped = result.design->top->get_io();
+    if (source->get_name() != mapped->get_name() || !same_ports(source->get_input_pin_decls(), mapped->get_input_pin_decls())
+        || !same_ports(source->get_output_pin_decls(), mapped->get_output_pin_decls())) {
+      return {Tmap_status::invalid, {}, "technology mapping changed the top port interface"};
+    }
+  }
+  return result;
+}
 
 }  // namespace livehd::tmap

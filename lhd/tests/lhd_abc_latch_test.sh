@@ -37,25 +37,14 @@
 # inverter cell of the clock, which the graph LEC must see through (prove; its
 # wrong-polarity / swapped-D twins refute).
 #
-# MAPPER=usyn (native USYN, default tmap=native): a transparent latch is never a
-# USYN endpoint (the schema-5 report counts 0 register bits / 0 endpoints on
-# every fixture) and stays native through logical synthesis; the ABC tmap
-# provider then maps it onto the same Liberty latch cells, or keeps it native
-# with the same latch-native reason. Every semantic claim holds for both
-# mappers: the proofs, the broken twins, no native state, one cell per state
-# bit, the reset-latch picks and the skipped dont_use/isolation/scan cells.
-# ABC-only (gated on MAPPER=abc): the per-polarity picks (DLXTNx1 GATE_N /
-# DLLNx1 with an inverted D; the tmap realizes an active-low enable with an
-# inverter on a high-enable cell) and the integrated clock-gate cells
-# (DLCLKPx1/ICGx1 enabling the gated latches; USYN's native ICG barrier leaves
-# the gate's latch to the tmap, which maps it onto a data latch cell).
+# Both mappers (MAPPER=abc|bsyn) make the same claims.
 set -u
 
 MAPPER="${MAPPER:-abc}"
 case "$MAPPER" in
-  abc | usyn) ;;
+  abc | bsyn) ;;
   *)
-    echo "FAIL: bad MAPPER=$MAPPER (expected abc|usyn)" >&2
+    echo "FAIL: bad MAPPER=$MAPPER (expected abc|bsyn)" >&2
     exit 1
     ;;
 esac
@@ -151,19 +140,12 @@ mapped() {
 }
 
 # state_cells <dir> <n>: exactly <n> latch/ICG cells and no flop cell (the
-# fixtures have no edge-triggered state); under usyn, the native report also
-# counts no register bit and no endpoint (a transparent latch is never one).
+# fixtures have no edge-triggered state).
 state_cells() {
   local n
   n=$(grep -cE "$STATE_CELL" "$1/net.v")
   [ "$n" = "$2" ] || fail "$1: expected $2 latch/ICG cells (one per state bit), got $n: $(grep -E "$STATE_CELL" "$1/net.v" | awk '{print $1}' | sort | uniq -c | tr '\n' ' ')"
   ! grep -qE '^S?DFF[A-Za-z0-9]* ' "$1/net.v" || fail "$1: a flop cell appeared in a latch-only design"
-  if [ "$MAPPER" = usyn ]; then
-    local v
-    v=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); t=d["totals"]; print(d["schema_version"],d["kind"],d["output"],t["register_bits"],t["eligible_endpoints"])' \
-      "$1/W/synth/qor.json.usyn.json" 2>&1)
-    [ "$v" = "5 usyn mapped-cmos 0 0" ] || fail "$1: USYN report (schema kind output register_bits endpoints) = $v"
-  fi
 }
 
 # q_clean <dir>: the sky130-shaped library's dont_use / isolation / scan latches never appear.
@@ -212,30 +194,26 @@ case_mix() {
   mapped "$d" 24  # a, b, p1, p2, r, s: 4 bits each
   if [ "$tag" = q ]; then
     q_clean "$d"
-    if [ "$MAPPER" = abc ]; then
-      # a and p2 use plain high-enable cells. The reader preserves r and s's
-      # resets, so their bits use the library's clear/preset cells.
-      [ "$(count "$N" '^DLXTPx1 ')" = 8 ] || fail "q: expected 8 DLXTPx1 (a, p2), got $(grep -c '^DLXTPx1 ' "$N")"
-      [ "$(count "$N" '^DLRTPx1 ')" = 4 ] && [ "$(count "$N" '^DLSTPx1 ')" = 4 ] \
-        || fail "q: r and s must use 4 clear and 4 preset latch cells"
-      # b and p1 (enable !clk): the active-low cell, its GATE_N straight from clk
-      [ "$(count "$N" '^DLXTNx1 ')" = 8 ] || fail "q: expected 8 DLXTNx1 (b, p1), got $(grep -c '^DLXTNx1 ' "$N")"
-      [ "$(grep -A3 '^DLXTNx1 ' "$N" | grep -c '\.GATE_N(clk)')" = 8 ] || fail "q: the active-low cells must take clk natively"
-    fi
+    # a and p2 use plain high-enable cells. The reader preserves r and s's
+    # resets, so their bits use the library's clear/preset cells.
+    [ "$(count "$N" '^DLXTPx1 ')" = 8 ] || fail "q: expected 8 DLXTPx1 (a, p2), got $(grep -c '^DLXTPx1 ' "$N")"
+    [ "$(count "$N" '^DLRTPx1 ')" = 4 ] && [ "$(count "$N" '^DLSTPx1 ')" = 4 ] \
+      || fail "q: r and s must use 4 clear and 4 preset latch cells"
+    # b and p1 (enable !clk): the active-low cell, its GATE_N straight from clk
+    [ "$(count "$N" '^DLXTNx1 ')" = 8 ] || fail "q: expected 8 DLXTNx1 (b, p1), got $(grep -c '^DLXTNx1 ' "$N")"
+    [ "$(grep -A3 '^DLXTNx1 ' "$N" | grep -c '\.GATE_N(clk)')" = 8 ] || fail "q: the active-low cells must take clk natively"
     neg q abc_latch_mix pol "s/always_latch if (clk) a = d;/always_latch if (!clk) a = d;/" cvc5 &
     p1=$!
     neg q abc_latch_mix clear "s/always_latch if (rst) r = 4'b0110; else if (clk) r = e;/always_latch if (clk) r = e;/" cvc5 &
     p2=$!
     wait_all "$p1" "$p2" || exit 1
   else
-    if [ "$MAPPER" = abc ]; then
-      # With no reset cells, r and s fold reset into their data and enable,
-      # retaining the source enable's natural polarity.
-      [ "$(count "$N" '^DHLx1 ')" = 12 ] || fail "qn: expected 12 DHLx1 (a, p2, r), got $(grep -c '^DHLx1 ' "$N")"
-      [ "$(count "$N" '^DLLNx1 ')" = 12 ] || fail "qn: expected 12 DLLNx1 (b, p1, s), got $(grep -c '^DLLNx1 ' "$N")"
-      # the QN-only low latch stores !D: each takes an inverter on D (or its folded D PO)
-      [ "$(grep -c '__dinv' "$N")" -ge 8 ] || fail "qn: the QN latch cells of b and p1 must have their D inverted"
-    fi
+    # With no reset cells, r and s fold reset into their data and enable,
+    # retaining the source enable's natural polarity.
+    [ "$(count "$N" '^DHLx1 ')" = 12 ] || fail "qn: expected 12 DHLx1 (a, p2, r), got $(grep -c '^DHLx1 ' "$N")"
+    [ "$(count "$N" '^DLLNx1 ')" = 12 ] || fail "qn: expected 12 DLLNx1 (b, p1, s), got $(grep -c '^DLLNx1 ' "$N")"
+    # the QN-only low latch stores !D: each takes an inverter on D (or its folded D PO)
+    [ "$(grep -c '__dinv' "$N")" -ge 8 ] || fail "qn: the QN latch cells of b and p1 must have their D inverted"
     ! grep -q "^DLLx1 " "$N" || fail "qn: the dearer Q-output low latch was used"
     neg qn abc_latch_mix qnpol "s/always_latch if (!clk) b = d ^ e;/always_latch if (clk) b = d ^ e;/" cvc5 &
     p1=$!
@@ -253,10 +231,8 @@ case_gated() {
   mapped "$d" 5
   if [ "$tag" = q ]; then
     q_clean "$d"
-    if [ "$MAPPER" = abc ]; then
-      [ "$(count "$N" '^DLCLKPx1 ')" = 1 ] || fail "q: the clock gate must map to its ICG cell"
-      [ "$(grep -A3 '^DLXTPx1 ' "$N" | grep -c '\.GATE(en_l__icg')" = 4 ] || fail "q: g's cells must be enabled by the ICG output"
-    fi
+    [ "$(count "$N" '^DLCLKPx1 ')" = 1 ] || fail "q: the clock gate must map to its ICG cell"
+    [ "$(grep -A3 '^DLXTPx1 ' "$N" | grep -c '\.GATE(en_l__icg')" = 4 ] || fail "q: g's cells must be enabled by the ICG output"
   else
     neg qn abc_latch_gated ungated "s/always_latch if (gclk) g = d;/always_latch if (clk) g = d;/" lgcheck
   fi
@@ -268,10 +244,8 @@ case_gprev() {
   mapped "$d" 5
   if [ "$tag" = q ]; then
     q_clean "$d"
-    if [ "$MAPPER" = abc ]; then
-      [ "$(count "$N" '^DLCLKPx1 ')" = 1 ] || fail "q: the preview's clock gate must map to its ICG cell"
-      [ "$(grep -A3 '^DLXTNx1 ' "$N" | grep -c '\.GATE_N(en_l__icg')" = 4 ] || fail "q: the preview cells must take the ICG output"
-    fi
+    [ "$(count "$N" '^DLCLKPx1 ')" = 1 ] || fail "q: the preview's clock gate must map to its ICG cell"
+    [ "$(grep -A3 '^DLXTNx1 ' "$N" | grep -c '\.GATE_N(en_l__icg')" = 4 ] || fail "q: the preview cells must take the ICG output"
   fi
 }
 
@@ -350,13 +324,8 @@ if [ -s "$DEFERRED" ]; then
 fi
 [ "$rc" = 0 ] || fail "a check above failed"
 
-if [ "$MAPPER" = abc ]; then
-  echo "PASS: sky130-shaped latch cells (polarity picks, clear/preset reset latches, dont_use/isolation/scan skipped), graph LEC proven, lgcheck not refuted"
-  echo "PASS: ASAP7-shaped latch cells (QN low latch with D inverted, resets folded), graph LEC proven, lgcheck not refuted"
-else
-  echo "PASS: sky130-shaped latch cells via the USYN tmap (one cell per bit, clear/preset reset latches, dont_use/isolation/scan skipped, no USYN endpoint), graph LEC proven, lgcheck not refuted"
-  echo "PASS: ASAP7-shaped latch cells via the USYN tmap (one cell per bit, resets folded, no dearer low latch), graph LEC proven, lgcheck not refuted"
-fi
+echo "PASS: sky130-shaped latch cells (polarity picks, clear/preset reset latches, dont_use/isolation/scan skipped), graph LEC proven, lgcheck not refuted"
+echo "PASS: ASAP7-shaped latch cells (QN low latch with D inverted, resets folded), graph LEC proven, lgcheck not refuted"
 echo "PASS: fallback (a library without latch cells) keeps the latches native with the precise reason (graph LEC and lgcheck prove)"
 echo "PASS: a wrong enable polarity / dropped clear (cvc5) and a swapped D / dropped reset / ungated enable (lgcheck) all refute"
 echo "PASS: behind the fallback's inverter-cell enable, a wrong polarity and a swapped D refute (cvc5)"

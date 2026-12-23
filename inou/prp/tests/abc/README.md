@@ -3,13 +3,13 @@
 Run `bazel test -c opt //inou/prp:integration` for the combined writer, synthesis,
 and LEC fixture suites. Each `.prp`, `.v`, or `.sv` source here automatically
 adds `//inou/prp:prp-synth-<stem>`; adding a design needs no runner or BUILD edit.
-Each target runs the ABC mapper and then the `usyn` mapper (`synth.mapper=usyn`)
+Each target runs the ABC mapper and then BSYN (`synth.mapper=bsyn`)
 on the same compiled graph, and both legs run even if the first one fails; a new
 mapper is one more item in the BUILD `_SYNTH_MAPPERS` list.
 Small `.json` profiles reuse existing corpus inputs without copying the HDL.
 The Liberty models are local test data. Synthesis tests run exclusively.
 
-The shared `../integration.py synth FILE [abc,usyn]` flow (optional comma list of
+The shared `../integration.py synth FILE [abc,bsyn]` flow (optional comma list of
 mappers, default `abc`) compiles the source once per reader, then for each mapper
 synthesizes its graph, emits a nonempty mapped netlist, generates behavioral
 cell models, and compares the mapped graph with the original. A sibling `<stem>_ref.v`
@@ -25,7 +25,7 @@ Optional `:key: value` source-header fields (JSON profiles use the same keys):
 | `source` | JSON profiles only: existing input relative to this directory |
 | `compile_set` | Space-separated compile `key=value` options |
 | `synth_set` | Space-separated synthesis options, such as `synth.memory=flops` |
-| `<mapper>_set` | Synthesis options for one mapper only, such as `usyn_set: pass.usyn.endpoint_work=2000000` |
+| `<mapper>_set` | Synthesis options for one mapper only, such as `bsyn_set: synth.backsynth.rounds=0` |
 | `libs` | Local Liberty stems; defaults to `test`, optionally `test test_qn` |
 | `readers` | Compile reader names; defaults to the normal reader |
 | `ref_top` | Handwritten reference top; defaults to `reference` |

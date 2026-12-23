@@ -83,8 +83,6 @@ public:
   // Screen a single constant sum against a passing native implementation.
   bool competitive_sum(const hhds::Node_class& node, const synth::Ware_environment& env, double area, double window_ps) const;
   void extract(synth::Prepared_design& design) const;
-  // Keep an eligible operation intact on the USYN logical round trip.
-  bool defer(const partition::Region_body& region) const;
   // `memory` is the specialized node the module holds; `source` the original one, which carries the source attributes.
   bool claim(std::string_view name, const hhds::Node_class& memory, const hhds::Node_class& source);
   bool build(const partition::Region_body& region, std::vector<synth::Region_qor>& report);

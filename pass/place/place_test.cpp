@@ -734,15 +734,15 @@ physical::Macro row_template(const physical::Macro& cell, int t, int rows) {
 }
 physical::Macro two_row_template(const physical::Macro& cell, int t) { return row_template(cell, t, 2); }
 TEST(Placement, RowLegalityChecksEveryBandOfTwoRowCells) {
-  // A two-row CORE cell (a domino abstract) on the single-height core site is
+  // A two-row CORE cell on the single-height core site is
   // legal at both start parities with the start row's orientation and the
   // rail template of that parity, and every row band it spans is checked.
   auto tech = physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
   const auto sw = std::llround(tech.sites.at("unithd").width * tech.dbu);
   const auto rh = std::llround(tech.sites.at("unithd").height * tech.dbu);
   const auto& inv = tech.macros.at("sky130_fd_sc_hd__inv_1");
-  tech.macros["__lhd_domino_two_row"] = two_row_template(inv, 0);
-  tech.macros["__lhd_domino_two_row_t1"] = two_row_template(inv, 1);
+  tech.macros["two_row_cell"] = two_row_template(inv, 0);
+  tech.macros["two_row_cell_t1"] = two_row_template(inv, 1);
   const auto width = std::llround(inv.width * tech.dbu);
   physical::Floorplan fp;
   for (int r = 0; r < 4; ++r) {
@@ -758,52 +758,9 @@ TEST(Placement, RowLegalityChecksEveryBandOfTwoRowCells) {
     fp.components.push_back(c);
     return fp.components.size() - 1;
   };
-  const auto even = add("__lhd_domino_two_row", 0, 0, Ann_place::Orientation::N);
-  const auto odd = add("__lhd_domino_two_row_t1", 4 * sw, rh, Ann_place::Orientation::FS);
+  const auto even = add("two_row_cell", 0, 0, Ann_place::Orientation::N);
+  add("two_row_cell_t1", 4 * sw, rh, Ann_place::Orientation::FS);
   EXPECT_NO_THROW(check_legality(tech, fp));
-  // The other template on either start puts a rail on the opposite polarity.
-  const auto expect_parity = [&](const char* why) {
-    try {
-      check_legality(tech, fp);
-      ADD_FAILURE() << "wrong rail parity accepted: " << why;
-    } catch (const std::runtime_error& error) {
-      EXPECT_NE(std::string(error.what()).find("rail parity"), std::string::npos) << error.what();
-    }
-  };
-  fp.components[odd].macro = "__lhd_domino_two_row";
-  expect_parity("t0 on an FS start");
-  fp.components[odd].macro = "__lhd_domino_two_row_t1";
-  fp.components[even].macro = "__lhd_domino_two_row_t1";
-  expect_parity("t1 on an N start");
-  fp.components[even].macro = "__lhd_domino_two_row";
-  // A rail on one edge only is still checked; unknown row rails are refused.
-  auto one_rail = tech;
-  one_rail.macros.at("__lhd_domino_two_row").pins.at("VPWR").shapes.clear();
-  one_rail.macros.at("__lhd_domino_two_row").pins.at("VGND").shapes.resize(1);  // the bottom edge alone
-  EXPECT_NO_THROW(check_legality(one_rail, fp));
-  for (auto& [name, m] : one_rail.macros) {
-    if (m.height < tech.macros.at("__lhd_domino_two_row").height) {
-      m.pins.erase("VPWR");  // no one-row cell gives the row rails
-    }
-  }
-  EXPECT_THROW(check_legality(one_rail, fp), std::runtime_error);
-  // A tap-like one-row cell with one polarity on both edges says nothing of
-  // the row rails: they stay known.
-  auto tapped = tech;
-  auto tap = inv;
-  tap.pins.at("VPWR").shapes = {};
-  auto& tap_ground = tap.pins.at("VGND").shapes;
-  const auto ground = tap_ground.front();
-  tap_ground = {ground, ground};
-  tap_ground[1].rect = ground.rect.translated(0, inv.height);
-  tapped.macros["tap_one_polarity"] = tap;
-  EXPECT_NO_THROW(check_legality(tapped, fp));
-  // A library's own multi-row master is not ours to check: the same wrong
-  // template under a non-provisional name is accepted.
-  tech.macros["lib_two_row_t1"] = tech.macros.at("__lhd_domino_two_row_t1");
-  fp.components[even].macro = "lib_two_row_t1";
-  EXPECT_NO_THROW(check_legality(tech, fp));
-  fp.components[even].macro = "__lhd_domino_two_row";
   // A single-row cell in the upper band of the even-start cell overlaps it.
   const auto upper = add("sky130_fd_sc_hd__inv_1", 0, rh, Ann_place::Orientation::FS);
   EXPECT_THROW(check_legality(tech, fp), std::runtime_error);
@@ -1044,8 +1001,8 @@ TEST(Placement, AFixedCoreTooDenseForThePaddingLegalizesWithoutIt) {
 // LEF with its t1 rail twin `master`_t1, for full placement through the
 // terminal legalizer. `variants` instantiates other A/Y masters (by cell
 // index) whose LEF the caller supplies.
-constexpr const char* kDominoTwoRow = "__lhd_domino_two_row";
-const std::string kDominoTwin = std::string(kDominoTwoRow) + "_t1";
+constexpr const char* kTwoRow = "two_row_cell";
+const std::string kTwoRowTwin = std::string(kTwoRow) + "_t1";
 struct Two_row_chain {
   std::vector<std::string> lefs{"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
   hhds::GraphLibrary source;
@@ -1105,21 +1062,21 @@ struct Two_row_chain {
 };
 
 TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
-  // Movable two-row CORE cells (domino abstracts) go through the anchor
+  // Movable two-row CORE cells go through the anchor
   // prepass, the unchanged terminal legalizer and release; the other final
   // legalizers refuse them.
   // Each start takes the PG rail template its row needs: t0 on N rows, its
   // twin t1 on FS rows, in the floorplan and the netlist alike.
-  Two_row_chain chain(kDominoTwoRow);
+  Two_row_chain chain(kTwoRow);
   auto& options = chain.options;
   options.row_access = physical::Row_access_convention{};
-  options.multirow_templates[kDominoTwoRow] = {
+  options.multirow_templates[kTwoRow] = {
       {physical::Row_access::horizontal, physical::Row_access::vertical},
-      kDominoTwin
+      kTwoRowTwin
   };
-  options.multirow_templates[kDominoTwin] = {
+  options.multirow_templates[kTwoRowTwin] = {
       {physical::Row_access::horizontal, physical::Row_access::vertical},
-      kDominoTwoRow
+      kTwoRow
   };
   const auto result = place(*chain.graph, chain.next_flat(), options);
   const auto all = physical::read_lef(options.lefs);
@@ -1127,7 +1084,7 @@ TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
   const auto rh = std::llround(all.sites.at("unithd").height * all.dbu);
   size_t two_row = 0;
   for (const auto& c : result.floorplan.components) {
-    if (c.macro != kDominoTwoRow && c.macro != kDominoTwin) {
+    if (c.macro != kTwoRow && c.macro != kTwoRowTwin) {
       continue;
     }
     ++two_row;
@@ -1152,7 +1109,7 @@ TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
   const auto bottom = std::min_element(result.floorplan.rows.begin(), result.floorplan.rows.end(), [](const auto& a, const auto& b) { return a.y < b.y; })->y;
   auto seed = result.floorplan;
   for (auto& c : seed.components) {
-    if (c.macro == kDominoTwoRow || c.macro == kDominoTwin) {
+    if (c.macro == kTwoRow || c.macro == kTwoRowTwin) {
       c.place.y = bottom + rh;
     }
   }
@@ -1173,17 +1130,17 @@ TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
   }
   size_t flipped = 0;
   for (const auto& c : odd.floorplan.components) {
-    if (c.macro == kDominoTwoRow || c.macro == kDominoTwin) {
+    if (c.macro == kTwoRow || c.macro == kTwoRowTwin) {
       const bool fs = c.place.orientation == physical::Orientation::FS;
       flipped += fs;
-      EXPECT_EQ(c.macro, fs ? kDominoTwin : kDominoTwoRow) << c.name;
+      EXPECT_EQ(c.macro, fs ? kTwoRowTwin : kTwoRow) << c.name;
       EXPECT_EQ(instances.at(c.name), c.macro) << c.name;
     }
   }
   EXPECT_GE(flipped, 1U);
   // Without a twin the FS starts are refused: every anchor starts on an N row.
   auto restricted = odd_options;
-  restricted.multirow_templates[kDominoTwoRow].rail_twin = "";
+  restricted.multirow_templates[kTwoRow].rail_twin = "";
   restricted.output_dir += "_restricted";
   const auto even_only = place(*chain.graph, chain.next_flat(), restricted);
   EXPECT_NO_THROW(check_legality(all, even_only.floorplan));
@@ -1376,13 +1333,13 @@ TEST(Placement, TwoRowPlacementsKeyTheCacheAndReuseItLegally) {
   const auto cache = std::string(std::getenv("TEST_TMPDIR")) + "/two_row_cache";
   const auto setup = [&](Two_row_chain& chain) {
     chain.options.row_access = physical::Row_access_convention{};
-    chain.options.multirow_templates[kDominoTwoRow] = {
+    chain.options.multirow_templates[kTwoRow] = {
         {physical::Row_access::horizontal, physical::Row_access::vertical},
-        kDominoTwin
+        kTwoRowTwin
     };
-    chain.options.multirow_templates[kDominoTwin] = {
+    chain.options.multirow_templates[kTwoRowTwin] = {
         {physical::Row_access::horizontal, physical::Row_access::vertical},
-        kDominoTwoRow
+        kTwoRow
     };
     chain.options.cache_dir = cache;
   };
@@ -1393,7 +1350,7 @@ TEST(Placement, TwoRowPlacementsKeyTheCacheAndReuseItLegally) {
     doc.Parse(text.c_str());
     return std::string(doc["environment"].GetString());
   };
-  Two_row_chain chain(kDominoTwoRow);
+  Two_row_chain chain(kTwoRow);
   setup(chain);
   const auto all = physical::read_lef(chain.options.lefs);
   size_t flipped = 0;  // two-row cells on FS starts over every run
@@ -1410,14 +1367,14 @@ TEST(Placement, TwoRowPlacementsKeyTheCacheAndReuseItLegally) {
       }
     }
     for (const auto& c : r.floorplan.components) {
-      if (c.macro == kDominoTwoRow || c.macro == kDominoTwin) {
+      if (c.macro == kTwoRow || c.macro == kTwoRowTwin) {
         const auto row = std::find_if(r.floorplan.rows.begin(), r.floorplan.rows.end(), [&](const auto& x) { return x.y == c.place.y; });
         ASSERT_NE(row, r.floorplan.rows.end()) << c.name;
         EXPECT_EQ(c.place.orientation, row->orientation) << c.name;
         // A restored placement still takes the template of its start row.
         const bool fs = row->orientation == physical::Orientation::FS;
         flipped += fs;
-        EXPECT_EQ(c.macro, fs ? kDominoTwin : kDominoTwoRow) << c.name;
+        EXPECT_EQ(c.macro, fs ? kTwoRowTwin : kTwoRow) << c.name;
         EXPECT_EQ(instances.at(c.name), c.macro) << c.name;
       }
     }
@@ -1428,7 +1385,7 @@ TEST(Placement, TwoRowPlacementsKeyTheCacheAndReuseItLegally) {
   EXPECT_EQ(environment(), key);
   // A design edit keeps the key, but the cached reference would re-place it
   // through single-row ECO legalization: two-row cells place cold instead.
-  Two_row_chain edited(kDominoTwoRow, 14);
+  Two_row_chain edited(kTwoRow, 14);
   setup(edited);
   const auto changed = place(*edited.graph, edited.next_flat(), edited.options);
   expect_placed(changed, "edited");
@@ -1445,33 +1402,25 @@ TEST(Placement, TwoRowPlacementsKeyTheCacheAndReuseItLegally) {
   const auto renamed_key = environment();
   EXPECT_NE(renamed_key, key);
   auto templated = chain.options;
-  templated.multirow_templates["__lhd_domino_other"] = {
+  templated.multirow_templates["two_row_other"] = {
       {physical::Row_access::vertical, physical::Row_access::horizontal}
   };
   expect_placed(place(*chain.graph, chain.next_flat(), templated), "another template");
   const auto templated_key = environment();
   EXPECT_NE(templated_key, key);
   EXPECT_NE(templated_key, renamed_key);
-  // So is the custom variant catalog domino sizing swaps within.
-  auto cataloged = chain.options;
-  cataloged.custom_cells = custom_catalog({
-      Custom_variant{.name = "__lhd_domino_other_v0_t0", .family = "__lhd_domino_other_t0"}
-  });
-  expect_placed(place(*chain.graph, chain.next_flat(), cataloged), "custom catalog");
-  EXPECT_NE(environment(), key);
-  EXPECT_NE(environment(), templated_key);
 }
 
 TEST(Placement, ARestoredPlacementTakesTheRailTemplateOfItsRows) {
   // The netlist instantiates t0 only. A cold run anchors the twin on FS
   // starts; a warm run restores those poses from the cache and must derive
   // the twin again from the rows, in the floorplan and the netlist.
-  Two_row_chain chain(kDominoTwoRow, 40);
+  Two_row_chain chain(kTwoRow, 40);
   auto& options = chain.options;
   options.row_access = physical::Row_access_convention{};
   for (const auto& [master, twin] : {
-           std::pair{std::string(kDominoTwoRow),                kDominoTwin},
-           {               kDominoTwin, std::string(kDominoTwoRow)}
+           std::pair{std::string(kTwoRow),          kTwoRowTwin},
+           {         kTwoRowTwin, std::string(kTwoRow)}
   }) {
     options.multirow_templates[master] = {
         {physical::Row_access::horizontal, physical::Row_access::vertical},
@@ -1493,10 +1442,10 @@ TEST(Placement, ARestoredPlacementTakesTheRailTemplateOfItsRows) {
     }
     size_t flipped = 0;
     for (const auto& c : r.floorplan.components) {
-      if (c.macro == kDominoTwoRow || c.macro == kDominoTwin) {
+      if (c.macro == kTwoRow || c.macro == kTwoRowTwin) {
         const bool fs = c.place.orientation == physical::Orientation::FS;
         flipped += fs;
-        EXPECT_EQ(c.macro, fs ? kDominoTwin : kDominoTwoRow) << c.name;
+        EXPECT_EQ(c.macro, fs ? kTwoRowTwin : kTwoRow) << c.name;
         EXPECT_EQ(instances.at(c.name), c.macro) << c.name;
       }
     }
@@ -1510,196 +1459,6 @@ TEST(Placement, ARestoredPlacementTakesTheRailTemplateOfItsRows) {
   EXPECT_TRUE(qor["incremental"]["hit"].GetBool());
   EXPECT_EQ(expect_templates(warm), expect_templates(cold));
   EXPECT_EQ(warm.floorplan.components, cold.floorplan.components);
-}
-
-TEST(Placement, TwoRowEcoSwapsVariantsAroundTheirNeighbors) {
-  // c1 swaps to a wider variant of its two-row master (pins moved) around a
-  // reference frame with a single-row cell just past its padding; then back.
-  const std::string wide = std::string(kDominoTwoRow) + "_wide", huge = std::string(kDominoTwoRow) + "_huge";
-  Two_row_chain chain(kDominoTwoRow);
-  const auto dir = std::filesystem::path(chain.options.output_dir).parent_path().string();
-  const auto base = physical::read_lef(chain.options.lefs);
-  const auto write = [&](const std::string& name, unsigned sites, double pin_shift_um) {
-    auto macro = base.macros.at(kDominoTwoRow);
-    macro.width = sites * base.sites.at("unithd").width;
-    for (auto& [pin_name, pin] : macro.pins) {
-      for (auto& shape : pin.shapes) {
-        shape.rect.xl += pin_shift_um;
-        shape.rect.xh += pin_shift_um;
-      }
-    }
-    std::ofstream(dir + "/" + name + ".lef") << physical::write_lef_macros(
-        {
-            {name, macro}
-    },
-        base.dbu);
-  };
-  write(wide, 6, base.sites.at("unithd").width);  // twice as wide, pins one site right
-  const auto setup = [&](Options& o, const std::string& out) {
-    o.lefs.push_back(dir + "/" + wide + ".lef");
-    o.row_access = physical::Row_access_convention{};
-    for (const auto& master : {std::string(kDominoTwoRow), wide, huge}) {
-      o.multirow_templates[master] = {
-          {physical::Row_access::horizontal, physical::Row_access::vertical}
-      };
-    }
-    o.output_dir = dir + "/" + out;
-  };
-  setup(chain.options, "cold");
-  const auto cold = place(*chain.graph, chain.next_flat(), chain.options);
-  const auto all = physical::read_lef(chain.options.lefs);
-  const auto sw = std::llround(all.sites.at("unithd").width * all.dbu), rh = std::llround(all.sites.at("unithd").height * all.dbu);
-
-  // The reference: the two-row cells at sites 2, 14 and 26 of rows 0-1; c0
-  // right past c1's padding site; the other cells on rows 2 and up.
-  auto reference = cold.floorplan;
-  std::sort(reference.rows.begin(), reference.rows.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
-  ASSERT_GE(reference.rows.size(), 4U);
-  ASSERT_GE(reference.rows.front().count, 32);
-  ASSERT_EQ(chain.options.terminal_legalize_options.padding_sites, 1U);
-  unsigned next = 0;
-  for (auto& c : reference.components) {
-    const auto index = std::stoi(c.name.substr(1));
-    size_t row = 0;
-    int64_t site = 0;
-    if (c.macro == kDominoTwoRow) {
-      site = 2 + 12 * (index / 4);
-    } else if (index == 0) {
-      site = 6;
-    } else {
-      row = 2 + next / 4;
-      site = 2 + 6 * (next++ % 4);
-    }
-    ASSERT_LT(row, reference.rows.size());
-    c.place.x = reference.rows[row].x + site * sw;
-    c.place.y = reference.rows[row].y;
-    c.place.orientation = reference.rows[row].orientation;
-    c.place.status = physical::Status::PLACED;
-  }
-  EXPECT_NO_THROW(check_legality(all, reference));
-  const auto at = [](const physical::Floorplan& fp, const std::string& name) {
-    const auto it = std::find_if(fp.components.begin(), fp.components.end(), [&](const auto& c) { return c.name == name; });
-    if (it == fp.components.end()) {
-      throw std::out_of_range("no component " + name);
-    }
-    return *it;
-  };
-
-  Two_row_chain grown(kDominoTwoRow, 12,
-                      {
-                          {1, wide}
-  });
-  auto& eco = grown.options;
-  setup(eco, "grown");
-  eco.previous = std::make_shared<const physical::Floorplan>(reference);
-  eco.changed_cells = {"c1"};
-  // Without the internal flag the single-row ECO refusal is unchanged.
-  try {
-    (void)place(*grown.graph, grown.next_flat(), eco);
-    ADD_FAILURE() << "a two-row ECO ran without multirow_eco";
-  } catch (const std::invalid_argument& error) {
-    EXPECT_NE(std::string(error.what()).find("ECO legalization is single-row"), std::string::npos) << error.what();
-  }
-  eco.multirow_eco = Multirow_eco_bounds{.shift_sites = 0, .max_displaced = 16};
-  EXPECT_THROW((void)place(*grown.graph, grown.next_flat(), eco), std::invalid_argument);  // needs legalize_cells
-  eco.legalize_cells = true;
-  const auto result = place(*grown.graph, grown.next_flat(), eco);
-  EXPECT_NO_THROW(check_legality(all, result.floorplan));
-  const auto c1 = at(result.floorplan, "c1"), c0 = at(result.floorplan, "c0");
-  EXPECT_EQ(c1.macro, wide);
-  EXPECT_EQ(c1.place.width, 6 * sw);
-  EXPECT_EQ(c1.place.height, 2 * rh);
-  EXPECT_EQ(c1.place.x, at(reference, "c1").place.x);  // grown in place
-  EXPECT_EQ(c1.place.y, at(reference, "c1").place.y);
-  EXPECT_EQ(c1.place.orientation, reference.rows.front().orientation);
-  EXPECT_GE(c0.place.x, c1.place.x + c1.place.width + sw);  // displaced past the padding
-  EXPECT_EQ(c0.place.y, c1.place.y);
-  for (const auto& c : result.floorplan.components) {
-    EXPECT_EQ(c.place.status, physical::Status::PLACED) << c.name;
-    if (c.name != "c0" && c.name != "c1") {
-      EXPECT_EQ(c.place, at(reference, c.name).place) << c.name;
-    }
-  }
-  rapidjson::Document qor;
-  qor.Parse(result.qor.c_str());
-  EXPECT_NEAR(lef_hpwl_um(all, result.floorplan), qor["hpwl_um"].GetDouble(), 1e-6);  // pins from the wide LEF
-  EXPECT_TRUE(qor["eco"]["used"].GetBool());
-  ASSERT_TRUE(qor.HasMember("multirow_eco"));
-  const auto& block = qor["multirow_eco"];
-  EXPECT_EQ(block["cells"].GetUint64(), 1U);
-  EXPECT_EQ(block["displaced"].GetUint64(), 1U);
-  EXPECT_EQ(block["grown_sites"].GetInt64(), 6);
-  EXPECT_EQ(block["displaced_cells"].GetUint64(), 1U);
-  EXPECT_EQ(block["shift_sites"].GetUint(), 0U);
-
-  // Back to the narrow variant: a down-size keeps the pose and releases the sites.
-  Two_row_chain narrow(kDominoTwoRow);
-  setup(narrow.options, "narrow");
-  narrow.options.previous = std::make_shared<const physical::Floorplan>(result.floorplan);
-  narrow.options.changed_cells = {"c1"};
-  narrow.options.legalize_cells = true;
-  narrow.options.multirow_eco = Multirow_eco_bounds{};
-  const auto back = place(*narrow.graph, narrow.next_flat(), narrow.options);
-  EXPECT_NO_THROW(check_legality(all, back.floorplan));
-  EXPECT_EQ(at(back.floorplan, "c1").place, [&] {
-    auto p = c1.place;
-    p.width = 3 * sw;
-    return p;
-  }());
-  rapidjson::Document back_qor;
-  back_qor.Parse(back.qor.c_str());
-  EXPECT_EQ(back_qor["multirow_eco"]["in_place"].GetUint64(), 1U);
-  EXPECT_EQ(back_qor["multirow_eco"]["released_sites"].GetInt64(), 6);
-  EXPECT_EQ(back_qor["multirow_eco"]["displaced_cells"].GetUint64(), 0U);
-  EXPECT_NEAR(lef_hpwl_um(all, back.floorplan), back_qor["hpwl_um"].GetDouble(), 1e-6);
-
-  // A growth that fits nowhere (a full row plus its padding) is rejected,
-  // never re-placed by local_place.
-  write(huge, unsigned(reference.rows.front().count), 0);
-  Two_row_chain rejected(kDominoTwoRow, 12,
-                         {
-                             {1, huge}
-  });
-  setup(rejected.options, "rejected");
-  rejected.options.lefs.push_back(dir + "/" + huge + ".lef");
-  rejected.options.previous = eco.previous;
-  rejected.options.changed_cells = {"c1"};
-  rejected.options.legalize_cells = true;
-  rejected.options.multirow_eco = Multirow_eco_bounds{};
-  try {
-    (void)place(*rejected.graph, rejected.next_flat(), rejected.options);
-    ADD_FAILURE() << "an impossible two-row growth was placed";
-  } catch (const Multirow_failure& error) {
-    EXPECT_NE(std::string(error.what()).find("two-row ECO cannot place c1"), std::string::npos) << error.what();
-  }
-
-  // The ECO checks the hard bin cap on the terminal grid the reference was
-  // legalized on: with automatic bins, the GP's resolved grid, never the
-  // requested one (2 here).
-  Two_row_chain automatic(kDominoTwoRow);
-  setup(automatic.options, "automatic");
-  automatic.options.automatic_bins = true;
-  automatic.options.bins = 2;
-  const auto automatic_cold = place(*automatic.graph, automatic.next_flat(), automatic.options);
-  std::ifstream grid_in(automatic.options.output_dir + "/terminal_legalize.json");
-  rapidjson::Document grid;
-  grid.Parse(std::string{std::istreambuf_iterator<char>(grid_in), {}}.c_str());
-  ASSERT_TRUE(grid.IsObject() && grid.HasMember("bins_y"));
-  EXPECT_GT(grid["bins_y"].GetUint64(), 2U);
-  Two_row_chain again(kDominoTwoRow);
-  setup(again.options, "automatic_eco");
-  again.options.automatic_bins = true;
-  again.options.bins = 2;
-  again.options.previous = std::make_shared<const physical::Floorplan>(automatic_cold.floorplan);
-  again.options.changed_cells = {"c1"};
-  again.options.legalize_cells = true;
-  again.options.multirow_eco = Multirow_eco_bounds{};
-  const auto again_result = place(*again.graph, again.next_flat(), again.options);
-  rapidjson::Document again_qor;
-  again_qor.Parse(again_result.qor.c_str());
-  ASSERT_TRUE(again_qor.HasMember("multirow_eco"));
-  EXPECT_EQ(again_qor["multirow_eco"]["bins_x"].GetUint64(), grid["bins_x"].GetUint64());
-  EXPECT_EQ(again_qor["multirow_eco"]["bins_y"].GetUint64(), grid["bins_y"].GetUint64());
 }
 
 TEST(Placement, LibraryTwoRowCellsCanPassThroughProvisionalEdits) {

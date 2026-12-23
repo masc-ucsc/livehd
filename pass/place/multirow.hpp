@@ -64,9 +64,6 @@ struct Multirow_options {
   // removed bottom row does not flip every start's parity; a site absent here
   // counts from its lowest row in the frame.
   std::map<std::string, int64_t> core_origins;
-  // Null admits every multi-row CORE master. Domino ECO can restrict edits
-  // to its generated abstracts.
-  bool (*admits)(std::string_view master) = nullptr;
 };
 struct Multirow_anchor {
   size_t component;  // index into Floorplan::components

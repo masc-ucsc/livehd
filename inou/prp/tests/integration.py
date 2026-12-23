@@ -144,8 +144,8 @@ def main():
     parser.add_argument('mapper', nargs='?', default='abc')
     parser.add_argument('--lib', help='Select one declared fixture Liberty for an independent test')
     args = parser.parse_args()
-    if not all(tech in ('abc', 'usyn') for tech in args.mapper.split(',')):
-        parser.error('mapper must be a comma list of abc, usyn: ' + args.mapper)
+    if not all(tech in ('abc', 'bsyn') for tech in args.mapper.split(',')):
+        parser.error('mapper must be a comma list of abc, bsyn: ' + args.mapper)
     lhd = os.environ.get('LHD') or ('./bazel-bin/lhd/lhd' if Path('bazel-bin/lhd/lhd').exists() else './lhd/lhd')
     root = Path(tempfile.mkdtemp(prefix='integration_', dir=os.environ.get('TEST_TMPDIR')))
     try:

@@ -5,12 +5,12 @@
 #include <bit>
 #include <numeric>
 
-#include "pass/usyn/decomposition.hpp"
-#include "pass/usyn/xag.hpp"
+#include "synth/xag/decomposition.hpp"
+#include "synth/xag/xag.hpp"
 
 namespace livehd::placement {
 namespace {
-using namespace usyn;
+using namespace xag;
 Truth_table function(const liberty::Comb_cell& cell) {
   Truth_table table(cell.inputs.size());
   const auto bits = liberty::cell_truth(cell).value();

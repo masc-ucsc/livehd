@@ -8,7 +8,6 @@
 #include "backedit.hpp"
 #include "backtrial.hpp"
 #include "cell.hpp"
-#include "generator.hpp"
 #include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
 #include "hhds/attrs/name.hpp"
@@ -130,40 +129,6 @@ TEST(Backsynth, GrowthPastTheConstraintPaysInAreaTimesDelay) {
   EXPECT_TRUE(growth_pays(0, 100, 10, 103, 1000, opts));
 }
 
-TEST(Backsynth, GeneratorRequiresBothNominalAndWholeDesignSpacing) {
-  Generator_score seed{};
-  seed.nominal.worst = seed.nominal.total = -5;
-  seed.nominal.area = 100;
-  seed.nominal.endpoints["critical"] = {-5, 1, {}, {}};
-  seed.nominal.endpoints["sibling"] = {2, 1, {}, {}};
-  auto next = seed;
-  next.nominal.area = 110;
-  next.nominal.worst = next.nominal.total = -1;
-  next.nominal.endpoints.at("critical").setup = -1;
-  next.scaled = next.nominal;
-  std::string why;
-  auto unpriced = next;
-  unpriced.scaled.reset();
-  EXPECT_FALSE(prefer_generator(seed, unpriced, {}, why));
-  unpriced.nominal.area = seed.nominal.area;
-  EXPECT_TRUE(prefer_generator(seed, unpriced, {}, why));
-  EXPECT_TRUE(prefer_generator(seed, next, {}, why));
-  next.scaled->endpoints.at("sibling").setup = -0.1f;
-  EXPECT_FALSE(prefer_generator(seed, next, {}, why));
-  EXPECT_NE(why.find("spacing-rejected"), std::string::npos);
-  EXPECT_NE(why.find("new_setup_failures=1 max_floor_loss_ps=0.10000 endpoint=sibling"), std::string::npos);
-  next.scaled->endpoints.at("sibling").setup = 1;
-  next.scaled->endpoints.at("critical").setup = -5.25f;
-  EXPECT_FALSE(prefer_generator(seed, next, {}, why));
-  EXPECT_NE(why.find("new_setup_failures=0 max_floor_loss_ps=0.25000 endpoint=critical"), std::string::npos);
-  next.scaled = next.nominal;
-  next.nominal.violations = 1;
-  EXPECT_TRUE(prefer_generator(seed, next, {}, why));
-  next.nominal.violations = 0;
-  next.nominal.endpoints.erase("sibling");
-  EXPECT_FALSE(prefer_generator(seed, next, {}, why));
-}
-
 TEST(Backsynth, FinalCellSearchGuardsArrivalIndependentlyOfSlack) {
   Score seed{};
   seed.worst = -5;
@@ -265,14 +230,6 @@ TEST(Backsynth, CriticalBandRequiresBothGainsAndProtectsBothReferences) {
   EXPECT_FLOAT_EQ(setup_floor(from.endpoints.at("passing"), from, to, band), 0);
   to.endpoints.at("passing").setup = -61;
   EXPECT_FALSE(accept(from, from, to, from, from, passing));
-  // The generator should report only the new failure. The other loss is allowed by the band.
-  Generator_score before{}, after{};
-  before.nominal = seed;
-  after.nominal = loss;
-  std::string why;
-  EXPECT_FALSE(prefer_generator(before, after, band, why));
-  EXPECT_NE(why.find("setup_losses=1 "), std::string::npos);
-  EXPECT_NE(why.find("endpoint=passing"), std::string::npos);
   loss = next;
   loss.endpoints.at("other").hold = -1;
   EXPECT_FALSE(accept(seed, seed, loss, seed, seed, band));
@@ -618,57 +575,6 @@ TEST(Backsynth, OneIllegalCellEditDoesNotHoldBackTheOthers) {
   EXPECT_EQ(count("INVslow"), 0u) << stats.report_json;
   const auto after = f.library.find_io("top")->get_graph();
   EXPECT_TRUE(tmap::check_design_fanout(*after, f.inputs, f.cells, options.max_fanout, options.fanout).error.empty());
-}
-
-TEST(Backsynth, RepairOnlyTheBlockedCoverThatCanStillWin) {
-  auto text = fold_library();
-  text.insert(text.rfind('}'), tmap::test::timed_cell("INVslow", 1, 1, {"A"}, {100}, 1, "!A"));
-  auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
-  // Speed up y0 at the expense of breaking setup on y1. Folding the AND/OR
-  // restores the original floor while leaving the faster inverter in place.
-  const auto circuit = [&](bool fast, bool broken) {
-    Fixture f(2, text, 4);
-    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b"), c = f.top->get_input_pin("c");
-    f.make("i", fast ? "INVx1" : "INVslow", {f.top->get_input_pin("d")}).connect_sink(f.top->get_output_pin("y0"));
-    auto y = broken ? f.make("o", "OR2", {f.make("a1", "AND2", {a, b}), c}) : f.make("ao", "AO21", {a, b, c});
-    y.connect_sink(f.top->get_output_pin("y1"));
-    auto lib = std::make_unique<hhds::GraphLibrary>();
-    EXPECT_TRUE(copy_with_callees(*lib, f.library, "top"));
-    return lib;
-  };
-  Fixture f(2, text, 4);
-  Options options;
-  options.repair = true;
-  Cover_search search(circuit(false, false), "top", f.inputs, cells, options);
-  const auto blocked = search.consider(circuit(true, true));
-  ASSERT_FALSE(blocked.keep);
-  ASSERT_TRUE(blocked.deferred) << blocked.reason;
-  ASSERT_NE(search.repair(), nullptr);
-  auto choice = std::move(search).finish();
-  ASSERT_TRUE(choice.repaired);
-  EXPECT_GT(choice.repair_calls, 0u);
-  EXPECT_LE(choice.repair_calls, options.calls / 8);
-  EXPECT_LE(choice.work, options.work / 8);
-  options.covers = &choice;
-  auto selected = circuit(true, true);
-  auto stats = optimize(*selected, "top", f.inputs, *cells, f.seeds, options);
-  EXPECT_LE(stats.calls, options.calls);
-  EXPECT_GE(stats.before, 0);
-  options.covers = nullptr;
-  Stats counts;
-  Timer published(*selected->find_io("top")->get_graph(), f.inputs, *cells, options, counts);
-  EXPECT_EQ(published.initial.worst, stats.after);
-
-  Cover_search overtaken(circuit(false, false), "top", f.inputs, cells, options);
-  ASSERT_TRUE(overtaken.consider(circuit(true, true)).deferred);
-  ASSERT_TRUE(overtaken.consider(circuit(true, false)).keep);
-  EXPECT_EQ(overtaken.repair(), nullptr);
-  EXPECT_EQ(std::move(overtaken).finish().repair_calls, 0u);
-  options.calls = 8;
-  Cover_search limited(circuit(false, false), "top", f.inputs, cells, options);
-  ASSERT_TRUE(limited.consider(circuit(true, true)).deferred);
-  EXPECT_EQ(limited.repair(), nullptr);
-  EXPECT_EQ(std::move(limited).finish().repair_calls, 0u);
 }
 
 TEST(Backsynth, SharedParentVsSeparateDefinitions) {
@@ -1617,7 +1523,6 @@ TEST(Backsynth, HighFanout) {
     out.connect_sink(f.top->get_output_pin("y" + std::to_string(i)));
   }
   Options opts;
-  opts.mode = Mode::upstream;
   opts.rounds = 1;
   opts.tie = false;
   opts.price_copies = false;

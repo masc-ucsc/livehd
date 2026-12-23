@@ -16,7 +16,7 @@ TEST(JobManager, ReserveWholeBatchBeforeDispatch) {
   host.budget = 7 * gib;
   Job_manager manager([&] { return host; });
   manager.configure(8);
-  const auto batch = [&](uint64_t target) { return manager.try_batch(Job_class::usyn_region, 6, 1, 2 * gib, target); };
+  const auto batch = [&](uint64_t target) { return manager.try_batch(Job_class::bsyn_region, 6, 1, 2 * gib, target); };
   {
     auto slots = batch(0);
     ASSERT_EQ(slots.size(), 2u);  // 2 GiB already resident + two more 2 GiB jobs
@@ -50,7 +50,7 @@ TEST(JobManager, ReserveWholeBatchBeforeDispatch) {
   EXPECT_EQ(host.batch_room(0), 14 * gib);
   host.load = 8;
   EXPECT_TRUE(batch(0).empty());
-  EXPECT_EQ(manager.stats()[static_cast<unsigned>(Job_class::usyn_region)].active, 0u);
+  EXPECT_EQ(manager.stats()[static_cast<unsigned>(Job_class::bsyn_region)].active, 0u);
   host.load = 0;
   EXPECT_EQ(batch(0).size(), 6u);
 }
@@ -59,9 +59,9 @@ TEST(JobManager, MixedClassesShareOneCeiling) {
   Job_manager manager(roomy);
   manager.configure(2);
   auto first = manager.acquire(Job_class::formal_arm), second = manager.acquire(Job_class::sim_compile);
-  EXPECT_FALSE(manager.try_acquire(Job_class::usyn_region));
+  EXPECT_FALSE(manager.try_acquire(Job_class::bsyn_region));
   first.complete();
-  auto third = manager.try_acquire(Job_class::usyn_region);
+  auto third = manager.try_acquire(Job_class::bsyn_region);
   EXPECT_TRUE(third);
   EXPECT_EQ(manager.stats()[0].admitted, 1u);
 }
@@ -194,7 +194,7 @@ TEST(JobManager, YieldDoesNotPausePeerProcessLeases) {
     Job_manager::Yield yield(manager);
     EXPECT_EQ(manager.stats()[0].active, 1u);
     EXPECT_EQ(manager.stats()[1].active, 0u);
-    auto nested = manager.try_acquire(Job_class::usyn_region);
+    auto nested = manager.try_acquire(Job_class::bsyn_region);
     EXPECT_TRUE(nested);
   }
   EXPECT_EQ(manager.stats()[0].active, 1u);

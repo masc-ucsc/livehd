@@ -20,7 +20,6 @@
 #include "affine_amount.hpp"
 #include "arith.hpp"
 #include "cell.hpp"
-#include "decoder_debug.hpp"
 #include "dlop.hpp"
 #include "node_util.hpp"
 #include "pass_partition.hpp"
@@ -45,10 +44,6 @@ struct Blast_options {
   arith::Mult_kind multiplier = arith::Mult_kind::array;
   bool auto_product_test = false;
   bool reverse_barrel = false;
-  // Native mux-lowering experiment. Indexed muxes only; two-arm predicates
-  // retain their nonzero-selector semantics. The default shared flow is decode.
-  bool mux_tree = false;
-  bool eq_balance = false;
   // Flops cross as latches (register mapping); false keeps every flop a native
   // boundary.
   bool map_register = true;
@@ -101,7 +96,6 @@ struct Blast_options {
   bool verbose = false;
   // Targeted CLI choices beat source hints; global defaults do not.
   bool source_adder = true, source_multiplier = true, source_barrel = true, source_block = true;
-  bool usyn = false;
   // Freeze inherited concrete defaults while a local explicit auto is tuned.
   std::optional<arith::Adder_kind> inherited_adder;
   std::optional<arith::Mult_kind> inherited_multiplier;
@@ -111,13 +105,6 @@ struct Blast_options {
   // their structural memory_module attribute; other special scopes are explicit.
   bool capture_state = false;
   State_scope state_scope = State_scope::logic;
-  // Independent logical translation: cross all ordinary register bits/stages
-  // with semantic D, regardless of Liberty/mapping knobs. Keep special state
-  // native and carry clock/async controls in the source-state output interface.
-  // Implies capture_state; only this mode applies state_target restrictions.
-  bool logical_state = false;
-  State_target state_target = State_target::cmos;
-  uint32_t logical_max_nodes = 2000000;
 };
 
 // Both the native logical path and the direct XAG path start from the same
@@ -127,30 +114,6 @@ inline void automatic_carries(Blast_options& options, int sum_min_width) {
   options.sum_adder = options.multiplier_adder = options.comparator_adder = arith::Adder_kind::brent;
   options.sum_adder_min_width = sum_min_width;
   options.comparator_adder_min_width = 8;
-}
-
-// A region name can target a single unpinned two-input product unambiguously.
-inline bool automatic_product(const partition::Region_body& rb) {
-  bool found = false;
-  for (auto node : rb.nodes) {
-    if (blast_gu::type_op_of(node) != Ntype_op::Mult) {
-      continue;
-    }
-    const auto attr = node.attr(attrs::synth_policy);
-    const auto policy = attr.has() ? synth_attr::read(attr.get()) : synth_attr::Policy{};
-    const auto kind = synth_attr::get(policy, "multiplier");
-    const auto pins = node.inp_sorted_pins();
-    if (found || (!kind.empty() && kind != "auto") || pins.size() != 2) {
-      return false;
-    }
-    for (auto pin : pins) {
-      if (pin.get_driver_pin().is_const()) {
-        return false;
-      }
-    }
-    found = true;
-  }
-  return found;
 }
 
 // Sparse wiring is shared as well as Boolean cells: resolving one demanded
@@ -285,10 +248,6 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     }
     if (auto b = node_policy.find("block_size"); opts_.source_block && b != node_policy.end()) {
       opts_.block_size = std::stoi(b->second.value);
-    }
-    if (opts_.usyn && node_policy.contains("abc")) {
-      refuse(n, "synth-abc-usyn", "unsupported", "synth.abc cannot be honored by USYN", "remove synth.abc or select the ABC mapper", hhds::Pin_class{},
-             std::string_view{});
     }
   }
   namespace gu = livehd::graph_util;
@@ -500,43 +459,6 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
                                                 : abc_mux(*condition, abc_bit(data.at(1), b), abc_bit(data.at(0), b));
         continue;
       }
-      if (opts_.mux_tree && sel_bits <= 32) {
-        using Arm = std::pair<int, hhds::Pin_class>;
-        std::vector<Arm> arms(data.begin(), data.end());
-        const auto tree = [&](auto&& self, std::span<const Arm> group, int sb) -> Bit {
-          if (group.empty()) {
-            return abc_const0();
-          }
-          if (sb < 0) {
-            // Preserve the decode cover if arm indices alias in a narrow
-            // selector: every matching arm contributes, rather than choosing
-            // an arbitrary one. Normally this is a single data arm.
-            auto result = abc_const0();
-            for (const auto& arm : group) {
-              result = abc_bin(result, abc_bit(arm.second, b), '|');
-            }
-            return result;
-          }
-          const auto select = abc_bit(sel, sb);
-          std::vector<Arm> lo, hi;
-          for (const auto& arm : group) {
-            (((static_cast<uint32_t>(arm.first) >> sb) & 1U) ? hi : lo).push_back(arm);
-          }
-          // Do not recursively demand syntactic self-hold data on an arm
-          // excluded by a constant selector; this matches decode lowering.
-          if (select == abc_const0()) {
-            return self(self, lo, sb - 1);
-          }
-          if (select == abc_const1()) {
-            return self(self, hi, sb - 1);
-          }
-          const auto when_false = self(self, lo, sb - 1);
-          const auto when_true = self(self, hi, sb - 1);
-          return abc_mux(select, when_true, when_false);
-        };
-        slots[b] = tree(tree, arms, sel_bits - 1);
-        continue;
-      }
       std::vector<Bit> products;
       products.reserve(data.size());
       for (const auto& [v, drv] : data) {
@@ -716,7 +638,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           operands[k][i] = abc_bit(ds[k], i);
         }
       }
-      slots[0] = arith::build_eq(ops, operands, opts_.eq_balance);
+      slots[0] = arith::build_eq(ops, operands);
     }
     for (int b = 1; b < out_bits; ++b) {
       slots[b] = abc_const_bit(false);
@@ -949,8 +871,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         for (int i = 0; i < index_w; ++i) {
           iv[i] = abc_bit(index, i);
         }
-        const auto width = decoder_threshold<"LHD_DEC">();
-        res = arith::build_table_shr_prefix(ops, av, iv, fill, amounts, demand_w, width && std::cmp_greater_equal(demand_w, *width));
+        res = arith::build_table_shr_prefix(ops, av, iv, fill, amounts, demand_w);
         if (opts_.verbose) {
           std::print("[pass.abc] region '{}': affine right shift selected ({} output bits, {}-bit index)\n", rb.module_name, demand_w, index_w);
         }

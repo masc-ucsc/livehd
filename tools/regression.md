@@ -22,7 +22,7 @@ Tests tagged `pnr-full` get the same treatment: slow, generic place-and-route
 checks that run a whole flow on a generated design (ten seconds or more) and are
 not the important ones of their group (the colour resynthesis and cone checks, the
 GUI explore and centroid checks, the instance, attribute and SRAM synthesis
-smokes, the usyn placement variant, the chunks and gate smokes, and the larger
+smokes, the chunks and gate smokes, and the larger
 regularity cases). They run under `--config=all`, or alone with
 `bazel test -c opt --test_tag_filters=pnr-full //...`; the frontend and backend
 selections and the smoke sample skip them. Tag a test this way when it is generic and

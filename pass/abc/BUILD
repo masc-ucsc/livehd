@@ -47,10 +47,7 @@ genrule(
           "// pin: the ABC incremental-cache code salt (docs/opt_loop_incr.md L2).\\n" +
           "#pragma once\\n#include <cstdint>\\n" +
           "namespace livehd::abc { inline constexpr uint64_t kAbcSrcSalt = 0x%sULL; }\\n' \"$$h\" > $@",
-    visibility = [
-        "//lhd:__pkg__",
-        "//pass/usyn:__pkg__",
-    ],
+    visibility = ["//lhd:__pkg__"],
 )
 
 cc_library(
@@ -89,31 +86,11 @@ cc_library(
         "//pass/satopt",
         "//pass/semdiff",
         "//pass/synth",
-        "//pass/tmap:pass_tmap",
         "@abc",
         "@abseil-cpp//absl/container:node_hash_map",
         "@rapidjson",
     ],
     alwayslink = True,  # static Pass_plugin registration
-)
-
-cc_test(
-    name = "abc_tmap_test",
-    srcs = ["abc_tmap_test.cpp"],
-    copts = COPTS,
-    data = ["//inou/prp:abc_tests"],
-    deps = [
-        ":pass_abc",
-        "//core",
-        "//graph",
-        "//pass/domplace:physical_select",
-        "//pass/partition:flatten",
-        "//pass/synth",
-        "//pass/usyn:usyn_logic",
-        "//pass/usyn:usyn_semantic",
-        "@googletest//:gtest_main",
-        "@hhds//hhds:core",
-    ],
 )
 
 cc_test(

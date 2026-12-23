@@ -56,7 +56,7 @@ llvm_configure(name = "llvm-project", targets = ["AArch64", "X86"])
 bazel_dep(name = "abseil-cpp", version = "20260817.0")
 # Publish Swiss table layout changes only after allocation succeeds.
 # Otherwise a std::bad_alloc at the RLIMIT_AS backstop can leave the table
-# with an invalid layout during TIMEOUT-memory unwinding (pass_usyn_oom_test).
+# with an invalid layout during TIMEOUT-memory unwinding.
 single_version_override(
     module_name = "abseil-cpp",
     patch_strip = 1,

@@ -1408,9 +1408,6 @@ static std::optional<Clock_gate_stats> factor(std::span<const std::shared_ptr<hh
         return std::nullopt;
       }
       if (auto r = eligible(node); r && !r->conj.empty() && (!moves || gu::is_graph_input_pin(r->clk))) {
-        if (!options.gate_sync_reset && !r->reset.is_invalid()) {
-          continue;
-        }
         regs.push_back(std::move(*r));
       }
     }

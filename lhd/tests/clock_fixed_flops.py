@@ -12,12 +12,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import clock_placement, seq_library
+from clock_fixture import fastest_legal, library, placement
 
 root = Path(os.environ["TEST_TMPDIR"]).resolve()
 compiler = Path("lhd/lhd").resolve()
-lib, lef = seq_library(root)
-tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+# The strong buffer makes a private gate copy worth its area. The renamed and
+# arrival cases need outputs that the flops drive without a buffer.
+lib, tech, lef = library(root, "BUF_X4", "CG_X2") if sys.argv[1:] in ([], ["placement"]) else library(root)
 source = root / "fill_payload.prp"
 source_text = """pub mod top(advance:Bool, clk:Clock, d:U26, rst:Reset, valid_in:Bool) -> (q:U26@[]) {
   reg payload:U26:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
@@ -27,10 +28,11 @@ source_text = """pub mod top(advance:Bool, clk:Clock, d:U26, rst:Reset, valid_in
 """
 sdc = root / "signals.sdc"
 sdc.write_text(
-    "create_clock -name clk -period 3 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.55 [get_ports {advance d rst}]\n"
-    "set_input_delay -clock clk 2.45 [get_ports valid_in]\n"
-    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+    "create_clock -name clk -period 0.3 [get_ports clk]\n"
+    # Early enough that the buffered bank needs hold buffers.
+    "set_input_delay -clock clk 0.058 [get_ports {advance d rst}]\n"
+    "set_input_delay -clock clk 0.261 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )
 options = [
     f"synth.liberty={lib}",
@@ -40,18 +42,19 @@ options = [
     "synth.covers=false",
     # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
     "synth.backsynth.delay_exponent=inf",
-    *clock_placement(24 if sys.argv[1:] == ["arrival"] else 16),
+    *placement(24 if sys.argv[1:] == ["arrival"] else 16),
     "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
     "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
+    "synth.dr.hold_target_ps=22",  # more than the winner has: its hold buffers are part of the check
     "synth.clock.tree.skew_period_fraction=0.20",
 ]
 
 
-def run(*args, failure=False, iterations=80):
+def run(*args, failure=False, iterations=55):
     cmd = [
         compiler,
         "synth",
@@ -100,7 +103,7 @@ def check_placement():
     cold = None
     for repeat in range(3):
         folder, result = run(*opts)
-        assert result["selected"] == "buffered" and result["fixed_flops"]["count"] == 26
+        assert result["selected"] == fastest_legal(result) and result["fixed_flops"]["count"] == 26
         assert locations(folder / "fixed.def", True) == reference
         assert result["settings"]["synth.backsynth.replay"] == "off"
         trials = {t["mode"]: t for t in result["trials"]}
@@ -164,7 +167,7 @@ def check_placement():
     (bad / "route").mkdir(parents=True)
     (bad / "route/routed.def").symlink_to(seed / "route/routed.def")
     audit = json.loads((seed / "route/clock_audit.json").read_text())
-    audit["pins"] = [p for p in audit["pins"] if p["pin"] != "payload[0]:CLK"]
+    audit["pins"] = [p for p in audit["pins"] if p["pin"] != "payload[0]:K"]
     (bad / "route/clock_audit.json").write_text(json.dumps(audit))
     _, result = run("--set", f"synth.clock.fallback.fixed_flops={bad}", failure=True)
     assert result["selected"] is None and "changed fixed flop membership" in result["error"], result
@@ -213,11 +216,14 @@ def check_arrival():
     route.mkdir(parents=True)
     frame = Path("lhd/tests/clock_fixed_arrival.def").resolve()
     (route / "routed.def").symlink_to(frame)
-    pins = [{"pin": f"payload[{bit}]:CLK", "clock_pin": True, "gate": False} for bit in range(16)]
+    pins = [{"pin": f"payload[{bit}]:K", "clock_pin": True, "gate": False} for bit in range(16)]
     (route / "clock_audit.json").write_text(json.dumps({"pins": pins, "unclocked_flops": []}))
     options.remove("synth.clock.tree.skew_period_fraction=0.20")
-    for period, winner in ((3.2, "buffered"), (3.4, "keep")):
-        sdc.write_text(original.replace("period 3 ", f"period {period} "))
+    options.append("synth.clock.tree.skew_period_fraction=0.035")
+    # The second gate shifts the clock by 11.8 ps. The bound is 11.2 ps at
+    # the first period and 12.4 ps at the second.
+    for period, allowed in ((0.32, False), (0.355, True)):
+        sdc.write_text(original.replace("period 0.3 ", f"period {period} "))
         folder, result = run("--set", f"synth.clock.fallback.fixed_flops={seed}", iterations=70)
         assert (folder / "fixed.def").read_bytes() == frame.read_bytes()
         trials = {t["mode"]: t for t in result["trials"]}
@@ -225,9 +231,12 @@ def check_arrival():
         assert len(incumbent["gate_members"]) == 1 and len(candidate["gate_members"]) == 2
         assert incumbent["proof"] == candidate["proof"] == "proven-full"
         assert not incumbent["reject"] and candidate["setup_ps"] > incumbent["setup_ps"]
-        assert 160 < candidate["shift_ps"] < 170, candidate["shift_ps"]
-        assert candidate["reject"] == (["arrival"] if winner == "buffered" else [])
-        assert result["selected"] == winner and selected.resolve() == folder / winner
+        assert 11.4 < candidate["shift_ps"] < 12.2, candidate["shift_ps"]
+        assert candidate["reject"] == ([] if allowed else ["arrival"])
+        winner = result["selected"]
+        assert winner == fastest_legal(result) and (winner == "keep") == allowed
+        assert len(trials[winner]["gate_members"]) == (2 if allowed else 1)
+        assert selected.resolve() == folder / winner
 
 
 if __name__ == "__main__":

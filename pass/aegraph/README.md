@@ -267,8 +267,7 @@ class (`Inp_pins`, `share_mux_regions`, the low-lane helpers); `legalize` and `s
 
 Caches never mix configurations: the compile-cache descriptor names the cost profile; every synthesis and
 formal salt that a fold site can influence goes through `fold_salt_mix` (`engine=aegraph;cost=<p>`, plus
-`;rules_disable=<list>` when a rule is off) -- the ABC region/tmap caches, the usyn logical cache and
-provenance, and the formal verdict cache -- and `//pass/synth:synth_salt` and `//lhd:formal_salt` hash
+`;rules_disable=<list>` when a rule is off) -- the region and mapping caches, and the formal verdict cache -- and `//pass/synth:synth_salt` and `//lhd:formal_salt` hash
 `pass_aegraph`.
 
 Observability: with `LHD_FOLD_BODY_LOG=1` each call prints `fold_body engine=aegraph site=<site>` on

@@ -36,7 +36,7 @@ class GuardTest(unittest.TestCase):
             for call, budget in zip(run.call_args_list, [12, 7], strict=True):
                 cmd = call.args[0]
                 self.assertEqual(cmd[cmd.index("--") :], ["--", "-DSYNTHESIS"])
-                self.assertIn(f"pass.usyn.tmap_cut_limit={budget}", cmd)
+                self.assertIn(f"pass.bsyn.cut_limit={budget}", cmd)
 
     def test_ties_and_worst_path_migration(self):
         base = trial([-4, -2, -2, 4], 8)

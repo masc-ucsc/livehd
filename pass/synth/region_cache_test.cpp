@@ -343,7 +343,7 @@ TEST(AbcIncr, ChangedNameOwnerDoesNotEvictThePreviousDefinitionBeforeRenamedReus
   auto original = make_region("lgdb_name_owner_original", original_out, "lane", Ntype_op::Xor);
   Region_qor original_qor;
   original_qor.area = 17;
-  original_qor.hook_evidence = std::make_shared<const std::string>("original witness");
+  original_qor.evidence = std::make_shared<const std::string>("original witness");
   {
     Region_cache cache("lgdb_name_owner_cache", 7, true);
     ASSERT_TRUE(cache.store(original.rb, *original.slib, original.src_name, original_qor, "R", &original_out));
@@ -356,7 +356,7 @@ TEST(AbcIncr, ChangedNameOwnerDoesNotEvictThePreviousDefinitionBeforeRenamedReus
   ASSERT_FALSE(cache.lookup_compare(changed.rb, changed.src.get(), "R").hit);
   Region_qor changed_qor;
   changed_qor.area = 23;
-  changed_qor.hook_evidence = std::make_shared<const std::string>("changed witness");
+  changed_qor.evidence = std::make_shared<const std::string>("changed witness");
   ASSERT_TRUE(cache.store(changed.rb, *changed.slib, changed.src_name, changed_qor, "R", &current_out));
   auto hit = cache.lookup_compare(renamed.rb, renamed.src.get(), "R");
   ASSERT_TRUE(hit.hit);
@@ -472,24 +472,24 @@ TEST(AbcIncr, EvidenceFollowsExactRowThroughRenameAndPrivateSnapshot) {
   auto renamed = make_region("lgdb_evidence_new", out, "renamed", Ntype_op::Xor, "st", 8, "_b");
   Region_cache cache("lgdb_evidence_cache", 19, true);
   Region_qor q;
-  q.hook_evidence = std::make_shared<const std::string>("original decision and witnesses");
+  q.evidence = std::make_shared<const std::string>("original decision and witnesses");
   ASSERT_TRUE(cache.store(first.rb, *first.slib, first.src_name, q, "R", &out));
   auto hit = cache.lookup_compare(renamed.rb, renamed.src.get(), "R");
   ASSERT_TRUE(hit.hit);
-  ASSERT_EQ(cache.read_evidence(*hit.row), q.hook_evidence);
+  ASSERT_EQ(cache.read_evidence(*hit.row), q.evidence);
   ASSERT_TRUE(cache.stage_snapshot("lgdb_evidence_stage"));
   EXPECT_FALSE(std::filesystem::exists("lgdb_evidence_cache/abc_cache.json"));
   Region_cache staged("lgdb_evidence_stage", 19, true);
   hit = staged.lookup_compare(renamed.rb, renamed.src.get(), "R");
   ASSERT_TRUE(hit.hit);
   ASSERT_NE(staged.read_evidence(*hit.row), nullptr);
-  EXPECT_EQ(*staged.read_evidence(*hit.row), *q.hook_evidence);
+  EXPECT_EQ(*staged.read_evidence(*hit.row), *q.evidence);
   EXPECT_EQ(hit.row->module, "original");
   const auto path = std::filesystem::path(staged.dir()) / hit.row->evidence_file;
   // Same-size corruption is detected, independently of the intact graph row.
   {
     std::ofstream corrupt(path, std::ios::binary | std::ios::trunc);
-    corrupt << std::string(q.hook_evidence->size(), 'X');
+    corrupt << std::string(q.evidence->size(), 'X');
   }
   EXPECT_EQ(staged.read_evidence(*hit.row), nullptr);
   std::filesystem::remove(path);
@@ -505,14 +505,14 @@ TEST(AbcIncr, EvidenceFollowsExactRowThroughRenameAndPrivateSnapshot) {
   hit = committed.lookup_compare(renamed.rb, renamed.src.get(), "R");
   ASSERT_TRUE(hit.hit);
   ASSERT_NE(committed.read_evidence(*hit.row), nullptr);
-  EXPECT_EQ(*committed.read_evidence(*hit.row), *q.hook_evidence);
+  EXPECT_EQ(*committed.read_evidence(*hit.row), *q.evidence);
   auto oversized = *hit.row;
   oversized.evidence_bytes = Region_cache::max_evidence_bytes + 1;
   EXPECT_EQ(committed.read_evidence(oversized), nullptr);
   // A mixed snapshot copies a lazy existing attachment and a freshly mapped
   // row together. Neither may depend on files in the old cache after publish.
   Region_qor q2;
-  q2.hook_evidence = std::make_shared<const std::string>("new decision");
+  q2.evidence = std::make_shared<const std::string>("new decision");
   ASSERT_TRUE(committed.store(renamed.rb, *renamed.slib, renamed.src_name, q2, "R", &out));
   ASSERT_TRUE(committed.stage_snapshot("lgdb_evidence_mixed"));
   std::filesystem::remove_all("lgdb_evidence_cache");
@@ -523,8 +523,8 @@ TEST(AbcIncr, EvidenceFollowsExactRowThroughRenameAndPrivateSnapshot) {
   ASSERT_TRUE(new_hit.hit);
   ASSERT_NE(mixed.read_evidence(*old_hit.row), nullptr);
   ASSERT_NE(mixed.read_evidence(*new_hit.row), nullptr);
-  EXPECT_EQ(*mixed.read_evidence(*old_hit.row), *q.hook_evidence);
-  EXPECT_EQ(*mixed.read_evidence(*new_hit.row), *q2.hook_evidence);
+  EXPECT_EQ(*mixed.read_evidence(*old_hit.row), *q.evidence);
+  EXPECT_EQ(*mixed.read_evidence(*new_hit.row), *q2.evidence);
 }
 
 namespace {

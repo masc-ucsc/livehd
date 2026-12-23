@@ -39,7 +39,7 @@ log = run("synth", src, "--top", "banks.banks", "--workdir", work,
           "--set", "synth.covers=false", "--set", "synth.backsynth.rounds=0", "-d", "memory-word-enable")
 assert log.count('"code":"memory-word-enable"') == 2, log
 # Both complete masks use one import. The bank with one partial port needs its own.
-imports = sum(p.read_text().count("Executing yosys2lg pass") for p in (work / "logs").glob("*pass_usyn*.log"))
+imports = sum(p.read_text().count("Executing yosys2lg pass") for p in (work / "logs").glob("*pass_bsyn*.log"))
 assert imports == 2, imports
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "library")
 report = root / "proof.json"

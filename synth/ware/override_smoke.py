@@ -19,13 +19,12 @@ masked = source("rf", 4).replace("if(we) data[a]<=d;",
 check("bsyn", "rf", "register-file-onehot1", rtl=masked)
 
 # A source attribute decides for its own block and wins over synth.ware.direct.
-for mapper in ("usyn", "bsyn"):
-    for pin, option, expected in (("false", "synth.ware.direct=smallest", "fallback"),
-                                  ("fastest", "synth.ware.direct=false", "register-file-onehot1"),
-                                  ("auto", "synth.ware.direct=false", "register-file-onehot1")):
-        pinned = source("rf", 4).replace("  reg [3:0] data", f'  (* \\synth.ware.direct = "{pin}" *) reg [3:0] data')
-        check(mapper, "rf", expected, option, rtl=pinned)
-    check(mapper, "add", "parallel-add-kogge_stone", "synth.ware.direct=fastest")
+for pin, option, expected in (("false", "synth.ware.direct=smallest", "fallback"),
+                              ("fastest", "synth.ware.direct=false", "register-file-onehot1"),
+                              ("auto", "synth.ware.direct=false", "register-file-onehot1")):
+    pinned = source("rf", 4).replace("  reg [3:0] data", f'  (* \\synth.ware.direct = "{pin}" *) reg [3:0] data')
+    check("bsyn", "rf", expected, option, rtl=pinned)
+check("bsyn", "add", "parallel-add-kogge_stone", "synth.ware.direct=fastest")
 rtl = root / "invalid.v"
 rtl.write_text(source("add", 4))
 refused = subprocess.run(["lhd/lhd", "synth", rtl, "--top", "m", "--set", "synth.ware.direct=true"],

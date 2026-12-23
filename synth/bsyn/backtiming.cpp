@@ -29,10 +29,8 @@ double standard_area(const fast::Bound_graph& bound, bool combinational_only = f
 }
 constexpr float eps = 0.0001f;
 
-bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr,
-              std::vector<std::string>* blockers = nullptr, float allowance = 0) {
+bool protects(const Score& ref, const Score& stretched, const Score& next, const Options& options, std::string* reason = nullptr, float allowance = 0) {
   const auto tns_floor = allowance > 0 ? ref.total * (1 + options.critical_band) : ref.total;
-  std::vector<std::string> failed;
   // Ideal clocks leave every direct register transfer at the same small hold deficit, and a later stage pads them
   // all. An edit may add a transfer of that kind, or move one within the band. It may not go below the worst
   // deficit the reference already has. Measured only when an endpoint needs it.
@@ -105,10 +103,7 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
       if (reason) {
         *reason = std::format("setup {} {:.3f} -> {:.3f} floor {:.3f}", name, e.setup, n.setup, floor);
       }
-      if (!blockers || !std::isfinite(n.setup)) {
-        return false;
-      }
-      failed.push_back(name);
+      return false;
     }
     if (std::isfinite(e.hold) && (!std::isfinite(n.hold) || n.hold + eps < std::min(0.f, e.hold))
         && (options.strict || !std::isfinite(n.hold) || n.hold + eps < hold_envelope())) {
@@ -117,10 +112,6 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
       }
       return false;
     }
-  }
-  if (!failed.empty()) {
-    *blockers = std::move(failed);
-    return false;
   }
   return true;
 }
@@ -322,8 +313,8 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
 double Timer::spread(double area) const {
   // Final cell choices must pass at the wire scale used by the published STA.
   // Do not credit a smaller design with hypothetical shorter wires here.
-  // Block lengths already follow the area of each color.
-  if (options.mode == Mode::cells || reference <= 0 || in.wire.block) {
+  // Color lengths already follow the area of each color.
+  if (options.mode == Mode::cells || reference <= 0 || in.wire.color) {
     return 1;
   }
   const double ratio = area / reference;
@@ -645,7 +636,7 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
     changed[copy].assign(moved.begin(), moved.end());
     if (in.wire.active()) {
       std::vector<uint32_t> contexts;
-      if (in.wire.block) {
+      if (in.wire.color) {
         contexts = timing.bound().cell_context;
         contexts.resize(nl.cells());
         contexts[clone] = contexts[cell];
@@ -1234,25 +1225,13 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
     const auto& reference = met ? *passing : base;
     if (accept(reference, reference, ranked, control, control, limits, &trial.reason)
         || (trade && std::isfinite(ranked.worst) && std::isfinite(ranked.total)
-            && protects(base, control, ranked, limits, &trial.reason, nullptr, (period - base.worst) * limits.critical_band))) {
+            && protects(base, control, ranked, limits, &trial.reason, (period - base.worst) * limits.critical_band))) {
       trial.keep = true;
       trial.reason = "leading";
       if (displaced) {
         *displaced = std::move(winner);
       }
       winner = std::move(score);
-    } else if (limits.repair && limits.rounds && !nominal && score.worst > incumbent.worst && score.total >= incumbent.total
-               && (!deferred || score.worst > deferred_slack)) {
-      // A later cover may win outright. Defer even the path trace until then.
-      std::vector<std::string> failed;
-      protects(base, control, score, limits, nullptr, &failed);
-      if (!failed.empty()) {
-        deferred = std::move(bound);
-        deferred_slack = score.worst;
-        deferred_total = score.total;
-        blockers = std::move(failed);
-        trial.deferred = true;
-      }
     }
   }
   trial.blocks = std::move(blocks);
@@ -1261,6 +1240,6 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
 
 Cover_selection Cover_search::finish() && {
   auto original = winner ? std::move(baseline) : nullptr;
-  return {std::move(timer.initial), std::move(winner), stats.calls, std::move(original), stats.work, repair_calls, std::move(repaired)};
+  return {std::move(timer.initial), std::move(winner), stats.calls, std::move(original)};
 }
 }  // namespace livehd::bsyn

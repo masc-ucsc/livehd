@@ -7,7 +7,7 @@
 # zero-initializes both sides after a clocked reset window; without folding
 # the reference too, its register starts at 0 against the netlist's constant 1
 # and the miter "refutes" a valid refinement (lhdtrack br_amba_axil_msi and
-# br_amba_axi_isolate_mgr under usyn/bsyn). The folded netlist must not refute;
+# br_amba_axi_isolate_mgr under bsyn). The folded netlist must not refute;
 # a wrong constant, or a register written with data, must still refute.
 set -u
 W="${TEST_TMPDIR:-/tmp/lgcheck_const_fold_$$}"

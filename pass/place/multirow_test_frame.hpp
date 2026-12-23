@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// The frame shared by multirow_test and multirow_eco_test: 100 DBU per micron,
+// The frame of multirow_test: 100 DBU per micron,
 // one-micron sites and rows (N/FS alternating by default), a single-row "cell"
 // and "tap", and the anchor prepass controls over one density bin with no
 // padding (the padding cases set their own).

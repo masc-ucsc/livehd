@@ -57,7 +57,7 @@ py_test(
     size = "small",
     srcs = ["logic_smoke.py"],
     legacy_create_init = 0,
-    args = ["usyn", "bsyn"] + select({
+    args = ["bsyn"] + select({
         "//:without_abc": [],
         "//conditions:default": ["abc"],
     }),
@@ -84,7 +84,7 @@ cc_test(
         srcs = ["physical_smoke.py"],
         main = "physical_smoke.py",
         legacy_create_init = 0,
-        args = [case, "usyn", "bsyn"] + select({
+        args = [case, "bsyn"] + select({
             "//:without_abc": [],
             "//conditions:default": ["abc"],
         }),

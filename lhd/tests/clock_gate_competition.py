@@ -34,7 +34,7 @@ def run(tag, *args):
     # Keep the priority chain serial until the clock-balance trial.
     cmd.extend(["--set", "compile.aegraph.rules_disable=mux_priority_tree"])
     if args[0] == "synth":
-        cmd.extend(["--set", "pass.backsynth.topology=xag"])
+        cmd.extend(["--set", "pass.bsyn.topology=xag"])
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, (cmd, proc.stderr[-1200:], proc.stdout[-1200:])
     return json.loads(report.read_text())

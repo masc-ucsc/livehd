@@ -75,11 +75,11 @@ assert timing['accepted'] <= timing['candidates'], timing
 # Keep both whole-color trials on the chosen technology provider. A shorter period
 # makes this a timing target even when the native cover is faster than ABC.
 sdc.write_text(sdc.read_text().replace("period 3.0", "period 1.0"))
-native = run('native', ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+native = run('native', ['--set', 'synth.mapper=bsyn',
                         '--set', 'synth.place.color_resynth=true'])
 for percent in (4, 5):
     name = f'boundary_{percent}'
-    boundary = run(name, ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+    boundary = run(name, ['--set', 'synth.mapper=bsyn',
                           '--set', f'synth.place.io_resynth={percent}'])
     assert 'fp_plan.boundary_resynth.native' in boundary['recipe'], boundary['recipe']
     feedback = json.loads((root / name / 'synth/place/io_resynth.json').read_text())

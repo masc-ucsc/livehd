@@ -17,7 +17,7 @@ endmodule
 # contribute separately, and truncation can remove just one of them.
 for a, b, width in [(4, 4, 8), (3, 5, 8), (3, 6, 5), (5, 5, 6), (5, 3, 11)]:
     check("bsyn", "mul", "paired-product", rtl=product(a, b, width))
-check("usyn", "mul", "paired-product-brent", "pass.usyn.ware_plan=*=brent", rtl=product(6, 4, 10))
+check("bsyn", "mul", "paired-product-brent", "pass.bsyn.ware_plan=*=brent", rtl=product(6, 4, 10))
 
 for library, kind in [(lib, "paired-product"), (single, "gate-product")]:
     full = check("bsyn", "mul", kind, library=library, rtl=product(4, 4, 8, False))

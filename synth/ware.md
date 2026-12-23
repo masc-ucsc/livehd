@@ -1,9 +1,9 @@
 # Physical ware generators
 
-Design proposal for [backward synthesis tasks I, J and K](../todo/livehd/2b-backsynth.html#i).
-The interfaces below are design sketches. The [implemented subset](ware/README.md)
-and [measurements](ware/measurements.md) describe the available options,
-supported semantics and remaining work.
+This proposal sketches interfaces for physical register files and arithmetic
+blocks. See the [implementation guide](ware/README.md) for supported circuits
+and options, and the [measurements](ware/measurements.md) for results and
+[remaining validation work](ware/measurements.md#remaining-acceptance-work).
 
 ## A generated block is a movable group of ordinary cells
 

@@ -9,8 +9,7 @@ The later [three-core ASAP7 evaluation](lhdsuite_asap7.md) covers changes
 after this tracker sweep. Its timings and revision labels are independent
 of the lhdtrack measurements below.
 
-The [BOOM multiplier experiment](generator_asap7.md) separates timing-driven
-generator selection from the subsequent BSYN window search. The
+The
 [virtual buffer experiment](virtual_buffers_asap7.md) repeats it with
 electrical overruns treated as diagnostics and data trees deferred to placement.
 

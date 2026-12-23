@@ -31,25 +31,6 @@ namespace livehd::synth {
 class Region_cache;  // region_cache.hpp
 struct Region_ctx;   // below
 
-// What a region hook (unate synthesis, pass/usyn) hands the backend instead of
-// the region's own logic (abc_cleanup.md section 5).
-struct Region_rewrite {
-  enum class Map : uint8_t {
-    region,   // no rewrite: the backend maps the region's own logic with its flow
-    flow,     // `logic` replaces the region's logic as the backend flow's input
-    tmap,     // `logic` is technology-mapped only: no restructuring
-    refused,  // the hook recorded a time/memory refusal (ctx.refuse_*): map nothing
-  };
-  Map map = Map::region;
-  // Over the region Lnet's boundary: its inputs and latches in CI order, its
-  // outputs in order. A LUT may carry its SOP (Lnet::sop) for the backend.
-  Lnet logic;
-  // The hook's decision record, stored with the region's cache row.
-  std::string evidence;
-};
-// Called once per mapped region with its RAW Lnet, before the backend maps it.
-using Region_hook = std::function<Region_rewrite(const Lnet& net, const Region_ctx& ctx)>;
-
 // The knobs of a region form, as bits. The backend records them with the seed it publishes.
 struct Region_form {
   static constexpr uint32_t word = 1, clean = 2, split_late = 4, reverse_barrel = 8, prefix = 16, sklansky = 32;
@@ -84,14 +65,14 @@ struct Driver_options {
   // port). Trees are built under a primary clock net only past this many register
   // bits in the source graph; a derived clock (gate output) is always bounded.
   std::optional<uint32_t> input_clock_min;  // absent leaves the primary clock for CTS
-  // Optional region hook, and its identity in the region-cache recipe (two
-  // regions with equal logic but different hook settings never share a body).
-  Region_hook region_hook;
-  std::string region_hook_recipe;
+  // The identity of the backend's settings in the region-cache recipe: two regions with equal logic but different
+  // settings never share a body.
+  std::string backend_recipe;
+  bool capture_state = false;  // the backend reads the register correspondence (Region_blast::source_state)
   // A changed producer can rename an anonymous port on an unchanged
   // consumer. Permit exact comparison by pin ID for generated names.
   bool cache_numeric_ports = false;
-  // A hook's decision evidence travels with its region-cache row:
+  // The backend's evidence for a region (Region_qor::evidence) travels with its cache row:
   // evidence_valid(cached_region, evidence) is checked before a cached body is
   // copied, and evidence_replay(current_region, cached_region, evidence) runs
   // after the copy succeeded.
@@ -120,11 +101,6 @@ struct Driver_options {
   Memory_fold memory_fold = Memory_fold::Auto;
   // The `auto` storage threshold in bits (0 = no limit); pass.abc.memory_max_bits.
   uint64_t memory_max_bits = 1024;
-  // Keep an oversized register payload native even when map_register is true.
-  // A backend may represent every bit as a separate latch and some generated
-  // blocks put thousands of state bits in one color; 0 (the default) disables
-  // the per-region guard: a bit-blasted 64x64 memory alone is 4096 bits.
-  uint64_t register_max_bits = 0;
   // Map a resetless register that carries a power-on `initial` value to a plain
   // DFF cell and drop the value (the Yosys/ORFS ASIC behavior), instead of
   // rebuilding it as a native flop that physical synthesis cannot place. The
@@ -209,10 +185,6 @@ struct Region_ctx {
   Region_ctx(const livehd::partition::Region_body& region, const Driver_options& region_options) : rb(region), options(region_options) {}
   const livehd::partition::Region_body& rb;
   const Driver_options& options;  // the region's effective options (region_opts applied)
-  // Owned, resolved metadata built under the graph lock. Available to a
-  // region hook after blasting; null before translation and on cache hits.
-  // No source-graph access is needed to read these snapshots.
-  const Source_state_table* source_state = nullptr;
   // Placed cone re-synthesis overrides the static partition estimate.
   const Cone_boundary* physical_boundary = nullptr;
   // region_opts overrides of the backend's own command strings (flow, load).
@@ -297,10 +269,10 @@ public:
 
   // Per region, before translation (and before the cache lookup).
   [[nodiscard]] virtual Region_plan plan(const Region_ctx& ctx) = 0;
-  // Map the translated region (or the hook's rewrite of it), filling the
+  // Map the translated region, filling the
   // backend's part of `q`. nullopt: refused (recorded through ctx) or failed
   // (diagnosed).
-  [[nodiscard]] virtual std::optional<Cell_netlist> map(const Region_ctx& ctx, const Region_blast& blast, const Region_rewrite& rewrite, Region_qor& q) = 0;
+  [[nodiscard]] virtual std::optional<Cell_netlist> map(const Region_ctx& ctx, const Region_blast& blast, Region_qor& q) = 0;
   [[nodiscard]] virtual const Cell_library& cells() const = 0;
   // Release the region's workspace once it is written.
   virtual void end_region() = 0;

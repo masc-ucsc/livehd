@@ -9,7 +9,7 @@ import subprocess
 root = Path(os.environ["TEST_TMPDIR"])
 lib = "tech/lhdfake2n/base/cells.lib"
 sdc = root / "m.sdc"
-topology = {"mul_best": "best", "mul_xag": "xag"}  # the sum keeps the default
+topology = {"mul_xag": "xag"}  # the others keep the default
 fast_period_ns = 0.01
 guard_period_ns = 0.25
 sdc.write_text(f"""create_clock -name clk -period {fast_period_ns} [get_ports clk]
@@ -31,7 +31,7 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
               "--emit", f"verilog:{root}/m.v", f"--bench={root}/trace.json", "--set", f"lhd.jobs={jobs}",
               "--set", "synth.mapper=bsyn", "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}",
               "--set", "synth.backsynth.rounds=0", "--set", f"synth.backsynth.calls={calls}",
-              *(["--set", f"pass.backsynth.topology={topology[rtl.stem]}"] if rtl.stem in topology else []),
+              *(["--set", f"pass.bsyn.topology={topology[rtl.stem]}"] if rtl.stem in topology else []),
               *(["--set", f"lhd.ram_budget_gb={target}"] if target else []))
     assert "PROGRESS pass.abc" not in log, log
     data = json.loads(out.read_text())
@@ -66,7 +66,7 @@ multiplier = "input [5:0] a,b, output reg y); wire [11:0] p=a*b; always @(posedg
 for key, body in (
     ("sum", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
     ("carry", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),
-    ("mul_best", multiplier),
+    ("mul", multiplier),
     ("mul_xag", multiplier),
 ):
     rtl = root / f"{key}.v"
@@ -88,7 +88,7 @@ for key, body in (
 
 
 # A measured round may change the carry network, but only a balanced seed may also try clean.
-for seed in ("balanced", "raw", "no_mux", "no_resub"):
+for seed in ("balanced", "clean"):
     diagnostics = root / f"{seed}.jsonl"
     log = run("synth", root / "sum.v", "--top", "m", "--workdir", root / seed, "--stats",
               "--set", "synth.mapper=bsyn", "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}",
@@ -111,7 +111,8 @@ rtl.write_text("""module m(input clk, input c, output z, input [31:0] a,b, outpu
 endmodule
 """)
 clock = root / "publication.sdc"
-# At each period the generated adder wins, with 10 ps left on the pass-through.
+# At each period the generated adder wins, with 10 ps left on the pass-through. The best cover without it is published
+# for the search, unless that one is the baseline (the native seed).
 for name, mode, period in (("pairs", "synth.tmap_pairs=true", 0.10), ("native", "synth.backsynth.seed=native", 0.26)):
     clock.write_text(f"""create_clock -name clk -period {period} [get_ports clk]
 set_input_delay -clock clk 0 [all_inputs]
@@ -132,14 +133,10 @@ set_output_delay -clock clk {period - 0.01:.2f} [get_ports z]
         assert match, log
         trials = int(match[1])
         phases = [p["name"] for p in data["phases"]]
-        assert phases.count("pass.tmap.publish_cover") == 1 and phases.count("pass.usyn") == trials, log
+        assert phases.count("pass.tmap.publish_cover") == int(name == "pairs") and phases.count("pass.bsyn") == trials, log
         if name == "pairs":
             assert phases.count("pass.tmap.pairs") == trials, phases
             assert sum(s.startswith("synth.tmap.pairs.") for s in data["recipe"]) == 1
-        else:
-            report = json.loads((work / "synth/qor.json.usyn.json").read_text())
-            assert (work / "synth/qor.json.provenance/manifest.json").is_file()
-            assert all((work / "synth" / region["artifact"]["path"]).is_file() for region in report["regions"])
         seed = data["qor"]["bsyn"]["seed"]
         assert seed["wns_ps"] == 10 and seed["tns_ps"] == 0 and seed["virtual_buffers"] == 0, seed
         current = seed, net.read_bytes()
@@ -191,6 +188,7 @@ small = control(100, 1)
 assert small < fast, (small, fast)
 assert control(100, 4) == small
 control(100, 1, "--set", "synth.backsynth.rounds=1")
+control(100, 1, "--set", "synth.backsynth.seed=balanced")
 assert control(100, 1) == small
 run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{root}/control/synth/net", "--lib", f"lg:{root}/cells",
     "--top", "m", "--set", "formal.effort=proof", "--workdir", root / "proof-control", "--result-json", root / "proof.json")

@@ -164,8 +164,7 @@ private:
   // backend network still to be built from the Lnet), counted as if resident.
   bool over_budget(std::string_view region, uint64_t rss_before, size_t blasted, size_t total, uint64_t pending_bytes = 0);
 
-  // Startup uses the run-level options, not a region's temporary overrides
-  // (notably register_max_bits can turn register mapping off for one region).
+  // Startup uses the run-level options, not a region's temporary overrides.
   Driver_options startup_opts_;
   Driver_options opts_;
   bool flat_ = false;

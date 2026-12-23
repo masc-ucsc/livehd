@@ -1,6 +1,7 @@
 # How much does color tell us about routing error?
 
-[Explore the histograms by design, process, fanout and color](../../todo/livehd/2r-rcs.html#histograms).
+In checkouts with the local report, open `repros/rc-histograms.html` to
+explore prediction errors by design, process, fanout and color.
 
 Rocket confirms the resistance shortfall on both technologies. The most useful
 distinction is fanout. At two to four sinks, crossing a color boundary is a
@@ -57,7 +58,8 @@ from the driver. Ambiguous owners, missing tags and ports cannot establish
 a crossing. The script reports these separately. The data have 43
 represented nonzero owners on PicoRV32 and 50 on Rocket. The table shows
 path counts and median predicted R divided by DR path R, before and after
-enabling spread. Paths with zero reference R do not enter the median.
+enabling spread, a model that grew the footprint with the fanout and has since
+been replaced by `synth.wire_spread=color`. Paths with zero reference R do not enter the median.
 
 | Design | Same / crossing / unknown paths | Same | Crossing | One-sink p90 absolute error, same / crossing |
 |---|---:|---:|---:|---:|
@@ -373,7 +375,7 @@ important for both buffering and power estimates.
 The synthesis runs read the saved flat mapped graphs with sizing disabled
 and no placement coordinates. The standard density estimate and the
 `synth.wire_spread=true` variant each ran with and without the deck.
-The [histograms](../../todo/livehd/2r-rcs.html#histograms) compare the
+The histograms compare the
 same 63,961 CPU nets and 175,054 driver-to-sink connections across all
 four stages. Here each sink gets its own R sample. The table gives
 median absolute percentage errors, with the standard footprint estimate.

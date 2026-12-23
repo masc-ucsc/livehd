@@ -51,6 +51,17 @@ std::optional<Piece> parse_bus_piece(std::string_view name, bool allow_model_suf
 }
 
 std::optional<std::string_view> cell_state_owner(std::string_view name) {
+  // placement's rename of an instance named like a port (disambiguate_physical_instances).
+  const auto placed_owner = [](std::string_view inst) -> std::optional<std::string_view> {
+    constexpr std::string_view suffix = "__inst";
+    if (inst.size() <= suffix.size() || !inst.ends_with(suffix) || inst[inst.size() - suffix.size() - 1] == '.') {
+      return std::nullopt;
+    }
+    return inst.substr(0, inst.size() - suffix.size());
+  };
+  if (auto owner = placed_owner(name)) {
+    return owner;  // a cell whose whole state is named by its instance
+  }
   const auto dot = name.rfind('.');
   if (dot == std::string_view::npos || dot == 0 || dot + 1 >= name.size() || name.find_first_of("[]", dot + 1) != std::string_view::npos) {
     return std::nullopt;
@@ -64,7 +75,7 @@ std::optional<std::string_view> cell_state_owner(std::string_view name) {
       owner = owner.substr(0, u);
     }
   }
-  return owner;
+  return placed_owner(owner).value_or(owner);
 }
 
 std::optional<Memory_storage> parse_memory_storage(std::string_view name, char separator) {

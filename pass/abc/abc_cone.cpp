@@ -110,7 +110,7 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
     blast.lnet = logic;
     blast.blast_total = logic.size();
     synth::Region_qor qor;
-    const auto mapped = backend.map(ctx, blast, {}, qor);
+    const auto mapped = backend.map(ctx, blast, qor);
     if (!mapped || refused || !ctx.admission("complete")) {
       sink.rollback(mark);
       return {};

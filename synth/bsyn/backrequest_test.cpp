@@ -16,7 +16,7 @@ TEST(Backrequest, LatePinAndDeadlines) {
       2, {{tmap::kVar[0], 1, 1, 2}, {tmap::kVar[1], 60, 1, 1}},
        ~(tmap::kVar[0] & tmap::kVar[1]), 100, 1, 1, false
   };
-  usyn::Budget work{100000};
+  xag::Budget work{100000};
   auto plans = solve(r, lib, work, 6);
   ASSERT_FALSE(plans.empty());
   const auto& p = plans.front();
@@ -152,7 +152,7 @@ TEST(Backrequest, ReuseAndDecompose) {
       4, {{x, 50, 1, 0}, {a, 1, 1, 0}, {b, 2, 1, 0}, {c, 2, 1, 0}, {a ^ b, 3, 1, 0}},
        (x & (a ^ b)) | (~x & (a & c)), 55, 1, 0, true
   };
-  usyn::Budget work{1000000}, again{1000000}, none{0};
+  xag::Budget work{1000000}, again{1000000}, none{0};
   auto plans = solve(r, lib, work, 6);
   ASSERT_FALSE(plans.empty());
   EXPECT_EQ(plans, solve(r, lib, again, 6));
@@ -170,7 +170,7 @@ TEST(Backrequest, SelectOnATiedPinPair) {
       3, {{s, 1, 1, 0}, {a, 1, 1, 0}, {b, 1, 1, 0}},
        (s & a) | (~s & b), 100, 1, 0, false
   };
-  usyn::Budget work{1000000};
+  xag::Budget work{1000000};
   auto plans = solve(r, lib, work, 6);
   ASSERT_FALSE(plans.empty());
   const auto& p = plans.front();
@@ -189,7 +189,7 @@ TEST(Backrequest, SelectOnATiedPinPair) {
       0,
       false
   };
-  usyn::Budget more{4000000};
+  xag::Budget more{4000000};
   plans = solve(wide, lib, more, 6);
   ASSERT_FALSE(plans.empty());
   const auto best = std::ranges::min_element(plans, {}, [](const Plan& plan) { return plan.steps.size(); });
@@ -211,7 +211,7 @@ TEST(Backrequest, GroupedCutChecksEveryWord) {
       (x < 64 ? r.truth : r.high[x / 64 - 1]) |= uint64_t{1} << (x % 64);
     }
   }
-  usyn::Budget work{100000};
+  xag::Budget work{100000};
   auto plans = solve(r, lib, work, 6);
   ASSERT_FALSE(plans.empty());
   EXPECT_EQ(plans.front().steps.size(), 2u);
@@ -233,7 +233,7 @@ TEST(Backrequest, JointPhysicalBinding) {
     "cell(skip){area:1;dont_use:true;"+pins+"pin(X){direction:output;function:\"a&b\";}pin(Y){direction:output;function:\"a|b\";}}}";
   auto pairs = tmap::paired_cells(text, nullptr, true);
   ASSERT_EQ(pairs.size(), 3u);
-  usyn::Budget work{1000000};
+  xag::Budget work{1000000};
   auto a = tmap::kVar[0], b = tmap::kVar[1], c = tmap::kVar[2];
   EXPECT_EQ(bind_pair(pairs[0], {a & b, a ^ b}, 2, work).size(), 2u);
   EXPECT_EQ(bind_pair(pairs[1], {a ^ b ^ c, (a & b) | (b & c) | (a & c)}, 3, work).size(), 6u);

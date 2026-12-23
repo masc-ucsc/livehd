@@ -162,7 +162,7 @@ bool beats(const Solution& a, const Solution& b, float time, double area) {
 }
 }  // namespace
 
-Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, usyn::Budget& work, size_t limit, Path_arcs* shared,
+Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, xag::Budget& work, size_t limit, Path_arcs* shared,
                            double exchange) {
   Path_selection result;
   unsigned stages = 0;

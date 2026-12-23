@@ -74,10 +74,9 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
             = indices.size() == 2 && indices[0] == 0 && indices[1] == 1 ? i == (selector != 0) : (indices[i] & ((1U << selector_bits) - 1)) == selector;
         expected |= selected && ((values >> i) & 1U);
       }
-      for (bool tree : {false, true}) {
+      {
         Bit_ops ops;
         livehd::synth::Blast_options options;
-        options.mux_tree = tree;
         std::vector<Bit> output(1);
         livehd::partition::Region_body body;
         absl::flat_hash_set<hhds::Node_class> region{node};
@@ -85,13 +84,13 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
                                std::string_view = {}) { ADD_FAILURE() << message; };
         const auto refuse_shift = [](const auto&...) { ADD_FAILURE() << "unexpected shift refusal"; };
         livehd::synth::blast_comb(node, 1, output, ops, read, options, body, region, refuse, refuse_shift);
-        EXPECT_EQ(output[0], expected) << "selector=" << selector << " data=" << values << " tree=" << tree;
+        EXPECT_EQ(output[0], expected) << "selector=" << selector << " data=" << values;
       }
     }
   }
 }
 
-TEST(BlastMux, TreePreservesDenseSparseAliasedAndWidePredicateSemantics) {
+TEST(BlastMux, PreservesDenseSparseAliasedAndWidePredicateSemantics) {
   for (bool constant : {false, true}) {
     check_mux({0, 1, 2, 3}, 2, constant);
     check_mux({0, 2, 5, 7}, 3, constant);

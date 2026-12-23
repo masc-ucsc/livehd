@@ -161,8 +161,7 @@ void set_host_share(bool on);
 [[nodiscard]] uint64_t arm_child_share(int nsiblings);
 
 // The fixed default per-process ceiling (owner rule 2026-12-02): 96 GiB, 2.5x
-// the largest recorded peak (38.2 GiB parent_peak_rss_bytes over the 2,089
-// result.json of /lscratch/renau/domplace_runs/pnr/runs, 2026-11/12).
+// the largest recorded peak (38.2 GiB parent_peak_rss_bytes over 2,089 runs).
 inline constexpr uint64_t kDefaultProcessCeilingBytes = uint64_t{96} << 30;
 // The default lhd.ram_max_gb: min(80% of physical (or cgroup) RAM,
 // kDefaultProcessCeilingBytes), 0 when RAM is unknown.
@@ -191,7 +190,7 @@ inline constexpr uint64_t kDefaultProcessCeilingBytes = uint64_t{96} << 30;
 //
 // A watchdog thread (start_memory_watchdog, ~every 400 ms, one process-table
 // scan) publishes the allowance -- configured_budget_bytes() returns it, so
-// every sampled admission (pass/abc, pass/usyn, measure_synth, Job_manager,
+// every sampled admission (pass/abc, synth/bsyn, Job_manager,
 // fork_race child shares) refuses cleanly against the host-wide number -- and
 // re-arms the SOFT RLIMIT_AS to vsz + 1.25 * (allowance - mine), never above
 // the startup backstop (install_memory_backstop). Lowering happens when others

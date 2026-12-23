@@ -26,7 +26,7 @@ and routing. Give tasks stable IDs, dependencies, resource reservations, progres
 </li><li>Support asynchronous control, pause, resume and checkpoint selection. Fetch geometry on demand. Headless execution
 must make progress without a viewer.</li></ul></li>
 <li><strong>C — Schedule synthesis by color.</strong>
-<ul><li>Reuse the ABC region lanes and audit USYN admission separately.
+<ul><li>Reuse the ABC region lanes and check how BSYN reserves workers for each region.
 </li><li>Deduplicate compatible regions before dispatch. Preserve deterministic readback, cache hits and per-color timing.
 </li><li>Check the serial and parallel netlists for equivalence.</li></ul></li>
 <li><strong>D — Choose and preserve the floorplan.</strong>

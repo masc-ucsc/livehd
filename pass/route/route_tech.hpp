@@ -54,6 +54,7 @@ struct Tech_cut {
   int hx = 0, hy = 0, space = 0;        // half sizes of the cut and the cut-to-cut spacing
   physical::Rect lower_pad, upper_pad;  // via metal on the two layers
   int cuts = 1;                         // how many cuts the cut counts as (CUTS of its LEF58 cut class)
+  std::string cut_class{};              // selects the MINIMUMCUT count at a pin of nondefault width
   // How far a default-width wire has to run past the cut centre for the enclosure rules of the cut layer
   // (0: the pad is enough). The lower one stays 0 on the pin via, whose landing is the pin.
   int lower_reach = 0, upper_reach = 0;

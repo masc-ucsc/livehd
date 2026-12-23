@@ -13,7 +13,6 @@ namespace livehd::bsyn {
 struct Replay_timing {
   uint64_t constraints = 0, coverage = 0, path = 0;
   float worst = 0;
-  bool repaired = false;
   // Worst setup slack of each color (region definition) with a timed path.
   // It never selects a budget. It only reopens an unchanged color for search.
   std::map<std::string, float, std::less<>> regions;

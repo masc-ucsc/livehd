@@ -51,7 +51,7 @@ def main(argv=None):
     parser.add_argument("--blocks", nargs="+", type=design, default=[design("logic8"), design("add8")])
     parser.add_argument("--run", action="store_true", help="generate rules unless supplied, run lhd and compare SPEFs")
     parser.add_argument("--lhd", default="bazel-bin/lhd/lhd")
-    parser.add_argument("--mapper", choices=("bsyn", "usyn", "abc"), help="override the lhd mapper")
+    parser.add_argument("--mapper", choices=("bsyn", "abc"), help="override the lhd mapper")
     parser.add_argument("--liberty")
     parser.add_argument("--lef", help="comma-separated technology and cell LEFs")
     parser.add_argument("--wire-rc", help="set_layer_rc file")

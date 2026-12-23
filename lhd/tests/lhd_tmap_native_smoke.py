@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""pass.usyn.tmap=native: the LiveHD technology mapper (pass/tmap) behind USYN, with no ABC step.
+"""The LiveHD technology mapper (pass/tmap) behind BSYN, with no ABC step.
 
-A: an ALU with registers maps to cells of the Liberty only, the report names the provider, STA runs on the
+A: an ALU with registers maps to cells of the Liberty only, the report names the mapper, STA runs on the
    result, and lhd lec proves the mapped netlist PROVEN-full against the source.
 B: the same run again in the same workdir restores every mapped region from the cache.
 C: a delay target is accepted and the netlist is still PROVEN-full.
-D: an unknown provider name is a usage error that lists the three.
 E: with the shared timing selector on (synth.timing.targets) and a library that has drive strengths, the whole
    design is sized on the native timer after mapping: cells change drive strength, the total negative slack
    improves, the worst slack is no worse than without the step, and the netlist is still PROVEN-full.
@@ -70,13 +69,13 @@ def lec(tag, work):
     assert data['lec']['verdict'] == 'proven-full' and not data['lec']['bounded'], (tag, data['lec']['verdict'])
 
 
-# A: USYN with its implicit native mapping defaults maps with the native provider, cells of the library only, timed and proven.
+# A: cells of the library only, timed and proven.
 work = root / 'W'
-usyn = ('--set', 'synth.mapper=usyn')
-code, data = synth('cold', work, *usyn)
+bsyn = ('--set', 'synth.mapper=bsyn')
+code, data = synth('cold', work, *bsyn)
 assert code == 0, data.get('error')
 mapped = data['qor']['abc']
-assert mapped['provider'] == 'native' and mapped['mapper'] == 'usyn', mapped
+assert mapped['mapper'] == 'bsyn', mapped
 assert mapped['total']['gates'] > 100 and mapped['total']['area'] > 0, mapped['total']
 assert mapped['incremental']['misses'] == mapped['incremental']['regions'] > 0, mapped['incremental']
 netlist = (root / 'cold.v').read_text()
@@ -88,49 +87,27 @@ assert sta['timing_cells_complete'] and sta['max_delay'] > 0, sta
 lec('cold', work)
 
 # B: nothing changed, every region is a cache hit.
-explicit = ('--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native')
-code, data = synth('warm', work, *explicit, '--set', 'synth.depth.report=true')
+code, data = synth('warm', work, *bsyn, '--set', 'synth.depth.report=true')
 assert code == 0, data.get('error')
 warm = data['qor']['abc']
 assert warm['incremental']['hits'] == warm['incremental']['regions'] and warm['incremental']['misses'] == 0, warm['incremental']
-assert warm['total'] == mapped['total'], (warm['total'], mapped['total'])
+assert warm['total']['gates'] == mapped['total']['gates'], (warm['total'], mapped['total'])
+assert abs(warm['total']['area'] - mapped['total']['area']) < 1e-6, (warm['total'], mapped['total'])
 unconstrained = data['qor']['sta']['designs'][0]['logic_depth']
 assert not unconstrained['timed'] and 'worst_setup' not in unconstrained, unconstrained
 assert unconstrained['hold']['checks'] == 0 and unconstrained['reg_reg']['endpoints'] > 0, unconstrained
 
-# An explicit request for a missing provider must never fall back to the native default.
-if not json.loads(subprocess.check_output([lhd, 'list', 'options', '^pass.abc.tmap$']))['items']:
-    for tag, option in [('abc_logic', 'synth.mapper=abc'), ('abc_map', 'pass.usyn.tmap=abc')]:
-        code, result = synth(tag, root / tag, '--set', option)
-        assert code == 7 and result['error']['class'] == 'unsupported', result.get('error')
-        assert 'unavailable' in result['error']['message'] and not (root / f'{tag}.v').exists()
-
-# The two spellings must agree in a fresh workdir and reuse each other's cache in either direction.
-other = root / 'explicit'
-for tag, args, cached in [('explicit', explicit, False), ('implicit', usyn, True)]:
-    code, data = synth(tag, other, *args)
-    assert code == 0, data.get('error')
-    report = data['qor']['abc']
-    assert (report['mapper'], report['provider'], data['qor']['usyn']['tmap']) == ('usyn', 'native', 'native')
-    saved = json.loads((other / 'synth/manifest.json').read_text())['synth']['qor']
-    assert (saved['abc']['mapper'], saved['abc']['provider'], saved['usyn']['tmap']) == ('usyn', 'native', 'native')
-    assert (other / 'usyn_cache/tmap/native').is_dir()
-    assert report['total'] == mapped['total'] and (root / f'{tag}.v').read_text() == netlist
-    cache = report['incremental']
-    assert cache['hits' if cached else 'misses'] == cache['regions'] > 0, cache
-
 # C: with a delay target.
 (root / 'alu.sdc').write_text('create_clock -name clk -period 4 [get_ports clk]\n')
 work_t = root / 'WT'
-code, data = synth('timed', work_t, *usyn, '--set', f'synth.sdc={root}/alu.sdc')
+code, data = synth('timed', work_t, *bsyn, '--set', f'synth.sdc={root}/alu.sdc')
 assert code == 0, data.get('error')
-assert data['qor']['abc']['provider'] == 'native', data['qor']['abc']
 lec('timed', work_t)
 
 # Depth recovery compares complete mappings and may retain the original.
 # Replay must select the same netlist regardless of which trials hit caches.
 work_d = root / 'WD'
-depth_args = (*usyn, '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.depth.max=4', '--set', 'synth.depth.choices=12',
+depth_args = (*bsyn, '--set', f'synth.sdc={root}/alu.sdc', '--set', 'synth.depth.max=4',
               '--set', 'synth.covers=false')
 code, first = synth('depth', work_d, *depth_args)
 assert code == 0, first.get('error')
@@ -146,27 +123,13 @@ assert code == 0, replay.get('error')
 assert (root / 'depth.v').read_bytes() == (root / 'replay.v').read_bytes()
 assert replay['qor']['abc']['incremental']['misses'] == 0
 
-code, untimed = synth('untimed_depth', root / 'WU', *usyn, '--set', 'synth.timing=false', '--set', 'pass.usyn.depth_max=4', '--set', 'synth.covers=false')
+code, untimed = synth('untimed_depth', root / 'WU', *bsyn, '--set', 'synth.timing=false', '--set', 'synth.depth.max=4', '--set', 'synth.covers=false')
 assert code == 0, untimed.get('error')
 assert any('untimed maximum' in step for step in untimed['recipe']), untimed['recipe']
 structural = json.loads((root / 'WU/synth/depth.json').read_text())
 assert structural['target'] == 4, structural
 assert not structural['timed'] and 'worst_setup' not in structural and structural['reg_reg']['over'] > 0, structural
 assert structural['hold']['checks'] == 0 and not (root / 'WU/synth/timing.json').exists()
-
-for search in ('care', 'divisors', 'pins'):
-    option = f'synth.depth.{search}'
-    code, result = synth(search, root / search, '--set', 'synth.depth.choices=12', '--set', option + '=true')
-    assert code == 7 and result['error']['class'] == 'unsupported', result.get('error')
-    assert option in result['error']['message'] and not (root / f'{search}.v').exists()
-
-
-# D: an unknown provider.
-bogus = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(root / 'WB'), '--set',
-                        f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=emap'],
-                       capture_output=True, text=True, timeout=240)
-assert bogus.returncode != 0 and 'none|abc|native' in bogus.stdout + bogus.stderr, (bogus.stdout[-800:], bogus.stderr[-800:])
-
 
 # E: whole-design sizing on the cells the shared selector names.
 def stronger(text, name, factor=4):
@@ -202,7 +165,7 @@ def sized(tag, *extra):
     result = root / f'{tag}.json'
     work = root / f'W_{tag}'
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
-                                f'synth.liberty={sized_lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+                                f'synth.liberty={sized_lib}', '--set', 'synth.mapper=bsyn',
                                 '--set', f'synth.sdc={root}/fast.sdc', '--emit', f'verilog:{root}/{tag}.v', '--result-json',
                                 str(result)] + list(extra), capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
@@ -242,7 +205,7 @@ endmodule
 def gated(tag, *extra):
     result = root / f'{tag}.json'
     completed = subprocess.run([lhd, 'synth', str(root / 'gated.v'), '--top', 'gated', '-q', '--workdir', str(root / f'W_{tag}'),
-                                '--set', f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+                                '--set', f'synth.liberty={lib}', '--set', 'synth.mapper=bsyn',
                                 '--emit', f'verilog:{root}/{tag}.v', '--result-json', str(result)] + list(extra),
                                capture_output=True, text=True, timeout=240)
     assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])

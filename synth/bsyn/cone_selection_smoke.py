@@ -139,11 +139,10 @@ assert "1 prefix" in log and "backward cover cones_due " in log, log
 
 # An edit of the critical color changes its name, its choice and its arrivals. The journal is the design's: the other
 # colors keep their edits and slacks, and only the edited one is searched again.
-journal = root / "edit-auto/usyn_cache/backsynth"
+journal = root / "edit-auto/bsyn_cache/backsynth"
 scopes = []
 for expression in ("a+b+{b[9:0],a[19:10]}", "a+b+{b[8:0],a[19:9]}"):
-    # The journal is checked on a cones winner: the search from the base cover of the default topology beats it here.
-    log, _, _ = synth(design("edit", expression), "auto", "pass.backsynth.topology=best", "synth.backsynth.cone_target=0", rounds=1)
+    log, _, _ = synth(design("edit", expression), "auto", "synth.backsynth.cone_target=0", rounds=1)
     assert "1 prefix" in log and "cones kept" in log, log
     bsyn = json.loads((root / "edit-auto/r.json").read_text())["qor"]["bsyn"]
     scopes.append((bsyn["open_colors"], bsyn["colors"]))

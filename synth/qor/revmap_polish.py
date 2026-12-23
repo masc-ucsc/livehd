@@ -23,11 +23,9 @@ LIB = gen.LIB
 CELLS_LG = Path(os.environ.get("CELLS_LG", "revmap_cells_lg")).resolve()
 
 VARIANTS = {
-    "xag": ["--set", "pass.backsynth.topology=xag"],
-    "aig": ["--set", "pass.backsynth.topology=aig"],
+    "xag": ["--set", "pass.bsyn.topology=xag"],
     "cellw": ["--set", "synth.backsynth.cell_work=1000000"],
     "nocov": ["--set", "synth.covers=false"],
-    "usyn": ["--set", "synth.mapper=usyn"],
     "exp1": ["--set", "synth.backsynth.delay_exponent=1"],
 }
 

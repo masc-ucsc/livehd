@@ -482,7 +482,7 @@ TEST(TerminalLegalize, OptionalPaddingBudgetStillEnforcesHardDensity) {
 }
 
 TEST(TerminalLegalize, TwoRowCellsAreFixedObstaclesNeverMovableCells) {
-  // The v1 contract of the domino anchor prepass (multirow.hpp): terminal
+  // The v1 contract of the multi-row anchor prepass (multirow.hpp): terminal
   // legalization packs only single-row cells. A FIXED two-row CORE cell is an
   // obstacle in both of its rows; a movable one has no candidate row.
   Fixture f(12, 2);

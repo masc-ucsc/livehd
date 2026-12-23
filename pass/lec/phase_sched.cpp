@@ -2,6 +2,8 @@
 
 #include "phase_sched.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -375,7 +377,7 @@ std::optional<Clock_chain> qualified_window_chain(const hhds::Occurrence_pin& co
   const bool trace = livehd::debug::env<"LHD_LEC_PHASE_PLAN">() != nullptr;
   auto reject = [&](const char* reason) -> std::optional<Clock_chain> {
     if (trace) {
-      std::fprintf(stderr, "[LEC_WINDOW] qualified-window refused: %s\n", reason);
+      ::dprintf(STDERR_FILENO, "[LEC_WINDOW] qualified-window refused: %s\n", reason);
     }
     return std::nullopt;
   };
@@ -649,7 +651,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     }
     if (!interesting) {
       if (livehd::debug::env<"LHD_LEC_PHASE_PLAN">() != nullptr) {
-        std::fprintf(stderr, "[LEC_PLAN] %-46s FAST-REJECT (no latch / negedge / Clock_cell anywhere)\n", std::string{g->get_name()}.c_str());
+        ::dprintf(STDERR_FILENO, "[LEC_PLAN] %-46s FAST-REJECT (no latch / negedge / Clock_cell anywhere)\n", std::string{g->get_name()}.c_str());
       }
       return plan;  // ok, !multi, !needs_plan -- the legacy encoding is exact
     }
@@ -1012,9 +1014,10 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
   // refusals are all decided above, and printing before they are set reports a
   // plan that does not exist (it cost an hour of chasing a phantom `multi=0`).
   if (livehd::debug::env<"LHD_LEC_PHASE_PLAN">() != nullptr) {
-    std::fprintf(stderr, "[LEC_PLAN] %-46s %s roots=%d multi=%d needs_plan=%d multi_root=%d ok=%d %s\n", std::string{g->get_name()}.c_str(),
-                 plan.describe().c_str(), plan.n_roots, plan.multi ? 1 : 0, plan.needs_plan() ? 1 : 0, plan.multi_root() ? 1 : 0, plan.ok ? 1 : 0,
-                 plan.error.c_str());
+    // An isolated prover can inherit stderr's FILE lock from another thread at fork. Write to the descriptor directly.
+    ::dprintf(STDERR_FILENO, "[LEC_PLAN] %-46s %s roots=%d multi=%d needs_plan=%d multi_root=%d ok=%d %s\n", std::string{g->get_name()}.c_str(),
+              plan.describe().c_str(), plan.n_roots, plan.multi ? 1 : 0, plan.needs_plan() ? 1 : 0, plan.multi_root() ? 1 : 0, plan.ok ? 1 : 0,
+              plan.error.c_str());
   }
   return plan;
 }

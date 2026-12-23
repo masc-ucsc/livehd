@@ -61,7 +61,7 @@ struct Sdc {
     std::string name;
     std::vector<Sdc_object> sources;  // ports or pins; empty: a virtual clock
     // The period and the first rising and falling edge, in double: a consumer that puts clock edges on a grid
-    // (the domino stage schedule) needs the number of the file, not its nearest float.
+    // needs the number of the file, not its nearest float.
     double period_ps = 0, rise_ps = 0, fall_ps = 0;
     bool waveform_given = false;  // false: the default, a rise at 0 and a fall at half
     std::optional<float> uncertainty_ps, slew_ps;

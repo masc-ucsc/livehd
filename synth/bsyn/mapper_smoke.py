@@ -56,28 +56,40 @@ def check_register_names():
 
 # The standalone native mapper accepts the same direct seed options from TOML.
 config = root / "direct.toml"
-config.write_text("""[pass.backsynth]
-seed = "balanced"
+config.write_text("""[pass.bsyn]
 topology = "xag"
 area = true
 prefix = false
+
+[synth.backsynth]
+seed = "balanced"
 prove = true
 """)
-run("pass", "usyn", f"lg:{root}/ref", "--top", "alu", "--config", config,
-    "--set", f"synth.liberty={lib}", "--set", "pass.usyn.tmap=native",
+run("pass", "bsyn", f"lg:{root}/ref", "--top", "alu", "--config", config,
+    "--set", f"synth.liberty={lib}",
     "--workdir", root / "direct", "--emit-dir", f"lg:{root}/direct-lg", "--result-json", root / "direct.json")
 direct = json.loads((root / "direct.json").read_text())["recipe"]
 for setting in ("seed:balanced", "topology:xag", "area:true", "prefix:false", "prove:true"):
-    assert any(f"backsynth.{setting}" in step.split() for step in direct), direct
+    assert any(setting in step.split() for step in direct), direct
+
+# An output library does not grant ownership of a report beside it.
+neighbor = root / "standalone.qor.json"
+neighbor.write_text("previous report")
+run("pass", "bsyn", f"lg:{root}/ref", "--top", "alu", "--set", f"synth.liberty={lib}",
+    "--set", "synth.boundary_bits=false", "--emit-dir", f"lg:{root}/standalone", "--result-json", root / "standalone.json")
+standalone = json.loads((root / "standalone.json").read_text())
+assert standalone["qor"]["mapper"] == "bsyn" and not standalone["qor"]["incremental"]["enabled"]
+assert any("boundary_bits:false" in step.split() for step in standalone["recipe"])
+assert standalone["outputs"] == [str(root / "standalone")] and neighbor.read_text() == "previous report"
 
 # An unconstrained default invocation still builds the balanced seed.
 assert json.loads(run("describe", "synth.mapper"))["default"] == "bsyn"
-assert json.loads(run("describe", "pass.backsynth.topology"))["default"] == "mixed"
+assert json.loads(run("describe", "pass.bsyn.topology"))["default"] == "mixed"
 assert json.loads(run("describe", "synth.backsynth.delay_exponent"))["default"] == "2"
 run("synth", rtl, "--top", "alu", "--workdir", root / "unconstrained",
     "--set", f"synth.liberty={lib}", "--result-json", root / "seed.json")
 seed = json.loads((root / "seed.json").read_text())
-assert any("backsynth.seed:balanced" in step for step in seed["recipe"]), seed["recipe"]
+assert any("seed:balanced" in step.split() for step in seed["recipe"]), seed["recipe"]
 assert not seed["qor"].get("bsyn"), seed["qor"].get("bsyn")
 
 # The default and an explicit BSYN request must share the timed search journal.
@@ -88,10 +100,9 @@ search = json.loads((root / "cold.json").read_text())["qor"]["bsyn"]
 assert search["selected"]["timed_endpoints"] >= search["seed"]["timed_endpoints"] > 0, search
 assert search["selected"]["wns_ps"] >= search["seed"]["wns_ps"] - 0.0001, search
 assert "synth.backsynth.balanced.upstream" in cold, cold
-assert not (work / "synth/qor.json.usyn.json").exists()
 commits = int(re.search(r" commits=(\d+)", cold)[1])
 assert f" stored={commits} " in cold, cold
-warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "pass.backsynth.topology=mixed",
+warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "pass.bsyn.topology=mixed",
            "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
 replay = json.loads((root / "warm.json").read_text())["qor"]["bsyn"]
 assert replay["selected"] == search["selected"], (search, replay)
@@ -145,10 +156,10 @@ assert direct("prefix") != ripple
 assert direct("rca") == ripple
 
 # Reuse the workdir after an explicit XAG run. Omitting the topology maps one
-# graph that holds both structures, `best` prices the two covers, and each
-# chosen seed still has to pass SAT.
+# graph that holds both structures, and the chosen
+# seed still has to pass SAT.
 balanced = [*args, "--set", "synth.backsynth.seed=balanced"]
-run(*balanced, "--set", "pass.backsynth.topology=xag")
+run(*balanced, "--set", "pass.bsyn.topology=xag")
 
 
 def topologies(*extra):
@@ -165,11 +176,6 @@ def topologies(*extra):
 
 for mapped in topologies().values():
     assert set(mapped) == {"mixed"}, mapped
-check_register_names()
-for pair in topologies("--set", "pass.backsynth.topology=best").values():
-    assert set(pair) == {"xag", "aig"} and sorted(pair.values()) == ["false", "true"], pair
-check_register_names()
-run(*balanced, "--set", "pass.backsynth.topology=aig")
 check_register_names()
 assert direct("rca") == ripple
 

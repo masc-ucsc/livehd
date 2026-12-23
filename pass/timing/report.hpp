@@ -20,16 +20,16 @@ namespace livehd::timing::fast {
 
 class Engine;
 // The same footprint and load estimate is used by full and journaled trials.
-// `context` is Bound_graph::cell_context: the color occurrence of each cell. Without it the design is one block.
+// `context` is Bound_graph::cell_context: the color occurrence of each cell. Without it the design is one color.
 Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {});
 
-// The same estimate one net at a time, for a net an edit session changes. The spread of the design is the one of the
+// The same estimate one net at a time, for a net an edit session changes. The areas of the colors are the ones of the
 // netlist given to the constructor. `sinks` in pin order gives the value star_wire computes.
 class Star_estimate {
 public:
   Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {});
-  // Assign each appended trial cell to the block it replaces. The baseline block areas stay fixed during a trial.
-  void inherit_block(uint32_t cell, uint32_t original);
+  // Assign each appended trial cell to the color it replaces. The baseline color areas stay fixed during a trial.
+  void inherit_color(uint32_t cell, uint32_t original);
   double length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
   // cap_ff: one value per corner. delay_ps: [sink][corner], also the slew.
   void net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> delay_ps);
@@ -37,10 +37,10 @@ public:
 private:
   physical::Unplaced_wire estimate_;
   std::vector<double> area_;  // per type, um2
-  double design_area_ = 0;
+  double design_area_ = 0, cell_area_ = 0;  // with and without the macros
   std::vector<uint32_t> context_;   // per cell, including trial cells
-  std::vector<double> block_area_;  // per context, um2
-  std::vector<uint32_t> block_stamp_;
+  std::vector<double> color_area_;  // per context, um2, without the macros
+  std::vector<uint32_t> color_stamp_;
   std::vector<uint32_t> stamp_;
   uint32_t mark_ = 0;
 };

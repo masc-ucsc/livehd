@@ -49,7 +49,7 @@ Rules:
   therefore needs the same value on every module.
 * An explicit group nested inside another explicit group cuts the outer one
   and usually costs QoR (it warns). An attribute that lands on no cell warns.
-* The `usyn` mapper ignores `abc`/`abc_pre` with a warning, so one source builds
+* The `bsyn` mapper ignores `abc`/`abc_pre` with a warning, so one source builds
   under both mappers.
 
 ## Method

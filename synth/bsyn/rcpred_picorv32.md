@@ -1,9 +1,12 @@
 # PicoRV32 on ASAP7 · RC prediction and sizing risk
 
-[Explore the error histograms by fanout](../../todo/livehd/2r-rcs.html#histograms).
+In checkouts with the local report, open `repros/rc-histograms.html` and
+select “PicoRV32 · original load study” to explore errors by fanout.
+
 The largest remaining load surprises are long, single-sink nets.
 On 386 of 7,242 such nets, the routed load reached at least twice
-the estimate. Fanout spread cannot change those estimates.
+the estimate. Fanout spread (`synth.wire_spread=true`, a model since
+replaced by `color`) cannot change those estimates.
 
 ## Which timing comparison to use
 

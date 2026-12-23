@@ -1318,8 +1318,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     // A data-gated window that still reads a CLOCK is not data: lowering it
     // keeps the clock as data in the enable, a silent full-cycle error.
     // Decline instead (B08's rule: refuse the shape whenever its conditions
-    // cannot be checked). Measured: `lhd_abc_latch_test_usyn`'s mapped
-    // `abc_latch_gated`, whose gate is an AND2 cell inside a wrapper module,
+    // cannot be checked). Measured: a mapped gated latch, whose gate is an AND2 cell inside a wrapper module,
     // normalized this way and REFUTED against its correctly normalized RTL.
     if (const auto ck = window_clock_read(sink_driver(e.node, "enable"), clocks); !ck.is_invalid()) {
       plan.code = "latch-window-reads-clock";

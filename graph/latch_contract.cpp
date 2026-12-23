@@ -1628,7 +1628,7 @@ int lift_latch_level_resets(hhds::Graph* g) {
     if (wph.inverted || or_window) {
       // THE GATE-LEVEL SPELLING of the same latch, as a mapped netlist reaches
       // the checker once its cells are spliced (minion's write-commit latch on
-      // a reset-less Liberty latch cell, usyn): match_gate_level_reset. One-bit
+      // a reset-less Liberty latch cell): match_gate_level_reset. One-bit
       // latches only; lifted as `reset_pin = !rst` with `negreset` (`rst`
       // without), `enable = gate`.
       if (gu::bits_of(n.get_driver_pin(0)) != 1) {

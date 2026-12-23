@@ -8,11 +8,11 @@ import subprocess
 import sys
 
 BACKEND = (
-    'inou/lefdef/', 'pass/place/', 'pass/domplace/', 'pass/opentimer/',
-    'pass/liberty/', 'tools/routetruth/', 'tools/spef/', 'scripts/domplace/',
+    'inou/lefdef/', 'pass/place/', 'pass/opentimer/',
+    'pass/liberty/', 'tools/routetruth/', 'tools/spef/',
 )
 FRONTEND = ('core/', 'graph/', 'lnast/', 'parser/', 'upass/', 'inou/', 'pass/')
-SHARED = ('lhd/', 'synth/', 'pass/abc/', 'pass/usyn/', 'pass/synth/', 'pass/tmap/', 'pass/domino/')
+SHARED = ('lhd/', 'synth/', 'pass/abc/', 'pass/synth/', 'pass/tmap/')
 
 
 def select_group(paths):

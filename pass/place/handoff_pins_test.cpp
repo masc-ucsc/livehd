@@ -242,6 +242,41 @@ TEST(HandoffPins, EnclosureWithEolDoesNotBlockAnIsolatedIoPin) {
   texts.push_back("ENCLOSUREWITHEOL .025 ENCLOSURESPACING .04 ;");
   EXPECT_THROW(handoff_pins(tech, fp, "M4", "M5"), std::invalid_argument);
 }
+TEST(HandoffPins, Lef58MinimumCutConstrainsViasWithoutChangingPinClearance) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "minimum_cut.lef";
+  std::ofstream(path) << R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+  LAYER LEF58_MINIMUMCUT STRING ;
+  LAYER LEF58_CUTCLASS STRING ;
+END PROPERTYDEFINITIONS
+MANUFACTURINGGRID 0.001 ;
+LAYER M3 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.1 ; WIDTH 0.02 ; SPACING 0.02 ; END M3
+LAYER V3 TYPE CUT ; WIDTH 0.02 ; SPACING 0.03 ;
+  PROPERTY LEF58_CUTCLASS "CUTCLASS dot WIDTH 0.02 ;" ;
+END V3
+LAYER M4 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.002 ; SPACING 0.02 ;
+  PROPERTY LEF58_MINIMUMCUT "
+    MINIMUMCUT CUTCLASS dot 3
+      WIDTH 0.018 WITHIN 0.080 FROMBELOW ;
+    MINIMUMCUT CUTCLASS dot 2
+      WIDTH 0.015 WITHIN 0.060 FROMABOVE ;
+  " ;
+END M4
+LAYER V4 TYPE CUT ; WIDTH 0.02 ; SPACING 0.03 ;
+  PROPERTY LEF58_CUTCLASS "CUTCLASS dot WIDTH 0.02 ;" ;
+END V4
+LAYER M5 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.002 ; SPACING 0.02 ; END M5
+END LIBRARY
+)";
+  const auto tech = ph::read_lef({path.string()});
+  const auto fp = floorplan();
+  EXPECT_EQ(handoff_pins(tech, fp, "M4", "M5"), handoff_pins(technology(), fp, "M4", "M5"));
+  EXPECT_EQ(ph::minimum_cuts(tech, "M3", "M4", .020, .020, "dot"), 3);
+  EXPECT_EQ(ph::minimum_cuts(tech, "M4", "M5", .020, .020, "dot"), 2);
+  EXPECT_EQ(ph::minimum_cuts(tech, "M3", "M4", .020, .018, "dot"), 1);
+  EXPECT_EQ(ph::minimum_cuts(tech, "M4", "M5", .015, .020, "dot"), 1);
+  EXPECT_EQ(ph::minimum_cuts(tech, "M4", "M5", .020, .020, "bar"), 1);
+}
 TEST(HandoffPins, LefAntennaPropertyWarnsWithoutChangingClearance) {
   const auto path = std::filesystem::path(testing::TempDir()) / "antenna.lef";
   std::ofstream(path) << R"(VERSION 5.8 ;

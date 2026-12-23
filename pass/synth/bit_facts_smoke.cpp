@@ -90,7 +90,7 @@ TEST(BitFacts, DeclaredWidthOfAnUnsignedValueBoundsIt) {
   EXPECT_EQ(bf::known_zero_bits(g->get_input_pin("c"), 3), expect("zz?"));
 }
 
-// A memory's enable port driven straight from a module input (a usyn region boundary): read through what every
+// A memory's enable port driven straight from a module input (a region boundary): read through what every
 // instance of the module drives that input with, a bit is zero only when it is zero at all of them.
 TEST(BitFacts, ADefinitionInputReadsThroughEveryInstance) {
   auto g = make_graph("lgdb_bit_facts_instances");

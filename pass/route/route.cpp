@@ -338,6 +338,27 @@ struct Router {
     }
     return std::max(width <= ly.w ? ly.spacing : 0, ly.prl_rows[r].second[c]);
   }
+  // What the LEF asks between two shapes, the wider one of this width: the ordinary spacing or the entry of the width
+  // tables. Unlike wide_spacing() it never adds the margin the search keeps when the LEF has no table.
+  static int64_t rule_spacing_max(const Layer& ly) {
+    int64_t most = ly.spacing;
+    for (const auto& [width, space] : ly.width_spacing) {
+      most = std::max<int64_t>(most, space);
+    }
+    return most;
+  }
+  int64_t rule_spacing(const Layer& ly, int64_t width, int64_t prl) const {
+    int64_t need = ly.spacing;
+    if (!ly.prl_len.empty()) {
+      return std::max<int64_t>(need, prl_spacing(ly, int(std::min<int64_t>(width, INT32_MAX)), int(prl)));
+    }
+    for (const auto& [from, space] : ly.width_spacing) {
+      if (from > 0 && width >= from) {
+        need = std::max<int64_t>(need, space);
+      }
+    }
+    return need;
+  }
   // The longest parallel run a shape `gap` away from metal of this width may have: runs shorter than the result keep
   // the spacing, INT32_MAX when every run does, 0 when none does.
   int prl_run_max(const Layer& ly, int width, int gap) const {
@@ -11492,24 +11513,40 @@ struct Router {
         ends(up->second, v, true);
       }
     }
-    for (const auto& w : loose) {  // signal wires against wide or off-track metal: plain spacing
+    // Signal wires against wide or off-track metal: the spacing the LEF asks, and the end spacing where a wire end
+    // faces the shape.
+    for (const auto& w : loose) {
       const auto& ly = L[w.l];
       const int plo = int(ly.horiz ? w.r.yl : w.r.xl), phi = int(ly.horiz ? w.r.yh : w.r.xh);
       const int alo = int(ly.horiz ? w.r.xl : w.r.yl), ahi = int(ly.horiz ? w.r.xh : w.r.yh);
-      const int first = int(std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - ly.w - ly.w / 2) - ly.tc.begin());
+      const int reach = int(std::max<int64_t>(rule_spacing_max(ly), ly.e2e));
+      const int thick = std::max(ly.w, std::min(phi - plo, ahi - alo));
+      const int first = int(std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - reach - ly.w / 2) - ly.tc.begin());
       for (auto it = on[w.l].lower_bound(first); it != on[w.l].end(); ++it) {
         const int t = it->first;
         const auto& v = it->second;
         const int c = ly.tc[t];
-        if (c - ly.w / 2 - phi >= ly.w) {
+        if (c - ly.w / 2 - phi >= reach) {
           break;
         }
-        if (std::max(plo - (c + ly.w / 2), (c - ly.w / 2) - phi) >= ly.w) {
+        const int64_t across = std::max({0, plo - (c + ly.w / 2), (c - ly.w / 2) - phi});
+        if (across >= reach) {
           continue;
         }
-        auto p = std::lower_bound(v.begin(), v.end(), alo - ly.w, [](const Piece& x, int at) { return x.hi <= at; });
-        for (; p != v.end() && p->lo < ahi + ly.w; ++p) {
-          if (p->net != w.net && p->net > 0 && p->hi > alo - ly.w) {
+        auto p = std::lower_bound(v.begin(), v.end(), alo - reach, [](const Piece& x, int at) { return x.hi <= at; });
+        for (; p != v.end() && p->lo < ahi + reach; ++p) {
+          if (p->net != w.net && p->net > 0) {
+            const int64_t along = std::max({0, alo - p->hi, p->lo - ahi});
+            const int64_t run = across == 0  ? std::min(phi, c + ly.w / 2) - std::max(plo, c - ly.w / 2)
+                                : along == 0 ? std::min(ahi, p->hi) - std::max(alo, p->lo)
+                                             : 0;
+            int64_t need = rule_spacing(ly, thick, run);
+            if (across == 0 && run > 0) {
+              need = std::max<int64_t>(need, ly.e2e);
+            }
+            if (across * across + along * along >= need * need) {
+              continue;
+            }
             if (w.net < 0) {
               // A port's own bar is input metal like the shape beside it: only what the route added is checked.
               if (size_t(p->net) <= own.size()
@@ -11573,10 +11610,7 @@ struct Router {
           ly.horiz ? m.push_back({p.lo, lo, p.hi, hi, p.net, 3}) : m.push_back({lo, p.lo, hi, p.hi, p.net, 3});
         }
       }
-      int64_t reach = ly.spacing;
-      for (const auto& [width, space] : ly.width_spacing) {
-        reach = std::max<int64_t>(reach, space);
-      }
+      const int64_t reach = rule_spacing_max(ly);
       const int64_t cell = std::max<int64_t>(8 * int64_t(ly.pitch), 2 * reach);
       std::unordered_map<uint64_t, std::vector<uint32_t>> bins;
       const auto cells_of = [&](const Metal& a, int64_t grow, const auto& visit) {
@@ -11642,17 +11676,9 @@ struct Router {
               return;
             }
             const int64_t wider = std::max(width(a), width(b));
-            int64_t need = ly.spacing;
-            if (!ly.prl_len.empty()) {  // by the parallel run: the overlap of the projections, none for a corner
-              const int64_t run = dy == 0 ? std::min(a.yh, b.yh) - std::max(a.yl, b.yl) : dx == 0 ? std::min(a.xh, b.xh) - std::max(a.xl, b.xl) : 0;
-              need = std::max<int64_t>(need, prl_spacing(ly, int(std::min<int64_t>(wider, INT32_MAX)), int(run)));
-            } else {
-              for (const auto& [from, space] : ly.width_spacing) {
-                if (from > 0 && wider >= from) {
-                  need = std::max<int64_t>(need, space);
-                }
-              }
-            }
+            // by the parallel run: the overlap of the projections, none for a corner
+            const int64_t run = dy == 0 ? std::min(a.yh, b.yh) - std::max(a.yl, b.yl) : dx == 0 ? std::min(a.xh, b.xh) - std::max(a.xl, b.xl) : 0;
+            const int64_t need = rule_spacing(ly, wider, run);
             if (dx * dx + dy * dy >= need * need) {
               return;
             }

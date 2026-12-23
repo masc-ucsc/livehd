@@ -62,6 +62,8 @@ bazel-bin/lhd/lhd synth design.v --set synth.liberty=/tmp/sized/cells.lib --set 
   input slew make up each delay. Strong gates with many inputs have a small
   input stage and an output buffer, so their input load drops and their delay
   jumps between two strengths.
+- Clock pins state the shortest high and low pulse they accept, about 11 and
+  13 ps, so the clock audits of a routed design are complete.
 - A fixed pseudo random factor moves every function, strength, pin and edge.
   About one gate in eight is slow, heavy on its inputs or too wide. The
   numbers are the same on every host.
@@ -124,7 +126,7 @@ real capacity independently of the step status.
   HA pin with a neighbouring cut while leaving the other pin accessible.
 * [logic_smoke.py](logic_smoke.py) proves instantiated AND8, FA and HA against
   independent RTL using both Verilog and Liberty models. It proves the synthesized
-  implementations for USYN, BSYN and (when enabled) ABC too. A virtual
+  implementations for BSYN and (when enabled) ABC. A virtual
   clock constrains the combinational logic for backward search. The mapper
   may decompose a function. A separate mapped
   import checks clocked STA through the HA sum output under each profile.

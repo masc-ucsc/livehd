@@ -272,6 +272,8 @@ def liberty(cell):
         text += [f"  pin({pin}) {{", "    direction : input;", f"    capacitance : {cap / 1000:.7f};"]
         if f.state and pin == "K":
             text.append("    clock : true;")
+            for level, ps in [("high", 11), ("low", 13)]:
+                text.append(f"    min_pulse_width_{level} : {ps * noise(0.9, 1.1, cell.name, level, 'pulse') / 1000:.6f};")
         if f.gate:
             text.append(f"    clock_gate_{ {'K': 'clock', 'E': 'enable', 'T': 'test'}[pin] }_pin : true;")
         if f.state and pin != "K":

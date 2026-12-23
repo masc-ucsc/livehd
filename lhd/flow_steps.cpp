@@ -26,7 +26,7 @@ namespace {
 constexpr Step_def kSteps[] = {
     {"compile", 10, "lg.save", false, "inou.slang/upass/tolg/aegraph/bitwidth/legalize/formal: <workdir>/synth/lg", true},
     {"pass.color", 20, "pass.color", false, "synthesis regions (colors)", true},
-    {"pass.abc", 30, "pass.abc", false, "USYN or ABC mapping: <workdir>/synth/net, qor.json (alias: pass.usyn)", true},
+    {"pass.abc", 30, "pass.abc", false, "BSYN or ABC mapping: <workdir>/synth/net, qor.json (alias: pass.bsyn)", true},
     {"fp_plan.boundary_resynth", 110, "fp_plan.boundary_resynth", true, "boundary resynthesis before placement"},
     {"fp_plan.buffer_cleanup", 120, "fp_plan.buffer_cleanup", false, "mapped buffer cleanup"},
     {"fp_plan.net_weights", 130, "fp_plan.net_weights", false, "net weights from the timing after synthesis"},
@@ -36,7 +36,6 @@ constexpr Step_def kSteps[] = {
     {"final_plan.clock_tree", 170, "final_plan.clock_tree", true, "final PCRS clock tree: place/pcrs_clock.json"},
     {"global_router", 180, "", true, "legroute gate, verdict, repair and late realization: place/out.def"},
     {"global_router.clock_route", 185, "global_router.clock_route", false, "clock-net routing stage (off by default)"},
-    {"global_router.domino_sizing", 186, "global_router.domino_sizing", false, "domino sizing (optional)"},
     {"global_router.boundary_resynth", 190, "log:global_router.boundary_resynth", false, "boundary resynthesis after placement"},
     {"detail_router.preroute", 195, "detail_router.preroute", false, "pre-routing (optional)"},
     {"detail_router.route", 200, "detail_router.route", true, "global-router stop, verdict, detailed route: route/routed.def"},
@@ -44,7 +43,6 @@ constexpr Step_def kSteps[] = {
     {"detail_router.post_size", 220, "detail_router.post_size", true, "post-route sizing (off by default)"},
     {"detail_router.hold_repair", 230, "detail_router.hold_repair", true, "post-route hold repair"},
     {"signoff.timing", 240, "signoff.timing", true, "final STA: synth/timing.json"},
-    {"signoff.stage_timing", 250, "signoff.stage_timing", false, "stage timing report (optional)"},
     {"physical_cache.store", 260, "physical_cache.store", true, "reports and the physical cache"},
 };
 
@@ -60,7 +58,6 @@ constexpr std::pair<std::string_view, std::string_view> kRetiredSteps[] = {
     {"pass.pcrs.clock.final", "final_plan.clock_tree"},
     {"pass.place.final_legalize", "global_router"},
     {"pass.route.clock", "global_router.clock_route"},
-    {"pass.place.domino_sizing", "global_router.domino_sizing"},
     {"pass.place.io_resynth.final", "global_router.boundary_resynth"},
     {"pass.place.preroute", "detail_router.preroute"},
     {"pass.route", "detail_router.route"},
@@ -68,7 +65,6 @@ constexpr std::pair<std::string_view, std::string_view> kRetiredSteps[] = {
     {"pass.route.post_size", "detail_router.post_size"},
     {"pass.route.hold_repair", "detail_router.hold_repair"},
     {"pass.timing", "signoff.timing"},
-    {"pass.place.stage_timing", "signoff.stage_timing"},
     {"pass.place.save", "physical_cache.store"},
 };
 
@@ -219,7 +215,7 @@ std::string_view retired_step(std::string_view name) {
 
 const Step_def* find(std::string_view key) {
   // Step 30 retains its original name on disk for existing workdirs and restart commands.
-  if (key == "pass.usyn") {
+  if (key == "pass.bsyn") {
     key = "pass.abc";
   }
   unsigned ordinal = 0;
@@ -400,7 +396,7 @@ void Workdir_steps::stop_after(std::string_view step) {
 fs::path Workdir_steps::dir(std::string_view step) const { return root_ / dir_name(step_or_throw(step)); }
 
 void Workdir_steps::note_phase(std::string_view phase, double ms) {
-  if (phase == "pass.usyn") {
+  if (phase == "pass.bsyn") {
     phase = "pass.abc";
   }
   for (const auto& s : kSteps) {
@@ -425,7 +421,7 @@ void Workdir_steps::mark_failed(std::string_view step) {
 }
 
 void Workdir_steps::note_phase_failed(std::string_view phase) {
-  if (phase == "pass.usyn") {
+  if (phase == "pass.bsyn") {
     phase = "pass.abc";
   }
   for (const auto& s : kSteps) {

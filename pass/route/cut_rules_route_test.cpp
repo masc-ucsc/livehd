@@ -467,6 +467,22 @@ TEST(CutRulesRoute, OrientAndCutsOfTheClassDecideWhetherTheTopMetalIsReached) {
   EXPECT_GT(routed.stat("vias_V3"), 0);
 }
 
+TEST(CutRulesRoute, Lef58MinimumCutSelectsTheViaByClass) {
+  const auto base = with(toy_lef(), "END PROPERTYDEFINITIONS", "  LAYER LEF58_MINIMUMCUT STRING ;\nEND PROPERTYDEFINITIONS");
+  const auto lef
+      = with(base, "MINIMUMCUT 2 WIDTH 0.20 FROMBELOW ;", R"(PROPERTY LEF58_MINIMUMCUT "MINIMUMCUT CUTCLASS SQ 3 CUTCLASS BAR 2 WIDTH 0.20 FROMBELOW ;" ;)");
+  const auto stack = stack_of("minimum_class", lef);
+  ASSERT_EQ(stack.cuts.size(), 3u) << stack.blocked;
+  EXPECT_EQ(stack.cuts.back().via, "VIA34_BAR");
+  const auto routed = route("minimum_class", lef);
+  expect_connected(routed);
+  EXPECT_GT(routed.uses("VIA34_BAR"), 0);
+  EXPECT_EQ(routed.uses("VIA34"), 0);
+  const auto blocked = stack_of("minimum_class_blocked", with(lef, "CUTCLASS BAR 2 WIDTH", "CUTCLASS BAR 3 WIDTH"));
+  EXPECT_EQ(blocked.cuts.size(), 2u);
+  EXPECT_TRUE(blocked.blocked.contains("MINIMUMCUT requires 3 cuts")) << blocked.blocked;
+}
+
 TEST(CutRulesRoute, WidthGroupOfTheEnclosureLengthensTheWireOverTheVia) {
   // M4 is 0.28 wide. At WIDTH 0.28 the group binds it and replaces the statement without WIDTH: the wire runs
   // 0.06 past the side of the cut (0.07 from the centre). One cut never earns EXCEPTEXTRACUT.

@@ -541,7 +541,7 @@ TEST(Reassoc, NestedGuardsRewriteFromTheInside) {
   EXPECT_EQ(d.truth(2), before);
 }
 
-// Reassoc_trees::guarded (pass.usyn) merges a chain only when every link has a
+// Reassoc_trees::guarded (pass.bsyn) merges a chain only when every link has a
 // guard operand -- Mux(c, x, id) / Mux(c, id, x), id the operator's identity --
 // whether guard_terms just made it (from Mux(s, acc, acc OP x)) or cprop's
 // guard_accumulation did (acc OP Mux(s, id, x)). A plain chain, or a chain

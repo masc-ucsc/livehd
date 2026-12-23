@@ -2,7 +2,7 @@
 """A native memory proxy beside a movable LEF macro (a fakeram-like BLOCK).
 The packed proxies are routing-track aligned against fixed geometry only: the
 movable macro is placed and aligned later by global placement, never checked
-as if fixed at its unplaced origin (NVDLA partition_o under USYN failed with
+as if fixed at its unplaced origin (NVDLA partition_o under BSYN failed with
 'fixed macro pin misses routing tracks'). Both mappers place."""
 import json
 import os
@@ -62,11 +62,11 @@ endmodule
 ''')
 sdc = root / 'clock.sdc'
 sdc.write_text('create_clock -name clk -period 10 [get_ports clk]\n')
-for case in ('abc', 'usyn', 'seeded'):
+for case in ('abc', 'bsyn', 'seeded'):
     mapper = 'abc' if case == 'seeded' else case
     work = root / f'W_{case}'
     report = root / f'{case}.json'
-    extra = ['--set', 'pass.usyn.clock_phases=1', '--set', 'pass.usyn.tmap=abc'] if mapper == 'usyn' else []
+    extra = []
     if case == 'seeded':
         extra += ['--set', 'synth.place.density=0.45', '--set', 'synth.place.area_search.max=0.55', '--set', 'synth.place.halo=0.5']
     else:
@@ -95,4 +95,4 @@ for case in ('abc', 'usyn', 'seeded'):
     text = (root / f'{case}_def' / 'out.def').read_text()
     placed = re.search(r'^- (\S*u_ram\S*) blk_ram \+ (\w+) \( (-?\d+) (-?\d+) \)', text, re.M)
     assert placed, (mapper, 'the BLOCK macro is placed')
-print('memory proxy beside a movable LEF macro: placed under abc and usyn')
+print('memory proxy beside a movable LEF macro: placed under abc and bsyn')

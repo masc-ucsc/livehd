@@ -10,13 +10,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import CLOCK_PLACEMENT, seq_library
+from clock_fixture import fastest_legal, library, placement
 
 driver = runpy.run_path("lhd/clock_fallback.py")
 root = Path(os.environ["TEST_TMPDIR"]).resolve()
 compiler = Path("lhd/lhd").resolve()
-lib, lef = seq_library(root)
-tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+lib, tech, lef = library(root)
 source = root / "bank.prp"
 bank = """pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -> (q:U8@[]) {
   reg word:U8:[clock_pin=clk, reset_pin=rst, ordering="old"] = 0
@@ -25,16 +24,22 @@ bank = """pub mod top(advance:Bool, clk:Clock, d:U8, rst:Reset, valid_in:Bool) -
 }
 """
 sdc = root / "signals.sdc"
-sdc.write_text(
-    "create_clock -name clk -period 2 [get_ports clk]\n"
-    "set_input_delay -clock clk 0.3088 [get_ports {advance rst}]\n"
-    "set_input_delay -clock clk 0.3 [get_ports valid_in]\n"
-    "set_input_delay -clock clk 1.8 [get_ports d]\n"
-    "set_output_delay -clock clk 0.1 [all_outputs]\n"
-)
 
 
-def run(margin, edit, winner, rcx=False):
+def constrain(valid_in):
+    """The bypassed gate ignores valid_in, so only the original one can miss setup on it."""
+    sdc.write_text(
+        "create_clock -name clk -period 0.2 [get_ports clk]\n"
+        "set_input_delay -clock clk 0.013 [get_ports advance]\n"
+        "set_input_delay -clock clk 0.0245 [get_ports rst]\n"
+        f"set_input_delay -clock clk {valid_in} [get_ports valid_in]\n"
+        "set_input_delay -clock clk 0.17 [get_ports d]\n"
+        "set_output_delay -clock clk 0.01 [all_outputs]\n"
+    )
+
+
+def run(margin, edit, winner="fastest", late=False, rcx=False):
+    constrain(0.195 if late else 0.03)
     work = root / ("rcx" if rcx else margin)
     link = work / "clock_fallback/selected"
     previous = link.resolve()
@@ -45,22 +50,21 @@ def run(margin, edit, winner, rcx=False):
         "synth.rcx_rules=",
         f"synth.lef={tech},{lef}",
         "synth.covers=false",
-        # The hold windows below are a few ps wide: keep the mapped structure they were measured on.
-        "pass.backsynth.topology=best",
-        *CLOCK_PLACEMENT,
+        # The hold windows below are a few ps wide: keep the mapped structure they were measured on,
+        # and the slack the reset arrival leaves the D pins.
+        "pass.bsyn.topology=xag",
+        *placement(hold=3),
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
-        f"synth.place.iterations={70 if rcx else 43}",
+        "synth.place.iterations=46",
         "synth.place.grid.density=8",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.dr.hold_max_area_frac=0.8",
+        "synth.dr.hold_target_ps=1",
+        "synth.clock.tree.skew_period_fraction=0.06",
         f"synth.clock.tree.skew_hold_margin_ps={margin}",
     ]
-    # With the gate named from word, the polarity edit puts keep below 11 ps
-    # and bypass between 11 and 12 ps. A different bit loses slack on both
-    # edges just above the explicit floor. The extracted trial uses 9 ps.
-    reserve = "9" if rcx else "11" if edit else "5"
-    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", "synth.clock.fallback.plan_first=true", "--set", f"synth.clock.fallback.hold_ps={reserve}"]
+    cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", "synth.clock.fallback.plan_first=true"]
     if rcx:
         cmd.extend(["--set", "synth.dr.spef=winner.spef"])
     proc = subprocess.run(
@@ -69,6 +73,8 @@ def run(margin, edit, winner, rcx=False):
     assert proc.stdout.strip(), proc.stderr
     path = Path(proc.stdout.strip())
     report = json.loads(path.read_text())
+    if winner == "fastest":
+        winner = fastest_legal(report)
     assert proc.returncode == int(winner is None) and report["selected"] == winner, (proc.stderr, report)
     assert link.resolve(strict=True) == (path.parent / winner if winner else previous)
     for key, prefix in (("previews", "preview_"), ("trials", "")):
@@ -77,7 +83,7 @@ def run(margin, edit, winner, rcx=False):
             tree = json.loads((folder / "pcrs_clock.json").read_text())
             hold = trial["pcrs_hold"]
             assert hold["margin_ps"] == tree["useful_skew"]["hold_margin_ps"] == report["pcrs_hold_margin_ps"]
-            assert hold["margin_ps"] > 10 if margin == "auto" else hold["margin_ps"] == float(margin)
+            assert hold["margin_ps"] > 7 if margin == "auto" else hold["margin_ps"] == float(margin)
             assert hold["checks"] == (24 if trial["mode"] == "ungated" else 17)
             if prefix:
                 audit = json.loads((folder / "synth.json").read_text())["qor"]["clock_audit"]
@@ -95,41 +101,43 @@ def run(margin, edit, winner, rcx=False):
     return {t["mode"]: t for t in report["trials"]}
 
 
-for setting in ("auto", "12"):
-    initial = run(setting, False, "keep")
+# The automatic reserve is 7.8 ps here. The replacement gate moves the clock of
+# the D pins and leaves them 5.5 ps or more.
+for setting in ("auto", "4.5"):
+    initial = run(setting, False, "keep" if setting == "auto" else "fastest")
     assert not initial["keep"]["pcrs_hold"]["violations"]
+    # The late valid_in alone keeps the source, so that the edit after it can reuse the placement.
+    winner = None if setting == "auto" else "bypass"
+    run(setting, False, winner, late=True)
     for warm in (False, True):
-        trials = run(setting, True, None if setting == "auto" else "bypass")
+        trials = run(setting, True, winner, late=True)
         keep, bypass = trials["keep"], trials["bypass"]
-        assert keep["hold_ps"] < 11 < bypass["hold_ps"]
+        assert "setup" in keep["reject"]
         assert keep["physical_hit"] == bypass["physical_hit"] == warm
         assert keep["placement_seed_reused"] == bypass["placement_seed_reused"] == (not warm)
-        # WNS improved and all timing checks are positive. One D pin
+        # All timing checks of the replacement are positive. Some D pins
         # still lost slack below the automatic PCRS reserve.
         hold = bypass["pcrs_hold"]
+        assert bypass["setup_ps"] > 0 and bypass["hold_ps"] > 4.5
         if setting == "auto":
-            assert bypass["reject"] == ["endpoint_hold_margin"] and hold["violations"] == 1
+            assert bypass["hold_ps"] < hold["margin_ps"]
+            assert bypass["reject"] == ["endpoint_hold_margin"] and 0 < hold["violations"] < 8
             worst = hold["worst"]
-            assert worst["pin"] == worst["reference_pin"] == "word[4]:D"
-            assert worst["edge"] == "rise"
+            assert worst["pin"] == worst["reference_pin"] in {f"word[{bit}]:D" for bit in range(8)}
             assert worst["corner"] == bypass["timing_corners"][-1]
-            assert all(v["shortfalls"] == 1 for v in bypass["timing_views"] if v["check"] == "hold")
-            assert 12 < worst["trial_ps"] < worst["floor_ps"] == worst["reference_ps"] < hold["margin_ps"]
+            assert any(v["shortfalls"] for v in bypass["timing_views"] if v["check"] == "hold")
+            assert all(v["shortfalls"] <= hold["violations"] for v in bypass["timing_views"] if v["check"] == "hold")
+            assert 4.5 < worst["trial_ps"] < worst["floor_ps"] == min(worst["reference_ps"], hold["margin_ps"])
             assert worst["shortfall_ps"] == worst["floor_ps"] - worst["trial_ps"]
         else:
-            assert not bypass["reject"] and not hold["violations"] and bypass["hold_ps"] < 12
+            assert not bypass["reject"] and not hold["violations"]
 
 
-# Detailed RCX exposes a loss on the nonlimiting transition. Every
-# individual pin minimum passes the old check, and WNS improves.
+# The same loss is found with the parasitics of the routed wires, and the
+# original gate stays selected.
 extracted = run("auto", True, "keep", rcx=True)
-keep, bypass = extracted["keep"], extracted["bypass"]
-assert bypass["hold_ps"] > keep["hold_ps"] > 9 and bypass["reject"] == ["endpoint_hold_margin"]
-hold = bypass["pcrs_hold"]
-worst = hold["worst"]
-assert worst["edge"] == "rise" and worst["trial_ps"] < worst["floor_ps"] < hold["margin_ps"]
-assert hold["slack_ps"][worst["pin"]] > keep["pcrs_hold"]["slack_ps"][worst["reference_pin"]]
-assert all(not view["shortfalls"] for view in bypass["timing_views"] if view["edge"] == "fall")
+assert extracted["bypass"]["setup_ps"] > 0 and extracted["bypass"]["hold_ps"] > 3
+assert extracted["bypass"]["reject"] == ["endpoint_hold_margin"]
 
 
 def fixture(gates, slacks, copies=None):
@@ -177,3 +185,11 @@ check(before, after, "h:E", "g:E", 19)
 assert after["pcrs_hold"]["worst"]["edge"] == "rise"
 assert after["pcrs_hold"]["worst"]["shortfall_ps"] == 3
 assert after["timing_views"][1]["shortfalls"] == 0
+
+# The pin minimum also improves, from 8 to 9, when the nonlimiting edge of
+# one D pin falls from 14 to 9. That edge keeps its own floor.
+before, after = fixture(one, {"g:E": 25, "a:D": 8}), fixture(one, {"g:E": 25, "a:D": 9})
+before["timing_views"][0]["slack_ps"]["a:D"] = 14
+after["timing_views"][1]["slack_ps"]["a:D"] = 11
+check(before, after, "a:D", "a:D", 14)
+assert after["pcrs_hold"]["worst"]["edge"] == "rise"

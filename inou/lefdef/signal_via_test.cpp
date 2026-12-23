@@ -74,6 +74,16 @@ TEST(SignalVia, MinimumCutRejectsASingleCutOnAWideLanding) {
   f.tech.layers.at("M3").rules.minimum_cut.front().connection = "FROMABOVE";
   EXPECT_TRUE(f.intrinsic().check.legal) << f.intrinsic().check.reason;
 }
+TEST(SignalVia, Lef58MinimumCutUsesTheActualCutClass) {
+  Fixture f;
+  auto& metal = f.tech.layers.at("M3").rules;
+  ASSERT_TRUE(compile_lef58_metal_property(metal, "LEF58_MINIMUMCUT", "MINIMUMCUT CUTCLASS dot 1 CUTCLASS bar 3 WIDTH .017 FROMBELOW ;"));
+  f.tech.cut_layers["V2"].properties["LEF58_CUTCLASS"] = {"CUTCLASS dot WIDTH .018 ; CUTCLASS bar WIDTH .018 LENGTH .024 ;"};
+  EXPECT_TRUE(f.check().legal) << f.check().reason;
+  std::swap(f.landings[0], f.landings[1]);
+  metal.minimum_cut.front().cuts = 2;
+  EXPECT_EQ(f.intrinsic().check.reason, "MINIMUMCUT needs a multi-cut via");
+}
 TEST(SignalVia, RequiresLegalCompleteLandings) {
   Fixture f;
   ASSERT_TRUE(f.check().legal) << f.check().reason;

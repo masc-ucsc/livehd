@@ -34,7 +34,6 @@
 #include "macro_dead_space.hpp"
 #include "macro_state.hpp"
 #include "multirow.hpp"
-#include "multirow_eco.hpp"
 #include "pass/place/gui/gui_policy.hpp"
 #include "pass/place/pcrs/pcrs.hpp"
 #include "placement_session.hpp"
@@ -417,22 +416,16 @@ struct Options {
   // What-if handle of the timer behind fp_evaluate/evaluate (required by engine=new).
   livehd::timing::Whatif* whatif = nullptr;
   // The CLI resolves synth.fanout.reset_max (zero inherits the data cap)
-  // before placement. A zero here disables the tree for direct callers. `reset_pins`
-  // adds reset pins missing from Liberty by LEF macro, including domino storage RST.
+  // before placement. A zero here disables the tree for direct callers.
   unsigned reset_fanout = 0;
   // synth.place.pcrs: rebuild every reset distribution as a balanced pipelined tree (pass.pcrs) with
   // `reset_fanout` loads per driver, and treat the reset as data. Off: the pre-pcrs buffer tree and the
-  // reset exclusion. The domino storage resets (`reset_pins`) always use the legacy tree.
+  // reset exclusion.
   bool pcrs = true;
   // The flop levels of every reset domain, shared by all placement calls of one flow: a timing round that
   // finds a reset path on the worst path deepens its domain here, and the next build keeps the decision.
   // Null: each call keeps the depth already in the graph and starts new domains by the default.
   std::shared_ptr<pcrs::Depth_state> pcrs_depth;
-  std::map<std::string, std::vector<std::string>> reset_pins;
-  // synth.place.domino_rail_fanout: the same pre-placement fanout tree for nets
-  // on domino data rails, which the per-region mapping never buffers (0: off).
-  unsigned domino_rail_fanout = 0;
-  std::map<std::string, std::vector<std::string>> domino_rail_pins;
   std::string control_ports;  // override optional roots; recognized resets stay excluded
   // Synthesis buffer cleanup keeps a buffer tree whole when its root net reaches more final loads than this (0: no cap).
   unsigned buffer_cleanup_max_fanout = 256;
@@ -632,22 +625,12 @@ struct Options {
     unsigned iterations = 200;  // local global-placement iterations
   };
   std::optional<Edit_window> edit_window;
-  // Two-row CORE cells (pass/domplace provisional domino masters) are anchored
+  // Multi-row CORE cells are anchored
   // before terminal legalization (multirow.hpp). With a convention, a master
   // with a template starts only where each local row lands on a row of its
   // access class; without one, only LEF SYMMETRY filters starts.
   std::optional<physical::Row_access_convention> row_access;
   std::map<std::string, Multirow_template> multirow_templates;  // by LEF macro
-  // Internal, no lhd option: with a previous frame and legalize_cells, edited
-  // two-row cells take the two-row ECO (multirow_eco.hpp) within these bounds
-  // instead of the refusal; nearest-whitespace legalization then re-places the
-  // single-row cells they displaced, and any failure throws Multirow_failure.
-  std::optional<Multirow_eco_bounds> multirow_eco;
-  // Internal: set by the kernel for a netlist with two-row (domino) cells. The
-  // optimization trials (resize, buffer repair, cone resynthesis) copy it into
-  // `multirow_eco`, so their edited-cell re-placement takes the two-row ECO
-  // around the unedited two-row cells instead of refusing them.
-  std::optional<Multirow_eco_bounds> optimization_multirow_eco;
   // Internal: this call is the dedicated region-refinement step (refine_regions). While optimization is
   // pending only this call runs bus ordering / boundary pins / pin alignment, so they run once, on the
   // timing-driven result, instead of in every first-placement, timing-round and resize-trial call.
@@ -655,9 +638,6 @@ struct Options {
   // Internal: this call is the dedicated SAT-legalization step (sat_align_placed), run after resize/repair and
   // immediately before final legalization. While optimization is pending only this call runs the SAT pass.
   bool region_sat = false;
-  // Internal: same-interface variants of custom sequential macros (the domino
-  // masters) that domino sizing may swap; part of the environment key.
-  std::shared_ptr<const Custom_catalog> custom_cells;
   // Opt-in incident-net wirelength cost during nearest-whitespace ECO legalization (0..100).
   double eco_connectivity_weight = 0;
   // Diagnostic only: exact edited-cell names whose successful ECO seeds/sites are recorded in qor.eco.trace.
@@ -883,8 +863,8 @@ struct Options {
   // constants stay physically unconnected (floating) in the DEF/routed result.
   bool ignore_tie = false;
 };
-// pass.pcrs is in effect: on, with a reset fanout cap, and no domino storage resets (those keep the legacy tree).
-inline bool pcrs_active(const Options& o) { return o.pcrs && o.reset_fanout >= 2 && o.reset_pins.empty(); }
+// pass.pcrs is in effect: on, with a reset fanout cap.
+inline bool pcrs_active(const Options& o) { return o.pcrs && o.reset_fanout >= 2; }
 DreamPlace::native::RoutePolicy resolve_route_policy(const Options&, const Stage_route&);
 void initialize_route_tables();
 struct Macro_gp_timing {

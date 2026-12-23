@@ -18,10 +18,6 @@ All three are `compile.*` kernel gates: `lhd compile`, `lhd synth` and `lhd lec`
 accept them as `--set compile.flatten=true`. They are part of the compile-cache
 key (the whole `--set` list is) and of `//lhd:compile_salt`.
 
-Pair them with `pass.abc.ware_zero_bits=true` (an extracted ware shifter sees the
-operand bits its parent drives with a provable 0) when the flattened design is
-mapped; both are described in `pass/abc/README.md`.
-
 ## State sweep (`state.cpp`)
 
 `sweep_state(graph)` works on one graph (use it on the flat top) and removes two
@@ -83,12 +79,13 @@ the source.
 ## Measured
 
 `floonoc_mesh_top` (HighTide asap7, 4x4 FlooNoC mesh with black-box cluster stubs
-whose outputs are undriven), `lhd synth` without placement:
+whose outputs are undriven), `lhd synth` without placement, measured with constant
+shifter operand bits also cleared at the ware boundary (an option since removed):
 
 | options | flops | logic cells |
 |---|---:|---:|
 | default | 352,780 | 2,629,820 |
-| `compile.flatten` + `compile.unknown_zero` + `compile.sweep` + `pass.abc.ware_zero_bits` + `pass.abc.memory_prune_reads` | 6,188 | 81,682 |
+| `compile.flatten` + `compile.unknown_zero` + `compile.sweep` | 6,188 | 81,682 |
 
 The default flow does not finish placement in 64 GiB / 7200 s; with the options
 the whole harness flow runs in 5271 s (peak 5.9 GiB) and places 87,872 cells

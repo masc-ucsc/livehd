@@ -685,6 +685,45 @@ END LIBRARY
   plain.layers.at("M3").rules.minimum_cut.clear();
   EXPECT_EQ(minimum_cuts(plain, "M2", "M3", 2.2, 2.2), 1);  // FROMBELOW does not count a via from above
 }
+TEST(Physical, Lef58MinimumCutCombinesWithClassicRulesAndRejectsPartialProperties) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "minimum_cut_58.lef";
+  std::ofstream(path) << R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+  LAYER LEF58_MINIMUMCUT STRING ;
+END PROPERTYDEFINITIONS
+LAYER M1 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.1 ; WIDTH 0.02 ; SPACING 0.02 ; END M1
+LAYER M2 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.1 ; WIDTH 0.02 ; SPACING 0.02 ;
+  MINIMUMCUT 2 WIDTH 0.03 FROMBELOW ;
+END M2
+LAYER M2 PROPERTY LEF58_MINIMUMCUT "MINIMUMCUT CUTCLASS dot 4 CUTCLASS bar 2 WIDTH .04 WITHIN .06 FROMBELOW EXCEPTOTHERWIDTH .08 ;
+  MINIMUMCUT 3 WIDTH .05 FROMABOVE ;" ; END M2
+LAYER M3 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.1 ; WIDTH 0.02 ; SPACING 0.02 ;
+  PROPERTY LEF58_MINIMUMCUT "MINIMUMCUT 5 WIDTH .01 ; MINIMUMCUT 2 WIDTH .04 UNKNOWN ;" ;
+END M3
+END LIBRARY
+)";
+  const auto tech = read_lef({path.string()});
+  const auto& rules = tech.layers.at("M2").rules;
+  EXPECT_TRUE(rules.unsupported.empty());
+  EXPECT_EQ(rules.modeled_properties.at("LEF58_MINIMUMCUT").size(), 1u);
+  ASSERT_EQ(rules.minimum_cut.size(), 4u);
+  EXPECT_EQ(rules.minimum_cut[2].within, .06);
+  EXPECT_EQ(minimum_cuts(tech, "M1", "M2", .02, .04, "dot"), 2);
+  EXPECT_EQ(minimum_cuts(tech, "M1", "M2", .02, .06, "dot"), 4);
+  EXPECT_EQ(minimum_cuts(tech, "M1", "M2", .02, .06, "bar"), 2);
+  EXPECT_EQ(minimum_cuts(tech, "M1", "M2", .08, .06, "dot"), 2);
+  EXPECT_EQ(minimum_cuts(tech, "M2", "M3", .06, .02, "dot"), 3);
+  const auto& bad = tech.layers.at("M3").rules;
+  EXPECT_TRUE(bad.unsupported.contains("PROPERTY LEF58_MINIMUMCUT"));
+  EXPECT_TRUE(bad.minimum_cut.empty());
+  EXPECT_FALSE(Signal_metal_rules(tech, Floorplan{}).clearance("M3"));
+  for (const auto* text : {"MINIMUMCUT 0 WIDTH .01 ;", "MINIMUMCUT 1.5 WIDTH .01 ;", "MINIMUMCUT 2147483648 WIDTH .01 ;", "MINIMUMCUT 2 WIDTH -1 ;",
+                           "MINIMUMCUT 2 WIDTH .01", "MINIMUMCUT 2 WIDTH .01 LENGTH .05 WITHIN .02 ;"}) {
+    Metal_rules rejected;
+    EXPECT_FALSE(compile_lef58_metal_property(rejected, "LEF58_MINIMUMCUT", text)) << text;
+    EXPECT_TRUE(rejected.minimum_cut.empty());
+  }
+}
 TEST(Physical, PolygonExtensionsOutsideCellRemainBlocked) {
   const auto path = routing_lef();
   std::ifstream input(path);

@@ -13,8 +13,7 @@
 #   MAPPER=abc: for adder in rca, cska, cla (+ a non-default block_size):
 #       pass abc --set synth.adder=<a> [--set synth.block_size=<n>] -> lg:net
 #       lhd lec --impl lg:net --ref lg:re --lib lg:models   (per region)
-#   MAPPER=usyn: pass usyn (default; residual=false) -> lg:net, lec --lib
-#       as above; pass usyn --set pass.usyn.tmap=none -> lec without --lib
+#   MAPPER=bsyn: the same with its own adder set (rca, prefix, cska)
 #
 # lec flattens the netlist's blackbox standard-cell `Sub` instances inline by
 # resolving them against the `--lib` cell-model library (their name-hash gids
@@ -28,19 +27,14 @@
 set -u
 
 # One script, both technology mappers: MAPPER=abc (default) runs `lhd pass abc`
-# and MAPPER=usyn runs `lhd pass usyn`; lhd/tests/BUILD generates the `_usyn`
+# and MAPPER=bsyn runs `lhd pass bsyn`; lhd/tests/BUILD generates the `_bsyn`
 # twin from this same file. The equivalence claims (every mapped region, the
-# no---lib control, the constant-operand multiply) hold for both. Adder
-# USYN rebuilds arithmetic as its own XAG; its adder/adder_block options select
-# native lowering. The USYN leg proves ripple and prefix arithmetic equivalent
-# under its native optimizer settings (default, residual round off) and its logical tmap=none output,
-# checks that a bare `--set` abbreviation resolves to pass.usyn, and that the
-# the ABC-only block_size spelling is refused as a usage error.
+# no---lib control, the constant-operand multiply) hold for both.
 MAPPER="${MAPPER:-abc}"
 case "$MAPPER" in
-  abc | usyn) ;;
+  abc | bsyn) ;;
   *)
-    echo "FAIL: bad MAPPER=$MAPPER (expected abc|usyn)" >&2
+    echo "FAIL: bad MAPPER=$MAPPER (expected abc|bsyn)" >&2
     exit 1
     ;;
 esac
@@ -91,15 +85,8 @@ map_and_lec() {
   if [ "$MAPPER" = abc ]; then
     echo "LEC PASS (lhd lec): adder=$adder block_size=$bstag"
   else
-    echo "LEC PASS (lhd lec): usyn $bstag"
+    echo "LEC PASS (lhd lec): bsyn $bstag"
   fi
-}
-
-# usyn_report_field <workdir> <python-expr over d> : print one field of the
-# schema-5 native decision report (`<qor>.usyn.json`, written for any tmap).
-usyn_report_field() {
-  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' \
-    "$1/qor.json.usyn.json" "$2" || fail "unreadable USYN report $1/qor.json.usyn.json"
 }
 
 if [ "$MAPPER" = abc ]; then
@@ -116,51 +103,20 @@ if [ "$MAPPER" = abc ]; then
   map_and_lec brent fixed --set synth.adder=brent --set synth.multiplier=array --set synth.barrel=log
   NET_CTRL="$W/net_rca_default"
 else
-  # The native default maps the selected logical network to CMOS cells.
-  map_and_lec usyn default
-  [ "$(usyn_report_field "$W/wa_usyn_default" 'd["schema_version"],d["kind"],d["tmap"],d["output"]')" \
-    = "(5, 'usyn', 'native', 'mapped-cmos')" ] \
-    || fail "usyn default: report is not a schema-5 mapped-cmos decision report: $(head -c 400 "$W/wa_usyn_default/qor.json.usyn.json")"
-  # Residual round off: the unoptimized native XAG expansion of the adders and
-  # comparators is itself equivalent, and the option is honored (no residual
-  # rewrite/resubstitution win, cost unchanged by the round). Also exercise the
-  # --set path abbreviation: bare `--set stack=3` after `pass usyn` resolves to
-  # pass.usyn.stack and reaches the reported gate constraints.
-  map_and_lec usyn nores --set pass.usyn.residual=false --set stack=3
-  [ "$(usyn_report_field "$W/wa_usyn_nores" 'd["constraints"]["stack"]')" = 3 ] \
-    || fail "usyn: bare --set stack=3 did not resolve to pass.usyn.stack"
-  [ "$(usyn_report_field "$W/wa_usyn_nores" '[(r["residual"]["rewrite_wins"]+r["residual"]["resub_wins"],r["before"]["total"]-r["after_residual"]["total"]) for r in d["regions"]]' \
-    | tr -d ' ' | sed 's/(0,0),\{0,1\}//g')" = "[]" ] \
-    || fail "usyn: pass.usyn.residual=false still ran the residual round"
-  # Logical CMOS output (tmap=none): no Liberty and no mapped cells, so the
-  # native output proves equivalent WITHOUT --lib.
-  rm -rf "$W/net_usyn_none"
-  run pass usyn --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_usyn_none" --set pass.usyn.tmap=none --workdir "$W/wa_usyn_none"
-  [ "$(usyn_report_field "$W/wa_usyn_none" 'd["tmap"],d["output"]')" = "('none', 'logical-cmos')" ] \
-    || fail "usyn tmap=none: report is not logical-cmos"
-  for r in $REGIONS; do
-    run lec --set formal.effort=proof --impl lg:"$W/net_usyn_none" --ref lg:"$W/re" --top "$r" --workdir "$W/wlec_usyn_none"
-  done
-  echo "LEC PASS (lhd lec): usyn tmap=none logical output, no --lib"
-  map_and_lec usyn rca --set synth.adder=rca
-  map_and_lec usyn prefix --set adder=prefix
-  # block_size is the shared registry spelling of adder_block: accepted, with an
-  # explicit carry-skip width mapped and proven equivalent.
-  map_and_lec usyn cska4 --set synth.adder=cska --set block_size=4
-  # A flag pass.usyn does not register stays a usage error (exit 2) naming the
-  # flag, with no netlist emitted.
-  for opt in not_a_usyn_flag=4; do
-    rm -rf "$W/net_usyn_removed"
-    rc=0
-    "$LHD" pass usyn --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_usyn_removed" --set synth.liberty="$LIB" \
-      --set "$opt" --workdir "$W/wa_usyn_removed" -q --result-json "$W/rr.json" 2>/dev/null || rc=$?
-    [ "$rc" = 2 ] || fail "usyn: removed option --set $opt exited $rc (expected usage error 2)"
-    flag="${opt%%=*}"
-    grep -q "unknown flag '${flag#pass.usyn.}'" "$W/rr.json" \
-      || fail "usyn: removed option --set $opt: no unknown-flag diagnostic: $(cat "$W/rr.json")"
-    [ ! -e "$W/net_usyn_removed" ] || fail "usyn: removed option --set $opt still emitted a netlist"
-  done
-  NET_CTRL="$W/net_usyn_default"
+  map_and_lec bsyn default
+  map_and_lec bsyn rca --set synth.adder=rca
+  # The --set path abbreviation resolves to synth.adder.
+  map_and_lec bsyn prefix --set adder=prefix
+  map_and_lec bsyn cska4 --set synth.adder=cska --set block_size=4
+  # An unregistered flag is a usage error (exit 2) naming the flag, with no netlist emitted.
+  rm -rf "$W/net_bad"
+  rc=0
+  "$LHD" pass bsyn --top "$TOP" lg:"$W/lg" --emit-dir lg:"$W/net_bad" --set synth.liberty="$LIB" \
+    --set not_a_flag=4 --workdir "$W/wa_bad" -q --result-json "$W/rr.json" 2>/dev/null || rc=$?
+  [ "$rc" = 2 ] || fail "bsyn: unknown option exited $rc (expected usage error 2)"
+  grep -q "unknown flag 'not_a_flag'" "$W/rr.json" || fail "bsyn: no unknown-flag diagnostic: $(cat "$W/rr.json")"
+  [ ! -e "$W/net_bad" ] || fail "bsyn: an unknown option still emitted a netlist"
+  NET_CTRL="$W/net_bsyn_default"
 fi
 
 # Control: the PROVEN results are load-bearing on the cell models. Without
@@ -178,7 +134,7 @@ fi
 if [ "$MAPPER" = abc ]; then
   echo "PASS: pass.abc adders (rca/cska/cla) all lhd-lec-equivalent to original arithmetic"
 else
-  echo "PASS: pass.usyn arithmetic (mapped, residual off, tmap=none) all lhd-lec-equivalent to original arithmetic"
+  echo "PASS: pass.bsyn adders (default/rca/prefix/cska) all lhd-lec-equivalent to original arithmetic"
 fi
 
 # ---------------------------------------------------------------------------

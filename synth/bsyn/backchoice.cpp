@@ -9,8 +9,8 @@
 namespace livehd::bsyn {
 
 namespace {
-using Kind = usyn::Xag::Kind;
-using Signal = usyn::Xsignal;
+using Kind = xag::Xag::Kind;
+using Signal = xag::Xsignal;
 
 constexpr unsigned kLeaves = 8;           // of the cut two nodes are compared on
 constexpr unsigned kCone = 64;            // nodes one side of a comparison may visit
@@ -85,7 +85,7 @@ struct Classes {
   }
 };
 
-std::vector<Signal> append_cones(usyn::Xag& dst, const usyn::Xag& src, std::span<const Signal> roots) {
+std::vector<Signal> append_cones(xag::Xag& dst, const xag::Xag& src, std::span<const Signal> roots) {
   std::vector<uint8_t> live(src.size());
   for (const auto x : roots) {
     live[x.id] = 1;
@@ -115,7 +115,7 @@ std::vector<Signal> append_cones(usyn::Xag& dst, const usyn::Xag& src, std::span
   return result;
 }
 
-void add_sources(usyn::Xag& dst, const usyn::Xag& src) {
+void add_sources(xag::Xag& dst, const xag::Xag& src) {
   std::vector<uint32_t> levels(src.input_names().size());
   for (uint32_t id = 1; id < src.size(); ++id) {
     if (const auto& n = src.node(id); n.kind == Kind::source) {
@@ -128,14 +128,14 @@ void add_sources(usyn::Xag& dst, const usyn::Xag& src) {
 }
 }  // namespace
 
-std::optional<Choice_graph> choice_graph(const usyn::Xag& base, std::span<const Signal> base_roots, const usyn::Xag& other, std::span<const Signal> other_roots,
-                                         usyn::Budget& work) {
+std::optional<Choice_graph> choice_graph(const xag::Xag& base, std::span<const Signal> base_roots, const xag::Xag& other, std::span<const Signal> other_roots,
+                                         xag::Budget& work) {
   if (base_roots.size() != other_roots.size() || base.input_names().size() != other.input_names().size()) {
     return {};
   }
   // The base first: a class is named by its base node, and `other` is rebuilt on the base nodes it is found equal to,
   // so the structural hash shares all that is the same above an equal function.
-  usyn::Xag all;
+  xag::Xag all;
   add_sources(all, base);
   const auto first = append_cones(all, base, base_roots);
   const auto split = static_cast<uint32_t>(all.size());

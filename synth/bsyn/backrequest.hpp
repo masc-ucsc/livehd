@@ -7,7 +7,8 @@
 #include "backwire.hpp"
 #include "match_library.hpp"
 #include "paired_cells.hpp"
-#include "unate.hpp"
+#include "synth/xag/budget.hpp"
+#include "synth/xag/truth_table.hpp"
 
 namespace livehd::bsyn {
 
@@ -43,7 +44,7 @@ struct Plan {
   std::vector<float> deadlines;
   bool operator==(const Plan&) const = default;
 };
-std::vector<Plan> solve(const Request& request, const tmap::Match_library& cells, usyn::Budget& work, size_t limit);
+std::vector<Plan> solve(const Request& request, const tmap::Match_library& cells, xag::Budget& work, size_t limit);
 bool verify(const Request& request, const tmap::Match_library& cells, const Plan& plan);
 // The pins of a cell that its function cannot tell apart: the signals on the pins of one group can trade places.
 // Per pin, the lowest pin of its group.
@@ -96,5 +97,5 @@ struct Pair_binding {
   unsigned first;
   unsigned flipped = 0;  // per lane, a bit: the function is the complement of the lane, behind an inverter
 };
-std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, usyn::Budget& work);
+std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, xag::Budget& work);
 }  // namespace livehd::bsyn

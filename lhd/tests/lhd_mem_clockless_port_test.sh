@@ -11,7 +11,7 @@
 # first clock ANY port carries; a clockless port commits on it.
 #
 #   1. compile -> Verilog: the wrapper instance is clocked by clk;
-#   2. lhd synth (abc, the memory bit-blasted) and lhd synth (usyn) succeed;
+#   2. lhd synth (abc, the memory bit-blasted) and lhd synth (bsyn) succeed;
 #   3. the abc netlist is PROVEN against the compiled design through gensim models.
 set -u
 
@@ -46,13 +46,13 @@ synth() {  # synth <dir> [--set ...]
 }
 synth "$W/abc" --set synth.mapper=abc &
 abc_pid=$!
-synth "$W/usyn" --set synth.mapper=usyn &
-usyn_pid=$!
+synth "$W/bsyn" --set synth.mapper=bsyn &
+bsyn_pid=$!
 "$LHD" pass liberty gensim "$LIB" --emit-dir lg:"$W/models" --workdir "$W/wg" -q --result-json "$W/g.json" \
     || fail "gensim -> $(cat "$W/g.json" 2>/dev/null)"
 wait "$abc_pid" || exit 1
-wait "$usyn_pid" || exit 1
-echo "PASS: lhd synth (abc and usyn) maps the memory"
+wait "$bsyn_pid" || exit 1
+echo "PASS: lhd synth (abc and bsyn) maps the memory"
 
 # 3. LEC: mapped netlist vs the compiled reference graph
 "$LHD" lec --set formal.effort=proof --impl lg:"$W/abc/net" --ref lg:"$W/abc/w/synth/lg" --lib lg:"$W/models" --top "$TOP.$TOP" \

@@ -11,12 +11,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, "lhd/tests")
-from sky130_fixture import CLOCK_PLACEMENT, seq_library
+from clock_fixture import fastest_legal, library, placement
 
 root = Path(os.environ["TEST_TMPDIR"]).resolve()
 compiler = Path("lhd/lhd").resolve()
-lib, lef = seq_library(root)
-tech = Path("inou/lefdef/tests/data/sky130hd.tlef").resolve()
+lib, tech, lef = library(root, gate="CG_X4")
 source = root / "banks.prp"
 # Keep the two source words in one synthesis group even after their data diverges.
 source.write_text("""pub mod top::[synth.color="bank"](advance:Bool, clk:Clock, d:U16, rst:Reset, valid_in:Bool) -> (q0:U16@[], q1:U16@[]) {
@@ -33,16 +32,16 @@ source.write_text("""pub mod top::[synth.color="bank"](advance:Bool, clk:Clock, 
 sdc = root / "signals.sdc"
 late_reset = "--late-reset" in sys.argv
 reset_delay = (
-    "set_input_delay -clock clk 0.55 [get_ports {advance d}]\n"
-    "set_input_delay -clock clk 0.75 [get_ports rst]\n"
+    "set_input_delay -clock clk 0.055 [get_ports {advance d}]\n"
+    "set_input_delay -clock clk 0.075 [get_ports rst]\n"
     if late_reset
-    else "set_input_delay -clock clk 0.55 [get_ports {advance d rst}]\n"
+    else "set_input_delay -clock clk 0.055 [get_ports {advance d rst}]\n"
 )
 sdc.write_text(
-    "create_clock -name clk -period 2.5 [get_ports clk]\n"
+    "create_clock -name clk -period 0.25 [get_ports clk]\n"
     f"{reset_delay}"
-    "set_input_delay -clock clk 2.405 [get_ports valid_in]\n"
-    "set_output_delay -clock clk 0.1 [all_outputs]\n"
+    "set_input_delay -clock clk 0.2355 [get_ports valid_in]\n"
+    "set_output_delay -clock clk 0.01 [all_outputs]\n"
 )
 early = "--early" in sys.argv
 settings = [
@@ -52,12 +51,14 @@ settings = [
     f"synth.sdc={sdc}",
     "synth.covers=false",
     # Keep the mapped bank fixed while testing physical branch restoration.
-    "pass.backsynth.topology=xag",
-    *CLOCK_PLACEMENT,
+    "pass.bsyn.topology=xag",
+    # The mixed leaf of the early tree keeps its setup but little hold
+    # slack. Ask for more than the router's hold repair leaves.
+    *placement(hold=15 if early else 1),
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",
-    "synth.place.iterations=100",
-    "synth.place.grid.density=8" if early or late_reset else "synth.place.grid.density=7",
+    "synth.place.iterations=110",
+    "synth.place.grid.density=8",
     "synth.place.pcrs.reset_pipeline=false",
     "synth.dr.hold_max_area_frac=0.80",
     "synth.clock.tree.after_gr=false" if early else "synth.clock.tree.after_gr=true",
@@ -83,13 +84,13 @@ def search():
     path = Path(proc.stdout.strip())
     report = json.loads(path.read_text())
     assert proc.returncode == (0 if report["selected"] else 1), proc.stderr
+    assert report["selected"] == fastest_legal(report), report
     trials = {t["mode"]: t for t in report["trials"]}
     return path, report, trials
 
 
 def run(warm):
     path, report, trials = search()
-    assert report["selected"] == "parent"
     parent = trials["parent"]
     assert parent["proof"] == "proven-full" and parent["physical_hit"] == warm
     assert not parent["reject"], parent["reject"]
@@ -108,13 +109,13 @@ def run(warm):
             assert r["definition"] == "banks.top" and not r["scope"]
             origins.add((r["node"], row["bit"]))
     assert len(origins) == 32
-    return parent, path.parent / "parent"
+    return parent, path.parent / "parent", path.parent / report["selected"]
 
 
-cold, _ = run(False)
-warm, folder = run(True)
+cold, *_ = run(False)
+warm, folder, chosen = run(True)
 published = root / "clock_fallback" / "selected"
-assert published.resolve(strict=True) == folder
+assert published.resolve(strict=True) == chosen
 assert cold["source_bits"] == warm["source_bits"]
 assert cold["sha256"]["route/routed.def"] == warm["sha256"]["route/routed.def"]
 qor = json.loads((folder / "synth.json").read_text())["qor"]
@@ -188,18 +189,20 @@ assert {(r["register"], r["bit"]) for r in rows if r["restored"]} == {
 original = source.read_text()
 source.write_text(original.replace("and valid_in", "and !valid_in"))
 # The inverted enable alone can still close timing. Move its arrival
-# 60 ps later to exercise rejection without replacing the published bank.
+# later to exercise rejection without replacing the published bank.
 original_sdc = sdc.read_text()
-sdc.write_text(original_sdc.replace("2.405", "2.465"))
+sdc.write_text(original_sdc.replace("0.2355", "0.255"))
 _, rejected, inverted = search()
 sdc.write_text(original_sdc)
 assert rejected["selected"] is None
-assert published.resolve(strict=True) == folder
+assert published.resolve(strict=True) == chosen
 assert "setup" in inverted["parent"]["reject"]
 assert all(
     t["proof"] == "proven-full" and not t["physical_hit"] for t in inverted.values()
 )
 source.write_text(original.replace("second = d", "second = d ^ 1"))
+# A little later, the gated bank alone cannot meet setup.
+sdc.write_text(original_sdc.replace("0.2355", "0.2465"))
 for warm_hit in (False, True):
     path, changed, trials = search()
     parent = trials["parent"]
@@ -207,21 +210,11 @@ for warm_hit in (False, True):
     if early:
         assert changed["selected"] is None and "hold" in parent["reject"]
         assert parent["hold_ps"] < changed["hold_ps"]
-    elif not late_reset and parent["hold_ps"] < changed["hold_ps"]:
-        # The shared reset repair can cost more setup than the router permits.
-        # Reject that layout and keep the last published result. The separate
-        # late-reset case must close both checks on the same mixed-word leaf.
-        assert parent["setup_ps"] > 0 and parent["reject"] == ["hold"], parent
-        assert (
-            trials["short"]["reject"] == ["hold"]
-            and "setup" in trials["ungated"]["reject"]
-        )
-        assert changed["selected"] is None
     else:
-        assert changed["selected"] == "parent" and not parent["reject"]
+        assert changed["selected"] and not parent["reject"]
         assert parent["setup_ps"] > 0 and parent["hold_ps"] >= changed["hold_ps"]
     assert published.resolve(strict=True) == (
-        path.parent / "parent" if changed["selected"] else folder
+        path.parent / changed["selected"] if changed["selected"] else chosen
     )
     if not warm_hit:
         cold_choice = (

@@ -221,7 +221,8 @@ check_driver() {
   grep -F "$2" "$W/log"
 }
 check_driver missing "payload[1].data' is never driven"
-sed -i '/  result =/i\  payload[0].data = 1' "$W/drivers.prp"
+awk '/^  result =/ { print "  payload[0].data = 1" } { print }' "$W/drivers.prp" > "$W/drivers.tmp"
+mv "$W/drivers.tmp" "$W/drivers.prp"
 check_driver duplicate 'overlapping drivers at payload[0].data'
 grep -F 'first driver' "$W/log"
 grep -F 'overlapping driver' "$W/log"
@@ -283,3 +284,45 @@ pub mod extent(clock:Clock, x:U8) -> (prev:U8@[]) {
 }
 PRP
 "$LHD" compile "$W/extent.prp" --workdir "$W/extent" --diag-fmt pretty
+
+# A mutable record array written through a run-time index, whole nested paths
+# included, must take effect in program order on exactly one row.
+cat > "$W/rows.prp" <<'PRP'
+type Slot = (data:U8, tag:(a:U3, b:U2))
+pub comb rows(a:U2, b:U2, en:Bool, d:U8, x:U8, r:U2) -> (y:U8, z:U3, w:U2) {
+  mut m:[4]Slot = nil
+  for i in 0..<4 {
+    m[i] = (data=x, tag=(a=1, b=2))
+  }
+  if en {
+    m[a].data = d
+    m[a].tag.a = 5
+  }
+  m[b].tag.b = 3
+  m[1].data = 7
+  m[b].data = m[a].data
+  y = m[r].data
+  z = m[r].tag.a
+  w = m[r].tag.b
+}
+PRP
+cat > "$W/rows_ref.v" <<'V'
+module rows(input [1:0] a, input [1:0] b, input en, input [7:0] d, input [7:0] x, input [1:0] r, output [7:0] y, output [2:0] z, output [1:0] w);
+ reg [7:0] dd[0:3]; reg [2:0] ta[0:3]; reg [1:0] tb[0:3]; integer i;
+ always @* begin
+  for (i=0;i<4;i=i+1) begin dd[i]=x; ta[i]=1; tb[i]=2; end
+  if (en) begin dd[a]=d; ta[a]=5; end
+  tb[b]=3; dd[1]=7; dd[b]=dd[a];
+ end
+ assign y=dd[r]; assign z=ta[r]; assign w=tb[r];
+endmodule
+V
+"$LHD" compile "$W/rows.prp" --top rows --workdir "$W/rows" --emit "verilog:$W/rows.v" -q > /dev/null
+"$LHD" formal lec --impl "verilog:$W/rows.v" --ref "verilog:$W/rows_ref.v" --top rows --workdir "$W/rows_lec" \
+  --set formal.effort=proof --diag-fmt pretty > "$W/log" 2>&1
+grep -F 'PROVEN-full' "$W/log"
+sed 's/m\[b\].data = m/m[b].size = m/' "$W/rows.prp" > "$W/rows_bad.prp"
+if "$LHD" compile "$W/rows_bad.prp" --top rows --workdir "$W/rows_bad" --diag-fmt pretty > "$W/log" 2>&1; then
+  echo "accepted a write to an unknown field of a run-time row"
+  exit 1
+fi

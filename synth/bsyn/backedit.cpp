@@ -374,7 +374,7 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     if (!moved.empty() || nodes.size() < 2 || cut->values[cut->values.size() - 2] != edit.companion) {
       return false;
     }
-    usyn::Budget check{100000};
+    xag::Budget check{100000};
     const auto legal = bind_pair(pair, {r.truth, edit.companion}, r.variables, check);
     if (!std::ranges::any_of(
             legal, [&](const auto& b) { return b.first == edit.binding.first && b.inputs == edit.binding.inputs && b.flipped == edit.binding.flipped; })

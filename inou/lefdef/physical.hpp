@@ -329,6 +329,8 @@ struct Minimum_cut {
   std::string                              connection{};
   std::optional<double>                    within{};
   std::optional<std::pair<double, double>> length_within{};
+  std::string                              cut_class{};
+  std::optional<double>                    except_other_width{};
 };
 struct Metal_rules {
   bool                                            loaded = false;  // false for synthetic layers without a technology rule model

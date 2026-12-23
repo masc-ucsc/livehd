@@ -22,7 +22,7 @@ Host_resources host_resources();
 uint64_t process_rss(pid_t pid);
 // Resident bytes of a local process and its descendants, shared pages counted per mapping.
 uint64_t process_tree_rss(pid_t root);
-enum class Job_class : unsigned { formal_arm, sim_compile, usyn_region, place_explore, count };
+enum class Job_class : unsigned { formal_arm, sim_compile, bsyn_region, place_explore, count };
 struct Job_stats {
   uint64_t admitted = 0, queued = 0, memory_waits = 0, cpu_waits = 0;
   unsigned active = 0, peak = 0;

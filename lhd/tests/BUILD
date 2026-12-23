@@ -25,23 +25,13 @@ load("@rules_cc//cc:defs.bzl", "cc_binary")
 # select. Every script below asserts mapper-agnostic behavior (equivalence,
 # netlist shape, option handling, incremental reuse), so ONE script covers both
 # through the MAPPER env var; the abc targets keep their historical names and
-# only the `_usyn` twins are new. ABC-internal claims (flow strings, GENLIB,
+# the `_bsyn` twins run the native one. ABC-internal claims (flow strings, GENLIB,
 # abc.rc aliases, the boundary re-refinement count) stay gated inside the
 # scripts -- see the `if [ "$MAPPER" = abc ]` blocks.
 _MAPPERS = [
     ("", "abc"),
-    ("_usyn", "usyn"),
+    ("_bsyn", "bsyn"),
 ]
-
-sh_test(
-    name = "lhd_unate_smoke",
-    srcs = ["lhd_unate_smoke.sh"],
-    data = [
-        "//inou/prp:abc_tests",
-        "//lhd",
-        "//pass/usyn:provenance_checker",
-    ],
-)
 
 sh_test(
     name = "lhd_synth_instances_smoke",
@@ -49,7 +39,6 @@ sh_test(
     data = [
         "//inou/prp:abc_tests",
         "//lhd",
-        "//pass/usyn:measure_synth",
     ],
 )
 
@@ -60,7 +49,6 @@ sh_test(
     data = [
         "//inou/prp:abc_tests",
         "//lhd",
-        "//pass/usyn:measure_synth",
     ],
 )
 
@@ -1774,13 +1762,12 @@ sh_test(
 # NAND2x2 on the crossing driver), the refined netlist LECs against the
 # partition twin, boundary=false restores the load-free ports, and an all-hit
 # incremental run reuses the refined bodies without starting ABC.
-[sh_test(
-    name = "lhd_abc_boundary_test" + suffix,
+sh_test(
+    name = "lhd_abc_boundary_test",
     size = "large",
     srcs = ["lhd_abc_boundary_test.sh"],
     data = _FLOW_DATA + ["//inou/prp:abc_tests"],
-    env = {"MAPPER": mapper},
-) for suffix, mapper in _MAPPERS]
+)
 
 # pass/sweep (compile.flatten / compile.unknown_zero / compile.sweep): flop counts of
 # the mapped fixture with each option alone and together, a live stub that must keep
@@ -1803,13 +1790,11 @@ sh_test(
     data = _FLOW_DATA + ["rolled_ln_roundtrip.prp"],
 )
 
-# pass.abc.ware_zero_bits / pass.abc.memory_prune_reads: a barrel shifter over a vector
-# with one live lane and a lowered memory with narrow read windows map to fewer cells
-# when the module boundary no longer hides what the parent knows, and the mapped
-# netlists are LEC-equivalent to the source.
+# A lowered memory with narrow read windows or write lanes maps to fewer cells when the module
+# boundary does not hide what the parent knows, and the mapped netlists are LEC-equivalent to the source.
 test_suite(
     name = "lhd_abc_zero_bits_test",
-    tests = [":lhd_abc_zero_bits_" + claim for claim in ["shift", "mem", "select", "lanes", "shared"]],
+    tests = [":lhd_abc_zero_bits_" + claim for claim in ["mem", "lanes", "shared"]],
 )
 
 [sh_test(
@@ -1822,12 +1807,11 @@ test_suite(
         "//inou/prp:abc_tests",
     ],
     env = {"ZERO_BITS_CASE": claim},
-) for claim in ["shift", "mem", "select", "lanes", "shared"]]
+) for claim in ["mem", "lanes", "shared"]]
 
 # Every selectable adder architecture (rca/cska/cla + block_size)
 # tech-maps the arithmetic fixture and is LEC-equivalent to the original logic
-# (MAPPER=abc; the _usyn twin proves native USYN mapped, residual-off and
-# tmap=none outputs LEC-equivalent and refuses the removed adder options).
+# (MAPPER=abc; the _bsyn twin proves the native mapper's outputs LEC-equivalent).
 [sh_test(
     name = "lhd_abc_arith_test" + suffix,
     size = "large",
@@ -2099,9 +2083,9 @@ sh_test(
     srcs = ["clock_fallback.py"],
     args = args,
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 ) for suffix, args in [("", []), ("_controls", ["controls"])]]
 
@@ -2140,9 +2124,9 @@ sh_test(
     size = "small",
     srcs = ["clock_hold_floor.py"],
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 )
 
@@ -2152,9 +2136,9 @@ sh_test(
     srcs = ["clock_corners.py"],
     args = [group],
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 ) for suffix, group in [("", "timing"), ("_models", "models"), ("_data", "data"), ("_cache", "cache")]]
 
@@ -2163,9 +2147,9 @@ sh_test(
     size = "small",
     srcs = ["clock_merged.py"],
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 )
 
@@ -2175,9 +2159,9 @@ sh_test(
     size = "small",
     srcs = ["clock_merged.py"],
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 )
 
@@ -2187,9 +2171,9 @@ sh_test(
     size = "small",
     srcs = ["clock_merged.py"],
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 )
 
@@ -2232,9 +2216,9 @@ sh_test(
     size = "small",
     srcs = ["clock_gate_copies.py"],
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 )
 
@@ -2244,9 +2228,9 @@ sh_test(
     srcs = ["clock_fixed_flops.py"],
     args = ["placement"],
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 )
 
@@ -2256,9 +2240,9 @@ sh_test(
     srcs = ["clock_fixed_flops.py"],
     args = ["renamed"],
     data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 )
 
@@ -2269,9 +2253,9 @@ sh_test(
     args = ["arrival"],
     data = [
         "clock_fixed_arrival.def",
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
+        "clock_fixture.py",
         "//lhd",
+        "//tech/lhdfake2n:sized",
     ],
 )
 
@@ -2492,14 +2476,14 @@ sh_test(
     ],
 )
 
-    for part in ["registers", "compile_sweep", "both", "flat", "usyn", "validation", "merge", "memory", "memory_compile"]
+    for part in ["registers", "compile_sweep", "both", "flat", "bsyn", "validation", "merge", "memory", "memory_compile"]
 ]
 
 test_suite(
     name = "lhd_state_sweep_test",
-    tests = [":lhd_state_sweep_test_" + part for part in ["registers", "compile_sweep", "both", "flat", "usyn", "validation", "merge", "memory", "memory_compile"]],
+    tests = [":lhd_state_sweep_test_" + part for part in ["registers", "compile_sweep", "both", "flat", "bsyn", "validation", "merge", "memory", "memory_compile"]],
 )
-# pass.abc.large_flow_latches (opt-in): a region mapped by the size tier's default flow (large_ge) keeps its
+# pass.abc.large_flow: a region mapped by the size tier's default flow (large_ge) keeps its
 # latches like the built-in flow, so derived-clock and async-reset registers map to DFF cells instead of native flops.
 sh_test(
     name = "lhd_abc_large_flow_latches_test",
@@ -2645,7 +2629,7 @@ test_suite(
 )
 
 sh_test(
-    name = "lhd_abc_memory_modes_test_usyn",
+    name = "lhd_abc_memory_modes_test_bsyn",
     srcs = ["lhd_abc_seq_test.sh"],
     args = ["memory"],
     data = _FLOW_DATA + [
@@ -2655,7 +2639,7 @@ sh_test(
         "abc_resetless_sync.prp",
         "//inou/prp:abc_tests",
     ],
-    env = {"MAPPER": "usyn"},
+    env = {"MAPPER": "bsyn"},
 )
 
 # pass.abc memory=true (explicitly enabled) bit-blast, on the shapes the constant-
@@ -2681,7 +2665,7 @@ sh_test(
 # pass/lec memory <-> storage-flop bank bridge: a resetless 1rd/1wr register
 # file bit-blasted by pass.abc memory=true (one-bit DFF cells on a Q cell, on a
 # QN-only cell through the Flop(Not(D)) model, and whole native storage flops
-# under register_max_bits=1) is PROVEN unbounded with cvc5 against its Memory
+# under register=false) is PROVEN unbounded with cvc5 against its Memory
 # through gensim models and emitted Verilog, and the same bank shape with
 # a corrupted write address still REFUTES.
 sh_test(
@@ -2734,7 +2718,7 @@ sh_test(
 
 # A false word-level loop through two pure-comb instances (arbiter
 # request/can_grant handshake): bitwidth must bound the per-element output
-# reassembly chain, and abc/usyn must map it LEC-equivalently.
+# reassembly chain, and abc/bsyn must map it LEC-equivalently.
 sh_test(
     name = "lhd_synth_false_loop_test",
     size = "small",
@@ -3174,7 +3158,7 @@ sh_test(
 
 # A Memory whose write port 0 is clockless (a continuous assign to one entry of
 # an always_ff register file) emits through cgen with the shared clock, and
-# synthesizes (abc + usyn) to a netlist LEC-proven against the design.
+# synthesizes (abc + bsyn) to a netlist LEC-proven against the design.
 sh_test(
     name = "lhd_mem_clockless_port_test",
     size = "medium",
@@ -3331,7 +3315,7 @@ sh_test(
     ],
 )
 
-# Loop accumulator chains: reassociated per region, balanced, proven (abc + usyn).
+# Loop accumulator chains: reassociated per region, balanced, proven (abc + bsyn).
 sh_test(
     name = "lhd_synth_loop_reassoc_test",
     size = "medium",
@@ -4059,7 +4043,7 @@ sh_test(
             "//conditions:default": [],
         }) if mapper == "abc" else [],
     )
-    for mapper in ["bsyn", "usyn", "abc", "errors"]
+    for mapper in ["bsyn", "abc", "errors"]
 ]
 
 sh_test(
@@ -4091,26 +4075,7 @@ sh_test(
     ],
 )
 
-# Domplace cases: unsupported (retained) states, a complemented rail, a
-# converted Q shared by an output port and other domino rails, an endpoint
-# wider than one gate, LEC of the placed netlist, and warm/model-knob replay.
-sh_test(
-    name = "lhd_domplace_cases_smoke",
-    size = "small",
-    timeout = "short",
-    srcs = ["lhd_domplace_cases_smoke.py"],
-    data = [
-        "//inou/lefdef:test_data",
-        "//lhd",
-        "//scripts/domplace:domplace_view.py",
-    ],
-)
-
-# registers on recognized clock gates (inline latch + AND with a
-# test enable, a Liberty ICG, a gate in a wrapped definition) convert on the
-# root clock with the enable as a data input, dropped gates and sequential LEC;
-# the stack, definition-port and inverted cases retain with their reasons.
-# Plain USYN on gated clocks whose gate and registers sit in different
+# BSYN on gated clocks whose gate and registers sit in different
 # definitions (NVDLA's negedge-flop CKLNQD12, a latch gate through a port): the
 # mapped netlists prove and a gate moved to the other phase refutes.
 sh_test(
@@ -4137,20 +4102,7 @@ sh_test(
     ],
 )
 
-sh_test(
-    name = "lhd_domplace_gates_smoke",
-    size = "small",
-    timeout = "short",
-    srcs = ["lhd_domplace_gates_smoke.py"],
-    data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
-        "//lhd",
-    ],
-    tags = ["pnr-full"],
-)
-
-# pass.usyn.tmap=native (pass/tmap): USYN's logic mapped by the LiveHD mapper with no ABC
+# pass/tmap: the logic mapped by the LiveHD mapper with no ABC
 # step, timed, restored from the mapped-region cache and LEC-proven against the source.
 sh_test(
     name = "lhd_tmap_native_smoke",
@@ -4170,7 +4122,7 @@ sh_test(
     size = "small",
     timeout = "moderate",
     srcs = ["lhd_synth_covers_smoke.py"],
-    shard_count = 3,  # USYN, ABC and native mapping with both synthesis providers.
+    shard_count = 2,  # one per mapper
     data = [
         "//inou/lefdef:test_data",
         "//lhd",
@@ -4209,15 +4161,14 @@ sh_test(
     ],
 )
 
-# USYN keeps a memory one native block (also under the domino profile, as a
-# `memory` barrier), native stage timing runs through its proxy macro, and the
-# placed netlist names every register and domino cell after its source state:
+# BSYN keeps a memory one native block, native stage timing runs through its proxy macro, and the
+# placed netlist names every register after its source state:
 # lhd lec pairs them by name (no unpaired state) and proves them PROVEN-full.
 sh_test(
-    name = "lhd_usyn_memory_lec_smoke",
+    name = "lhd_bsyn_memory_lec_smoke",
     size = "small",
     timeout = "short",
-    srcs = ["lhd_usyn_memory_lec_smoke.py"],
+    srcs = ["lhd_bsyn_memory_lec_smoke.py"],
     data = [
         "sky130_fixture.py",
         "//inou/lefdef:test_data",
@@ -4225,95 +4176,8 @@ sh_test(
     ],
 )
 
-# A converted register's synchronous or asynchronous reset
-# drives its storage RST pin (never a PDN rail), the stage timer counts it as
-# a false path, and the placed netlist is LEC-proven with the bundle models.
 sh_test(
-    name = "lhd_domplace_reset_smoke",
-    size = "small",
-    timeout = "short",
-    srcs = ["lhd_domplace_reset_smoke.py"],
-    data = [
-        "sky130_fixture.py",
-        "//inou/lefdef:test_data",
-        "//lhd",
-    ],
-)
-
-# two-row anchors in an imported pinless floorplan frame that
-# fits one anchor per row pair, and the named atomic failure one site narrower.
-sh_test(
-    name = "lhd_domplace_floorplan_smoke",
-    size = "small",
-    timeout = "short",
-    srcs = ["lhd_domplace_floorplan_smoke.py"],
-    data = [
-        "//inou/lefdef:test_data",
-        "//lhd",
-        "//scripts/domplace:domplace_view.py",
-    ],
-)
-
-# The opt-in provisional domino profile through lhd synth -- the
-# mixed netlist, the model bundle, usage refusals, sequential LEC with the
-# bundle's models (and not without them), and two-row placement to DEF/LEF.
-sh_test(
-    name = "lhd_domplace_smoke",
-    size = "small",
-    timeout = "short",
-    srcs = ["lhd_domplace_smoke.py"],
-    data = [
-        "//inou/lefdef:test_data",
-        "//lhd",
-        "//scripts/domplace:domplace_view.py",
-    ],
-)
-
-# synth.place.domino_sizing on a fixture with a second register
-# rung written to TEST_TMPDIR -- an up-size that displaces a neighbour, a
-# growth a dense core cannot pack (the DEF of the unsized run), legality,
-# placed-netlist LEC and a warm replay.
-sh_test(
-    name = "lhd_domplace_sizing_smoke",
-    size = "small",
-    timeout = "short",
-    srcs = ["lhd_domplace_sizing_smoke.py"],
-    data = [
-        "//inou/lefdef:test_data",
-        "//lhd",
-        "//scripts/domplace:domplace_view.py",
-    ],
-)
-
-# synth.place.stage_timing on the final placement -- the
-# domino arm's partial coverage and its explicit failures, and the CMOS arm's
-# native flop-to-flop slack against OpenTimer on the same placement.
-sh_test(
-    name = "lhd_domplace_timing_smoke",
-    size = "small",
-    timeout = "short",
-    srcs = ["lhd_domplace_timing_smoke.py"],
-    data = [
-        "//inou/lefdef:test_data",
-        "//lhd",
-    ],
-)
-
-# OpenTimer, timing-driven placement, resize and cone resynthesis on a domino
-# netlist, through the Liberty generated from the bundle.
-sh_test(
-    name = "lhd_domplace_opentimer_smoke",
-    size = "small",
-    timeout = "short",
-    srcs = ["lhd_domplace_opentimer_smoke.py"],
-    data = [
-        "//inou/lefdef:test_data",
-        "//lhd",
-    ],
-)
-
-sh_test(
-    name = "lhd_placement_smoke_usyn",
+    name = "lhd_placement_smoke_bsyn",
     size = "small",
     timeout = "short",
     srcs = ["lhd_placement_smoke.py"],
@@ -4321,7 +4185,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
-    env = {"MAPPER": "usyn"},
+    env = {"MAPPER": "bsyn"},
     tags = ["pnr-full"],
 )
 

@@ -1203,7 +1203,7 @@ def setup_project(exe, page, argv, updating):
                     project['source_project'] = str(source / saved['manifest'])
                     # Only mapping caches cross the boundary. The new owner gets private
                     # inodes and can remap or update its index independently.
-                    for name in ('abc_cache', 'abc_cache_pre', 'usyn_cache'):
+                    for name in ('abc_cache', 'abc_cache_pre', 'bsyn_cache'):
                         origin, destination = source.parent.parent / name, directory.parent.parent / name
                         if origin.is_dir() and not destination.exists():
                             with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:

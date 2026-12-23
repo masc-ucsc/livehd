@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check inherited and explicit reset-tree caps with synth.place.pcrs=false (the pre-pcrs path, still used for the domino storage resets): every
+"""Check inherited and explicit reset-tree caps with synth.place.pcrs=false (the pre-pcrs path): every
 flat reset net gets a buffer tree before placement (default 32); reset repair stays rejected, and reset nets keep
 their pre-CTS placement exclusion. The default pcrs tree is covered by lhd_placement_pcrs_smoke."""
 import json

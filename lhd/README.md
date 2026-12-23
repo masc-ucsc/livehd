@@ -655,18 +655,15 @@ Without constraints or with timing disabled, BSYN maps the seed without
 backward search. Logical output, ABC-only covering and already mapped
 inputs bypass the native seed when no mapper was specified.
 
-| Synthesis | Technology mapping | Options |
-| --- | --- | --- |
-| BSYN | Native | Default, equivalent to `--set synth.mapper=bsyn --set pass.usyn.tmap=native` |
-| USYN | Native | `--set synth.mapper=usyn` |
-| USYN | ABC | `--set pass.usyn.tmap=abc` |
-| ABC | ABC | `--set synth.mapper=abc` |
-| ABC | Native | `--set synth.mapper=abc --set pass.abc.tmap=native` |
+| Flow | Options |
+| --- | --- |
+| BSYN: balanced AND/XOR seed, native mapper, backward timing search | default, `synth.mapper=bsyn` |
+| ABC: ABC optimization and mapping | `synth.mapper=abc` |
 
-The BSYN seed runs through `pass.usyn`, so `qor.abc.mapper` can read
-`usyn` in either flow. Check `qor.bsyn.selected` for the solution chosen
-by a timed backward search and `qor.abc.provider` for the technology mapper.
-USYN does not inherit `pass.abc.*` options.
+`qor.abc.mapper` names the flow that produced the netlist and `qor.bsyn.selected`
+reports the solution of a timed backward search. `pass.abc.*` options apply to the
+ABC flow and `pass.bsyn.*` to BSYN. `synth.fanout.replicate` and `synth.tune.*` are read
+by the ABC flow only.
 
 ## ABC-free build
 
@@ -675,16 +672,13 @@ Build the same CLI without those dependencies with:
 
 ```
 bazel build -c opt --define=livehd_abc=false //lhd
-./bazel-bin/lhd/lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=none --emit verilog:logical.v
 ./bazel-bin/lhd/lhd synth design.v --top top --set synth.liberty=cells.lib --workdir W
 ./bazel-bin/lhd/lhd pass liberty gensim cells.lib --emit-dir lg:cells
 ./bazel-bin/lhd/lhd lec --impl lg:W/synth/net --ref verilog:design.v --top top --lib lg:cells
 ```
 
-This configuration supports the default flow. It omits ABC synthesis, the
-optional ABC mapping provider (`pass.usyn.tmap=abc`) and the Yosys integration
-(whose kernel links ABC). Native Slang/Pyrope compilation, USYN logical
-synthesis, the native technology mapper ([pass/tmap](../pass/tmap/README.md)),
+This configuration supports the default flow. It omits ABC synthesis and the
+Yosys integration (whose kernel links ABC). Native Slang/Pyrope compilation, BSYN, the native technology mapper ([pass/tmap](../pass/tmap/README.md)),
 Liberty model generation (`pass liberty gensim` reads Liberty with LiveHD's own
 reader) and CVC5 remain available. The optional ABC
 cone accelerator returns `Unsupported` for every obligation, leaving those
@@ -692,7 +686,7 @@ obligations with CVC5. No missing accelerator can produce a proven cut.
 `pass.satopt` stays off unless explicitly enabled, except that `lhd synth` with it unset runs the `memory` stage
 alone ahead of the mapper on a design with a memory (`pass.satopt=false` turns that off).
 
-`python3 scripts/check_usyn_noabc.py --mode opt` runs the dependency removal audit:
+`python3 scripts/check_bsyn_noabc.py --mode opt` runs the dependency removal audit:
 it copies current sources to a disposable directory, removes `pass/abc`, its
 package files and the ABC repository declaration, audits the configured `lhd`
 dependency closure, and builds the CLI there. The checkout stays

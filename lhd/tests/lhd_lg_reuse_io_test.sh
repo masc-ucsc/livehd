@@ -202,7 +202,7 @@ EOF
 "$LHD" compile "$W/y2.v" --reader yosys-verilog --emit-dir lg:"$W/Ly" --workdir "$W/wy2" -q \
   --result-json "$W/y2.json" >/dev/null || fail "yosys recompile failed: $(cat "$W/y2.json" 2>/dev/null)"
 clash=$(awk '/^graph_io /{g=$3} /^  (input|output) /{k=g" "$2; if (seen[k]++) print k}' "$W/Ly/library.txt")
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   "$LHD" synth lg:"$W/Ly" --set synth.liberty="$LIB" --set synth.timing=false --set synth.mapper="$mapper" \
     --workdir "$W/wys_$mapper" -q \
     --result-json "$W/ys_$mapper.json" >"$W/ys_$mapper.log" 2>&1
@@ -381,7 +381,7 @@ EOF
 "$LHD" compile "$W/k2.v" --reader yosys-verilog --emit-dir lg:"$W/Lk" --workdir "$W/wk2" -q \
   --result-json "$W/k2.json" >/dev/null || fail "yosys recompile of k2 failed: $(cat "$W/k2.json" 2>/dev/null)"
 kclash=$(awk '/^graph_io /{g=$3} /^  (input|output) /{k=g" "$2; if (seen[k]++) print k}' "$W/Lk/library.txt")
-for mapper in abc usyn; do
+for mapper in abc bsyn; do
   "$LHD" synth lg:"$W/Lk" --top top --set synth.liberty="$LIB" --set synth.timing=false --set synth.mapper="$mapper" \
     --workdir "$W/wks_$mapper" -q --result-json "$W/ks_$mapper.json" >"$W/ks_$mapper.log" 2>&1
   st=$?

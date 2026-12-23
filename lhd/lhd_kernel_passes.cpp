@@ -795,7 +795,7 @@ void harvest_abc_incremental(Result& res) {
   }
 }
 
-// --emit-dir report:DIR for `lhd pass abc|usyn|opentimer`: the report files (and directory sidecars) the pass wrote,
+// --emit-dir report:DIR for `lhd pass abc|bsyn|opentimer`: the report files (and directory sidecars) the pass wrote,
 // copied under DIR -- the way to keep a report without --workdir (the report path itself is not an option).
 void export_pass_reports(const Options& opts, const std::vector<std::string>& files, Result& res) {
   const auto* slot = find_slot(opts.emit_dirs, "report");
@@ -876,9 +876,8 @@ void pass_command(Options& opts, Result& res) {
                     "e.g. `lhd pass color acyclic --top m lg:dir` or `lhd pass abc --top m lg:dir --emit-dir lg:net`"};
   }
   const std::string sub = opts.files[0];
-  if (sub == "synth") {
-    throw Lhd_error{"usage", "`lhd pass synth` was renamed to `lhd pass usyn` (unate synthesis)",
-                    "run `lhd pass usyn ...`; its options are `--set pass.usyn.<flag>`"};
+  if (sub == "usyn") {
+    throw Lhd_error{"usage", "`lhd pass usyn` was removed", "use `lhd pass bsyn` or `lhd pass abc`"};
   }
 
   // Graph-producing passes need a library even when Verilog is the only
@@ -1098,34 +1097,17 @@ void pass_command(Options& opts, Result& res) {
       ensure_dir(lg_out->path);
       labels["out"] = lg_out->path;
     }
-    // QoR sidecar: default under --workdir. A stats request
-    // without a user workdir gets an ephemeral sidecar. A native mapper's report
-    // is written even without --stats: qor.json is embedded in the result (for
-    // mapped USYN output that is the technology-map report), while the native
-    // decision report and its artifacts survive only under a user --workdir.
+    // Keep BSYN's mapping report in the result even without a user workdir.
+    // Only requested outputs should survive the scratch directory.
     const bool user_workdir = !opts.workdir.empty() && !opts.workdir_scratch;
     const bool report_dir = find_slot(opts.emit_dirs, "report") != nullptr;
     const std::string ephemeral_qor
-        = (opts.stats || !mapper->report.empty() || report_dir) && !user_workdir ? (fs::path(workdir(opts)) / "qor.json").string() : std::string{};
+        = (method == "pass.bsyn" || opts.stats || report_dir) && !user_workdir ? (fs::path(workdir(opts)) / "qor.json").string() : std::string{};
     if (user_workdir || !ephemeral_qor.empty()) {
       labels["qor"] = ephemeral_qor.empty() ? (fs::path(opts.workdir) / "qor.json").string() : ephemeral_qor;
     }
     merge_mapper_sets(opts, method, labels);
-    // The domino profile also uses the library for its reference cells and CMOS estimate when emitting logical output.
-    const bool mapped_output = mapper_maps_cells(opts, method);
-    const bool domino = method == "pass.usyn" && domino_profile(labels);
-    labels["library"] = mapped_output || domino ? resolve_liberty(opts) : std::string{};
-    if (domino) {
-      domino_profile_labels(opts, synth_set(opts, "lef", ""), labels);
-    }
-    if (mapper->timing_files) {
-      const auto sdc = synth_set(opts, "sdc", "");
-      const auto spef = synth_set(opts, "spef", "");
-      labels["timing_files"] = labels["library"] + (sdc.empty() ? "" : "," + sdc) + (spef.empty() ? "" : "," + spef);
-    }
-    if (!labels.contains("threads")) {
-      labels["threads"] = "0";
-    }
+    labels["library"] = resolve_liberty(opts);
     if (!labels["library"].empty()) {  // the files the user named, not the library merged from them
       for (const auto& f : liberty_option_files(opts)) {
         res.inputs.push_back(f);
@@ -1143,19 +1125,6 @@ void pass_command(Options& opts, Result& res) {
       labels["cache_dir"] = (fs::path(opts.workdir) / mapper->cache_dir).string();
     }
     run_step(method, var, labels, opts, res);
-    if (!mapper->report.empty() && user_workdir && labels.contains("qor")) {
-      // The provenance record, the separate native decision report and its
-      // content-addressed region artifacts -- mapped or logical-only alike
-      // (the report references the artifacts either way), as `lhd synth`
-      // declares them. Only what the mapper actually wrote is listed.
-      const std::vector<std::string> sidecars{labels["qor"] + ".provenance", labels["qor"] + "." + std::string{mapper->report} + ".json",
-                                              labels["qor"] + "." + std::string{mapper->report} + ".artifacts", labels["qor"] + ".domino"};
-      for (const auto& sidecar : sidecars) {
-        if (fs::exists(sidecar)) {
-          res.outputs.push_back(sidecar);
-        }
-      }
-    }
     if (lg_out != nullptr) {
       apply_region_nesting(lg_out->path);  // after the mapper's region cache persisted the un-nested bodies
       {
@@ -1165,15 +1134,9 @@ void pass_command(Options& opts, Result& res) {
       res.outputs.push_back(lg_out->path);
     }
     embed_qor_sidecar(labels, res);
-    if (mapped_output) {
-      harvest_abc_incremental(res);
-    }
+    harvest_abc_incremental(res);
     if (labels.contains("qor")) {
-      const auto& q = labels["qor"];
-      export_pass_reports(opts,
-                          {q, q + ".provenance", mapper->report.empty() ? std::string{} : q + "." + std::string{mapper->report} + ".json",
-                           mapper->report.empty() ? std::string{} : q + "." + std::string{mapper->report} + ".artifacts", q + ".domino"},
-                          res);
+      export_pass_reports(opts, {labels["qor"]}, res);
     }
     if (!ephemeral_qor.empty() && labels["qor"] == ephemeral_qor) {
       std::erase(res.outputs, ephemeral_qor);

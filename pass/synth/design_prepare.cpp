@@ -643,7 +643,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   // synth.clock.gate: tidy the existing gates and factor the enables registers share into new ones, before the Clock_cells are
   // spelled structurally below. After the carried loops are prepared: registers a loop expansion mints share enables too.
   if (state.clock_gate) {
-    clock_gate::Clock_gate_options gating{.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth, .gate_sync_reset = state.gate_sync_reset};
+    clock_gate::Clock_gate_options gating{.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth};
     if (!state.clock_data_input.empty()) {
       for (const auto& root : result->roots) {
         if (!root || (!state.top.empty() && root->get_name() != state.top)) {
@@ -721,9 +721,8 @@ namespace {
 // between two mappings can set (the region of a node, its instance-path regions and the synthesis policy) are read.
 std::string preparation_key(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, bool specialize, Loop_reassoc reassociate,
                             const State_options& state) {
-  auto key = std::format("{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}", unroll_carry, specialize, static_cast<int>(reassociate), state.state_sweep,
-                         state.merge_registers, state.flat_sweep, state.clock_gate, state.clock_gate_min_bits, state.clock_gate_depth, state.gate_sync_reset,
-                         state.clock_data_input, state.top);
+  auto key = std::format("{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}", unroll_carry, specialize, static_cast<int>(reassociate), state.state_sweep, state.merge_registers,
+                         state.flat_sweep, state.clock_gate, state.clock_gate_min_bits, state.clock_gate_depth, state.clock_data_input, state.top);
   for (const auto& source : sources) {
     if (!source || !source->get_io() || !source->get_io()->get_library()) {
       return {};

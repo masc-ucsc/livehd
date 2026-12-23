@@ -1,13 +1,11 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# pass.abc.large_flow_latches: a region at or above pass.abc.large_ge is mapped by the size tier's
-# flow. The tool's own default large_flow only strashes and maps, so with the option enabled
-# the region keeps every latch like the built-in flow and registers on a derived/gated clock or with an
-# asynchronous reset map to DFF cells; the graph-native LEC proves the netlist against the source.
-# The option defaults to true. With the option false the tier's flow counts as a user command list that may reshape latches and those
-# registers stay native flops, which physical synthesis cannot place. A user-supplied large_flow keeps
-# the old rule. large_ge=1 puts this small fixture in the tier.
+# A region at or above pass.abc.large_ge is mapped by the size tier's flow. The tool's own default
+# large_flow only strashes and maps, so the region keeps every latch like the built-in flow and registers on
+# a derived/gated clock or with an asynchronous reset map to DFF cells; the graph-native LEC proves the netlist
+# against the source. A user-supplied large_flow is a command list that may reshape latches, so those registers
+# stay native flops, which physical synthesis cannot place. large_ge=1 puts this small fixture in the tier.
 set -u
 
 LHD="${LHD:-lhd/lhd}"
@@ -33,20 +31,14 @@ synth() { # <tag> [extra --set ...]
   cat "$d/netv/"*.v > "$d/net.v"
 }
 
-# Option false: the size tier's flow is a user command list; the gated, derived-clock and async-reset registers stay native.
-synth off --set pass.abc.large_flow_latches=false
-[ "$(count "$W/off/net.v" '^always @')" -ge 1 ] || fail "off: expected native flops in a size-tier region"
-[ "$(count "$W/off/net.v" '^DFF')" -lt 12 ] || fail "off: every register was mapped although the tier's flow may reshape latches"
-grep -q '"derived-clock-native"' "$W/off/synth.log" || fail "off: the derived-clock-native diagnostic is missing"
-
 # A region with a delay budget is not a size-tier region at all: the tier's strash-and-map would leave its carry and
-# priority chains as written. The built-in timing flow maps it, registers included, whatever the option says.
-synth timed --set pass.abc.large_flow_latches=false --set synth.delay=1000
+# priority chains as written. The built-in timing flow maps it, registers included.
+synth timed --set synth.delay=1000
 [ "$(count "$W/timed/net.v" '^always @')" = 0 ] || fail "timed: a region with a delay budget still ran the size tier's flow"
 [ "$(count "$W/timed/net.v" '^DFF')" = 12 ] || fail "timed: expected 12 DFF cells, got $(count "$W/timed/net.v" '^DFF')"
 
-# Option true: the same region maps all 12 register bits to DFF cells.
-synth on --set pass.abc.large_flow_latches=true
+# The default flow maps all 12 register bits to DFF cells.
+synth on
 [ "$(count "$W/on/net.v" '^always @')" = 0 ] || fail "on: a register stayed native: $(grep '^always @' "$W/on/net.v" | head -3)"
 [ "$(count "$W/on/net.v" '^DFF')" = 12 ] || fail "on: expected 12 DFF cells, got $(count "$W/on/net.v" '^DFF')"
 grep -q '"derived-clock-native"' "$W/on/synth.log" && fail "on: the registers were still reported native"
@@ -62,12 +54,15 @@ if lec.get('verdict') != 'proven-full' or lec.get('bounded'):
     raise SystemExit('FAIL: expected an unbounded LEC proof, got {}'.format(lec))
 CHECK
 
-# A user-supplied large_flow keeps the old rule even with the option.
-synth user --set pass.abc.large_flow_latches=true --set "pass.abc.large_flow=strash; &get -n; &nf {D}; &put -o"
+# A user-supplied large_flow keeps the gated, derived-clock and async-reset registers native.
+USER_FLOW="pass.abc.large_flow=strash; &get -n; &nf {D}; &put -o"
+synth user --set "$USER_FLOW"
 [ "$(count "$W/user/net.v" '^always @')" -ge 1 ] || fail "user: a user large_flow must keep the native-flop rule"
+[ "$(count "$W/user/net.v" '^DFF')" -lt 12 ] || fail "user: every register was mapped although the flow may reshape latches"
+grep -q '"derived-clock-native"' "$W/user/synth.log" || fail "user: the derived-clock-native diagnostic is missing"
 
-# Asynchronous-reset registers in a size-tier region (ASAP7-shaped DFFASRNx1: clear "!SETN" + preset "!RESETN"): with the option true
-# they map onto the Liberty's clear/preset flop cells like in a normal region; with the option false they stay native.
+# Asynchronous-reset registers in a size-tier region (ASAP7-shaped DFFASRNx1: clear "!SETN" + preset "!RESETN"): they map onto the
+# Liberty's clear/preset flop cells like in a normal region; under a user large_flow they stay native.
 ARST="$PWD/lhd/tests/abc_arst_mix.v"
 QN="$PWD/lhd/tests/abc_arst_qn.lib"
 arst() { # <tag> [extra --set ...]
@@ -79,12 +74,12 @@ arst() { # <tag> [extra --set ...]
     || fail "$d: synth -> $(cat "$d/r.json" 2>/dev/null)"
   cat "$d/netv/"*.v > "$d/net.v"
 }
-arst arst_on --set pass.abc.large_flow_latches=true
+arst arst_on
 [ "$(count "$W/arst_on/net.v" '^always @')" = 0 ] || fail "arst_on: an async-reset register stayed native: $(grep '^always @' "$W/arst_on/net.v" | head -3)"
 [ "$(count "$W/arst_on/net.v" '^DFFASRNx1 ')" = 15 ] || fail "arst_on: expected 15 DFFASRNx1, got $(grep -h '^DFF' "$W/arst_on/net.v" | sort | uniq -c)"
 grep -q '"reset-native"' "$W/arst_on/synth.log" && fail "arst_on: the async-reset registers were reported native"
-arst arst_off --set pass.abc.large_flow_latches=false
-[ "$(count "$W/arst_off/net.v" '^always @')" -ge 1 ] || fail "arst_off: expected native async-reset flops with the option false"
-grep -q '"reset-native"' "$W/arst_off/synth.log" || fail "arst_off: the reset-native diagnostic is missing"
+arst arst_user --set "$USER_FLOW"
+[ "$(count "$W/arst_user/net.v" '^always @')" -ge 1 ] || fail "arst_user: expected native async-reset flops under a user large_flow"
+grep -q '"reset-native"' "$W/arst_user/synth.log" || fail "arst_user: the reset-native diagnostic is missing"
 
-echo "PASS: large_flow_latches preserves the size tier latches when explicitly enabled (derived-clock and async-reset registers map to cells)"
+echo "PASS: the size tier's default flow maps derived-clock and async-reset registers to cells"

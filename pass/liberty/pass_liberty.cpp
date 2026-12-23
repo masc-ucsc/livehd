@@ -3,7 +3,7 @@
 // pass.liberty gensim — read a Liberty file with LiveHD's own reader (no ABC) and emit one LGraph behavioral
 // model per cell. A combinational model is a Graph named exactly after the Liberty cell, with its input pins and
 // every output pin, each output's `function` lowered to And/Or/EQ0. These resolve the blackbox cell Subs a
-// mapped netlist instantiates (pass.abc, pass.usyn tmap) for LEC and simulation.
+// mapped netlist instantiates (pass.abc, pass.bsyn) for LEC and simulation.
 
 #include "pass_liberty.hpp"
 

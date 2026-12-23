@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// The `native` technology-mapping provider (pass/tmap) behind the interface pass.usyn uses: the same
-// contract //pass/abc:abc_tmap_test holds the ABC provider to, with no ABC linked into this test.
+// The design mapping BSYN runs and the cone providers of the placement, with no ABC linked into this test.
+#include "tmap_provider.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -13,13 +14,12 @@
 #include <vector>
 
 #include "cone_map.hpp"
-#include "design_synth.hpp"
+#include "design_prepare.hpp"
 #include "flatten.hpp"
 #include "gtest/gtest.h"
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
 #include "synth/bsyn/backseed.hpp"
-#include "tmap.hpp"
 #include "tmap_backend.hpp"
 namespace livehd::tmap {
 namespace {
@@ -98,9 +98,6 @@ protected:
 };
 
 TEST_F(NativeTmap, ReloadsPreBackwardColorAndPinBindings) {
-  usyn::Budget work{100000000};
-  auto logical = usyn::synthesize_cmos_design(top, {}, work);
-  ASSERT_TRUE(logical.design);
   synth::Tmap_options options;
   options.library = "inou/prp/tests/abc/test.lib";
   options.cache_directory = directory + "/mapping";
@@ -110,13 +107,13 @@ TEST_F(NativeTmap, ReloadsPreBackwardColorAndPinBindings) {
     maps += stage == "native-map";
     return true;
   };
-  auto cold = synth::technology_map("native", logical.design->top, options);
+  auto cold = map_design(top, options);
   ASSERT_TRUE(cold.design) << cold.reason;
   ASSERT_GT(maps, 0u);
   const auto& initial = cold.design->backsynth_seeds->regions;
   ASSERT_FALSE(initial.empty());
   maps = 0;
-  auto warm = synth::technology_map("native", logical.design->top, options);
+  auto warm = map_design(top, options);
   ASSERT_TRUE(warm.design) << warm.reason;
   EXPECT_EQ(maps, 0u);
   const auto& restored = warm.design->backsynth_seeds->regions;
@@ -126,12 +123,7 @@ TEST_F(NativeTmap, ReloadsPreBackwardColorAndPinBindings) {
   }
 }
 
-TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
-  ASSERT_TRUE(synth::has_tmap_provider("native"));
-  EXPECT_FALSE(synth::has_tmap_provider("abc"));  // this test links no ABC
-  usyn::Budget work{100000000};
-  auto logical = usyn::synthesize_cmos_design(top, {}, work);
-  ASSERT_TRUE(logical.design) << logical.reason;
+TEST_F(NativeTmap, MapsTheDesignAndPreservesItsStateFunction) {
   std::vector<std::string> stages;
   synth::Tmap_options options;
   options.library = "inou/prp/tests/abc/test.lib";
@@ -140,7 +132,7 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
     stages.emplace_back(stage);
     return true;
   };
-  auto mapped = synth::technology_map("native", logical.design->top, options);
+  auto mapped = map_design(top, options);
   ASSERT_EQ(mapped.status, synth::Tmap_status::mapped) << mapped.reason;
   ASSERT_TRUE(mapped.design);
   ASSERT_FALSE(mapped.design->regions.empty());
@@ -160,9 +152,9 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
   EXPECT_EQ(covered, 1U);
   EXPECT_TRUE(mapped.design->cache_enabled);
   EXPECT_EQ(mapped.design->cache_store_failed, 0U);
-  EXPECT_TRUE(std::filesystem::is_directory(directory + "/mapping/native"));  // beside the ABC provider's regions
+  EXPECT_TRUE(std::filesystem::is_directory(directory + "/mapping"));
   stages.clear();
-  auto warm = synth::technology_map("native", logical.design->top, options);
+  auto warm = map_design(top, options);
   ASSERT_TRUE(warm.design) << warm.reason;
   EXPECT_EQ(std::count(stages.begin(), stages.end(), "native-map"), 0);
   EXPECT_EQ(warm.design->cache_invalid, 0U);
@@ -198,7 +190,7 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
     auto measured = options;
     measured.cache_directory = directory + "/measured";
     measured.physical = record;
-    auto again = synth::technology_map("native", logical.design->top, measured);
+    auto again = map_design(top, measured);
     ASSERT_TRUE(again.design) << again.reason;
     int wired = 0;
     for (const auto& row : again.design->regions) {
@@ -208,7 +200,7 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
     // Another structure of the region has no root in common with the record: nothing is read ...
     record->regions.begin()->second.structure = "0000000000000000";
     measured.cache_directory = directory + "/other";
-    again = synth::technology_map("native", logical.design->top, measured);
+    again = map_design(top, measured);
     ASSERT_TRUE(again.design) << again.reason;
     for (const auto& row : again.design->regions) {
       EXPECT_EQ(row.wired, 0);
@@ -216,7 +208,7 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
     // ... but the mean wire of the region, which then loads every cell.
     record->regions.begin()->second.wire_ff = 5;
     measured.cache_directory = directory + "/mean";
-    again = synth::technology_map("native", logical.design->top, measured);
+    again = map_design(top, measured);
     ASSERT_TRUE(again.design) << again.reason;
     wired = 0;
     for (const auto& row : again.design->regions) {
@@ -309,18 +301,26 @@ TEST_F(NativeTmap, DeclarationsBelongToEachMappingSession) {
 }
 
 TEST_F(NativeTmap, RefusalsAndBadLibrariesAreResults) {
-  usyn::Budget work{100000000};
-  auto logical = usyn::synthesize_cmos_design(top, {}, work);
-  ASSERT_TRUE(logical.design) << logical.reason;
   synth::Tmap_options options;
   options.library = directory + "/missing.lib";
-  EXPECT_EQ(synth::technology_map("native", logical.design->top, options).status, synth::Tmap_status::invalid);
+  EXPECT_EQ(map_design(top, options).status, synth::Tmap_status::invalid);
   options.library = "inou/prp/tests/abc/test.lib";
   options.delay_ps = std::numeric_limits<double>::max();
-  EXPECT_EQ(synth::technology_map("native", logical.design->top, options).status, synth::Tmap_status::invalid);
+  EXPECT_EQ(map_design(top, options).status, synth::Tmap_status::invalid);
   options.delay_ps = 0;
+  EXPECT_EQ(map_design({}, options).status, synth::Tmap_status::invalid);
+  for (const auto fanout : {1U, 4097U}) {
+    options.sharing_fanout = fanout;
+    EXPECT_EQ(map_design(top, options).status, synth::Tmap_status::invalid);
+  }
+  options.sharing_fanout = 0;
+  for (const auto* margin : {"", "-1", "nan", "inf", "1ps"}) {
+    options.reg_margin = margin;
+    EXPECT_EQ(map_design(top, options).status, synth::Tmap_status::invalid);
+  }
+  options.reg_margin = "auto";
   options.admission = [](std::string_view stage) { return stage != "native-map"; };
-  const auto refused = synth::technology_map("native", logical.design->top, options);
+  const auto refused = map_design(top, options);
   EXPECT_FALSE(refused.design);
   {
     std::ofstream out(directory + "/no_inverter.lib");
@@ -329,7 +329,7 @@ TEST_F(NativeTmap, RefusalsAndBadLibrariesAreResults) {
   }
   options.admission = {};
   options.library = directory + "/no_inverter.lib";
-  const auto unusable = synth::technology_map("native", logical.design->top, options);
+  const auto unusable = map_design(top, options);
   EXPECT_FALSE(unusable.design);
   bool reported = false;
   for (const auto& d : diag::sink().records()) {

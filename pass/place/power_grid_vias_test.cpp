@@ -5,6 +5,7 @@
 #include "gtest/gtest.h"
 #include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
+#include "inou/lefdef/routing_rules.hpp"
 
 namespace livehd::placement {
 namespace {
@@ -270,6 +271,22 @@ TEST(PowerGridVias, MinimumCutRefusesACrossingWithTooFewCuts) {
   EXPECT_EQ(cuts(), plain);
   rules.front() = {int(plain) + 1, .034, ""};  // not wider than the rule width
   EXPECT_EQ(cuts(), plain);
+}
+TEST(PowerGridVias, Lef58MinimumCutCountsOnlyCloseCutsOfTheCandidateClass) {
+  auto t = technology();
+  auto& metal = t.layers.at("M5").rules;
+  ASSERT_TRUE(ph::compile_lef58_metal_property(metal, "LEF58_MINIMUMCUT", "MINIMUMCUT CUTCLASS dot 3 CUTCLASS cut 2 WIDTH .08 WITHIN .035 FROMBELOW ;"));
+  const Pg_via_request crossing{
+      "M4", "M5", {58320,    96},
+        {  120, 10000},
+        false, false, true, false
+  };
+  const auto array = make_pg_via(t, 1000, crossing);
+  EXPECT_EQ(array.columns, 2);
+  EXPECT_EQ(array.rows, 1);
+  // Adjacent cuts are .034 apart edge to edge. WITHIN is strict.
+  metal.minimum_cut.back().within = .034;
+  EXPECT_THROW(make_pg_via(t, 1000, crossing), Pg_via_no_fit);
 }
 TEST(PowerGridVias, FixedMacroContactKeepsMinimumEnclosureAndFitsCrossing) {
   const auto t = technology();

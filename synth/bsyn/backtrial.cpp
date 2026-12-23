@@ -351,7 +351,7 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
   };
   const auto add = [&](uint32_t type, unsigned id) {
     const auto c = engine_.add_cell(type);
-    star_.inherit_block(c, root);
+    star_.inherit_color(c, root);
     area_ += nl_.types().type(type).area;
     added_.push_back({c, context, revision, std::format("bs{}_{}", revision, id)});
     return c;

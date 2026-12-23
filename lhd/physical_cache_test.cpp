@@ -112,19 +112,19 @@ TEST_F(PhysicalCache, RestoresTheCompleteRepairedGenerationAcrossFreshInstances)
 }
 
 TEST_F(PhysicalCache, LateDependenciesKeyTheGeneration) {
-  // The domino LEF exists only after the mapper ran: it is added after
+  // A generated LEF exists only after an earlier step ran: it is added after
   // construction and must still key the generation.
-  write("domino_cells.lef", "two-row abstracts");
+  write("generated_cells.lef", "two-row abstracts");
   auto first = cache();
-  first.add_dependency((root / "domino_cells.lef").string());
+  first.add_dependency((root / "generated_cells.lef").string());
   first.publish(root / "net", root / "place");
   auto same = cache();
-  same.add_dependency((root / "domino_cells.lef").string());
+  same.add_dependency((root / "generated_cells.lef").string());
   EXPECT_TRUE(same.restore(root / "restored/net", root / "restored/place")) << same.reason();
   EXPECT_FALSE(cache().restore(root / "restored/net", root / "restored/place"));
-  write("domino_cells.lef", "regenerated abstracts");
+  write("generated_cells.lef", "regenerated abstracts");
   auto changed = cache();
-  changed.add_dependency((root / "domino_cells.lef").string());
+  changed.add_dependency((root / "generated_cells.lef").string());
   EXPECT_FALSE(changed.restore(root / "restored/net", root / "restored/place"));
   EXPECT_EQ(changed.reason(), "technology or timing inputs changed");
 }

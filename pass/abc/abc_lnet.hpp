@@ -26,12 +26,5 @@ enum class Lnet_names : uint8_t {
 // built as a Shannon expansion over its fanins.
 [[nodiscard]] void* lnet_to_abc(const synth::Lnet& net, std::string_view name, Lnet_names names = Lnet_names::region);
 
-// A new ABC_NTK_LOGIC / ABC_FUNC_SOP network over `skeleton`'s CIs and COs
-// (Abc_Ntk_t*, its names, latches and timing kept): Lnet input i is CI i,
-// latch k is CI inputs+k, and CO j reads combinational output j (outputs,
-// then latch inputs). A LUT is one SOP node -- its Lnet::sop when it has one,
-// else its on-set minterms -- an inverter an ABC inverter, a buffer a wire.
-// Null when the boundaries differ.
-[[nodiscard]] void* lnet_into_logic(const synth::Lnet& net, void* skeleton);
 
 }  // namespace livehd::abc

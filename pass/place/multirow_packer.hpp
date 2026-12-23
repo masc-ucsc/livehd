@@ -20,7 +20,7 @@
 #include "row_occupancy.hpp"
 
 // Private to //pass/place:multirow: the anchor packer, shared by the anchor
-// prepass (multirow.cpp) and the two-row ECO (multirow_eco.cpp).
+// prepass (multirow.cpp).
 namespace livehd::placement::multirow_internal {
 namespace ph = physical;
 using Interval = std::pair<int64_t, int64_t>;  // [first, last) sites

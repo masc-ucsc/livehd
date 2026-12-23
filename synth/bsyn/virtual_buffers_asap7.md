@@ -1,6 +1,6 @@
 # BOOM with virtual data buffers
 
-The [original BOOM study](generator_asap7.md) rejected a local multiplier
+The original BOOM study rejected a local multiplier
 change because aggregate electrical excess grew by 0.00437. Removing that
 veto let the ordinary flow improve final BoomTile WNS from −917.20 to
 −250.75 ps. With virtual buffers, the same local request fails a different
@@ -41,7 +41,7 @@ mapper chooses and how it is scored.
   improved seed WNS from −953.05 to −260.19 ps with 1,746 electrical
   violations on each side. Two backward edits recovered another 9.43 ps.
   The generator comparison took 86.67 s. On the isolated multiplier the
-  final netlist matched the [earlier CSA result](generator_asap7.csv).
+  final netlist matched the earlier CSA result.
 * **Virtual trees, isolated.** CSA gained 896.16 ps at the seed. Three
   window edits recovered another 18.96 ps. Automatic timing selection and
   pinned CSA produced identical Verilog. All 325 endpoints were timed.
@@ -100,8 +100,8 @@ to placement and global-route realization, with SRAM timing enabled.
 
 Used LiveHD `939ca7360` plus working changes, lhdsuite `1fbeee2`, and
 the [six nine-input ASAP7 masters](lhdsuite_asap7.md#method) in Liberty
-`044efdec00038447` (SHA-256 prefix). Use the [earlier inputs and
-settings](generator_asap7.md#method-and-evidence) for both tops.
+`044efdec00038447` (SHA-256 prefix). Use the earlier inputs and
+settings for both tops.
 In particular, use BOOM's SDC, memory threshold 257, six jobs per
 invocation, fresh workdirs, default covers, 7 nm unplaced RC, no area
 cap, no placement or routing. Each row used these mapper options.

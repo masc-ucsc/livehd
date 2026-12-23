@@ -600,22 +600,7 @@ bool rewrite_single_shift(const livehd::partition::Region_body& rb) {
 
 Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_options& options, const Blast_hooks& hooks) {
   Region_blast result;
-  const std::string_view from_pass = options.logical_state ? "pass.usyn" : "pass.abc";
-  result.logical_state = options.logical_state;
-  const uint64_t logical_rss_before = options.logical_state && hooks.over_budget ? cost::process_footprint_bytes() : 0;
-  size_t logical_checkpoint = 0;
-  const auto admit_logical = [&](size_t projected_nodes) {
-    if (projected_nodes > options.logical_max_nodes) {
-      return false;
-    }
-    // Include state allocation in admission, before a large register/pipeline
-    // is expanded. Sample later growth in chunks, not once per signal bit.
-    if (hooks.over_budget && (logical_checkpoint == 0 || projected_nodes >= logical_checkpoint + 4096)) {
-      logical_checkpoint = projected_nodes;
-      return !hooks.over_budget(logical_rss_before, 1, 1, projected_nodes);
-    }
-    return true;
-  };
+  constexpr std::string_view from_pass = "pass.abc";
   auto& lnet = result.lnet;
   auto& flops = result.flops;
   auto& bboxes = result.bboxes;
@@ -1070,31 +1055,13 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   //     operand's, with the latch's own enable polarity), carries no reset or
   //     power-on value, and its Q feeds nothing but this AND.
   Clock_gates clocks;
-  if (options.map_register || options.capture_state || options.logical_state) {
+  if (options.map_register || options.capture_state) {
     clocks = analyze_clock_gates(rb);
   }
-  absl::flat_hash_map<uint64_t, uint32_t> logical_sources;
-  if (options.capture_state || options.logical_state) {
+  if (options.capture_state) {
     result.source_state = inspect_source_state(rb, clocks, options.state_scope);
-    if (options.logical_state) {
-      auto& table = *result.source_state;
-      table.logical_boundary = true;
-      if (!validate_state_target(table, options.state_target)) {
-        result.status = Region_blast::Status::refused;
-        return result;
-      }
-      if (options.logical_max_nodes == 0 || table.sources.size() > options.logical_max_nodes) {
-        result.status = Region_blast::Status::over_budget;
-        return result;
-      }
-      for (uint32_t i = 0; i < table.sources.size(); ++i) {
-        if (table.sources[i].role == State_role::register_candidate) {
-          logical_sources.emplace(table.sources[i].node, i);
-        }
-      }
-    }
   }
-  if (options.map_register && !options.logical_state) {  // logical mode keeps ICG structures native
+  if (options.map_register) {
     icg_absorbed = std::move(clocks.absorbed);
     icg_of_gclk = std::move(clocks.by_output);
     icg_rejected = std::move(clocks.rejected);
@@ -1121,13 +1088,10 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
   }
 
-  if (options.map_register || options.logical_state) {
+  if (options.map_register) {
     for (const auto& n : rb.nodes) {
       if (!gu::is_type_flop(n)) {
         continue;
-      }
-      if (options.logical_state && !logical_sources.contains(n.get_debug_nid())) {
-        continue;  // memory/opaque scopes are native barriers, not ordinary registers
       }
       Seq_flop f;
       f.node = n;
@@ -1177,12 +1141,10 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         if (async.is_const() && !gu::const_of(async).is_known_false()) {
           // An asynchronous reset maps only onto a clear/preset flop cell whose
           // pin takes the reset straight from a region input.
-          if (!options.logical_state) {
-            if (auto why = async_reset_blocker(n, f); !why.empty()) {
-              reset_demoted_by[why].insert(n);
-              reset_demoted.insert(n);
-              continue;
-            }
+          if (auto why = async_reset_blocker(n, f); !why.empty()) {
+            reset_demoted_by[why].insert(n);
+            reset_demoted.insert(n);
+            continue;
           }
           f.async_reset = true;
         }
@@ -1206,7 +1168,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       // that instance and wires the DFF clock pin straight to the rebuilt output
       // (native_boundary_driver in region_writer), exactly as a region input
       // would be, with no ABC clock PO.
-      if (!options.logical_state && !f.clk_drv.is_invalid() && !f.clk_drv.is_const() && !region_in_name.contains(f.clk_drv)) {
+      if (!f.clk_drv.is_invalid() && !f.clk_drv.is_const() && !region_in_name.contains(f.clk_drv)) {
         if (auto it = icg_of_gclk.find(f.clk_drv); it != icg_of_gclk.end()) {
           f.icg = it->second;
         } else if (options.derived_clock && options.icg_flow_ok && real_width(f.clk_drv) == 1 && gu::type_op_of(f.clk_drv.get_master_node()) == Ntype_op::Sub) {
@@ -1235,8 +1197,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       // be complemented too). With a reset the init is the reset value, folded
       // into D below, and the bit maps to a cell like an init-less one.
       const bool power_on_init = has_rval && !f.has_reset;
-      f.d_inverted = !options.logical_state && options.qn_encode && !power_on_init;
-      if (f.async_reset && !options.logical_state) {
+      f.d_inverted = options.qn_encode && !power_on_init;
+      if (f.async_reset) {
         // The AIG-side QN encoding holds for an async register only when every
         // bit's clear/preset cell is itself a QN cell; otherwise the read-back
         // absorbs or inverts per bit (region_writer: cell.q_inverted vs this).
@@ -1246,20 +1208,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
       // pipe_min encodes real clocked storage, not an optimization hint.
       // Cross every stage into ABC and expose only the final Q to graph users.
-      if (options.logical_state) {
-        // Check before pipeline_depth narrows to int; a large source count
-        // must be refused, never wrap to a small or empty pipeline.
-        auto requested = gu::get_driver_of_sink_name(n, "pipe_min");
-        if (requested.is_const() && gu::const_of(requested).to_just_i64() > options.logical_max_nodes) {
-          result.status = Region_blast::Status::over_budget;
-          return result;
-        }
-      }
       const int depth = pipeline_depth(n);
-      if (options.logical_state && !admit_logical(lnet.size() + uint64_t{static_cast<uint32_t>(f.bits)} * depth)) {
-        result.status = Region_blast::Status::over_budget;
-        return result;
-      }
       const auto prototype = f;
       std::vector<Lid> previous;
       for (int stage = 0; stage < depth; ++stage) {
@@ -1599,8 +1548,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       w.at(node_span(rb, cyclic_remainder.front()))
           .msg(
               "{} region '{}': preserved {} node(s) in a combinational-cycle remainder as native logic; acyclic cones "
-              "around it are still {}",
-              from_pass, rb.module_name, cyclic_remainder.size(), options.logical_state ? "synthesized" : "technology-mapped")
+              "around it are still technology-mapped",
+              from_pass, rb.module_name, cyclic_remainder.size())
           .hint("remove the combinational feedback to obtain an all-standard-cell region and a complete timing score");
       constexpr size_t kMaxNamed = 5;
       for (size_t k = 0; k < std::min(kMaxNamed, cyclic_remainder.size()); ++k) {
@@ -1645,7 +1594,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       any_latch_cell = any_latch_cell || k >= 0;
     }
   }
-  const bool latch_mapping = options.map_register && !options.logical_state && any_latch_cell;
+  const bool latch_mapping = options.map_register && any_latch_cell;
   // Latches kept native, keyed by the precise reason (std::map: stable report).
   std::map<std::string, absl::flat_hash_set<hhds::Node_class>> latch_native_by;
   // A 1-bit control through its wire identities (1-bit Get_mask/Sext), Nots
@@ -1865,9 +1814,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // are excluded from the boundary set there — EXCEPT registers demoted for a
     // region-internal clock or an asynchronous reset, which take this boundary
     // path.
-    bool flop_boundary = gu::is_type_flop(n)
-                         && (options.logical_state ? !logical_sources.contains(n.get_debug_nid())
-                                                   : !options.map_register || clk_demoted.contains(n) || reset_demoted.contains(n));
+    bool flop_boundary = gu::is_type_flop(n) && (!options.map_register || clk_demoted.contains(n) || reset_demoted.contains(n));
     // A LATCH is a boundary in BOTH modes, unconditionally.
     // TERMINOLOGY TRAP: an ABC/AIGER "latch" is an edge-triggered unit-delay
     // register on an implicit global clock, NOT a level-sensitive latch — and
@@ -1884,7 +1831,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     Bbox bb;
     bb.node = n;
     bb.op = op;
-    if (latch_boundary && options.map_register && !options.logical_state) {
+    if (latch_boundary && options.map_register) {
       if (!latch_mapping) {
         latch_native_by
             ["latch(es) kept native — the Liberty has no usable transparent latch cell (a `latch` group with a "
@@ -1933,7 +1880,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       // A net whose clock/reset role or preroute exclusion is preserved below is
       // read there as a mapped signal (`__control_role`), consumer or not. Left
       // a direct boundary it has no bit to read: a region that is one latch
-      // with an excluded output (liteeth after pass.usyn: 46 of them) was
+      // with an excluded output was
       // refused as an unmaterialized driver.
       if (!needs_abc && !native_wiring.contains(n)
           && (gu::signal_roles_of(op_pin) != 0 || gu::preroute_net_excluded(op_pin) || n.attr(attrs::preroute_exclude).has()
@@ -2159,7 +2106,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // of the work (early enough that a hopeless region dies cheaply), then every
   // 2% so a region that grows non-linearly is still caught. RSS is a syscall, so
   // it is sampled -- never read per node.
-  const uint64_t rss_before = options.logical_state ? logical_rss_before : !hooks.over_budget ? 0 : cost::process_footprint_bytes();
+  const uint64_t rss_before = !hooks.over_budget ? 0 : cost::process_footprint_bytes();
   const size_t blast_total = blast_order.size();
   result.rss_before = rss_before;
   result.blast_total = blast_total;
@@ -2451,7 +2398,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     absl::flat_hash_map<std::pair<hhds::Pin_class, bool>, int32_t> arst_index;
     const size_t first = lnet.outputs().size();
     for (auto& f : flops) {
-      if (options.logical_state || !f.async_reset || !f.arst_src.is_invalid()) {
+      if (!f.async_reset || !f.arst_src.is_invalid()) {
         continue;
       }
       for (int b = 0; b < f.bits; ++b) {
@@ -2576,69 +2523,11 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   }
   trace_stage("dclk-pos");
 
-  // Logical-state controls are live consumers, independent of a library's
-  // clock/reset cell choices. Preserve raw bits and source polarity, including
-  // computed clocks, multi-bit resets and dynamic async reset values. Constants
-  // stay in source metadata so unknown reset bits are not forced to 0/1 here.
-  if (options.logical_state) {
-    absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint32_t> control_outputs;
-    uint64_t control_bits = 0;
-    auto& table = *result.source_state;
-    const auto expose = [&](uint32_t source, State_control_kind kind, hhds::Pin_class pin, int bits) {
-      if (pin.is_invalid() || pin.is_const()) {
-        return true;
-      }
-      if (bits <= 0 || uint64_t{static_cast<uint32_t>(bits)} + control_bits > options.logical_max_nodes) {
-        return false;
-      }
-      control_bits += bits;
-      State_control control;
-      control.source = source;
-      control.kind = kind;
-      control.outputs.reserve(bits);
-      for (int bit = 0; bit < bits; ++bit) {
-        if (!admit_logical(lnet.size() + lnet.outputs().size() + 1)) {
-          return false;
-        }
-        auto [it, fresh] = control_outputs.try_emplace({pin, bit}, static_cast<uint32_t>(lnet.outputs().size()));
-        if (fresh) {
-          const auto value = abc_bit(pin, bit);
-          lnet.add_output(value, std::format("__state{}_control{}_b{}", source, static_cast<int>(kind), bit));
-        }
-        control.outputs.push_back(it->second);
-      }
-      table.controls.push_back(std::move(control));
-      return true;
-    };
-    for (const auto& f : flops) {
-      if (f.stage != 0) {
-        continue;  // every stage of a source register shares these controls
-      }
-      const auto source = logical_sources.at(f.node.get_debug_nid());
-      // Use the original clock, not the mapper's peeled clock pin.
-      const auto clock = gu::get_driver_of_sink_name(f.node, "clock_pin");
-      if (!expose(source, State_control_kind::clock, clock, real_width(clock))
-          || (f.async_reset && !expose(source, State_control_kind::async_reset, f.rst_drv, real_width(f.rst_drv)))
-          || ((f.async_reset || !f.has_reset) && !expose(source, State_control_kind::initial_value, f.rval_drv, f.bits))) {
-        result.status = Region_blast::Status::over_budget;
-        return result;
-      }
-    }
-    if (!admit_logical(lnet.size() + lnet.outputs().size())) {
-      result.status = Region_blast::Status::over_budget;
-      return result;
-    }
-  }
-
   for (const auto& [key, value] : role_roots) {
     (void)key;
     const auto& [pin, roles, excluded, root, cut] = value;
     for (int bit = 0; bit < real_width(pin); ++bit) {
       const auto signal = abc_bit(pin, bit);
-      if (options.logical_state && !admit_logical(lnet.size() + lnet.outputs().size() + 1)) {
-        result.status = Region_blast::Status::over_budget;
-        return result;
-      }
       const auto output = static_cast<uint32_t>(lnet.outputs().size());
       lnet.add_output(signal, std::format("__control_role{}", output));
       result.control_signals.push_back({output, roles, excluded, root, cut});
@@ -2659,7 +2548,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // outputs. ABC's dch implementation crashes on that empty network; retain a
   // single unobserved constant PO as a mapper sentinel. Readback intentionally
   // ignores it because it is absent from both po_order and bbox_po.
-  if (lnet.outputs().empty() && !options.logical_state) {
+  if (lnet.outputs().empty()) {
     has_dummy_po = true;
     const auto value = ops.konst(false);
     lnet.add_output(value, "__livehd_dummy_po");
@@ -2668,7 +2557,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   if (result.source_state && (!bind_source_state(*result.source_state, result) || !validate_state_controls(*result.source_state, lnet))) {
     result.status = Region_blast::Status::refused;
     diag::err("pass.synth", "state-correspondence", "internal")
-        .msg("region '{}' has inconsistent source-state and logical latch correspondence", rb.module_name)
+        .msg("region '{}' has inconsistent source-state and latch correspondence", rb.module_name)
         .emit();
   }
 

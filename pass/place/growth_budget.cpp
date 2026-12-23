@@ -51,7 +51,7 @@ Physical_size physical_size(hhds::Graph& source, const physical::Technology& tec
           continue;
         }
         const auto area = found->second.width * found->second.height;
-        if (is_tree_buffer(node.get_name())) {
+        if (is_reset_tree_buffer(node.get_name())) {
           ++result.tree_cells;  // reset/rail tree buffers are structural, not growth
           result.tree_um2 += area;
         } else {

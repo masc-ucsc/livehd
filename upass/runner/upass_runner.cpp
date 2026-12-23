@@ -20159,6 +20159,43 @@ void uPass_runner::detuple_emit_store(std::string_view name, const std::vector<L
   detuple_synthetic_ = false;
 }
 
+// `rows[i].field = value` with a run-time `i`, when each lane of `rows` is a
+// record of its own: every lane takes the value if selected, and otherwise
+// keeps what it has at this point of the program.
+void uPass_runner::detuple_emit_row_store(const std::string& var, const std::string& field, int64_t lanes, const Lnast_node& row, const Lnast_node& value) {
+  using N = Lnast_ntype;
+  const auto folded = [&](const Lnast_node& n) {
+    if (n.is_ref()) {
+      if (const auto v = try_fold_ref(n.get_name())) {
+        return Lnast_node::create_const(v->to_pyrope());
+      }
+    }
+    return n;
+  };
+  const auto seq = ++inline_seq_;
+  const auto next = folded(value);
+  for (int64_t k = 0; k < lanes; ++k) {
+    const auto leaf = std::format("{}.{}.{}", var, k, field);
+    const auto old = folded(Lnast_node::create_ref(leaf));
+    const auto hit = std::format("%dhit{}_{}", seq, k), result = std::format("%drow{}_{}", seq, k);
+    // The comparison and both arms read values whose producers may still be parked.
+    flush_deferred_emits();
+    emit_staging_op(N::create_eq(), hit, {row, Lnast_node::create_const(std::to_string(k))});
+    emit_push(N::create_unique_if());
+    emit_leaf(Lnast_node::create_ref(hit));
+    for (const auto* v : {&next, &old}) {
+      emit_push(N::create_stmts());
+      emit_push(N::create_store());
+      emit_leaf(Lnast_node::create_ref(result));
+      emit_leaf(*v);
+      emit_pop();  // store
+      emit_pop();  // stmts
+    }
+    emit_pop();  // unique_if
+    detuple_emit_store(leaf, {Lnast_node::create_ref(result)});
+  }
+}
+
 // An inferred tuple keeps references to its fields. Capture mutable leaves
 // at the copy site so later writes (including a register's next value)
 // cannot change an earlier read. Emit only after collecting all the fields,
@@ -20441,7 +20478,10 @@ bool uPass_runner::try_detuple_declare() {
         // Wires and mutable locals are combinational. Keep a fixed lane as
         // an ordinary subrecord so writes to it take effect in program
         // order. Only registers need addressed, stateful field memories.
-        const bool combinational = mode_text == "wire" || mode_text.starts_with("wire ") || mode_text == "mut" || mode_text.starts_with("mut ");
+        // A Verilog variable stays addressed: its unpacked arrays can be large
+        // and are mostly written through run-time indexes.
+        const bool combinational
+            = mode_text == "wire" || mode_text.starts_with("wire ") || ((mode_text == "mut" || mode_text.starts_with("mut ")) && !ln->is_verilog_origin());
         if (is_array && combinational && dim_node.is_const()
             && (!broadcast_init || broadcast_init->get_name() == "nil") && (init.is_invalid() || broadcast_init)) {
           const auto n = upass::array_dim_lanes(dim_node.get_name());
@@ -21457,7 +21497,38 @@ bool uPass_runner::try_detuple_store_impl() {
       }
     }
   }
+  // A run-time row of a lane-split array: check the write against the layout
+  // of one lane, as for an addressed record, then select the lane per field.
+  int64_t row_lanes = 0;
+  if (!selected && !split_it->second.memory && split_it->second.mode.starts_with("mut") && split_it->second.dimension.is_const() && rest.size() >= 2
+      && rest.front().is_ref()) {
+    const auto n = upass::array_dim_lanes(split_it->second.dimension.get_name());
+    Detuple_split lane{.mode = split_it->second.mode, .memory = true, .dimension = split_it->second.dimension, .whole_bound = true};
+    for (const auto& field : split_it->second.fields) {
+      if (field.name.starts_with("0.")) {
+        lane.fields.push_back({field.name.substr(2), field.type});
+      }
+    }
+    if (n && *n > 0 && !lane.fields.empty()) {
+      row_lanes = *n;
+      if (rest.size() > 3 && std::all_of(rest.begin() + 1, rest.end() - 1, [](const auto& k) { return k.is_const(); })) {
+        std::string path(rest[1].get_name());
+        for (size_t i = 2; i + 1 < rest.size(); ++i) {
+          path += "." + std::string(rest[i].get_name());
+        }
+        rest = {rest.front(), Lnast_node::create_const(path), rest.back()};
+      }
+      selected = std::move(lane);
+    }
+  }
   auto& split = selected ? *selected : split_it->second;
+  const auto emit_field = [&](std::string_view leaf, const std::vector<Lnast_node>& operands) {
+    if (row_lanes && operands.size() == 2) {
+      detuple_emit_row_store(var, std::string(leaf.substr(var.size() + 1)), row_lanes, operands[0], operands[1]);
+    } else {
+      detuple_emit_store(leaf, operands);
+    }
+  };
   const auto shape_hint = [&](const auto& supplied) {
     std::vector<std::string> expected, actual;
     for (const auto& f : split.fields) {
@@ -21548,7 +21619,7 @@ bool uPass_runner::try_detuple_store_impl() {
     scalar_operands.reserve(rest.size() - 1);
     scalar_operands.insert(scalar_operands.end(), rest.begin(), rest.begin() + field_pos);
     scalar_operands.push_back(rest.back());
-    detuple_emit_store(leaf_name, scalar_operands);
+    emit_field(leaf_name, scalar_operands);
     return true;
   }
 
@@ -21588,7 +21659,7 @@ bool uPass_runner::try_detuple_store_impl() {
   }
   const auto write_leaf = [&](std::string_view leaf, const Lnast_node& value) {
     if (row) {
-      detuple_emit_store(leaf, {*row, value});
+      emit_field(leaf, {*row, value});
     } else {
       detuple_emit_store(leaf, {value});
     }

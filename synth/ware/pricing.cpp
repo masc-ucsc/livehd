@@ -122,10 +122,7 @@ Price price(hhds::Graph& graph, const tmap::Match_library& tech, const synth::Wa
       // Price unplaced candidates on the same fanout table or footprint
       // estimate as design timing. A crowded compressor slot must not set
       // the pitch of every other column in an unplaced product.
-      auto region = physical::endpoint_footprint(footprint, fanout + 1 - terminals, terminals, env.wire->reference_area_um2);
-      if (env.wire->spread) {
-        region = physical::spread_footprint(region, fanout, area * env.area_scale);
-      }
+      const auto region = physical::endpoint_footprint(footprint, fanout + 1 - terminals, terminals, env.wire->reference_area_um2);
       length = env.wire->length(fanout, region);
     }
     const auto wire = env.cap_ff_um * length;

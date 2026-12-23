@@ -1256,7 +1256,7 @@ class Search:
             "synth.fanout.reset_max",
             "synth.fanout.clock_max",
             "synth.backsynth.clock_balance",
-            "pass.backsynth.topology",
+            "pass.bsyn.topology",
             "synth.backsynth.replay",
             "synth.backsynth.calls",
             "synth.backsynth.work",

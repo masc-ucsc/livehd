@@ -111,11 +111,10 @@ struct Map_options {
   // Mean wire C (fF) and resistance (ohms) indexed by selected fanout.
   std::map<unsigned, std::pair<float, float>> wire_by_fanout;
   bool depth_protect = false;
-  synth::Cut_choices choices;
   bool adaptive_cuts = false;
-  // The wire of a cell without a measured one, in fF per square root of the area of the cover. The region is placed as
-  // one block, so its nets stretch with the side of the block. 0: none.
-  float block_wire = 0;
+  // The wire of a cell without a measured one, in fF per square root of the area of the cover. The color is placed as
+  // one region, so its nets stretch with the side of the region. 0: none.
+  float color_wire = 0;
   uint32_t wire_cost = 0;  // price of a live net in percent of minimum inverter area
   // After the cover, rewrite small cones of mapped cells across cover boundaries with one or two cells, and absorb
   // inverters into their readers or drivers, when area drops and timing allows (peephole.hpp).
@@ -143,14 +142,11 @@ struct Cover_stage {
 struct Map_stats {
   Cover_stage fastest, recovered, rewritten;
   uint32_t restored_outputs = 0;
-  uint32_t windows = 0, alternatives = 0;
-  uint64_t choice_work = 0;
-  bool choices_selected = false;
   uint64_t cuts = 0;
   bool early_cover = false;  // the cover of the first area round was kept (Map_options::early_cover)
   uint32_t gates = 0, inverters = 0, buffers = 0, depth = 0;
   uint32_t upsized = 0, downsized = 0, swapped = 0;  // sizing moves
-  uint32_t wired = 0;                                // cells loaded with measured or estimated wire capacitance
+  uint32_t wired = 0;                                // cells loaded with a recorded wire, not with color_wire
   Peephole_stats peephole;                           // Map_options::peephole
   double area = 0;
   // Worst arrival of the mapped netlist under its own loads (ps), or its cell depth for an untimed library.

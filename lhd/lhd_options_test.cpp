@@ -49,7 +49,7 @@ TEST(LhdOptions, ConsumersRejectUnresolvedDriverWidths) {
   var.add(graph);
   auto& sink = livehd::diag::sink();
   sink.set_human_stderr(false);
-  for (const auto method : {"pass.abc", "pass.usyn", "pass.lec", "pass.formal", "inou.cgen.verilog"}) {
+  for (const auto method : {"pass.abc", "pass.bsyn", "pass.lec", "pass.formal", "inou.cgen.verilog"}) {
     sink.clear();
     lhd::Options opts;
     opts.workdir = "width_guard_logs";
@@ -90,23 +90,33 @@ TEST(LhdOptions, AutomaticPlacementDensityStaysBelowHardCapAfterRestartSerializa
   EXPECT_THROW(lhd::placement_search_density(.99, std::numeric_limits<double>::denorm_min()), lhd::Lhd_error);
 }
 
-// satopt is opt-in for every command. An explicit pass.satopt always wins;
-// mappers get no satopt labels (they map what compile produced).
-TEST(LhdOptions, NativeUsynMappingCapabilitiesAndSeparateOptions) {
+TEST(LhdOptions, EachMapperReadsItsOwnOptions) {
   lhd::Options opts;
-  EXPECT_TRUE(lhd::mapper_maps_cells(opts, "pass.usyn"));
-  opts.sets.emplace_back("pass.usyn.tmap", "none");
-  EXPECT_FALSE(lhd::mapper_maps_cells(opts, "pass.usyn"));
-  EXPECT_TRUE(lhd::mapper_maps_cells(opts, "pass.abc"));
-  opts.sets.emplace_back("pass.abc.flow", "resyn2");
-  Eprp_var::Eprp_dict labels;
-  lhd::merge_mapper_sets(opts, "pass.usyn", labels);
-  EXPECT_FALSE(labels.contains("flow"));
-  EXPECT_EQ(labels.at("tmap"), "none");
-  opts.sets.emplace_back("pass.usyn.tmap", "opt");
-  EXPECT_THROW(lhd::mapper_maps_cells(opts, "pass.usyn"), lhd::Lhd_error);
+  opts.sets = {
+      {       "pass.abc.flow", "resyn2"},
+      {    "synth.area_relax",      "7"},
+      {"synth.backsynth.seed",  "clean"},
+      { "synth.boundary_bits",  "false"},
+      {         "synth.adder",    "cla"}
+  };
+  Eprp_var::Eprp_dict abc, bsyn;
+  lhd::merge_mapper_sets(opts, "pass.abc", abc);
+  lhd::merge_mapper_sets(opts, "pass.bsyn", bsyn);
+  EXPECT_EQ(abc.at("flow"), "resyn2");
+  EXPECT_EQ(abc.at("area_relax"), "7");
+  EXPECT_FALSE(abc.contains("seed"));
+  EXPECT_EQ(bsyn.at("seed"), "clean");
+  for (const auto* key : {"flow", "area_relax", "boundary", "io_load", "threads", "tune_profile"}) {
+    EXPECT_FALSE(bsyn.contains(key)) << key;
+  }
+  EXPECT_EQ(abc.at("adder"), "cla");
+  EXPECT_EQ(bsyn.at("adder"), "cla");
+  EXPECT_EQ(abc.at("boundary_bits"), "false");
+  EXPECT_EQ(bsyn.at("boundary_bits"), "false");
 }
 
+// satopt is opt-in for every command. An explicit pass.satopt always wins;
+// mappers get no satopt labels (they map what compile produced).
 TEST(LhdOptions, SatoptCommandDefaultsAndExplicitOverrides) {
   for (const auto& [command, subcommand] : std::vector<std::pair<std::string, std::string>>{
            {"compile",       ""},
@@ -115,7 +125,7 @@ TEST(LhdOptions, SatoptCommandDefaultsAndExplicitOverrides) {
            {    "lec",       ""},
            {  "synth",       ""},
            {   "pass",    "abc"},
-           {   "pass",   "usyn"}
+           {   "pass",   "bsyn"}
   }) {
     lhd::Options opts;
     opts.command = command;
@@ -131,7 +141,7 @@ TEST(LhdOptions, SatoptCommandDefaultsAndExplicitOverrides) {
       EXPECT_EQ(lhd::satopt_during_compile(opts), std::string_view{value} == "true");
       if (command == "synth" || command == "pass") {
         Eprp_var::Eprp_dict labels;
-        lhd::merge_mapper_sets(opts, subcommand == "usyn" ? "pass.usyn" : "pass.abc", labels);
+        lhd::merge_mapper_sets(opts, subcommand == "bsyn" ? "pass.bsyn" : "pass.abc", labels);
         EXPECT_FALSE(labels.contains("satopt"));
       }
     }
@@ -142,41 +152,36 @@ TEST(LhdOptions, SatoptCommandDefaultsAndExplicitOverrides) {
   EXPECT_EQ(option->default_value, "false");
 }
 
-TEST(LhdOptions, DirectSeedOptionsHaveTheirOwnNamespace) {
-  const std::map<std::string, std::string> defaults{
-      {"area", "false"}, {"prefix", "true"}, {"prove", "false"}, {"seed", "off"}, {"topology", "mixed"}};
-  std::map<std::string, std::string> listed;
-  for (const auto& opt : lhd::list_set_options()) {
-    EXPECT_FALSE(opt.name.starts_with("pass.usyn.backsynth"));
-    constexpr std::string_view prefix = "pass.backsynth.";
-    if (opt.name.starts_with(prefix)) {
-      EXPECT_TRUE(listed.emplace(opt.name.substr(prefix.size()), opt.default_value).second);
-    }
-  }
-  EXPECT_EQ(listed, defaults);
+TEST(LhdOptions, RemovedMapperNamespacesNameTheReplacement) {
   lhd::Options opts;
   opts.command = "synth";
-  for (const auto& [name, value] : defaults) {
-    opts.sets.emplace_back("pass.backsynth." + name, value);
-  }
-  EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
-  Eprp_var::Eprp_dict labels;
-  lhd::merge_mapper_sets(opts, "pass.usyn", labels);
-  for (const auto& [name, value] : defaults) {
-    EXPECT_EQ(labels.at("backsynth." + name), value);
-  }
-  opts.sets = {{"pass.backsynth.tmap", "native"}};
-  EXPECT_THROW(lhd::check_known_set_passes(opts), lhd::Lhd_error);
-  for (const auto* old : {"backsynth_seed", "backsynth_prove", "backsynth_area", "backsynth_prefix", "backsynth_topology"}) {
-    SCOPED_TRACE(old);
-    opts.sets = {{std::format("pass.usyn.{}", old), "xag"}};
+  const auto refused = [&](const std::string& key, const std::string& value) {
+    opts.sets = {
+        {key, value}
+    };
     try {
       lhd::check_known_set_passes(opts);
-      ADD_FAILURE() << "retired spelling accepted";
+      ADD_FAILURE() << key << " accepted";
     } catch (const lhd::Lhd_error& e) {
-      EXPECT_NE(e.hint.find("pass.backsynth."), std::string::npos) << e.hint;
+      return e.msg + e.hint;
     }
-  }
+    return std::string{};
+  };
+  EXPECT_NE(refused("pass.usyn.sharing_fanout", "0").find("pass.bsyn.sharing_fanout=0"), std::string::npos);
+  EXPECT_NE(refused("pass.usyn.tmap_sharing_fanout", "0").find("pass.bsyn.sharing_fanout=0"), std::string::npos);
+  EXPECT_NE(refused("pass.usyn.tmap_wire_cost", "5").find("synth.tmap_wire_cost=5"), std::string::npos);
+  EXPECT_NE(refused("pass.backsynth.topology", "best").find("mixed or xag"), std::string::npos);
+  EXPECT_NE(refused("pass.backsynth.seed", "raw").find("balanced, clean or native"), std::string::npos);
+  EXPECT_NE(refused("pass.backsynth.seed", "clean").find("synth.backsynth.seed=clean"), std::string::npos);
+  EXPECT_EQ(refused("pass.usyn.tmap", "none").find("pass.bsyn.tmap"), std::string::npos);
+  EXPECT_NE(refused("pass.backsynth.topology", "xag").find("pass.bsyn"), std::string::npos);
+  EXPECT_NE(refused("pass.bsyn.seed", "clean").find("synth.backsynth.seed"), std::string::npos);
+  EXPECT_NE(refused("synth.mapper", "usyn").find("bsyn"), std::string::npos);
+  opts.sets = {
+      {"pass.bsyn.topology", "xag"},
+      {      "synth.mapper", "abc"}
+  };
+  EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
 }
 
 TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {
@@ -187,13 +192,13 @@ TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {
   EXPECT_EQ(lhd::canonical_set_key("lhd.synth.rcx_rules", "synth"), "synth.rcx_rules");
   EXPECT_EQ(lhd::canonical_set_key("synth.dr.rcx", "synth"), "synth.dr.spef");
   EXPECT_EQ(lhd::canonical_set_key("synth.potato", "synth"), "synth.potato");
-  EXPECT_EQ(lhd::canonical_set_key("synth.mapper", "pass.usyn"), "synth.mapper");
-  EXPECT_EQ(lhd::canonical_set_key("recipes", "pass.usyn"), "pass.usyn.recipes");
+  EXPECT_EQ(lhd::canonical_set_key("synth.mapper", "pass.bsyn"), "synth.mapper");
+  EXPECT_EQ(lhd::canonical_set_key("topology", "pass.bsyn"), "pass.bsyn.topology");
   EXPECT_EQ(lhd::canonical_set_key("pass.usyn.recipes", "synth"), "pass.usyn.recipes");
   // The renamed namespace stays verbatim so it reaches its directed error.
   EXPECT_EQ(lhd::canonical_set_key("pass.synth.support", "synth"), "pass.synth.support");
-  EXPECT_FALSE(lhd::retired_set_hint("pass.usyn", "out").empty());
-  EXPECT_FALSE(lhd::retired_set_hint("pass.usyn", "threads").empty());
+  EXPECT_FALSE(lhd::retired_set_hint("pass.bsyn", "out").empty());
+  EXPECT_FALSE(lhd::retired_set_hint("pass.bsyn", "threads").empty());
   // Retired synth.* keys (the hint, not the generic unknown-flag error).
   for (const auto* flag : {"partition", "stop_mux", "stop_arith", "stop_cmp", "stop_shift", "place.threads", "place.wire_rc", "place.tech_rc", "opentimer",
                            "place.reset_fanout"}) {
@@ -202,14 +207,14 @@ TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {
   EXPECT_FALSE(lhd::retired_set_hint("pass.abc", "threads").empty());
   EXPECT_FALSE(lhd::retired_set_hint("pass.abc", "qor").empty());
   EXPECT_FALSE(lhd::retired_set_hint("pass.abc", "memory_max_bits").empty());
-  EXPECT_FALSE(lhd::retired_set_hint("pass.usyn", "memory_max_bits").empty());
+  EXPECT_FALSE(lhd::retired_set_hint("pass.bsyn", "memory_max_bits").empty());
   EXPECT_FALSE(lhd::retired_set_hint("synth", "memory.min_bits").empty());
   EXPECT_FALSE(lhd::retired_set_hint("pass.abc", "memory").empty());
-  EXPECT_FALSE(lhd::retired_set_hint("pass.usyn", "memory").empty());
+  EXPECT_FALSE(lhd::retired_set_hint("pass.bsyn", "memory").empty());
   // Region inputs are always fanout-treed: the switch is retired under every spelling.
   EXPECT_NE(lhd::retired_set_hint("synth", "boundary_buffer").find("always fanout-treed"), std::string_view::npos);
   EXPECT_NE(lhd::retired_set_hint("pass.abc", "boundary_buffer").find("always fanout-treed"), std::string_view::npos);
-  EXPECT_NE(lhd::retired_set_hint("pass.usyn", "boundary_buffer").find("always fanout-treed"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("pass.bsyn", "boundary_buffer").find("always fanout-treed"), std::string_view::npos);
   for (const auto* flag : {"place.resize.gp", "place.resize.gp_margin", "place.resize.gp_trials"}) {
     EXPECT_FALSE(lhd::retired_set_hint("synth", flag).empty()) << flag;
   }
@@ -229,7 +234,7 @@ TEST(LhdOptions, RetiredLabelsAreHiddenAndRejected) {
            "compile.formal.enabled",
            "pass.abc.out",
            "pass.abc.satopt",
-           "pass.usyn.satopt",
+           "pass.bsyn.satopt",
            "pass.partition.out",
            "pass.liberty.out",
            "pass.single_edge.out",
@@ -474,7 +479,7 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
                 .at("delay"),
             "222");
   {
-    // pass.usyn reads the same synth.delay spelling as pass.abc.
+    // pass.bsyn reads the same synth.delay spelling as pass.abc.
     lhd::Options opts;
     opts.sets = {
         {    "synth.sdc",    dir + "/frac.sdc"},
@@ -482,7 +487,7 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
         {  "synth.delay",                "222"}
     };
     Eprp_var::Eprp_dict labels;
-    lhd::merge_mapper_sets(opts, "pass.usyn", labels);
+    lhd::merge_mapper_sets(opts, "pass.bsyn", labels);
     EXPECT_EQ(labels.at("delay"), "222");
   }
   EXPECT_EQ(merged({
@@ -508,7 +513,7 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
     ASSERT_TRUE(clocks[0].waveform);
     EXPECT_DOUBLE_EQ((*clocks[0].waveform)[1], 450);
   }
-  // A period is the number of the file, in double: the domino schedule puts 0.9 ns on a 1e-6 ps grid.
+  // A period is the number of the file, in double.
   EXPECT_EQ(lhd::sdc_clocks(dir + "/frac_ns.sdc").at(0).period.value(), 0.9);
   EXPECT_EQ(lhd::sdc_min_clock_period_ps(dir + "/frac_ns.sdc", dir + "/frac_ns.lib").value(), 0.9 * 1e3);
   const lhd::Options no_library;
@@ -557,7 +562,7 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     lhd::merge_mapper_sets(opts, method, labels);
     return labels;
   };
-  for (const auto* method : {"pass.usyn", "pass.abc"}) {
+  for (const auto* method : {"pass.bsyn", "pass.abc"}) {
     EXPECT_EQ(merged({}, method).at("max_fanout"), "32");
     EXPECT_EQ(merged({}, method).at("icg_fanout"), "24");
     EXPECT_EQ(merged(
@@ -613,22 +618,22 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
                     {              "synth.place", "true"},
                     {"synth.clock.tree.after_gr", "true"}
   },
-                "pass.usyn")
+                "pass.bsyn")
                 .at("icg_fanout"),
             "0");
   EXPECT_EQ(merged(
                 {
                     {              "synth.place", "true"},
                     {"synth.clock.tree.after_gr", "true"},
-                    {     "synth.clock.icg_fanout",   "16"}
+                    {   "synth.clock.icg_fanout",   "16"}
   },
-                "pass.usyn")
+                "pass.bsyn")
                 .at("icg_fanout"),
             "16");
 }
 
 // The synthesis clock options live under synth.clock.*, the data fanout cap under synth.fanout.*: one spelling for
-// either mapper, the old synth.* and pass.abc|usyn spellings refused with a hint naming the new one.
+// either mapper, the old synth.* and pass.abc|bsyn spellings refused with a hint naming the new one.
 TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
   const auto listed = lhd::list_set_options();
   const auto has    = [&](std::string_view name) {
@@ -643,8 +648,8 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
   }
   EXPECT_TRUE(has("synth.clock.bypass_regs"));
   EXPECT_TRUE(has("synth.clock.bypass_bits"));
-  // The reset distribution stays with pcrs; the domino options stay where they are (experimental).
-  for (const auto* name : {"synth.place.pcrs", "synth.place.pcrs.reset_pipeline", "synth.place.pcrs.reset_after_gr", "synth.place.domino_sizing"}) {
+  // The reset distribution stays with pcrs.
+  for (const auto* name : {"synth.place.pcrs", "synth.place.pcrs.reset_pipeline", "synth.place.pcrs.reset_after_gr"}) {
     EXPECT_TRUE(has(name)) << name;
   }
   for (const auto& [old_name, now] : std::vector<std::pair<std::string_view, std::string_view>>{
@@ -668,7 +673,7 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     EXPECT_FALSE(has("synth." + std::string(old_name))) << old_name;
     EXPECT_NE(lhd::retired_set_hint("synth", old_name).find(now), std::string_view::npos) << old_name;
   }
-  for (const auto* method : {"pass.abc", "pass.usyn"}) {
+  for (const auto* method : {"pass.abc", "pass.bsyn"}) {
     for (const auto& [label, now] : std::vector<std::pair<std::string_view, std::string_view>>{
              {   "icg_fanout",    "synth.clock.icg_fanout"},
              {"icg_input_min", "synth.clock.icg_input_min"},
@@ -678,7 +683,7 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     }) {
       EXPECT_FALSE(has(std::string(method) + "." + std::string(label))) << method << "." << label;
       EXPECT_NE(lhd::retired_set_hint(method, label).find(now), std::string_view::npos) << method << "." << label;
-      // The short spelling after `lhd pass abc|usyn` lands on the shared synth.* key.
+      // The short spelling after `lhd pass abc|bsyn` lands on the shared synth.* key.
       EXPECT_EQ(lhd::canonical_set_key(std::string(label), method), now) << method << "." << label;
     }
   }
@@ -691,7 +696,7 @@ TEST(LhdOptions, ClockAndFanoutOptionsAreGrouped) {
     lhd::merge_mapper_sets(opts, method, labels);
     return labels;
   };
-  for (const auto* method : {"pass.abc", "pass.usyn"}) {
+  for (const auto* method : {"pass.abc", "pass.bsyn"}) {
     SCOPED_TRACE(method);
     const auto labels = merged(
         {
@@ -755,7 +760,7 @@ TEST(LhdOptions, AdaptiveReplayFollowsIncrementalBsynSearch) {
   EXPECT_EQ(replay(), "off");
   opts.incremental = true;
   for (const auto& [key, value] : {
-           std::pair{          "synth.mapper",  "usyn"},
+           std::pair{          "synth.mapper",   "abc"},
            {          "synth.mapper",   "abc"},
            {"synth.backsynth.search",   "off"},
            {"synth.backsynth.search", "check"},
@@ -800,7 +805,7 @@ TEST(LhdOptions, MixedRealizationDefaultsFollowTheRouteAndItsPrerequisites) {
   EXPECT_EQ(resolved("place.virtual_buffers.repeaters"), "true");
   EXPECT_EQ(resolved("dr.gcell_repair"), "true");
   Eprp_var::Eprp_dict labels;
-  lhd::merge_mapper_sets(opts, "pass.usyn", labels);
+  lhd::merge_mapper_sets(opts, "pass.bsyn", labels);
   EXPECT_EQ(labels.at("icg_fanout"), "0");
   // Without the global-route realization a full placement keeps its buffers virtual (repeater model on); a flow
   // without virtual buffers or buffer edits has nothing to model.
@@ -1045,7 +1050,6 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {       "synth.place.repair_electrical.split_wire_um",     "0"},
            {"synth.place.repair_electrical.fanout_limit.cluster",    "32"},
            {                     "synth.place.repair.iterations",     "3"},
-           {                    "synth.place.domino_rail_fanout",    "32"},
            {                                "synth.place.resize",  "true"},
            {                        "synth.place.buffer_cleanup",  "auto"},
            {             "synth.place.buffer_cleanup.max_fanout",   "256"},
@@ -1499,7 +1503,7 @@ TEST(LhdOptions, PositionalMetadataIsNotSourceAndMergesByClass) {
     EXPECT_THROW(lhd::load_metadata(removed), lhd::Lhd_error);
   }
   const auto listed = lhd::list_set_options();
-  for (const auto* method : {"pass.abc", "pass.usyn"}) {
+  for (const auto* method : {"pass.abc", "pass.bsyn"}) {
     for (const auto* flag : {"tune_file", "tune_metadata", "tune_design"}) {
       const auto key = std::string(method) + "." + flag;
       EXPECT_TRUE(std::none_of(listed.begin(), listed.end(), [&](const auto& option) { return option.name == key; }));
@@ -1544,7 +1548,7 @@ TEST(LhdOptions, RetiredSynthesisTimeLimitsAreRefused) {
   }
   EXPECT_NE(lhd::retired_set_hint("synth", "tune.time_ms").find("synth.tune.attempts"), std::string_view::npos);
   EXPECT_NE(lhd::retired_set_hint("pass.abc", "tune_time_ms").find("synth.tune.patience"), std::string_view::npos);
-  EXPECT_NE(lhd::retired_set_hint("pass.usyn", "tune_time_ms").find("synth.tune.patience"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("pass.bsyn", "tune_time_ms").find("synth.tune.patience"), std::string_view::npos);
   EXPECT_NE(lhd::retired_set_hint("pass.formal", "timeout").find("question_budget"), std::string_view::npos);
   EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "compile.formal.question_budget"; }));
 }

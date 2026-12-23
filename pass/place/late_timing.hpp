@@ -52,22 +52,6 @@ struct Constraints {
   // Load on an output port the SDC gives no set_load (synth.io_load, shared with OpenTimer and the mappers).
   double default_output_load_ff = 0;
 };
-// A capture endpoint's share of its clock period: the setup requirement is
-// fraction * period - uncertainty - setup, and the endpoint's period estimate
-// is period - slack / fraction. Fraction 1 with the clock uncertainty is the
-// ordinary full-cycle check.
-struct Capture_budget {
-  double fraction = 1;                   // (0,1]
-  std::optional<double> uncertainty_ps;  // replaces the clock uncertainty for this cell's setup checks
-};
-// Characterized cells outside the Liberty library, looked up by declaration
-// name after it. A name must not collide with a Liberty cell. Capture budgets
-// are keyed by cell name; an absent entry is {1, clock uncertainty}.
-struct Provisional_cells {
-  liberty::timing::Library library;
-  std::map<std::string, Capture_budget> capture;
-  std::string label;
-};
 using Predecessor = timing::fast::Arc_predecessor;
 struct State {
   std::optional<double> arrival_ps, required_ps, slew_ps, load_ff;
@@ -116,16 +100,6 @@ struct Evaluation_options {
   // Graph vertices reference Result::pins and retain separate launch domains.
   bool capture_feasible_graph = false;
   Driver_options driver;
-  // Seed only the clock-to-Q launches of cells (by declaration name) the
-  // filter accepts, and timed inputs only with seed_inputs, so endpoint
-  // slack can be split by launch class. Requirements are unchanged; an
-  // endpoint no seeded launch reaches is reported uncovered.
-  std::function<bool(std::string_view cell)> launch_filter;
-  bool seed_inputs = true;
-  // Keep only the setup checks whose capture fraction (Capture_budget; 1 for
-  // Liberty cells and outputs) the filter accepts, so pin slack can be split
-  // by capture budget. The other endpoints keep no requirement.
-  std::function<bool(double fraction)> capture_filter;
 };
 struct Result {
   struct Domain_state {
@@ -161,10 +135,6 @@ struct Result {
   size_t driver_fits = 0, distributed_driver_fits = 0, lumped_driver_fits = 0, driver_fit_failures = 0;
   size_t table_boundary_driver_fits = 0;
   size_t full_load_boundary_driver_fits = 0, crossing_boundary_driver_fits = 0;
-  // Timed endpoints with a capture fraction below 1. Their period estimate is
-  // period - slack / fraction; WNS/TNS keep the raw slack. The feasible-graph
-  // objective and GP timing do not support them.
-  size_t fractional_endpoints = 0;
   // Optimization consumers require certified period coverage; an incomplete
   // observation must never become a zero-delay scalar feedback result.
   timing::Feedback feedback() const;
@@ -184,15 +154,13 @@ struct Result {
 // Unsupported clocks, latches, conditions or library coverage are
 // reported and cannot produce certified Fmax. RC uses charge-matched pi driver
 // and Elmore load waveforms with explicit characterized boundary approximations.
-// Provisional cells extend the Liberty lookup; without them (or with an empty
-// set) every result is unchanged.
 class Waveform_session {
   struct Impl;
   std::unique_ptr<Impl> impl;
 
 public:
   Waveform_session(const hhds::Graph& graph, std::shared_ptr<const liberty::timing::Library> models, Constraints constraints, uint64_t topology_generation = 0,
-                   uint64_t model_generation = 0, std::shared_ptr<const Provisional_cells> provisional = nullptr);
+                   uint64_t model_generation = 0);
   ~Waveform_session();
   Waveform_session(Waveform_session&&) noexcept;
   Waveform_session& operator=(Waveform_session&&) noexcept;

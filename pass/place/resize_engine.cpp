@@ -2710,7 +2710,7 @@ void detail::publish_engine_qor(Result& placed, const std::string& prior_qor, st
           carry(entry.name, entry.value, true);
         }
       }
-      for (const auto* name : {"timing_driven", "resize", "repair", "resynth", "wirelength_resynth", "domino_sizing"}) {
+      for (const auto* name : {"timing_driven", "resize", "repair", "resynth", "wirelength_resynth"}) {
         if (const auto entry = prior.FindMember(name); entry != prior.MemberEnd()) {
           carry(entry->name, entry->value, false);
         }
@@ -2753,9 +2753,6 @@ static Resize_trial resize_trial(const Result& state, const Options& options, co
   auto trial_options = options;
   trial_options.cache_dir = {};
   trial_options.legalize_cells = true;
-  if (options.optimization_multirow_eco) {
-    trial_options.multirow_eco = options.optimization_multirow_eco;
-  }
   trial_options.net_weights = std::move(inherited_weights);
   trial_options.previous = std::make_shared<physical::Floorplan>(state.floorplan);
   trial_options.changed_cells = changed_names(edits);
@@ -2823,17 +2820,6 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
   std::map<std::string, std::vector<std::string>> inherited;
   std::unordered_map<std::string, std::string> roots;
   for (const auto& e : edits) {
-    if (e.kind == Resize_edit::Kind::variant) {
-      auto n = nodes.at(e.instance);
-      const auto io = n.get_subnode_io();
-      const auto* from = options.custom_cells && io ? options.custom_cells->find(io->get_name()) : nullptr;
-      const auto* to = options.custom_cells ? options.custom_cells->find(e.master) : nullptr;
-      if (!from || !to) {
-        throw std::runtime_error("variant edit outside the custom cell catalog: " + e.instance + " -> " + e.master);
-      }
-      change_custom_master(n, *from, *to);
-      continue;
-    }
     if (e.kind == Resize_edit::Kind::resize) {
       auto n = nodes.at(e.instance);
       const auto* from = combinational(n, lib->cells);

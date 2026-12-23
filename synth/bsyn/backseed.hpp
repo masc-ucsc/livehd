@@ -8,7 +8,7 @@
 #include <span>
 
 #include "mapper.hpp"
-#include "semantic_region.hpp"
+#include "region_import.hpp"
 #include "xag_balance.hpp"
 
 namespace livehd::bsyn {
@@ -16,13 +16,13 @@ namespace livehd::bsyn {
 // The two graphs share values, not node numbers. Expanding an XOR, structural
 // hashing and a complemented representative all break a node-number mapping.
 struct Backseed {
-  usyn::Semantic_region region;
+  xag::Semantic_region region;
   tmap::Subject subject;
   std::vector<uint32_t> literals;
-  uint32_t literal(usyn::Xsignal x) const { return literals.at(x.id) ^ uint32_t(x.inverted); }
+  uint32_t literal(xag::Xsignal x) const { return literals.at(x.id) ^ uint32_t(x.inverted); }
   std::string structure;
   // Subject node -> XAG signal, also for the interior of expanded XORs.
-  std::vector<usyn::Xsignal> reverse;
+  std::vector<xag::Xsignal> reverse;
   std::vector<uint32_t> cover, types;
   std::vector<std::vector<uint32_t>> inputs;
   // Cache hits need only the physical binding and literal bounds. The XAG
@@ -35,14 +35,14 @@ struct Backseed {
   static std::unique_ptr<Backseed> restore(std::string_view data);
   bool bind_cover(const synth::Cell_netlist& net, const tmap::Match_library& lib);
   std::optional<uint32_t> instance(std::string_view name) const;
-  usyn::Xsignal signal(uint32_t lit) const {
+  xag::Xsignal signal(uint32_t lit) const {
     auto x = reverse.at(lit / 2);
     return lit & 1 ? ~x : x;
   }
   double import_ms = 0, balance_ms = 0, cleanup_ms = 0;
-  size_t aig_roots = 0;   // roots of the AND-only graph, or the choices of a mixed one
-  size_t aig_merged = 0;  // mixed: AND-only nodes found equal to an original node
-  size_t aig_alike = 0;   // mixed: AND-only nodes with the simulation patterns of an original node
+  size_t aig_roots = 0;   // choices of a mixed graph
+  size_t aig_merged = 0;  // AND-only nodes found equal to an original node
+  size_t aig_alike = 0;   // AND-only nodes with the simulation patterns of an original node
   uint64_t aig_swept = 0, aig_rewrites = 0, aig_resubs = 0;
   size_t word_saved = 0;                // gates that factoring the words of the region saves
   uint64_t chains = 0, chain_taps = 0;  // shared chains given a prefix network, and their stages it serves
@@ -53,20 +53,18 @@ struct Backseed {
 enum class Seed_proof { proven, different, invalid, undecided };
 Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& mapped, const synth::Cell_library& cells);
 
+// `mode`: balanced (balance only), clean (also the residual cleanup) or native (the order of the ordinary mapper).
 // A direct seed never copies a gate. `chains` is the network a chain read at every stage gets (a fixed-priority
 // grant, a first-free search): it follows the adder architecture of the run. `late` has the logic levels in front
 // of each region input (empty: none): the balance puts a late input near the output.
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
-                                         usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains = usyn::Chain_prefix::ripple,
+                                         xag::Budget& work, std::string& reason, xag::Chain_prefix chains = xag::Chain_prefix::ripple,
                                          std::span<const uint32_t> late = {}, bool factor = false, bool split_late = false, bool word = false);
 
-// Optimize a separate AND-only implementation of the same region. Preserve
-// the XAG so the two mapped implementations can compete. `mixed` returns
-// one graph with both implementations instead: every PO and D cone of the
-// original names its AND-only cone as a mapping choice, so a single cover
-// picks between them cut by cut. A null result with no error means keep
-// the original seed.
-std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& work, std::string& reason, bool mixed = false);
+// Optimize an AND-only implementation of the same region and return one graph with both: every PO and D cone of
+// the original names its AND-only cone as a mapping choice, so a single cover picks between them cut by cut. A null
+// result with work left means keep the original seed.
+std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& work, std::string& reason);
 
 }  // namespace livehd::bsyn
 

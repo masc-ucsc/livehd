@@ -10,8 +10,7 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   -d ware-direct,ware-window
 ```
 
-For native USYN use `--set synth.mapper=usyn --set pass.usyn.tmap=native`.
-The ABC adapter does not dispatch these generators.
+`synth.mapper=abc` does not dispatch these generators.
 
 * **auto** starts with a native BSYN reference, including logic shared
   across operator boundaries. For the ware trial, BSYN maps the surrounding
@@ -59,13 +58,6 @@ The ABC adapter does not dispatch these generators.
   multiple variable operands and missing timing data bypass the screen.
   When a single generated arithmetic block already selected its fastest
   candidate under `auto`, the search skips the identical `fastest` retry.
-* Native USYN with automatic covers also tries generated arithmetic after
-  timing closure if the library offers usable paired adders and the design
-  fits the cover search. It keeps that trial only if area falls without
-  losing slack. For small designs with a generated increment or decrement,
-  a prefix shared with the surrounding control can win under the same rule
-  or gain at least 5% of the mapping budget in slack at up to 2% extra
-  area. Without whole-design sizing the mapper prices paired arithmetic locally.
 * With `synth.covers=false` the mapper selects locally. In automatic mode
   with no explicit delay target or paired adder cells, BSYN keeps arithmetic
   in its native search. Memory and explicit block choices remain eligible.
@@ -79,12 +71,7 @@ The ABC adapter does not dispatch these generators.
   with input isolation. Before sizing, virtual stages use the largest
   eligible Liberty buffer area. The smallest feasible candidate wins. When all
   candidates miss, the least late one wins. An explicit source delay takes
-  precedence over the default budget. For automatic native USYN arithmetic
-  with an SDC and an explicit region delay, local pricing uses at most half
-  the shortest clock period to leave time for logic around the operator.
-  Explicit block plans and source delays take precedence. If the design
-  misses timing, USYN also tries Brent–Kung and lets the balancing and
-  sharing trials optimize through the arithmetic. Measured port times from a prior
+  precedence over the default budget. Measured port times from a prior
   placement can refine local timing on a remap.
 * **smallest** minimizes area and **fastest** maximizes setup slack,
   even for a clock that both alternatives meet. With timed BSYN covers
@@ -155,15 +142,15 @@ The ABC adapter does not dispatch these generators.
   match. Changed coordinates or local demand require new feedback.
   To search utilization on a generated core, `synth.place.utilization=0`
   uses the existing area search and its workdir history.
-* **pass.usyn.ware_plan** sets recipes by hand, as `key=recipe,...`, with recipes
+* **pass.bsyn.ware_plan** sets recipes by hand, as `key=recipe,...`, with recipes
   `auto`, `smallest`, `fastest`, `logic` and the adder recipes below. The key is
   an instance name such as `_g_mult_5d1c03aa_0`, `@module` for an operation that is a
   whole module, `memory` for all register files, or `*` for the rest.
   `auto@200` prices an individual block against a 200 ps budget.
   `*=carry4` measures one recipe everywhere.
-* **synth.wire_spread** defaults to false. It changes the length estimate of
-  every unplaced net with several sinks, generated or not. See
-  [wire length](measurements.md#wire-length-before-placement).
+* **synth.wire_spread** defaults to `color`: the length of an unplaced net,
+  generated or not, follows the area of its color. The prices of candidate
+  recipes still pack the cells of a net together. See [wire length](measurements.md#wire-length-before-placement).
 * **synth.memory** still determines which memories become flops. Use
   `--set synth.memory=flops` to request that realization for the comparison.
   An operation the generator accepts gets a module of its own when it sits in
@@ -187,8 +174,7 @@ The sizer does not read them yet.
 
 1. [Generator](generator.hpp) operates on the private synthesis copy.
    `extract` uses the existing ware specializer to share eligible arithmetic
-   definitions and preserve the typed boundary. USYN calls `defer` to carry
-   those operations through its logical graph. BSYN can consume them directly.
+   definitions and preserve the typed boundary.
    Memory lowering calls `claim` after specialization and pruning, before RTL
    expansion. Decline unsupported semantics here. An accepted memory must
    reach the mapper with its named interface intact.
@@ -347,7 +333,7 @@ splits the totals by block, stage and clock or signal using the routed DEF's
 bazel test -c opt --config=all //synth/ware:all
 python3 synth/ware/compare.py "$LIB" --node 130 --blocks add --widths 4 8 --prove
 python3 synth/ware/compare.py "$LIB" --node 130 --period 4 --search --recipes smallest fastest auto --prove
-python3 synth/ware/compare.py "$LIB" --node 130 --mapper usyn --blocks mul rf --prove
+python3 synth/ware/compare.py "$LIB" --node 130 --mapper bsyn --blocks mul rf --prove
 ```
 
 Supply the process node of the selected library. Use `--period` in the

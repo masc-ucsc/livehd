@@ -14,8 +14,8 @@ def measure(work, budget):
     if "place" in qor:
         raise ValueError("use synthesis-only inputs for the mapped setup comparison")
     report = qor["abc"]
-    if (report["mapper"], report["provider"]) != ("usyn", "native"):
-        raise ValueError("cut trials require USYN with native mapping")
+    if report["mapper"] != "bsyn":
+        raise ValueError("cut trials require synth.mapper=bsyn")
     if report["physical"]["cut_limit"] != budget:
         raise ValueError(f"requested cut budget {budget} did not reach the native mapper")
     audit = json.loads((work / "synth/fanout.json").read_text())
@@ -102,7 +102,7 @@ def main():
     synth = opt.args[1:]
     # lhd forwards everything after its own -- verbatim, including apparent flags.
     split = synth.index("--") if "--" in synth else len(synth)
-    reserved = ("--workdir", "--emit", "--result-json", "pass.usyn.tmap_cut_limit=", "--set=pass.usyn.tmap_cut_limit=")
+    reserved = ("--workdir", "--emit", "--result-json", "pass.bsyn.cut_limit=", "--set=pass.bsyn.cut_limit=")
     if opt.args[:1] != ["--"] or any(a.startswith(reserved) for a in synth[:split]):
         parser.error("supply synth inputs after -- and let the trial runner manage outputs and cut budgets")
     opt.workdir.mkdir(parents=True)
@@ -125,7 +125,7 @@ def main():
             "--set",
             "synth.place.virtual_buffers.realize=true",
             "--set",
-            f"pass.usyn.tmap_cut_limit={budget}",
+            f"pass.bsyn.cut_limit={budget}",
             *synth[split:],
         ]
         with (work / "run.log").open("w") as log:

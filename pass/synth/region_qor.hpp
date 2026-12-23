@@ -99,7 +99,7 @@ struct Region_qor {
   float miss = 0, mean_miss = 0;
   size_t word_saved = 0;                             // gates a factored seed has less than this one
   std::function<void()> publish;                     // hands what the backend keeps of this mapping to the design, once it is the chosen one
-  std::shared_ptr<const std::string> hook_evidence;  // Region_rewrite::evidence
+  std::shared_ptr<const std::string> evidence;       // stored with the cache row, see Driver_options::evidence_valid
   std::string module;                                // region module name (<top>__c<color>)
   int color = 0;
   int ware_trials = 0;

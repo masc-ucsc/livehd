@@ -1,7 +1,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # Common, ABC-free synthesis infrastructure shared by every mapper backend
-# (pass/abc) and by unate synthesis (pass/usyn): the arithmetic builders, the
+# (pass/abc, pass/tmap): the arithmetic builders, the
 # Lnet (the flat k-LUT network a region is blasted into), ware and memory
 # lowering, the SAT simplifications (the mux-fact sweep takes its prover as a
 # callback), loop preparation, the region driver and writer, and the
@@ -43,8 +43,8 @@ filegroup(
 # (and whether its QN pin is read as Q), so a ranking change confined to that
 # file must invalidate cached bodies too.
 #
-# Backend salts fold this one in: //pass/abc:abc_salt hashes synth_salt.hpp,
-# and //pass/usyn:usyn_salt hashes synth_salt.hpp directly, without ABC.
+# Backend salts fold this one in: //pass/abc:abc_salt and //pass/tmap:tmap_salt
+# hash synth_salt.hpp.
 genrule(
     name = "synth_salt",
     srcs = [
@@ -77,7 +77,6 @@ genrule(
         "//pass/abc:__pkg__",
         "//pass/satopt:__pkg__",
         "//pass/tmap:__pkg__",
-        "//pass/usyn:__pkg__",
     ],
 )
 
@@ -205,17 +204,6 @@ cc_test(
 )
 
 cc_test(
-    name = "tmap_test",
-    srcs = ["tmap_test.cpp"],
-    copts = COPTS,
-    deps = [
-        ":synth",
-        "@googletest//:gtest_main",
-        "@hhds//hhds:core",
-    ],
-)
-
-cc_test(
     name = "source_state_test",
     srcs = ["source_state_test.cpp"],
     copts = COPTS,
@@ -277,18 +265,6 @@ cc_test(
         ":synth",
         "//graph",
         "//pass/lec:lec_query",
-        "@googletest//:gtest_main",
-        "@hhds//hhds:graph",
-    ],
-)
-
-cc_test(
-    name = "gated_fold_test",
-    srcs = ["gated_fold_test.cpp"],
-    copts = COPTS,
-    deps = [
-        ":synth",
-        "//graph",
         "@googletest//:gtest_main",
         "@hhds//hhds:graph",
     ],
@@ -407,17 +383,6 @@ cc_test(
 cc_test(
     name = "sharing_hint_test",
     srcs = ["sharing_hint_test.cpp"],
-    copts = COPTS,
-    deps = [
-        ":synth",
-        "//graph",
-        "@googletest//:gtest_main",
-    ],
-)
-
-cc_test(
-    name = "mapped_cost_test",
-    srcs = ["mapped_cost_test.cpp"],
     copts = COPTS,
     deps = [
         ":synth",

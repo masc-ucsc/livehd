@@ -4,8 +4,8 @@ BSYN is the default mapper for the fused `lhd synth` flow.
 The first mapped hierarchy supplies legal implementations,
 the boundary loads and the paths to improve. The native mapper builds the balanced seed.
 Backward search runs with fast timing and an SDC. Without an SDC or with
-timing disabled the default flow stops at the mapped seed. Select
-`synth.mapper=usyn` to use the register-rooted mapper instead.
+timing disabled the default flow stops at the mapped seed. `synth.mapper=abc`
+selects ABC instead.
 
 ```sh
 lhd synth design.sv --top top --workdir W --stats \
@@ -22,53 +22,33 @@ boundaries once the mapped timing is known.
 
 ## Direct seed options
 
-`lhd pass usyn` with `pass.usyn.tmap=native` accepts these options via
-`--set` or a `[pass.backsynth]` table in TOML.
+`lhd pass bsyn` accepts these options via `--set` or a `[pass.bsyn]` table in TOML.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `pass.backsynth.seed` | `off` | Select a direct seed, for example `balanced`. |
-| `pass.backsynth.topology` | `mixed` | Map a direct seed as `xag`, as the optimized `aig`, as the `best` of the two per region, or as both in one graph with choices (`mixed`). |
-| `pass.backsynth.area` | `false` | Allow native peephole cleanup on area covers. |
-| `pass.backsynth.prefix` | `true` | Build a shared prefix network for eligible chains. |
-| `pass.backsynth.prove` | `false` | Prove each seed against its original mapped logic. |
+| `pass.bsyn.topology` | `mixed` | `mixed`: every cone also offers its optimized AND-only form to the cover. `xag`: the AND/XOR graph alone. |
+| `pass.bsyn.area` | `false` | Allow native peephole cleanup on area covers. |
+| `pass.bsyn.prefix` | `true` | Build a shared prefix network for eligible chains. |
+| `pass.bsyn.sharing_fanout` | `16` | Readers from which a shared cone maps as its own boundary. `0` disables. |
+| `pass.bsyn.cut_limit` | `12` | Priority cuts retained per node. |
 
-In the fused `lhd synth` flow, `synth.backsynth.seed` and
-`synth.backsynth.prove` control seed selection and proof. The default
-BSYN flow selects a balanced seed.
+`synth.backsynth.seed` and `synth.backsynth.prove` control seed selection and proof.
 
-## Comparing XAG and AIG covers
+## One graph with two topologies
 
-BSYN defaults to `pass.backsynth.topology=mixed` and maps each
-region once on a graph that holds both topologies. This option belongs
-to the shared native mapping entry point. Use
-`--set pass.backsynth.topology=xag` to keep the original seed, `aig`
-to measure the alternative alone, or `best` to map both and keep one
-per region.
+With `pass.bsyn.topology=mixed` (the default) BSYN maps each region once, on a
+graph that holds both an AND/XOR structure and an AND-only one.
+`--set pass.bsyn.topology=xag` keeps the original seed alone.
 
 The AIG starts from the optimized seed. Each XOR becomes two products
 and their OR, represented by ANDs and complemented edges. The native
 optimizer sweeps equivalent functions, balances logic and mux chains,
 rewrites four-input cuts and tries resubstitution with up to two new
 ANDs. A final balance exposes the result to cut enumeration. Rewrites
-and resubstitution cannot introduce XOR nodes in this branch. Both
-covers still have access to the full cell library, including XOR gates.
+and resubstitution cannot introduce XOR nodes in this branch. The cover
+still has access to the full cell library, including XOR gates.
 
-In `best` mode the mapper skips identical subjects. It prices both
-distinct covers using the same region boundary. A cover that meets
-the region budget wins over a miss. When both pass, smaller area wins.
-When both miss, the local score is area × delay², minimized. With no
-positive budget the same score applies to positive delays. This first
-comparison precedes whole-design timing and uses a fixed exponent of
-two. The delay of a region times a net over the fanout cap behind the
-tree that synthesis builds after mapping, as the cover itself priced
-it, not as one unbuffered load.
-The later backward search has its own `synth.backsynth.delay_exponent`.
-The winning graph, literal bindings and mapped cells stay together.
-A different region can choose the other topology.
-
-With `pass.backsynth.topology=mixed`, BSYN maps each region once, on
-one graph that holds both structures. The optimized AIG is rebuilt on
+The optimized AIG is rebuilt on
 top of the XAG one node at a time. An operand already proven equal to
 an XAG node is that node, so structural hashing shares all the two
 have in common and only the logic that differs is added. A new node is
@@ -105,10 +85,7 @@ the seed, optimization and mapping time of each region for any
 topology. These are structures before gate sizing or placed wire
 delay. The later backward search still operates as usual.
 
-Use `-d backseed-aig,backseed-topology` on a cold run to see optimization
-counts and paired mapping decisions. The parity count includes XOR and
-XNOR. Both parity and NOR counts use the matched cell truth tables for
-two through six inputs. To isolate the first cover from subsequent
+To isolate the first cover from subsequent
 architecture trials and backward search, add
 `--set synth.covers=false --set synth.backsynth.replay=off --set synth.backsynth.search=off`.
 The emitted design still goes through normal electrical handling and
@@ -116,25 +93,19 @@ sizing. The per-region diagnostics describe the earlier mapping.
 
 ## Choosing an architecture
 
-With automatic seed selection, the synthesis-only cover search can also
-map the register-rooted USYN logic as a `native` candidate. It competes
+In a synthesis-only run the cover search also maps the logic as elaborated, without
+restructuring, as a `native` candidate. It competes
 after the local trials and before generated arithmetic, within the same
 timer budget. Its distribution trees stay virtual through sizing and
 backward search. Explicit seed selection suppresses this extra trial.
 
-The command above starts from the direct balanced XAG by default.
-It uses the shared region driver and the pass.usyn entry point, skipping
-USYN logic synthesis and ABC. To reproduce the earlier USYN-based runs,
-add `--set synth.backsynth.seed=native`. Both paths use the native
-technology mapper and the BSYN timing search.
-
-ABC, USYN and direct BSYN take the same architecture options. Leave the
+ABC and BSYN take the same architecture options. Leave the
 choice at `auto` to let each flow choose, or pin a family for a comparison.
 
-| Option | Explicit implementations | Direct BSYN automatic policy |
+| Option | Explicit implementations | BSYN automatic policy |
 | --- | --- | --- |
-| `synth.adder` | `rca`, `cska`, `cla`, `prefix`, `brent`, `sklansky` | Same as USYN. Start with Brent–Kung for sums from 8 bits with a delay budget (16 otherwise), comparisons from 8 bits and product carries. Use ripple below the thresholds. Try prefix on a timing miss. |
-| `synth.multiplier` | `array`, `tree`, `csa`, `tdm`, `dadda` | Direct seeds start with Dadda. The `native` and `usyn` seeds start with TDM: their covers can try Dadda, and the generator can try CSA on a critical product. |
+| `synth.adder` | `rca`, `cska`, `cla`, `prefix`, `brent`, `sklansky` | Start with Brent–Kung for sums from 8 bits with a delay budget (16 otherwise), comparisons from 8 bits and product carries. Use ripple below the thresholds. Try prefix on a timing miss. |
+| `synth.multiplier` | `array`, `tree`, `csa`, `tdm`, `dadda` | Dadda. |
 | `synth.barrel` | `log`, `reverse` | Start with log and offer reverse for variable shifts. |
 | `synth.memory` | `flops`, `macro`, `sram`, `sram_fit` | Shared preprocessing uses port eligibility, size and placement mode. Set `synth.memory.max_bits` for the threshold. |
 
@@ -147,7 +118,7 @@ explicit-delay miss with an automatic sum and no variable product, BSYN
 also offers Brent–Kung and Sklansky. Disabling covers keeps local pricing.
 
 The memory choice precedes seed construction. There is no timing retry
-between flops and SRAM. ABC and USYN retain their own search policies,
+between flops and SRAM. ABC keeps its own search policy,
 including optional profiling with `synth.tune.profile=on`. A fixed family
 disables the corresponding automatic trial. Color and source policies
 still apply when generating the individual operations.
@@ -168,7 +139,7 @@ still apply when generating the individual operations.
   mapped. The topology is the adder
   architecture: Brent-Kung for automatic and `brent`, Kogge-Stone for
   `prefix`, Sklansky for `sklansky`, and the chain as written for the
-  ripple kinds. `pass.backsynth.prefix=false` keeps every chain as
+  ripple kinds. `pass.bsyn.prefix=false` keeps every chain as
   written. The other shared nodes stay boundaries: a direct seed copies no
   gate. See [Copies](#copies). An XAG value, a subject literal and a particular
   physical producer are distinct. The reverse translation includes expanded
@@ -236,7 +207,7 @@ still apply when generating the individual operations.
   original and stretched slacks against each reference. At equivalent
   timing prefer less master area. The area scale excludes macros.
   Pin slew, capacitance and constrained fanout excess remain diagnostics.
-  The generator, window and replay acceptance checks use the resulting
+  The window and replay acceptance checks use the resulting
   timing. Physical nets outside the virtual model retain their fanout caps.
   Rebind the winner and retrace. Reapply the sequence on the original
   hierarchy, regenerate timing-only SRAM models on a copy and check
@@ -245,18 +216,16 @@ still apply when generating the individual operations.
 ## Options
 
 All names below use the `synth.backsynth.` prefix. `synth.mapper=bsyn` selects
-`seed=balanced`, `virtual_buffers=auto`, `cone_target=0.8` and `generator=timing` by default.
+`seed=balanced`, `virtual_buffers=auto` and `cone_target=0.8` by default.
 In a full flow with an SDC and fast timing it also selects `search=upstream`.
-Otherwise search defaults to `off`. The `synth.mapper=usyn` control leaves all four off. With that control an explicit
-search alone selects the direct balanced seed.
+Otherwise search defaults to `off`.
 
 | Option | Meaning |
 | --- | --- |
-| `seed` | `native` keeps the ordinary USYN + native cover and its configured peephole pass. `usyn` imports USYN logic with peepholes off. `raw`, `balanced`, `clean`, `no_mux`, `no_resub` use the direct blast and select the amount of XAG cleanup. |
+| `seed` | `balanced`: associative balance and shared prefix chains. `clean`: also the SAT sweep, four-input rewriting, per-chain mux balance and resubstitution. `native`: the logic as elaborated, with the configured peephole pass. |
 | `virtual_buffers` | `auto` keeps data trees virtual when the run places, and builds them before sizing in a synthesis-only run. Such a run then adds the stages that shield loaded registers, puts a buffer behind each gate over its transition or capacitance limit, leaves a crossing between regions direct while it is within its limits, and sizes the netlist once more (a stronger gate replaces the buffer where it costs less). Covers are ranked with the area of those repairs, and a passing design with some also tries two mappings that share more logic. `true` keeps the trees virtual until placement or the end of synthesis. `false` is the ordinary fanout flow without that last step. |
 | `cone_target` | Defaults to `0.8`: remap the critical regions against the times the design gives them, with this fraction of the longest clock period as the target, and repeat while it pays. `0` maps them once against their ordinary budgets instead. |
-| `generator` | BSYN defaults to `timing`: with `seed=native` or `seed=usyn`, try one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. A direct seed has no such trial. |
-| `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
+| `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `upstream` runs the backward search. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 110 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
 | `cell_work` | Defaults to 4000000. Zero turns it off. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, on windows that take in the cells beside the path, and the rounds repeat until no path gains. A buffer is a stage as any other: a stronger gate in front of it can take over its readers. The first round looks at the cells with [two outputs](#cells-with-two-outputs) instead. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and testing](cell_choices.md). |
@@ -270,7 +239,6 @@ search alone selects the direct balanced seed.
 | `delay_exponent` | Rank whole covers that miss timing by area × delay^C. The default `2` gives extra weight to delay. Use `0` for area, `1` for area-delay product, or `inf` for timing first. Covers that both close timing compare by area, since slack past the constraint buys nothing. Only `inf` keeps ranking them by slack. The optional `auto` mode uses C = 2 for close failing alternatives and timing priority for the rest. |
 | `critical_band_percent` | Protect 5% of each endpoint’s setup budget above WNS by default (range 0–100). Allow trades beyond the band when both WNS and TNS improve. Zero disables these trades. `strict=true` takes precedence. |
 | `critical_band_passing` | `true` by default: an endpoint that meets its requirement may trade slack by the same band, under the same two conditions. With `false` no passing endpoint becomes late. |
-| `repair` | Defaults to `false`. After cover selection, try local edits on the setup blockers of one faster rejected cover. Uses up to one eighth of both existing budgets. See [repair and incremental measurements](repair_asap7.md). |
 | `price_copies` | Defaults to `true`. Charge each reader split for its area and rank by what is left. See [Copies](#copies). With `false`, rank without the area charge when a full rebuild confirms the journal estimate. |
 | `tie` | `true` by default: offer a proposal in front of every endpoint as late as its own, in one transaction. `false` times every proposal alone. |
 | `quadratic_percent` | Quadratic share of unplaced wire delay, 40 by default. A length ratio s scales wire C by s and delay by s × (1 + 0.4 × (s − 1)). |
@@ -305,10 +273,10 @@ The tree preserves the last matching assignment even when several requests
 are true. This works with `clock_balance` off. The control report's `seed`
 already includes cover selection. Compare `qor.bsyn.baseline` with
 `qor.bsyn.seed` for the design-wide effect. To inspect the serial path, use
-`--set synth.covers=false --set compile.aegraph.rules_disable=mux_priority_tree --set pass.backsynth.topology=xag`.
+`--set synth.covers=false --set compile.aegraph.rules_disable=mux_priority_tree --set pass.bsyn.topology=xag`.
 This disables early balancing in both LNAST and LGraph and keeps the AIG
 alternative from rebalancing the chain during mapping. The clock-fallback
-driver also accepts `pass.backsynth.topology` for its synthesis trials.
+driver also accepts `pass.bsyn.topology` for its synthesis trials.
 
 Either clock option requires a consistent closing edge and clock pin, setup
 and hold tables for both transitions, and finite setup and hold slack on
@@ -572,8 +540,7 @@ the implicit default.
 * BSYN charges the estimated stages to its area limit and spacing proxy.
   If their area changes in a window, one extra timing evaluation corrects
   spacing using the new estimate. A full rebind replans the virtual nets
-  before accepting edits or publishing. Both generator candidates receive
-  the same sizing and timing treatment. A virtual net's original reader
+  before accepting edits or publishing. A virtual net's original reader
   count is recorded in `synth/fanout.json` with `virtual=true`. This audit
   describes the mapped graph before SRAM timing models are added. Use
   the STA report for the complete timing model's tree count.
@@ -619,8 +586,8 @@ requires unplaced synthesis, design sizing and a cover timing budget.
 Explicit round counts, replay-only and resume modes, pinned diagnostic
 seeds and placed searches keep their requested behavior.
 
-Up to 100,000 cells, BSYN compares the original cover with direct raw and
-cleaned XAGs and a compact balanced alternative with native peephole
+Up to 100,000 cells, BSYN compares the original cover with the logic as elaborated, a
+cleaned XAG and a compact balanced alternative with native peephole
 rewrites when enabled. Before balancing, the compact cover can reuse
 an AND or XOR reduction across outputs that differ by one operand.
 For banks of at least three equal-width AND masks with six or more
@@ -772,7 +739,7 @@ cell there is new, the search looks for the pick by halves.
 Independent whole-design recipes can map and size concurrently for
 unplaced direct BSYN seeds. The job manager admits workers
 within `lhd.jobs` and the available memory. Each worker owns its input
-hierarchy, trial netlist, generator scratch space and cache. The coordinator
+hierarchy, trial netlist and cache. The coordinator
 reserves timer calls for the earlier trials, including a possible virtual
 tree correction and spacing control. It scores in recipe order. Ware plans
 depend on the incumbent, so they follow this group. Depth recovery,
@@ -793,11 +760,7 @@ concurrency and does not reject a design. `--stats` reports group widths.
 The selected graph is the one measured before SRAM timing substitution.
 The coordinator publishes it with its seed bindings, mapping report, color
 index and sizing results. A cold winner's report now shows its original
-cache misses. A deferred repair can keep a second candidate until the
-repair decision. A larger generator candidate must win at nominal timing
-before it receives a second timing evaluation for area-induced spacing.
-Generator and cover timers can see different SRAM models. Each checks
-endpoint coverage in its own context.
+cache misses.
 
 In `--bench`, `pass.tmap.covers` records elapsed time for concurrent work.
 The trace shows the individual recipes and their nested operations as
@@ -813,17 +776,15 @@ then lower area. A new setup failure can reject a large WNS gain. Use
 the winning graph again at publication, then spends the remaining calls on
 that graph alone. The comparison reserves room for publication and skips
 alternatives if fewer than eight calls are available at entry with virtual
-data buffers, or six without them. Ordinary mapping, sizing and multiplier
-generation keep their own budgets.
+data buffers, or six without them. Ordinary mapping and sizing keep their own budgets.
 
 This comparison uses the existing synthesis-only cover limits. Placement,
 prior DEF feedback, explicit depth recovery and runs with backward search
 disabled retain their existing selection paths.
 
-A direct seed (`raw`, `balanced`, `clean`, `no_mux`, `no_resub`) maps the
-blast after its own cleanup. It skips USYN logic rewriting. The region driver
-still honors explicit adder, block size, multiplier, barrel and per-region
-settings when building the blast. The following recipes change the direct seed.
+Every seed maps the blast after its own cleanup. The region driver
+honors explicit adder, block size, multiplier, barrel and per-region
+settings when building the blast. The following recipes change the seed.
 
 | Cover | Change |
 | --- | --- |
@@ -836,8 +797,7 @@ The BSYN cleanup trial allows 34% estimated Boolean cost growth for mux
 balancing. A priority tree can need one extra group-select OR per
 three-AND mux. Each rebuilt chain must get shallower and no output may
 get deeper. The cover comparison still checks the mapped design's timing,
-endpoint coverage and `synth.backsynth.max_area`. The standalone USYN
-setting `pass.usyn.mux_balance_area_pct` keeps its own default.
+endpoint coverage and `synth.backsynth.max_area`.
 
 The window search then starts from the kept seed. A design that meets its
 target publishes the seed it asked for. So an explicit `seed=balanced` can
@@ -849,23 +809,18 @@ makes the other copies one at a time.
 Tied transactions trade a little area for frequency; seed alternatives help
 the designs that miss the target; pin-pair cells mostly save area.
 
-`pass.backsynth.prefix` (on by default) builds the shared-chain prefix
+`pass.bsyn.prefix` (on by default) builds the shared-chain prefix
 networks; it helps fixed-priority logic such as FIFOs, arbiters and priority
 encoders and leaves sums and products unchanged.
 
-## Timing-driven multiplier selection
+## Multipliers
 
-A direct seed lowers every unpinned product with Dadda. TDM compresses the
+BSYN lowers every unpinned product with Dadda. TDM compresses the
 earliest signals of a column first, so on equal arrivals the last compressor of
 each column waits for the latest carry of the one before it: the matrix is
-shallow at each bit and ripples from bit to bit. On the BOOM `PipelinedMulUnit`
-Dadda met timing where TDM missed it, also after the CSA retry, with less area.
-
-The `native` and `usyn` seeds start from TDM and try Dadda as a cover
-(`dadda`, `dadda_prefix`, `dadda_sklansky`) when the primary mapping misses
-timing. Each is a whole-design trial. The adder choice in a combined trial
-applies across unpinned operators. BSYN still prices wire growth and
-checks endpoint floors. See the [datapath comparison](datapath_asap7.md).
+shallow at each bit and ripples from bit to bit. On a pipelined multiplier
+Dadda met timing where TDM missed it, with less area.
+See the [datapath comparison](datapath_asap7.md).
 
 Dadda reduces the partial-product matrix in parallel stages. It uses the
 same signed encoding and squaring shortcut as TDM. When an unsigned
@@ -873,41 +828,6 @@ product fits at full precision and its sole use is a positive term of a
 local sum, the two remaining rows go straight into the sum. This saves
 one carry propagation for each such product. Exports, shared products,
 signed or narrowed results and source policies retain the product boundary.
-
-### Single-product CSA retry
-
-BSYN enables this trial for `seed=native` and `seed=usyn` with fast timing, an
-SDC and no feedback DEF. Leave `synth.multiplier=auto`. An explicit `tdm`, `dadda`, `csa`, `array` or
-`tree` remains pinned. Set `--set synth.backsynth.generator=off` to
-disable the trial. For a single controlled comparison use
-`--set synth.covers=false`.
-
-For each cover considered for publication, time the ordinary mapping after
-fanout repair and sizing. On the worst failing setup path, count combinational
-driver stages by logical definition through the mapper's nested instances.
-Request the most represented eligible definition. It must contain exactly
-one multiply with two variable inputs, using automatic TDM. Honor source
-and region choices. The USYN logical path also honors stored tuning
-results and active tuning. A definition
-is a proxy for the operation and can include unrelated logic. All instances
-of that definition share the trial.
-
-Rebuild with CSA in that definition and use the ordinary logical and
-mapping caches for the design. Compare private copies with identical
-timing inputs, including SRAM models. Require the usual BSYN guards and
-equal endpoint counts. If the design grows, also retime all nets at the
-increased spacing against the original deadlines. Publish the winning
-logical design, mapped graph and seed correspondence together.
-
-`--stats` and the result JSON recipe report the decision. For a setup
-rejection, `setup_losses` counts missed floors. `new_setup_failures`
-counts the subset that passed before the change. `max_floor_loss_ps`
-and `endpoint` identify the largest shortfall. The native report
-records an accepted `arithmetic.multiplier_override` alongside the base
-choice. The `pass.tmap.generator` phase includes the retry and both
-comparisons inside `pass.usyn`. This is seed construction, outside the
-window timer budget. Even `replay=only` reconstructs this seed before
-replaying the window journal. See the [BOOM comparison](generator_asap7.md).
 
 ## Synthesis work bounds
 
@@ -984,16 +904,8 @@ covers need separate accounting. This does not bound elapsed time.
 See the [Rocket and PicoRV32 measurements](sizing_asap7.md) for sizing
 time, search scope, mapped slack and equivalence checks.
 
-When a multiplier trial selects the original mapping or its alternative,
-the driver keeps that candidate immediately after fanout repair and sizing,
-before constructing the SRAM timing models. Publication consumes this
-private copy and the corresponding color index and statistics. The
-ordinary region cache still holds the original mapped bodies. Depth
-recovery and pair packing retain their separate publication steps.
-
 Unplaced incremental BSYN saves a sizing plan under each mapping cache's
-`sizing/` directory. Each round of a cover and each multiplier candidate
-has its own plan. A plan records the ordered pin swaps and tree
+`sizing/` directory. Each round of a cover has its own plan. A plan records the ordered pin swaps and tree
 edits and the final drive strengths for each definition. The build,
 Liberty, SDC, load, wire model and sizing settings enter the checksum.
 The connection signatures include the resolved virtual fanout limit
@@ -1011,11 +923,9 @@ needs no sizing sweeps. The timer still recomputes delays on the entire
 design. If a move cannot be replayed or the usual final WNS/TNS check
 fails, the sizer discards the trial and runs the full search.
 
-`--stats` reports full, local and replay-only sizing calls, along with
-generator results reused directly. In the scope line, boundary cells
+`--stats` reports full, local and replay-only sizing calls. In the scope line, boundary cells
 count both as reused starting points and as cells open to search.
-`pass.tmap.size` measures the actual sizing calls. `pass.tmap.size_reuse`
-measures publication of a retained generator result. Sizing plans follow
+`pass.tmap.size` measures the sizing calls. Sizing plans follow
 `lhd.incremental` independently of the later Boolean edit journal.
 
 ## Cross-color edits
@@ -1040,8 +950,7 @@ truth table and retimes all occurrences together before committing.
 It does not clone a definition to specialize one instance.
 
 With a named incremental workdir the native mapper saves each color's
-**pre-edit** body and Boolean pin bindings under `usyn_cache/tmap/bsyn/`
-(or the corresponding mapping choice directory). Every rebuild starts
+**pre-edit** body and Boolean pin bindings under `bsyn_cache/tmap/`. Every rebuild starts
 with these independent bodies. Changing A can rename B's generated
 boundary ports. B can still hit when the numeric interface, mapping
 recipe and exact structural comparison agree. A changed pin layout or
@@ -1086,7 +995,7 @@ use the existing `replayed` counter.
 ## Replay and reporting
 
 A named incremental workdir stores dependency-ordered Boolean transactions under
-`usyn_cache/backsynth/`. BSYN, USYN and native mapper code, Liberty, top, mapping
+`bsyn_cache/backsynth/`. BSYN and native mapper code, Liberty, top, mapping
 recipe and `tie` identify a file. The critical cones a run picked are not part
 of that identity: they follow the edit, and the other colors keep their history. Each edit validates the subject, support, live masters,
 readers and function. Packed input bits bind to the port declaration and bit index.
@@ -1114,7 +1023,7 @@ BSYN installs the journal on the new seed, retimes the result and verifies
 it with a fresh bind. A complete, accepted replay qualifies for a shorter
 search when all of the following hold.
 
-* The SDC and cover repair status match the last saved mapping.
+* The SDC matches the last saved mapping.
 * Endpoint names and finite setup, hold and launch-group checks match.
   There are no loop cuts, unclocked endpoints, unresolved sinks or unsupported cells.
 * The traced worst setup path has the same clock, instances, masters, pins
@@ -1188,4 +1097,7 @@ which includes growth relative to the first cover. Use the same STA settings
 on all emitted netlists for comparisons across mappers.
 
 Run `bazel test -c opt --config=all //synth/bsyn:all`. See [measurements and limitations](RESULTS.md)
-and the [three-core evaluation](lhdsuite_asap7.md).
+and the [three-core evaluation](lhdsuite_asap7.md). The measurement pages record experiments on earlier
+versions. They compare against USYN, a register-rooted mapper that has since been removed, and name options
+that no longer exist (`pass.usyn.*`, `pass.backsynth.*`, `synth.backsynth.generator`, `synth.backsynth.repair`,
+the seeds `usyn` and `raw`).

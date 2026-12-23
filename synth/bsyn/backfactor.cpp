@@ -13,16 +13,16 @@
 
 namespace livehd::bsyn {
 namespace {
-using Signal = usyn::Xsignal;
-using Kind = usyn::Xag::Kind;
+using Signal = xag::Xsignal;
+using Kind = xag::Xag::Kind;
 
-bool gate(const usyn::Xag& graph, uint32_t id) {
+bool gate(const xag::Xag& graph, uint32_t id) {
   const auto kind = graph.node(id).kind;
   return kind == Kind::and_gate || kind == Kind::xor_gate;
 }
 
 // Readers of each node that the roots reach. The counts in the graph include logic no root reads.
-std::vector<uint32_t> live_readers(const usyn::Xag& graph, const std::vector<Signal>& roots) {
+std::vector<uint32_t> live_readers(const xag::Xag& graph, const std::vector<Signal>& roots) {
   std::vector<uint32_t> readers(graph.size());
   for (const auto root : roots) {
     ++readers[root.id];
@@ -38,7 +38,7 @@ std::vector<uint32_t> live_readers(const usyn::Xag& graph, const std::vector<Sig
 }
 
 // A mux is stored as f ^ (s & (t ^ f)), so a fixed select leaves f ^ (t ^ f). Fold it back to t.
-Signal combine(usyn::Xag& graph, Kind kind, Signal a, Signal b) {
+Signal combine(xag::Xag& graph, Kind kind, Signal a, Signal b) {
   if (kind == Kind::and_gate) {
     return graph.land(a, b);
   }
@@ -57,7 +57,7 @@ Signal combine(usyn::Xag& graph, Kind kind, Signal a, Signal b) {
   return graph.lxor(a, b);
 }
 
-size_t live_gates(const usyn::Xag& graph, const std::vector<Signal>& roots) {
+size_t live_gates(const xag::Xag& graph, const std::vector<Signal>& roots) {
   const auto readers = live_readers(graph, roots);
   size_t count = 0;
   for (uint32_t id = 1; id < graph.size(); ++id) {
@@ -67,7 +67,7 @@ size_t live_gates(const usyn::Xag& graph, const std::vector<Signal>& roots) {
 }
 }  // namespace
 
-size_t split_repeated(usyn::Xag& graph, std::vector<Signal>& roots, usyn::Budget& work) {
+size_t split_repeated(xag::Xag& graph, std::vector<Signal>& roots, xag::Budget& work) {
   constexpr size_t kCone = 512;
   constexpr unsigned kRepeats = 3;
   constexpr unsigned kDepth = 3;  // nested splits of one cone
@@ -81,7 +81,7 @@ size_t split_repeated(usyn::Xag& graph, std::vector<Signal>& roots, usyn::Budget
   for (const auto root : roots) {
     root_of[root.id] = true;
   }
-  usyn::Xag next;
+  xag::Xag next;
   std::vector<bool> paid;  // gates of `next` that a chosen cone uses
   std::vector<uint32_t> walk, seen;
   // What a signal adds to them. `take` pays for it.
@@ -234,7 +234,7 @@ size_t split_repeated(usyn::Xag& graph, std::vector<Signal>& roots, usyn::Budget
   return splits;
 }
 
-size_t share_operands(usyn::Xag& graph, std::vector<Signal>& roots, usyn::Budget& work) {
+size_t share_operands(xag::Xag& graph, std::vector<Signal>& roots, xag::Budget& work) {
   constexpr size_t kWidth = 128;
   if (!work.spend(3 * graph.size())) {
     return 0;
@@ -371,7 +371,7 @@ size_t share_operands(usyn::Xag& graph, std::vector<Signal>& roots, usyn::Budget
   if (made.empty()) {
     return 0;
   }
-  usyn::Xag next;
+  xag::Xag next;
   std::vector<Signal> map(first + made.size());
   std::vector<bool> built(first + made.size());
   built[0] = true;
@@ -436,7 +436,7 @@ size_t share_operands(usyn::Xag& graph, std::vector<Signal>& roots, usyn::Budget
   return made.size();
 }
 
-size_t factor_word(usyn::Xag& graph, std::vector<Signal>& roots, usyn::Budget& work) {
+size_t factor_word(xag::Xag& graph, std::vector<Signal>& roots, xag::Budget& work) {
   const auto before = live_gates(graph, roots);
   auto plain = graph;
   auto plain_roots = roots;

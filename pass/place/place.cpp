@@ -589,21 +589,8 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
 
   h = hash_text("prects-controls:" + o.control_ports, h);
   if (o.reset_fanout) {
-    // v2: every reset net (Liberty clear/preset pins, `reset_pins`, synthesis reset roles).
+    // v2: every reset net (Liberty clear/preset pins, synthesis reset roles).
     h = hash_text(std::format("reset-fanout-v2:{}", o.reset_fanout), h);
-    for (const auto& [macro, names] : o.reset_pins) {
-      for (const auto& name : names) {
-        h = hash_text(macro + ":" + name, h);
-      }
-    }
-  }
-  if (o.domino_rail_fanout && !o.domino_rail_pins.empty()) {
-    h = hash_text(std::format("domino-rail-fanout:{}", o.domino_rail_fanout), h);
-    for (const auto& [macro, names] : o.domino_rail_pins) {
-      for (const auto& name : names) {
-        h = hash_text(macro + ":" + name, h);
-      }
-    }
   }
   if (!o.die.empty() || !o.core.empty()) {
     h = hash_text("fixed-frame", h);
@@ -825,15 +812,6 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     if (!t.rail_twin.empty()) {
       h = hash_text("multirow-rail-twin-v1:" + t.rail_twin, h);
     }
-  }
-  if (o.optimization_multirow_eco) {
-    h = hash_text(std::format("optimization-multirow-eco-v1:{}:{}", o.optimization_multirow_eco->shift_sites, o.optimization_multirow_eco->max_displaced), h);
-  }
-  if (o.multirow_eco) {
-    h = hash_text(std::format("multirow-eco-v1:{}:{}", o.multirow_eco->shift_sites, o.multirow_eco->max_displaced), h);
-  }
-  if (o.custom_cells) {
-    h = hash_text("custom-cells:" + o.custom_cells->identity, h);
   }
   if (o.pg != "none") {
     h = hash_text("native-pg-v1:" + o.pg, h);
@@ -2590,8 +2568,8 @@ void make_arrays(View& v, const ph::Technology& tech) {
       return links != v.prects.links.end() && !v.prects.clocks.contains(master)
              && std::ranges::any_of(links->second, [&](const auto& link) { return link.second == driver.pin.view(); });
     };
-    const bool tree = mapped_clock_leaf() || is_tree_buffer(driver.instance) || clock_buffer(driver)
-                      || std::any_of(sinks.begin(), sinks.end(), [&](const auto& s) { return is_tree_buffer(s.instance) || clock_buffer(s); });
+    const bool tree = mapped_clock_leaf() || is_reset_tree_buffer(driver.instance) || clock_buffer(driver)
+                      || std::any_of(sinks.begin(), sinks.end(), [&](const auto& s) { return is_reset_tree_buffer(s.instance) || clock_buffer(s); });
     d.net_mask.push_back((tree || !v.ignored.ignored[net_id]) && !sinks.empty());
     rc_layout_hash = hash_util::combine64(rc_layout_hash, v.pins.size());
   }
@@ -3910,16 +3888,12 @@ void set_terminal_grid(const ph::Technology& tech, const ph::Floorplan& frame, c
     fit_terminal_legalize_grid(tech, frame, terminal);
   }
 }
-Multirow_options anchor_controls(const Options& options, const Terminal_legalize_options& terminal, std::map<std::string, int64_t> core_origins,
-                                 bool domino_eco = false) {
+Multirow_options anchor_controls(const Options& options, const Terminal_legalize_options& terminal, std::map<std::string, int64_t> core_origins) {
   Multirow_options anchors;
   anchors.access = options.row_access ? &*options.row_access : nullptr;
   anchors.templates = &options.multirow_templates;
   anchors.occupancy = occupancy_controls(terminal);
   anchors.core_origins = std::move(core_origins);
-  if (domino_eco) {
-    anchors.admits = livehd::is_provisional_domino_cell;
-  }
   return anchors;
 }
 // Cell i and its netlist instance take `macro`, the rail twin of its master
@@ -5226,23 +5200,14 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double 
           throw std::runtime_error("cell orientation differs from row: " + a.name);
         }
       }
-      if (spanned.size() > 1 && livehd::is_provisional_domino_cell(a.macro)) {
-        // Its PG rails must land on rails of the same polarity (OpenROAD's
-        // check_placement rule); a provisional domino master with rails is
-        // never passed unchecked. A library's own multi-row cells keep the
-        // legalizer's placement (their rows are its contract, not ours).
+      if (spanned.size() > 1) {
+        // Match the anchor packer even for imported or edited placements.
         if (!rails) {
           rails.emplace(tech, fp);
         }
         std::string why;
-        const auto fit = rails->fit(a.macro, p.orientation, spanned, &why);
-        if (fit == Rail_fit::mismatch) {
+        if (rails->fit(a.macro, p.orientation, spanned, &why) == Rail_fit::mismatch) {
           throw std::runtime_error("multi-row cell PG rails differ from its rows (rail parity): " + a.name + ": " + why);
-        }
-        const auto& edges = rails->edges(a.macro);
-        if (fit == Rail_fit::unknown && std::any_of(edges.begin(), edges.end(), [](Pg_rail r) { return r != Pg_rail::none; })) {
-          throw std::runtime_error("cannot check the PG rail parity of multi-row cell " + a.name + ": no one-row CORE cell of site "
-                                   + multirow_site(tech, macro, fp) + " has distinct rails on both edges");
         }
       }
     }
@@ -5941,18 +5906,14 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
                                           .route_layers = options.legroute_options.route_layers});
     result.pcrs_stats = std::make_shared<const pcrs::Stats>(pcrs_stats);
   }
-  const auto reset_tree = !options.reset_after_gr && !options.mutation_policy().no_buffer_edits && options.reset_fanout && !use_pcrs
-                              ? buffer_reset_nets(graph, tech, options.technology().cells, options.reset_fanout, reset_constant, options.reset_pins,
-                                                  options.legroute_options.route_layers)
-                              : Reset_tree_stats{};
-  const auto rail_tree = !options.mutation_policy().no_buffer_edits && options.domino_rail_fanout && !options.domino_rail_pins.empty()
-                             ? buffer_pin_nets(graph, tech, options.technology().cells, options.domino_rail_fanout, options.domino_rail_pins, "railtree",
-                                               reset_constant, options.legroute_options.route_layers)
-                             : Reset_tree_stats{};
+  const auto reset_tree
+      = !options.reset_after_gr && !options.mutation_policy().no_buffer_edits && options.reset_fanout && !use_pcrs
+            ? buffer_reset_nets(graph, tech, options.technology().cells, options.reset_fanout, reset_constant, options.legroute_options.route_layers)
+            : Reset_tree_stats{};
   const auto port_buffers = !options.mutation_policy().no_buffer_edits
                                 ? buffer_port_feedthroughs(graph, tech, options.technology().cells, options.legroute_options.route_layers)
                                 : Reset_tree_stats{};
-  if (const auto minted = std::max({reset_tree.buffer_um2, rail_tree.buffer_um2, port_buffers.buffer_um2}); options.growth_budget && minted > 0) {
+  if (const auto minted = std::max(reset_tree.buffer_um2, port_buffers.buffer_um2); options.growth_budget && minted > 0) {
     // Both trees mint the smallest buffer: only an upsize above it is growth.
     options.growth_budget->tree_master_um2 = minted;
   }
@@ -8154,7 +8115,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       provisional_cells = true;
     }
   }
-  const bool defer_multirow_edits = multirow_cells && !options.multirow_eco && (options.route_handoff || options.optimization_pending);
+  const bool defer_multirow_edits = multirow_cells && (options.route_handoff || options.optimization_pending);
   if (multirow_cells) {
     provisional_cells |= options.optimization_pending;
     const auto refuse = [&](std::string_view what) {
@@ -8167,8 +8128,7 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       refuse("defer macro-stage standard-cell legalization with synth.place.macro.legalize_cells=false");
     }
     // Optimization pending: the legalization is deferred to finalize_placement,
-    // which packs the two-row cells; the optimization trials in between place
-    // the edits they make through the two-row ECO.
+    // which packs the multi-row cells.
     if (options.full && !terminal_active && !provisional_cells && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only) {
       refuse("native legalization outside the final stage is not supported");
     }
@@ -8183,12 +8143,8 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
           .msg("skipping the boundarypins and busorder mesh: {} movable multi-row cells require anchoring", multirow_cells)
           .emit();
     }
-    if (!options.multirow_eco) {
-      if (!defer_multirow_edits && (options.previous || !options.changed_cells.empty() || options.legalize_cells)) {
-        refuse("ECO legalization is single-row");
-      }
-    } else if (!options.previous || !options.legalize_cells) {
-      throw std::invalid_argument("the two-row ECO requires a previous placement and nearest-whitespace legalization");
+    if (!defer_multirow_edits && (options.previous || !options.changed_cells.empty() || options.legalize_cells)) {
+      refuse("ECO legalization is single-row");
     }
     // A changed design would re-place around a cached reference through the
     // same single-row ECO legalization. The cache must never fail a placement
@@ -8352,8 +8308,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
   std::optional<Placement_area_restart> pending_growth;
   std::set<std::string> pressure_cells;
   std::optional<Multirow_report> multirow_report;
-  std::optional<Multirow_eco_report> multirow_eco_report;
-  std::pair<unsigned, unsigned> multirow_eco_grid;  // its terminal bin grid
   std::vector<ph::Component> handoff_cells;
   std::vector<ph::Row> handoff_rows;
   const bool macro_pin_adjust = options.macro_pin_adjust && movable_macros && !options.previous && !options.timing_seed;
@@ -8487,63 +8441,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
         throw std::runtime_error("scoped ECO requires legal single-row placement");
       }
       metrics = local_place(v, tech, options, *previous, changed, eco);
-    } else if (multirow_cells && options.multirow_eco) {
-      // The two-row ECO (multirow_eco.hpp) poses the edited two-row cells
-      // first; locked, with their padding, they are obstacles while
-      // nearest-whitespace legalization re-places the other edited cells and
-      // the single-row cells they displaced. It never reaches local_place,
-      // whose native GP and single-row legalization would split them.
-      std::map<std::string, const ph::Component*> old;
-      for (const auto& c : previous->components) {
-        old.emplace(c.name, &c);
-      }
-      const std::set<std::string> forced(changed.begin(), changed.end());
-      std::set<std::string> edited;
-      auto frame = v.fp;
-      frame.components.clear();
-      for (const auto& c : v.cells) {
-        frame.components.push_back({c.name, c.macro, c.place});
-        if (!c.locked && c.place.status != Status::FIXED && c.place.status != Status::LOCKED && livehd::is_provisional_domino_cell(c.macro)
-            && is_multirow_core(tech, tech.macros.at(c.macro), v.fp) && (forced.contains(c.name) || eco_dirty(old, c))) {
-          edited.insert(c.name);
-        }
-      }
-      auto terminal = options.terminal_legalize_options;
-      terminal.macro_halo_x_dbu = v.halo_x;
-      terminal.macro_halo_y_dbu = v.halo_y;
-      terminal.macro_halos = v.macro_halos;
-      // The hard bin cap is checked on the grid the reference's terminal
-      // legalization used: GP bins as dp::place resolves them (automatic
-      // bins from the design; dynamic bins always have an auxiliary grid).
-      auto eco_bins = std::pair{control.bins_x, control.bins_y};
-      if (control.automatic_bins) {
-        eco_bins = dp::detail::automatic_bins(v.design);
-      }
-      set_terminal_grid(tech, frame, options, route_grid_bins(control.auxiliary_bins, eco_bins.first), route_grid_bins(control.auxiliary_bins, eco_bins.second),
-                        terminal);
-      multirow_eco_grid = {terminal.bins_x, terminal.bins_y};
-      // No row is cut (handoff taps refuse a previous frame), so the frame's
-      // first core rows are the row-access origins.
-      multirow_eco_report = legalize_multirow_edits(tech, frame, *previous, {edited.begin(), edited.end()},
-                                                    {anchor_controls(options, terminal, {}, true), *options.multirow_eco});
-      for (size_t i = 0; i < v.cells.size(); ++i) {
-        v.cells[i].place = frame.components[i].place;
-        if (edited.contains(v.cells[i].name)) {
-          v.cells[i].locked = true;
-        }
-      }
-      adopt_rail_twins(v, frame);
-      changed.insert(changed.end(), multirow_eco_report->displaced.begin(), multirow_eco_report->displaced.end());
-      if (!legalize_edits(v, tech, *previous, changed, eco, options.eco_trace_cells, options.eco_connectivity_weight, terminal.padding_sites)) {
-        throw Multirow_failure("two-row ECO cannot re-place its single-row cells; no output committed");
-      }
-      for (auto& c : v.cells) {
-        if (edited.contains(c.name)) {
-          c.locked = false;  // movable again, PLACED in the output
-        }
-      }
-      make_arrays(v, tech);
-      metrics.legal = true;
     } else if (defer_multirow_edits || options.route_handoff || (options.wished && options.legalize_cells)) {
       // Wished positions: the base is not legal, so the edit keeps its seed and the cells it did not touch stay where
       // they are. Nothing legalizes here; the router does.
@@ -8576,8 +8473,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
     }
   } else if (options.freeze_eco_exterior) {
     throw std::runtime_error("the ECO requires an accepted placement with fixed IO and valid macro tracks");
-  } else if (!cache.hit && multirow_cells && options.multirow_eco) {
-    throw std::invalid_argument("the two-row ECO requires the full-placement ECO branch (fixed IO, valid macro tracks)");
   } else if (!cache.hit) {
     if (chunk_seeded && !options.restart_seed) {
       if (macro_pin_adjust) {
@@ -15151,17 +15046,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       const auto flops = std::ranges::count_if(v.cells, [](const Cell& cell) { return pcrs::instance_leaf(cell.name).starts_with("__pcrs_rstf"); });
       pcrs::write_qor(json, pcrs_stats, options.reset_fanout, flops);
     }
-    if (options.domino_rail_fanout && !options.domino_rail_pins.empty()) {
-      rapidjson::Value tree(rapidjson::kObjectType);
-      tree.AddMember("fanout", options.domino_rail_fanout, allocator);
-      tree.AddMember("nets", rail_tree.nets, allocator);
-      tree.AddMember("sinks", rail_tree.sinks, allocator);
-      tree.AddMember("added", rail_tree.buffers, allocator);
-      tree.AddMember("levels", rail_tree.levels, allocator);
-      tree.AddMember("buffers", static_cast<uint64_t>(std::count_if(v.cells.begin(), v.cells.end(), [](const Cell& c) { return is_rail_tree_buffer(c.name); })),
-                     allocator);
-      json.AddMember("domino_rail_tree", tree, allocator);
-    }
     if (macro_run) {
       rapidjson::Value macro(rapidjson::kObjectType);
       macro.AddMember("mode", "h2d", allocator);
@@ -15215,38 +15099,6 @@ Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& library, cons
       details.AddMember("trace", traces, trace_allocator);
     }
     json.AddMember("eco", rapidjson::Value(details, json.GetAllocator()), json.GetAllocator());
-    if (multirow_eco_report) {
-      // The two-row ECO; sites count every row a cell spans.
-      using Outcome = Multirow_eco_cell::Outcome;
-      constexpr std::array outcomes{Outcome::in_place, Outcome::shifted, Outcome::displaced, Outcome::re_anchored};
-      std::array<uint64_t, 4> counts{};
-      int64_t released = 0, grown = 0;
-      uint64_t rail_twins = 0;
-      double max_displacement = 0;
-      for (const auto& cell : multirow_eco_report->cells) {
-        ++counts[static_cast<size_t>(cell.outcome)];
-        rail_twins += cell.rail_twin;
-        released += cell.released_sites;
-        grown += cell.grown_sites;
-        max_displacement = std::max(max_displacement, cell.displacement_um);
-      }
-      rapidjson::Value block(rapidjson::kObjectType);
-      block.AddMember("cells", static_cast<uint64_t>(multirow_eco_report->cells.size()), allocator);
-      for (const auto outcome : outcomes) {
-        const auto name = multirow_eco_outcome_name(outcome);
-        block.AddMember(rapidjson::StringRef(name.data(), name.size()), counts[static_cast<size_t>(outcome)], allocator);
-      }
-      block.AddMember("released_sites", released, allocator);
-      block.AddMember("grown_sites", grown, allocator);
-      block.AddMember("rail_twins", rail_twins, allocator);
-      block.AddMember("displaced_cells", static_cast<uint64_t>(multirow_eco_report->displaced.size()), allocator);
-      block.AddMember("max_displacement_um", max_displacement, allocator);
-      block.AddMember("shift_sites", options.multirow_eco->shift_sites, allocator);
-      block.AddMember("max_displaced", options.multirow_eco->max_displaced, allocator);
-      block.AddMember("bins_x", multirow_eco_grid.first, allocator);
-      block.AddMember("bins_y", multirow_eco_grid.second, allocator);
-      json.AddMember("multirow_eco", block, allocator);
-    }
     if (sat_report) {
       rapidjson::Value sat(rapidjson::kObjectType);
       sat.AddMember("stage", "final_cell", allocator);

@@ -190,7 +190,6 @@ The regression fixtures need neither external benchmark data nor a PDK.
 ```sh
 python3 synth/ware/compare.py "$SKY" --node 130 --recipes ripple carry4 carry1 --prove
 python3 synth/ware/compare.py "$ASAP" --node 7 --recipes ripple carry4 carry1 --prove
-python3 synth/ware/compare.py "$SKY" --node 130 --mapper usyn --recipes ripple carry4 carry1 --prove
 ```
 
 Measured on macOS arm64. SKY130 HD TT 25°C 1.80 V Liberty prefix `ec0e1067a35c`,
@@ -271,28 +270,24 @@ buffers with cells. ASAP7 kept the generic design.
 ## Wire length before placement
 
 [wire_fit.py](wire_fit.py) places each block between registers, twice, and
-compares the tree length of every net inside a block with two estimates. The
-default packs the endpoints of a net together. `synth.wire_spread=true` grows the
-region with the fanout, up to the area of all cells, with no fitted constant.
-Entries are total estimated length over total placed length.
+compares the tree length of every net inside a block with two estimates:
+`synth.wire_spread=none` packs the endpoints of a net together, and `color`
+stretches the net with the area of its color. The table has the packed one, as
+total estimated length over total placed length.
 
-| Fanout | SKY130 packed | SKY130 spread | ASAP7 packed | ASAP7 spread |
-|---|---:|---:|---:|---:|
-| 1 | 0.63 | 0.63 | 0.62 | 0.62 |
-| 2 to 3 | 0.44 | 0.75 | 0.51 | 0.88 |
-| 8 to 15 | 0.24 | 0.67 | 0.20 | 0.56 |
-| 16 to 31 | 0.16 | 0.66 | 0.14 | 0.57 |
-| 32 and more | 0.14 | 0.96 | 0.09 | 0.62 |
-| all | 0.33 | 0.75 | 0.30 | 0.63 |
+| Fanout | SKY130 packed | ASAP7 packed |
+|---|---:|---:|
+| 1 | 0.63 | 0.62 |
+| 2 to 3 | 0.44 | 0.51 |
+| 8 to 15 | 0.24 | 0.20 |
+| 16 to 31 | 0.16 | 0.14 |
+| 32 and more | 0.14 | 0.09 |
+| all | 0.33 | 0.30 |
 
 Ordinary mapped logic shows the same bias. Estimates built from the generated
 rows and columns did not beat this model. Two placements of one netlist already
 differ by about half a natural log unit on single-sink nets, which bounds what
 any estimate before placement can do there.
-
-On generic picorv32 with SKY130, a 4 ns clock and 50% utilization, the unplaced
-period was 3590 ps packed and 3746 ps spread. The placed periods were 4061 and
-3934 ps. One design and one library do not settle the default.
 
 ## Relative placement
 

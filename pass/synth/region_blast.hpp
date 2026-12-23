@@ -185,7 +185,6 @@ struct Bbox_po_target {
 struct Region_blast {
   enum class Status { blasted, refused, over_budget };
   Status status = Status::blasted;
-  bool logical_state = false;  // requires a logical-state writer
   Lnet lnet;
   std::optional<Source_state_table> source_state;
   std::vector<Seq_flop> flops;  // crossing registers, one per pipeline stage
@@ -223,9 +222,7 @@ struct Blast_hooks {
   std::function<void()> rewrite_rems;
 };
 
-// Translate one region. In mapped mode `options.map_register` is the region's
-// effective register mode. `logical_state` ignores all cell/mapping knobs,
-// validates the requested state target and retains a complete control interface.
+// Translate one region. `options.map_register` is the region's effective register mode.
 // Source/translation errors are diagnosed; resource admission returns over_budget.
 Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_options& options, const Blast_hooks& hooks);
 

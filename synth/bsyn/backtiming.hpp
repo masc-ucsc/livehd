@@ -57,9 +57,6 @@ struct Cover_selection {
   unsigned calls = 0;
   // Already prepared for timing. Only needed when the first cover lost.
   std::unique_ptr<hhds::GraphLibrary> original;
-  uint64_t work = 0;
-  unsigned repair_calls = 0;
-  std::shared_ptr<const Edit> repaired;
 };
 
 class Timer {
@@ -113,12 +110,6 @@ class Cover_search {
   std::shared_ptr<const tmap::Match_library> cells;
   Options limits;
   Stats stats;
-  // Only the fastest rejected cover stays alive. Timing can still be bound to it.
-  std::unique_ptr<Library> deferred;
-  std::vector<std::string> blockers;
-  float deferred_slack = 0, deferred_total = 0;
-  unsigned repair_calls = 0;
-  std::shared_ptr<const Edit> repaired;
   Timer timer;
   std::optional<Score> winner;
   // The regions on failing paths of `library`, which the timer holds, that `applied` does not already map this way.
@@ -175,7 +166,6 @@ public:
     double area;
     bool keep;
     std::string reason;
-    bool deferred = false;
     bool coverage = false;                  // refused for its endpoint set, which no other plan of the same generator changes
     std::map<std::string, Block> blocks{};  // by the key of the generator's plan
     double buffer_area = 0;                 // included in area until the tree is realized
@@ -193,8 +183,6 @@ public:
   // selection left out, since they were not near the worst path then: `applied` plus those, or null when the worst path
   // holds none.
   std::shared_ptr<const synth::Cone_plan> follow_up(const synth::Cone_plan& available, const synth::Cone_plan& applied);
-  // After the ordinary competition, try one truth-checked local edit on the blocking paths.
-  const Score* repair();
   Cover_selection finish() &&;
 };
 }  // namespace livehd::bsyn

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A gzipped Liberty works for the whole `lhd synth` flow (fpu pyrope2 nit): the
 # mapper (ABC) always read a .lib.gz, but the timing report, the fast ranker,
-# the stage timer, the domino/PCRS Liberty readers, the SDC time unit
+# the PCRS Liberty readers, the SDC time unit
 # (liberty_sdc_units) and the pass/liberty cell scans (DFF pick, tech proxy)
 # took the compressed bytes as Liberty text. The same design synthesized with
 # the plain and the gzipped library (abc_arst_q.lib, time_unit 1ns, with an

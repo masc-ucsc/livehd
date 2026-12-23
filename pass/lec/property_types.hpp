@@ -231,7 +231,7 @@ struct Outcome_info {
 }
 
 // The outcome of ONE equivalence query whose engine the CALLER pinned, with no
-// escalation behind it: the synthesis tuning validation (pass.abc, pass.usyn)
+// escalation behind it: the synthesis tuning validation (pass.abc)
 // runs engine=ind and nothing else. A Proven names its strength. A Refuted is a
 // real counterexample (a pinned ind engine refutes only a stateless miter). An
 // empty miter is vacuous when neither side exposes anything to compare, and an

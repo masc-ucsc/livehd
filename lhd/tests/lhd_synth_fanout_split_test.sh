@@ -2,7 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # Synthesis fanout control before the trees (pass/synth/README.md "Fanout buffering and placement"):
-#   1. synth.fanout.replicate=3 with a 16-load cap copies the Q-critical register `sel` (64 loads) three times, for both mappers, and
+#   1. synth.fanout.replicate=3 with a 16-load cap copies the Q-critical register `sel` (64 loads) three times (synth.mapper=abc), and
 #      the mapped netlist is LEC-proven against the source (LEC pairs each replica with the register it copies).
 #   2. The default (0) adds no replica.
 #   3. A net read by four regions splits synth.fanout.max: each reading region keeps a share of 8 (-d fanout-share),
@@ -32,7 +32,7 @@ if lec.get('verdict') != 'proven-full' or lec.get('bounded'):
 CHECK
 }
 
-for mapper in abc usyn; do
+for mapper in abc; do
   "$LHD" synth "$REP" --top fany --result-json "$W/r_$mapper.json" --workdir "$W/W_$mapper" --emit-dir lg:"$W/net_$mapper" \
     --set synth.mapper=$mapper --set synth.liberty="$LIB" --set synth.fanout.max=16 --set synth.fanout.replicate=3 \
     -d fanout-replicate >"$W/rep_$mapper.log" 2>&1 || fail "$mapper replicate synth -> $(cat "$W/r_$mapper.json" 2>/dev/null)"

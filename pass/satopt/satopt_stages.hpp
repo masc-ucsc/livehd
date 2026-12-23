@@ -74,7 +74,7 @@ enum class Profile : uint8_t {
   // their data has no consumer.
   shared,
   // lhd synth's in-memory design, ahead of either mapper (pass.abc or
-  // pass.usyn; the step before pass.color): obligations are ignored (they
+  // pass.bsyn; the step before pass.color): obligations are ignored (they
   // never reach a netlist), refinements of don't-care memory values are
   // allowed, and a mux-arm fact inside one color is left to the mapper.
   synthesis,

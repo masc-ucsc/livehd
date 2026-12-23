@@ -2361,11 +2361,11 @@ _LEC_SOURCES = [
 ) for src in _ROUNDTRIP_SOURCES]
 
 # One target per fixture runs every technology mapper in turn: `prp-synth-<stem>`
-# maps with ABC and then with pass.usyn (`--set synth.mapper=usyn`), compiling
+# maps with ABC and then with BSYN (`--set synth.mapper=bsyn`), compiling
 # the source once. Adding a design still needs no runner or BUILD edit, and a
 # new mapper is one more comma item in _SYNTH_MAPPERS -- the equivalence claim
 # is the mapper-agnostic part.
-_SYNTH_MAPPERS = "abc,usyn"
+_SYNTH_MAPPERS = "abc,bsyn"
 
 [sh_test(
     name = "prp-synth-%s" % src.split("/")[-1].rsplit(".", 1)[0],
@@ -2384,22 +2384,18 @@ _SYNTH_MAPPERS = "abc,usyn"
 ) for src in _SYNTH_SOURCES if src.split("/")[-1] != "pipeline.prp"]
 
 # The pipeline fixture covers two libraries and two mappers. Each independent
-# pair retains both graph and emitted-Verilog equivalence obligations. Its
-# `:usyn_set:` caps the per-endpoint/pair search work (2M, default 16M): USYN
-# exhausts its default caps on this small multiplier, ~30 s of a -c dbg run that
-# tripped the harness's 45 s per-command guard under load; every USYN phase
-# still runs (137 -> 138 test_qn cells).
+# pair retains both graph and emitted-Verilog equivalence obligations.
 [sh_test(
     name = "prp-synth-pipeline-" + mapper + "-" + lib,
     srcs = ["tests/integration.py"],
     args = ["synth", "$(location tests/abc/pipeline.prp)", mapper, "--lib", lib],
     data = ["tests/lec.py", ":equiv_tests", "//lhd"] + glob(["tests/abc/*"]),
     env_inherit = ["PATH"],
-) for mapper in ["abc", "usyn"] for lib in ["test", "test_qn"]]
+) for mapper in ["abc", "bsyn"] for lib in ["test", "test_qn"]]
 
 test_suite(
     name = "prp-synth-pipeline",
-    tests = [":prp-synth-pipeline-" + mapper + "-" + lib for mapper in ["abc", "usyn"] for lib in ["test", "test_qn"]],
+    tests = [":prp-synth-pipeline-" + mapper + "-" + lib for mapper in ["abc", "bsyn"] for lib in ["test", "test_qn"]],
 )
 
 

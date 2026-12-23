@@ -3,8 +3,8 @@
 
 Each block sits between registers, twice, in one design. After placement every net with two or more cells in exactly
 one occurrence is measured (rectilinear tree over pin centers) against two estimates made before placement:
-  packed   the default: 2/3 sqrt(fanout x endpoint footprint / utilization)
-  spread   synth.wire_spread: the footprint grows with the fanout, up to the footprint of the design
+  packed   synth.wire_spread=none: 2/3 sqrt(fanout x endpoint footprint / utilization)
+  color    synth.wire_spread=color, with each occurrence as one color: a share of the side of twice its area
 """
 
 import argparse
@@ -142,6 +142,7 @@ def measure(def_file, masters, utilization):
         if slot(name):
             groups[occurrence(name)].append(name)
     owner = {n: g for g, members in groups.items() for n in members}
+    sizes = {g: sum(area[n] for n in members) for g, members in groups.items()}
     rows = []
     for net, pins in nets.items():
         names = {a for a, _ in pins}
@@ -160,7 +161,7 @@ def measure(def_file, masters, utilization):
         fanout = len(pins)-1
         length = lambda a: 2/3*math.sqrt(fanout*a/utilization)
         roles = {IDENTITY.search(n)[1] if IDENTITY.search(n) else "mem" for n in inside}
-        rows.append(dict(net=net, fanout=fanout, actual=tree(placed), packed=length(ends), spread=length(max(ends, min(design_area, ends*fanout))),
+        rows.append(dict(net=net, fanout=fanout, actual=tree(placed), packed=length(ends), color=max(length(ends), .158*math.sqrt(min(design_area, 2*sizes[owner[inside[0]]])/.5)*fanout**.75),
                          side=math.sqrt(ends/len(names)), inner=len(inside) == len(names), roles="+".join(sorted(roles))))
     return rows
 
@@ -222,16 +223,16 @@ def main():
         for row in rows:
             row["block"] = name
         pooled += rows
-        for key in ("packed", "spread"):
+        for key in ("packed", "color"):
             if rows:
                 report(name, rows, key)
     if not pooled:
         sys.exit("no block was placed with nets inside it")
-    for key in ("packed", "spread"):
+    for key in ("packed", "color"):
         report("all", pooled, key)
     for low, high in ((1, 1), (2, 3), (4, 7), (8, 15), (16, 31), (32, math.inf)):
         bucket = [r for r in pooled if low <= r["fanout"] <= high]
-        for key in ("packed", "spread"):
+        for key in ("packed", "color"):
             if len(bucket) > 3:
                 report(f"fanout{low}+", bucket, key)
     with open(args.work/"nets.csv", "w", newline="") as out:

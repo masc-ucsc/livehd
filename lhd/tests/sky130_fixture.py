@@ -11,6 +11,7 @@ def clock_placement(data_fanout):
     return (
         "synth.place.utilization=0.30",
         "synth.place.legroute.plan.dense=false",
+        "synth.wire_spread=none",
         f"synth.fanout.max={data_fanout}",
         "synth.fanout.reset_max=18",
         "synth.fanout.clock_max=8",

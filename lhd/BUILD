@@ -155,12 +155,10 @@ genrule(
         "//pass/route:worker_identity",
         "//inou/lefdef:physical_srcs",
         "//pass/opentimer:pass_opentimer",
-        # The mapper emits the placed netlist and the domino bundle placement reads.
-        "//pass/usyn:usyn_salt",
+        # The mapper emits the placed netlist.
+        "//synth/xag:xag_salt",
         "//pass/tmap:tmap_salt",
         "//synth/bsyn:bsyn_salt",
-        "//synth/ssyn:sources",
-        "//pass/domplace:domplace_salt",
     ] + select({
         # An ABC-removed source checkout has no pass/abc to hash.
         "//:without_abc": [],
@@ -250,7 +248,6 @@ cc_library(
         "lhd_route_options.hpp",
         "lhd_synth_lint.cpp",
         "lhd_synth_lint.hpp",
-        "lhd_synth_provenance.cpp",
         "lhd_kernel_passes.cpp",
         "lhd_kernel_sim.cpp",
         "lhd_kernel_tool.cpp",
@@ -295,18 +292,13 @@ cc_library(
         "//pass/liberty:pass_liberty",  # gensim cell models, from LiveHD's own Liberty reader (no ABC)
         "//pass/tmap:pass_tmap",  # the `native` technology-mapping and cone providers (no ABC)
         "//synth/bsyn:bsyn",
-        "//synth/ssyn",
         "//synth/bsyn:wire_profile",
         "//synth/ware:generator",
         "//synth/ware:identity",
         "//pass/tmap:design_pairs",
         "//pass/tmap:design_fanout",  # fanout trees of the nets that cross regions
         "//pass/tmap:design_sizer",  # whole-design sizing on the shared timing selector
-        "//pass/usyn:pass_usyn",
-        "//pass/usyn:depth_choices",
-        "//pass/domplace:domino_bundle",
-        "//pass/domplace/timing:domino_liberty",
-        "//pass/domplace/timing:stage_timing",
+        "//synth/bsyn:pass_bsyn",
         "//pass/bitfuzz:pass_bitfuzz",
         "//pass/bitwidth:pass_bitwidth",
         "//pass/aegraph:pass_aegraph",

@@ -58,7 +58,7 @@ assert legroute['comfort_failure']['failed'] and legroute['verdict_seconds'] > 0
 grow = ['synth.place.legroute.area_restarts=1' if arg == 'synth.place.legroute.area_restarts=0' else arg for arg in base]
 # Keep the adder in the native mapper's cone for both pre-growth remap trials.
 grow += ['--set', 'synth.ware.direct=false']
-kept, _ = run('kept', ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native', '--set', 'synth.place.io_resynth=0',
+kept, _ = run('kept', ['--set', 'synth.mapper=bsyn', '--set', 'synth.place.io_resynth=0',
                        '--set', 'synth.place.legroute.real_share=0.8', '--set', 'synth.place.legroute.pre_growth=true',
                        '--set', 'synth.fanout.audit=true'], options=grow)
 selection = json.loads((root / 'kept/synth/place/final/legroute_plan_selection.json').read_text())
@@ -73,7 +73,7 @@ assert routed['stage'] == 'routed' and routed['unresolved'] == 0 and routed['net
 IMPOSSIBLE = ['--set', 'synth.place.legroute.real_share=0.05']
 # A failing real plan reaches the native callback during final placement.
 # No safe remap can fit this core. Suppress the outer area retry to inspect the original request.
-run('rejected', IMPOSSIBLE + ['--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native',
+run('rejected', IMPOSSIBLE + ['--set', 'synth.mapper=bsyn',
                               '--set', 'synth.place.io_resynth=0', '--set', 'synth.place.legroute.pre_growth=true',
                               '--set', 'synth.place.handoff.taps=false', '--set', 'synth.place.area_restarts=0'],
     code=7, options=grow)

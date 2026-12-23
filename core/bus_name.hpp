@@ -65,9 +65,9 @@ struct Piece {
 // was NOT split (a one-bit register keeps its plain name, so its cell reads
 // back as `r.flop_16` / `r.IQ`). Returns the owner `r` (a prefix of `name`),
 // or nullopt unless `name` is `<owner>.<seg>` with a single non-empty <seg>
-// free of `.[]`. When the emitted instance collided with a net of the same
+// free of `.[]`, or the bare `<owner>__inst`. When the emitted instance collided with a net of the same
 // name (typically the output port the register drives), cgen uniquified it as
-// `r_cgen<N>`; that emission-only suffix is removed as well.
+// `r_cgen<N>` and placement renames it to `r__inst`; that suffix is removed as well.
 [[nodiscard]] std::optional<std::string_view> cell_state_owner(std::string_view name);
 
 // cgen emits a stateful Memory through a wrapper instance whose name carries

@@ -55,11 +55,11 @@ TEST(WidthValidation, ChecksUnlistedChildAndEachInstanceOutput) {
   auto& sink = livehd::diag::sink();
   sink.clear();
   sink.set_human_stderr(false);
-  EXPECT_THROW(gu::require_sized_design(*top, "pass.usyn"), std::runtime_error);
+  EXPECT_THROW(gu::require_sized_design(*top, "pass.bsyn"), std::runtime_error);
   sink.clear();
   gu::set_ubits(cell.get_driver_pin(0), 8);
-  EXPECT_NO_THROW(gu::require_sized_design(*top, "pass.usyn"));
+  EXPECT_NO_THROW(gu::require_sized_design(*top, "pass.bsyn"));
   gu::set_bits(output, 0);
-  EXPECT_THROW(gu::require_sized_design(*top, "pass.usyn"), std::runtime_error);
+  EXPECT_THROW(gu::require_sized_design(*top, "pass.bsyn"), std::runtime_error);
   sink.clear();
 }

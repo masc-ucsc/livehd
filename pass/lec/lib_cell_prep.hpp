@@ -31,7 +31,7 @@
 //     a latch structurally: `clk & en_l` makes it a CLOCK-role latch (it closes
 //     at the fall, gated by the live `en_l`), anything it cannot see through
 //     makes it a DATA latch (it commits at the rise with the clock read as a
-//     free data input). USYN maps that gate onto a two-input AND cell; the Verilog
+//     free data input). Without a clock gate cell a mapper puts that gate on a two-input AND cell; the Verilog
 //     re-read inlines the cell (comb inlining), the `lg:` graph keeps it
 //     opaque. The same hardware was scheduled two different ways, and the latch
 //     that never opens under a solver-chosen `clk = 0` refuted a latch that the
