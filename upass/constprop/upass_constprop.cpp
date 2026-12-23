@@ -5220,6 +5220,18 @@ void uPass_constprop::process_tuple_get() {
       st().tget_origin.insert_or_assign(dst, key);  // See the trivial branch
     }
   } else if (named_field_absent) {
+    // A deferred loop may initialize every lane of an array of tuples.
+    // During the template walk only explicit writes (a[0].bits = ...) are
+    // visible. The partial lane is not a field declaration. Resolve its
+    // siblings when the loop has run in the specialized body.
+    if (in_template_body() && !lm->in_inline_frame()) {
+      if (const auto it = st().tget_origin.find(src); it != st().tget_origin.end()) {
+        const auto lane = std::string_view(it->second).substr(it->second.rfind('.') + 1);
+        if (!lane.empty() && lane.find_first_not_of("0123456789") == std::string_view::npos) {
+          return;
+        }
+      }
+    }
     // Reading a named field that does not exist on a resolved
     // tuple is a COMPILE ERROR (03-bundle.md; `has` is the sanctioned
     // existence probe, not `field == nil`). `src_bundle` is the authoritative

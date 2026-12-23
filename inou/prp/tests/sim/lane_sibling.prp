@@ -1,0 +1,24 @@
+/*
+:name: lane_sibling
+:type: simulation
+*/
+type Block = (valid:U1, corrupt:U1, bits:U8)
+pub comb lane_sibling<P=2>(a:U8, b:U1) -> (err:U1, result:[P]Block) {
+  for j in 0..<P {
+    result[j] = (bits=0, corrupt=b, valid=0)
+  }
+  result[0].bits = a
+  const meta = result[0].corrupt
+  result[0].corrupt = 0
+  err               = meta
+}
+test lane_sibling.fields {
+  mut d = lane_sibling
+  d.a = 111
+  d.b = 1
+  step
+  assert(d.err == 1)
+  assert(d.result[0].corrupt == 0)
+  assert(d.result[0].bits == 111)
+  assert(d.result[1].corrupt == 1)
+}
