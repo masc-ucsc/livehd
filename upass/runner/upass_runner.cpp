@@ -8686,6 +8686,8 @@ bool uPass_runner::try_inline_func_call() {
   std::vector<Generic_actual> explicit_generics;  // `f<int,string>(…)` binds, in order (named or positional)
   bool spread_expanded = false;
   if (!gather_actuals(drop_ufcs_receiver, actuals, explicit_generics, &spread_expanded)) {
+    // gather_actuals restores the callee ref. Fallback passes expect the call.
+    lm->restore_cursor(saved);
     return false;
   }
   pack_single_tuple(callee->io_meta(), actuals);
@@ -9197,6 +9199,23 @@ bool uPass_runner::try_inline_func_call() {
       }
       if (!by_leaf) {
         emit_inline_binding(pname, param_val[i]);
+        // A flattened, by-value record parameter receives scalar leaves.
+        // A split const actual's declaration and bind marker belong to the
+        // caller. Propagating them makes a later mutable copy single-bind.
+        if (!e.is_ref && pname.find('.') != std::string::npos && param_val[i].is_ref()) {
+          const auto actual = Bundle::get_first_level(param_val[i].get_name());
+          const auto source = detuple_splits_.find(detuple_split_name(actual));
+          if (source != detuple_splits_.end() && source->second.mode.starts_with("const")) {
+            const auto field = Bundle::get_all_but_first_level(pname);
+            const auto path = bundle_path::of_string(field);
+            if (auto b = symbol_table_.get_bundle_for_write(Bundle::get_first_level(pname)); b && b->has_trivial(path)) {
+              auto entry = b->get_entry(path);
+              entry.mode = upass::Mode::mut_kind;
+              b->set(path, std::move(entry));
+              b->clear_attr(field, "vbound");
+            }
+          }
+        }
       }
       if (e.is_ref && param_val[i].is_ref()) {
         writebacks.emplace_back(std::string(param_val[i].get_name()), Lnast_node::create_ref(pname));
@@ -23261,7 +23280,12 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
         const auto dim_n = upass::array_level_dim(*lm->get_lnast(), arr_nid);
         int64_t n = -1;
         if (!dim_n.is_invalid() && (Lnast_ntype::is_const(lm->get_lnast()->get_type(dim_n)) || Lnast_ntype::is_ref(lm->get_lnast()->get_type(dim_n)))) {
-          std::string_view dim = lm->get_lnast()->get_name(dim_n);
+          // A computed extent in a loop is a temporary in the current
+          // iteration. Resolve its scoped name just as for an operand.
+          const auto cursor = lm->save_cursor();
+          lm->move_to_nid(dim_n);
+          std::string_view dim = lm->current_text();
+          lm->restore_cursor(cursor);
           if (dim.size() >= 2 && dim.front() == '[' && dim.back() == ']') {
             dim.remove_prefix(1);
             dim.remove_suffix(1);

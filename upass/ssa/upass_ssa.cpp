@@ -2132,10 +2132,9 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       staging->set_srcid(new_nid, lnast->get_srcid(src_nid));
     }
     for (auto c : lnast->children(src_nid)) {
-      // Named tuple-literal field key under a tuple_add: a structural
-      // label, never a variable read — keep it verbatim (see
-      // copy_with_rename); only the value follows the branch-aware copy.
-      if (Lnast_ntype::is_tuple_add(type) && Lnast_ntype::is_store(lnast->get_type(c))) {
+      // A named argument or tuple field label is structural. Only the
+      // value is a read, even when the label also names a record port.
+      if ((Lnast_ntype::is_tuple_add(type) || Lnast_ntype::is_func_call(type)) && Lnast_ntype::is_store(lnast->get_type(c))) {
         auto st = staging->add_child(new_nid, Lnast_ntype::create_store());
         if (Lnast::srcid_carries(Lnast_ntype::create_store())) {
           staging->set_srcid(st, lnast->get_srcid(c));

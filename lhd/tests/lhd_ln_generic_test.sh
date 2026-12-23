@@ -225,3 +225,61 @@ sed -i '/  result =/i\  payload[0].data = 1' "$W/drivers.prp"
 check_driver duplicate 'overlapping drivers at payload[0].data'
 grep -F 'first driver' "$W/log"
 grep -F 'overlapping driver' "$W/log"
+
+# A named actual inside an elaborated branch can share a name with a
+# record output. It must remain a call argument through the SSA walk.
+cat > "$W/record_calls.prp" <<'PRP'
+type Pair = (a:U8, b:U8)
+comb update<N>(p:Pair, x:U8) -> (out:Pair) {
+  mut next = p
+  if x != 0 { next.a = (x + N)#[0..+8] }
+  out = next
+}
+
+mod accept<N>(request:Pair) -> (value:U8@[]) {
+  value = (request.a + request.b + N)#[0..+8]
+}
+
+mod handler<enabled=true>(clock:Clock, x:U8) -> (request:Pair@[], y:U8@[]) {
+  const original:Pair = (a=1,b=2)
+  const edited = update<N=1>(p=original,x)
+  request = original
+  if enabled {
+    const result = accept<N=3>(request=edited)
+    y = result.value
+  } else { y = 0 }
+
+}
+
+pub mod record_calls(clock:Clock, x:U8) -> (a:U8@[],b:U8@[],y:U8@[]) {
+  const h=handler<enabled=true>(clock,x)
+  a=h.request.a
+  b=h.request.b
+  y=h.y
+}
+
+test record_calls.copies {
+  mut d = record_calls
+  tick 8 {
+    d.x = clock
+    step
+    assert(d.y == clock + 6)
+    assert(d.a == 1 and d.b == 2)
+  }
+}
+PRP
+"$LHD" sim "$W/record_calls.prp" --workdir "$W/record_calls" --diag-fmt pretty
+
+# Array bounds lowered into temporaries use the current iteration's names.
+cat > "$W/extent.prp" <<'PRP'
+pub mod extent(clock:Clock, x:U8) -> (prev:U8@[]) {
+  comptime const rows = 16
+  prev = 0
+  for i in 0..<2 {
+    reg data:[rows/2]U8 = nil
+    if x#[0]==i { prev = data[x#[1..+3]] }
+    data[0] = (x+i)#[0..+8]
+  }
+}
+PRP
+"$LHD" compile "$W/extent.prp" --workdir "$W/extent" --diag-fmt pretty
