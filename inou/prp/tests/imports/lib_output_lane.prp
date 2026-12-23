@@ -1,0 +1,2 @@
+pub type Request = (key:U16, valid:U1)
+pub const idle:Request = (key=7, valid=0)

@@ -1,0 +1,23 @@
+/*
+:name: record_output_select
+:type: simulation
+*/
+type Block = (valid:U1, data:U16)
+pub mod record_output_select(sel:U1, x:U16) -> (data:U16@[0], op:Block@[0], valid:U1@[0]) {
+  wire put:Block = nil
+  const idle:Block = (data=3, valid=0)
+  op    = (data=x, valid=1)
+  put   = if sel != 0 { op } else { idle }
+  data  = put.data
+  valid = put.valid
+}
+test record_output_select.check {
+  mut d = record_output_select
+  d.sel = 1
+  d.x   = 123
+  step
+  assert(d.data == 123 and d.valid == 1)
+  d.sel = 0
+  step
+  assert(d.data == 3 and d.valid == 0)
+}

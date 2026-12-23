@@ -1,0 +1,20 @@
+/*
+:name: output_default
+:type: simulation
+:files: inou/prp/tests/imports/output_default.prp inou/prp/tests/imports/lib_output_lane.prp
+*/
+const lane = import("lib_output_lane")
+pub mod output_default(sel:U1, x:U16) -> (op:[2]lane.Request@[0]) {
+  for i in 0..<2 { op[i] = lane.idle }
+  if sel != 0 { op[0] = (key=x,valid=1) }
+}
+test output_default.check {
+  mut d = output_default
+  d.sel = 0
+  d.x = 43
+  step
+  assert(d.op[0].key == 7 and d.op[1].key == 7)
+  d.sel = 1
+  step
+  assert(d.op[0].key == 43 and d.op[0].valid == 1)
+}

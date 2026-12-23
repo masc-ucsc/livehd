@@ -10132,6 +10132,18 @@ bool uPass_runner::try_stream_tuple_port_store() {
     if (fields.empty()) {
       detuple_flatten_tuple_value(rhs, "", fields);
     }
+    // Imported constant records have neither runtime slot references nor
+    // a local tuple literal. Preserve their leaves as the initial drivers
+    // when a later conditional assignment overwrites a whole output lane.
+    if (fields.empty()) {
+      if (const auto values = try_bundle_fields(rhs); values && std::ranges::all_of(*values, [](const auto& f) {
+            return f.second.is_numeric() && !f.second.has_unknowns();
+          })) {
+        for (const auto& [key, v] : *values) {
+          fields.emplace_back(key, Lnast_node::create_const(v.to_pyrope()));
+        }
+      }
+    }
     const auto prefix = path + ".";
     const auto expected = std::ranges::count_if(stream_port_out_leaf_, [&](const auto& leaf) { return leaf.starts_with(prefix); });
     if (!fields.empty() && std::cmp_equal(expected, fields.size())
@@ -20722,15 +20734,10 @@ void uPass_runner::detuple_flatten_tuple_value(const std::string& rhs, const std
         continue;
       }
       if (const auto port = resolve_stream_port_path(base); port && stream_port_prefix_.contains(*port)) {
-        const auto start = out.size();
-        const auto root = *port + ".";
-        for (const auto& leaf : stream_port_in_leaf_) {
-          if (leaf.starts_with(root)) {
-            out.emplace_back(path + "." + leaf.substr(root.size()), Lnast_node::create_ref(leaf));
+        if (auto leaves = tuple_value_fields(base); !leaves.empty()) {
+          for (const auto& [field, ref] : leaves) {
+            out.emplace_back(path + "." + field, ref);
           }
-        }
-        if (out.size() != start) {
-          std::sort(out.begin() + start, out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
           continue;
         }
       }
@@ -21332,13 +21339,9 @@ bool uPass_runner::try_detuple_store_impl() {
         // A record port is already split into ABI leaves. Either arm of a
         // whole-record mux needs those leaves, including the first arm.
         if (const auto port = resolve_stream_port_path(rhs); port && stream_port_prefix_.contains(*port)) {
-          const auto prefix = *port + ".";
-          for (const auto& leaf : stream_port_in_leaf_) {
-            if (leaf.starts_with(prefix)) {
-              fields.emplace_back(leaf.substr(prefix.size()), Lnast_node::create_ref(leaf));
-            }
-          }
-          std::ranges::sort(fields, {}, &decltype(fields)::value_type::first);
+          // Both input and output ports may supply a mux arm. Read the
+          // current output leaves just as for a whole-record copy.
+          fields = tuple_value_fields(rhs);
         }
       }
       if (!fields.empty()) {
@@ -21713,9 +21716,12 @@ bool uPass_runner::try_detuple_store_impl() {
       }
       return true;
     }
-    // A composite input port is represented only by ABI leaves. Copy those
+    // A composite port is represented only by ABI leaves. Copy those
     // leaves directly when the whole port is assigned to typed tuple storage.
-    if (std::all_of(split.fields.begin(), split.fields.end(), [&](const auto& field) { return stream_port_in_leaf_.contains(rhs + "." + field.name); })) {
+    if (std::all_of(split.fields.begin(), split.fields.end(), [&](const auto& field) {
+          const auto leaf = rhs + "." + field.name;
+          return stream_port_in_leaf_.contains(leaf) || stream_port_out_leaf_.contains(leaf);
+        })) {
       for (const auto& field : split.fields) {
         write_leaf(var + "." + field.name, Lnast_node::create_ref(rhs + "." + field.name));
       }
