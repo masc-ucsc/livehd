@@ -14407,6 +14407,29 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // read or a ring -- a ring stays an ordinary external edge of the instance,
   // see graph_util::closes_loop_self_edge -- and a memory write is an error.
   const bool must_roll = out.has_loop_control && subtree_has_runtime_loop_control(ln, body_stmts, ivar);
+  // A register array in a module instance is private storage, not a view
+  // of a loop input. Compact kernels can only address the latter. Give
+  // each static instance its own memory even for a parameterized callee.
+  if (!must_roll) {
+    for (const auto& node : ln.depth_preorder(body_stmts)) {
+      if (!Lnast_ntype::is_func_call(ln.get_type(node))) {
+        continue;
+      }
+      const auto fn = ln.get_sibling_next(ln.get_first_child(node));
+      if (fn.is_invalid()) {
+        continue;
+      }
+      const auto tree = lookup_callee(ln.get_name(fn));
+      if (!tree || tree->get_lambda_kind() != "mod") {
+        continue;
+      }
+      Loop_scope_facts local;
+      gather_loop_decls(*tree, tree->get_root(), local.wires, local.regs, local.arrays, local.comptimes);
+      if (std::ranges::any_of(local.regs, [&](const auto& name) { return local.arrays.contains(name); })) {
+        return refuse("module instance has private memory");
+      }
+    }
+  }
   // The loop index becomes a runtime port in the lifted definition.
   // A local comptime declaration can depend on that index even though
   // it does not escape in "produced". Evaluate it per iteration instead.
@@ -20708,15 +20731,14 @@ bool uPass_runner::try_detuple_tuple_add() {
   // This also covers a mix of scalar and nested fields in one declaration.
   const auto& declared = detuple_pending_decl_->fields;
   const auto& recorded = detuple_tuple_values_.at(tmp);
-  auto names_field = [](const Lnast_node& label, const auto& field) {
-    return label.is_ref() && (field.name == label.get_name() || field.name.starts_with(std::string(label.get_name()) + "."));
-  };
-  if (!declared.empty() && !recorded.named && recorded.positional.size() == static_cast<std::size_t>(child_count)
+  auto names_field
+      = [](std::string_view label, const auto& field) { return !label.empty() && (field.name == label || field.name.starts_with(std::string(label) + ".")); };
+  if (!declared.empty() && !recorded.named && recorded.positional_src.size() == static_cast<std::size_t>(child_count)
       && std::all_of(
-          recorded.positional.begin(), recorded.positional.end(),
+          recorded.positional_src.begin(), recorded.positional_src.end(),
           [&](const auto& label) { return std::any_of(declared.begin(), declared.end(), [&](const auto& field) { return names_field(label, field); }); })
       && std::all_of(declared.begin(), declared.end(), [&](const auto& field) {
-           return std::any_of(recorded.positional.begin(), recorded.positional.end(), [&](const auto& label) { return names_field(label, field); });
+           return std::any_of(recorded.positional_src.begin(), recorded.positional_src.end(), [&](const auto& label) { return names_field(label, field); });
          })) {
     detuple_pending_decl_->shape_tmp = tmp;
     return true;

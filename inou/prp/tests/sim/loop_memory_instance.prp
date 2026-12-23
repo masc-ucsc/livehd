@@ -1,0 +1,36 @@
+/*
+:name: loop_memory_instance
+:type: simulation
+*/
+mod Bank<n=4>(addr:U2, clock:Clock, en:U1, x:U8) -> (data:U8@[]) {
+  reg rows:[n]U8 = nil
+  data = rows[addr]
+  if en != 0 {
+    rows[addr] = x
+  }
+}
+pub mod loop_memory_instance(clock:Clock, addr:U2, en:U2, x:U8) -> (out:U16@[]) {
+  out = 0
+  for i in 0..<2 {
+    const q = Bank<n=4>(addr, clock, en=en#[i], x)
+    out#[8*i..+8] = q
+  }
+}
+test loop_memory_instance.independent {
+  mut d = loop_memory_instance
+  d.addr = 3
+  d.en   = 1
+  d.x    = 23
+  step
+  d.en = 2
+  d.x  = 47
+  step
+  d.addr = 1
+  d.en   = 3
+  d.x    = 72
+  step
+  d.addr = 3
+  d.en   = 0
+  step
+  assert(d.out == 0x2f17)
+}

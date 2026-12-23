@@ -957,6 +957,7 @@ private:
     const Instance* instance;
     std::string path;
     std::optional<uint64_t> lane;
+    std::string flat{};
   };
   std::map<std::string, Memory_path, std::less<>> memory_paths_;
 
@@ -966,6 +967,10 @@ private:
         return false;
       }
       const auto key = ln_.get_name(member);
+      if (!path.flat.empty()) {
+        path.flat += '.';
+      }
+      path.flat += key;
       uint64_t lane = 0;
       const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), lane);
       if (error == std::errc{} && end == key.data() + key.size()) {
@@ -981,6 +986,11 @@ private:
       }
     }
     const auto& dut = path.instance->dut;
+    // Generic arrays can also elaborate to one scalar port per lane.
+    if (const auto* field = dut.find(path.flat); field && field->kind != Dut_field::memory) {
+      assign(name, read_field(*path.instance, *field));
+      return true;
+    }
     if (const auto* field = dut.find(path.path); field && field->kind == Dut_field::memory && path.lane) {
       if (*path.lane >= field->entries) {
         fail(stmt, std::format("index {} outside memory '{}' with {} entries", *path.lane, path.path, field->entries));
@@ -991,12 +1001,15 @@ private:
       const auto source = word(state_, path.instance->base + field->word + offset / 64);
       auto* bits = b_.CreateAlignedLoad(module_.ity(field->bits + shift), source, llvm::Align(8));
       auto* value = b_.CreateTruncOrBitCast(b_.CreateLShr(bits, shift), module_.ity(field->bits));
-      assign(name, {value, {field->bits, field->sign}});
+      assign(name, {
+                       value, {field->bits, field->sign}
+      });
       return true;
     }
     const auto prefix = path.path + '.';
+    const auto flat_prefix = path.flat + '.';
     if (!path.path.empty() && std::ranges::any_of(dut.fields, [&](const auto& f) {
-          return f.kind == Dut_field::memory && (f.name == path.path || f.name.starts_with(prefix));
+          return f.kind == Dut_field::memory ? (f.name == path.path || f.name.starts_with(prefix)) : f.name.starts_with(flat_prefix);
         })) {
       memory_paths_.insert_or_assign(std::string(name), std::move(path));
       return true;

@@ -1,0 +1,25 @@
+/*
+:name: loop_record
+:type: simulation
+*/
+type Reply<C> = (data:Unsigned(bits=C.bits), valid:U1)
+pub mod loop_record<C=(bits=8, n=2)>(clock:Clock, reset:Reset, x:U8) -> (out:[C.n]Reply<C>@[]) {
+  for i in 0..<C.n {
+    reg valid:U1:[reset_pin=reset] = 0
+    reg saved:Reply<C>             = nil
+    out[i] = saved
+    saved  = (data=x, valid=valid ^ i)
+    valid  = valid ^ 1
+  }
+}
+test loop_record.pipeCheck {
+  mut d = loop_record
+  d.reset = true
+  step
+  d.reset = false
+  d.x     = 12
+  step
+  d.x = 24
+  step
+  assert(d.out[0].data == 24 and d.out[1].data == 24 and d.out[0].valid == 1 and d.out[1].valid == 0)
+}

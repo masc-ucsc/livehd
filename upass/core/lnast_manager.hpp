@@ -69,12 +69,19 @@ public:
     if (iteration_state_count_ && !Lnast::is_tmp(raw)) {
       for (auto frame = frames_.rbegin(); frame != frames_.rend() && frame->iteration; ++frame) {
         for (const auto& local : frame->locals) {
-          if (local.raw != raw || is_tuple_field_key(current_nid) || is_call_arg_key(current_nid)) {
+          // The frontend emits record field type specs as dotted refs.
+          // Their root must have the same iteration identity as the reg
+          // declaration, or the split leaves lose their shape and driver.
+          const bool leaf = raw.size() > local.raw.size() && raw.starts_with(local.raw) && raw[local.raw.size()] == '.';
+          if ((!leaf && local.raw != raw) || is_tuple_field_key(current_nid) || is_call_arg_key(current_nid)) {
             continue;
           }
           // A declaration inside a nested block is visible only to that block.
           for (auto n = current_nid; !n.is_invalid(); n = lnast->get_parent(n)) {
             if (n == local.scope) {
+              if (leaf) {
+                return intern(std::format("{}{}", local.name, raw.substr(local.raw.size())));
+              }
               return local.name;
             }
           }
