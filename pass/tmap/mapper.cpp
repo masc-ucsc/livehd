@@ -301,6 +301,139 @@ void grouped_cuts(const Subject& g, uint32_t node, uint64_t shape, Grouping mode
   });
 }
 
+// The wide cuts that need a literal in several groups: a & (bc | de) is abc | ade, two groups that read `a` twice. The
+// levels of the subject never show it, because the shared literal sits above the sum. Both polarities of the node are read
+// as a sum of products, and a product is distributed over a sum it has as a factor until the groups are enough.
+void distributed_cuts(const Subject& g, uint32_t node, std::span<const uint64_t> shapes, std::vector<Cut>& out) {
+  constexpr size_t kGroups = 4, kForms = 16;
+  struct Product {
+    std::array<uint32_t, kMaxGatePins> in{};
+    unsigned size = 0;
+    bool add(uint32_t lit) {
+      for (unsigned i = 0; i < size; ++i) {
+        if (in[i] == lit) {
+          return true;
+        }
+      }
+      if (size == in.size() || lit <= 1) {
+        return false;
+      }
+      in[size++] = lit;
+      return true;
+    }
+  };
+  struct Form {
+    std::array<Product, kGroups> products{};
+    unsigned count = 0;
+  };
+  const auto is_and = [&](uint32_t lit) { return (lit & 1U) == 0 && g.nodes[lit >> 1U].kind == Subject::Kind::and2; };
+  const auto factors = [&](uint32_t lit, Product& into) {
+    // Distinct leaves alone do not bound the walk. Reconvergent ANDs can repeat the same two leaves exponentially.
+    // Limit the work for this optional cut even when a product keeps absorbing duplicates.
+    constexpr unsigned kExpansions = 2 * kMaxGatePins;
+    std::array<uint32_t, kExpansions + 1> pending;
+    pending[0] = lit;
+    unsigned count = 1, expanded = 0;
+    while (count) {
+      const auto term = pending[--count];
+      if (!is_and(term)) {
+        if (!into.add(term)) {
+          return false;
+        }
+      } else {
+        if (expanded++ == kExpansions) {
+          return false;
+        }
+        const auto& in = g.nodes[term >> 1U].in;
+        pending[count++] = in[1];
+        pending[count++] = in[0];
+      }
+    }
+    return true;
+  };
+  // The product without its factor `at`, times `lit`.
+  const auto times = [&](const Product& from, unsigned at, uint32_t lit, Product& into) {
+    for (unsigned i = 0; i < from.size; ++i) {
+      if (i != at) {
+        into.add(from.in[i]);
+      }
+    }
+    return factors(lit, into);
+  };
+  for (const bool complement : {false, true}) {
+    std::vector<Form> forms(1);
+    auto& first = forms.front();
+    Product terms;
+    if (complement) {
+      terms.add(2 * node + 1);
+    } else if (!factors(2 * node, terms)) {
+      continue;
+    }
+    if (terms.size > kGroups) {
+      continue;
+    }
+    bool fits = true;
+    for (unsigned i = 0; i < terms.size && fits; ++i) {
+      fits = factors(terms.in[i] ^ 1U, first.products[first.count++]);
+    }
+    if (!fits) {
+      continue;
+    }
+    for (size_t at = 0; at < forms.size() && forms.size() < kForms; ++at) {
+      const auto form = forms[at];
+      if (form.count == kGroups) {
+        continue;
+      }
+      for (unsigned p = 0; p < form.count && forms.size() < kForms; ++p) {
+        const auto& product = form.products[p];
+        for (unsigned f = 0; f < product.size && product.size > 1 && forms.size() < kForms; ++f) {
+          if (!is_and(product.in[f] ^ 1U)) {
+            continue;
+          }
+          const auto& sum = g.nodes[product.in[f] >> 1U].in;
+          auto next = form;
+          next.products[p] = {};
+          next.products[next.count] = {};
+          if (times(product, f, sum[0] ^ 1U, next.products[p]) && times(product, f, sum[1] ^ 1U, next.products[next.count])) {
+            ++next.count;
+            forms.push_back(next);
+          }
+        }
+      }
+    }
+    for (size_t at = 1; at < forms.size(); ++at) {
+      auto& form = forms[at];
+      std::sort(form.products.begin(), form.products.begin() + form.count, [](const auto& a, const auto& b) { return a.size < b.size; });
+      for (const auto shape : shapes) {
+        Cut cut;
+        cut.truth = complement ? ~shape : shape;
+        unsigned groups = 0, pin = 0, spare = 0;
+        bool match = true;
+        // The groups of a shape go from the smallest to the largest, as the products do.
+        for (unsigned k = 16; k-- > 0 && match;) {
+          const auto size = static_cast<unsigned>(shape >> (4 * k) & 15U);
+          if (!size) {
+            continue;
+          }
+          match = groups < form.count && form.products[groups].size <= size && pin + size <= kMaxGatePins;
+          for (unsigned j = 0; j < size && match; ++j) {
+            const auto& product = form.products[groups];
+            spare += j >= product.size;
+            const auto lit = product.in[std::min(j, product.size - 1)] ^ 1U;
+            cut.neg = static_cast<uint16_t>(cut.neg | (lit & 1U) << pin);
+            cut.leaves[pin++] = lit >> 1U;
+          }
+          ++groups;
+        }
+        if (match && groups == form.count && spare <= 1) {
+          cut.k = static_cast<uint8_t>(pin);
+          out.push_back(cut);
+        }
+      }
+    }
+  }
+}
+
 // The table of `cut` over the leaves of `merged`, which contain its own.
 uint64_t expand(const Cut& cut, const Cut& merged) {
   uint64_t t = cut.truth;
@@ -973,6 +1106,12 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
         }
       }
     }
+    // A literal in several groups loads its net once for each, which the reference loads omit: such a cut looks earlier than
+    // it is. It competes on cost, and never sets the target of the delay round.
+    const auto once = fresh_.size();
+    if (n.kind == Subject::Kind::and2 && mode != Mode::delay) {
+      distributed_cuts(g_, node, lib_.grouped_shapes(), fresh_);
+    }
     for (unsigned phase = 0; phase < 2; ++phase) {
       Cand early, cheap;
       for (uint32_t c = 0; c < fresh_.size(); ++c) {
@@ -982,7 +1121,7 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
         if (!best.valid()) {
           continue;
         }
-        if (!early.valid() || best.arr < early.arr) {
+        if (c < once && (!early.valid() || best.arr < early.arr)) {
           early = best;
         }
         if (best.feasible && (!cheap.valid() || best.cost < cheap.cost)) {
@@ -1530,6 +1669,18 @@ void Mapper::record_timing(Map_result& result, const Cover_wires& wires) const {
   result.stats.depth = timing.depth;
   result.stats.delay = timing.delay;
   result.stats.worst_output = timing.worst_output;
+  size_t late = 0;
+  double total = 0;
+  result.stats.miss = 0;
+  for (size_t i = 0; i < g_.outputs.size() && i < timing.arrival.size(); ++i) {
+    const double miss = driven(g_.outputs[i]) ? timing.arrival[i] - (opt_.required.empty() ? opt_.target : opt_.required[i]) : 0;
+    if (miss > 0) {
+      ++late;
+      total += miss;
+      result.stats.miss = std::max(result.stats.miss, miss);
+    }
+  }
+  result.stats.mean_miss = late ? total / static_cast<double>(late) : 0;
 }
 
 // Re-time all boundary signals on a common load basis. A change to a shared input can

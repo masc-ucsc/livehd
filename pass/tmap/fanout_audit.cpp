@@ -121,29 +121,41 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
       }
       --result.virtual_buffers;  // the real root
     }
+    bool sound = true;
+    const auto broke = [&](const auto& say) {
+      if (std::exchange(sound, false)) {
+        result.broken.push_back(n);
+      }
+      if (result.error.empty()) {
+        result.error = say();
+      }
+    };
     if (cap >= 2 && count > cap) {
       ++result.over;
       result.excess += count - cap;
-      if (result.error.empty()) {
-        result.error = std::format("{} driver '{}' (color {}, context {}) has {} loads ({} local, {} remote), limit {}", role, name(driver), edge.source.color,
-                                   edge.source.context, count, edge.local, edge.remote, cap);
-      }
+      broke([&] {
+        return std::format("{} driver '{}' (color {}, context {}) has {} loads ({} local, {} remote), limit {}", role, name(driver), edge.source.color,
+                           edge.source.context, count, edge.local, edge.remote, cap);
+      });
     }
-    if (result.error.empty() && (edge.local + edge.remote != count || (!tree.empty() && !topology.valid(budget, tree)))) {
-      result.error = std::format("invalid {} fanout tree for '{}' (color {}, context {}, {} loads, limit {})", role, name(driver), edge.source.color,
-                                 edge.source.context, count, budget);
+    if (sound && (edge.local + edge.remote != count || (!tree.empty() && !topology.valid(budget, tree)))) {
+      broke([&] {
+        return std::format("invalid {} fanout tree for '{}' (color {}, context {}, {} loads, limit {})", role, name(driver), edge.source.color,
+                           edge.source.context, count, budget);
+      });
     }
     // Independently check the realized boundary, using actual receiver ports from the
     // binding. Multiple extracts from one port bit still consume one root slot.
     // Timed cleanup can remove a data isolator. The physical pin count above still applies across the whole hierarchy.
-    if (options.color_edges && !direct && !primary && cap >= 2 && edge.remote > 1 && result.error.empty()) {
+    if (options.color_edges && !direct && !primary && cap >= 2 && edge.remote > 1 && sound) {
       const auto buffer = [&](uint32_t pin) {
         const auto g = gates[nl.type_of(nl.cell_of(pin))];
         return g != fast::no_index && cells.cells().is_identity(g);
       };
       const bool clock_tree = clock && !sinks.empty() && std::ranges::all_of(sinks, buffer);
       if (!clock_tree && edge.broadcast && !buffer(driver)) {
-        result.error = std::format("broadcast '{}' (color {}, context {}) lacks its driver buffer", name(driver), edge.source.color, edge.source.context);
+        broke(
+            [&] { return std::format("broadcast '{}' (color {}, context {}) lacks its driver buffer", name(driver), edge.source.color, edge.source.context); });
       } else if (!clock_tree && !edge.broadcast && !buffer(driver)) {
         // Buffer outputs are already stages of the realized distribution.
         // Their physical fanout is checked above, even at a single-color leaf.
@@ -161,8 +173,10 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
         // Flat colors have no input port in the binding. The driver bit
         // itself is the single input to the receiving color.
         if (edge.source.context == edge.destination.context || std::adjacent_find(entries.begin(), entries.end()) != entries.end()) {
-          result.error = std::format("driver '{}' presents multiple loads on one input bit of color {} (context {})", name(driver), edge.destination.color,
-                                     edge.destination.context);
+          broke([&] {
+            return std::format("driver '{}' presents multiple loads on one input bit of color {} (context {})", name(driver), edge.destination.color,
+                               edge.destination.context);
+          });
         }
       }
     }

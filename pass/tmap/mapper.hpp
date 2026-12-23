@@ -156,6 +156,8 @@ struct Map_stats {
   // Worst arrival of the mapped netlist under its own loads (ps), or its cell depth for an untimed library.
   double delay = 0;
   int worst_output = -1;
+  // Over the outputs later than their own required time or the target: the worst miss and the mean one.
+  double miss = 0, mean_miss = 0;
 };
 
 struct Map_result {

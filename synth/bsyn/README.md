@@ -254,12 +254,12 @@ search alone selects the direct balanced seed.
 | --- | --- |
 | `seed` | `native` keeps the ordinary USYN + native cover and its configured peephole pass. `usyn` imports USYN logic with peepholes off. `raw`, `balanced`, `clean`, `no_mux`, `no_resub` use the direct blast and select the amount of XAG cleanup. |
 | `virtual_buffers` | `auto` keeps data trees virtual when the run places, and builds them before sizing in a synthesis-only run. Such a run then adds the stages that shield loaded registers, puts a buffer behind each gate over its transition or capacitance limit, leaves a crossing between regions direct while it is within its limits, and sizes the netlist once more (a stronger gate replaces the buffer where it costs less). Covers are ranked with the area of those repairs, and a passing design with some also tries two mappings that share more logic. `true` keeps the trees virtual until placement or the end of synthesis. `false` is the ordinary fanout flow without that last step. |
-| `cone_target` | Defaults to `0.8`: try the best critical-cone cover once more with this fraction of the longest clock period as its delay target, and keep the better one. `0` skips that trial. |
+| `cone_target` | Defaults to `0.8`: remap the critical regions against the times the design gives them, with this fraction of the longest clock period as the target, and repeat while it pays. `0` maps them once against their ordinary budgets instead. |
 | `generator` | BSYN defaults to `timing`: with `seed=native` or `seed=usyn`, try one carry-save alternative for an automatic multiplier on a failing path before window search. Use `off` to skip the trial. A direct seed has no such trial. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `sharing`, `split`, `upstream` enable successively more candidates. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 110 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
-| `cell_work` | Defaults to 4000000. Zero turns it off. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, on windows that take in the cells beside the path, and the rounds repeat until no path gains. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and testing](cell_choices.md). |
+| `cell_work` | Defaults to 4000000. Zero turns it off. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, on windows that take in the cells beside the path, and the rounds repeat until no path gains. A buffer is a stage as any other: a stronger gate in front of it can take over its readers. The first round looks at the cells with [two outputs](#cells-with-two-outputs) instead. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and testing](cell_choices.md). |
 | `cell_inputs` | Defaults to 9, from 6. Inputs of the largest window of the cell rounds. |
 | `cell_gates` | Defaults to 9, from 2. Gates that a window of the cell rounds may replace, and that its new form may use. |
 | `cell_trade` | Defaults to true. Lets the cell rounds exchange area and delay where area × delay^`delay_exponent` falls. The other endpoints then keep the slack of `critical_band_percent`. With `false` none of the late ones may lose any. |
@@ -690,32 +690,47 @@ of a shared definition vote for the same change. A trace through any one
 occurrence can select it. The unit of remapping is a region, so other logic
 in that region can also change. There is no claim of optimality inside a color.
 
-One trial combines the applicable changes on those paths. Automatic carries
-try prefix, products try Dadda and variable shifts reverse their stages.
-Other critical regions can try cleanup of the balanced seed. Source, region
-and command-line pins still apply. If a product combination loses, the
-alternate tries just the reduction. For mixed control and arithmetic with
-no product trial, try cleanup on failing paths first, with the original
-operators. The first win ends the local logic search. Register-file generation
-requires a lowered array. Meeting timing still permits the existing area
+### Remapping the critical regions
+
+The colors fix what one mapper run sees, so the regions of a path have to agree on who is fast and who is small.
+`cones_due` does it with times measured on the whole design (`Cover_search::clocked`). Each failing region gets:
+
+- the arrival of every late input and the required time of every timed output, both from the clock edge. Each launch
+  group and transition contributes a deadline based on its own arrival. An output gets half the time it has to spare,
+  because another region on its path may ask for the same time. The tightest deadline wins.
+- a target of `synth.backsynth.cone_target` of the longest period;
+- a price: the area one ps is worth to the design under area × delay².
+
+The region then maps its forms one knob at a time from the best so far (`Region_driver::map_region`): cleanup, prefix and
+Sklansky carries, reversed shifter stages, a late input split to the last select, and shared word logic (below). They all
+see the same times, so they compare inside the region, by area plus the price of the miss, and only the best one costs a
+timing of the design. A form that ends in a subject already mapped is not mapped again. Source, region and command-line
+pins still apply. `-d region-forms` lists every trial.
+
+After a win the design is timed again and `cones_due2`, `cones_due3`, ... follow. A round changes only the regions that fail
+now. The others keep the request they were mapped for, and so their cells. A region mapped before keeps its form. When a
+round loses, one smaller step is taken from the cover before it, with the regions of the worst paths alone. The rounds
+end when one removes less than 2% of the violation, or after six.
+
+Regions that share no color with the critical paths are never remapped. A design with one region has the same rounds after
+its whole-design covers.
+
+With `cone_target=0` the older single trial runs: it combines prefix carries, reversed shifts and cleanup on those paths
+against the ordinary budgets, and `cones_late` can retry regions with measured late inputs. For each output or next-state
+root it examines a cut of at most eight inputs and 32 internal nodes, computes both Shannon cofactors of a late input in
+the shared XAG and uses that input as the final select. The first win ends that search.
+
+Register-file generation requires a lowered array. Meeting timing still permits the existing area
 recovery search. See the [PicoRV32 and operator measurements](cone_selection.md).
 
-After them, `cones_clock` maps the regions of the best of these covers again. Late
-inputs carry arrivals measured from the clock edge, but the ordinary target of a
-region is a budget that starts at its inputs. Nearly every output then looks late
-and the region keeps no area recovery. This trial measures both from the clock
-edge, with `synth.backsynth.cone_target` of the longest period as the target. It
-can recover too much on some designs, so it is one more cover and not a replacement.
+### Logic a word shares
 
-When the ordinary regional trials lose, the automatic balanced search
-can try `cones_late` on regions with measured late inputs. If the default
-90% cutoff found a late receiver, this last retry can include paths down
-to 80% of the worst delay. An explicit timing window stays fixed.
-For each output or next-state root, the trial examines a cut of at most
-eight inputs and 32 internal nodes. It computes both Shannon cofactors
-of a late input in the shared XAG and uses that input as the final select.
-Only a shallower result enters mapping. The search spends at most 65,536
-work units per region and times the assembled candidate before accepting it.
+`backfactor.cpp` looks for logic the bits of a word repeat. An arbiter gates each request with the same mask bit and sums
+over a growing range: every output then builds its own tree. Two rewrites expose what they share. `split_repeated` turns
+a cone that reads one signal many times into a mux of two simpler cones. `share_operands` gives trees that read
+overlapping sets the pairs they have in common, so growing ranges end as one chain, which the balance builds as a prefix
+network. Sharing costs depth, so the result is one more form: a region maps it when it saves at least 1/32 of its
+nodes and keeps the cheaper of the two mappings.
 
 With an incremental workdir, unaffected regions come from the independent
 baseline cache after the usual structural and binding checks. Each trial
@@ -735,6 +750,22 @@ in the workdir records the covers that lost, with the WNS and TNS of the
 winner. All covers are tried again when the best one is more than 1% worse
 than that record, when more than 10% of the regions changed since the search, or when
 an option, library or constraint changes. Remove the file to force a search.
+
+### Cells with two outputs
+
+A half or full adder gives two functions of the same nets. In a mapped netlist neither has to be a single gate: a carry is
+often a few gates beside its sum, or its complement. The search grows small cones back from a gate, through inverters
+and reconvergent gates, down to as many nets as the master has inputs, and pairs two cones that end on the same nets. An
+output the design needs inverted gets an inverter behind the master. Among bindings with the fewest inverters, the
+timer compares pin orders and inverter strengths. Logically interchangeable pins can have different delays.
+The window search also checks neighboring gates that share only some of their inputs when a master supports that
+wiring. The first cell round looks across the whole design for pairs that save area, including those away from late paths.
+
+The two functions must end in one region for this. A region of plain logic without colors on its gates keeps its parts
+together, also when they share no more than their inputs. One that holds registers or mapped cells is still split.
+
+A batch of picks that breaks a fanout rule loses only the picks that built a cell on the nets the check names. When no
+cell there is new, the search looks for the pick by halves.
 
 ### Whole-design control
 

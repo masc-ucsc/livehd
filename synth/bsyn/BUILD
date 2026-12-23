@@ -17,8 +17,8 @@ genrule(
 
 cc_library(
     name = "backseed",
-    srcs = ["backchoice.cpp", "backseed.cpp", "seed_proof.cpp"],
-    hdrs = ["backchoice.hpp", "backseed.hpp"],
+    srcs = ["backchoice.cpp", "backfactor.cpp", "backseed.cpp", "seed_proof.cpp"],
+    hdrs = ["backchoice.hpp", "backfactor.hpp", "backseed.hpp"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -30,6 +30,13 @@ cc_library(
         "@cvc5//:sat_solver",
         "//pass/usyn:usyn_semantic",
     ],
+)
+
+cc_test(
+    name = "backfactor_test",
+    srcs = ["backfactor_test.cpp"],
+    copts = COPTS,
+    deps = [":backseed", "@googletest//:gtest_main"],
 )
 
 cc_test(

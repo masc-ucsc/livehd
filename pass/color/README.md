@@ -3,7 +3,7 @@
 `lhd pass color synth` (`color_synth.cpp`, the coloring `lhd synth` always
 uses) decides which logic one mapper run sees. The partition has no options.
 For incremental reuse, ordinary cones and merges target at most a tenth of
-the graph's estimated cost, rounded up in 512-unit steps with a 1024-unit
+the graph's estimated cost, rounded up in 512-unit steps with a 4096-unit
 floor. Cost includes one unit per stored bit in addition to predicted AIG
 size. This is a heuristic. An indivisible operation, a wall or a dedicated
 clock or reset group may exceed the target.

@@ -551,8 +551,8 @@ std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<ui
     }
     const auto a = compose(cell.lanes[0].truth, pins, tmap::kVar), b = compose(cell.lanes[1].truth, pins, tmap::kVar);
     for (unsigned l = 0; l < 2; ++l) {
-      if (a == functions[l] && b == functions[1 - l]) {
-        result.push_back({pins, l});
+      if ((a == functions[l] || a == ~functions[l]) && (b == functions[1 - l] || b == ~functions[1 - l])) {
+        result.push_back({pins, l, unsigned(a != functions[l]) | (unsigned(b != functions[1 - l]) << 1U)});
       }
     }
   } while (std::next_permutation(pins.begin(), pins.end()));

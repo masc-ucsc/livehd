@@ -239,6 +239,12 @@ TEST(Backrequest, JointPhysicalBinding) {
   EXPECT_EQ(bind_pair(pairs[1], {a ^ b ^ c, (a & b) | (b & c) | (a & c)}, 3, work).size(), 6u);
   EXPECT_TRUE(bind_pair(pairs[1], {a ^ b ^ c, a & b}, 3, work).empty());
   EXPECT_EQ(bind_pair(pairs[2], {~(a & b), ~(a | b)}, 2, work).size(), 2u);
+  // A complemented lane is a binding too, and says which lane needs the inverter.
+  const auto flipped = bind_pair(pairs[1], {a ^ b ^ c, ~((a & b) | (b & c) | (a & c))}, 3, work);
+  ASSERT_EQ(flipped.size(), 6u);
+  for (const auto& binding : flipped) {
+    EXPECT_EQ(binding.flipped, 1U << (1 - binding.first));
+  }
 }
 }  // namespace
 }  // namespace livehd::bsyn

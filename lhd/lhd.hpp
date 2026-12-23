@@ -2363,7 +2363,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "synthesis-only run writes its netlist (place.virtual_buffers.realize). false builds them before sizing. auto is true with "
      "placement and false without. Needs fast timing and post-mapping trees"},
     {"backsynth.cone_target", kDefaultBsynConeTarget, Synth_set_option::Kind::file,
-     "try the best critical-cone cover again with this fraction of the clock period as its delay target, and keep the better one (0 = off)"},
+     "remap the critical regions against their measured times with this fraction of the clock period as the target, and repeat while it "
+     "pays (0 = one remap against the ordinary budgets)"},
     {"backsynth.generator", kDefaultBsynGenerator, Synth_set_option::Kind::file,
      "off|timing selects a critical automatic multiplier before window search. Defaults to timing for every constrained BSYN seed without a DEF"},
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|sharing|split|upstream"},

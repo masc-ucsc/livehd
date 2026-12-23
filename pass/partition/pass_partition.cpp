@@ -679,6 +679,12 @@ bool Partitioner::collect() {
   // as ONE module, and a same-color multi-module split would defeat it.
   absl::flat_hash_map<int, hhds::Node_class> color_anchor;
   bool saw_colored = false;
+  // A definition that is a region already names its color on its boundary and leaves its gates uncolored. Its parts have
+  // the inputs in common and often logic too (a sum and its carry): they stay together. One that holds registers or cells
+  // keeps a body per part, where each has its own name beside the output port of the same name.
+  const bool one_region = has_color(g_->get_input_node()) && std::ranges::none_of(g_->body().nodes(), [](auto n) {
+                            return is_type_register(n) || type_op_of(n) == Ntype_op::Sub || (is_partitionable(n) && node_color_of(n) != NO_COLOR);
+                          });
 
   for (auto n : g_->body().nodes(hhds::Node_order::forward)) {
     admit("collect-step");
@@ -698,7 +704,7 @@ bool Partitioner::collect() {
     // per-component split. Note this also fuses SEEDED (block-attr) ids that
     // span disconnected clouds: deliberate -- a user block is one region by
     // declaration (its region_opts are keyed per color), not one per cloud.
-    if (flatten_ || (fuse_colors_ && c != NO_COLOR)) {
+    if (flatten_ || one_region || (fuse_colors_ && c != NO_COLOR)) {
       auto [it, inserted] = color_anchor.try_emplace(c, n);
       if (!inserted) {
         uf_.merge(n, it->second);
@@ -714,7 +720,7 @@ bool Partitioner::collect() {
   // Likewise, when a coloring DID run (some node carries a color), the color-0 leftovers are nodes the flow
   // added after it -- e.g. `synth.memory=flops` registers inlined into the top -- and "run pass.color first"
   // is not actionable: every `lhd synth` from Verilog warned. Warn only when the def was never colored.
-  if (saw_uncolored_ && !saw_colored && !std::string_view{top_}.starts_with("cgen_memory_")) {
+  if (saw_uncolored_ && !saw_colored && !one_region && !std::string_view{top_}.starts_with("cgen_memory_")) {
     // One warning per def (not per node): the dedup sink collapses repeats.
     livehd::diag::warn("pass.partition", "uncolored-node", "io")
         .msg(

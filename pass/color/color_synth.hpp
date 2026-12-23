@@ -5,7 +5,8 @@
 //
 // Natural cone boundaries limit the impact of local edits. When packing is
 // enabled, budget about a tenth of the graph per color, rounded up in units
-// of 512 with a two-unit floor. Walls and indivisible operators can exceed it.
+// of 512, and at least 4096: smaller colors of a small design hide the logic
+// they have in common. Walls and indivisible operators can exceed it.
 //
 //   1. WALLS. A memory, a stateful instance, an adder wider than 12 bits, a
 //      multiplier or divider from about 12 x 12 bits, and a barrel shifter are
@@ -56,6 +57,7 @@ struct Synth_rules {
   uint32_t adder_bits = 12;       // a wider Sum is a wall
   uint64_t operator_size = 1024;  // Mult/Div/shift: predicted size of a wall (a 12 x 12 multiplier)
   uint64_t small_size = 512;      // a color of a smaller predicted size joins a neighbor; 0: structural cones only, without size budgeting
+  uint64_t floor_size = 4096;     // the least size budget of a color, whatever the size of the graph
   uint32_t shift_stages = 4;      // a shift by fewer select bits is a mux, not a barrel
 };
 

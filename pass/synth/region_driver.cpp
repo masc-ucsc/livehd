@@ -1770,6 +1770,17 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   blast_options.multiplier = opts_.multiplier;
   blast_options.auto_product_test = opts_.sum_min_width && opts_.auto_multiplier && opts_.auto_adder;
   blast_options.reverse_barrel = opts_.reverse_barrel;
+  if (opts_.settled_form) {
+    const auto form = opts_.form = *opts_.settled_form;
+    opts_.word_seed = (form & Region_form::word) != 0;
+    opts_.clean_seed = (form & Region_form::clean) != 0;
+    opts_.split_late = (form & Region_form::split_late) != 0;
+    blast_options.reverse_barrel ^= (form & Region_form::reverse_barrel) != 0;
+    if ((form & (Region_form::prefix | Region_form::sklansky)) != 0) {
+      const auto kind = (form & Region_form::prefix) != 0 ? arith::Adder_kind::prefix : arith::Adder_kind::sklansky;
+      blast_options.sum_adder = blast_options.comparator_adder = blast_options.multiplier_adder = kind;
+    }
+  }
   blast_options.map_register = opts_.map_register;
   // A QN-only DFF cell under a flow that keeps every latch: the latch carries
   // ~next_state and the mapper folds the inversion into its phase assignment
@@ -1885,10 +1896,105 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     graph_pause.resume();
     q.hook_evidence = std::make_shared<const std::string>(std::move(rewrite.evidence));
   }
+  const auto identity = q;
   auto cells = backend_->map(ctx, blast, rewrite, q);
   graph_pause.resume();
   if (!cells) {
     return;  // refused (recorded; work() raises it after stop()) or failed (diagnosed)
+  }
+  // The other forms of a region on a failing path, one knob after the other from the best so far. All of them see the same
+  // arrivals and required times, so they compare here and only the best one costs a timing of the design.
+  if (const bool try_word = q.word_saved > 0; !opts_.settled_form && (try_word || opts_.form_price > 0)) {
+    const auto cost = [&](const Region_qor& r) {
+      if (opts_.form_price > 0) {
+        return r.area + double{opts_.form_price} * (r.miss + r.mean_miss);
+      }
+      // No price yet. A form that misses the budget of the region pays for its delay as the flow does elsewhere.
+      const double allowed = std::max(ctx.budget, 1e-6F), over = std::max(1.0, r.delay / allowed);
+      return r.area * over * over;
+    };
+    auto best_blast = blast_options;
+    bool best_clean = opts_.clean_seed, best_split = opts_.split_late;
+    std::string form = "base";
+    uint32_t best_form = opts_.form;
+    const auto attempt = [&](std::string_view name, uint32_t knob, const Blast_options& next, bool clean, bool split) {
+      if (!cells) {
+        return;
+      }
+      constexpr auto carries = Region_form::prefix | Region_form::sklansky;
+      const auto next_form = ((knob & carries) != 0 ? best_form & ~carries : best_form) | knob;
+      const bool same_logic = &next == &best_blast;
+      std::optional<Region_blast> other;
+      if (!same_logic) {
+        other.emplace(blast_region(rb, next, hooks));
+        if (other->status != Region_blast::Status::blasted) {
+          return;
+        }
+      }
+      auto& logic = other ? *other : blast;
+      ctx.source_state = logic.source_state ? &*logic.source_state : nullptr;
+      Region_rewrite changed;
+      if (opts_.region_hook) {
+        changed = opts_.region_hook(logic.lnet, ctx);
+      }
+      opts_.clean_seed = clean;
+      opts_.split_late = split;
+      opts_.form = next_form;
+      opts_.known_structure = q.structure;
+      auto trial = identity;
+      auto mapped = backend_->map(ctx, logic, changed, trial);
+      graph_pause.resume();
+      const bool better = mapped && cost(trial) < cost(q) * (1 - 1e-6);
+      if (livehd::diag::stat_enabled("pass.tmap", "region-forms")) {
+        livehd::diag::stat("pass.tmap", "region-forms", "progress")
+            .msg("region {} {} area {:.3f} miss {:.2f}/{:.2f} against {} area {:.3f} miss {:.2f}/{:.2f}: {}", rb.module_name, name, trial.area, trial.miss,
+                 trial.mean_miss, form, q.area, q.miss, q.mean_miss, better ? "kept" : "dropped")
+            .emit();
+      }
+      if (!better) {
+        opts_.clean_seed = best_clean;
+        opts_.split_late = best_split;
+        return;
+      }
+      cells = std::move(mapped);
+      q = std::move(trial);
+      if (other) {
+        blast = std::move(*other);
+        best_blast = next;
+      }
+      best_clean = clean;
+      best_form = next_form;
+      best_split = split;
+      form = name;
+    };
+    if (try_word) {
+      opts_.word_seed = true;
+      attempt("word", Region_form::word, best_blast, best_clean, best_split);
+      opts_.word_seed = form == "word";
+    }
+    if (opts_.clean_form) {
+      attempt("clean", Region_form::clean, best_blast, true, best_split);
+    }
+    if (opts_.adder_forms) {
+      for (const auto kind : {arith::Adder_kind::prefix, arith::Adder_kind::sklansky}) {
+        auto next = best_blast;
+        next.sum_adder = next.comparator_adder = next.multiplier_adder = kind;
+        const bool prefix = kind == arith::Adder_kind::prefix;
+        attempt(prefix ? "prefix" : "sklansky", prefix ? Region_form::prefix : Region_form::sklansky, next, best_clean, best_split);
+      }
+    }
+    if (opts_.barrel_forms) {
+      auto next = best_blast;
+      next.reverse_barrel = !next.reverse_barrel;
+      attempt("reverse", Region_form::reverse_barrel, next, best_clean, best_split);
+    }
+    if (opts_.form_price > 0 && std::ranges::any_of(opts_.late_inputs, [](const auto& in) { return in.second != 0; })) {
+      attempt("split_late", Region_form::split_late, best_blast, best_clean, true);
+    }
+    ctx.source_state = blast.source_state ? &*blast.source_state : nullptr;
+  }
+  if (q.publish) {
+    std::exchange(q.publish, {})();
   }
   if (!opts_.virtual_data && opts_.post_fanout >= 2) {
     std::vector<uint8_t> exempt(cells->sources.size());

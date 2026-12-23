@@ -885,6 +885,31 @@ TEST(FastEngine, ACombinationalLoopIsCutAndListed) {
   EXPECT_TRUE(said);
 }
 
+// Whatever reads a loop waits for it as the loop does, but only a pin of the loop may be cut: a cut at a register behind
+// it would drop the setup check of that register and leave the loop closed.
+TEST(FastEngine, ARegisterBehindALoopKeepsItsSetupCheck) {
+  Bench b({1.0});
+  const auto clk = b.netlist->add_input_port("clk");
+  // The registers and the logic behind the loop have the lowest pins.
+  const auto capture = b.cell("FF"), after = b.cell("INV"), launch = b.cell("FF"), enter = b.cell("XOR2"), back = b.cell("INV");
+  b.netlist->connect(b.port_pin(clk), b.pin(capture, "CLK"));
+  b.netlist->connect(b.port_pin(clk), b.pin(launch, "CLK"));
+  b.link(launch, "Q", enter, "A");
+  b.link(back, "Y", enter, "B");
+  b.link(enter, "Y", back, "A");
+  b.link(enter, "Y", after, "A");
+  b.link(after, "Y", capture, "D");
+  b.netlist->finalize();
+  ASSERT_EQ(b.netlist->loop_pins().size(), 1u);
+  // The gate where the paths enter loses its feedback and keeps the path from the other register.
+  EXPECT_EQ(b.netlist->loop_pins()[0], b.pin(enter, "Y"));
+  EXPECT_EQ(b.netlist->order().size(), b.netlist->pins());
+  fast::Engine engine(*b.netlist, single_clock(100));
+  engine.evaluate();
+  EXPECT_TRUE(std::isfinite(engine.endpoint_setup_slack(b.pin(capture, "D"))));
+  EXPECT_GT(engine.arrival(b.pin(capture, "D"), 0, 0), engine.arrival(b.pin(launch, "Q"), 0, 0));
+}
+
 // A latch is not timed (its pins keep their seeds), so a feedback through it is no combinational loop: nothing is cut,
 // and no cut can move with the order of the cells.
 TEST(FastEngine, ALatchFeedbackIsNoCombinationalLoop) {
@@ -2575,7 +2600,10 @@ TEST(FastEngine, InversionBeforeGeneratedClockOriginDoesNotInvertItsSinks) {
 TEST(FastEngine, DataFeedbackAtClockGateKeepsPropagatedClockOrdered) {
   Bench b({1});
   const auto clk = b.netlist->add_input_port("clk");
-  const auto leaf = b.cell("BUF"), ff = b.cell("FF"), gate = b.cell("XOR2");
+  // Another input reaches the leaf, so the loop is cut there and the leaf comes before the gate that drives it.
+  const auto en = b.netlist->add_input_port("en");
+  const auto leaf = b.cell("XOR2"), ff = b.cell("FF"), gate = b.cell("XOR2");
+  b.netlist->connect(b.port_pin(en), b.pin(leaf, "B"));
   b.netlist->connect(b.port_pin(clk), b.pin(gate, "A"));
   b.link(ff, "Q", gate, "B");
   b.link(gate, "Y", leaf, "A");
@@ -2583,7 +2611,7 @@ TEST(FastEngine, DataFeedbackAtClockGateKeepsPropagatedClockOrdered) {
   b.netlist->finalize();
   ASSERT_FALSE(b.netlist->loop_pins().empty());
   const auto order = b.netlist->order();
-  ASSERT_LT(std::ranges::find(order, b.pin(leaf, "A")), std::ranges::find(order, b.pin(gate, "Y")));
+  ASSERT_LT(std::ranges::find(order, b.pin(leaf, "Y")), std::ranges::find(order, b.pin(gate, "Y")));
   auto constraints = single_clock(200);
   constraints.clocks.front().propagated = true;
   fast::Engine timer(*b.netlist, constraints);

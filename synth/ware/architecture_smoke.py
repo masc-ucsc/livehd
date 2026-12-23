@@ -86,4 +86,4 @@ assert trials == 1 and area < native[0] and delay < 275
 # A tight auto budget already chose the fastest local circuit.
 assert registered_sum(65)[1] == 2
 # The native tree's late branches must not eat the replacement's budget.
-assert registered_sum(275, value=0x12345678)[1] > 0
+assert registered_sum(240, value=0x12345678)[1] > 0

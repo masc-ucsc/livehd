@@ -28,6 +28,8 @@ struct Backseed {
   // Cache hits need only the physical binding and literal bounds. The XAG
   // and mapper scratch graph belong to cold construction.
   size_t cached_nodes = 0;
+  // The knobs the region was mapped with (synth::Region_form), so that a later round can start from them.
+  uint32_t form = 0;
   size_t subject_size() const { return cached_nodes ? cached_nodes : reverse.size(); }
   std::string bindings() const;
   static std::unique_ptr<Backseed> restore(std::string_view data);
@@ -42,6 +44,7 @@ struct Backseed {
   size_t aig_merged = 0;  // mixed: AND-only nodes found equal to an original node
   size_t aig_alike = 0;   // mixed: AND-only nodes with the simulation patterns of an original node
   uint64_t aig_swept = 0, aig_rewrites = 0, aig_resubs = 0;
+  size_t word_saved = 0;                // gates that factoring the words of the region saves
   uint64_t chains = 0, chain_taps = 0;  // shared chains given a prefix network, and their stages it serves
 };
 
@@ -55,7 +58,7 @@ Seed_proof prove_backseed(const synth::Lnet& source, const synth::Cell_netlist& 
 // of each region input (empty: none): the balance puts a late input near the output.
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
                                          usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains = usyn::Chain_prefix::ripple,
-                                         std::span<const uint32_t> late = {}, bool factor = false, bool split_late = false);
+                                         std::span<const uint32_t> late = {}, bool factor = false, bool split_late = false, bool word = false);
 
 // Optimize a separate AND-only implementation of the same region. Preserve
 // the XAG so the two mapped implementations can compete. `mixed` returns
@@ -79,6 +82,15 @@ struct Cone_choice {
   // Delay target of the region in ps, from the same clock edge as `late`. Zero keeps the budget of the flow, which
   // starts at the region inputs: with late inputs almost every output would miss it and lose its area recovery.
   float target = 0;
+  // Region output bit -> the time the rest of the design needs it, in inverter delays from the same clock edge. An
+  // output with time to spare is mapped for area next to a late one. Only read with a target.
+  std::map<std::string, int32_t, std::less<>> due;
+  // Area worth one ps of the design. Set: the region maps its forms one knob at a time against `late` and `due` and keeps the
+  // cheapest. `prefix` and `reverse` then say which knobs it has. Zero: the form named above.
+  float price = 0;
+  // The form (Region_form) an earlier round chose for the region: map that one only.
+  std::optional<uint32_t> form;
+  bool operator==(const Cone_choice&) const = default;
 };
 struct Cone_plan {
   std::map<std::string, Cone_choice, std::less<>> regions;

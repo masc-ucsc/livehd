@@ -252,6 +252,50 @@ TEST(Mapper, GroupedCellsSeeTheGroupsOfAnEquivalentStructure) {
   }
 }
 
+// a & (bc | de) is abc | ade: a wide cell reads `a` in two groups, in both polarities of the function.
+TEST(Mapper, ALiteralAboveASumIsReadByEveryGroupOfAWideCell) {
+  for (const bool inverted : {false, true}) {
+    SCOPED_TRACE(inverted);
+    const Compound wide{"WIDE", "333", true, inverted};
+    const auto lib = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B")
+                                      + test::cell("OR2", 1, {"A", "B"}, "A|B") + wide.cell() + "}");
+    Subject g;
+    std::vector<uint32_t> in;
+    for (unsigned i = 0; i < 8; ++i) {
+      in.push_back(g.add_source());
+    }
+    const auto sum = g.add_or(g.add_and(in[1], in[2]), g.add_and(in[3], in[4]));
+    const auto other = g.add_and(g.add_and(in[5], in[6]), in[7]);
+    g.outputs = {g.add_or(g.add_and(in[0], sum), other) ^ static_cast<unsigned>(inverted)};
+    const auto mapped = map(g, lib, {});
+    exhaustive(g, mapped, lib);
+    EXPECT_EQ(mapped.netlist.cells.size(), 1U);
+    EXPECT_EQ(count_cells(mapped, lib, "WIDE"), 1U);
+    // Its second load on `a` is not in the reference loads: it does not set the delay target.
+    Map_options delay;
+    delay.flow_rounds = delay.exact_rounds = 0;
+    const auto initial = map(g, lib, delay);
+    exhaustive(g, initial, lib);
+    EXPECT_EQ(count_cells(initial, lib, "WIDE"), 0U);
+  }
+}
+
+TEST(Mapper, DistributedCutsBoundReconvergentProducts) {
+  const Compound wide{"WIDE", "333", true, false};
+  const auto lib = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B")
+                                    + test::cell("OR2", 1, {"A", "B"}, "A|B") + wide.cell() + "}");
+  // Only two distinct factors, but an exponential number of paths to them.
+  Subject g;
+  auto a = g.add_source(), b = g.add_source();
+  for (unsigned i = 0; i < 36; ++i) {
+    const auto next = g.add_and(a, b);
+    a = b;
+    b = next;
+  }
+  g.outputs = {b};
+  expect_equivalent(g, map(g, lib, {}), lib, 1);
+}
+
 TEST(Mapper, GroupedCellsKeepTheFunctionOfRandomTrees) {
   std::string cells = test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B") + test::cell("OR2", 1, {"A", "B"}, "A|B");
   for (const auto& c : std::vector<Compound>{
@@ -707,6 +751,12 @@ TEST(Mapper, ALateOutputKeepsItsOwnMiss) {
   const auto own = map(g, lib, o);
   expect_equivalent(g, own, lib, 3);
   EXPECT_LE(time_netlist(own.netlist, lib, {}, {}).arrival.at(1), 25);
+  // One output misses the target. Against its own required time none does.
+  EXPECT_GT(own.stats.miss, 0);
+  EXPECT_DOUBLE_EQ(own.stats.miss, own.stats.mean_miss);
+  const auto reached = time_netlist(own.netlist, lib, {}, {}).arrival;
+  o.required.assign(reached.begin(), reached.end());
+  EXPECT_NEAR(map(g, lib, o).stats.miss, 0, 1e-6);
   // The chain is as fast as before: its own miss is the worst one.
   EXPECT_LE(time_netlist(own.netlist, lib, {}, {}).arrival.at(0), time_netlist(shared.netlist, lib, {}, {}).arrival.at(0) + 1e-6);
 }

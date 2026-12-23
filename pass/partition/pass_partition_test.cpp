@@ -643,6 +643,42 @@ TEST(PartitionAsTop, PassthroughOutputsAreWiredOnceEvenOverAPrewiredBody) {
   }
 }
 
+// A definition cut out as one region keeps its color on the boundary and none on its gates. Gates that share only an
+// input stay in one body there, where a definition without any color still splits them.
+TEST(PartitionColors, ARegionWithItsColorOnTheBoundaryStaysWhole) {
+  namespace gu = livehd::graph_util;
+  using namespace livehd::partition;
+  for (const bool region : {false, true}) {
+    SCOPED_TRACE(region ? "color on the boundary" : "no color");
+    hhds::GraphLibrary input, output;
+    auto io = input.create_io("lanes");
+    io->add_input("a", 1);
+    io->add_input("b", 2);
+    io->add_output("sum", 3);
+    io->add_output("carry", 4);
+    for (const auto* name : {"a", "b", "sum", "carry"}) {
+      io->set_bits(name, 1);
+    }
+    auto graph = io->create_graph();
+    for (const auto& [op, name] : {
+             std::pair{Ntype_op::Xor,   "sum"},
+             std::pair{Ntype_op::And, "carry"}
+    }) {
+      auto gate = gu::create_typed_node(*graph, op, 1);
+      graph->get_input_pin("a").connect_sink(gate.create_sink_pin(0));
+      graph->get_input_pin("b").connect_sink(gate.create_sink_pin(0));
+      gate.create_driver_pin(0).connect_sink(graph->get_output_pin(name));
+    }
+    if (region) {
+      gu::set_color(graph->get_input_node(), 7);
+    }
+    std::vector<size_t> outputs;
+    const Body_builder hook = [&](const Region_body& rb) { outputs.push_back(rb.outputs.size()); };
+    ASSERT_TRUE(Pass_partition::build_decomposition({graph}, &output, "lanes", false, hook));
+    EXPECT_EQ(outputs, region ? std::vector<size_t>{2} : (std::vector<size_t>{1, 1}));
+  }
+}
+
 // Anonymous feedback lanes have the same bounded producer shape. Their declared
 // consumers still identify the outputs across a different allocation order.
 TEST(PartitionReuse, NamedConsumersDisambiguateFeedbackOutputs) {

@@ -6,6 +6,7 @@
 // overrides (region_opts).
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -94,6 +95,10 @@ std::optional<Region_opts_map> parse_region_opts(std::string_view json, std::str
 // an NLDM Liberty). Per-region only: paths crossing region/blackbox
 // boundaries are invisible here (pass.opentimer is the whole-design scorer).
 struct Region_qor {
+  // Against the time each output is due (Driver_options::due_outputs): the worst miss and the mean over the late ones, in ps.
+  float miss = 0, mean_miss = 0;
+  size_t word_saved = 0;                             // gates a factored seed has less than this one
+  std::function<void()> publish;                     // hands what the backend keeps of this mapping to the design, once it is the chosen one
   std::shared_ptr<const std::string> hook_evidence;  // Region_rewrite::evidence
   std::string module;                                // region module name (<top>__c<color>)
   int color = 0;

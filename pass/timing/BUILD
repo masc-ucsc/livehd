@@ -9,12 +9,16 @@ filegroup(
     srcs = [
         "bind_graph.cpp",
         "bind_graph.hpp",
+        "cell_types.cpp",
+        "cell_types.hpp",
         "critical_targets.cpp",
         "critical_targets.hpp",
         "engine.cpp",
         "engine.hpp",
         "logic_depth.cpp",
         "logic_depth.hpp",
+        "netlist.cpp",
+        "netlist.hpp",
         "report.cpp",
         "report.hpp",
         "physical_rank.cpp",
@@ -23,11 +27,14 @@ filegroup(
         "si.hpp",
         "virtual_tree.hpp",
         "window.hpp",
+        "wire.cpp",
+        "wire.hpp",
     ],
-    visibility = ["//lhd:__pkg__"],
+    visibility = [
+        "//lhd:__pkg__",
+        "//pass/tmap:__pkg__",
+    ],
 )
-
-exports_files(["virtual_tree.hpp"], visibility = ["//pass/tmap:__pkg__"])
 
 cc_library(
     name = "virtual_tree",

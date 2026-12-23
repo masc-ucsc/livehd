@@ -501,7 +501,7 @@ void Partition::mark_enables() {
   }
   // Quantize in small-color units so small edits usually leave the budget unchanged.
   constexpr uint64_t step = Synth_rules{}.small_size;
-  limit_ = std::max({rules_.small_size, 2 * step, ((total / 10 + step - 1) / step) * step});
+  limit_ = std::max({rules_.small_size, rules_.floor_size, ((total / 10 + step - 1) / step) * step});
   for (uint32_t i = n; i-- > 0;) {
     if (!enable_[i]) {
       continue;

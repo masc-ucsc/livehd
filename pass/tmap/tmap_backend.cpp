@@ -176,7 +176,7 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
       options.target = ctx.budget;
     }
   }
-  if (!late.empty() && library_->timed() && options.arrival.empty()) {
+  if ((!late.empty() || !ctx.options.due_outputs.empty()) && library_->timed() && options.arrival.empty()) {
     options.arrival.assign(subject.sources.size(), 0.0);
     const double unit = library_->reference_delay_ps();
     for (size_t i = 0; i < late.size(); ++i) {
@@ -184,6 +184,17 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
     }
     if (ctx.options.late_target > 0) {
       options.target = ctx.options.late_target;
+      if (!ctx.options.due_outputs.empty()) {
+        options.required.assign(subject.outputs.size(), options.target);
+        for (size_t i = 0; i < blast.po_order.size(); ++i) {
+          const auto [p, bit] = blast.po_order[i];
+          const auto& decl = ctx.rb.outputs.at(p);
+          const auto found = ctx.options.due_outputs.find(decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit));
+          if (found != ctx.options.due_outputs.end()) {
+            options.required.at(i) = std::max(unit, unit * found->second);
+          }
+        }
+      }
     }
   }
   // What a placement measured on this region (the workdir physical record). In the structure it measured, every root
@@ -422,7 +433,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       // The compact area cover can trade depth for shared reductions.
       const bool factor = mode == "balanced" && base_.peephole && !base_.backsynth_prefix;
       seed = bsyn::build_backseed(net, *blast.source_state, base_.aig_mapper || library_->maps_xor(), mode, work, reason, chains, late, factor,
-                                  ctx.options.split_late);
+                                  ctx.options.split_late, ctx.options.word_seed);
     }
     if (!seed) {
       resume();
@@ -437,6 +448,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     ordinary = subject_from_lnet(net, library_->maps_xor());
   }
   trace("translated");
+  q.word_saved = seed && !ctx.options.word_seed && seed->word_saved * 32 > seed->subject.nodes.size() ? seed->word_saved : 0;
   std::unique_ptr<bsyn::Backseed> aig;
   using Clock = std::chrono::steady_clock;
   const auto since = [](Clock::time_point from) { return std::chrono::duration<double, std::milli>(Clock::now() - from).count(); };
@@ -478,10 +490,14 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     }
   }
   std::string structure;
+  if (seed && !aig && !ctx.options.known_structure.empty() && std::format("{:016x}", digest(seed->subject)) == ctx.options.known_structure) {
+    resume();
+    return std::nullopt;
+  }
   auto map_start = Clock::now();
   // A critical cone names its late inputs: the time of each output is then the one the design sees, so an output keeps
   // the time it reached instead of relaxing to the latest one of the region.
-  const bool own_miss = seed && std::ranges::any_of(late, [](uint32_t units) { return units != 0; });
+  const bool own_miss = seed && (!ctx.options.due_outputs.empty() || std::ranges::any_of(late, [](uint32_t units) { return units != 0; }));
   auto result = map_subject(ctx, blast, seed ? seed->subject : ordinary, late, structure, own_miss);
   map_ms = since(map_start);
   if (seed && livehd::diag::stat_enabled("pass.tmap", "backseed-time")) {
@@ -589,12 +605,15 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   q.delay = static_cast<float>(result.stats.delay);
   q.delay_ps = library_->timed();
   q.area = result.stats.area;
+  q.miss = static_cast<float>(result.stats.miss);
+  q.mean_miss = static_cast<float>(result.stats.mean_miss);
   q.gates = static_cast<int>(result.stats.gates);
   q.logic_depth = static_cast<int>(result.stats.depth);
   q.structure = structure;
   q.cover = std::move(result.roots);
   if (seed && base_.backsynth_seeds) {
     seed->structure = structure;
+    seed->form = ctx.options.form;
     seed->cover = q.cover;
     if (!seed->bind_cover(result.netlist, *library_)) {
       livehd::diag::err("pass.tmap", "backseed-binding", "internal").msg("incomplete mapped pin binding for {}", ctx.rb.module_name).emit();
@@ -603,8 +622,11 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     if (base_.evidence_valid) {
       q.hook_evidence = std::make_shared<const std::string>(seed->bindings());
     }
-    std::lock_guard guard(base_.backsynth_seeds->mutex);
-    base_.backsynth_seeds->regions.insert_or_assign(ctx.rb.module_name, std::move(seed));
+    // One of several forms of a region may map last and still lose: the driver publishes the one it keeps.
+    q.publish = [seeds = base_.backsynth_seeds, name = ctx.rb.module_name, kept = std::make_shared<std::unique_ptr<bsyn::Backseed>>(std::move(seed))] {
+      std::lock_guard guard(seeds->mutex);
+      seeds->regions.insert_or_assign(name, std::move(*kept));
+    };
   }
   q.wired = static_cast<int>(result.stats.wired);
   if (base_.choices.limit) {

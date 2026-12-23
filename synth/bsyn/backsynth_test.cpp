@@ -69,6 +69,28 @@ TEST(Backsynth, ACoverPaysForTheBuffersThatRepairItsWeakGates) {
   }
 }
 
+// How many pins it takes to cut the loops of a design varies a little with its netlist. A loop where there was none is new.
+TEST(Backsynth, AFewLoopCutsMoreAreNotALossOfCoverage) {
+  Score base{}, next{};
+  base.area = 100;
+  next.area = 95;
+  base.worst = next.worst = -10;
+  base.total = next.total = -10;
+  for (const auto& [before, after, fine] : {
+           std::tuple{  0U,   0U,  true},
+           std::tuple{  0U,   1U, false},
+           std::tuple{ 50U,  51U, false},
+           std::tuple{747U, 748U,  true},
+           std::tuple{747U, 760U, false}
+  }) {
+    base.cuts = before;
+    next.cuts = after;
+    std::string reason;
+    EXPECT_EQ(accept(base, base, next, base, base, {}, &reason), fine) << before << " -> " << after;
+    EXPECT_EQ(reason.contains("cuts"), !fine) << reason;
+  }
+}
+
 TEST(Backsynth, CellRoundsTradeAreaAndDelay) {
   Options opts;
   opts.trade_period = 100;
@@ -359,6 +381,26 @@ struct Fixture {
     return out;
   }
 };
+
+TEST(Backsynth, ConeDeadlineUsesTheLaunchGroupThatRequiresIt) {
+  Fixture f(1);
+  f.inputs.sdc_text
+      = "create_clock -name v -period 100\n"
+        "set_input_delay -clock v -clock_fall 50 [get_ports a]\n"
+        "set_input_delay -clock v 60 [get_ports b]\n"
+        "set_output_delay -clock v 0 [all_outputs]\n";
+  f.color("region", "NAND2x1", f.top->get_input_pin("a"), f.top->get_input_pin("b"), false).connect_sink(f.top->get_output_pin("y0"));
+  auto lib = std::make_unique<hhds::GraphLibrary>();
+  ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
+  auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(f.inputs.liberty_text));
+  Cover_search search(std::move(lib), "top", f.inputs, cells, {});
+  synth::Cone_plan available;
+  available.regions["region"].clean = true;
+  const auto trials = search.cone_trials(available, true);
+  ASSERT_TRUE(trials.critical);
+  // The falling-edge launch misses its 50 ps deadline. The rising-edge launch arrives later but has a full period.
+  EXPECT_EQ(trials.critical->regions.at("region").due.at("z"), static_cast<int32_t>(50 / cells->reference_delay_ps()));
+}
 
 TEST(Backsynth, ConeMatchingUsesAchievedDelayForAnImpossibleTarget) {
   const std::vector<double> delays{500, 450, 420, 350};
@@ -1320,6 +1362,53 @@ TEST(Backsynth, ReplayWithMovedArrival) {
   }
 }
 
+TEST(Backsynth, PairedGatesCanShareJustOneInput) {
+  using tmap::test::timed_cell;
+  const std::vector<std::string> pins{"A", "B", "C"};
+  auto text = tmap::test::sized_library();
+  auto pair = timed_cell("DUAL", 2, 1, pins, {3, 4, 5}, 1, "A^B");
+  auto other = timed_cell("OTHER", 1, 1, pins, {3, 4, 5}, 1, "B&C");
+  other.replace(other.find("pin(Y)"), 6, "pin(Z)");
+  pair.insert(pair.rfind('}'), other.substr(other.find("pin(Z)"), other.rfind('}') - other.find("pin(Z)")));
+  text.insert(text.rfind('}'), timed_cell("XOR", 2, 1, {"A", "B"}, {60, 60}, 4, "A^B") + timed_cell("AND", 2, 1, {"A", "B"}, {60, 60}, 4, "A&B") + pair);
+  Fixture f(2, text, 3);
+  auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b"), c = f.top->get_input_pin("c");
+  f.make("left", "XOR", {a, b}).connect_sink(f.top->get_output_pin("y0"));
+  f.make("right", "AND", {b, c}).connect_sink(f.top->get_output_pin("y1"));
+  Options opts;
+  opts.rounds = 1;
+  const auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+  ASSERT_EQ(win.paired, 1U);
+  auto body = f.library.find_io("top")->get_graph();
+  auto dual = body->get_output_pin("y0").get_driver_pin().get_master_node();
+  EXPECT_EQ(dual.get_driver_pin("Z"), body->get_output_pin("y1").get_driver_pin());
+  EXPECT_EQ(dual.get_sink_pin("A").get_driver_pin(), body->get_input_pin("a"));
+  EXPECT_EQ(dual.get_sink_pin("B").get_driver_pin(), body->get_input_pin("b"));
+  EXPECT_EQ(dual.get_sink_pin("C").get_driver_pin(), body->get_input_pin("c"));
+}
+
+TEST(Backsynth, PairedGatesTimeBothOrdersOfSymmetricInputs) {
+  using tmap::test::timed_cell;
+  const std::vector<std::string> pins{"A", "B"};
+  auto text = tmap::test::sized_library();
+  auto pair = timed_cell("HA", 2, 1, pins, {65, 4}, 1, "A^B");
+  auto carry = timed_cell("C", 1, 1, pins, {65, 5}, 1, "A&B");
+  carry.replace(carry.find("pin(Y)"), 6, "pin(CO)");
+  pair.insert(pair.rfind('}'), carry.substr(carry.find("pin(CO)"), carry.rfind('}') - carry.find("pin(CO)")));
+  text.insert(text.rfind('}'), timed_cell("XOR", 2, 1, pins, {30, 30}, 4, "A^B") + timed_cell("AND", 2, 1, pins, {30, 30}, 4, "A&B") + pair);
+  Fixture f(2, text);
+  f.inputs.sdc_text += "set_input_delay -clock v 100 [get_ports a]\n";
+  auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  f.make("sum", "XOR", {a, b}).connect_sink(f.top->get_output_pin("y0"));
+  f.make("carry", "AND", {a, b}).connect_sink(f.top->get_output_pin("y1"));
+  const auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, {.rounds = 1});
+  ASSERT_EQ(win.paired, 1U);
+  EXPECT_GT(win.after, win.before);
+  auto body = f.library.find_io("top")->get_graph();
+  auto dual = body->get_output_pin("y0").get_driver_pin().get_master_node();
+  EXPECT_EQ(dual.get_sink_pin("B").get_driver_pin(), body->get_input_pin("a"));
+}
+
 TEST(Backsynth, PhysicalHalfAdder) {
   using tmap::test::timed_cell;
   const std::vector<std::string> pins{"A", "B"};
@@ -1335,18 +1424,122 @@ TEST(Backsynth, PhysicalHalfAdder) {
     auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
     f.make("sum", "XOR", {a, b}).connect_sink(f.top->get_output_pin("y0"));
     f.make("carry", "AND", {b, a}).connect_sink(f.top->get_output_pin("y1"));
+    f.make("unread", "AND", {a, b});  // a lane that drives nothing has no load to ask for
     Options opts;
     opts.rounds = 1;
     opts.available = [&](const auto&) { return available; };
     auto win = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
     EXPECT_EQ(win.paired, unsigned(available));
-    EXPECT_EQ(win.area_after, available ? 2 : 4);
+    EXPECT_EQ(win.area_after, available ? 4 : 6);
     auto body = f.library.find_io("top")->get_graph();
     auto sum = body->get_output_pin("y0").get_driver_pin(), carry_out = body->get_output_pin("y1").get_driver_pin();
     EXPECT_EQ(sum.get_master_node() == carry_out.get_master_node(), available);
     if (available) {
       EXPECT_EQ(sum, sum.get_master_node().get_driver_pin("S"));
       EXPECT_EQ(carry_out, carry_out.get_master_node().get_driver_pin("CO"));
+    }
+  }
+}
+
+// A master beside the logic it copies adds a reader to its nets. The trial refuses it where they have no room.
+TEST(Backsynth, AHalfAdderKeepsTheFanoutLimitOfItsInputs) {
+  using tmap::test::timed_cell;
+  const std::vector<std::string> pins{"A", "B"};
+  auto text = tmap::test::sized_library();
+  auto pair = timed_cell("HA", 1, 1, pins, {3, 4}, 1, "A^B");
+  auto carry = timed_cell("C", 1, 1, pins, {4, 5}, 1, "A&B");
+  carry.replace(carry.find("pin(Y)"), 6, "pin(CO)");
+  pair.replace(pair.find("pin(Y)"), 6, "pin(S)");
+  pair.insert(pair.rfind('}'), carry.substr(carry.find("pin(CO)"), carry.rfind('}') - carry.find("pin(CO)")));
+  text.insert(text.rfind('}'), timed_cell("XNOR", 4, 1, pins, {24, 24}, 4, "!(A^B)") + timed_cell("SLOWINV", 4, 1, {"A"}, {30}, 4, "!A") + pair);
+  for (const auto [limit, deferred] : {
+           std::pair{2U, false},
+           {8U, false},
+           {2U,  true}
+  }) {
+    SCOPED_TRACE(limit);
+    SCOPED_TRACE(deferred);
+    Fixture f(4, text);
+    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+    // Other outputs read the gates in front of both inverters: they stay, and keep their pins on `a` and `b`.
+    auto same = f.make("same", "XNOR", {a, b}), nand = f.make("nand", "NAND2x1", {a, b});
+    same.connect_sink(f.top->get_output_pin("y2"));
+    nand.connect_sink(f.top->get_output_pin("y3"));
+    f.make("sum", "SLOWINV", {same}).connect_sink(f.top->get_output_pin("y0"));
+    f.make("carry", "SLOWINV", {nand}).connect_sink(f.top->get_output_pin("y1"));
+    Options opts;
+    opts.rounds = 1;
+    opts.max_fanout = limit;
+    opts.fanout.virtual_inputs = deferred;
+    const auto run = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+    // With room a master may first go beside the gates that stay. Without it only the one that takes their place does.
+    EXPECT_EQ(run.paired, limit == 8 || deferred ? 2 : 1);
+    if (!deferred) {
+      EXPECT_LE(f.library.find_io("top")->get_graph()->get_input_pin("a").out_edges().size(), limit);
+    }
+  }
+}
+
+// A refused batch finds the edit to drop by the names of the cells on the net.
+TEST(Backsynth, ACellNamesTheEditThatBuiltIt) {
+  EXPECT_EQ(built_by("bs196_0"), 196U);
+  for (const auto* name : {"", "bs", "bs_0", "bs12", "bsx_1", "g453_XOR2", "abs3_1"}) {
+    EXPECT_FALSE(built_by(name)) << name;
+  }
+}
+
+// The complement of a lane comes from an inverter behind it, and a run that replays the journal builds the same cells.
+TEST(Backsynth, PhysicalHalfAdderBehindAnInverterReplays) {
+  using tmap::test::timed_cell;
+  const std::vector<std::string> pins{"A", "B"};
+  auto text = tmap::test::sized_library();
+  auto pair = timed_cell("HA", 2, 1, pins, {3, 4}, 1, "A^B");
+  auto carry = timed_cell("C", 1, 1, pins, {4, 5}, 1, "A&B");
+  carry.replace(carry.find("pin(Y)"), 6, "pin(CO)");
+  pair.replace(pair.find("pin(Y)"), 6, "pin(S)");
+  pair.insert(pair.rfind('}'), carry.substr(carry.find("pin(CO)"), carry.rfind('}') - carry.find("pin(CO)")));
+  text.insert(text.rfind('}'), timed_cell("XOR", 4, 1, pins, {60, 60}, 4, "A^B") + timed_cell("SLOW", 4, 1, pins, {60, 60}, 4, "!(A&B)") + pair);
+  Options opts;
+  opts.rounds = 1;
+  opts.cache_directory = (std::filesystem::path(testing::TempDir()) / "bsyn-pair-replay").string();
+  std::filesystem::remove_all(opts.cache_directory);
+  Stats cold;
+  for (const auto replay : {Replay::off, Replay::only}) {
+    Fixture f(2, text);
+    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+    f.make("g0_XOR", "XOR", {a, b}).connect_sink(f.top->get_output_pin("y0"));
+    f.make("g1_SLOW", "SLOW", {b, a}).connect_sink(f.top->get_output_pin("y1"));
+    auto seed = std::make_unique<Backseed>();
+    seed->structure = "half adder";
+    seed->reverse.resize(5);
+    seed->inputs = {
+        {2, 4},
+        {4, 2}
+    };
+    seed->cover = {6, 8};
+    for (const auto name : {"XOR", "SLOW"}) {
+      for (unsigned i = 0; i < f.cells.size(); ++i) {
+        if (f.cells.gate(i).name == name) {
+          seed->types.push_back(i);
+        }
+      }
+    }
+    f.seeds.regions.emplace("top", std::move(seed));
+    opts.replay = replay;
+    const auto run = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+    auto body = f.library.find_io("top")->get_graph();
+    auto sum = body->get_output_pin("y0").get_driver_pin().get_master_node();
+    auto stage = body->get_output_pin("y1").get_driver_pin().get_master_node();
+    EXPECT_EQ(stage.get_sink_pin("A").get_driver_pin().get_master_node(), sum);
+    if (replay == Replay::off) {
+      EXPECT_EQ(run.paired, 1u);
+      EXPECT_EQ(run.stored, run.commits);
+      cold = run;
+    } else {
+      EXPECT_EQ(run.trials, 0u);
+      EXPECT_EQ(run.replayed, cold.stored);
+      EXPECT_EQ(run.after, cold.after);
+      EXPECT_EQ(run.area_after, cold.area_after);
     }
   }
 }
@@ -1568,6 +1761,8 @@ TEST(Backsynth, InPlaceTrialsMatchAFullBinding) {
   }
   {
     Trial_session session(timer, timer.initial, timer.initial);
+    session.mark();
+    EXPECT_FALSE(session.apply(Edit{}, {}, 0));
     same(session.result(), timer.initial);
     for (unsigned k = 0; k < 2; ++k) {
       const auto at = session.mark();

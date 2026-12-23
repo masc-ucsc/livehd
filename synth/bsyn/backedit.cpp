@@ -214,6 +214,15 @@ std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Ba
   return keys;
 }
 
+std::optional<unsigned> built_by(std::string_view name) {
+  unsigned revision = 0;
+  if (!name.starts_with("bs")) {
+    return {};
+  }
+  const auto [end, error] = std::from_chars(name.data() + 2, name.data() + name.size(), revision);
+  return error == std::errc{} && end != name.data() + name.size() && *end == '_' ? std::optional{revision} : std::nullopt;
+}
+
 bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed, const Backseed* source,
              std::vector<std::string>* found_support) {
   auto io = library.find_io(edit.module);
@@ -367,7 +376,9 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     }
     usyn::Budget check{100000};
     const auto legal = bind_pair(pair, {r.truth, edit.companion}, r.variables, check);
-    if (!std::ranges::any_of(legal, [&](const auto& b) { return b.first == edit.binding.first && b.inputs == edit.binding.inputs; })) {
+    if (!std::ranges::any_of(
+            legal, [&](const auto& b) { return b.first == edit.binding.first && b.inputs == edit.binding.inputs && b.flipped == edit.binding.flipped; })
+        || (edit.binding.flipped && (edit.inverter >= cells.size() || !cells.cells().is_inverter(edit.inverter)))) {
       return false;
     }
     auto decl = library.find_io(pair.name);
@@ -396,8 +407,16 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     for (unsigned l = 0; l < 2; ++l) {
       auto output = n.create_driver_pin(pair.lanes[l].output);
       auto from = cut->outputs[nodes.size() - 1 - (l ^ edit.binding.first)];
-      if (!pair.lanes[l].fits(from.out_edges().size())) {
+      const bool flipped = ((edit.binding.flipped >> l) & 1U) != 0;
+      if (!pair.lanes[l].fits(flipped ? 1 : from.out_edges().size())) {
         return false;
+      }
+      if (flipped) {
+        auto stage = synth::declare_cell(library, cells.cells().type(edit.inverter));
+        auto inverter = create(stage.io);
+        gu::set_ubits(output, 1);
+        output.connect_sink(inverter.create_sink_pin(stage.input_names[0]));
+        output = inverter.create_driver_pin(stage.output_name);
       }
       gu::carry_pin_attrs(from, output, {.names = false});
       gu::set_ubits(output, 1);

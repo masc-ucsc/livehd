@@ -141,7 +141,12 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    equivalent structures, and keeps the earliest and the cheapest for each
    phase next to the ones in use. The delay round sets the target of the
    region at reference loads, so it only sees the cuts that take a whole
-   sum. The mapper tracks the phase of each leaf and
+   sum. After it, a product with a sum as a factor is also distributed:
+   `a & (bc | de)` is the two groups `abc` and `ade`. Such a cut loads the
+   net of `a` twice, which the reference loads omit, so it only competes
+   on cost. Each product expansion visits at most twice the maximum gate
+   pin count in AND nodes. This bounds the work even when many paths reach
+   the same leaves. The mapper tracks the phase of each leaf and
    evaluates these cuts in delay, area-flow and exact area rounds. A shared
    product retains its other readers. Grouped cuts stay outside the
    ordinary cut merge and the six-input peephole.

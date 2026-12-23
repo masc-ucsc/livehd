@@ -94,6 +94,7 @@ private:
 struct Pair_binding {
   std::vector<unsigned> inputs;
   unsigned first;
+  unsigned flipped = 0;  // per lane, a bit: the function is the complement of the lane, behind an inverter
 };
 std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, usyn::Budget& work);
 }  // namespace livehd::bsyn

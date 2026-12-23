@@ -11,6 +11,7 @@
 #include <tuple>
 
 #include "backchoice.hpp"
+#include "backfactor.hpp"
 #include "cmos_cleanup.hpp"
 #include "pass/synth/decoder_debug.hpp"
 #include "xag_balance.hpp"
@@ -530,7 +531,7 @@ std::unique_ptr<Backseed> translate(std::unique_ptr<Backseed> seed, bool native_
 
 std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::Source_state_table& source, bool native_xor, std::string_view mode,
                                          usyn::Budget& work, std::string& reason, usyn::Chain_prefix chains, std::span<const uint32_t> late, bool factor,
-                                         bool split_late) {
+                                         bool split_late, bool word) {
   using Clock = std::chrono::steady_clock;
   auto start = Clock::now();
   const auto elapsed = [&] {
@@ -608,6 +609,18 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
     if (split_late && !late.empty()) {
       auto trial = work.slice(65536);
       split_late_inputs(logic.graph, roots, trial);
+      work.absorb(trial);
+    }
+    if (roots.size() > 1) {
+      // Other forms of a word. The caller asks for this seed when the first one says that it saves gates.
+      auto trial = work.slice(4000000);
+      if (word) {
+        seed->word_saved = factor_word(logic.graph, roots, trial);
+      } else {
+        auto graph = logic.graph;
+        auto ends = roots;
+        seed->word_saved = factor_word(graph, ends, trial);
+      }
       work.absorb(trial);
     }
     if (factor && roots.size() > 1 && roots.size() <= 4096) {
@@ -796,7 +809,7 @@ std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& w
 
 std::string Backseed::bindings() const {
   std::ostringstream out;
-  out << "binding1 " << structure << ' ' << subject_size() << ' ' << cover.size();
+  out << "binding2 " << form << ' ' << structure << ' ' << subject_size() << ' ' << cover.size();
   for (size_t i = 0; i < cover.size(); ++i) {
     out << ' ' << cover[i] << ' ' << types.at(i) << ' ' << inputs.at(i).size();
     for (auto lit : inputs[i]) {
@@ -811,7 +824,7 @@ std::unique_ptr<Backseed> Backseed::restore(std::string_view data) {
   auto seed = std::make_unique<Backseed>();
   size_t count = 0;
   std::string tag;
-  if (!(in >> tag >> seed->structure >> seed->cached_nodes >> count) || tag != "binding1" || seed->structure.size() != 16 || !seed->cached_nodes
+  if (!(in >> tag >> seed->form >> seed->structure >> seed->cached_nodes >> count) || tag != "binding2" || seed->structure.size() != 16 || !seed->cached_nodes
       || count > data.size() / 6) {
     return {};
   }

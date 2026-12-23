@@ -362,6 +362,9 @@ class Scheduler {
     float slack = inf, arrival = -inf;
     for (auto c : same(root)) {
       auto p = output(c);
+      if (nl.net_of(p) == none) {
+        continue;  // nothing reads this one
+      }
       r.load = std::max(r.load, engine.net_load_ff(nl.net_of(p), 0));
       slack = std::min(slack, engine.slack(p));
       for (size_t g = 0; g < engine.groups(); ++g) {
@@ -602,7 +605,9 @@ class Scheduler {
     const auto key = [&](uint32_t c) { return std::pair{std::string(b.cell_node[c].get_graph()->get_name()), std::string(b.cell_node[c].get_name())}; };
     for (size_t i = 0; i < run.size(); ++i) {
       const auto c = run[i];
-      fixed[i] = cells.cells().is_identity(gate(c)) || !seeded(c) || visited.contains(key(c));
+      // A buffer competes as any other stage: a stronger gate in front of it can drive its readers. The nets a window reads
+      // have their fanout checked below, and its root takes over the readers of one cell.
+      fixed[i] = !seeded(c) || visited.contains(key(c));
       fresh |= !fixed[i];
     }
     if (!fresh) {
@@ -620,9 +625,8 @@ class Scheduler {
           const auto net = pin == none ? none : nl.net_of(pin);
           const auto from = net == none ? none : nl.driver_of(net);
           const auto d = from == none ? none : nl.cell_of(from);
-          if (d == none || std::ranges::contains(run, d) || std::ranges::contains(side, d) || !eligible(d) || output(d) != from
-              || cells.cells().is_identity(gate(d)) || !seeded(d) || b.cell_context[d] != b.cell_context[chain.back()] || visited.contains(key(d))
-              || side.size() + chain.size() >= 8
+          if (d == none || std::ranges::contains(run, d) || std::ranges::contains(side, d) || !eligible(d) || output(d) != from || !seeded(d)
+              || b.cell_context[d] != b.cell_context[chain.back()] || visited.contains(key(d)) || side.size() + chain.size() >= 8
               || !std::ranges::all_of(nl.sinks_of(net), [&](uint32_t sink) { return std::ranges::contains(chain, nl.cell_of(sink)); })) {
             continue;
           }
@@ -664,8 +668,8 @@ class Scheduler {
             const auto net = nl.net_of(nl.pin(c, name));
             const auto from = net == none ? none : nl.driver_of(net);
             const auto d = from == none ? none : nl.cell_of(from);
-            if (d == none || std::ranges::contains(run, d) || std::ranges::contains(cone, d) || !eligible(d) || output(d) != from
-                || cells.cells().is_identity(gate(d)) || !seeded(d) || b.cell_context[d] != b.cell_context[chain.back()] || visited.contains(key(d))
+            if (d == none || std::ranges::contains(run, d) || std::ranges::contains(cone, d) || !eligible(d) || output(d) != from || !seeded(d)
+                || b.cell_context[d] != b.cell_context[chain.back()] || visited.contains(key(d))
                 || !std::ranges::all_of(nl.sinks_of(net), [&](uint32_t sink) { return std::ranges::contains(cone, nl.cell_of(sink)); })) {
               continue;
             }
@@ -1230,44 +1234,306 @@ class Scheduler {
     }
   }
 
+  // A root and the cells in front of it down to a few nets, in topological order. Inverters are always part of the cone, so
+  // that two cones that use a net in different phases end on the same one.
+  struct Small_cone {
+    std::vector<uint32_t> cells;  // the last one is the root
+    std::vector<uint32_t> nets;   // sorted
+  };
+  static constexpr size_t kLaneCells = 8, kLaneNets = 5, kPartners = 32;
+
+  // The cones of `root` on the net counts the paired masters have.
+  std::vector<Small_cone> small_cones(uint32_t root) const {
+    std::vector<Small_cone> found;
+    std::vector<uint32_t> inside{root};
+    const auto source_of = [&](uint32_t net) {
+      const auto d = nl.driver_of(net);
+      const auto c = d == none ? none : nl.cell_of(d);
+      return c != none && eligible(c) && output(c) == d && b.cell_context[c] == b.cell_context[root] ? c : none;
+    };
+    const auto fanin = [&](uint32_t c, std::vector<uint32_t>& nets) {
+      for (const auto& name : cells.cells().type(gate(c)).inputs) {
+        const auto p = nl.pin(c, name);
+        if (p == none || nl.net_of(p) == none) {
+          return false;
+        }
+        nets.push_back(nl.net_of(p));
+      }
+      return true;
+    };
+    while (inside.size() <= kLaneCells) {
+      std::vector<uint32_t> nets;
+      for (const auto c : inside) {
+        if (!fanin(c, nets)) {
+          return found;
+        }
+      }
+      std::ranges::sort(nets);
+      const auto same = std::ranges::unique(nets);
+      nets.erase(same.begin(), same.end());
+      std::erase_if(nets, [&](uint32_t net) { return std::ranges::contains(inside, source_of(net)); });
+      // The next cell is the one that adds the fewest nets. An inverter adds none and always joins.
+      auto next = none;
+      size_t least = kLaneNets + 1;
+      bool unary = false;
+      for (const auto net : nets) {
+        const auto c = source_of(net);
+        if (c == none) {
+          continue;
+        }
+        std::vector<uint32_t> front;
+        if (!fanin(c, front)) {
+          continue;
+        }
+        size_t count = nets.size() - 1;
+        for (size_t k = 0; k < front.size(); ++k) {
+          count += !std::ranges::contains(nets, front[k]) && std::ranges::find(front, front[k]) == front.begin() + static_cast<ptrdiff_t>(k)
+                   && !std::ranges::contains(inside, source_of(front[k]));
+        }
+        const bool single = front.size() == 1;
+        if (count <= kLaneNets && (single > unary || (single == unary && count < least))) {
+          next = c;
+          least = count;
+          unary = single;
+        }
+      }
+      if (!unary && std::ranges::any_of(pairs, [&](const auto& pair) { return pair.inputs.size() == nets.size(); })) {
+        auto order = inside;
+        std::ranges::reverse(order);
+        // A cell that joined late can still drive one that joined before it.
+        std::vector<uint32_t> sorted;
+        while (sorted.size() < order.size()) {
+          const auto at = std::ranges::find_if(order, [&](uint32_t c) {
+            std::vector<uint32_t> front;
+            fanin(c, front);
+            return !std::ranges::contains(sorted, c) && std::ranges::all_of(front, [&](uint32_t net) {
+              const auto d = source_of(net);
+              return !std::ranges::contains(order, d) || std::ranges::contains(sorted, d);
+            });
+          });
+          if (at == order.end()) {
+            return found;
+          }
+          sorted.push_back(*at);
+        }
+        found.push_back({std::move(sorted), nets});
+      }
+      if (next == none) {
+        break;
+      }
+      inside.push_back(next);
+    }
+    return found;
+  }
+
+  // One master with two outputs for two functions of the same nets. Neither has to be a single cell now: a carry is often a
+  // few gates beside its sum, and an inverter they share with other logic stays.
+  // The function of a cone over its nets, on 64 rows.
+  uint64_t function(const Small_cone& cone) const {
+    std::map<uint32_t, uint64_t> values;
+    for (size_t k = 0; k < cone.nets.size(); ++k) {
+      values.emplace(cone.nets[k], tmap::kVar[k]);
+    }
+    uint64_t truth = 0;
+    for (const auto c : cone.cells) {
+      const auto& type = cells.cells().type(gate(c));
+      std::vector<uint64_t> in;
+      for (const auto& name : type.inputs) {
+        in.push_back(values.at(nl.net_of(nl.pin(c, name))));
+      }
+      truth = 0;
+      for (unsigned row = 0; row < 64; ++row) {
+        unsigned pattern = 0;
+        for (size_t k = 0; k < in.size(); ++k) {
+          pattern |= static_cast<unsigned>((in[k] >> row) & 1U) << k;
+        }
+        truth |= static_cast<uint64_t>(type.evaluate(pattern)) << row;
+      }
+      values.insert_or_assign(nl.net_of(output(c)), truth);
+    }
+    return truth;
+  }
+
   void joint(uint32_t root, unsigned t, unsigned group) {
     if (pairs.empty()) {
       return;
     }
-    std::set<uint32_t> seen;
-    const auto& type = cells.cells().type(gate(root));
-    for (const auto& name : type.inputs) {
-      auto p = nl.pin(root, name);
-      if (p == none || nl.net_of(p) == none) {
-        continue;
-      }
-      for (auto sink : nl.sinks_of(nl.net_of(p))) {
-        auto c = nl.cell_of(sink);
-        if (c == root || !eligible(c) || b.cell_context[c] != b.cell_context[root] || !seen.insert(c).second) {
+    // Two single gates may share only some inputs. A master with such lanes needs the union of their nets, so the
+    // equal-net cone search below cannot find it. Look for neighbors on every input, including the heavily used ones.
+    if (std::ranges::any_of(
+            pairs, [](const auto& pair) { return pair.lanes[0].pins.size() != pair.inputs.size() || pair.lanes[1].pins.size() != pair.inputs.size(); })) {
+      std::set<uint32_t> seen;
+      for (const auto& name : cells.cells().type(gate(root)).inputs) {
+        const auto pin = nl.pin(root, name);
+        if (pin == none || nl.net_of(pin) == none) {
           continue;
         }
-        if (seen.size() > 16) {
-          return;
-        }
-        auto edit = window(std::array{c, root}, t, group, true);
-        if (!edit) {
-          continue;
-        }
-        for (const auto& pair : pairs) {
-          const auto& r = edit->request;
-          auto bindings = bind_pair(pair, {r.truth, edit->companion}, r.variables, work);
-          if (bindings.empty()) {
+        for (const auto sink : nl.sinks_of(nl.net_of(pin))) {
+          if (seen.size() == kPartners) {
+            break;
+          }
+          const auto c = nl.cell_of(sink);
+          if (c == root || !eligible(c) || nl.net_of(output(c)) == none || b.cell_context[c] != b.cell_context[root] || !seen.insert(c).second) {
             continue;
           }
-          for (const auto& binding : bindings) {
-            if (!pair.lanes[binding.first].fits(nl.sinks_of(nl.net_of(output(root))).size())
-                || !pair.lanes[1 - binding.first].fits(nl.sinks_of(nl.net_of(output(c))).size())) {
-              continue;
-            }
-            edit->pair = pair;
-            edit->binding = binding;
-            edit->priority = engine.slack(output(root));
+          offer_pair({c}, {root}, t, group);
+        }
+      }
+    }
+    for (const auto& mine : small_cones(root)) {
+      // The partner reads the same nets: look forward from the one with the fewest readers.
+      const auto from = *std::ranges::min_element(mine.nets, {}, [&](uint32_t net) { return nl.sinks_of(net).size(); });
+      std::vector<uint32_t> near;
+      const auto visit = [&](uint32_t net) {
+        for (const auto sink : nl.sinks_of(net)) {
+          const auto c = nl.cell_of(sink);
+          if (near.size() < kPartners && eligible(c) && nl.net_of(output(c)) != none && b.cell_context[c] == b.cell_context[root]
+              && !std::ranges::contains(near, c)) {
+            near.push_back(c);
+          }
+        }
+      };
+      visit(from);
+      for (size_t i = 0; i < near.size() && near.size() < kPartners; ++i) {
+        visit(nl.net_of(output(near[i])));
+      }
+      if (!work.spend(near.size() * 16)) {
+        return;
+      }
+      for (const auto c : near) {
+        if (c == root) {
+          continue;
+        }
+        for (const auto& other : small_cones(c)) {
+          if (other.nets == mine.nets) {
+            offer_pair(other.cells, mine.cells, t, group);
+          }
+        }
+      }
+    }
+  }
+
+  // The area of the cells of a cone, in topological order, that go away with its last `roots` ones.
+  double retired(std::span<const uint32_t> cone, size_t roots) const {
+    std::vector<uint32_t> gone;
+    double area = 0;
+    for (size_t i = cone.size(); i--;) {
+      const auto sinks = nl.sinks_of(nl.net_of(output(cone[i])));
+      if (i + roots >= cone.size() || std::ranges::all_of(sinks, [&](uint32_t sink) { return std::ranges::contains(gone, nl.cell_of(sink)); })) {
+        gone.push_back(cone[i]);
+        area += cells.gate(gate(cone[i])).area;
+      }
+    }
+    return area;
+  }
+
+  // With `smaller`, only a master that takes less area than what it replaces.
+  void offer_pair(const std::vector<uint32_t>& first, const std::vector<uint32_t>& second, unsigned t, unsigned group, bool smaller = false) {
+    const auto c = first.back(), root = second.back();
+    if (std::ranges::contains(first, root) || std::ranges::contains(second, c)) {
+      return;
+    }
+    std::vector<uint32_t> cone(first.begin(), first.end() - 1);
+    std::ranges::copy_if(second.begin(), second.end() - 1, std::back_inserter(cone), [&](uint32_t inner) { return !std::ranges::contains(first, inner); });
+    cone.insert(cone.end(), {c, root});
+    if (cone.size() > kMaxCone) {
+      return;
+    }
+    const auto budget = smaller ? retired(cone, 2) : std::numeric_limits<double>::infinity();
+    if (std::ranges::none_of(pairs, [&](const auto& pair) { return pair.area < budget; })) {
+      return;
+    }
+    auto edit = window(cone, t, group, true);
+    if (!edit) {
+      return;
+    }
+    const auto stage = cells.gate(cells.sizes(cells.inverter()).front()).area;
+    for (const auto& pair : pairs) {
+      const auto& r = edit->request;
+      auto bindings = bind_pair(pair, {r.truth, edit->companion}, r.variables, work);
+      std::erase_if(bindings, [&](const auto& binding) {
+        const auto fits = [&](unsigned lane, uint32_t cell) {
+          return pair.lanes[lane].fits((binding.flipped >> lane) & 1U ? 1 : nl.sinks_of(nl.net_of(output(cell))).size());
+        };
+        return !fits(binding.first, root) || !fits(1 - binding.first, c) || pair.area + std::popcount(binding.flipped) * stage >= budget;
+      });
+      const auto best = std::ranges::min_element(bindings, {}, [](const auto& binding) { return std::popcount(binding.flipped); });
+      if (best == bindings.end()) {
+        continue;
+      }
+      edit->pair = pair;
+      edit->priority = engine.slack(output(root));
+      // Boolean symmetry does not imply equal pin delays. Let the timer compare the pin orders with the fewest inverters.
+      for (const auto& binding : bindings) {
+        if (std::popcount(binding.flipped) != std::popcount(best->flipped)) {
+          continue;
+        }
+        edit->binding = binding;
+        if (!binding.flipped) {
+          out.sharing.push_back(*edit);
+          continue;
+        }
+        // The load behind the inverter decides its strength. The timer picks among a few.
+        const auto sizes = cells.sizes(cells.inverter());
+        for (const auto gate : std::set<uint32_t>{cells.inverter(), sizes.front(), sizes[sizes.size() / 2], sizes.back()}) {
+          if (pair.area + std::popcount(binding.flipped) * cells.gate(gate).area < budget) {
+            edit->inverter = gate;
             out.sharing.push_back(*edit);
+          }
+        }
+      }
+    }
+  }
+
+  // The paired masters the whole design has room for, on failing paths or not. A cone counts when its function is one of the
+  // two of a master, so the cones that meet on the same nets are few.
+  void everywhere() {
+    std::set<std::pair<size_t, uint64_t>> lanes;
+    for (const auto& pair : pairs) {
+      const auto count = pair.inputs.size();
+      if (count < 2 || count > kLaneNets) {
+        continue;
+      }
+      std::vector<unsigned> pins(count);
+      std::iota(pins.begin(), pins.end(), 0);
+      do {
+        for (const auto& lane : pair.lanes) {
+          uint64_t truth = 0;
+          for (unsigned row = 0; row < 64; ++row) {
+            unsigned pattern = 0;
+            for (size_t k = 0; k < count; ++k) {
+              pattern |= ((row >> pins[k]) & 1U) << k;
+            }
+            truth |= ((lane.truth >> pattern) & 1U) << row;
+          }
+          lanes.emplace(count, truth);
+          lanes.emplace(count, ~truth);
+        }
+      } while (std::ranges::next_permutation(pins).found);
+    }
+    std::map<std::pair<uint32_t, std::vector<uint32_t>>, std::vector<Small_cone>> meet;
+    for (uint32_t c = 0; c < nl.cells() && !lanes.empty(); ++c) {
+      if (!eligible(c) || nl.net_of(output(c)) == none || !seeded(c) || same(c).front() != c) {
+        continue;
+      }
+      if (!work.spend(16)) {
+        break;
+      }
+      for (auto& cone : small_cones(c)) {
+        if (lanes.contains({cone.nets.size(), function(cone)})) {
+          meet[{b.cell_context[c], cone.nets}].push_back(std::move(cone));
+        }
+      }
+    }
+    for (const auto& [where, cones] : meet) {
+      for (size_t i = 1; i < std::min(cones.size(), kPartners); ++i) {
+        const auto p = output(cones[i].cells.back());
+        for (unsigned group = 0; group < engine.groups(); ++group) {
+          const auto t = std::isfinite(engine.arrival(p, 0, 0, group)) ? 0U : 1U;
+          if (std::isfinite(engine.arrival(p, 0, t, group))) {
+            for (size_t j = 0; j < i; ++j) {
+              offer_pair(cones[j].cells, cones[i].cells, t, group, true);
+            }
             break;
           }
         }
@@ -1425,6 +1691,13 @@ public:
     }
   }
 
+  // Only proposals of paired masters, over the whole design.
+  Requests paired() {
+    everywhere();
+    out.tied.resize(out.sharing.size());
+    return std::move(out);
+  }
+
   Requests run(double area, const std::set<uint32_t>* restrict_to = nullptr, Control_audit* controls = nullptr, const Cell_choices* alternatives = nullptr,
                std::vector<std::shared_ptr<Path_arcs>>* tables = nullptr, Deep_forms* larger = nullptr) {
     choices = alternatives;
@@ -1435,16 +1708,7 @@ public:
     }
     arcs = tables;
     if (choices) {
-      // The caps the export check holds every net to: a reset net has its own, and a clock net takes no load here.
-      limits = tmap::fanout_limits(b, timer.options.max_fanout);
-      const auto roles = tmap::fanout_roles(b, timer.fanout, cells, timer.gate);
-      clocked.assign(limits.size(), 0);
-      for (size_t net = 0; net < limits.size() && net < roles.size(); ++net) {
-        clocked[net] = (roles[net] & attrs::signal_clock) != 0;
-        if (!clocked[net] && (roles[net] & attrs::signal_reset) && timer.options.fanout.reset_max) {
-          limits[net] = timer.options.fanout.reset_max;
-        }
-      }
+      limits = timer.net_limits(&clocked);
     }
     const bool match = !restrict_to && !choices && !timer.options.clock_priority && !timer.options.clock_balance && engine.wns() < 0;
     auto endpoints = engine.endpoint_pins();
@@ -1911,7 +2175,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   stats.tns_before = incumbent.total;
   stats.area_before = incumbent.area;
   std::vector<tmap::Paired_cell> pairs;
-  if (options.mode != Mode::cells && (options.rounds || options.replay != Replay::off) && options.calls > 2) {
+  if ((options.rounds || options.replay != Replay::off) && options.calls > 2) {
     auto timing = liberty::timing::parse(inputs.liberty_text);
     pairs = tmap::paired_cells(inputs.liberty_text, &timing, true);
     if (options.available) {
@@ -2192,6 +2456,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
   // A large window takes the cells beside a path, and the paths through them wait. When a round gains nothing the next
   // one looks at the small windows alone. The large ones come back with the next gain.
   bool narrow = false;
+  bool adders = cells_only && !pairs.empty();  // the next round is the one of the paired masters
   const auto narrower = [&] { return deep && !std::exchange(narrow, true); };
   for (unsigned round = 0; search && (!scoped || !open.empty()) && round < options.rounds && std::isfinite(incumbent.worst); ++round) {
     if (stats.calls + 3 * rebind_calls > options.calls || !work.available()) {
@@ -2200,7 +2465,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       break;
     }
     // The cell rounds end when no path gains. Their credits are one ceiling for all of them, not a share per round.
-    auto round_work = work.slice(usyn::unlimited_work, cells_only ? 1 : options.rounds - round);
+    // The round of the paired masters visits each cell once. It has no share in them.
+    const bool pairing = std::exchange(adders, false);
+    usyn::Budget sweep{usyn::unlimited_work};
+    auto round_work = pairing ? sweep : work.slice(usyn::unlimited_work, cells_only ? 1 : options.rounds - round);
     if (cells_only && !choices) {
       choices.emplace(cells);
       if (options.cell_inputs > tmap::kMaxLeaves || options.cell_gates > 2) {
@@ -2215,10 +2483,15 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     // Edits are timed in the graph the timer holds, and only where they change it. Measured wires and planned clocks
     // need a new binding per trial.
     const bool in_place = !timer.geometry && !inputs.clock_plan && timer.timing.bound().netlist->types().corners() == 1;
-    auto batch = Scheduler(timer, seeds, pairs, round_work, area_price, scoped ? &open : nullptr, !in_place)
-                     .run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr, choices ? &*choices : nullptr, &arcs,
-                          !deep || narrow ? nullptr : &*deep);
-    work.absorb(round_work);
+    Scheduler scheduler(timer, seeds, pairs, round_work, area_price, scoped ? &open : nullptr, !in_place);
+    auto batch = pairing ? scheduler.paired()
+                         : scheduler.run(incumbent.area, nullptr, options.clock_report ? &controls : nullptr, choices ? &*choices : nullptr, &arcs,
+                                         !deep || narrow ? nullptr : &*deep);
+    if (!pairing) {
+      work.absorb(round_work);
+    } else if (batch.sharing.empty()) {
+      continue;
+    }
     // The single cell round has no later round to notice that its credits ran out on the index or the windows.
     cells_cut |= cells_only && (round_work.exhausted || !work.available());
     if (cells_only && batch.sharing.empty() && !cells_cut && narrower()) {
@@ -2249,9 +2522,10 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
     const auto legal = [&](Library& candidate) {
       return !cells_only || tmap::check_design_fanout(*root(candidate, top), inputs, cells, options.max_fanout, options.fanout).error.empty();
     };
-    // The same for the graph the timer holds.
-    const auto timed_legal = [&] {
-      return !cells_only || tmap::check_design_fanout(timer.timing.bound(), timer.fanout, inputs, cells, options.max_fanout, options.fanout).error.empty();
+    // The same for the graph the timer holds: the nets that break a rule.
+    const auto timed_illegal = [&] {
+      return cells_only ? tmap::check_design_fanout(timer.timing.bound(), timer.fanout, inputs, cells, options.max_fanout, options.fanout).broken
+                        : std::vector<uint32_t>{};
     };
     // Set while the timer still holds the winner, timed in full.
     bool timed_winner = false;
@@ -2528,6 +2802,31 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
       return out;
     };
+    // The picks that built a cell on one of these nets of the batch the timer holds, the last one of each net. A cell
+    // carries the number of the edit that built it.
+    const auto makers = [&](std::span<const uint32_t> nets, size_t count) {
+      std::vector<size_t> owner;  // of each edit of the batch
+      for (size_t i = 0; i < count; ++i) {
+        owner.insert(owner.end(), 1 + picked[i].first.others.size(), i);
+      }
+      const auto& bound = timer.timing.bound();
+      const auto edit_of = [&](uint32_t pin) -> std::optional<size_t> {
+        const auto& node = bound.cell_node[bound.netlist->cell_of(pin)];
+        const auto made = node.is_invalid() ? std::nullopt : built_by(node.get_name());
+        return made && *made >= revision && *made - revision < owner.size() ? std::optional{owner[*made - revision]} : std::nullopt;
+      };
+      std::set<size_t> found;
+      for (const auto net : nets) {
+        auto last = edit_of(bound.netlist->driver_of(net));
+        for (const auto sink : bound.netlist->sinks_of(net)) {
+          last = std::max(last, edit_of(sink));
+        }
+        if (last) {
+          found.insert(*last);
+        }
+      }
+      return found;
+    };
     // Bind and time the picked edits together. The full check also covers hold, the electrical limits and the real
     // spacing. If it refuses the batch, try shorter prefixes, then go on without the first pick.
     constexpr unsigned max_illegal = 32;
@@ -2556,11 +2855,22 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
                members.size(), incumbent.worst, result.worst, expected.worst, incumbent.total, result.total, expected.total, incumbent.area, result.area)
           .emit();
       bool ok = better(result, incumbent) || trade_pays(incumbent.worst, incumbent.total, incumbent.area, result.worst, result.total, result.area, options);
-      if (ok && !timed_legal()) {
+      if (const auto broken = ok ? timed_illegal() : std::vector<uint32_t>{}; !broken.empty()) {
         ok = false;
         // Shorter prefixes keep the first picks. One pick that breaks the fanout rules there would refuse them all, so
-        // find the pick that breaks them and drop it alone. This needs no timing.
+        // find the picks that break them and drop those alone. This needs no timing.
         if (illegal < max_illegal) {
+          if (const auto culprits = makers(broken, take); !culprits.empty()) {
+            illegal += static_cast<unsigned>(culprits.size());
+            stats.rejected += static_cast<unsigned>(culprits.size());
+            --tries;
+            for (const auto i : culprits | std::views::reverse) {
+              picked.erase(picked.begin() + static_cast<std::ptrdiff_t>(i));
+            }
+            take = std::min(take - culprits.size(), picked.size());
+            continue;
+          }
+          // No cell of the nets is new: the pick only moved readers. Look for it by halves.
           size_t good = 0, bad = take;
           while (bad - good > 1 && !failed) {
             const auto middle = good + (bad - good) / 2;
@@ -2648,7 +2958,7 @@ Stats optimize(Library& library, std::string_view top, const fast::Report_inputs
       }
     }
     if (!winner) {
-      if (!stats.exhausted && stats.calls + 3 * rebind_calls <= options.calls && narrower()) {
+      if (!stats.exhausted && stats.calls + 3 * rebind_calls <= options.calls && (pairing || narrower())) {
         // A refused batch leaves the timer on its own netlist, which is gone. The next round reads the current one.
         if (stats.calls != before_round && timer.measure(*root(*current, top)) != incumbent) {
           throw std::runtime_error("backward timing changed after a refused batch");

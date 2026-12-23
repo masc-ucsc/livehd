@@ -51,10 +51,19 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
   };
   // Pin limit excursions guide resizing and buffering. Their effect on
   // timing is priced in the trial. Do not veto a gain on the global sum.
-  if (next.over > ref.over || next.excess > ref.excess || next.cuts > ref.cuts || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported
+  // Where the timer cuts a combinational loop, and in how many places, depends on the order of the pins. With hundreds of
+  // loops the count moves by a few between two netlists of one design. A design without loops may not gain one.
+  const auto cuts = ref.cuts + ref.cuts / 100;
+  if (next.over > ref.over || next.excess > ref.excess || next.cuts > cuts || next.unresolved > ref.unresolved || next.unsupported > ref.unsupported
       || next.unclocked > ref.unclocked || next.total + eps < tns_floor || next.worst + eps < ref.worst - allowance) {
     if (reason) {
-      *reason = next.total + eps < tns_floor ? "TNS" : next.worst + eps < ref.worst - allowance ? "WNS" : "fanout or coverage";
+      *reason = next.total + eps < tns_floor               ? "TNS"
+                : next.worst + eps < ref.worst - allowance ? "WNS"
+                : next.over > ref.over                     ? std::format("nets over the fanout limit {} -> {}", ref.over, next.over)
+                : next.excess > ref.excess
+                    ? std::format("fanout excess {} -> {}", ref.excess, next.excess)
+                    : std::format("coverage: cuts {} -> {}, unresolved {} -> {}, unsupported {} -> {}, unclocked {} -> {}", ref.cuts, next.cuts, ref.unresolved,
+                                  next.unresolved, ref.unsupported, next.unsupported, ref.unclocked, next.unclocked);
     }
     return false;
   }
@@ -75,10 +84,16 @@ bool protects(const Score& ref, const Score& stretched, const Score& next, const
     }
     const auto& n = found->second;
     if (n.arrivals.size() != e.arrivals.size()) {
+      if (reason) {
+        *reason = "launch groups of " + name;
+      }
       return false;
     }
     for (size_t i = 0; i < e.arrivals.size(); ++i) {
       if (std::isfinite(e.arrivals[i]) && std::isfinite(e.required[i]) && !(std::isfinite(n.arrivals[i]) && std::isfinite(n.required[i]))) {
+        if (reason) {
+          *reason = std::format("no path to {} from group {}, was {:.3f} of {:.3f}", name, i, e.arrivals[i], e.required[i]);
+        }
         return false;
       }
     }
@@ -507,6 +522,37 @@ Score Timer::capture(Loads loads) {
   return s;
 }
 
+std::vector<uint32_t> Timer::net_limits(std::vector<uint8_t>* clocks) const {
+  const auto& b = timing.bound();
+  auto limits = tmap::fanout_limits(b, options.max_fanout);
+  const auto roles = tmap::fanout_roles(b, fanout, cells, gate);
+  if (clocks) {
+    clocks->assign(limits.size(), 0);
+  }
+  const bool virtual_inputs = !in.virtual_data_limits && (options.fanout.virtual_inputs || !in.virtual_input_buffer.empty());
+  for (uint32_t net = 0; net < limits.size() && net < roles.size(); ++net) {
+    const bool clock = (roles[net] & attrs::signal_clock) != 0;
+    if (clocks) {
+      (*clocks)[net] = clock;
+    }
+    if (clock) {
+      continue;
+    }
+    // A primary input whose tree is deferred has no physical root cap in this trial, just as in capture().
+    if (virtual_inputs) {
+      const auto src = fanout.sources.find(b.netlist->driver_of(net));
+      if (src != fanout.sources.end() && src->second.primary) {
+        limits[net] = 0;
+        continue;
+      }
+    }
+    if ((roles[net] & attrs::signal_reset) && options.fanout.reset_max) {
+      limits[net] = options.fanout.reset_max;
+    }
+  }
+  return limits;
+}
+
 void Timer::record_loads(Score& s) {
   const auto& b = timing.bound();
   const auto& nl = *b.netlist;
@@ -685,6 +731,30 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::follow_up(const synth::Con
   return plan;
 }
 
+std::shared_ptr<const synth::Cone_plan> Cover_search::refresh(const synth::Cone_plan& available, const synth::Cone_plan& applied,
+                                                              const synth::Backsynth_seeds& mapped, double fraction, bool worst_only) {
+  if (!winner || !bound || !std::isfinite(winner->worst) || winner->worst >= 0 || !can_try(Wires::scaled, 1)) {
+    return {};
+  }
+  timer.measure(*bound->find_io(top)->get_graph());  // an area control may have timed the baseline last
+  const auto plan = failing_cones(*bound, winner->worst, available, false, {}, worst_only ? 0.5 : limits.match_window_percent);
+  const auto timed = plan ? clocked(*plan, available, fraction) : nullptr;
+  if (!timed) {
+    return {};
+  }
+  auto next = std::make_shared<synth::Cone_plan>(*timed);
+  // A region mapped again keeps the form it chose: only its arrivals and required times moved.
+  for (auto& [name, choice] : next->regions) {
+    const auto seed = mapped.regions.find(name);
+    if (applied.regions.contains(name) && seed != mapped.regions.end() && seed->second) {
+      choice.form = seed->second->form;
+    }
+  }
+  // A region that no longer limits the design keeps the request it was mapped for, and so its cells.
+  next->regions.insert(applied.regions.begin(), applied.regions.end());
+  return next->regions == applied.regions ? nullptr : next;
+}
+
 std::shared_ptr<synth::Cone_plan> Cover_search::failing_cones(Library& library, float worst, const synth::Cone_plan& available, bool cleanup,
                                                               const synth::Cone_plan& applied, double window_percent) {
   auto plan = std::make_shared<synth::Cone_plan>();
@@ -752,6 +822,7 @@ void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan) {
   struct Region {
     synth::Cone_choice* choice;
     std::multimap<std::string, std::pair<std::string, std::string>, std::less<>> pins;  // cell -> its pin, the input bit
+    std::multimap<std::string, std::pair<std::string, std::string>, std::less<>> outs;  // cell -> its pin, the output bit
   };
   std::map<hhds::Gid, Region> regions;
   for (const auto gid : library.all_gids()) {
@@ -763,9 +834,8 @@ void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan) {
     auto& region = regions[gid];
     region.choice = &at->second;
     for (auto& port : synth::region_ports(*graph)) {
-      if (!port.output) {
-        region.pins.emplace(std::move(port.cell), std::pair{std::move(port.pin), std::move(port.name)});
-      }
+      auto& side = port.output ? region.outs : region.pins;
+      side.emplace(std::move(port.cell), std::pair{std::move(port.pin), std::move(port.name)});
     }
   }
   const auto& binding = timer.timing.bound();
@@ -788,6 +858,33 @@ void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan) {
         if (std::isfinite(arrival) && arrival >= unit) {
           auto& units = at->second.choice->late[it->second.second];  // the latest occurrence
           units = std::max(units, static_cast<uint32_t>(arrival / unit));
+        }
+      }
+    }
+    // What the design leaves each output. Another region on the path may ask for the same spare time, so each takes half.
+    const auto [begin, end] = at->second.outs.equal_range(node.get_name());
+    for (auto it = begin; it != end; ++it) {
+      for (uint32_t local = 0; local < nl.types().type(nl.type_of(c)).pin_count; ++local) {
+        const auto pin = nl.pin(c, local);
+        if (!nl.is_driver(pin) || (!it->second.first.empty() && nl.pin_type(pin).name != it->second.first)) {
+          continue;
+        }
+        // The latest arrival and the worst slack can belong to different launch edges. Keep each setup requirement
+        // with its own arrival before taking the tightest deadline across the paths through this pin.
+        float deadline = std::numeric_limits<float>::infinity();
+        for (size_t group = 0; group < engine.groups(); ++group) {
+          for (unsigned t = 0; t < 2; ++t) {
+            const auto arrival = engine.arrival(pin, 0, t, group);
+            const auto required = engine.required(pin, 0, t, group);
+            if (std::isfinite(arrival) && std::isfinite(required)) {
+              deadline = std::min(deadline, required - 0.5F * std::max(0.F, required - arrival));
+            }
+          }
+        }
+        if (std::isfinite(deadline)) {
+          const auto units = static_cast<int32_t>(std::clamp<double>(double{deadline} / unit, INT32_MIN, INT32_MAX));
+          const auto [due, fresh] = at->second.choice->due.try_emplace(it->second.second, units);
+          due->second = fresh ? units : std::min(due->second, units);  // the tightest occurrence
         }
       }
     }
@@ -846,7 +943,7 @@ Cover_search::Cone_trials Cover_search::cone_trials(const synth::Cone_plan& avai
   return trials;
 }
 
-std::shared_ptr<const synth::Cone_plan> Cover_search::clocked(const synth::Cone_plan& plan, double fraction) {
+std::shared_ptr<const synth::Cone_plan> Cover_search::clocked(const synth::Cone_plan& plan, const synth::Cone_plan& available, double fraction) {
   float period = 0;
   for (const auto& clock : timer.timing.engine().constraints().clocks) {
     if (std::isfinite(clock.period_ps)) {
@@ -854,14 +951,32 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::clocked(const synth::Cone_
     }
   }
   const auto target = static_cast<float>(fraction * period);
-  if (!(target > 0) || std::ranges::none_of(plan.regions, [](const auto& r) { return !r.second.late.empty(); })) {
+  // A required time says as much about a region that starts at the clock edge as arrivals do about a later one.
+  const auto timed = [](const synth::Cone_choice& c) { return !c.late.empty() || !c.due.empty(); };
+  if (!(target > 0) || std::ranges::none_of(plan.regions, [&](const auto& r) { return timed(r.second); })) {
     return {};
   }
+  // One ps of a design of area A and delay D is worth 2A/D under area x delay^2.
+  const auto& score = winner ? *winner : initial();
+  // Rounded, so that a small edit elsewhere leaves the request of a region, and its cached mapping, alone.
+  int scale = 0;
+  const auto digits = std::frexp(2 * score.area / (period - score.worst), &scale);
+  const auto price = static_cast<float>(std::ldexp(std::round(digits * 256), scale - 8));
   auto next = std::make_shared<synth::Cone_plan>(plan);
   for (auto& [name, choice] : next->regions) {
-    if (!choice.late.empty()) {
-      choice.target = target;
+    const auto open = available.regions.find(name);
+    if (!timed(choice) || open == available.regions.end()) {
+      continue;
     }
+    for (auto& [bit, units] : choice.due) {
+      units = static_cast<int32_t>(units * fraction);
+    }
+    choice = {.prefix = open->second.prefix,
+              .reverse = open->second.reverse,
+              .late = std::move(choice.late),
+              .target = target,
+              .due = std::move(choice.due),
+              .price = price};
   }
   return next;
 }

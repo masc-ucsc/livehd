@@ -23,6 +23,7 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
     , seed_(seed)
     , current_(current)
     , read_(std::make_shared<Read>())
+    , limits_(timer.in.virtual_data_limits ? nullptr : std::make_shared<std::vector<uint32_t>>(timer.net_limits()))
     , area_(current.area - current.buffer_area) {
   for (uint32_t g = 0; g < timer.cells.size(); ++g) {
     type_.push_back(nl_.types().find(timer.cells.gate(g).name));
@@ -58,6 +59,7 @@ Trial_session::Trial_session(const Trial_session& from, const fast::Netlist& net
     , modules_(from.modules_)
     , read_(from.read_)
     , floors_(from.floors_)
+    , limits_(from.limits_)
     , area_(from.area_)
     , graph_(&graph) {
   begin();
@@ -249,8 +251,11 @@ bool Trial_session::apply(const Edit& lead, std::span<const Edit> others, unsign
 }
 
 bool Trial_session::place(const Edit& edit, unsigned revision) {
+  if (edit.cone.empty()) {
+    return false;
+  }
   const auto* roots = named(edit.module, edit.cone.back().name);
-  if (!roots || roots->empty() || edit.cone.empty()) {
+  if (!roots || roots->empty()) {
     return false;
   }
   const auto occurrences = *roots;
@@ -356,8 +361,14 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     const auto sinks = net == none ? std::span<const uint32_t>{} : nl_.sinks_of(net);
     return std::vector<uint32_t>(sinks.begin(), sinks.end());
   };
+  // Only pre-existing nets have a limit in this snapshot. The plan appends new values below.
+  std::vector<std::pair<uint32_t, size_t>> check;
   for (const auto v : values) {
     join(v);  // existing drivers are connected before the new cells they feed
+    const auto net = nl_.net_of(v);
+    if (limits_ && net < limits_->size() && (*limits_)[net] >= 2) {
+      check.emplace_back(net, std::max<size_t>((*limits_)[net], nl_.sinks_of(net).size()));
+    }
   }
   if (edit.pair) {
     const auto& pair = *edit.pair;
@@ -365,7 +376,11 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     if (type == none || cone.size() < 2) {
       return false;
     }
-    const auto c = add(type, 0);
+    if (edit.binding.flipped && (edit.inverter >= type_.size() || type_[edit.inverter] == none)) {
+      return false;
+    }
+    unsigned id = 0;
+    const auto c = add(type, id++);
     for (size_t k = 0; k < pair.inputs.size(); ++k) {
       const auto p = nl_.pin(c, pair.inputs[k]);
       if (p == none) {
@@ -375,9 +390,15 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     }
     for (unsigned l = 0; l < 2; ++l) {
       const auto from = outputs[cone.size() - 1 - (l ^ edit.binding.first)];
-      const auto p = nl_.pin(c, pair.lanes[l].output);
+      auto p = nl_.pin(c, pair.lanes[l].output);
       if (p == none) {
         return false;
+      }
+      if ((edit.binding.flipped >> l) & 1U) {
+        const auto& stage = cells.cells().type(edit.inverter);
+        const auto inverter = add(type_[edit.inverter], id++);
+        join(p).sinks.push_back(nl_.pin(inverter, stage.inputs[0]));
+        p = nl_.pin(inverter, stage.output);
       }
       auto& to = join(p);
       to.sinks = readers(from);
@@ -475,6 +496,13 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     area_ -= nl_.types().type(nl_.type_of(c)).area;
     gone_.push_back(c);
     gone_set_.insert(c);
+  }
+  // The published netlist holds every net to its limit. A batch is only checked as a whole, where the edit to blame is
+  // expensive to find.
+  for (const auto& [net, limit] : check) {
+    if (nl_.sinks_of(net).size() > limit) {
+      return false;
+    }
   }
   return true;
 }

@@ -193,7 +193,10 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
     }
     os << ' ' << std::quoted(edit.pair ? edit.pair->name : std::string{});
     if (edit.pair) {
-      os << ' ' << edit.binding.first;
+      os << ' ' << edit.binding.first << ' ' << edit.binding.flipped;
+      if (edit.binding.flipped) {
+        os << ' ' << std::quoted(cells.gate(edit.inverter).name);
+      }
       for (auto pin : edit.binding.inputs) {
         os << ' ' << pin;
       }
@@ -283,11 +286,11 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
       }
       return n;
     };
-    r.available.resize(count(16));
+    r.available.resize(count(kMaxCone + tmap::kMaxGatePins));
     for (auto& value : r.available) {
       line >> value.truth;
     }
-    edit.cone.resize(count(8));
+    edit.cone.resize(count(kMaxCone));
     for (auto& inst : edit.cone) {
       std::string type;
       if (!(line >> std::quoted(inst.name) >> std::quoted(type)) || !ids.contains(type)) {
@@ -322,7 +325,14 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
         continue;
       }
       edit.pair = *it;
-      line >> edit.binding.first;
+      line >> edit.binding.first >> edit.binding.flipped;
+      if (edit.binding.flipped) {
+        std::string type;
+        if (!(line >> std::quoted(type)) || !ids.contains(type)) {
+          return {};
+        }
+        edit.inverter = ids.at(type);
+      }
       edit.binding.inputs.resize(it->inputs.size());
       for (auto& pin : edit.binding.inputs) {
         line >> pin;
@@ -330,7 +340,9 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
     } else if (!verify(r, cells, edit.plan)) {
       return {};
     }
-    if (line && line.peek() == ' ') {
+    // A record that ends in a number has already met the end of the row, where a peek would fail the stream.
+    const auto more = [&] { return !line.eof() && line.peek() != std::char_traits<char>::eof(); };
+    if (line && more() && line.peek() == ' ') {
       auto& x = edit.cross.emplace();
       std::string tag, access, write, consumer;
       if (!(line >> tag >> std::quoted(x.parent) >> access >> std::quoted(x.source) >> std::quoted(x.structure) >> std::quoted(x.route) >> write
@@ -347,7 +359,7 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
       }
       x.writes_source = access == "write";
     }
-    if (!line || edit.cone.empty() || r.available.size() < r.variables || line.peek() != std::char_traits<char>::eof()) {
+    if (!line || edit.cone.empty() || r.available.size() < r.variables || more()) {
       return {};
     }
     result.push_back(std::move(edit));

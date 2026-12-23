@@ -119,7 +119,8 @@ Color_fanout color_fanout(const timing::fast::Bound_graph& bound, const timing::
 struct Fanout_audit {
   size_t over = 0, excess = 0, unresolved = 0;
   size_t single = 0, broadcast = 0, virtual_buffers = 0;
-  std::string error;
+  std::string error;             // the first rule broken
+  std::vector<uint32_t> broken;  // every net that breaks one, in the binding the check ran on
 };
 // Structural check without formatting a pin report or running timing.
 Fanout_audit check_design_fanout(hhds::Graph& top, const timing::fast::Report_inputs& inputs, const Match_library& cells, uint32_t data_max,

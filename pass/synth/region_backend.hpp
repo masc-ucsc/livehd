@@ -50,6 +50,11 @@ struct Region_rewrite {
 // Called once per mapped region with its RAW Lnet, before the backend maps it.
 using Region_hook = std::function<Region_rewrite(const Lnet& net, const Region_ctx& ctx)>;
 
+// The knobs of a region form, as bits. The backend records them with the seed it publishes.
+struct Region_form {
+  static constexpr uint32_t word = 1, clean = 2, split_late = 4, reverse_barrel = 8, prefix = 16, sklansky = 32;
+};
+
 // The options the region pipeline itself reads. A backend adds its own.
 struct Driver_options {
   std::shared_ptr<Io_store> io_feedback;
@@ -163,8 +168,17 @@ struct Driver_options {
   std::function<void(const partition::Region_body&, Driver_options&)> configure_region;
   bool clean_seed = false;
   bool split_late = false;
+  // Map the region with the logic its word bits have in common factored out.
+  bool word_seed = false;
   std::map<std::string, uint32_t, std::less<>> late_inputs;  // Cone_choice::late of the region
   float late_target = 0;  // Cone_choice::target of the region
+  std::map<std::string, int32_t, std::less<>> due_outputs;  // Cone_choice::due of the region
+  float form_price = 0;                                     // Cone_choice::price of the region
+  bool clean_form = false;                                  // Only the balanced seed may try full cleanup.
+  bool adder_forms = false, barrel_forms = false;            // the arithmetic choices it may try
+  std::optional<uint32_t> settled_form;                     // Cone_choice::form: no search, map this one
+  uint32_t form = 0;                                        // Region_form of the mapping in progress
+  std::string known_structure;                              // a form that ends in this subject was mapped already
   bool auto_adder = true;
   bool auto_multiplier = true;
   bool auto_barrel = true;

@@ -49,7 +49,7 @@ def synth(rtl, mode="auto", *opts, rounds=0, trees="true"):
 add = design("add", "a+b")
 log, cold, net = synth(add)
 assert re.search(r"critical cones: 1/\d+ regions, 1 prefix, 0 reverse", log), log
-assert "cones kept" in log and cold["misses"] == 1 and cold["hits"] > 0, (cold, log)
+assert re.search(r"cones_due\d* kept", log) and cold["misses"] == 1 and cold["hits"] > 0, (cold, log)
 assert re.search(r"sizing scope: [1-9]\d* reused", log), log
 log, warm, again = synth(add)
 assert warm["misses"] == 0 and net == again, (log, warm)
@@ -59,17 +59,14 @@ run("lec", "--ref", f"verilog:{add}", "--impl", f"lg:{root}/add-auto/synth/net",
 proof = json.loads((root / "proof.json").read_text())["lec"]
 assert proof["verdict"] == "proven-full" and not proof["bounded"], proof
 
-# The best cone cover is tried again with a target from the clock edge, unless the option is off.
-# Without a late input there is nothing to compare with that edge.
+# The critical regions are mapped against measured times from the clock edge, unless the option is off.
 original = sdc.read_text()
 target = design("target", "a+b+a1", "a2+b2+b1")
-log, _, _ = synth(target)
-assert "cones_clock" not in log, log
 sdc.write_text(original + "set_input_delay -clock clk 0.1 [get_ports {a2* b2*}]\n")
 log, _, _ = synth(target)
-assert "backward cover cones_clock " in log, log
+assert "backward cover cones_due " in log and "backward cover cones " not in log, log
 log, _, _ = synth(target, "auto", "synth.backsynth.cone_target=0")
-assert "cones_clock" not in log, log
+assert "cones_due" not in log and "backward cover cones " in log, log
 sdc.write_text(original)
 # A design with the default trees, whichever cover it keeps, is the source's.
 log, _, _ = synth(design("trees", "a+b+a1", "a2+b2+b1"), trees="auto")
@@ -138,7 +135,7 @@ assert "0 prefix" in log and "0 reverse" in log, log
 
 mac = design("mac", "a[7:0]*b[7:0]+a")
 log, _, _ = synth(mac)
-assert "1 prefix" in log and "backward cover cones " in log, log
+assert "1 prefix" in log and "backward cover cones_due " in log, log
 
 # An edit of the critical color changes its name, its choice and its arrivals. The journal is the design's: the other
 # colors keep their edits and slacks, and only the edited one is searched again.
@@ -146,7 +143,7 @@ journal = root / "edit-auto/usyn_cache/backsynth"
 scopes = []
 for expression in ("a+b+{b[9:0],a[19:10]}", "a+b+{b[8:0],a[19:9]}"):
     # The journal is checked on a cones winner: the search from the base cover of the default topology beats it here.
-    log, _, _ = synth(design("edit", expression), "auto", "pass.backsynth.topology=best", rounds=1)
+    log, _, _ = synth(design("edit", expression), "auto", "pass.backsynth.topology=best", "synth.backsynth.cone_target=0", rounds=1)
     assert "1 prefix" in log and "cones kept" in log, log
     bsyn = json.loads((root / "edit-auto/r.json").read_text())["qor"]["bsyn"]
     scopes.append((bsyn["open_colors"], bsyn["colors"]))

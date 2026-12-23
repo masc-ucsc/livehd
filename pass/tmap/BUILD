@@ -49,7 +49,7 @@ genrule(
         "//synth/ware:sources",
         "//pass/liberty:timing_model_sources",
         "//pass/synth:synth_salt",
-        "//pass/timing:virtual_tree.hpp",
+        "//pass/timing:target_sources",
     ],
     outs = ["tmap_salt.hpp"],
     visibility = ["//visibility:public"],  # //lhd:physical_salt hashes it

@@ -44,7 +44,9 @@ including gates built entirely with rising-edge flops and inverters.
 Without phase tables an inverted register clock is reported as unsupported.
 
 `Report::unsupported` lists missing device models, unresolved clocks, unsupported clock phases and
-combinational-loop cuts. Timing downstream of a cut is approximate.
+combinational-loop cuts. Timing downstream of a cut is approximate. Only a pin of a loop is ever cut, never one behind
+it, so a register that reads a loop keeps its setup check. Where the paths enter the loop through another input of a
+cell, the cut is at the output of that cell: it takes the feedback alone and leaves those paths timed.
 
 Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value.
 

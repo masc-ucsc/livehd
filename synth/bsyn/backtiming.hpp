@@ -82,6 +82,9 @@ public:
   Score respace(double factor, Loads loads = Loads::defer);
   void each_endpoint(const std::function<void(uint32_t, const std::string&)>& visit) const;
   // Materialize the load snapshot before rebinding to a spacing control.
+  // The readers the export check allows each net: a reset net has its own cap. `clocks` gets the clock nets, which take
+  // no load here.
+  std::vector<uint32_t> net_limits(std::vector<uint8_t>* clocks = nullptr) const;
   void record_loads(Score& score);
   const fast::Report_inputs& in;
   const tmap::Match_library& cells;
@@ -139,9 +142,13 @@ public:
     unsigned prefix = 0, reverse = 0, clean = 0;
   };
   Cone_trials cone_trials(const synth::Cone_plan& available, bool balanced, bool widen_late = false);
-  // The same regions with a delay target of `fraction` of the longest clock period, from the clock edge as their late
-  // inputs are. Null without a clock or a late input.
-  std::shared_ptr<const synth::Cone_plan> clocked(const synth::Cone_plan& plan, double fraction);
+  // The same regions with a delay target of `fraction` of the longest clock period, the required time of each output and
+  // the price of a ps, so that each picks its own form among the ones `available` allows. Null without a clock.
+  std::shared_ptr<const synth::Cone_plan> clocked(const synth::Cone_plan& plan, const synth::Cone_plan& available, double fraction);
+  // After a win: the regions that fail now, with the times measured now, beside the ones already `applied`. `mapped` has
+  // the seeds of the leading cover. `worst_only` takes the regions of the worst paths alone.
+  std::shared_ptr<const synth::Cone_plan> refresh(const synth::Cone_plan& available, const synth::Cone_plan& applied, const synth::Backsynth_seeds& mapped,
+                                                  double fraction, bool worst_only);
   // Two baseline calls plus one trial, a spacing control and publication.
   static unsigned minimum_calls(bool virtual_data) { return virtual_data ? 8 : 6; }
   // wires: what Trial times, see consider.

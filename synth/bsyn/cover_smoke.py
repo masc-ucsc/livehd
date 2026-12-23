@@ -87,6 +87,20 @@ for key, body in (
     assert synth(rtl, 1, calls=8) == synth(rtl, 4, calls=8)
 
 
+# A measured round may change the carry network, but only a balanced seed may also try clean.
+for seed in ("balanced", "raw", "no_mux", "no_resub"):
+    diagnostics = root / f"{seed}.jsonl"
+    log = run("synth", root / "sum.v", "--top", "m", "--workdir", root / seed, "--stats",
+              "--set", "synth.mapper=bsyn", "--set", f"synth.sdc={sdc}", "--set", f"synth.liberty={lib}",
+              "--set", f"synth.backsynth.seed={seed}", "--set", "synth.backsynth.rounds=0",
+              "--set", "synth.ware.direct=false", "--set", "synth.backsynth.virtual_buffers=true",
+              "--emit", f"diagnostics:{diagnostics}", "-d", "region-forms")
+    assert "backward cover cones_due " in log, log
+    records = (json.loads(line) for line in diagnostics.read_text().splitlines())
+    forms = {row["message"].split()[2] for row in records if row["pass"] == "pass.tmap" and row["code"] == "region-forms"}
+    assert "prefix" in forms and ("clean" in forms) == (seed == "balanced"), (seed, forms)
+
+
 # The pass-through sets WNS independently of the adder. A second mapping used to
 # mistake the trial's empty port record for placement feedback and change the
 # adder from 159 to 208 cells while WNS, TNS and virtual buffers stayed identical.

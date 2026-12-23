@@ -93,7 +93,9 @@ public:
     return from;
   }
   // These graphs are small, so each test but those of rule 6 keeps the small colors apart.
-  void color(Color_opts opts = {}, uint64_t small_size = 0) { Color_synth(std::move(opts), {.small_size = small_size}).label(&graph()); }
+  void color(Color_opts opts = {}, uint64_t small_size = 0, uint64_t floor_size = 1024) {
+    Color_synth(std::move(opts), {.small_size = small_size, .floor_size = floor_size}).label(&graph());
+  }
 
 private:
   std::shared_ptr<hhds::GraphIO> io_;
@@ -605,6 +607,29 @@ TEST(ColorSynth, BoundedSmallColorPacking) {
     }
     EXPECT_LT(count.size(), words.size());
   }
+}
+
+// A small design is one color when it fits the least budget: its pieces have logic in common that no mapper run would see.
+TEST(ColorSynth, ASmallDesignFitsOneColor) {
+  std::map<uint64_t, size_t> colors;
+  for (const uint64_t floor : {uint64_t{1024}, livehd::color::Synth_rules{}.floor_size}) {
+    Net n("small_" + std::to_string(floor));
+    n.input("a", 32);
+    n.outputs(24);
+    std::vector<Pin> words;
+    for (int i = 0; i < 24; ++i) {
+      words.push_back(n.flop(n.chain(n.in("a"), n.konst(100 + i), 2, 32), 32));
+      n.out(words.back());
+    }
+    n.color({}, livehd::color::Synth_rules{}.small_size, floor);
+    std::set<int> seen;
+    for (const auto& p : words) {
+      seen.insert(color_of(p));
+    }
+    colors[floor] = seen.size();
+  }
+  EXPECT_GT(colors.begin()->second, 1U);
+  EXPECT_EQ(colors.rbegin()->second, 1U);
 }
 
 // Walls and the reset color are never joined, and what only touches those is one color.

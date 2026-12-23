@@ -105,12 +105,14 @@ assert lec["verdict"] == "proven-full" and not lec["bounded"], lec
 
 # The extra round sees the finished netlist and shares the timer call ceiling.
 assert "cell_choices" not in search
-# A path is selected as a whole or not at all: a budget below its windows changes nothing and says so.
+# A path is selected as a whole or not at all: a budget below its windows changes no path and says so. The round that
+# pairs two functions in one cell visits each cell once, outside this budget.
 run(*args, "--set", "synth.backsynth.cell_work=1", "--set", "synth.backsynth.replay=off",
     "--result-json", root / "starved.json")
 starved = json.loads((root / "starved.json").read_text())["qor"]["bsyn"]["cell_choices"]
-assert starved["exhausted"] and not starved["commits"], starved
-assert starved["stop"] == "work" and not starved["paths"] and starved["interrupted"], starved
+assert starved["exhausted"] and starved["commits"] == starved["paired"], starved
+# A stage without a model, as a cell with two outputs, ends a path. A piece of one window fits in the one credit.
+assert starved["stop"] == "work" and starved["paths"] <= 1 and starved["interrupted"], starved
 assert json.loads(run("describe", "synth.backsynth.cell_work"))["default"] == "4000000"
 assert json.loads(run("describe", "synth.backsynth.cell_trade"))["default"] == "true"
 run(*args, "--set", "synth.backsynth.replay=off", "--result-json", root / "choices.json")

@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <format>
+#include <span>
 #include <stdexcept>
+#include <tuple>
 
 namespace livehd::timing::fast {
 
@@ -389,10 +391,34 @@ void Netlist::levelize() {
   loop_pins_.clear();
   level_start_.clear();
   uint32_t cursor = 0;  // every pin below it is queued
-  // The pins in dependency order. When none is ready the rest sit on combinational loops: one pin of the
-  // loop is released as if its remaining fan-in were done (the arcs into it from pins not yet ordered are
-  // cut), and the walk goes on. The pin is the one with the fewest arcs still waiting among the first few
-  // that wait, so a loop is cut where it has been entered most; the rule only depends on the netlist.
+  // The pins in dependency order. When none is ready, the rest sit on combinational loops or behind one. A pin
+  // behind a loop is never released: cutting it would drop the paths into it (a register there loses its setup
+  // check) and leave the loop closed. Every pin that waits has a fan-in that waits, so going back from any of them
+  // closes a loop. One pin of that loop is released as if its remaining fan-in were done (the arcs into it from pins
+  // not yet ordered are cut), and the walk goes on. The output of a cell the paths already reach by another input loses
+  // the feedback alone. Released anywhere else, a pin takes the paths that enter the loop before it along. Among equals
+  // it is the pin with the fewest arcs still waiting; the rule only depends on the netlist.
+  const auto waiting_fanin = [&](uint32_t p) {
+    if (const auto net = pin_net_[p]; net != no_index && net_driver_[net] != p && !queued[net_driver_[net]]) {
+      return net_driver_[net];
+    }
+    const uint32_t cell = pin_cell_[p];
+    if (timed_cell(cell)) {
+      for (const auto& arc : types_->arcs_into(cell_type_[cell], p - first_pin_[cell])) {
+        if (timed_arc(arc) && !queued[first_pin_[cell] + arc.from]) {
+          return first_pin_[cell] + arc.from;
+        }
+      }
+    }
+    return no_index;
+  };
+  const auto entered = [&](uint32_t p) {
+    const uint32_t cell = pin_cell_[p];
+    return timed_cell(cell) && std::ranges::any_of(types_->arcs_into(cell_type_[cell], p - first_pin_[cell]), [&](const Arc& arc) {
+             return timed_arc(arc) && queued[first_pin_[cell] + arc.from];
+           });
+  };
+  std::vector<uint32_t> trail, place;  // the walk back, and one past the place of each pin in it
   for (size_t head = 0, level_end = 0;;) {
     if (head == order_.size()) {
       while (cursor < pin_count && queued[cursor]) {
@@ -401,14 +427,21 @@ void Netlist::levelize() {
       if (cursor == pin_count) {
         break;
       }
+      place.resize(pin_count);
+      trail.clear();
+      uint32_t at = cursor;
+      while (at != no_index && place[at] == 0) {
+        trail.push_back(at);
+        place[at] = static_cast<uint32_t>(trail.size());
+        at = waiting_fanin(at);
+      }
       uint32_t best = cursor;
-      for (uint32_t p = cursor, seen = 0; p < pin_count && seen < 64; ++p) {
-        if (!queued[p]) {
-          ++seen;
-          if (waiting[p] < waiting[best]) {
-            best = p;
-          }
-        }
+      if (at != no_index) {
+        const auto rank = [&](uint32_t p) { return std::tuple{!entered(p), waiting[p], p}; };
+        best = *std::ranges::min_element(std::span{trail}.subspan(place[at] - 1), {}, rank);
+      }
+      for (const auto p : trail) {
+        place[p] = 0;
       }
       loop_pins_.push_back(best);
       waiting[best] = 0;

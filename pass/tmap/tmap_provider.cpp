@@ -292,22 +292,38 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
         return;
       }
       const auto& choice = at->second;
-      if (choice.prefix && o.auto_adder) {
+      if (choice.price > 0) {
+        o.form_price = choice.price;
+        o.settled_form = choice.form;
+        o.clean_form = request.backsynth_seed == "balanced";
+        o.adder_forms = choice.prefix && o.auto_adder;
+        o.barrel_forms = choice.reverse && o.auto_barrel;
+      }
+      if (choice.prefix && o.auto_adder && !(choice.price > 0)) {
         o.auto_adder = false;
         o.adder = synth::arith::Adder_kind::prefix;
       }
-      if (choice.reverse && o.auto_barrel) {
+      if (choice.reverse && o.auto_barrel && !(choice.price > 0)) {
         o.auto_barrel = false;
         o.reverse_barrel = true;
       }
-      o.clean_seed = choice.clean;
+      o.clean_seed = choice.clean && !(choice.price > 0);
       o.split_late = choice.split_late;
       o.late_inputs = choice.late;
       o.late_target = choice.target;
+      if (choice.target > 0) {
+        o.due_outputs = choice.due;
+      }
       // Only this region's recipe. The choices are not part of the design's journal key (seeds->recipe): they follow
       // the critical path, and one changed color would drop the edits and slacks of every other. Replay compares the
       // structure of each edited region instead.
       o.region_hook_recipe += std::format("|cone={}/{}/{}", choice.prefix, choice.reverse, choice.clean);
+      if (choice.price > 0) {
+        o.region_hook_recipe += std::format("|forms={}", choice.price);
+        if (choice.form) {
+          o.region_hook_recipe += std::format("|form={}", *choice.form);
+        }
+      }
       if (choice.split_late) {
         o.region_hook_recipe += "|split_late";
       }
@@ -316,6 +332,9 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       }
       for (const auto& [name, units] : choice.late) {
         o.region_hook_recipe += std::format("|late={}:{}", name, units);
+      }
+      for (const auto& [name, units] : o.due_outputs) {
+        o.region_hook_recipe += std::format("|due={}:{}", name, units);
       }
     };
   }

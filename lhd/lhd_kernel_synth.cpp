@@ -621,6 +621,28 @@ void collect_depth_feedback(hhds::GraphLibrary& lib, livehd::timing::fast::Synth
   }
 }
 
+// A tree built in one shared definition can expose overloaded branches in its parent. Rebind the actual loads after each
+// repair, and stop on lack of progress. `repaired(stats, excess before, audit after)` sees every step.
+livehd::tmap::Fanout_audit settle_design_fanout(hhds::GraphLibrary& library, std::string_view top, const livehd::timing::fast::Report_inputs& inputs,
+                                                const livehd::tmap::Match_library& cells, uint32_t cap, const livehd::tmap::Design_fanout_options& policy,
+                                                const auto& repaired) {
+  const auto graph = library.find_io(top)->get_graph();
+  auto audit = livehd::tmap::check_design_fanout(*graph, inputs, cells, cap, policy);
+  while (audit.over && !policy.virtual_all) {
+    const auto prior = audit.excess;
+    const auto stats = livehd::tmap::bound_design_fanout(library, top, inputs, cells, cap, policy);
+    if (!stats.buffers && !stats.splits) {
+      break;
+    }
+    audit = livehd::tmap::check_design_fanout(*graph, inputs, cells, cap, policy);
+    repaired(stats, prior, audit);
+    if (audit.excess >= prior) {
+      break;
+    }
+  }
+  return audit;
+}
+
 struct Cover_recipe {
   std::string name;
   std::vector<std::pair<std::string, std::string>> labels;
@@ -7669,6 +7691,17 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                      .timing = run_sta,
                                                      .virtual_inputs = !realize_input_trees && !trees_built,
                                                      .color_edges = true});
+          // The final trees settle the same way. A cover would otherwise lose to its reference on nets that step repairs.
+          settle_design_fanout(livehd::Hhds_graph_library::instance(dir), top, in, *cells, design_fanout,
+                               {.reset_max = reset_max,
+                                .icg_fanout = icg_fanout,
+                                .timing = run_sta,
+                                .virtual_inputs = !realize_input_trees && !trees_built,
+                                .color_edges = true},
+                               [&](const auto& more, size_t, const auto&) {
+                                 trees.buffers += more.buffers;
+                                 trees.splits += more.splits;
+                               });
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("design fanout: ") + error.what(), ""};
         }
@@ -8221,7 +8254,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     constexpr unsigned kWareRounds = 6;
     constexpr unsigned kConeRounds = 4;
     constexpr size_t kManyRegions = 16;
-    const std::string kClockedCones = "cones_clock";
+    // Measured remaps of the critical regions: how many follow the first one, and the share of the violation a round has to
+    // remove to be worth another.
+    constexpr unsigned kMeasuredRounds = 6;
+    constexpr float kMeasuredGain = .02F;
+    const std::string kMeasuredCones = "cones_due";
+    unsigned measured_rounds = 0;
+    std::shared_ptr<const livehd::synth::Cone_plan> smaller_step;  // after the leading cover: only its worst paths
     double cone_target = 0;
     {
       const auto text = synth_set(opts, "backsynth.cone_target", kDefaultBsynConeTarget);
@@ -8517,26 +8556,29 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // A multi-region direct seed already supplies a legal, sized area
         // baseline. Join choices along the critical paths and time the join
         // once. Keep whole recipes for an indivisible or unattributable cone.
-        if (direct_search && search && !met && var.backsynth_seeds && var.backsynth_seeds->available.regions.size() > 1
-            && synth_set(opts, "covers", "auto") == "auto" && (control_only || labels.at("ware_direct") == "false")) {
+        if (direct_search && search && !met && var.backsynth_seeds && !var.backsynth_seeds->available.regions.empty()
+            && (cone_target > 0 || var.backsynth_seeds->available.regions.size() > 1) && synth_set(opts, "covers", "auto") == "auto"
+            && (control_only || labels.at("ware_direct") == "false")) {
           const auto& available = var.backsynth_seeds->available;
           const bool widen_late = synth_set(opts, "timing.window_percent", "").empty() && synth_set(opts, "backsynth.seed", "").empty();
           const auto trials = search->cone_trials(available, backseed == "balanced", widen_late);
-          if (trials.critical) {
+          const Cover_recipe measured{kMeasuredCones, {}, false, trials.critical, kConeRounds};
+          if (trials.critical && available.regions.size() == 1) {
+            // A cover of the whole design costs no more than one of its only region, so the measured remap follows them.
+            recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), measured);
+          } else if (trials.critical) {
             localized = true;
             few_critical = available.regions.size() >= kManyRegions && trials.critical->regions.size() * 10 < available.regions.size();
             std::erase_if(recipes, [&](const Cover_recipe& recipe) { return !recipe.ware || (!has_operators && (!has_memory || !available.register_file)); });
-            if (!trials.critical->regions.empty()) {
+            if (!trials.critical->regions.empty() && cone_target > 0) {
+              recipes.insert(recipes.begin(), measured);
+            } else if (!trials.critical->regions.empty()) {
               recipes.insert(recipes.begin(), Cover_recipe{"cones", {}, false, trials.critical});
               if (trials.alternate) {
                 recipes.insert(recipes.begin() + (trials.cleanup_first ? 0 : 1), Cover_recipe{trials.alternate_name, {}, false, trials.alternate});
               }
               if (trials.late && synth_set(opts, "backsynth.seed", "").empty()) {
                 recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{"cones_late", {}, false, trials.late});
-              }
-              // After every other cone cover, so that it starts from the best of them. Round: it extends that one.
-              if (cone_target > 0) {
-                recipes.insert(std::ranges::find_if(recipes, &Cover_recipe::ware), Cover_recipe{kClockedCones, {}, false, trials.critical, kConeRounds});
               }
             }
             if (opts.stats) {
@@ -8722,9 +8764,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               }
               continue;
             }
-            if (recipes[i].name == kClockedCones) {
+            if (recipes[i].name == kMeasuredCones) {
               const auto& from = kept != kNone && recipes[kept].cones && !recipes[kept].ware ? recipes[kept] : recipes[i];
-              auto plan = search->clocked(*from.cones, cone_target);
+              auto plan = search->clocked(*from.cones, var.backsynth_seeds->available, cone_target);
               if (!plan) {
                 continue;
               }
@@ -8755,9 +8797,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             }
             // Reserve for each earlier candidate, its possible virtual-tree
             // correction and stretched control. Refill from actual use after scoring.
-            if (width > 1 && !memory_pressure && ready.empty() && !recipes[i].ware) {
+            // A cone cover starts from the measurements of the covers before it, and its follow-up rounds move the recipes
+            // behind it: it never belongs to a group.
+            const auto alone = [](const Cover_recipe& recipe) { return recipe.ware || recipe.cones; };
+            if (width > 1 && !memory_pressure && ready.empty() && !alone(recipes[i])) {
               std::vector<size_t> batch;
-              for (size_t j = i; j < recipes.size() && !recipes[j].ware; ++j) {
+              for (size_t j = i; j < recipes.size() && !alone(recipes[j]); ++j) {
                 if (memo.skips(recipes[j])) {
                   continue;
                 }
@@ -8903,7 +8948,24 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 fs::remove_all(cache_of(recipes[i]), cover_ec);
               }
             }
+            const bool measured_round = recipes[i].name.starts_with(kMeasuredCones);
+            const auto measure_again = [&](size_t from, std::shared_ptr<const livehd::synth::Cone_plan> plan) {
+              Cover_recipe next{std::format("{}{}", kMeasuredCones, ++measured_rounds + 1),
+                                recipes[from].labels,
+                                false,
+                                std::move(plan),
+                                kConeRounds,
+                                cache_of(recipes[from])};
+              recipes.insert(recipes.begin() + static_cast<ptrdiff_t>(i) + 1, std::move(next));
+            };
+            // A round that lost changed too much at once: from the cover before it, change only the regions of the worst paths.
+            if (!better && measured_round) {
+              if (const auto plan = std::exchange(smaller_step, {}); plan && plan->regions != recipes[i].cones->regions && measured_rounds < kMeasuredRounds) {
+                measure_again(kept, plan);
+              }
+            }
             if (better) {
+              const auto before = tried[best].wns;
               if (first_ware(i)) {
                 native = std::move(leading);
                 native_best = best;
@@ -8914,6 +8976,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               kept = i;
               if (search) {
                 leading = std::move(candidate);
+              }
+              smaller_step.reset();
+              if (measured_round && measured_rounds < kMeasuredRounds && tried[best].wns - before > kMeasuredGain * std::abs(before)) {
+                const auto& available = var.backsynth_seeds->available;
+                smaller_step = search->refresh(available, *recipes[i].cones, *leading->seeds, cone_target, true);
+                if (auto more = search->refresh(available, *recipes[i].cones, *leading->seeds, cone_target, false)) {
+                  measure_again(i, std::move(more));
+                }
               }
               // The worst path moved. Remap the regions that limit the design now, on top of this cover.
               if (localized && recipes[i].cones && !recipes[i].ware && recipes[i].round + 1 < kConeRounds) {
@@ -9588,6 +9658,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (fanout.virtual_all) {
           return std::string{};
         }
+        // The entries it adds sit on real paths by now. With the slacks, the urgent loads stay in front of the buffers.
+        fanout.timing = run_sta && trees_built;
         const auto final = livehd::tmap::bound_design_fanout(design, top, in, *cells, design_fanout, fanout);
         auto step = std::format("synth.fanout.final.buffers={}.entries={}.drivers={}", final.buffers, final.entries, final.drivers);
         // The last fanout check can restore mandatory entry buffers. Size
@@ -9705,22 +9777,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
       const auto io = library.find_io(top);
-      auto audit = livehd::tmap::check_design_fanout(*io->get_graph(), in, *cells, design_fanout, policy);
-      // A tree built in one shared definition can expose overloaded
-      // branches in its parent. Rebind the actual loads after each repair.
-      // Stop on lack of progress and keep the final audit authoritative.
-      while (audit.over && !policy.virtual_all) {
-        const auto prior = audit.excess;
-        const auto repaired = livehd::tmap::bound_design_fanout(library, top, in, *cells, design_fanout, policy);
-        if (!repaired.buffers && !repaired.splits) {
-          break;
-        }
-        audit = livehd::tmap::check_design_fanout(*io->get_graph(), in, *cells, design_fanout, policy);
-        res.recipe_steps.emplace_back(std::format("synth.fanout.repair.buffers={}.excess={}.remaining={}", repaired.buffers, prior, audit.excess));
-        if (audit.excess >= prior) {
-          break;
-        }
-      }
+      auto audit = settle_design_fanout(library, top, in, *cells, design_fanout, policy, [&](const auto& repaired, size_t prior, const auto& now) {
+        res.recipe_steps.emplace_back(std::format("synth.fanout.repair.buffers={}.excess={}.remaining={}", repaired.buffers, prior, now.excess));
+      });
       if (report) {
         const auto path = root + "/fanout.json";
         std::ofstream out(path);

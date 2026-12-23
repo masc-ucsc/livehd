@@ -90,6 +90,7 @@ private:
   absl::flat_hash_map<std::vector<uint32_t>, std::shared_ptr<const Cut>> cuts_;
   std::shared_ptr<Read> read_;
   std::vector<Floor> floors_;
+  std::shared_ptr<const std::vector<uint32_t>> limits_;  // readers per net of the graph. Null: nets over them are trees.
   std::vector<Added> added_;
   std::vector<uint32_t> gone_;
   absl::flat_hash_set<uint32_t> gone_set_;

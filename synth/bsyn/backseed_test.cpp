@@ -97,6 +97,50 @@ TEST(Backseed, CompactEnabledUpdates) {
   }
 }
 
+// Bit i of a priority chain with two orders: the masked and the plain requests are summed behind one select.
+TEST(Backseed, AWordFormSavesGatesAndKeepsItsFunctions) {
+  Lnet net;
+  std::vector<uint32_t> request, mask;
+  for (int i = 0; i < 6; ++i) {
+    request.push_back(net.add_input("r" + std::to_string(i)));
+    mask.push_back(net.add_input("m" + std::to_string(i)));
+  }
+  for (int i = 1; i < 6; ++i) {
+    uint32_t any = Lnet::kNone;
+    for (int k = 0; k < i; ++k) {
+      const auto j = i % 2 ? k : i - 1 - k;
+      const auto blocked = net.add_lut({mask[j], net.add_lut({mask[i]}, Lnet::kNot)}, Lnet::kAnd2);
+      const auto term = net.add_lut({request[j], net.add_lut({blocked}, Lnet::kNot)}, Lnet::kAnd2);
+      any = any == Lnet::kNone ? term : net.add_lut({any, term}, Lnet::kOr2);
+    }
+    net.add_output(any, "y" + std::to_string(i));
+  }
+  usyn::Budget work{usyn::unlimited_work};
+  std::string why;
+  const auto plain = build_backseed(net, {}, true, "balanced", work, why);
+  ASSERT_TRUE(plain) << why;
+  EXPECT_GT(plain->word_saved, 0U);
+  const auto word = build_backseed(net, {}, true, "balanced", work, why, usyn::Chain_prefix::ripple, {}, false, false, true);
+  ASSERT_TRUE(word) << why;
+  EXPECT_LT(word->subject.nodes.size(), plain->subject.nodes.size());
+  const auto lib = tmap::test::library_of(tmap::test::rich_library());
+  const auto mapped = map(word->subject, lib, {});
+  ASSERT_TRUE(mapped.ok) << mapped.reason;
+  EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+}
+
+TEST(Backseed, BindingsKeepTheFormOfTheRegion) {
+  Backseed seed;
+  seed.structure = "0123456789abcdef";
+  seed.cached_nodes = 3;
+  seed.form = 37;
+  const auto back = Backseed::restore(seed.bindings());
+  ASSERT_TRUE(back);
+  EXPECT_EQ(back->form, 37U);
+  EXPECT_EQ(back->structure, seed.structure);
+  EXPECT_FALSE(Backseed::restore("binding1 0123456789abcdef 3 0"));
+}
+
 TEST(Backseed, SharedMaskedSelect) {
   Lnet net;
   const auto enable = net.add_input("enable");

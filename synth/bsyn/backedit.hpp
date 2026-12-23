@@ -37,6 +37,7 @@ struct Edit {
   std::vector<Reader> move;
   std::optional<tmap::Paired_cell> pair;
   Pair_binding binding{};
+  uint32_t inverter = ~0u;  // the gate behind each flipped lane of the pair
   uint64_t companion = 0;
   float priority = 0;
   bool upstream = false;
@@ -59,6 +60,9 @@ struct Cut {
 // of the mapper, on the actual pin order of the live cells.
 std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<Instance>& cone, const tmap::Match_library& cells, Pin input = {});
 std::vector<std::string> support_keys(const Cut& cut, const Edit& edit, const Backseed& seed, const tmap::Match_library& cells, Pin skip = {});
+// The revision of the edit that built a cell of this name; none for a cell no edit built.
+std::optional<unsigned> built_by(std::string_view name);
+
 // With a seed, the live support must be the recorded one. Give `found` to record it instead: a member of a batch can read
 // a cell that an earlier member built, which its proposal did not see.
 bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_library& cells, unsigned revision, const Backseed* seed = nullptr,
