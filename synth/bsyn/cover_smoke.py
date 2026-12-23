@@ -62,9 +62,9 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
 
 
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
-multiplier = "input [4:0] a,b, output reg y); wire [9:0] p=a*b; always @(posedge clk) y<=p[4];"
+multiplier = "input [5:0] a,b, output reg y); wire [11:0] p=a*b; always @(posedge clk) y<=p[5];"
 for key, body in (
-    ("sum", "input [7:0] a,b, output reg [7:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
+    ("sum", "input [9:0] a,b, output reg [9:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
     ("carry", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),
     ("mul_best", multiplier),
     ("mul_xag", multiplier),

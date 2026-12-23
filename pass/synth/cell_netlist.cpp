@@ -73,8 +73,8 @@ void Cell_library::select_fanout_buffer(const std::function<float(uint32_t)>& st
 void Cell_library::characterize_trees(const std::function<float(uint32_t id, float load_ff)>& stage_delay, const std::function<float(uint32_t id)>& input_ff,
                                       float stage_load_ff, const std::function<float(uint32_t id)>& edge_cost) {
   tree_drives_.clear();
-  tree_buffers_.clear();
-  tree_inverters_.clear();
+  tree_buffers_ = {};
+  tree_inverters_ = {};
   tree_sizes_.clear();
   tree_typical_slope_ = 0;
   tree_stage_load_ff_ = stage_load_ff;
@@ -127,24 +127,45 @@ void Cell_library::characterize_trees(const std::function<float(uint32_t id, flo
   const auto worth_using = [&](bool inverting) {
     const auto of_kind
         = [&](uint32_t id) { return (inverting ? is_inverter(id) : is_identity(id)) && tree_drives_[id].slope > 0 && tree_drives_[id].input_ff > 0; };
-    std::vector<uint32_t> kept;
+    std::vector<uint32_t> candidates;
     for (uint32_t id = 0; id < size(); ++id) {
-      if (!of_kind(id)) {
-        continue;
-      }
-      bool beaten = false;
-      for (uint32_t other = 0; !beaten && other < size(); ++other) {
-        beaten = other != id && of_kind(other) && beats(other, id);
-      }
-      if (!beaten) {
-        kept.push_back(id);
+      if (of_kind(id)) {
+        candidates.push_back(id);
       }
     }
-    std::stable_sort(kept.begin(), kept.end(), [&](uint32_t a, uint32_t b) { return tree_drives_[a].input_ff < tree_drives_[b].input_ff; });
-    return kept;
+    Tree_choices result;
+    for (const auto id : candidates) {
+      if (std::ranges::none_of(candidates, [&](auto other) { return beats(other, id); })) {
+        result.ids.push_back(id);
+      }
+    }
+    std::stable_sort(result.ids.begin(), result.ids.end(), [&](uint32_t a, uint32_t b) { return tree_drives_[a].input_ff < tree_drives_[b].input_ff; });
+    result.by_area = result.ids;
+    std::stable_sort(result.by_area.begin(), result.by_area.end(), [&](uint32_t a, uint32_t b) { return types_[a].area < types_[b].area; });
+    absl::flat_hash_map<float, uint32_t> slots;
+    for (size_t i = 0; i < result.ids.size(); ++i) {
+      const auto id = result.ids[i];
+      const auto& drive = tree_drives_[id];
+      result.slope_slot.push_back(slots.try_emplace(drive.slope, slots.size()).first->second);
+      if (!i || drive.unloaded_ps < tree_drives_[result.fastest].unloaded_ps) {
+        result.fastest = id;
+      }
+      if (result.ids.size() <= Tree_choices::block_size) {
+        continue;
+      }
+      if (i % Tree_choices::block_size == 0) {
+        result.bounds.push_back(drive);
+      } else {
+        auto& bound = result.bounds.back();
+        bound.unloaded_ps = std::min(bound.unloaded_ps, drive.unloaded_ps);
+        bound.slope = std::min(bound.slope, drive.slope);
+      }
+    }
+    result.slopes = slots.size();
+    return result;
   };
   tree_buffers_ = worth_using(false);
-  if (tree_buffers_.empty()) {
+  if (tree_buffers_.ids.empty()) {
     tree_drives_.clear();
     return;
   }

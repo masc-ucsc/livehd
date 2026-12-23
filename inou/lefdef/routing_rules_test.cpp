@@ -400,6 +400,103 @@ TEST(RoutingRules, SignedExceptWithinExemptsAlignedButNotOffsetNeighbors) {
   EXPECT_FALSE(rules.spacing(source, metal(120, 30, 220, 48)).legal);
   EXPECT_FALSE(rules.spacing(source, metal(120, -30, 220, -12)).legal);
 }
+TEST(RoutingRules, EolKeepoutConditionsOnUnseenContextKeepTheRuleActive) {
+  auto tech = technology();
+  auto& texts = tech.layers.at("M2").rules.properties["LEF58_EOLKEEPOUT"];
+  const auto source = metal(0, 0, 100, 18), inside = metal(120, 22, 220, 40), outside = metal(141, 22, 241, 40);
+  for (const std::string suffix :
+       {"CLASS A", "CLASS A OTHERENDEOL", "CLASS A CORNERONLY", "CORNERONLY MASK 1", "CORNERONLY MASK 2 TWOSIDES SAMEMASK", "CORNERONLY DIFFMASK",
+        "CORNERONLY SAMEMASK", "CORNERONLY EXCEPTSAMESIDEMETAL .01 .02 .03", "CORNERONLY EXCEPTNOOPPSIDEMETAL .01 .02 .03",
+        "CORNERONLY EXCEPTLINEENDSPACING .02", "CORNERONLY EXCEPTLINEENDGAP", "CORNERONLY EOLWITHINCUT .01", "CORNERONLY EXCEPTEOLSPACING .03",
+        "EXCEPTWITHIN .03 .04 CLASS A OTHERENDEOL CORNERONLY EXCEPTFROM BACKEDGE EXACTALIGNED .03 MASK 1 TWOSIDES SAMEMASK "
+        "EXCEPTSAMESIDEMETAL .01 .02 .03 EXCEPTNOOPPSIDEMETAL .01 .02 .03 EXCEPTLINEENDGAP EOLWITHINCUT .01 EXCEPTEOLSPACING .03 EXCEPTSAMEMETAL"}) {
+    texts = {"EOLKEEPOUT .020 EXTENSION 0 .010 .040 " + suffix + ";"};
+    const Signal_metal_rules rules(tech, {});
+    EXPECT_EQ(rules.property_error("M2"), "") << suffix;
+    EXPECT_EQ(rules.spacing(source, inside).reason, "LEF58 EOL keepout") << suffix;
+    EXPECT_TRUE(rules.spacing(source, outside).legal) << suffix;
+  }
+}
+TEST(RoutingRules, EolKeepoutRejectsUnknownOrMalformedConditions) {
+  auto tech = technology();
+  auto& texts = tech.layers.at("M2").rules.properties["LEF58_EOLKEEPOUT"];
+  for (const auto& [suffix, reason] : std::vector<std::pair<std::string, std::string>>{
+           {                                     "NEWTHING ;",   "expected ; at 'NEWTHING'"},
+           {                                               "",      "expected ; at the end"},
+           {                                        "CLASS ;",               "missing name"},
+           {                         "EXCEPTFROM FRONTEDGE ;", "expected ; at 'EXCEPTFROM'"},
+           {                        "CORNERONLY EXCEPTFROM ;",   "expected BACKEDGE at ';'"},
+           {                          "CORNERONLY MASK 1.5 ;",        "invalid MASK number"},
+           {       "CORNERONLY EXCEPTSAMESIDEMETAL .01 .02 ;",                           ""},
+           {"CORNERONLY EXCEPTFROM BACKEDGE FORWARDGAP .05 ;",     "unsupported FORWARDGAP"}
+  }) {
+    texts = {"EOLKEEPOUT .020 EXTENSION 0 .010 .040 " + suffix};
+    const Signal_metal_rules rules(tech, {});
+    EXPECT_TRUE(rules.property_error("M2").starts_with("LEF58_EOLKEEPOUT: ")) << suffix;
+    EXPECT_TRUE(rules.property_error("M2").contains(reason)) << suffix << " gave " << rules.property_error("M2");
+    EXPECT_FALSE(rules.clearance("M2")) << suffix;
+  }
+}
+TEST(RoutingRules, EolKeepoutExceptFromExemptsOnlyNeighborsEnteringThroughThatEdge) {
+  auto tech = technology();
+  auto& texts = tech.layers.at("M2").rules.properties["LEF58_EOLKEEPOUT"];
+  // Window around the right end of the source: x 90..140, y -30..48. The
+  // neighbors are too wide to have an end-of-line edge of their own.
+  const auto source = metal(0, 0, 100, 18);
+  const auto front = metal(120, 38, 240, 68), back = metal(0, 38, 120, 68), side = metal(110, 38, 135, 138);
+  const auto mirrored = metal(200, 0, 300, 18), mirrored_front = metal(60, 38, 180, 68);
+  const auto legal = [&](const std::string& except, const Shape& end, const Shape& neighbor) {
+    texts = {"EOLKEEPOUT .020 EXTENSION .010 .030 .040 CORNERONLY " + except + " ;"};
+    return Signal_metal_rules(tech, {}).spacing(end, neighbor).legal;
+  };
+  for (const auto& neighbor : {front, back, side}) {
+    EXPECT_FALSE(legal("", source, neighbor));
+  }
+  EXPECT_TRUE(legal("EXCEPTFROM FRONTEDGE", source, front));
+  EXPECT_FALSE(legal("EXCEPTFROM FRONTEDGE", source, back));
+  EXPECT_FALSE(legal("EXCEPTFROM FRONTEDGE", source, side));
+  EXPECT_FALSE(legal("EXCEPTFROM BACKEDGE", source, front));
+  EXPECT_TRUE(legal("EXCEPTFROM BACKEDGE", source, back));
+  EXPECT_FALSE(legal("EXCEPTFROM BACKEDGE", source, side));
+  // The left end of a wire looks the other way.
+  EXPECT_TRUE(legal("EXCEPTFROM FRONTEDGE", mirrored, mirrored_front));
+  EXPECT_FALSE(legal("EXCEPTFROM BACKEDGE", mirrored, mirrored_front));
+  // A wire that sticks out in front but runs across still comes from the side.
+  EXPECT_FALSE(legal("EXCEPTFROM FRONTEDGE", source, metal(120, 38, 145, 138)));
+}
+TEST(RoutingRules, EolKeepoutCombinesWrongWayAndExceptFromAcrossLines) {
+  auto tech = technology();
+  auto& layer = tech.layers.at("M2");
+  layer.direction = "HORIZONTAL";
+  layer.rules.properties["LEF58_EOLKEEPOUT"]
+      = {"\n  EOLKEEPOUT .020 WRONGWAYONLY\n    EXTENSION .010 .030 .040\n    CORNERONLY EXCEPTFROM BACKEDGE ;\n"};
+  const Signal_metal_rules rules(tech, {});
+  EXPECT_EQ(rules.property_error("M2"), "");
+  const auto source = metal(0, 0, 100, 18);
+  EXPECT_EQ(rules.spacing(source, metal(120, 38, 240, 68)).reason, "LEF58 EOL keepout");
+  EXPECT_TRUE(rules.spacing(source, metal(0, 38, 120, 68)).legal);
+  // The same shapes turned by 90 degrees have their end edge along the preferred direction.
+  EXPECT_TRUE(rules.spacing(metal(0, 0, 18, 100), metal(38, 120, 68, 240)).legal);
+}
+TEST(RoutingRules, EolKeepoutExactAlignedReplacesTheExtensionsForMatchingEnds) {
+  auto tech = technology();
+  auto& texts = tech.layers.at("M2").rules.properties["LEF58_EOLKEEPOUT"];
+  const auto source = metal(0, 0, 100, 18);
+  texts = {"EOLKEEPOUT .020 EXTENSION 0 .010 .040 CORNERONLY EXCEPTFROM BACKEDGE EXACTALIGNED .030 ;"};
+  const Signal_metal_rules shorter(tech, {});
+  EXPECT_FALSE(shorter.spacing(source, metal(129, 0, 229, 18)).legal);
+  EXPECT_TRUE(shorter.spacing(source, metal(130, 0, 230, 18)).legal);
+  EXPECT_FALSE(shorter.spacing(source, metal(130, 1, 230, 19)).legal);  // offset
+  EXPECT_FALSE(shorter.spacing(source, metal(130, 0, 230, 17)).legal);  // narrower
+  EXPECT_TRUE(shorter.spacing(metal(0, 0, 18, 100), metal(0, 130, 18, 230)).legal);
+  // The aligned distance can also be the larger one, and the search radius covers it.
+  texts = {"EOLKEEPOUT .020 EXTENSION 0 0 .020 CORNERONLY EXCEPTFROM BACKEDGE EXACTALIGNED .090 ;"};
+  const Signal_metal_rules longer(tech, {});
+  EXPECT_GE(*longer.clearance("M2"), 90);
+  EXPECT_FALSE(longer.spacing(source, metal(189, 0, 289, 18)).legal);
+  EXPECT_TRUE(longer.spacing(source, metal(190, 0, 290, 18)).legal);
+  EXPECT_TRUE(longer.spacing(source, metal(150, 1, 250, 19)).legal);
+}
 TEST(RoutingRules, BadStatementsDoNotSilentlyDisableGeometryChecks) {
   auto tech = technology();
   auto& layer = tech.layers.at("M2");

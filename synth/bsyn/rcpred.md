@@ -75,6 +75,8 @@ the number of branches along a path across a two-dimensional region.
 These are estimates from routed comparisons, separate from the original
 fit above. No placement coordinates are needed. The optional
 `synth.wire_spread` setting independently controls the footprint estimate.
+With `synth.wire_spread=block` the distances come from the area of each
+color, at half density: see [wire estimates](../../pass/timing/README.md#wire-sdc-and-placement-ranking).
 For density estimates, the SPEF builder budgets the unshared fraction
 `1 - k_other` of that length per expected turn, up to one extra tree.
 A supplied fanout length table already accounts for routing detours.

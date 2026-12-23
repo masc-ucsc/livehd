@@ -33,6 +33,7 @@ struct Backend_options : synth::Driver_options {
   synth::Cut_choices choices;
   bool adaptive_cuts = false;
   uint32_t wire_cost = 0;                      // price of a live net in percent of minimum inverter area
+  float block_wire = 0;                        // Map_options::block_wire
   bool peephole = false;                       // rewrite small cones after the cover (Map_options::peephole)
   // The workdir physical record: a region with the measured logic is timed and sized with the measured wires.
   std::shared_ptr<const synth::Depth_feedback> feedback;

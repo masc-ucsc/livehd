@@ -33,7 +33,7 @@ class Frontier {
 public:
   Frontier(const tmap::Subject& aig, const tmap::Match_library& library, const tmap::Map_options& options)
       : lib(library), limit(options.cut_limit), costs(aig.nodes.size()) {
-    const double unit = library.timed() ? library.gate(library.inverter()).delay[0] : 0;
+    const double unit = library.timed() ? library.reference_delay_ps() : 0;
     for (size_t i = 0; unit > 0 && i < options.arrival.size() && i < aig.sources.size(); ++i) {
       costs[aig.sources[i]].depth = static_cast<float>(options.arrival[i] / unit);
     }

@@ -159,7 +159,7 @@ std::optional<Score> trial(Timer& timer, const Library& lib, std::span<const Cha
   e.defer_required(true);
   e.group_edits(true);
   double area = timer.cell_area;
-  fast::Star_estimate star(nl, timer.in.wire);
+  fast::Star_estimate star(nl, timer.in.wire, timer.timing.bound().cell_context);
   std::set<unsigned> removed;
   std::vector<std::tuple<const Window*, const Plan*, Pins>> instances;
   std::map<unsigned, Pins> joins;

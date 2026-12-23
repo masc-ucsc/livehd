@@ -304,6 +304,9 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!read("tmap_wire_cost", "0", mapping.wire_cost) || mapping.wire_cost > 100) {
     return invalid_option("tmap_wire_cost", "an integer in [0, 100]");
   }
+  if (!read("tmap_block_wire", "0", mapping.block_wire) || !std::isfinite(mapping.block_wire) || mapping.block_wire < 0) {
+    return invalid_option("tmap_block_wire", "a non-negative capacitance in fF per square root of area");
+  }
   if (!flag("backsynth.prove", mapping.prove_seed, "false")) {
     return invalid_option("backsynth.prove", "true|false");
   }
@@ -1012,6 +1015,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("depth_max", "Native logic depth goal in gates (0 off)", "0");
   m.add_label_optional("depth_protect", "Protect per-output required times during native recovery", "false");
   m.add_label_optional("tmap_wire_cost", "tmap=native price per live net in percent of inverter area, 0 disables the wire surcharge only", "0");
+  m.add_label_optional("tmap_block_wire", "tmap=native wire C of a net in fF per square root of the area of its region, 0 for none", "0");
   m.add_label_optional("backsynth.area", "Permit native peephole cleanup on direct BSYN area covers", "false");
   m.add_label_optional("backsynth.prove", "Prove the seed against each original mapped blast with shared PI and Q bits", "false");
   m.add_label_optional("backsynth.seed", "Direct mapped XAG seed with native tmap: off|raw|balanced|clean|no_mux|no_resub|usyn|native", "off");

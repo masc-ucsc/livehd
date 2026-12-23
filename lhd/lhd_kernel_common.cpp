@@ -1918,6 +1918,9 @@ void check_known_set_passes(const Options& opts) {
           throw Lhd_error{"usage", std::format("--set/--config synth.{} expects a non-negative integer, got '{}'", flag, value), ""};
         }
       }
+      if (flag == "wire_spread" && value != "block" && !str_tools::parse_bool(value).has_value()) {
+        throw Lhd_error{"usage", std::format("--set/--config synth.wire_spread expects true|false|block, got '{}'", value), ""};
+      }
       if ((opt->kind == Synth_set_option::Kind::boolean || (opt->kind == Synth_set_option::Kind::auto_boolean && value != "auto")
            || (flag == "clock.tree.balance" && value != "verified"))
           && !str_tools::parse_bool(value).has_value()) {

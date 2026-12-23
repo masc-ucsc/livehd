@@ -455,6 +455,16 @@ mapper builds no fanout tree: synthesis does, after each region is mapped
 (`fanout_trees.{hpp,cpp}`). A flow that stops at synthesis gets a fully mapped
 netlist, and the logical definitions, their cache keys and LEC see the trees.
 
+- **Buffer and inverter selection.** The region planner keeps separate lists
+  for each polarity, ordered by input capacitance and by area. Delay can vary
+  out of order because a larger cell can load its driver more. For long lists
+  the planner uses the minimum input capacitance, unloaded delay and delay
+  slope in each group of eight to bound its best possible timing. It skips a
+  group only when it cannot improve the current plan. Within a net, cells
+  with the same slope can reuse the delay of the same subtree. On lighter
+  branches the planner takes the first smaller cell in area order that
+  meets the first branch's delay and input capacitance limits.
+
 - **Synthesis-only run.** The trees are built from the cell delays. Each cell
   is a line over its load (`Cell_library::characterize_trees`: unloaded delay
   and slope from the Liberty). A net is looked at when it is over

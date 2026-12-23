@@ -221,6 +221,11 @@ Before placement, the fast timer estimates a local net's total metal length as
 Each sink receives one equal-length branch. The driver sees the total metal capacitance plus the Liberty pin loads.
 A placed net uses its pin-based Steiner tree and directional routing-layer RC.
 
+`synth.wire_spread=block` places every color as one square, half of it cells. A net takes a fixed share of the side,
+`0.158 × sqrt(area / 0.5) × fanout^0.6`, when that is longer than the local estimate or the Liberty curve. A color that
+takes four times the area is twice as wide, and all of its nets are twice as long. A net between colors uses the
+area of the colors it connects. The share and the exponent are means over placed netlists.
+
 Without cell LEF, synthesis warns and uses the Liberty default wire-load curve if present. Otherwise it estimates a
 reference inverter side of 16 process-node lengths, then scales its area by Liberty cell-to-inverter area ratios.
 When the library omits area ratios, it estimates relative cell size from the input count and sequential structure.

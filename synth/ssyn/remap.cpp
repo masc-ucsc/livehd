@@ -51,7 +51,7 @@ Late_regions late_regions(hhds::GraphLibrary& library, const std::string& top, c
   }
   // Mapping sees one region at a time and assumes its inputs arrive together.
   // Record the measured arrival of the late ones, at their worst occurrence.
-  const float unit = cells.gate(cells.inverter()).delay[0];
+  const float unit = cells.reference_delay_ps();
   if (!(unit > 0)) {
     return result;
   }

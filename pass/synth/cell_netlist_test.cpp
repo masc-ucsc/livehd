@@ -2,6 +2,7 @@
 #include "cell_netlist.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -202,10 +203,10 @@ struct Timed_tree : testing::Test {
   uint32_t gate = add("AND2", {"A", "B"}, 3, 0x8888888888888888ULL, {1, 5, 3});
   static constexpr uint32_t kCap = 16;
 
-  void SetUp() override {
+  void SetUp() override { characterize(); }
+  void characterize() {
     library.characterize_trees([&](uint32_t id, float load) { return rows[id].unloaded_ps + rows[id].slope * load; },
-                               [&](uint32_t id) { return rows[id].input_ff; },
-                               static_cast<float>(kCap));
+                               [&](uint32_t id) { return rows[id].input_ff; }, static_cast<float>(kCap));
   }
   uint32_t source() {
     net.signals.push_back({Cell_netlist::Kind::source, static_cast<uint32_t>(net.sources.size())});
@@ -237,6 +238,88 @@ struct Timed_tree : testing::Test {
     return static_cast<uint32_t>(std::count_if(net.cells.begin(), net.cells.end(), [&](const auto& c) { return c.type == type; }));
   }
 };
+
+TEST_F(Timed_tree, LargeDriveFamiliesMatchExhaustiveSelection) {
+  // One slot on the root forces a single buffer or an inverter followed by a level of inverters. Make the
+  // buffers slow enough that the pair wins whenever allowed. Scramble library order, area and intrinsic delay.
+  library = {};
+  rows.clear();
+  gate = add("G", {"A", "B"}, 1, 0x8888888888888888ULL, {1, 1, 1});
+  for (unsigned i = 0; i < 41; ++i) {
+    const float cap = (1 + (17 * i) % 41) * 0.25F;
+    const float offset = (i % 5) * 0.125F;
+    const double area = 1 + i % 9;
+    add("B" + std::to_string(i), {"A"}, area, 0xAAAAAAAAAAAAAAAAULL, {cap, 512 + offset, 2 / cap});
+    add("I" + std::to_string(i), {"A"}, area, 0x5555555555555555ULL, {cap, 3 + offset, 1 / cap});
+  }
+  const std::vector<uint8_t> exempt{0, 1};
+  const std::vector<uint32_t> root_caps{1};
+  for (const float load : {0.125F, 0.5F, 1.F, 4.F, 8.F}) {
+    rows[gate].input_ff = load;
+    characterize();
+    ASSERT_EQ(library.tree_buffers().size(), 41U);
+    ASSERT_EQ(library.tree_inverters().size(), 41U);
+    const float due = 512;
+    for (bool cap_only : {true, false}) {
+      net = {};
+      const auto a = source(), b = source();
+      readers(a, b, kCap);
+      const auto stats = realize_fanout_trees(net, library, kCap, exempt, cap_only, root_caps);
+      float best = std::numeric_limits<float>::infinity();
+      uint32_t first = 0, second = 0, branches = 0;
+      for (const auto id : cap_only ? library.tree_buffers() : library.tree_inverters()) {
+        const auto& drive = library.tree_drive(id);
+        const float at = 1.5F * library.tree_typical_slope() * drive.input_ff + drive.unloaded_ps;
+        if (cap_only) {
+          const float late = at + 1.5F * drive.slope * (load * kCap) + due;
+          if (late < best) {
+            best = late;
+            first = id;
+          }
+          continue;
+        }
+        // The planner tries the minimum branch count through three more, with the largest share first.
+        for (unsigned n = 1; n <= 4; ++n) {
+          const float share = load * ((kCap + n - 1) / n);
+          for (const auto leaf : library.tree_inverters()) {
+            const auto& inv = library.tree_drive(leaf);
+            const float below = 1.5F * drive.slope * (n * inv.input_ff) + inv.unloaded_ps + 1.5F * inv.slope * share + due;
+            if (at + below < best) {
+              best = at + below;
+              first = id;
+              second = leaf;
+              branches = n;
+            }
+          }
+        }
+      }
+      ASSERT_EQ(stats.buffers, 1 + branches);
+      EXPECT_EQ(net.cells[kCap].type, first);
+      if (branches) {
+        EXPECT_EQ(net.cells[kCap + 1].type, second);
+        EXPECT_EQ(stats.inverters, 1 + branches);
+      }
+      EXPECT_LE(worst(exempt), kCap);
+    }
+  }
+}
+
+TEST_F(Timed_tree, LighterBranchTakesTheSmallestCellMeetingTheFirstBranchDelay) {
+  library = {};
+  rows.clear();
+  gate = add("G", {"A", "B"}, 1, 0x8888888888888888ULL, {1, 1, 1});
+  const auto heavy = add("B0", {"A"}, 4, 0xAAAAAAAAAAAAAAAAULL, {1, 100, 1});
+  add("B1", {"A"}, 1, 0xAAAAAAAAAAAAAAAAULL, {0.5F, 100, 1.25F});
+  add("B2", {"A"}, 3, 0xAAAAAAAAAAAAAAAAULL, {0.75F, 100, 1.1F});
+  const auto small = add("B3", {"A"}, 2, 0xAAAAAAAAAAAAAAAAULL, {0.875F, 100, 1.0625F});
+  characterize();
+  const auto a = source(), b = source();
+  readers(a, b, 17);  // Nine loads on the first branch, eight on the second. B1 misses even at eight.
+  const auto stats = realize_fanout_trees(net, library, kCap, std::vector<uint8_t>{0, 1}, true, std::vector<uint32_t>{2});
+  ASSERT_EQ(stats.buffers, 2U);
+  EXPECT_EQ(net.cells[17].type, heavy);
+  EXPECT_EQ(net.cells[18].type, small);
+}
 
 TEST_F(Timed_tree, TheLibraryKeepsTheBuffersWorthUsing) {
   ASSERT_TRUE(library.has_tree_drives());

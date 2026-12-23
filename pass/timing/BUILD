@@ -200,6 +200,20 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "timing_report_test",
+    size = "small",
+    srcs = [
+        "report_test.cpp",
+        "test_library.hpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":timing_report",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "critical_targets",
     srcs = ["critical_targets.cpp"],

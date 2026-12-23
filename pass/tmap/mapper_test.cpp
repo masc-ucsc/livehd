@@ -481,6 +481,71 @@ TEST(Mapper, TimesAnInverterAtTheBoundarySlew) {
   }
 }
 
+TEST(Mapper, PricesAGateAtTheLoadOfFewReaders) {
+  // Behind four inverters the slow cell with the strong output is ahead of two weak ones either way: 52 ps against 40
+  // or 34. Behind two it is ahead only with the smaller delay of its own: 36 ps against 38 or 32.
+  for (const auto& [own, cells] : {
+           std::pair{36.0, 2U},
+           std::pair{30.0, 1U}
+  }) {
+    auto text = test::sized_library();
+    text.insert(text.rfind('}'),
+                test::timed_cell("XOR2", 4, 1, {"A", "B"}, {10, 10}, 4, "A^B") + test::timed_cell("XOR3", 9, 1, {"A", "B", "C"}, {own, own, own}, 1, "A^B^C"));
+    const auto lib = test::timed_library_of(text);
+    Subject g;
+    const auto a = g.add_source(), b = g.add_source(), c = g.add_source();
+    g.outputs.push_back(g.add_xor(g.add_xor(a, b), c));
+    Map_options options;
+    options.output_load_ff = {1};
+    const auto mapped = map(g, lib, options);
+    expect_equivalent(g, mapped, lib, 0);
+    EXPECT_EQ(mapped.stats.gates, cells) << own;
+    EXPECT_EQ(count_cells(mapped, lib, "XOR3"), cells == 1 ? 1U : 0U) << own;
+  }
+}
+
+TEST(Mapper, TheWireOfABlockFollowsItsArea) {
+  // The slow cell with the strong output pays from three units of load on. The wire that brings it there comes with
+  // the area of the region: unrelated logic changes the cells of every output.
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'),
+              test::timed_cell("XOR2", 4, 1, {"A", "B"}, {10, 10}, 4, "A^B") + test::timed_cell("XOR3", 9, 1, {"A", "B", "C"}, {36, 36, 36}, 1, "A^B^C"));
+  const auto lib = test::timed_library_of(text);
+  for (const unsigned copies : {1U, 200U}) {
+    Subject g;
+    for (unsigned i = 0; i < copies; ++i) {
+      const auto a = g.add_source(), b = g.add_source(), c = g.add_source();
+      g.outputs.push_back(g.add_xor(g.add_xor(a, b), c));
+    }
+    Map_options options;
+    options.output_load_ff.assign(g.outputs.size(), 1);
+    EXPECT_EQ(count_cells(map(g, lib, options), lib, "XOR3"), 0U);
+    options.block_wire = .1F;
+    const auto mapped = map(g, lib, options);
+    expect_equivalent(g, mapped, lib, 0);
+    EXPECT_EQ(count_cells(mapped, lib, "XOR3"), copies > 1 ? copies : 0U);
+  }
+}
+
+TEST(Mapper, ProtectedCoversIncludeTheBlockLoadEvenWithoutRecordedWires) {
+  const auto lib = test::timed_library_of(test::sized_library());
+  Subject g;
+  g.outputs.push_back(g.add_source() ^ 1U);
+  Map_options options;
+  options.depth_protect = true;
+  options.block_wire = 3;
+  options.output_load_ff = {1};
+  options.peephole = true;
+  const auto mapped = map(g, lib, options);
+  expect_equivalent(g, mapped, lib, 0);
+  // One unit-area inverter with 1 fF of pin load and 3 fF of wire.
+  EXPECT_DOUBLE_EQ(mapped.stats.delay, 26);
+  for (const auto* stage : {&mapped.stats.fastest, &mapped.stats.recovered, &mapped.stats.rewritten}) {
+    ASSERT_EQ(stage->arrival.size(), 1U);
+    EXPECT_DOUBLE_EQ(stage->arrival.front(), mapped.stats.delay);
+  }
+}
+
 TEST(Mapper, TimedLibraryMapsAndReportsPicoseconds) {
   std::string why;
   const auto lib = shared_match_library("inou/prp/tests/abc/timing.lib", why);

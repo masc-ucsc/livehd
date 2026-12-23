@@ -1838,10 +1838,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "synth.lef and synth.wire_rc. For synth.map.spef, ware_stretch scales local generated wire lengths by role and fanout. "
      "A fit with every per-technology input skips the derivation. Each run writes the fit it used to "
      "<workdir>/synth/wire_fit.json"},
-    {"wire_spread", "false", Synth_set_option::Kind::boolean,
+    {"wire_spread", "false", Synth_set_option::Kind::file,
      "unplaced estimate of a net with several sinks: grow the region its endpoints occupy with its fanout, up to the area of all "
      "cells. false packs the endpoints together, several times short of placement on wide nets. Applies to cell footprint lengths, not to "
-     "a Liberty fanout curve"},
+     "a Liberty fanout curve. block places each color as one square and gives every net a share of its side, so its nets stretch with "
+     "its area; it also applies to a Liberty fanout curve that is shorter"},
     {"timing.work_per_pin", "auto", Synth_set_option::Kind::file,
      "incremental timing work per bound pin per whole-design sizing pass, auto for BSYN, 0 for unlimited. Final checks always run"},
     {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},

@@ -46,7 +46,8 @@ std::vector<Rect_edge> exposed_edges(const std::string& layer, std::span<const S
 Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> context);
 // Compiles the supported LEF58 forms once. EOL/keepout checks are
 // directional and corner checks require facing convex corners. Parallel-edge
-// trigger conditions are conservatively assumed active. The original LEF model is
+// trigger conditions are conservatively assumed active, as are keepout conditions
+// on masks, cuts, third wires and rule classes. The original LEF model is
 // never modified. Explicit DEF tracks are required for RIGHTWAYONGRIDONLY and
 // FIRSTLASTPITCH; there is no uniform-pitch fallback for multi-pattern grids.
 class Signal_metal_rules {
@@ -58,6 +59,8 @@ class Signal_metal_rules {
     bool corner_only;
     std::optional<bool> vertical_edge;
     std::optional<std::array<double, 2>> except_within;
+    std::optional<bool> except_from_front;  // exempt neighbors entering through the front (true) or back edge
+    std::optional<double> exact_aligned;    // replaces the extensions between aligned ends of equal width
   };
   // Rectangular AREA tests, in DBU. An edge range applies to the longest edge.
   struct Area_rule {

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <ranges>
 #include <span>
 #include <tuple>
 #include <utility>
@@ -565,6 +566,11 @@ private:
 
   std::vector<float> pin_load_, slew_, branch_delay_, placed_wire_, placed_delay_;
   void refresh_prices();
+  // Map_options::block_wire at the area of the current cover, and Gate::delay behind that wire.
+  float block_wire_ff_ = 0;
+  std::vector<std::array<float, kMaxGatePins>> block_delay_;
+  bool price_block(double area);
+  void stretch_block();
   [[nodiscard]] float wire_delay(uint32_t literal) const {
     return literal < placed_delay_.size() ? placed_delay_[literal] : literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f;
   }
@@ -572,7 +578,9 @@ private:
     if (literal < placed_wire_.size()) {
       return placed_wire_[literal];
     }
-    return literal < opt_.wire_ff.size() && opt_.wire_ff[literal] > 0 ? opt_.wire_ff[literal] : opt_.wire_default_ff;
+    return literal < opt_.wire_ff.size() && opt_.wire_ff[literal] > 0 ? opt_.wire_ff[literal]
+           : opt_.wire_default_ff > 0                                      ? opt_.wire_default_ff
+                                                                           : block_wire_ff_;
   }
   [[nodiscard]] float pin_delay(uint32_t literal, const Gate& gate, unsigned pin, uint32_t leaf = kNone) const {
     if (literal < pin_load_.size() && pin_load_[literal] > 0) {
@@ -580,7 +588,10 @@ private:
       return gate.loaded_delay(pin, slew, pin_load_[literal]) + branch_delay_[literal];
     }
     const float wire = opt_.cover_wires ? wire_load(literal) : 0;
-    return wire > 0 ? gate.loaded_delay(pin, lib_.reference_slew_ps(), lib_.reference_load_ff() + wire) : gate.delay[pin];
+    if (wire > 0) {
+      return gate.loaded_delay(pin, lib_.price_slew_ps(), lib_.price_load_ff() + wire);
+    }
+    return block_delay_.empty() ? gate.delay[pin] : block_delay_[&gate - &lib_.gate(0)][pin];
   }
   [[nodiscard]] float match_arrival(uint32_t literal, const Cut& cut, const Match& match) const {
     const auto& gate = lib_.gate(match.gate);
@@ -1195,6 +1206,47 @@ void Mapper::refresh_prices() {
   }
 }
 
+// False when the wire is close to the one already priced.
+bool Mapper::price_block(double area) {
+  const auto wire = static_cast<float>(opt_.block_wire * std::sqrt(area));
+  if (opt_.block_wire <= 0 || !lib_.timed() || std::abs(wire - block_wire_ff_) <= .02F * block_wire_ff_) {
+    return false;
+  }
+  block_wire_ff_ = wire;
+  block_delay_.resize(lib_.size());
+  for (uint32_t id = 0; id < lib_.size(); ++id) {
+    const auto& gate = lib_.gate(id);
+    for (unsigned pin = 0; pin < gate.pins; ++pin) {
+      block_delay_[id][pin] = gate.arcs[pin].delay.empty() ? gate.delay[pin] : gate.loaded_delay(pin, lib_.price_slew_ps(), lib_.price_load_ff() + wire);
+    }
+  }
+  return true;
+}
+
+// The wires of a cover follow its area, and the arrival of every node follows the wires.
+void Mapper::stretch_block() {
+  double area = 0;
+  for (uint32_t v = 2; v < refs_.size(); ++v) {
+    if (refs_[v]) {
+      area += impl_[v].kind == Kind::inverter ? inv_.area : impl_[v].kind == Kind::gate ? lib_.gate(impl_[v].match->gate).area : 0.;
+    }
+  }
+  if (!price_block(area)) {
+    return;
+  }
+  for (uint32_t first = 2; first < refs_.size(); first += 2) {
+    const auto direct = first + (impl_[first].kind == Kind::inverter);
+    for (const auto v : {direct, direct ^ 1U}) {
+      const auto& impl = impl_[v];
+      if (impl.kind == Kind::inverter) {
+        arr_[v] = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0, v ^ 1U);
+      } else if (impl.kind == Kind::gate) {
+        arr_[v] = match_arrival(v, cuts_[impl.cut], *impl.match);
+      }
+    }
+  }
+}
+
 void Mapper::cover() {
   std::fill(refs_.begin(), refs_.end(), 0U);
   for (const auto out : g_.outputs) {
@@ -1202,6 +1254,7 @@ void Mapper::cover() {
       acquire(out);
     }
   }
+  stretch_block();
   refresh_prices();
   std::fill(req_.begin(), req_.end(), kInf);
   if (opt_.depth_max) {
@@ -1946,6 +1999,8 @@ Map_result Mapper::run() {
     result.reason = "no library cell covers node " + std::to_string(node);
     return result;
   };
+  // Until there is a cover, a node takes about the area of two inverters.
+  price_block(2. * inv_.area * std::ranges::count_if(std::views::iota(1U, static_cast<uint32_t>(nodes)), is_gate));
   // --- delay round, with the cuts ---
   for (uint32_t node = 1; node < nodes; ++node) {
     cut_begin_[node + 1] = cut_begin_[node];
@@ -1972,7 +2027,7 @@ Map_result Mapper::run() {
     r.roots.resize(r.netlist.cells.size(), Map_result::kNoRoot);  // the buffers of a tree realize no node
     // The measured wire of a literal loads the cell that realizes it now.
     std::vector<double> wire;
-    if (!placed_wire_.empty() || !opt_.wire_ff.empty() || opt_.wire_default_ff > 0) {
+    if (!placed_wire_.empty() || !opt_.wire_ff.empty() || wire_load(Map_result::kNoRoot) > 0) {
       wire.assign(r.netlist.cells.size(), 0.0);
       for (size_t c = 0; c < wire.size(); ++c) {
         const auto root = r.roots[c];

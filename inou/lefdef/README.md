@@ -52,7 +52,14 @@ The checks use the DEF die rectangle and the preferred direction on each metal.
   how far it must reach for a crossing track.
 * `EOLKEEPOUT` accepts one upper width limit or an inclusive lower and exclusive upper limit,
   optional `RIGHTWAYONLY` or `WRONGWAYONLY`, and `EXTENSION` in backward, side, forward order.
-  The different-net check supports signed `EXCEPTWITHIN`, `CORNERONLY` and `EXCEPTSAMEMETAL`.
+  The different-net check supports signed `EXCEPTWITHIN`, `CORNERONLY`, `EXCEPTFROM`, `EXACTALIGNED`
+  and `EXCEPTSAMEMETAL`. `EXCEPTFROM` exempts a neighbor that runs along the wire and crosses the named
+  edge of the window. `EXACTALIGNED` replaces the extensions between aligned ends of equal width.
+  The conditions that depend on masks, cuts, third wires or the other statements of a class
+  (`CLASS`, `OTHERENDEOL`, `MASK`, `TWOSIDES`, `SAMEMASK`, `DIFFMASK`, `EXCEPTSAMESIDEMETAL`,
+  `EXCEPTNOOPPSIDEMETAL`, `EXCEPTLINEENDSPACING`, `EXCEPTLINEENDGAP`, `EOLWITHINCUT` and
+  `EXCEPTEOLSPACING`) are read but not evaluated. They can only narrow the rule, so the pair check
+  applies the keepout without them and may reject legal metal. `FORWARDGAP` is unsupported.
 
 Unsupported qualifiers still block handoff. These rectangle checks do not establish the
 legality of merged polygons or certify a completed detailed route.

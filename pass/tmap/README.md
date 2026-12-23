@@ -156,6 +156,13 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    by the area a cell really adds or frees in the cover. A target the delay
    round cannot meet is relaxed to what it reached. Every round is one forward
    pass: no trial networks, no backtracking.
+   A cell is priced behind two inputs of the reference inverter, about what a
+   net drives before its readers are known. At four, cells of several stages
+   look faster than the single stages they replace: a three-input XOR beats two
+   two-input ones there and loses behind its real load.
+   With `synth.wire_spread=block` the net also drives wire. The region is
+   placed as one block, so the wire follows the square root of the area of
+   the current cover, and every round reprices the cells behind it.
    The rounds price a cover cell by cell at reference loads, so the cover of
    the last round is not always the smaller one once its cells are rewritten,
    sized and timed under their loads. When the target can be met, the cover

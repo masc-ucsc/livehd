@@ -77,6 +77,12 @@ packed = run(lefs)[1]
 spread, spread_delay, cache = run(lefs, 'wire_spread=true')
 assert spread_delay > packed and cache['misses'] == 1
 assert spread['reference_area_um2'] == physical['reference_area_um2']
+# A color is one block: every net stretches with the area of the cells around it, and with the size of those cells.
+crowded, crowded_delay, cache = run(lefs, 'wire_spread=block')
+assert crowded_delay > packed and cache['misses'] == 1
+assert run(f'lef={tech}/tech.lef,{wider}', 'wire_spread=block')[1] > crowded_delay
+design.write_text('module dut(input a, input [7:0] b, output [7:0] y); assign y = b & {8{a}}; endmodule\n')
+assert run(lefs, 'wire_spread=block')[1] < crowded_delay
 design.write_text('module dut(input a, b, c, output y); assign y = (a ^ b) & c; endmodule\n')
 assert math.isclose(run(lefs, 'wire_spread=true')[1], single)
 

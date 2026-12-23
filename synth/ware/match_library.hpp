@@ -104,6 +104,12 @@ public:
   [[nodiscard]] bool timed() const { return timed_; }
   [[nodiscard]] float reference_load_ff() const { return load_ff_; }
   [[nodiscard]] float reference_slew_ps() const { return slew_ps_; }
+  // The inverter at the reference point: the time unit of a library.
+  [[nodiscard]] float reference_delay_ps() const { return unit_ps_; }
+  // Where Gate::delay prices a cell before its readers are known: a net has about two of them. At the reference load a
+  // cell of several stages looks faster than the single stages it replaces, because the last stage hides the load.
+  [[nodiscard]] float price_load_ff() const { return price_load_ff_; }
+  [[nodiscard]] float price_slew_ps() const { return price_slew_ps_; }
   // Cell type id == gate id; two more zero-input types follow for the constants.
   [[nodiscard]] const synth::Cell_library& cells() const { return cells_; }
   [[nodiscard]] uint32_t constant(bool one) const { return static_cast<uint32_t>(gates_.size()) + (one ? 1 : 0); }
@@ -135,7 +141,8 @@ private:
   uint32_t inverter_ = 0;
   std::optional<uint32_t> buffer_;
   bool maps_xor_ = false, timed_ = false, grouped_ = false;
-  float load_ff_ = 0, slew_ps_ = 0;
+  float load_ff_ = 0, slew_ps_ = 0, unit_ps_ = 1;
+  float price_load_ff_ = 0, price_slew_ps_ = 0;
   size_t tied_count_ = 0;
 };
 

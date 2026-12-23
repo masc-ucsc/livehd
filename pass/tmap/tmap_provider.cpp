@@ -168,6 +168,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.choices = request.choices;
   options.adaptive_cuts = request.adaptive_cuts;
   options.wire_cost = request.wire_cost;
+  options.block_wire = request.block_wire;
   options.aig_mapper = request.aig_mapper;
   options.backsynth_seed = request.backsynth_seed;
   options.backsynth_topology = request.backsynth_topology;
