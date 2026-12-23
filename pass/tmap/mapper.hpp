@@ -113,6 +113,9 @@ struct Map_options {
   bool depth_protect = false;
   synth::Cut_choices choices;
   bool adaptive_cuts = false;
+  // The wire of a cell without a measured one, in fF per square root of the area of the cover. The region is placed as
+  // one block, so its nets stretch with the side of the block. 0: none.
+  float block_wire = 0;
   uint32_t wire_cost = 0;  // price of a live net in percent of minimum inverter area
   // After the cover, rewrite small cones of mapped cells across cover boundaries with one or two cells, and absorb
   // inverters into their readers or drivers, when area drops and timing allows (peephole.hpp).

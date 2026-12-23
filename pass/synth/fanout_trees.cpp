@@ -84,13 +84,13 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
     const float slope = library.tree_drive(net.cells[net.signals[signal].index].type).slope;
     return slope > 0 ? slope : library.tree_typical_slope();
   };
-  float fastest_ps = 0;
-  if (loaded) {
-    fastest_ps = library.tree_drive(library.tree_buffers().front()).unloaded_ps;
-    for (const auto id : library.tree_buffers()) {
-      fastest_ps = std::min(fastest_ps, library.tree_drive(id).unloaded_ps);
-    }
-  }
+  const auto& buffers = library.tree_choices(false);
+  // A placement that follows carries a tree as one virtual buffer: no inverter there.
+  const Cell_library::Tree_choices empty;
+  const auto& inverters = cap_only ? empty : library.tree_choices(true);
+  const float fastest_ps = loaded ? library.tree_drive(buffers.fastest).unloaded_ps : 0;
+  // An extrapolated unloaded delay may be negative. Allow this much credit per remaining level in the search bounds.
+  const float credit = std::min({0.f, fastest_ps, inverters.ids.empty() ? 0.f : library.tree_drive(inverters.fastest).unloaded_ps});
   std::vector<uint8_t> ideal(signal_count, 0);  // a primary input drives any load at no cost
   for (size_t i = 0; i < exempt_sources.size(); ++i) {
     ideal[net.sources[i]] = exempt_sources[i];
@@ -278,9 +278,6 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
   std::vector<float> prefix;  // of the sorted loads: capacitance before each
   std::vector<float> due;     // of the sorted loads: how much earlier than a register input each is needed
   const auto load_tree = [&](const std::vector<Load>& sinks, uint32_t root) -> std::optional<uint32_t> {
-    const auto& buffers = library.tree_buffers();
-    // A placement that follows carries a tree as one virtual buffer: no inverter there.
-    const std::span<const uint32_t> inverters = cap_only ? std::span<const uint32_t>{} : std::span<const uint32_t>{library.tree_inverters()};
     const size_t cap = max_fanout;      // loads a tree cell may take
     const size_t top = root_cap(root);  // loads the root (and each copy of it) may take
     prefix.assign(sinks.size() + 1, 0);
@@ -290,20 +287,11 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
       due[i] = static_cast<float>(urgency(sinks[i])) * fastest_ps;
     }
     const auto ceil_div = [](size_t a, size_t b) { return (a + b - 1) / b; };
-    // No tree serves a range before its first load is due, less what a cell with a negative intrinsic delay gives back per
-    // level. The plans are searched under this bound: it drops only alternatives that cannot win, and without it the work
-    // on a wide net grows with a power of the cap.
-    float credit = 0;
-    for (const auto cells_of : {std::span<const uint32_t>{buffers}, inverters}) {
-      for (const auto id : cells_of) {
-        credit = std::min(credit, library.tree_drive(id).unloaded_ps);
-      }
-    }
-    // Each alternative drive strength considers the same child ranges. Keep
-    // their optima for this net only: prefix and due change at the next root.
-    absl::flat_hash_map<std::tuple<size_t, size_t, uint32_t, float, bool, size_t>, Plan> plans;
-    const bool memo = sinks.size() > top || !inverters.empty();
-    // `slots`: the loads the source may take (the root's share at the root, cap below it).
+    // All strengths at a funnel ask about the same child range, always with the full cap. Cache its delay by
+    // slope slot in the buffer or inverter list, so a different parent slope needs one lookup for the whole range.
+    // The prefix loads and due times change at the next root.
+    absl::flat_hash_map<std::tuple<size_t, size_t, uint32_t, bool, bool>, std::vector<float>> delays;
+    // The root may have only a share of the fanout slots. Every child gets the full cap.
     const auto plan = [&](auto&& self, float slope, size_t first, size_t last, uint32_t allow, bool odd, size_t slots) -> Plan {
       Plan best;
       const size_t n = last - first;
@@ -313,12 +301,6 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
       }
       if (allow == 0 || n < (odd ? 1U : 2U)) {
         return best;
-      }
-      const auto key = std::tuple{first, last, allow, slope, odd, slots};
-      if (memo) {
-        if (const auto it = plans.find(key); it != plans.end()) {
-          return it->second;
-        }
       }
       // One level: buffers under an even source, inverters under an odd one (each may then hold a single load).
       const auto& level_cells = odd ? inverters : buffers;
@@ -335,17 +317,17 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
         for (size_t count = least; count <= (odd ? std::min({slots, least + 3, rest}) : std::min({slots - keep, least + 3, rest / 2})); ++count) {
           const size_t share = ceil_div(rest, count);  // the first branch holds the most urgent loads
           const float branch = std::max(prefix[first + keep + share] - prefix[first + keep], (total - kept) / static_cast<float>(count));
-          for (const auto id : level_cells) {
-            const auto& drive = library.tree_drive(id);
+          const auto delay = [&](const Cell_library::Tree_drive& drive) {
             const float at_source = kSlew * slope * (kept + static_cast<float>(count) * drive.input_ff);
-            float late = at_source + drive.unloaded_ps + kSlew * drive.slope * branch + due[first + keep];
-            if (keep > 0) {
-              late = std::max(late, at_source + due[first]);
-            }
-            if (late < best.late) {
+            const float late = at_source + drive.unloaded_ps + kSlew * drive.slope * branch + due[first + keep];
+            return keep ? std::max(late, at_source + due[first]) : late;
+          };
+          const auto consider = [&](size_t, uint32_t id) {
+            if (const float late = delay(library.tree_drive(id)); late < best.late) {
               best = {Plan::Kind::level, late, static_cast<uint32_t>(keep), static_cast<uint32_t>(count), id};
             }
-          }
+          };
+          level_cells.search([&](const auto& bound) { return delay(bound) < best.late; }, consider);
         }
       }
       // More loads than one level reaches, or a source too weak for a level: a few cells, each with its own tree. Cells
@@ -353,6 +335,10 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
       // cells that leave an odd one are the first half of an inverter pair, whatever the count, and an even source
       // then keeps its most urgent loads as a level does (a few counts of them: each is a tree of its own to plan).
       for (const bool flip : {false, true}) {
+        const auto& choices = flip ? inverters : buffers;
+        if (choices.ids.empty()) {
+          continue;
+        }
         const bool below_odd = odd != flip;
         for (size_t keep = 0; allow >= 2 && keep + 2 <= n && keep < slots; keep = keep < 4 ? keep + 1 : keep + keep / 2) {
           if (keep > 0 && (odd || !below_odd)) {
@@ -365,26 +351,35 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
           const size_t rest = n - keep;
           for (size_t count = 1; keep + count <= slots && (below_odd ? rest >= 2 * count : rest > count * cap); count *= 2) {
             const size_t share = ceil_div(rest, count);
-            for (const auto id : flip ? inverters : buffers) {
+            const auto arrival = [&](const Cell_library::Tree_drive& drive) { return kSlew * slope * (kept + static_cast<float>(count) * drive.input_ff); };
+            const float earliest = due[first + keep] + static_cast<float>(allow) * credit;
+            std::span<float> cached;
+            const auto consider = [&](size_t i, uint32_t id) {
               const auto& drive = library.tree_drive(id);
-              const float at_source = kSlew * slope * (kept + static_cast<float>(count) * drive.input_ff);
-              if (at_source + drive.unloaded_ps + (due[first + keep] + static_cast<float>(allow) * credit) >= best.late) {
-                continue;
+              const float at_source = arrival(drive);
+              if (at_source + drive.unloaded_ps + earliest >= best.late) {
+                return;
               }
-              const auto below = self(self, drive.slope, first + keep, first + keep + share, allow - 1, below_odd, cap);
-              float late = at_source + drive.unloaded_ps + below.late;
+              if (cached.empty()) {
+                const auto key = std::tuple{first + keep, share, allow, below_odd, flip};
+                // Recursion can rehash the map. The vector's storage stays put and is never resized.
+                cached = delays.try_emplace(key, choices.slopes, std::numeric_limits<float>::quiet_NaN()).first->second;
+              }
+              auto& below = cached[choices.slope_slot[i]];
+              if (std::isnan(below)) {
+                below = self(self, drive.slope, first + keep, first + keep + share, allow - 1, below_odd, cap).late;
+              }
+              float late = at_source + drive.unloaded_ps + below;
               if (keep > 0) {
                 late = std::max(late, at_source + due[first]);
               }
               if (late < best.late) {
                 best = {Plan::Kind::funnel, late, static_cast<uint32_t>(keep), static_cast<uint32_t>(count), id};
               }
-            }
+            };
+            choices.search([&](const auto& bound) { return arrival(bound) + bound.unloaded_ps + earliest < best.late; }, consider);
           }
         }
-      }
-      if (memo) {
-        plans.emplace(key, best);
       }
       return best;
     };
@@ -424,7 +419,7 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
       }
       // The root as its complement cell (AND2 -> NAND2, a buffer -> an inverter) over an odd tree: the inverters of the
       // tree's first level do the work of the root's own output stage. A region output reads the root as it is.
-      if (const auto twin = library.inverting_twin(root_type); twin && !inverters.empty() && !is_output[root]) {
+      if (const auto twin = library.inverting_twin(root_type); twin && !inverters.ids.empty() && !is_output[root]) {
         for (const auto id : library.tree_sizes(*twin)) {
           const auto& drive = library.tree_drive(id);
           if (drive.input_ff > kRootGrow * mine.input_ff) {
@@ -449,12 +444,7 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
       const auto& fanins = net.cells[net.signals[root].index].fanins;
       // The buffer the tree would use: the best plan's, else (no cell, or inverters) the fastest one.
       const bool buffered = best.kind != Plan::Kind::direct && library.is_identity(best.type);
-      uint32_t reference = buffered ? best.type : buffers.front();
-      for (const auto id : buffers) {
-        if (!buffered && library.tree_drive(id).unloaded_ps < library.tree_drive(reference).unloaded_ps) {
-          reference = id;
-        }
-      }
+      const uint32_t reference = buffered ? best.type : buffers.fastest;
       // An input that is not a tree root still to be built must stay under the cap with the copies on it.
       size_t room = cap;
       for (const auto s : fanins) {
@@ -559,7 +549,7 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
       if (job.odd && (chosen.kind == Plan::Kind::direct || chosen.kind == Plan::Kind::none)) {
         // No plan reaches this share in the levels left (the scored share was the larger first one): the fewest
         // inverters that restore the polarity.
-        chosen = {Plan::Kind::level, 0, 0, static_cast<uint32_t>(ceil_div(job.last - job.first, cap)), inverters.front()};
+        chosen = {Plan::Kind::level, 0, 0, static_cast<uint32_t>(ceil_div(job.last - job.first, cap)), inverters.ids.front()};
       }
       if (chosen.kind == Plan::Kind::direct || chosen.kind == Plan::Kind::none) {
         direct(job.source, job.first, job.last);
@@ -595,11 +585,14 @@ Fanout_tree_stats realize_fanout_trees(Cell_netlist& net, const Cell_library& li
           bound = drive.unloaded_ps + kSlew * drive.slope * load + due[at];
         } else {
           // The smallest cell of the level's kind that loads the source no more and is no later than the first branch.
-          for (const auto id : flips ? inverters : buffers) {
+          for (const auto id : (flips ? inverters : buffers).by_area) {
+            if (library.type(id).area >= library.type(type).area) {
+              break;
+            }
             const auto& other = library.tree_drive(id);
-            if (other.input_ff <= drive.input_ff && library.type(id).area < library.type(type).area
-                && other.unloaded_ps + kSlew * other.slope * load + due[at] <= bound) {
+            if (other.input_ff <= drive.input_ff && other.unloaded_ps + kSlew * other.slope * load + due[at] <= bound) {
               type = id;
+              break;
             }
           }
         }

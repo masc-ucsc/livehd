@@ -28,6 +28,15 @@ inline double spread_footprint(double endpoint_area_um2, size_t fanout, double d
   return std::max(endpoint_area_um2, std::min(design_area_um2, endpoint_area_um2 * double(fanout)));
 }
 
+// A color is placed as one block. Its nets keep their share of the side of the block, so all of them stretch when the
+// block takes more area: four times the area doubles every net. The share of a net with one sink and the growth with
+// the fanout are means over placed netlists of 100 to 5000 cells. Half of the block is cells, whatever the utilization
+// of the core: the wires of a color need the rest.
+inline double block_wire_length(size_t fanout, double cell_area_um2) {
+  constexpr double density = .5;
+  return .158 * std::sqrt(cell_area_um2 / density) * std::pow(double(fanout), .6);
+}
+
 // Each sink gets an equal-length pi section, with half its metal capacitance at each end.
 struct Estimated_branch {
   double resistance_ohm, half_cap_ff;
@@ -42,6 +51,7 @@ struct Unplaced_wire {
   double cap_ff_um = 0, res_ohm_um = 0;
   double utilization = 1;
   bool spread = false;  // spread_footprint for a net with several sinks
+  bool block = false;   // block_wire_length over the colors a net connects, when it is longer than the footprint estimate
   std::map<std::string, double, std::less<>> master_area_um2;
   double reference_area_um2 = 0, reference_liberty_area = 0;
   std::map<unsigned, double> fanout_um;

@@ -581,6 +581,46 @@ inline std::vector<Bit> build_table_shr_prefix(Ops& ops, const std::vector<Bit>&
   out_w = std::clamp(out_w, 0, w);
   const size_t choices = size_t{1} << index.size();
   std::vector<Bit> result(static_cast<size_t>(out_w));
+  static const char* dec = getenv("LHD_DEC");
+  if (dec && out_w >= atoi(dec) && index.size() >= 2) {
+    // One decoder for the word: hit[v] is the product of the index literals of the value v.
+    std::vector<Bit> hit{};
+    for (size_t k = 0; k < index.size(); ++k) {
+      const Bit yes = index[k], no = ops.inv(yes);
+      if (k == 0) {
+        hit = {no, yes};
+        continue;
+      }
+      std::vector<Bit> next(2 * hit.size());
+      for (size_t v = 0; v < hit.size(); ++v) {
+        next[v] = ops.and_(hit[v], no);
+        next[v + hit.size()] = ops.and_(hit[v], yes);
+      }
+      hit = std::move(next);
+    }
+    for (int bit = 0; bit < out_w; ++bit) {
+      std::vector<Bit> level;
+      for (size_t v = 0; v < choices; ++v) {
+        const uint64_t amt = v < amounts.size() ? amounts[v] : static_cast<uint64_t>(w);
+        const Bit data = amt < static_cast<uint64_t>(w - bit) ? a[static_cast<size_t>(bit) + amt] : fill;
+        if (data != ops.zero()) {
+          level.push_back(ops.and_(hit[v], data));
+        }
+      }
+      if (level.empty()) {
+        level.push_back(ops.zero());
+      }
+      while (level.size() > 1) {
+        std::vector<Bit> next;
+        for (size_t i = 0; i < level.size(); i += 2) {
+          next.push_back(i + 1 < level.size() ? ops.or_(level[i], level[i + 1]) : level[i]);
+        }
+        level = std::move(next);
+      }
+      result[static_cast<size_t>(bit)] = level[0];
+    }
+    return result;
+  }
   for (int bit = 0; bit < out_w; ++bit) {
     std::vector<Bit> level(choices);
     for (size_t v = 0; v < choices; ++v) {

@@ -226,26 +226,30 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     return std::nullopt;
   }
   std::vector<float> pin_delay_sum(lib.gates_.size(), 0.0F);
-  // --- the reference point of the load-independent delays: an inverter driving four of itself ---
+  // --- the reference point, an inverter driving four of itself, and the lighter one of the load-independent delays ---
   {
     const auto& inv = lib.gates_[timing_inverter.value_or(inverter->second)];
     lib.timed_ = timing_inverter.has_value();
     if (lib.timed_) {
       lib.load_ff_ = 4.0F * (inv.cap[0] > 0 ? inv.cap[0] : 1.0F);
-      float slew = 10.0F;
-      for (int round = 0; round < 3; ++round) {
-        slew = worst(inv.arcs[0].slew, slew, lib.load_ff_);
-      }
-      lib.slew_ps_ = slew;
+      const auto settled = [&](float load) {
+        float slew = 10.0F;
+        for (int round = 0; round < 3; ++round) {
+          slew = worst(inv.arcs[0].slew, slew, load);
+        }
+        return slew;
+      };
+      lib.slew_ps_ = settled(lib.load_ff_);
+      lib.unit_ps_ = worst(inv.arcs[0].delay, lib.slew_ps_, lib.load_ff_);
+      lib.price_load_ff_ = lib.load_ff_ / 2;
+      lib.price_slew_ps_ = settled(lib.price_load_ff_);
     }
     for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
       auto& gate = lib.gates_[id];
       for (unsigned pin = 0; pin < gate.pins; ++pin) {
         const bool tables = lib.timed_ && !gate.arcs[pin].delay.empty();
         // A cell with no table for a pin in a timed library is timed like the inverter, so it is neither free nor banned.
-        gate.delay[pin] = !lib.timed_ ? 1.0F
-                          : tables    ? worst(gate.arcs[pin].delay, lib.slew_ps_, lib.load_ff_)
-                                      : worst(inv.arcs[0].delay, lib.slew_ps_, lib.load_ff_);
+        gate.delay[pin] = !lib.timed_ ? 1.0F : worst(tables ? gate.arcs[pin].delay : inv.arcs[0].delay, lib.price_slew_ps_, lib.price_load_ff_);
         pin_delay_sum[id] += lib.timed_ && !tables ? std::numeric_limits<float>::infinity() : gate.delay[pin];
       }
     }

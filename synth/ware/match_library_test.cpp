@@ -163,6 +163,8 @@ TEST(MatchLibrary, ReadsPinDelaysFromTheTables) {
   EXPECT_EQ(lib->gate(lib->inverter()).name, "INVx1");
   EXPECT_FLOAT_EQ(lib->reference_load_ff(), 4.0F);
   EXPECT_GT(lib->reference_slew_ps(), 0.0F);
+  EXPECT_FLOAT_EQ(lib->price_load_ff(), 2.0F);  // a gate is priced behind two inputs, the unit of time behind four
+  EXPECT_LE(lib->gate(lib->inverter()).delay[0], lib->reference_delay_ps());
   const auto nand = lib->matches(~(kVar[0] & kVar[1]), 2);
   ASSERT_FALSE(nand.empty());
   const auto& gate = lib->gate(nand.front().gate);

@@ -84,7 +84,8 @@ dadda = synth("dadda", "dadda")
 assert tdm[0] != csa[0]
 auto = synth("auto")
 assert len(auto[2]) == 1 and " accepted " in auto[2][0], auto[2]
-assert auto[:2] == csa[:2] and auto[1]["wns_ps"] > tdm[1]["wns_ps"], (auto[1], csa[1], tdm[1])
+# The generator keeps the mapping profile that won for the multiplier it replaces. The pinned one chooses its own.
+assert csa[1]["wns_ps"] <= auto[1]["wns_ps"] > tdm[1]["wns_ps"], (auto[1], csa[1], tdm[1])
 assert synth("explicit", generator="timing") == auto
 disabled = synth("disabled", generator="off")
 assert not disabled[2] and disabled[:2] == tdm[:2], disabled
@@ -92,6 +93,7 @@ assert synth("auto", replay="only")[:2] == auto[:2]
 prove("auto")
 single = synth("single", compare=False)
 assert len(single[2]) == 1 and " accepted " in single[2][0], single[2]
+assert single[:2] == synth("csa_single", "csa", compare=False)[:2]  # one profile: the same netlist as the pinned one
 prove("single")
 limited = synth("limited", area=1)
 assert limited[:2] == tdm[:2] and " rejected " in limited[2][0], limited[2]
@@ -110,7 +112,7 @@ for method in ("tdm", "csa", "dadda"):
 
 # Check source pins independently of CLI pins on the same failing path.
 source = root / "m.prp"
-for method, control in (("auto", csa), ("tdm", tdm), ("csa", csa), ("dadda", dadda)):
+for method, control in (("auto", auto), ("tdm", tdm), ("csa", csa), ("dadda", dadda)):
     source.write_text(f"""pub mod m::[timecheck=false,synth.multiplier="{method}"](clk:Clock, a:U6, b:U6) -> (y:U1@[]) {{
   reg r:U1:[ordering="old"] = 0b?
   r = (a*b)#[5..=5]

@@ -239,6 +239,16 @@ TEST(RouteTech, WrongDirectionSpacingSeparatesWireEndsUnlessTheyAreEndOfLineEdge
   EXPECT_EQ(e2e(), 31);
 }
 
+TEST(RouteTech, EolKeepoutForwardAndExactAlignedDistancesSeparateWireEnds) {
+  auto tech = staggered_like();
+  auto& rules = tech.layers.at("M2").rules;
+  const auto e2e = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }).layers.at(0).e2e; };
+  rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT 0.025 EXTENSION 0.0 0.0125 0.044;"};
+  EXPECT_EQ(e2e(), 44);
+  rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT 0.025 EXTENSION 0.0 0.0125 0.031 CORNERONLY EXCEPTFROM BACKEDGE EXACTALIGNED 0.052;"};
+  EXPECT_EQ(e2e(), 52);
+}
+
 TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
   auto tech = staggered_like();
   const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };

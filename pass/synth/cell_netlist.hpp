@@ -5,6 +5,7 @@
 // of a technology library over the region's translation boundary (the Lnet's
 // inputs, latches and outputs), with no backend object in sight. The region
 // writer (region_writer.hpp) turns it into the region body.
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -68,6 +69,35 @@ public:
     float unloaded_ps = 0;
     float slope = 0;  // ps per fF
   };
+  // Input load is ordered, but intrinsic delay and drive need not be. The component-wise minima of a block
+  // give an optimistic drive for every nonnegative load. Visit survivors in the original order to retain ties.
+  struct Tree_choices {
+    static constexpr size_t block_size = 8;
+    std::vector<uint32_t> ids;
+    std::vector<uint32_t> by_area;
+    std::vector<Tree_drive> bounds;
+    std::vector<uint32_t> slope_slot;  // equal slopes drive the same child plan
+    size_t slopes = 0;
+    uint32_t fastest = 0;  // least unloaded delay, when nonempty
+
+    template <class Can_win, class Visit>
+    void search(Can_win can_win, Visit visit) const {
+      if (bounds.empty()) {
+        for (size_t i = 0; i < ids.size(); ++i) {
+          visit(i, ids[i]);
+        }
+        return;
+      }
+      for (size_t b = 0; b < bounds.size(); ++b) {
+        if (can_win(bounds[b])) {
+          const size_t end = std::min(ids.size(), (b + 1) * block_size);
+          for (size_t i = b * block_size; i < end; ++i) {
+            visit(i, ids[i]);
+          }
+        }
+      }
+    }
+  };
   // Choose the fanout buffer (select_fanout_buffer at `stage_load_ff`), and give every cell its Tree_drive from the backend's
   // delay of the cell at a load (pin 0) and its input capacitance. Without this call the trees are built by load count alone.
   // `edge_cost`, for a backend whose `stage_delay` is behind an ideal input edge: what a real edge adds to the unloaded delay
@@ -76,14 +106,15 @@ public:
   // of inverters meets a real edge at every stage, and uncharged a pair of them looks as fast as the buffer it loses to.
   void characterize_trees(const std::function<float(uint32_t id, float load_ff)>& stage_delay, const std::function<float(uint32_t id)>& input_ff,
                           float stage_load_ff, const std::function<float(uint32_t id)>& edge_cost = {});
-  [[nodiscard]] bool has_tree_drives() const { return !tree_buffers_.empty(); }
+  [[nodiscard]] bool has_tree_drives() const { return !tree_buffers_.ids.empty(); }
   [[nodiscard]] const Tree_drive& tree_drive(uint32_t id) const { return tree_drives_[id]; }
   // The buffers a tree chooses from, lightest input first: every buffer that no other one beats on input load, unloaded
   // delay and slope at once (a hold or delay cell loses on delay wherever a tree would use it).
-  [[nodiscard]] const std::vector<uint32_t>& tree_buffers() const { return tree_buffers_; }
+  [[nodiscard]] const std::vector<uint32_t>& tree_buffers() const { return tree_buffers_.ids; }
   // The inverters a tree chooses from, by the same rule: a tree is a chain of buffers and inverters whose loads see an
   // even number of inversions (or an odd one under a root replaced by its complement). Empty: a library without one.
-  [[nodiscard]] const std::vector<uint32_t>& tree_inverters() const { return tree_inverters_; }
+  [[nodiscard]] const std::vector<uint32_t>& tree_inverters() const { return tree_inverters_.ids; }
+  [[nodiscard]] const Tree_choices& tree_choices(bool inverting) const { return inverting ? tree_inverters_ : tree_buffers_; }
   // The slope of the library's median cell: what stands in for a driver the tree does not see (a register, a cell of
   // another region).
   [[nodiscard]] float tree_typical_slope() const { return tree_typical_slope_; }
@@ -105,8 +136,8 @@ private:
   std::optional<uint32_t> inverter_;
   std::optional<uint32_t> fanout_buffer_;
   std::vector<Tree_drive> tree_drives_;
-  std::vector<uint32_t> tree_buffers_;
-  std::vector<uint32_t> tree_inverters_;
+  Tree_choices tree_buffers_;
+  Tree_choices tree_inverters_;
   float tree_typical_slope_ = 0;
   float tree_stage_load_ff_ = 0;
   absl::flat_hash_map<std::string, std::vector<uint32_t>> tree_sizes_;

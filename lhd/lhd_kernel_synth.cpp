@@ -1354,7 +1354,9 @@ livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const s
   if (wire.utilization == 0) {
     wire.utilization = placement_number(opts, "place.area_search.start", "0.8");
   }
-  wire.spread = truthy(synth_set(opts, "wire_spread", "false"));
+  const auto spread = synth_set(opts, "wire_spread", "false");
+  wire.block = spread == "block";
+  wire.spread = str_tools::parse_bool(spread).value_or(false);
   if (wire.utilization <= 0 || wire.utilization > 1) {
     throw Lhd_error{"usage", "unplaced wire estimation requires a cell utilization in (0,1]", "check synth.place.utilization"};
   }
@@ -1415,6 +1417,15 @@ livehd::physical::Unplaced_wire synth_wire_estimate(const Options& opts, const s
     wire.length_source = "node_scaled_footprints";
   } else {
     wire.length_source = "unavailable";
+  }
+  // Liberty areas are the footprints of a block without cell LEF: a node name says little about the size of its cells.
+  if (wire.block && wire.master_area_um2.empty()) {
+    if (const auto proxy = livehd::liberty::tech_proxy(liberty); proxy && proxy->not_area > 0) {
+      wire.reference_area_um2 = wire.reference_liberty_area = proxy->not_area;
+      if (wire.fanout_um.empty()) {
+        wire.length_source = "liberty_footprints";
+      }
+    }
   }
 
   if (!setting.automatic && setting.file.empty()) {
@@ -7512,6 +7523,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         labels["depth_protect"] = protect_depth ? "true" : "false";
       }
       labels["tmap_wire_cost"] = synth_set(opts, "tmap_wire_cost", "0");
+      if (mapper_method == "pass.usyn" && synth_set(opts, "wire_spread", "false") == "block" && wire_estimate().active()) {
+        const auto& wire = wire_estimate();
+        const auto proxy = livehd::liberty::tech_proxy(liberty);
+        const auto master = proxy ? wire.master_area_um2.find(proxy->not_cell) : wire.master_area_um2.end();
+        const double scale = !proxy || proxy->not_area <= 0             ? 0
+                             : master != wire.master_area_um2.end()     ? master->second / proxy->not_area
+                             : wire.reference_liberty_area > 0          ? wire.reference_area_um2 / wire.reference_liberty_area
+                                                                        : 1;
+        labels["tmap_block_wire"] = std::format("{}", wire.cap_ff_um * livehd::physical::block_wire_length(2, scale));
+      }
       labels["tmap_peephole"] = truthy(synth_set(opts, "tmap_peephole", "true")) ? "true" : "false";
     }
     // BSYN leaves data trees intact for the whole-design timer. Ordinary placed runs bound nets past the cap.
@@ -9402,7 +9423,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           final_cells->work = config.cell_work;
           final_cells->calls -= result.calls;
           final_cells->rounds = 64;  // a ceiling: the rounds end when no path gains
-          final_cells->strict = true;
+          // A better gate can load its inputs a little more. An exchange may cost the other endpoints that, down to the band.
+          final_cells->strict = config.strict || !config.cell_trade;
           final_cells->prepare_timing = config.prepare_timing;
         }
         backsynth_report = std::move(result.report_json);
@@ -10303,6 +10325,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           if (w.spread) {
             h = livehd::hash_util::fnv1a64("wire-spread", h);
+          }
+          if (w.block) {
+            h = livehd::hash_util::fnv1a64("wire-block", h);
           }
           if (!in.virtual_input_buffer.empty()) {  // the primary inputs' fanout is timed as virtual trees
             h = livehd::hash_util::fnv1a64(std::format("vin|{}|{}|{}|{}", in.virtual_input_buffer, in.virtual_input_fanout,

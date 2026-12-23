@@ -6,7 +6,6 @@
 #include <cmath>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 
 #include "inou/lefdef/cut_rules.hpp"
@@ -16,14 +15,6 @@ namespace ph = livehd::physical;
 
 namespace livehd::routing {
 namespace {
-std::vector<std::string> words(const std::string& text) {
-  std::istringstream in(text);
-  std::vector<std::string> out;
-  for (std::string w; in >> w;) {
-    out.push_back(w);
-  }
-  return out;
-}
 std::optional<double> number(const std::string& w) {
   try {
     size_t used = 0;
@@ -41,7 +32,7 @@ std::vector<double> after(const ph::Metal_rules& rules, const std::string& prope
     return out;
   }
   for (const auto& text : it->second) {
-    const auto w = words(text);
+    const auto w = ph::lef58_tokens(text);
     for (size_t i = 0; i + 1 + skip < w.size(); ++i) {
       if (w[i] == key) {
         if (const auto v = number(w[i + 1 + skip])) {
@@ -604,6 +595,9 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
     for (double v : after(rules, "LEF58_EOLKEEPOUT", "EXTENSION", 2)) {
       e2e = std::max(e2e, v);
     }
+    for (double v : after(rules, "LEF58_EOLKEEPOUT", "EXACTALIGNED")) {
+      e2e = std::max(e2e, v);
+    }
     ly.e2e = std::max(ly.spacing, up(e2e));
     // Facing ends on neighbouring tracks: a corner spacing rule, or what the ordinary spacing leaves to cover when the
     // tracks are closer than a wire plus the spacing.
@@ -612,7 +606,7 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu, const std:
       const auto it = rules.properties.find("LEF58_CORNERSPACING");
       if (it != rules.properties.end()) {
         for (const auto& text : it->second) {
-          const auto w = words(text);
+          const auto w = ph::lef58_tokens(text);
           for (size_t i = 0; i + 3 < w.size(); ++i) {
             if (w[i] == "WIDTH" && w[i + 2] == "SPACING") {
               corner = std::max(corner, number(w[i + 3]).value_or(0));

@@ -346,8 +346,14 @@ public:
   }
   void need(const std::string& word) {
     if (!take(word)) {
-      throw std::invalid_argument("expected " + word);
+      throw std::invalid_argument("expected " + word + (end() ? " at the end" : " at '" + words_[at_] + "'"));
     }
+  }
+  std::string name() {
+    if (end() || words_[at_] == ";") {
+      throw std::invalid_argument("missing name");
+    }
+    return words_[at_++];
   }
   bool peek(const std::string& word) const { return at_ < words_.size() && words_[at_] == word; }
   bool numeric() const { return !end() && !words_[at_].empty() && std::string_view("0123456789.+-").contains(words_[at_].front()); }
@@ -563,11 +569,62 @@ void Signal_metal_rules::Extension::parse_keepout(const std::string& text, const
       }
       except_within = {lo, hi};
     }
+    // A pair of rectangles cannot show the masks, cuts, third wires or other
+    // statements of a class that the remaining conditions depend on. Each of
+    // them only narrows the rule, so apply the keepout as if it always held.
+    if (t.take("CLASS")) {
+      t.name();
+      t.take("OTHERENDEOL");
+    }
     const bool corner_only = t.take("CORNERONLY");
+    std::optional<bool> except_from_front;
+    std::optional<double> exact_aligned;
+    if (corner_only) {
+      if (t.take("EXCEPTFROM")) {
+        except_from_front = t.take("FRONTEDGE");
+        if (!*except_from_front) {
+          t.need("BACKEDGE");
+          if (t.peek("FORWARDGAP")) {
+            // Forbids gaps larger than forwardExt, which a keepout cannot express.
+            throw std::invalid_argument("unsupported FORWARDGAP");
+          }
+          if (t.take("EXACTALIGNED")) {
+            exact_aligned = t.value();
+          }
+        }
+      }
+      if (t.take("MASK")) {
+        const auto mask = t.value();
+        if (mask < 1 || mask != std::floor(mask)) {
+          throw std::invalid_argument("invalid MASK number");
+        }
+        t.take("TWOSIDES");
+        t.take("SAMEMASK");
+      } else if (!t.take("DIFFMASK")) {
+        t.take("SAMEMASK");
+      }
+      for (const char* window : {"EXCEPTSAMESIDEMETAL", "EXCEPTNOOPPSIDEMETAL"}) {
+        if (t.take(window)) {
+          t.value();
+          t.value();
+          t.value();
+        }
+      }
+      if (t.take("EXCEPTLINEENDSPACING")) {
+        t.value();
+      } else {
+        t.take("EXCEPTLINEENDGAP");
+      }
+      for (const char* distance : {"EOLWITHINCUT", "EXCEPTEOLSPACING"}) {
+        if (t.take(distance)) {
+          t.value();
+        }
+      }
+    }
     t.take("EXCEPTSAMEMETAL");  // spacing() compares different nets
     t.need(";");
-    keepouts.push_back({low, high, backward, side, forward, corner_only, vertical, except_within});
-    const auto reach = high + backward + side + forward;
+    keepouts.push_back({low, high, backward, side, forward, corner_only, vertical, except_within, except_from_front, exact_aligned});
+    const auto reach = high + backward + side + std::max(forward, exact_aligned.value_or(0));
     if (!number(reach)) {
       throw std::invalid_argument("unrepresentable keepout");
     }
@@ -943,8 +1000,36 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
         if (length < rule_dbu(rule.min_width, dbu_) || length >= rule_dbu(rule.width, dbu_) || (rule.vertical_edge && edge.vertical != *rule.vertical_edge)) {
           continue;
         }
+        if (rule.exact_aligned) {
+          const double lo = edge.vertical ? target.yl : target.xl, hi = edge.vertical ? target.yh : target.xh;
+          const double facing = edge.vertical ? (edge.positive ? target.xl : target.xh) : (edge.positive ? target.yl : target.yh);
+          const auto distance = (facing - edge.coordinate) * (edge.positive ? 1 : -1);
+          // The facing side must itself be an exposed end, not an interior side of a larger shape.
+          const bool aligned = distance >= 0 && lo == edge.lo && hi == edge.hi && std::ranges::any_of(target_edges, [&](const Rect_edge& other) {
+                                 return other.vertical == edge.vertical && other.positive != edge.positive && other.coordinate == facing && other.lo == lo
+                                        && other.hi == hi && end_width(target_shape, other) == length;
+                               });
+          if (aligned) {
+            const auto exact = rule_dbu(*rule.exact_aligned, dbu_);
+            if (distance >= exact || (existing_source && existing_target && existing_target(edge_region(edge, 0, exact, 0).intersection(target)))) {
+              continue;
+            }
+            return reject("LEF58 EOL keepout");
+          }
+        }
         const auto region = edge_region(edge, rule_dbu(rule.backward, dbu_), rule_dbu(rule.forward, dbu_), rule_dbu(rule.side, dbu_));
         if (rule.corner_only ? corner_inside(region, target) : region.overlaps(target)) {
+          if (rule.except_from_front) {
+            // The neighbor comes from an edge of the window when it runs along the wire and
+            // crosses that edge. One that is wider than long comes from the side.
+            const double lo = edge.vertical ? target.xl : target.yl, hi = edge.vertical ? target.xh : target.yh;
+            const double across = edge.vertical ? target.yh - target.yl : target.xh - target.xl;
+            const bool crosses = edge.positive == *rule.except_from_front ? hi > (edge.vertical ? region.xh : region.yh) + 1e-9
+                                                                          : lo < (edge.vertical ? region.xl : region.yl) - 1e-9;
+            if (crosses && hi - lo > across) {
+              continue;
+            }
+          }
           if (rule.except_within) {
             // Signed distances from either side of the EOL. A negative
             // inner limit extends the exempt strip into the wire width.

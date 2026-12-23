@@ -329,6 +329,118 @@ bool mirror(Backseed& seed) {
   return true;
 }
 
+// The bits of a word are often selected by the same tree of muxes. One decoder can serve all of them: every bit is then
+// a sum of its data, each gated by a decoded select. One bit alone never shows this form, because it would pay for
+// the whole decoder. Offer it as a choice of each bit when at least `word` of them share the selects.
+void share_decoders(usyn::Xag& graph, std::vector<usyn::Xsignal>& roots, std::vector<std::pair<usyn::Xsignal, usyn::Xsignal>>& choices, unsigned word,
+                    usyn::Budget& work) {
+  using Signal = usyn::Xsignal;
+  using Kind = usyn::Xag::Kind;
+  constexpr size_t max_products = 32;
+  if (!work.spend(3 * graph.size())) {
+    return;
+  }
+  // A path of the tree: its place among the products of the decoder, as the selects from the root down.
+  struct Leaf {
+    Signal data;
+    std::vector<Signal> path;
+  };
+  std::vector<bool> inner(graph.size());
+  std::map<std::vector<uint32_t>, std::vector<uint32_t>> words;
+  std::map<uint32_t, std::vector<Leaf>> trees;
+  for (auto id = static_cast<uint32_t>(graph.size()); --id > 0;) {
+    if (inner[id] || graph.node(id).kind != Kind::and_gate) {
+      continue;
+    }
+    const auto top = usyn::match_mux(graph, id);
+    if (!top) {
+      continue;
+    }
+    std::vector<Leaf> leaves{{{id, false}, {}}};
+    std::vector<uint32_t> shape;
+    for (size_t at = 0; at < leaves.size() && leaves.size() < max_products;) {
+      const auto data = leaves[at].data;
+      const auto mux = at == 0 && leaves.size() == 1                                                            ? top
+                       : graph.node(data.id).kind == Kind::and_gate && graph.node(data.id).fanouts <= 1 ? usyn::match_mux(graph, data.id)
+                                                                                                        : std::nullopt;
+      if (!mux) {
+        shape.push_back(0);
+        ++at;
+        continue;
+      }
+      inner[data.id] = true;
+      const bool flip = data.inverted != mux->inverted;
+      const auto yes = mux->select.inverted ? mux->when_false : mux->when_true, no = mux->select.inverted ? mux->when_true : mux->when_false;
+      const Signal select{mux->select.id, false};
+      shape.push_back(select.id);
+      auto other = leaves[at];
+      leaves[at].data = flip ? ~yes : yes;
+      leaves[at].path.push_back(select);
+      other.data = flip ? ~no : no;
+      other.path.push_back(~select);
+      leaves.push_back(std::move(other));
+    }
+    if (leaves.size() > 2) {
+      words[shape].push_back(id);
+      trees.emplace(id, std::move(leaves));
+    }
+  }
+  std::erase_if(words, [&](const auto& w) { return w.second.size() < word; });
+  if (words.empty()) {
+    return;
+  }
+  std::vector<bool> shared(graph.size());
+  for (const auto& [shape, ids] : words) {
+    for (const auto id : ids) {
+      shared[id] = true;
+    }
+  }
+  usyn::Xag next;
+  std::vector<Signal> map(graph.size());
+  const auto value = [&](Signal x) { return x.inverted ? ~map[x.id] : map[x.id]; };
+  std::vector<std::pair<Signal, Signal>> found;
+  for (uint32_t id = 1; id < graph.size(); ++id) {
+    const auto& n = graph.node(id);
+    if (n.kind == Kind::source) {
+      map[id] = next.input(graph.input_names()[n.source_index], n.level);
+      continue;
+    }
+    std::optional<Signal> sum;
+    if (shared[id] && work.spend(trees.at(id).size())) {
+      std::vector<Signal> products;
+      for (const auto& leaf : trees.at(id)) {
+        auto hit = value(leaf.path.front());
+        for (size_t i = 1; i < leaf.path.size(); ++i) {
+          hit = next.land(hit, value(leaf.path[i]));
+        }
+        products.push_back(next.land(hit, value(leaf.data)));
+      }
+      while (products.size() > 1) {
+        std::vector<Signal> level;
+        for (size_t i = 0; i < products.size(); i += 2) {
+          level.push_back(i + 1 < products.size() ? next.lor(products[i], products[i + 1]) : products[i]);
+        }
+        products = std::move(level);
+      }
+      sum = products.front();
+    }
+    const auto a = value(n.inputs[0]), b = value(n.inputs[1]);
+    map[id] = n.kind == Kind::xor_gate ? next.lxor(a, b) : next.land(a, b);
+    if (sum && sum->id != map[id].id) {
+      found.emplace_back(map[id], *sum);
+    }
+  }
+  for (auto& [rep, member] : choices) {
+    rep = value(rep);
+    member = value(member);
+  }
+  choices.insert(choices.end(), found.begin(), found.end());
+  for (auto& root : roots) {
+    root = value(root);
+  }
+  graph = std::move(next);
+}
+
 // `choices` pairs a signal with an equal one earlier in the graph: the mapper may cover the first from the second.
 std::unique_ptr<Backseed> translate(std::unique_ptr<Backseed> seed, bool native_xor, usyn::Budget& work, std::string& reason,
                                     std::span<const std::pair<usyn::Xsignal, usyn::Xsignal>> choices = {}) {
@@ -659,6 +771,9 @@ std::unique_ptr<Backseed> optimize_aig(const Backseed& original, usyn::Budget& w
     logic.graph = std::move(both->graph);
     balanced.outputs = std::move(both->roots);
     choices = std::move(both->choices);
+    if (static const char* word = getenv("LHD_SHD"); word) {
+      share_decoders(logic.graph, balanced.outputs, choices, atoi(word), work);
+    }
   } else {
     seed->aig_roots = balanced.outputs.size();
     logic.graph = std::move(balanced.graph);

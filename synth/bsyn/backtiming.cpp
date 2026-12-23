@@ -307,7 +307,8 @@ Timer::Timer(hhds::Graph& top, const fast::Report_inputs& inputs, const tmap::Ma
 double Timer::spread(double area) const {
   // Final cell choices must pass at the wire scale used by the published STA.
   // Do not credit a smaller design with hypothetical shorter wires here.
-  if (options.mode == Mode::cells || reference <= 0) {
+  // Block lengths already follow the area of each color.
+  if (options.mode == Mode::cells || reference <= 0 || in.wire.block) {
     return 1;
   }
   const double ratio = area / reference;
@@ -597,7 +598,7 @@ std::optional<Timer::Rank> Timer::split_rank(uint32_t cell, std::span<const uint
     connect(copy, moved);
     changed[copy].assign(moved.begin(), moved.end());
     if (in.wire.active()) {
-      const auto wires = fast::star_wire(nl, in.wire);
+      const auto wires = fast::star_wire(nl, in.wire, timing.bound().cell_context);
       const double factor = spread(area);
       for (const auto& [driver, pins] : changed) {
         auto n = nl.net_of(driver);
@@ -738,7 +739,7 @@ std::shared_ptr<synth::Cone_plan> Cover_search::failing_cones(Library& library, 
 // Each region is mapped alone. Tell the failing ones when their inputs arrive: otherwise a late signal from another
 // color enters as deep as the logic was written.
 void Cover_search::add_arrivals(Library& library, synth::Cone_plan& plan) {
-  const float unit = cells->gate(cells->inverter()).delay[0];
+  const float unit = cells->reference_delay_ps();
   if (!cells->timed() || !(unit > 0)) {
     return;
   }
@@ -871,7 +872,7 @@ bool Cover_search::relaxed_setup() {
   // A tiny logic cone can have plenty of slack even on a fast clock.
   // Gate recovery on absolute headroom too, in units of the library's
   // reference inverter driving four copies of itself.
-  const float fo4 = cells->gate(cells->inverter()).delay[0];
+  const float fo4 = cells->reference_delay_ps();
   return cells->timed() && fo4 > 0 && period > 0 && std::isfinite(initial().worst) && initial().worst >= std::max(64 * fo4, 0.6F * period);
 }
 

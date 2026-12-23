@@ -105,6 +105,7 @@ struct Tmap_options {
   Cut_choices choices;
   bool adaptive_cuts = false;
   uint32_t wire_cost = 0;           // price of a live net in percent of minimum inverter area
+  float block_wire = 0;             // wire C of a net (fF) per square root of the Liberty area of its region; 0: none
   // The post-cover peephole of the native mapper (pass/tmap; the ABC provider ignores it) that replaces small mapped
   // cones and absorbs inverters when area drops (synth.tmap_peephole; pass.usyn and lhd synth turn it on by default).
   bool peephole = false;

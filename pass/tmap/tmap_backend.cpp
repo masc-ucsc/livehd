@@ -31,6 +31,9 @@ std::string Tmap_backend::recipe(const Backend_options& options) {
   if (options.wire_cost) {
     recipe += std::format("|wire_cost={}", options.wire_cost);
   }
+  if (options.block_wire > 0) {
+    recipe += std::format("|block_wire={}", options.block_wire);
+  }
   if (options.peephole) {
     recipe += "|peephole=1";
   }
@@ -151,6 +154,7 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
   options.choices.credits = region_credits_;
   options.adaptive_cuts = base_.adaptive_cuts;
   options.wire_cost = base_.wire_cost;
+  options.block_wire = base_.block_wire;
   options.peephole = base_.peephole;
   options.admit = [&] { return !ctx.admission || ctx.admission("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.
@@ -174,7 +178,7 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
   }
   if (!late.empty() && library_->timed() && options.arrival.empty()) {
     options.arrival.assign(subject.sources.size(), 0.0);
-    const double unit = library_->gate(library_->inverter()).delay[0];
+    const double unit = library_->reference_delay_ps();
     for (size_t i = 0; i < late.size(); ++i) {
       options.arrival[i] = unit * late[i];
     }
