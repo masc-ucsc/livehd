@@ -6,8 +6,10 @@
 #include <cstddef>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace livehd::physical {
 
@@ -43,6 +45,12 @@ inline Estimated_branch estimated_branch(double total_um, size_t fanout, double 
   return {length * res_ohm_um, .5 * length * cap_ff_um};
 }
 
+// The regions of color_wire_length, um2.
+struct Region_areas {
+  double design = 0, cells = 0;  // with and without the macros
+  std::vector<double> colors;    // per color occurrence, without the macros
+};
+
 struct Unplaced_wire {
   double cap_ff_um = 0, res_ohm_um = 0;
   double utilization = 1;
@@ -50,6 +58,7 @@ struct Unplaced_wire {
   std::map<std::string, double, std::less<>> master_area_um2;
   std::set<std::string, std::less<>> macros;  // LEF masters that are not placed in rows
   double reference_area_um2 = 0, reference_liberty_area = 0;
+  std::shared_ptr<const Region_areas> regions;  // of a baseline, for an edit that is compared with it. Empty: measured
   std::map<unsigned, double> fanout_um;
   double slope_um = 0;
   std::string length_source, rc_source;

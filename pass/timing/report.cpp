@@ -91,18 +91,25 @@ Star_estimate::Star_estimate(const Netlist& netlist, const physical::Unplaced_wi
   if (wire.color) {
     context_.assign(netlist.cells(), 0);
     std::copy_n(context.begin(), std::min(context.size(), context_.size()), context_.begin());
-    color_area_.assign(context_.empty() ? 0 : *std::ranges::max_element(context_) + 1, 0);
-    color_stamp_.resize(color_area_.size());
-    for (uint32_t cell = 0; cell < netlist.cells(); ++cell) {
-      const auto type = netlist.type_of(cell);
-      if (type != Cell_types::input_port_type && type != Cell_types::output_port_type) {
-        design_area_ += area_[type];
-        if (!types.type(type).memory && !wire.macros.contains(types.type(type).name)) {
-          cell_area_ += area_[type];
-          color_area_[context_[cell]] += area_[type];
+    const size_t colors = context_.empty() ? 0 : *std::ranges::max_element(context_) + 1;
+    color_stamp_.resize(colors);
+    if (!wire.regions || wire.regions->colors.size() < colors) {
+      physical::Region_areas areas;
+      areas.colors.assign(colors, 0);
+      for (uint32_t cell = 0; cell < netlist.cells(); ++cell) {
+        const auto type = netlist.type_of(cell);
+        if (type != Cell_types::input_port_type && type != Cell_types::output_port_type) {
+          areas.design += area_[type];
+          if (!types.type(type).memory && !wire.macros.contains(types.type(type).name)) {
+            areas.cells += area_[type];
+            areas.colors[context_[cell]] += area_[type];
+          }
         }
       }
+      estimate_.regions = std::make_shared<const physical::Region_areas>(std::move(areas));
     }
+  } else {
+    estimate_.regions.reset();
   }
 }
 
@@ -143,7 +150,7 @@ double Star_estimate::length(const Netlist& netlist, uint32_t driver, std::span<
       footprint += area_[type];
       if (cell < context_.size() && color_stamp_[context_[cell]] != mark_) {
         color_stamp_[context_[cell]] = mark_;
-        area += color_area_[context_[cell]];
+        area += estimate_.regions->colors[context_[cell]];
       }
     }
   };
@@ -158,7 +165,7 @@ double Star_estimate::length(const Netlist& netlist, uint32_t driver, std::span<
   }
   // The colors a net connects are neighbors, and a macro does not come between their cells. A pin of the design can be
   // anywhere around all of it.
-  const double span = ports ? design_area_ : std::min(cell_area_, physical::kColorEscape * area);
+  const double span = ports ? estimate_.regions->design : std::min(estimate_.regions->cells, physical::kColorEscape * area);
   return std::max(length, physical::color_wire_length(sinks.size(), span));
 }
 
@@ -179,8 +186,9 @@ void Star_estimate::net(const Netlist& netlist, uint32_t driver, std::span<const
   const size_t C = types.corners();
   const double length = this->length(netlist, driver, sinks);
   const float wire_cap = length * estimate_.cap_ff_um;
-  // One R and one C per net: the driver sees all of its metal, and every sink is behind the mean distance.
-  const double distance = length / std::sqrt(double(sinks.size()));
+  // One R and one C per net: the driver sees all of its metal, and every sink is behind the mean distance. The nets of
+  // packed cells share nothing.
+  const double fanout = sinks.size(), distance = length / (estimate_.color ? std::sqrt(fanout) : fanout);
   const double resistance = distance * estimate_.res_ohm_um, half_cap = .5 * distance * estimate_.cap_ff_um;
   for (size_t k = 0; k < C; ++k) {
     cap_ff[k] = wire_cap;
@@ -193,13 +201,12 @@ void Star_estimate::net(const Netlist& netlist, uint32_t driver, std::span<const
   }
 }
 
-Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context) {
+static Wire_model star_wire(const Netlist& netlist, Star_estimate& star) {
   const size_t C = netlist.types().corners();
   Wire_model wire;
   wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
-  Star_estimate star(netlist, estimate, context);
   std::vector<float> delay;
   for (uint32_t net = 0; net < netlist.nets(); ++net) {
     const auto sinks = netlist.sinks_of(net);
@@ -216,6 +223,11 @@ Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& esti
     }
   }
   return wire;
+}
+
+Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context) {
+  Star_estimate star(netlist, estimate, context);
+  return star_wire(netlist, star);
 }
 
 namespace {
@@ -1240,6 +1252,7 @@ struct Synth_timing::State {
   Constraints constraints;
   Options options;
   physical::Unplaced_wire wire;
+  std::shared_ptr<const physical::Region_areas> wire_regions;
   uint32_t virtual_input_type = no_index;  // Report_inputs::virtual_input_buffer; no_index: inputs drive directly
   uint32_t virtual_input_fanout = 16;
   bool virtual_deadline = false;
@@ -1349,8 +1362,11 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
   s.bound.netlist->commit_edits();
   s.engine = std::make_unique<Engine>(*s.bound.netlist, s.constraints, s.options);
   Wire_model wire;
+  s.wire_regions.reset();
   if (s.wire.active()) {
-    wire = star_wire(*s.bound.netlist, s.wire, s.bound.cell_context);
+    Star_estimate star(*s.bound.netlist, s.wire, s.bound.cell_context);
+    wire = star_wire(*s.bound.netlist, star);
+    s.wire_regions = star.regions();
   }
   // Mark eligible drivers. The engine decides which nets need trees from their current loads and wire delays.
   if (s.virtual_input_type != no_index) {
@@ -1396,6 +1412,7 @@ void Synth_timing::evaluate(const Wire_adjust& adjust) {
 
 Engine& Synth_timing::engine() { return *state_->engine; }
 const Bound_graph& Synth_timing::bound() const { return state_->bound; }
+std::shared_ptr<const physical::Region_areas> Synth_timing::wire_regions() const { return state_->wire_regions; }
 const std::vector<std::string>& Synth_timing::unsupported() const { return state_->unsupported; }
 
 std::string structural_depth_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs) {

@@ -92,6 +92,14 @@ synth("bank", gated=1)
 negative_sdc = constraints.replace("period 100", "period 70")
 negative, _, _, _ = synth("negative", sdc=negative_sdc, gated=1)
 assert worst(negative)["endpoint"] == "slow" and worst(negative)["slack_ps"] < 0
+# With real wire delay, the gate must not lengthen the unrelated path to slow in the final report.
+wire_off, _, _, _ = synth("wire_off", "clock.gate=false", "wire_rc=10,2", sdc=negative_sdc)
+for _ in range(2):  # cold and warm
+    wire_on, _, _, _ = synth("wire_on", "wire_rc=10,2", sdc=negative_sdc, gated=1)
+    before = wire_off["sta"]["designs"][0]
+    after = wire_on["sta"]["designs"][0]
+    assert after["area"] == before["area"] + wire_on["sram_clock"]["added_area"]
+    assert after["wns"] == before["wns"] < 0 and after["tns"] == before["tns"]
 both_sdc = negative_sdc.replace("1 -clock clk [get_ports y]", "72 -clock clk [get_ports y]")
 ref, _, _, _ = synth("both_off", "clock.gate=false", sdc=both_sdc)
 both, _, _, _ = synth("both", sdc=both_sdc, gated=1)

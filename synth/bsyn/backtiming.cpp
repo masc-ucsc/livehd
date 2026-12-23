@@ -1029,7 +1029,7 @@ std::map<std::string, Cover_search::Block> block_slack(fast::Synth_timing& timin
       it = instances.emplace(path, Instance{&blocks[key], std::vector<Window>(engine.groups())}).first;
     }
     owner[c] = &it->second;
-    owner[c]->block->storage |= id->role == "hold";
+    owner[c]->block->storage |= id->role == "hold" || id->role == "dec" || id->role.starts_with("rd");
   }
   if (instances.empty()) {
     return blocks;
@@ -1098,13 +1098,16 @@ bool added_bank_checks(Timer& timer, const Score& base, const Score& score, cons
     if (base.endpoints.contains(name) || !clock_control(nl, pin)) {
       return;
     }
-    const auto id = ware::identify(bound.name(nl.cell_of(pin)));
+    const auto cell = nl.cell_of(pin);
+    const auto id = ware::identify(bound.name(cell));
+    const auto& node = bound.cell_node[cell];
+    const bool generated = (id && id->role == "hold") || (!node.is_invalid() && node.attr(attrs::ware_slot).has());
     const auto passes = [&](const Score& timed) {
       const auto it = timed.endpoints.find(name);
       return it != timed.endpoints.end() && std::isfinite(it->second.setup) && it->second.setup >= 0 && std::isfinite(it->second.hold) && it->second.hold >= 0;
     };
     // A tied test-enable pin on the same gate has no timing check.
-    extra += id && id->role == "hold" && (timer.timing.engine().case_fixed(pin) || (passes(score) && passes(nominal)));
+    extra += generated && (timer.timing.engine().case_fixed(pin) || (passes(score) && passes(nominal)));
   });
   return base.endpoints.size() + extra == score.endpoints.size();
 }
@@ -1155,6 +1158,9 @@ Cover_search::Trial Cover_search::consider(std::unique_ptr<Library> candidate, W
     blocks = block_slack(timer.timing);
   }
   auto score = timer.measure(*bound->find_io(top)->get_graph());
+  if (wires != Wires::nominal) {
+    blocks = block_slack(timer.timing);
+  }
   retired.reset();
   const auto& base = timer.initial;
   const auto& incumbent = winner ? *winner : base;

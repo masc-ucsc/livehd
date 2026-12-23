@@ -749,14 +749,18 @@ private:
   std::map<std::string, double> budgets;
   std::string path, identity;
   double target;
-  bool has_memory, memory_only = false, warm = false, bank_refused = false;
-  static constexpr std::array<std::string_view, 4> ladder{"smallest", "auto", "fastest", "logic"};
+  bool has_memory, memory_only = false, warm = false, bank_refused = false, banks_only = false;
+  static constexpr std::array<std::string_view, 6> ladder{"smallest", "auto", "fastest", "fastest2", "fastest3", "logic"};
+  // Only a register file has runners-up. Any other block that is late as its fastest form goes back to the mapper.
+  static std::string_view step(std::string_view recipe, bool storage) {
+    return recipe == "fastest" && !storage ? ladder.back() : *std::next(std::ranges::find(ladder, recipe));
+  }
 
   std::string plan() const {
     // An operation returned to logic can now be its color's only node.
     // Do not let the fallback for an unnamed region extract it a second time.
     const bool selective = std::ranges::any_of(chosen, [](const auto& entry) { return entry.first.starts_with("_g_") && entry.second == "logic"; });
-    std::string result = memory_only ? "*=logic,memory=smallest" : selective ? "*=logic" : "*=smallest";
+    std::string result = banks_only ? "*=logic" : memory_only ? "*=logic,memory=smallest" : selective ? "*=logic" : "*=smallest";
     for (const auto& [key, recipe] : chosen) {
       if (selective || recipe != ladder.front()) {
         result += std::format(",{}={}", key, recipe);
@@ -765,8 +769,10 @@ private:
         }
       }
     }
-    return result;
+    return result + ",large_memory=auto";
   }
+
+  static bool late_bank(const Blocks::value_type& entry) { return entry.second.storage && entry.second.critical && entry.second.slack < 0; }
 
 public:
   Ware_search(bool registers, std::string file, std::string key, double budget)
@@ -813,8 +819,25 @@ public:
     }
     return plan();
   }
+  // The register files every cover holds limit this one, and little else does. Leave the other operations to the mapper and
+  // try other forms of the late files. Nothing without such a file.
+  std::optional<std::string> banks(const Blocks& blocks) {
+    if (std::ranges::none_of(blocks, late_bank)) {
+      return {};
+    }
+    memory_only = banks_only = true;
+    warm = false;
+    chosen.clear();
+    budgets.clear();
+    for (const auto& entry : blocks) {
+      if (late_bank(entry)) {
+        chosen[entry.first] = "fastest2";  // a late file already has its fastest form
+      }
+    }
+    return plan();
+  }
   void save(const Blocks& blocks) const {
-    if (path.empty() || blocks.empty()) {
+    if (path.empty() || blocks.empty() || banks_only) {
       return;
     }
     rapidjson::StringBuffer buffer;
@@ -887,11 +910,11 @@ public:
     for (const auto& [key, block] : blocks) {
       auto& recipe = chosen.try_emplace(key, ladder.front()).first->second;
       auto at = std::ranges::find(ladder, recipe);
-      if (block.critical && recipe != ladder.back() && (block.slack < 0 || recipe != "fastest")) {
+      if (block.critical && recipe != ladder.back() && (block.slack < 0 || !recipe.starts_with("fastest"))) {
         if (already_fastest && recipe == "auto" && blocks.size() == 1 && !has_memory) {
           return {};
         }
-        recipe = *std::next(at);
+        recipe = step(recipe, block.storage);
         // The mapper delay is often a fraction of the clock. Subtracting
         // whole-path lateness from it double-charges the surrounding logic.
         if (recipe == "auto") {
@@ -921,11 +944,12 @@ public:
     warm = false;
     if (moved && !changed) {
       // The plan only renames blocks. Its cover and its report would repeat this one. Take the step that report
-      // leads to without mapping it again: a block that is still late leaves the generator.
+      // leads to without mapping it again: a register file that is still late tries another structure, any other block leaves
+      // the generator.
       moved = false;
       for (const auto& [recipe, block] : relabeled) {
         if (block->slack < 0) {
-          *recipe = ladder.back();
+          *recipe = step(*recipe, block->storage);
           moved = true;
         }
       }
@@ -992,6 +1016,32 @@ bool source_ware_pins(const std::string& lg_dir) {
   }
   return false;
 }
+// Does the compiled design hold a memory large enough for the generator to take without a native competitor?
+// Its ports and shape are checked when the generator claims it.
+bool large_memories(const std::string& lg_dir) {
+  namespace gu = livehd::graph_util;
+  auto& source = livehd::Hhds_graph_library::instance(lg_dir);
+  for (const auto gid : source.all_gids()) {
+    const auto graph = source.get_graph(gid);
+    if (!graph) {
+      continue;
+    }
+    for (const auto& node : graph->body().nodes()) {
+      if (gu::type_op_of(node) != Ntype_op::Memory) {
+        continue;
+      }
+      const auto literal = [&](const char* name) -> int64_t {
+        const auto pin = gu::get_driver_of_sink_name(node, name);
+        return !pin.is_invalid() && pin.is_const() && gu::const_of(pin).is_just_i64() ? gu::const_of(pin).to_just_i64() : 0;
+      };
+      const auto bits = literal("bits"), rows = literal("size");
+      if (bits > 0 && rows > 0 && rows >= (livehd::ware::Plan::kLargeBits + bits - 1) / bits) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 // Try alternative mapper recipes when the design misses its constraints. Skip recipes that would override a user setting.
 // See pass/synth/README.md for the timing model and measurements used to select the recipes.
 std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var::Eprp_dict& labels) {
@@ -1022,7 +1072,7 @@ std::vector<Cover_recipe> cover_recipes(std::string_view mapper, const Eprp_var:
 }
 
 // Bumped whenever the fast report's content changes for the same inputs: stale sta_cache records then miss.
-constexpr std::string_view kFastReportSalt = "fast-report-10";
+constexpr std::string_view kFastReportSalt = "fast-report-11";
 
 // synth.wire_rc: auto (derive from the tech LEF), `R,C` in ohm/um and fF/um (`0` = no wire), or a technology RC file
 // (literal set_wire_rc / set_layer_rc data, as OpenROAD's setRC.tcl).
@@ -7031,6 +7081,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     const bool timed_ware = bsyn && backsearch != "off" && backsearch != "check" && !protect_depth && flatten_label(opts) != "true"
                             && synth_set(opts, "backsynth.def", "").empty() && synth_set(opts, "covers", "auto") != "false" && !labels.contains("ware_plan")
                             && !labels.contains("ware_direct") && ware_mode != "false" && (size_design || run_place);
+    bool large_banks = false;
     const bool balanced_arithmetic
         = bsyn && backseed == "balanced" && ware_mode == "auto" && !labels.contains("ware_plan") && !synth_set(opts, "delay", "").empty();
     const auto paired_arithmetic = [&] {
@@ -7062,6 +7113,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (auto lef = synth_set(opts, "lef", ""); !lef.empty()) {
           labels["lef"] = lef;
         }
+      }
+      // A large register file with few ports is generated in every cover, the first one included. The search only picks its form.
+      large_banks = timed_ware && ware_mode == "auto" && !ware_pins && large_memories(lg_dir);
+      if (large_banks) {
+        labels["ware_direct"] = "true";
+        labels["ware_plan"] = "*=logic,large_memory=auto";
       }
       labels.try_emplace("ware_direct", ware_all || ware_pins ? "true" : "false");
       if (ware_all || ware_pins) {
@@ -7900,7 +7957,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // once. Keep whole recipes for an indivisible or unattributable cone.
         if (direct_search && search && !met && var.backsynth_seeds && !var.backsynth_seeds->available.regions.empty()
             && (cone_target > 0 || var.backsynth_seeds->available.regions.size() > 1) && synth_set(opts, "covers", "auto") == "auto"
-            && (control_only || labels.at("ware_direct") == "false")) {
+            && (control_only || large_banks || labels.at("ware_direct") == "false")) {
           const auto& available = var.backsynth_seeds->available;
           const bool widen_late = synth_set(opts, "timing.window_percent", "").empty() && automatic_seed;
           const auto trials = search->cone_trials(available, backseed == "balanced", widen_late);
@@ -7977,6 +8034,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                          target_policy.window_percent),
                              ware_budget);
           unsigned ware_rounds = 1;
+          Ware_search::Blocks kept_blocks;       // the generated blocks of the leading cover
+          std::optional<std::string> bank_plan;  // the plan that tries other forms of its late register files
           // What every plan of the search shares: the cover it starts from, and the generator over the kinds it set.
           std::vector<std::pair<std::string, std::string>> ware_base;
           std::shared_ptr<const livehd::synth::Cone_plan> ware_cones;
@@ -8097,7 +8156,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               continue;
             }
             // Only when a cone cover leads. Without one the design still needs another structure.
-            if (few_critical && !explicit_ware && !recipes[i].cones && kept != kNone && recipes[kept].cones && !recipes[kept].ware) {
+            const bool skippable = few_critical && !explicit_ware && !recipes[i].cones && kept != kNone && recipes[kept].cones && !recipes[kept].ware;
+            if (skippable && recipes[i].ware && large_banks) {
+              bank_plan = blocks.banks(kept_blocks);
+            }
+            if (skippable && !bank_plan) {
               if (opts.stats) {
                 std::print("synth[stats]: covers: {} skipped, few regions are critical\n", recipes[i].name);
               }
@@ -8132,7 +8195,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               ware_base.emplace_back("ware_direct", "true");
               recipes[i].labels = ware_base;
               recipes[i].cones = ware_cones;
-              recipes[i].labels.emplace_back("ware_plan", search ? blocks.first(has_operators) : std::string(recover_area ? "*=auto,memory=logic" : "*=auto"));
+              recipes[i].labels.emplace_back("ware_plan", bank_plan ? *bank_plan
+                                                          : search  ? blocks.first(has_operators)
+                                                                    : std::string(recover_area ? "*=auto,memory=logic,large_memory=auto" : "*=auto"));
             }
             // Reserve for each earlier candidate, its possible virtual-tree
             // correction and stretched control. Refill from actual use after scoring.
@@ -8309,6 +8374,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               losers.erase(recipes[i].name);
               best = tried.size() - 1;
               kept = i;
+              if (priced) {
+                kept_blocks = priced->blocks;
+              }
               if (search) {
                 leading = std::move(candidate);
               }
@@ -9179,8 +9247,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto cells = livehd::tmap::shared_match_library(liberty, why);
           const auto minimum = std::strtoul(synth_set(opts, "clock.gate_min_bits", kDefaultClockGateMinBits).c_str(), nullptr, 10);
           const auto fanout = std::strtoul(synth_set(opts, "fanout.max", kDefaultFanoutMax).c_str(), nullptr, 10);
-          sram_gates = gate_srams(*io->get_graph(), sram.macros, in, selection.icg_ladder.front(), cells.get(), static_cast<uint32_t>(minimum),
+          sram_gates = gate_srams(*io->get_graph(), sram.macros, std::move(in), selection.icg_ladder.front(), cells.get(), static_cast<uint32_t>(minimum),
                                   static_cast<uint32_t>(fanout));
+          // The accepted trial and subsequent unplaced timing must agree even on nets unrelated to the SRAM.
+          unplaced_wire->regions = sram_gates.regions;
           // Update the same snapshot as mapping. Scratch-only timing consumes
           // the live graph and needs no on-disk copy of the entire design.
           if (sram_gates.gated && publish_net) {
@@ -9484,6 +9554,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             h = livehd::hash_util::fnv1a64("wire-color", h);
             for (const auto& macro : w.macros) {
               h = livehd::hash_util::fnv1a64(macro, h);
+            }
+            if (w.regions) {
+              h = livehd::hash_util::fnv1a64("baseline-regions", h);
+              h = livehd::hash_util::fnv1a64_u64(std::bit_cast<uint64_t>(w.regions->design), h);
+              h = livehd::hash_util::fnv1a64_u64(std::bit_cast<uint64_t>(w.regions->cells), h);
+              for (double area : w.regions->colors) {
+                h = livehd::hash_util::fnv1a64_u64(std::bit_cast<uint64_t>(area), h);
+              }
             }
           }
           if (!in.virtual_input_buffer.empty()) {  // the primary inputs' fanout is timed as virtual trees

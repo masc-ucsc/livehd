@@ -42,6 +42,26 @@ log = run(["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", bank / "work", "-
 assert "register-file-onehot1" in log and "covers: 2 mapped and sized" in log, log[-1000:]
 prove("lhd/lhd", root, lib, rtl, bank / "work")
 
+# A larger bank with at most three ports is generated in the first cover already, without a mapped competitor. A fourth
+# port leaves the first cover to the mapper.
+for name, extra, first in (("large", False, True), ("ports", True, False)):
+    big = root / name
+    big.mkdir()
+    rtl = big / "m.v"
+    ports = ", input [4:0] e, output [7:0] x" if extra else ""
+    rtl.write_text(f"""module m(input clk, we, input [4:0] a, b, c, input [7:0] d, output [7:0] y, z{ports});
+  reg [7:0] data [0:31];
+  always @(posedge clk) if (we) data[a] <= d;
+  assign y = data[b]; assign z = data[c];{" assign x = data[e];" if extra else ""}
+endmodule
+""")
+    log = run(["lhd/lhd", "synth", rtl, "--top", "m", "--workdir", big / "work", "--set", f"synth.liberty={lib}",
+               "--set", f"synth.sdc={sdc}", "--set", "synth.memory=flops", "--set", "synth.backsynth.calls=5",
+               "--stats", "-d", "ware-direct"])
+    before = log.split("backward cover ware")[0]
+    assert ("register-file" in before) == first, log[-1500:]
+    prove("lhd/lhd", root, lib, rtl, big / "work")
+
 # One failing chain next to relaxed blocks. Each block gets its own recipe, the slow period is met with less area than
 # the mapper alone, and what the search kept is the same design.
 mix = root / "mix"

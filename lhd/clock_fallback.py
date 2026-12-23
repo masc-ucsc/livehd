@@ -1245,6 +1245,7 @@ class Search:
             "synth.liberty",
             "synth.lef",
             "synth.wire_rc",
+            "synth.wire_spread",
             "synth.rcx_rules",
             "synth.route.io_layers",
             "synth.route.layers",

@@ -30,16 +30,16 @@ public:
   Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {});
   // Assign each appended trial cell to the color it replaces. The baseline color areas stay fixed during a trial.
   void inherit_color(uint32_t cell, uint32_t original);
+  // Unplaced_wire::regions for a later estimate that must not see the area of an edit. Empty without the color model.
+  [[nodiscard]] std::shared_ptr<const physical::Region_areas> regions() const { return estimate_.regions; }
   double length(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks);
   // cap_ff: one value per corner. delay_ps: [sink][corner], also the slew.
   void net(const Netlist& netlist, uint32_t driver, std::span<const uint32_t> sinks, std::span<float> cap_ff, std::span<float> delay_ps);
 
 private:
   physical::Unplaced_wire estimate_;
-  std::vector<double> area_;  // per type, um2
-  double design_area_ = 0, cell_area_ = 0;  // with and without the macros
-  std::vector<uint32_t> context_;   // per cell, including trial cells
-  std::vector<double> color_area_;  // per context, um2, without the macros
+  std::vector<double> area_;       // per type, um2
+  std::vector<uint32_t> context_;  // per cell, including trial cells
   std::vector<uint32_t> color_stamp_;
   std::vector<uint32_t> stamp_;
   uint32_t mark_ = 0;
@@ -178,6 +178,8 @@ public:
   void evaluate(const Wire_adjust& adjust = {});
   [[nodiscard]] Engine& engine();
   [[nodiscard]] const Bound_graph& bound() const;
+  // Region areas used by the last evaluation, for trials that keep the same hierarchy.
+  [[nodiscard]] std::shared_ptr<const physical::Region_areas> wire_regions() const;
   // What the constraint reader and the binding could not honor.
   [[nodiscard]] const std::vector<std::string>& unsupported() const;
 

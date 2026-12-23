@@ -177,6 +177,8 @@ lost-hold counterexample.
    alone cannot justify suppressing a synchronous read after a write to that row.
 
    The trial uses the fast timer with the design SDC, generated macro Liberty and pre-placement wire estimate.
+   With `synth.wire_spread=color`, the trial and the final unplaced report use the region areas measured before
+   gating. This keeps unrelated wire lengths fixed while the timer accounts for new pin loads and enable logic.
    It considers arrays with negative setup slack when their slack is better than the design's worst slack.
    A path through an array that ties for worst slack rules it out. The trial times the mapped gates and their
    enable logic again, rolling back edits that make the array or ICG critical, worsen setup WNS or TNS,
