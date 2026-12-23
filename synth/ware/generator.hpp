@@ -38,7 +38,9 @@ std::string direct_pin(const hhds::Node_class& node);
 
 // Which implementation each operation gets, as "key=recipe,...". The key of an operation is the name its instance has
 // in the mapped hierarchy, "@module" when the operation is a whole module (a register file, a one-operator module),
-// "memory" for every other register file and "*" for every operation left. Recipes of an operator, smallest first:
+// "memory" for every other register file and "*" for every operation left. "large_memory" overrides `logic` for a register
+// file of at least kLargeBits with at most kLargePorts ports: the generated bank is the better one there, so a plan that
+// carries the entry never hands such a file to the mapper. Recipes of an operator, smallest first:
 //   smallest  the smallest generated circuit (an operator: ripple; the default)
 //   ripple    paired cells with a ripple carry
 //   carryN    paired cells in groups of N bits (1 to 16), each group's carry from a lookahead tree
@@ -46,18 +48,25 @@ std::string direct_pin(const hhds::Node_class& node);
 //   brent, han_carlson, ladner_fischer, sklansky, kogge_stone   prefix schedules
 //   auto      minimize area within the delay budget
 //   fastest   minimize estimated delay across generated candidates
+//   fastest2, fastest3   the best candidate of the second and third fastest read structure of a register file. The estimate
+//             ranks structures within about ten percent, so a caller that times whole covers can try the runners-up.
+//             Any other operation reads them as fastest.
 //   logic     no generator: the mapper covers the operation with the logic around it
 // Register files compete on the same objectives with their own read and storage templates.
 class Plan {
   std::map<std::string, std::string, std::less<>> choice;
 
 public:
-  static constexpr std::string_view kRipple = "ripple", kLogic = "logic", kCarry = "carry", kMemory = "memory", kSmallest = "smallest", kFastest = "fastest";
+  static constexpr std::string_view kRipple = "ripple", kLogic = "logic", kCarry = "carry", kMemory = "memory", kLargeMemory = "large_memory",
+                                    kSmallest = "smallest", kFastest = "fastest", kSecond = "fastest2", kThird = "fastest3";
+  static constexpr int kLargeBits = 256, kLargePorts = 3;
   Plan() = default;
   // Throws std::invalid_argument on a malformed entry.
   explicit Plan(std::string_view text);
   // The entry of `key`, else of its family, else of "*".
   [[nodiscard]] std::string_view recipe(std::string_view key, std::string_view family = "*") const;
+  // The entry of exactly this key, empty without one.
+  [[nodiscard]] std::string_view entry(std::string_view key) const;
   // Bits per lookahead group, 0 for a ripple carry (also `smallest`); `fastest` is one-bit groups.
   static unsigned group(std::string_view recipe);
 };

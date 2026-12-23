@@ -214,7 +214,7 @@ bool off_critical_path(float slack, float wns) { return std::isfinite(slack) && 
 
 }  // namespace
 
-Sram_gate_result gate_srams(hhds::Graph& top, std::span<const Macro> macros, const fast::Report_inputs& inputs, const Gate& gate,
+Sram_gate_result gate_srams(hhds::Graph& top, std::span<const Macro> macros, fast::Report_inputs inputs, const Gate& gate,
                             const livehd::tmap::Match_library* cells, uint32_t min_bits, uint32_t max_fanout) {
   Sram_gate_result result;
   std::map<std::string, const Macro*, std::less<>> candidates;
@@ -290,6 +290,8 @@ Sram_gate_result gate_srams(hhds::Graph& top, std::span<const Macro> macros, con
   if (gates.empty()) {
     return result;
   }
+  // The timing binding still holds the ungated netlist. Freeze its regions before the first rebind.
+  inputs.wire.regions = timing.wire_regions();
   // An aggressive target can already have many failures. One improvement must not mask
   // another endpoint getting worse. Netlist pin indices can change across a rebind.
   const auto before_tns = timing.engine().tns();
@@ -401,6 +403,9 @@ Sram_gate_result gate_srams(hhds::Graph& top, std::span<const Macro> macros, con
   for (const auto& [id, t] : gates) {
     result.gated += t->instances;
     result.added_area += t->area * t->instances;
+  }
+  if (result.gated) {
+    result.regions = inputs.wire.regions;
   }
   livehd::diag::stat("lhd.synth", "sram-clock", "time")
       .msg("setup WNS={} ps, gated={}/{} SRAM instances, added area={}", before, result.gated, result.candidates, result.added_area)

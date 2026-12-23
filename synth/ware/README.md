@@ -22,8 +22,8 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   falls back to the mapping target adjusted by the measured slack.
   A setup violation or a path inside `synth.timing.window_percent` (10% by
   default) advances the affected block from `smallest` to `auto`, then to
-  `fastest` if it remains critical. A failing `fastest` block can return to
-  `logic`. The window uses each launch and capture relation, even when
+  `fastest` if it remains critical. A failing `fastest` operator can return to
+  `logic`. A failing register file first tries two other read structures. The window uses each launch and capture relation, even when
   `synth.timing.targets` is off. Set the window to zero to advance only on
   violations. The window controls which alternatives run. A memory-only trial can
   retain a good bank while returning arithmetic to the mapper.
@@ -32,9 +32,9 @@ bazel-bin/lhd/lhd synth design.v --top top --workdir W --stats \
   budget limits the search to at most six generated rounds. Two results end
   the rounds early, because the next plan cannot change them. A cover
   refused for its endpoint set stays refused: the generator moves no
-  register and no clock gate. A step to `fastest` is not mapped when every
+  register. A step to `fastest` is not mapped when every
   `auto` block already selected its fastest form, since the cover would be
-  the same; a block that is still late goes straight to `logic`. When an
+  the same; a block that is still late goes straight to the next step. When an
   unplaced generated cover closes setup and enough timing calls remain,
   BSYN keeps the native alternative through final sizing and fanout
   realization. Both designs pay the estimated area and delay of deferred
@@ -271,16 +271,34 @@ The sizer does not read them yet.
   reset word is shared at the column inputs for one writer.
 * Storage uses phase-matched muxes and flops. Eligible single-writer banks
   can also try row or lane clock gates with characterized enable checks
-  when clock gating is requested. Read choices include binary mux trees,
-  one-hot product reductions and eight-word local groups with a mux above.
-  A four-way mux can consume two address bits at once. Inverting a
-  select line and permuting the data inputs is a separate candidate.
+  when clock gating is requested. The gate of a stored word has the name the
+  mapper gives it, so the timer compares the same check in both covers.
+  Read choices include binary mux trees, one-hot product reductions,
+  eight-word local groups with a mux above, and muxes on the low address
+  bits in front of a one-hot reduction (`-low4` with a four-way mux cell,
+  else `-low2`). A four-way mux can consume two address bits at once.
   Decoded reads can trade address fanout for a shallower tree using
   three-bit predecoders or a single four-bit decode.
   The write decoder can absorb the lane enable into a single product
   or into the last stage of the shared address decode.
   The generator declines independent clocks, bulk updates, runtime initial
   buses and unsupported reset images before RTL lowering.
+* A bank holds its own buffers. A select, decode or data net gets the
+  stages and strengths that make it fastest with the wire of every stage
+  counted, as the mapper does for the logic it covers. Sizing and every cover
+  comparison then see the bank as it will be built. The price of a bank adds
+  the lateness of its reads and of its writes, so that a slow write network
+  cannot hide the difference between two read networks.
+* A register file of at least 256 bits with at most three ports is
+  generated in every cover of the `auto` search, including the first one, and
+  never competes with a mapped version. The search still measures its forms:
+  after `fastest`, a late bank tries `fastest2` and `fastest3`, the best
+  candidate of the second and third fastest read structure. The estimate
+  separates structures only within about ten percent, and the design timer
+  decides between them. The bank also gets these trials when the search
+  otherwise stays inside a few critical regions. Smaller banks and banks with
+  more ports compete with the mapper. `synth.ware.direct=false` turns the
+  generator off for every size.
 * The local price model isolates a boundary bit with multiple internal loads
   using a buffer or two inverters. With BSYN virtual data trees the generator
   leaves those loads connected directly to the bit. Whole-design timing

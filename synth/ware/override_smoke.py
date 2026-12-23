@@ -20,7 +20,7 @@ check("bsyn", "rf", "register-file-onehot1", rtl=masked)
 
 # A source attribute decides for its own block and wins over synth.ware.direct.
 for pin, option, expected in (("false", "synth.ware.direct=smallest", "fallback"),
-                              ("fastest", "synth.ware.direct=false", "register-file-onehot1"),
+                              ("fastest", "synth.ware.direct=false", "register-file-onehot1-low2"),
                               ("auto", "synth.ware.direct=false", "register-file-onehot1")):
     pinned = source("rf", 4).replace("  reg [3:0] data", f'  (* \\synth.ware.direct = "{pin}" *) reg [3:0] data')
     check("bsyn", "rf", expected, option, rtl=pinned)

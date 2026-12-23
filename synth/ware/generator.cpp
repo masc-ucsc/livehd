@@ -46,7 +46,8 @@ Stage find_stage(std::span<const tmap::Paired_cell> cells, unsigned inputs) {
 }
 
 unsigned Plan::group(std::string_view recipe) {
-  if (recipe == kFastest || recipe == "brent" || recipe == "han_carlson" || recipe == "kogge_stone" || recipe == "sklansky" || recipe == "ladner_fischer") {
+  if (recipe.starts_with(kFastest) || recipe == "brent" || recipe == "han_carlson" || recipe == "kogge_stone" || recipe == "sklansky"
+      || recipe == "ladner_fischer") {
     return 1;
   }
   if (!recipe.starts_with(kCarry)) {
@@ -87,6 +88,11 @@ std::string_view Plan::recipe(std::string_view key, std::string_view family) con
     }
   }
   return kSmallest;
+}
+
+std::string_view Plan::entry(std::string_view key) const {
+  const auto it = choice.find(key);
+  return it == choice.end() ? std::string_view{} : std::string_view(it->second);
 }
 
 std::string direct_pin(const hhds::Node_class& node) {
@@ -422,11 +428,11 @@ bool eligible(const partition::Region_body& rb, Stage half, Stage full, bool pro
          && only_delay_options(*rb.src);
 }
 
-enum class Read_tree { binary, quad, decoded, narrow, hybrid };
+// hybrid: decoded groups of eight words, then a mux. muxed: a mux on the low address bits, then decoded groups.
+enum class Read_tree { binary, quad, decoded, narrow, hybrid, muxed };
 struct Bank_plan {
   Read_tree tree = Read_tree::decoded;
   bool gated = false;
-  bool invert_select = false;
   Binding predecode{};
 };
 
@@ -529,6 +535,99 @@ struct Builder {
       peak = std::max(peak, count);
     }
     return peak;
+  }
+  // Put the select, decode and data nets of a bank behind the buffers that make them fastest. The mapper does the same for
+  // the logic it covers, and until the last step nothing else would: every timing of the block before it reads these nets.
+  void buffer_trees(const synth::Ware_environment& env) {
+    const auto* models = tech.timing();
+    if (!models || !tech.timed() || !tech.buffer()) {
+      return;
+    }
+    std::unordered_map<std::string_view, uint32_t> gates;
+    for (uint32_t id = 0; id < tech.size(); ++id) {
+      gates.emplace(tech.gate(id).name, id);
+    }
+    const Strength strength(tech);
+    const double block = qor.area;
+    const auto known = [&](const Node& n) {
+      const auto it = gu::type_op_of(n) == Ntype_op::Sub ? gates.find(n.get_subnode_io()->get_name()) : gates.end();
+      return it == gates.end() ? std::nullopt : std::optional(it->second);
+    };
+    struct Net {
+      Pin driver;
+      uint32_t gate;
+      std::vector<Pin> sinks;
+    };
+    std::vector<Net> nets;
+    for (auto n : graph.body().nodes()) {
+      const auto id = known(n);
+      if (!id) {
+        continue;  // storage, clock gates and the ports of the block
+      }
+      for (auto out : n.out_pins_snapshot()) {
+        Net net{out, *id, {}};
+        for (const auto& e : out.out_edges()) {
+          net.sinks.push_back(e.sink);
+        }
+        if (net.sinks.size() > 3) {
+          nets.push_back(std::move(net));
+        }
+      }
+    }
+    for (auto& net : nets) {
+      double load = 0, footprint = tech.gate(net.gate).area * env.area_scale;
+      unsigned terminals = 0;
+      for (const auto& sink : net.sinks) {
+        const auto n = sink.get_master_node();
+        const auto cell = gu::type_op_of(n) == Ntype_op::Sub ? models->cells.find(std::string(n.get_subnode_io()->get_name())) : models->cells.end();
+        if (cell == models->cells.end()) {
+          ++terminals;
+          load += tech.reference_load_ff();
+          continue;
+        }
+        footprint += cell->second.area * env.area_scale;
+        if (const auto pin = cell->second.pins.find(std::string(sink.get_pin_name())); pin != cell->second.pins.end()) {
+          const auto& cap = pin->second.capacitance_ff;
+          load += std::max(cap[0].value_or(0), cap[1].value_or(0));
+        }
+      }
+      const auto wire = [&](unsigned readers) {
+        const double share = double(readers) / net.sinks.size();
+        return env.cap_ff_um * wire_length(env, readers, std::min(terminals, readers), footprint * share, block);
+      };
+      const auto stages = buffer_stages(strength, net.gate, load, net.sinks.size(), env.fanout, wire);
+      if (stages.empty()) {
+        continue;
+      }
+      const auto driver = net.driver.get_master_node();
+      const auto id = identify(driver.attr(hhds::attrs::name).get());
+      const std::string owner(id ? id->role : std::string_view("ware"));
+      role = owner;
+      row = id ? id->row : 0;
+      column = id ? id->column : 0;
+      auto readers = net.sinks;
+      for (auto sink : readers) {
+        sink.del_sink(net.driver);
+      }
+      for (const auto& stage : stages) {
+        const auto& type = tech.cells().type(stage.gate);
+        const auto desc = synth::declare_cell(library, type);
+        std::vector<Pin> inputs;
+        for (unsigned k = 0; k < stage.copies; ++k) {
+          auto n = cell(desc.io, type.area);
+          auto out = pin(n, desc.output_name);
+          for (size_t i = readers.size() * k / stage.copies; i < readers.size() * (k + 1) / stage.copies; ++i) {
+            out.connect_sink(readers[i]);
+          }
+          inputs.push_back(n.create_sink_pin(desc.input_names.front()));
+        }
+        readers = std::move(inputs);
+      }
+      for (auto sink : readers) {
+        net.driver.connect_sink(sink);
+      }
+      role = "ware";
+    }
   }
   void publish(const std::string& name, const std::vector<Pin>& bits, bool sign = false) {
     auto cat = gu::create_typed_node(graph, Ntype_op::Concat);
@@ -1551,10 +1650,14 @@ struct Builder {
     return std::move(groups.front());
   }
 
+  // Address bits a muxed read consumes in front of its decoder.
+  int mux_low_bits() const { return bind_gate(tech, mux4, 6).match ? 2 : 1; }
+
   void regfile(const Register_file& spec, Bank_plan plan, const liberty::Dff_cell& ff, const std::array<std::optional<liberty::Dff_cell>, 2>& async,
                const std::optional<liberty::Icg_cell>& icg) {
     const bool hybrid = plan.tree == Read_tree::hybrid;
-    const bool quad = plan.tree == Read_tree::quad;
+    const bool muxed = plan.tree == Read_tree::muxed;
+    const bool quad = plan.tree == Read_tree::quad || (muxed && mux_low_bits() == 2);
     const bool narrow = plan.tree == Read_tree::narrow;
     const auto land = bind_gate(tech, and2, 2), lor = bind_gate(tech, kVar[0] | kVar[1], 2);
     const auto mux_four = bind_gate(tech, mux4, 6);
@@ -1678,7 +1781,7 @@ struct Builder {
     }
     if (plan.gated && ff.q_inverted) {
       for (auto& d : write_data.front()) {
-        d = inv(d);
+        d = inv(d, spec.rows);  // one column of storage bits
       }
     }
     for (int r = 0; r < spec.rows; ++r) {
@@ -1687,7 +1790,8 @@ struct Builder {
       if (plan.gated) {
         column = 0;
         for (int lane = 0; lane < spec.lanes; ++lane) {
-          auto g = cell(liberty::create_icg_io(library, *icg), icg->area);
+          // The mapper gives the gate of a stored word this name. The same name is the same check to the design timer.
+          auto g = cell(liberty::create_icg_io(library, *icg), icg->area, std::format("_mem[{}]_clkgate__icg{}", r, lane ? std::to_string(lane) : ""));
           clk.connect_sink(g.create_sink_pin(icg->clk_pin));
           select[0][r * spec.lanes + lane].pos.connect_sink(g.create_sink_pin(icg->en_pin));
           if (!icg->test_pin.empty()) {
@@ -1753,7 +1857,7 @@ struct Builder {
       reductions[0][n] = bind_gate(tech, ~any, n);
       reductions[1][n] = bind_gate(tech, ~all, n);
     }
-    const bool onehot = plan.tree != Read_tree::binary && !quad;
+    const bool onehot = plan.tree != Read_tree::binary && plan.tree != Read_tree::quad;
     const unsigned group = wide.match && !wide.invert && (!narrow || !aoi.match) ? 3 : aoi.match ? 2 : 1;
     for (int port = 0; port < spec.reads; ++port) {
       const auto read_role = std::format("rd{}", port);
@@ -1763,10 +1867,12 @@ struct Builder {
       for (int j = 0; j < spec.address; ++j) {
         addr.push_back(bit(std::format("rd_addr_{}", port), j));
       }
-      const auto local_bits = hybrid ? 3 : spec.address;
-      const int local_rows = hybrid ? 8 : spec.rows;
-      const unsigned loads = spec.bits * ((spec.rows + local_rows - 1) / local_rows);
-      auto decoded = onehot ? decode_rows(std::span(addr).first(local_bits), local_rows, land, {{}, loads, plan.predecode}) : std::vector<Pin>{};
+      const int low_bits = muxed ? mux_low_bits() : 0;
+      const int groups = (spec.rows + (1 << low_bits) - 1) >> low_bits;
+      const auto local_bits = hybrid ? 3 : spec.address - low_bits;
+      const int local_rows = hybrid ? 8 : groups;
+      const unsigned loads = spec.bits * ((groups + local_rows - 1) / local_rows);
+      auto decoded = onehot ? decode_rows(std::span(addr).subspan(low_bits, local_bits), local_rows, land, {{}, loads, plan.predecode}) : std::vector<Pin>{};
       std::vector<Phased> controls;
       for (auto a : addr) {
         controls.push_back({a, {}});
@@ -1796,19 +1902,6 @@ struct Builder {
           bypass[w].push_back({gate(land, {equal.front(), en}), {}});
         }
       }
-      // An inverter can drive a select line in place of a buffer.
-      // Permuting the data inputs absorbs its phase. Forwarding above
-      // still compares the original read and write addresses.
-      if (plan.invert_select) {
-        unsigned count = spec.rows;
-        for (int j = 0; j < spec.address;) {
-          const int step = quad && j + 1 < spec.address ? 2 : 1;
-          count = (count + (1u << step) - 1) >> step;
-          for (int bit = 0; bit < step; ++bit, ++j) {
-            controls[j].pos = inv(addr[j], count * spec.bits);
-          }
-        }
-      }
       Phased enabled;
       if (spec.read_enable[port] && spec.sync[port]) {
         enabled.pos = bit(std::format("rd_enable_{}", port), 0);
@@ -1816,15 +1909,37 @@ struct Builder {
       std::vector<Pin> bits;
       for (int i = 0; i < spec.bits; ++i) {
         column = i + 1;
-        auto& v = columns[i];
         Pin result;
         std::vector<Pin> words;
+        const auto select_words = [&](std::vector<Pin>& level, int from, int to) {
+          for (int j = from; j < to; ++j) {
+            if (quad && j + 1 < to) {
+              // Consume two address bits. Repeat the last word in an
+              // incomplete group only for addresses outside the array.
+              for (size_t k = 0; k < level.size(); k += 4) {
+                row = (k + 1) << j;
+                auto word = [&](size_t x) { return level[std::min(k + x, level.size() - 1)]; };
+                level[k / 4] = gate(mux_four, {word(0), word(1), word(2), word(3), controls[j].pos, controls[j + 1].pos});
+              }
+              level.resize((level.size() + 3) / 4);
+              ++j;
+              continue;
+            }
+            for (size_t k = 0; k < level.size(); k += 2) {
+              row = (k + 1) << j;
+              level[k / 2] = k + 1 < level.size() ? choose(level[k], level[k + 1], controls[j]) : level[k];
+            }
+            level.resize((level.size() + 1) / 2);
+          }
+        };
+        auto v = columns[i];
+        select_words(v, 0, low_bits);
         if (onehot) {
           for (size_t base = 0; base < v.size(); base += local_rows) {
             auto slice = std::span(v).subspan(base, std::min<size_t>(local_rows, v.size() - base));
             std::vector<Pin> level;
             for (size_t j = 0; j < slice.size(); j += group) {
-              row = base + j + 1;
+              row = ((base + j) << low_bits) + 1;
               if (j + 2 < slice.size() && group == 3) {
                 level.push_back(gate(wide, {slice[j], decoded[j], slice[j + 1], decoded[j + 1], slice[j + 2], decoded[j + 2]}));
               } else if (j + 1 < slice.size() && aoi.match) {
@@ -1841,7 +1956,7 @@ struct Builder {
                 --width;
               }
               for (size_t j = 0; j < level.size();) {
-                row = std::min<size_t>(spec.rows - 1, base + (j + 1) * pitch);
+                row = std::min<size_t>(spec.rows - 1, (base + (j + 1) * pitch) << low_bits);
                 unsigned n = std::min<size_t>(width, level.size() - j);
                 while (n > 1 && !reductions[negative][n].match) {
                   --n;
@@ -1858,28 +1973,7 @@ struct Builder {
         } else {
           words = v;
         }
-        for (int j = onehot ? local_bits : 0; j < spec.address; ++j) {
-          if (quad && j + 1 < spec.address) {
-            // Consume two address bits. Repeat the last word in an
-            // incomplete group only for addresses outside the array.
-            for (size_t k = 0; k < words.size(); k += 4) {
-              row = (k + 1) << j;
-              auto word = [&](size_t x) { return words[std::min(k + (plan.invert_select ? 3 - x : x), words.size() - 1)]; };
-              words[k / 4] = gate(mux_four, {word(0), word(1), word(2), word(3), controls[j].pos, controls[j + 1].pos});
-            }
-            words.resize((words.size() + 3) / 4);
-            ++j;
-            continue;
-          }
-          for (size_t k = 0; k < words.size(); k += 2) {
-            row = (k + 1) << j;
-            if (k + 1 < words.size() && plan.invert_select) {
-              std::swap(words[k], words[k + 1]);
-            }
-            words[k / 2] = k + 1 < words.size() ? choose(words[k], words[k + 1], controls[j]) : words[k];
-          }
-          words.resize((words.size() + 1) / 2);
-        }
+        select_words(words, onehot ? low_bits + local_bits : 0, spec.address);
 
         result = words.front();
         row = spec.rows + port;
@@ -1902,14 +1996,13 @@ struct Builder {
       publish(std::format("rd_dout_{}", port), bits);
     }
     qor.ware_selected = onehot ? std::format("register-file-onehot{}", group) : "register-file-binary";
-    if (quad) {
+    if (muxed) {
+      qor.ware_selected += quad ? "-low4" : "-low2";
+    } else if (quad) {
       qor.ware_selected += "-mux4";
     }
     if (plan.predecode.match) {
       qor.ware_selected += "-wide";
-    }
-    if (plan.invert_select) {
-      qor.ware_selected += "-inv";
     }
     if (hybrid) {
       qor.ware_selected += "-mux";
@@ -2040,11 +2133,18 @@ std::string Generator::recipe_of(const partition::Region_body& rb) const {
 
 bool Generator::claim(std::string_view name, const Node& memory, const Node& source) {
   const auto pin = direct_pin(source);
-  const auto recipe = pin.empty() ? std::string(plan.recipe(std::format("@{}", name), Plan::kMemory)) : pin;
-  if (recipe == Plan::kLogic || recipe == "false" || !flop || flop->latch || !bind_gate(*tech, and2, 2).match) {
+  auto recipe = pin.empty() ? std::string(plan.recipe(std::format("@{}", name), Plan::kMemory)) : pin;
+  const auto large = pin.empty() && recipe == Plan::kLogic ? plan.entry(Plan::kLargeMemory) : std::string_view{};
+  if ((recipe == Plan::kLogic && large.empty()) || recipe == "false" || !flop || flop->latch || !bind_gate(*tech, and2, 2).match) {
     return false;
   }
   auto spec = decode(memory, source);
+  if (spec && recipe == Plan::kLogic) {
+    if (int64_t{spec->rows} * spec->bits < Plan::kLargeBits || spec->reads + spec->writes > Plan::kLargePorts) {
+      return false;
+    }
+    recipe = large;
+  }
   if (!spec) {
     if (diag::enabled("pass.tmap", "ware-decline")) {
       std::string shape;
@@ -2093,6 +2193,11 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   const synth::Ware_environment defaults;
   const auto& env = options ? options->ware_env : defaults;
   double target = env.budget_ps;
+  // The rank of the read structure to take among the fastest of each kind.
+  const size_t runner_up = !bank ? 0 : recipe == Plan::kSecond ? 1 : recipe == Plan::kThird ? 2 : 0;
+  if (recipe == Plan::kSecond || recipe == Plan::kThird) {
+    recipe = Plan::kFastest;
+  }
   if (recipe.starts_with("auto@")) {
     target = synth::ware_delay_target(std::string_view(recipe).substr(5));
     recipe = "auto";
@@ -2132,9 +2237,10 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
     // Select a read network independently of the write and storage
     // implementation. A native AOI22 or MUX2 is an optimization, not
     // a prerequisite for a decoded read or a binary selector.
+    const int low_bits = bind_gate(*tech, mux4, 6).match ? 2 : 1;
     const auto add_read = [&](Read_tree tree) {
       choices.push_back({recipe, {tree}});
-      const auto bits = tree == Read_tree::hybrid ? 3 : spec.address;
+      const auto bits = tree == Read_tree::hybrid ? 3 : tree == Read_tree::muxed ? spec.address - low_bits : spec.address;
       if (tree != Read_tree::quad && tree != Read_tree::binary && bits >= 3) {
         const auto triple = and2 & kVar[2];
         auto predecode = bits == 4 ? bind_gate(*tech, triple & kVar[3], 4) : bind_gate(*tech, triple, 3);
@@ -2143,11 +2249,6 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
               recipe, {.tree = tree, .predecode = predecode}
           });
         }
-      }
-      if ((tree == Read_tree::quad || tree == Read_tree::binary) && bind_gate(*tech, mux2, 3).match) {
-        choices.push_back({
-            recipe, {.tree = tree, .invert_select = true}
-        });
       }
     };
     add_read(Read_tree::binary);
@@ -2160,6 +2261,9 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
     }
     if (spec.address > 3) {
       add_read(Read_tree::hybrid);
+    }
+    if (spec.address > low_bits) {
+      add_read(Read_tree::muxed);
     }
     if (icg && spec.writes == 1 && !spec.async && unsigned(spec.bits / spec.lanes) >= options->seed_state->clock_gate_min_bits) {
       bool uniform = true;
@@ -2224,6 +2328,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   size_t best = 0;
   Price selected, quickest;
   size_t fastest_index = 0;
+  std::map<std::string, std::pair<Price, size_t>, std::less<>> structures;  // the fastest candidate of each read structure
   const bool deferred = options && options->virtual_data;
   unsigned peak = 0;
   if (choices.size() > 1 || deferred) {
@@ -2247,11 +2352,26 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
         return false;
       }
       const auto input_fanout = builder.isolate(deferred);
-      auto score = price(*body, *tech, env, budget > 0 || choices.size() == 1 ? profile : nullptr, trial.area, budget, builder.ports);
+      if (bank) {
+        builder.buffer_trees(env);
+      }
+      auto score = price(*body, *tech, env, budget > 0 || choices.size() == 1 ? profile : nullptr, trial.area, budget, builder.ports, bank);
       if (diag::enabled("pass.tmap", "ware-price")) {
         diag::info("pass.tmap", "ware-price", "progress")
             .msg("{} {} delay={:.2f} area={:.3f}", rb.module_name, trial.ware_selected, score.delay, score.area)
             .emit();
+      }
+      if (runner_up) {
+        auto kind = trial.ware_selected;
+        for (const std::string_view suffix : {"-icg", "-wide"}) {
+          if (const auto at = kind.find(suffix); at != std::string::npos) {
+            kind.erase(at, suffix.size());
+          }
+        }
+        const auto [it, added] = structures.try_emplace(std::move(kind), score, i);
+        if (!added && score.better_than(it->second.first, true)) {
+          it->second = {score, i};
+        }
       }
       if (!i || score.better_than(quickest, true)) {
         quickest = score;
@@ -2264,6 +2384,14 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
       }
     }
   }
+  if (runner_up && !structures.empty()) {
+    std::vector<std::pair<Price, size_t>> ranked;
+    for (const auto& [kind, entry] : structures) {
+      ranked.push_back(entry);
+    }
+    std::ranges::stable_sort(ranked, [](const auto& a, const auto& b) { return a.first.better_than(b.first, true); });
+    std::tie(selected, best) = ranked[std::min(runner_up, ranked.size() - 1)];
+  }
   synth::Region_qor q;
   q.module = rb.module_name;
   q.direct_ware = true;
@@ -2272,7 +2400,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   q.ware_trials = choices.size();
   // A fastest retry uses identical input sizing, but ignores the port profile.
   q.ware_auto = recipe == "auto";
-  q.ware_already_fastest = !bank && !profile && recipe == "auto" && budget > 0 && choices.size() > 1 && best == fastest_index;
+  q.ware_already_fastest = !profile && recipe == "auto" && budget > 0 && choices.size() > 1 && best == fastest_index;
   q.budget = target;
   Builder builder{*rb.body, *rb.body->get_io()->get_library(), *tech, q};
   if (!emit(builder, choices[best])) {
@@ -2285,9 +2413,12 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
   // assembled timer and the realizer must see every load behind each bit.
   if (!deferred) {
     peak = builder.isolate();
+    if (bank) {
+      builder.buffer_trees(env);
+    }
   }
   if (choices.size() == 1 && !deferred) {
-    selected = price(*rb.body, *tech, env, profile, q.area, budget, builder.ports);
+    selected = price(*rb.body, *tech, env, profile, q.area, budget, builder.ports, bank);
   }
   if (bank) {
     memories.erase(memory);

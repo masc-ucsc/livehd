@@ -70,6 +70,13 @@ TEST(StarEstimate, TheNetsOfAColorStretchWithItsArea) {
   EXPECT_DOUBLE_EQ(replacement(2, 3), color_wire_length(1, 402 * 3));  // never more than the design
   EXPECT_DOUBLE_EQ(replacement(0, 1), packed);
   EXPECT_DOUBLE_EQ(replacement(0, 2), color_wire_length(1, 402 * 3));
+
+  // Rebinding the same hierarchy keeps the original color areas, even after the estimator goes away.
+  Chain baseline(types, 398, 0);
+  wire.regions = Star_estimate(baseline.netlist, wire, baseline.context).regions();
+  EXPECT_DOUBLE_EQ(Chain(types, 1598, 0).length(wire), color);
+  // A new color has no baseline. Measure the new hierarchy instead of indexing the old one.
+  EXPECT_DOUBLE_EQ(Chain(types, 1598, 1).length(wire), packed);
 }
 
 TEST(StarEstimate, TheRegionOfANetIsTwiceItsColorOrTheDesignAtAPort) {
@@ -128,5 +135,16 @@ TEST(StarEstimate, TheRegionOfANetIsTwiceItsColorOrTheDesignAtAPort) {
   const double distance = length / 2, pin = types.pin_cap(inv, nl.local_of(sinks[0]), 0, 0);
   for (const auto d : delay) {
     EXPECT_FLOAT_EQ(d, .001 * 5 * distance * (pin + .5 * 2 * distance));
+  }
+
+  // With packed wires the same total length divides evenly among the four branches.
+  wire.color = false;
+  wire.fanout_um[4] = length;
+  Star_estimate packed(nl, wire, context);
+  packed.net(nl, port, sinks, cap, delay);
+  EXPECT_FLOAT_EQ(cap[0], 2 * length);
+  const double branch = length / 4;
+  for (const auto d : delay) {
+    EXPECT_FLOAT_EQ(d, .001 * 5 * branch * (pin + .5 * 2 * branch));
   }
 }

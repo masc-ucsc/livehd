@@ -220,19 +220,19 @@ longest endpoints are all behind them. Without the cut those pins were untimed a
 
 Before placement, a net has one estimated length. The driver sees the capacitance of all of it plus the Liberty pin
 loads. The pin loads are not part of the estimate: they follow the size of the cells. Every sink is behind the mean
-distance `length / sqrt(fanout)` and its own pin. A placed net uses its pin-based Steiner tree and directional
-routing-layer RC.
+distance `length / sqrt(fanout)` (`length / fanout` for `none`) and its own pin. A placed net uses its pin-based
+Steiner tree and directional routing-layer RC.
 
-`synth.wire_spread=color` (the default) gives the net a share of the side of a region that is half cells:
-`0.158 × sqrt(area / 0.5) × fanout^0.75`. The area is twice the cells of the colors the net connects, because a color
-mixes with its neighbors, and never more than all the cells. Macros do not count: they do not come between the cells of
-a color. A net that reaches a port of the design can go anywhere around it and takes the area of the whole design, macros
-included. The constants are means over placed netlists of 100 to 15,000 cells. They
-leave about a factor of two on a single net.
+`synth.wire_spread=color` (the default) gives the net a share of the side of a region that is half cells: `0.158 ×
+sqrt(area / 0.5) × fanout^0.75`. The area is twice the cells of the colors the net connects, because a color mixes with
+its neighbors, and never more than all the cells. Macros do not count: they do not come between the cells of a color. A
+net that reaches a port of the design can go anywhere around it and takes the area of the whole design, macros
+included. The constants are means over placed netlists of 100 to 15,000 cells. They leave about a factor of two on a
+single net.
 
-`synth.wire_spread=none` packs the cells of the net together: `(2/3) × sqrt(fanout × endpoint_area / utilization)`, where
-each distinct connected cell contributes its LEF footprint once. Placement is several times longer. It is also the floor
-of the color estimate, for a net that takes most of a small color, and so is a Liberty wire-load curve.
+`synth.wire_spread=none` packs the cells of the net together: `(2/3) × sqrt(fanout × endpoint_area / utilization)`,
+where each distinct connected cell contributes its LEF footprint once. Placement is several times longer. It is also
+the floor of the color estimate, for a net that takes most of a small color, and so is a Liberty wire-load curve.
 Without cell LEF, the color estimate reads Liberty cell areas as square microns when the reference inverter has a
 positive area. The report calls this `liberty_footprints` when there is no wire-load curve.
 
