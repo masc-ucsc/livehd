@@ -3153,6 +3153,30 @@ void Cgen_verilog::create_memories(std::shared_ptr<File_output> fout, hhds::Grap
 }
 
 void Cgen_verilog::create_subs(std::shared_ptr<File_output> fout, hhds::Graph* graph) {
+  // Icarus runs always_comb at time zero before its driver may have run.
+  // It lacks deferred immediate assertions. Sample after the active queue
+  // settles. At startup even #0 precedes its first always_comb sweep, so
+  // a local NBA schedules that first sample. This also checks constants
+  // and preserves failures for a condition that stays unknown.
+  auto runtime_check = [&](const auto& cond, const std::string& check) {
+    fout->append(R"(// synthesis translate_off
+`ifdef __ICARUS__
+initial begin
+  begin
+    reg started;
+    started <= 1;
+    @(posedge started);
+  end
+  forever begin
+    #0;
+`else
+always_comb begin
+`endif
+)");
+    fout->append("  ", check, "\n");
+    fout->append("`ifdef __ICARUS__\n    @(", get_wire_or_const(cond), ");\n  end\n`endif\nend\n");
+    fout->append("// synthesis translate_on\n");
+  };
   for (auto node : graph->body().nodes()) {
     if (!is_type_sub(node)) {
       continue;
@@ -3189,11 +3213,8 @@ void Cgen_verilog::create_subs(std::shared_ptr<File_output> fout, hhds::Graph* g
         loc = std::string{nm.get()};
       }
       note_src(fout, node);
-      fout->append("// synthesis translate_off\n");
-      fout->append("always_comb begin\n");
-      fout->append("  assert (", get_wire_or_const(cond), ") else $error(\"lgassert: ", loc.empty() ? std::string{"runtime check failed"} : loc, "\");\n");
-      fout->append("end\n");
-      fout->append("// synthesis translate_on\n");
+      runtime_check(cond, absl::StrCat("assert (", get_wire_or_const(cond),
+                                       ") else $error(\"lgassert: ", loc.empty() ? std::string{"runtime check failed"} : loc, "\");"));
       continue;
     }
 
@@ -3245,15 +3266,11 @@ void Cgen_verilog::create_subs(std::shared_ptr<File_output> fout, hhds::Graph* g
         detail += absl::StrCat(": ", msg);
       }
       note_src(fout, node);
-      fout->append("// synthesis translate_off\n");
-      fout->append("always_comb begin\n");
       if (kind == "assume" || kind == "assume_nocheck") {
-        fout->append("  assume (", get_wire_or_const(cond), ");\n");
+        runtime_check(cond, absl::StrCat("assume (", get_wire_or_const(cond), ");"));
       } else {
-        fout->append("  assert (", get_wire_or_const(cond), ") else $error(\"", detail, "\");\n");
+        runtime_check(cond, absl::StrCat("assert (", get_wire_or_const(cond), ") else $error(\"", detail, "\");"));
       }
-      fout->append("end\n");
-      fout->append("// synthesis translate_on\n");
       continue;
     }
 

@@ -65,6 +65,30 @@ grep -q 'different top-level instantiation' "$DIAG" || fail "assert-refuted must
 [ -s "$VOUT" ] || fail "compile must CONTINUE and still emit the netlist on a refuted assert"
 grep -q 'assert (' "$VOUT" || fail "the failing assert must be KEPT as a runtime check in the netlist: $(cat "$VOUT")"
 grep -q 'a and b must differ' "$VOUT" || fail "runtime assert must keep its \$error message: $(cat "$VOUT")"
+# Exercise the emitted checker independently of the formal result. Initial
+# inputs differ. The first change settles in the same time slot. Only
+# the second, sustained equality must fail.
+if [[ ${LHD_EXTERNAL_SIM:-0} == 1 ]]; then
+  cat >"$W/check.sv" <<'SV'
+module bench;
+  reg [7:0] a = 1, b = 2;
+  chk dut(.a, .b);
+  initial begin
+    #1 b = 1;
+    wait (dut.x == 2);
+    b = 2;
+    #1 b = 1;
+    #2 b = 2;
+    #2 $finish;
+  end
+endmodule
+SV
+  iverilog -g2012 -s bench -o "$W/check" "$W/check.sv" "$VOUT" || fail "cannot compile emitted assertion"
+  vvp "$W/check" >"$W/check.log" || fail "cannot run emitted assertion"
+  [[ $(grep -c 'ERROR: .*a and b must differ' "$W/check.log") == 1 ]] &&
+    grep -q 'Time: 2 ' "$W/check.log" || fail "runtime assertion sampled at the wrong time: $(cat "$W/check.log")"
+fi
+
 
 # ---------------------------------------------------------------------------
 # 2. A child `assume` refuted at its real call-site binding: same FAIL policy
