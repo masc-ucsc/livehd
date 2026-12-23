@@ -1,0 +1,30 @@
+/*
+:name: record_call_row
+:type: simulation
+*/
+type Meta = (id:U4, valid:U1)
+type Op   = (meta:Meta, rd:U5)
+comb build(id:U4) -> (r:Op) {
+  r = (meta=(id=id, valid=1), rd=id + 1)
+}
+pub mod record_call_row(id:U4, save:U1) -> (a:U4@[], b:U5@[]) {
+  reg buf:[2]Op = nil
+  a = buf[0].meta.id
+  b = buf[1].rd
+  for i in 0..<2 {
+    const entry = build(id=(id + i)#[0..+4])
+    if save != 0 {
+      buf[i] = entry
+    }
+  }
+}
+test record_call_row.store {
+  mut d = record_call_row
+  d.id   = 6
+  d.save = 1
+  step
+  d.save = 0
+  d.id   = 12
+  step
+  assert(d.a == 6 and d.b == 8)
+}

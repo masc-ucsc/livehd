@@ -1,0 +1,19 @@
+/*
+:name: port_record_embed
+:type: simulation
+*/
+type Meta = (id:U4, valid:U1)
+type Op   = (meta:Meta, rd:U5)
+pub comb build(meta:Meta) -> (r:Op) {
+  r = (meta=meta, rd=1)
+}
+pub mod port_record_embed(id:U4) -> (o:U6@[]) {
+  const d = build(meta=(id=id, valid=1))
+  o = d.meta.id + d.rd + d.meta.valid
+}
+test port_record_embed.project {
+  mut d = port_record_embed
+  d.id = 9
+  step
+  assert(d.o == 11)
+}

@@ -1,0 +1,24 @@
+/*
+:name: import_record_ports
+:type: simulation
+*/
+const packet = import("lib_record_value")
+const read   = import("lib_record_ports.read")
+pub mod relay<N=2>(data:[N]packet.Pair) -> (value:U8@[]) {
+  const port = read<N>(lanes=data)
+  value = port.value
+}
+pub mod import_record_ports(x:U8, y:U8) -> (value:U8@[]) {
+  mut data:[2]packet.Pair = nil
+  data[0] = (x=x, y=1)
+  data[1] = (x=2, y=y)
+  const out = relay<2>(data)
+  value = out.value
+}
+test import_record_ports.pins {
+  mut d = import_record_ports
+  d.x = 99
+  d.y = 12
+  step
+  assert(d.value == 111)
+}

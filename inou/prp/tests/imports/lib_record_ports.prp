@@ -1,0 +1,4 @@
+const shape = import("lib_record_value")
+pub mod read<N=2>(lanes:[N]shape.Pair) -> (value:U8@[]) {
+  value = lanes[0].x ^ lanes[N - 1].y
+}

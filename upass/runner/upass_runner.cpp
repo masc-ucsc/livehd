@@ -10396,6 +10396,18 @@ bool uPass_runner::try_resolve_tuple_get() {
     emit_inline_binding(dst, Lnast_node::create_ref(*rname));
     return true;
   }
+  // SSA projects a whole-record output through multi-key picks. A literal
+  // can embed a complete port whose top-level slot has no scalar pin.
+  if (!single_segment && detuple_tuple_values_.contains(src)) {
+    std::vector<std::pair<std::string, Lnast_node>> fields;
+    detuple_flatten_tuple_value(src, "", fields);
+    for (const auto& [field, value] : fields) {
+      if (field == key && (value.is_ref() || value.is_const())) {
+        emit_inline_binding(dst, value);
+        return true;
+      }
+    }
+  }
   // (3) a NESTED sub-tuple (`t.p` of `t = g(…)`, whose slots are the leaves
   // `p.x`, `p.y`): rebuild it as a tuple of those leaves, so a whole copy
   // or a later field read of dst resolves like any tuple value.
@@ -16906,7 +16918,8 @@ uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shar
   uPass_detuple_registry::Layout layout;
   const auto append_named = [&](const Lnast_nid& node, const std::string& prefix) {
     const auto name = callee->get_name(node);
-    const auto key = std::string(detuple_file_name(callee->get_top_module_name())) + "\n" + std::string(name);
+    // Imported record names belong to the callee's file namespace.
+    const auto key = detuple_registry_key(name, callee->get_top_module_name());
     const uPass_detuple_registry::Layout* fields = nullptr;
     if (const auto binding = binds.find(name); binding != binds.end()) {
       fields = &binding->second.tuple_fields;
@@ -21000,7 +21013,7 @@ std::string uPass_runner::detuple_resolve_alias(std::string key) const {
   return key;
 }
 
-std::string uPass_runner::detuple_registry_key(std::string_view type_name) const {
+std::string uPass_runner::detuple_registry_key(std::string_view type_name, std::string_view owner) const {
   // The registry is shared by every runner of one pass.upass invocation, and
   // ALL file wrappers run before any extracted/streamed function body. Keyed
   // by the bare type name, a later file's same-named `type T = (…)` silently
@@ -21008,7 +21021,7 @@ std::string uPass_runner::detuple_registry_key(std::string_view type_name) const
   // it (reproduced: an 8-bit field truncated to another file's 2-bit layout).
   // Types are file-scoped, so qualify by the owning source unit: a function
   // body "file.entity[...]" shares its file wrapper's prefix.
-  std::string key(detuple_file_name(lm->get_lnast()->get_top_module_name()));
+  std::string key(detuple_file_name(owner.empty() ? lm->get_lnast()->get_top_module_name() : owner));
   if (const auto member = type_name.rfind('.'); registry_ && member != std::string_view::npos) {
     const auto ns = type_name.substr(0, member);
     auto target = ns;
@@ -21775,8 +21788,8 @@ bool uPass_runner::try_detuple_store_impl() {
   // source with a known tuple shape takes this path (a scalar keeps the
   // unsupported-whole-tuple error below); a named field the destination lacks
   // is a shape error, as for a tuple literal.
-  const auto src_shape = rest.size() == 1 && rest[0].is_ref() && !split.memory ? try_tuple_shape(rest[0].get_name())
-                                                                               : std::optional<std::vector<std::pair<std::string, bool>>>{};
+  const auto src_shape = rest.size() == 1 && rest[0].is_ref() && (!split.memory || row) ? try_tuple_shape(rest[0].get_name())
+                                                                                        : std::optional<std::vector<std::pair<std::string, bool>>>{};
   const bool src_tuple = src_shape && !src_shape->empty() && !(src_shape->size() == 1 && src_shape->front().first == "0");  // "0": a scalar's carrier
   if (src_tuple) {
     const std::string src(rest[0].get_name());
@@ -21839,7 +21852,7 @@ bool uPass_runner::try_detuple_store_impl() {
   // destination must be one of those outputs and every output a field of the
   // destination (the named-tuple assignment rule); each leaf then reads its
   // output through tuple_get, as the shaped source above does.
-  if (rest.size() == 1 && rest[0].is_ref() && !split.memory) {
+  if (rest.size() == 1 && rest[0].is_ref() && (!split.memory || row)) {
     const std::string src(rest[0].get_name());
     if (const auto on = symbol_table_.sub_output_names.find(src); on != symbol_table_.sub_output_names.end() && !on->second.empty()) {
       const auto& outs = on->second;
