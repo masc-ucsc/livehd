@@ -1,8 +1,10 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "via_checks.hpp"
 
-#include "cut_rules.hpp"
+#include <limits>
+
 #include "routing_geometry.hpp"
+#include "routing_rules.hpp"
 
 namespace livehd::physical {
 namespace {
@@ -10,6 +12,100 @@ using Box = Cut_cross_spacing::Box;
 using Size = std::array<int64_t, 2>;
 Box box(const Rect& r) { return {int64_t(r.xl), int64_t(r.yl), int64_t(r.xh), int64_t(r.yh)}; }
 Size extent(const Rect& r) { return {int64_t(r.xh - r.xl), int64_t(r.yh - r.yl)}; }
+
+// A line end has two convex corners. A short shoulder left where a pad
+// joins a narrower wire has a concave corner and is not a line end.
+bool line_end(const Rect_edge& e, std::span<const Shape> shapes) {
+  return std::ranges::none_of(shapes, [&](const Shape& s) {
+    const auto& r = s.rect;
+    const double lo = e.vertical ? r.yl : r.xl, hi = e.vertical ? r.yh : r.xh;
+    const double start = e.vertical ? r.xl : r.yl, end = e.vertical ? r.xh : r.yh;
+    // The exposed edge is maximal. At a concave corner metal continues
+    // past its endpoint on the inside. A diagonal contact lies outside.
+    const bool inside = e.positive ? start < e.coordinate && end >= e.coordinate : start <= e.coordinate && end > e.coordinate;
+    return inside && ((lo < e.lo && hi >= e.lo) || (lo <= e.hi && hi > e.hi));
+  });
+}
+
+bool short_enclosure(std::span<const Enclosure_with_eol> rules, bool above, const Cut_rule_set& cuts, int cls, const Routing_occupancy& metal,
+                     const std::string& layer, const std::string& owner, const Rect& cut) {
+  // Include enough of both contours to decide their widths, even when
+  // several abutting rectangles form one end. Keep distinct owners apart.
+  int64_t radius = 0, width = 0, enclosure = 0;
+  for (const auto& r : rules) {
+    if (r.matches(above, cuts, cls)) {
+      width = std::max(width, r.width);
+      enclosure = std::max(enclosure, r.enclosure);
+      radius = std::max(radius, r.enclosure + int64_t(std::ceil(r.spacing)));
+    }
+  }
+  if (!width || !enclosure) {
+    return false;
+  }
+  radius = std::max(radius, 2 * width);
+  std::map<std::string, std::vector<Shape>> groups;
+  for (size_t j : metal.query(layer, cut, std::min<int64_t>(INT32_MAX, radius))) {
+    if (!metal.net_at(j).empty()) {
+      groups[metal.net_at(j)].push_back({layer, metal.rect_at(j)});
+    }
+  }
+  if (!groups.contains(owner)) {
+    return true;
+  }
+  const auto& own = groups.at(owner);
+  std::optional<std::vector<Rect_edge>> ends;
+  for (const auto& e : exposed_edges(layer, own)) {
+    if (e.hi - e.lo >= width) {
+      continue;
+    }
+    const double lo = std::max(e.lo, e.vertical ? cut.yl : cut.xl), hi = std::min(e.hi, e.vertical ? cut.yh : cut.xh);
+    const double side = e.vertical ? (e.positive ? cut.xh : cut.xl) : (e.positive ? cut.yh : cut.yl);
+    const double overhang = (e.coordinate - side) * (e.positive ? 1 : -1);
+    if (lo >= hi || overhang < 0 || overhang >= enclosure || !line_end(e, own)) {
+      continue;
+    }
+    if (overhang > 0) {
+      // A disconnected piece of the same net can also face the cut.
+      const auto [a, b] = std::minmax(side, e.coordinate);
+      const Rect strip = e.vertical ? Rect{a, lo, b, hi} : Rect{lo, a, hi, b};
+      if (!check_metal_union_context({layer, strip}, own).legal) {
+        continue;
+      }
+    }
+    // Most landings already have enough metal. Resolve facing line ends
+    // only for short landings, once for all the spacing conditions.
+    if (!ends) {
+      ends.emplace();
+      for (const auto& [net, shapes] : groups) {
+        for (const auto& edge : exposed_edges(layer, shapes)) {
+          if (edge.hi - edge.lo < width && line_end(edge, shapes)) {
+            ends->push_back(edge);
+          }
+        }
+      }
+    }
+    for (const auto& r : rules) {
+      if (e.hi - e.lo >= r.width || overhang >= r.enclosure || !r.matches(above, cuts, cls)) {
+        continue;
+      }
+      double gap = std::numeric_limits<double>::infinity();
+      for (const auto& other : *ends) {
+        if (other.vertical != e.vertical || other.positive == e.positive || other.hi - other.lo >= r.width
+            || std::max(e.lo, other.lo) >= std::min(e.hi, other.hi)) {
+          continue;
+        }
+        const double distance = (other.coordinate - e.coordinate) * (e.positive ? 1 : -1);
+        if (distance > 0) {
+          gap = std::min(gap, distance);
+        }
+      }
+      if (r.except_equal ? std::abs(gap - r.spacing) > 1e-9 : gap > r.spacing + 1e-9) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 // The preferred-direction edge must face the cut. A negative run measures
 // how far the wire ends short of the cut. WITHIN is strict, PARALLEL inclusive.
@@ -38,6 +134,12 @@ bool beside(const Cut_enclosure_rule& rule, const Rect& cut, bool horizontal, st
 
 Via_checks::Via_checks(const Technology& t, int64_t units, int64_t bucket, std::map<std::string, int64_t> defaults)
     : tech(t), dbu(units), cuts(bucket), metal(bucket), spacing(std::move(defaults)) {
+  for (const auto& [name, layer] : tech.layers) {
+    if (auto rules = compiled_enclosure_with_eol(layer.rules, dbu)) {
+      eol_rules.emplace(name, std::move(rules));
+      watches_metal = true;
+    }
+  }
   for (const auto& [name, layer] : tech.cut_layers) {
     const auto has = [&](const char* key, const char* word) {
       const auto it = layer.properties.find(key);
@@ -179,6 +281,17 @@ std::vector<Via_checks::Finding> Via_checks::check() const {
       const auto a = cuts.rect_at(i);
       if (watches_metal && landings[i].lower < order.size() && !rules->enclosures.empty()) {
         check_parallel(i, *rules);
+      }
+      if (!eol_rules.empty() && landings[i].lower < order.size()) {
+        const int cls = rules->class_of(extent(a));
+        for (bool above : {false, true}) {
+          const auto& landing = order[above ? landings[i].upper : landings[i].lower];
+          const auto it = eol_rules.find(landing);
+          if (it != eol_rules.end() && short_enclosure(*it->second, above, *rules, cls, metal, landing, cuts.net_at(i), a)) {
+            report("enclosure-with-eol", i, i);
+            break;
+          }
+        }
       }
       cuts.query_into(nearby, name, a, search);
       for (auto j : nearby) {

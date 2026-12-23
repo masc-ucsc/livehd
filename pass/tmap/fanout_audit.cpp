@@ -108,7 +108,7 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
     // Keep the color attribution, but count every pin at the real driver
     // when the published crossing no longer needs an isolation stage.
     const bool direct = options.direct_data && !clock && !reset && !deferred && crossing && count <= cap
-                        && (primary || edge.remote == 1 || !needs_tree_isolation(bound, binding, cells, gates, driver, n));
+                        && (primary || edge.remote == 1 || !needs_tree_isolation(bound, binding, cells, gates, driver, n, options.register_ladders));
     const auto topology = direct ? Color_fanout{.source = edge.source, .local = count} : edge;
     const auto tree = count && budget >= 2 && (deferred || crossing) ? topology.plan(budget) : std::vector<Color_fanout::Level>{};
     if (crossing) {

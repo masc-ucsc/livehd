@@ -9445,6 +9445,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         return in;
       });
     }
+    std::vector<std::vector<livehd::liberty::Dff_cell>> register_ladders;
     if (realize_at_end && mapped_output) {
       const auto realize = [&](const std::string& dir, bool publish) {
         trees_built = false;
@@ -9453,6 +9454,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto cells = design_cells("fanout trees");
         const auto limits = backward_limits();
         const bool resize = size_design && (ssyn_virtual || (backsearch != "check" && backsearch != "off" && !limits.strict && limits.max_area == 0));
+        if (resize && register_ladders.empty()) {
+          auto registers = livehd::liberty::resolve_dff_cells(liberty, "");
+          register_ladders.push_back(std::move(registers.ladder));
+          for (auto& ladder : registers.areset_ladder) {
+            register_ladders.push_back(std::move(ladder));
+          }
+        }
         const bool speed = (ssyn_virtual || (bsyn && backseed == "balanced")) && resize && !area_priority && target_policy.window_percent > 0
                            && target_policy.max_cell_percent > 0;
         livehd::tmap::Design_fanout_stats built;
@@ -9466,7 +9474,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                      .direct_data = finish_trees && resize,
                                                      .area_priority = area_priority,
                                                      .shield_window = speed ? static_cast<float>(target_policy.window_percent / 100) : 0.f,
-                                                     .shield_with_trees_only = ssyn_virtual});
+                                                     .shield_with_trees_only = ssyn_virtual,
+                                                     .register_ladders = register_ladders});
         } catch (const std::exception& error) {
           throw Lhd_error{"unsupported", std::string("fanout trees: ") + error.what(), ""};
         }
@@ -9494,6 +9503,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           sizing.reset_max = reset_max;
           sizing.cross_boundary = true;
           sizing.realized_cells = built.realized_cells;
+          sizing.register_ladders = register_ladders;
           sizing.size_passing_path = speed;
           sizing.area_priority = area_priority;
           sizing.delay_sweeps = area_priority && built.estimated_wns_ps >= 0 ? 0 : 4;
@@ -9546,7 +9556,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                                  .deferred_clock_max = clock_max,
                                                  .color_edges = true,
                                                  .direct_data = direct_data,
-                                                 .virtual_all = run_place || (virtual_data && !trees_built)};
+                                                 .virtual_all = run_place || (virtual_data && !trees_built),
+                                                 .register_ladders = register_ladders};
       const auto finalize = [&](hhds::GraphLibrary& design, livehd::tmap::Design_fanout_options fanout) {
         if (fanout.virtual_all) {
           return std::string{};
@@ -9555,7 +9566,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         auto step = std::format("synth.fanout.final.buffers={}.entries={}.drivers={}", final.buffers, final.entries, final.drivers);
         // The last fanout check can restore mandatory entry buffers. Size
         // them on their actual loads without allowing any topology edits.
-        if ((area_priority || finish_trees) && final.entries && trees_built) {
+        // Without new entries the removed ones still leave their drivers to size.
+        if ((area_priority || finish_trees) && trees_built) {
           const auto limits = backward_limits();
           if (!limits.strict && limits.max_area == 0) {
             auto actual = in;

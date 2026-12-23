@@ -146,6 +146,12 @@ TEST(RouteTech, RowPinViaFitsAcrossAbuttingRectanglesAndClearsBothLandingsAndCut
       {"M1", {.100, .089, .109, .111}}
   };
   EXPECT_TRUE(access.allows(master, {"A"}));
+  auto eol = tech;
+  eol.layers.at("M2").rules.properties["LEF58_ENCLOSUREWITHEOL"] = {"ENCLOSUREWITHEOL .020 FROMBELOW ENCLOSURESPACING 0 .010 ;"};
+  // The M2 wire can extend past the pad, while M1 must fit inside the pin.
+  EXPECT_TRUE(livehd::routing::Row_pin_access(eol, {}).allows(master, {"A"}));
+  eol.layers.at("M1").rules.properties["LEF58_ENCLOSUREWITHEOL"] = {"ENCLOSUREWITHEOL .020 FROMABOVE ENCLOSURESPACING 0 .010 ;"};
+  EXPECT_FALSE(livehd::routing::Row_pin_access(eol, {}).allows(master, {"A"}));
   auto larger_landing = tech;
   larger_landing.cut_layers.at("V1").enclosure[0] = {.002, .006};
   livehd::routing::Row_pin_access enclosed(larger_landing, {});
@@ -486,6 +492,19 @@ TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
   cut = stack();
   EXPECT_EQ(cut.layers.at(3).ext, 31);
   EXPECT_TRUE(cut.notes.empty());
+}
+
+TEST(RouteTech, MetalEolEnclosureExtendsOnlyTheMatchingViaEnd) {
+  auto tech = staggered_like();
+  auto& texts = tech.layers.at("M5").rules.properties["LEF58_ENCLOSUREWITHEOL"];
+  texts = {"ENCLOSUREWITHEOL .02425 CUTCLASS Vx FROMBELOW ENCLOSURESPACING .020 .015 ENCLOSURESPACING .040 .020 ;",
+           "ENCLOSUREWITHEOL .024 CUTCLASS Vx FROMABOVE ENCLOSURE .040 EXCEPTLINEENDSPACING .030 ;"};
+  const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
+  ASSERT_EQ(stack.layers.size(), 7u) << stack.blocked;
+  EXPECT_EQ(stack.cuts.at(3).upper_reach, 32);
+  EXPECT_EQ(stack.cuts.at(4).lower_reach, 0);
+  EXPECT_EQ(stack.layers.at(3).ext, 32);
+  EXPECT_TRUE(stack.notes.empty());
 }
 
 TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {

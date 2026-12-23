@@ -32,6 +32,13 @@ void       check_routed_pin_rules(const Technology&, const Floorplan&,
                                   const std::function<void(const Shape&, const std::string&, const std::string&)>& violation);
 // Bounding boxes of holes strictly smaller than the given area in a single net/layer's rectangle union (DBU squared).
 std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double minimum);
+// Exterior edges of one owner's metal union. With a query, keep only
+// edges overlapping a corresponding side of that rectangle.
+struct Rect_edge {
+  bool vertical, positive;
+  double coordinate, lo, hi;
+};
+std::vector<Rect_edge> exposed_edges(const std::string& layer, std::span<const Shape> shapes, const Rect* query = nullptr);
 // Exact geometric coverage for an explicit contour context. Query and all
 // same-layer context rectangles must be nonempty integral DBU rectangles; an
 // empty context fails. Other layers are ignored. This does not prove ownership,

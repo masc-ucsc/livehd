@@ -26,6 +26,82 @@ std::vector<Shape> contact(std::string low, std::string high, double width = 24,
   };
 }
 
+TEST(ViaChecks, EnclosureWithEolUsesExposedEndsAndActualGap) {
+  auto t = stack();
+  auto& property = t.layers.at("B").rules.properties["LEF58_ENCLOSUREWITHEOL"];
+  property = {"ENCLOSUREWITHEOL .03225 CUTCLASS P FROMBELOW ENCLOSURE .008 EXCEPTLINEENDSPACING .020 ;"};
+  const auto run = [&](int gap, bool extend = false, bool aligned = true) {
+    Via_checks v(t, 1000, 32, {});
+    EXPECT_TRUE(v.needs_metal());
+    v.via(contact("A", "B"), {0, 0}, "x");
+    // Complete the left end. The right end is 4 DBU past the cut, or 8
+    // when two abutting pieces of wire cover the original pad edge.
+    v.add(
+        {
+            "B", {-60, -4, 0, 28}
+    },
+        "x");
+    if (extend) {
+      v.add(
+          {
+              "B", {28, -4, 32, 12}
+      },
+          "x");
+      v.add(
+          {
+              "B", {28, 12, 32, 28}
+      },
+          "x");
+    }
+    if (gap > 0) {
+      const double x = 28 + gap, y = aligned ? -4 : 28;
+      v.add(
+          {
+              "B", {x, y, x + 60, y + 32}
+      },
+          "y");
+    }
+    return v.check();
+  };
+  const auto violations = run(0);
+  ASSERT_EQ(violations.size(), 1u);
+  EXPECT_EQ(violations.front().kind, "enclosure-with-eol");
+  EXPECT_TRUE(run(0, true).empty());
+  EXPECT_TRUE(run(20).empty());
+  EXPECT_EQ(run(19).size(), 1u);
+  EXPECT_EQ(run(21).size(), 1u);
+  EXPECT_EQ(run(20, false, false).size(), 1u);
+  property = {"ENCLOSUREWITHEOL .033 ENCLOSURESPACING .010 .004 ENCLOSURESPACING .020 .006 ;"};
+  EXPECT_TRUE(run(20).empty());
+  EXPECT_EQ(run(21).size(), 1u);
+  property = {"ENCLOSUREWITHEOL .032 ENCLOSURESPACING 0 .007 ;"};
+  EXPECT_TRUE(run(0).empty());
+  property = {"ENCLOSUREWITHEOL .033 CUTCLASS Q ENCLOSURESPACING 0 .007 ; ENCLOSUREWITHEOL .033 FROMABOVE ENCLOSURESPACING 0 .007 ;"};
+  EXPECT_TRUE(run(0).empty());
+}
+
+TEST(ViaChecks, CornerContactDoesNotHideAShortLineEnd) {
+  auto t = stack();
+  t.layers.at("B").rules.properties["LEF58_ENCLOSUREWITHEOL"] = {"ENCLOSUREWITHEOL .033 FROMBELOW ENCLOSURESPACING 0 .008 ;"};
+  Via_checks v(t, 1000, 32, {});
+  v.via(contact("A", "B"), {0, 0}, "x");
+  v.add(
+      {
+          "B", {-60, -4, 0, 28}
+  },
+      "x");
+  // The upper right corner touches another piece of the same net.
+  // The entire right edge is still exposed, 4 DBU from the cut.
+  v.add(
+      {
+          "B", {28, 28, 68, 60}
+  },
+      "x");
+  const auto violations = v.check();
+  ASSERT_EQ(violations.size(), 1U);
+  EXPECT_EQ(violations.front().kind, "enclosure-with-eol");
+}
+
 TEST(ViaChecks, ContinuousDepthUsesOverlapAndRespectsArraysAndRange) {
   auto t = stack();
   t.max_via_stack = Max_via_stack{2, {}, {}};

@@ -96,6 +96,8 @@ public:
   // Until design timing selects a strength, budget the largest area in its eligible family.
   [[nodiscard]] double buffer_area_bound() const { return buffer_ ? gate(sizes(*buffer_).back()).area : 0; }
   [[nodiscard]] bool has_grouped() const { return grouped_; }
+  // The group sizes of its cells of seven to nine inputs, as Cut::truth holds them, each once.
+  [[nodiscard]] std::span<const uint64_t> grouped_shapes() const { return shapes_; }
   // False: the library realizes no two-input XOR in either phase; the mapper lowers XOR nodes to ANDs.
   [[nodiscard]] bool maps_xor() const { return maps_xor_; }
   // Delays are picoseconds from the library tables (false: unit delays).
@@ -124,6 +126,7 @@ private:
   std::shared_ptr<const liberty::timing::Library> timing_;
   std::vector<Paired_cell> pairs_;
   std::vector<Gate> gates_;
+  std::vector<uint64_t> shapes_;
   std::vector<std::vector<uint32_t>> size_lists_;
   std::vector<uint32_t> size_list_;  // per gate, its entry of size_lists_
   std::vector<Match> matches_;

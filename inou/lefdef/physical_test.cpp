@@ -847,6 +847,40 @@ END LIBRARY
   })
                   .legal);
 }
+TEST(Physical, RoutingEnclosureWithEolBindsTheCutFromAbove) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "enclosure_with_eol.lef";
+  std::ofstream(path) << R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+  LAYER LEF58_ENCLOSUREWITHEOL STRING ;
+  LAYER LEF58_CUTCLASS STRING ;
+END PROPERTYDEFINITIONS
+LAYER M1 TYPE ROUTING ; DIRECTION HORIZONTAL ; WIDTH 0.02 ; SPACING 0.02 ;
+  PROPERTY LEF58_ENCLOSUREWITHEOL "
+    ENCLOSUREWITHEOL .02025 CUTCLASS dot FROMABOVE ENCLOSURE .007 EXCEPTLINEENDSPACING .04 ;
+    ENCLOSUREWITHEOL .02025 CUTCLASS dot FROMBELOW ENCLOSURESPACING .02 .012 ;" ;
+END M1
+LAYER V1 TYPE CUT ; WIDTH .016 ; SPACING .016 ;
+  PROPERTY LEF58_CUTCLASS "CUTCLASS dot WIDTH .016 ; CUTCLASS bar WIDTH .016 LENGTH .024 ;" ;
+END V1
+END LIBRARY
+)";
+  const auto tech = read_lef({path.string()});
+  Signal_metal_rules rules(tech, Floorplan{});
+  EXPECT_EQ(rules.property_error("M1"), "");
+  EXPECT_EQ(rules.clearance("M1"), 20);
+  EXPECT_TRUE(rules
+                  .rectangle({
+                      "M1", {0, 0, 120, 20}
+  })
+                  .legal);
+  const auto need = [&](int length, bool above, int width) {
+    return cut_enclosures(tech.cut_layers.at("V1"), 1000, {16, length}, above, tech.layers.at("M1"), {120, width}, {}).at(0);
+  };
+  EXPECT_EQ(need(16, false, 20), (std::array<int64_t, 2>{7, 0}));
+  EXPECT_EQ(need(16, true, 20)[0], 12);
+  EXPECT_EQ(need(24, false, 20)[0], 0);
+  EXPECT_EQ(need(16, false, 21)[0], 0);
+}
 TEST(Physical, MaskConditionalPrlAndWrongWayWidthSurviveImport) {
   const auto path = std::filesystem::path(testing::TempDir()) / "mask_prl.lef";
   std::ofstream(path) << R"(VERSION 5.8 ;

@@ -57,6 +57,8 @@ struct Tech_cut {
   // How far a default-width wire has to run past the cut centre for the enclosure rules of the cut layer
   // (0: the pad is enough). The lower one stays 0 on the pin via, whose landing is the pin.
   int lower_reach = 0, upper_reach = 0;
+  // Check the enclosure supplied by the joined pin or wire rectangles at the via centre.
+  bool enclosed(const physical::Technology&, int64_t dbu, bool above, std::span<const physical::Rect>, int x, int y) const;
   // LEF58_MAXSPACING binds the class of the cut: another cut of the layer has to lie within this distance. Set only
   // when the layer has no single-cut via of a class without the rule; the router then counts the vias left alone.
   int lonely = 0;

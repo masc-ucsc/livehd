@@ -629,6 +629,85 @@ TEST(DesignSizer, MappedReaderCannotBypassImmovableBuffer) {
   }
 }
 
+TEST(DesignSizer, RegisterResizeRequiresMovableCellAndCompatiblePortIds) {
+  for (std::string_view scenario : {"movable", "fixed", "locked", "reordered", "reordered_target", "tree", "single_strength"}) {
+    SCOPED_TRACE(scenario);
+    const bool tree = scenario == "tree" || scenario == "single_strength";
+    Design d(2000);
+    d.inputs.io_load_ff = 1;
+    d.inputs.sdc_text = "create_clock -name clk -period 2000 [get_ports clk]\n";
+    std::vector<liberty::Dff_cell> ladder;
+    for (const bool strong : {false, true}) {
+      liberty::Dff_cell cell;
+      cell.name = strong ? "FF2" : "FF1";
+      cell.d_pin = "D";
+      cell.clk_pin = "CLK";
+      cell.q_pin = "Q";
+      ladder.push_back(cell);
+      d.inputs.liberty_text.insert(d.inputs.liberty_text.rfind('}'), std::format(R"(
+        cell({}) {{ area : {}; ff(IQ,IQN) {{ next_state : "D"; clocked_on : "CLK"; }}
+          pin(CLK) {{ direction : input; clock : true; }}
+          pin(D) {{ direction : input; }}
+          pin(Q) {{ direction : output; function : "IQ"; max_capacitance : {}; }} }}
+      )",
+                                                                                 cell.name, strong ? 5 : 4, strong ? 4 : 1.5));
+      if (scenario == (strong ? "reordered_target" : "reordered")) {
+        auto io = d.library.create_io(cell.name);
+        io->add_input("CLK", 1);
+        io->add_input("D", 2);
+        io->add_output("Q", 3);
+      }
+    }
+    auto io = d.library.create_io("top");
+    io->add_input("clk", 1);
+    io->add_input("a", 2);
+    auto g = io->create_graph();
+    auto flop = gu::create_typed_node(*g, Ntype_op::Sub);
+    flop.set_subnode(liberty::create_dff_io(d.library, ladder.front()));
+    flop.attr(hhds::attrs::name).set("state");
+    if (scenario == "fixed" || scenario == "locked") {
+      Ann_place pose;
+      pose.status = scenario == "fixed" ? Ann_place::Status::FIXED : Ann_place::Status::LOCKED;
+      flop.attr(attrs::place).set(pose);
+    }
+    g->get_input_pin("clk").connect_sink(flop.create_sink_pin("CLK"));
+    g->get_input_pin("a").connect_sink(flop.create_sink_pin("D"));
+    auto buffer = d.cell(*g, "BUFx1", "isolate");
+    flop.create_driver_pin("Q").connect_sink(buffer.create_sink_pin("A"));
+    for (int i = 0; i < 2; ++i) {
+      const auto name = std::format("y{}", i);
+      io->add_output(name, i + 3);
+      auto gate = d.cell(*g, tree ? "INVx1" : "NAND2x1", name);
+      gu::set_color(gate, i + 1);
+      buffer.create_driver_pin("Y").connect_sink(gate.create_sink_pin("A"));
+      if (!tree) {
+        g->get_input_pin("a").connect_sink(gate.create_sink_pin("B"));
+      }
+      gate.create_driver_pin("Y").connect_sink(g->get_output_pin(name));
+    }
+    const auto id = buffer.get_definition_index();
+    const std::array stages{
+        std::pair{id.gid, id.value}
+    };
+    if (scenario == "single_strength") {
+      ladder.pop_back();
+    }
+    const std::array ladders{ladder};
+    const auto stats = tmap::size_design(
+        d.library, "top", d.inputs, d.cells,
+        {.delay_sweeps = 0, .area_sweeps = 0, .max_fanout = 4, .cross_boundary = true, .realized_cells = stages, .register_ladders = ladders});
+    const bool movable = scenario == "movable" || scenario == "tree";
+    EXPECT_EQ(stats.registers, movable ? 1U : 0U);
+    EXPECT_EQ(stats.dissolved, movable ? 1U : 0U);
+    EXPECT_EQ(cell_of(*g, "state"), movable ? "FF2" : "FF1");
+    if (scenario == "tree") {
+      const tmap::Design_fanout_options published{.timing = false, .color_edges = true, .direct_data = true, .register_ladders = ladders};
+      EXPECT_EQ(tmap::bound_design_fanout(d.library, "top", d.inputs, d.cells, 4, published).buffers, 0u);
+      EXPECT_TRUE(tmap::check_design_fanout(*g, d.inputs, d.cells, 4, published).error.empty());
+    }
+  }
+}
+
 TEST(DesignSizer, TimingAliasIsNotADirectBufferEdge) {
   Design d(300);
   const auto g = buffered(d, true);

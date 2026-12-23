@@ -159,6 +159,19 @@ struct Cut_rule_set {
 // Parsed once per thread and cut layer (the cache compares the property text, so an edited layer recompiles).
 // Throws std::invalid_argument for unsupported LEF58_CUTCLASS or LEF58_MAXSPACING text.
 std::shared_ptr<const Cut_rule_set> compiled_cut_rules(const Cut_layer&, int64_t dbu);
+// Routing-layer LEF58_ENCLOSUREWITHEOL, one entry per spacing condition, in DBU.
+// FROMBELOW selects the upper landing of the via, FROMABOVE the lower one.
+struct Enclosure_with_eol {
+  std::string cut_class;
+  std::optional<bool> upper_landing;
+  int64_t width = 0, enclosure = 0;
+  double spacing = 0;
+  bool except_equal = false;
+  bool matches(bool above, const Cut_rule_set& cuts, int cls) const {
+    return (!upper_landing || *upper_landing == above) && (cut_class.empty() || (cls >= 0 && cuts.classes[cls].name == cut_class));
+  }
+};
+std::shared_ptr<const std::vector<Enclosure_with_eol>> compiled_enclosure_with_eol(const Metal_rules&, int64_t dbu);
 // Class name to {width, length} in DBU. single_cut receives the classes with CUTS 1.
 std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer&, int64_t dbu,
                                                           std::set<std::string>* single_cut = nullptr);

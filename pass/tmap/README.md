@@ -132,11 +132,19 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
    edges, built from the region's LUT network. A LUT of more than two inputs is
    expanded on its inputs. XOR nodes are used only when the library has an XOR
    or XNOR cell; otherwise an XOR is three ANDs.
-3. **Cuts.** When the library has wide gates, each AND root can add one
-   grouped cut by walking two associative levels. The mapper tracks the
-   phase of each leaf and evaluates this cut in delay, area-flow and exact
-   area rounds. A shared product retains its other readers. The grouped cut
-   stays outside the ordinary cut merge and the six-input peephole.
+3. **Cuts.** When the library has wide gates, each AND root also gets
+   grouped cuts over two associative levels, for every group shape in the
+   library. Either level can stop at an inner node, so a wide gate can
+   take a part of a longer sum. When no shape fits exactly, a leaf may
+   feed two pins: a product of one input then fills a group of two. The
+   mapper looks at up to 64 cuts per root and shape, adds those of the
+   equivalent structures, and keeps the earliest and the cheapest for each
+   phase next to the ones in use. The delay round sets the target of the
+   region at reference loads, so it only sees the cuts that take a whole
+   sum. The mapper tracks the phase of each leaf and
+   evaluates these cuts in delay, area-flow and exact area rounds. A shared
+   product retains its other readers. Grouped cuts stay outside the
+   ordinary cut merge and the six-input peephole.
    Priority cuts of up to 6 leaves with their truth tables, 12 per
    node besides the node's fanin cut. Supports are reduced and dominated cuts
    dropped.

@@ -63,6 +63,16 @@ double spacing(const ph::Technology& tech, const std::string& name, int64_t dbu)
 }
 }  // namespace
 
+bool Tech_cut::enclosed(const ph::Technology& tech, int64_t dbu, bool above, std::span<const Rect> metal, int x, int y) const {
+  const std::array<int64_t, 2> extent{std::llround(ph::pin_width_through(metal, false, x, y)), std::llround(ph::pin_width_through(metal, true, x, y))};
+  const auto options
+      = ph::cut_enclosures(tech.cut_layers.at(name), dbu, {2 * int64_t(hx), 2 * int64_t(hy)}, above, tech.layers.at(above ? upper : lower), extent, {});
+  return std::ranges::any_of(options, [&](const auto& e) {
+    const double dx = hx + e[0], dy = hy + e[1];
+    return ph::rect_union_covers({x - dx, y - dy, x + dx, y + dy}, metal);
+  });
+}
+
 Row_pin_port::Row_pin_port(const ph::Technology& t, const ph::Signal_metal_rules& metal_rules, const ph::Macro& macro, const ph::Pin& pin, size_t port,
                            const Ann_place& pose, int64_t units)
     : tech(t), rules(metal_rules), dbu(units) {
@@ -171,18 +181,20 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
   const auto* cut_rule = via ? &tech.cut_layers.at(via->name) : nullptr;
   const bool enclosure = via
                          && (cut_rule->enclosure != decltype(cut_rule->enclosure){} || !cut_rule->qualified_enclosures.empty()
-                             || cut_rule->properties.contains("LEF58_ENCLOSURE") || cut_rule->properties.contains("LEF58_EOLENCLOSURE"));
-  // The rules of the cut layer are parsed once (ph::compiled_cut_rules); a call here only evaluates them.
-  const auto enclosed = [&](bool above, const std::string& layer_name, std::array<int64_t, 2> extent, const auto& covers) {
-    const auto options = ph::cut_enclosures(*cut_rule, dbu, {2 * int64_t(via->hx), 2 * int64_t(via->hy)}, above, tech.layers.at(layer_name), extent, {});
-    return std::ranges::any_of(options, [&](const auto& e) {
-      const double x = via->hx + e[0], y = via->hy + e[1];
-      return covers(Rect{-x, -y, x, y});
-    });
-  };
+                             || cut_rule->properties.contains("LEF58_ENCLOSURE") || cut_rule->properties.contains("LEF58_EOLENCLOSURE")
+                             || tech.layers.at(pin_layer).rules.properties.contains("LEF58_ENCLOSUREWITHEOL")
+                             || tech.layers.at(wire_layer).rules.properties.contains("LEF58_ENCLOSUREWITHEOL"));
   if (enclosure) {
     const auto& pad = lower ? via->upper_pad : via->lower_pad;
-    if (!enclosed(lower, wire_layer, {std::llround(pad.xh - pad.xl), std::llround(pad.yh - pad.yl)}, [&](const Rect& r) { return pad.contains(r); })) {
+    std::vector<Rect> wire_metal{pad};
+    // The stack can meet a line-end enclosure by running the wire past the pad.
+    const double reach = lower ? via->upper_reach : via->lower_reach;
+    if (reach > 0 && layer.rules.properties.contains("LEF58_ENCLOSUREWITHEOL")) {
+      const double end = std::ceil(reach / grid) * grid;
+      wire_metal.push_back(h ? Rect{-end, -half, end, half} : Rect{-half, -end, half, end});
+      keep_clear(wire_layer, wire_metal.back(), spacing(tech, wire_layer, dbu));
+    }
+    if (!via->enclosed(tech, dbu, lower, wire_metal, 0, 0)) {
       return false;
     }
   }
@@ -235,9 +247,7 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
       }
     }
     if (via) {
-      if (enclosure
-          && !enclosed(!lower, pin_layer, {std::llround(ph::pin_width_through(shapes, false, x, y)), std::llround(ph::pin_width_through(shapes, true, x, y))},
-                       [&](const Rect& r) { return ph::rect_union_covers(r.translated(x, y), shapes); })) {
+      if (enclosure && !via->enclosed(tech, dbu, !lower, shapes, x, y)) {
         return false;
       }
       const double pin_width = ph::pin_width_through(shapes, tech.layers.at(pin_layer).direction == "HORIZONTAL", x, y) / dbu;

@@ -472,8 +472,13 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     if (std::isfinite(pin_delay_sum[entry.match.gate])) {
       entries.push_back(entry);
       lib.grouped_ = true;
+      const auto shape = std::min(entry.truth, ~entry.truth);
+      if (!std::ranges::contains(lib.shapes_, shape)) {
+        lib.shapes_.push_back(shape);
+      }
     }
   }
+  std::ranges::sort(lib.shapes_);
   entries.reserve(best.size());
   for (const auto& [slot, match] : best) {
     entries.push_back({slot.truth, match, slot.leaves});

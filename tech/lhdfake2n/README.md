@@ -65,6 +65,11 @@ bazel-bin/lhd/lhd synth design.v --set synth.liberty=/tmp/sized/cells.lib --set 
 - A fixed pseudo random factor moves every function, strength, pin and edge.
   About one gate in eight is slow, heavy on its inputs or too wide. The
   numbers are the same on every host.
+- A gate with the groups 2222, 332 or 333 is a little faster than the best
+  build from smaller gates at most strengths, with less area. The random
+  slowdown of a whole function is capped for them, and single strengths can
+  still be poor. A mapper that seldom uses them on a design with wide
+  selections leaves speed and area behind.
 
 ## Reproduce fresh floorplan generation
 

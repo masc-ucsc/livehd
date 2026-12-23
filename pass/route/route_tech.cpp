@@ -101,7 +101,8 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
                + "; vias left alone are counted, not repaired");
     }
     if (rule.enclosure == decltype(rule.enclosure){} && rule.qualified_enclosures.empty() && rules->enclosures.empty() && rules->eol_enclosures.empty()
-        && rules->enclosure_error.empty()) {
+        && rules->enclosure_error.empty() && !tech.layers.at(c.lower).rules.properties.contains("LEF58_ENCLOSUREWITHEOL")
+        && !tech.layers.at(c.upper).rules.properties.contains("LEF58_ENCLOSUREWITHEOL")) {
       return std::nullopt;
     }
     struct Side {

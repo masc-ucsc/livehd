@@ -310,6 +310,21 @@ Routed expect_rule_kept(const std::string& name, const std::string& lef, const T
 }
 }  // namespace
 
+TEST(CutRulesRoute, MetalEnclosureWithEolLengthensWiresInTheWrittenDef) {
+  auto lef = with(toy_lef(), "END PROPERTYDEFINITIONS", "  LAYER LEF58_ENCLOSUREWITHEOL STRING ;\nEND PROPERTYDEFINITIONS");
+  lef = with(lef, "END M2\n", R"(  PROPERTY LEF58_ENCLOSUREWITHEOL "ENCLOSUREWITHEOL .145 CUTCLASS SQ FROMBELOW ENCLOSURESPACING .10 .060 ;" ;
+END M2
+)");
+  const auto plain = route("eol_plain", toy_lef());
+  expect_connected(plain);
+  auto failures = verified("eol_plain", lef, plain.def);
+  EXPECT_GT(failures["enclosure-with-eol"], 0) << listed(failures);
+  const auto routed = route("eol_extended", lef);
+  expect_connected(routed);
+  EXPECT_EQ(routed.stat("verify_enclosure_with_eol"), 0);
+  EXPECT_TRUE(verified("eol_extended", lef, routed.def).empty());
+}
+
 TEST(CutRulesRoute, EveryNetConnectsThroughTheViasTheRulesLeave) {
   const auto lef = toy_lef();
   const auto stack = stack_of("base", lef);

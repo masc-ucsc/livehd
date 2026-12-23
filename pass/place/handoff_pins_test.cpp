@@ -230,6 +230,18 @@ TEST(HandoffPins, EndBandsAtTheDieEdgeMovePinsInwardOnGrid) {
   EXPECT_EQ(pins[4].x, 934);
   EXPECT_EQ(pins[5].y, 934);
 }
+TEST(HandoffPins, EnclosureWithEolDoesNotBlockAnIsolatedIoPin) {
+  auto tech = technology();
+  const auto fp = floorplan();
+  const auto expected = handoff_pins(tech, fp, "M4", "M5");
+  auto& rules = tech.layers.at("M4").rules;
+  rules.unsupported.insert("PROPERTY LEF58_ENCLOSUREWITHEOL");
+  auto& texts = rules.properties["LEF58_ENCLOSUREWITHEOL"];
+  texts = {"ENCLOSUREWITHEOL .025 CUTCLASS dot FROMABOVE ENCLOSURE .018 EXCEPTLINEENDSPACING .04 ;"};
+  EXPECT_EQ(handoff_pins(tech, fp, "M4", "M5"), expected);
+  texts.push_back("ENCLOSUREWITHEOL .025 ENCLOSURESPACING .04 ;");
+  EXPECT_THROW(handoff_pins(tech, fp, "M4", "M5"), std::invalid_argument);
+}
 TEST(HandoffPins, LefAntennaPropertyWarnsWithoutChangingClearance) {
   const auto path = std::filesystem::path(testing::TempDir()) / "antenna.lef";
   std::ofstream(path) << R"(VERSION 5.8 ;

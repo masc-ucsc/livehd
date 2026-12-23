@@ -24,6 +24,18 @@ Shape metal(double xl, double yl, double xh, double yh) {
   };
 }
 }  // namespace
+TEST(RoutingRules, MalformedEnclosureWithEolKeepsLayerIneligible) {
+  auto tech = technology();
+  auto& texts = tech.layers.at("M2").rules.properties["LEF58_ENCLOSUREWITHEOL"];
+  for (const char* bad : {"", "ENCLOSUREWITHEOL .03 ENCLOSURE .01 ;", "ENCLOSUREWITHEOL .03 ENCLOSURESPACING .05 ;",
+                          "ENCLOSUREWITHEOL .03 FROMABOVE FROMBELOW ENCLOSURESPACING 0 .01 ;", "ENCLOSUREWITHEOL .03 ENCLOSURESPACING 0 -.01 ;",
+                          "ENCLOSUREWITHEOL .03 ENCLOSURESPACING .02 .01 UNKNOWN ;"}) {
+    texts = {"ENCLOSUREWITHEOL .03 ENCLOSURESPACING 0 .01 ;", bad};
+    Signal_metal_rules rules(tech, Floorplan{});
+    EXPECT_TRUE(rules.property_error("M2").contains("LEF58_ENCLOSUREWITHEOL")) << bad;
+    EXPECT_FALSE(rules.clearance("M2")) << bad;
+  }
+}
 TEST(RoutingRules, EnclosedAreaMeasuresConnectedVoidsAndExcludesOpenChannels) {
   std::vector<Rect> metal{
       {0, 0, 10,  2},

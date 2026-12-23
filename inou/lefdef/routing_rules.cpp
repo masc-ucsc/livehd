@@ -228,11 +228,6 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
 }
 
 namespace {
-// Strict token reader: unknown qualifiers make the entire layer ineligible.
-struct Rect_edge {
-  bool vertical, positive;
-  double coordinate, lo, hi;
-};
 std::array<Rect_edge, 4> edges(const Rect& r) {
   return {
       {{true, false, r.xl, r.yl, r.yh}, {true, true, r.xh, r.yl, r.yh}, {false, false, r.yl, r.xl, r.xh}, {false, true, r.yh, r.xl, r.xh}}
@@ -255,25 +250,23 @@ bool union_covers(const Shape& query, std::span<const Shape> shapes) {
   }
   return rect_union_covers(query.rect, context);
 }
-std::vector<Rect_edge> exposed_edges(const Shape& query, std::span<const Shape> shapes) {
-  const auto query_edges = edges(query.rect);
-  if (shapes.empty()) {
-    return {query_edges.begin(), query_edges.end()};
-  }
+}  // namespace
+std::vector<Rect_edge> exposed_edges(const std::string& layer, std::span<const Shape> shapes, const Rect* query) {
+  const auto query_edges = edges(query ? *query : Rect{});
   std::vector<Rect_edge> exposed;
   for (const auto& shape : shapes) {
-    if (shape.layer != query.layer) {
+    if (shape.layer != layer) {
       continue;
     }
     for (const auto& edge : edges(shape.rect)) {
-      if (std::ranges::none_of(query_edges, [&](const auto& part) {
+      if (query && std::ranges::none_of(query_edges, [&](const auto& part) {
             return part.vertical == edge.vertical && part.positive == edge.positive && part.coordinate == edge.coordinate;
           })) {
         continue;
       }
       std::vector<std::pair<double, double>> blocked;
       for (const auto& cover : shapes) {
-        if (cover.layer != query.layer) {
+        if (cover.layer != layer) {
           continue;
         }
         const auto normal_lo = edge.vertical ? cover.rect.xl : cover.rect.yl;
@@ -311,6 +304,9 @@ std::vector<Rect_edge> exposed_edges(const Shape& query, std::span<const Shape> 
       merged.push_back(edge);
     }
   }
+  if (!query) {
+    return merged;
+  }
   std::erase_if(merged, [&](const auto& edge) {
     return std::ranges::none_of(query_edges, [&](const auto& part) {
       return part.vertical == edge.vertical && part.positive == edge.positive && part.coordinate == edge.coordinate
@@ -319,6 +315,7 @@ std::vector<Rect_edge> exposed_edges(const Shape& query, std::span<const Shape> 
   });
   return merged;
 }
+namespace {
 Rect edge_region(const Rect_edge& e, double backward, double forward, double side) {
   const auto lo = e.coordinate - (e.positive ? backward : forward);
   const auto hi = e.coordinate + (e.positive ? forward : backward);
@@ -612,6 +609,11 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
           throw std::invalid_argument("empty property");
         }
         for (const auto& text : it->second) {
+          if (key == "LEF58_ENCLOSUREWITHEOL") {
+            // Validate all statements together. Only a via has a cut to enclose.
+            compiled_enclosure_with_eol(layer.rules, dbu_);
+            break;
+          }
           if (key == "LEF58_BOUNDARYBLOCKAGE" || key == "LEF58_BOUNDARYEOLBLOCKAGE" || key == "LEF58_BOUNDARYOLDBLOCKAGE") {
             if (die_.empty() || !integral_dbu(die_) || (layer.direction != "HORIZONTAL" && layer.direction != "VERTICAL")) {
               throw std::invalid_argument("boundary rule requires a die and preferred direction");
@@ -896,8 +898,8 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
   }
   // Keep the legacy rectangular hot path allocation-free.
   const auto a_rect_edges = edges(a.rect), b_rect_edges = edges(b.rect);
-  const auto a_exposed = a_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(a, a_union);
-  const auto b_exposed = b_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(b, b_union);
+  const auto a_exposed = a_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(a.layer, a_union, &a.rect);
+  const auto b_exposed = b_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(b.layer, b_union, &b.rect);
   const std::span<const Rect_edge> a_edges = a_union.empty() ? std::span<const Rect_edge>(a_rect_edges) : a_exposed;
   const std::span<const Rect_edge> b_edges = b_union.empty() ? std::span<const Rect_edge>(b_rect_edges) : b_exposed;
   const auto& extension = extensions_.at(a.layer);

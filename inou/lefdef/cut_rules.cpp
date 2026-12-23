@@ -482,6 +482,73 @@ void compile_eol_enclosures(Cut_rule_set& set, const Cut_layer& cut, int64_t dbu
   }
 }
 }  // namespace
+std::shared_ptr<const std::vector<Enclosure_with_eol>> compiled_enclosure_with_eol(const Metal_rules& metal, int64_t dbu) {
+  const auto it = metal.properties.find("LEF58_ENCLOSUREWITHEOL");
+  if (it == metal.properties.end()) {
+    return {};
+  }
+  using Rules = std::vector<Enclosure_with_eol>;
+  struct Entry {
+    int64_t dbu;
+    std::vector<std::string> texts;
+    std::shared_ptr<const Rules> rules;
+  };
+  // As with compiled_cut_rules, via selection repeatedly visits the same layers.
+  thread_local std::vector<Entry> cache;
+  for (const auto& entry : cache) {
+    if (entry.dbu == dbu && entry.texts == it->second) {
+      return entry.rules;
+    }
+  }
+  auto rules = std::make_shared<Rules>();
+  for (const auto& text : it->second) {
+    Words in{lef58_tokens(text), 0, "LEF58_ENCLOSUREWITHEOL"};
+    const auto distance = [&] {
+      const auto v = in.value() * dbu;
+      if (v > INT32_MAX) {
+        in.fail("distance out of range");
+      }
+      return v;
+    };
+    do {
+      in.begin = in.i;
+      in.expect("ENCLOSUREWITHEOL");
+      Enclosure_with_eol r;
+      r.width = int64_t(std::ceil(distance() - 1e-9));
+      if (in.take("CUTCLASS")) {
+        r.cut_class = in.name();
+      }
+      if (in.take("FROMABOVE")) {
+        r.upper_landing = false;
+      } else if (in.take("FROMBELOW")) {
+        r.upper_landing = true;
+      }
+      if (in.take("ENCLOSURE")) {
+        r.enclosure = int64_t(std::ceil(distance() - 1e-9));
+        in.expect("EXCEPTLINEENDSPACING");
+        r.spacing = distance();
+        r.except_equal = true;
+        rules->push_back(r);
+      } else {
+        do {
+          in.expect("ENCLOSURESPACING");
+          r.spacing = distance();
+          r.enclosure = int64_t(std::ceil(distance() - 1e-9));
+          rules->push_back(r);
+        } while (in.peek("ENCLOSURESPACING"));
+      }
+      in.expect(";");
+    } while (!in.done());
+  }
+  if (rules->empty()) {
+    throw std::invalid_argument("empty LEF58_ENCLOSUREWITHEOL");
+  }
+  if (cache.size() >= 64) {
+    cache.erase(cache.begin());
+  }
+  cache.push_back({dbu, it->second, rules});
+  return rules;
+}
 int Cut_rule_set::class_of(const std::array<int64_t, 2>& size) const {
   const int64_t width = std::min(size[0], size[1]), length = std::max(size[0], size[1]);
   int found = no_class;
@@ -1213,6 +1280,15 @@ std::vector<std::array<int64_t, 2>> cut_enclosures(const Cut_layer& cut, int64_t
   const int cls = rules->class_of(cut_size);
   if (cls == Cut_rule_set::illegal_orientation) {
     return {};
+  }
+  // There is no opposing line end yet. Keep every possible requirement, even
+  // when the cut layer has no enclosure statements of its own.
+  if (const auto eols = compiled_enclosure_with_eol(metal.rules, dbu)) {
+    for (const auto& e : *eols) {
+      if (width < e.width && e.matches(above, *rules, cls)) {
+        toward_end = std::max(toward_end, e.enclosure);
+      }
+    }
   }
   if (rules->enclosures.empty()) {
     return with_eol(std::move(classics));

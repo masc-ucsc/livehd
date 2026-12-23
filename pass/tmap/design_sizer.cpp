@@ -164,6 +164,23 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
     }
   }
 
+  // Register strengths share Liberty pin names, but an existing GraphIO
+  // may number them differently. Replacing a subnode preserves port IDs.
+  std::vector<const std::vector<liberty::Dff_cell>*> registers_of(types.types(), nullptr);
+  for (const auto& ladder : options.register_ladders) {
+    for (const auto& cell : ladder) {
+      const auto decl = library.find_io(cell.name);
+      if (decl && !has_dff_ports(*decl, cell)) {
+        continue;
+      }
+      if (const auto type = types.find(cell.name); type != kNone && types.type(type).sequential) {
+        registers_of[type] = &ladder;
+      }
+    }
+  }
+  std::map<std::pair<hhds::Gid, hhds::Nid>, std::vector<uint32_t>> register_cells;
+  std::map<std::pair<hhds::Gid, hhds::Nid>, uint32_t> register_start;  // the type of each register that changed
+
   const auto net_limits = fanout_limits(bound, options.max_fanout);
   const auto roles = fanout_roles(bound, binding, cells, gate_of);
   // A clock net answers to the clock caps (the stages under a gate, the leaves), which are not the data cap
@@ -194,6 +211,10 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       const auto &node = bound.cell_node[c];
       explicit_cell[c] = node.is_valid() && node.attr(attrs::user_cell).has();
       const auto type = netlist.type_of(c);
+      if (registers_of[type] && node.is_valid() && !explicit_cell[c] && sizable_target(c)) {
+        const auto key = node.get_definition_index();
+        register_cells[{key.gid, key.value}].push_back(c);
+      }
       if (node.is_invalid() || gate_of[type] == kNone || !sizable_target(c)) {
         continue;
       }
@@ -715,7 +736,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         if (((roles[to] | roles[from]) & (attrs::signal_clock | attrs::signal_reset)) || netlist.untimed(driver)) {
           return false;
         }
-        if (needs_tree_isolation(bound, binding, cells, gate_of, driver, from)) {
+        if (needs_tree_isolation(bound, binding, cells, gate_of, driver, from, options.register_ladders)) {
           return false;
         }
       }
@@ -1137,6 +1158,32 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         }
       }
     }
+    // Any other buffer is a candidate too. The mapper or an earlier edit put it there for loads that have changed since.
+    {
+      std::vector<bool> candidate(groups.size());
+      for (const auto g : branches) {
+        candidate[g] = true;
+      }
+      for (uint32_t g = 0; g < groups.size(); ++g) {
+        if (!candidate[g] && !dissolved[g] && tree_kind(groups[g].front()) == 1 && std::ranges::all_of(groups[g], data_stage)) {
+          branches.push_back(g);
+        }
+      }
+    }
+    // A stronger driver loads its own inputs more, so an endpoint on the side can lose a little. The worst slack and the
+    // total decide, no endpoint may start to fail, and on a passing design none may drop below the worst one.
+    float longest = 0;
+    for (const auto& clock : engine.constraints().clocks) {
+      if (std::isfinite(clock.period_ps)) {
+        longest = std::max(longest, clock.period_ps);
+      }
+    }
+    const bool passing = options.size_passing_path && engine.wns() >= 0 && std::isfinite(engine.wns()) && longest > 0;
+    const auto limit = passing ? engine.wns() + longest * static_cast<float>(inputs.critical_targets->window_percent / 100) : 0.f;
+    const auto total = [&] { return passing ? engine.tns_below(limit) : engine.tns(); };
+    const auto no_worse = [&](size_t mark, float wns, float tns) {
+      return engine.preserves_setup(mark, passing ? wns / longest : 0, std::min(0.f, wns)) && engine.wns() >= wns - kTie && total() >= tns - kTie;
+    };
     for (const auto branch : branches) {
       if (out_of_work()) {
         break;
@@ -1144,6 +1191,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       if (dissolved[branch]) {
         continue;
       }
+      const auto wns = engine.wns(), tns = total();
       if (std::ranges::any_of(groups[branch], [&](auto c) {
             const auto net = input_net(c);
             return net == kNone || (roles[net] & (attrs::signal_clock | attrs::signal_reset));
@@ -1167,7 +1215,6 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       if (tree_kind(groups[branch].front()) != 1 || (common_driver && dissolved[parent])) {
         continue;
       }
-      const auto branch_guard = options.size_passing_path && engine.wns() >= 0 ? 1.f : 0.f;
       // Different instantiations can have different drivers, including
       // registers without a sizing ladder. Try the existing strengths together.
       if (!common_driver) {
@@ -1189,9 +1236,62 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
           return (gate == kNone || !cells.gate(gate).max_fanout || netlist.sinks_of(net).size() <= *cells.gate(gate).max_fanout)
                  && !net_electrical(engine, net);
         };
-        if (!dissolve(engine, branch, true) || !std::ranges::all_of(fronts, legal) || !engine.preserves_setup(mark, branch_guard)) {
+        if (!dissolve(engine, branch, true)) {
           engine.rollback(mark);
           continue;
+        }
+        const auto good = [&] { return std::ranges::all_of(fronts, legal) && no_worse(mark, wns, tns); };
+        if (!good()) {
+          // The registers in front, all of one family and strength, grow together.
+          const auto trial = engine.mark();
+          std::set<std::pair<hhds::Gid, hhds::Nid>> drivers;
+          const auto first = netlist.type_of(netlist.cell_of(netlist.driver_of(fronts.front())));
+          const auto* ladder = registers_of[first];
+          size_t cells_in_front = 0;
+          for (const auto net : fronts) {
+            const auto cell = netlist.cell_of(netlist.driver_of(net));
+            if (!ladder || netlist.type_of(cell) != first || bound.cell_node[cell].is_invalid()) {
+              ladder = nullptr;
+              break;
+            }
+            const auto key = bound.cell_node[cell].get_definition_index();
+            if (const auto at = register_cells.find({key.gid, key.value}); at == register_cells.end()) {
+              ladder = nullptr;
+              break;
+            } else if (drivers.insert(at->first).second) {
+              cells_in_front += at->second.size();
+            }
+          }
+          const auto saved = types.type(original[branch]).area * groups[branch].size();
+          bool found = false;
+          for (size_t rung = 0; ladder && !found && rung < ladder->size(); ++rung) {
+            const auto type = types.find((*ladder)[rung].name);
+            if (type == kNone || registers_of[type] != ladder || type == first || types.type(type).area < types.type(first).area
+                || (types.type(type).area - types.type(first).area) * cells_in_front > saved + kTie || refused.contains({first, type})) {
+              continue;
+            }
+            ++stats.trials;
+            try {
+              for (const auto& key : drivers) {
+                for (const auto cell : register_cells.at(key)) {
+                  engine.resize_cell(cell, type);
+                }
+              }
+              found = good();
+            } catch (const std::invalid_argument&) {
+              refused.emplace(first, type);
+            }
+            if (!found) {
+              engine.rollback(trial);
+            }
+          }
+          if (!found) {
+            engine.rollback(mark);
+            continue;
+          }
+          for (const auto& key : drivers) {
+            register_start.try_emplace(key, first);
+          }
         }
         dissolved[branch] = true;
         rewires.push_back({branch, 0, 0, kDissolve});
@@ -1199,8 +1299,6 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       engine.accept_edits();
       const auto old = netlist.type_of(groups[parent].front());
-      // A realized branch can be shielding the critical driver even when every endpoint meets setup.
-      // For a passing delay objective, preserve each affected endpoint up to its setup budget.
       const auto mark = engine.mark();
       if (!dissolve(engine, branch, true)) {
         engine.rollback(mark);
@@ -1208,7 +1306,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       }
       const auto trial = engine.mark();
       const auto allowed
-          = [&](uint32_t type) { return attempt(engine, trial, parent, old, type) && electrical(engine, parent) == 0 && engine.preserves_setup(mark, branch_guard); };
+          = [&](uint32_t type) { return attempt(engine, trial, parent, old, type) && electrical(engine, parent) == 0 && no_worse(mark, wns, tns); };
       uint32_t best = allowed(old) ? old : kNone;
       if (best == kNone && ladder_of[old] != kNone) {
         const auto saved = types.type(original[branch]).area * groups[branch].size();
@@ -2031,6 +2129,11 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
         netlist.retype(c, original[group], true);
       }
     }
+    for (const auto& [key, type] : register_start) {
+      for (const auto c : register_cells.at(key)) {
+        netlist.retype(c, type);
+      }
+    }
     if (plan.reused) {
       return std::nullopt;
     }
@@ -2152,6 +2255,13 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
                              decl.name));
       }
     }
+  }
+  for (const auto& [key, start] : register_start) {
+    const auto c = register_cells.at(key).front();
+    const auto type = netlist.type_of(c);
+    const auto cell = std::ranges::find(*registers_of[type], types.type(type).name, &liberty::Dff_cell::name);
+    bound.cell_node[c].set_subnode(liberty::create_dff_io(library, *cell));
+    ++stats.registers;
   }
   stats.area_after = area();
   if (realization) {

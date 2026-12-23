@@ -116,7 +116,7 @@ struct Compound {
 void exhaustive(const Subject& g, const Map_result& mapped, const Match_library& lib) {
   ASSERT_TRUE(mapped.ok) << mapped.reason;
   const auto count = g.sources.size();
-  ASSERT_LE(count, kMaxGatePins);
+  ASSERT_LE(count, 12);
   for (unsigned base = 0; base < (1U << count); base += 64) {
     std::vector<uint64_t> inputs(count);
     for (unsigned i = 0; i < count; ++i) {
@@ -162,6 +162,135 @@ TEST(Mapper, GroupedCellsUseAllNinePinsAndKeepSideReaders) {
   const auto mapped = map(ninth, lib, {.peephole = true});
   exhaustive(ninth, mapped, lib);
   EXPECT_EQ(mapped.netlist.cells.size(), 2U);
+}
+
+TEST(Mapper, GroupedCellsTakeAPartOfALongerProductAndASingleInput) {
+  const auto lib = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B")
+                                    + test::cell("OR2", 1, {"A", "B"}, "A|B") + Compound{"AO2222", "2222"}.cell() + "}");
+  // Ten inputs: the product of four comes from two AND2 in front of the wide cell.
+  const auto longer = Compound{"", "4222"}.subject();
+  const auto part = map(longer, lib, {});
+  exhaustive(longer, part, lib);
+  EXPECT_EQ(count_cells(part, lib, "AO2222"), 1U);
+  EXPECT_EQ(part.netlist.cells.size(), 3U);
+  // Seven inputs: two pins read the input that is a product of its own.
+  const auto single = Compound{"", "1222"}.subject();
+  const auto repeated = map(single, lib, {});
+  exhaustive(single, repeated, lib);
+  EXPECT_EQ(count_cells(repeated, lib, "AO2222"), 1U);
+  EXPECT_EQ(repeated.netlist.cells.size(), 1U);
+}
+
+TEST(Mapper, RepeatedPinCompetesAcrossAllGroupShapes) {
+  // Both cells can take a+b+c+d*e*f with a repeated input. The first
+  // shape needs an output inverter, the second implements it directly.
+  const auto lib
+      = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B") + test::cell("OR2", 1, {"A", "B"}, "A|B")
+                         + Compound{"AOI1114", "1114", true, true}.cell() + Compound{"AO1123", "1123"}.cell() + "}");
+  const auto g = Compound{"", "1113"}.subject();
+  const auto mapped = map(g, lib, {});
+  exhaustive(g, mapped, lib);
+  EXPECT_EQ(count_cells(mapped, lib, "AO1123"), 1U);
+  EXPECT_EQ(mapped.netlist.cells.size(), 1U);
+}
+
+TEST(Mapper, DelayRoundRequiresTheWholeOuterSum) {
+  const auto lib = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B")
+                                    + test::cell("OR2", 1, {"A", "B"}, "A|B") + Compound{"AO133", "133"}.cell() + "}");
+  const auto g = Compound{"", "1133"}.subject();
+  // A separate OR2 can feed the singleton pin during area recovery.
+  // That partial sum must not set the initial delay target.
+  Map_options delay;
+  delay.flow_rounds = delay.exact_rounds = 0;
+  const auto initial = map(g, lib, delay);
+  exhaustive(g, initial, lib);
+  EXPECT_EQ(count_cells(initial, lib, "AO133"), 0U);
+  const auto recovered = map(g, lib, {});
+  exhaustive(g, recovered, lib);
+  EXPECT_EQ(count_cells(recovered, lib, "AO133"), 1U);
+}
+
+TEST(Mapper, XorRepresentativeCanUseAGroupedAlternative) {
+  const auto lib
+      = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B") + test::cell("OR2", 1, {"A", "B"}, "A|B")
+                         + test::cell("XOR2", 1, {"A", "B"}, "A^B") + Compound{"AO2222", "2222"}.cell() + "}");
+  auto g = Compound{"", "2222"}.subject();
+  const auto plain = g.outputs.front();
+  const auto extra = g.add_source();
+  const auto representative = g.add_xor(g.add_xor(plain, extra), extra);
+  g.outputs = {representative};
+  g.choices[representative >> 1U] = {plain ^ (representative & 1U)};
+  const auto mapped = map(g, lib, {});
+  exhaustive(g, mapped, lib);
+  EXPECT_EQ(count_cells(mapped, lib, "AO2222"), 1U);
+  EXPECT_EQ(mapped.netlist.cells.size(), 1U);
+}
+
+TEST(Mapper, GroupedCellsSeeTheGroupsOfAnEquivalentStructure) {
+  const auto lib = test::library_of("library(w) {" + test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B")
+                                    + test::cell("OR2", 1, {"A", "B"}, "A|B") + Compound{"AO2222", "2222"}.cell() + "}");
+  for (const bool inverted : {false, true}) {
+    // One sum of four products as is, and the same function as a selection on the first input.
+    Subject g;
+    std::array<uint32_t, 8> in{};
+    for (auto& lit : in) {
+      lit = g.add_source();
+    }
+    const auto rest = g.add_or(g.add_or(g.add_and(in[2], in[3]), g.add_and(in[4], in[5])), g.add_and(in[6], in[7]));
+    const auto plain = g.add_or(g.add_and(in[0], in[1]), rest);
+    const auto select = g.add_or(g.add_and(in[0], g.add_or(in[1], rest)), g.add_and(in[0] ^ 1U, rest));
+    ASSERT_LT(plain >> 1U, select >> 1U);
+    g.outputs = {select ^ static_cast<unsigned>(inverted)};
+    const auto hidden = map(g, lib, {});
+    exhaustive(g, hidden, lib);
+    EXPECT_GT(hidden.netlist.cells.size(), 2U);
+    g.choices[select >> 1U] = {plain ^ (select & 1U)};
+    const auto found = map(g, lib, {});
+    exhaustive(g, found, lib);
+    EXPECT_EQ(count_cells(found, lib, "AO2222"), 1U);
+    EXPECT_EQ(found.netlist.cells.size(), 1U + static_cast<unsigned>(inverted));
+  }
+}
+
+TEST(Mapper, GroupedCellsKeepTheFunctionOfRandomTrees) {
+  std::string cells = test::cell("INV", 1, {"A"}, "!A") + test::cell("AND2", 1, {"A", "B"}, "A&B") + test::cell("OR2", 1, {"A", "B"}, "A|B");
+  for (const auto& c : std::vector<Compound>{
+           {"AO2222", "2222"},
+           {"AOI332", "332", true, true},
+           {"OA333", "333", false},
+           {"OAI2222", "2222", false, true}
+  }) {
+    cells += c.cell();
+  }
+  const auto lib = test::library_of("library(w) {" + cells + "}");
+  std::mt19937 rng(7);
+  size_t wide = 0;
+  for (unsigned trial = 0; trial < 2000; ++trial) {
+    Subject g;
+    std::vector<uint32_t> open;
+    for (unsigned i = 0; i < 10; ++i) {
+      open.push_back(g.add_source() ^ (rng() & 1U));
+    }
+    // Uneven trees: join two literals until one is left. Some of them stay available and get a second reader.
+    while (open.size() > 1) {
+      const auto a = open[rng() % open.size()];
+      std::erase(open, a);
+      const auto b = open[rng() % open.size()];
+      if (rng() % 8 != 0) {
+        std::erase(open, b);
+      }
+      open.push_back(rng() & 1U ? g.add_and(a, b) : g.add_or(a, b));
+    }
+    g.outputs = {open.front()};
+    const auto mapped = map(g, lib, {});
+    SCOPED_TRACE(trial);
+    exhaustive(g, mapped, lib);
+    wide += std::ranges::count_if(mapped.netlist.cells, [](const auto& cell) { return cell.fanins.size() > kMaxLeaves; });
+    if (HasFailure()) {
+      break;
+    }
+  }
+  EXPECT_GT(wide, 100U);
 }
 
 TEST(Mapper, PriceOnlyLiveNetsAndIncludeTheExtraBranchOfARepeatedProduct) {

@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include "cut_rules.hpp"
 #include "routing_occupancy.hpp"
 
 namespace livehd::physical {
@@ -16,6 +17,7 @@ class Via_checks {
   std::vector<Landing> landings;
   std::map<std::string, std::vector<size_t>> by_layer;
   std::map<std::string, int64_t> spacing, obstruction_reach;
+  std::map<std::string, std::shared_ptr<const std::vector<Enclosure_with_eol>>> eol_rules;
   bool watches_metal = false;
 
 public:

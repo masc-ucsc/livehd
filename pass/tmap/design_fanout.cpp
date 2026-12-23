@@ -543,14 +543,45 @@ std::vector<uint32_t> fanout_limits(const fast::Bound_graph& bound, uint32_t des
   return limits;
 }
 
+bool has_dff_ports(const hhds::GraphIO& io, const liberty::Dff_cell& cell) {
+  const auto input = [&](const std::string& name, hhds::Port_id port) { return io.has_input(name) && io.get_input_port_id(name) == port; };
+  return io.get_input_pin_decls().size() == 2U + !cell.reset0_pin.empty() + !cell.reset1_pin.empty() && io.get_output_pin_decls().size() == 1
+         && input(cell.d_pin, 1) && input(cell.clk_pin, 2) && io.has_output(cell.q_pin) && io.get_output_port_id(cell.q_pin) == 3
+         && (cell.reset0_pin.empty() || input(cell.reset0_pin, 4)) && (cell.reset1_pin.empty() || input(cell.reset1_pin, 5));
+}
+
 bool needs_tree_isolation(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells, const std::vector<uint32_t>& gate_of,
-                          uint32_t driver, uint32_t load_net) {
+                          uint32_t driver, uint32_t load_net, std::span<const std::vector<liberty::Dff_cell>> register_ladders) {
   const auto& nl = *bound.netlist;
-  const auto type = nl.type_of(nl.cell_of(driver));
-  if (gate_of[type] != kNone && !nl.types().type(type).sequential && !binding.sources.contains(driver)) {
-    return false;
+  const auto cell = nl.cell_of(driver);
+  const auto type = nl.type_of(cell);
+  const auto& master = nl.types().type(type);
+  if (!binding.sources.contains(driver)) {
+    if (!master.sequential && gate_of[type] != kNone) {
+      return false;
+    }
+    if (master.sequential && !register_ladders.empty() && bound.target_editable(cell)) {
+      const auto io = bound.cell_node[cell].get_subnode_io();
+      for (const auto& ladder : register_ladders) {
+        const auto current = std::ranges::find(ladder, master.name, &liberty::Dff_cell::name);
+        if (!io || current == ladder.end() || !has_dff_ports(*io, *current)) {
+          continue;
+        }
+        // A register already sized to the top rung keeps its direct loads
+        // at publication. A single-strength register still needs isolation.
+        for (const auto& other : ladder) {
+          const auto id = nl.types().find(other.name);
+          if (id != kNone && id != type && nl.types().type(id).sequential) {
+            const auto decl = io->get_library()->find_io(other.name);
+            if (!decl || has_dff_ports(*decl, other)) {
+              return false;
+            }
+          }
+        }
+      }
+    }
   }
-  // A register or macro cannot be upsized with its branches. Tree cells
+  // An unsizable driver cannot grow with its branches. Tree cells
   // can grow during electrical repair, including before the final entry
   // pass sees a shared receiver port for the first time.
   return std::ranges::any_of(nl.sinks_of(load_net), [&](auto sink) {
@@ -1765,7 +1796,8 @@ Design_fanout_stats bound_design_fanout(hhds::GraphLibrary& library, std::string
       }
       const bool ingress = options.realize && !clock && primary && ware_input(bound, net);
       const bool crossing = !buffered_clock && edge.needs_buffer(primary, branch);
-      const bool direct = crossing && options.direct_data && !clock && !reset && !wide && !needs_tree_isolation(bound, binding, cells, gate_of, driver, net);
+      const bool direct = crossing && options.direct_data && !clock && !reset && !wide
+                          && !needs_tree_isolation(bound, binding, cells, gate_of, driver, net, options.register_ladders);
       const bool boundary = ingress || (crossing && !direct);
       net_cap = max_fanout;
       // A net far from critical takes the fewest cells the cap allows.

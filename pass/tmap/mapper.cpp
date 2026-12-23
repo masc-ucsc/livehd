@@ -208,53 +208,96 @@ constexpr uint32_t kNone = std::numeric_limits<uint32_t>::max();
 // An output a cell or a source drives: not a constant, not undriven.
 constexpr bool driven(uint32_t lit) { return lit > 1 && lit != Subject::kUndriven; }
 
-// One additional cut for a pair of associative levels. A positive subject node is an AND.
-// Each negative AND below it is an OR of the complemented inputs. Keep the actual phases
-// and pin order so both the direct and De Morgan cell see their correct input arrivals.
-std::optional<Cut> grouped_cut(const Subject& g, uint32_t node) {
-  if (g.nodes[node].kind != Subject::Kind::and2) {
-    return std::nullopt;
+// The cuts of a pair of associative levels for one shape of the library, given by its group sizes. A positive subject
+// node is an AND. Each negative AND below it is an OR of the complemented inputs. Either level can stop at any node, so
+// a part of a longer sum fits too. With `repeat` one pin reads a leaf again: a product of one input fills a group of
+// two. The leaves keep their actual phases and pin order, so both the direct and the De Morgan cell see their input
+// arrivals.
+constexpr size_t kGroupedCuts = 64;  // looked at per node and shape
+enum class Grouping { whole, partial, repeat };
+void grouped_cuts(const Subject& g, uint32_t node, uint64_t shape, Grouping mode, std::vector<Cut>& out) {
+  std::array<unsigned, kMaxGatePins> sizes{};
+  unsigned groups = 0;
+  for (unsigned shift = 64; shift;) {
+    shift -= 4;
+    if (const auto size = static_cast<unsigned>(shape >> shift & 15U)) {
+      sizes[groups++] = size;
+    }
   }
+  const auto most = out.size() + kGroupedCuts;
   using Literals = std::array<uint32_t, kMaxGatePins>;
-  const auto flatten = [&](auto&& self, uint32_t lit, Literals& out, unsigned& count, unsigned depth) -> bool {
-    if (count == out.size() || depth >= out.size()) {
-      return false;
+  const auto is_and = [&](uint32_t lit) { return (lit & 1U) == 0 && g.nodes[lit >> 1U].kind == Subject::Kind::and2; };
+  // Every way to read the AND of `open[0..n)` as `want` literals: each one stays or splits into its two inputs.
+  const auto split = [&](auto&& self, Literals& open, unsigned n, Literals& done, unsigned count, unsigned want, const auto& take) -> void {
+    if (out.size() >= most || count + n > want) {
+      return;
     }
-    const auto& n = g.nodes[lit >> 1];
-    if ((lit & 1) == 0 && n.kind == Subject::Kind::and2) {
-      return self(self, n.in[0], out, count, depth + 1) && self(self, n.in[1], out, count, depth + 1);
+    if (!n) {
+      if (count == want) {
+        take();
+      }
+      return;
     }
-    out[count++] = lit;
-    return true;
+    const auto lit = open[n - 1];
+    const bool expandable = is_and(lit);
+    if (!expandable || mode != Grouping::whole) {
+      done[count] = lit;
+      self(self, open, n - 1, done, count + 1, want, take);
+    }
+    if (expandable && count + n < want) {
+      const auto& in = g.nodes[lit >> 1U].in;
+      open[n - 1] = in[0];
+      open[n] = in[1];
+      self(self, open, n + 1, done, count, want, take);
+    }
+    open[n - 1] = lit;  // the caller reads it again, and either call can have used its place
   };
-  Literals terms, leaves;
-  unsigned groups = 0, count = 0;
-  if (!flatten(flatten, 2 * node, terms, groups, 0)) {
-    return std::nullopt;
-  }
-  std::array<std::pair<unsigned, unsigned>, kMaxGatePins> order;
-  for (unsigned i = 0; i < groups; ++i) {
-    const unsigned start = count;
-    if (!flatten(flatten, terms[i] ^ 1U, leaves, count, 0)) {
-      return std::nullopt;
-    }
-    order[i] = {count - start, start};
-  }
-  if (count <= kMaxLeaves) {
-    return std::nullopt;
-  }
-  std::sort(order.begin(), order.begin() + groups);
-  Cut cut;
-  for (unsigned i = 0; i < groups; ++i) {
-    const auto [size, start] = order[i];
-    cut.truth = (cut.truth << 4) | size;
-    for (unsigned j = 0; j < size; ++j) {
-      const auto lit = leaves[start + j] ^ 1U;
-      cut.neg |= static_cast<uint16_t>((lit & 1U) << cut.k);
-      cut.leaves[cut.k++] = lit >> 1U;
-    }
-  }
-  return cut;
+  Literals open{2 * node}, terms{};
+  split(split, open, 1, terms, 0, groups, [&] {
+    // The terms take the sizes in every order that differs.
+    auto order = sizes;
+    do {
+      Cut cut;
+      cut.truth = shape;
+      std::array<unsigned, kMaxGatePins> at{};                             // the place of each size in the cut, smallest group first
+      const auto fill = [&](auto&& self, unsigned i, bool left) -> void {  // left: the repeated pin has no place yet
+        if (i == groups) {
+          if (left) {
+            return;
+          }
+          out.push_back(cut);
+          return;
+        }
+        // The first free group of this size.
+        unsigned start = 0, slot = 0;
+        for (; slot < groups && (sizes[slot] != order[i] || at[slot]); ++slot) {
+          start += sizes[slot];
+        }
+        at[slot] = 1;
+        const auto put = [&](const Literals& leaves, unsigned count, bool open_pin) {
+          for (unsigned j = 0; j < order[i]; ++j) {
+            const auto lit = leaves[std::min(j, count - 1)] ^ 1U;
+            cut.neg = static_cast<uint16_t>((cut.neg & ~(1U << (start + j))) | (lit & 1U) << (start + j));
+            cut.leaves[start + j] = lit >> 1U;
+          }
+          self(self, i + 1, open_pin);
+        };
+        for (const bool again : {false, true}) {
+          if (again && (!left || order[i] < 2)) {
+            break;
+          }
+          Literals inner{terms[i] ^ 1U}, leaves{};
+          const auto count = order[i] - (again ? 1U : 0U);
+          split(split, inner, 1, leaves, 0, count, [&] { put(leaves, count, left && !again); });
+        }
+        at[slot] = 0;
+      };
+      for (unsigned i = 0; i < groups; ++i) {
+        cut.k = static_cast<uint8_t>(cut.k + sizes[i]);
+      }
+      fill(fill, 0, mode == Grouping::repeat);
+    } while (std::next_permutation(order.begin(), order.begin() + groups));
+  });
 }
 
 // The table of `cut` over the leaves of `merged`, which contain its own.
@@ -679,8 +722,8 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
     trivial.truth = kVar[0];
     out.push_back(trivial);
     auto end = cut_begin_[m + 1];
-    if (end > cut_begin_[m] && cuts_[end - 1].k > kMaxLeaves) {
-      --end;  // the grouped cut participates in covering, never in ordinary truth-table merging
+    while (end > cut_begin_[m] && cuts_[end - 1].k > kMaxLeaves) {
+      --end;  // a grouped cut participates in covering, never in ordinary truth-table merging
     }
     out.insert(out.end(), cuts_.begin() + cut_begin_[m], cuts_.begin() + end);
   };
@@ -800,7 +843,7 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
   cuts_.push_back(fresh_[0]);
   for (const auto& cut : forced) {
     if (cut.k > kMaxLeaves) {
-      continue;  // regenerated independently below
+      continue;  // with the other grouped cuts below
     }
     if (std::none_of(cuts_.begin() + first, cuts_.end(), [&](const Cut& kept) { return same(kept, cut); })) {
       cuts_.push_back(cut);
@@ -874,9 +917,69 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
       cuts_.push_back(cut);
     }
   }
-  if (lib_.has_grouped()) {
-    if (const auto cut = grouped_cut(g_, node); cut && (!lib_.matches(cut->truth, cut->k).empty() || !lib_.matches(~cut->truth, cut->k).empty())) {
-      cuts_.push_back(*cut);
+  if (lib_.has_grouped() && (n.kind == Subject::Kind::and2 || g_.choices.contains(node))) {
+    // The grouped cuts come last. The ones in use stay, and of the others the earliest and the cheapest for each phase.
+    const auto wide = static_cast<uint32_t>(cuts_.size());
+    const auto keep = [&](const Cut& cut) {
+      if (std::none_of(cuts_.begin() + wide, cuts_.end(), [&](const Cut& c) { return c.truth == cut.truth && c.neg == cut.neg && same(c, cut); })) {
+        cuts_.push_back(cut);
+      }
+    };
+    for (const auto& cut : forced) {
+      if (cut.k > kMaxLeaves) {
+        keep(cut);
+      }
+    }
+    fresh_.clear();
+    if (n.kind == Subject::Kind::and2) {
+      // The delay round sets the target at reference loads. A partial sum
+      // can add readers those loads omit, so fully expand both levels.
+      for (const auto shape : lib_.grouped_shapes()) {
+        grouped_cuts(g_, node, shape, mode == Mode::delay ? Grouping::whole : Grouping::partial, fresh_);
+      }
+      // Prefer exact cuts. If none fit, let every repeated-pin shape compete.
+      if (fresh_.empty() && mode != Mode::delay) {
+        for (const auto shape : lib_.grouped_shapes()) {
+          grouped_cuts(g_, node, shape, Grouping::repeat, fresh_);
+        }
+      }
+    }
+    // An equivalent structure can show a group that this one hides.
+    if (const auto it = g_.choices.find(node); it != g_.choices.end()) {
+      for (const auto member : it->second) {
+        const auto id = member >> 1U;
+        if (id >= node) {
+          continue;
+        }
+        for (auto i = cut_begin_[id]; i < cut_begin_[id + 1]; ++i) {
+          if (cuts_[i].k > kMaxLeaves) {
+            fresh_.push_back(cuts_[i]);
+            fresh_.back().truth ^= member & 1U ? ~uint64_t{0} : 0;
+          }
+        }
+      }
+    }
+    for (unsigned phase = 0; phase < 2; ++phase) {
+      Cand early, cheap;
+      for (uint32_t c = 0; c < fresh_.size(); ++c) {
+        Cand best;
+        const auto v = 2 * node + phase;
+        consider(best, node, c, fresh_[c], phase, mode, mode == Mode::delay ? kInf : req_[v], est_[v], limit_of(v));
+        if (!best.valid()) {
+          continue;
+        }
+        if (!early.valid() || best.arr < early.arr) {
+          early = best;
+        }
+        if (best.feasible && (!cheap.valid() || best.cost < cheap.cost)) {
+          cheap = best;
+        }
+      }
+      for (const auto& pick : {early, cheap}) {
+        if (pick.valid()) {
+          keep(fresh_[pick.cut]);
+        }
+      }
     }
   }
   cut_begin_[node + 1] = static_cast<uint32_t>(cuts_.size());

@@ -83,13 +83,14 @@ def functions():
             expr = groups(sizes, first, then)
             yield Function(f"{name}I{sizes}", pins, {"Y": f"!({expr})"}, delay + more, strengths, rise=0.9, fall=0.88)
             yield Function(f"{name}{sizes}", pins, {"Y": expr}, delay + more + 4.6, strengths, 2, len(pins) + 3)
-    # Eight and nine inputs need two levels inside the cell. The inverting form adds a stage.
-    for sizes, delay in [("2222", 14.0), ("332", 15.5), ("333", 16.5)]:
+    # Eight and nine inputs need two levels inside the cell. The inverting form adds a stage. The same gates as separate
+    # cells are slower and take more room: the cell saves the gaps and the wires between them.
+    for sizes, delay in [("2222", 10.0), ("332", 12.5), ("333", 13.5)]:
         pins = "ABCDEFGHI"[: sum(map(int, sizes))]
         for name, first, then, more in [("AO", "&", "|", 0), ("OA", "|", "&", 2.5)]:
             expr = groups(sizes, first, then)
-            yield Function(f"{name}{sizes}", pins, {"Y": expr}, delay + more, SHORT, 2, len(pins) + 5)
-            yield Function(f"{name}I{sizes}", pins, {"Y": f"!({expr})"}, delay + more + 2.8, SHORT, 3, len(pins) + 6)
+            yield Function(f"{name}{sizes}", pins, {"Y": expr}, delay + more, SHORT, 2, len(pins) + 3)
+            yield Function(f"{name}I{sizes}", pins, {"Y": f"!({expr})"}, delay + more + 0.6, SHORT, 3, len(pins) + 4)
     yield Function("MUX2", "ABS", {"Y": "(!S&A)|(S&B)"}, 9.8, FULL, 2, 9, heavy="S", late={"S": 2})
     yield Function("MUX4", "ABCDST", {"Y": "(!T&!S&A)|(!T&S&B)|(T&!S&C)|(T&S&D)"}, 17.0, SHORT, 2, 18, heavy="ST", late={"S": 5, "T": 1})
     yield Function("HA", "AB", {"S": "A^B", "CO": "A&B"}, 8.0, SHORT, 2, 11, cap=1.9, late={"S": 3})
@@ -153,7 +154,8 @@ def ladder(f):
             delay *= 1 + 0.03 * (k - 1) / cap
         plain = f.name in ("INV", "BUF")
         name = f"{f.name}_X{k}"
-        delay *= noise(0.85, 1.2, f.name, "delay") * noise(0.92, 1.14, name, "delay")
+        # An unlucky factor on a wide cell would cancel what it saves over separate gates at every strength.
+        delay *= noise(0.85, 1.05 if len(f.pins) >= 8 else 1.2, f.name, "delay") * noise(0.92, 1.14, name, "delay")
         drive = DRIVE / k * noise(0.93, 1.08, f.name, "drive") * noise(0.95, 1.08, name, "drive")
         cap *= CAP * f.cap * noise(0.92, 1.1, f.name, "cap") * noise(0.96, 1.05, name, "cap")
         draw = noise(0, 1, name, "sites")

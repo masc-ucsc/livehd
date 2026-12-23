@@ -28,6 +28,7 @@
 // from positions, so a cross-region net is its to buffer.
 #include <cstdint>
 #include <iosfwd>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,6 +78,7 @@ struct Design_fanout_options {
   // more slack than the worst path can reach by its own isolation are left alone.
   float shield_window = 0;
   bool shield_with_trees_only = false;  // avoid starting a sizing pass for optional isolation alone
+  std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
 };
 
 // A color is an occurrence. Two instances of one definition can both read the same bit.
@@ -131,9 +133,13 @@ Fanout_audit audit_design_fanout(std::ostream& out, hhds::Graph& top, const timi
 // Per net, apply the policy of the driving definition (uncolored inputs use the design cap).
 std::vector<uint32_t> fanout_limits(const timing::fast::Bound_graph& bound, uint32_t design_max);
 
+// A strength change must preserve the port numbering of create_dff_io.
+bool has_dff_ports(const hhds::GraphIO& io, const liberty::Dff_cell& cell);
+
 // Test the proposed load net before a bypass, or the actual load net at publication.
 bool needs_tree_isolation(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
-                          const std::vector<uint32_t>& gate_of, uint32_t driver, uint32_t load_net);
+                          const std::vector<uint32_t>& gate_of, uint32_t driver, uint32_t load_net,
+                          std::span<const std::vector<liberty::Dff_cell>> register_ladders);
 
 // Resolve source control annotations across mapped buffer and inverter chains. Indexed by timing net.
 std::vector<uint8_t> fanout_roles(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,

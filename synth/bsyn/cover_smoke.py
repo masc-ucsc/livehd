@@ -46,9 +46,9 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
     if warm:
         assert report["incremental"]["misses"] == 0, report["incremental"]
     elif calls == 80:
-        # Comparing both topologies up front already finds the winning multiplier.
-        # The XAG-only multiplier and the sum still need to publish a challenger.
-        assert choice.endswith(".kept=base") == (rtl.stem == "mul_best"), log
+        # The plain sum keeps its baseline. The carry-in sum and both
+        # multiplier seeds exercise publication of a winning challenger.
+        assert choice.endswith(".kept=base") == (rtl.stem == "sum"), (rtl.stem, choice, log)
         assert report["incremental"]["misses"] > 0  # the actual trial, not a second pass over its cache
         # A busy or small test host can admit fewer jobs than requested.
         groups = [(int(n), int(k)) for n, k in re.findall(r"cover group: (\d+) requested, (\d+) simultaneous", log)]
@@ -64,7 +64,8 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
 multiplier = "input [4:0] a,b, output reg y); wire [9:0] p=a*b; always @(posedge clk) y<=p[4];"
 for key, body in (
-    ("sum", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),  # not wide enough for its own color
+    ("sum", "input [7:0] a,b, output reg [7:0] y); always @(posedge clk) y<=a+b;"),  # not wide enough for its own color
+    ("carry", "input [8:0] a,b, output reg [8:0] y); always @(posedge clk) y<=a+b+1;"),
     ("mul_best", multiplier),
     ("mul_xag", multiplier),
 ):
@@ -97,7 +98,7 @@ endmodule
 """)
 clock = root / "publication.sdc"
 # At each period the generated adder wins, with 10 ps left on the pass-through.
-for name, mode, period in (("pairs", "synth.tmap_pairs=true", 0.10), ("native", "synth.backsynth.seed=native", 0.14)):
+for name, mode, period in (("pairs", "synth.tmap_pairs=true", 0.10), ("native", "synth.backsynth.seed=native", 0.26)):
     clock.write_text(f"""create_clock -name clk -period {period} [get_ports clk]
 set_input_delay -clock clk 0 [all_inputs]
 set_output_delay -clock clk 0 [all_outputs]
