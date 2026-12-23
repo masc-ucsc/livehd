@@ -9,6 +9,9 @@
 
 namespace upass {
 
+// Recognize the front end's [index, index + constant) test slice.
+std::optional<unsigned> indexed_test_width(const Lnast& ln, Lnast_nid stmt, Lnast_nid lo, Lnast_nid hi);
+
 struct Test_ranges {
   std::map<std::string_view, Bounded_integer, std::less<>> storage;
   std::map<std::string_view, Lnast_nid, std::less<>> unbounded_carries;

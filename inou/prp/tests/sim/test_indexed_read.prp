@@ -1,0 +1,29 @@
+/*
+:name: test_indexed_read
+:type: simulation
+*/
+// The indices are DUT outputs. Test expressions must extract bits from
+// scalar and wide operands, including selections past the declared width.
+pub mod test_indexed_read(i:U10) -> (idx:U10@[0], s:S8@[0], u:U8@[0], wide:U520@[0]) {
+  idx = i
+  s = -128
+  u = 128
+  wide = (1 << 519) | (1 << 64) | 1
+}
+test test_indexed_read.reads {
+  mut d = test_indexed_read
+  tick 524 {
+    d.i = clock
+    step
+    assert(d.u#[d.idx] == U1(clock == 7))
+    assert(d.s#[d.idx] == U1(clock >= 7))
+    assert(d.wide#[d.idx] == U1(clock == 0 or clock == 64 or clock == 519))
+    if clock == 63 or clock == 518 {
+      assert(d.wide#[d.idx..+4] == 2)
+    }
+    if clock == 6 {
+      assert(d.s#[d.idx..+4] == 14)
+      assert(d.u#[d.idx..+4] == 2)
+    }
+  }
+}
