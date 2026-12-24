@@ -162,6 +162,8 @@ subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(sized_lib), '--emit-dir', 
 
 
 def sized(tag, *extra):
+    # Size for the requested clock. A mapping for a clock within reach leaves the sizing little to do.
+    extra = ('--set', 'synth.backsynth.aim=requested', *extra)
     result = root / f'{tag}.json'
     work = root / f'W_{tag}'
     completed = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',

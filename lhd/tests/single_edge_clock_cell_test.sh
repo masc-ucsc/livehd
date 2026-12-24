@@ -39,9 +39,9 @@ pub mod chain(clk:Clock, a:U1, b:U1, d:U8) -> (q0:U8@[], q1:U8@[], q2:U8@[]) {
   const c1 = Clock(clock_pin=clk, enable=a != 0)
   const c2 = Clock(clock_pin=c1, enable=(a & b) != 0)
   const c3 = Clock(clock_pin=c1, enable=b != 0)
-  reg r0:U8:[clock_pin=c2] = 0
-  reg r1:U8:[clock_pin=c3] = 0
-  reg r2:U8:[clock_pin=c1] = 0
+  reg r0:U8:[clock_pin=c2, ordering="old"] = 0
+  reg r1:U8:[clock_pin=c3, ordering="old"] = 0
+  reg r2:U8:[clock_pin=c1, ordering="old"] = 0
   r0 = d
   r1 = (d + 1)#[0..<8]
   r2 = (d + 2)#[0..<8]
@@ -73,7 +73,7 @@ EOF
 # A stateful call under a runtime branch: tolg gates the callee's clock.
 cat > "$W/act.prp" <<'EOF'
 mod inner(a:U8) -> (out:U8@[0]) {
-  reg q:U8 = 0
+  reg q:U8:[ordering="old"] = 0
   q = q ^ a
   out = q
 }

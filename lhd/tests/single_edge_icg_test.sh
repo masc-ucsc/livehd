@@ -646,11 +646,11 @@ EOF
   # NEGATIVE: the falling consumer on the LIVE arm instead of the held guard --
   # the very error the sampling exists to prevent. Derived from the netlist, not
   # hardcoded, and required to apply, elaborate, run and MISMATCH.
-  hold="$(sed -n 's/^if ((\(flop_[0-9]*\) & single_edge_phase)) begin$/\1/p' "$W/dual_norm.v" | head -1)"
+  hold="$(sed -n 's/^if ((\(flop_[0-9]*\) & single_edge_phase & len)) begin$/\1/p' "$W/dual_norm.v" | head -1)"
   [ -n "$hold" ] || fail "no sampled-held guard found in the normalized netlist"
   live="$(sed -n "s/^  ___next_${hold} = \([A-Za-z_][A-Za-z0-9_]*\);\$/\1/p" "$W/dual_norm.v" | head -1)"
   [ -n "$live" ] || fail "could not find what the held guard samples"
-  sed "s/^if ((${hold} & single_edge_phase)) begin\$/if ((${live} \& single_edge_phase)) begin/" \
+  sed "s/^if ((${hold} & single_edge_phase & len)) begin\$/if ((${live} \& single_edge_phase \& len)) begin/" \
       "$W/dual_norm.v" > "$W/dual_live.v"
   cmp -s "$W/dual_norm.v" "$W/dual_live.v" \
     && fail "the held-vs-live negative did not apply ($hold -> $live)"

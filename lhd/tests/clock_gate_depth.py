@@ -15,7 +15,8 @@ root = Path(os.environ["TEST_TMPDIR"])
 lib, _ = seq_library(root)
 source = Path("lhd/tests/clock_gate_depth.v")
 sdc = root / "clock.sdc"
-sdc.write_text("create_clock -period 2 -name clk [get_ports clk]\n"
+# Once the clock is met the search is over and only area counts, so take one that a path of 20 gates does not meet.
+sdc.write_text("create_clock -period 1.5 -name clk [get_ports clk]\n"
                "set_input_delay -clock clk 0.3 [get_ports {request decision d start}]\n"
                "set_output_delay -clock clk 0.1 [all_outputs]\n")
 
