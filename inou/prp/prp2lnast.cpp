@@ -6976,6 +6976,12 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
                 }
                 return t;
               };
+              // A grouped integer expression over earlier generics can only
+              // fold at specialization. Preserve its expression tree just as
+              // for a record default. Do not evaluate tuple types as values.
+              if (std::string_view(ts_node_type(literal)) == "paren_group" && ts_node_named_child_count(literal) == 1) {
+                record_defaults.emplace_back(std::format("%generic_integer_{}", generic_name), ts_node_named_child(literal, 0));
+              }
               const auto numeric = peel_balanced(std::string_view(default_text));
               if (numeric.size() > 1 && (numeric.front() == '-' || numeric.front() == '+') && std::isdigit(static_cast<unsigned char>(numeric[1])) != 0) {
                 // Best effort: from_pyrope THROWS on anything past a single signed

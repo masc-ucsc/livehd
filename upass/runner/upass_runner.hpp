@@ -1444,7 +1444,7 @@ protected:
   // positional `f(t)`). A Sub-bound callee (mod/pipe, or a comb kept as an
   // instance under inline=false) must then re-emit the call with the dotted
   // NAMED binding — the source spelling names no leaf port tolg could wire.
-  bool bind_call_actuals(const Lnast_tree_io& io, const std::vector<Actual>& actuals, bool commit, std::string_view callee_name,
+  bool bind_call_actuals(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Actual>& actuals, bool commit, std::string_view callee_name,
                          const livehd::diag::Span& call_span, std::vector<Lnast_node>& param_val, std::vector<bool>& param_set,
                          std::vector<std::string>& param_func, std::vector<Lnast_node>& vararg_pos,
                          std::vector<std::pair<std::string, Lnast_node>>& vararg_named, bool* out_tuple_expanded = nullptr);

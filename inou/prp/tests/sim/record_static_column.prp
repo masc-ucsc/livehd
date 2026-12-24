@@ -1,0 +1,18 @@
+/*
+:name: record_static_column
+:type: simulation
+*/
+type Item = (valid:U1, data:U8)
+pub mod record_static_column(clock:Clock, value:U8) -> (seen:U1@[], data:U8@[]) {
+  reg rows:[2]Item = nil
+  seen = rows[1].valid
+  data = rows[0].data
+  rows[0] = (valid=0, data=value)
+  rows[1] = (valid=1, data=0)
+}
+test record_static_column.read {
+  mut d = record_static_column
+  d.value = 37
+  step
+  assert(d.data == 37 and d.seen == 1)
+}

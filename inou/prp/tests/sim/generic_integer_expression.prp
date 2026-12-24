@@ -1,0 +1,21 @@
+/*
+:name: generic_integer_expression
+:type: simulation
+*/
+mod select<C, N=(C.bits - 1), W=(std.clog2(N + 1))>(
+  x:Unsigned(bits=N),
+) -> (y:Unsigned(bits=W)@[]) {
+  y = x#[0..<W]
+}
+pub mod generic_integer_expression(x:U7) -> (y:U3@[], z:U2@[]) {
+  const a = select<C=(const bits=8)>(x=x)
+  const b = select<C=(const bits=4)>(x=x#[0..+3])
+  y = a.y
+  z = b.y
+}
+test generic_integer_expression.widths {
+  mut d = generic_integer_expression
+  d.x = 127
+  step
+  assert(d.y==7 and d.z==3)
+}

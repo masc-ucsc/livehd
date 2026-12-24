@@ -1,0 +1,26 @@
+/*
+:name: record_array_field_forward
+:type: simulation
+*/
+type Lane<N> = (valid:U1, bits:U7)
+type Packet<N> = (base:U4, lanes:[N.n]Lane<N>)
+pub mod child<N>(clock:Clock,packet:Packet<N>) -> (value:U8@[]) {
+  value = packet.base + (if packet.lanes[1].valid != 0 { packet.lanes[1].bits } else { packet.lanes[0].bits })
+}
+pub mod record_array_field_forward<N=(const n=2)>(clock:Clock,frame:Packet<N>) -> (value:U8@[]) {
+  const out = child<N>(clock=clock,packet=frame)
+  value = out.value
+}
+test record_array_field_forward.forward {
+  mut d = record_array_field_forward
+  d.frame.base = 3
+  d.frame.lanes[0].bits = 34
+  d.frame.lanes[0].valid = 1
+  d.frame.lanes[1].bits = 91
+  d.frame.lanes[1].valid = 0
+  step
+  assert(d.value == 37)
+  d.frame.lanes[1].valid = 1
+  step
+  assert(d.value == 94)
+}

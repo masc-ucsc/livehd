@@ -3954,6 +3954,7 @@ std::string record_specialization_key(const Bundle& record) {
   return std::format("record_{:016x}", livehd::hash_util::fnv1a64(key));
 }
 
+Lnast_nid unsized_array_port(const Lnast& tmpl, const Lnast_io_entry& e, bool output);
 }  // namespace
 
 void uPass_runner::emit_inline_tuple(const std::string& dst, const std::vector<std::pair<std::string, Lnast_node>>& fields) {
@@ -5772,7 +5773,7 @@ void uPass_runner::emit_inline_op(Lnast_ntype::Lnast_ntype_int op, const std::st
   lm->pop_source();
 }
 
-bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<Actual>& actuals, bool commit, std::string_view callee_name,
+bool uPass_runner::bind_call_actuals(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Actual>& actuals, bool commit, std::string_view callee_name,
                                      const livehd::diag::Span& call_span, std::vector<Lnast_node>& param_val, std::vector<bool>& param_set,
                                      std::vector<std::string>& param_func, std::vector<Lnast_node>& vararg_pos,
                                      std::vector<std::pair<std::string, Lnast_node>>& vararg_named, bool* out_tuple_expanded) {
@@ -5864,7 +5865,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
           }
           dot = field.rfind('.', dot - 1);
         }
-        if (idx == nbind || param_set[idx] || io.inputs[idx].type_name.empty()) {
+        if (idx == nbind || param_set[idx] || (io.inputs[idx].type_name.empty() && (!callee || unsized_array_port(*callee, io.inputs[idx], false).is_invalid()))) {
           return false;
         }
         groups[idx].emplace_back(field.substr(dot + 1), value);
@@ -5894,7 +5895,31 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
         if (!input.starts_with(prefix_path)) {
           continue;
         }
-        const auto idx = param_index(std::string(prefix) + "." + input.substr(prefix_path.size()));
+        const auto path = input.substr(prefix_path.size());
+        auto idx = param_index(std::string(prefix) + "." + path);
+        // A nested array of records is one formal until specialization.
+        // Forward the array prefix once, leaving lane projection to the
+        // specialized port layout. Never collapse a scalar or a tuple.
+        if (idx == nbind && callee) {
+          for (auto dot = path.find('.'); dot != std::string::npos; dot = path.find('.', dot + 1)) {
+            const auto parent = path.substr(0, dot);
+            const auto group = param_index(std::string(prefix) + "." + parent);
+            if (group == nbind || unsized_array_port(*callee, io.inputs[group], false).is_invalid()) {
+              continue;
+            }
+            if (param_set[group]) {
+              return false;
+            }
+            if (std::ranges::none_of(inputs, [&](const auto& item) { return item.first == group; })) {
+              inputs.emplace_back(group, prefix_path + parent);
+            }
+            idx = group;
+            break;
+          }
+          if (idx != nbind) {
+            continue;
+          }
+        }
         if (idx >= nbind || param_set[idx]) {
           return false;
         }
@@ -6605,19 +6630,32 @@ Lnast_nid unsized_array_port(const Lnast& tmpl, const Lnast_io_entry& e, bool ou
   if (tup.is_invalid()) {
     return {};
   }
-  for (auto st : tmpl.children(tup)) {
-    const auto nm = tmpl.get_first_child(st);
-    if (nm.is_invalid() || tmpl.get_name(nm) != name) {
-      continue;
-    }
-    for (auto c : tmpl.children(st)) {
-      if (Lnast_ntype::is_comp_type_array(tmpl.get_type(c))) {
-        return c;
+  // SSA names a nested formal packet.lanes. Depending on the source
+  // unit, the declaration may still be a tree or already flattened.
+  const auto find_array = [&](auto&& self, Lnast_nid record, std::string_view path) -> Lnast_nid {
+    for (auto st : tmpl.children(record)) {
+      const auto nm = tmpl.get_first_child(st);
+      if (nm.is_invalid()) {
+        continue;
+      }
+      const auto part = tmpl.get_name(nm);
+      if (!path.starts_with(part)) {
+        continue;
+      }
+      for (auto c : tmpl.children(st)) {
+        if (path == part && Lnast_ntype::is_comp_type_array(tmpl.get_type(c))) {
+          return c;
+        }
+        if (path.size() > part.size() && path[part.size()] == '.' && Lnast_ntype::is_tuple_add(tmpl.get_type(c))) {
+          if (const auto found = self(self, c, path.substr(part.size() + 1)); found.is_valid()) {
+            return found;
+          }
+        }
       }
     }
     return {};
-  }
-  return {};
+  };
+  return find_array(find_array, tup, name);
 }
 
 // An ARRAY port: a sized one (`v:[4]u8`) or an unsized one (see above).
@@ -8770,7 +8808,7 @@ bool uPass_runner::try_inline_func_call() {
   bool tuple_actual_expanded = false;
   bind_minted_ok_ = callee->get_lambda_kind() == "mod" || callee->get_lambda_kind() == "pipe";
   bind_minted_actuals_.clear();
-  bind_call_actuals(io, actuals,
+  bind_call_actuals(callee, io, actuals,
                     /*commit=*/true, callee_name, call_span, param_val, param_set, param_func, vararg_pos, vararg_named, &tuple_actual_expanded);
   tuple_actual_expanded |= spread_expanded;  // re-emit the pins, not the __spread_arg marker
   bind_minted_ok_ = false;
@@ -16631,6 +16669,14 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
             }
           }
         }
+        if (def.front() == '(') {
+          if (auto value = fold_template_bound(callee, std::format("%generic_integer_{}", gens[i]), binds); value && value->is_integer()) {
+            auto gb = bind_of_explicit_arg(std::string(value->to_pyrope()), std::move(from));
+            gb.from_default = true;
+            binds[gens[i]] = std::move(gb);
+            continue;
+          }
+        }
         auto rec = def.front() == '(' ? eval_lnast_record(callee, std::format("%generic_default_{}", gens[i]), 0, registry_)
                                       : lookup_callee_default_record(def);
         if (rec) {
@@ -17974,7 +18020,7 @@ bool uPass_runner::signature_matches(const Lnast_tree_io& io, const std::vector<
   std::vector<std::string> param_func;
   std::vector<Lnast_node> vararg_pos;
   std::vector<std::pair<std::string, Lnast_node>> vararg_named;
-  if (!bind_call_actuals(io, actuals,
+  if (!bind_call_actuals(callee, io, actuals,
                          /*commit=*/false,
                          /*callee_name=*/{}, livehd::diag::Span{}, param_val, param_set, param_func, vararg_pos, vararg_named)) {
     return false;
@@ -18559,7 +18605,7 @@ std::string uPass_runner::select_init_overload(const std::vector<std::string>& c
       std::vector<std::string> param_func;
       std::vector<Lnast_node> vararg_pos;
       std::vector<std::pair<std::string, Lnast_node>> vararg_named;
-      bind_call_actuals(callee->io_meta(), actuals,
+      bind_call_actuals(callee, callee->io_meta(), actuals,
                         /*commit=*/true, label, *span, param_val, param_set, param_func, vararg_pos, vararg_named);
     }
   }
@@ -22124,6 +22170,17 @@ bool uPass_runner::try_detuple_tuple_get() {
       }
     }
     if (split.memory) {
+      // A static row and field can arrive together (rows[0].valid).
+      // Only the lane is an address. The field selects a column.
+      if (const auto dot = joined_key.find('.'); dot != std::string::npos && dot && joined_key.find_first_not_of("0123456789") == dot) {
+        const auto column = joined_key.substr(dot + 1);
+        if (std::ranges::any_of(split.fields, [&](const auto& f) { return f.name == column; })) {
+          detuple_synthetic_ = true;
+          emit_inline_op(Lnast_ntype::create_tuple_get(), dst_name, {Lnast_node::create_ref(src_name + "." + column), Lnast_node::create_const(joined_key.substr(0, dot))});
+          detuple_synthetic_ = false;
+          return true;
+        }
+      }
       detuple_index_aliases_.insert_or_assign(dst_name, Detuple_index_alias{src_name, key_node});
       // Materialize the value as well as recording the address for a direct
       // field pick. An assignment or a mux can consume the entire row.
