@@ -20731,15 +20731,23 @@ bool uPass_runner::try_detuple_tuple_add() {
   // This also covers a mix of scalar and nested fields in one declaration.
   const auto& declared = detuple_pending_decl_->fields;
   const auto& recorded = detuple_tuple_values_.at(tmp);
-  auto names_field
-      = [](std::string_view label, const auto& field) { return !label.empty() && (field.name == label || field.name.starts_with(std::string(label) + ".")); };
-  if (!declared.empty() && !recorded.named && recorded.positional_src.size() == static_cast<std::size_t>(child_count)
-      && std::all_of(
-          recorded.positional_src.begin(), recorded.positional_src.end(),
-          [&](const auto& label) { return std::any_of(declared.begin(), declared.end(), [&](const auto& field) { return names_field(label, field); }); })
-      && std::all_of(declared.begin(), declared.end(), [&](const auto& field) {
-           return std::any_of(recorded.positional_src.begin(), recorded.positional_src.end(), [&](const auto& label) { return names_field(label, field); });
-         })) {
+  // The bare refs in a type seed are labels. SSA may have rewritten
+  // them to the current values of identically named locals or registers.
+  // Identify the seed by its binding store, not those operand names.
+  // Ordinary positional tuple values must still follow the value path.
+  const auto binds_declaration = [&]() {
+    const auto store = ln->get_sibling_next(node);
+    if (store.is_invalid() || !Lnast_ntype::is_store(ln->get_type(store))) {
+      return false;
+    }
+    const auto lhs = ln->get_first_child(store);
+    const auto rhs = lhs.is_invalid() ? lhs : ln->get_sibling_next(lhs);
+    return rhs.is_valid() && ln->get_sibling_next(rhs).is_invalid() && Lnast_ntype::is_ref(ln->get_type(lhs))
+           && Lnast_ntype::is_ref(ln->get_type(rhs)) && detuple_text(lhs) == detuple_pending_decl_->name && detuple_text(rhs) == tmp;
+  };
+  if (!declared.empty() && !detuple_pending_decl_->shape_tmp && !recorded.named && child_count > 0
+      && recorded.positional_src.size() == static_cast<std::size_t>(child_count)
+      && std::ranges::all_of(recorded.positional_src, [](const auto& label) { return !label.empty(); }) && binds_declaration()) {
     detuple_pending_decl_->shape_tmp = tmp;
     return true;
   }

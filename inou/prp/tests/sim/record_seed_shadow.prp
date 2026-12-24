@@ -1,0 +1,39 @@
+/*
+:name: record_seed_shadow
+:type: simulation
+*/
+type Pair   = (a:U1, b:U4)
+type Row<C> = (history:Unsigned(bits=C.k), pair:Pair, valid:U1)
+
+// The labels history and pair also name a next-state register and an
+// SSA-versioned local. Their values must not become declaration operands.
+pub mod record_seed_shadow<C=(const k=4)>(clock:Clock, index:U2, input:U4) -> (past:U4@[], seen:U1@[], value:U4@[]) {
+  reg rows:[4]Row<C> = nil
+  reg history:U4     = 0
+  mut pair:Pair = (a=0, b=1)
+  pair = (a=1, b=input)
+  const valid        = input#[0]
+  const saved:Row<C> = rows[index]
+  value   = saved.pair.b
+  seen    = saved.pair.a
+  past    = saved.history
+  history = input
+  if input != 0 {
+    mut repaired:(history:U4, pair:Pair, valid:U1) = saved
+    repaired.history = history
+    repaired.pair    = pair
+    repaired.pair.a  = 0
+    repaired.valid   = valid
+    rows[index]      = repaired
+  }
+}
+
+test record_seed_shadow.repair {
+  mut d = record_seed_shadow
+  d.index = 1
+  d.input = 9
+  step
+  d.input = 0
+  step
+  assert(d.value == 9 and d.seen == 0 and d.past == 9)
+}
