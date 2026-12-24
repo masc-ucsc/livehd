@@ -10,8 +10,8 @@
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a><a href="#work">Subtasks</a><a href="#evaluation">Evaluation</a><a href="#flow">Flow</a><a href="#measured">Measurements</a><a href="#owner">From the owner</a></nav>
 <main>
 <h1><strong class="item-id">2b-bsyn</strong> Two-phase BSYN: area first, then timing</h1>
-<p>Shrink the logic of each color before mapping it. When the clock is missed, map the slowest paths again as whole
-cones that may cross colors. An incremental run redoes a cone only when the cone's own original logic changed.</p>
+<p>Shrink the logic of each color before mapping it. When the clock is missed, map the colors along the slowest paths
+again as one region. An incremental run redoes only the colors whose original logic changed, and their group.</p>
 
 <h2>Depends on</h2>
 <p>None. Subtask C of <a class="xref" href="3p-parallel.html">3p</a> schedules the colors, and the cone groups of
@@ -20,54 +20,26 @@ subtask E can use the same workers.</p>
 <h2 id="work">Subtasks — pending</h2>
 <p>In order of work. Run the <a href="#evaluation">evaluation</a> after each one.</p>
 <ul class="subtasks">
-<li><strong>D — Stop at the floor.</strong>
+<li><strong>J — Keep sizing when the buffer trees beat their aim.</strong>
 <ul>
-<li>Aim each round at <code>max(P·(1−X), D·(1−Y))</code>, where P is the requested period and D the slowest path now.
-Today <code>synth.backsynth.cone_target</code> aims at 80% of P even when P is out of reach.</li>
-<li>A path that is still the slowest after its own cone was mapped again sets the floor F. Map the untried cones within
-X of F, aiming for <code>F·(1−X)</code>, and stop.</li>
-<li>Use <code>synth.timing.window_percent</code> as X. Map a cone a second time only if the times at its boundary moved by
-more than one inverter delay.</li>
-<li>Done when area × delay² improves at a 1 ps clock and nothing changes at clocks the designs meet.</li>
-</ul></li>
-<li><strong>E — Map critical cones across colors.</strong>
-<ul>
-<li>Follow the slowest path back to registers, macros and inputs, through every color on the way. Stop at signals that
-already meet the target.</li>
-<li>Join the cones that share logic and map each group once. Private copies of shared logic cost too much area.</li>
-<li>Build the group from the original logic, with its operators, and offer the rewritten logic as one more form.</li>
-<li>Put late inputs close to the output, map for timing at a price in area per ps, then size the group and its
-boundary.</li>
-<li>Colors stay the unit of parallel work and memory. Each keeps its own complete netlist, the cone groups are laid on
-top, and a last pass removes the cells nobody reads.</li>
-<li>Skip modules used in several places in the first version. Use the cones for timing first, then try them for
-area.</li>
-<li>Done when it recovers most of what a one-color debug run (<code>synth.flatten_debug_only</code>) gains at 1 ps.</li>
-</ul></li>
-<li><strong>F — Redo only the cones that changed.</strong>
-<ul>
-<li>Record for each cone group its start points (registers, macro pins and top outputs), the colors it touches, its
-original logic, its mapped result and the times at its boundary.</li>
-<li>When a color changes, look only at the groups that touch it. Walk the recorded and the new original logic in step
-from the start points.</li>
-<li>Same structure: reuse the group. Different: redo that group, not the colors that read it. Start point gone: drop the
-group and use the colors' own netlists there.</li>
-<li>This replaces the whole-color fingerprints in the <code>*.edits</code> records of <code>synth/bsyn</code>.</li>
-<li>Done when a test shows that an edit redoes its own color and only the groups whose logic changed, and the incremental
-netlist is proven equivalent to the source.</li>
-</ul></li>
-<li><strong>G — Cover for area, then size once.</strong>
-<ul>
-<li>Map with no delay budget, the smallest ware and one drive strength for every gate: the second one when the library
-starts at its weakest. Respect the Liberty limits and the maximum fanout.</li>
-<li>Size once, for speed only. If the clock is met, build the buffer trees and size up or down to within X of P.</li>
-<li>This saved little on its own, so it comes after the rewriting.</li>
+<li>The virtual trees are estimated too slow. On 59 of 202 small designs the real trees already meet the aim of D, so
+the sizing after them stops with speed left. There area × delay² at 1 ps fell by 7%, on the other designs by 13%. The
+four cores do not have the problem, because their trees always miss the aim.</li>
+<li>Either size again for the next aim while the last one is met, or build the trees again for it and keep the better
+result.</li>
+<li>Done when those designs gain as much as the others and the four cores do not change.</li>
 </ul></li>
 <li><strong>H — Give ware a short menu.</strong>
 <ul>
-<li>Calibrate each generator once per Liberty: area and delay for each width.</li>
-<li>Off the critical paths take the smallest. In between try one intermediate, and a faster one if that is worse. On
-critical paths try the two fastest. Aim for one or two trials per operator on average.</li>
+<li>Off the critical paths take the smallest form of an operator. In between try one intermediate, and a faster one if
+that is worse. On critical paths try the two fastest. Aim for one or two trials per operator on average.</li>
+<li><strong>Proposed after G, to be confirmed by the owner:</strong> choose the form of each adder and comparator inside
+the mapper, from the times measured around it. The forms are ripple, ripple in the low bits with a prefix tree above
+them, and a whole prefix tree. Take the smallest one that is fast enough. A generated adder no longer beats a ripple
+adder that the mapper builds, so only a few operators need the generator.</li>
+<li>Map the whole design again against measured times at clocks that are met, too. A prototype with ripple adders
+wherever they fit saved between 0.4% and 1.3% of the area on all four cores.</li>
+<li>Then drop the covers with generated operators that no longer win. Keep the generated memories.</li>
 </ul></li>
 <li><strong>I — Use placed wires.</strong>
 <ul>
@@ -110,6 +82,70 @@ instructions and gained nothing.</li>
 <li>Six tests still ask for <code>mixed</code>, because their placement or clock results depend on that netlist. Retune
 them before removing it.</li>
 </ul></li>
+<li><strong>D — Stop at the floor.</strong> <span class="status landed">landed</span>
+<ul>
+<li>While a requested clock is <a href="../../synth/bsyn/README.md#a-clock-out-of-reach">out of reach</a>, the design works
+towards one it can reach: 80% of the shortest period it passes after the first mapping, then
+<code>synth.timing.window_percent</code> below that period, moving on as the design gets faster. It is on by default
+(<code>synth.backsynth.aim=reachable</code>).</li>
+<li>The whole design is mapped once more for that aim, every color against the times measured on the first mapping. Colors
+off the slow paths come out small there.</li>
+<li>Reports give the shortest period that each clock passes. With latches, the slack against an impossible clock does not
+tell how fast a design is.</li>
+<li><em>Other than planned:</em> the aim follows the design, so nothing records a floor or a list of untried cones.</li>
+</ul></li>
+<li><strong>E — Map critical cones across colors.</strong> <span class="status landed">landed</span>
+<ul>
+<li>The colors along the slowest paths become <a href="../../synth/bsyn/README.md#one-region-for-the-colors-of-a-slow-path">one
+region</a> for one more mapping, up to <code>synth.backsynth.join</code> subject nodes. It stays when area × delay²
+falls.</li>
+<li><em>Other than planned:</em> a group takes whole colors. So no logic is copied and no overlay is needed. Joining more
+than once gained nothing.</li>
+<li>Joining moves no cell, so the nets inside a group keep the total length they had as separate colors. This refines the
+wire estimate by color.</li>
+<li>On picorv32 and Rocket this beats a one-color debug run. BOOM and Minion have not been compared with one.</li>
+</ul></li>
+<li><strong>F — Redo only the cones that changed.</strong> <span class="status landed">landed</span>
+<ul>
+<li>The workdir records what the last run asked of every color and group, and the netlist each color ended with.
+<a href="../../synth/bsyn/README.md#after-an-rtl-edit">After an edit</a> its own color is mapped again, and the group it
+belongs to. Every other color takes its netlist back.</li>
+<li><em>Other than planned:</em> a group is redone when the logic of any of its colors changed, even if the slow path
+did not. Rocket has a group of 14 colors with a quarter of its logic. An edit in there costs over a third of a run from
+scratch.</li>
+<li><a href="../../synth/bsyn/edit_smoke.py"><code>edit_smoke.py</code></a> checks both kinds of edit and proves the
+netlists.</li>
+</ul></li>
+<li><strong>G — Cover for area, then size once.</strong> <span class="status landed">landed</span>
+<ul>
+<li>The rounds on the finished netlist now give <a href="../../synth/bsyn/cell_choices.md#cells-off-the-slowest-paths">every
+cell</a> two turns, at clocks that are met too. The time a path can spare beyond X is free, and only smaller cells count
+there.</li>
+<li>Full-adder cells can read inverted operands, as a subtraction needs. A ripple adder is then as small as a generated
+one.</li>
+<li>Gates that no output, register or memory depends on are removed.</li>
+<li><em>Other than planned:</em> the first cover keeps its delay budget. Looser budgets, 55% to 85% of the period instead of
+40%, moved the area by −4% to +2% without a trend.</li>
+</ul></li>
+</ul>
+
+<p id="landed-results"><strong>D to G together</strong>, on <code>lhdfake2n</code> before placement, as ratios to the default that C left:</p>
+<table>
+<thead><tr><th>Design</th><th>Area × delay² at 1 ps</th><th>At other clocks it missed</th><th>Area at a clock it met</th></tr></thead>
+<tbody>
+<tr><td>picorv32</td><td>0.53</td><td>0.65 at 150 ps, 0.68 at 200 ps</td><td>0.91 at 300 ps</td></tr>
+<tr><td>Rocket</td><td>0.37</td><td>0.50 at 300 ps, 0.55 at 400 ps, which it now meets</td><td>0.80 at 500 ps</td></tr>
+<tr><td>BOOM</td><td>0.30</td><td>–</td><td>0.91 at 2,000 ps</td></tr>
+<tr><td>Minion</td><td>0.18</td><td>–</td><td>0.96 at 2,000 ps</td></tr>
+</tbody></table>
+<ul>
+<li>The delay is the shortest period that passes. The numbers include a fix of the common lowering: products of short or
+masked factors were built at full width.</li>
+<li>Runs that miss the clock take 1.2 to 2 times the instructions. Runs that meet it take a quarter to a half, except on
+Minion, with 1.3 times.</li>
+<li>Part of the gain at 1 ps depends on the wire estimate. With no wires at all it is 0.60 on picorv32, 0.40 on Rocket and
+only 0.71 on BOOM, which then gets smaller but not faster.</li>
+<li>Over 202 small designs, area × delay² falls by 11% at 1 ps, and area by 0.4% at 10 ns.</li>
 </ul>
 
 <h2 id="evaluation">Evaluation</h2>
@@ -119,26 +155,28 @@ Judge several periods together, because one run can move by a few percent. Keep 
 <code>../lhdsuite/bench/experiments</code>.</p>
 
 <h2>Design notes</h2>
-<h3 id="flow">Flow once everything lands</h3>
+<h3 id="flow">Flow</h3>
 <ol>
-<li>Rewrite each color for area (B).</li>
-<li>Cover it for area, with one drive strength and the smallest ware (C, G, H).</li>
-<li>Size once, for speed. If the clock is met, go to step 7.</li>
-<li>Take the cone of the slowest path across colors and join the cones that share logic with it (E).</li>
-<li>Map the group for timing and size it with its boundary (E, H).</li>
-<li>Repeat from step 4 until the slowest path has had its try. Map the untried cones within X of it (D).</li>
-<li>Build the buffer trees. Size up or down to within X of P, or of the floor when P is out of reach.</li>
+<li>Rewrite each color for area, cover it within its share of the period and size the design (B, C).</li>
+<li>When the clock is out of reach, aim for one the design can reach and map all colors again for it, against measured
+times (D). H adds this step at every clock.</li>
+<li>When that is missed too, map the colors along the slowest paths as one region (E).</li>
+<li>Try the covers that map the critical regions again, and the ones with generated operators (H).</li>
+<li>Search backwards from the slowest paths, build the buffer trees and size.</li>
+<li>Take back for area the time that each cell can spare, down to X from the clock or the aim (G).</li>
 </ol>
+<p>After an edit, only the changed colors and their groups go through this (F).</p>
 
-<h3>Rules that keep a reused cone correct</h3>
+<h3>Rules that keep a reused color correct</h3>
 <ul>
 <li><strong>Compare original logic, never optimized logic.</strong> A one-gate edit changed under 1% of its color's
 original logic (median), but 23–33% of that color after rewriting.</li>
-<li><strong>Keep the cone's logic in the record.</strong> Timing chose where the cone stopped, so finding the stops again
-could move them.</li>
-<li><strong>Keep the signals a cone reads.</strong> A color that is compiled again must still produce them.</li>
-<li><strong>Use only facts from the cone's own logic.</strong> A don't-care from outside it could change unnoticed.</li>
-<li><strong>Reuse the cone when only its times moved.</strong> The final sizing absorbs the difference.</li>
+<li><strong>Do not trust the name of a color.</strong> It only tells its registers and outputs. The netlist that the mapper
+gives it tells whether its logic is the same.</li>
+<li><strong>An edit across two colors can give a port another meaning.</strong> Those colors count by their netlist right
+after that edit.</li>
+<li><strong>Reuse the color when only its times moved.</strong> More than X of the target at a port says that the design
+around it is another one.</li>
 </ul>
 
 <h3 id="landed-rewriter">What the rewriter reaches</h3>
@@ -214,8 +252,8 @@ because placed wires can change their order.</li>
 <li>ABC and BSYN are the only mappers.</li>
 <li>Flattening is per color. A global flatten is for debugging only (2026-12-20).</li>
 </ul>
-<p><strong>Values still open:</strong> X = 10%, Y = 25% (the owner suggested 20–30%), and one
-inverter delay as the reason to map a cone again.</p>
+<p><strong>Values in use:</strong> X = 10% (<code>synth.timing.window_percent</code>) and Y = 20% for the first step
+(<code>synth.backsynth.cone_target=0.8</code>). The owner suggested 20–30% for Y.</p>
 </main>
 <footer><a href="../index.html">← All tasks</a> · LiveHD TODO · <code>livehd</code></footer>
 </body>
