@@ -104,8 +104,6 @@ private:
   // wire in pin2var; the latch implements glitch-free gating in emitted RTL.
   absl::flat_hash_map<node_key_t, std::string>          clock_latch_vars_;
 
-  bool first_array_block;
-
   // Per-module set of cgen_memory_* wrapper module names already emitted into
   // the current file (whether `include`d or generated inline), so two memories
   // of the same shape do not re-define the module. Generated inline wrappers

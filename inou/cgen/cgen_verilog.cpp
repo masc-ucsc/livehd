@@ -1963,11 +1963,6 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     const auto aname = get_scaped_name(absl::StrCat(unquote_prp_name(iraw), "_data"));
     fout->append(absl::StrCat("reg [", mem_bits - 1, ":0] ", aname, "[", mem_size - 1, ":0];\n"));
 
-    if (first_array_block) {
-      fout->append("integer mem_loop_i;\n");
-      first_array_block = false;
-    }
-
     fout->append("always_comb begin\n");
     if (!mem_init_dpin.is_invalid()) {
       // Per-cycle default = the init contents (entry 0 in the low bits,
@@ -1989,7 +1984,9 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
         fout->append(aname, "[", std::to_string(i), "] = ", const_to_verilog(*entry), ";\n");
       }
     } else {
-      fout->append("for (mem_loop_i=0;mem_loop_i < ", std::to_string(mem_size), ";mem_loop_i = mem_loop_i + 1) begin\n");
+      // Each always_comb owns its loop counter. Sharing a module-scope
+      // integer makes different arrays drive the same procedural variable.
+      fout->append("for (integer mem_loop_i=0;mem_loop_i < ", std::to_string(mem_size), ";mem_loop_i = mem_loop_i + 1) begin\n");
       fout->append(aname, "[mem_loop_i] = 'b0;\n");
       fout->append("end\n");
     }
@@ -5014,7 +5011,6 @@ std::string Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& grap
   loop_output_unsigned_.clear();  // written and read as a pair with loop_output_vars_
   loop_input_exprs_.clear();
   clock_latch_vars_.clear();
-  first_array_block = true;
   map_segments_.clear();
   mem_wrappers_emitted_.clear();
 

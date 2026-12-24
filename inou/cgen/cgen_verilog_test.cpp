@@ -516,6 +516,40 @@ TEST(CgenVerilog, AsyncReadClockDoesNotSplitWriteDomain) {
   }
 }
 
+TEST(CgenVerilog, ArrayInitializationUsesLocalCounters) {
+  const std::string name = "array_local_counters";
+  auto& library = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = library.create_io(name);
+  io->add_input("idx", 1);
+  io->set_bits("idx", 2);
+  io->set_unsign("idx", true);
+  io->add_output("y", 2);
+  io->add_output("z", 3);
+  io->set_bits("y", 8);
+  io->set_bits("z", 8);
+  auto graph = io->create_graph();
+  for (const auto* signal : {"y", "z"}) {
+    auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+    auto pin = [&](const char* n) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n)); };
+    auto constant = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
+    constant(8).connect_sink(pin("bits"));
+    constant(4).connect_sink(pin("size"));
+    constant(Ntype::Memory_type_array).connect_sink(pin("type"));
+    constant(Ntype::Memory_rdport_async).connect_sink(pin("rdport"));
+    graph->get_input_pin("idx").connect_sink(pin("addr"));
+    auto data = mem.create_driver_pin(0);
+    gu::set_ubits(data, 8);
+    data.connect_sink(graph->get_output_pin(signal));
+  }
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream input(name + "/" + name + ".v");
+  const std::string verilog{std::istreambuf_iterator<char>(input), {}};
+  const auto first = verilog.find("for (integer mem_loop_i");
+  ASSERT_NE(first, std::string::npos) << verilog;
+  EXPECT_NE(verilog.find("for (integer mem_loop_i", first + 1), std::string::npos) << verilog;
+}
+
 TEST(CgenVerilog, InterleavedArrayForwarding) {
   const std::string name = "interleaved_array_forwarding";
   auto& library = livehd::Hhds_graph_library::instance("lgdb_" + name);
