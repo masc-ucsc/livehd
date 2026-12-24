@@ -1221,6 +1221,8 @@ upass::Vote uPass_bitwidth::process_plus(std::string_view dst_name, Bundle& dst,
 upass::Vote uPass_bitwidth::process_minus(std::string_view dst_name, Bundle& dst, upass::Src_span src) {
   note_affine(dst_name, src, -1);
   if (src.size() < 2) { return stamp_arith(dst_name, dst, Lnast_range::make_unbounded(), src); }
+  // `a - a` is 0 whatever `a` holds. A wire read before its driver has only its declared range.
+  if (src.size() == 2 && !src[0].name.empty() && src[0].name == src[1].name) { return stamp_arith(dst_name, dst, Lnast_range::constant(0), src); }
   auto r = range_of_operand(src[0]).sub(range_of_operand(src[1]));
   // Inside `if a > b` (or `a >= b`), `a - b` is at least 1 (0).
   if (src.size() == 2 && !r.is_unbounded() && !src[0].name.empty() && !src[1].name.empty()) {

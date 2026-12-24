@@ -7,7 +7,7 @@
 // The example at docs/docs/pyrope/04-variables.md:1511 must give its error.
 // The text between the two marker lines is the snippet, verbatim (indented into a body);
 // anything else only declares what it names.
-pub mod invalid_read(start:Bool, a:U8) -> (o:U8@[0], t:U16@[0]) {
+pub mod invalid_read(start:Bool, a:U8) -> (o:U9@[0], t:U16@[0]) {
 // ---- begin 04-variables.md:1511 ----
   mut v:U8 = nil
   if start { v = a }
