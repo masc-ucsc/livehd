@@ -13,7 +13,7 @@
 #          downstream simulator repository (no_name_gate.sh, after its control), the vendored Sail
 #          model's text and licences (lift_sail_intake: check_intake.sh --text-only; lift_rv64_sail_intake:
 #          the same for the RV64IMAC model, LIFT G5c), LIFT's simulator
-#          Fast_Engine against its model Arch_Model step by step, with no Sail (lift_fast_lockstep:
+#          Fast_Engine against its model RV32_Arch_Model step by step, with no Sail (lift_fast_lockstep:
 #          fast_lockstep_test.sh: lift_run and fast_lockstep built natively, the harness's control,
 #          the self-tests, 100 random programs, and a mutant with SLT and SLTU swapped that must be
 #          caught), LIFT's engines through their one interface (lift_engine_lockstep:
@@ -27,7 +27,7 @@
 #          lift_run64's stats and commit log on every engine, the selector's refusal), the bridge's
 #          generated register lemmas and its text (lift_bridge_gen: bridge_test.sh
 #          --text-only), LIFT's ISem terms of RV32I, M and the CSR and system instructions against
-#          Arch_Model, run as compiled code on random states (lift_isem: isem_test.sh: isem_random built
+#          RV32_Arch_Model, run as compiled code on random states (lift_isem: isem_test.sh: isem_random built
 #          natively, the 62 terms, semOf's dispatch, six wrong pairs that must be caught, a wrong
 #          term the proof step must refuse), the Lean-only checks
 #          (image_check: program images; engine_examples: every engine
@@ -84,18 +84,18 @@
 #          lift_rv64_sail_regen: the same for the RV64IMAC model, LIFT G5c; lift_rv64_bridge, lift_rv64_decode,
 #          lift_rv64_riscv_tests: the RV64 bridge, the RV64 decoder against Sail's, lift_run64 on riscv-tests
 #          against Sail; lift_rv64_engine_riscv_tests: the same on the six other RV64 engines, ENGINES), LIFT's
-#          Arch_Model against the Sail model step
+#          RV32_Arch_Model against the Sail model step
 #          by step (lift_lockstep: lift_lockstep built by lake, the harness's control, the self-tests,
 #          100 random programs and the decoder sweep; lift_lockstep_riscv_tests: riscv-tests, each the
 #          same to its end or up to its first compressed instruction), LIFT's simulator on riscv-tests
 #          (lift_fast_riscv_tests: lift_run gives the table's verdict, steps and minstret, and Fast_Engine
-#          and Arch_Model are the same at every step; lift_fast_diff: lift_run's commit log against Spike's
+#          and RV32_Arch_Model are the same at every step; lift_fast_diff: lift_run's commit log against Spike's
 #          and sail_riscv_sim's on rv32ui, rv32um and rv32mi, each difference in an explained
 #          class; lift_engine_riscv_tests: lift_run engine:arch and engine:generated give the table's
 #          verdicts, steps and minstret and engine:fast's commit log, and arch and generated are each the
 #          same as fast at every step; each program cut at half its steps, saved and resumed on
 #          another engine),
-#          LIFT's bridge, Arch_Model equal to the Sail model on ClassI (lift_bridge: lake builds
+#          LIFT's bridge, RV32_Arch_Model equal to the Sail model on ClassI (lift_bridge: lake builds
 #          LIFTRV32Sail.Sail_Bridge.Audit, every gate line with only the standard axioms), the base
 #          lemmas of a commit-level certificate's bit-vector model (lift_commit_cert:
 #          commit_cert_test.sh, lake builds LIFT.CertBVAudit, every gate line with only the standard
@@ -229,7 +229,7 @@ run_test lift_sail_intake '^PASS check_intake: ' bash "$SR/Sail/intake/check_int
 # the same for the RV64IMAC model (LIFT G5c, stage 1): LeanRV64IMAC's text, licences and oracle register map
 run_test lift_rv64_sail_intake '^PASS check_intake: ' bash "$SR/Sail/intake/check_intake.sh" "$OUT/lift_rv64_sail_intake" \
   --text-only --profile rv64imac
-# LIFT route 1's simulator Fast_Engine against its model Arch_Model, step by step (no Sail): lift_run and
+# LIFT route 1's simulator Fast_Engine against its model RV32_Arch_Model, step by step (no Sail): lift_run and
 # fast_lockstep built natively, the control, the self-tests, random programs, the SLT/SLTU mutant
 LIFT_NATROOT="$OUT/natroot_lift"
 run_test lift_fast_lockstep '^PASS fast_lockstep: ' env NATROOT="$LIFT_NATROOT" \
@@ -245,11 +245,11 @@ run_test lift_engine_lockstep '^PASS engine_lockstep: ' env NATROOT="$LIFT_NATRO
 # and with RISCV_TESTS 26 riscv-tests), whole runs, self-modifying programs, the knob words, the selector's refusal
 run_test lift_rv64_engine_lockstep '^PASS rv64_engine_lockstep: ' env NATROOT="$LIFT_NATROOT" \
   timeout 3600 bash "$SR/tests/rv64_engine_lockstep_test.sh" "$OUT/out_lift_rv64_engine"
-# LIFT route 1's bridge (Arch_Model = Sail on ClassI): its generated register lemmas and its text
+# LIFT route 1's bridge (RV32_Arch_Model = Sail on ClassI): its generated register lemmas and its text
 run_test lift_bridge_gen '^PASS bridge_test: ' bash "$SR/tests/bridge_test.sh" "$OUT/lift_bridge_gen" --text-only
 # LIFT's ISem terms of RV32I, M and the CSR and system instructions (milestone G1, widened in M4),
-# made from Arch_Model by isem_table and proved equal to Arch_Model.execute when .build-proj.sh builds them:
-# isem_random built natively, each term against Arch_Model.execute on random machines, semOf's dispatch,
+# made from RV32_Arch_Model by isem_table and proved equal to RV32_Arch_Model.execute when .build-proj.sh builds them:
+# isem_random built natively, each term against RV32_Arch_Model.execute on random machines, semOf's dispatch,
 # the controls (six wrong pairs; a wrong term the proof step must refuse)
 run_test lift_isem '^PASS isem_test: ' env NATROOT="$LIFT_NATROOT" bash "$SR/tests/isem_test.sh" "$OUT/out_lift_isem"
 for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
@@ -420,7 +420,7 @@ if [[ "$TIER" == full ]]; then
     record lift_sail_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
     record lift_sail_loop SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
-  # LIFT route 1's Arch_Model against the Sail model, step by step: the harness's control, the
+  # LIFT route 1's RV32_Arch_Model against the Sail model, step by step: the harness's control, the
   # self-tests, random programs and the decoder sweep; then riscv-tests
   run_test lift_lockstep '^PASS lift_lockstep: ' bash "$SR/tests/lockstep_test.sh" "$OUT/out_lift_lockstep"
   if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
@@ -430,7 +430,7 @@ if [[ "$TIER" == full ]]; then
     record lift_lockstep_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
   # LIFT's simulator (lift_run, Fast_Engine) on riscv-tests: the table's verdicts, steps and minstret, and
-  # Fast_Engine and Arch_Model the same at every step; then its commit log against Spike's and Sail's
+  # Fast_Engine and RV32_Arch_Model the same at every step; then its commit log against Spike's and Sail's
   if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
     run_test lift_fast_riscv_tests '^PASS fast_riscv_tests: ' env NATROOT="$LIFT_NATROOT" \
       bash "$SR/tests/fast_riscv_tests.sh" "$OUT/out_lift_fast_rvt"
@@ -444,7 +444,7 @@ if [[ "$TIER" == full ]]; then
     record lift_fast_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
     record lift_fast_diff SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
-  # LIFT's engine arch (Arch_Model itself) through lift_run on riscv-tests: the table's verdicts, steps and
+  # LIFT's engine arch (RV32_Arch_Model itself) through lift_run on riscv-tests: the table's verdicts, steps and
   # minstret, the same commit log as engine:fast, and arch against fast step by step
   if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
     run_test lift_engine_riscv_tests '^PASS engine_riscv_tests: ' env NATROOT="$LIFT_NATROOT" \
@@ -452,7 +452,7 @@ if [[ "$TIER" == full ]]; then
   else
     record lift_engine_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
-  # LIFT route 1's bridge: Arch_Model equal to the Sail model on ClassI, kernel-only, under its axiom gate
+  # LIFT route 1's bridge: RV32_Arch_Model equal to the Sail model on ClassI, kernel-only, under its axiom gate
   run_test lift_bridge '^PASS bridge_test: .*gate lines with only propext' bash "$SR/tests/bridge_test.sh" \
     "$OUT/out_lift_bridge"
   # the base lemmas of a commit-level certificate's bit-vector model (M3c): lake builds LIFT.CertBVAudit

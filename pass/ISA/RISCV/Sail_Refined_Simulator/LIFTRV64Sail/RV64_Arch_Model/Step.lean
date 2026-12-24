@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c), `Arch_Model`: one step
+# LIFT route 1 on RV64 (G5c), `RV64_Arch_Model`: one step
 
-Route 1's RV32 `Arch_Model/Step.lean` at RV64: Sail's `fetch`, `run_hart_active` and `try_step`, and the driver
+Route 1's RV32 `RV32_Arch_Model/Step.lean` at RV64: Sail's `fetch`, `run_hart_active` and `try_step`, and the driver
 loop of the C emulator (`lift_oracle64` follows it): `try_step`, and `tick_clock` every `plat_insns_per_tick` steps.
 1. `minstret_increment` is set from `mcountinhibit.IR`.
 2. A pending, enabled interrupt is taken; otherwise the instruction is fetched (two 16-bit parcels, each translated
@@ -13,10 +13,10 @@ loop of the C emulator (`lift_oracle64` follows it): `try_step`, and `tick_clock
    `minstret_increment`.
 The hart never waits here: WFI is a nop (`wait_is_nop WAIT_WFI`).
 -/
-import LIFTRV64Sail.Arch_Model.Exec
-import LIFTRV64Sail.Arch_Model.Decode
+import LIFTRV64Sail.RV64_Arch_Model.Exec
+import LIFTRV64Sail.RV64_Arch_Model.Decode
 
-namespace LIFTRV64Sail.Arch_Model
+namespace LIFTRV64Sail.RV64_Arch_Model
 
 open LIFTRV
 
@@ -97,4 +97,4 @@ def driverStep (m : Machine) (insnCnt : Nat) : Step × Machine × Nat :=
   let insnCnt := insnCnt + 1
   if insnCnt == plat_insns_per_tick then (st, tick_clock m, 0) else (st, m, insnCnt)
 
-end LIFTRV64Sail.Arch_Model
+end LIFTRV64Sail.RV64_Arch_Model

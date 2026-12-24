@@ -1,10 +1,10 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c), `Arch_Model`: extensions, CSR legalization, CSR access
+# LIFT route 1 on RV64 (G5c), `RV64_Arch_Model`: extensions, CSR legalization, CSR access
 
 Mirrors Sail's RV64 `hartSupports`, `currentlyEnabled`, the `legalize_*` functions, `is_CSR_accessible`,
 `check_CSR`, `read_CSR` and `write_CSR` (`LeanRV64IMAC/{Extensions,Types,SysRegs,SysControl,ZicsrInsts}.lean`),
-as route 1's RV32 `Arch_Model/Csr.lean` does for RV32. The RV64 differences: `mstatus` is one 64-bit CSR
+as route 1's RV32 `RV32_Arch_Model/Csr.lean` does for RV32. The RV64 differences: `mstatus` is one 64-bit CSR
 (`mstatush` and the high halves of the counters do not exist: `is_CSR_accessible` is false for them),
 `misa`, `mie`, `mip`, `mtvec`, `mepc`, `mcause`, `mtval` are 64 bits, and A is supported (`misa.A`, writable).
 
@@ -15,9 +15,9 @@ medeleg, mideleg, mcounteren, menvcfg and the supervisor CSRs sstatus, sie, sip,
 stval, satp, scounteren and senvcfg. Any other number gives 0 and no change; Sail never reaches those cases
 either.
 -/
-import LIFTRV64Sail.Arch_Model.Machine
+import LIFTRV64Sail.RV64_Arch_Model.Machine
 
-namespace LIFTRV64Sail.Arch_Model
+namespace LIFTRV64Sail.RV64_Arch_Model
 
 open LIFTRV
 
@@ -322,7 +322,7 @@ def legalize_xepc (v : BitVec 64) : BitVec 64 :=
 def align_pc (m : Machine) (addr : BitVec 64) : BitVec 64 :=
   if currentlyEnabled m .Ext_Zca then updateSubrange addr 0 0 0#1 else updateSubrange addr 1 0 0b00#2
 
-/-- Sail's `get_xepc`: mepc or sepc, aligned (`align_pc`). User is an internal error in Sail; `Arch_Model` gives 0
+/-- Sail's `get_xepc`: mepc or sepc, aligned (`align_pc`). User is an internal error in Sail; `RV64_Arch_Model` gives 0
 (no caller asks). -/
 def get_xepc (m : Machine) (p : Priv) : BitVec 64 :=
   match p with
@@ -601,4 +601,4 @@ def write_CSR (m : Machine) (csr : BitVec 12) (value : BitVec 64) : BitVec 64 ×
     (m.csr.senvcfg, m)
   | _ => (0#64, m)
 
-end LIFTRV64Sail.Arch_Model
+end LIFTRV64Sail.RV64_Arch_Model

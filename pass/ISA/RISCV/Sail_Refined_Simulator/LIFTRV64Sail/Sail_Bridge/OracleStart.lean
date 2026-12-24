@@ -11,7 +11,7 @@ shows which state of `lift_oracle64` that is, and states the start for it:
   start memory (`initMem`) is present and holds the byte of `Run.memOfImage`, the memory `lift_run64` starts from (the
   image's 4 KiB pages in a hash map, every other byte 0);
 - `oracle_start_rel`: so the start sequence, run on `startState img ramKiB`, ends in a state related by `Rel` to
-  `Run.start img tohost` (`Arch_Model.init` on the image, Sail's profile), for an image whose entry is even.
+  `Run.start img tohost` (`RV64_Arch_Model.init` on the image, Sail's profile), for an image whose entry is even.
 
 The two memories are built from the image's segments by the same loop (each segment's bytes in order, a later byte
 over an earlier one); the proof follows both loops at once (`MemRel`): Sail's map holds, at every RAM byte, the page
@@ -219,7 +219,7 @@ theorem Start.MemRel.fill : MemRel ∅ (fillMem 0x80000000 ramKiB) := by
   unfold fillMem
   rw [foldl_insert_range 0x80000000 (fun _ => 0)]
   have hk' := hk
-  simp only [inRAM, Arch_Model.plat_ram_base, Arch_Model.plat_ram_size] at hk'
+  simp only [inRAM, RV64_Arch_Model.plat_ram_base, RV64_Arch_Model.plat_ram_size] at hk'
   rw [ite_eq_left_of (by unfold ramKiB; omega)]
   simp [LIFTRV64Sail.Run.memOfPages]
 
@@ -256,7 +256,7 @@ theorem initRegs_atReset (img : HDLProof.Run.Image) (F : Nat) :
 
 /-- **The oracle's start, related to `lift_run64`'s.** Sail's start sequence, run on the oracle's start state with the
 whole RAM filled (`startState img ramKiB`), succeeds and ends in a state related by `Rel` to `Run.start img tohost`
-(`Arch_Model.init` on the image's memory, Sail's profile), when the image's entry is even. -/
+(`RV64_Arch_Model.init` on the image's memory, Sail's profile), when the image's entry is even. -/
 theorem oracle_start_rel (img : HDLProof.Run.Image) (tohost : Option Nat) (heven : img.entry % 2 = 0) :
     ∃ s1, LIFTRV64Sail.Sail_Oracle.startSeq img.entry tohost (LIFTRV64Sail.Sail_Oracle.startState img ramKiB) =
         .ok () s1 ∧ Rel (LIFTRV64Sail.Run.start img tohost) s1 := by

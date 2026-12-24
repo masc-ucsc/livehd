@@ -2,9 +2,9 @@
 /-
 # LIFT route 1 on RV64, the bridge: the decoder, opcodes MISC-MEM and SYSTEM
 
-`DecOK m s w` (Sail's decoder on `w` returns the image of `Arch_Model`'s decoder, state unchanged) for every word
+`DecOK m s w` (Sail's decoder on `w` returns the image of `RV64_Arch_Model`'s decoder, state unchanged) for every word
 whose opcode is MISC-MEM (0x0F) or SYSTEM (0x73). Sail compares whole words here (FENCE.TSO, ECALL, MRET, SRET,
-EBREAK, WFI, FENCE.I) and fields that span several of `Arch_Model`'s (bits 19..0 of FENCE, 14..0 of SFENCE.VMA). Each
+EBREAK, WFI, FENCE.I) and fields that span several of `RV64_Arch_Model`'s (bits 19..0 of FENCE, 14..0 of SFENCE.VMA). Each
 proof decides the whole words first, then splits on funct3 and the fields the remaining patterns compare, and
 evaluates both decoders by `dec64_leaf` (`DecodeBase.lean`).
 
@@ -20,11 +20,11 @@ namespace LIFTRV64Sail.Sail_Bridge.Dec
 
 open PreSail LeanRV64IMAC.Functions
 
-variable {m : Arch_Model.Machine} {s : St}
+variable {m : RV64_Arch_Model.Machine} {s : St}
 
 set_option hygiene false in
 /-- One case, with every hypothesis in scope, the `DecRegs` facts the decoder reads, and the splits of fields that
-span several of `Arch_Model`'s. -/
+span several of `RV64_Arch_Model`'s. -/
 macro "dlxC" : tactic => `(tactic| dec64_leaf [*, cE_Zicfilp h, cE_M h, cE_Zmmul h, cE_Zicsr, cE_Zifencei,
   cE_Zaamo h, cE_Zalrsc h, cE_Zabha h, cE_Zacas h, virtual_memory_supported_eq h, ex19_0_iff, ex14_0_iff, word_iff'])
 
@@ -65,6 +65,6 @@ theorem dec_SYSTEM (h : DecRegs m s) (w : BitVec 32) (hop : w.extractLsb 6 0 = 0
   all_goals first
     | (dlxC; done)
     | (by_cases hsf : w.extractLsb 31 25 = 9#7 <;> by_cases hrd : w.extractLsb 11 7 = 0#5 <;>
-         cases hvm : Arch_Model.virtual_memory_supported m <;> dlxC)
+         cases hvm : RV64_Arch_Model.virtual_memory_supported m <;> dlxC)
 
 end LIFTRV64Sail.Sail_Bridge.Dec

@@ -17,13 +17,13 @@ a step made of:
   function hands it over as the register and the value, and `doneR` does the step's one `rset`, as `fast`'s `r`
   does), else `done`; on anything else (a trap, including the term's own misaligned-jump and alignment traps, a load
   or store whose translation is not a plain RAM access, a load whose TLB fill the target does not make) and on every
-  word the decoder does not know, `Fast_Engine`'s slow path (`slowF`: `Arch_Model`'s own driver step on the view).
+  word the decoder does not know, `Fast_Engine`'s slow path (`slowF`: `RV64_Arch_Model`'s own driver step on the view).
   So a branch ends in `done` with the next pc, as `fast`'s step does, no state record is built, and no arm writes a
   register itself (`genFin` is the same end in direct style, the form the proofs use).
 
 Nothing here is hand-written instruction semantics: the semantics come from the terms through the compiler.
 `genLoop` and `genLoopStats` are `Fast_Engine.loop` and `Fast_Engine.loopStats` with this step. Nothing is proved
-here yet; the engine is tested against `Arch_Model` and Sail (`tests/rv64_riscv_tests.sh` with `ENGINE=generated`).
+here yet; the engine is tested against `RV64_Arch_Model` and Sail (`tests/rv64_riscv_tests.sh` with `ENGINE=generated`).
 -/
 import LIFTRV64Sail.Generated_Engine.Funs
 
@@ -33,7 +33,7 @@ open LIFT LIFT.ISem LIFTRV64Sail.Fast_Engine LIFTRV32Sail.Fast_Engine
 
 /-- The end of a step from a generated function's result: on `retire`, `Fast_Engine`'s end of a step at the
 function's next pc, registers (with its pending write, `CS.regs`) and pages; on anything else, the slow path. -/
-@[inline] def genFin (r : Option (Outcome Arch_Model.ExceptionType 64 × CS)) (pc : UInt64) (x : Regs)
+@[inline] def genFin (r : Option (Outcome RV64_Arch_Model.ExceptionType 64 × CS)) (pc : UInt64) (x : Regs)
     (pages : Pages) (minstret mcycle mtime mip : UInt64) (minc cnt : Bool) (k : K) : R :=
   match r with
   | some (.retire, s') => fin s'.npc s'.regs s'.pages minstret mcycle mtime mip cnt k
@@ -46,7 +46,7 @@ function's exits, where the state a branch leaves is a constructor and whether a
 branch jumps to `doneR` or `done` with the state's fields, and the state is never built. -/
 @[inline] def retK (done : UInt64 → Regs → Pages → R)
     (doneR : UInt64 → Regs → Pages → Reg → UInt64 → R) (slow : Unit → R) :
-    Outcome Arch_Model.ExceptionType 64 → CS → R
+    Outcome RV64_Arch_Model.ExceptionType 64 → CS → R
   | .retire, s' => bif s'.w then doneR s'.npc s'.x s'.pages s'.rd s'.v else done s'.npc s'.x s'.pages
   | _, _ => slow ()
 
@@ -148,7 +148,7 @@ set_option linter.unusedVariables false in
 
 /-! ## The step and the run, on the record -/
 
-/-- One step of `generated` on the record (total, as `Arch_Model.driverStep` is). -/
+/-- One step of `generated` on the record (total, as `RV64_Arch_Model.driverStep` is). -/
 def genStep (m : M) : M :=
   match genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k with
   | .next pc x pages minstret mcycle mtime mip minc cnt k => ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩

@@ -5,12 +5,12 @@
 `fastDecode` reads an instruction word as machine words and gives a `DI`: one constructor per
 instruction the fast path runs (RV32I without SYSTEM, M, and the plain FENCE), with its register
 numbers and its immediate already sign-extended. Every other word gives `DI.slow`, and the step
-then goes through `Arch_Model` (the slow path). The `match` that dispatches on a `DI` compiles to a jump
+then goes through `RV32_Arch_Model` (the slow path). The `match` that dispatches on a `DI` compiles to a jump
 table.
 
-`fastDecode` follows `Arch_Model.ext_decode` (`Arch_Model/Decode.lean`): the same tests on the opcode and the
-funct fields, in machine words. M needs `misa.M` (the `mOn` argument), as in `Arch_Model`. The proofs
-(`Fast_Arch_Proof/ArchFast.lean`) show that each `DI` it gives is the instruction `Arch_Model.ext_decode` gives.
+`fastDecode` follows `RV32_Arch_Model.ext_decode` (`RV32_Arch_Model/Decode.lean`): the same tests on the opcode and the
+funct fields, in machine words. M needs `misa.M` (the `mOn` argument), as in `RV32_Arch_Model`. The proofs
+(`Fast_Arch_Proof/ArchFast.lean`) show that each `DI` it gives is the instruction `RV32_Arch_Model.ext_decode` gives.
 -/
 
 import LIFTRV32Sail.Fast_Engine.State
@@ -106,7 +106,7 @@ abbrev rs2R (w : UInt32) : Reg := ⟨rs2Of w, and31_lt _⟩
   (hi &&& (0xFFF00000 : UInt32)) ||| (w &&& (0xFF000 : UInt32)) ||| ((w >>> 9) &&& (0x800 : UInt32)) |||
     ((w >>> 20) &&& (0x7FE : UInt32))
 
-/-- The decoder of the fast path (`Arch_Model.ext_decode`'s tests, in machine words). `mOn` is `misa.M`. -/
+/-- The decoder of the fast path (`RV32_Arch_Model.ext_decode`'s tests, in machine words). `mOn` is `misa.M`. -/
 @[inline] def fastDecode (w : UInt32) (mOn : Bool) : DI :=
   let op := opOf w
   let rd := rdR w

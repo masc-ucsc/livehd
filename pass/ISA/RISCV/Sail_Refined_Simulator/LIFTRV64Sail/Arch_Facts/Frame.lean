@@ -1,9 +1,9 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, facts of `Arch_Model` alone: the frame of an instruction
+# LIFT route 1 on RV64, facts of `RV64_Arch_Model` alone: the frame of an instruction
 
 **An instruction changes memory only at the bytes the runner's page-table fold writes for it**, for every machine and
-every instruction (`execute_frame_all`), and never at or above 2^32 (`execute_high`). On `Arch_Model`'s side alone:
+every instruction (`execute_frame_all`), and never at or above 2^32 (`execute_high`). On `RV64_Arch_Model`'s side alone:
 - the handlers, the fetch, the clock and the CSR file write no memory (`*_mem`); the fetch changes only the TLB
   (`fetch_frame`); a 32-bit word's low bits are 0b11 and a parcel's are not (`fetch_base_low`, `fetch_rvc`); the fetch
   does not read `minstret_increment` (`fetch_inc`);
@@ -38,55 +38,55 @@ open LIFT.ISem
 open LIFTRV64Sail.ISem (archIface archRdCsr archWrCsr archRdMem archWrMem isemSig64 archRun toResult semOf semOfC
   semOf0 semOf1 semOf2 semOf3 semOf4 semOf5 semOf6 semOf7 semOf8 semOf9 semOf10 semOf11)
 
-theorem trap_handler_mem (m : Arch_Model.Machine) (d : LIFTRV.Priv) (i : Bool) (c : BitVec 6) (pc : BitVec 64)
-    (info : Option (BitVec 64)) : (Arch_Model.trap_handler m d i c pc info).2.mem = m.mem := by
-  unfold Arch_Model.trap_handler; split <;> rfl
+theorem trap_handler_mem (m : RV64_Arch_Model.Machine) (d : LIFTRV.Priv) (i : Bool) (c : BitVec 6) (pc : BitVec 64)
+    (info : Option (BitVec 64)) : (RV64_Arch_Model.trap_handler m d i c pc info).2.mem = m.mem := by
+  unfold RV64_Arch_Model.trap_handler; split <;> rfl
 
-theorem exception_handler_mem (m : Arch_Model.Machine) (p : LIFTRV.Priv) (ctl : Arch_Model.ctl_result) (pc : BitVec 64) :
-    (Arch_Model.exception_handler m p ctl pc).2.mem = m.mem := by
-  unfold Arch_Model.exception_handler; split
+theorem exception_handler_mem (m : RV64_Arch_Model.Machine) (p : LIFTRV.Priv) (ctl : RV64_Arch_Model.ctl_result) (pc : BitVec 64) :
+    (RV64_Arch_Model.exception_handler m p ctl pc).2.mem = m.mem := by
+  unfold RV64_Arch_Model.exception_handler; split
   · exact trap_handler_mem _ _ _ _ _ _
   · rfl
   · rfl
 
-theorem handle_exception_mem (m : Arch_Model.Machine) (v : BitVec 64) (e : Arch_Model.ExceptionType) :
-    (Arch_Model.handle_exception m v e).mem = m.mem := by
-  unfold Arch_Model.handle_exception
+theorem handle_exception_mem (m : RV64_Arch_Model.Machine) (v : BitVec 64) (e : RV64_Arch_Model.ExceptionType) :
+    (RV64_Arch_Model.handle_exception m v e).mem = m.mem := by
+  unfold RV64_Arch_Model.handle_exception
   dsimp only
   exact exception_handler_mem _ _ _ _
 
-theorem handle_interrupt_mem (m : Arch_Model.Machine) (i : Arch_Model.InterruptType) (p : LIFTRV.Priv) :
-    (Arch_Model.handle_interrupt m i p).mem = m.mem := by
-  unfold Arch_Model.handle_interrupt
+theorem handle_interrupt_mem (m : RV64_Arch_Model.Machine) (i : RV64_Arch_Model.InterruptType) (p : LIFTRV.Priv) :
+    (RV64_Arch_Model.handle_interrupt m i p).mem = m.mem := by
+  unfold RV64_Arch_Model.handle_interrupt
   dsimp only
   exact trap_handler_mem _ _ _ _ _ _
 
-theorem tick_clock_mem (m : Arch_Model.Machine) : (Arch_Model.tick_clock m).mem = m.mem := by
-  unfold Arch_Model.tick_clock Arch_Model.clint_dispatch; split <;> rfl
+theorem tick_clock_mem (m : RV64_Arch_Model.Machine) : (RV64_Arch_Model.tick_clock m).mem = m.mem := by
+  unfold RV64_Arch_Model.tick_clock RV64_Arch_Model.clint_dispatch; split <;> rfl
 
-theorem write_CSR_mem (m : Arch_Model.Machine) (c : BitVec 12) (v : BitVec 64) :
-    (Arch_Model.write_CSR m c v).2.mem = m.mem := by
-  unfold Arch_Model.write_CSR
-  split <;> first | rfl | (simp only [Arch_Model.set_mtvec, Arch_Model.set_stvec, Arch_Model.set_xepc]; (try split) <;> rfl)
+theorem write_CSR_mem (m : RV64_Arch_Model.Machine) (c : BitVec 12) (v : BitVec 64) :
+    (RV64_Arch_Model.write_CSR m c v).2.mem = m.mem := by
+  unfold RV64_Arch_Model.write_CSR
+  split <;> first | rfl | (simp only [RV64_Arch_Model.set_mtvec, RV64_Arch_Model.set_stvec, RV64_Arch_Model.set_xepc]; (try split) <;> rfl)
 
-theorem flush_TLB_mem (m : Arch_Model.Machine) (a : Option (BitVec 16)) (v : Option (BitVec 64)) :
-    (Arch_Model.flush_TLB m a v).mem = m.mem := rfl
+theorem flush_TLB_mem (m : RV64_Arch_Model.Machine) (a : Option (BitVec 16)) (v : Option (BitVec 64)) :
+    (RV64_Arch_Model.flush_TLB m a v).mem = m.mem := rfl
 
-theorem xlatFill_mem (m : Arch_Model.Machine) (v : BitVec 64) (ac : Arch_Model.AccessType) :
-    (Arch_Model.xlatFill m v ac).mem = m.mem := (fill_same m v ac).1
+theorem xlatFill_mem (m : RV64_Arch_Model.Machine) (v : BitVec 64) (ac : RV64_Arch_Model.AccessType) :
+    (RV64_Arch_Model.xlatFill m v ac).mem = m.mem := (fill_same m v ac).1
 
-theorem archWrCsr_mem (m : Arch_Model.Machine) (c : BitVec 12) (v : BitVec 64) :
+theorem archWrCsr_mem (m : RV64_Arch_Model.Machine) (c : BitVec 12) (v : BitVec 64) :
     (archWrCsr m c v).mem = m.mem := by
   unfold archWrCsr
   repeat' split
   all_goals first | rfl | exact xlatFill_mem _ _ _ | exact exception_handler_mem _ _ _ _ | exact write_CSR_mem _ _ _
 
-theorem wX_bits_mem (m : Arch_Model.Machine) (r : BitVec 5) (v : BitVec 64) : (Arch_Model.wX_bits m r v).mem = m.mem := by
-  unfold Arch_Model.wX_bits; split <;> rfl
+theorem wX_bits_mem (m : RV64_Arch_Model.Machine) (r : BitVec 5) (v : BitVec 64) : (RV64_Arch_Model.wX_bits m r v).mem = m.mem := by
+  unfold RV64_Arch_Model.wX_bits; split <;> rfl
 
 /-- The fetch changes only the TLB. -/
-theorem fetch_frame (m : Arch_Model.Machine) : ∃ t, (Arch_Model.fetch m).2 = { m with tlb := t } := by
-  unfold Arch_Model.fetch
+theorem fetch_frame (m : RV64_Arch_Model.Machine) : ∃ t, (RV64_Arch_Model.fetch m).2 = { m with tlb := t } := by
+  unfold RV64_Arch_Model.fetch
   split
   · exact ⟨m.tlb, rfl⟩
   · split
@@ -109,7 +109,7 @@ theorem fetch_frame (m : Arch_Model.Machine) : ∃ t, (Arch_Model.fetch m).2 = {
             dsimp only
             split <;> exact ⟨t2, rfl⟩
 
-theorem fetch_mem (m : Arch_Model.Machine) : (Arch_Model.fetch m).2.mem = m.mem := by
+theorem fetch_mem (m : RV64_Arch_Model.Machine) : (RV64_Arch_Model.fetch m).2.mem = m.mem := by
   obtain ⟨t, ht⟩ := fetch_frame m
   rw [ht]
 
@@ -117,82 +117,82 @@ theorem fetch_mem (m : Arch_Model.Machine) : (Arch_Model.fetch m).2.mem = m.mem 
 /-! ## A write changes memory only at its bytes -/
 
 theorem writeBytes_frame : ∀ (n : Nat) (mem : LIFT.Mem) (a : Nat) (v : BitVec (8 * n)) (k : Nat), (k < a ∨ a + n ≤ k) →
-    Arch_Model.writeBytes mem a n v k = mem k
+    RV64_Arch_Model.writeBytes mem a n v k = mem k
   | 0, mem, a, v, k, _ => rfl
   | n + 1, mem, a, v, k, hk => by
-    rw [Arch_Model.writeBytes, writeBytes_frame n _ (a + 1) _ k (by omega)]
+    rw [RV64_Arch_Model.writeBytes, writeBytes_frame n _ (a + 1) _ k (by omega)]
     simp only [LIFT.Mem.write]
     rw [ite_eq_right (by omega)]
 
-theorem clint_store_mem (m : Arch_Model.Machine) (pa : BitVec 64) (w : Nat) (d : BitVec (8 * w)) :
-    (Arch_Model.clint_store m pa w d).2.mem = m.mem := by
-  unfold Arch_Model.clint_store Arch_Model.clint_dispatch
+theorem clint_store_mem (m : RV64_Arch_Model.Machine) (pa : BitVec 64) (w : Nat) (d : BitVec (8 * w)) :
+    (RV64_Arch_Model.clint_store m pa w d).2.mem = m.mem := by
+  unfold RV64_Arch_Model.clint_store RV64_Arch_Model.clint_dispatch
   dsimp only
   repeat' split
   all_goals rfl
 
-theorem htif_store_mem (m : Arch_Model.Machine) (pa : BitVec 64) (w : Nat) (d : BitVec (8 * w)) :
-    (Arch_Model.htif_store m pa w d).2.mem = m.mem := by
-  unfold Arch_Model.htif_store
+theorem htif_store_mem (m : RV64_Arch_Model.Machine) (pa : BitVec 64) (w : Nat) (d : BitVec (8 * w)) :
+    (RV64_Arch_Model.htif_store m pa w d).2.mem = m.mem := by
+  unfold RV64_Arch_Model.htif_store
   dsimp only
   split <;> rfl
 
-theorem mmio_write_mem (m : Arch_Model.Machine) (pa : BitVec 64) (w : Nat) (d : BitVec (8 * w)) :
-    (Arch_Model.mmio_write m pa w d).2.mem = m.mem := by
-  unfold Arch_Model.mmio_write
+theorem mmio_write_mem (m : RV64_Arch_Model.Machine) (pa : BitVec 64) (w : Nat) (d : BitVec (8 * w)) :
+    (RV64_Arch_Model.mmio_write m pa w d).2.mem = m.mem := by
+  unfold RV64_Arch_Model.mmio_write
   split
   · exact clint_store_mem _ _ _ _
   · split
     · exact htif_store_mem _ _ _ _
     · rfl
 
-theorem mem_write_value_frame (m : Arch_Model.Machine) (pa : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (k : Nat)
-    (hk : k < pa.toNat ∨ pa.toNat + n ≤ k) : (Arch_Model.mem_write_value m pa n v).2.mem k = m.mem k := by
-  unfold Arch_Model.mem_write_value Arch_Model.checked_mem_write
+theorem mem_write_value_frame (m : RV64_Arch_Model.Machine) (pa : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (k : Nat)
+    (hk : k < pa.toNat ∨ pa.toNat + n ≤ k) : (RV64_Arch_Model.mem_write_value m pa n v).2.mem k = m.mem k := by
+  unfold RV64_Arch_Model.mem_write_value RV64_Arch_Model.checked_mem_write
   split
   · rw [mmio_write_mem]
   · split
     · exact writeBytes_frame n m.mem pa.toNat v k hk
     · rfl
 
-theorem mem_write_value_err (m : Arch_Model.Machine) (pa : BitVec 64) (n : Nat) (v : BitVec (8 * n))
-    {e : Arch_Model.ExceptionType} (he : (Arch_Model.mem_write_value m pa n v).1 = .Err e) :
-    (Arch_Model.mem_write_value m pa n v).2.mem = m.mem := by
+theorem mem_write_value_err (m : RV64_Arch_Model.Machine) (pa : BitVec 64) (n : Nat) (v : BitVec (8 * n))
+    {e : RV64_Arch_Model.ExceptionType} (he : (RV64_Arch_Model.mem_write_value m pa n v).1 = .Err e) :
+    (RV64_Arch_Model.mem_write_value m pa n v).2.mem = m.mem := by
   revert he
-  unfold Arch_Model.mem_write_value Arch_Model.checked_mem_write
+  unfold RV64_Arch_Model.mem_write_value RV64_Arch_Model.checked_mem_write
   split
   · intro _; rw [mmio_write_mem]
   · split
     · intro he; cases he
     · intro _; rfl
 
-theorem archWrMem_snd (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : BitVec (8 * n)) :
-    (archWrMem m n x v).2 = match Arch_Model.translateAddr m x .Write with
+theorem archWrMem_snd (m : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : BitVec (8 * n)) :
+    (archWrMem m n x v).2 = match RV64_Arch_Model.translateAddr m x .Write with
       | (.Err _, m') => m'
-      | (.Ok pa, m') => if n == 0 then m' else (Arch_Model.mem_write_value m' pa n v).2 := by
+      | (.Ok pa, m') => if n == 0 then m' else (RV64_Arch_Model.mem_write_value m' pa n v).2 := by
   unfold archWrMem
-  rcases Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
+  rcases RV64_Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
   cases r with
   | Err e => rfl
   | Ok pa =>
     dsimp only
     split
     · rfl
-    · rcases Arch_Model.mem_write_value m' pa n v with ⟨r2, m2⟩
+    · rcases RV64_Arch_Model.mem_write_value m' pa n v with ⟨r2, m2⟩
       cases r2 <;> rfl
 
 /-- **A write changes memory only at its bytes**: those at the physical address its translation gives (none when the
 translation fails, when it writes no byte, or when it writes an MMIO device). -/
-theorem archWrMem_frame (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : BitVec (8 * n)) (k : Nat)
-    (hk : ∀ pa, Arch_Model.xlatPA m x .Write = .Ok pa → n = 0 ∨ k < pa.toNat ∨ pa.toNat + n ≤ k) :
+theorem archWrMem_frame (m : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : BitVec (8 * n)) (k : Nat)
+    (hk : ∀ pa, RV64_Arch_Model.xlatPA m x .Write = .Ok pa → n = 0 ∨ k < pa.toNat ∨ pa.toNat + n ≤ k) :
     (archWrMem m n x v).2.mem k = m.mem k := by
   rw [archWrMem_snd]
-  rcases hT : Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
+  rcases hT : RV64_Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
   obtain ⟨t, rfl⟩ := xlat_frame_of hT
   cases r with
   | Err e => rfl
   | Ok pa =>
-    have hp : Arch_Model.xlatPA m x .Write = .Ok pa := by simp [Arch_Model.xlatPA, hT]
+    have hp : RV64_Arch_Model.xlatPA m x .Write = .Ok pa := by simp [RV64_Arch_Model.xlatPA, hT]
     dsimp only
     split
     · rfl
@@ -202,11 +202,11 @@ theorem archWrMem_frame (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : 
       · exact mem_write_value_frame _ pa n v k hk'
 
 /-- A write that faults changes no memory. -/
-theorem archWrMem_fault (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : BitVec (8 * n))
-    {e : Arch_Model.ExceptionType} (he : (archWrMem m n x v).1 = some e) : (archWrMem m n x v).2.mem = m.mem := by
+theorem archWrMem_fault (m : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : BitVec (8 * n))
+    {e : RV64_Arch_Model.ExceptionType} (he : (archWrMem m n x v).1 = some e) : (archWrMem m n x v).2.mem = m.mem := by
   revert he
   unfold archWrMem
-  rcases hT : Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
+  rcases hT : RV64_Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
   obtain ⟨t, rfl⟩ := xlat_frame_of hT
   cases r with
   | Err e => intro _; rfl
@@ -214,7 +214,7 @@ theorem archWrMem_fault (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : 
     dsimp only
     split
     · intro he; cases he
-    · rcases hw : Arch_Model.mem_write_value { m with tlb := t } pa n v with ⟨r2, m2⟩
+    · rcases hw : RV64_Arch_Model.mem_write_value { m with tlb := t } pa n v with ⟨r2, m2⟩
       cases r2 with
       | Ok b => intro he; cases he
       | Err e2 =>
@@ -224,17 +224,17 @@ theorem archWrMem_fault (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : 
         exact this
 
 /-- A write of no byte changes no memory (only its translation's TLB fill). -/
-theorem archWrMem_zero_mem (m : Arch_Model.Machine) (x : BitVec 64) (v : BitVec (8 * 0)) :
+theorem archWrMem_zero_mem (m : RV64_Arch_Model.Machine) (x : BitVec 64) (v : BitVec (8 * 0)) :
     (archWrMem m 0 x v).2.mem = m.mem := by
   rw [archWrMem_snd]
-  rcases hT : Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
+  rcases hT : RV64_Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
   obtain ⟨t, rfl⟩ := xlat_frame_of hT
   cases r <;> rfl
 
 /-! ## A term's memory -/
 
 /-- The term has no store. -/
-def noStore : {Γ : List Ty} → Stmt isemSig64 Arch_Model.ExceptionType Γ → Bool
+def noStore : {Γ : List Ty} → Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ → Bool
   | _, .store _ _ _ _ => false
   | _, .wreg _ _ k | _, .setpc _ k | _, .wcsr _ _ k | _, .load _ _ k | _, .rdcsr _ k | _, .wrcsr _ _ k
   | _, .xret k => noStore k
@@ -242,8 +242,8 @@ def noStore : {Γ : List Ty} → Stmt isemSig64 Arch_Model.ExceptionType Γ → 
   | _, .ret | _, .trap _ _ | _, .illegal | _, .wait | _, .trapAt _ _ => true
 
 /-- A term with no store changes no memory. -/
-theorem exec_mem_noStore {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
-    (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (m : Arch_Model.Machine), noStore t = true →
+theorem exec_mem_noStore {a0 : RV64_Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
+    (t : Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ) (m : RV64_Arch_Model.Machine), noStore t = true →
     (t.exec archIface a0 env m).2.mem = m.mem
   | _, _, .ret, _, _ => rfl
   | _, _, .trap _ _, _, _ => rfl
@@ -270,14 +270,14 @@ theorem exec_mem_noStore {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : E
   | _, _, .trapAt _ _, _, _ => rfl
 
 /-- Statements that always retire and write no memory. -/
-def pureRet : {Γ : List Ty} → Stmt isemSig64 Arch_Model.ExceptionType Γ → Bool
+def pureRet : {Γ : List Ty} → Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ → Bool
   | _, .ret => true
   | _, .wreg _ _ k | _, .setpc _ k | _, .wcsr _ _ k | _, .rdcsr _ k | _, .wrcsr _ _ k => pureRet k
   | _, .ite _ x y => pureRet x && pureRet y
   | _, .trap _ _ | _, .load _ _ _ | _, .store _ _ _ _ | _, .xret _ | _, .illegal | _, .wait | _, .trapAt _ _ => false
 
-theorem exec_pureRet {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
-    (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (m : Arch_Model.Machine), pureRet t = true →
+theorem exec_pureRet {a0 : RV64_Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
+    (t : Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ) (m : RV64_Arch_Model.Machine), pureRet t = true →
     (t.exec archIface a0 env m).1 = .retire ∧ (t.exec archIface a0 env m).2.mem = m.mem
   | _, _, .ret, _, _ => ⟨rfl, rfl⟩
   | _, env, .wreg r x k, m, hn => by
@@ -302,7 +302,7 @@ theorem exec_pureRet {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env �
   | _, _, .illegal, _, hn | _, _, .wait, _, hn | _, _, .trapAt _ _, _, hn => by simp [pureRet] at hn
 
 /-- Every store of the term that writes bytes is followed by statements that retire and write no memory. -/
-def storeLast : {Γ : List Ty} → Stmt isemSig64 Arch_Model.ExceptionType Γ → Bool
+def storeLast : {Γ : List Ty} → Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ → Bool
   | _, .store n _ _ k => if n == 0 then storeLast k else pureRet k
   | _, .wreg _ _ k | _, .setpc _ k | _, .wcsr _ _ k | _, .load _ _ k | _, .rdcsr _ k | _, .wrcsr _ _ k
   | _, .xret k => storeLast k
@@ -311,8 +311,8 @@ def storeLast : {Γ : List Ty} → Stmt isemSig64 Arch_Model.ExceptionType Γ �
 
 /-- **A term whose stores come last changes no memory unless it retires**: a store that faults writes nothing, and one
 that succeeds is followed by statements that retire. -/
-theorem exec_nonret_mem {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
-    (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (m : Arch_Model.Machine), storeLast t = true →
+theorem exec_nonret_mem {a0 : RV64_Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
+    (t : Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ) (m : RV64_Arch_Model.Machine), storeLast t = true →
     (t.exec archIface a0 env m).1 ≠ .retire → (t.exec archIface a0 env m).2.mem = m.mem
   | _, _, .ret, _, _, hr => absurd rfl hr
   | _, _, .trap _ _, _, _, _ => rfl
@@ -361,12 +361,12 @@ theorem exec_nonret_mem {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : En
   | _, _, .trapAt _ _, _, _, _ => rfl
 
 /-- The writes whose bytes, at the physical address their translation gives, lie in `S` (or that write no byte). -/
-def okWF (S : Nat → Prop) (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop :=
-  n = 0 ∨ ∀ pa, Arch_Model.xlatPA m x .Write = .Ok pa → ∀ j, j < n → S (pa.toNat + j)
+def okWF (S : Nat → Prop) (m : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop :=
+  n = 0 ∨ ∀ pa, RV64_Arch_Model.xlatPA m x .Write = .Ok pa → ∀ j, j < n → S (pa.toNat + j)
 
 /-- **A term whose writes lie in `S` changes memory only in `S`.** -/
-theorem exec_mem_frame {a0 : Arch_Model.Machine} (S : Nat → Prop) : ∀ {Γ : List Ty} (env : Env Γ)
-    (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (m : Arch_Model.Machine),
+theorem exec_mem_frame {a0 : RV64_Arch_Model.Machine} (S : Nat → Prop) : ∀ {Γ : List Ty} (env : Env Γ)
+    (t : Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ) (m : RV64_Arch_Model.Machine),
     t.AccessOKG archIface (fun _ _ _ => True) (okWF S) (fun _ => true) (fun _ => true) (fun _ _ _ => True) a0 env m →
     ∀ k, ¬ S k → (t.exec archIface a0 env m).2.mem k = m.mem k
   | _, _, .ret, _, _, k, _ => rfl
@@ -430,11 +430,11 @@ theorem orElse_some {α : Type} {o₁ o₂ : Option α} {x : α} (h : (o₁ <|> 
   | some y => exact Or.inl h
 
 /-- A write of no byte that succeeds leaves the machine of its translation's TLB fill (SC's probe). -/
-theorem wr0_fill {m s' : Arch_Model.Machine} {x : BitVec 64} {v : BitVec (8 * 0)}
-    (h : LIFTRV64Sail.ISem.archWrMem m 0 x v = (none, s')) : s' = Arch_Model.xlatFill m x .Write := by
-  unfold Arch_Model.xlatFill
+theorem wr0_fill {m s' : RV64_Arch_Model.Machine} {x : BitVec 64} {v : BitVec (8 * 0)}
+    (h : LIFTRV64Sail.ISem.archWrMem m 0 x v = (none, s')) : s' = RV64_Arch_Model.xlatFill m x .Write := by
+  unfold RV64_Arch_Model.xlatFill
   simp only [LIFTRV64Sail.ISem.archWrMem, beq_self_eq_true, ite_true] at h
-  rcases hT : Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
+  rcases hT : RV64_Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
   rw [hT] at h
   cases r <;> simp at h
   exact h.symm
@@ -443,31 +443,31 @@ theorem wr0_fill {m s' : Arch_Model.Machine} {x : BitVec 64} {v : BitVec (8 * 0)
 
 /-- **The bytes an instruction may write**, as the runner's page-table fold (`Run.fold`) computes them on the machine
 `m`: a store's or SC's `[pa, pa + w)` at its translation for a write, an AMO's at its `ReadWrite` translation. -/
-def footOf (m : Arch_Model.Machine) (i : Arch_Model.Instr) : Option (Nat × Nat) :=
+def footOf (m : RV64_Arch_Model.Machine) (i : RV64_Arch_Model.Instr) : Option (Nat × Nat) :=
   match LIFTRV64Sail.Run.memOf m i with
   | some (va, some (_, wd)) =>
-    some ((match Arch_Model.xlatPA m (BitVec.ofNat 64 va) (LIFTRV64Sail.Run.accOf i) with
+    some ((match RV64_Arch_Model.xlatPA m (BitVec.ofNat 64 va) (LIFTRV64Sail.Run.accOf i) with
       | .Ok pa => pa.toNat | .Err _ => va), wd)
   | some (va, none) =>
     match i with
     | .AMO _ _ _ _ _ wd _ =>
-      some ((match Arch_Model.xlatPA m (BitVec.ofNat 64 va) .ReadWrite with | .Ok pa => pa.toNat | .Err _ => va), wd)
+      some ((match RV64_Arch_Model.xlatPA m (BitVec.ofNat 64 va) .ReadWrite with | .Ok pa => pa.toNat | .Err _ => va), wd)
     | _ => none
   | none => none
 
 /-- The byte `k` is one an instruction may write (`footOf`). -/
-def inFoot (m : Arch_Model.Machine) (i : Arch_Model.Instr) (k : Nat) : Prop :=
+def inFoot (m : RV64_Arch_Model.Machine) (i : RV64_Arch_Model.Instr) (k : Nat) : Prop :=
   match footOf m i with
   | some (pa, wd) => pa ≤ k ∧ k < pa + wd
   | none => False
 
-theorem okWF_zero_iff (S : Nat → Prop) (m : Arch_Model.Machine) (x : BitVec 64) : okWF S m 0 x ↔ True :=
+theorem okWF_zero_iff (S : Nat → Prop) (m : RV64_Arch_Model.Machine) (x : BitVec 64) : okWF S m 0 x ↔ True :=
   ⟨fun _ => trivial, fun _ => Or.inl rfl⟩
 
 /-- A store's (or SC's) write lies in its bytes. -/
-theorem okWF_store {m a : Arch_Model.Machine} {i : Arch_Model.Instr} {X X' : BitVec 64} {n v : Nat}
+theorem okWF_store {m a : RV64_Arch_Model.Machine} {i : RV64_Arch_Model.Instr} {X X' : BitVec 64} {n v : Nat}
     (hm : LIFTRV64Sail.Run.memOf a i = some (X'.toNat, some (v, n))) (hX : X' = X)
-    (ha : LIFTRV64Sail.Run.accOf i = .Write) (hx : Arch_Model.xlatPA m X .Write = Arch_Model.xlatPA a X .Write) :
+    (ha : LIFTRV64Sail.Run.accOf i = .Write) (hx : RV64_Arch_Model.xlatPA m X .Write = RV64_Arch_Model.xlatPA a X .Write) :
     okWF (inFoot a i) m n X := by
   subst hX
   refine Or.inr fun pa hp j hj => ?_
@@ -475,9 +475,9 @@ theorem okWF_store {m a : Arch_Model.Machine} {i : Arch_Model.Instr} {X X' : Bit
   omega
 
 /-- An AMO's write lies in its bytes. -/
-theorem okWF_amo {m a : Arch_Model.Machine} {op : Arch_Model.amoop} {aq rl : Bool} {rs2 rs1 rd : BitVec 5} {n : Nat}
-    {X pa : BitVec 64} (hX : Arch_Model.rX_bits a rs1 = X)
-    (hpa : Arch_Model.xlatPA a X .ReadWrite = .Ok pa) (hx : Arch_Model.xlatPA m X .Write = .Ok pa) :
+theorem okWF_amo {m a : RV64_Arch_Model.Machine} {op : RV64_Arch_Model.amoop} {aq rl : Bool} {rs2 rs1 rd : BitVec 5} {n : Nat}
+    {X pa : BitVec 64} (hX : RV64_Arch_Model.rX_bits a rs1 = X)
+    (hpa : RV64_Arch_Model.xlatPA a X .ReadWrite = .Ok pa) (hx : RV64_Arch_Model.xlatPA m X .Write = .Ok pa) :
     okWF (inFoot a (.AMO op aq rl rs2 rs1 n rd)) m n X := by
   subst hX
   refine Or.inr fun pa' hp j hj => ?_
@@ -500,13 +500,13 @@ theorem sext_setWidth12 {n : Nat} (y : BitVec n) (hn : n < 12) :
   · simp [h]
   · simp [h, BitVec.getLsbD_of_ge y j (by omega)]
 
-theorem frame_noStore {i : Arch_Model.Instr} {Γ : List Ty} {t : Stmt isemSig64 Arch_Model.ExceptionType Γ}
+theorem frame_noStore {i : RV64_Arch_Model.Instr} {Γ : List Ty} {t : Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ}
     {env : Env Γ} (h : noStore t = true) :
     ∀ k, ¬ inFoot a i k → (t.run archIface env a).2.mem k = a.mem k := fun k _ => by
   show (t.exec archIface a env a).2.mem k = a.mem k
   rw [exec_mem_noStore env t a h]
 
-theorem frame_of_acc {i : Arch_Model.Instr} {Γ : List Ty} {t : Stmt isemSig64 Arch_Model.ExceptionType Γ}
+theorem frame_of_acc {i : RV64_Arch_Model.Instr} {Γ : List Ty} {t : Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ}
     {env : Env Γ}
     (h : t.AccessOKG archIface (fun _ _ _ => True) (okWF (inFoot a i)) (fun _ => true) (fun _ => true)
       (fun _ _ _ => True) a env a) :
@@ -515,17 +515,17 @@ theorem frame_of_acc {i : Arch_Model.Instr} {Γ : List Ty} {t : Stmt isemSig64 A
 
 /-- An AMO whose fix-up before the term is idle and whose address is aligned: its `ReadWrite` translation succeeds, and
 on its fill a translation for a write gives the same physical address (`translateAddr_rw_fill`). -/
-theorem amoPre_pa {a : Arch_Model.Machine} {op : Arch_Model.amoop} {aq rl : Bool} {rs2 rs1 rd : BitVec 5} {w : Nat}
-    (h : Arch_Model.amoPre a (.AMO op aq rl rs2 rs1 w rd) = none)
-    (hal : (Arch_Model.rX_bits a rs1).toNat % w = 0) : ∃ pa,
-    Arch_Model.xlatPA a (Arch_Model.rX_bits a rs1) .ReadWrite = .Ok pa ∧
-      Arch_Model.xlatPA (Arch_Model.xlatFill a (Arch_Model.rX_bits a rs1) .ReadWrite) (Arch_Model.rX_bits a rs1)
+theorem amoPre_pa {a : RV64_Arch_Model.Machine} {op : RV64_Arch_Model.amoop} {aq rl : Bool} {rs2 rs1 rd : BitVec 5} {w : Nat}
+    (h : RV64_Arch_Model.amoPre a (.AMO op aq rl rs2 rs1 w rd) = none)
+    (hal : (RV64_Arch_Model.rX_bits a rs1).toNat % w = 0) : ∃ pa,
+    RV64_Arch_Model.xlatPA a (RV64_Arch_Model.rX_bits a rs1) .ReadWrite = .Ok pa ∧
+      RV64_Arch_Model.xlatPA (RV64_Arch_Model.xlatFill a (RV64_Arch_Model.rX_bits a rs1) .ReadWrite) (RV64_Arch_Model.rX_bits a rs1)
         .Write = .Ok pa := by
-  simp only [Arch_Model.amoPre, hal, beq_self_eq_true, ite_true] at h
-  cases hx : Arch_Model.xlatPA a (Arch_Model.rX_bits a rs1) .ReadWrite with
+  simp only [RV64_Arch_Model.amoPre, hal, beq_self_eq_true, ite_true] at h
+  cases hx : RV64_Arch_Model.xlatPA a (RV64_Arch_Model.rX_bits a rs1) .ReadWrite with
   | Err e => rw [hx] at h; cases h
   | Ok pa =>
-    exact ⟨pa, rfl, by simp only [Arch_Model.xlatPA, (translateAddr_rw_fill a _ pa hx).2]⟩
+    exact ⟨pa, rfl, by simp only [RV64_Arch_Model.xlatPA, (translateAddr_rw_fill a _ pa hx).2]⟩
 
 /-- The alignment test of an AMO's term (`x % w = 0` on 64-bit words) is `amoPre`'s (on numbers). -/
 theorem amo_al {x : BitVec 64} {w : Nat} (h : x % BitVec.ofNat 64 w = 0#64) (hw : w < 2 ^ 64) : x.toNat % w = 0 := by
@@ -534,9 +534,9 @@ theorem amo_al {x : BitVec 64} {w : Nat} (h : x % BitVec.ofNat 64 w = 0#64) (hw 
   simpa using this
 
 /-- An instruction that is not an AMO has no fix-up before its term. -/
-theorem amoPre_of_not {a : Arch_Model.Machine} {i : Arch_Model.Instr} (h : i.isAMO = false) :
-    Arch_Model.amoPre a i = none := by
-  cases i <;> first | rfl | simp [Arch_Model.Instr.isAMO] at h
+theorem amoPre_of_not {a : RV64_Arch_Model.Machine} {i : RV64_Arch_Model.Instr} (h : i.isAMO = false) :
+    RV64_Arch_Model.amoPre a i = none := by
+  cases i <;> first | rfl | simp [RV64_Arch_Model.Instr.isAMO] at h
 
 set_option hygiene false in
 /-- The frame of a row: a term with no store; a store's; an SC's (its probe's fill, then the write); an AMO's (the
@@ -574,152 +574,152 @@ macro "frame_row" : tactic => `(tactic| first
      try intros
      exact okWF_amo rfl hpa h2))
 
-variable {a : Arch_Model.Machine}
+variable {a : RV64_Arch_Model.Machine}
 
-theorem semOf0_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf0 i = some x) :
+theorem semOf0_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf0 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf0 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf0_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf0_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf0 i = some x) : storeLast x.t = true := by
   unfold semOf0 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf1_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf1 i = some x) :
+theorem semOf1_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf1 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf1 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf1_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf1_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf1 i = some x) : storeLast x.t = true := by
   unfold semOf1 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf2_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf2 i = some x) :
+theorem semOf2_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf2 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf2 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf2_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf2_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf2 i = some x) : storeLast x.t = true := by
   unfold semOf2 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf3_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf3 i = some x) :
+theorem semOf3_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf3 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf3 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf3_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf3_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf3 i = some x) : storeLast x.t = true := by
   unfold semOf3 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf4_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf4 i = some x) :
+theorem semOf4_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf4 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf4 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf4_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf4_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf4 i = some x) : storeLast x.t = true := by
   unfold semOf4 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf5_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf5 i = some x) :
+theorem semOf5_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf5 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf5 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf5_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf5_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf5 i = some x) : storeLast x.t = true := by
   unfold semOf5 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf6_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf6 i = some x) :
+theorem semOf6_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf6 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf6 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf6_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf6_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf6 i = some x) : storeLast x.t = true := by
   unfold semOf6 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf7_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf7 i = some x) :
+theorem semOf7_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf7 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf7 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf7_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf7_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf7 i = some x) : storeLast x.t = true := by
   unfold semOf7 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf8_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf8 i = some x) :
+theorem semOf8_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf8 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf8 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf8_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf8_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf8 i = some x) : storeLast x.t = true := by
   unfold semOf8 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf9_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf9 i = some x) :
+theorem semOf9_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf9 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf9 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf9_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf9_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf9 i = some x) : storeLast x.t = true := by
   unfold semOf9 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf10_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf10 i = some x) :
+theorem semOf10_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf10 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf10 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf10_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf10_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf10 i = some x) : storeLast x.t = true := by
   unfold semOf10 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf11_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf11 i = some x) :
+theorem semOf11_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf11 i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf11 at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOf11_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf11_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf11 i = some x) : storeLast x.t = true := by
   unfold semOf11 at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOfC_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOfC_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOfC i = some x) : ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOfC at hx
   split at hx <;> first | contradiction | (cases hx; frame_row)
 
-theorem semOfC_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOfC_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOfC i = some x) : storeLast x.t = true := by
   unfold semOfC at hx
   split at hx <;> first | contradiction | (cases hx; rfl)
 
-theorem semOf_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
-    (hpre : Arch_Model.amoPre a i = none) (hx : semOf i = some x) :
+theorem semOf_frame {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
+    (hpre : RV64_Arch_Model.amoPre a i = none) (hx : semOf i = some x) :
     ∀ k, ¬ inFoot a i k → (x.t.run archIface x.env a).2.mem k = a.mem k := by
   unfold semOf at hx
   rcases orElse_some hx with hx | hx; · exact semOf0_frame hpre hx
@@ -735,7 +735,7 @@ theorem semOf_frame {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Except
   rcases orElse_some hx with hx | hx; · exact semOf10_frame hpre hx
   exact semOf11_frame hpre hx
 
-theorem semOf_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.ExceptionType}
+theorem semOf_storeLast {i : RV64_Arch_Model.Instr} {x : Inst isemSig64 RV64_Arch_Model.ExceptionType}
     (hx : semOf i = some x) : storeLast x.t = true := by
   unfold semOf at hx
   rcases orElse_some hx with hx | hx; · exact semOf0_storeLast hx
@@ -754,15 +754,15 @@ theorem semOf_storeLast {i : Arch_Model.Instr} {x : Inst isemSig64 Arch_Model.Ex
 /-- **An instruction changes memory only at its bytes** (`inFoot`), for every machine and every instruction: an AMO's
 fix-up before the term changes nothing, and otherwise the term's writes lie in the bytes (`semOf_frame`,
 `semOfC_frame`). -/
-theorem execute_frame_all (a : Arch_Model.Machine) (i : Arch_Model.Instr) :
-    ∀ k, ¬ inFoot a i k → (Arch_Model.execute a i).2.mem k = a.mem k := by
+theorem execute_frame_all (a : RV64_Arch_Model.Machine) (i : RV64_Arch_Model.Instr) :
+    ∀ k, ¬ inFoot a i k → (RV64_Arch_Model.execute a i).2.mem k = a.mem k := by
   intro k hk
-  unfold Arch_Model.execute
+  unfold RV64_Arch_Model.execute
   cases hx : semOf i with
   | some x =>
     dsimp only
     split
-    · cases hp : Arch_Model.amoPre a i with
+    · cases hp : RV64_Arch_Model.amoPre a i with
       | some r => rfl
       | none => exact semOf_frame hp hx k hk
     · next hA => exact semOf_frame (amoPre_of_not (by simpa using hA)) hx k hk
@@ -772,28 +772,28 @@ theorem execute_frame_all (a : Arch_Model.Machine) (i : Arch_Model.Instr) :
     | some x => exact semOfC_frame hc k hk
     | none => rfl
 
-theorem toResult_retire {o : Outcome Arch_Model.ExceptionType 64} (h : toResult o = .Retire_Success) :
+theorem toResult_retire {o : Outcome RV64_Arch_Model.ExceptionType 64} (h : toResult o = .Retire_Success) :
     o = .retire := by
   cases o <;> simp_all [toResult]
 
-theorem amoFault_retire (i : Arch_Model.Instr) : Arch_Model.amoFault i .Retire_Success = .Retire_Success := rfl
+theorem amoFault_retire (i : RV64_Arch_Model.Instr) : RV64_Arch_Model.amoFault i .Retire_Success = .Retire_Success := rfl
 
 /-- **An instruction that does not retire changes no memory**: every term's stores come last (`storeLast`), a store that
 faults writes nothing, and an AMO's fix-up that traps leaves the machine. -/
-theorem execute_nonret {i : Arch_Model.Instr} (hr : (Arch_Model.execute a i).1 ≠ .Retire_Success) :
-    (Arch_Model.execute a i).2.mem = a.mem := by
+theorem execute_nonret {i : RV64_Arch_Model.Instr} (hr : (RV64_Arch_Model.execute a i).1 ≠ .Retire_Success) :
+    (RV64_Arch_Model.execute a i).2.mem = a.mem := by
   revert hr
-  unfold Arch_Model.execute
+  unfold RV64_Arch_Model.execute
   cases hx : semOf i with
   | some x =>
     dsimp only
     split
-    · cases Arch_Model.amoPre a i with
+    · cases RV64_Arch_Model.amoPre a i with
       | some r => intro _; rfl
       | none =>
         intro hr
         refine exec_nonret_mem x.env x.t a (semOf_storeLast hx) (fun ho => hr ?_)
-        show Arch_Model.amoFault i (toResult (x.t.exec archIface a x.env a).1) = _
+        show RV64_Arch_Model.amoFault i (toResult (x.t.exec archIface a x.env a).1) = _
         rw [ho]; rfl
     · intro hr
       refine exec_nonret_mem x.env x.t a (semOf_storeLast hx) (fun ho => hr ?_)
@@ -812,25 +812,25 @@ theorem execute_nonret {i : Arch_Model.Instr} (hr : (Arch_Model.execute a i).1 �
 /-! ## Memory at and above 2^32 -/
 
 /-- A write to memory writes RAM or ROM only (`within_phys_mem`), all below 2^32; an MMIO write changes no memory. -/
-theorem mem_write_value_high (m : Arch_Model.Machine) (pa : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (k : Nat)
-    (hk : 2 ^ 32 ≤ k) : (Arch_Model.mem_write_value m pa n v).2.mem k = m.mem k := by
-  unfold Arch_Model.mem_write_value Arch_Model.checked_mem_write
+theorem mem_write_value_high (m : RV64_Arch_Model.Machine) (pa : BitVec 64) (n : Nat) (v : BitVec (8 * n)) (k : Nat)
+    (hk : 2 ^ 32 ≤ k) : (RV64_Arch_Model.mem_write_value m pa n v).2.mem k = m.mem k := by
+  unfold RV64_Arch_Model.mem_write_value RV64_Arch_Model.checked_mem_write
   split
   · rw [mmio_write_mem]
   · split
     · next hp =>
       refine writeBytes_frame n m.mem pa.toNat v k (Or.inr ?_)
-      simp only [Arch_Model.within_phys_mem, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hp
-      simp only [Arch_Model.plat_ram_base, Arch_Model.plat_ram_size, Arch_Model.plat_rom_base,
-        Arch_Model.plat_rom_size] at hp
+      simp only [RV64_Arch_Model.within_phys_mem, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hp
+      simp only [RV64_Arch_Model.plat_ram_base, RV64_Arch_Model.plat_ram_size, RV64_Arch_Model.plat_rom_base,
+        RV64_Arch_Model.plat_rom_size] at hp
       omega
     · rfl
 
 /-- **A data write changes no memory at or above 2^32.** -/
-theorem archWrMem_high (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : BitVec (8 * n)) (k : Nat)
+theorem archWrMem_high (m : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : BitVec (8 * n)) (k : Nat)
     (hk : 2 ^ 32 ≤ k) : (archWrMem m n x v).2.mem k = m.mem k := by
   rw [archWrMem_snd]
-  rcases hT : Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
+  rcases hT : RV64_Arch_Model.translateAddr m x .Write with ⟨r, m'⟩
   obtain ⟨t, rfl⟩ := xlat_frame_of hT
   cases r with
   | Err e => rfl
@@ -841,8 +841,8 @@ theorem archWrMem_high (m : Arch_Model.Machine) (n : Nat) (x : BitVec 64) (v : B
     · exact mem_write_value_high _ pa n v k hk
 
 /-- **A term changes no memory at or above 2^32.** -/
-theorem exec_mem_high {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
-    (t : Stmt isemSig64 Arch_Model.ExceptionType Γ) (m : Arch_Model.Machine) (k : Nat), 2 ^ 32 ≤ k →
+theorem exec_mem_high {a0 : RV64_Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env Γ)
+    (t : Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ) (m : RV64_Arch_Model.Machine) (k : Nat), 2 ^ 32 ≤ k →
     (t.exec archIface a0 env m).2.mem k = m.mem k
   | _, _, .ret, _, _, _ => rfl
   | _, _, .trap _ _, _, _, _ => rfl
@@ -880,14 +880,14 @@ theorem exec_mem_high {a0 : Arch_Model.Machine} : ∀ {Γ : List Ty} (env : Env 
   | _, _, .trapAt _ _, _, _, _ => rfl
 
 /-- **An instruction changes no memory at or above 2^32.** -/
-theorem execute_high (a : Arch_Model.Machine) (i : Arch_Model.Instr) (k : Nat) (hk : 2 ^ 32 ≤ k) :
-    (Arch_Model.execute a i).2.mem k = a.mem k := by
-  unfold Arch_Model.execute
+theorem execute_high (a : RV64_Arch_Model.Machine) (i : RV64_Arch_Model.Instr) (k : Nat) (hk : 2 ^ 32 ≤ k) :
+    (RV64_Arch_Model.execute a i).2.mem k = a.mem k := by
+  unfold RV64_Arch_Model.execute
   cases hx : semOf i with
   | some x =>
     dsimp only
     split
-    · cases Arch_Model.amoPre a i with
+    · cases RV64_Arch_Model.amoPre a i with
       | some r => rfl
       | none => exact exec_mem_high (a0 := a) x.env x.t a k hk
     · exact exec_mem_high (a0 := a) x.env x.t a k hk
@@ -899,31 +899,31 @@ theorem execute_high (a : Arch_Model.Machine) (i : Arch_Model.Instr) (k : Nat) (
 
 /-! ## The fetch -/
 
-theorem mem_read_inc (m : Arch_Model.Machine) (b : Bool) (t : Arch_Model.AccessType) (p : BitVec 64) (n : Nat) :
-    Arch_Model.mem_read { m with minstret_increment := b } t p n = Arch_Model.mem_read m t p n := rfl
+theorem mem_read_inc (m : RV64_Arch_Model.Machine) (b : Bool) (t : RV64_Arch_Model.AccessType) (p : BitVec 64) (n : Nat) :
+    RV64_Arch_Model.mem_read { m with minstret_increment := b } t p n = RV64_Arch_Model.mem_read m t p n := rfl
 
 /-- The fetch does not read `minstret_increment`. -/
-theorem fetch_inc (m : Arch_Model.Machine) (b : Bool) :
-    Arch_Model.fetch { m with minstret_increment := b } =
-      ((Arch_Model.fetch m).1, { (Arch_Model.fetch m).2 with minstret_increment := b }) := by
+theorem fetch_inc (m : RV64_Arch_Model.Machine) (b : Bool) :
+    RV64_Arch_Model.fetch { m with minstret_increment := b } =
+      ((RV64_Arch_Model.fetch m).1, { (RV64_Arch_Model.fetch m).2 with minstret_increment := b }) := by
   have hx : SameX m { m with minstret_increment := b } := ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩
-  have hz : Arch_Model.currentlyEnabled { m with minstret_increment := b } .Ext_Zca =
-      Arch_Model.currentlyEnabled m .Ext_Zca := rfl
-  unfold Arch_Model.fetch
+  have hz : RV64_Arch_Model.currentlyEnabled { m with minstret_increment := b } .Ext_Zca =
+      RV64_Arch_Model.currentlyEnabled m .Ext_Zca := rfl
+  unfold RV64_Arch_Model.fetch
   simp only [hz]
   split
   · rfl
   · rw [translateAddr_congr hx]
-    rcases hT : Arch_Model.translateAddr m m.pc .InstructionFetch with ⟨r1, m1⟩
+    rcases hT : RV64_Arch_Model.translateAddr m m.pc .InstructionFetch with ⟨r1, m1⟩
     obtain ⟨t1, rfl⟩ := xlat_frame_of hT
     cases r1 with
     | Err e => rfl
     | Ok p =>
       dsimp only
-      have hm : Arch_Model.mem_read { m with minstret_increment := b, tlb := t1 } .InstructionFetch p 2 =
-          Arch_Model.mem_read { m with tlb := t1 } .InstructionFetch p 2 := rfl
+      have hm : RV64_Arch_Model.mem_read { m with minstret_increment := b, tlb := t1 } .InstructionFetch p 2 =
+          RV64_Arch_Model.mem_read { m with tlb := t1 } .InstructionFetch p 2 := rfl
       rw [hm]
-      cases Arch_Model.mem_read { m with tlb := t1 } .InstructionFetch p 2 with
+      cases RV64_Arch_Model.mem_read { m with tlb := t1 } .InstructionFetch p 2 with
       | Err e => rfl
       | Ok ilo =>
         dsimp only
@@ -932,52 +932,52 @@ theorem fetch_inc (m : Arch_Model.Machine) (b : Bool) :
         · have hx2 : SameX { m with tlb := t1 } { m with minstret_increment := b, tlb := t1 } :=
             ⟨⟨rfl, rfl, rfl⟩, rfl, rfl⟩
           rw [translateAddr_congr hx2]
-          rcases hT2 : Arch_Model.translateAddr { m with tlb := t1 } (m.pc + 2#64) .InstructionFetch with ⟨r2, m2⟩
+          rcases hT2 : RV64_Arch_Model.translateAddr { m with tlb := t1 } (m.pc + 2#64) .InstructionFetch with ⟨r2, m2⟩
           obtain ⟨t2, rfl⟩ := xlat_frame_of hT2
           cases r2 with
           | Err e => rfl
           | Ok p2 =>
             dsimp only
-            have hm2 : Arch_Model.mem_read { m with minstret_increment := b, tlb := t2 } .InstructionFetch p2 2 =
-                Arch_Model.mem_read { m with tlb := t2 } .InstructionFetch p2 2 := rfl
+            have hm2 : RV64_Arch_Model.mem_read { m with minstret_increment := b, tlb := t2 } .InstructionFetch p2 2 =
+                RV64_Arch_Model.mem_read { m with tlb := t2 } .InstructionFetch p2 2 := rfl
             rw [hm2]
-            cases Arch_Model.mem_read { m with tlb := t2 } .InstructionFetch p2 2 <;> rfl
+            cases RV64_Arch_Model.mem_read { m with tlb := t2 } .InstructionFetch p2 2 <;> rfl
 
 
 /-- A compressed parcel's low two bits are not 0b11: the fetch returns a parcel only when it is compressed. -/
-theorem fetch_rvc {h16 : BitVec 16} (hf : (Arch_Model.fetch a).1 = .F_RVC h16) : Arch_Model.isRVC h16 = true := by
-  unfold Arch_Model.fetch at hf
+theorem fetch_rvc {h16 : BitVec 16} (hf : (RV64_Arch_Model.fetch a).1 = .F_RVC h16) : RV64_Arch_Model.isRVC h16 = true := by
+  unfold RV64_Arch_Model.fetch at hf
   split at hf
   · simp at hf
-  · rcases h1 : Arch_Model.translateAddr a a.pc .InstructionFetch with ⟨r1, m1⟩
+  · rcases h1 : RV64_Arch_Model.translateAddr a a.pc .InstructionFetch with ⟨r1, m1⟩
     rw [h1] at hf
     cases r1 with
     | Err e => simp at hf
     | Ok p1 =>
       simp only at hf
-      cases h2 : Arch_Model.mem_read m1 .InstructionFetch p1 2 with
+      cases h2 : RV64_Arch_Model.mem_read m1 .InstructionFetch p1 2 with
       | Err e => rw [h2] at hf; simp at hf
       | Ok ilo =>
         rw [h2] at hf
         simp only at hf
-        by_cases hr : Arch_Model.isRVC ilo = true
+        by_cases hr : RV64_Arch_Model.isRVC ilo = true
         · rw [ite_eq_left hr] at hf
-          simp only [Arch_Model.FetchResult.F_RVC.injEq] at hf
+          simp only [RV64_Arch_Model.FetchResult.F_RVC.injEq] at hf
           subst hf; exact hr
         · rw [ite_eq_right hr] at hf
-          rcases h3 : Arch_Model.translateAddr m1 (m1.pc + 2#64) .InstructionFetch with ⟨r2, m2⟩
+          rcases h3 : RV64_Arch_Model.translateAddr m1 (m1.pc + 2#64) .InstructionFetch with ⟨r2, m2⟩
           rw [h3] at hf
           cases r2 with
           | Err e => simp at hf
           | Ok p2 =>
             simp only at hf
-            cases h4 : Arch_Model.mem_read m2 .InstructionFetch p2 2 with
+            cases h4 : RV64_Arch_Model.mem_read m2 .InstructionFetch p2 2 with
             | Err e => rw [h4] at hf; simp at hf
             | Ok ihi => rw [h4] at hf; simp at hf
 
-theorem low_of_append (ihi ilo : BitVec 16) (hr : ¬ Arch_Model.isRVC ilo = true) :
+theorem low_of_append (ihi ilo : BitVec 16) (hr : ¬ RV64_Arch_Model.isRVC ilo = true) :
     (ihi ++ ilo).extractLsb 1 0 = 0b11#2 := by
-  simp only [Arch_Model.isRVC, Bool.not_eq_true', Bool.not_eq_eq_eq_not, Bool.not_true, beq_eq_false_iff_ne, ne_eq,
+  simp only [RV64_Arch_Model.isRVC, Bool.not_eq_true', Bool.not_eq_eq_eq_not, Bool.not_true, beq_eq_false_iff_ne, ne_eq,
     Decidable.not_not, beq_iff_eq] at hr
   rw [← hr]
   apply BitVec.eq_of_getLsbD_eq; intro i hi
@@ -987,35 +987,35 @@ theorem low_of_append (ihi ilo : BitVec 16) (hr : ¬ Arch_Model.isRVC ilo = true
 
 /-- A 32-bit instruction's low two bits are 0b11: the fetch returns a word only when its low parcel is not
 compressed. -/
-theorem fetch_base_low {w : BitVec 32} (hf : (Arch_Model.fetch a).1 = .F_Base w) : w.extractLsb 1 0 = 0b11#2 := by
-  unfold Arch_Model.fetch at hf
+theorem fetch_base_low {w : BitVec 32} (hf : (RV64_Arch_Model.fetch a).1 = .F_Base w) : w.extractLsb 1 0 = 0b11#2 := by
+  unfold RV64_Arch_Model.fetch at hf
   split at hf
   · simp at hf
-  · rcases h1 : Arch_Model.translateAddr a a.pc .InstructionFetch with ⟨r1, m1⟩
+  · rcases h1 : RV64_Arch_Model.translateAddr a a.pc .InstructionFetch with ⟨r1, m1⟩
     rw [h1] at hf
     cases r1 with
     | Err e => simp at hf
     | Ok p1 =>
       simp only at hf
-      cases h2 : Arch_Model.mem_read m1 .InstructionFetch p1 2 with
+      cases h2 : RV64_Arch_Model.mem_read m1 .InstructionFetch p1 2 with
       | Err e => rw [h2] at hf; simp at hf
       | Ok ilo =>
         rw [h2] at hf
         simp only at hf
-        by_cases hr : Arch_Model.isRVC ilo = true
+        by_cases hr : RV64_Arch_Model.isRVC ilo = true
         · rw [ite_eq_left hr] at hf; simp at hf
         · rw [ite_eq_right hr] at hf
-          rcases h3 : Arch_Model.translateAddr m1 (m1.pc + 2#64) .InstructionFetch with ⟨r2, m2⟩
+          rcases h3 : RV64_Arch_Model.translateAddr m1 (m1.pc + 2#64) .InstructionFetch with ⟨r2, m2⟩
           rw [h3] at hf
           cases r2 with
           | Err e => simp at hf
           | Ok p2 =>
             simp only at hf
-            cases h4 : Arch_Model.mem_read m2 .InstructionFetch p2 2 with
+            cases h4 : RV64_Arch_Model.mem_read m2 .InstructionFetch p2 2 with
             | Err e => rw [h4] at hf; simp at hf
             | Ok ihi =>
               rw [h4] at hf
-              simp only [Arch_Model.FetchResult.F_Base.injEq] at hf
+              simp only [RV64_Arch_Model.FetchResult.F_Base.injEq] at hf
               subst hf
               exact low_of_append _ _ hr
 

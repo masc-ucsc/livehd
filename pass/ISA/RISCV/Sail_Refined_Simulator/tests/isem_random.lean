@@ -1,19 +1,19 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# `isem_random`: the `ISem` terms against `Arch_Model`'s hand-written bodies, run as compiled code on random states
+# `isem_random`: the `ISem` terms against `RV32_Arch_Model`'s hand-written bodies, run as compiled code on random states
 
 Since milestone G5a the 62 instruction kinds of `archTable` (RV32I and M, and since milestone M4 the CSR and
 system instructions) have terms read off Sail's own `execute` (`LIFTRV32Sail/ISemTerms.lean`, generated), and
-`Arch_Model.execute` runs them. `LIFTRV32Sail.ISem.execute_hand_eq_isem` proves that M2.1's hand-written bodies
-(`Arch_Model.execute_hand`, the cross-check) equal those terms. This program checks the executable path: it
+`RV32_Arch_Model.execute` runs them. `LIFTRV32Sail.ISem.execute_hand_eq_isem` proves that M2.1's hand-written bodies
+(`RV32_Arch_Model.execute_hand`, the cross-check) equal those terms. This program checks the executable path: it
 runs both, compiled, on random machines and random fields, and compares the results.
 
 - **Machines.** Random registers, half of them near interesting addresses (RAM, the HTIF window at
   `tohost`, the CLINT's `mtimecmp` and `mtime`, the ROM, unmapped space, misaligned by 0 to 3);
   a random pc with random low bits; `misa.C` on or off; random CSRs, HTIF state and memory bytes; the
-  privilege Machine (mostly), User, or rarely Supervisor (which `Arch_Model` never reaches, but its terms
+  privilege Machine (mostly), User, or rarely Supervisor (which `RV32_Arch_Model` never reaches, but its terms
   cover); `mstatus` with random MIE, MPIE, MPP, TW and TSR bits.
-- **Fields.** Random, of each field's width; for the CSR instructions the CSR number is one `Arch_Model` has
+- **Fields.** Random, of each field's width; for the CSR instructions the CSR number is one `RV32_Arch_Model` has
   (accessible or not) half the time.
 - **Compared:** the result (as printed), the pc, `nextPC`, `x1..x31`, every CSR, the privilege,
   `minstret_increment`, the HTIF state, and memory at every address `x[r] + field + k` (every
@@ -25,9 +25,9 @@ runs both, compiled, on random machines and random fields, and compares the resu
 `isem_random [trials:N] [seed:S]` prints `PASS isem_random: ...` (exit 0) or one `DIFF` line per
 difference and `FAIL isem_random: ...` (exit 1).
 -/
-import LIFTRV32Sail.Arch_Model.Exec
+import LIFTRV32Sail.RV32_Arch_Model.Exec
 
-open LIFT LIFT.ISem LIFTRV32Sail.Arch_Model LIFTRV32Sail.ISem LIFTRV
+open LIFT LIFT.ISem LIFTRV32Sail.RV32_Arch_Model LIFTRV32Sail.ISem LIFTRV
 
 namespace IsemRandom
 
@@ -54,7 +54,7 @@ def env : (Γ : List Ty) → R (Env Γ)
   | .bv w :: Γ => do let v ← bv w; return .cons v (← env Γ)
   | .bool :: Γ => do let v := (← next) % 2 == 1; return .cons v (← env Γ)
 
-/-- CSR numbers `Arch_Model` names: the 27 accessible here, and some it refuses (S-mode, PMP, F, debug). -/
+/-- CSR numbers `RV32_Arch_Model` names: the 27 accessible here, and some it refuses (S-mode, PMP, F, debug). -/
 def csrNums : Array Nat :=
   #[0x301, 0x300, 0x310, 0x304, 0x344, 0x342, 0x343, 0x340, 0x320, 0xF11, 0xF12, 0xF13, 0xF14, 0xF15, 0x7A0,
     0x305, 0x341, 0xC00, 0xC01, 0xC02, 0xC80, 0xC81, 0xC82, 0xB00, 0xB02, 0xB80, 0xB82,
@@ -175,7 +175,7 @@ structure Stats where
   traps : Nat := 0
   diffs : Nat := 0
 
-/-- Row `e` on `trials` random states: its hand-written `Arch_Model` instruction (`execute_hand`) against its
+/-- Row `e` on `trials` random states: its hand-written `RV32_Arch_Model` instruction (`execute_hand`) against its
 term, and against the term `semOf` finds. -/
 def checkRow (e : Entry execute archRun) (trials : Nat) : R (Stats × List String) := do
   let mut st : Stats := {}
@@ -201,7 +201,7 @@ def checkRow (e : Entry execute archRun) (trials : Nat) : R (Stats × List Strin
         msgs := s!"DIFF {e.name} trial {t}: semOf's term: {d}" :: msgs
   return (st, msgs)
 
-/-- A wrong pair: the hand-written `Arch_Model` on row `a`'s instruction against row `b`'s term, with the same fields
+/-- A wrong pair: the hand-written `RV32_Arch_Model` on row `a`'s instruction against row `b`'s term, with the same fields
 (the two rows have the same field sorts). True when some state shows a difference. -/
 def caught (a b : Entry execute archRun) (trials : Nat) : R Bool := do
   if h : b.Γ = a.Γ then

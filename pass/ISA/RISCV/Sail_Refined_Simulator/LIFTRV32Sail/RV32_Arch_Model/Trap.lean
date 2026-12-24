@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Arch_Model`: traps, MRET and interrupts
+# LIFT route 1, `RV32_Arch_Model`: traps, MRET and interrupts
 
 Mirrors Sail's `exception_delegatee`, `trap_handler`, `prepare_trap_vector`, `exception_handler`,
 `handle_exception`, `handle_interrupt`, `getPendingSet`, `findPendingInterrupt` and
@@ -12,9 +12,9 @@ Every trap goes to Machine mode here: S mode is off, so nothing is delegated (`m
 enters User mode even though U is not supported; `mstatus.MPP` is legal, 0b11, after any write or
 trap). Supervisor is never reached; its cases are kept where Sail has them and are marked.
 -/
-import LIFTRV32Sail.Arch_Model.Mem
+import LIFTRV32Sail.RV32_Arch_Model.Mem
 
-namespace LIFTRV32Sail.Arch_Model
+namespace LIFTRV32Sail.RV32_Arch_Model
 
 open LIFTRV
 
@@ -32,7 +32,7 @@ def tval (excinfo : Option (BitVec 32)) : BitVec 32 :=
   | none => 0#32
 
 /-- Sail's `prepare_trap_vector` for Machine mode. `tvec_addr` is `none` only for a reserved mode,
-which `legalize_tvec` never stores (Sail: an internal error; `Arch_Model` uses 0). -/
+which `legalize_tvec` never stores (Sail: an internal error; `RV32_Arch_Model` uses 0). -/
 def prepare_trap_vector (m : Machine) (_p : Priv) (cause : BitVec 32) : BitVec 32 :=
   match tvec_addr m.csr.mtvec cause with
   | some epc => epc
@@ -40,7 +40,7 @@ def prepare_trap_vector (m : Machine) (_p : Priv) (cause : BitVec 32) : BitVec 3
 
 /-- Sail's `trap_handler`: record the trap in `mcause`, `mstatus`, `mtval` and `mepc`, enter the
 delegated privilege, and return the trap vector. Only Machine is reached here (Sail asserts S for
-a Supervisor trap; `Arch_Model` leaves the state as it is for the unreachable cases). -/
+a Supervisor trap; `RV32_Arch_Model` leaves the state as it is for the unreachable cases). -/
 def trap_handler (m : Machine) (del_priv : Priv) (intr : Bool) (c : BitVec 6) (pc : BitVec 32)
     (info : Option (BitVec 32)) : BitVec 32 × Machine :=
   match del_priv with
@@ -58,7 +58,7 @@ def trap_handler (m : Machine) (del_priv : Priv) (intr : Bool) (c : BitVec 6) (p
   | .user => (0#32, m)
 
 /-- Sail's `exception_handler`: a trap, or `MRET`. `CTL_SRET` is never reached here (`SRET` is
-illegal without S); `Arch_Model` leaves the state as it is for it. -/
+illegal without S); `RV32_Arch_Model` leaves the state as it is for it. -/
 def exception_handler (m : Machine) (cur_priv : Priv) (ctl : ctl_result) (pc : BitVec 32) : BitVec 32 × Machine :=
   match ctl with
   | .CTL_TRAP e =>
@@ -120,4 +120,4 @@ def dispatchInterrupt (m : Machine) (priv : Priv) : Option (InterruptType × Pri
     | none => none
     | some i => some (i, p)
 
-end LIFTRV32Sail.Arch_Model
+end LIFTRV32Sail.RV32_Arch_Model

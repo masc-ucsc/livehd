@@ -1,15 +1,15 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine`: the state, its view as `Arch_Model`'s state, and the way back
+# LIFT route 1 on RV64, `Fast_Engine`: the state, its view as `RV64_Arch_Model`'s state, and the way back
 
 RV32's `Fast_Engine` state (`LIFTRV32Sail/Fast_Engine/State.lean`) at RV64. The state holds the same information as the
-RV64 `Arch_Model`'s (`Arch_Model.Machine`, plus the driver's count of steps since the last clock tick), in machine
+RV64 `RV64_Arch_Model`'s (`RV64_Arch_Model.Machine`, plus the driver's count of steps since the last clock tick), in machine
 words:
 
 - `pc`, and the registers in a `Vector UInt32 66` (`Regs`): register `r` (0..32) is the pair of entries `2 r` (its
   low half) and `2 r + 1` (its high half). Registers 0..31 are x0..x31, with x0 always 0, so a read needs no test for
-  x0; register 32 keeps `Arch_Model`'s stored `x 0`, which `Arch_Model` never reads, so that the conversion back from
-  `Arch_Model` loses nothing. A `UInt32` is a scalar in an array, so a register write allocates nothing (a
+  x0; register 32 keeps `RV64_Arch_Model`'s stored `x 0`, which `RV64_Arch_Model` never reads, so that the conversion back from
+  `RV64_Arch_Model` loses nothing. A `UInt32` is a scalar in an array, so a register write allocates nothing (a
   `Vector UInt64 33` would put each value in a heap cell). A register number is a `Reg`: a `UInt32` with a proof that
   it is below 32, so a register read or write is two array accesses with no bound check. Only `rget`, `rset`,
   `rgetN`, `viewX` and `xOfArch` know this layout (their lemmas: `Fast_Arch_Proof/Regs.lean`);
@@ -27,8 +27,8 @@ state's fields stand for them. Its memory at and above 2^32 is the machine's mem
 `ofArch` stores `K.a` with the registers zero and the memory above 2^32 given by the caller, so `K` keeps no closure
 over old pages or old registers.
 
-`view` gives `Arch_Model`'s state; `ofArch` goes back. The slow path (`Fast_Engine/Step.lean`) is `ofArch` of
-`Arch_Model`'s own step on the `view`. Proved here: the bounds of the register file's indices; the register lemmas
+`view` gives `RV64_Arch_Model`'s state; `ofArch` goes back. The slow path (`Fast_Engine/Step.lean`) is `ofArch` of
+`RV64_Arch_Model`'s own step on the `view`. Proved here: the bounds of the register file's indices; the register lemmas
 are in `Fast_Arch_Proof/Regs.lean`.
 -/
 import LIFTRV32Sail.Fast_Engine.Mem
@@ -79,7 +79,7 @@ theorem Reg.lo_lt (r : Reg) : (r.val * 2).toUSize.toNat < 66 := by rw [r.lo_toNa
 
 theorem Reg.hi_lt (r : Reg) : (r.val * 2 + 1).toUSize.toNat < 66 := by rw [r.hi_toNat]; have := r.lt; omega
 
-/-- The register file: 33 registers (x0..x31, x0 always 0, and register 32: `Arch_Model`'s stored `x 0`), each as two
+/-- The register file: 33 registers (x0..x31, x0 always 0, and register 32: `RV64_Arch_Model`'s stored `x 0`), each as two
 `UInt32` halves, register `r` at entries `2 r` (low) and `2 r + 1` (high), its size in its type. -/
 abbrev Regs := Vector UInt32 66
 
@@ -105,7 +105,7 @@ not shared. -/
 (`tohost + 8` on 64 bits). Without HTIF, `(0, 0)`: every access is outside. -/
 def hBounds : Option (BitVec 64) → UInt64 × UInt64
   | none => (0, 0)
-  | some b => (⟨b⟩, ⟨b + BitVec.ofNat 64 Arch_Model.htif_tohost_size⟩)
+  | some b => (⟨b⟩, ⟨b + BitVec.ofNat 64 RV64_Arch_Model.htif_tohost_size⟩)
 
 /-! ## The fields the fast path reads -/
 
@@ -140,17 +140,17 @@ structure Hot where
   pas      : Vector UInt64 64
 
 /-- The fields the fast path reads, from the machine. -/
-def hotOf (a : Arch_Model.Machine) : Hot :=
+def hotOf (a : RV64_Arch_Model.Machine) : Hot :=
   { mie := ⟨a.csr.mie⟩,
     irqOff := (match a.priv with
-      | .machine => Arch_Model._get_Mstatus_MIE a.csr.mstatus == 0#1
+      | .machine => RV64_Arch_Model._get_Mstatus_MIE a.csr.mstatus == 0#1
       | _ => false),
-    mincB := Arch_Model.should_inc_minstret a a.priv,
-    mcycB := Arch_Model.should_inc_mcycle a a.priv,
+    mincB := RV64_Arch_Model.should_inc_minstret a a.priv,
+    mcycB := RV64_Arch_Model.should_inc_mcycle a a.priv,
     mtimecmp := ⟨a.csr.mtimecmp⟩,
     misaC := a.csr.misa.getLsbD 2,
-    misaM := Arch_Model.currentlyEnabled a .Ext_M,
-    misaA := Arch_Model.currentlyEnabled a .Ext_A,
+    misaM := RV64_Arch_Model.currentlyEnabled a .Ext_M,
+    misaA := RV64_Arch_Model.currentlyEnabled a .Ext_A,
     hlo := (hBounds a.htif.tohost_base).1,
     hhi := (hBounds a.htif.tohost_base).2,
     done := a.htif.done,
@@ -174,7 +174,7 @@ def hotOf (a : Arch_Model.Machine) : Hot :=
 
 /-- What the fast path never changes: the rest of the machine, and the fields the fast path reads from it. -/
 structure K where
-  a   : Arch_Model.Machine
+  a   : RV64_Arch_Model.Machine
   hot : Hot
 
 /-- The state of `Fast_Engine`, as a record (the run loop takes its fields as arguments). -/
@@ -194,11 +194,11 @@ structure M where
 
 /-! ## The view of the registers -/
 
-/-- `Arch_Model`'s registers: x1..x31 from registers 1..31, and its stored `x 0` from register 32. -/
+/-- `RV64_Arch_Model`'s registers: x1..x31 from registers 1..31, and its stored `x 0` from register 32. -/
 def viewX (x : Regs) : Fin 32 → BitVec 64 :=
   fun i => if i.val = 0 then (rgetN x 32 (by decide)).toBitVec else (rgetN x i.val (by omega)).toBitVec
 
-/-- The registers from `Arch_Model`'s: register 0 is 0, register 32 is `Arch_Model`'s stored `x 0`; each split into
+/-- The registers from `RV64_Arch_Model`'s: register 0 is 0, register 32 is `RV64_Arch_Model`'s stored `x 0`; each split into
 its halves. -/
 def xOfArch (f : Fin 32 → BitVec 64) : Regs :=
   Vector.ofFn fun i =>
@@ -206,14 +206,14 @@ def xOfArch (f : Fin 32 → BitVec 64) : Regs :=
       if h : i.val / 2 = 32 then ⟨f 0⟩ else if i.val / 2 = 0 then 0 else ⟨f ⟨i.val / 2, by omega⟩⟩
     if i.val % 2 = 0 then w.toUInt32 else (w >>> 32).toUInt32
 
-/-! ## The view as `Arch_Model`'s state -/
+/-! ## The view as `RV64_Arch_Model`'s state -/
 
-/-- The memory as `Arch_Model` sees it: below 2^32 the pages, at and above 2^32 `hi`. -/
+/-- The memory as `RV64_Arch_Model` sees it: below 2^32 the pages, at and above 2^32 `hi`. -/
 def viewMem64 (pages : Pages) (hi : LIFT.Mem) : LIFT.Mem :=
   fun a => if a < 2 ^ 32 then (byteAt pages a).toBitVec else hi a
 
-/-- `Arch_Model`'s state, and the driver's count of steps since the last tick. -/
-def view (m : M) : Arch_Model.Machine × Nat :=
+/-- `RV64_Arch_Model`'s state, and the driver's count of steps since the last tick. -/
+def view (m : M) : RV64_Arch_Model.Machine × Nat :=
   ({ m.k.a with
       pc := m.pc.toBitVec, nextPC := m.pc.toBitVec, x := viewX m.x, minstret_increment := m.minc,
       csr := { m.k.a.csr with minstret := m.minstret.toBitVec, mcycle := m.mcycle.toBitVec,
@@ -221,15 +221,15 @@ def view (m : M) : Arch_Model.Machine × Nat :=
       mem := viewMem64 m.pages m.k.a.mem },
    if m.cnt then 1 else 0)
 
-/-- `K` from `Arch_Model`'s state, with the memory at and above 2^32 given (`hi`): the registers zero, so no closure
+/-- `K` from `RV64_Arch_Model`'s state, with the memory at and above 2^32 given (`hi`): the registers zero, so no closure
 over them is kept. -/
-def kOfArch (hi : LIFT.Mem) (a : Arch_Model.Machine) : K :=
-  let ka : Arch_Model.Machine := { a with x := fun _ => 0, mem := hi }
+def kOfArch (hi : LIFT.Mem) (a : RV64_Arch_Model.Machine) : K :=
+  let ka : RV64_Arch_Model.Machine := { a with x := fun _ => 0, mem := hi }
   { a := ka, hot := hotOf ka }
 
-/-- The state from `Arch_Model`'s state, with the given pages and the memory at and above 2^32 (`hi`; the caller
-brings the pages up to date: `Arch_Model`'s memory is a function and cannot be read back whole). -/
-def ofArch (pages : Pages) (hi : LIFT.Mem) (a : Arch_Model.Machine) (n : Nat) : M :=
+/-- The state from `RV64_Arch_Model`'s state, with the given pages and the memory at and above 2^32 (`hi`; the caller
+brings the pages up to date: `RV64_Arch_Model`'s memory is a function and cannot be read back whole). -/
+def ofArch (pages : Pages) (hi : LIFT.Mem) (a : RV64_Arch_Model.Machine) (n : Nat) : M :=
   { pc := ⟨a.pc⟩, x := xOfArch a.x, pages := pages, minstret := ⟨a.csr.minstret⟩, mcycle := ⟨a.csr.mcycle⟩,
     mtime := ⟨a.csr.mtime⟩, mip := ⟨a.csr.mip⟩, minc := a.minstret_increment, cnt := n == 1, k := kOfArch hi a }
 

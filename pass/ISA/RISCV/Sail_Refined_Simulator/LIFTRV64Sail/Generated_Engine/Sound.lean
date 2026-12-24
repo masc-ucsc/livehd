@@ -1,11 +1,11 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `generated`: its step is `Arch_Model`'s driver step on the view
+# LIFT route 1 on RV64, `generated`: its step is `RV64_Arch_Model`'s driver step on the view
 
 RV32's `Generated_Engine/Sound.lean` at RV64. `genStepF_spec`: one step of `generated` (`Generated_Engine/Step.lean`)
 satisfies `RSpec` (`Fast_Arch_Proof/Slow.lean`) from every state with `Fast_Engine`'s invariant: its next state keeps
-the invariant and is `Arch_Model.driverStep` on the view. One lemma does every arm (`genK_spec`, from `genFin_spec`):
-- the fetched word decodes to the instruction `i` (`Arch_Model.ext_decode`), and `semOf i` is the kind's term with
+the invariant and is `RV64_Arch_Model.driverStep` on the view. One lemma does every arm (`genK_spec`, from `genFin_spec`):
+- the fetched word decodes to the instruction `i` (`RV64_Arch_Model.ext_decode`), and `semOf i` is the kind's term with
   the word's fields: the decoder's facts of `Fast_Arch_Proof/DecSpec.lean` (`decode_spec`, `dec_utype` …), the same
   lemmas the hand-written arms use;
 - the generated function is the compiler's code of the term in continuation style (`gen_NAME.eq`, from the
@@ -28,7 +28,7 @@ set_option maxHeartbeats 1000000
 namespace LIFTRV64Sail.Generated_Engine
 
 open LIFT LIFT.ISem LIFTRV64Sail.ISem LIFTRV64Sail.Fast_Engine LIFTRV32Sail.Fast_Engine LIFTRV64Sail.Fast_Arch_Proof
-  LIFTRV64Sail.Arch_Model
+  LIFTRV64Sail.RV64_Arch_Model
 
 /-! ## The fields: the low bits of the decoder's words -/
 
@@ -288,7 +288,7 @@ end Arms
 
 /-! ## The step -/
 
-/-- **One step of `generated`, on the state's fields, is `Arch_Model`'s driver step on the view** (`RSpec`), and
+/-- **One step of `generated`, on the state's fields, is `RV64_Arch_Model`'s driver step on the view** (`RSpec`), and
 keeps the invariant. -/
 theorem genStepF_spec (m : M) (h : Inv m) :
     RSpec m (genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
@@ -301,7 +301,7 @@ theorem genStepF_spec (m : M) (h : Inv m) :
     split
     next hpc =>
       have hspec := decode_spec (wordAt m) m.k.hot.misaM _ rfl
-      have hm : m.k.hot.misaM = true → Arch_Model.currentlyEnabled (view m).1 .Ext_M = true := by
+      have hm : m.k.hot.misaM = true → RV64_Arch_Model.currentlyEnabled (view m).1 .Ext_M = true := by
         intro hx; rw [h.hot] at hx; exact hx
       generalize fastDecode (rd32 m.pages (xlF m.k.hot m.pc).toUInt32) m.k.hot.misaM = d at hspec ⊢
       cases d with
@@ -586,9 +586,9 @@ theorem genStepF_spec (m : M) (h : Inv m) :
 
 /-! ## The step on the record, and the loops -/
 
-/-- **One step of `generated`** keeps the invariant and is `Arch_Model`'s driver step on the view. -/
+/-- **One step of `generated`** keeps the invariant and is `RV64_Arch_Model`'s driver step on the view. -/
 theorem genStep_view (m : M) (h : Inv m) :
-    Inv (genStep m) ∧ view (genStep m) = (Arch_Model.driverStep (view m).1 (view m).2).2 := by
+    Inv (genStep m) ∧ view (genStep m) = (RV64_Arch_Model.driverStep (view m).1 (view m).2).2 := by
   have hs := genStepF_spec m h
   unfold genStep
   revert hs
@@ -606,7 +606,7 @@ def genRunN : Nat → M → M × Fast_Engine.Stop × Nat
   | 0, m => (m, .fuel, 0)
   | n + 1, m => if m.k.hot.done then (m, .done, n + 1) else genRunN n (genStep m)
 
-/-- **`n` steps of `generated` are `n` steps of `Arch_Model`'s driver loop on the view** (`archLoop`), and keep the
+/-- **`n` steps of `generated` are `n` steps of `RV64_Arch_Model`'s driver loop on the view** (`archLoop`), and keep the
 invariant. -/
 theorem genRunN_view (n : Nat) (m : M) (h : Inv m) :
     Inv (genRunN n m).1 ∧ (view (genRunN n m).1, (genRunN n m).2) = archLoop n (view m) := by
@@ -643,7 +643,7 @@ theorem genLoop_eq_runN (n : Nat) (m : M) :
 theorem genRun_eq_runN (m : M) (n : Nat) : genRun m n = genRunN n m := genLoop_eq_runN n m
 
 /-- **`generated`'s run is the driver loop on the view**: from a state with the invariant, `genRun m n` keeps it and
-is `n` steps of `Arch_Model`'s driver loop on the view, with the same stop and the same steps left. -/
+is `n` steps of `RV64_Arch_Model`'s driver loop on the view, with the same stop and the same steps left. -/
 theorem genRun_view (m : M) (h : Inv m) (n : Nat) :
     Inv (genRun m n).1 ∧ (view (genRun m n).1, (genRun m n).2) = archLoop n (view m) := by
   rw [genRun_eq_runN]; exact genRunN_view n m h

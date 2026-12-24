@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: the end of a fast step
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: the end of a fast step
 
 `fin_rspec`: the end of a step on the fast path (`Fast_Engine.fin`: `minstret`, and every second step the
-tick of `mcycle`, `mtime` and `mip.MTI`) is `Arch_Model`'s `finish`. The single-bit facts it needs
+tick of `mcycle`, `mtime` and `mip.MTI`) is `RV32_Arch_Model`'s `finish`. The single-bit facts it needs
 (`mcountinhibit.IR` and `.CY`, the timer bit of `mip`) are proved here.
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.Retire
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV32Sail Fast_Engine LIFTRV RV32_Arch_Model
 
 /-! ## Single bits -/
 
@@ -102,11 +102,11 @@ theorem afterExec_minc (m : M) (pc' : UInt32) (x' : Regs) (pages' : Pages) :
     afterExec (view m).1 pc' x' pages' = afterExec' (view m).1 (m.k.mcountinhibit &&& 4 == 0) pc' x' pages' := by
   unfold afterExec afterExec'; rw [should_inc_minstret_eq _ m.k.mcountinhibit rfl]
 
-/-- The end of a step on the fast path is `Arch_Model`'s `finish`, from the machine the instruction left
+/-- The end of a step on the fast path is `RV32_Arch_Model`'s `finish`, from the machine the instruction left
 (the new pc in `nextPC`, the new registers and memory). -/
 theorem fin_rspec (m : M) (h : Inv m) (pc' : UInt32) (x' : Regs) (pages' : Pages)
     (hx2 : x'.toArray[0]? = some 0) (hp : PagesOK pages')
-    (hd : Arch_Model.driverStep (view m).1 (view m).2 =
+    (hd : RV32_Arch_Model.driverStep (view m).1 (view m).2 =
       finish (afterExec (view m).1 pc' x' pages') (view m).2) :
     RSpec m (fin pc' x' pages' m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   rw [afterExec_minc] at hd

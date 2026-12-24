@@ -12,7 +12,7 @@ the reference of route 1's RV64 model (`../LIFTRV64Sail`, `../README_RV64.md`). 
   (`LIFTRV32Sail/SailAudit.lean`).
 
 It is a reference and a test oracle (about 58k instructions/s), not the simulator. Its state is
-hash maps in a monad. LIFT's own simulator is `Arch_Model`/`Fast_Engine` next to it.
+hash maps in a monad. LIFT's own simulator is `RV32_Arch_Model`/`Fast_Engine` next to it.
 
 ## Layout
 

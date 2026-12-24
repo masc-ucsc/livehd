@@ -3,7 +3,7 @@
 # LIFT route 1, the bridge: M in the step and run theorems (ClassI and M)
 
 Until now the step and run theorems (`try_step_eq` to `lift_eq_sail_from_image`) took ClassI steps
-only (`StepI`, `ClassIRun`). G2 proved `Arch_Model` = Sail on the `execute` of the 8 kinds of M (`exec_M`,
+only (`StepI`, `ClassIRun`). G2 proved `RV32_Arch_Model` = Sail on the `execute` of the 8 kinds of M (`exec_M`,
 `ISemSailTerms.lean`). This module puts M into the whole chain: a run or a program made of ClassI and
 M instructions is proved equal to Sail's model, step, run, engines and end to end.
 
@@ -43,85 +43,85 @@ open LIFT
 
 section Step
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-! ## The class and its execute facts -/
 
 /-- **ClassI and M**: the base integer instructions of ClassI (`classI`) and the 8 kinds of M
 (`mKind`: MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU). -/
-def classIM (i : Arch_Model.Instr) : Bool := classI i || mKind i
+def classIM (i : RV32_Arch_Model.Instr) : Bool := classI i || mKind i
 
-theorem classI_classIM {i : Arch_Model.Instr} (hi : classI i = true) : classIM i = true := by
+theorem classI_classIM {i : RV32_Arch_Model.Instr} (hi : classI i = true) : classIM i = true := by
   simp [classIM, hi]
 
 /-- An M instruction writes only its destination register: `nextPC` is unchanged. -/
-theorem exec_M_nextPC (i : Arch_Model.Instr) (hi : mKind i = true) : (Arch_Model.execute a i).2.nextPC = a.nextPC := by
+theorem exec_M_nextPC (i : RV32_Arch_Model.Instr) (hi : mKind i = true) : (RV32_Arch_Model.execute a i).2.nextPC = a.nextPC := by
   match i, hi with
-  | .MUL _ _ _ _, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => (simp only [Arch_Model.execute_eq_hand]; rfl)
+  | .MUL _ _ _ _, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => (simp only [RV32_Arch_Model.execute_eq_hand]; rfl)
 
 /-- An M instruction stores nothing: HTIF is unchanged. -/
-theorem exec_M_htif (i : Arch_Model.Instr) (hi : mKind i = true) : (Arch_Model.execute a i).2.htif = a.htif := by
+theorem exec_M_htif (i : RV32_Arch_Model.Instr) (hi : mKind i = true) : (RV32_Arch_Model.execute a i).2.htif = a.htif := by
   match i, hi with
-  | .MUL _ _ _ _, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => (simp only [Arch_Model.execute_eq_hand]; rfl)
+  | .MUL _ _ _ _, _ | .DIV _ _ _ _, _ | .REM _ _ _ _, _ => (simp only [RV32_Arch_Model.execute_eq_hand]; rfl)
 
-theorem mKind_of_classIM {i : Arch_Model.Instr} (hi : classIM i = true) (hc : classI i = false) : mKind i = true := by
+theorem mKind_of_classIM {i : RV32_Arch_Model.Instr} (hi : classIM i = true) (hc : classI i = false) : mKind i = true := by
   simpa [classIM, hc] using hi
 
 /-- **The execute lemma for ClassI and M**: `exec_classI` (M2.4) on ClassI, `exec_M` (G2) on M,
 which needs no side condition. -/
-theorem exec_classIM (h : Rel a s) (i : Arch_Model.Instr) (hi : classIM i = true) (hs : ExecSide a i) :
+theorem exec_classIM (h : Rel a s) (i : RV32_Arch_Model.Instr) (hi : classIM i = true) (hs : ExecSide a i) :
     ExecRel a s i := by
   cases hc : classI i
   · exact exec_M h i (mKind_of_classIM hi hc)
   · exact exec_classI h i hc hs
 
 /-- A ClassI or M instruction that retires leaves `nextPC` even when it was even. -/
-theorem exec_nextPC_even_classIM (i : Arch_Model.Instr) (hi : classIM i = true) (hs : ExecSide a i)
-    (hn : a.nextPC[0] = false) : (Arch_Model.execute a i).2.nextPC[0] = false := by
+theorem exec_nextPC_even_classIM (i : RV32_Arch_Model.Instr) (hi : classIM i = true) (hs : ExecSide a i)
+    (hn : a.nextPC[0] = false) : (RV32_Arch_Model.execute a i).2.nextPC[0] = false := by
   cases hc : classI i
   · rw [exec_M_nextPC i (mKind_of_classIM hi hc)]; exact hn
   · exact exec_nextPC_even i hc hs hn
 
 /-- A ClassI or M instruction leaves the HTIF state alone (its store, if any, is to RAM). -/
-theorem exec_htif_classIM (i : Arch_Model.Instr) (hi : classIM i = true) (hs : MemSide a i) :
-    (Arch_Model.execute a i).2.htif = a.htif := by
+theorem exec_htif_classIM (i : RV32_Arch_Model.Instr) (hi : classIM i = true) (hs : MemSide a i) :
+    (RV32_Arch_Model.execute a i).2.htif = a.htif := by
   cases hc : classI i
   · exact exec_M_htif i (mKind_of_classIM hi hc)
   · exact exec_htif i hc hs
 
 /-- What `decode_MUL_mKind` says of one decoded instruction. -/
-def mulOK : Arch_Model.Instr → Prop
+def mulOK : RV32_Arch_Model.Instr → Prop
   | .MUL rs2 rs1 rd op => mKind (.MUL rs2 rs1 rd op) = true
   | _ => True
 
-theorem decode_mulOK (a : Arch_Model.Machine) (w : BitVec 32) : mulOK (Arch_Model.ext_decode a w) := by
-  unfold Arch_Model.ext_decode
+theorem decode_mulOK (a : RV32_Arch_Model.Machine) (w : BitVec 32) : mulOK (RV32_Arch_Model.ext_decode a w) := by
+  unfold RV32_Arch_Model.ext_decode
   simp only []
   repeat' split
   all_goals simp only [mulOK]
-  all_goals first | trivial | (unfold Arch_Model.encdec_mul_op_backwards; split <;> rfl)
+  all_goals first | trivial | (unfold RV32_Arch_Model.encdec_mul_op_backwards; split <;> rfl)
 
 /-- **Every M instruction the decoder makes is in the class.** A decoded `MUL` has one of the four
-`mul_op`s of M's encodings (`Arch_Model.encdec_mul_op_backwards`), so it is one of `mKind`'s kinds; every
+`mul_op`s of M's encodings (`RV32_Arch_Model.encdec_mul_op_backwards`), so it is one of `mKind`'s kinds; every
 `DIV` and `REM` is one by definition. -/
-theorem decode_MUL_mKind {w : BitVec 32} {rs2 rs1 rd : Arch_Model.regidx} {op : Arch_Model.mul_op}
-    (h : Arch_Model.ext_decode a w = .MUL rs2 rs1 rd op) : mKind (.MUL rs2 rs1 rd op) = true := by
+theorem decode_MUL_mKind {w : BitVec 32} {rs2 rs1 rd : RV32_Arch_Model.regidx} {op : RV32_Arch_Model.mul_op}
+    (h : RV32_Arch_Model.ext_decode a w = .MUL rs2 rs1 rd op) : mKind (.MUL rs2 rs1 rd op) = true := by
   have := decode_mulOK a w
   rw [h] at this
   exact this
 
 /-! ## A step of ClassI and M -/
 
-/-- **A ClassI or M step of `Arch_Model`**: `StepI` with the class widened to `classIM`. No pending
+/-- **A ClassI or M step of `RV32_Arch_Model`**: `StepI` with the class widened to `classIM`. No pending
 interrupt, a 32-bit instruction fetched from RAM (`FetchOK`), a ClassI or M instruction, its memory
 access in RAM outside the devices (`MemSide`; nothing for M), and no trap (the instruction
 retires). -/
-structure StepIM (a : Arch_Model.Machine) : Prop where
-  intr : Arch_Model.dispatchInterrupt a a.priv = none
+structure StepIM (a : RV32_Arch_Model.Machine) : Prop where
+  intr : RV32_Arch_Model.dispatchInterrupt a a.priv = none
   fetch : FetchOK a
   classIM : classIM (instrAt a) = true
   mem : MemSide a (instrAt a)
-  retire : (Arch_Model.execute (preExec a) (instrAt a)).1 = .Retire_Success
+  retire : (RV32_Arch_Model.execute (preExec a) (instrAt a)).1 = .Retire_Success
 
 /-- A ClassI step is a ClassI-and-M step. -/
 theorem StepI.toStepIM (hs : StepI a) : StepIM a where
@@ -136,7 +136,7 @@ theorem StepIM.side (hs : StepIM a) (hinv : Inv a) : ExecSide (preExec a) (instr
 
 /-- `nextPC` is even when the ClassI or M instruction retires. -/
 theorem StepIM.nextPC_even (hs : StepIM a) (hinv : Inv a) :
-    (Arch_Model.execute (preExec a) (instrAt a)).2.nextPC[0] = false := by
+    (RV32_Arch_Model.execute (preExec a) (instrAt a)).2.nextPC[0] = false := by
   apply exec_nextPC_even_classIM _ hs.classIM (hs.side hinv)
   show (a.pc + 4#32)[0] = false
   exact add_bit0 _ _ (by simpa using hinv.pc0) (by decide)
@@ -149,13 +149,13 @@ theorem StepIM.toStepOK (hs : StepIM a) (hinv : Inv a) : StepOK a where
   exec := fun _ h => exec_classIM h (instrAt a) hs.classIM (hs.side hinv)
   nextPC := hs.nextPC_even hinv
 
-/-- `Arch_Model`'s step on a ClassI or M step. -/
+/-- `RV32_Arch_Model`'s step on a ClassI or M step. -/
 theorem arch_try_step_classIM (hs : StepIM a) (hinv : Inv a) :
-    Arch_Model.try_step a = .stepped false (stepResult a) :=
+    RV32_Arch_Model.try_step a = .stepped false (stepResult a) :=
   arch_try_step_of (hs.toStepOK hinv) hinv
 
 /-- **The step lemma for ClassI and M.** Under `Rel`, on a ClassI or M step, Sail's `try_step`
-succeeds (not waiting), its state holds `Arch_Model`'s next machine, and the frame is kept. -/
+succeeds (not waiting), its state holds `RV32_Arch_Model`'s next machine, and the frame is kept. -/
 theorem try_step_eq_classIM (h : Rel a s) (hs : StepIM a) (n : Nat) :
     ∃ s', try_step n true s = EStateM.Result.ok false s' ∧ Rel (stepResult a) s' ∧ Frame s s' :=
   try_step_of h (hs.toStepOK h.inv) n
@@ -172,20 +172,20 @@ end Step
 
 /-! ## The run -/
 
-/-- ClassI and M on `Arch_Model`'s run: each of its first `n` driver steps from `p` is a ClassI or M step
-(`StepIM`). A predicate on `Arch_Model` alone: `ClassIRun` with `StepIM` for `StepI`. -/
-abbrev ClassIMRun : Nat → Arch_Model.Machine × Nat → Prop := RunOf StepIM
+/-- ClassI and M on `RV32_Arch_Model`'s run: each of its first `n` driver steps from `p` is a ClassI or M step
+(`StepIM`). A predicate on `RV32_Arch_Model` alone: `ClassIRun` with `StepIM` for `StepI`. -/
+abbrev ClassIMRun : Nat → RV32_Arch_Model.Machine × Nat → Prop := RunOf StepIM
 
 /-- A ClassI run is a ClassI-and-M run. -/
-theorem ClassIRun.toClassIMRun {n : Nat} {p : Arch_Model.Machine × Nat} (hc : ClassIRun n p) : ClassIMRun n p :=
+theorem ClassIRun.toClassIMRun {n : Nat} {p : RV32_Arch_Model.Machine × Nat} (hc : ClassIRun n p) : ClassIMRun n p :=
   RunOf.mono StepI.toStepIM hc.runOf
 
-/-- **`arch_eq_sail_on` ClassI and M.** If each of `Arch_Model`'s first `n` driver steps from `(a, i)` is a
+/-- **`arch_eq_sail_on` ClassI and M.** If each of `RV32_Arch_Model`'s first `n` driver steps from `(a, i)` is a
 ClassI or M step, `Rel a s` holds and HTIF has not signalled the end, then `n` iterations of Sail's
-loop from `s` (`loop.while_0 n`, the loop variables `(i, k)`) and `n` driver steps of `Arch_Model` end in
+loop from `s` (`loop.while_0 n`, the loop variables `(i, k)`) and `n` driver steps of `RV32_Arch_Model` end in
 related states, with the same tick count, Sail's step number unchanged, the frame kept, and HTIF
 still running. -/
-theorem arch_eq_sail_on_classIM : ∀ (n : Nat) (a : Arch_Model.Machine) (i k : Nat) (s : St),
+theorem arch_eq_sail_on_classIM : ∀ (n : Nat) (a : RV32_Arch_Model.Machine) (i k : Nat) (s : St),
     Rel a s → a.htif.done = false → ClassIMRun n (a, i) →
     ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧
       loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false :=
@@ -193,9 +193,9 @@ theorem arch_eq_sail_on_classIM : ∀ (n : Nat) (a : Arch_Model.Machine) (i k : 
 
 /-- **Sail's `loop` on ClassI and M.** Sail's own top-level `loop`, run from a state `s` related to
 `a` with HTIF running, starts with `n ≤ 2 ^ 62` iterations that follow `n` ClassI or M driver steps
-of `Arch_Model` from `(a, 0)`: it is then in a state `s'` related to `Arch_Model`'s, with the frame kept, and
+of `RV32_Arch_Model` from `(a, 0)`: it is then in a state `s'` related to `RV32_Arch_Model`'s, with the frame kept, and
 continues with the rest of its fuel from the loop variables `(i', 0)`. -/
-theorem sail_loop_on_classIM (n : Nat) (hn : n ≤ 2 ^ 62) (a : Arch_Model.Machine) (s : St)
+theorem sail_loop_on_classIM (n : Nat) (hn : n ≤ 2 ^ 62) (a : RV32_Arch_Model.Machine) (s : St)
     (h : Rel a s) (hd : a.htif.done = false) (hc : ClassIMRun n (a, 0)) :
     ∃ a' i' s', archRunN n (a, 0) = some (a', i') ∧ Rel a' s' ∧ Frame s s' ∧
       loop () s = (loop.while_0 (2 ^ 62 - n) (i', 0) >>= fun _ => pure ()) s' :=
@@ -205,7 +205,7 @@ theorem sail_loop_on_classIM (n : Nat) (hn : n ≤ 2 ^ 62) (a : Arch_Model.Machi
 
 /-- **Every engine with the contract equals Sail's model on ClassI and M.** Let `E` be a RISC-V
 engine with the contract (`E.SoundWith archRef Inv`), and `m` a state of it with the invariant,
-whose view `Rel` relates to Sail's state `s`, with HTIF still running. If each of `Arch_Model`'s first `n`
+whose view `Rel` relates to Sail's state `s`, with HTIF still running. If each of `RV32_Arch_Model`'s first `n`
 driver steps from that view is a ClassI or M step, then `n` iterations of Sail's loop from `s` end
 in a state `s'` related to the view of `n` steps of `E`, with the same tick count, Sail's step number
 unchanged and the frame kept; and `E` ran all `n` steps. -/
@@ -226,7 +226,7 @@ theorem fastEngine_eq_sail_on_classIM (n : Nat) (m : Fast_Engine.M) (hm : Fast_A
   engine_eq_sail_on_classIM fastEngine fastEngine_sound n m hm k s h hd hc
 
 /-- The instance for the engine `arch` (`lift_run engine:arch`): its state is the page table of the bytes
-written and `Arch_Model`'s machine, seen through `archView`, with no invariant. -/
+written and `RV32_Arch_Model`'s machine, seen through `archView`, with no invariant. -/
 theorem archEngine_eq_sail_on_classIM (n : Nat) (a : ArchState) (k : Nat) (s : St)
     (h : Rel (archView a).1 s) (hd : (archView a).1.htif.done = false) (hc : ClassIMRun n (archView a)) :
     ∃ s', loop.while_0 n ((archView a).2, k) s = EStateM.Result.ok ((archView (archEngine.run a n).1).2, k) s' ∧
@@ -235,7 +235,7 @@ theorem archEngine_eq_sail_on_classIM (n : Nat) (a : ArchState) (k : Nat) (s : S
 
 /-- **`Fast_Engine` equals Sail's model on ClassI and M** (on `Fast_Engine.runN`): `engine_eq_sail_on_classIM`
 for the engine `fast`. Let `m` be a state of the simulator `Fast_Engine` (with its invariant) whose view
-`Rel` relates to Sail's state `s`, with HTIF still running. If each of `Arch_Model`'s first `n` driver
+`Rel` relates to Sail's state `s`, with HTIF still running. If each of `RV32_Arch_Model`'s first `n` driver
 steps from that view is a ClassI or M step, then `n` iterations of Sail's loop from `s` end in a
 state `s'` related to the view of `n` steps of `Fast_Engine`, with the same tick count, Sail's step number
 unchanged and the frame kept; and `Fast_Engine` ran all `n` steps. -/
@@ -251,7 +251,7 @@ theorem fast_eq_sail_on_classIM (n : Nat) (m : Fast_Engine.M) (hm : Fast_Arch_Pr
 
 /-- **From a program image, an engine with the contract equals Sail's model on ClassI and M.** Let
 `E` be an engine with the contract whose loaded state has its invariant. Load the image (entry
-even, HTIF at `tohost`). If each of `Arch_Model`'s first `n` driver steps from `archStart img tohost` is a
+even, HTIF at `tohost`). If each of `RV32_Arch_Model`'s first `n` driver steps from `archStart img tohost` is a
 ClassI or M step, then:
 - Sail's start sequence followed by `n` iterations of its generated loop, from the oracle's start
   state with the whole RAM filled, succeeds and ends in a state `s'` related by `Rel` to the view of

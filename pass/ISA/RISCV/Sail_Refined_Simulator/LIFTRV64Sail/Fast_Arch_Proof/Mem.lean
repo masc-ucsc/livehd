@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: the pages
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: the pages
 
-RV64's `Fast_Engine` keeps memory in RV32's pages (`LIFTRV32Sail/Fast_Engine/Mem.lean`), and `Arch_Model` sees them
+RV64's `Fast_Engine` keeps memory in RV32's pages (`LIFTRV32Sail/Fast_Engine/Mem.lean`), and `RV64_Arch_Model` sees them
 through `viewMem64`: below 2^32 the pages, at and above 2^32 the machine's own memory (`Fast_Engine/State.lean`).
 This module proves, on top of RV32's page lemmas (`LIFTRV32Sail/Fast_Arch_Proof/Mem.lean`: `PagesOK`, `byteAt_wr8`,
 `pagesOK_wr8`):
@@ -10,7 +10,7 @@ This module proves, on top of RV32's page lemmas (`LIFTRV32Sail/Fast_Arch_Proof/
 - `byteAt_modPage`, `pagesOK_modPage`: a page replaced by a function of itself;
 - `byteAt_wr16`, `byteAt_wr32`, `byteAt_wr64`: an aligned write of 2, 4 or 8 bytes changes exactly its bytes, to the
   value's bytes, lowest first;
-- `wr8_view`, `wr16_view`, `wr32_view`, `wr64_view`: an aligned write is `Arch_Model`'s `writeBytes` on the view, and
+- `wr8_view`, `wr16_view`, `wr32_view`, `wr64_view`: an aligned write is `RV64_Arch_Model`'s `writeBytes` on the view, and
   keeps the pages in shape (`writeBytes_apply`: what `writeBytes` leaves at each address);
 - `copyBack_map`: the slow path's copy-back writes the given bytes below 2^32 and keeps the pages in shape.
 -/
@@ -206,14 +206,14 @@ theorem pagesOK_wr32 (pages : Pages) (hp : PagesOK pages) (a : UInt32) (v : UInt
 theorem pagesOK_wr64 (pages : Pages) (hp : PagesOK pages) (a : UInt32) (v : UInt64) : PagesOK (wr64 pages a v) := by
   unfold wr64; exact pagesOK_modPage _ hp a _ fun q hq => by simp only [pset_size, hq]
 
-/-! ## Aligned writes on the view: `Arch_Model`'s `writeBytes` -/
+/-! ## Aligned writes on the view: `RV64_Arch_Model`'s `writeBytes` -/
 
 /-- **What `writeBytes` leaves at each address**: the value's byte `k - a` on `[a, a + n)`, the old byte elsewhere. -/
 theorem writeBytes_apply : ∀ (n : Nat) (mem : LIFT.Mem) (a : Nat) (v : BitVec (8 * n)) (k : Nat),
-    Arch_Model.writeBytes mem a n v k = if a ≤ k ∧ k < a + n then v.extractLsb' (8 * (k - a)) 8 else mem k
-  | 0, mem, a, v, k => by simp only [Arch_Model.writeBytes]; rw [ite_eq_right (by omega)]
+    RV64_Arch_Model.writeBytes mem a n v k = if a ≤ k ∧ k < a + n then v.extractLsb' (8 * (k - a)) 8 else mem k
+  | 0, mem, a, v, k => by simp only [RV64_Arch_Model.writeBytes]; rw [ite_eq_right (by omega)]
   | n + 1, mem, a, v, k => by
-    simp only [Arch_Model.writeBytes]
+    simp only [RV64_Arch_Model.writeBytes]
     rw [writeBytes_apply n]
     by_cases h1 : a + 1 ≤ k ∧ k < a + 1 + n
     · rw [ite_eq_left h1, ite_eq_left (by omega)]
@@ -232,7 +232,7 @@ theorem writeBytes_apply : ∀ (n : Nat) (mem : LIFT.Mem) (a : Nat) (v : BitVec 
 
 theorem wr8_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt32) (v : UInt8) :
     PagesOK (wr8 pages a v) ∧
-      viewMem64 (wr8 pages a v) hi = Arch_Model.writeBytes (viewMem64 pages hi) a.toNat 1 v.toBitVec := by
+      viewMem64 (wr8 pages a v) hi = RV64_Arch_Model.writeBytes (viewMem64 pages hi) a.toNat 1 v.toBitVec := by
   refine ⟨pagesOK_wr8 _ hp _ _, funext fun y => ?_⟩
   rw [writeBytes_apply]
   have hl := a.toNat_lt
@@ -247,7 +247,7 @@ theorem wr8_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt3
 theorem wr16_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt32) (ha : a.toNat % 2 = 0)
     (v : UInt32) :
     PagesOK (wr16 pages a v) ∧
-      viewMem64 (wr16 pages a v) hi = Arch_Model.writeBytes (viewMem64 pages hi) a.toNat 2 (v.toBitVec.setWidth 16) := by
+      viewMem64 (wr16 pages a v) hi = RV64_Arch_Model.writeBytes (viewMem64 pages hi) a.toNat 2 (v.toBitVec.setWidth 16) := by
   refine ⟨pagesOK_wr16 _ hp _ _, funext fun y => ?_⟩
   rw [writeBytes_apply]
   have hl := a.toNat_lt
@@ -264,7 +264,7 @@ theorem wr16_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt
 theorem wr32_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt32) (ha : a.toNat % 4 = 0)
     (v : UInt32) :
     PagesOK (wr32 pages a v) ∧
-      viewMem64 (wr32 pages a v) hi = Arch_Model.writeBytes (viewMem64 pages hi) a.toNat 4 v.toBitVec := by
+      viewMem64 (wr32 pages a v) hi = RV64_Arch_Model.writeBytes (viewMem64 pages hi) a.toNat 4 v.toBitVec := by
   refine ⟨pagesOK_wr32 _ hp _ _, funext fun y => ?_⟩
   rw [writeBytes_apply]
   have hl := a.toNat_lt
@@ -278,7 +278,7 @@ theorem wr32_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt
 theorem wr64_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt32) (ha : a.toNat % 8 = 0)
     (v : UInt64) :
     PagesOK (wr64 pages a v) ∧
-      viewMem64 (wr64 pages a v) hi = Arch_Model.writeBytes (viewMem64 pages hi) a.toNat 8 v.toBitVec := by
+      viewMem64 (wr64 pages a v) hi = RV64_Arch_Model.writeBytes (viewMem64 pages hi) a.toNat 8 v.toBitVec := by
   refine ⟨pagesOK_wr64 _ hp _ _, funext fun y => ?_⟩
   rw [writeBytes_apply]
   have hl := a.toNat_lt

@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: interrupts
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: interrupts
 
-`noIrq_dispatch`: when `noIrq` holds, `Arch_Model` takes no interrupt (`dispatchInterrupt` gives none).
+`noIrq_dispatch`: when `noIrq` holds, `RV32_Arch_Model` takes no interrupt (`dispatchInterrupt` gives none).
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.Fin
 import LIFTRV32Sail.Fast_Arch_Proof.Regs
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV32Sail Fast_Engine LIFTRV RV32_Arch_Model
 
 theorem bit3_test (c : UInt64) : (c &&& 8 == 0) = !c.toBitVec.getLsbD 3 := by
   rw [Bool.eq_iff_iff]

@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: I-type, immediate shifts, LUI and AUIPC
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: I-type, immediate shifts, LUI and AUIPC
 
 The step lemmas of the I-type ALU instructions, the shifts by an immediate, LUI and AUIPC.
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.Rtype
 import LIFTRV32Sail.Fast_Arch_Proof.Imm
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV32Sail Fast_Engine LIFTRV RV32_Arch_Model
 
 /-- `execute_ITYPE`'s value, on the sign-extended immediate. -/
 def itypeVal (op : iop) (a b : BitVec 32) : BitVec 32 :=
@@ -21,7 +21,7 @@ def itypeVal (op : iop) (a b : BitVec 32) : BitVec 32 :=
 
 theorem execute_ITYPE_eq (m : Machine) (imm : BitVec 12) (rs1 rd : regidx) (op : iop) :
     execute m (.ITYPE imm rs1 rd op) = (RETIRE_SUCCESS, wX_bits m rd (itypeVal op (rX_bits m rs1) (imm.signExtend 32))) := by
-  simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_ITYPE itypeVal; cases op <;> rfl
+  simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_ITYPE itypeVal; cases op <;> rfl
 
 theorem itype_addi (a b : UInt32) : itypeVal .ADDI a.toBitVec b.toBitVec = (a + b).toBitVec := rtype_add a b
 theorem itype_andi (a b : UInt32) : itypeVal .ANDI a.toBitVec b.toBitVec = (a &&& b).toBitVec := rtype_and a b
@@ -60,7 +60,7 @@ def shiftVal (op : sop) (a : BitVec 32) (s : BitVec 5) : BitVec 32 :=
 theorem execute_SHIFTIOP_eq (m : Machine) (shamt : BitVec 6) (rs1 rd : regidx) (op : sop) :
     execute m (.SHIFTIOP shamt rs1 rd op) =
       (RETIRE_SUCCESS, wX_bits m rd (shiftVal op (rX_bits m rs1) (shamt.extractLsb 4 0))) := by
-  simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_SHIFTIOP shiftVal; cases op <;> rfl
+  simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_SHIFTIOP shiftVal; cases op <;> rfl
 
 theorem shamt_toNat (w : UInt32) :
     ((w.toBitVec.extractLsb 25 20 : BitVec 6).extractLsb 4 0).toNat = (rs2Of w).toNat := by
@@ -106,10 +106,10 @@ theorem hi6_zero (w : UInt32) (h : f7Of w = 0) : w.toBitVec.extractLsb 31 26 = 0
 theorem hi6_srai (w : UInt32) (h : f7Of w = 0x20) : w.toBitVec.extractLsb 31 26 = 0b010000#6 := by
   apply BitVec.eq_of_toNat_eq; rw [hi6_of_f7, h]; rfl
 theorem b25_zero (w : UInt32) (h : f7Of w = 0) :
-    Arch_Model.access (w.toBitVec.extractLsb 25 20 : BitVec (25 - 20 + 1)) 5 = 0#1 := by
+    RV32_Arch_Model.access (w.toBitVec.extractLsb 25 20 : BitVec (25 - 20 + 1)) 5 = 0#1 := by
   rw [bit25_of_f7, h]; rfl
 theorem b25_srai (w : UInt32) (h : f7Of w = 0x20) :
-    Arch_Model.access (w.toBitVec.extractLsb 25 20 : BitVec (25 - 20 + 1)) 5 = 0#1 := by
+    RV32_Arch_Model.access (w.toBitVec.extractLsb 25 20 : BitVec (25 - 20 + 1)) 5 = 0#1 := by
   rw [bit25_of_f7, h]; rfl
 
 /-! ## LUI and AUIPC -/
@@ -125,7 +125,7 @@ theorem utype_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ra
     RSpec m (fin (m.pc + 4) (rset m.x (rdR (rd32 m.pages m.pc)) v)
       m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   apply reg_result m h hirq hpc (low_of_op _ _ hop hc) _ hdec _ _
-  simp only [LIFTRV32Sail.Arch_Model.execute_eq_hand]; unfold execute_hand execute_UTYPE
+  simp only [LIFTRV32Sail.RV32_Arch_Model.execute_eq_hand]; unfold execute_hand execute_UTYPE
   rw [← hv]
   cases op <;> rfl
 

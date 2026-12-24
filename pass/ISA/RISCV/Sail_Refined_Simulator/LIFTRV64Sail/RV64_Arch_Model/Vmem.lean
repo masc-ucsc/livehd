@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c stage 2), `Arch_Model`: Sv39 translation, the page walk and the TLB
+# LIFT route 1 on RV64 (G5c stage 2), `RV64_Arch_Model`: Sv39 translation, the page walk and the TLB
 
 Mirrors Sail's address translation (`sys/vmem_pte.sail`, `sys/vmem_ptw.sail`, `sys/vmem_tlb.sail`,
 `sys/vmem.sail`; `LeanRV64IMAC/{VmemPte,VmemPtw,VmemTlb,Vmem}.lean`) in this configuration: Sv39 is the only
@@ -14,11 +14,11 @@ entry lands in slot 0, as in Sail). `flush_TLB` (SFENCE.VMA) empties the entries
 `translateAddr` returns the new machine (its TLB); the machine is otherwise unchanged.
 
 Sail's internal errors (an M-mode permission check, a reserved satp mode, an architecture other than RV64) are
-not reachable here; `Arch_Model` gives a fixed value for them, marked where it does.
+not reachable here; `RV64_Arch_Model` gives a fixed value for them, marked where it does.
 -/
-import LIFTRV64Sail.Arch_Model.Mem
+import LIFTRV64Sail.RV64_Arch_Model.Mem
 
-namespace LIFTRV64Sail.Arch_Model
+namespace LIFTRV64Sail.RV64_Arch_Model
 
 open LIFTRV
 
@@ -48,7 +48,7 @@ def is_load_store : AccessType → Bool
   | _ => true
 
 /-- Sail's `check_PTE_permission`: the access type's permission and the privilege's. A Machine-mode check is an
-internal error in Sail (Machine never translates); `Arch_Model` gives `false`. -/
+internal error in Sail (Machine never translates); `RV64_Arch_Model` gives `false`. -/
 def check_PTE_permission (ac : AccessType) (priv : Priv) (mxr do_sum : Bool) (f : BitVec 8) : Bool :=
   let pte_U := _get_PTE_Flags_U f == 1#1
   let pte_R := _get_PTE_Flags_R f == 1#1
@@ -251,4 +251,4 @@ def xlatPA (m : Machine) (vAddr : BitVec 64) (ac : AccessType) : Result (BitVec 
 /-- The TLB fill of a translation (`translateAddr`'s machine; unchanged when the translation fails). -/
 def xlatFill (m : Machine) (vAddr : BitVec 64) (ac : AccessType) : Machine := (translateAddr m vAddr ac).2
 
-end LIFTRV64Sail.Arch_Model
+end LIFTRV64Sail.RV64_Arch_Model

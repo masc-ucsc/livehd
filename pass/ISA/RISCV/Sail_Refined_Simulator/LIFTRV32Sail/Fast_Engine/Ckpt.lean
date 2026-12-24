@@ -12,7 +12,7 @@ The format (`pass/ISA/formats/isa_engine.md` §6), every number unsigned and lit
 |---|---|
 | the line `lift-ckpt v1` and a newline | 13 |
 | `pc` | 4 |
-| the number of register entries `n` (33), then each entry (x0..x31, then `Arch_Model`'s stored `x 0`) | 4, then 4 each |
+| the number of register entries `n` (33), then each entry (x0..x31, then `RV32_Arch_Model`'s stored `x 0`) | 4, then 4 each |
 | `minstret`, `mcycle`, `mtime` | 8 each |
 | `mip` | 4 |
 | `minc`, `cnt` | 1 each (0 or 1) |
@@ -105,13 +105,13 @@ def decList {α : Type} (p : List UInt8 → Option (α × List UInt8)) : Nat →
     | none => none
     | some (a, l) => (decList p n l).map fun (as, r) => (a :: as, r)
 
-def encHtif (h : Arch_Model.Htif) : List UInt8 :=
+def encHtif (h : RV32_Arch_Model.Htif) : List UInt8 :=
   (match h.tohost_base with
    | none => encN 1 0
    | some b => encN 1 1 ++ encBV 8 b) ++
   encBV 8 h.tohost ++ encB h.done ++ encBV 8 h.exit_code ++ encBV 1 h.cmd_write ++ encBV 1 h.payload_writes
 
-def decHtif (l : List UInt8) : Option (Arch_Model.Htif × List UInt8) := do
+def decHtif (l : List UInt8) : Option (RV32_Arch_Model.Htif × List UInt8) := do
   let (tb, l) ← match decN 1 l with
     | some (0, r) => some (none, r)
     | some (1, r) => (decBV 34 8 r).map fun (b, r) => (some b, r)

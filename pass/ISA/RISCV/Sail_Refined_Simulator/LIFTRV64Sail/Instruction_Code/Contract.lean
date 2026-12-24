@@ -19,7 +19,7 @@ a code and a dispatch has the engine contract by instantiation.
   the arm's `ea` from the immediate as the decoder gives it, sign-extended; the two are the same address for the
   decoder's immediates.
 - `step_spec`: the code's step (`stepOf`: `Fast_Engine`'s guards, translation of the pc, fetch, the code's decoder
-  and instruction, `Fast_Engine`'s end of a step and slow path) is `Arch_Model`'s driver step on the view and keeps
+  and instruction, `Fast_Engine`'s end of a step and slow path) is `RV64_Arch_Model`'s driver step on the view and keeps
   `Fast_Engine`'s invariant (`Fast_Arch_Proof.RSpec`).
 -/
 import LIFTRV64Sail.Instruction_Code.Code_Knob

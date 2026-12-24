@@ -2,7 +2,7 @@
 /-
 # LIFT route 1 on RV64, the bridge: the decoder, opcode AMO
 
-`DecOK m s w` (Sail's decoder on `w` returns the image of `Arch_Model`'s decoder, state unchanged) for every word
+`DecOK m s w` (Sail's decoder on `w` returns the image of `RV64_Arch_Model`'s decoder, state unchanged) for every word
 whose opcode is AMO (0x2F). Sail tries three patterns: the AMOs (funct5 one of ten operations, funct3 a width of 1 to
 16 bytes, then `amo_encoding_valid`: Zaamo, or Zacas for AMOCAS, and Zabha below 4 bytes, both off here), LR (funct5
 0b00010, `rs2` 0) and SC (funct5 0b00011), each of 4 or 8 bytes and following Zalrsc. The theorem splits on funct3;
@@ -21,7 +21,7 @@ namespace LIFTRV64Sail.Sail_Bridge.Dec
 
 open PreSail LeanRV64IMAC.Functions
 
-variable {m : Arch_Model.Machine} {s : St}
+variable {m : RV64_Arch_Model.Machine} {s : St}
 
 set_option hygiene false in
 /-- One case, with every hypothesis in scope and the `DecRegs` facts the decoder reads. -/
@@ -47,8 +47,8 @@ theorem dec_AMO (h : DecRegs m s) (w : BitVec 32) (hop : w.extractLsb 6 0 = 0x2F
     | (dlxD; done)
     | (f5casesD <;> first
         | (dlxD; done)
-        | (rcases bv1_cases (Arch_Model._get_Misa_A m.csr.misa) with hA | hA <;> dlxD; done)
+        | (rcases bv1_cases (RV64_Arch_Model._get_Misa_A m.csr.misa) with hA | hA <;> dlxD; done)
         | (by_cases hrs : w.extractLsb 24 20 = 0#5 <;>
-            rcases bv1_cases (Arch_Model._get_Misa_A m.csr.misa) with hA | hA <;> dlxD))
+            rcases bv1_cases (RV64_Arch_Model._get_Misa_A m.csr.misa) with hA | hA <;> dlxD))
 
 end LIFTRV64Sail.Sail_Bridge.Dec

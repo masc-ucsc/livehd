@@ -1,15 +1,15 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c), `Arch_Model`: the machine, the configuration, the registers, the reset
+# LIFT route 1 on RV64 (G5c), `RV64_Arch_Model`: the machine, the configuration, the registers, the reset
 
-`Machine` is the state the RV64 `Arch_Model` steps: the pc, the 32 integer registers (64 bits), the machine- and
+`Machine` is the state the RV64 `RV64_Arch_Model` steps: the pc, the 32 integer registers (64 bits), the machine- and
 supervisor-mode CSRs, the privilege, the Sail registers the step itself uses (`nextPC`, `minstret_increment`), the
 reservation of LR/SC (the two registers of the intake's RV64 patch, `lift_reservation_valid` and
 `lift_reservation`), Sail's TLB (`tlb`, below), the HTIF device and the memory (`LIFT.Mem`).
 
-As in route 1's RV32 `Arch_Model` (its `Machine.lean` has the table), some of Sail's registers never change after
+As in route 1's RV32 `RV32_Arch_Model` (its `Machine.lean` has the table), some of Sail's registers never change after
 `init_model` in this configuration (their CSRs need F, V, PMP, Smcntrpmf, Zkr or Zicfilp, all off), and
-`Arch_Model` uses their values as constants: `mseccfg`, `mcyclecfg`, `minstretcfg` are 0; `mvendorid`, `marchid`,
+`RV64_Arch_Model` uses their values as constants: `mseccfg`, `mcyclecfg`, `minstretcfg` are 0; `mvendorid`, `marchid`,
 `mimpid`, `mhartid`, `mconfigptr` are 0; `hart_state` is active (WFI is a nop). Since stage 2 (S, U, Sv39) the
 delegation registers `medeleg` and `mideleg`, the counter enables `mcounteren` and `scounteren`, `menvcfg`,
 `senvcfg` and the supervisor CSRs (`stvec`, `sscratch`, `sepc`, `scause`, `stval`, `satp`) are state.
@@ -19,13 +19,13 @@ the CLINT at 0x2000000; physical addresses have 64 bits in RV64.
 **The TLB.** Sail's model keeps a TLB (`sys/vmem_tlb.sail`: 64 entries, indexed by the low six bits of the virtual
 page number, filled by a page walk that needs no A/D update, emptied by `SFENCE.VMA` and at reset). Its state
 changes what an instruction does: an entry stays in use after the page table changes until `SFENCE.VMA` removes
-it, and a hit checks the permissions of the cached PTE. `Arch_Model` keeps the same TLB (`TLB_Entry`, `tlb`) and
-fills, looks up and flushes it as Sail does (`Vmem.lean`), so that a run of `Arch_Model` is a run of Sail's model.
+it, and a hit checks the permissions of the cached PTE. `RV64_Arch_Model` keeps the same TLB (`TLB_Entry`, `tlb`) and
+fills, looks up and flushes it as Sail does (`Vmem.lean`), so that a run of `RV64_Arch_Model` is a run of Sail's model.
 -/
 import LIFT.Mem
-import LIFTRV64Sail.Arch_Model.Types
+import LIFTRV64Sail.RV64_Arch_Model.Types
 
-namespace LIFTRV64Sail.Arch_Model
+namespace LIFTRV64Sail.RV64_Arch_Model
 
 open LIFTRV
 
@@ -100,9 +100,9 @@ abbrev TLB := Vector (Option TLB_Entry) 64
 /-- An empty TLB (Sail's `vector_init(None())`). -/
 def emptyTLB : TLB := Vector.replicate 64 none
 
-/-- **A core profile's settings**: what a core's profile may change in `Arch_Model`, each `true` in Sail's
+/-- **A core profile's settings**: what a core's profile may change in `RV64_Arch_Model`, each `true` in Sail's
 configuration (`Profile64.sail`, the default). A profile that turns one off runs a core's deviation from Sail, so that
-a comparison with that core reports it as a profile difference rather than a divergence. The proofs about `Arch_Model`
+a comparison with that core reports it as a profile difference rather than a divergence. The proofs about `RV64_Arch_Model`
 and Sail are about Sail's settings. -/
 structure Profile64 where
   /-- `misa` is writable (`base.writable_misa`); off: a write to `misa` changes nothing -/
@@ -126,7 +126,7 @@ structure Htif where
   payload_writes : BitVec 4 := 0
   deriving Repr, DecidableEq
 
-/-- The state of the RV64 `Arch_Model`. `pc` is Sail's `PC`, `priv` its `cur_privilege`. -/
+/-- The state of the RV64 `RV64_Arch_Model`. `pc` is Sail's `PC`, `priv` its `cur_privilege`. -/
 structure Machine where
   pc                 : BitVec 64
   /-- the stored registers; entry 0 is never read (`rX_bits`) -/
@@ -171,7 +171,7 @@ def privLevel_to_bits : Priv → BitVec 2
   | .machine => 0b11#2
 
 /-- Sail's `privLevel_bits_forwards (b, 0)`; `0b10` is an internal error in Sail (`mstatus.MPP` never holds it
-here); `Arch_Model` maps it to `machine`. -/
+here); `RV64_Arch_Model` maps it to `machine`. -/
 def privLevel_of_bits (b : BitVec 2) : Priv :=
   if b = 0b00#2 then .user else if b = 0b01#2 then .supervisor else .machine
 
@@ -208,4 +208,4 @@ def init (entry : BitVec 64) (tohost : Option (BitVec 64)) (mem : LIFT.Mem) (pro
     nextPC := entry, minstret_increment := false, res_valid := false, res_addr := 0, tlb := emptyTLB,
     prof := prof, htif := { tohost_base := tohost }, mem := mem }
 
-end LIFTRV64Sail.Arch_Model
+end LIFTRV64Sail.RV64_Arch_Model

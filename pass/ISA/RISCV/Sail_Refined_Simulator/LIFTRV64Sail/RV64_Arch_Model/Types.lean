@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c), `Arch_Model`: the types
+# LIFT route 1 on RV64 (G5c), `RV64_Arch_Model`: the types
 
-`Arch_Model` for RV64 is a plain model of the RV64IMAC configuration of Sail RISC-V with Machine, Supervisor and
+`RV64_Arch_Model` for RV64 is a plain model of the RV64IMAC configuration of Sail RISC-V with Machine, Supervisor and
 User modes and Sv39 (`Sail/model/LeanRV64IMAC`, `Sail/intake/configs/rv64imac_lift.json`), over `BitVec`, `Nat`
-and `Bool`. As route 1's RV32 `Arch_Model`
-(`LIFTRV32Sail/Arch_Model`), it mirrors Sail by name. Since G5a its instruction bodies are not written by hand:
+and `Bool`. As route 1's RV32 `RV32_Arch_Model`
+(`LIFTRV32Sail/RV32_Arch_Model`), it mirrors Sail by name. Since G5a its instruction bodies are not written by hand:
 they are `ISem` terms read off Sail's own `execute_*` (`LIFTRV64Sail/ISemTerms.lean`, generated); this module
-and the other `Arch_Model` modules are the control layer.
+and the other `RV64_Arch_Model` modules are the control layer.
 
 This module holds the types: Sail's types (`LeanRV64IMAC/Defs.lean`) restricted to what this configuration
 produces, with Sail's constructor names, and the bit-field helpers. The privilege type is the RISC-V routes'
@@ -18,7 +18,7 @@ Licence of the copied parts: the field positions are copied from the generated m
 -/
 import LIFTRV.Arch
 
-namespace LIFTRV64Sail.Arch_Model
+namespace LIFTRV64Sail.RV64_Arch_Model
 
 /-! ## Instructions (Sail's `instruction`, the constructors this configuration decodes) -/
 
@@ -384,4 +384,4 @@ inductive TrapVectorMode where | TV_Direct | TV_Vector | TV_Reserved
 def trapVectorMode_of_bits (m : BitVec 2) : TrapVectorMode :=
   if m = 0b00#2 then .TV_Direct else if m = 0b01#2 then .TV_Vector else .TV_Reserved
 
-end LIFTRV64Sail.Arch_Model
+end LIFTRV64Sail.RV64_Arch_Model

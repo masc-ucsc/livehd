@@ -1,19 +1,19 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: the decoder's facts
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: the decoder's facts
 
 Two parts, both for every word:
 - `decode_spec`: the `DI` that `fastDecode` gives satisfies `DSpec`, the opcode and funct fields of its path and its
   operands as fields of the word. `fastDecode` is restated as one small function per opcode group (equal by `rfl`),
   so that each case split stays small.
-- **`Arch_Model`'s decoder on the same word**, one lemma per family of instructions (`dec_utype`, `dec_jal`,
+- **`RV64_Arch_Model`'s decoder on the same word**, one lemma per family of instructions (`dec_utype`, `dec_jal`,
   `dec_jalr`, `dec_btype`, `dec_load`, `dec_store`, `dec_itype`, `dec_shift`, `dec_rtype`, `dec_mul`, `dec_addiw`,
-  `dec_shiftw`, `dec_rtypew`, `dec_mulw`, `dec_fence`): from the path's facts, `Arch_Model.ext_decode a w` is the
+  `dec_shiftw`, `dec_rtypew`, `dec_mulw`, `dec_fence`): from the path's facts, `RV64_Arch_Model.ext_decode a w` is the
   instruction with the word's fields (the decoder's own bit ranges: `iF`, `sF`, `bF`, `jF`, `uF`, `sh6F`, `sh5F`,
   `rdF`, `rs1F`, `rs2F`), and its `ISem` term and fields (`semOf i = some ⟨_, sem_NAME, env⟩`, by `rfl`). Each lemma
   takes the member of its family as a row of its table (the funct values, the instruction, the term), so that both
   the hand-written arms (`Fast_Arch_Proof/FastPath.lean`) and generated code can use it. M and its word forms need
-  `Arch_Model`'s M (`currentlyEnabled a .Ext_M`), what `fastDecode`'s `mOn` is on the view.
+  `RV64_Arch_Model`'s M (`currentlyEnabled a .Ext_M`), what `fastDecode`'s `mOn` is on the view.
 -/
 import LIFTRV64Sail.Fast_Arch_Proof.Bits
 
@@ -320,7 +320,7 @@ theorem decode_spec (w : UInt32) (mOn : Bool) (d : DI) (hd : fastDecode w mOn = 
   rw [ite_eq_right c13] at hd
   subst hd; trivial
 
-/-! ## The word's fields, as `Arch_Model`'s decoder reads them -/
+/-! ## The word's fields, as `RV64_Arch_Model`'s decoder reads them -/
 
 /-- The destination register field (bits 11..7). -/
 abbrev rdF (w : UInt32) : BitVec 5 := w.toBitVec.extractLsb 11 7
@@ -348,108 +348,108 @@ theorem rdR_f (w : UInt32) : (rdR w).val.toBitVec.setWidth 5 = rdF w := (rd_eq w
 theorem rs1R_f (w : UInt32) : (rs1R w).val.toBitVec.setWidth 5 = rs1F w := (rs1_eq w).symm
 theorem rs2R_f (w : UInt32) : (rs2R w).val.toBitVec.setWidth 5 = rs2F w := (rs2_eq w).symm
 
-/-! ## `Arch_Model`'s decoder, one lemma per family -/
+/-! ## `RV64_Arch_Model`'s decoder, one lemma per family -/
 
 /-- The term's type of a family's kinds. -/
-abbrev T64 (Γ : List LIFT.ISem.Ty) := LIFT.ISem.Stmt isemSig64 Arch_Model.ExceptionType Γ
+abbrev T64 (Γ : List LIFT.ISem.Ty) := LIFT.ISem.Stmt isemSig64 RV64_Arch_Model.ExceptionType Γ
 
 /-- **LUI, AUIPC.** -/
-theorem dec_utype (a : Arch_Model.Machine) (w : UInt32) (c : UInt32) (hop : opOf w = c) (i : Arch_Model.Instr)
+theorem dec_utype (a : RV64_Arch_Model.Machine) (w : UInt32) (c : UInt32) (hop : opOf w = c) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 20, .bv 5])
     (hrow : (c = 0x37 ∧ i = .UTYPE (uF w) (rdF w) .LUI ∧ t = sem_LUI) ∨
       (c = 0x17 ∧ i = .UTYPE (uF w) (rdF w) .AUIPC ∧ t = sem_AUIPC)) :
-    Arch_Model.ext_decode a w.toBitVec = i ∧ semOf i = some ⟨_, t, .cons (uF w) (.cons (rdF w) .nil)⟩ := by
+    RV64_Arch_Model.ext_decode a w.toBitVec = i ∧ semOf i = some ⟨_, t, .cons (uF w) (.cons (rdF w) .nil)⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop]; rfl, rfl⟩
 
 /-- **JAL.** -/
-theorem dec_jal (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x6f) :
-    Arch_Model.ext_decode a w.toBitVec = .JAL (jF w) (rdF w) ∧
+theorem dec_jal (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x6f) :
+    RV64_Arch_Model.ext_decode a w.toBitVec = .JAL (jF w) (rdF w) ∧
       semOf (.JAL (jF w) (rdF w)) = some ⟨_, sem_JAL, .cons (jF w) (.cons (rdF w) .nil)⟩ :=
-  ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop]; rfl, rfl⟩
+  ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop]; rfl, rfl⟩
 
 /-- **JALR.** -/
-theorem dec_jalr (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x67) (h3 : f3Of w = 0) :
-    Arch_Model.ext_decode a w.toBitVec = .JALR (iF w) (rs1F w) (rdF w) ∧
+theorem dec_jalr (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x67) (h3 : f3Of w = 0) :
+    RV64_Arch_Model.ext_decode a w.toBitVec = .JALR (iF w) (rs1F w) (rdF w) ∧
       semOf (.JALR (iF w) (rs1F w) (rdF w)) = some ⟨_, sem_JALR, .cons (iF w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ :=
-  ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
+  ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
 
 /-- **The branches.** -/
-theorem dec_btype (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x63) (f3 : UInt32) (h3 : f3Of w = f3)
-    (op : Arch_Model.bop) (t : T64 [.bv 13, .bv 5, .bv 5])
+theorem dec_btype (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x63) (f3 : UInt32) (h3 : f3Of w = f3)
+    (op : RV64_Arch_Model.bop) (t : T64 [.bv 13, .bv 5, .bv 5])
     (hrow : (f3 = 0 ∧ op = .BEQ ∧ t = sem_BEQ) ∨ (f3 = 1 ∧ op = .BNE ∧ t = sem_BNE) ∨
       (f3 = 4 ∧ op = .BLT ∧ t = sem_BLT) ∨ (f3 = 5 ∧ op = .BGE ∧ t = sem_BGE) ∨
       (f3 = 6 ∧ op = .BLTU ∧ t = sem_BLTU) ∨ (f3 = 7 ∧ op = .BGEU ∧ t = sem_BGEU)) :
-    Arch_Model.ext_decode a w.toBitVec = .BTYPE (bF w) (rs2F w) (rs1F w) op ∧
+    RV64_Arch_Model.ext_decode a w.toBitVec = .BTYPE (bF w) (rs2F w) (rs1F w) op ∧
       semOf (.BTYPE (bF w) (rs2F w) (rs1F w) op) = some ⟨_, t, .cons (bF w) (.cons (rs2F w) (.cons (rs1F w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ |
     ⟨rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
 
 /-- **The loads.** -/
-theorem dec_load (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x03) (f3 : UInt32) (h3 : f3Of w = f3)
+theorem dec_load (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x03) (f3 : UInt32) (h3 : f3Of w = f3)
     (u : Bool) (n : Nat) (t : T64 [.bv 12, .bv 5, .bv 5])
     (hrow : (f3 = 0 ∧ u = false ∧ n = 1 ∧ t = sem_LB) ∨ (f3 = 1 ∧ u = false ∧ n = 2 ∧ t = sem_LH) ∨
       (f3 = 2 ∧ u = false ∧ n = 4 ∧ t = sem_LW) ∨ (f3 = 3 ∧ u = false ∧ n = 8 ∧ t = sem_LD) ∨
       (f3 = 4 ∧ u = true ∧ n = 1 ∧ t = sem_LBU) ∨ (f3 = 5 ∧ u = true ∧ n = 2 ∧ t = sem_LHU) ∨
       (f3 = 6 ∧ u = true ∧ n = 4 ∧ t = sem_LWU)) :
-    Arch_Model.ext_decode a w.toBitVec = .LOAD (iF w) (rs1F w) (rdF w) u n ∧
+    RV64_Arch_Model.ext_decode a w.toBitVec = .LOAD (iF w) (rs1F w) (rdF w) u n ∧
       semOf (.LOAD (iF w) (rs1F w) (rdF w) u n) = some ⟨_, t, .cons (iF w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ |
     ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
 
 /-- **The stores.** -/
-theorem dec_store (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x23) (f3 : UInt32) (h3 : f3Of w = f3)
+theorem dec_store (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x23) (f3 : UInt32) (h3 : f3Of w = f3)
     (n : Nat) (t : T64 [.bv 12, .bv 5, .bv 5])
     (hrow : (f3 = 0 ∧ n = 1 ∧ t = sem_SB) ∨ (f3 = 1 ∧ n = 2 ∧ t = sem_SH) ∨ (f3 = 2 ∧ n = 4 ∧ t = sem_SW) ∨
       (f3 = 3 ∧ n = 8 ∧ t = sem_SD)) :
-    Arch_Model.ext_decode a w.toBitVec = .STORE (sF w) (rs2F w) (rs1F w) n ∧
+    RV64_Arch_Model.ext_decode a w.toBitVec = .STORE (sF w) (rs2F w) (rs1F w) n ∧
       semOf (.STORE (sF w) (rs2F w) (rs1F w) n) = some ⟨_, t, .cons (sF w) (.cons (rs2F w) (.cons (rs1F w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
 
 /-- **The I-type ALU instructions.** -/
-theorem dec_itype (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x13) (f3 : UInt32) (h3 : f3Of w = f3)
-    (op : Arch_Model.iop) (t : T64 [.bv 12, .bv 5, .bv 5])
+theorem dec_itype (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x13) (f3 : UInt32) (h3 : f3Of w = f3)
+    (op : RV64_Arch_Model.iop) (t : T64 [.bv 12, .bv 5, .bv 5])
     (hrow : (f3 = 0 ∧ op = .ADDI ∧ t = sem_ADDI) ∨ (f3 = 2 ∧ op = .SLTI ∧ t = sem_SLTI) ∨
       (f3 = 3 ∧ op = .SLTIU ∧ t = sem_SLTIU) ∨ (f3 = 4 ∧ op = .XORI ∧ t = sem_XORI) ∨
       (f3 = 6 ∧ op = .ORI ∧ t = sem_ORI) ∨ (f3 = 7 ∧ op = .ANDI ∧ t = sem_ANDI)) :
-    Arch_Model.ext_decode a w.toBitVec = .ITYPE (iF w) (rs1F w) (rdF w) op ∧
+    RV64_Arch_Model.ext_decode a w.toBitVec = .ITYPE (iF w) (rs1F w) (rdF w) op ∧
       semOf (.ITYPE (iF w) (rs1F w) (rdF w) op) = some ⟨_, t, .cons (iF w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ |
     ⟨rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
 
 /-- **The shifts by an immediate** (6-bit amounts). -/
-theorem dec_shift (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x13) (f3 f6 : UInt32) (h3 : f3Of w = f3)
-    (h6 : f6Of w = f6) (op : Arch_Model.sop) (t : T64 [.bv 6, .bv 5, .bv 5])
+theorem dec_shift (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x13) (f3 f6 : UInt32) (h3 : f3Of w = f3)
+    (h6 : f6Of w = f6) (op : RV64_Arch_Model.sop) (t : T64 [.bv 6, .bv 5, .bv 5])
     (hrow : (f3 = 1 ∧ f6 = 0 ∧ op = .SLLI ∧ t = sem_SLLI) ∨ (f3 = 5 ∧ f6 = 0 ∧ op = .SRLI ∧ t = sem_SRLI) ∨
       (f3 = 5 ∧ f6 = 0x10 ∧ op = .SRAI ∧ t = sem_SRAI)) :
-    Arch_Model.ext_decode a w.toBitVec = .SHIFTIOP (sh6F w) (rs1F w) (rdF w) op ∧
+    RV64_Arch_Model.ext_decode a w.toBitVec = .SHIFTIOP (sh6F w) (rs1F w) (rdF w) op ∧
       semOf (.SHIFTIOP (sh6F w) (rs1F w) (rdF w) op) =
         some ⟨_, t, .cons (sh6F w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3, f6_lit _ _ h6]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3, f6_lit _ _ h6]; rfl, rfl⟩
 
 /-- **The R-type ALU instructions.** -/
-theorem dec_rtype (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x33) (f7 f3 : UInt32) (h7 : f7Of w = f7)
-    (h3 : f3Of w = f3) (op : Arch_Model.rop) (t : T64 [.bv 5, .bv 5, .bv 5])
+theorem dec_rtype (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x33) (f7 f3 : UInt32) (h7 : f7Of w = f7)
+    (h3 : f3Of w = f3) (op : RV64_Arch_Model.rop) (t : T64 [.bv 5, .bv 5, .bv 5])
     (hrow : (f7 = 0 ∧ f3 = 0 ∧ op = .ADD ∧ t = sem_ADD) ∨ (f7 = 0 ∧ f3 = 1 ∧ op = .SLL ∧ t = sem_SLL) ∨
       (f7 = 0 ∧ f3 = 2 ∧ op = .SLT ∧ t = sem_SLT) ∨ (f7 = 0 ∧ f3 = 3 ∧ op = .SLTU ∧ t = sem_SLTU) ∨
       (f7 = 0 ∧ f3 = 4 ∧ op = .XOR ∧ t = sem_XOR) ∨ (f7 = 0 ∧ f3 = 5 ∧ op = .SRL ∧ t = sem_SRL) ∨
       (f7 = 0 ∧ f3 = 6 ∧ op = .OR ∧ t = sem_OR) ∨ (f7 = 0 ∧ f3 = 7 ∧ op = .AND ∧ t = sem_AND) ∨
       (f7 = 0x20 ∧ f3 = 0 ∧ op = .SUB ∧ t = sem_SUB) ∨ (f7 = 0x20 ∧ f3 = 5 ∧ op = .SRA ∧ t = sem_SRA)) :
-    Arch_Model.ext_decode a w.toBitVec = .RTYPE (rs2F w) (rs1F w) (rdF w) op ∧
+    RV64_Arch_Model.ext_decode a w.toBitVec = .RTYPE (rs2F w) (rs1F w) (rdF w) op ∧
       semOf (.RTYPE (rs2F w) (rs1F w) (rdF w) op) = some ⟨_, t, .cons (rs2F w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ |
     ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ |
     ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f7_lit _ _ h7, f3_lit _ _ h3]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f7_lit _ _ h7, f3_lit _ _ h3]; rfl, rfl⟩
 
-/-- **M** (with `Arch_Model`'s M on). -/
-theorem dec_mul (a : Arch_Model.Machine) (w : UInt32) (hm : Arch_Model.currentlyEnabled a .Ext_M = true)
-    (hop : opOf w = 0x33) (h7 : f7Of w = 1) (f3 : UInt32) (h3 : f3Of w = f3) (i : Arch_Model.Instr)
+/-- **M** (with `RV64_Arch_Model`'s M on). -/
+theorem dec_mul (a : RV64_Arch_Model.Machine) (w : UInt32) (hm : RV64_Arch_Model.currentlyEnabled a .Ext_M = true)
+    (hop : opOf w = 0x33) (h7 : f7Of w = 1) (f3 : UInt32) (h3 : f3Of w = f3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 5, .bv 5, .bv 5])
     (hrow : (f3 = 0 ∧ i = .MUL (rs2F w) (rs1F w) (rdF w) ⟨false, true, true⟩ ∧ t = sem_MUL) ∨
       (f3 = 1 ∧ i = .MUL (rs2F w) (rs1F w) (rdF w) ⟨true, true, true⟩ ∧ t = sem_MULH) ∨
@@ -459,52 +459,52 @@ theorem dec_mul (a : Arch_Model.Machine) (w : UInt32) (hm : Arch_Model.currently
       (f3 = 5 ∧ i = .DIV (rs2F w) (rs1F w) (rdF w) true ∧ t = sem_DIVU) ∨
       (f3 = 6 ∧ i = .REM (rs2F w) (rs1F w) (rdF w) false ∧ t = sem_REM) ∨
       (f3 = 7 ∧ i = .REM (rs2F w) (rs1F w) (rdF w) true ∧ t = sem_REMU)) :
-    Arch_Model.ext_decode a w.toBitVec = i ∧ semOf i = some ⟨_, t, .cons (rs2F w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
+    RV64_Arch_Model.ext_decode a w.toBitVec = i ∧ semOf i = some ⟨_, t, .cons (rs2F w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ |
     ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f7_lit _ _ h7, f3_lit _ _ h3, hm]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f7_lit _ _ h7, f3_lit _ _ h3, hm]; rfl, rfl⟩
 
 /-- **ADDIW.** -/
-theorem dec_addiw (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x1b) (h3 : f3Of w = 0) :
-    Arch_Model.ext_decode a w.toBitVec = .ADDIW (iF w) (rs1F w) (rdF w) ∧
+theorem dec_addiw (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x1b) (h3 : f3Of w = 0) :
+    RV64_Arch_Model.ext_decode a w.toBitVec = .ADDIW (iF w) (rs1F w) (rdF w) ∧
       semOf (.ADDIW (iF w) (rs1F w) (rdF w)) = some ⟨_, sem_ADDIW, .cons (iF w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ :=
-  ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
+  ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3]; rfl, rfl⟩
 
 /-- **The word shifts by an immediate** (5-bit amounts). -/
-theorem dec_shiftw (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x1b) (f3 f7 : UInt32) (h3 : f3Of w = f3)
-    (h7 : f7Of w = f7) (op : Arch_Model.sopw) (t : T64 [.bv 5, .bv 5, .bv 5])
+theorem dec_shiftw (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x1b) (f3 f7 : UInt32) (h3 : f3Of w = f3)
+    (h7 : f7Of w = f7) (op : RV64_Arch_Model.sopw) (t : T64 [.bv 5, .bv 5, .bv 5])
     (hrow : (f3 = 1 ∧ f7 = 0 ∧ op = .SLLIW ∧ t = sem_SLLIW) ∨ (f3 = 5 ∧ f7 = 0 ∧ op = .SRLIW ∧ t = sem_SRLIW) ∨
       (f3 = 5 ∧ f7 = 0x20 ∧ op = .SRAIW ∧ t = sem_SRAIW)) :
-    Arch_Model.ext_decode a w.toBitVec = .SHIFTIWOP (rs2F w) (rs1F w) (rdF w) op ∧
+    RV64_Arch_Model.ext_decode a w.toBitVec = .SHIFTIWOP (rs2F w) (rs1F w) (rdF w) op ∧
       semOf (.SHIFTIWOP (rs2F w) (rs1F w) (rdF w) op) =
         some ⟨_, t, .cons (rs2F w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3, f7_lit _ _ h7]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f3_lit _ _ h3, f7_lit _ _ h7]; rfl, rfl⟩
 
 /-- **The word operations.** -/
-theorem dec_rtypew (a : Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x3b) (f7 f3 : UInt32) (h7 : f7Of w = f7)
-    (h3 : f3Of w = f3) (op : Arch_Model.ropw) (t : T64 [.bv 5, .bv 5, .bv 5])
+theorem dec_rtypew (a : RV64_Arch_Model.Machine) (w : UInt32) (hop : opOf w = 0x3b) (f7 f3 : UInt32) (h7 : f7Of w = f7)
+    (h3 : f3Of w = f3) (op : RV64_Arch_Model.ropw) (t : T64 [.bv 5, .bv 5, .bv 5])
     (hrow : (f7 = 0 ∧ f3 = 0 ∧ op = .ADDW ∧ t = sem_ADDW) ∨ (f7 = 0 ∧ f3 = 1 ∧ op = .SLLW ∧ t = sem_SLLW) ∨
       (f7 = 0 ∧ f3 = 5 ∧ op = .SRLW ∧ t = sem_SRLW) ∨ (f7 = 0x20 ∧ f3 = 0 ∧ op = .SUBW ∧ t = sem_SUBW) ∨
       (f7 = 0x20 ∧ f3 = 5 ∧ op = .SRAW ∧ t = sem_SRAW)) :
-    Arch_Model.ext_decode a w.toBitVec = .RTYPEW (rs2F w) (rs1F w) (rdF w) op ∧
+    RV64_Arch_Model.ext_decode a w.toBitVec = .RTYPEW (rs2F w) (rs1F w) (rdF w) op ∧
       semOf (.RTYPEW (rs2F w) (rs1F w) (rdF w) op) = some ⟨_, t, .cons (rs2F w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl, rfl⟩ |
     ⟨rfl, rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f7_lit _ _ h7, f3_lit _ _ h3]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f7_lit _ _ h7, f3_lit _ _ h3]; rfl, rfl⟩
 
-/-- **M's word forms** (with `Arch_Model`'s M on). -/
-theorem dec_mulw (a : Arch_Model.Machine) (w : UInt32) (hm : Arch_Model.currentlyEnabled a .Ext_M = true)
-    (hop : opOf w = 0x3b) (h7 : f7Of w = 1) (f3 : UInt32) (h3 : f3Of w = f3) (i : Arch_Model.Instr)
+/-- **M's word forms** (with `RV64_Arch_Model`'s M on). -/
+theorem dec_mulw (a : RV64_Arch_Model.Machine) (w : UInt32) (hm : RV64_Arch_Model.currentlyEnabled a .Ext_M = true)
+    (hop : opOf w = 0x3b) (h7 : f7Of w = 1) (f3 : UInt32) (h3 : f3Of w = f3) (i : RV64_Arch_Model.Instr)
     (t : T64 [.bv 5, .bv 5, .bv 5])
     (hrow : (f3 = 0 ∧ i = .MULW (rs2F w) (rs1F w) (rdF w) ∧ t = sem_MULW) ∨
       (f3 = 4 ∧ i = .DIVW (rs2F w) (rs1F w) (rdF w) false ∧ t = sem_DIVW) ∨
       (f3 = 5 ∧ i = .DIVW (rs2F w) (rs1F w) (rdF w) true ∧ t = sem_DIVUW) ∨
       (f3 = 6 ∧ i = .REMW (rs2F w) (rs1F w) (rdF w) false ∧ t = sem_REMW) ∨
       (f3 = 7 ∧ i = .REMW (rs2F w) (rs1F w) (rdF w) true ∧ t = sem_REMUW)) :
-    Arch_Model.ext_decode a w.toBitVec = i ∧ semOf i = some ⟨_, t, .cons (rs2F w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
+    RV64_Arch_Model.ext_decode a w.toBitVec = i ∧ semOf i = some ⟨_, t, .cons (rs2F w) (.cons (rs1F w) (.cons (rdF w) .nil))⟩ := by
   rcases hrow with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
-    exact ⟨by unfold Arch_Model.ext_decode; simp only [op_lit _ _ hop, f7_lit _ _ h7, f3_lit _ _ h3, hm]; rfl, rfl⟩
+    exact ⟨by unfold RV64_Arch_Model.ext_decode; simp only [op_lit _ _ hop, f7_lit _ _ h7, f3_lit _ _ h3, hm]; rfl, rfl⟩
 
 theorem fence_bit (w : UInt32) (h : w &&& 0xF00FFFFF = 0x0000000F) (i : Nat) (_hi : i < 32)
     (hm : (0xF00FFFFF#32 : BitVec 32).getLsbD i = true) : w.toBitVec.getLsbD i = (15#32 : BitVec 32).getLsbD i := by
@@ -514,8 +514,8 @@ theorem fence_bit (w : UInt32) (h : w &&& 0xF00FFFFF = 0x0000000F) (i : Nat) (_h
   rw [this]; rfl
 
 /-- **FENCE.** -/
-theorem dec_fence (a : Arch_Model.Machine) (w : UInt32) (h : w &&& 0xF00FFFFF = 0x0000000F) :
-    Arch_Model.ext_decode a w.toBitVec = .FENCE (w.toBitVec.extractLsb 27 24) (w.toBitVec.extractLsb 23 20) ∧
+theorem dec_fence (a : RV64_Arch_Model.Machine) (w : UInt32) (h : w &&& 0xF00FFFFF = 0x0000000F) :
+    RV64_Arch_Model.ext_decode a w.toBitVec = .FENCE (w.toBitVec.extractLsb 27 24) (w.toBitVec.extractLsb 23 20) ∧
       semOf (.FENCE (w.toBitVec.extractLsb 27 24) (w.toBitVec.extractLsb 23 20)) =
         some ⟨_, sem_FENCE, .cons (w.toBitVec.extractLsb 27 24) (.cons (w.toBitVec.extractLsb 23 20) .nil)⟩ := by
   refine ⟨?_, rfl⟩
@@ -536,7 +536,7 @@ theorem dec_fence (a : Arch_Model.Machine) (w : UInt32) (h : w &&& 0xF00FFFFF = 
     apply BitVec.eq_of_getLsbD_eq; intro i hi
     rw [BitVec.getLsbD_extractLsb, hb (0 + i) (by omega) (by revert i; decide)]
     revert i; decide
-  unfold Arch_Model.ext_decode
+  unfold RV64_Arch_Model.ext_decode
   simp only [e1, e2, e3, e4]
   rfl
 

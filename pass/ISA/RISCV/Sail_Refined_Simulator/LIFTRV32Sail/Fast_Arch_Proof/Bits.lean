@@ -1,9 +1,9 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: instruction fields
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: instruction fields
 
 The fields `Fast_Engine`'s decoder reads (`opOf`, `rdOf`, `f3Of`, `rs1Of`, `rs2Of`, `f7Of`) as the bit
-ranges `Arch_Model`'s decoder reads (`BitVec.extractLsb`).
+ranges `RV32_Arch_Model`'s decoder reads (`BitVec.extractLsb`).
 -/
 import LIFTRV32Sail.Fast_Engine.Step
 namespace LIFTRV32Sail.Fast_Arch_Proof

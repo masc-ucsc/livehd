@@ -16,7 +16,7 @@ namespace LIFTRV32Sail.Step_Dispatch
 
 open LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Instruction_Code
 
-/-- A code's step on the record: `none` when `Arch_Model` stops (never since M4's C slice). -/
+/-- A code's step on the record: `none` when `RV32_Arch_Model` stops (never since M4's C slice). -/
 def step (code : CodeKnob) (m : M) : Option M :=
   match stepOf code m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k with
   | .next pc x pages minstret mcycle mtime mip minc cnt k => some ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩

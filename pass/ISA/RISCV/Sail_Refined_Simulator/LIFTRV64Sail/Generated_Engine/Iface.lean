@@ -99,7 +99,7 @@ Bare or a hit of the software TLB into RAM; else it declines. -/
   if ramOK h (xlR h a) 0 then some s else none
 
 /-- `Fast_Engine`'s state as the compiler's target. -/
-@[inline] def fastIface : FIface isemSig64 Arch_Model.ExceptionType M CS where
+@[inline] def fastIface : FIface isemSig64 RV64_Arch_Model.ExceptionType M CS where
   pc m _ := (m.pc : UInt64)
   npc _ s := (s.npc : UInt64)
   setPc _ s v := { s with npc := (v : UInt64) }

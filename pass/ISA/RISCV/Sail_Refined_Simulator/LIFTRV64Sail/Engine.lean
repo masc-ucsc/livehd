@@ -4,10 +4,10 @@
 
 RV64's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_engine.md`), as RV32's
 `LIFTRV32Sail/Engine.lean` has them:
-- the reference state `RefState` is the RV64 `Arch_Model`'s machine and the driver's count of steps since the last
+- the reference state `RefState` is the RV64 `RV64_Arch_Model`'s machine and the driver's count of steps since the last
   clock tick, what `Fast_Engine.view` gives;
-- the reference `archRef` is `Arch_Model`'s driver loop: the start of `lift_run64` (`Run.start`: Sail's reset on the
-  image, HTIF at `tohost`), `Arch_Model.driverStep` (Sail's `try_step`, then `tick_clock` every second step; total),
+- the reference `archRef` is `RV64_Arch_Model`'s driver loop: the start of `lift_run64` (`Run.start`: Sail's reset on the
+  image, HTIF at `tohost`), `RV64_Arch_Model.driverStep` (Sail's `try_step`, then `tick_clock` every second step; total),
   and the end when HTIF reports it;
 - `fastEngine` is the simulator `Fast_Engine`, unchanged: its run is `Fast_Engine.run`, the loop over the state's
   fields; its counters are the steps on the fast path and on the slow path; its commit line is
@@ -16,7 +16,7 @@ RV64's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_eng
   the functions `isem_gen` generates from their `ISem` terms (`Generated_Engine/`): its run is
   `Generated_Engine.genRun`; its counters are the steps run by the generated functions and on the slow path; its
   commit line is `Fast_Engine.commitLine`;
-- `archEngine` is `Arch_Model` itself with the runner's page table (`Run.fold`, as `Run.run`), one driver step at a
+- `archEngine` is `RV64_Arch_Model` itself with the runner's page table (`Run.fold`, as `Run.run`), one driver step at a
   time (`IsaEngine.ofStep`). After each step it reads the 32 registers into an array (`compactX`), so a register read
   never walks back through every earlier write (`Machine.x` is a function, and each write adds a closure over the
   previous one: without it a long run is quadratic). Its state is the page table, the machine and the tick count;
@@ -54,14 +54,14 @@ namespace LIFTRV64Sail
 
 open LIFT LIFTRV
 
-/-- The reference state of RV64's engines: `Arch_Model`'s machine, and the driver's count of steps since the last
+/-- The reference state of RV64's engines: `RV64_Arch_Model`'s machine, and the driver's count of steps since the last
 clock tick (0 or 1). -/
-abbrev RefState := Arch_Model.Machine × Nat
+abbrev RefState := RV64_Arch_Model.Machine × Nat
 
-/-- **RV64's reference: `Arch_Model`'s driver loop**, from `lift_run64`'s start. -/
+/-- **RV64's reference: `RV64_Arch_Model`'s driver loop**, from `lift_run64`'s start. -/
 def archRef : IsaRef RefState where
   start img tohost := (Run.start img tohost, 0)
-  step s := some (Arch_Model.driverStep s.1 s.2).2
+  step s := some (RV64_Arch_Model.driverStep s.1 s.2).2
   done s := s.1.htif.done
 
 /-- An RV64 engine: an engine over `RefState`. -/
@@ -163,24 +163,24 @@ theorem knobEngine_name : ∀ kn : Knobs, (knobEngine kn).name = kn.name
   | ⟨.hand, .step⟩ | ⟨.generated, .step⟩ | ⟨.hand, .cache⟩ | ⟨.generated, .cache⟩ | ⟨.hand, .block⟩
   | ⟨.generated, .block⟩ => rfl
 
-/-! ## `arch`: `Arch_Model` itself -/
+/-! ## `arch`: `RV64_Arch_Model` itself -/
 
 /-- The same machine with its 32 registers read once into an array: a register read is then one array access, not a
 walk back through every earlier write. -/
-def compactX (a : Arch_Model.Machine) : Arch_Model.Machine :=
+def compactX (a : RV64_Arch_Model.Machine) : RV64_Arch_Model.Machine :=
   let arr : Array (BitVec 64) := Array.ofFn (n := 32) fun j => a.x j
   { a with x := fun j => arr[j.val]'(by simp [arr, j.isLt]) }
 
 /-- The state of the engine `arch`: the runner's page table, the machine, the driver's tick count. -/
 structure ArchState where
   pages : Std.HashMap Nat ByteArray
-  m     : Arch_Model.Machine
+  m     : RV64_Arch_Model.Machine
   cnt   : Nat
 
-/-- One step of `arch`: `Arch_Model`'s driver step, the runner's fold of the step's bytes into the page table
+/-- One step of `arch`: `RV64_Arch_Model`'s driver step, the runner's fold of the step's bytes into the page table
 (`Run.fold`), and the registers compacted. -/
 def archStep (s : ArchState) : ArchState :=
-  let (st, m', cnt') := Arch_Model.driverStep s.m s.cnt
+  let (st, m', cnt') := RV64_Arch_Model.driverStep s.m s.cnt
   let (pages, m'') := Run.fold s.pages s.m st m'
   ⟨pages, compactX m'', cnt'⟩
 
@@ -189,28 +189,28 @@ profile's settings, Sail's by default), the count 0. The machine's memory is the
 built once here): it is `Run.start`'s memory, `Run.memOfImage img`, by definition, but `Run.memOfImage` compiles to a
 function of the image and the address, which builds the image's table again at every byte read, until the first store
 replaces the memory. -/
-def archLoad (prof : Arch_Model.Profile64 := {}) (img : HDLProof.Run.Image) (tohost : Option Nat) : ArchState :=
+def archLoad (prof : RV64_Arch_Model.Profile64 := {}) (img : HDLProof.Run.Image) (tohost : Option Nat) : ArchState :=
   let pages := Run.pagesOfImage img
   ⟨pages, { Run.start img tohost prof with mem := Run.memOfPages pages }, 0⟩
 
 /-- The commit line of a step of `arch`: `lift_run64`'s line, from the machine before and after. -/
 def archCommitLine (s s' : ArchState) : Option String :=
-  Run.commitLine s.m (Arch_Model.try_step s.m).1 s'.m
+  Run.commitLine s.m (RV64_Arch_Model.try_step s.m).1 s'.m
 
-/-- `Arch_Model` as an engine: `IsaEngine.ofStep` on `archStep`, the view the machine and the count. -/
+/-- `RV64_Arch_Model` as an engine: `IsaEngine.ofStep` on `archStep`, the view the machine and the count. -/
 def archEngine : Engine ArchState :=
   IsaEngine.ofStep "arch" (archLoad {}) (fun s => some (archStep s)) (fun s => s.m.htif.done) (fun s => (s.m, s.cnt))
     archCommitLine
 
 /-- **`Run.run` with the registers compacted after each step**: the loop `lift_run64 engine:arch` runs (equal to
 `Run.run`, `EngineSound.lean`). -/
-def archRunC (pages : Std.HashMap Nat ByteArray) (m : Arch_Model.Machine) (cnt : Nat) :
-    Nat → Arch_Model.Machine × Nat × Run.Stop
+def archRunC (pages : Std.HashMap Nat ByteArray) (m : RV64_Arch_Model.Machine) (cnt : Nat) :
+    Nat → RV64_Arch_Model.Machine × Nat × Run.Stop
   | 0 => (m, 0, .fuel)
   | n + 1 =>
     if m.htif.done then (m, n + 1, .done)
     else
-      let (st, m', cnt') := Arch_Model.driverStep m cnt
+      let (st, m', cnt') := RV64_Arch_Model.driverStep m cnt
       let (pages, m') := Run.fold pages m st m'
       archRunC pages (compactX m') cnt' n
 

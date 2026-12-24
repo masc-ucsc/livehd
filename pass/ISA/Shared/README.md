@@ -115,7 +115,7 @@ same fault) where `ok` accepts the access. Then, by induction on `Stmt` and `Exp
   gives the same outcome on both and related final states.
 
 An instance proves one lemma per operation, never one per instruction. RISC-V route 1's is
-`Arch_Model`'s machine and Sail's state under `Rel` (`LIFTRV32Sail.Sail_Bridge.sailSim`).
+`RV32_Arch_Model`'s machine and Sail's state under `Rel` (`LIFTRV32Sail.Sail_Bridge.sailSim`).
 
 **The bridge tactic** (`LIFT/ISemBridge.lean`). `isem_bridge cfg` is the reifier's proof procedure
 for a second model: on `model s instr = run t env s`, with hypotheses in context, it simplifies both
@@ -125,7 +125,7 @@ definitions to unfold in the hypotheses and the lemmas to apply to them (a primi
 and state under the relation), whose instances become rewrite rules. The term is not read again: the
 bridge only proves, and the kernel checks each proof. `#isem_bridge_refuses cfg goal` is its
 control: it fails the build if the tactic proves a wrong pairing. RISC-V route 1 uses it for Sail's
-`execute` against `Arch_Model`'s 46 terms (`LIFTRV32Sail/Sail_Bridge/ISemSailTerms.lean`).
+`execute` against `RV32_Arch_Model`'s 46 terms (`LIFTRV32Sail/Sail_Bridge/ISemSailTerms.lean`).
 
 ## The compiler to machine-word code (milestone G3)
 

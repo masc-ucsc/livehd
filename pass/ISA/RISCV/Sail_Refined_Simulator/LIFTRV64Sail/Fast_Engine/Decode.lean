@@ -5,16 +5,16 @@
 `fastDecode` reads an instruction word as machine words and gives a `DI`: one constructor per instruction the fast
 path runs (RV64I without SYSTEM, the word forms, LD, LWU, SD, M and its word forms when M is on, and the plain
 FENCE), with its register numbers and its immediate. Every other word gives `DI.slow`, and the step then goes
-through `Arch_Model` (the slow path): A, C, CSR and system instructions, FENCE.TSO, FENCE.I, illegal words.
+through `RV64_Arch_Model` (the slow path): A, C, CSR and system instructions, FENCE.TSO, FENCE.I, illegal words.
 
-`fastDecode` follows the RV64 `Arch_Model.ext_decode` (`Arch_Model/Decode.lean`) test for test: the same tests on
+`fastDecode` follows the RV64 `RV64_Arch_Model.ext_decode` (`RV64_Arch_Model/Decode.lean`) test for test: the same tests on
 the opcode and the funct fields, in machine words. M (and Zmmul, which follows it here) needs `misa.M` (the `mOn`
 argument). The fields are in RV32's form (`LIFTRV32Sail/Fast_Engine/Decode.lean`): registers as `Reg`, immediates as
 `UInt32` sign-extended to 32 bits (the step sign-extends them to 64), so code generated for RV32's fields takes
 RV64's in the same form. The shift amount of SLLI, SRLI and SRAI is the 6-bit field; that of SLLIW, SRLIW and SRAIW
 the 5-bit field.
 
-Nothing is proved here yet; the `#guard`s below check a few words against `Arch_Model.ext_decode`'s cases.
+Nothing is proved here yet; the `#guard`s below check a few words against `RV64_Arch_Model.ext_decode`'s cases.
 -/
 import LIFTRV64Sail.Fast_Engine.State
 
@@ -129,7 +129,7 @@ abbrev rs2R (w : UInt32) : Reg := ⟨rs2Of w, and31_lt _⟩
   (hi &&& (0xFFF00000 : UInt32)) ||| (w &&& (0xFF000 : UInt32)) ||| ((w >>> 9) &&& (0x800 : UInt32)) |||
     ((w >>> 20) &&& (0x7FE : UInt32))
 
-/-- The decoder of the fast path (the RV64 `Arch_Model.ext_decode`'s tests, in machine words). `mOn` is M's
+/-- The decoder of the fast path (the RV64 `RV64_Arch_Model.ext_decode`'s tests, in machine words). `mOn` is M's
 `currentlyEnabled` (`misa.M`). -/
 @[inline] def fastDecode (w : UInt32) (mOn : Bool) : DI :=
   let op := opOf w
@@ -229,7 +229,7 @@ abbrev rs2R (w : UInt32) : Reg := ⟨rs2Of w, and31_lt _⟩
   else if op == 0x0f then (if w &&& 0xF00FFFFF == 0x0000000F then .fence else .slow)
   else .slow
 
-/-! ## Checks on a few words (`Arch_Model.ext_decode`'s cases) -/
+/-! ## Checks on a few words (`RV64_Arch_Model.ext_decode`'s cases) -/
 
 -- addi x1, x2, -1; slli x3, x4, 63; srai x3, x4, 33 (funct6 0b010000); slli with bit 26 set is illegal
 #guard fastDecode 0xFFF10093 true == .addi ⟨1, by decide⟩ ⟨2, by decide⟩ 0xFFFFFFFF

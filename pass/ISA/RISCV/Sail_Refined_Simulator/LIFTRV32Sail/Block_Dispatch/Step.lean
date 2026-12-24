@@ -21,7 +21,7 @@ the code's arm (`Instruction_Code.execOf code`) with the block's ends of a step 
 - **One interrupt test per run of blocks**, by a budget of steps (`irqBudget`): when interrupts are
   off in Machine mode, or no enabled interrupt is pending and the timer's is masked (MTIE off), no
   interrupt can become takeable on the fast path (a fast step changes only `mip.MTI`, `Fast_Engine.fin`);
-  with MTIE on, the run stops before `mtime` can reach `mtimecmp` (`Arch_Model`'s `tick_clock` every
+  with MTIE on, the run stops before `mtime` can reach `mtimecmp` (`RV32_Arch_Model`'s `tick_clock` every
   second step, `clint_dispatch`: `mip.MTI := mtimecmp ≤ mtime`).
 - **Fuel** is a `UInt64` budget counted down per instruction, at most the run's fuel less one. The compiled
   loop keeps it as a target instead (per-block fuel, `execBlockF`): the slot `q` where the budget runs out
@@ -63,7 +63,7 @@ structure Ctr where
   minc     : Bool
   cnt      : Bool
 
-/-- `mip` after a clock tick to `mtime`: `mip.MTI := mtimecmp ≤ mtime` (`Fast_Engine.fin`, `Arch_Model`'s
+/-- `mip` after a clock tick to `mtime`: `mip.MTI := mtimecmp ≤ mtime` (`Fast_Engine.fin`, `RV32_Arch_Model`'s
 `clint_dispatch`). -/
 @[inline] def mipT (k : K) (mip : UInt32) (mtime : UInt64) : UInt32 :=
   if k.mtimecmp ≤ mtime then mip ||| 0x80 else mip &&& 0xFFFFFF7F

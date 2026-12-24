@@ -5,7 +5,7 @@
 The reading of Sail's `execute_*` (`pass/ISA/Shared/LIFT/ISemRead.lean`) steps through Sail's monad with equations:
 each primitive action Sail's instruction bodies call (a register read, `jump_to`, a data load, the CSR check, …)
 as its value and its state, stated through `sailIface64` (`Iface.lean`). Route 1's RV32 bridge proves these
-equations under `Rel`, its relation to `Arch_Model`'s machine (`LIFTRV32Sail/Sail_Bridge/ISemSailReadCfg.lean`). On RV64,
+equations under `Rel`, its relation to `RV32_Arch_Model`'s machine (`LIFTRV32Sail/Sail_Bridge/ISemSailReadCfg.lean`). On RV64,
 the reading takes Sail's own state as the reference (`sailIface64` for both the expressions and the effects),
 so the equations are about Sail alone. They are:
 - **proved for every state** (this module): Sail's register write (`wX_bits_i`), its `nextPC` write
@@ -23,7 +23,7 @@ so the equations are about Sail alone. They are:
   a CSR the check accepts; MRET's handler; SRET's handler (the state of `sretCsr`'s write, the pc `sepc`'s read);
   SFENCE.VMA's `flush_TLB` (the state of `sfenceCsr`'s write). `SailPrim` is a hypothesis of each per-instruction
   theorem (`Read.lean`, `sail_read64.<NAME>`); `SailPrim.of_rel` (`PrimRel.lean`) proves it of every Sail state
-  related to an `Arch_Model` machine.
+  related to an `RV64_Arch_Model` machine.
 
 **The side condition** (`ReadSide`): a jump or branch target is even (Sail's `jump_to` asserts it); a load's or
 store's translation is `XlatOK` and its physical access does not fail in Sail's monad and faults, if at all, with its
@@ -84,7 +84,7 @@ def XlatFrame (s : St) (va : BitVec 64) (acc : AccessType Unit) : Prop :=
   ∃ r t, translateAddr (.Virtaddr va) acc s = .ok r (s.setReg Register.tlb t)
 
 /-- **A data access's translation, as the reading needs it**: `XlatFrame`; translating again on the fill gives the
-same result and leaves the fill; its fault, if any, is one `Arch_Model` names (`excOfSail`, then `excToSail`, gives
+same result and leaves the fill; its fault, if any, is one `RV64_Arch_Model` names (`excOfSail`, then `excToSail`, gives
 it back: the page faults and the access faults of the access types); and its physical address keeps the page offset
 (the low 12 bits; LR's and SC's physical accesses check the physical address's alignment). -/
 def XlatOK (s : St) (va : BitVec 64) (acc : AccessType Unit) : Prop :=

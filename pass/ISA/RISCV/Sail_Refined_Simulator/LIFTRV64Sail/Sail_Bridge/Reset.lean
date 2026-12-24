@@ -1,12 +1,12 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, the bridge: the start, `Arch_Model.init` and Sail's start sequence
+# LIFT route 1 on RV64, the bridge: the start, `RV64_Arch_Model.init` and Sail's start sequence
 
 Route 1's RV32 `LIFTRV32Sail/Sail_Bridge/Reset.lean` at RV64, with Supervisor and User modes and Sv39.
 `startSeq_rel`: Sail's start sequence (`Sail_Oracle.startSeq`, the C emulator's `init_sail`: `sail_model_init`,
 `set_pc_reset_address`, `enable_htif`, `init_model`, `init_boot_requirements`), run on a Sail state whose registers
 are at their reset values (`RegsAtReset`) and whose RAM holds a memory `mem` at every byte, succeeds. It ends in a
-state related by `Rel` to `Arch_Model.init` at the same entry and `tohost` with memory `mem` and Sail's profile, and
+state related by `Rel` to `RV64_Arch_Model.init` at the same entry and `tohost` with memory `mem` and Sail's profile, and
 it writes no memory. The entry must be even (`Rel` keeps the pc even). Sail's reset needs nothing else: its
 configuration check passes on this configuration's memory map, and every register it reads before it writes it
 (`pmpcfg_n`, `vcsr`, `vtype`) is present.
@@ -17,7 +17,7 @@ or its loop needs one:
 - `sail_model_init_eq`: the registers it writes, in order (`afterModelInit`); `misa`'s MXL and `mstatus`'s SXL and
   UXL are RV64's 2 (S and U are supported);
 - `config_is_valid_eq`: the configuration check passes on this memory map;
-- `reset_misa_eq`: `misa` becomes RV64 with A, C, I, M, S and U (`Arch_Model.reset_misa`);
+- `reset_misa_eq`: `misa` becomes RV64 with A, C, I, M, S and U (`RV64_Arch_Model.reset_misa`);
 - `reset_pmp_eq`: the loop over the 64 PMP entries writes only `pmpcfg_n` (`intRange_loop`, by induction on Sail's
   integer-range loop);
 - small values by kernel evaluation of closed terms (`decide +kernel`), one term at a time.
@@ -391,9 +391,9 @@ theorem trunc_64 (v : BitVec 64) : trunc (m := 64) v = v := by
   apply BitVec.eq_of_toNat_eq
   simp [trunc, Sail.BitVec.truncate]
 
-/-- `Arch_Model`'s empty TLB is Sail's (`vector_init(None())`). -/
-theorem tlbToSail_empty : tlbToSail Arch_Model.emptyTLB = Sail.vectorInit none := by
-  simp [tlbToSail, Arch_Model.emptyTLB, Sail.vectorInit, Vector.map_replicate]
+/-- `RV64_Arch_Model`'s empty TLB is Sail's (`vector_init(None())`). -/
+theorem tlbToSail_empty : tlbToSail RV64_Arch_Model.emptyTLB = Sail.vectorInit none := by
+  simp [tlbToSail, RV64_Arch_Model.emptyTLB, Sail.vectorInit, Vector.map_replicate]
 
 /-- An even entry gives an even pc. -/
 theorem pc_even (e : Nat) (h : e % 2 = 0) : (BitVec.ofNat 64 e).getLsbD 0 = false := by
@@ -407,7 +407,7 @@ open Start
 /-! ## The start sequence, and the relation at the start -/
 
 /-- The value a register must hold before the start sequence, where the start theorem needs one: x1..x31 and the
-registers `Arch_Model` models that the sequence does not write hold 0 (or `false`), and the three registers the
+registers `RV64_Arch_Model` models that the sequence does not write hold 0 (or `false`), and the three registers the
 sequence reads before it writes them (`pmpcfg_n`, `vcsr`, `vtype`) hold their default. `none` for every other
 register: the theorem does not look at it. -/
 def resetVal : (r : Register) → Option (RegisterType r)
@@ -477,24 +477,24 @@ def resetVal : (r : Register) → Option (RegisterType r)
 def RegsAtReset (s : St) : Prop := ∀ r, resetVal r ≠ none → s.regs.get? r = resetVal r
 
 /-- The tactic for one integer register of the relation at the start: the register through the sequence's writes
-to `s0`, and `Arch_Model.init`'s value. -/
+to `s0`, and `RV64_Arch_Model.init`'s value. -/
 macro "start_x_simp" : tactic => `(tactic| (simp [xget_1, xget_2, xget_3, xget_4, xget_5, xget_6, xget_7, xget_8, xget_9, xget_10, xget_11, xget_12, xget_13, xget_14, xget_15, xget_16, xget_17, xget_18, xget_19, xget_20, xget_21, xget_22, xget_23, xget_24, xget_25, xget_26, xget_27, xget_28, xget_29, xget_30, xget_31, setReg_get_same,
-  setReg_get_ne, *, resetVal, Arch_Model.init]))
+  setReg_get_ne, *, resetVal, RV64_Arch_Model.init]))
 
 /-- The tactic for one other register of the relation at the start. -/
-macro "start_o_simp" : tactic => `(tactic| (simp [setReg_get_same, setReg_get_ne, *, resetVal, Arch_Model.init,
-  privToSail, trunc_64, tlbToSail_empty, landing_pad_bits_backwards, Arch_Model.plat_ram_base,
-  Arch_Model.plat_ram_size, Arch_Model.plat_rom_base, Arch_Model.plat_rom_size, Arch_Model.plat_clint_base,
-  Arch_Model.plat_clint_size]) <;> (try decide +kernel))
+macro "start_o_simp" : tactic => `(tactic| (simp [setReg_get_same, setReg_get_ne, *, resetVal, RV64_Arch_Model.init,
+  privToSail, trunc_64, tlbToSail_empty, landing_pad_bits_backwards, RV64_Arch_Model.plat_ram_base,
+  RV64_Arch_Model.plat_ram_size, RV64_Arch_Model.plat_rom_base, RV64_Arch_Model.plat_rom_size, RV64_Arch_Model.plat_clint_base,
+  RV64_Arch_Model.plat_clint_size]) <;> (try decide +kernel))
 
 set_option maxHeartbeats 4000000 in
 /-- **The start.** Sail's start sequence, run on a state whose registers are at their reset values (`RegsAtReset`)
-and whose RAM holds `mem` at every byte, succeeds; it ends in a state related by `Rel` to `Arch_Model.init` at the same
+and whose RAM holds `mem` at every byte, succeeds; it ends in a state related by `Rel` to `RV64_Arch_Model.init` at the same
 entry and `tohost` with memory `mem` (Sail's profile), and it writes no memory. The entry must be even. -/
 theorem startSeq_rel (entry : Nat) (tohost : Option Nat) (mem : LIFT.Mem) (s0 : St) (hregs : RegsAtReset s0)
     (hmem : ∀ k, inRAM k → s0.mem.get? k = some (mem k)) (heven : entry % 2 = 0) :
     ∃ s1, Sail_Oracle.startSeq entry tohost s0 = .ok () s1 ∧
-      Rel (Arch_Model.init (BitVec.ofNat 64 entry) (tohost.map (BitVec.ofNat 64)) mem) s1 ∧
+      Rel (RV64_Arch_Model.init (BitVec.ofNat 64 entry) (tohost.map (BitVec.ofNat 64)) mem) s1 ∧
       s1.mem = s0.mem := by
   have hr : ∀ r, resetVal r ≠ none → s0.regs.get? r = resetVal r := hregs
   have h_x1 : s0.regs.get? .x1 = some 0#64 := hr .x1 (by simp [resetVal])

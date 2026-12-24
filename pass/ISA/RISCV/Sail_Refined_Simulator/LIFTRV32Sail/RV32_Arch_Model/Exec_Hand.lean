@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Arch_Model`: the hand-written instruction bodies (a cross-check since milestone G5a)
+# LIFT route 1, `RV32_Arch_Model`: the hand-written instruction bodies (a cross-check since milestone G5a)
 
 One function per Sail `execute_*` (`InstsEnd.lean`, `ZicsrInsts.lean`), with Sail's name, its
 arguments in Sail's order, and its case structure, written by hand (milestone M2.1). Each takes the
 machine and returns Sail's `ExecutionResult` with the new machine. `execute_hand` dispatches on the
 instruction, as Sail's `execute` does.
 
-**Since milestone G5a these bodies are not `Arch_Model`'s instructions.** `Arch_Model.execute`
+**Since milestone G5a these bodies are not `RV32_Arch_Model`'s instructions.** `RV32_Arch_Model.execute`
 (`Exec.lean`) runs the `ISem` terms read off Sail's own `execute_*` (`LIFTRV32Sail/ISemTerms.lean`,
 generated). The bodies here stay as a cross-check: G1's reifier proof shows `execute_hand` equal to the
 generated term on every instruction kind (`Exec.lean`: `execute_hand_eq_isem`, `execute_eq_hand`), and on
@@ -23,10 +23,10 @@ The compressed instructions (milestone M4) are Sail's `execute_C_*`: each but `e
 `C_ILLEGAL` calls a base `execute_*` with Sail's field transforms (a compressed register `i` is
 x(8 + i), `creg2reg_idx`). `expandC` names that base instruction (`execute_expandC`).
 -/
-import LIFTRV32Sail.Arch_Model.Trap
-import LIFTRV32Sail.Arch_Model.Decode
+import LIFTRV32Sail.RV32_Arch_Model.Trap
+import LIFTRV32Sail.RV32_Arch_Model.Decode
 
-namespace LIFTRV32Sail.Arch_Model
+namespace LIFTRV32Sail.RV32_Arch_Model
 
 open LIFTRV
 
@@ -505,4 +505,4 @@ hand-written bodies). -/
 theorem execute_hand_expandC (m : Machine) (i : Instr) : execute_hand m i = execute_hand m (expandC i) := by
   cases i <;> rfl
 
-end LIFTRV32Sail.Arch_Model
+end LIFTRV32Sail.RV32_Arch_Model

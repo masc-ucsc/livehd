@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Arch_Model`: extensions, CSR legalization, CSR access
+# LIFT route 1, `RV32_Arch_Model`: extensions, CSR legalization, CSR access
 
 Mirrors Sail's `hartSupports` and `currentlyEnabled` (`Extensions.lean`, `Types.lean`), the
 `legalize_*` functions (`SysRegs.lean`), `is_CSR_accessible` and `check_CSR` (`SysControl.lean`),
@@ -12,15 +12,15 @@ mscratch, mcountinhibit, the machine information CSRs, tselect, mtvec, mepc, and
 (cycle, time, instret and their high halves; mcycle, minstret and theirs). Any other number gives
 0 and no change; Sail never reaches those cases either.
 -/
-import LIFTRV32Sail.Arch_Model.Machine
+import LIFTRV32Sail.RV32_Arch_Model.Machine
 
-namespace LIFTRV32Sail.Arch_Model
+namespace LIFTRV32Sail.RV32_Arch_Model
 
 open LIFTRV
 
 /-! ## Extensions -/
 
-/-- The extensions `Arch_Model` asks about: the part of Sail's `extension` its functions query. -/
+/-- The extensions `RV32_Arch_Model` asks about: the part of Sail's `extension` its functions query. -/
 inductive Ext where
   | Ext_M | Ext_C | Ext_Zca | Ext_Zmmul | Ext_U | Ext_S | Ext_F | Ext_D | Ext_V | Ext_Zfinx
   | Ext_Zicsr | Ext_Zicntr | Ext_Zifencei | Ext_Sstc | Ext_Smcntrpmf | Ext_Zicfilp | Ext_Zkr
@@ -455,4 +455,4 @@ def write_CSR (m : Machine) (csr : BitVec 12) (value : BitVec 32) : BitVec 32 ×
     (value, m)
   | _ => (0#32, m)
 
-end LIFTRV32Sail.Arch_Model
+end LIFTRV32Sail.RV32_Arch_Model

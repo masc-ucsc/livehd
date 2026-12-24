@@ -8,7 +8,7 @@ Kernel-only, gated in `LIFTRV32Sail/Audit.lean`.
   ends on the fast path (`.next`) leaves `k`, so HTIF's `done`, unchanged: every retiring continuation
   is `Fast_Engine.fin`, which keeps `k`, and only the slow path changes it. (The cache and the block test
   `done` only after slow steps because of this.)
-- `step_view`: a code's step on the record is `Arch_Model`'s driver step on the view and keeps
+- `step_view`: a code's step on the record is `RV32_Arch_Model`'s driver step on the view and keeps
   `Fast_Engine`'s invariant (the contract's `step_spec`).
 - `loop_eq`: the loop on the state's fields is LIFT's `runByStep` on the record step.
 - `loop_hand`, `loop_generated`: the loop is `Fast_Engine.loop` for the hand code and
@@ -66,9 +66,9 @@ theorem stepOf_stop {code : CodeKnob} (hc : Contract code) (m : M) (pc' x' pages
 
 /-! ## The step on the record, and the loop -/
 
-/-- **A code's step is one step of `Arch_Model`'s driver on the view, and keeps the invariant.** -/
+/-- **A code's step is one step of `RV32_Arch_Model`'s driver on the view, and keeps the invariant.** -/
 theorem step_view {code : CodeKnob} (hc : Contract code) (m : M) (h : Inv m) :
-    (∀ m', step code m = some m' → Inv m') ∧ (step code m).map view = Arch_Model.driverStep (view m).1 (view m).2 := by
+    (∀ m', step code m = some m' → Inv m') ∧ (step code m).map view = RV32_Arch_Model.driverStep (view m).1 (view m).2 := by
   have hs := hc.step_spec m h
   unfold step
   revert hs

@@ -1,13 +1,13 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, the bridge: Sail's helpers in `Arch_Model`'s form
+# LIFT route 1, the bridge: Sail's helpers in `RV32_Arch_Model`'s form
 
-Where Sail and `Arch_Model` write the same value two ways, a lemma here rewrites Sail's form into
-`Arch_Model`'s, so that the instruction lemmas close by `rfl`:
-- Sail's `bool_to_bits` matches on the Boolean, `Arch_Model`'s is an `if`;
-- Sail compares unsigned values as integers (`toNatInt`), `Arch_Model` as natural numbers;
+Where Sail and `RV32_Arch_Model` write the same value two ways, a lemma here rewrites Sail's form into
+`RV32_Arch_Model`'s, so that the instruction lemmas close by `rfl`:
+- Sail's `bool_to_bits` matches on the Boolean, `RV32_Arch_Model`'s is an `if`;
+- Sail compares unsigned values as integers (`toNatInt`), `RV32_Arch_Model` as natural numbers;
 - `currentlyEnabled` (well-founded recursion in Sail) under `Rel`, extension by extension;
-- Sail's `to_bits_truncate` (a slice of a wider `ofInt`) is `Arch_Model`'s `BitVec.ofInt` (M's
+- Sail's `to_bits_truncate` (a slice of a wider `ofInt`) is `RV32_Arch_Model`'s `BitVec.ofInt` (M's
   arithmetic uses it; not on the ClassI path).
 -/
 import LIFTRV32Sail.Sail_Bridge.Instr
@@ -19,7 +19,7 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-theorem bool_to_bits_eq (b : Bool) : LeanRV32IMC.Functions.bool_to_bits b = Arch_Model.bool_to_bits b := by
+theorem bool_to_bits_eq (b : Bool) : LeanRV32IMC.Functions.bool_to_bits b = RV32_Arch_Model.bool_to_bits b := by
   cases b <;> rfl
 
 theorem zopz0zI_u_eq {n : Nat} (x y : BitVec n) : zopz0zI_u x y = decide (x.toNat < y.toNat) := by
@@ -55,8 +55,8 @@ macro_rules
       Sail.SailME.run, PreSail.PreSailME.run, ExceptT.run, ExceptT.bind, ExceptT.mk, ExceptT.pure,
       ExceptT.bindCont, ExceptT.lift, liftM, monadLift, MonadLift.monadLift, MonadLiftT.monadLift,
       Functor.map, EStateM.map, PreSail.assert, Sail.readReg, Sail.writeReg, writeReg_eq, LeanRV32IMC.Functions.not,
-      RETIRE_SUCCESS, Arch_Model.RETIRE_SUCCESS, bool_to_bits_eq, bool_bit_backwards_eq, bit_to_bool,
-      Sail.BitVec.access, Arch_Model.access, estate_pure_bind, ite_app, priv_beq, privNat, $args,*])
+      RETIRE_SUCCESS, RV32_Arch_Model.RETIRE_SUCCESS, bool_to_bits_eq, bool_bit_backwards_eq, bit_to_bool,
+      Sail.BitVec.access, RV32_Arch_Model.access, estate_pure_bind, ite_app, priv_beq, privNat, $args,*])
 
 theorem hartSupports_Zca : hartSupports .Ext_Zca = true := by simp [hartSupports]
 theorem hartSupports_C : hartSupports .Ext_C = true := by
@@ -67,10 +67,10 @@ macro "ce_simp" h:term : tactic => `(tactic|
   simp [currentlyEnabled, hartSupports, LeanRV32IMC.Functions.xlen, LeanRV32IMC.Functions.not,
     ($h).readReg .misa _ rfl, ($h).readReg .mstatus _ rfl, ($h).readReg .cur_privilege _ rfl,
     ($h).readReg .mseccfg _ rfl, ($h).readReg .menvcfg _ rfl, ($h).readReg .senvcfg _ rfl,
-    Arch_Model.currentlyEnabled, Arch_Model.hartSupports, bind, EStateM.bind, pure, EStateM.pure,
-    _get_Misa_C, Arch_Model._get_Misa_C, _get_Misa_M, Arch_Model._get_Misa_M, Sail.BitVec.extractLsb])
+    RV32_Arch_Model.currentlyEnabled, RV32_Arch_Model.hartSupports, bind, EStateM.bind, pure, EStateM.pure,
+    _get_Misa_C, RV32_Arch_Model._get_Misa_C, _get_Misa_M, RV32_Arch_Model._get_Misa_M, Sail.BitVec.extractLsb])
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 theorem Rel.cE_Zicsr (h : Rel a s) : currentlyEnabled .Ext_Zicsr s = EStateM.Result.ok true s := by
   ce_simp h
@@ -88,19 +88,19 @@ theorem Rel.cE_Sstc (h : Rel a s) : currentlyEnabled .Ext_Sstc s = EStateM.Resul
   ce_simp h
 
 theorem Rel.cE_C (h : Rel a s) :
-    currentlyEnabled .Ext_C s = EStateM.Result.ok (Arch_Model.currentlyEnabled a .Ext_C) s := by
+    currentlyEnabled .Ext_C s = EStateM.Result.ok (RV32_Arch_Model.currentlyEnabled a .Ext_C) s := by
   ce_simp h
 
 theorem Rel.cE_Zca (h : Rel a s) :
-    currentlyEnabled .Ext_Zca s = EStateM.Result.ok (Arch_Model.currentlyEnabled a .Ext_Zca) s := by
+    currentlyEnabled .Ext_Zca s = EStateM.Result.ok (RV32_Arch_Model.currentlyEnabled a .Ext_Zca) s := by
   ce_simp h
 
 theorem Rel.cE_M (h : Rel a s) :
-    currentlyEnabled .Ext_M s = EStateM.Result.ok (Arch_Model.currentlyEnabled a .Ext_M) s := by
+    currentlyEnabled .Ext_M s = EStateM.Result.ok (RV32_Arch_Model.currentlyEnabled a .Ext_M) s := by
   ce_simp h
 
 theorem Rel.cE_Zmmul (h : Rel a s) :
-    currentlyEnabled .Ext_Zmmul s = EStateM.Result.ok (Arch_Model.currentlyEnabled a .Ext_Zmmul) s := by
+    currentlyEnabled .Ext_Zmmul s = EStateM.Result.ok (RV32_Arch_Model.currentlyEnabled a .Ext_Zmmul) s := by
   ce_simp h
 
 theorem Rel.cE_Sv32 (h : Rel a s) : currentlyEnabled .Ext_Sv32 s = EStateM.Result.ok false s := by
@@ -129,11 +129,11 @@ theorem Rel.virtual_memory_supported (h : Rel a s) :
     bind, EStateM.bind, pure, EStateM.pure]
 
 /-- Sail's `to_bits_truncate` (the low `l` bits of an integer, through a slice of a wider
-`ofInt`) is `Arch_Model`'s `to_bits_truncate`, `BitVec.ofInt`. -/
+`ofInt`) is `RV32_Arch_Model`'s `to_bits_truncate`, `BitVec.ofInt`. -/
 theorem to_bits_truncate_eq (l : Nat) (n : Int) :
-    (LeanRV32IMC.Functions.to_bits_truncate (l := l) n : BitVec l) = Arch_Model.to_bits_truncate l n := by
+    (LeanRV32IMC.Functions.to_bits_truncate (l := l) n : BitVec l) = RV32_Arch_Model.to_bits_truncate l n := by
   apply BitVec.eq_of_toNat_eq
-  simp only [LeanRV32IMC.Functions.to_bits_truncate, Sail.get_slice_int, Arch_Model.to_bits_truncate,
+  simp only [LeanRV32IMC.Functions.to_bits_truncate, Sail.get_slice_int, RV32_Arch_Model.to_bits_truncate,
     BitVec.extractLsb'_toNat, BitVec.toNat_ofInt, Nat.shiftRight_zero]
   have hpos : ∀ k : Nat, (0 : Int) < ((2 ^ k : Nat) : Int) := fun k => by
     have := Nat.two_pow_pos k; omega

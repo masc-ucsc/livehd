@@ -3,16 +3,16 @@
 # LIFT route 1: the RISC-V engines (`IsaEngine`) and how to choose one
 
 Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_engine.md`):
-- the reference state `RefState` is `Arch_Model`'s machine and the driver's count of steps since the last
+- the reference state `RefState` is `RV32_Arch_Model`'s machine and the driver's count of steps since the last
   clock tick, what `Fast_Engine.view` gives;
-- the reference `archRef` is `Arch_Model`'s driver loop: the start of `lift_oracle` (`Arch_Model.init` on the
-  image's bytes), `Arch_Model.driverStep` (Sail's `try_step`, then `tick_clock` every second step), and
+- the reference `archRef` is `RV32_Arch_Model`'s driver loop: the start of `lift_oracle` (`RV32_Arch_Model.init` on the
+  image's bytes), `RV32_Arch_Model.driverStep` (Sail's `try_step`, then `tick_clock` every second step), and
   the end when HTIF reports it;
 - `fastEngine` is the simulator `Fast_Engine`, unchanged: its run is `Fast_Engine.run`, the tail-recursive loop;
   its counters are the steps on the fast path and on the slow path; its commit line is
   `Fast_Engine.commitLine`;
-- `archEngine` is `Arch_Model` itself, run by `runByStep` on `Arch_Model.driverStep` (`IsaEngine.ofStep`): the
-  reference, and slow. Both of `Arch_Model`'s function-valued parts are kept compact, so a step takes the same time
+- `archEngine` is `RV32_Arch_Model` itself, run by `runByStep` on `RV32_Arch_Model.driverStep` (`IsaEngine.ofStep`): the
+  reference, and slow. Both of `RV32_Arch_Model`'s function-valued parts are kept compact, so a step takes the same time
   however long the run (before, a run of `n` steps took time quadratic in `n`):
   - the registers: after each step it reads the 32 registers into an array (`compactX`), so a register read never
     walks back through every earlier write; `compactX a = a` (`EngineSound.lean`);
@@ -79,20 +79,20 @@ namespace LIFTRV32Sail
 
 open LIFT LIFTRV
 
-/-- The reference state of route 1's engines: `Arch_Model`'s machine, and the driver's count of steps
+/-- The reference state of route 1's engines: `RV32_Arch_Model`'s machine, and the driver's count of steps
 since the last clock tick (0 or 1). -/
-abbrev RefState := Arch_Model.Machine × Nat
+abbrev RefState := RV32_Arch_Model.Machine × Nat
 
-/-- The start of a program image as `Fast_Engine.load` makes it, seen as `Arch_Model`'s state: `Arch_Model.init` at
+/-- The start of a program image as `Fast_Engine.load` makes it, seen as `RV32_Arch_Model`'s state: `RV32_Arch_Model.init` at
 the image's entry, HTIF at `tohost`, memory the image's bytes below 2^32 (0 elsewhere). -/
 def archStart (img : HDLProof.Run.Image) (tohost : Option Nat) : RefState :=
-  (Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec))
+  (RV32_Arch_Model.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec))
     (Fast_Engine.viewMem (Fast_Engine.pagesOf img)), 0)
 
-/-- **Route 1's reference: `Arch_Model`'s driver loop.** -/
+/-- **Route 1's reference: `RV32_Arch_Model`'s driver loop.** -/
 def archRef : IsaRef RefState where
   start := archStart
-  step s := Arch_Model.driverStep s.1 s.2
+  step s := RV32_Arch_Model.driverStep s.1 s.2
   done s := s.1.htif.done
 
 /-- A RISC-V engine of route 1: an engine over `RefState`. -/
@@ -114,20 +114,20 @@ def fastEngine : Engine Fast_Engine.M where
   save? := some Fast_Engine.Ckpt.save
   restore? := some Fast_Engine.Ckpt.restore
 
-/-! ## `arch`: `Arch_Model` itself -/
+/-! ## `arch`: `RV32_Arch_Model` itself -/
 
 /-- The same machine with its 32 registers read once into an array: a register read is then one
 array access, not a walk back through every earlier write. -/
-def compactX (a : Arch_Model.Machine) : Arch_Model.Machine :=
+def compactX (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Machine :=
   let arr : Array (BitVec 32) := Array.ofFn (n := 32) fun j => a.x j
   { a with x := fun j => arr[j.val]'(by simp [arr, j.isLt]) }
 
-/-- The state of `arch`: the page table of the bytes written so far, `Arch_Model`'s machine whose memory is the
+/-- The state of `arch`: the page table of the bytes written so far, `RV32_Arch_Model`'s machine whose memory is the
 program image (the bytes before any store: the table holds every byte written since), and the driver's tick
 count. -/
 structure ArchState where
   pages : Arch_Engine.Pages
-  m     : Arch_Model.Machine
+  m     : RV32_Arch_Model.Machine
   cnt   : Nat
 
 /-- The reference state an `arch` state stands for: its machine reading the page table first and the image below
@@ -141,20 +141,20 @@ def archLoad (img : HDLProof.Run.Image) (tohost : Option Nat) : ArchState :=
   let s := archStart img tohost
   ⟨{}, s.1, s.2⟩
 
-/-- One step of `arch`: `Arch_Model`'s driver step on the view, the bytes of the step's store into the page table
+/-- One step of `arch`: `RV32_Arch_Model`'s driver step on the view, the bytes of the step's store into the page table
 (`Arch_Engine.fold`), and the registers compacted. The machine kept keeps the image as its memory. -/
 def archStep (s : ArchState) : Option ArchState :=
   let a := (archView s).1
-  match Arch_Model.driverStep a s.cnt with
+  match RV32_Arch_Model.driverStep a s.cnt with
   | none => none
   | some (a', n') => some ⟨Arch_Engine.fold s.pages s.m.mem a a', { compactX a' with mem := s.m.mem }, n'⟩
 
-/-- The commit line of a step of `Arch_Model`: `Fast_Engine.commitLineOf` on the view before it, with the
+/-- The commit line of a step of `RV32_Arch_Model`: `Fast_Engine.commitLineOf` on the view before it, with the
 registers after it. -/
 def archCommitLine (s s' : ArchState) : Option String :=
   Fast_Engine.commitLineOf (archView s).1 fun r => UInt32.ofBitVec (s'.m.x ⟨r % 32, Nat.mod_lt _ (by decide)⟩)
 
-/-- `Arch_Model` as an engine: its run is `runByStep` on `archStep`, its view `archView`. -/
+/-- `RV32_Arch_Model` as an engine: its run is `runByStep` on `archStep`, its view `archView`. -/
 def archEngine : Engine ArchState :=
   IsaEngine.ofStep "arch" archLoad archStep (fun s => s.m.htif.done) archView archCommitLine
 

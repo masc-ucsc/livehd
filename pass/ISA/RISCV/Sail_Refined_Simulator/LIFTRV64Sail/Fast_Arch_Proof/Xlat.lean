@@ -1,11 +1,11 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: translation on the fast path
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: translation on the fast path
 
 The fast path translates every fetch, load and store with `xlF`, `xlR`, `xlW` (`Fast_Engine/State.lean`): the address
 itself when the access is not translated (the flags `bareF`, `bareD`), else a lookup of the software TLB
 (`Fast_Engine/Tlb.lean`), which gives 0 on a miss. This module proves that **whenever the fast path's translation
-gives an address (not 0), it is `Arch_Model`'s translation, and the machine is unchanged**: Sail's `translateAddr`
+gives an address (not 0), it is `RV64_Arch_Model`'s translation, and the machine is unchanged**: Sail's `translateAddr`
 gives the same physical address and fills nothing (`xlR_ok`, `xlW_ok`, `xlF_ok`, and their forms on a state with the
 invariant, `xlR_trans`, `xlW_trans`, `xlF_trans`; the Bare cases alone: `bareD_ok`, `bareF_ok`). The proof:
 - a lookup that gives an address is a hit (`look_hit`): Sail's slot holds an entry the table keeps (`entOK`), its tag
@@ -27,7 +27,7 @@ set_option linter.unusedSimpArgs false
 
 namespace LIFTRV64Sail.Fast_Arch_Proof
 
-open LIFTRV64Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV64Sail Fast_Engine LIFTRV RV64_Arch_Model
 
 theorem u64_ext (X Y : UInt64) (h : ∀ i < 64, X.toBitVec.getLsbD i = Y.toBitVec.getLsbD i) : X = Y :=
   UInt64.toBitVec_inj.mp (BitVec.eq_of_getLsbD_eq h)

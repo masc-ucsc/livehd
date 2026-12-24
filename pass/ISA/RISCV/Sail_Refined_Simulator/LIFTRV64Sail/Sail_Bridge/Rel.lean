@@ -1,20 +1,20 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, the bridge: the relation between `Arch_Model`'s machine and Sail's state
+# LIFT route 1 on RV64, the bridge: the relation between `RV64_Arch_Model`'s machine and Sail's state
 
 Route 1's RV32 bridge (`LIFTRV32Sail/Sail_Bridge/Rel.lean`) at RV64, with Supervisor and User modes and Sv39. `Rel a s`
-says that Sail's state `s` holds the RV64 `Arch_Model`'s machine `a`:
+says that Sail's state `s` holds the RV64 `RV64_Arch_Model`'s machine `a`:
 - `x`: x1..x31 are in Sail's map, with `a`'s values;
-- `o`: every other register `Arch_Model` models (`expect`) is in Sail's map with `a`'s value: the pc, `nextPC`, the
+- `o`: every other register `RV64_Arch_Model` models (`expect`) is in Sail's map with `a`'s value: the pc, `nextPC`, the
   privilege, the machine- and supervisor-mode CSRs (the delegation registers, the counter enables, `menvcfg`,
   `senvcfg`, `stvec`, `sscratch`, `sepc`, `scause`, `stval`, `satp`), `minstret_increment`, the LR/SC reservation (the
   intake's registers `lift_reservation_valid` and `lift_reservation`), Sail's TLB (`tlb`, entry by entry:
-  `tlbToSail`), the HTIF state, and the registers `Arch_Model` takes as constants (`Arch_Model/Machine.lean`: the
+  `tlbToSail`), the HTIF state, and the registers `RV64_Arch_Model` takes as constants (`RV64_Arch_Model/Machine.lean`: the
   CSRs of PMP, Smcntrpmf, Zicfilp at 0; the machine information CSRs at 0; the hart active; the platform's memory
   map);
 - `mem`: every RAM byte ([0x80000000, 0x100000000), the configuration's RAM) is present in Sail's memory map and
   equals `a`'s byte;
-- `inv`: what `Arch_Model`'s reachable states keep in this configuration (`Inv`: `mstatus.MPP` is not the reserved
+- `inv`: what `RV64_Arch_Model`'s reachable states keep in this configuration (`Inv`: `mstatus.MPP` is not the reserved
   0b10, `mstatus.SXL` and `UXL` and `misa.MXL` are RV64's 2, the trap vectors are direct or vectored, `satp`'s mode
   is Bare or Sv39, the core profile is Sail's, the pc is even). `Inv` holds at reset (`Inv.init`).
 
@@ -30,7 +30,7 @@ set_option linter.unusedSimpArgs false
 namespace LIFTRV64Sail.Sail_Bridge
 
 open PreSail LeanRV64IMAC.Functions
-open LIFTRV64Sail.Arch_Model (Machine)
+open LIFTRV64Sail.RV64_Arch_Model (Machine)
 
 /-! ## Sail's register map -/
 
@@ -79,23 +79,23 @@ theorem readReg_eq (r : Register) (s : St) :
     simp [PreSail.readReg, h, bind, EStateM.bind, get, getThe, MonadStateOf.get, EStateM.get, pure,
       EStateM.pure, throw, throwThe, MonadExceptOf.throw, EStateM.throw]
 
-/-! ## `Arch_Model`'s invariants in this configuration -/
+/-! ## `RV64_Arch_Model`'s invariants in this configuration -/
 
-/-- What the RV64 `Arch_Model`'s reachable states keep in this configuration (S, U, Sv39; route 1's RV32 `Inv`):
+/-- What the RV64 `RV64_Arch_Model`'s reachable states keep in this configuration (S, U, Sv39; route 1's RV32 `Inv`):
 `mstatus.MPP` is not the reserved 0b10 (the reset leaves 0b00; `legalize_mstatus` writes a nominal privilege, a trap
 the privilege it was taken from, MRET the lowest supported one); `mstatus.SXL`, `mstatus.UXL` and `misa.MXL` are 2,
 RV64 (the reset writes them; no write changes them), so Sail's `architecture` never stops; the trap vectors' modes are
 direct or vectored (`legalize_tvec`); `satp`'s mode is Bare or Sv39 (`legalize_satp` keeps any other value out); the
 core profile's settings are Sail's (a profile that turns one off is not Sail's model); and the pc is even. -/
 structure Inv (a : Machine) : Prop where
-  mpp : Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b00#2 ∨ Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b01#2 ∨
-    Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b11#2
-  sxl : Arch_Model._get_Mstatus_SXL a.csr.mstatus = 0b10#2
-  uxl : Arch_Model._get_Mstatus_UXL a.csr.mstatus = 0b10#2
+  mpp : RV64_Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b00#2 ∨ RV64_Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b01#2 ∨
+    RV64_Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b11#2
+  sxl : RV64_Arch_Model._get_Mstatus_SXL a.csr.mstatus = 0b10#2
+  uxl : RV64_Arch_Model._get_Mstatus_UXL a.csr.mstatus = 0b10#2
   mxl : a.csr.misa.extractLsb 63 62 = 0b10#2
-  mtvec : Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b00#2 ∨ Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b01#2
-  stvec : Arch_Model._get_Mtvec_Mode a.csr.stvec = 0b00#2 ∨ Arch_Model._get_Mtvec_Mode a.csr.stvec = 0b01#2
-  satp : Arch_Model._get_Satp64_Mode a.csr.satp = 0x0#4 ∨ Arch_Model._get_Satp64_Mode a.csr.satp = 0x8#4
+  mtvec : RV64_Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b00#2 ∨ RV64_Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b01#2
+  stvec : RV64_Arch_Model._get_Mtvec_Mode a.csr.stvec = 0b00#2 ∨ RV64_Arch_Model._get_Mtvec_Mode a.csr.stvec = 0b01#2
+  satp : RV64_Arch_Model._get_Satp64_Mode a.csr.satp = 0x0#4 ∨ RV64_Arch_Model._get_Satp64_Mode a.csr.satp = 0x8#4
   prof : a.prof = {}
   pc0 : a.pc.getLsbD 0 = false
 
@@ -118,31 +118,31 @@ theorem Inv.csr {a a' : Machine} (h : Inv a) (hc : a'.csr = a.csr) (hp : a'.prof
     (hpc : a'.pc.getLsbD 0 = false) : Inv a' :=
   h.congr (by rw [hc]) (by rw [hc]) (by rw [hc]) (by rw [hc]) (by rw [hc]) hp hpc
 
-/-- **`Inv` at reset**: `Arch_Model.init` with Sail's profile (Machine mode; `mstatus` with SXL and UXL at 2, MPP
+/-- **`Inv` at reset**: `RV64_Arch_Model.init` with Sail's profile (Machine mode; `mstatus` with SXL and UXL at 2, MPP
 0b00; `misa` from `reset_misa` with MXL 2; `mtvec`, `stvec` and `satp` 0) on an even entry. -/
 theorem Inv.init (entry : BitVec 64) (tohost : Option (BitVec 64)) (mem : LIFT.Mem) (he : entry.getLsbD 0 = false) :
-    Inv (Arch_Model.init entry tohost mem) where
-  mpp := Or.inl (by simp only [Arch_Model.init]; decide)
-  sxl := by simp only [Arch_Model.init]; decide
-  uxl := by simp only [Arch_Model.init]; decide
-  mxl := by simp only [Arch_Model.init]; decide
-  mtvec := Or.inl (by simp only [Arch_Model.init]; decide)
-  stvec := Or.inl (by simp only [Arch_Model.init]; decide)
-  satp := Or.inl (by simp only [Arch_Model.init]; decide)
+    Inv (RV64_Arch_Model.init entry tohost mem) where
+  mpp := Or.inl (by simp only [RV64_Arch_Model.init]; decide)
+  sxl := by simp only [RV64_Arch_Model.init]; decide
+  uxl := by simp only [RV64_Arch_Model.init]; decide
+  mxl := by simp only [RV64_Arch_Model.init]; decide
+  mtvec := Or.inl (by simp only [RV64_Arch_Model.init]; decide)
+  stvec := Or.inl (by simp only [RV64_Arch_Model.init]; decide)
+  satp := Or.inl (by simp only [RV64_Arch_Model.init]; decide)
   prof := rfl
   pc0 := he
 
 /-! ## The registers `Rel` fixes, besides x1..x31 -/
 
-/-- `Arch_Model`'s TLB entry as Sail's (the same fields; the PTE's address as Sail's `physaddr`). -/
-def entryToSail (e : Arch_Model.TLB_Entry) : TLB_Entry :=
+/-- `RV64_Arch_Model`'s TLB entry as Sail's (the same fields; the PTE's address as Sail's `physaddr`). -/
+def entryToSail (e : RV64_Arch_Model.TLB_Entry) : TLB_Entry :=
   { asid := e.asid, global := e.global, vpn := e.vpn, levelMask := e.levelMask, ppn := e.ppn, pte := e.pte,
     pteAddr := .Physaddr e.pteAddr }
 
-/-- `Arch_Model`'s TLB as Sail's register `tlb`, entry by entry. -/
-def tlbToSail (t : Arch_Model.TLB) : Vector (Option TLB_Entry) 64 := t.map (Option.map entryToSail)
+/-- `RV64_Arch_Model`'s TLB as Sail's register `tlb`, entry by entry. -/
+def tlbToSail (t : RV64_Arch_Model.TLB) : Vector (Option TLB_Entry) 64 := t.map (Option.map entryToSail)
 
-/-- The value `Arch_Model`'s machine gives each Sail register it models or takes as a constant; `none` for the
+/-- The value `RV64_Arch_Model`'s machine gives each Sail register it models or takes as a constant; `none` for the
 other registers (the frame) and for x1..x31 (`Rel.x`). -/
 def expect (a : Machine) : (r : Register) → Option (RegisterType r)
   | .PC => some a.pc
@@ -185,7 +185,7 @@ def expect (a : Machine) : (r : Register) → Option (RegisterType r)
   | .stval => some a.csr.stval
   | .satp => some a.csr.satp
   | .tlb => some (tlbToSail a.tlb)
-  -- the registers `Arch_Model` takes as constants (`Arch_Model/Machine.lean`)
+  -- the registers `RV64_Arch_Model` takes as constants (`RV64_Arch_Model/Machine.lean`)
   | .mseccfg => some 0#64
   | .mcyclecfg => some 0#64
   | .minstretcfg => some 0#64
@@ -197,12 +197,12 @@ def expect (a : Machine) : (r : Register) → Option (RegisterType r)
   | .mconfigptr => some 0#64
   | .hart_state => some (.HART_ACTIVE ())
   -- the platform's memory map (`rv64imac_lift.json`)
-  | .plat_ram_base => some (BitVec.ofNat 64 Arch_Model.plat_ram_base)
-  | .plat_ram_size => some (BitVec.ofNat 64 Arch_Model.plat_ram_size)
-  | .plat_rom_base => some (BitVec.ofNat 64 Arch_Model.plat_rom_base)
-  | .plat_rom_size => some (BitVec.ofNat 64 Arch_Model.plat_rom_size)
-  | .plat_clint_base => some (BitVec.ofNat 64 Arch_Model.plat_clint_base)
-  | .plat_clint_size => some (BitVec.ofNat 64 Arch_Model.plat_clint_size)
+  | .plat_ram_base => some (BitVec.ofNat 64 RV64_Arch_Model.plat_ram_base)
+  | .plat_ram_size => some (BitVec.ofNat 64 RV64_Arch_Model.plat_ram_size)
+  | .plat_rom_base => some (BitVec.ofNat 64 RV64_Arch_Model.plat_rom_base)
+  | .plat_rom_size => some (BitVec.ofNat 64 RV64_Arch_Model.plat_rom_size)
+  | .plat_clint_base => some (BitVec.ofNat 64 RV64_Arch_Model.plat_clint_base)
+  | .plat_clint_size => some (BitVec.ofNat 64 RV64_Arch_Model.plat_clint_size)
   | _ => none
 
 /-- A register `expect` fixes is not an integer register. -/
@@ -211,13 +211,13 @@ theorem expect_xidx {a : Machine} {r : Register} {v : RegisterType r} (h : expec
   cases r <;> first | rfl | simp [expect] at h
 
 /-- RAM, as byte addresses: [`plat_ram_base`, `plat_ram_base + plat_ram_size`) = [0x80000000, 0x100000000). -/
-def inRAM (k : Nat) : Prop := Arch_Model.plat_ram_base ≤ k ∧ k < Arch_Model.plat_ram_base + Arch_Model.plat_ram_size
+def inRAM (k : Nat) : Prop := RV64_Arch_Model.plat_ram_base ≤ k ∧ k < RV64_Arch_Model.plat_ram_base + RV64_Arch_Model.plat_ram_size
 
 instance (k : Nat) : Decidable (inRAM k) := inferInstanceAs (Decidable (_ ∧ _))
 
 /-! ## The relation -/
 
-/-- Sail's state `s` holds `Arch_Model`'s machine `a`. -/
+/-- Sail's state `s` holds `RV64_Arch_Model`'s machine `a`. -/
 structure Rel (a : Machine) (s : St) : Prop where
   x : ∀ i : Fin 32, i.val ≠ 0 → xget s i.val = some (a.x i)
   o : ∀ (r : Register) (v : RegisterType r), expect a r = some v → s.regs.get? r = some v
@@ -241,7 +241,7 @@ theorem Rel.get (h : Rel a s) (r : Register) (hr : (expect a r).isSome = true) :
   | none => rw [he] at hr; simp at hr
   | some v => exact h.o r v he
 
-/-- Under `Rel`, `rX` on index `n` < 32 gives `Arch_Model`'s register. -/
+/-- Under `Rel`, `rX` on index `n` < 32 gives `RV64_Arch_Model`'s register. -/
 theorem Rel.rX (h : Rel a s) (n : Nat) (hn : n < 32) :
     LeanRV64IMAC.Functions.rX (regno.Regno n) s =
       EStateM.Result.ok (if n = 0 then 0#64 else a.x ⟨n, hn⟩) s := by
@@ -250,23 +250,23 @@ theorem Rel.rX (h : Rel a s) (n : Nat) (hn : n < 32) :
   · rw [rX_eq s n hn h0 _ (h.x ⟨n, hn⟩ h0)]
     simp [h0]
 
-/-- Under `Rel`, Sail's `rX_bits` is `Arch_Model`'s. -/
+/-- Under `Rel`, Sail's `rX_bits` is `RV64_Arch_Model`'s. -/
 theorem Rel.rX_bits (h : Rel a s) (b : BitVec 5) :
-    LeanRV64IMAC.Functions.rX_bits (regidx.Regidx b) s = EStateM.Result.ok (Arch_Model.rX_bits a b) s := by
+    LeanRV64IMAC.Functions.rX_bits (regidx.Regidx b) s = EStateM.Result.ok (RV64_Arch_Model.rX_bits a b) s := by
   have := h.rX b.toNat b.isLt
   have e0 : (b.toNat = 0) = (b = 0#5) := by
     apply propext; constructor
     · intro hb; exact BitVec.eq_of_toNat_eq (by simpa using hb)
     · intro hb; subst hb; rfl
-  simp only [LeanRV64IMAC.Functions.rX_bits, Sail.BitVec.toNatInt, Int.toNat_natCast, Arch_Model.rX_bits,
-    Arch_Model.regFin, e0] at this ⊢
+  simp only [LeanRV64IMAC.Functions.rX_bits, Sail.BitVec.toNatInt, Int.toNat_natCast, RV64_Arch_Model.rX_bits,
+    RV64_Arch_Model.regFin, e0] at this ⊢
   exact this
 
 /-! ## `sailIface64`'s reads under `Rel` -/
 
 theorem Rel.sailPc_eq (h : Rel a s) : sailPc s = a.pc := readOr_of_ok (h.readReg .PC _ rfl)
 theorem Rel.sailNpc_eq (h : Rel a s) : sailNpc s = a.nextPC := readOr_of_ok (h.readReg .nextPC _ rfl)
-theorem Rel.sailRdReg_eq (h : Rel a s) (r : BitVec 5) : sailRdReg s r = Arch_Model.rX_bits a r :=
+theorem Rel.sailRdReg_eq (h : Rel a s) (r : BitVec 5) : sailRdReg s r = RV64_Arch_Model.rX_bits a r :=
   readOr_of_ok (h.rX_bits r)
 
 theorem Rel.sailPriv_eq (h : Rel a s) : sailPriv s = a.priv := by
@@ -345,19 +345,19 @@ macro "expect_ne" : tactic => `(tactic| (intro r hr; cases r <;> first | rfl | e
 
 /-- `expect` does not look at the integer registers or the memory. -/
 theorem expect_wX (b : BitVec 5) (v : BitVec 64) (r : Register) :
-    expect (Arch_Model.wX_bits a b v) r = expect a r := by
-  unfold Arch_Model.wX_bits
+    expect (RV64_Arch_Model.wX_bits a b v) r = expect a r := by
+  unfold RV64_Arch_Model.wX_bits
   split
   · rfl
   · cases r <;> rfl
 
-/-- Sail's `wX` on index `b` keeps `Rel` with `Arch_Model`'s `wX_bits`. -/
+/-- Sail's `wX` on index `b` keeps `Rel` with `RV64_Arch_Model`'s `wX_bits`. -/
 theorem Rel.wX (h : Rel a s) (b : BitVec 5) (v : BitVec 64) :
-    Rel (Arch_Model.wX_bits a b v) (setX s b.toNat v) where
+    Rel (RV64_Arch_Model.wX_bits a b v) (setX s b.toNat v) where
   x i hi := by
     by_cases hz : b = 0#5
     · have hb : b.toNat = 0 := by subst hz; rfl
-      have e : Arch_Model.wX_bits a b v = a := by simp [Arch_Model.wX_bits, hz]
+      have e : RV64_Arch_Model.wX_bits a b v = a := by simp [RV64_Arch_Model.wX_bits, hz]
       rw [e]
       simp only [setX, hb, ite_true]
       exact h.x i hi
@@ -365,12 +365,12 @@ theorem Rel.wX (h : Rel a s) (b : BitVec 5) (v : BitVec 64) :
       have hs : setX s b.toNat v = s.setReg (xregN b.toNat) (cast (xregN_ty b.toNat).symm v) := by
         simp [setX, hb]
       rw [hs]
-      have hw : Arch_Model.wX_bits a b v =
-          { a with x := fun j => if j = Arch_Model.regFin b then v else a.x j } := by
-        unfold Arch_Model.wX_bits; exact if_neg hz
+      have hw : RV64_Arch_Model.wX_bits a b v =
+          { a with x := fun j => if j = RV64_Arch_Model.regFin b then v else a.x j } := by
+        unfold RV64_Arch_Model.wX_bits; exact if_neg hz
       rw [hw]
       by_cases hib : i.val = b.toNat
-      · have hi' : i = Arch_Model.regFin b := Fin.ext hib
+      · have hi' : i = RV64_Arch_Model.regFin b := Fin.ext hib
         subst hi'
         show Option.map (cast (xregN_ty b.toNat))
           ((s.setReg (xregN b.toNat) (cast (xregN_ty b.toNat).symm v)).regs.get? (xregN b.toNat)) = _
@@ -382,7 +382,7 @@ theorem Rel.wX (h : Rel a s) (b : BitVec 5) (v : BitVec 64) :
           have h2 := xidx_xregN b.toNat b.isLt
           rw [← he, h2] at h1
           exact hib h1.symm
-        have hi' : i ≠ Arch_Model.regFin b := fun he => hib (congrArg Fin.val he)
+        have hi' : i ≠ RV64_Arch_Model.regFin b := fun he => hib (congrArg Fin.val he)
         simp only [xget, setReg_get_ne s _ hne, hi', ite_false]
         exact h.x i hi
   o r w hw := by
@@ -398,13 +398,13 @@ theorem Rel.wX (h : Rel a s) (b : BitVec 5) (v : BitVec 64) :
       rw [setReg_get_ne s _ hne]
       exact h.o r w hw
   mem k hk := by
-    have e : (Arch_Model.wX_bits a b v).mem = a.mem := by unfold Arch_Model.wX_bits; split <;> rfl
+    have e : (RV64_Arch_Model.wX_bits a b v).mem = a.mem := by unfold RV64_Arch_Model.wX_bits; split <;> rfl
     have hs : (setX s b.toNat v).mem = s.mem := by unfold setX; split <;> rfl
     rw [e, hs]; exact h.mem k hk
   inv := by
     have e : ∀ {β : Type} (f : Machine → β), (∀ m : Machine, ∀ x, f { m with x := x } = f m) →
-        f (Arch_Model.wX_bits a b v) = f a := by
-      intro β f hf; unfold Arch_Model.wX_bits; split
+        f (RV64_Arch_Model.wX_bits a b v) = f a := by
+      intro β f hf; unfold RV64_Arch_Model.wX_bits; split
       · rfl
       · exact hf a _
     apply h.inv.csr (e (fun m => m.csr) (fun _ _ => rfl)) (e (fun m => m.prof) (fun _ _ => rfl))
@@ -419,7 +419,7 @@ theorem sailIface64_wrReg_eq (s : St) (r : BitVec 5) (v : BitVec 64) :
 /-! ## The register writes of a step -/
 
 theorem Rel.setNextPC (h : Rel a s) (t : BitVec 64) :
-    Rel (Arch_Model.set_next_pc a t) (s.setReg .nextPC t) :=
+    Rel (RV64_Arch_Model.set_next_pc a t) (s.setReg .nextPC t) :=
   h.setReg .nextPC t rfl (by expect_ne) rfl rfl (h.inv.csr rfl rfl h.inv.pc0)
 
 theorem Rel.setMinstretIncrement (h : Rel a s) (b : Bool) :
@@ -428,7 +428,7 @@ theorem Rel.setMinstretIncrement (h : Rel a s) (b : Bool) :
 
 /-- `tick_pc`: the pc takes `nextPC`; the invariant needs `nextPC` even. -/
 theorem Rel.tickPC (h : Rel a s) (hn : a.nextPC.getLsbD 0 = false) :
-    Rel (Arch_Model.tick_pc a) (s.setReg .PC a.nextPC) :=
+    Rel (RV64_Arch_Model.tick_pc a) (s.setReg .PC a.nextPC) :=
   h.setReg .PC a.nextPC rfl (by expect_ne) rfl rfl (h.inv.csr rfl rfl hn)
 
 theorem Rel.setMinstret (h : Rel a s) (v : BitVec 64) :

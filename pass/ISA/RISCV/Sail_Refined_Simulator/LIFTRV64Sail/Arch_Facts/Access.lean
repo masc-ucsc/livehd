@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, facts of `Arch_Model` alone: the access predicate of a term
+# LIFT route 1 on RV64, facts of `RV64_Arch_Model` alone: the access predicate of a term
 
 `Stmt.AccessOKG` asks a predicate of each access an `ISem` term makes along its run on one interface: `okR` of each
 load, `okW` of each store, `wok` of each CSR write at a literal number, and the CSR check (or an accepted literal

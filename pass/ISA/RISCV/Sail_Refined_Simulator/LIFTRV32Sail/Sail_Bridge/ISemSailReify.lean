@@ -2,7 +2,7 @@
 /-
 # LIFT route 1, the bridge through `ISem` (milestone G2): the reifier's configuration for Sail
 
-G1's reifier proves each `ISem` term equal to `Arch_Model.execute` (`LIFTRV32Sail/ISemTerms.lean`). The
+G1's reifier proves each `ISem` term equal to `RV32_Arch_Model.execute` (`LIFTRV32Sail/ISemTerms.lean`). The
 bridge tactic `isem_bridge` (`pass/ISA/Shared/LIFT/ISemBridge.lean`) proves the same terms equal to
 Sail's own `execute`, run on Sail's state through `sailIface` (`ISemSail.lean`). This module gives it
 what it needs about Sail (`sailBridge`):
@@ -16,10 +16,10 @@ what it needs about Sail (`sailBridge`):
   (`Rel.vmem_read`, `Rel.vmem_write`); and `sailIface`'s reads under `Rel` (`ISemSail.lean`). Their
   first explicit arguments are hypotheses: the tactic applies them to the goal's `Rel a s` and side
   condition.
-- **Sail's spellings**, where they differ from `Arch_Model`'s: its shifts, its arithmetic shift right (a
+- **Sail's spellings**, where they differ from `RV32_Arch_Model`'s: its shifts, its arithmetic shift right (a
   sign extension and an extract on `Int` widths, `sail_shift_right_arith32`), its integer power
   (`^i`), its unsigned compares (`toNatInt`), `to_bits_truncate` (`to_bits_truncate_eq`).
-- `Arch_Model`'s own simp set (`archReify.simp`), so that both sides end in the form G1's proofs end in.
+- `RV32_Arch_Model`'s own simp set (`archReify.simp`), so that both sides end in the form G1's proofs end in.
 
 Built by lake only: it imports the Sail model.
 -/
@@ -75,7 +75,7 @@ theorem and_mask_bit0 (t : BitVec 32) : (t &&& 4294967294#32)[0] = false := by
 
 /-! ## Sail's actions under `Rel`, as values and states -/
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 theorem Rel.readReg_PC (h : Rel a s) : (Sail.readReg Register.PC : SailM (BitVec 32)) s = .ok a.pc s :=
   h.readReg .PC a.pc rfl
@@ -92,17 +92,17 @@ theorem Rel.update_elp_state (h : Rel a s) (r : regidx) : LeanRV32IMC.Functions.
 
 /-- A load accepted by `MemOK` (`Rel.vmem_read`). -/
 theorem Rel.vmem_read_ok {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a s)
-    (hm : MemOK a (Arch_Model.rX_bits a rs + off) w) :
+    (hm : MemOK a (RV32_Arch_Model.rX_bits a rs + off) w) :
     LeanRV32IMC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
-      EStateM.Result.ok (Sail.Result.Ok (Arch_Model.readBytes a.mem w (Arch_Model.rX_bits a rs + off).toNat)) s :=
+      EStateM.Result.ok (Sail.Result.Ok (RV32_Arch_Model.readBytes a.mem w (RV32_Arch_Model.rX_bits a rs + off).toNat)) s :=
   h.vmem_read rs off _ rfl w hm.width hm.aligned hm.mmio_r hm.ram
 
 /-- A store accepted by `MemOK` (`Rel.vmem_write`). -/
 theorem Rel.vmem_write_ok {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a s)
-    (hm : MemOK a (Arch_Model.rX_bits a rs + off) w) (data : BitVec (8 * w)) :
+    (hm : MemOK a (RV32_Arch_Model.rX_bits a rs + off) w) (data : BitVec (8 * w)) :
     LeanRV32IMC.Functions.vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
       EStateM.Result.ok (Sail.Result.Ok true)
-        (sailWrite s (Arch_Model.rX_bits a rs + off).toNat w (fun i => data.extractLsb' (8 * i) 8)) :=
+        (sailWrite s (RV32_Arch_Model.rX_bits a rs + off).toNat w (fun i => data.extractLsb' (8 * i) 8)) :=
   h.vmem_write rs off _ rfl w hm.width hm.aligned hm.mmio_w hm.ram data
 
 /-- An access `MemOK` accepts is aligned, in the form the terms test it (`ISemOps.toNat_mod_beq_zero`):
@@ -115,14 +115,14 @@ theorem MemOK.urem_beq {v : BitVec 32} {w : Nat} (hm : MemOK a v w) : (v % BitVe
 /-! ## The reifier's configuration for Sail -/
 
 /-- What the bridge proof (`isem_bridge`, `LIFT/ISemBridge.lean`) needs to know about Sail: the
-interface and run function (`sailIface`, `sailRun`); `Arch_Model`'s simp set (both sides then end in the
+interface and run function (`sailIface`, `sailRun`); `RV32_Arch_Model`'s simp set (both sides then end in the
 form G1's proofs end in) with Sail's instructions, Sail's spellings and the monad's rewriting
 lemmas; the side condition to unfold (`ExecSide`); and the lemmas that, under `Rel` and the side
 condition, give each Sail action's value and state. -/
 def sailBridge : LIFT.ISemReify.BridgeConfig where
   sig := ``LIFTRV.isemSig
-  cause := ``LIFTRV32Sail.Arch_Model.ExceptionType
-  instr := ``LIFTRV32Sail.Arch_Model.Instr
+  cause := ``LIFTRV32Sail.RV32_Arch_Model.ExceptionType
+  instr := ``LIFTRV32Sail.RV32_Arch_Model.Instr
   iface := ``sailIface
   run := ``sailRun
   simp := archReify.simp ++ #[

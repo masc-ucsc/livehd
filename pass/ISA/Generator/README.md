@@ -6,7 +6,7 @@ model's instructions into it, with proofs (milestone G1); and the bridge to a se
 the terms: one simulation theorem for every term, and the second model's step proved equal to each
 term by the same program (milestone G2); since G5a, the reference model's instruction bodies read off
 Sail's own `execute` (the reading of `../Shared/LIFT/ISemRead.lean`), written to a generated module by this
-folder's `gen_isem_terms.py`, and `Arch_Model.execute` defined as those terms run. The code is
+folder's `gen_isem_terms.py`, and `RV32_Arch_Model.execute` and `RV64_Arch_Model.execute` defined as those terms run. The code is
 ISA-independent and lives in `../Shared/LIFT` (prefix `LIFT`); RISC-V's use of it is in
 `../RISCV/Sail_Refined_Simulator`. This folder holds the design and the generator's scripts.
 
@@ -14,16 +14,16 @@ ISA-independent and lives in `../Shared/LIFT` (prefix `LIFT`); RISC-V's use of i
 
 Route 1 for RISC-V has three layers (`../RISCV/Sail_Refined_Simulator/README.md`):
 1. Sail's model, the reference;
-2. `Arch_Model`, a plain model over `BitVec`, proved equal to Sail per instruction (M2.4); since G5a its
+2. `RV32_Arch_Model`, a plain model over `BitVec`, proved equal to Sail per instruction (M2.4); since G5a its
    instruction bodies are `ISem` terms read off Sail, and only its control layer is written by hand;
-3. `Fast_Engine`, the simulator over machine words, proved equal to `Arch_Model` (M2.3).
+3. `Fast_Engine`, the simulator over machine words, proved equal to `RV32_Arch_Model` (M2.3).
 
 Each layer was written by hand, and each proof was written instruction by instruction. The plan
 (milestones G1 to G5) makes the flow a compiler, as LiveHD does for RTL: an IR, its meaning, and
 passes proved once for all terms. Sail models exist for RISC-V, Arm (from Arm's ASL), CHERI, MIPS
 and others, so a generator would give each of them a proved simulator.
 
-## G1 (done): `ISem`, and `Arch_Model`'s instructions read into it
+## G1 (done): `ISem`, and `RV32_Arch_Model`'s instructions read into it
 
 ### The IR (`../Shared/LIFT/ISem.lean`)
 
@@ -77,7 +77,7 @@ constructors.
   WFI, FENCE.I, FENCE.TSO, the reserved fences, ILLEGAL). They build, with their proofs, the table,
   `semOf` and its proof, in about 12 s.
 - Each theorem holds for every machine and every field value, with no assumption. The terms keep
-  every case `Arch_Model` has: a jump to a target with bit 1 set while `misa.C` is off traps; loads and
+  every case `RV32_Arch_Model` has: a jump to a target with bit 1 set while `misa.C` is off traps; loads and
   stores check alignment, then go through the platform (RAM, ROM, CLINT, HTIF, or an access fault)
   behind the interface; division by zero.
 - Term sizes (nodes): 1 for FENCE, 7 to 14 for the operations (14: DIV and DIVU), 24 to 33 for
@@ -88,19 +88,19 @@ constructors.
     compares on `toInt`/`toNat`; an alignment test `x.toNat % n == 0`; Sail's arithmetic shift
     (sign extension, then extract); the low product and the three high products taken on `Int`;
     `-1` as all ones;
-  - about `Arch_Model`'s helpers (`LIFTRV32Sail/ISemIface.lean`, 8 lemmas): Bare translation, `access`,
+  - about `RV32_Arch_Model`'s helpers (`LIFTRV32Sail/ISemIface.lean`, 8 lemmas): Bare translation, `access`,
     `bool_to_bits`, `shift_right_arith`, and the four quotient and remainder formulas of Sail
     RISC-V's DIV, DIVU, REM, REMU (on `Int`, with Sail's division by zero and its clamp).
 - The compressed instructions (M4: C) added no row in G1 (since G5a they have rows of their own, read off
   Sail's `execute_C_*`, `semOfC`): each one's `execute` is its base instruction's
-  (`Arch_Model.expandC`, the call in its `execute_C_*`), so its term is that row's (`execute_C_eq_isem`,
+  (`RV32_Arch_Model.expandC`, the call in its `execute_C_*`), so its term is that row's (`execute_C_eq_isem`,
   `RISCV/Sail_Refined_Simulator/LIFTRV32Sail/ISemTerms_Compressed.lean`), and Sail's `execute` on it is Sail's on the
   base instruction (`sail_execute_C_isem`, `Sail_Bridge/ExecCmp.lean`). Not covered (`semOf` gives `none`):
   `C_UNSUPPORTED` (decoded by nothing since M4's C slice) and LWU.
 
 ## G2 (done): the bridge to Sail through `ISem`
 
-M2.4 proved `Arch_Model` equal to Sail's model with one lemma per instruction family (`Sail_Bridge/Exec*.lean`,
+M2.4 proved `RV32_Arch_Model` equal to Sail's model with one lemma per instruction family (`Sail_Bridge/Exec*.lean`,
 about 290 lines, plus the shared `Rel` and memory lemmas). G2 proves it through the `ISem` terms, in
 two parts that compose with G1. The code is `../Shared/LIFT/ISemSim.lean` and
 `../Shared/LIFT/ISemBridge.lean` (ISA-independent), and for RISC-V
@@ -131,7 +131,7 @@ two parts that compose with G1. The code is `../Shared/LIFT/ISemSim.lean` and
   to unfold in the hypotheses (the instruction's side condition) and lemmas to apply to them
   (each primitive action's value and state under the relation); their instances become rewrite
   rules.
-- RISC-V (`Sail_Bridge/ISemSailReify.lean`, `sailBridge`): `Arch_Model`'s simp set (so both sides end in G1's
+- RISC-V (`Sail_Bridge/ISemSailReify.lean`, `sailBridge`): `RV32_Arch_Model`'s simp set (so both sides end in G1's
   normal form), Sail's instructions and spellings, the monad by rewriting (`sail_bind_apply`: a
   `bind` applied to a state is a `match` on the first result; `bind` is never unfolded in the
   proof, so the kernel checks rewrites and computes no hash-map operation), and Sail's actions
@@ -149,7 +149,7 @@ two parts that compose with G1. The code is `../Shared/LIFT/ISemSim.lean` and
 
 ### The composition
 
-`exec_isem`: `Arch_Model.execute = archRun term` (G1, `execute_eq_isem`), `archRun term ~ sailRun term`
+`exec_isem`: `RV32_Arch_Model.execute = archRun term` (G1, `execute_eq_isem`), `archRun term ~ sailRun term`
 (`sail_sim_run`), `sailRun term = Sail's execute` (`sail_semOf_sound`). It gives M2.4's `ExecRel`
 for every instruction in the table, under `Rel` and M2.4's `ExecSide`:
 - **new:** the 8 kinds of M (`exec_M`), with no side condition;
@@ -176,15 +176,15 @@ Since M4's traps the route covers the loads and stores that trap too: misaligned
 test the alignment and trap before the access, so the simulation needs nothing for them) and faulting
 (`FaultOK`; the simulation's memory predicate `accOKT` adds them, both interfaces giving the same
 fault), with the per-kind theorems made by the same bridge tactic (`sail_semOf_sound_mis`,
-`sail_semOf_sound_fault`, `Sail_Bridge/ISemSailTrap.lean`). Sail's trap entry is proved equal to `Arch_Model`'s
+`sail_semOf_sound_fault`, `Sail_Bridge/ISemSailTrap.lean`). Sail's trap entry is proved equal to `RV32_Arch_Model`'s
 once (`Rel.handle_exception`, `Sail_Bridge/Trap.lean`), and the run theorems are proved once for any steps
-`Arch_Model` and Sail agree on, retiring or trapping (`StepAgree`, `StepRunAny`; the `StepRun` forms are its
+`RV32_Arch_Model` and Sail agree on, retiring or trapping (`StepAgree`, `StepRunAny`; the `StepRun` forms are its
 instances): runs whose steps may trap go from a program image to the program's end with Sail
 (`Sail_Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`).
 
 Since M4's CSR and system instructions the table's 16 new kinds are in the step and run theorems too:
 G1 gives each kind's result as its term's outcome (`exec_result_isem`: retire, illegal, a trap with or
-without a value, wait), and each result is a step `Arch_Model` and Sail take alike (`StepAgree`): the new ones
+without a value, wait), and each result is a step `RV32_Arch_Model` and Sail take alike (`StepAgree`): the new ones
 are an illegal instruction (`StepIllegal`), ECALL's `Trap` (`StepCtl`) and WFI's wait (`StepWait`), with
 no change to the run. Runs of ClassS steps go from a program image to the program's end with Sail
 (`Sail_Bridge/ClassS.lean`, `lift_eq_sail_to_end_from_image_classS`).
@@ -232,7 +232,7 @@ Today `Fast_Engine`'s fast path is written by hand and proved per instruction cl
   theorem, once for every term (`compileRun_sound`): when the code returns an outcome and a state, the
   term run on the view gives the same. The shape is the code's: a load or store the target declines
   makes the code return `none`, and the caller runs the step another way. RISC-V's target on `Fast_Engine`'s
-  state, proved against `Arch_Model`: `../RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Generated_Engine/IfaceSound.lean`
+  state, proved against `RV32_Arch_Model`: `../RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Generated_Engine/IfaceSound.lean`
   (`fastIface_sound`, `compileRun_arch`).
 - **The specializer** (`../Shared/LIFT/ISemGen.lean`): `isem_gen F forms P unfolding <helpers> for
   <terms>` partially evaluates `compileRunK F ρ fm sem_NAME (REnv.cons f0 …) c s k kf` (`fm`: the
@@ -313,7 +313,7 @@ composed of knobs (`RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Engine_Knobs.lean`
   `ISem` terms). What a dispatch needs from a code is one contract (`Instruction_Code/Contract.lean`): the
   code's arms in continuation style are their direct form's `elim` (so every dispatch's arms run the same
   instruction), `miss` only at the unknown instruction, a store changes only its own word, and the code's
-  step is `Arch_Model`'s driver step on the view. The generated arms meet it through G3's theorems alone
+  step is `RV32_Arch_Model`'s driver step on the view. The generated arms meet it through G3's theorems alone
   (their step is `genStepF`, arm by arm, `stepOf_generated`); `isem_gen`'s output is unchanged.
 - **The dispatch** (`step`; `cache`, M5b's decode cache; `block`, M5c's basic blocks), each proved once over
   any code with the contract (`Step_Dispatch/`, `Cache_Dispatch/`, `Block_Dispatch/`).
@@ -342,11 +342,11 @@ composed of knobs (`RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Engine_Knobs.lean`
   (per-block fuel alone measured 0.99, but on top of the other three it measured 1.01 and took `fast+block`
   from 0.82 to 1.06 times the binary before them).
 
-## G5a (done): `Arch_Model`'s instruction bodies read off Sail's own `execute`
+## G5a (done): `RV32_Arch_Model`'s instruction bodies read off Sail's own `execute`
 
-G1 read `Arch_Model`'s hand-written instruction bodies into `ISem`, and G2 proved Sail's `execute` equal to those
+G1 read `RV32_Arch_Model`'s hand-written instruction bodies into `ISem`, and G2 proved Sail's `execute` equal to those
 terms. G5a reads Sail's own `execute_*` into `ISem` instead, so that the terms come from the reference model, and
-`Arch_Model.execute` runs them. This is the "shorter path" of the next section: no `Arch_Model` source is
+`RV32_Arch_Model.execute` runs them. This is the "shorter path" of the next section: no `RV32_Arch_Model` source is
 generated; the terms are.
 
 - **The reading** (`../Shared/LIFT/ISemRead.lean`, ISA-independent): G1's symbolic execution on a second,
@@ -386,16 +386,16 @@ generated; the terms are.
   `sem_<NAME>` (62), `sem_C_<NAME>` (28), the dispatches `semOf` and `semOfC` (`isem_dispatch`) with their rows
   and per-row `disp` theorems. It imports no Sail: route 1's simulators build without the Sail model.
   `tests/bridge_test.sh` checks it is what the script writes.
-- **`Arch_Model.execute`** (`Arch_Model/Exec.lean`) is the term of `semOf i` (or `semOfC i`) run by `archRun`. On
+- **`RV32_Arch_Model.execute`** (`RV32_Arch_Model/Exec.lean`) is the term of `semOf i` (or `semOfC i`) run by `archRun`. On
   the instructions no decoder makes and no term covers (a load or store of a width other than 1, 2 or 4 bytes,
   LWU, the four `mul_op` forms the decoder never gives, `C_UNSUPPORTED`) it is M2.1's hand-written body, so that the
   statements made over every instruction (`execute_LOAD_eq` for every width, `execute_MUL_eq` for every `mul_op`)
   keep their meaning. G1's theorems keep their statements: `semOf.sound` and `execute_eq_isem` hold by definition,
   `sem_<NAME>.eq` per row (`isem_row_eqs`), `archTable`, `execute_expandC`.
-- **The cross-check:** M2.1's bodies stay, renamed (`Arch_Model/Exec_Hand.lean`, `execute_hand`). G1's proof
+- **The cross-check:** M2.1's bodies stay, renamed (`RV32_Arch_Model/Exec_Hand.lean`, `execute_hand`). G1's proof
   procedure shows each equal to the generated term (`execute_hand_eq_isem`, `execute_hand_eq_isemC`, by
   `isem_prove_terms`), so `execute = execute_hand` on every instruction (`execute_eq_hand`). The proofs written
-  against the hand-written bodies before G5a (M2.3's fast path, M2.4's per-family lemmas, a core profile's proof against `Arch_Model`) use
+  against the hand-written bodies before G5a (M2.3's fast path, M2.4's per-family lemmas, a core profile's proof against `RV32_Arch_Model`) use
   them through this equation (`execRel_hand` for M2.4's `ExecRel`); no statement changed.
 - **The terms read.** Of the 62, 56 are G1's terms node for node: RV32I, M and the system instructions. So the
   46 kinds `generated` compiles are unchanged, and so are its functions and its code. The six CSR terms read the CSR
@@ -407,12 +407,12 @@ generated; the terms are.
 | piece | hand-written | generated / read from Sail |
 |---|---|---|
 | instruction bodies (90 kinds) | — (M2.1's stay only as the cross-check, and on the shapes no decoder makes) | the `ISem` terms, `ISemTerms.lean` |
-| per-instruction equation, `Arch_Model` side | — | by definition (`semOf.sound`, `sem_<NAME>.eq`) |
+| per-instruction equation, `RV32_Arch_Model` side | — | by definition (`semOf.sound`, `sem_<NAME>.eq`) |
 | per-instruction equation, Sail side | MRET's trap return and the case splits of the six CSR kinds (`ISemSailSys.lean`) | `sail_read.<NAME>` (83 kinds), by the bridge proof |
 | per-instruction `ExecRel` | — | `exec_isem` (G2's composition, unchanged) |
 | the reading | — | `ISemRead.lean` (ISA-independent, not trusted) |
 | configuration | `sailRead`, `ReadSide`, `vreadS`/`vwriteS` with their equations under `Rel`, 4 spelling lemmas | — |
-| control layer | fetch, decode, traps, interrupts, the CSR file, MRET's handler, the memory map (`Arch_Model`'s other modules) | — |
+| control layer | fetch, decode, traps, interrupts, the CSR file, MRET's handler, the memory map (`RV32_Arch_Model`'s other modules) | — |
 | rows | the table of 90 kinds (names, fields, instruction) | — |
 
 - **What blocks a construct, and what was done instead.** No kind is blocked. Two constructs of Sail's code are
@@ -430,11 +430,11 @@ generated; the terms are.
 G5c gives LIFT Sail's RV64 model (`../RISCV/Sail_Refined_Simulator/README_RV64.md`, prefix `LIFTRV64Sail`). Stage 1,
 RV64IMAC with Zicsr, Zicntr and Zifencei in Machine mode, reuses G5a's reading unchanged: the intake makes the RV64
 model with a profile (`Sail/intake/generate.sh --profile rv64imac`), the reading reads its `execute_*`, this folder's
-`gen_isem_terms.py --profile rv64imac` writes the terms, and the RV64 `Arch_Model.execute` runs them.
+`gen_isem_terms.py --profile rv64imac` writes the terms, and the RV64 `RV64_Arch_Model.execute` runs them.
 
 - **The reading with Sail as its own reference.** RV32's reading (G5a) reads under `Rel`, its expressions on
-  `Arch_Model`'s machine. The RV64 configuration (`LIFTRV64Sail/Sail_Bridge/ReadCfg.lean`, `sailRead64`) reads with
-  Sail's state as the reference and the effects: `sailIface64` for both. The terms are syntax, so `Arch_Model` runs
+  `RV32_Arch_Model`'s machine. The RV64 configuration (`LIFTRV64Sail/Sail_Bridge/ReadCfg.lean`, `sailRead64`) reads with
+  Sail's state as the reference and the effects: `sailIface64` for both. The terms are syntax, so `RV64_Arch_Model` runs
   the same terms on its own machine. Sail's primitive actions are stepped through by the equations of `SailPrim s`
   (assumed in stage 1, about Sail alone; proved from the relation `Rel` in stage 2, `SailPrim.of_rel`) and equations
   proved for every state; the side condition `ReadSide` is RV32's kind.
@@ -454,22 +454,22 @@ model with a profile (`Sail/intake/generate.sh --profile rv64imac`), the reading
 |---|---|---|
 | Sail's RV64 model | `configs/rv64imac_lift.json`, `patches/sail-riscv-rv64imac/` (A's clauses, the reservation as state), `RiscvExtrasLIFT64.lean` | `Sail/model/LeanRV64IMAC` |
 | instruction bodies (135 kinds) | — | `LIFTRV64Sail/ISemTerms.lean` |
-| per-kind equation, `Arch_Model` side | — | by definition (`semOf.sound`, `sem_<NAME>.disp`) |
+| per-kind equation, `RV64_Arch_Model` side | — | by definition (`semOf.sound`, `sem_<NAME>.disp`) |
 | per-kind equation, Sail side | the cases before SC's, the CSR kinds' and MRET's proofs | `sail_read64.<NAME>` (135 kinds), the bridge's proof |
 | configuration | `sailRead64`, `sailIface64`, `SailPrim`, `ReadSide`, the spelling lemmas (RV64's divisions, word shifts, `is_aligned_vaddr`, the AMO compares) | — |
 | rows | the tables of 135 kinds | the dispatches |
-| control layer | `LIFTRV64Sail/Arch_Model/` (fetch, decoder, traps, interrupts, CSR file, memory map, reset), the AMO fault fix-up | — |
+| control layer | `LIFTRV64Sail/RV64_Arch_Model/` (fetch, decoder, traps, interrupts, CSR file, memory map, reset), the AMO fault fix-up | — |
 
 ## G5c stage 2 (done): S and U modes, Sv39 and Sail's TLB, still read off Sail
 
 Stage 2 turns on S, U, Svbare and Sv39 in the RV64 profile (`configs/rv64imac_lift.json`; no Sail module changes)
 and adds the control layer for them by hand (delegation, SRET's handler, the S-mode CSRs, Sv39 translation, the
-page walk and Sail's 64-entry TLB, `LIFTRV64Sail/Arch_Model/Vmem.lean`). The instruction bodies stay read off Sail.
+page walk and Sail's 64-entry TLB, `LIFTRV64Sail/RV64_Arch_Model/Vmem.lean`). The instruction bodies stay read off Sail.
 
 - **Effects `ISem` has no statement for**: a translation's TLB fill before a read (`ISem`'s read does not change the
   state), SC's check of the reservation against a translated address (an expression cannot translate), SRET's trap
   return (`ISem`'s one `xret` is MRET's) and SFENCE.VMA's flush. Each is a write to a CSR number no instruction
-  reaches (0x8C2-0x8C6, after stage 1's reservation at 0x8C0, 0x8C1), with the same meaning in `Arch_Model`'s and
+  reaches (0x8C2-0x8C6, after stage 1's reservation at 0x8C0, 0x8C1), with the same meaning in `RV64_Arch_Model`'s and
   Sail's interface. The memory accesses of both interfaces translate (a write keeps its TLB fill; a write of 0 bytes
   only translates: SC's fault check). `ISem` is unchanged.
 - **One shared change, a generalization of the reading** (`LIFT/ISemRead.lean`): a memory access of a state that is a
@@ -485,14 +485,14 @@ page walk and Sail's 64-entry TLB, `LIFTRV64Sail/Arch_Model/Vmem.lean`). The ins
   SRET's handler (`sret`, for any privilege argument: the handler reads neither it nor its pc) and SFENCE.VMA's flush
   (`flush`). 27 fields. `XlatOK` states what a term's several translations need of Sail's one: no failure in Sail's
   monad, a fill that writes only Sail's TLB register, a second translation on the fill with the same result and
-  state, a fault `Arch_Model` names, and a physical address with the virtual one's page offset. `SailPrim` is proved
-  from the relation between `Arch_Model`'s machine and Sail's state (`SailPrim.of_rel`, `Sail_Bridge/PrimRel.lean`).
+  state, a fault `RV64_Arch_Model` names, and a physical address with the virtual one's page offset. `SailPrim` is proved
+  from the relation between `RV64_Arch_Model`'s machine and Sail's state (`SailPrim.of_rel`, `Sail_Bridge/PrimRel.lean`).
 - **136 kinds, all proved** by the bridge's proof: the new SFENCE.VMA and SRET in the tables, FENCE after a case on
   FIOM (its FIOM-on case collapses by `simp`: every fence set is a barrier), SC after cases on its translation and its
   reservation check.
 - **Beyond the reading, by hand under `Rel`**: the per-instruction theorem for all 136 kinds (`exec_isem64`), the
   step, Sv39 translation, the run over the runner's own loop with its page-table fold, and the start, so that from a
-  program image Sail's own start sequence and loop end as `Arch_Model`'s run does
+  program image Sail's own start sequence and loop end as `RV64_Arch_Model`'s run does
   (`lift_eq_sail_to_end_from_image64_run`), for runs whose every step is in the class `StepOK64`.
   `../RISCV/Sail_Refined_Simulator/README_RV64.md` ("What is proved, and what is not") lists what the class leaves
   out.
@@ -506,26 +506,26 @@ page walk and Sail's 64-entry TLB, `LIFTRV64Sail/Arch_Model/Vmem.lean`). The ins
 | control layer | S/U, delegation, SRET, the S-mode CSRs, Sv39 translation, the page walk and the TLB, fetch with translation, the AMO fix-ups | — |
 | the bridge beyond the reading | `Rel`, `SailPrim.of_rel`, the simulation, `exec_isem64`, the step, Sv39 translation, the run with the page-table fold, the start (`LIFTRV64Sail/Sail_Bridge/`) | the integer registers' lemmas (`Sail_Bridge/Gen/Xregs.lean`, `gen_xregs64.py`) |
 
-## Can `Arch_Model` itself be generated from Sail's Lean output?
+## Can `RV32_Arch_Model` itself be generated from Sail's Lean output?
 
-G1 shows that `Arch_Model`'s instructions follow a small set of shapes (state passing, result pairs,
+G1 shows that `RV32_Arch_Model`'s instructions follow a small set of shapes (state passing, result pairs,
 matches on `Result`) that an 18-field configuration describes. A generator that emits code in those
 shapes is plausible. Item by item:
 
 | step | mechanical? | what is hard |
 |---|---|---|
-| monad → state passing | yes for the instruction bodies: each `readReg r` becomes a field read, each `writeReg r v` a record update, each `throw` a `Result` value | early exits through exceptions inside loops; Sail's `assert` and internal errors, where `Arch_Model` must pick a value and say so (`tvec_addr` of a reserved mode, `privLevel_of_bits 0b10`) |
+| monad → state passing | yes for the instruction bodies: each `readReg r` becomes a field read, each `writeReg r v` a record update, each `throw` a `Result` value | early exits through exceptions inside loops; Sail's `assert` and internal errors, where `RV32_Arch_Model` must pick a value and say so (`tvec_addr` of a reserved mode, `privLevel_of_bits 0b10`) |
 | register map → fields | yes: the register list comes from Sail's `Register` type (`gen_regs.py` already reads it) | which registers become state and which constants is a property of the configuration, to be proved or checked (M2.4's `Rel` holds the constants) |
 | config reads → constants | yes, from the configuration file | the same: a register set once by `sail_model_init` must be shown never written again (no instruction reaches a write: an accessibility argument per CSR) |
 | decode chain → one match | the match is mechanical (split on the opcode, then on the fields each pattern compares) | its proof: M2.4's decoder lemma covers 2^30 words by evaluation per opcode, about 500 lines; a generator would emit that proof too |
 | integer arithmetic | Sail computes on `Int` (multiply, divide, compare) | each spelling needs a lemma that lowers it to a bit-vector operator; G1 needed 8 such lemmas for M |
 | loops | Sail's `while` is now a total loop with fuel (patch 0002); `foreach` is bounded | `ISem` has no loops yet (G6 adds bounded ones) |
-| recursion | Sail's `currentlyEnabled` calls itself with a termination measure | `Arch_Model` writes each call out; a generator must unfold it |
+| recursion | Sail's `currentlyEnabled` calls itself with a termination measure | `RV32_Arch_Model` writes each call out; a generator must unfold it |
 | size | — | the full model has 342 instruction constructors, above Lean's runtime limit of 243: route 1 uses a module subset |
 
-A shorter path for the instruction bodies: skip generating `Arch_Model`'s `execute_*` source, and reify
+A shorter path for the instruction bodies: skip generating `RV32_Arch_Model`'s `execute_*` source, and reify
 Sail's own `execute_*` into `ISem` (a reading with G2's second configuration; G2 itself only proves
-Sail's `execute` equal to `Arch_Model`'s terms). `Arch_Model.execute` would then be
+Sail's `execute` equal to `RV32_Arch_Model`'s terms). `RV32_Arch_Model.execute` would then be
 `exec archIface (semOf i)` by definition, as the plan's G1 line says, and the bridge lemma per
 instruction would be the reifier's proof. The control layer (`try_step`, traps, interrupts, fetch,
 the decoder) is small and stays written by hand, mirroring Sail by name as now. **Done in G5a** (above).
@@ -535,6 +535,6 @@ the decoder) is small and stays written by hand, mirroring Sail by name as now. 
 - G2 is done (above). G5a is done (above); G5c stages 1 (RV64IMAC, Machine mode) and 2 (S, U, Sv39) are done
   (above); G5b (RV32 for SoomRV) and G5c's later stages (F and D, then B, Zcb and
   Zicond) are next.
-- G3 starts with or right after M4 (`Fast_Engine` covers what `Arch_Model` covers).
-- An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch_Model` as its spec,
+- G3 starts with or right after M4 (`Fast_Engine` covers what `RV32_Arch_Model` covers).
+- An ISA without a formal spec cannot use the generator. It gets a hand-written `Arch_Model` (a model like RISC-V's `RV32_Arch_Model` and `RV64_Arch_Model`) as its spec,
   or route 2, which derives the model from the RTL and needs no ISA spec.

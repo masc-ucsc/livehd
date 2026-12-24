@@ -9,7 +9,7 @@
   at its default) are at their reset values;
 - `initMem_ram`: with the whole RAM filled (`fill` = `ramKiB` = 2,097,152 KiB, 2 GiB), every RAM
   byte of the oracle's start memory (`initMem`) is present and holds the image's byte (`imageMem`,
-  the memory `Arch_Model` starts from, `Fast_Arch_Proof/Loader.lean`);
+  the memory `RV32_Arch_Model` starts from, `Fast_Arch_Proof/Loader.lean`);
 - `oracle_start_rel`: so the start sequence, run on `startState img ramKiB`, ends in a state related
   by `Rel` to `archStart img tohost`, the start of every engine (for an image whose entry is even).
 
@@ -106,12 +106,12 @@ def ramKiB : Nat := 2097152
 
 /-- With the whole RAM filled, every RAM byte of the oracle's start memory is present and holds the
 image's byte (`imageMem`). -/
-theorem initMem_ram (img : HDLProof.Run.Image) (k : Nat) (hk : inRAM Arch_Model.Platform.lift k) :
+theorem initMem_ram (img : HDLProof.Run.Image) (k : Nat) (hk : inRAM RV32_Arch_Model.Platform.lift k) :
     (LIFTRV32Sail.Sail_Oracle.initMem img ramKiB).get? k = some (imageMem img k) := by
   rw [initMem_eq, segsInsert_get, foldl_insert_range 0x80000000 (fun _ => 0)]
   have hk' := hk
-  simp only [inRAM, Arch_Model.Platform.lift_ram_base, Arch_Model.Platform.lift_ram_size, Arch_Model.plat_ram_base,
-    Arch_Model.plat_ram_size] at hk'
+  simp only [inRAM, RV32_Arch_Model.Platform.lift_ram_base, RV32_Arch_Model.Platform.lift_ram_size, RV32_Arch_Model.plat_ram_base,
+    RV32_Arch_Model.plat_ram_size] at hk'
   have hk2 : k < 2 ^ 32 := by omega
   have hk3 : 0x80000000 ≤ k ∧ k < 0x80000000 + ramKiB * 1024 := by unfold ramKiB; omega
   unfold imageMem imageByte?
@@ -143,7 +143,7 @@ theorem initRegs_atReset (img : HDLProof.Run.Image) (F : Nat) : RegsAtReset (LIF
 
 /-- **The oracle's start, related to every engine's.** Sail's start sequence, run on the oracle's
 start state with the whole RAM filled (`startState img ramKiB`), succeeds and ends in a state related
-by `Rel` to `archStart img tohost`, the state every engine loads (`Arch_Model.init` on the image's
+by `Rel` to `archStart img tohost`, the state every engine loads (`RV32_Arch_Model.init` on the image's
 memory), when the image's entry is even. -/
 theorem oracle_start_rel (img : HDLProof.Run.Image) (tohost : Option Nat) (heven : img.entry % 2 = 0) :
     ∃ s1, LIFTRV32Sail.Sail_Oracle.startSeq img.entry tohost (LIFTRV32Sail.Sail_Oracle.startState img ramKiB) = .ok () s1 ∧

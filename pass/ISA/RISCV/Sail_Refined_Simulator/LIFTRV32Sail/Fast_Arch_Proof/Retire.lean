@@ -1,16 +1,16 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Fast_Engine` refines `Arch_Model`: an instruction that retires
+# LIFT route 1, `Fast_Engine` refines `RV32_Arch_Model`: an instruction that retires
 
-`driverStep_retire`: `Arch_Model`'s driver step when no interrupt is taken, the fetch gives a 32-bit
+`driverStep_retire`: `RV32_Arch_Model`'s driver step when no interrupt is taken, the fetch gives a 32-bit
 word, and its instruction retires, is `finish` of the machine the instruction left (`tick_pc`,
 `minstret`, the clock every second step).
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.Slow
 namespace LIFTRV32Sail.Fast_Arch_Proof
-open LIFTRV32Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV32Sail Fast_Engine LIFTRV RV32_Arch_Model
 
-/-- The end of `Arch_Model`'s driver step after an instruction retired with machine `a1`: `tick_pc`,
+/-- The end of `RV32_Arch_Model`'s driver step after an instruction retired with machine `a1`: `tick_pc`,
 `minstret`, and the clock every second step. -/
 def finish (a1 : Machine) (n : Nat) : Option (Machine × Nat) :=
   let a2 := tick_pc a1
@@ -20,7 +20,7 @@ def finish (a1 : Machine) (n : Nat) : Option (Machine × Nat) :=
 theorem dispatchInterrupt_minc (a : Machine) (b : Bool) (p) :
     dispatchInterrupt { a with minstret_increment := b } p = dispatchInterrupt a p := rfl
 
-/-- `Arch_Model`'s driver step when no interrupt is taken, the fetch gives a 32-bit word, and its
+/-- `RV32_Arch_Model`'s driver step when no interrupt is taken, the fetch gives a 32-bit word, and its
 instruction retires. -/
 theorem driverStep_retire (a : Machine) (n : Nat) (w : BitVec 32) (a1 : Machine)
     (hirq : dispatchInterrupt a a.priv = none) (hf : fetch a = .F_Base w)

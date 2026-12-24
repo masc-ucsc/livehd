@@ -1,22 +1,22 @@
 /-
-# lift_decode64: the RV64 `Arch_Model`'s decoder against Sail's (LIFT G5c)
+# lift_decode64: the RV64 `RV64_Arch_Model`'s decoder against Sail's (LIFT G5c)
 
     lift_decode64 [count:N] [seed:S]
 
-The RV64 decoder (`LIFTRV64Sail/Arch_Model/Decode.lean`) is written by hand and not proved equal to Sail's
+The RV64 decoder (`LIFTRV64Sail/RV64_Arch_Model/Decode.lean`) is written by hand and not proved equal to Sail's
 (`ext_decode`, `ext_decode_compressed`). This program compares the two:
 - 32-bit words: every opcode × funct3 × funct7 with four choices of rd, rs1 and rs2 (524,288 words), then `count`
   random words (default 200,000, from `seed`), each with `misa`'s M and A on and off with S on, and with M and A
   on and S off (five settings: S decides whether SFENCE.VMA decodes);
-- compressed parcels: all 65,536, with C on (`Arch_Model`'s compressed decoder is Sail's with Zca on; with C off
-  Sail decodes none and `run_hart_active` makes every parcel illegal, as `Arch_Model`'s does).
-Sail's instruction is mapped to `Arch_Model`'s (`ofSail`: the constructors `Arch_Model` decodes; `none` otherwise),
+- compressed parcels: all 65,536, with C on (`RV64_Arch_Model`'s compressed decoder is Sail's with Zca on; with C off
+  Sail decodes none and `run_hart_active` makes every parcel illegal, as `RV64_Arch_Model`'s does).
+Sail's instruction is mapped to `RV64_Arch_Model`'s (`ofSail`: the constructors `RV64_Arch_Model` decodes; `none` otherwise),
 and the two must be equal. Prints `PASS lift_decode64: …` (exit 0) or the first differences and
 `FAIL lift_decode64: …` (exit 1).
 -/
 import LeanRV64IMAC
 import LIFTRV64Sail.Sail_Oracle.Start
-import LIFTRV64Sail.Arch_Model.Decode
+import LIFTRV64Sail.RV64_Arch_Model.Decode
 
 open PreSail Sail LeanRV64IMAC.Functions
 
@@ -29,8 +29,8 @@ def runM (m : SailM α) (s : St) : Except String α × St :=
 
 def hex (n : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 n)
 
-/-- Sail's `instruction` as `Arch_Model.Instr` (the constructors `Arch_Model` decodes; none otherwise). -/
-def ofSail : instruction → Option Arch_Model.Instr
+/-- Sail's `instruction` as `RV64_Arch_Model.Instr` (the constructors `RV64_Arch_Model` decodes; none otherwise). -/
+def ofSail : instruction → Option RV64_Arch_Model.Instr
   | .ILLEGAL w => some (.ILLEGAL w)
   | .C_ILLEGAL h => some (.C_ILLEGAL h)
   | .UTYPE (imm, .Regidx rd, op) => some (.UTYPE imm rd (match op with | .LUI => .LUI | .AUIPC => .AUIPC))
@@ -124,7 +124,7 @@ def decode (count seed : Nat) : IO UInt32 := do
   let mut st ← match runM init s0 with
     | (.ok (), s) => pure s
     | (.error e, _) => IO.println s!"FAIL lift_decode64: init: {e}"; return 1
-  let m0 := Arch_Model.init 0x80000000#64 none (fun _ => 0)
+  let m0 := RV64_Arch_Model.init 0x80000000#64 none (fun _ => 0)
   let mut words : Array Nat := #[]
   for op in [0:128] do
     for f3 in [0:8] do
@@ -139,9 +139,9 @@ def decode (count seed : Nat) : IO UInt32 := do
   let mut n := 0
   for (mOn, aOn, sOn) in [(true, true, true), (false, true, true), (true, false, true), (false, false, true),
       (true, true, false)] do
-    let misa := Arch_Model._update_Misa_A (Arch_Model._update_Misa_M m0.csr.misa (if mOn then 1#1 else 0#1))
+    let misa := RV64_Arch_Model._update_Misa_A (RV64_Arch_Model._update_Misa_M m0.csr.misa (if mOn then 1#1 else 0#1))
       (if aOn then 1#1 else 0#1)
-    let misa := Arch_Model._update_Misa_S misa (if sOn then 1#1 else 0#1)
+    let misa := RV64_Arch_Model._update_Misa_S misa (if sOn then 1#1 else 0#1)
     let (r0, s1) := runM (Sail.writeReg Register.misa misa) st
     st := s1
     if let .error e := r0 then IO.println s!"FAIL lift_decode64: {e}"; return 1
@@ -151,7 +151,7 @@ def decode (count seed : Nat) : IO UInt32 := do
       let bv := BitVec.ofNat 32 w
       let (rs, s2) := runM (ext_decode bv) st
       st := s2
-      let a := Arch_Model.ext_decode m bv
+      let a := RV64_Arch_Model.ext_decode m bv
       match rs with
       | .error e =>
         bad := bad + 1
@@ -170,7 +170,7 @@ def decode (count seed : Nat) : IO UInt32 := do
     let hv := BitVec.ofNat 16 h
     let (rc, s4) := runM (ext_decode_compressed hv) st
     st := s4
-    let a := Arch_Model.ext_decode_compressed hv
+    let a := RV64_Arch_Model.ext_decode_compressed hv
     match rc with
     | .error e =>
       bad := bad + 1

@@ -2,7 +2,7 @@
 /-
 # LIFT route 1, the engine `arch`: the page table of the bytes written
 
-`Arch_Model`'s memory is a function (`LIFT.Mem`): each byte a store writes wraps the old function in one more
+`RV32_Arch_Model`'s memory is a function (`LIFT.Mem`): each byte a store writes wraps the old function in one more
 `if` (`LIFT.Mem.write`), so a read walks back through every earlier store and a long run takes time quadratic in
 its length. The engine `arch` (`Engine.lean`) keeps the bytes written so far in a page table instead: 4 KiB pages
 in a hash map, keyed by the page number (`Pages`). The machine it steps reads the table first and the program
@@ -67,7 +67,7 @@ def setBytes (t : Pages) (base : LIFT.Mem) : List (Nat × UInt8) → Pages
 
 /-- **The fold of a step**: after a step from the machine `a` to `a'`, the bytes of `a`'s store (`footprint a`, none
 when the instruction is not a store), as `a'` holds them, into the table. -/
-def fold (t : Pages) (base : LIFT.Mem) (a a' : Arch_Model.Machine) : Pages :=
+def fold (t : Pages) (base : LIFT.Mem) (a a' : RV32_Arch_Model.Machine) : Pages :=
   setBytes t base ((Fast_Engine.footprint a).map fun y => (y, UInt8.ofBitVec (a'.mem y)))
 
 end LIFTRV32Sail.Arch_Engine

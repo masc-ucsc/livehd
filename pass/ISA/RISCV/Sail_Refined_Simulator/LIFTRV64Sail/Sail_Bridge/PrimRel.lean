@@ -1,10 +1,10 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, the bridge: `SailPrim` holds of every Sail state related to an `Arch_Model` machine
+# LIFT route 1 on RV64, the bridge: `SailPrim` holds of every Sail state related to an `RV64_Arch_Model` machine
 
 `SailPrim s` (`Prim.lean`) is the hypothesis of every per-instruction theorem (`sail_read64.<NAME>`): equations of
 Sail's primitive actions on the state `s` an instruction starts from. This module proves each field from `Rel a s`
-(`Rel.lean`), so that the per-instruction theorems hold for every Sail state that holds an `Arch_Model` machine, in
+(`Rel.lean`), so that the per-instruction theorems hold for every Sail state that holds an `RV64_Arch_Model` machine, in
 every privilege and translation mode:
 - the reads (a register, the pc, `nextPC`, the privilege, `mstatus`) are `Rel`'s values;
 - S and U enabled as `misa`'s S and U bits; Zicfilp off; FIOM as the privilege and `menvcfg`, `senvcfg` say;
@@ -15,7 +15,7 @@ every privilege and translation mode:
   or `WrNT` on the translation's fill; LR's and SC's access flags change nothing on an aligned access; SC checks the
   reservation, which the fill (a write of Sail's TLB register) does not change;
 - the AMO's address, translation and physical accesses (`AmoOK`): `Rel.mem_read`, `Rel.mem_write_value` on the fill,
-  which `Rel` relates to `Arch_Model`'s machine with the TLB Sail holds (`Rel.setTlb`);
+  which `Rel` relates to `RV64_Arch_Model`'s machine with the TLB Sail holds (`Rel.setTlb`);
 - the CSR check, read and legalized write, MRET's and SRET's handlers (`Csr.lean`); SFENCE.VMA's flush (`Tlb.lean`).
 
 Built by lake only: it imports the Sail model.
@@ -30,7 +30,7 @@ namespace LIFTRV64Sail.Sail_Bridge
 open PreSail LeanRV64IMAC.Functions
 open LIFTRV64Sail.ISem (resValidCsr resAddrCsr xlatRCsr xlatRWCsr resChkCsr sretCsr sfenceCsr)
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV64_Arch_Model.Machine} {s : St}
 
 /-! ## Reads -/
 
@@ -73,7 +73,7 @@ theorem Rel.sailRdCsr_misa (h : Rel a s) : sailRdCsr s 0x301#12 = a.csr.misa := 
 theorem Rel.prim_cES (h : Rel a s) :
     currentlyEnabled .Ext_S s = .ok ((LIFTRV64Sail.Sail_Bridge.sailRdCsr s 0x301#12).getLsbD 18) s := by
   rw [h.cE_S, h.sailRdCsr_misa]
-  simp only [Arch_Model.currentlyEnabled, Arch_Model.hartSupports, Arch_Model._get_Misa_S, Bool.true_and,
+  simp only [RV64_Arch_Model.currentlyEnabled, RV64_Arch_Model.hartSupports, RV64_Arch_Model._get_Misa_S, Bool.true_and,
     Bool.and_true, extract_bit_eq a.csr.misa 18 (by omega)]
   cases a.csr.misa.getLsbD 18 <;> rfl
 
@@ -81,7 +81,7 @@ theorem Rel.prim_cES (h : Rel a s) :
 theorem Rel.prim_cEU (h : Rel a s) :
     currentlyEnabled .Ext_U s = .ok ((LIFTRV64Sail.Sail_Bridge.sailRdCsr s 0x301#12).getLsbD 20) s := by
   rw [h.cE_U, h.sailRdCsr_misa]
-  simp only [Arch_Model.currentlyEnabled, Arch_Model.hartSupports, Arch_Model._get_Misa_U, Bool.true_and,
+  simp only [RV64_Arch_Model.currentlyEnabled, RV64_Arch_Model.hartSupports, RV64_Arch_Model._get_Misa_U, Bool.true_and,
     Bool.and_true, extract_bit_eq a.csr.misa 20 (by omega)]
   cases a.csr.misa.getLsbD 20 <;> rfl
 
@@ -89,7 +89,7 @@ theorem Rel.prim_cEU (h : Rel a s) :
 theorem Rel.prim_fiom (h : Rel a s) : LeanRV64IMAC.Functions.is_fiom_active () s = .ok (sailFiom s) s := by
   rw [h.is_fiom_active]
   simp only [sailFiom, h.sailPriv_eq, h.rdCsrIface (c := 0x30A#12) (by decide),
-    h.rdCsrIface (c := 0x10A#12) (by decide), Arch_Model.read_CSR]
+    h.rdCsrIface (c := 0x10A#12) (by decide), RV64_Arch_Model.read_CSR]
 
 /-! ## `jump_to` -/
 
@@ -230,7 +230,7 @@ theorem Rel.prim_vread (h : Rel a s) (rs : BitVec 5) (off : BitVec 64) (w : Nat)
     LeanRV64IMAC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
       vreadS s (sailRdReg s rs + off) w := by
   rw [h.sailRdReg_eq] at hx ⊢
-  generalize hv : Arch_Model.rX_bits a rs + off = v at hx ⊢
+  generalize hv : RV64_Arch_Model.rX_bits a rs + off = v at hx ⊢
   rcases hw with rfl | rfl | rfl | rfl
   · vr_case 1
   · vr_case 2
@@ -267,7 +267,7 @@ theorem Rel.prim_vwrite (h : Rel a s) (rs : BitVec 5) (off : BitVec 64) (w : Nat
     LeanRV64IMAC.Functions.vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
       vwriteS s (sailRdReg s rs + off) w data := by
   rw [h.sailRdReg_eq] at hx ⊢
-  generalize hv : Arch_Model.rX_bits a rs + off = v at hx ⊢
+  generalize hv : RV64_Arch_Model.rX_bits a rs + off = v at hx ⊢
   rcases hw with rfl | rfl | rfl | rfl
   · vw_case 1
   · vw_case 2
@@ -306,7 +306,7 @@ theorem Rel.prim_vreadRes (h : Rel a s) (rs : BitVec 5) (w : Nat) (aq rl : Bool)
     LeanRV64IMAC.Functions.vmem_read (regidx.Regidx rs) 0#64 w (AccessType.Read Data) aq (aq && rl) true s =
       vreadResS s (sailRdReg s rs) w := by
   rw [h.sailRdReg_eq] at hx ⊢
-  generalize hv : Arch_Model.rX_bits a rs = v at hx ⊢
+  generalize hv : RV64_Arch_Model.rX_bits a rs = v at hx ⊢
   rcases hw with rfl | rfl | rfl | rfl
   · vrr_case 1
   · vrr_case 2
@@ -360,7 +360,7 @@ theorem Rel.prim_vwriteRes (h : Rel a s) (rs : BitVec 5) (w : Nat) (data : BitVe
     LeanRV64IMAC.Functions.vmem_write (regidx.Regidx rs) 0#64 w data (AccessType.Write Data) (aq && rl) rl true s =
       vwriteResS s (sailRdReg s rs) w data := by
   rw [h.sailRdReg_eq] at hx ⊢
-  generalize hv : Arch_Model.rX_bits a rs = v at hx ⊢
+  generalize hv : RV64_Arch_Model.rX_bits a rs = v at hx ⊢
   rcases hw with rfl | rfl | rfl | rfl
   · vwr_case 1
   · vwr_case 2
@@ -372,7 +372,7 @@ theorem Rel.prim_vwriteRes (h : Rel a s) (rs : BitVec 5) (w : Nat) (data : BitVe
 theorem RamOK.inRAM {s : St} {v : BitVec 64} {w : Nat} (hr : RamOK s v w) : ∀ k, k < w → inRAM (v.toNat + k) := by
   intro k hk
   obtain ⟨h1, h2, -⟩ := hr
-  simp only [LIFTRV64Sail.Sail_Bridge.inRAM, Arch_Model.plat_ram_base, Arch_Model.plat_ram_size]
+  simp only [LIFTRV64Sail.Sail_Bridge.inRAM, RV64_Arch_Model.plat_ram_base, RV64_Arch_Model.plat_ram_size]
   omega
 
 theorem RamOK.aligned {s : St} {v : BitVec 64} {w : Nat} (hw : MemW w) (hr : RamOK s v w) :
@@ -384,7 +384,7 @@ theorem RamOK.aligned {s : St} {v : BitVec 64} {w : Nat} (hw : MemW w) (hr : Ram
   exact (beq_iff_eq.mp this.symm)
 
 theorem Rel.ramOK_mmio (h : Rel a s) {v : BitVec 64} {w : Nat} (hr : RamOK s v w) :
-    Arch_Model.within_mmio_readable a v w = false ∧ Arch_Model.within_mmio_writable a v w = false := by
+    RV64_Arch_Model.within_mmio_readable a v w = false ∧ RV64_Arch_Model.within_mmio_writable a v w = false := by
   obtain ⟨-, -, -, h4, h5⟩ := hr
   rw [h.within_mmio_readable] at h4
   rw [h.within_mmio_writable] at h5
@@ -479,7 +479,7 @@ theorem Rel.prim_amoWrite (h : Rel a s) (va : BitVec 64) (w : Nat) (data : BitVe
 
 /-! ## `SailPrim` from `Rel` -/
 
-/-- **`SailPrim` holds of every Sail state that holds an `Arch_Model` machine**, in every privilege and translation
+/-- **`SailPrim` holds of every Sail state that holds an `RV64_Arch_Model` machine**, in every privilege and translation
 mode: each per-instruction theorem (`sail_read64.<NAME>`) holds for every such state, under its side condition
 `ReadSide` alone. -/
 theorem SailPrim.of_rel (h : Rel a s) : SailPrim s where

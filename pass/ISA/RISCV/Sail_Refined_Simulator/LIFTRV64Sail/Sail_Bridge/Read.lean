@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c stage 1): `Arch_Model`'s instruction terms are the reading of Sail's own RV64 `execute`
+# LIFT route 1 on RV64 (G5c stage 1): `RV64_Arch_Model`'s instruction terms are the reading of Sail's own RV64 `execute`
 
 The tables below are the RV64 instruction kinds of stage 1: RV64I, M, A (Zaamo, Zalrsc), the CSR and system
 instructions (101 kinds) and the compressed ones (34). For each, `isem_read_table` (`pass/ISA/Shared/LIFT/ISemRead.lean`)
@@ -37,7 +37,7 @@ open LIFT.ISem
 /-! ## RV64I: the upper immediates, jumps, branches, loads and stores -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | LUI (imm : BitVec 20) (rd : BitVec 5) => .UTYPE imm rd .LUI
   | AUIPC (imm : BitVec 20) (rd : BitVec 5) => .UTYPE imm rd .AUIPC
@@ -64,7 +64,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
 /-! ## RV64I: the register-immediate and register-register operations -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | ADDI (imm : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .ITYPE imm rs1 rd .ADDI
   | SLTI (imm : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .ITYPE imm rs1 rd .SLTI
@@ -89,7 +89,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
 /-! ## RV64I: the word operations -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | ADDIW (imm : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .ADDIW imm rs1 rd
   | ADDW (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .RTYPEW rs2 rs1 rd .ADDW
@@ -104,7 +104,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
 /-! ## FENCE, read and checked; proved below with a case on FIOM -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | FENCE (pred : BitVec 4) (succ : BitVec 4) => .FENCE pred succ
 
@@ -126,7 +126,7 @@ theorem sail_read64.FENCE (pred succ : BitVec 4) (s : St) (hp : SailPrim s) (_ :
 /-! ## M -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | MUL (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .MUL rs2 rs1 rd ⟨false, true, true⟩
   | MULH (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .MUL rs2 rs1 rd ⟨true, true, true⟩
@@ -145,7 +145,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
 /-! ## A: the AMOs (Zaamo) -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | AMOSWAP_W (aq : Bool) (rl : Bool) (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .AMO .AMOSWAP aq rl rs2 rs1 4 rd
   | AMOSWAP_D (aq : Bool) (rl : Bool) (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .AMO .AMOSWAP aq rl rs2 rs1 8 rd
@@ -169,7 +169,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
 /-! ## A: LR (Zalrsc) -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | LR_W (aq : Bool) (rl : Bool) (rs1 : BitVec 5) (rd : BitVec 5) => .LOADRES aq rl rs1 4 rd
   | LR_D (aq : Bool) (rl : Bool) (rs1 : BitVec 5) (rd : BitVec 5) => .LOADRES aq rl rs1 8 rd
@@ -177,7 +177,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
 /-! ## A: SC (Zalrsc), read and checked; proved below with a case on the reservation -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | SC_W (aq : Bool) (rl : Bool) (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .STORECON aq rl rs2 rs1 4 rd
   | SC_D (aq : Bool) (rl : Bool) (rs2 : BitVec 5) (rs1 : BitVec 5) (rd : BitVec 5) => .STORECON aq rl rs2 rs1 8 rd
@@ -209,7 +209,7 @@ theorem sail_read64.SC_D (aq rl : Bool) (rs2 rs1 rd : BitVec 5) (s : St) (_ : Sa
 /-! ## The CSR instructions, read and checked; proved in `Sys.lean` -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | CSRRW (csr : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .CSRReg csr rs1 rd .CSRRW
   | CSRRS (csr : BitVec 12) (rs1 : BitVec 5) (rd : BitVec 5) => .CSRReg csr rs1 rd .CSRRS
@@ -221,7 +221,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem :
 /-! ## ECALL and EBREAK -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | ECALL => .ECALL
   | EBREAK => .EBREAK
@@ -229,14 +229,14 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
 /-! ## MRET, read and checked; proved in `Sys.lean` -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | MRET => .MRET
 
 /-! ## The other system instructions -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | SRET => .SRET
   | WFI => .WFI
@@ -251,7 +251,7 @@ isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
 /-! ## The compressed instructions -/
 
 isem_read_table sailRead64 LIFTRV64Sail.ISem prove sailReadProof64 sail_read64 :
-    fun (i : Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
+    fun (i : RV64_Arch_Model.Instr) (s : St) (_ : SailPrim s) (_ : ReadSide s i) =>
     LeanRV64IMAC.Functions.execute (Instr.toSail i) s where
   | C_ILLEGAL (h : BitVec 16) => .C_ILLEGAL h
   | C_NOP (imm : BitVec 6) => .C_NOP imm

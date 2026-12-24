@@ -1,9 +1,9 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: the end of a fast step
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: the end of a fast step
 
 `fin_rspec`: the end of a step on the fast path (`Fast_Engine.fin`: `minstret` when `mincB`, and every second step
-the tick of `mcycle` when `mcycB`, `mtime` and `mip.MTI`) is `Arch_Model`'s `finish` (`Fast_Arch_Proof/Retire.lean`),
+the tick of `mcycle` when `mcycB`, `mtime` and `mip.MTI`) is `RV64_Arch_Model`'s `finish` (`Fast_Arch_Proof/Retire.lean`),
 from the machine the instruction left (`afterExec`: the new pc in `nextPC`, the new registers and memory). The fast
 path's flags are `hotOf`'s, by the invariant. The timer bit of `mip` is `mip_tick64`.
 -/
@@ -11,7 +11,7 @@ import LIFTRV64Sail.Fast_Arch_Proof.Retire
 
 namespace LIFTRV64Sail.Fast_Arch_Proof
 
-open LIFTRV64Sail Fast_Engine LIFTRV Arch_Model LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Fast_Arch_Proof
+open LIFTRV64Sail Fast_Engine LIFTRV RV64_Arch_Model LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Fast_Arch_Proof
 
 theorem u64_add_one (v : UInt64) : (v + 1).toBitVec = v.toBitVec + 1#64 := by
   rw [UInt64.toBitVec_add]; rfl
@@ -52,7 +52,7 @@ def afterExec (a : Machine) (pc' : UInt64) (x' : Regs) (pages' : Pages) : Machin
   { a with minstret_increment := should_inc_minstret a a.priv, nextPC := pc'.toBitVec, x := viewX x',
            mem := viewMem64 pages' a.mem }
 
-/-- **The end of a step on the fast path is `Arch_Model`'s `finish`**, from the machine the instruction left. -/
+/-- **The end of a step on the fast path is `RV64_Arch_Model`'s `finish`**, from the machine the instruction left. -/
 theorem fin_rspec (m : M) (h : Inv m) (pc' : UInt64) (x' : Regs) (pages' : Pages)
     (hx0 : rget x' 0 = 0) (hp : PagesOK pages')
     (hd : (driverStep (view m).1 (view m).2).2 = finish (afterExec (view m).1 pc' x' pages') (view m).2) :

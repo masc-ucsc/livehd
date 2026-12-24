@@ -4,7 +4,7 @@
 
 Every theorem of the prefix's Sail-free modules gets an `#audit_axioms` line here (only `propext`,
 `Classical.choice`, `Quot.sound`). A root of `.build-proj.sh`; nothing imports it. It also imports the RV64
-`Arch_Model`, `lift_run64`'s run loop and the engine lockstep harness (`EngineLockstep.lean`, which has no
+`RV64_Arch_Model`, `lift_run64`'s run loop and the engine lockstep harness (`EngineLockstep.lean`, which has no
 theorems), so `.build-proj.sh` builds them, and gates their entry points. The
 theorems that need Sail's model (the bridge, `Sail_Bridge/`) are gated by `Sail_Bridge/Audit.lean` (lake).
 -/
@@ -24,16 +24,16 @@ import LIFTRV64Sail.EngineLockstep
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the control layer's entry points
-#audit_axioms LIFTRV64Sail.Arch_Model.execute
-#audit_axioms LIFTRV64Sail.Arch_Model.ext_decode
-#audit_axioms LIFTRV64Sail.Arch_Model.ext_decode_compressed
-#audit_axioms LIFTRV64Sail.Arch_Model.try_step
-#audit_axioms LIFTRV64Sail.Arch_Model.driverStep
-#audit_axioms LIFTRV64Sail.Arch_Model.init
-#audit_axioms LIFTRV64Sail.Arch_Model.translateAddr
-#audit_axioms LIFTRV64Sail.Arch_Model.pt_walk
-#audit_axioms LIFTRV64Sail.Arch_Model.flush_TLB
-#audit_axioms LIFTRV64Sail.Arch_Model.exception_handler
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.execute
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.ext_decode
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.ext_decode_compressed
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.try_step
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.driverStep
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.init
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.translateAddr
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.pt_walk
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.flush_TLB
+#audit_axioms LIFTRV64Sail.RV64_Arch_Model.exception_handler
 #audit_axioms LIFTRV64Sail.Run.run
 #audit_axioms LIFTRV64Sail.Run.commitLine
 #audit_axioms LIFTRV64Sail.Run.fold
@@ -176,7 +176,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.ISem.sem_C_MV.disp
 #audit_axioms LIFTRV64Sail.ISem.sem_C_EBREAK.disp
 #audit_axioms LIFTRV64Sail.ISem.sem_C_ADD.disp
--- the facts of `Arch_Model` alone (`Arch_Facts/`): for every step, with no class, a step changes memory only at the
+-- the facts of `RV64_Arch_Model` alone (`Arch_Facts/`): for every step, with no class, a step changes memory only at the
 -- bytes the runner's fold writes and never at or above 2^32; the fold keeps the memory; `Run.run` = `driverRun`
 #audit_axioms LIFTRV64Sail.Sail_Bridge.execute_frame_all
 #audit_axioms LIFTRV64Sail.Sail_Bridge.execute_high
@@ -361,7 +361,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.setWidth5_toNat
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.rX_bits_view
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.wX_bits_view
--- the engine `fast` refines `Arch_Model`: the invariant, the slow path for every step, the pages, translation and
+-- the engine `fast` refines `RV64_Arch_Model`: the invariant, the slow path for every step, the pages, translation and
 -- the fetch on the fast path, the end of a fast step, the start (Fast_Arch_Proof/{Mem,Bytes,Frame,Slow,Retire,Fin,
 -- Guards,Xlat,Map,FastStep,Loader}.lean)
 -- Mem: the pages under the view (`viewMem64`), aligned writes of 1, 2, 4, 8 bytes as `writeBytes`, the copy-back
@@ -527,7 +527,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.memOfImage_eq
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.view_load
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.load_inv
--- the engine `fast`: its decoder, every arm of its step and its runs, against `Arch_Model`
+-- the engine `fast`: its decoder, every arm of its step and its runs, against `RV64_Arch_Model`
 -- (Fast_Arch_Proof/{Bits,DecSpec,Alu,Rtype,Branch,Load,Store,FastPath,ArchFast}.lean)
 -- Bits: the decoder's fields and immediates as the bit ranges ext_decode reads; the step's 64-bit values as BitVec
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.field_eq
@@ -712,7 +712,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.run_eq_runN
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.loopStats_loop
 #audit_axioms LIFTRV64Sail.Fast_Arch_Proof.runStats_run
--- the RV64 engines and their contracts against `Arch_Model`'s driver loop (Engine.lean, EngineSound.lean)
+-- the RV64 engines and their contracts against `RV64_Arch_Model`'s driver loop (Engine.lean, EngineSound.lean)
 #audit_axioms LIFTRV64Sail.archRef
 #audit_axioms LIFTRV64Sail.fastEngine
 #audit_axioms LIFTRV64Sail.archEngine
@@ -814,7 +814,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Generated_Engine.fastIface_sound
 #audit_axioms LIFTRV64Sail.Generated_Engine.compileRun_arch
 -- the engine `generated`'s step (`Generated_Engine/Sound.lean`): every arm from the compiler's theorem, `semOf.sound` and
--- the decoder's facts; one step is `Arch_Model`'s driver step on the view; its loops are the driver loop on the view
+-- the decoder's facts; one step is `RV64_Arch_Model`'s driver step on the view; its loops are the driver loop on the view
 #audit_axioms LIFTRV64Sail.Generated_Engine.sext_field
 #audit_axioms LIFTRV64Sail.Generated_Engine.immI_f
 #audit_axioms LIFTRV64Sail.Generated_Engine.immS_f
@@ -855,7 +855,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Generated_Engine.genRunStats_run
 -- the instruction codes (`Instruction_Code/*.lean`): the contract every dispatch needs (the code's arms in
 -- continuation style are their direct form's `elim`; `miss` only at the unknown instruction; a decoded store writes
--- only its physical address's 8-byte word; the code's step is `Arch_Model`'s driver step on the view), met by the
+-- only its physical address's 8-byte word; the code's step is `RV64_Arch_Model`'s driver step on the view), met by the
 -- hand-written arms (their step is `Fast_Engine.stepF`, by `rfl`)
 #audit_axioms LIFTRV64Sail.Instruction_Code.stepOf
 #audit_axioms LIFTRV64Sail.Instruction_Code.resultOf
@@ -891,7 +891,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Instruction_Code.generated_store_ok
 #audit_axioms LIFTRV64Sail.Instruction_Code.generatedContract
 -- the step dispatch (`Step_Dispatch/*.lean`), for any code with the contract: a fast step keeps `k`, the step is
--- `Arch_Model`'s driver step on the view, the loop is `runByStep`; for the hand code the loop is `Fast_Engine.loop`,
+-- `RV64_Arch_Model`'s driver step on the view, the loop is `runByStep`; for the hand code the loop is `Fast_Engine.loop`,
 -- for the generated code `genLoop`
 #audit_axioms LIFTRV64Sail.Step_Dispatch.loop
 #audit_axioms LIFTRV64Sail.Step_Dispatch.fin_next_k

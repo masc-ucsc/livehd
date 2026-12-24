@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Arch_Model`: the machine, the configuration, the registers and the reset
+# LIFT route 1, `RV32_Arch_Model`: the machine, the configuration, the registers and the reset
 
-`Machine` is the state `Arch_Model` steps: the shared RV32 state (`LIFTRV.State`: pc, x, CSRs,
+`Machine` is the state `RV32_Arch_Model` steps: the shared RV32 state (`LIFTRV.State`: pc, x, CSRs,
 privilege), the Sail registers that the step itself uses (`nextPC`, `minstret_increment`), the HTIF
 device and the memory (`LIFT.Mem`).
 
@@ -11,7 +11,7 @@ device and the memory (`LIFT.Mem`).
 Sail's model has 166 registers. In this configuration (`Sail/intake/configs/rv32imc_lift.json`)
 most of them never change after `init_model`, because no instruction can reach a write to them:
 the CSR is not accessible (`is_CSR_accessible` is false: S, U, F, V, PMP, Smcntrpmf, Zkr, Zicfilp
-are off), or the register belongs to an unselected extension. `Arch_Model` uses their values as constants:
+are off), or the register belongs to an unselected extension. `RV32_Arch_Model` uses their values as constants:
 
 | Sail register | value | why it never changes |
 |---|---|---|
@@ -31,19 +31,19 @@ The lockstep harness (`Sail_Oracle/Lockstep.lean`) checks these values on Sail's
 
 The memory map is Sail's six registers `plat_ram_base` .. `plat_clint_size`. They are constant during
 a run, but a start sequence may set them after `sail_model_init` (Sail's `init_model` then checks that
-the regions do not overlap). `Machine.plat` holds them, so one `Arch_Model` serves every platform:
+the regions do not overlap). `Machine.plat` holds them, so one `RV32_Arch_Model` serves every platform:
 - `Platform.lift`, the configuration's map (`rv32imc_lift.json`: RAM at 0x80000000, 2 GiB; ROM at
   0x1000; CLINT at 0x2000000). It is `Machine.plat`'s default: route 1's engines and `archStart` use it;
 - any other map is a `Platform` value given by its user (a design repository defines its core's),
   for example RAM over the whole 32-bit space [0, 2^32) with the ROM and the CLINT above it
   (physical addresses have 34 bits in RV32; a load, store or fetch reaches only the first 2^32).
-  `initOn` starts `Arch_Model` on it and `Sail_Oracle.startSeqOn` starts Sail's model on it.
+  `initOn` starts `RV32_Arch_Model` on it and `Sail_Oracle.startSeqOn` starts Sail's model on it.
 -/
 import LIFT.Mem
 import LIFTRV.Arch
-import LIFTRV32Sail.Arch_Model.Types
+import LIFTRV32Sail.RV32_Arch_Model.Types
 
-namespace LIFTRV32Sail.Arch_Model
+namespace LIFTRV32Sail.RV32_Arch_Model
 
 open LIFTRV
 
@@ -124,7 +124,7 @@ structure Htif where
   payload_writes : BitVec 4 := 0
   deriving Repr, DecidableEq
 
-/-- The state of `Arch_Model`. `toState.pc` is Sail's `PC`, `toState.priv` its `cur_privilege`. -/
+/-- The state of `RV32_Arch_Model`. `toState.pc` is Sail's `PC`, `toState.priv` its `cur_privilege`. -/
 structure Machine extends LIFTRV.State where
   /-- Sail's `nextPC`: where `tick_pc` moves `PC` at the end of a step -/
   nextPC             : BitVec 32
@@ -164,7 +164,7 @@ def privLevel_to_bits : Priv → BitVec 2
   | .machine => 0b11#2
 
 /-- Sail's `privLevel_bits_forwards (b, 0)`. `0b10` is an internal error in Sail; it cannot occur
-here (`mstatus.MPP` only ever holds 0b00 or 0b11), and `Arch_Model` maps it to `machine`. -/
+here (`mstatus.MPP` only ever holds 0b00 or 0b11), and `RV32_Arch_Model` maps it to `machine`. -/
 def privLevel_of_bits (b : BitVec 2) : Priv :=
   if b = 0b00#2 then .user else if b = 0b01#2 then .supervisor else .machine
 
@@ -214,4 +214,4 @@ def initOn (pl : Platform) (misa : BitVec 32) (entry : BitVec 32) (tohost : Opti
   let m := init entry tohost mem
   { m with x := fun _ => 0#32, csr := { m.csr with misa := misa }, plat := pl }
 
-end LIFTRV32Sail.Arch_Model
+end LIFTRV32Sail.RV32_Arch_Model

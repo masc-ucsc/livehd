@@ -3,8 +3,8 @@
 # LIFT route 1, the bridge: the compressed decoder (milestone M4: C)
 
 For every 16-bit parcel, Sail's compressed decoder (`ext_decode_compressed`, which is
-`encdec_compressed_backwards`, 26 patterns in a row) returns the image of `Arch_Model`'s
-(`Arch_Model.ext_decode_compressed`) when Zca is on (`misa.C`), and `C_ILLEGAL` when it is off; the state
+`encdec_compressed_backwards`, 26 patterns in a row) returns the image of `RV32_Arch_Model`'s
+(`RV32_Arch_Model.ext_decode_compressed`) when Zca is on (`misa.C`), and `C_ILLEGAL` when it is off; the state
 is kept. The proof is M2.4's (`Decode.lean`): split on bits 1..0 and 15..13, then on the fields the
 patterns of that group compare (bit 12, bits 11..10 and 6..5, whether `rd`, `rs2` or an immediate is
 0, whether `rd` is `sp`), until every comparison of both decoders is decided, and evaluate both by
@@ -21,9 +21,9 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
-/-! ## Fields of a parcel that span several of `Arch_Model`'s fields -/
+/-! ## Fields of a parcel that span several of `RV32_Arch_Model`'s fields -/
 
 theorem c15_10_iff (w : BitVec 16) (c : BitVec 6) :
     (w.extractLsb 15 10 = c) ↔ (w.extractLsb 15 13 = c.extractLsb 5 3 ∧ w.extractLsb 12 12 = c.extractLsb 2 2 ∧
@@ -63,13 +63,13 @@ macro_rules
   | `(tactic| cdec_leaf [$args,*]) => `(tactic| simp [encdec_compressed_backwards, Sail.BitVec.extractLsb,
       estate_pure_bind, ite_app, regidx_beq, bne, sail_zreg_eq, sail_sp_eq, encdec_reg_backwards_eq,
       encdec_reg_backwards_pure, encdec_reg_backwards_matches_eq, encdec_creg_backwards_eq,
-      encdec_creg_backwards_matches_eq, bind, EStateM.bind, pure, EStateM.pure, Arch_Model.ext_decode_compressed,
+      encdec_creg_backwards_matches_eq, bind, EStateM.bind, pure, EStateM.pure, RV32_Arch_Model.ext_decode_compressed,
       Instr.toSail, LeanRV32IMC.Functions.xlen, LeanRV32IMC.Functions.not, c15_10_iff, c15_12_iff, c6_0_iff,
       cword_iff, $args,*])
 
 /-- The statement for one parcel with Zca on. -/
 def DecCOK (s : St) (w : BitVec 16) : Prop :=
-  encdec_compressed_backwards w s = EStateM.Result.ok (Instr.toSail (Arch_Model.ext_decode_compressed w)) s
+  encdec_compressed_backwards w s = EStateM.Result.ok (Instr.toSail (RV32_Arch_Model.ext_decode_compressed w)) s
 
 set_option hygiene false in
 /-- One case, with every hypothesis in scope. -/
@@ -127,15 +127,15 @@ theorem decC_off (hcz : currentlyEnabled .Ext_Zca s = .ok false s) (w : BitVec 1
   cdec_leaf [hcz]
 
 /-- **The compressed decoder lemma.** Under `Rel`, on every 16-bit parcel, Sail's
-`ext_decode_compressed` returns the image of `Arch_Model.ext_decode_compressed` when Zca is on, and
+`ext_decode_compressed` returns the image of `RV32_Arch_Model.ext_decode_compressed` when Zca is on, and
 `C_ILLEGAL` when it is off; the state is kept. -/
 theorem ext_decode_compressed_eq (h : Rel a s) (w : BitVec 16) :
     LeanRV32IMC.Functions.ext_decode_compressed w s =
-      EStateM.Result.ok (Instr.toSail (if Arch_Model.currentlyEnabled a .Ext_Zca then Arch_Model.ext_decode_compressed w
+      EStateM.Result.ok (Instr.toSail (if RV32_Arch_Model.currentlyEnabled a .Ext_Zca then RV32_Arch_Model.ext_decode_compressed w
         else .C_ILLEGAL w)) s := by
   have hcz := h.cE_Zca
   unfold LeanRV32IMC.Functions.ext_decode_compressed
-  cases hz : Arch_Model.currentlyEnabled a .Ext_Zca
+  cases hz : RV32_Arch_Model.currentlyEnabled a .Ext_Zca
   · rw [hz] at hcz; simp only [Bool.false_eq_true, ite_false, Instr.toSail]; exact decC_off hcz w
   · rw [hz] at hcz
     simp only [ite_true]

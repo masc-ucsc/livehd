@@ -3,14 +3,14 @@
 # LIFT route 1 on RV64: the engines' contracts
 
 Each RV64 engine of `Engine.lean` has LIFT's contract against `archRef` (`IsaEngine.SoundWith`, `LIFT/Engine.lean`):
-from every state with the engine's invariant, a run of `n` steps keeps the invariant and is `n` steps of `Arch_Model`'s
+from every state with the engine's invariant, a run of `n` steps keeps the invariant and is `n` steps of `RV64_Arch_Model`'s
 driver loop on the view, with the same stop and the same steps left; the loaded state stands for `lift_run64`'s
 start; the counting run is the run. Kernel-only, gated in `LIFTRV64Sail/Audit.lean`.
 - `archRef_runN`: the reference loop is the driver loop of `Arch_Facts` (`Sail_Bridge.driverRun`, the loop of the
   theorems about Sail): the same machine, steps left and stop;
 - `fastEngine_sound`: `fast` with `Fast_Engine`'s invariant (`Fast_Arch_Proof.Inv`), from `runN_view` and
   `loop_eq_runN` (`Fast_Arch_Proof/ArchFast.lean`); `fastEngine_load_inv`, `fastEngine_run_view`;
-- `generatedEngine_sound`: `generated` with `Fast_Engine`'s invariant, from `genRun_view` (its step is `Arch_Model`'s
+- `generatedEngine_sound`: `generated` with `Fast_Engine`'s invariant, from `genRun_view` (its step is `RV64_Arch_Model`'s
   driver step on the view by the compiler's theorem, `Generated_Engine/Sound.lean`) and `genRunStats_run`;
   `generatedEngine_load_inv`, `generatedEngine_run_view`;
 - `archEngine_sound`: `arch` with the runner's invariant (`ArchInv`: the page table's pages hold 4096 bytes and its
@@ -28,7 +28,7 @@ start; the counting run is the run. Kernel-only, gated in `LIFTRV64Sail/Audit.le
 - `knobEngine_sound`: every engine the knobs compose has the contract; `knobEngine_load_inv`;
 - `selectEngine_sound`, `selectEngine_run`: every engine the selector returns (`lift_run64 engine:<name>`: `arch`, or
   a knob engine by any knob spelling) has the contract, and its loaded state its invariant, for every image; so its
-  run from the loaded image, seen through its view, is `Arch_Model`'s driver loop from `lift_run64`'s start, with the
+  run from the loaded image, seen through its view, is `RV64_Arch_Model`'s driver loop from `lift_run64`'s start, with the
   same stop and steps left (`selectEngine_run_driver`: as `Sail_Bridge.driverRun`, the loop of the theorems about
   Sail), and the counting run is the run; `selectEngine_core_sound`: the same engine one step at a time as a core
   engine (`Sim.Engine_Core`), what the lockstep harness runs two of.
@@ -52,9 +52,9 @@ def toRunStop : LIFT.Stop → Run.Stop
   | .done => .done
   | _ => .fuel
 
-/-- **The reference loop is `Arch_Model`'s driver loop** (`Sail_Bridge.driverRun`): the same machine, the same steps
+/-- **The reference loop is `RV64_Arch_Model`'s driver loop** (`Sail_Bridge.driverRun`): the same machine, the same steps
 left and the same stop. -/
-theorem archRef_runN : ∀ (n : Nat) (m : Arch_Model.Machine) (cnt : Nat),
+theorem archRef_runN : ∀ (n : Nat) (m : RV64_Arch_Model.Machine) (cnt : Nat),
     (archRef.runN n (m, cnt)).1.1 = (Sail_Bridge.driverRun m cnt n).1 ∧
       (archRef.runN n (m, cnt)).2.2 = (Sail_Bridge.driverRun m cnt n).2.1 ∧
       toRunStop (archRef.runN n (m, cnt)).2.1 = (Sail_Bridge.driverRun m cnt n).2.2
@@ -64,16 +64,16 @@ theorem archRef_runN : ∀ (n : Nat) (m : Arch_Model.Machine) (cnt : Nat),
     · simp [IsaRef.runN, runByStep, Sail_Bridge.driverRun, archRef, hd, toRunStop]
     · have hd' : m.htif.done = false := by simpa using hd
       have e1 : archRef.runN (n + 1) (m, cnt) =
-          archRef.runN n ((Arch_Model.driverStep m cnt).2.1, (Arch_Model.driverStep m cnt).2.2) := by
+          archRef.runN n ((RV64_Arch_Model.driverStep m cnt).2.1, (RV64_Arch_Model.driverStep m cnt).2.2) := by
         simp only [IsaRef.runN, runByStep, archRef, hd', Bool.false_eq_true, ite_false]
       have e2 : Sail_Bridge.driverRun m cnt (n + 1) =
-          Sail_Bridge.driverRun (Arch_Model.driverStep m cnt).2.1 (Arch_Model.driverStep m cnt).2.2 n := by
+          Sail_Bridge.driverRun (RV64_Arch_Model.driverStep m cnt).2.1 (RV64_Arch_Model.driverStep m cnt).2.2 n := by
         simp only [Sail_Bridge.driverRun, hd', Bool.false_eq_true, ite_false]
       rw [e1, e2]
       exact archRef_runN n _ _
 
 /-- When the reference run reports HTIF's `done`, so does the driver loop, at the same machine. -/
-theorem archRef_runN_done (n : Nat) (m : Arch_Model.Machine) (cnt : Nat)
+theorem archRef_runN_done (n : Nat) (m : RV64_Arch_Model.Machine) (cnt : Nat)
     (hd : (archRef.runN n (m, cnt)).2.1 = .done) :
     (Sail_Bridge.driverRun m cnt n).2.2 = .done ∧ (Sail_Bridge.driverRun m cnt n).1 = (archRef.runN n (m, cnt)).1.1 := by
   obtain ⟨h1, -, h3⟩ := archRef_runN n m cnt
@@ -82,7 +82,7 @@ theorem archRef_runN_done (n : Nat) (m : Arch_Model.Machine) (cnt : Nat)
 
 /-! ## `fast` -/
 
-/-- **`fast` has LIFT's contract against `Arch_Model`'s driver loop**, with `Fast_Engine`'s invariant. -/
+/-- **`fast` has LIFT's contract against `RV64_Arch_Model`'s driver loop**, with `Fast_Engine`'s invariant. -/
 theorem fastEngine_sound : fastEngine.SoundWith archRef Fast_Arch_Proof.Inv where
   load img tohost := Fast_Arch_Proof.view_load img tohost {}
   run s h n := by
@@ -102,7 +102,7 @@ theorem fastEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat) :
     Fast_Arch_Proof.Inv (fastEngine.load img tohost) :=
   Fast_Arch_Proof.load_inv img tohost {}
 
-/-- **`fast`'s run from a loaded image is `Arch_Model`'s driver loop from `lift_run64`'s start**, seen through the
+/-- **`fast`'s run from a loaded image is `RV64_Arch_Model`'s driver loop from `lift_run64`'s start**, seen through the
 view. -/
 theorem fastEngine_run_view (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (fastEngine.view (fastEngine.run (fastEngine.load img tohost) n).1, (fastEngine.run (fastEngine.load img tohost) n).2) =
@@ -111,7 +111,7 @@ theorem fastEngine_run_view (img : HDLProof.Run.Image) (tohost : Option Nat) (n 
 
 /-! ## `generated` -/
 
-/-- **`generated` has LIFT's contract against `Arch_Model`'s driver loop**, with `Fast_Engine`'s invariant. -/
+/-- **`generated` has LIFT's contract against `RV64_Arch_Model`'s driver loop**, with `Fast_Engine`'s invariant. -/
 theorem generatedEngine_sound : generatedEngine.SoundWith archRef Fast_Arch_Proof.Inv where
   load img tohost := Fast_Arch_Proof.view_load img tohost {}
   run s h n := by
@@ -132,7 +132,7 @@ theorem generatedEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat
     Fast_Arch_Proof.Inv (generatedEngine.load img tohost) :=
   Fast_Arch_Proof.load_inv img tohost {}
 
-/-- **`generated`'s run from a loaded image is `Arch_Model`'s driver loop from `lift_run64`'s start**, seen through
+/-- **`generated`'s run from a loaded image is `RV64_Arch_Model`'s driver loop from `lift_run64`'s start**, seen through
 the view. -/
 theorem generatedEngine_run_view (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
     (generatedEngine.view (generatedEngine.run (generatedEngine.load img tohost) n).1,
@@ -142,11 +142,11 @@ theorem generatedEngine_run_view (img : HDLProof.Run.Image) (tohost : Option Nat
 /-! ## `arch` -/
 
 /-- `compactX` leaves the machine as it is. -/
-theorem compactX_eq (a : Arch_Model.Machine) : compactX a = a := by
+theorem compactX_eq (a : RV64_Arch_Model.Machine) : compactX a = a := by
   simp [compactX]
 
 /-- **`lift_run64 engine:arch`'s loop is `Run.run`.** -/
-theorem archRunC_eq_run : ∀ (n : Nat) (pages : Std.HashMap Nat ByteArray) (m : Arch_Model.Machine) (cnt : Nat),
+theorem archRunC_eq_run : ∀ (n : Nat) (pages : Std.HashMap Nat ByteArray) (m : RV64_Arch_Model.Machine) (cnt : Nat),
     archRunC pages m cnt n = Run.run pages m cnt n
   | 0, _, _, _ => rfl
   | n + 1, pages, m, cnt => by
@@ -159,13 +159,13 @@ theorem archRunC_eq_run : ∀ (n : Nat) (pages : Std.HashMap Nat ByteArray) (m :
 /-- The invariant of `arch`'s state: the page table's pages hold 4096 bytes, and its memory is the machine's. -/
 def ArchInv (s : ArchState) : Prop := Run.PagesOK s.pages ∧ Run.memOfPages s.pages = s.m.mem
 
-/-- One step of `arch` keeps the invariant and is `Arch_Model`'s driver step. -/
+/-- One step of `arch` keeps the invariant and is `RV64_Arch_Model`'s driver step. -/
 theorem archStep_spec (s : ArchState) (h : ArchInv s) :
-    ArchInv (archStep s) ∧ ((archStep s).m, (archStep s).cnt) = (Arch_Model.driverStep s.m s.cnt).2 := by
+    ArchInv (archStep s) ∧ ((archStep s).m, (archStep s).cnt) = (RV64_Arch_Model.driverStep s.m s.cnt).2 := by
   obtain ⟨h1, h2, h3⟩ := Sail_Bridge.fold_step_all s.cnt h.1 h.2
   have hm := Sail_Bridge.fold_step_machine s.cnt h.1 h.2
   unfold archStep
-  generalize hD : Arch_Model.driverStep s.m s.cnt = D at h1 h2 h3 hm
+  generalize hD : RV64_Arch_Model.driverStep s.m s.cnt = D at h1 h2 h3 hm
   obtain ⟨st, m', cnt'⟩ := D
   simp only at h1 h2 h3 hm ⊢
   generalize hF : Run.fold s.pages s.m st m' = F at h1 h2 h3 hm
@@ -174,7 +174,7 @@ theorem archStep_spec (s : ArchState) (h : ArchInv s) :
   rw [compactX_eq]
   exact ⟨⟨h2, h3⟩, by rw [hm]⟩
 
-/-- **`arch` has LIFT's contract against `Arch_Model`'s driver loop**, with the runner's invariant. -/
+/-- **`arch` has LIFT's contract against `RV64_Arch_Model`'s driver loop**, with the runner's invariant. -/
 theorem archEngine_sound : archEngine.SoundWith archRef ArchInv :=
   IsaEngine.ofStep_sound "arch" (archLoad {}) (fun s => some (archStep s)) (fun s => s.m.htif.done)
     (fun s => (s.m, s.cnt)) archCommitLine archRef ArchInv (fun _ _ => rfl)
@@ -183,13 +183,13 @@ theorem archEngine_sound : archEngine.SoundWith archRef ArchInv :=
     (fun _ => rfl)
 
 /-- `arch`'s loaded state has the runner's invariant, for every image and profile. -/
-theorem archEngine_load_inv (prof : Arch_Model.Profile64) (img : HDLProof.Run.Image) (tohost : Option Nat) :
+theorem archEngine_load_inv (prof : RV64_Arch_Model.Profile64) (img : HDLProof.Run.Image) (tohost : Option Nat) :
     ArchInv (archLoad prof img tohost) :=
   ⟨Run.pagesOfImage_ok img, rfl⟩
 
 /-! ## The step dispatch, for any code with the contract -/
 
-/-- **The step dispatch's run is `Arch_Model`'s driver loop on the view**, and keeps `Fast_Engine`'s invariant, for
+/-- **The step dispatch's run is `RV64_Arch_Model`'s driver loop on the view**, and keeps `Fast_Engine`'s invariant, for
 every instruction code with the contract: its loop is `runByStep` on the code's step
 (`Step_Dispatch.run_eq_runByStep`), each step the driver step on the view (`Step_Dispatch.step_view`), and HTIF's
 `done` is the view's under the invariant (`Fast_Arch_Proof.done_view`). -/
@@ -365,7 +365,7 @@ theorem selectEngine_sound {name : String} {b : AnyEngine RefState} (h : selectE
   · exact ⟨_, knobEngine_sound ⟨.generated, .block⟩, knobEngine_load_inv ⟨.generated, .block⟩⟩
 
 /-- **`lift_run64 engine:<name>`**: whatever engine the selector returns, its run of `n` steps from the loaded image,
-seen through its view, is `n` steps of `Arch_Model`'s driver loop from `lift_run64`'s start (`Run.start`, the tick
+seen through its view, is `n` steps of `RV64_Arch_Model`'s driver loop from `lift_run64`'s start (`Run.start`, the tick
 count 0), with the same stop and steps left; and the counting run is the run. -/
 theorem selectEngine_run {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b)
     (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :

@@ -1,31 +1,31 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1: `Fast_Engine` refines `Arch_Model`
+# LIFT route 1: `Fast_Engine` refines `RV32_Arch_Model`
 
 The theorems of milestone M2.3 (kernel-only, gated in `LIFTRV32Sail/Audit.lean`):
-- `Fast_Engine.step_view`: one step of `Fast_Engine` keeps the invariant and is `Arch_Model`'s driver step on the view;
-- `Fast_Engine.runN_view`: `n` steps of `Fast_Engine` are `n` steps of `Arch_Model`'s driver loop (`archRunN`);
+- `Fast_Engine.step_view`: one step of `Fast_Engine` keeps the invariant and is `RV32_Arch_Model`'s driver step on the view;
+- `Fast_Engine.runN_view`: `n` steps of `Fast_Engine` are `n` steps of `RV32_Arch_Model`'s driver loop (`archRunN`);
 - `Fast_Engine.loop_eq_runN`: the simulator's loop (the state's fields as arguments) is `runN`;
-- `Fast_Engine.run_init`: `Fast_Engine.run` (what `lift_run` calls) from the start state is `Arch_Model`'s driver loop from
-  `Arch_Model.init`.
+- `Fast_Engine.run_init`: `Fast_Engine.run` (what `lift_run` calls) from the start state is `RV32_Arch_Model`'s driver loop from
+  `RV32_Arch_Model.init`.
 -/
 import LIFTRV32Sail.Fast_Arch_Proof.FastPath
 namespace LIFTRV32Sail.Fast_Engine
 open LIFTRV32Sail LIFTRV Fast_Arch_Proof
 
-/-- `Arch_Model`'s driver loop, as `Fast_Engine.runN` runs it: at most `n` steps, stopping when HTIF is done or
-at a step `Arch_Model` does not model. -/
-def archRunN : Nat → Arch_Model.Machine × Nat → (Arch_Model.Machine × Nat) × Stop × Nat
+/-- `RV32_Arch_Model`'s driver loop, as `Fast_Engine.runN` runs it: at most `n` steps, stopping when HTIF is done or
+at a step `RV32_Arch_Model` does not model. -/
+def archRunN : Nat → RV32_Arch_Model.Machine × Nat → (RV32_Arch_Model.Machine × Nat) × Stop × Nat
   | 0, s => (s, .fuel, 0)
   | n + 1, (a, c) =>
     if a.htif.done then ((a, c), .done, n + 1)
-    else match Arch_Model.driverStep a c with
+    else match RV32_Arch_Model.driverStep a c with
       | some s' => archRunN n s'
       | none => ((a, c), .unsupported, n + 1)
 
-/-- One step of `Fast_Engine` is one step of `Arch_Model`'s driver on the view, and keeps the invariant. -/
+/-- One step of `Fast_Engine` is one step of `RV32_Arch_Model`'s driver on the view, and keeps the invariant. -/
 theorem step_view (m : M) (h : Inv m) :
-    (∀ m', step m = some m' → Inv m') ∧ (step m).map view = Arch_Model.driverStep (view m).1 (view m).2 := by
+    (∀ m', step m = some m' → Inv m') ∧ (step m).map view = RV32_Arch_Model.driverStep (view m).1 (view m).2 := by
   have hs := stepF_spec m h
   unfold step
   revert hs
@@ -42,7 +42,7 @@ theorem step_view (m : M) (h : Inv m) :
     · simp at e
     · rw [hd]; rfl
 
-/-- `n` steps of `Fast_Engine` are `n` steps of `Arch_Model`'s driver loop on the view. -/
+/-- `n` steps of `Fast_Engine` are `n` steps of `RV32_Arch_Model`'s driver loop on the view. -/
 theorem runN_view (n : Nat) (m : M) (h : Inv m) :
     (view (runN n m).1, (runN n m).2) = archRunN n (view m) := by
   induction n generalizing m with
@@ -127,17 +127,17 @@ theorem init_inv (entry : UInt32) (tohost : Option UInt64) (pages : Pages) (hp :
     Inv (init entry tohost pages) :=
   ⟨xOfArch_zero _, hp, rfl⟩
 
-/-- `Fast_Engine`'s start state is `Arch_Model.init` on the pages' memory. -/
+/-- `Fast_Engine`'s start state is `RV32_Arch_Model.init` on the pages' memory. -/
 theorem view_init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) :
-    view (init entry tohost pages) = (Arch_Model.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages), 0) := by
+    view (init entry tohost pages) = (RV32_Arch_Model.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages), 0) := by
   unfold init
   exact view_ofArch _ _ _ rfl (by decide) rfl rfl
 
-/-- The simulator's run (`Fast_Engine.run`, what `lift_run` calls) from the start state is `Arch_Model`'s driver
-loop from `Arch_Model.init`. -/
+/-- The simulator's run (`Fast_Engine.run`, what `lift_run` calls) from the start state is `RV32_Arch_Model`'s driver
+loop from `RV32_Arch_Model.init`. -/
 theorem run_init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) (hp : PagesOK pages) (n : Nat) :
     (view (run (init entry tohost pages) n).1, (run (init entry tohost pages) n).2) =
-      archRunN n (Arch_Model.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages), 0) := by
+      archRunN n (RV32_Arch_Model.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages), 0) := by
   unfold run
   rw [loop_eq_runN, runN_view n _ (init_inv entry tohost pages hp), view_init]
 

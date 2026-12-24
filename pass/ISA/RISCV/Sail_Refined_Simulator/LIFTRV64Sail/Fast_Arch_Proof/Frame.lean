@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: Arch_Model's step, framed
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: RV64_Arch_Model's step, framed
 
-What the slow path needs of `Arch_Model`'s driver step to convert its state back to `Fast_Engine`'s, for every step
+What the slow path needs of `RV64_Arch_Model`'s driver step to convert its state back to `Fast_Engine`'s, for every step
 (no class of steps):
 - **the footprint is the fold's**: `Fast_Engine.footprint` (the bytes the slow path copies back) is the text of
   `Sail_Bridge.foldFoot` (`Arch_Facts/Fold.lean`), so the two are equal (`footprint_eq`, by `rfl`), and a byte is in
@@ -34,7 +34,7 @@ theorem mem_footList_iff (f : Option (Nat × Nat)) (k : Nat) :
     · intro h; exact ⟨k - pa, by omega, by omega⟩
 
 /-- A byte the slow path does not copy back is one the step does not write. -/
-theorem not_foldIn_of (a : Arch_Model.Machine) (st : Arch_Model.Step) (k : Nat)
+theorem not_foldIn_of (a : RV64_Arch_Model.Machine) (st : RV64_Arch_Model.Step) (k : Nat)
     (h : k ∉ footList (footprint a st)) : ¬ Sail_Bridge.foldIn a st k := by
   intro hf
   apply h
@@ -43,41 +43,41 @@ theorem not_foldIn_of (a : Arch_Model.Machine) (st : Arch_Model.Step) (k : Nat)
   exact hf
 
 /-- `try_step` ends with `tick_pc`, then the `minstret` update. -/
-theorem try_step_shape (a : Arch_Model.Machine) : ∃ (y : Arch_Model.Machine) (c : Bool) (cs : Arch_Model.Csr),
-    (Arch_Model.try_step a).2 = if c then (Arch_Model.tick_pc y).setCsr cs else Arch_Model.tick_pc y := by
-  unfold Arch_Model.try_step
+theorem try_step_shape (a : RV64_Arch_Model.Machine) : ∃ (y : RV64_Arch_Model.Machine) (c : Bool) (cs : RV64_Arch_Model.Csr),
+    (RV64_Arch_Model.try_step a).2 = if c then (RV64_Arch_Model.tick_pc y).setCsr cs else RV64_Arch_Model.tick_pc y := by
+  unfold RV64_Arch_Model.try_step
   dsimp only
   exact ⟨_, _, _, rfl⟩
 
 /-- After `try_step`, `nextPC` equals `pc` (`tick_pc` ends the step). -/
-theorem try_step_pc (a : Arch_Model.Machine) : (Arch_Model.try_step a).2.nextPC = (Arch_Model.try_step a).2.pc := by
+theorem try_step_pc (a : RV64_Arch_Model.Machine) : (RV64_Arch_Model.try_step a).2.nextPC = (RV64_Arch_Model.try_step a).2.pc := by
   obtain ⟨y, c, cs, h⟩ := try_step_shape a
   rw [h]
   cases c <;> rfl
 
-theorem tick_clock_pc (a : Arch_Model.Machine) :
-    (Arch_Model.tick_clock a).pc = a.pc ∧ (Arch_Model.tick_clock a).nextPC = a.nextPC := by
-  unfold Arch_Model.tick_clock
+theorem tick_clock_pc (a : RV64_Arch_Model.Machine) :
+    (RV64_Arch_Model.tick_clock a).pc = a.pc ∧ (RV64_Arch_Model.tick_clock a).nextPC = a.nextPC := by
+  unfold RV64_Arch_Model.tick_clock
   dsimp only
   split <;> exact ⟨rfl, rfl⟩
 
 /-- **After a driver step, `nextPC` equals `pc`.** -/
-theorem driverStep_pc (a : Arch_Model.Machine) (n : Nat) :
-    (Arch_Model.driverStep a n).2.1.nextPC = (Arch_Model.driverStep a n).2.1.pc := by
-  unfold Arch_Model.driverStep
+theorem driverStep_pc (a : RV64_Arch_Model.Machine) (n : Nat) :
+    (RV64_Arch_Model.driverStep a n).2.1.nextPC = (RV64_Arch_Model.driverStep a n).2.1.pc := by
+  unfold RV64_Arch_Model.driverStep
   dsimp only
   split
   · rw [(tick_clock_pc _).1, (tick_clock_pc _).2]; exact try_step_pc a
   · exact try_step_pc a
 
 /-- **The driver's tick count stays 0 or 1.** -/
-theorem driverStep_cnt (a : Arch_Model.Machine) (n : Nat) (hn : n ≤ 1) : (Arch_Model.driverStep a n).2.2 ≤ 1 := by
-  unfold Arch_Model.driverStep
+theorem driverStep_cnt (a : RV64_Arch_Model.Machine) (n : Nat) (hn : n ≤ 1) : (RV64_Arch_Model.driverStep a n).2.2 ≤ 1 := by
+  unfold RV64_Arch_Model.driverStep
   dsimp only
   split
   · exact Nat.zero_le _
   · rename_i h
-    have : n + 1 ≠ 2 := fun e => h (by simp [e, Arch_Model.plat_insns_per_tick])
+    have : n + 1 ≠ 2 := fun e => h (by simp [e, RV64_Arch_Model.plat_insns_per_tick])
     show n + 1 ≤ 1
     omega
 

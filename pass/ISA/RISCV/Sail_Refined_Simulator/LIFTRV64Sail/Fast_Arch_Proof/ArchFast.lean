@@ -1,9 +1,9 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64: `Fast_Engine` refines `Arch_Model`
+# LIFT route 1 on RV64: `Fast_Engine` refines `RV64_Arch_Model`
 
 From `stepF_spec` (every arm, `FastPath.lean`) to the engine's runs, for every state with the invariant:
-- `step_view`: one step of `Fast_Engine` keeps the invariant and is `Arch_Model`'s driver step on the view;
+- `step_view`: one step of `Fast_Engine` keeps the invariant and is `RV64_Arch_Model`'s driver step on the view;
 - `runN_view`: `n` steps of `runN` keep the invariant and are `n` steps of the driver loop on the view (`archLoop`,
   `LIFT.runByStep` on the driver step: the reference loop of the engines' contract), with the same stop and the same
   steps left;
@@ -16,14 +16,14 @@ namespace LIFTRV64Sail.Fast_Arch_Proof
 
 open LIFTRV64Sail Fast_Engine LIFTRV LIFTRV32Sail.Fast_Engine
 
-/-- **`Arch_Model`'s driver loop** as the engines' contract states it: at most `n` driver steps, until HTIF reports
+/-- **`RV64_Arch_Model`'s driver loop** as the engines' contract states it: at most `n` driver steps, until HTIF reports
 the end (`LIFT.runByStep` on the driver step, which is total). -/
-def archLoop (n : Nat) (s : Arch_Model.Machine × Nat) : (Arch_Model.Machine × Nat) × Stop × Nat :=
-  LIFT.runByStep (fun s => some (Arch_Model.driverStep s.1 s.2).2) (fun s => s.1.htif.done) n s
+def archLoop (n : Nat) (s : RV64_Arch_Model.Machine × Nat) : (RV64_Arch_Model.Machine × Nat) × Stop × Nat :=
+  LIFT.runByStep (fun s => some (RV64_Arch_Model.driverStep s.1 s.2).2) (fun s => s.1.htif.done) n s
 
-/-- **One step of `Fast_Engine`** keeps the invariant and is `Arch_Model`'s driver step on the view. -/
+/-- **One step of `Fast_Engine`** keeps the invariant and is `RV64_Arch_Model`'s driver step on the view. -/
 theorem step_view (m : M) (h : Inv m) :
-    Inv (step m) ∧ view (step m) = (Arch_Model.driverStep (view m).1 (view m).2).2 := by
+    Inv (step m) ∧ view (step m) = (RV64_Arch_Model.driverStep (view m).1 (view m).2).2 := by
   have hs := stepF_spec m h
   unfold step
   revert hs
@@ -39,7 +39,7 @@ theorem step_view (m : M) (h : Inv m) :
 theorem done_view (m : M) (h : Inv m) : m.k.hot.done = (view m).1.htif.done := by
   rw [h.hot]; rfl
 
-/-- **`n` steps of `Fast_Engine` are `n` steps of `Arch_Model`'s driver loop on the view**, and keep the invariant. -/
+/-- **`n` steps of `Fast_Engine` are `n` steps of `RV64_Arch_Model`'s driver loop on the view**, and keep the invariant. -/
 theorem runN_view (n : Nat) (m : M) (h : Inv m) :
     Inv (runN n m).1 ∧ (view (runN n m).1, (runN n m).2) = archLoop n (view m) := by
   induction n generalizing m with

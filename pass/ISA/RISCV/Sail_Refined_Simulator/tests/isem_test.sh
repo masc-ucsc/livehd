@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # isem_test.sh OUT_DIR: the ISem terms of RV32I, M and the CSR and system instructions (milestone G1,
-# widened in M4; read off Sail's own execute since G5a) against Arch_Model's hand-written bodies, as
+# widened in M4; read off Sail's own execute since G5a) against RV32_Arch_Model's hand-written bodies, as
 # compiled code.
 #   1. build-opt.sh builds the native isem_random (NO_DEFAULT_ROOTS=1: only its own modules, among
-#      them LIFTRV32Sail/ISemTerms.lean, the generated terms, and Arch_Model/Exec.lean, the cross-check's
+#      them LIFTRV32Sail/ISemTerms.lean, the generated terms, and RV32_Arch_Model/Exec.lean, the cross-check's
 #      proofs) into NATROOT (default OUT_DIR/natroot); check_fresh.sh checks it is a build of the current
 #      sources;
 #   2. `isem_random trials:500 seed:1`: each of the 62 rows of archTable on 500 random machines and
-#      fields, Arch_Model.execute_hand (M2.1's bodies) against the row's term (archRun), and against the
+#      fields, RV32_Arch_Model.execute_hand (M2.1's bodies) against the row's term (archRun), and against the
 #      term semOf finds; every
 #      run the same; the control (six wrong pairs: SLT/SLTU, ADD/SUB, BEQ/BNE, LW/LH, CSRRS/CSRRC,
 #      MRET/SRET) caught; and the 28 rows that can end otherwise than retiring did on some state (the
@@ -50,7 +50,7 @@ control() { # <file> <term>
   cat > "$OUT/$1.lean" <<EOF
 import LIFTRV32Sail.ISemTerms
 import LIFTRV32Sail.ISemIface
-open LIFTRV32Sail.Arch_Model LIFTRV32Sail.ISem LIFT.ISem
+open LIFTRV32Sail.RV32_Arch_Model LIFTRV32Sail.ISem LIFT.ISem
 example (rs2 rs1 rd : BitVec 5) (m : Machine) :
     execute_hand m (.RTYPE rs2 rs1 rd .SLT) = archRun $2 (.cons rs2 (.cons rs1 (.cons rd .nil))) m := by
   isem_prove archReify [$2]

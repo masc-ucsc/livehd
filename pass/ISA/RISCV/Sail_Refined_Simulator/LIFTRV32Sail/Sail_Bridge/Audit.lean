@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# The bridge's axiom gate (`Arch_Model` = Sail on ClassI, milestone M2.4; with M, G2 and M4: devices, traps, CSR and system instructions, interrupts and fetch faults; M3b: the platform as a parameter, and the facts about a step a run invariant needs)
+# The bridge's axiom gate (`RV32_Arch_Model` = Sail on ClassI, milestone M2.4; with M, G2 and M4: devices, traps, CSR and system instructions, interrupts and fetch faults; M3b: the platform as a parameter, and the facts about a step a run invariant needs)
 
 Built by lake (`lake build LIFTRV32Sail.Sail_Bridge.Audit`): the bridge imports Sail's model. Each line
 fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound`
@@ -78,7 +78,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Sail_Bridge.engine_eq_sail_on_classI
 #audit_axioms LIFTRV32Sail.Sail_Bridge.fastEngine_eq_sail_on_classI
 #audit_axioms LIFTRV32Sail.Sail_Bridge.archEngine_eq_sail_on_classI
--- the start: Sail's start sequence and Arch_Model.init give related states
+-- the start: Sail's start sequence and RV32_Arch_Model.init give related states
 #audit_axioms LIFTRV32Sail.Sail_Bridge.bind_writeReg
 #audit_axioms LIFTRV32Sail.Sail_Bridge.bind_readReg_of
 #audit_axioms LIFTRV32Sail.Sail_Bridge.sail_model_init_eq
@@ -116,7 +116,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Sail_Bridge.Rel.vmem_read_ok
 #audit_axioms LIFTRV32Sail.Sail_Bridge.Rel.vmem_write_ok
 #audit_axioms LIFTRV32Sail.Sail_Bridge.MemOK.urem_beq
--- Sail's execute is each term run on Sail (generated, 46 cases), and Arch_Model = Sail on the 46 kinds,
+-- Sail's execute is each term run on Sail (generated, 46 cases), and RV32_Arch_Model = Sail on the 46 kinds,
 -- M included (ISemSailTerms.lean)
 #audit_axioms LIFTRV32Sail.Sail_Bridge.sail_semOf_sound
 #audit_axioms LIFTRV32Sail.Sail_Bridge.semOf_csrs
@@ -293,7 +293,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Sail_Bridge.engine_eq_sail_to_end_from_image_any
 #audit_axioms LIFTRV32Sail.Sail_Bridge.lift_eq_sail_to_end_from_image_any
 #audit_axioms LIFTRV32Sail.Sail_Bridge.lift_exit_eq_sail_to_end_any
--- milestone M4, traps: the trap path (Sail's handle_exception = Arch_Model's under Rel: mcause, mepc, mtval,
+-- milestone M4, traps: the trap path (Sail's handle_exception = RV32_Arch_Model's under Rel: mcause, mepc, mtval,
 -- mstatus, the privilege, the trap vector), and a step whose instruction traps (Trap.lean)
 #audit_axioms LIFTRV32Sail.Sail_Bridge.bitvec2_cases
 #audit_axioms LIFTRV32Sail.Sail_Bridge.tvec_addr_eq
@@ -323,7 +323,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Sail_Bridge.stepNext_trap
 #audit_axioms LIFTRV32Sail.Sail_Bridge.StepTrap.agree
 #audit_axioms LIFTRV32Sail.Sail_Bridge.trapResult_htif
--- the loads and stores that trap, misaligned (MisOK) or faulting (FaultOK), in Arch_Model and in Sail under Rel
+-- the loads and stores that trap, misaligned (MisOK) or faulting (FaultOK), in RV32_Arch_Model and in Sail under Rel
 -- (Fault.lean)
 #audit_axioms LIFTRV32Sail.Sail_Bridge.mmio_writable_eq_readable
 #audit_axioms LIFTRV32Sail.Sail_Bridge.FaultOK.congr
@@ -381,7 +381,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Sail_Bridge.faultSide_semOf
 #audit_axioms LIFTRV32Sail.Sail_Bridge.exec_mis
 #audit_axioms LIFTRV32Sail.Sail_Bridge.exec_fault
--- milestone M4, CSR and system instructions: Sail's CSR access check equals Arch_Model's for every CSR number, its
+-- milestone M4, CSR and system instructions: Sail's CSR access check equals RV32_Arch_Model's for every CSR number, its
 -- reads and writes (the legalizations, Inv kept) on the CSRs accessible here, MRET's handler (Inv kept)
 -- (Csr.lean); Sail's interface's privilege, check and trap return under Rel (ISemSail.lean)
 #audit_axioms LIFTRV32Sail.Sail_Bridge.Rel.cE_F
@@ -433,7 +433,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Sail_Bridge.Rel.sail_xret_of
 #audit_axioms LIFTRV32Sail.Sail_Bridge.Rel.sail_xret
 -- Sail's execute on each CSR and system instruction is its term run on Sail (ISemSailSys.lean); the old
--- theorems over semOf with the new rows; Arch_Model = Sail on the CSR and system instructions (ISemSailTerms.lean)
+-- theorems over semOf with the new rows; RV32_Arch_Model = Sail on the CSR and system instructions (ISemSailTerms.lean)
 #audit_axioms LIFTRV32Sail.Sail_Bridge.Rel.readReg_priv
 #audit_axioms LIFTRV32Sail.Sail_Bridge.Rel.readReg_mstatus
 #audit_axioms LIFTRV32Sail.Sail_Bridge.privToSail_user

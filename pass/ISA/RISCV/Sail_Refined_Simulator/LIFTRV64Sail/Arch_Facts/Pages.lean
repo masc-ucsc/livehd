@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, facts of `Arch_Model` alone: the runner's page table
+# LIFT route 1 on RV64, facts of `RV64_Arch_Model` alone: the runner's page table
 
 The program runner (`Run.run`, the loop `lift_run64` runs) keeps the machine's memory in a page table of 4 KiB pages
 (`Run.lean`). Proved here (namespace `LIFTRV64Sail.Run`): every page holds 4096 bytes (`PagesOK`, `pagesOfImage_ok`),

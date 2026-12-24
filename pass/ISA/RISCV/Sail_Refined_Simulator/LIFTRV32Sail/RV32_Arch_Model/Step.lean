@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Arch_Model`: one step
+# LIFT route 1, `RV32_Arch_Model`: one step
 
 Mirrors Sail's `fetch` (`Fetch.lean`), `run_hart_active` and `try_step` (`Step.lean`), and the
 driver loop of the C emulator, which `lift_oracle` follows: `try_step`, and `tick_clock` every
@@ -18,9 +18,9 @@ What a step does, as in Sail:
 The hart never waits here: `WFI` is a nop (`wait_is_nop WAIT_WFI`), so Sail's `hart_state` stays
 `HART_ACTIVE` and `run_hart_waiting` is never called.
 -/
-import LIFTRV32Sail.Arch_Model.Exec
+import LIFTRV32Sail.RV32_Arch_Model.Exec
 
-namespace LIFTRV32Sail.Arch_Model
+namespace LIFTRV32Sail.RV32_Arch_Model
 
 open LIFTRV
 
@@ -84,7 +84,7 @@ def wait_is_nop : WaitReason → Bool
 inductive TryStep where
   /-- Sail's result: whether the hart now waits (never, here), and the new machine -/
   | stepped (waiting : Bool) (m : Machine)
-  /-- a compressed instruction `Arch_Model` did not model before M4's C slice; unreachable since
+  /-- a compressed instruction `RV32_Arch_Model` did not model before M4's C slice; unreachable since
   (`Fast_Arch_Proof.try_step_ne_unsupported`) -/
   | unsupported (h : BitVec 16)
 
@@ -128,4 +128,4 @@ def driverStep (m : Machine) (insnCnt : Nat) : Option (Machine × Nat) :=
     let insnCnt := if waiting then insnCnt else insnCnt + 1
     if insnCnt == plat_insns_per_tick then some (tick_clock m, 0) else some (m, insnCnt)
 
-end LIFTRV32Sail.Arch_Model
+end LIFTRV32Sail.RV32_Arch_Model

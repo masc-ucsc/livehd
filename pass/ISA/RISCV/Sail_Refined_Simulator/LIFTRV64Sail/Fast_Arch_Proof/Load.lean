@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: loads
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: loads
 
 A load on the fast path translates `rs1 + imm` with `xlR` (Bare, or a hit of the software TLB) and, when the result is
 an aligned plain RAM address (`ramOK`), reads the pages there. The load's term checks the virtual address's alignment,
@@ -60,7 +60,7 @@ theorem align_va (va pa : UInt64) (n : Nat) (hn : n = 1 ∨ n = 2 ∨ n = 4 ∨ 
     Nat.mod_eq_of_lt (show n < 2 ^ 64 by rcases hn with rfl | rfl | rfl | rfl <;> decide)]
   simpa using hva
 
-theorem wrcsr_xlatR (s : Arch_Model.Machine) (v : BitVec 64) : archWrCsr s xlatRCsr v = Arch_Model.xlatFill s v .Read :=
+theorem wrcsr_xlatR (s : RV64_Arch_Model.Machine) (v : BitVec 64) : archWrCsr s xlatRCsr v = RV64_Arch_Model.xlatFill s v .Read :=
   rfl
 
 theorem hw_n {n : Nat} {mask : UInt64}
@@ -79,11 +79,11 @@ macro "ld_run_tac" t:ident : tactic => `(tactic| (
 
 /-- The shape of a load term's run, when the access succeeds. -/
 abbrev LoadRun (t : T64 [.bv 12, .bv 5, .bv 5]) (n : Nat) (ext : BitVec (8 * n) → BitVec 64) : Prop :=
-  ∀ (s : Arch_Model.Machine) (imm : BitVec 12) (r1 rd : BitVec 5) (v : BitVec (8 * n)),
-    (Arch_Model.rX_bits s r1 + imm.signExtend 64) % BitVec.ofNat 64 n = 0#64 →
-    archWrCsr s xlatRCsr (Arch_Model.rX_bits s r1 + imm.signExtend 64) = s →
-    archRdMem s n (Arch_Model.rX_bits s r1 + imm.signExtend 64) = .ok v →
-    archRun t (.cons imm (.cons r1 (.cons rd .nil))) s = (.Retire_Success, Arch_Model.wX_bits s rd (ext v))
+  ∀ (s : RV64_Arch_Model.Machine) (imm : BitVec 12) (r1 rd : BitVec 5) (v : BitVec (8 * n)),
+    (RV64_Arch_Model.rX_bits s r1 + imm.signExtend 64) % BitVec.ofNat 64 n = 0#64 →
+    archWrCsr s xlatRCsr (RV64_Arch_Model.rX_bits s r1 + imm.signExtend 64) = s →
+    archRdMem s n (RV64_Arch_Model.rX_bits s r1 + imm.signExtend 64) = .ok v →
+    archRun t (.cons imm (.cons r1 (.cons rd .nil))) s = (.Retire_Success, RV64_Arch_Model.wX_bits s rd (ext v))
 
 theorem run_LB : LoadRun sem_LB 1 (fun v => v.signExtend 64) := by ld_run_tac sem_LB
 theorem run_LH : LoadRun sem_LH 2 (fun v => v.signExtend 64) := by ld_run_tac sem_LH
@@ -95,19 +95,19 @@ theorem run_LWU : LoadRun sem_LWU 4 (fun v => v.setWidth 64) := by ld_run_tac se
 
 /-- **A load on the fast path**: `rd` gets the value the arm reads (`hval`: the term's value of the read). -/
 theorem load_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Arch_Model.Instr)
-    (t : T64 [.bv 12, .bv 5, .bv 5]) (hdec : Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (t : T64 [.bv 12, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (iF (wordAt m)) (.cons (rs1F (wordAt m)) (.cons (rdF (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (n : Nat) (mask : UInt64)
     (hw : (n = 1 ∧ mask = 0) ∨ (n = 2 ∧ mask = 1) ∨ (n = 4 ∧ mask = 3) ∨ (n = 8 ∧ mask = 7))
     (ext : BitVec (8 * n) → BitVec 64) (hrun : LoadRun t n ext)
     (hr : ramOK m.k.hot (xlR m.k.hot (rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m)))) mask = true)
     (val : UInt64)
-    (hval : val.toBitVec = ext (Arch_Model.readBytes (viewMem64 m.pages m.k.a.mem) n
+    (hval : val.toBitVec = ext (RV64_Arch_Model.readBytes (viewMem64 m.pages m.k.a.mem) n
       (xlR m.k.hot (rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m)))).toNat)) :
     RSpec m (fin (m.pc + 4) (rset m.x (rdR (wordAt m)) val) m.pages m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   have hva : (rget m.x (rs1R (wordAt m)) + sx (immI (wordAt m))).toBitVec =
-      Arch_Model.rX_bits (preExec m) (rs1F (wordAt m)) + (iF (wordAt m)).signExtend 64 := by
+      RV64_Arch_Model.rX_bits (preExec m) (rs1F (wordAt m)) + (iF (wordAt m)).signExtend 64 := by
     rw [UInt64.toBitVec_add, sx_immI, rX_rs1 m h]
   have hne := ramOK_ne _ _ _ hr
   have hs : SameXl m.k.a (preExec m) := ⟨rfl, rfl, rfl, rfl⟩
@@ -124,30 +124,30 @@ theorem load_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : 
 /-! ## The values the arms read -/
 
 theorem ld_val_lb (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa : UInt64) (h32 : pa.toUInt32.toNat = pa.toNat) :
-    (sext8 (rd8 pages pa.toUInt32)).toBitVec = (Arch_Model.readBytes (viewMem64 pages hi) 1 pa.toNat).signExtend 64 := by
+    (sext8 (rd8 pages pa.toUInt32)).toBitVec = (RV64_Arch_Model.readBytes (viewMem64 pages hi) 1 pa.toNat).signExtend 64 := by
   rw [sext8_eq, rd8_view pages hp hi, h32]
 theorem ld_val_lbu (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa : UInt64) (h32 : pa.toUInt32.toNat = pa.toNat) :
-    (rd8 pages pa.toUInt32).toUInt64.toBitVec = (Arch_Model.readBytes (viewMem64 pages hi) 1 pa.toNat).setWidth 64 := by
+    (rd8 pages pa.toUInt32).toUInt64.toBitVec = (RV64_Arch_Model.readBytes (viewMem64 pages hi) 1 pa.toNat).setWidth 64 := by
   rw [UInt8.toBitVec_toUInt64, rd8_view pages hp hi, h32]
 theorem ld_val_lh (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa : UInt64) (h32 : pa.toUInt32.toNat = pa.toNat)
     (ha : pa.toNat % 2 = 0) :
-    (sext16 (rd16 pages pa.toUInt32)).toBitVec = (Arch_Model.readBytes (viewMem64 pages hi) 2 pa.toNat).signExtend 64 := by
+    (sext16 (rd16 pages pa.toUInt32)).toBitVec = (RV64_Arch_Model.readBytes (viewMem64 pages hi) 2 pa.toNat).signExtend 64 := by
   rw [sext16_eq, rd16_view pages hp hi _ (by rw [h32]; exact ha), h32]
 theorem ld_val_lhu (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa : UInt64) (h32 : pa.toUInt32.toNat = pa.toNat)
     (ha : pa.toNat % 2 = 0) :
-    (rd16 pages pa.toUInt32).toUInt64.toBitVec = (Arch_Model.readBytes (viewMem64 pages hi) 2 pa.toNat).setWidth 64 := by
+    (rd16 pages pa.toUInt32).toUInt64.toBitVec = (RV64_Arch_Model.readBytes (viewMem64 pages hi) 2 pa.toNat).setWidth 64 := by
   rw [UInt16.toBitVec_toUInt64, rd16_view pages hp hi _ (by rw [h32]; exact ha), h32]
 theorem ld_val_lw (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa : UInt64) (h32 : pa.toUInt32.toNat = pa.toNat)
     (ha : pa.toNat % 4 = 0) :
-    (sx (rd32 pages pa.toUInt32)).toBitVec = (Arch_Model.readBytes (viewMem64 pages hi) 4 pa.toNat).signExtend 64 := by
+    (sx (rd32 pages pa.toUInt32)).toBitVec = (RV64_Arch_Model.readBytes (viewMem64 pages hi) 4 pa.toNat).signExtend 64 := by
   rw [sx_eq, rd32_view pages hp hi _ (by rw [h32]; exact ha), h32]
 theorem ld_val_lwu (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa : UInt64) (h32 : pa.toUInt32.toNat = pa.toNat)
     (ha : pa.toNat % 4 = 0) :
-    (rd32 pages pa.toUInt32).toUInt64.toBitVec = (Arch_Model.readBytes (viewMem64 pages hi) 4 pa.toNat).setWidth 64 := by
+    (rd32 pages pa.toUInt32).toUInt64.toBitVec = (RV64_Arch_Model.readBytes (viewMem64 pages hi) 4 pa.toNat).setWidth 64 := by
   rw [UInt32.toBitVec_toUInt64, rd32_view pages hp hi _ (by rw [h32]; exact ha), h32]
 theorem ld_val_ld (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa : UInt64) (h32 : pa.toUInt32.toNat = pa.toNat)
     (ha : pa.toNat % 8 = 0) :
-    (rd64 pages pa.toUInt32).toBitVec = (Arch_Model.readBytes (viewMem64 pages hi) 8 pa.toNat).signExtend 64 := by
+    (rd64 pages pa.toUInt32).toBitVec = (RV64_Arch_Model.readBytes (viewMem64 pages hi) 8 pa.toNat).signExtend 64 := by
   rw [rd64_view pages hp hi _ (by rw [h32]; exact ha), h32, BitVec.signExtend_eq]
 
 end LIFTRV64Sail.Fast_Arch_Proof

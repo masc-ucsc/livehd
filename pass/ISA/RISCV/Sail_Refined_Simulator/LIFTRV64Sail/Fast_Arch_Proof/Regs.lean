@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: registers
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: registers
 
 RV64's register file keeps each register as two `UInt32` halves (`Fast_Engine/State.lean`: `Regs`, register `r` at
 entries `2 r` and `2 r + 1`), so that a register write allocates nothing. This module proves what the rest of the
@@ -9,9 +9,9 @@ proofs need of it, so that no other proof sees the layout:
 - `rget_eq`, `rset_eq`: `rget` and `rset` as reads and writes of the vector (`rgetN`, `Vector.set`);
 - `rget_rset`: a read after a write gives the written value at the written register (not x0), and the old value
   elsewhere;
-- `viewX_rset`: `Arch_Model`'s registers after a write; `viewX_xOfArch`: `viewX` undoes `xOfArch`;
+- `viewX_rset`: `RV64_Arch_Model`'s registers after a write; `viewX_xOfArch`: `viewX` undoes `xOfArch`;
   `rget_xOfArch_zero`: x0 reads 0 after `xOfArch`;
-- `rX_bits_view`, `wX_bits_view`: `Arch_Model`'s register read and write on the view are `rget` and `rset`, under
+- `rX_bits_view`, `wX_bits_view`: `RV64_Arch_Model`'s register read and write on the view are `rget` and `rset`, under
   the invariant that x0 reads 0 (`rget x 0 = 0`).
 -/
 import LIFTRV64Sail.Fast_Engine.State
@@ -110,7 +110,7 @@ theorem rget_rset_zero (x : Regs) (r : Reg) (v : UInt64) : rget (rset x r v) 0 =
 
 /-! ## The view -/
 
-/-- **`Arch_Model`'s registers after a write**: the written value at the written register (not x0); the stored
+/-- **`RV64_Arch_Model`'s registers after a write**: the written value at the written register (not x0); the stored
 `x 0` (register 32) is never written. -/
 theorem viewX_rset (x : Regs) (r : Reg) (v : UInt64) :
     viewX (rset x r v) = fun i => if i.val = r.val.toNat ∧ r.val ≠ 0 then v.toBitVec else viewX x i := by
@@ -158,19 +158,19 @@ theorem viewX_xOfArch (f : Fin 32 → BitVec 64) : viewX (xOfArch f) = f := by
 theorem rget_xOfArch_zero (f : Fin 32 → BitVec 64) : rget (xOfArch f) 0 = 0 := by
   rw [rget_eq, rgetN_xOfArch]; rfl
 
-/-! ## `Arch_Model`'s register read and write on the view -/
+/-! ## `RV64_Arch_Model`'s register read and write on the view -/
 
-theorem regFin_toNat (r5 : BitVec 5) : (Arch_Model.regFin r5).val = r5.toNat := rfl
+theorem regFin_toNat (r5 : BitVec 5) : (RV64_Arch_Model.regFin r5).val = r5.toNat := rfl
 
 theorem setWidth5_toNat (r : UInt32) (hr : r.toNat < 32) : (r.toBitVec.setWidth 5).toNat = r.toNat := by
   rw [BitVec.toNat_setWidth, UInt32.toNat_toBitVec]; exact Nat.mod_eq_of_lt hr
 
-/-- **`Arch_Model`'s register read on the view is `rget`**, when x0 reads 0. -/
-theorem rX_bits_view (a : Arch_Model.Machine) (x : Regs) (hx0 : rget x 0 = 0) (ha : a.x = viewX x) (r : Reg) :
-    Arch_Model.rX_bits a (r.val.toBitVec.setWidth 5) = (rget x r).toBitVec := by
+/-- **`RV64_Arch_Model`'s register read on the view is `rget`**, when x0 reads 0. -/
+theorem rX_bits_view (a : RV64_Arch_Model.Machine) (x : Regs) (hx0 : rget x 0 = 0) (ha : a.x = viewX x) (r : Reg) :
+    RV64_Arch_Model.rX_bits a (r.val.toBitVec.setWidth 5) = (rget x r).toBitVec := by
   have hr := r.lt
   have hn := setWidth5_toNat r.val hr
-  unfold Arch_Model.rX_bits
+  unfold RV64_Arch_Model.rX_bits
   by_cases h0 : r.val = 0
   · have hz : r.val.toBitVec.setWidth 5 = 0 := by rw [h0]; rfl
     have hr0 : r = 0 := (Reg.eq_iff r 0).mpr h0
@@ -179,12 +179,12 @@ theorem rX_bits_view (a : Arch_Model.Machine) (x : Regs) (hx0 : rget x 0 = 0) (h
     have hz : r.val.toBitVec.setWidth 5 ≠ 0 := fun e => hn0 (by rw [← hn, e]; rfl)
     simp only [hz, ↓reduceIte, ha, viewX, regFin_toNat, hn, hn0, rget_eq]
 
-/-- **`Arch_Model`'s register write on the view is `rset`.** -/
-theorem wX_bits_view (a : Arch_Model.Machine) (x : Regs) (ha : a.x = viewX x) (r : Reg) (v : UInt64) :
-    Arch_Model.wX_bits a (r.val.toBitVec.setWidth 5) v.toBitVec = { a with x := viewX (rset x r v) } := by
+/-- **`RV64_Arch_Model`'s register write on the view is `rset`.** -/
+theorem wX_bits_view (a : RV64_Arch_Model.Machine) (x : Regs) (ha : a.x = viewX x) (r : Reg) (v : UInt64) :
+    RV64_Arch_Model.wX_bits a (r.val.toBitVec.setWidth 5) v.toBitVec = { a with x := viewX (rset x r v) } := by
   have hr := r.lt
   have hn := setWidth5_toNat r.val hr
-  unfold Arch_Model.wX_bits
+  unfold RV64_Arch_Model.wX_bits
   rw [viewX_rset]
   by_cases h0 : r.val = 0
   · have hz : r.val.toBitVec.setWidth 5 = 0 := by rw [h0]; rfl
@@ -195,13 +195,13 @@ theorem wX_bits_view (a : Arch_Model.Machine) (x : Regs) (ha : a.x = viewX x) (r
   · have hn0 := Reg.val_ne_zero r h0
     have hz : r.val.toBitVec.setWidth 5 ≠ 0 := fun e => hn0 (by rw [← hn, e]; rfl)
     rw [ite_eq_right hz]
-    have e : (fun j : Fin 32 => if j = Arch_Model.regFin (r.val.toBitVec.setWidth 5) then v.toBitVec else a.x j) =
+    have e : (fun j : Fin 32 => if j = RV64_Arch_Model.regFin (r.val.toBitVec.setWidth 5) then v.toBitVec else a.x j) =
         (fun i : Fin 32 => if i.val = r.val.toNat ∧ r.val ≠ 0 then v.toBitVec else viewX x i) := by
       funext j
       by_cases hj : j.val = r.val.toNat
-      · have hj' : j = Arch_Model.regFin (r.val.toBitVec.setWidth 5) := Fin.ext (by rw [regFin_toNat, hn]; exact hj)
+      · have hj' : j = RV64_Arch_Model.regFin (r.val.toBitVec.setWidth 5) := Fin.ext (by rw [regFin_toNat, hn]; exact hj)
         rw [ite_eq_left hj', ite_eq_left ⟨hj, h0⟩]
-      · have hj' : j ≠ Arch_Model.regFin (r.val.toBitVec.setWidth 5) := fun e => hj (by rw [e, regFin_toNat, hn])
+      · have hj' : j ≠ RV64_Arch_Model.regFin (r.val.toBitVec.setWidth 5) := fun e => hj (by rw [e, regFin_toNat, hn])
         rw [ite_eq_right hj', ite_eq_right (fun h => hj h.1), ha]
     rw [e]
 

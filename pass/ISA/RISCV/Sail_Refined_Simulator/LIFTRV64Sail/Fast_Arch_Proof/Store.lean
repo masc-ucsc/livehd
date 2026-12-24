@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: stores
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: stores
 
 A store on the fast path translates `rs1 + imm` with `xlW` and, when the result is an aligned plain RAM address,
 writes the pages there. The store's term checks the virtual address's alignment and writes through the interface
@@ -20,9 +20,9 @@ open LIFTRV64Sail Fast_Engine LIFT.ISem LIFTRV64Sail.ISem LIFTRV LIFTRV32Sail.Fa
 
 /-- The shape of a store term's run, when the access succeeds: `dat` is the stored value from `rs2`. -/
 abbrev StoreRun (t : T64 [.bv 12, .bv 5, .bv 5]) (n : Nat) (dat : BitVec 64 → BitVec (8 * n)) : Prop :=
-  ∀ (s : Arch_Model.Machine) (imm : BitVec 12) (r2 r1 : BitVec 5) (s' : Arch_Model.Machine),
-    (Arch_Model.rX_bits s r1 + imm.signExtend 64) % BitVec.ofNat 64 n = 0#64 →
-    archWrMem s n (Arch_Model.rX_bits s r1 + imm.signExtend 64) (dat (Arch_Model.rX_bits s r2)) = (none, s') →
+  ∀ (s : RV64_Arch_Model.Machine) (imm : BitVec 12) (r2 r1 : BitVec 5) (s' : RV64_Arch_Model.Machine),
+    (RV64_Arch_Model.rX_bits s r1 + imm.signExtend 64) % BitVec.ofNat 64 n = 0#64 →
+    archWrMem s n (RV64_Arch_Model.rX_bits s r1 + imm.signExtend 64) (dat (RV64_Arch_Model.rX_bits s r2)) = (none, s') →
     archRun t (.cons imm (.cons r2 (.cons r1 .nil))) s = (.Retire_Success, s')
 
 macro "st_run_tac" t:ident : tactic => `(tactic| (
@@ -39,19 +39,19 @@ theorem run_SD : StoreRun sem_SD 8 (fun b => (b.extractLsb' 0 64).setWidth 64) :
 
 /-- **A store on the fast path**: the step leaves the pages `pages'` whose view is the term's write (`hmem`). -/
 theorem store_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
-    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : Arch_Model.Instr)
-    (t : T64 [.bv 12, .bv 5, .bv 5]) (hdec : Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
+    (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true) (hlow : wordAt m &&& 3 = 3) (i : RV64_Arch_Model.Instr)
+    (t : T64 [.bv 12, .bv 5, .bv 5]) (hdec : RV64_Arch_Model.ext_decode (view m).1 (wordAt m).toBitVec = i)
     (hsem : semOf i = some ⟨_, t, .cons (sF (wordAt m)) (.cons (rs2F (wordAt m)) (.cons (rs1F (wordAt m)) .nil))⟩)
     (hA : i.isAMO = false) (n : Nat) (mask : UInt64)
     (hw : (n = 1 ∧ mask = 0) ∨ (n = 2 ∧ mask = 1) ∨ (n = 4 ∧ mask = 3) ∨ (n = 8 ∧ mask = 7))
     (dat : BitVec 64 → BitVec (8 * n)) (hrun : StoreRun t n dat)
     (hr : ramOK m.k.hot (xlW m.k.hot (rget m.x (rs1R (wordAt m)) + sx (immS (wordAt m)))) mask = true)
     (pages' : Pages) (hp : PagesOK pages')
-    (hmem : viewMem64 pages' m.k.a.mem = Arch_Model.writeBytes (viewMem64 m.pages m.k.a.mem)
+    (hmem : viewMem64 pages' m.k.a.mem = RV64_Arch_Model.writeBytes (viewMem64 m.pages m.k.a.mem)
       (xlW m.k.hot (rget m.x (rs1R (wordAt m)) + sx (immS (wordAt m)))).toNat n (dat (rget m.x (rs2R (wordAt m))).toBitVec)) :
     RSpec m (fin (m.pc + 4) m.x pages' m.minstret m.mcycle m.mtime m.mip m.cnt m.k) := by
   have hva : (rget m.x (rs1R (wordAt m)) + sx (immS (wordAt m))).toBitVec =
-      Arch_Model.rX_bits (preExec m) (rs1F (wordAt m)) + (sF (wordAt m)).signExtend 64 := by
+      RV64_Arch_Model.rX_bits (preExec m) (rs1F (wordAt m)) + (sF (wordAt m)).signExtend 64 := by
     rw [UInt64.toBitVec_add, sx_immS, rX_rs1 m h]
   have hne := ramOK_ne _ _ _ hr
   have hs : SameXl m.k.a (preExec m) := ⟨rfl, rfl, rfl, rfl⟩
@@ -69,7 +69,7 @@ theorem store_arm (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal :
 theorem st_mem_sb (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa b : UInt64)
     (h32 : pa.toUInt32.toNat = pa.toNat) :
     PagesOK (wr8 pages pa.toUInt32 b.toUInt8) ∧ viewMem64 (wr8 pages pa.toUInt32 b.toUInt8) hi =
-      Arch_Model.writeBytes (viewMem64 pages hi) pa.toNat 1 ((b.toBitVec.extractLsb' 0 8).setWidth 8) := by
+      RV64_Arch_Model.writeBytes (viewMem64 pages hi) pa.toNat 1 ((b.toBitVec.extractLsb' 0 8).setWidth 8) := by
   obtain ⟨h1, h2⟩ := wr8_view pages hp hi pa.toUInt32 b.toUInt8
   refine ⟨h1, ?_⟩
   rw [h2, h32]
@@ -80,7 +80,7 @@ theorem st_mem_sb (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa b : U
 theorem st_mem_sh (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa b : UInt64)
     (h32 : pa.toUInt32.toNat = pa.toNat) (ha : pa.toNat % 2 = 0) :
     PagesOK (wr16 pages pa.toUInt32 b.toUInt32) ∧ viewMem64 (wr16 pages pa.toUInt32 b.toUInt32) hi =
-      Arch_Model.writeBytes (viewMem64 pages hi) pa.toNat 2 ((b.toBitVec.extractLsb' 0 16).setWidth 16) := by
+      RV64_Arch_Model.writeBytes (viewMem64 pages hi) pa.toNat 2 ((b.toBitVec.extractLsb' 0 16).setWidth 16) := by
   obtain ⟨h1, h2⟩ := wr16_view pages hp hi pa.toUInt32 (by rw [h32]; exact ha) b.toUInt32
   refine ⟨h1, ?_⟩
   rw [h2, h32]
@@ -91,7 +91,7 @@ theorem st_mem_sh (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa b : U
 theorem st_mem_sw (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa b : UInt64)
     (h32 : pa.toUInt32.toNat = pa.toNat) (ha : pa.toNat % 4 = 0) :
     PagesOK (wr32 pages pa.toUInt32 b.toUInt32) ∧ viewMem64 (wr32 pages pa.toUInt32 b.toUInt32) hi =
-      Arch_Model.writeBytes (viewMem64 pages hi) pa.toNat 4 ((b.toBitVec.extractLsb' 0 32).setWidth 32) := by
+      RV64_Arch_Model.writeBytes (viewMem64 pages hi) pa.toNat 4 ((b.toBitVec.extractLsb' 0 32).setWidth 32) := by
   obtain ⟨h1, h2⟩ := wr32_view pages hp hi pa.toUInt32 (by rw [h32]; exact ha) b.toUInt32
   refine ⟨h1, ?_⟩
   rw [h2, h32, lo32_eq, BitVec.setWidth_eq]
@@ -99,7 +99,7 @@ theorem st_mem_sw (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa b : U
 theorem st_mem_sd (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (pa b : UInt64)
     (h32 : pa.toUInt32.toNat = pa.toNat) (ha : pa.toNat % 8 = 0) :
     PagesOK (wr64 pages pa.toUInt32 b) ∧ viewMem64 (wr64 pages pa.toUInt32 b) hi =
-      Arch_Model.writeBytes (viewMem64 pages hi) pa.toNat 8 ((b.toBitVec.extractLsb' 0 64).setWidth 64) := by
+      RV64_Arch_Model.writeBytes (viewMem64 pages hi) pa.toNat 8 ((b.toBitVec.extractLsb' 0 64).setWidth 64) := by
   obtain ⟨h1, h2⟩ := wr64_view pages hp hi pa.toUInt32 (by rw [h32]; exact ha) b
   refine ⟨h1, ?_⟩
   rw [h2, h32, BitVec.setWidth_eq]

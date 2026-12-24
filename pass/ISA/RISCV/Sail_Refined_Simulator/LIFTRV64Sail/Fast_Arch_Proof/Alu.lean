@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: the values of the ALU instructions
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: the values of the ALU instructions
 
 Each arm of the fast path computes its result on machine words (`UInt64`, and `UInt32` for the word forms); the
 instruction's `ISem` term computes it on `BitVec`. This module proves them equal, one lemma per operation, in the form

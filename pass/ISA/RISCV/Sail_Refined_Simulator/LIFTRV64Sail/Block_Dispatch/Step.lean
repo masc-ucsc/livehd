@@ -26,7 +26,7 @@ translation, no per-step counter update and no per-step fuel test. Each instruct
 - **One interrupt test per run of blocks**, by a budget of steps (`irqBudget`): when interrupts are off in Machine
   mode (`irqOff`), or no enabled interrupt is pending and the timer's is masked (`mie.MTIE` off), no interrupt can
   become takeable on the fast path (a fast step changes only `mip.MTI`, `Fast_Engine.fin`); with MTIE on, the run
-  stops before `mtime` can reach `mtimecmp` (`Arch_Model`'s `tick_clock` every second step: `mip.MTI := mtimecmp ≤
+  stops before `mtime` can reach `mtimecmp` (`RV64_Arch_Model`'s `tick_clock` every second step: `mip.MTI := mtimecmp ≤
   mtime`). This is an argument about `Fast_Engine`'s guard `noIrq` (`mip &&& mie = 0`, or `irqOff`), which says
   nothing of delegation: that `noIrq` means no interrupt, Machine's or Supervisor's (through `mideleg`), is
   `Fast_Arch_Proof.noIrq_dispatch`.
@@ -64,7 +64,7 @@ structure Ctr where
   minc     : Bool
   cnt      : Bool
 
-/-- `mip` after a clock tick to `mtime`: `mip.MTI := mtimecmp ≤ mtime` (`Fast_Engine.fin`, `Arch_Model`'s
+/-- `mip` after a clock tick to `mtime`: `mip.MTI := mtimecmp ≤ mtime` (`Fast_Engine.fin`, `RV64_Arch_Model`'s
 `clint_dispatch`). -/
 @[inline] def mipT (k : K) (mip mtime : UInt64) : UInt64 :=
   if k.hot.mtimecmp ≤ mtime then mip ||| 0x80 else mip &&& 0xFFFFFFFFFFFFFF7F

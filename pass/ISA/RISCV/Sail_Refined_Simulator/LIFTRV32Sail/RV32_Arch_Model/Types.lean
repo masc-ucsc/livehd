@@ -1,10 +1,10 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Arch_Model`: the types
+# LIFT route 1, `RV32_Arch_Model`: the types
 
-`Arch_Model` is a plain model of the RV32IMC configuration of Sail RISC-V (`Sail/model`, prefix
+`RV32_Arch_Model` is a plain model of the RV32IMC configuration of Sail RISC-V (`Sail/model`, prefix
 `LeanRV32IMC`), written over `BitVec`, `Nat` and `Bool`. It mirrors Sail's model one function at a
-time: `Arch_Model.execute_ITYPE` is Sail's `execute_ITYPE`, `Arch_Model.legalize_mstatus` is Sail's
+time: `RV32_Arch_Model.execute_ITYPE` is Sail's `execute_ITYPE`, `RV32_Arch_Model.legalize_mstatus` is Sail's
 `legalize_mstatus`, and so on, with the same case structure. Each bridge lemma of milestone M2.4
 should then be an unfolding.
 
@@ -17,7 +17,7 @@ the generated model, which is Sail RISC-V's (BSD-2-Clause, `Sail/LICENCE.sail-ri
 -/
 import LIFTRV.Arch
 
-namespace LIFTRV32Sail.Arch_Model
+namespace LIFTRV32Sail.RV32_Arch_Model
 
 /-! ## Instructions (Sail's `instruction`, the constructors this configuration decodes) -/
 
@@ -67,7 +67,7 @@ decoded here, so they are left out.
 The compressed instructions (milestone M4) are Sail's RV32 C constructors, `C_NOP` to `C_ADD`, and
 `C_ILLEGAL` (the encodings no pattern takes, the all-zero half-word among them). `C_UNSUPPORTED`
 is not a Sail constructor: before M4's C slice every other compressed half-word decoded to it and
-`Arch_Model` stopped there. No decoder returns it any more (`ext_decode_compressed_ne_unsupported`); it is
+`RV32_Arch_Model` stopped there. No decoder returns it any more (`ext_decode_compressed_ne_unsupported`); it is
 kept, unused, so that no existing statement changes. -/
 inductive Instr where
   | UTYPE (imm : BitVec 20) (rd : regidx) (op : uop)
@@ -225,7 +225,7 @@ inductive FetchResult where
   deriving Repr, DecidableEq, Inhabited
 
 /-- Sail's `Step`, without `Step_Ext_Fetch_Failure` and `Step_Waiting` (the hart never waits:
-`wait_is_nop WAIT_WFI`). `Step_Unsupported_C` is `Arch_Model`'s own: a compressed instruction it did not
+`wait_is_nop WAIT_WFI`). `Step_Unsupported_C` is `RV32_Arch_Model`'s own: a compressed instruction it did not
 model before M4's C slice; no step gives it any more (`try_step_ne_unsupported`). -/
 inductive Step where
   | Step_Pending_Interrupt (i : InterruptType) (p : LIFTRV.Priv)
@@ -348,4 +348,4 @@ inductive TrapVectorMode where | TV_Direct | TV_Vector | TV_Reserved
 def trapVectorMode_of_bits (m : BitVec 2) : TrapVectorMode :=
   if m = 0b00#2 then .TV_Direct else if m = 0b01#2 then .TV_Vector else .TV_Reserved
 
-end LIFTRV32Sail.Arch_Model
+end LIFTRV32Sail.RV32_Arch_Model

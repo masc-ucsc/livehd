@@ -83,7 +83,7 @@ srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
 root = "LIFTRV64Sail.Sail_Oracle.Main"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
-# The RV64 Arch_Model's decoder against Sail's (LIFTRV64Sail/Sail_Oracle/Decode.lean): `lift_decode64`.
+# The RV64 RV64_Arch_Model's decoder against Sail's (LIFTRV64Sail/Sail_Oracle/Decode.lean): `lift_decode64`.
 [[lean_exe]]
 name = "lift_decode64"
 srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
@@ -98,7 +98,7 @@ srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
 root = "LIFTRV32Sail.Sail_Oracle.Main"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
-# LIFT route 1's `Arch_Model` against the Sail model, step by step (LIFTRV32Sail/Sail_Oracle/Lockstep.lean):
+# LIFT route 1's `RV32_Arch_Model` against the Sail model, step by step (LIFTRV32Sail/Sail_Oracle/Lockstep.lean):
 # `lift_lockstep <elf>`, `lift_lockstep selftest`, `lift_lockstep random`, `lift_lockstep decode`.
 [[lean_exe]]
 name = "lift_lockstep"

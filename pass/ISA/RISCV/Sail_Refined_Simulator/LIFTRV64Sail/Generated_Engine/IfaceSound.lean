@@ -1,14 +1,14 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `generated`: the compiler's target proved against `Arch_Model`
+# LIFT route 1 on RV64, `generated`: the compiler's target proved against `RV64_Arch_Model`
 
 RV32's `Generated_Engine/IfaceSound.lean` at RV64. `fastIface` (`Generated_Engine/Iface.lean`) is the compiler's target
 on `Fast_Engine`'s state. This module proves its interface lemmas against `archIface` (`ISemIface.lean`), once per
 operation, under `Fast_Engine`'s invariant (`Inv`, `Fast_Arch_Proof/Slow.lean`), and from them, by the compiler's
 theorem (`LIFT.ISem.compileRun_sound`), the compiler's theorem for RV64 on `Fast_Engine`'s state:
-- the view `cview m s` is `Arch_Model`'s machine as an instruction of the fast path leaves it so far (`afterExec`,
+- the view `cview m s` is `RV64_Arch_Model`'s machine as an instruction of the fast path leaves it so far (`afterExec`,
   `Fast_Arch_Proof/Fin.lean`): the state before the instruction `m`, with the next pc, the registers (with the pending
-  write, `CS.regs`) and the memory of `s`; at the start (`start m`) it is `preExec m`, the machine `Arch_Model`'s
+  write, `CS.regs`) and the memory of `s`; at the start (`start m`) it is `preExec m`, the machine `RV64_Arch_Model`'s
   step runs `execute` on (`cview_start`);
 - `COk m s`: `Inv m`, x0 of `s`'s registers (`CS.regs`) reads 0, and `s`'s pages are in shape;
 - `fastIface_sound`: `fastIface.Sound archIface cview COk`. Registers are `rX_bits_view` and `wX_bits_view`
@@ -18,7 +18,7 @@ theorem (`LIFT.ISem.compileRun_sound`), the compiler's theorem for RV64 on `Fast
   the target makes**, the TLB fill of a load's translation (`xlatRCsr`), is `archWrCsr`'s `xlatFill` of a Bare or
   software-TLB-hit translation, which changes nothing (`xlatFill_R`, `Fast_Arch_Proof/Xlat.lean`);
 - `compileRun_arch`: when the code of a term returns, the term run on `preExec m` (as `archRun`, in the form of
-  `Arch_Model.execute`'s result) gives the same outcome and `afterExec (view m).1 pc' x' pages'` of the code's state
+  `RV64_Arch_Model.execute`'s result) gives the same outcome and `afterExec (view m).1 pc' x' pages'` of the code's state
   (its registers `CS.regs`, with the pending write): exactly what `fast_retire` (`Fast_Arch_Proof/FastStep.lean`)
   takes for a step on the fast path.
 Kernel-only; gated in `LIFTRV64Sail/Audit.lean`.
@@ -29,9 +29,9 @@ import LIFTRV64Sail.Fast_Arch_Proof.FastStep
 namespace LIFTRV64Sail.Generated_Engine
 
 open LIFT LIFT.ISem LIFTRV64Sail.ISem LIFTRV64Sail.Fast_Engine LIFTRV32Sail.Fast_Engine LIFTRV64Sail.Fast_Arch_Proof
-  LIFTRV64Sail.Arch_Model
+  LIFTRV64Sail.RV64_Arch_Model
 
-/-- The view of compiled code's state `s` from the state before the instruction `m`: `Arch_Model`'s machine as an
+/-- The view of compiled code's state `s` from the state before the instruction `m`: `RV64_Arch_Model`'s machine as an
 instruction of the fast path leaves it so far (`afterExec`). -/
 def cview (m : M) (s : CS) : Machine := afterExec (view m).1 s.npc s.regs s.pages
 
@@ -39,7 +39,7 @@ def cview (m : M) (s : CS) : Machine := afterExec (view m).1 s.npc s.regs s.page
 registers (with the pending write) whose x0 reads 0 and pages in shape. -/
 def COk (m : M) (s : CS) : Prop := Inv m ∧ rget s.regs 0 = 0 ∧ LIFTRV32Sail.Fast_Arch_Proof.PagesOK s.pages
 
-/-- At the start, the view is the machine `Arch_Model`'s step runs `execute` on. -/
+/-- At the start, the view is the machine `RV64_Arch_Model`'s step runs `execute` on. -/
 theorem cview_start (m : M) : cview m (start m) = preExec m := by
   simp only [cview, start, CS.regs, Bool.cond_false, afterExec, preExec, set_next_pc, view, pc4_toBitVec,
     viewMem64_viewMem64]
@@ -262,8 +262,8 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
 
 /-- **The compiler's theorem for RV64 on `Fast_Engine`'s state.** When the code of a term `t` with the fields `env`
 (keeping their forms `fm`) returns an outcome `o` and a state `s'` from the start of an instruction at `m`, the term
-run on the fields' values (`env.absF fm`) on `Arch_Model`'s machine `preExec m` (the machine `Arch_Model`'s step runs
-`execute` on) gives `o` and `Arch_Model`'s machine `afterExec (view m).1 s'.npc s'.regs s'.pages` (the registers with
+run on the fields' values (`env.absF fm`) on `RV64_Arch_Model`'s machine `preExec m` (the machine `RV64_Arch_Model`'s step runs
+`execute` on) gives `o` and `RV64_Arch_Model`'s machine `afterExec (view m).1 s'.npc s'.regs s'.pages` (the registers with
 the pending write); and `s'` keeps x0 and its pages in shape. -/
 theorem compileRun_arch (m : M) (h : Inv m) {fm : List FForm} {Γ : List Ty}
     (t : Stmt isemSig64 ExceptionType Γ) (env : REnv Γ) (hfm : env.Holds fm) {o : Outcome ExceptionType 64}

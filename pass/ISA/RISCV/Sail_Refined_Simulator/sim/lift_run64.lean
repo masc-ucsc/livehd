@@ -4,7 +4,7 @@
 
     lift_run64 <elf> [engine:<name>] [max:N] [stats] [log:commits:<file>] [knob:<setting>]...
 
-Runs an RV64 ELF on the RV64 `Arch_Model` (`LIFTRV64Sail`): RV64IMAC with Zicsr, Zicntr and Zifencei in Machine,
+Runs an RV64 ELF on the RV64 `RV64_Arch_Model` (`LIFTRV64Sail`): RV64IMAC with Zicsr, Zicntr and Zifencei in Machine,
 Supervisor and User modes with Sv39, Sail RISC-V's RV64IMAC configuration (`Sail/intake/configs/rv64imac_lift.json`),
 whose instruction bodies are the `ISem` terms read off Sail's own `execute` (`LIFTRV64Sail/ISemTerms.lean`).
 Seven engines, chosen by `engine:<name>` (`selectEngine`, `LIFTRV64Sail/Engine.lean`; `defaultEngine`, `fast`, when
@@ -12,9 +12,9 @@ none is named):
 - `arch`: the model itself, one driver step at a time with the runner's page table (`archEngine`: `Run.run`'s step
   and fold, with the registers read into an array after each step, so that a long run is not quadratic);
 - `fast`: `Fast_Engine` (`LIFTRV64Sail/Fast_Engine/`): flat memory in 4 KiB pages, 64-bit registers, a software TLB
-  over Sail's, a fast path on machine words for RV64IM's instructions that cannot trap, and `Arch_Model`'s own step
+  over Sail's, a fast path on machine words for RV64IM's instructions that cannot trap, and `RV64_Arch_Model`'s own step
   for everything else. Its contract is proved (`fastEngine_sound`, `LIFTRV64Sail/EngineSound.lean`): its run is
-  `Arch_Model`'s driver loop on the view;
+  `RV64_Arch_Model`'s driver loop on the view;
 - `generated`: `Fast_Engine`'s state, guards, decoder and slow path, with the fast path's instructions run by the
   functions `isem_gen` generated from their `ISem` terms (`LIFTRV64Sail/Generated_Engine/`). Its contract is proved
   (`generatedEngine_sound`);
@@ -28,7 +28,7 @@ of the same knob, so `cache` is `fast+cache`); a name that is neither `arch` nor
 and `cached` included) is refused before the file is read, with the engines there are. Every engine runs through the
 one interface (`IsaEngine`: its `run`, its `runStats` for `stats`, `IsaEngine.logRun` for a commit log), and every
 engine the selector returns has LIFT's contract (`selectEngine_sound`, `selectEngine_run`,
-`LIFTRV64Sail/EngineSound.lean`): its run is `Arch_Model`'s driver loop from this start, on the view.
+`LIFTRV64Sail/EngineSound.lean`): its run is `RV64_Arch_Model`'s driver loop from this start, on the view.
 
 The start is `lift_oracle64`'s (the ELF's segments, the pc at its entry, HTIF at its `tohost` symbol, Sail's reset),
 the loop the oracle's (a step, and the clock every second step). It stops when HTIF reports the end, or after `max`
@@ -43,7 +43,7 @@ Output, one line, in `lift_run`'s format, the same for every engine:
 (the steps run by the generated functions and on the slow path), ` <name>=<n> slow=<n> <name>_pct=<p>` for the cache
 and block engines, ` arch=<n> arch_pct=<p>` for `arch`.
 
-`knob:<setting>` turns off one of Sail's settings for a core profile (`Arch_Model.Profile64`): `misa_ro` (`misa` is
+`knob:<setting>` turns off one of Sail's settings for a core profile (`RV64_Arch_Model.Profile64`): `misa_ro` (`misa` is
 read-only), `no_triggers` (no `tselect`). A core's profile, kept with that core, lists its knobs. The selected engine
 then loads with the profile (`withProfile`: the same engine with its loader given the profile); the theorems are
 about Sail's settings.
@@ -66,7 +66,7 @@ def usage : String :=
 
 /-- The engine `b` that `selectEngine name` returned, loading with the core profile `prof` (Sail's settings: `b`
 itself): a knob engine loads `Fast_Engine.load` with the profile, `arch` `archLoad` with it. -/
-def withProfile (prof : Arch_Model.Profile64) (name : String) (b : AnyEngine RefState) : AnyEngine RefState :=
+def withProfile (prof : RV64_Arch_Model.Profile64) (name : String) (b : AnyEngine RefState) : AnyEngine RefState :=
   if prof == {} then b
   else match Knobs.parse name with
     | some kn => ⟨_, { knobEngine kn with load := fun img tohost => Fast_Engine.load img tohost prof }⟩
@@ -120,7 +120,7 @@ def main (args : List String) : IO UInt32 := do
   | path :: opts =>
     let mut maxSteps : Nat := 10000000000
     let mut logFile : Option String := none
-    let mut prof : Arch_Model.Profile64 := {}
+    let mut prof : RV64_Arch_Model.Profile64 := {}
     let mut engine := defaultEngine
     let mut stats := false
     for o in opts do

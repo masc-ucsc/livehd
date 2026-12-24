@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: the start
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: the start
 
 `Fast_Engine.load img tohost` (`Fast_Engine/Log.lean`) is `ofArch` of `lift_run64`'s start machine (`Run.start`),
 with the loader's pages (`pagesOf`: the segments' bytes written one at a time, bytes at and above 2^32 dropped) and
@@ -9,7 +9,7 @@ the runner's image memory (`Run.memOfImage`) at and above 2^32. Proved here, for
   last segment covering `k` (`imageByte?`), 0 where none covers it;
 - `memOfImage_eq`: the runner's image memory (its page table, `Run.pagesOfImage`) holds the same byte at every
   address: both loaders write the segments' bytes in order (`fold_segments`);
-- `view_load`: **the loaded state's view is `(Run.start img tohost, 0)`**, the start of the RV64 `Arch_Model`'s run;
+- `view_load`: **the loaded state's view is `(Run.start img tohost, 0)`**, the start of the RV64 `RV64_Arch_Model`'s run;
 - `load_inv`: the loaded state has the invariant.
 -/
 import LIFTRV64Sail.Fast_Arch_Proof.Slow
@@ -209,7 +209,7 @@ theorem memOfImage_eq (img : HDLProof.Run.Image) (k : Nat) :
 /-! ## The start -/
 
 /-- **The loaded state's view is `lift_run64`'s start machine**, with the tick count 0, for every image. -/
-theorem view_load (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64 := {}) :
+theorem view_load (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : RV64_Arch_Model.Profile64 := {}) :
     view (load img tohost prof) = (Run.start img tohost prof, 0) := by
   unfold load
   apply view_ofArch _ _ _ _ rfl (by omega)
@@ -220,7 +220,7 @@ theorem view_load (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_
   · rw [viewMem64_hi _ _ (Nat.le_of_not_lt hk)]
 
 /-- **The loaded state has the invariant**, for every image. -/
-theorem load_inv (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64 := {}) :
+theorem load_inv (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : RV64_Arch_Model.Profile64 := {}) :
     Inv (load img tohost prof) :=
   ofArch_inv _ _ _ _ (pagesOf_spec img 0 (by decide)).1
 

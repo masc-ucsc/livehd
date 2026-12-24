@@ -1,16 +1,16 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: interrupts
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: interrupts
 
 `noIrq_dispatch`: when the fast path's guard `noIrq` holds (no pending enabled interrupt, or Machine mode with
-`mstatus.MIE` off), `Arch_Model` takes no interrupt: Sail's `getPendingSet` finds neither a Machine nor a Supervisor
+`mstatus.MIE` off), `RV64_Arch_Model` takes no interrupt: Sail's `getPendingSet` finds neither a Machine nor a Supervisor
 interrupt, so `dispatchInterrupt` gives none.
 -/
 import LIFTRV64Sail.Fast_Arch_Proof.Fin
 
 namespace LIFTRV64Sail.Fast_Arch_Proof
 
-open LIFTRV64Sail Fast_Engine LIFTRV Arch_Model
+open LIFTRV64Sail Fast_Engine LIFTRV RV64_Arch_Model
 
 theorem mie_off (v : BitVec 64) (h : (_get_Mstatus_MIE v == 0#1) = true) : (_get_Mstatus_MIE v == 1#1) = false := by
   have h0 : _get_Mstatus_MIE v = 0#1 := beq_iff_eq.mp h

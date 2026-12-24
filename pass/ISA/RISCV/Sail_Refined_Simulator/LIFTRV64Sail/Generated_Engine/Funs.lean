@@ -74,7 +74,7 @@ term has no fill) does not, and on the same target without the fill (`wrCsr` non
 namespace NoFill
 
 /-- The target without the TLB fill. -/
-@[inline] def fastIfaceNoFill : LIFT.ISem.FIface isemSig64 Arch_Model.ExceptionType Fast_Engine.M CS :=
+@[inline] def fastIfaceNoFill : LIFT.ISem.FIface isemSig64 RV64_Arch_Model.ExceptionType Fast_Engine.M CS :=
   { fastIface with wrCsr := fun _ => none }
 
 /-- error: isem_gen: LIFTRV64Sail.ISem.sem_LD is not compiled (its code is `none`) -/

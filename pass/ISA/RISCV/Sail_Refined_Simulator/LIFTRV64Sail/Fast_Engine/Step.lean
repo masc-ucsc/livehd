@@ -2,8 +2,8 @@
 /-
 # LIFT route 1 on RV64, `Fast_Engine`: one step, the fast path and the slow path, and the run loop
 
-RV32's `Fast_Engine/Step.lean` at RV64. One step of `Fast_Engine` is one step of the RV64 `Arch_Model`'s driver
-(`Arch_Model.driverStep`: Sail's `try_step`, then `tick_clock` every second step). The driver step is total, so a
+RV32's `Fast_Engine/Step.lean` at RV64. One step of `Fast_Engine` is one step of the RV64 `RV64_Arch_Model`'s driver
+(`RV64_Arch_Model.driverStep`: Sail's `try_step`, then `tick_clock` every second step). The driver step is total, so a
 step always gives the next state: from the fast path (`next`) or from the slow path (`nextS`).
 
 **The fast path** runs RV64I (without SYSTEM), its word forms, LD, LWU, SD, M and its word forms, and FENCE, on
@@ -20,13 +20,13 @@ machine words, when the instruction cannot trap. It is taken when all of these h
 A hit of the software TLB is a hit of Sail's TLB that passes Sail's permission check and needs no A/D update, so
 Sail's translation gives the same address and leaves the machine (its TLB) unchanged. Then the step is the
 instruction, Sail's `minstret` update and, every second step, the clock tick (`mcycle`, `mtime`, `mip.MTI`), as
-`Arch_Model` does them (`fin`). The word forms sign-extend their 32-bit results; DIV, DIVU, REM, REMU and their word
+`RV64_Arch_Model` does them (`fin`). The word forms sign-extend their 32-bit results; DIV, DIVU, REM, REMU and their word
 forms give RISC-V's results for a zero divisor and for the signed overflow.
 
 **The slow path** is everything else: A, C, CSR and system instructions, FENCE.I, traps, interrupts, page walks and
 TLB misses, accesses to the CLINT, HTIF and ROM, misaligned and faulting accesses, illegal words. It converts the
-state to `Arch_Model`'s (`view`), runs `Arch_Model.driverStep`, and converts the result back (`ofArch`, with the
-memory at and above 2^32 kept from the state before: nothing writes there). `Arch_Model`'s memory is a function, so
+state to `RV64_Arch_Model`'s (`view`), runs `RV64_Arch_Model.driverStep`, and converts the result back (`ofArch`, with the
+memory at and above 2^32 kept from the state before: nothing writes there). `RV64_Arch_Model`'s memory is a function, so
 the pages are brought up to date from it only at the bytes the step can write (`footprint`: the bytes the program
 runner's page-table fold writes, `Run.fold`: a retired store's or SC's `[pa, pa + w)` at its translation for a write
 on the machine after the fetch, an AMO's at its `ReadWrite` translation), with RV32's `copyBack` (bytes at and above
@@ -36,7 +36,7 @@ use its frame lemma as it is.
 **The run loop** `loop` takes the state's fields as its arguments, so every step of the fast path is a jump back to
 the loop's start, with no allocation. `runN` is the same loop over the record `M`, for the proofs.
 
-Nothing is proved here yet: the engine is tested against `Arch_Model` and Sail (`tests/rv64_riscv_tests.sh` with
+Nothing is proved here yet: the engine is tested against `RV64_Arch_Model` and Sail (`tests/rv64_riscv_tests.sh` with
 `ENGINE=fast`).
 -/
 import LIFTRV64Sail.Fast_Engine.Mem
@@ -106,27 +106,27 @@ nonzero), or Machine mode with `mstatus.MIE` off. -/
 /-- **The bytes an instruction may write**, as the runner's page-table fold (`Run.fold`) computes them on the machine
 `m`: a store's or SC's `[pa, pa + w)` at its translation for a write, an AMO's at its `ReadWrite` translation (the
 bridge's `footOf`, `Sail_Bridge/Fold.lean`, word for word). -/
-def footOf (m : Arch_Model.Machine) (i : Arch_Model.Instr) : Option (Nat × Nat) :=
+def footOf (m : RV64_Arch_Model.Machine) (i : RV64_Arch_Model.Instr) : Option (Nat × Nat) :=
   match LIFTRV64Sail.Run.memOf m i with
   | some (va, some (_, wd)) =>
-    some ((match Arch_Model.xlatPA m (BitVec.ofNat 64 va) (LIFTRV64Sail.Run.accOf i) with
+    some ((match RV64_Arch_Model.xlatPA m (BitVec.ofNat 64 va) (LIFTRV64Sail.Run.accOf i) with
       | .Ok pa => pa.toNat | .Err _ => va), wd)
   | some (va, none) =>
     match i with
     | .AMO _ _ _ _ _ wd _ =>
-      some ((match Arch_Model.xlatPA m (BitVec.ofNat 64 va) .ReadWrite with | .Ok pa => pa.toNat | .Err _ => va), wd)
+      some ((match RV64_Arch_Model.xlatPA m (BitVec.ofNat 64 va) .ReadWrite with | .Ok pa => pa.toNat | .Err _ => va), wd)
     | _ => none
   | none => none
 
 /-- **The bytes a step can write** (the bridge's `foldFoot`, word for word): after the step from `m` with result
 `st`, a retired instruction's (`footOf`), on the machine after the fetch, the instruction decoded from the step's
 word as the fold decodes it. -/
-def footprint (m : Arch_Model.Machine) (st : Arch_Model.Step) : Option (Nat × Nat) :=
+def footprint (m : RV64_Arch_Model.Machine) (st : RV64_Arch_Model.Step) : Option (Nat × Nat) :=
   match st with
   | .Step_Execute .Retire_Success w =>
     let rvc := w.toNat < 0x10000 && w.toNat &&& 3 != 3
-    let i := if rvc then Arch_Model.ext_decode_compressed (w.extractLsb 15 0) else Arch_Model.ext_decode m w
-    footOf (Arch_Model.fetch m).2 i
+    let i := if rvc then RV64_Arch_Model.ext_decode_compressed (w.extractLsb 15 0) else RV64_Arch_Model.ext_decode m w
+    footOf (RV64_Arch_Model.fetch m).2 i
   | _ => none
 
 /-- The addresses of a footprint: `[pa, pa + w)`, or none. -/
@@ -138,21 +138,21 @@ def footList : Option (Nat × Nat) → List Nat
 def copyBack (pages : Pages) (ws : List (Nat × UInt8)) : Pages :=
   ws.foldl (fun p (a, b) => if a < 2 ^ 32 then wr8 p a.toUInt32 b else p) pages
 
-/-- The state after `Arch_Model`'s step (its pages left empty), and the bytes to copy into the pages. -/
+/-- The state after `RV64_Arch_Model`'s step (its pages left empty), and the bytes to copy into the pages. -/
 structure SlowOut where
   m      : M
   writes : List (Nat × UInt8)
 
-/-- `Arch_Model`'s driver step on the view of `m`, back to the state with the memory at and above 2^32 of `m`. Not
-inlined: when it returns, `Arch_Model`'s state (whose memory reads the pages) is gone, so the pages are no longer
+/-- `RV64_Arch_Model`'s driver step on the view of `m`, back to the state with the memory at and above 2^32 of `m`. Not
+inlined: when it returns, `RV64_Arch_Model`'s state (whose memory reads the pages) is gone, so the pages are no longer
 shared and `copyBack` changes them in place. -/
 @[noinline] def slowA (m : M) : SlowOut :=
   let (a, n) := view m
-  let (st, a', n') := Arch_Model.driverStep a n
+  let (st, a', n') := RV64_Arch_Model.driverStep a n
   { m := ofArch #[] m.k.a.mem a' n',
     writes := (footList (footprint a st)).map fun addr => (addr, ⟨a'.mem addr⟩) }
 
-/-- The slow path: `Arch_Model`'s step, then the copy-back. -/
+/-- The slow path: `RV64_Arch_Model`'s step, then the copy-back. -/
 @[noinline] def slowF (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcycle mtime mip : UInt64)
     (minc cnt : Bool) (k : K) : R :=
   let o := slowA ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
@@ -289,7 +289,7 @@ is `should_inc_minstret`), then the driver's clock: every second step, `tick_clo
 
 /-! ## The step and the run, on the record -/
 
-/-- One step (total, as `Arch_Model.driverStep` is). -/
+/-- One step (total, as `RV64_Arch_Model.driverStep` is). -/
 def step (m : M) : M :=
   match stepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k with
   | .next pc x pages minstret mcycle mtime mip minc cnt k => ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩

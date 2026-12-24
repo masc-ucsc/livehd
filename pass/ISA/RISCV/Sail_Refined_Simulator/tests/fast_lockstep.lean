@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# fast_lockstep: LIFT's `Fast_Engine` against `Arch_Model`, step by step (no Sail)
+# fast_lockstep: LIFT's `Fast_Engine` against `RV32_Arch_Model`, step by step (no Sail)
 
     fast_lockstep <elf> [max:N]
     fast_lockstep selftest
@@ -14,7 +14,7 @@ Lean at run time.
 Output, one line per program:
 - `<name> SAME steps=… verdict=… minstret=… fast=…`: no difference (`fast`: steps on `Fast_Engine`'s
   fast path);
-- `<name> UNSUPPORTED step=… pc=… half=…`: both stopped at a step `Arch_Model` does not model, every step
+- `<name> UNSUPPORTED step=… pc=… half=…`: both stopped at a step `RV32_Arch_Model` does not model, every step
   before it the same (a compressed instruction before milestone M4's C slice; none since, and an
   ELF run that stops so fails);
 - `<name> DIFF step=… pc=… insn=…`, then one line per differing field (`  <field> fast=… arch=…`).

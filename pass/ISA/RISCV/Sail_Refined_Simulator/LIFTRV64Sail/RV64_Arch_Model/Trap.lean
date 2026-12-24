@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64 (G5c), `Arch_Model`: traps, MRET, SRET and interrupts
+# LIFT route 1 on RV64 (G5c), `RV64_Arch_Model`: traps, MRET, SRET and interrupts
 
-Route 1's RV32 `Arch_Model/Trap.lean` at RV64's widths (`mcause.IsInterrupt` is bit 63), with Supervisor mode.
+Route 1's RV32 `RV32_Arch_Model/Trap.lean` at RV64's widths (`mcause.IsInterrupt` is bit 63), with Supervisor mode.
 
 Mirrors Sail's `exception_delegatee`, `trap_handler`, `prepare_trap_vector`, `exception_handler`,
 `handle_exception`, `handle_interrupt`, `getPendingSet`, `findPendingInterrupt` and
@@ -12,11 +12,11 @@ Since stage 2 an exception is delegated to Supervisor mode when its `medeleg` bi
 the hart runs in Machine mode; an interrupt whose `mideleg` bit is set is pending for Supervisor mode. A
 Supervisor trap records `scause`, `stval`, `sepc` and `mstatus.SPP`/`SPIE`/`SIE` and enters `stvec`; SRET returns
 to `mstatus.SPP` at `sepc`. Sail's internal errors (a trap delegated to User, an S-mode trap from Machine mode)
-are not reachable; `Arch_Model` leaves the state as it is for them.
+are not reachable; `RV64_Arch_Model` leaves the state as it is for them.
 -/
-import LIFTRV64Sail.Arch_Model.Vmem
+import LIFTRV64Sail.RV64_Arch_Model.Vmem
 
-namespace LIFTRV64Sail.Arch_Model
+namespace LIFTRV64Sail.RV64_Arch_Model
 
 open LIFTRV
 
@@ -35,7 +35,7 @@ def tval (excinfo : Option (BitVec 64)) : BitVec 64 :=
   | none => 0#64
 
 /-- Sail's `prepare_trap_vector`: `mtvec` or `stvec` with the cause. `tvec_addr` is `none` only for a reserved
-mode, which `legalize_tvec` never stores (Sail: an internal error; `Arch_Model` uses 0), and User is an internal
+mode, which `legalize_tvec` never stores (Sail: an internal error; `RV64_Arch_Model` uses 0), and User is an internal
 error too. -/
 def prepare_trap_vector (m : Machine) (p : Priv) (cause : BitVec 64) : BitVec 64 :=
   let tvec := match p with
@@ -144,4 +144,4 @@ def dispatchInterrupt (m : Machine) (priv : Priv) : Option (InterruptType × Pri
     | none => none
     | some i => some (i, p)
 
-end LIFTRV64Sail.Arch_Model
+end LIFTRV64Sail.RV64_Arch_Model

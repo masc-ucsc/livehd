@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, `Arch_Model`: the instructions, generated from Sail (milestone G5a)
+# LIFT route 1, `RV32_Arch_Model`: the instructions, generated from Sail (milestone G5a)
 
-`Arch_Model.execute` runs an instruction's `ISem` term on `Arch_Model`'s machine:
+`RV32_Arch_Model.execute` runs an instruction's `ISem` term on `RV32_Arch_Model`'s machine:
 
     execute m i = archRun t env m      where semOf i = some ⟨_, t, env⟩ (or semOfC i, compressed)
 
@@ -11,7 +11,7 @@
   `pass/ISA/Shared/LIFT/ISemRead.lean` reads Sail's own `execute_*` into `ISem`, and the bridge's build checks
   that every term of the module is that reading (`Sail_Bridge/ISemSailRead.lean`). No instruction body is
   written by hand.
-- `archRun` (`ISemIface.lean`) runs a term through `archIface`: `Arch_Model`'s registers, memory map (RAM, ROM,
+- `archRun` (`ISemIface.lean`) runs a term through `archIface`: `RV32_Arch_Model`'s registers, memory map (RAM, ROM,
   the CLINT, HTIF, an access fault), CSRs, privilege, CSR access check and trap return. These, with fetch,
   decode, traps and interrupts (`Step.lean`, `Trap.lean`, `Decode.lean`, `Csr.lean`, `Mem.lean`), are the
   control layer, written by hand and mirroring Sail by name.
@@ -27,11 +27,11 @@ G5a use them through this equation.
 import LIFTRV32Sail.ISemTerms
 import LIFTRV32Sail.ISemIface
 
-namespace LIFTRV32Sail.Arch_Model
+namespace LIFTRV32Sail.RV32_Arch_Model
 
 open LIFT.ISem LIFTRV32Sail.ISem
 
-/-- **`Arch_Model`'s instructions** (milestone G5a): the instruction's `ISem` term, read off Sail's `execute_*`,
+/-- **`RV32_Arch_Model`'s instructions** (milestone G5a): the instruction's `ISem` term, read off Sail's `execute_*`,
 run on the machine (`archRun`); the hand-written body on an instruction no term covers. -/
 def execute (m : Machine) (i : Instr) : ExecutionResult × Machine :=
   match semOf i with
@@ -41,11 +41,11 @@ def execute (m : Machine) (i : Instr) : ExecutionResult × Machine :=
     | some x => archRun x.t x.env m
     | none => execute_hand m i
 
-end LIFTRV32Sail.Arch_Model
+end LIFTRV32Sail.RV32_Arch_Model
 
 namespace LIFTRV32Sail.ISem
 
-open LIFT.ISem LIFTRV32Sail.Arch_Model
+open LIFT.ISem LIFTRV32Sail.RV32_Arch_Model
 
 /-- No instruction has a row in both dispatches. -/
 theorem semOfC_of_semOf {i : Instr} {x : Inst LIFTRV.isemSig ExceptionType} (h : semOf i = some x) : semOfC i = none := by
@@ -53,7 +53,7 @@ theorem semOfC_of_semOf {i : Instr} {x : Inst LIFTRV.isemSig ExceptionType} (h :
   split at h
   all_goals first | contradiction | rfl
 
-/-- `Arch_Model.execute` on an instruction of the table is the instruction's `ISem` term run on `Arch_Model`'s
+/-- `RV32_Arch_Model.execute` on an instruction of the table is the instruction's `ISem` term run on `RV32_Arch_Model`'s
 machine (by definition since G5a; G1's theorem, same statement). -/
 theorem semOf.sound {i : Instr} {x : Inst LIFTRV.isemSig ExceptionType} (h : semOf i = some x) (m : Machine) :
     execute m i = archRun x.t x.env m := by
@@ -73,7 +73,7 @@ sem_<NAME> env m`; by definition since G5a), and the same for the compressed row
 isem_row_eqs semOf semOf.sound
 isem_row_eqs semOfC semOfC.sound
 
-/-- `Arch_Model.execute` on any of the 62 instruction kinds is the instruction's `ISem` term run on `Arch_Model`'s
+/-- `RV32_Arch_Model.execute` on any of the 62 instruction kinds is the instruction's `ISem` term run on `RV32_Arch_Model`'s
 machine: the outcome as Sail's `ExecutionResult`, and the same machine. -/
 theorem execute_eq_isem {i : Instr} {x : Inst LIFTRV.isemSig ExceptionType} (h : semOf i = some x)
     (m : Machine) : execute m i = archRun x.t x.env m :=
@@ -90,7 +90,7 @@ theorem archTable_sound : ∀ e ∈ archTable, ∀ (env : Env e.Γ) (m : Machine
 
 /-! ## The cross-check: the hand-written bodies are the generated terms -/
 
-/-- G1's configuration with `Arch_Model`'s compressed instructions and register helpers (the cross-check of the
+/-- G1's configuration with `RV32_Arch_Model`'s compressed instructions and register helpers (the cross-check of the
 compressed rows). -/
 def archReifyC : LIFT.ISemReify.Config :=
   { archReify with
@@ -102,7 +102,7 @@ def archReifyC : LIFT.ISemReify.Config :=
       ``zreg, ``ra, ``sp] }
 
 /-- **The hand-written bodies are Sail's terms** (the cross-check, G1's reifier proof per row): on every
-instruction of the table, `execute_hand` (M2.1) is the generated term run on `Arch_Model`'s machine. -/
+instruction of the table, `execute_hand` (M2.1) is the generated term run on `RV32_Arch_Model`'s machine. -/
 theorem execute_hand_eq_isem {i : Instr} {x : Inst LIFTRV.isemSig ExceptionType} (h : semOf i = some x)
     (m : Machine) : execute_hand m i = archRun x.t x.env m := by
   unfold semOf at h
@@ -122,7 +122,7 @@ theorem execute_hand_eq_isemC {i : Instr} {x : Inst LIFTRV.isemSig ExceptionType
 
 end LIFTRV32Sail.ISem
 
-namespace LIFTRV32Sail.Arch_Model
+namespace LIFTRV32Sail.RV32_Arch_Model
 
 open LIFT.ISem LIFTRV32Sail.ISem
 
@@ -140,4 +140,4 @@ theorem execute_eq_hand (m : Machine) (i : Instr) : execute m i = execute_hand m
 theorem execute_expandC (m : Machine) (i : Instr) : execute m i = execute m (expandC i) := by
   rw [execute_eq_hand, execute_eq_hand, execute_hand_expandC]
 
-end LIFTRV32Sail.Arch_Model
+end LIFTRV32Sail.RV32_Arch_Model

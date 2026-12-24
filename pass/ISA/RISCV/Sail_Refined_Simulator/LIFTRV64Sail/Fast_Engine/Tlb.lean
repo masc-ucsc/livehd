@@ -3,7 +3,7 @@
 # LIFT route 1 on RV64, `Fast_Engine`: the software TLB
 
 The fast path translates every fetch, load and store. In Bare mode the physical address is the virtual one. In Sv39
-it looks the address up in a software TLB: a copy of Sail's own TLB (`Arch_Model.Machine.tlb`, 64 slots), reduced to
+it looks the address up in a software TLB: a copy of Sail's own TLB (`RV64_Arch_Model.Machine.tlb`, 64 slots), reduced to
 what a hit needs, in two `Vector UInt64 64`:
 - `tags[i]`: the virtual page number (the address shifted right by 12, 52 bits) of the entry in Sail's slot `i`;
 - `pas[i]`: the physical page base (`ppn << 12`) with three permission bits in its low bits: bit 0 fetch, bit 1
@@ -26,7 +26,7 @@ the physical address `base ||| (va &&& 0xFFF)`. A miss gives 0, which is not RAM
 
 Nothing is proved here yet.
 -/
-import LIFTRV64Sail.Arch_Model.Step
+import LIFTRV64Sail.RV64_Arch_Model.Step
 
 namespace LIFTRV64Sail.Fast_Engine
 
@@ -36,47 +36,47 @@ open LIFTRV
 def noTag : UInt64 := 0xFFFFFFFFFFFFFFFF
 
 /-- Is the translation mode Bare. -/
-def isBare : Arch_Model.SATPMode → Bool
+def isBare : RV64_Arch_Model.SATPMode → Bool
   | .Bare => true
   | _ => false
 
 /-- The privilege of an instruction fetch (`effectivePrivilege`: MPRV does not apply). -/
-def privF (a : Arch_Model.Machine) : Priv :=
-  Arch_Model.effectivePrivilege .InstructionFetch a.csr.mstatus a.priv
+def privF (a : RV64_Arch_Model.Machine) : Priv :=
+  RV64_Arch_Model.effectivePrivilege .InstructionFetch a.csr.mstatus a.priv
 
 /-- The privilege of a data access (`effectivePrivilege`: Read, Write and ReadWrite give the same). -/
-def privD (a : Arch_Model.Machine) : Priv :=
-  Arch_Model.effectivePrivilege .Read a.csr.mstatus a.priv
+def privD (a : RV64_Arch_Model.Machine) : Priv :=
+  RV64_Arch_Model.effectivePrivilege .Read a.csr.mstatus a.priv
 
 /-- Fetches are not translated (Bare mode in the fetch's privilege). -/
-def bareFOf (a : Arch_Model.Machine) : Bool := isBare (Arch_Model.translationMode a (privF a))
+def bareFOf (a : RV64_Arch_Model.Machine) : Bool := isBare (RV64_Arch_Model.translationMode a (privF a))
 
 /-- Data accesses are not translated (Bare mode in the data's privilege). -/
-def bareDOf (a : Arch_Model.Machine) : Bool := isBare (Arch_Model.translationMode a (privD a))
+def bareDOf (a : RV64_Arch_Model.Machine) : Bool := isBare (RV64_Arch_Model.translationMode a (privD a))
 
 /-- The 27-bit page number of an entry (its `vpn`'s low bits). -/
-def entVpn (e : Arch_Model.TLB_Entry) : BitVec 27 := e.vpn.extractLsb 26 0
+def entVpn (e : RV64_Arch_Model.TLB_Entry) : BitVec 27 := e.vpn.extractLsb 26 0
 
 /-- The entry is one the software TLB keeps: a 4 KiB page, matching the current ASID (or global), whose page number
 is the sign extension of its low 27 bits (`match_TLB_Entry` at that number). -/
-def entOK (a : Arch_Model.Machine) (e : Arch_Model.TLB_Entry) : Bool :=
+def entOK (a : RV64_Arch_Model.Machine) (e : RV64_Arch_Model.TLB_Entry) : Bool :=
   e.levelMask == 0#45 &&
-    Arch_Model.match_TLB_Entry e (Arch_Model._get_Satp64_Asid a.csr.satp) ((entVpn e).signExtend 45)
+    RV64_Arch_Model.match_TLB_Entry e (RV64_Arch_Model._get_Satp64_Asid a.csr.satp) ((entVpn e).signExtend 45)
 
 /-- Sail's hit path passes for the access type `ac` in the privilege `p` (`translate_TLB_hit`: the permission, and
 no A/D update). -/
-def hitOK (a : Arch_Model.Machine) (e : Arch_Model.TLB_Entry) (ac : Arch_Model.AccessType) (p : Priv) : Bool :=
-  Arch_Model.check_PTE_permission ac p (Arch_Model._get_Mstatus_MXR a.csr.mstatus == 1#1)
-      (Arch_Model._get_Mstatus_SUM a.csr.mstatus == 1#1) (e.pte.extractLsb 7 0) &&
-    (Arch_Model.update_PTE_Bits e.pte ac).isNone
+def hitOK (a : RV64_Arch_Model.Machine) (e : RV64_Arch_Model.TLB_Entry) (ac : RV64_Arch_Model.AccessType) (p : Priv) : Bool :=
+  RV64_Arch_Model.check_PTE_permission ac p (RV64_Arch_Model._get_Mstatus_MXR a.csr.mstatus == 1#1)
+      (RV64_Arch_Model._get_Mstatus_SUM a.csr.mstatus == 1#1) (e.pte.extractLsb 7 0) &&
+    (RV64_Arch_Model.update_PTE_Bits e.pte ac).isNone
 
 /-- The tag of a slot of Sail's TLB: the page number sign-extended to 52 bits, or `noTag`. -/
-def tagOf (a : Arch_Model.Machine) : Option Arch_Model.TLB_Entry → UInt64
+def tagOf (a : RV64_Arch_Model.Machine) : Option RV64_Arch_Model.TLB_Entry → UInt64
   | some e => if entOK a e then ⟨((entVpn e).signExtend 52).setWidth 64⟩ else noTag
   | none => noTag
 
 /-- The physical page base and the permission bits of a slot of Sail's TLB (0 when it has no entry). -/
-def paOf (a : Arch_Model.Machine) : Option Arch_Model.TLB_Entry → UInt64
+def paOf (a : RV64_Arch_Model.Machine) : Option RV64_Arch_Model.TLB_Entry → UInt64
   | some e =>
     if entOK a e then
       let pf := privF a
@@ -87,10 +87,10 @@ def paOf (a : Arch_Model.Machine) : Option Arch_Model.TLB_Entry → UInt64
   | none => 0
 
 /-- The software TLB's tags, slot for slot. -/
-def tagsOf (a : Arch_Model.Machine) : Vector UInt64 64 := Vector.ofFn fun i => tagOf a a.tlb[i]
+def tagsOf (a : RV64_Arch_Model.Machine) : Vector UInt64 64 := Vector.ofFn fun i => tagOf a a.tlb[i]
 
 /-- The software TLB's physical bases and permission bits, slot for slot. -/
-def pasOf (a : Arch_Model.Machine) : Vector UInt64 64 := Vector.ofFn fun i => paOf a a.tlb[i]
+def pasOf (a : RV64_Arch_Model.Machine) : Vector UInt64 64 := Vector.ofFn fun i => paOf a a.tlb[i]
 
 /-! ## The lookup -/
 

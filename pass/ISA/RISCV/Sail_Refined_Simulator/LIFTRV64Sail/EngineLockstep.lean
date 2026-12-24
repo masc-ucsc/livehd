@@ -4,7 +4,7 @@
 
 The lockstep harness of route 1 on RV64, written once over the engine interface (`Engine.lean`), as RV32's
 `LIFTRV32Sail/EngineLockstep.lean` is: it runs two engines `E₁` and `E₂` side by side on one program and compares their
-views (the RV64 `Arch_Model`'s state and the driver's tick count) after every step. It is an instance of LiveHD's one
+views (the RV64 `RV64_Arch_Model`'s state and the driver's tick count) after every step. It is an instance of LiveHD's one
 lockstep harness (`Sim.lockstepLoop`, `formal/lean/LeanSemanticPrimitives/Sim/Engine_Lockstep.lean`) on the two
 engines as core engines (`IsaEngine.toEngineCore`): this file gives its checker (`lockstepChecker`) and its end
 (`finish`). `rv64_engine_lockstep` (`tests/rv64_engine_lockstep.lean`) runs it on any pair.
@@ -28,7 +28,7 @@ The step's pc, instruction and store bytes are taken from `E₂`'s view before t
 **Output**: the format of RV32's lockstep (`pass/ISA/formats/isa_engine.md`, "The lockstep lines"), with RV64's
 widths: a pc with 16 hexadecimal digits, a physical address with at least 8; one line per program, `SAME`, or `DIFF`
 with one line per differing field, `  <field> <E₁>=<value> <E₂>=<value>` or `  mem[<addr>] <E₁>=<byte> <E₂>=<byte>`.
-No RV64 engine stops at a step it does not model (`Arch_Model.driverStep` is total); a run where both do would print
+No RV64 engine stops at a step it does not model (`RV64_Arch_Model.driverStep` is total); a run where both do would print
 `UNSUPPORTED`.
 
 **The control**, for any two engines (`control`): each perturbation of `E₁`'s view (pc, a register, x0's stored
@@ -67,17 +67,17 @@ def optN : Option (BitVec 64) → Nat
 
 /-- A TLB slot as one number: 0 when empty, else a leading 1 and the entry's fields (ASID, global, VPN, level mask,
 PPN, PTE, PTE address). -/
-def tlbN : Option Arch_Model.TLB_Entry → Nat
+def tlbN : Option RV64_Arch_Model.TLB_Entry → Nat
   | none => 0
   | some e =>
     (((((((1 * 2 ^ 16 + e.asid.toNat) * 2 + (if e.global then 1 else 0)) * 2 ^ 45 + e.vpn.toNat) * 2 ^ 45 +
       e.levelMask.toNat) * 2 ^ 44 + e.ppn.toNat) * 2 ^ 64 + e.pte.toNat) * 2 ^ 64 + e.pteAddr.toNat)
 
 /-- A compared field of the machine. -/
-def mf (name : String) (g : Arch_Model.Machine → Nat) : String × (RefState → Nat) := (name, fun s => g s.1)
+def mf (name : String) (g : RV64_Arch_Model.Machine → Nat) : String × (RefState → Nat) := (name, fun s => g s.1)
 
 /-- A compared flag of the machine: 1 or 0. -/
-def mb (name : String) (g : Arch_Model.Machine → Bool) : String × (RefState → Nat) :=
+def mb (name : String) (g : RV64_Arch_Model.Machine → Bool) : String × (RefState → Nat) :=
   (name, fun s => if g s.1 then 1 else 0)
 
 /-- The compared fields of the reference state. -/
@@ -132,13 +132,13 @@ def memLine (addr : Nat) (l₁ : String) (u : Nat) (l₂ : String) (v : Nat) : S
   s!"  mem[{hexW addr 8}] {l₁}={hexW u 2} {l₂}={hexW v 2}"
 
 /-- A fetch's result, for reports: the word, the half-word (16-bit), or the fault. -/
-def fetchText : Arch_Model.FetchResult → String
+def fetchText : RV64_Arch_Model.FetchResult → String
   | .F_Base w => hexW w.toNat 8
   | .F_RVC h => s!"{hexW h.toNat 4} (16-bit)"
   | .F_Error _ x => s!"(fetch fault at {hexW x.toNat 16})"
 
 /-- `PASS` or `FAIL(<code>)` once HTIF reported the end, else `RUNNING`. -/
-def verdictOf (a : Arch_Model.Machine) : String :=
+def verdictOf (a : RV64_Arch_Model.Machine) : String :=
   if a.htif.done then (if a.htif.exit_code == 0 then "PASS" else s!"FAIL({a.htif.exit_code.toNat})")
   else "RUNNING"
 
@@ -166,17 +166,17 @@ structure Outcome where
 addresses its store, SC or AMO can write. -/
 structure Pre where
   pc    : Nat
-  fetch : Arch_Model.FetchResult
+  fetch : RV64_Arch_Model.FetchResult
   fp    : List Nat
 
 /-- The step's pc, fetch and footprint on the machine `a`: the instruction fetched (translated as Sail fetches it),
 decoded, and its footprint (`Fast_Engine.footOf`) on the machine after the fetch. A step that traps or takes an
 interrupt writes nothing there, so the bytes compared are then the same in both views unless an engine wrote them. -/
-def preOf (a : Arch_Model.Machine) : Pre :=
-  let (f, a') := Arch_Model.fetch a
+def preOf (a : RV64_Arch_Model.Machine) : Pre :=
+  let (f, a') := RV64_Arch_Model.fetch a
   let fp := match f with
-    | .F_Base w => Fast_Engine.footList (Fast_Engine.footOf a' (Arch_Model.ext_decode a w))
-    | .F_RVC h => Fast_Engine.footList (Fast_Engine.footOf a' (Arch_Model.ext_decode_compressed h))
+    | .F_Base w => Fast_Engine.footList (Fast_Engine.footOf a' (RV64_Arch_Model.ext_decode a w))
+    | .F_RVC h => Fast_Engine.footList (Fast_Engine.footOf a' (RV64_Arch_Model.ext_decode_compressed h))
     | .F_Error _ _ => []
   { pc := a.pc.toNat, fetch := f, fp }
 
@@ -514,8 +514,8 @@ def stepFix {σ α : Type} (E : Engine σ) (pre : σ → α) (fix : α → σ �
     restore? := none }
 
 /-- The 32-bit instruction at the pc of the machine `a`, as Sail fetches it (0 for a fault or a compressed one). -/
-def wordAt (a : Arch_Model.Machine) : UInt32 :=
-  match (Arch_Model.fetch a).1 with
+def wordAt (a : RV64_Arch_Model.Machine) : UInt32 :=
+  match (RV64_Arch_Model.fetch a).1 with
   | .F_Base w => w.toNat.toUInt32
   | _ => 0
 

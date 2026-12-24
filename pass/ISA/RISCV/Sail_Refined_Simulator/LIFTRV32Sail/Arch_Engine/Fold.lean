@@ -3,12 +3,12 @@
 # LIFT route 1, the engine `arch`: the fold keeps the memory
 
 Kernel-only and Sail-free (`.build-proj.sh` builds it through `LIFTRV32Sail.Audit`, which gates every theorem).
-On `Arch_Model`'s side alone:
+On `RV32_Arch_Model`'s side alone:
 - **The frame of a step**, for every machine and every step: a driver step changes memory only at the bytes of its
   instruction's store (`Fast_Engine.footprint`; nothing for any other instruction, a trap, an interrupt, the clock),
   `Fast_Arch_Proof.driverStep_frame`. Its parts: the handlers, the clock and the CSR file write no memory
   (`handle_exception_mem`, `handle_interrupt_mem`, `exception_handler_mem`, `tick_clock_mem`, `write_CSR_mem`,
-  `doCSR_mem`), the fetch writes none (`Arch_Model.fetch` returns no machine), a store writes only its bytes
+  `doCSR_mem`), the fetch writes none (`RV32_Arch_Model.fetch` returns no machine), a store writes only its bytes
   (`vmem_write_mem`), and an instruction writes only its store's bytes (`execute_mem`). Here, the same for each
   instruction table: each row of `semOf` (RV32I, M, the CSR and system instructions) and of `semOfC` (the
   compressed instructions), run as its `ISem` term, changes memory only at the bytes of its store
@@ -26,7 +26,7 @@ import LIFTRV32Sail.Fast_Arch_Proof.Mem
 
 namespace LIFTRV32Sail.ISem
 
-open LIFT.ISem LIFTRV32Sail.Arch_Model
+open LIFT.ISem LIFTRV32Sail.RV32_Arch_Model
 
 /-- **The frame of the table `semOf`** (RV32I, M, the CSR and system instructions): a row's term, run on any
 machine, changes memory only at the bytes of the instruction's store (none when it is not a store). -/
@@ -142,8 +142,8 @@ theorem overlay_empty (base : LIFT.Mem) : overlay {} base = base := by
 from `a` to `a'`, the table after the fold holds `a'`'s memory at every address. For every machine and step: the
 step changes memory only at the bytes of its store (`Fast_Arch_Proof.driverStep_frame`), and the fold writes those
 bytes as the step left them. -/
-theorem fold_mem (t : Pages) (base : LIFT.Mem) (a a' : Arch_Model.Machine) (n n' : Nat)
-    (hm : a.mem = overlay t base) (h : Arch_Model.driverStep a n = some (a', n')) :
+theorem fold_mem (t : Pages) (base : LIFT.Mem) (a a' : RV32_Arch_Model.Machine) (n n' : Nat)
+    (hm : a.mem = overlay t base) (h : RV32_Arch_Model.driverStep a n = some (a', n')) :
     overlay (fold t base a a') base = a'.mem := by
   obtain ⟨hframe, -, -⟩ := Fast_Arch_Proof.driverStep_frame a a' n n' h
   funext y

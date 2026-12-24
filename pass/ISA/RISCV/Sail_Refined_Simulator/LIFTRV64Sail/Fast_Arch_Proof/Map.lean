@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: the memory map and the fetch
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: the memory map and the fetch
 
 Sail's memory map on the accesses the fast path makes. `ramOK` admits a physical address `pa` when it is aligned, in
 RAM (`[0x80000000, 2^32)`) and outside the HTIF window (`pa + 8` below `tohost`, or `pa` at or above `tohost + 8`,
@@ -10,10 +10,10 @@ the bounds of Sail's `within_htif_writable`); the CLINT and the ROM lie below RA
 - `ramOK_al`, `ramOK_read`, `ramOK_write`: the aligned access of `n` = 1, 2, 4 or 8 bytes at `pa` that `ramOK`
   admits (with the mask `n - 1`): its alignment, its end below 2^32, `pa.toUInt32` (the pages' index) is `pa`, and
   the read and the write above;
-- `archRdMem_fast`, `archWrMem_fast`: a load's and a store's access through `Arch_Model`'s interface
+- `archRdMem_fast`, `archWrMem_fast`: a load's and a store's access through `RV64_Arch_Model`'s interface
   (`ISem.archRdMem`, `ISem.archWrMem`: translation, then the memory map) at `xlR`'s or `xlW`'s address;
 - `fetch_fast`: **the fetch on the fast path**: at a 4-aligned pc whose fetch translation is a plain RAM address
-  (`ramOK` with mask 3), of a word whose low two bits are 0b11, `Arch_Model`'s fetch gives `rd32` at the physical pc
+  (`ramOK` with mask 3), of a word whose low two bits are 0b11, `RV64_Arch_Model`'s fetch gives `rd32` at the physical pc
   and leaves the machine unchanged (both parcels translate without a TLB fill: `xlF_trans`, `xlF_trans2`).
 -/
 import LIFTRV64Sail.Fast_Arch_Proof.Xlat
@@ -24,7 +24,7 @@ set_option linter.unusedSimpArgs false
 
 namespace LIFTRV64Sail.Fast_Arch_Proof
 
-open LIFTRV64Sail Fast_Engine LIFTRV Arch_Model LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Fast_Arch_Proof
+open LIFTRV64Sail Fast_Engine LIFTRV RV64_Arch_Model LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Fast_Arch_Proof
 
 /-- What `ramOK` says, on numbers. -/
 theorem ramOK_parts (hh : Hot) (pa mask : UInt64) (h : ramOK hh pa mask = true) :
@@ -142,7 +142,7 @@ theorem ramOK_write (m : M) (h : Inv m) (a : Machine) (hhtif : a.htif = m.k.a.ht
   exact mem_write_ram m h a hhtif pa mask hr pa.toBitVec n (by simp) (by rw [UInt64.toNat_toBitVec]; omega)
     (by rw [UInt64.toNat_toBitVec]; omega) d
 
-/-- **A load on the fast path, through `Arch_Model`'s interface** (`ISem.archRdMem`: the translation for a read, then
+/-- **A load on the fast path, through `RV64_Arch_Model`'s interface** (`ISem.archRdMem`: the translation for a read, then
 the memory map): `xlR`'s address, admitted by `ramOK`, is read as plain RAM. -/
 theorem archRdMem_fast (m : M) (h : Inv m) (a : Machine) (hs : SameXl m.k.a a) (hhtif : a.htif = m.k.a.htif)
     (va mask : UInt64) (n : Nat)
@@ -154,7 +154,7 @@ theorem archRdMem_fast (m : M) (h : Inv m) (a : Machine) (hs : SameXl m.k.a a) (
   simp only []
   rw [ramOK_read m h a hhtif _ mask n hw hr]
 
-/-- **A store on the fast path, through `Arch_Model`'s interface** (`ISem.archWrMem`: the translation for a write,
+/-- **A store on the fast path, through `RV64_Arch_Model`'s interface** (`ISem.archWrMem`: the translation for a write,
 then the memory map): `xlW`'s address, admitted by `ramOK`, is written as plain RAM, with no TLB fill. -/
 theorem archWrMem_fast (m : M) (h : Inv m) (a : Machine) (hs : SameXl m.k.a a) (hhtif : a.htif = m.k.a.htif)
     (va mask : UInt64) (n : Nat)
@@ -191,7 +191,7 @@ theorem word_low (w : UInt32) (hw : w &&& 3 = 3) : w.toBitVec.getLsbD 0 = true �
   exact ⟨b0, b1⟩
 
 /-- **The fetch on the fast path**: at a 4-aligned pc whose fetch translation (Bare, or a hit of the software TLB) is
-a plain RAM address, of a word whose low two bits are 0b11 (not compressed), `Arch_Model`'s fetch gives that word
+a plain RAM address, of a word whose low two bits are 0b11 (not compressed), `RV64_Arch_Model`'s fetch gives that word
 (`rd32` at the physical pc) and leaves the machine unchanged. -/
 theorem fetch_fast (m : M) (h : Inv m) (hal : m.pc &&& 3 = 0) (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)
     (hlow : rd32 m.pages (xlF m.k.hot m.pc).toUInt32 &&& 3 = 3) :

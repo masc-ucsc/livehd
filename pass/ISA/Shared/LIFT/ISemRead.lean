@@ -3,10 +3,10 @@
 # LIFT: reading a second, monadic model into `ISem` (milestone G5a)
 
 G1's reifier (`ISemReify.lean`) reads a reference model whose instructions are plain functions on a state
-(RISC-V: `Arch_Model`, written by hand) into `ISem` terms. G2's bridge (`ISemBridge.lean`) proves a second,
+(RISC-V: `RV32_Arch_Model`, written by hand) into `ISem` terms. G2's bridge (`ISemBridge.lean`) proves a second,
 monadic model (RISC-V: Sail's own Lean output) equal to those terms. This module reads the second model
 itself: each instruction's term comes from the second model's code, so the reference model's instruction
-bodies can be the terms (RISC-V: `Arch_Model.execute` runs the term, `Arch_Model/Exec.lean`).
+bodies can be the terms (RISC-V: `RV32_Arch_Model.execute` runs the term, `RV32_Arch_Model/Exec.lean`).
 
 **The reading** (`readBody`) is G1's symbolic execution (`symExec`) on the second model, with what a monadic,
 partial model needs:

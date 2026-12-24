@@ -3,9 +3,9 @@
 # LIFT route 1 on RV64, the bridge: every engine with the contract runs as Sail to the program's end
 
 `engine_eq_sail_to_end_from_image64`: for any RV64 engine with LIFT's contract against `archRef` (`EngineSound.lean`:
-its run, seen through its view, is `Arch_Model`'s driver loop from `lift_run64`'s start), loaded from a program image
+its run, seen through its view, is `RV64_Arch_Model`'s driver loop from `lift_run64`'s start), loaded from a program image
 whose entry is even with the engine's invariant: if the engine's run ends with HTIF's `done` within `n ≤ 2 ^ 62` steps
-and the reference run's steps before the end are in the class (`RunOK`, a predicate on `Arch_Model`'s run alone), then
+and the reference run's steps before the end are in the class (`RunOK`, a predicate on `RV64_Arch_Model`'s run alone), then
 Sail's own start sequence followed by its own `loop ()`, from the oracle's start state with the whole RAM filled
 (`startState img ramKiB`), returns in a state whose `htif_done` is true and whose `htif_exit_code` is the engine's exit
 code. It is `lift_eq_sail_to_end_from_image64` (`EndToEnd.lean`) through the contract (`SoundWith.run_load`) and

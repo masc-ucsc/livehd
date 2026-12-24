@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: every arm of the step
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: every arm of the step
 
 `stepF_spec`: one step of `Fast_Engine`, on the state's fields, satisfies `RSpec` for every state with the invariant.
 It splits on the fast path's guards, then on the decoded instruction: for each arm, the decoder's facts
@@ -19,7 +19,7 @@ open LIFTRV64Sail Fast_Engine LIFT.ISem LIFTRV64Sail.ISem LIFTRV LIFTRV32Sail.Fa
 
 theorem beq_bv (a b : UInt64) : (a == b) = (a.toBitVec == b.toBitVec) := LIFT.ISem.u64_beq a b
 
-/-- **One step of `Fast_Engine`, on the state's fields, is `Arch_Model`'s driver step on the view**, and keeps the
+/-- **One step of `Fast_Engine`, on the state's fields, is `RV64_Arch_Model`'s driver step on the view**, and keeps the
 invariant. -/
 theorem stepF_spec (m : M) (h : Inv m) :
     RSpec m (stepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
@@ -32,7 +32,7 @@ theorem stepF_spec (m : M) (h : Inv m) :
     split
     next hpc =>
       have hspec := decode_spec (wordAt m) m.k.hot.misaM _ rfl
-      have hm : m.k.hot.misaM = true → Arch_Model.currentlyEnabled (view m).1 .Ext_M = true := by
+      have hm : m.k.hot.misaM = true → RV64_Arch_Model.currentlyEnabled (view m).1 .Ext_M = true := by
         intro hx; rw [h.hot] at hx; exact hx
       generalize fastDecode (rd32 m.pages (xlF m.k.hot m.pc).toUInt32) m.k.hot.misaM = d at hspec ⊢
       cases d with

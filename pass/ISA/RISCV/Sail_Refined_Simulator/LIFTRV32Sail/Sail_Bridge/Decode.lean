@@ -3,9 +3,9 @@
 # LIFT route 1, the bridge: the decoder lemma
 
 For every 32-bit word whose low two bits are 0b11, Sail's decoder (`ext_decode`, which is
-`encdec_backwards`) returns the image of `Arch_Model`'s (`Arch_Model.ext_decode`) and keeps the state. The
+`encdec_backwards`) returns the image of `RV32_Arch_Model`'s (`RV32_Arch_Model.ext_decode`) and keeps the state. The
 state matters only through `Rel`: Sail's decoder reads `misa` (for M), the privilege and the
-Zicfilp registers (`currentlyEnabled`), and `Arch_Model`'s reads `misa.M`.
+Zicfilp registers (`currentlyEnabled`), and `RV32_Arch_Model`'s reads `misa.M`.
 
 The proof splits on the 32 opcodes and applies the opcode's theorem (`DecodeA`, `DecodeB`,
 `DecodeC`). `lift_lockstep decode` compared the two decoders on 1,448,577 words; this is the
@@ -19,9 +19,9 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
-/-- Sail's `encdec_backwards` on every 32-bit instruction word is `Arch_Model`'s decoder. -/
+/-- Sail's `encdec_backwards` on every 32-bit instruction word is `RV32_Arch_Model`'s decoder. -/
 theorem encdec_backwards_eq (h : Rel a s) (w : BitVec 32) (h11 : w.extractLsb 1 0 = 0b11#2) : DecOK a s w := by
   have hop : (w.extractLsb 6 0).extractLsb 1 0 = 3#2 := by
     rw [← h11]; bv_fields
@@ -62,9 +62,9 @@ theorem encdec_backwards_eq (h : Rel a s) (w : BitVec 32) (h11 : w.extractLsb 1 
   · exact dec_x7F h w hop
 
 /-- **The decoder lemma.** Under `Rel`, Sail's `ext_decode` on a 32-bit instruction word returns
-the image of `Arch_Model.ext_decode` and keeps the state. -/
+the image of `RV32_Arch_Model.ext_decode` and keeps the state. -/
 theorem ext_decode_eq (h : Rel a s) (w : BitVec 32) (h11 : w.extractLsb 1 0 = 0b11#2) :
-    LeanRV32IMC.Functions.ext_decode w s = EStateM.Result.ok (Instr.toSail (Arch_Model.ext_decode a w)) s :=
+    LeanRV32IMC.Functions.ext_decode w s = EStateM.Result.ok (Instr.toSail (RV32_Arch_Model.ext_decode a w)) s :=
   encdec_backwards_eq h w h11
 
 end LIFTRV32Sail.Sail_Bridge

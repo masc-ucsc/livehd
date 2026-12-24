@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: the bytes of a read
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: the bytes of a read
 
-An aligned read from the pages (`rd8`, `rd16`, `rd32`, `rd64`: 1, 2, 4 or 8 bytes in one page) is `Arch_Model`'s
+An aligned read from the pages (`rd8`, `rd16`, `rd32`, `rd64`: 1, 2, 4 or 8 bytes in one page) is `RV64_Arch_Model`'s
 `readBytes` of the view (`viewMem64`), the lowest address in the lowest bits: `rd8_view`, `rd16_view`, `rd32_view`,
 `rd64_view`. The proof goes bit by bit: bit `i` of `readBytes` is bit `i % 8` of the byte at `a + i / 8`
 (`readBytes_getLsbD`), and the same holds of the bytes joined by shifts and ors (`or2_getLsbD`, `or4_getLsbD`,
@@ -18,10 +18,10 @@ open LIFTRV64Sail Fast_Engine LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Fast_Arch_Pr
 
 /-- **Bit `i` of `readBytes`** is bit `i % 8` of the byte at `a + i / 8`. -/
 theorem readBytes_getLsbD (mem : LIFT.Mem) : ∀ (n a i : Nat), i < 8 * n →
-    (Arch_Model.readBytes mem n a).getLsbD i = (mem (a + i / 8)).getLsbD (i % 8)
+    (RV64_Arch_Model.readBytes mem n a).getLsbD i = (mem (a + i / 8)).getLsbD (i % 8)
   | 0, _, _, h => absurd h (by omega)
   | n + 1, a, i, h => by
-    simp only [Arch_Model.readBytes, BitVec.getLsbD_cast, BitVec.getLsbD_append]
+    simp only [RV64_Arch_Model.readBytes, BitVec.getLsbD_cast, BitVec.getLsbD_append]
     by_cases hi : i < 8
     · rw [ite_eq_left hi, Nat.div_eq_of_lt hi, Nat.mod_eq_of_lt hi, Nat.add_zero]
     · rw [ite_eq_right hi, readBytes_getLsbD mem n (a + 1) (i - 8) (by omega)]
@@ -130,10 +130,10 @@ theorem rd64_bytes (pages : Pages) (hp : PagesOK pages) (a : UInt32) (ha : a.toN
     byteAt_page64 pages hp a 5 (by omega), byteAt_page64 pages hp a 6 (by omega),
     byteAt_page64 pages hp a 7 (by omega), byteAt_page0 pages hp a]
 
-/-! ## Reads on the view: `Arch_Model`'s `readBytes` -/
+/-! ## Reads on the view: `RV64_Arch_Model`'s `readBytes` -/
 
 theorem rd8_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt32) :
-    (rd8 pages a).toBitVec = Arch_Model.readBytes (viewMem64 pages hi) 1 a.toNat := by
+    (rd8 pages a).toBitVec = RV64_Arch_Model.readBytes (viewMem64 pages hi) 1 a.toNat := by
   have hl := a.toNat_lt
   apply BitVec.eq_of_getLsbD_eq; intro i hi'
   rw [readBytes_getLsbD _ 1 _ _ (by omega), viewMem64_lo _ _ (by omega), rd8_eq _ hp, Nat.div_eq_of_lt hi',
@@ -141,7 +141,7 @@ theorem rd8_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt3
 
 /-- **An aligned half-word read** is `readBytes` of the view. -/
 theorem rd16_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt32) (ha : a.toNat % 2 = 0) :
-    (rd16 pages a).toBitVec = Arch_Model.readBytes (viewMem64 pages hi) 2 a.toNat := by
+    (rd16 pages a).toBitVec = RV64_Arch_Model.readBytes (viewMem64 pages hi) 2 a.toNat := by
   have hl := a.toNat_lt
   apply BitVec.eq_of_getLsbD_eq; intro i hi'
   rw [readBytes_getLsbD _ 2 _ _ (by omega), viewMem64_lo _ _ (by omega), rd16_bytes _ hp _ ha]
@@ -151,7 +151,7 @@ theorem rd16_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt
 
 /-- **An aligned word read** is `readBytes` of the view. -/
 theorem rd32_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt32) (ha : a.toNat % 4 = 0) :
-    (rd32 pages a).toBitVec = Arch_Model.readBytes (viewMem64 pages hi) 4 a.toNat := by
+    (rd32 pages a).toBitVec = RV64_Arch_Model.readBytes (viewMem64 pages hi) 4 a.toNat := by
   have hl := a.toNat_lt
   apply BitVec.eq_of_getLsbD_eq; intro i hi'
   rw [readBytes_getLsbD _ 4 _ _ (by omega), viewMem64_lo _ _ (by omega), rd32_bytes _ hp _ ha]
@@ -161,7 +161,7 @@ theorem rd32_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt
 
 /-- **An aligned double-word read** is `readBytes` of the view. -/
 theorem rd64_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt32) (ha : a.toNat % 8 = 0) :
-    (rd64 pages a).toBitVec = Arch_Model.readBytes (viewMem64 pages hi) 8 a.toNat := by
+    (rd64 pages a).toBitVec = RV64_Arch_Model.readBytes (viewMem64 pages hi) 8 a.toNat := by
   have hl := a.toNat_lt
   apply BitVec.eq_of_getLsbD_eq; intro i hi'
   rw [readBytes_getLsbD _ 8 _ _ (by omega), viewMem64_lo _ _ (by omega), rd64_bytes _ hp _ ha]
@@ -172,7 +172,7 @@ theorem rd64_view (pages : Pages) (hp : PagesOK pages) (hi : LIFT.Mem) (a : UInt
 /-- The two parcels of a word read are its halves: the word is the high parcel joined to the low one, as the fetch
 assembles it. -/
 theorem readBytes_two_two (mem : LIFT.Mem) (a : Nat) :
-    Arch_Model.readBytes mem 4 a = (Arch_Model.readBytes mem 2 (a + 2) ++ Arch_Model.readBytes mem 2 a) := by
+    RV64_Arch_Model.readBytes mem 4 a = (RV64_Arch_Model.readBytes mem 2 (a + 2) ++ RV64_Arch_Model.readBytes mem 2 a) := by
   apply BitVec.eq_of_getLsbD_eq; intro i hi
   rw [readBytes_getLsbD _ 4 _ _ (by omega), BitVec.getLsbD_append]
   by_cases h : i < 16

@@ -1,11 +1,11 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, the bridge: the start, `Arch_Model.init` and Sail's start sequence
+# LIFT route 1, the bridge: the start, `RV32_Arch_Model.init` and Sail's start sequence
 
 `startSeq_rel`: Sail's start sequence (`Sail_Oracle.startSeq`, the C emulator's `init_sail`:
 `sail_model_init`, `set_pc_reset_address`, `enable_htif`, `init_model`, `init_boot_requirements`), run
 on a Sail state whose registers are at their reset values (`RegsAtReset`) and whose RAM holds a
-memory `mem` at every byte, succeeds. It ends in a state related by `Rel` to `Arch_Model.init` at the same
+memory `mem` at every byte, succeeds. It ends in a state related by `Rel` to `RV32_Arch_Model.init` at the same
 entry and `tohost` with memory `mem`, and it writes no memory. The entry must be even (`Rel` keeps
 the pc even).
 
@@ -427,7 +427,7 @@ theorem wX_bind {β : Type} (n : Nat) (hn : n < 32) (v : BitVec 32) (f : Unit �
 /-! ## The start sequence, and the relation at the start -/
 
 /-- The value a register must hold before the start sequence, where the start theorem needs one:
-x1..x31 and the registers `Arch_Model` models that the sequence does not write hold 0 (or `false`), and
+x1..x31 and the registers `RV32_Arch_Model` models that the sequence does not write hold 0 (or `false`), and
 the three registers the sequence reads before it writes them (`pmpcfg_n`, `vcsr`, `vtype`) hold their
 default. `none` for every other register: the theorem does not look at it. -/
 def resetVal : (r : Register) → Option (RegisterType r)
@@ -513,24 +513,24 @@ theorem writeX_priv (s : LIFTRV.State) (i : Fin 32) (v : BitVec 32) : (s.writeX 
   unfold LIFTRV.State.writeX; split <;> rfl
 
 /-- The tactic for one integer register of the relation at the start: the register through the
-sequence's writes to `s0`, and `Arch_Model.init`'s value. -/
+sequence's writes to `s0`, and `RV32_Arch_Model.init`'s value. -/
 macro "rel_x_simp" : tactic => `(tactic| (simp [xget_1, xget_2, xget_3, xget_4, xget_5, xget_6, xget_7, xget_8,
   xget_9, xget_10, xget_11, xget_12, xget_13, xget_14, xget_15, xget_16, xget_17, xget_18, xget_19, xget_20, xget_21,
   xget_22, xget_23, xget_24, xget_25, xget_26, xget_27, xget_28, xget_29, xget_30, xget_31, setReg_get_same,
-  setReg_get_ne, *, resetVal, Arch_Model.init, LIFTRV.State.writeX]))
+  setReg_get_ne, *, resetVal, RV32_Arch_Model.init, LIFTRV.State.writeX]))
 
 /-- The tactic for one other register of the relation at the start. -/
-macro "rel_o_simp" : tactic => `(tactic| (simp [setReg_get_same, setReg_get_ne, *, resetVal, Arch_Model.init, privToSail,
-  trunc_entry, trunc_tohost, writeX_csr, writeX_pc, writeX_priv, Arch_Model.Platform.lift]) <;> (try decide +kernel))
+macro "rel_o_simp" : tactic => `(tactic| (simp [setReg_get_same, setReg_get_ne, *, resetVal, RV32_Arch_Model.init, privToSail,
+  trunc_entry, trunc_tohost, writeX_csr, writeX_pc, writeX_priv, RV32_Arch_Model.Platform.lift]) <;> (try decide +kernel))
 
 set_option maxHeartbeats 4000000 in
 /-- **The start.** Sail's start sequence, run on a state whose registers are at their reset values
 (`RegsAtReset`) and whose RAM holds `mem` at every byte, succeeds; it ends in a state related by
-`Rel` to `Arch_Model.init` at the same entry and `tohost` with memory `mem`, and it writes no memory. -/
+`Rel` to `RV32_Arch_Model.init` at the same entry and `tohost` with memory `mem`, and it writes no memory. -/
 theorem startSeq_rel (entry : Nat) (tohost : Option Nat) (mem : LIFT.Mem) (s0 : St) (hregs : RegsAtReset s0)
-    (hmem : ∀ k, inRAM Arch_Model.Platform.lift k → s0.mem.get? k = some (mem k)) (heven : entry % 2 = 0) :
+    (hmem : ∀ k, inRAM RV32_Arch_Model.Platform.lift k → s0.mem.get? k = some (mem k)) (heven : entry % 2 = 0) :
     ∃ s1, Sail_Oracle.startSeq entry tohost s0 = .ok () s1 ∧
-      Rel (Arch_Model.init entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) mem) s1 ∧
+      Rel (RV32_Arch_Model.init entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) mem) s1 ∧
       s1.mem = s0.mem := by
   have hr : ∀ r, resetVal r ≠ none → s0.regs.get? r = resetVal r := hregs
   have h_x1 : s0.regs.get? .x1 = some 0#32 := hr .x1 (by simp [resetVal])
@@ -633,7 +633,7 @@ theorem startSeq_rel (entry : Nat) (tohost : Option Nat) (mem : LIFT.Mem) (s0 : 
     · cases r <;> simp only [expect, reduceCtorEq, Option.some.injEq] at hv <;> subst hv <;> rel_o_simp
     · simp only [setReg_mem]
       exact hmem k hk
-    · refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> simp only [Arch_Model.init, writeX_csr, writeX_pc, writeX_priv]
+    · refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> simp only [RV32_Arch_Model.init, writeX_csr, writeX_pc, writeX_priv]
       · simp
       · left; decide +kernel
       · decide +kernel

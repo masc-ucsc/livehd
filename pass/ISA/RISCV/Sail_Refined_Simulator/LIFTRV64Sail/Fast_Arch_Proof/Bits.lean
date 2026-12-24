@@ -1,9 +1,9 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: fields, immediates and machine-word values
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: fields, immediates and machine-word values
 
 RV64's decoder (`Fast_Engine/Decode.lean`) reads RV32's fields, in machine words. This module relates them to the
-bit ranges `Arch_Model.ext_decode` reads, and the step's machine-word operations to the `BitVec` operations of the
+bit ranges `RV64_Arch_Model.ext_decode` reads, and the step's machine-word operations to the `BitVec` operations of the
 instructions' `ISem` terms:
 - the fields: `op_eq`, `rd_eq`, `f3_eq`, `rs1_eq`, `rs2_eq`, `f7_eq`, `f6_eq`, `sh6_eq` (RV32's `Bits.lean`, with RV64's
   6-bit shift amount and funct6);

@@ -1,18 +1,18 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, the bridge: the relation between `Arch_Model`'s machine and Sail's state
+# LIFT route 1, the bridge: the relation between `RV32_Arch_Model`'s machine and Sail's state
 
-`Rel a s` says that Sail's state `s` holds `Arch_Model`'s machine `a`:
+`Rel a s` says that Sail's state `s` holds `RV32_Arch_Model`'s machine `a`:
 - `x`: x1..x31 are in Sail's map, with `a`'s values;
-- `o`: every other register `Arch_Model` models (`expect`) is in Sail's map with `a`'s value. That covers
-  the pc, `nextPC`, the privilege, the CSRs `Arch_Model` models, `minstret_increment` and the HTIF
-  state, and also the registers `Arch_Model` takes as constants (`Arch_Model/Machine.lean`): their Sail value
+- `o`: every other register `RV32_Arch_Model` models (`expect`) is in Sail's map with `a`'s value. That covers
+  the pc, `nextPC`, the privilege, the CSRs `RV32_Arch_Model` models, `minstret_increment` and the HTIF
+  state, and also the registers `RV32_Arch_Model` takes as constants (`RV32_Arch_Model/Machine.lean`): their Sail value
   is the constant;
 - `mem`: every RAM byte is present in Sail's memory map and equals `a`'s byte. RAM is the
   machine's platform's (`inRAM a.plat`: [0x80000000, 0x100000000) on the LIFT platform, [0, 2^32)
   on a platform whose RAM is the whole 32-bit space), which Sail's registers `plat_ram_base` and
   `plat_ram_size` hold (`o`);
-- `inv`: `Arch_Model`'s invariants (`Inv`).
+- `inv`: `RV32_Arch_Model`'s invariants (`Inv`).
 
 Every other Sail register is a frame: `Rel` says nothing about it, and `Frame s s'` says that a
 step left it unchanged (and every memory byte outside RAM too, RAM as `s`'s registers
@@ -25,25 +25,25 @@ import LIFTRV32Sail.Sail_Bridge.Gen.Xregs
 namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
-open LIFTRV32Sail.Arch_Model (Machine)
+open LIFTRV32Sail.RV32_Arch_Model (Machine)
 
 /-! ## Conversions -/
 
-/-- `Arch_Model`'s privilege as Sail's. -/
+/-- `RV32_Arch_Model`'s privilege as Sail's. -/
 def privToSail : LIFTRV.Priv → Privilege
   | .user => .User
   | .supervisor => .Supervisor
   | .machine => .Machine
 
-/-! ## `Arch_Model`'s invariants (the M2.1 report's list) -/
+/-! ## `RV32_Arch_Model`'s invariants (the M2.1 report's list) -/
 
-/-- What `Arch_Model`'s states keep: the privilege is never Supervisor, `mstatus.MPP` is 0b00 or 0b11,
+/-- What `RV32_Arch_Model`'s states keep: the privilege is never Supervisor, `mstatus.MPP` is 0b00 or 0b11,
 `mstatus.MPRV` is 0, the trap vector's mode is direct or vectored, and the pc is even. -/
 structure Inv (a : Machine) : Prop where
   priv : a.priv ≠ .supervisor
-  mpp  : Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b00#2 ∨ Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b11#2
-  mprv : Arch_Model._get_Mstatus_MPRV a.csr.mstatus = 0#1
-  mtvec : Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b00#2 ∨ Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b01#2
+  mpp  : RV32_Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b00#2 ∨ RV32_Arch_Model._get_Mstatus_MPP a.csr.mstatus = 0b11#2
+  mprv : RV32_Arch_Model._get_Mstatus_MPRV a.csr.mstatus = 0#1
+  mtvec : RV32_Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b00#2 ∨ RV32_Arch_Model._get_Mtvec_Mode a.csr.mtvec = 0b01#2
   pc0  : a.pc.getLsbD 0 = false
 
 /-- The invariants depend only on the privilege, `mstatus`, `mtvec` and the pc. -/
@@ -57,7 +57,7 @@ theorem Inv.congr {a a' : Machine} (h : Inv a) (hp : a'.priv = a.priv) (hm : a'.
 
 /-! ## The registers `Rel` fixes, besides x1..x31 -/
 
-/-- The value `Arch_Model`'s machine gives each Sail register it models or takes as a constant; `none`
+/-- The value `RV32_Arch_Model`'s machine gives each Sail register it models or takes as a constant; `none`
 for the other registers (the frame) and for x1..x31 (`Rel.x`). -/
 def expect (a : Machine) : (r : Register) → Option (RegisterType r)
   | .PC => some a.pc
@@ -85,7 +85,7 @@ def expect (a : Machine) : (r : Register) → Option (RegisterType r)
   | .htif_exit_code => some a.htif.exit_code
   | .htif_cmd_write => some a.htif.cmd_write
   | .htif_payload_writes => some a.htif.payload_writes
-  -- the registers `Arch_Model` takes as constants (`Arch_Model/Machine.lean`)
+  -- the registers `RV32_Arch_Model` takes as constants (`RV32_Arch_Model/Machine.lean`)
   | .medeleg => some 0#64
   | .mideleg => some 0#32
   | .mcounteren => some 0#32
@@ -133,13 +133,13 @@ theorem expect_x {a a' : Machine} (h : a'.toState = { a.toState with x := a'.x }
 LIFT platform it is [0x80000000, 0x100000000); on a platform whose RAM is the whole 32-bit space
 [0, 0x100000000). Every
 platform's RAM ends at or below 2^32 (`Platform.ram_fits`). -/
-def inRAM (pl : Arch_Model.Platform) (k : Nat) : Prop :=
+def inRAM (pl : RV32_Arch_Model.Platform) (k : Nat) : Prop :=
   pl.ram_base.toNat ≤ k ∧ k < pl.ram_base.toNat + pl.ram_size.toNat
 
-instance (pl : Arch_Model.Platform) (k : Nat) : Decidable (inRAM pl k) := inferInstanceAs (Decidable (_ ∧ _))
+instance (pl : RV32_Arch_Model.Platform) (k : Nat) : Decidable (inRAM pl k) := inferInstanceAs (Decidable (_ ∧ _))
 
 /-- A RAM byte's address is below 2^32. -/
-theorem inRAM.lt {pl : Arch_Model.Platform} {k : Nat} (h : inRAM pl k) : k < 2 ^ 32 := by
+theorem inRAM.lt {pl : RV32_Arch_Model.Platform} {k : Nat} (h : inRAM pl k) : k < 2 ^ 32 := by
   have := pl.ram_fits; unfold inRAM at h; omega
 
 /-- RAM as Sail's state `s` gives it: the registers `plat_ram_base` and `plat_ram_size` are present,
@@ -150,7 +150,7 @@ def inRAMs (s : St) (k : Nat) : Prop :=
 
 /-! ## The relation -/
 
-/-- Sail's state `s` holds `Arch_Model`'s machine `a`. -/
+/-- Sail's state `s` holds `RV32_Arch_Model`'s machine `a`. -/
 structure Rel (a : Machine) (s : St) : Prop where
   x : ∀ i : Fin 32, i.val ≠ 0 → xget s i.val = some (a.x i)
   o : ∀ (r : Register) (v : RegisterType r), expect a r = some v → s.regs.get? r = some v
@@ -170,7 +170,7 @@ theorem Rel.inRAMs_iff {a : Machine} {s : St} (h : Rel a s) (k : Nat) : inRAMs s
   · intro hk
     exact ⟨a.plat.ram_base, a.plat.ram_size, hb, hz, hk.1, hk.2⟩
 
-/-- `s'` changes no Sail register outside those `Arch_Model` models (x1..x31 and `expect`'s), no memory
+/-- `s'` changes no Sail register outside those `RV32_Arch_Model` models (x1..x31 and `expect`'s), no memory
 byte outside RAM (`inRAMs s`, RAM as `s`'s registers give it), and not the registers `plat_ram_base`
 and `plat_ram_size` (so RAM is the same in `s'`). -/
 def Frame (s s' : St) : Prop :=
@@ -195,7 +195,7 @@ theorem Frame.trans {s1 s2 s3 : St} (h1 : Frame s1 s2) (h2 : Frame s2 s3) : Fram
 theorem not_plat_of_xidx {k : Register} (hk : xidx k ≠ 0) : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size :=
   ⟨by rintro rfl; exact hk rfl, by rintro rfl; exact hk rfl⟩
 
-/-- Writing a register `Arch_Model` models, other than RAM's two (`plat_ram_base`, `plat_ram_size`;
+/-- Writing a register `RV32_Arch_Model` models, other than RAM's two (`plat_ram_base`, `plat_ram_size`;
 no step writes them, and the side condition holds by `decide` on a concrete register), keeps the
 frame. -/
 theorem Frame.setReg (s : St) (k : Register) (v : RegisterType k) (hk : xidx k ≠ 0 ∨ ∃ a, expect a k ≠ none)
@@ -214,7 +214,7 @@ theorem Rel.readReg {a : Machine} {s : St} (h : Rel a s) (r : Register) (v : Reg
     (he : expect a r = some v) : (PreSail.readReg r : SailM (RegisterType r)) s = EStateM.Result.ok v s :=
   readReg_of_get (h.o r v he)
 
-/-- Under `Rel`, `rX` on index `n` < 32 gives `Arch_Model`'s register. -/
+/-- Under `Rel`, `rX` on index `n` < 32 gives `RV32_Arch_Model`'s register. -/
 theorem Rel.rX {a : Machine} {s : St} (h : Rel a s) (n : Nat) (hn : n < 32) :
     LeanRV32IMC.Functions.rX (regno.Regno n) s = EStateM.Result.ok (a.toState.readX ⟨n, hn⟩) s := by
   by_cases h0 : n = 0
@@ -223,11 +223,11 @@ theorem Rel.rX {a : Machine} {s : St} (h : Rel a s) (n : Nat) (hn : n < 32) :
     rw [rX_eq s n hn h0 _ this]
     simp [LIFTRV.State.readX, h0]
 
-/-- Under `Rel`, Sail's `rX_bits` is `Arch_Model`'s. -/
+/-- Under `Rel`, Sail's `rX_bits` is `RV32_Arch_Model`'s. -/
 theorem Rel.rX_bits {a : Machine} {s : St} (h : Rel a s) (b : BitVec 5) :
-    LeanRV32IMC.Functions.rX_bits (regidx.Regidx b) s = EStateM.Result.ok (Arch_Model.rX_bits a b) s := by
+    LeanRV32IMC.Functions.rX_bits (regidx.Regidx b) s = EStateM.Result.ok (RV32_Arch_Model.rX_bits a b) s := by
   have := h.rX b.toNat b.isLt
-  simpa [LeanRV32IMC.Functions.rX_bits, Arch_Model.rX_bits, Arch_Model.regFin, Sail.BitVec.toNatInt] using this
+  simpa [LeanRV32IMC.Functions.rX_bits, RV32_Arch_Model.rX_bits, RV32_Arch_Model.regFin, Sail.BitVec.toNatInt] using this
 
 /-! ## Writes under `Rel` -/
 
@@ -265,13 +265,13 @@ theorem Rel.setReg {a a' : Machine} {s : St} (h : Rel a s) (k : Register) (v : R
     exact h.mem j (by unfold inRAM at hj ⊢; rw [← e1, ← e2]; exact hj)
   inv := hinv
 
-/-- Sail's `wX` on index `b` keeps `Rel` with `Arch_Model`'s `wX_bits`. -/
+/-- Sail's `wX` on index `b` keeps `Rel` with `RV32_Arch_Model`'s `wX_bits`. -/
 theorem Rel.wX {a : Machine} {s : St} (h : Rel a s) (b : BitVec 5) (v : BitVec 32) :
-    Rel (Arch_Model.wX_bits a b v) (setX s b.toNat v) where
+    Rel (RV32_Arch_Model.wX_bits a b v) (setX s b.toNat v) where
   x i hi := by
-    show xget (setX s b.toNat v) i.val = some ((a.toState.writeX (Arch_Model.regFin b) v).x i)
+    show xget (setX s b.toNat v) i.val = some ((a.toState.writeX (RV32_Arch_Model.regFin b) v).x i)
     simp only [LIFTRV.State.writeX]
-    by_cases hz : Arch_Model.regFin b = 0
+    by_cases hz : RV32_Arch_Model.regFin b = 0
     · have hb : b.toNat = 0 := congrArg Fin.val hz
       rw [ite_pos' hz]
       simp only [setX, hb, ite_true]
@@ -282,7 +282,7 @@ theorem Rel.wX {a : Machine} {s : St} (h : Rel a s) (b : BitVec 5) (v : BitVec 3
         simp [setX, hb]
       rw [hs]
       by_cases hib : i.val = b.toNat
-      · have hi' : i = Arch_Model.regFin b := Fin.ext hib
+      · have hi' : i = RV32_Arch_Model.regFin b := Fin.ext hib
         subst hi'
         show Option.map (cast (xregN_ty b.toNat))
           ((s.setReg (xregN b.toNat) (cast (xregN_ty b.toNat).symm v)).regs.get? (xregN b.toNat)) = _
@@ -294,13 +294,13 @@ theorem Rel.wX {a : Machine} {s : St} (h : Rel a s) (b : BitVec 5) (v : BitVec 3
           have h2 := xidx_xregN b.toNat b.isLt
           rw [← he, h2] at h1
           exact hib h1.symm
-        have hi' : i ≠ Arch_Model.regFin b := fun he => hib (congrArg Fin.val he)
+        have hi' : i ≠ RV32_Arch_Model.regFin b := fun he => hib (congrArg Fin.val he)
         simp only [xget, setReg_get_ne s _ hne, hi', ite_false]
         exact h.x i hi
   o r w hw := by
-    have he : expect (Arch_Model.wX_bits a b v) r = expect a r := by
+    have he : expect (RV32_Arch_Model.wX_bits a b v) r = expect a r := by
       apply expect_x
-      · simp only [Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
+      · simp only [RV32_Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
       · rfl
       · rfl
       · rfl
@@ -317,16 +317,16 @@ theorem Rel.wX {a : Machine} {s : St} (h : Rel a s) (b : BitVec 5) (v : BitVec 3
       rw [setReg_get_ne s _ hne]
       exact h.o r w hw
   mem k hk := by
-    have : (Arch_Model.wX_bits a b v).mem = a.mem := rfl
+    have : (RV32_Arch_Model.wX_bits a b v).mem = a.mem := rfl
     have hs : (setX s b.toNat v).mem = s.mem := by unfold setX; split <;> rfl
     rw [this, hs]; exact h.mem k hk
   inv := by
     apply h.inv.congr
-    · simp only [Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
-    · simp only [Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
-    · simp only [Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
-    · have : (Arch_Model.wX_bits a b v).pc = a.pc := by
-        simp only [Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
+    · simp only [RV32_Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
+    · simp only [RV32_Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
+    · simp only [RV32_Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
+    · have : (RV32_Arch_Model.wX_bits a b v).pc = a.pc := by
+        simp only [RV32_Arch_Model.wX_bits, LIFTRV.State.writeX]; split <;> rfl
       rw [this]; exact h.inv.pc0
 
 /-- Sail's `wX` on index `b` keeps the frame. -/
@@ -344,7 +344,7 @@ theorem Frame.wX (s : St) (b : BitVec 5) (v : BitVec 32) : Frame s (setX s b.toN
 macro "expect_ne" : tactic => `(tactic| (intro r hr; cases r <;> first | rfl | exact absurd rfl hr))
 
 theorem Rel.setNextPC {a : Machine} {s : St} (h : Rel a s) (t : BitVec 32) :
-    Rel (Arch_Model.set_next_pc a t) (s.setReg .nextPC t) :=
+    Rel (RV32_Arch_Model.set_next_pc a t) (s.setReg .nextPC t) :=
   h.setReg .nextPC t rfl (by expect_ne) rfl rfl (h.inv.congr rfl rfl rfl h.inv.pc0)
 
 theorem Rel.setMinstretIncrement {a : Machine} {s : St} (h : Rel a s) (b : Bool) :
@@ -353,7 +353,7 @@ theorem Rel.setMinstretIncrement {a : Machine} {s : St} (h : Rel a s) (b : Bool)
 
 /-- `tick_pc`: the pc takes `nextPC`; the invariant needs `nextPC` even. -/
 theorem Rel.tickPC {a : Machine} {s : St} (h : Rel a s) (hn : a.nextPC.getLsbD 0 = false) :
-    Rel (Arch_Model.tick_pc a) (s.setReg .PC a.nextPC) :=
+    Rel (RV32_Arch_Model.tick_pc a) (s.setReg .PC a.nextPC) :=
   h.setReg .PC a.nextPC rfl (by expect_ne) rfl rfl (h.inv.congr rfl rfl rfl hn)
 
 theorem Rel.setMinstret {a : Machine} {s : St} (h : Rel a s) (v : BitVec 64) :
@@ -372,13 +372,13 @@ theorem Rel.setMip {a : Machine} {s : St} (h : Rel a s) (v : BitVec 32) :
     Rel (a.setCsr { a.csr with mip := v }) (s.setReg .mip v) :=
   h.setReg .mip v rfl (by expect_ne) rfl rfl (h.inv.congr rfl rfl rfl h.inv.pc0)
 
-/-- The registers a step writes are all ones `Arch_Model` models: the frame is kept. -/
+/-- The registers a step writes are all ones `RV32_Arch_Model` models: the frame is kept. -/
 theorem Frame.setModeled (s : St) (k : Register) (v : RegisterType k)
     (hk : k = .nextPC ∨ k = .PC ∨ k = .minstret_increment ∨ k = .minstret ∨ k = .mcycle ∨ k = .mtime ∨
       k = .mip) : Frame s (s.setReg k v) := by
   have hp : k ≠ .plat_ram_base ∧ k ≠ .plat_ram_size := by
     rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
-  refine Frame.setReg s k v (Or.inr ⟨Arch_Model.init 0 none (fun _ => 0), ?_⟩) hp
+  refine Frame.setReg s k v (Or.inr ⟨RV32_Arch_Model.init 0 none (fun _ => 0), ?_⟩) hp
   rcases hk with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [expect]
 
 end LIFTRV32Sail.Sail_Bridge

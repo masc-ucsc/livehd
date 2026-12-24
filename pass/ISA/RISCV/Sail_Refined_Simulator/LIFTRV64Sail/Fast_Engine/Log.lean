@@ -9,9 +9,9 @@ machine, with the tick count 0, once the two loaders are shown to agree below 2^
 in order).
 
 `commitLine m m'` is the commit-log line of the step from `m` to `m'`: `lift_run64`'s line (`Run.commitLine`,
-`formats/commit_log.md`, "RV64") on the view before the step, Sail's step result there (`Arch_Model.try_step`, the
+`formats/commit_log.md`, "RV64") on the view before the step, Sail's step result there (`RV64_Arch_Model.try_step`, the
 result the driver step returns), and the view after the step. So the `fast` engine's log is the `arch` engine's text
-whenever its views are `Arch_Model`'s states. `logRun` writes it one step at a time (`run m 1`).
+whenever its views are `RV64_Arch_Model`'s states. `logRun` writes it one step at a time (`run m 1`).
 -/
 import HDLProof.Run.Image
 import LIFTRV64Sail.Fast_Engine.Step
@@ -30,12 +30,12 @@ def pagesOf (img : HDLProof.Run.Image) : Pages := Id.run do
 /-- The start state for a program image, with HTIF at `tohost` when given: `lift_run64`'s start machine
 (`Run.start`), its memory below 2^32 in pages and at and above 2^32 the image's memory; with a core profile's
 settings (Sail's by default). -/
-def load (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : Arch_Model.Profile64 := {}) : M :=
+def load (img : HDLProof.Run.Image) (tohost : Option Nat) (prof : RV64_Arch_Model.Profile64 := {}) : M :=
   ofArch (pagesOf img) (Run.memOfImage img) (Run.start img tohost prof) 0
 
 /-- The log line of the step from `m` to `m'`, if it has one: `lift_run64`'s line on the views. -/
 def commitLine (m m' : M) : Option String :=
-  Run.commitLine (view m).1 (Arch_Model.try_step (view m).1).1 (view m').1
+  Run.commitLine (view m).1 (RV64_Arch_Model.try_step (view m).1).1 (view m').1
 
 /-- Run at most `n` steps one at a time (`run m 1`), with each step's commit-log line handed to `emit`. -/
 partial def logRun (emit : String → IO Unit) (m : M) (n : Nat) : IO (M × Stop × Nat) := do

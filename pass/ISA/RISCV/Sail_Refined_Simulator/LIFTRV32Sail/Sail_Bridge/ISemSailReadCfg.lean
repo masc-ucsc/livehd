@@ -2,10 +2,10 @@
 /-
 # LIFT route 1, milestone G5a: what the reading of Sail's own `execute` needs
 
-G1 read `Arch_Model`'s hand-written instruction bodies into `ISem` terms; G2 proved Sail's `execute` equal to those
+G1 read `RV32_Arch_Model`'s hand-written instruction bodies into `ISem` terms; G2 proved Sail's `execute` equal to those
 terms. G5a reads Sail's own `execute_*` instead, with the reading of a monadic second model
-(`pass/ISA/Shared/LIFT/ISemRead.lean`): each kind's term is what Sail's code computes, and `Arch_Model.execute`
-runs it (`Arch_Model/Exec.lean`). This module is the reading's configuration (`sailRead`) and the lemmas it
+(`pass/ISA/Shared/LIFT/ISemRead.lean`): each kind's term is what Sail's code computes, and `RV32_Arch_Model.execute`
+runs it (`RV32_Arch_Model/Exec.lean`). This module is the reading's configuration (`sailRead`) and the lemmas it
 steps through Sail with; the tables are `ISemSailRead.lean` (they check the generated module
 `LIFTRV32Sail/ISemTerms.lean` against the reading), and `pass/ISA/Generator/gen_isem_terms.py` writes that module
 from the same tables.
@@ -14,7 +14,7 @@ from the same tables.
 `ZicsrInsts.lean`): the operands, the operators (Sail's spellings, turned into `ISem`'s by the lemmas of
 `LIFT/ISemOps.lean`, `ISemIface.lean`, `ISemSailReify.lean` and below), the branches, the results. Sail's actions
 on its state are stepped through by equations proved once under `Rel` (the control layer): a register read is
-`Arch_Model`'s register (`Rel.rX_bits`), the pc reads, the privilege and `mstatus` reads, a register write is
+`RV32_Arch_Model`'s register (`Rel.rX_bits`), the pc reads, the privilege and `mstatus` reads, a register write is
 `sailIface`'s (`wX_bits_i`), `jump_to` on an even target (`Rel.jump_to`: Sail asserts it), `is_fiom_active`,
 `update_elp_state`, `currentlyEnabled Ext_S`, the CSR access check (`Rel.checkCsr`), and a data load or store
 (`Rel.vmem_read_acc`, `Rel.vmem_write_acc`: Sail's `vmem_read` and `vmem_write` loop over the bytes of a
@@ -29,7 +29,7 @@ store is one the bridge covers (`AccOK`: in RAM, at a device register, misaligne
 whose bytes Sail's memory does not hold); a compressed instruction's is its base instruction's (`expandC`). It is
 weaker than each earlier side condition (`ExecSide`, `DevSide`, `MisSide`, `FaultSide`). The reading does not use
 it to drop a branch: the terms keep the misaligned trap and the faults, so the same terms define
-`Arch_Model.execute` on every machine.
+`RV32_Arch_Model.execute` on every machine.
 
 Built by lake only: it imports the Sail model.
 -/
@@ -45,29 +45,29 @@ open PreSail LeanRV32IMC.Functions
 open LIFT.ISem
 open LIFTRV32Sail.ISem (archIface toResult archRun)
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-! ## The accesses the bridge covers -/
 
 /-- **A load or store the bridge covers**: in RAM (`MemOK`), at a device register (`DevOK`), misaligned
 (`MisOK`), or faulting (`FaultOK`). Not covered: the ROM (Sail's memory holds no ROM byte). -/
-def AccOK (a : Arch_Model.Machine) (v : BitVec 32) (w : Nat) : Prop :=
+def AccOK (a : RV32_Arch_Model.Machine) (v : BitVec 32) (w : Nat) : Prop :=
   MemOK a v w ∨ DevOK a v w ∨ MisOK v w ∨ FaultOK a v w
 
 /-- **The reading's side condition**: an even jump or branch target (Sail's `jump_to` asserts bit 0 is 0),
 a load or store `AccOK` accepts; nothing for the other instructions. -/
-def ReadSideB (a : Arch_Model.Machine) : Arch_Model.Instr → Prop
+def ReadSideB (a : RV32_Arch_Model.Machine) : RV32_Arch_Model.Instr → Prop
   | .JAL imm _ => (a.pc + imm.signExtend 32)[0] = false
   | .BTYPE imm _ _ _ => (a.pc + imm.signExtend 32)[0] = false
-  | .LOAD imm rs1 _ _ w => AccOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
-  | .STORE imm _ rs1 w => AccOK a (Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+  | .LOAD imm rs1 _ _ w => AccOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
+  | .STORE imm _ rs1 w => AccOK a (RV32_Arch_Model.rX_bits a rs1 + imm.signExtend 32) w
   | _ => True
 
 /-- The side condition of an instruction is its base instruction's (`expandC`; the identity on a base one). -/
-def ReadSide (a : Arch_Model.Machine) (i : Arch_Model.Instr) : Prop := ReadSideB a (Arch_Model.expandC i)
+def ReadSide (a : RV32_Arch_Model.Machine) (i : RV32_Arch_Model.Instr) : Prop := ReadSideB a (RV32_Arch_Model.expandC i)
 
 /-- G2's side condition is the reading's. -/
-theorem ExecSide.read {i : Arch_Model.Instr} (hs : ExecSide a i) (hc : Arch_Model.isC i = false) : ReadSide a i := by
+theorem ExecSide.read {i : RV32_Arch_Model.Instr} (hs : ExecSide a i) (hc : RV32_Arch_Model.isC i = false) : ReadSide a i := by
   cases i <;> first | (cases hc; done) | exact trivial | exact hs | exact Or.inl hs
 
 /-! ## Sail's actions, as the reading steps through them -/
@@ -85,7 +85,7 @@ do), from the four cases. -/
 theorem Rel.sail_rdMem_dev (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : DevOK a x n) :
     sailIface.rdMem s n x = .ok (devRead a x n) := by
   obtain rfl := hm.width
-  have hv : Arch_Model.mmio_read a .Read (x.setWidth 34) 4 = .Ok (devRead a x 4) := hm.read_ok
+  have hv : RV32_Arch_Model.mmio_read a .Read (x.setWidth 34) 4 = .Ok (devRead a x 4) := hm.read_ok
   have hr := h.mem_read_mmio (x.setWidth 34) hm.mmio
   rw [hv] at hr
   simp only [sailIface, hr, resultToSail]
@@ -109,37 +109,37 @@ theorem Rel.sail_wrMem_fault (h : Rel a s) {n : Nat} {x : BitVec 32} (hm : Fault
     (h.mem_write_value_fault hm v).1
   simp only [sailIface, hw, excOfSail]
 
-/-- **Sail's data load, for the reading**: `Arch_Model`'s misalignment check, then one read through `sailIface`
+/-- **Sail's data load, for the reading**: `RV32_Arch_Model`'s misalignment check, then one read through `sailIface`
 (a fault becomes Sail's `Memory_Exception` at the address). -/
 def vreadS (s : St) (vaddr : BitVec 32) (width : Nat) : Sail.Result (BitVec (8 * width)) ExecutionResult :=
-  if Arch_Model.check_misaligned vaddr width then .Err (.Memory_Exception (.Virtaddr vaddr, .E_Load_Addr_Align ()))
+  if RV32_Arch_Model.check_misaligned vaddr width then .Err (.Memory_Exception (.Virtaddr vaddr, .E_Load_Addr_Align ()))
   else match sailIface.rdMem s width vaddr with
     | .error e => .Err (.Memory_Exception (.Virtaddr vaddr, excToSail e))
     | .ok v => .Ok v
 
-/-- **Sail's data store, for the reading**: `Arch_Model`'s misalignment check, then one write through `sailIface`. -/
+/-- **Sail's data store, for the reading**: `RV32_Arch_Model`'s misalignment check, then one write through `sailIface`. -/
 def vwriteS (s : St) (vaddr : BitVec 32) (width : Nat) (data : BitVec (8 * width)) :
     EStateM.Result (Sail.Error exception) St (Sail.Result Bool ExecutionResult) :=
-  if Arch_Model.check_misaligned vaddr width then
+  if RV32_Arch_Model.check_misaligned vaddr width then
     .ok (.Err (.Memory_Exception (.Virtaddr vaddr, .E_SAMO_Addr_Align ()))) s
   else match sailIface.wrMem s width vaddr data with
     | (some e, s') => .ok (.Err (.Memory_Exception (.Virtaddr vaddr, excToSail e))) s'
     | (none, s') => .ok (.Ok true) s'
 
 theorem check_misaligned_of_aligned {v : BitVec 32} {w : Nat} (h : v.toNat % w = 0) :
-    Arch_Model.check_misaligned v w = false := by
-  simp [Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access, Arch_Model.is_aligned_vaddr, h]
+    RV32_Arch_Model.check_misaligned v w = false := by
+  simp [RV32_Arch_Model.check_misaligned, RV32_Arch_Model.plat_enable_misaligned_access, RV32_Arch_Model.is_aligned_vaddr, h]
 
 theorem check_misaligned_of_mis {v : BitVec 32} {w : Nat} (h : MisOK v w) :
-    Arch_Model.check_misaligned v w = true := by
-  simp [Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access, Arch_Model.is_aligned_vaddr,
+    RV32_Arch_Model.check_misaligned v w = true := by
+  simp [RV32_Arch_Model.check_misaligned, RV32_Arch_Model.plat_enable_misaligned_access, RV32_Arch_Model.is_aligned_vaddr,
     h.misaligned]
 
 /-- **Sail's `vmem_read` on an access the bridge covers** (`AccOK`), under `Rel`: `vreadS`, state unchanged. -/
 theorem Rel.vmem_read_acc {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a s)
-    (hm : AccOK a (Arch_Model.rX_bits a rs + off) w) :
+    (hm : AccOK a (RV32_Arch_Model.rX_bits a rs + off) w) :
     LeanRV32IMC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
-      .ok (vreadS s (Arch_Model.rX_bits a rs + off) w) s := by
+      .ok (vreadS s (RV32_Arch_Model.rX_bits a rs + off) w) s := by
   rcases hm with hm | hm | hm | hm
   · rw [h.vmem_read_ok hm]
     simp only [vreadS, check_misaligned_of_aligned hm.aligned, h.sail_rdMem hm, Bool.false_eq_true, ite_false]
@@ -154,9 +154,9 @@ theorem Rel.vmem_read_acc {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a
 
 /-- **Sail's `vmem_write` on an access the bridge covers** (`AccOK`), under `Rel`: `vwriteS`. -/
 theorem Rel.vmem_write_acc {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a s)
-    (hm : AccOK a (Arch_Model.rX_bits a rs + off) w) (data : BitVec (8 * w)) :
+    (hm : AccOK a (RV32_Arch_Model.rX_bits a rs + off) w) (data : BitVec (8 * w)) :
     LeanRV32IMC.Functions.vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
-      vwriteS s (Arch_Model.rX_bits a rs + off) w data := by
+      vwriteS s (RV32_Arch_Model.rX_bits a rs + off) w data := by
   rcases hm with hm | hm | hm | hm
   · rw [h.vmem_write_ok hm]
     simp only [vwriteS, check_misaligned_of_aligned hm.aligned, h.sail_wrMem hm, Bool.false_eq_true, ite_false]
@@ -173,8 +173,8 @@ theorem Rel.vmem_write_acc {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel 
 /-! ## Sail's spellings, for the reading -/
 
 /-- WFI's `mstatus.TW`, in Sail's spelling, is a bit of the CSR read `read_CSR a 0x300` (the low word). -/
-theorem sail_get_Mstatus_TW_eq (m : Arch_Model.Machine) :
-    LeanRV32IMC.Functions._get_Mstatus_TW m.csr.mstatus = (Arch_Model.read_CSR m 0x300#12).extractLsb' 21 1 := by
+theorem sail_get_Mstatus_TW_eq (m : RV32_Arch_Model.Machine) :
+    LeanRV32IMC.Functions._get_Mstatus_TW m.csr.mstatus = (RV32_Arch_Model.read_CSR m 0x300#12).extractLsb' 21 1 := by
   rw [← LIFTRV32Sail.ISem.get_Mstatus_TW_eq]
   rfl
 
@@ -183,7 +183,7 @@ theorem writeReg_apply_r (r : Register) (v : RegisterType r) (s : St) :
     (Sail.writeReg r v : SailM PUnit) s = .ok () (s.setReg r v) := by
   simp only [Sail.writeReg, writeReg_eq]
 
-/-- MRET compares Sail's privilege with Machine: `Arch_Model`'s privilege compared with machine. -/
+/-- MRET compares Sail's privilege with Machine: `RV32_Arch_Model`'s privilege compared with machine. -/
 theorem privToSail_beq_machine (p : LIFTRV.Priv) : (privToSail p == Privilege.Machine) = (p == .machine) := by
   cases p <;> rfl
 
@@ -193,13 +193,13 @@ theorem regidx_beq_regidx (r q : BitVec 5) : (regidx.Regidx r == regidx.Regidx q
 /-! ## The reading's configuration -/
 
 /-- An `ISem` outcome as Sail's result (what `sailRun` returns). -/
-def sailRes (o : Outcome Arch_Model.ExceptionType 32) : ExecutionResult := resToSail (toResult o)
+def sailRes (o : Outcome RV32_Arch_Model.ExceptionType 32) : ExecutionResult := resToSail (toResult o)
 
 /-- **What the reading needs to know about Sail** (`isem_read_table`, `LIFT/ISemRead.lean`): G2's bridge
 configuration for the system instructions (`sailBridgeSys`: Sail's instructions, its spellings, the monad by
 rewriting, the privilege) with
-- the term's expressions read on `Arch_Model`'s machine (`archIface`, `Arch_Model.rX_bits`, `misa` and `mstatus`):
-  under `Rel`, a read of Sail's state is `Arch_Model`'s value; the writes are `sailIface`'s, the run `sailRun`;
+- the term's expressions read on `RV32_Arch_Model`'s machine (`archIface`, `RV32_Arch_Model.rX_bits`, `misa` and `mstatus`):
+  under `Rel`, a read of Sail's state is `RV32_Arch_Model`'s value; the writes are `sailIface`'s, the run `sailRun`;
 - Sail's results through `sailRes`;
 - the side condition `ReadSide` (with the compressed instructions' `expandC`) and the equations of Sail's actions
   under `Rel` (`hypLemmas`);
@@ -210,10 +210,10 @@ def sailRead : LIFT.ISemReify.ReadConfig :=
   { sailBridgeSys with
     iface := ``archIface
     run := ``sailRun
-    regRead := ``Arch_Model.rX_bits
+    regRead := ``RV32_Arch_Model.rX_bits
     csrs := #[0x301, 0x300]
     toResult := ``sailRes
-    hypUnfold := #[``ReadSide, ``ReadSideB, ``Arch_Model.expandC]
+    hypUnfold := #[``ReadSide, ``ReadSideB, ``RV32_Arch_Model.expandC]
     hypLemmas := #[``Rel.rX_bits, ``Rel.readReg_PC, ``Rel.get_arch_pc, ``Rel.get_next_pc, ``Rel.update_elp_state,
       ``Rel.jump_to, ``Rel.is_fiom_active, ``Rel.vmem_read_acc, ``Rel.vmem_write_acc, ``Rel.readReg_priv,
       ``Rel.readReg_mstatus, ``Rel.cE_S, ``Rel.checkCsr]
@@ -225,7 +225,7 @@ def sailRead : LIFT.ISemReify.ReadConfig :=
       ``execute_C_SLLI, ``execute_C_LWSP, ``execute_C_SWSP, ``execute_C_JR, ``execute_C_JALR, ``execute_C_MV,
       ``execute_C_EBREAK, ``execute_C_ADD, ``execute_C_NOP, ``execute_C_ILLEGAL,
       ``LeanRV32IMC.Functions.creg2reg_idx, ``LeanRV32IMC.Functions.zreg, ``LeanRV32IMC.Functions.ra,
-      ``LeanRV32IMC.Functions.sp, ``Arch_Model.creg2reg_idx, ``Arch_Model.zreg, ``Arch_Model.ra, ``Arch_Model.sp]
+      ``LeanRV32IMC.Functions.sp, ``RV32_Arch_Model.creg2reg_idx, ``RV32_Arch_Model.zreg, ``RV32_Arch_Model.ra, ``RV32_Arch_Model.sp]
     readExclude := #[``wX_bits_eq, ``priv_beq, ``LeanRV32IMC.Functions._get_Mstatus_TW]
     iface2 := ``sailIface
     actCsrRead := ``LeanRV32IMC.Functions.read_CSR

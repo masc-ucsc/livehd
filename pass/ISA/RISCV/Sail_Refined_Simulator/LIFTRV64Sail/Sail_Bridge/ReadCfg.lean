@@ -4,10 +4,10 @@
 
 The reading of a monadic second model (`pass/ISA/Shared/LIFT/ISemRead.lean`, G5a) reads Sail's own `execute_*`
 into `ISem` terms. Route 1's RV32 configuration (`LIFTRV32Sail/Sail_Bridge/ISemSailReadCfg.lean`) reads with
-`Arch_Model`'s machine as the reference (its expressions read `Arch_Model`, under `Rel`). This RV64 configuration
+`RV32_Arch_Model`'s machine as the reference (its expressions read `RV32_Arch_Model`, under `Rel`). This RV64 configuration
 (`sailRead64`) reads with Sail's own state as the reference: the expressions read Sail's state through
 `sailIface64` (`Iface.lean`), the effects are `sailIface64`'s writes, and the run is `sailRun64`. The terms are
-syntax: `Arch_Model`'s `execute` runs the same terms on its own machine (`Arch_Model/Exec.lean`).
+syntax: `RV64_Arch_Model`'s `execute` runs the same terms on its own machine (`RV64_Arch_Model/Exec.lean`).
 
 What it gives the reading:
 - Sail's RV64 instruction bodies and helpers to unfold, and Sail's spellings turned into `ISem`'s operators
@@ -37,11 +37,11 @@ open LIFTRV64Sail.ISem (isemSig64 resValidCsr resAddrCsr xlatRCsr xlatRWCsr resC
 
 /-! ## The side condition -/
 
-/-- **The reading's side condition** on an instruction of `Arch_Model` from Sail's state `s`: an even jump or branch
+/-- **The reading's side condition** on an instruction of `RV64_Arch_Model` from Sail's state `s`: an even jump or branch
 target (Sail's `jump_to` asserts it); a load's or store's translation that is `XlatOK` and a physical read or write at
 its result that does not fail in Sail's monad and faults only with its access fault (`XlatNT`, `XlatWNT`); an AMO's
 translation that succeeds into RAM outside the MMIO windows (`AmoOK`). Nothing for the other instructions. -/
-def ReadSide (s : St) : Arch_Model.Instr → Prop
+def ReadSide (s : St) : RV64_Arch_Model.Instr → Prop
   | .JAL imm _ => (sailPc s + imm.signExtend 64).getLsbD 0 = false
   | .BTYPE imm _ _ _ => (sailPc s + imm.signExtend 64).getLsbD 0 = false
   | .C_J imm => (sailPc s + ((imm ++ 0#1).signExtend 21).signExtend 64).getLsbD 0 = false
@@ -256,7 +256,7 @@ theorem privToSail_beq_machine (p : LIFTRV.Priv) : (privToSail p == Privilege.Ma
 theorem sail_csrop_CSRRW_beq : (csrop.CSRRW == csrop.CSRRW) = true := rfl
 theorem sail_csrop_CSRRS_beq : (csrop.CSRRS == csrop.CSRRW) = false := rfl
 theorem sail_csrop_CSRRC_beq : (csrop.CSRRC == csrop.CSRRW) = false := rfl
-theorem sail_amoop_AMOCAS_beq (op : Arch_Model.amoop) (h : op ≠ .AMOCAS) : (amoopToSail op == amoop.AMOCAS) = false := by
+theorem sail_amoop_AMOCAS_beq (op : RV64_Arch_Model.amoop) (h : op ≠ .AMOCAS) : (amoopToSail op == amoop.AMOCAS) = false := by
   cases op <;> first | rfl | exact absurd rfl h
 
 theorem bv_zero_eq (n : Nat) : BitVec.zero n = 0#n := rfl
@@ -341,7 +341,7 @@ theorem sailIface64_rdReg (s : St) (r : BitVec 5) : sailIface64.rdReg s r = sail
 theorem sailIface64_rdCsr (s : St) (c : BitVec 12) : sailIface64.rdCsr s c = sailRdCsr s c := rfl
 theorem sailIface64_csrOK (s : St) (c : BitVec 12) (w : Bool) : sailIface64.csrOK s c w = sailCheck s c (sailPriv s) w := rfl
 theorem sailIface64_priv (s : St) :
-    sailIface64.priv s = (Arch_Model.privLevel_to_bits (sailPriv s)).setWidth 64 := rfl
+    sailIface64.priv s = (RV64_Arch_Model.privLevel_to_bits (sailPriv s)).setWidth 64 := rfl
 
 /-- Sail's power on integers (`^i`) takes the exponent's `toNat`. -/
 theorem sail_int_pow (x n : Int) : x ^ n = x ^ n.toNat := rfl
@@ -351,8 +351,8 @@ theorem sail_int_pow (x n : Int) : x ^ n = x ^ n.toNat := rfl
 /-- **What the reading needs to know about Sail's RV64 model** (`isem_read_table`, `LIFT/ISemRead.lean`). -/
 def sailRead64 : LIFT.ISemReify.ReadConfig where
   sig := ``isemSig64
-  cause := ``Arch_Model.ExceptionType
-  instr := ``Arch_Model.Instr
+  cause := ``RV64_Arch_Model.ExceptionType
+  instr := ``RV64_Arch_Model.Instr
   iface := ``sailIface64
   run := ``sailRun64
   simp := #[
@@ -403,7 +403,7 @@ def sailRead64 : LIFT.ISemReify.ReadConfig where
     ``true_or, ``or_true, ``false_or, ``or_false, ``Nat.reduceEqDiff]
   proofSimp := #[``sailRes, ``toResult, ``resToSail, ``excToSail, ``ctlToSail, ``privToSail, ``trapPriv,
     ``sailIface64_pc, ``sailIface64_npc, ``sailIface64_rdReg, ``sailIface64_rdCsr, ``sailIface64_csrOK,
-    ``sailIface64_priv, ``Arch_Model.privLevel_to_bits, ``LIFTRV64Sail.ISem.resValidCsr, ``LIFTRV64Sail.ISem.resAddrCsr]
+    ``sailIface64_priv, ``RV64_Arch_Model.privLevel_to_bits, ``LIFTRV64Sail.ISem.resValidCsr, ``LIFTRV64Sail.ISem.resAddrCsr]
   regRead := ``sailRdReg
   regWrite := ``LIFT.ISem.Iface.wrReg
   pcWrite := ``LIFT.ISem.Iface.setPc

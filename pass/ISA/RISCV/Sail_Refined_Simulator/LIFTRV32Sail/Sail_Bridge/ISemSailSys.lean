@@ -3,7 +3,7 @@
 # LIFT route 1, the bridge through `ISem`: Sail's `execute` on the CSR and system instructions is each term run on
 Sail's state (milestone M4: CSR and system instructions)
 
-G1 reads `Arch_Model`'s CSR and system instructions into `ISem` terms too (`LIFTRV32Sail/ISemTerms.lean`: CSRRW, CSRRS,
+G1 reads `RV32_Arch_Model`'s CSR and system instructions into `ISem` terms too (`LIFTRV32Sail/ISemTerms.lean`: CSRRW, CSRRS,
 CSRRC and their immediate forms, ECALL, EBREAK, MRET, SRET, WFI, FENCE.I, FENCE.TSO, the reserved fences and
 ILLEGAL). This module proves G2's part 2 for them: under `Rel` alone (no side condition), Sail's own `execute` on
 the instruction equals `sailRun` of the row's term, the term run on Sail's state through `sailIface`.
@@ -12,7 +12,7 @@ The proofs are the bridge tactic's (`isem_bridge`, `pass/ISA/Shared/LIFT/ISemBri
 that knows the privilege (`sailBridgeSys`: the tactic cases on it where a branch reads it, as G1's proof does) and
 Sail's system instructions. For MRET and the CSR instructions the tactic is given the equations it rewrites with:
 Sail's MRET handler on the state (`Rel.exception_handler_mret`, for every privilege and pc argument), and, where
-`Arch_Model`'s access check passes, Sail's CSR read (`Rel.readCsr`), write (`Rel.writeCsr_eq`) and callbacks; where it
+`RV32_Arch_Model`'s access check passes, Sail's CSR read (`Rel.readCsr`), write (`Rel.writeCsr_eq`) and callbacks; where it
 fails both models return `Illegal_Instruction` with the state unchanged.
 
 Built by lake only: it imports the Sail model.
@@ -28,7 +28,7 @@ open PreSail LeanRV32IMC.Functions
 open LIFT.ISem
 open LIFTRV32Sail.ISem (archIface toResult archRun)
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 /-! ## The configuration -/
 
@@ -75,11 +75,11 @@ def sailBridgeSys : LIFT.ISemReify.BridgeConfig :=
       ``LeanRV32IMC.Functions._get_Mstatus_TW, ``LIFTRV32Sail.ISem.trapPriv, ``ctlToSail, ``excToSail,
       ``BitVec.getLsbD_extractLsb', ``Nat.zero_add, ``Nat.reduceLT, ``decide_true, ``decide_false, ``Bool.true_and,
       ``reduceCtorEq, ``beq_self_eq_true, ``bv_zero_eq]
-    proofSimp := sailBridge.proofSimp ++ #[``Arch_Model.privLevel_to_bits, ``LIFTRV32Sail.ISem.archIface]
+    proofSimp := sailBridge.proofSimp ++ #[``RV32_Arch_Model.privLevel_to_bits, ``LIFTRV32Sail.ISem.archIface]
     privRead := ``LIFTRV.State.priv
     privCases := #[(``LIFTRV.Priv.user, 0), (``LIFTRV.Priv.supervisor, 1), (``LIFTRV.Priv.machine, 3)]
-    -- `Arch_Model`'s check reads the privilege too; the tactic does not case on it there (as G1's proof)
-    csrCheck := ``Arch_Model.check_CSR
+    -- `RV32_Arch_Model`'s check reads the privilege too; the tactic does not case on it there (as G1's proof)
+    csrCheck := ``RV32_Arch_Model.check_CSR
     hypLemmas := sailBridge.hypLemmas ++ #[``Rel.readReg_priv, ``Rel.readReg_mstatus, ``Rel.sail_priv,
       ``Rel.sail_rdCsr_mstatus, ``Rel.cE_S, ``Rel.checkCsr, ``Rel.sail_csrOK] }
 
@@ -133,7 +133,7 @@ theorem sail_sem_MRET (h : Rel a s) :
 
 /-! ## The CSR instructions
 
-Where `Arch_Model`'s access check passes, the tactic gets Sail's read (`Rel.readCsr`), its write (`Rel.writeCsr_eq`:
+Where `RV32_Arch_Model`'s access check passes, the tactic gets Sail's read (`Rel.readCsr`), its write (`Rel.writeCsr_eq`:
 the state after it is `sailIface`'s) and its callbacks (which change nothing); where the check fails, both models
 return `Illegal_Instruction`. The CSRRS and CSRRC forms write only when their source is not x0 (or their immediate
 not 0): the proofs case on it first, as Sail's `doCSR` decides the access check's write flag by it. -/
@@ -153,10 +153,10 @@ theorem Rel.writeCsr_eq (h : Rel a s) {c : BitVec 12} (hc : c ∈ csrWritable) (
 theorem sail_sem_CSRRW (h : Rel a s) (csr : BitVec 12) (rs1 rd : BitVec 5) :
     LeanRV32IMC.Functions.execute (Instr.toSail (.CSRReg csr rs1 rd .CSRRW)) s =
       sailRun LIFTRV32Sail.ISem.sem_CSRRW (.cons csr (.cons rs1 (.cons rd .nil))) s := by
-  by_cases hck : Arch_Model.check_CSR a csr a.priv true = true
+  by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv true = true
   · have hm := check_CSR_mem hck
     have er := h.readCsr hm
-    have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
+    have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
     have ecr := fun v s => csr_id_read_callback_ok hm v s
     have ecw := fun v s => csr_id_write_callback_ok hm v s
     have ew := fun v => h.writeCsr_eq (check_CSR_write_mem hck) v
@@ -168,19 +168,19 @@ theorem sail_sem_CSRRS (h : Rel a s) (csr : BitVec 12) (rs1 rd : BitVec 5) :
       sailRun LIFTRV32Sail.ISem.sem_CSRRS (.cons csr (.cons rs1 (.cons rd .nil))) s := by
   by_cases hz : rs1 = 0#5
   · subst hz
-    by_cases hck : Arch_Model.check_CSR a csr a.priv false = true
+    by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv false = true
     · have hm := check_CSR_mem hck
       have er := h.readCsr hm
-      have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := false) hck
+      have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := false) hck
       have ecr := fun v s => csr_id_read_callback_ok hm v s
       have ecw := fun v s => csr_id_write_callback_ok hm v s
       isem_bridge sailBridgeSys
     · isem_bridge sailBridgeSys
   · have hz' : (rs1 == 0#5) = false := by simpa using hz
-    by_cases hck : Arch_Model.check_CSR a csr a.priv true = true
+    by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv true = true
     · have hm := check_CSR_mem hck
       have er := h.readCsr hm
-      have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
+      have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
       have ecr := fun v s => csr_id_read_callback_ok hm v s
       have ecw := fun v s => csr_id_write_callback_ok hm v s
       have ew := fun v => h.writeCsr_eq (check_CSR_write_mem hck) v
@@ -192,19 +192,19 @@ theorem sail_sem_CSRRC (h : Rel a s) (csr : BitVec 12) (rs1 rd : BitVec 5) :
       sailRun LIFTRV32Sail.ISem.sem_CSRRC (.cons csr (.cons rs1 (.cons rd .nil))) s := by
   by_cases hz : rs1 = 0#5
   · subst hz
-    by_cases hck : Arch_Model.check_CSR a csr a.priv false = true
+    by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv false = true
     · have hm := check_CSR_mem hck
       have er := h.readCsr hm
-      have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := false) hck
+      have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := false) hck
       have ecr := fun v s => csr_id_read_callback_ok hm v s
       have ecw := fun v s => csr_id_write_callback_ok hm v s
       isem_bridge sailBridgeSys
     · isem_bridge sailBridgeSys
   · have hz' : (rs1 == 0#5) = false := by simpa using hz
-    by_cases hck : Arch_Model.check_CSR a csr a.priv true = true
+    by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv true = true
     · have hm := check_CSR_mem hck
       have er := h.readCsr hm
-      have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
+      have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
       have ecr := fun v s => csr_id_read_callback_ok hm v s
       have ecw := fun v s => csr_id_write_callback_ok hm v s
       have ew := fun v => h.writeCsr_eq (check_CSR_write_mem hck) v
@@ -214,10 +214,10 @@ theorem sail_sem_CSRRC (h : Rel a s) (csr : BitVec 12) (rs1 rd : BitVec 5) :
 theorem sail_sem_CSRRWI (h : Rel a s) (csr : BitVec 12) (imm rd : BitVec 5) :
     LeanRV32IMC.Functions.execute (Instr.toSail (.CSRImm csr imm rd .CSRRW)) s =
       sailRun LIFTRV32Sail.ISem.sem_CSRRWI (.cons csr (.cons imm (.cons rd .nil))) s := by
-  by_cases hck : Arch_Model.check_CSR a csr a.priv true = true
+  by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv true = true
   · have hm := check_CSR_mem hck
     have er := h.readCsr hm
-    have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
+    have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
     have ecr := fun v s => csr_id_read_callback_ok hm v s
     have ecw := fun v s => csr_id_write_callback_ok hm v s
     have ew := fun v => h.writeCsr_eq (check_CSR_write_mem hck) v
@@ -229,19 +229,19 @@ theorem sail_sem_CSRRSI (h : Rel a s) (csr : BitVec 12) (imm rd : BitVec 5) :
       sailRun LIFTRV32Sail.ISem.sem_CSRRSI (.cons csr (.cons imm (.cons rd .nil))) s := by
   by_cases hz : imm = 0#5
   · subst hz
-    by_cases hck : Arch_Model.check_CSR a csr a.priv false = true
+    by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv false = true
     · have hm := check_CSR_mem hck
       have er := h.readCsr hm
-      have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := false) hck
+      have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := false) hck
       have ecr := fun v s => csr_id_read_callback_ok hm v s
       have ecw := fun v s => csr_id_write_callback_ok hm v s
       isem_bridge sailBridgeSys
     · isem_bridge sailBridgeSys
   · have hz' : (imm == 0#5) = false := by simpa using hz
-    by_cases hck : Arch_Model.check_CSR a csr a.priv true = true
+    by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv true = true
     · have hm := check_CSR_mem hck
       have er := h.readCsr hm
-      have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
+      have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
       have ecr := fun v s => csr_id_read_callback_ok hm v s
       have ecw := fun v s => csr_id_write_callback_ok hm v s
       have ew := fun v => h.writeCsr_eq (check_CSR_write_mem hck) v
@@ -253,19 +253,19 @@ theorem sail_sem_CSRRCI (h : Rel a s) (csr : BitVec 12) (imm rd : BitVec 5) :
       sailRun LIFTRV32Sail.ISem.sem_CSRRCI (.cons csr (.cons imm (.cons rd .nil))) s := by
   by_cases hz : imm = 0#5
   · subst hz
-    by_cases hck : Arch_Model.check_CSR a csr a.priv false = true
+    by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv false = true
     · have hm := check_CSR_mem hck
       have er := h.readCsr hm
-      have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := false) hck
+      have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := false) hck
       have ecr := fun v s => csr_id_read_callback_ok hm v s
       have ecw := fun v s => csr_id_write_callback_ok hm v s
       isem_bridge sailBridgeSys
     · isem_bridge sailBridgeSys
   · have hz' : (imm == 0#5) = false := by simpa using hz
-    by_cases hck : Arch_Model.check_CSR a csr a.priv true = true
+    by_cases hck : RV32_Arch_Model.check_CSR a csr a.priv true = true
     · have hm := check_CSR_mem hck
       have er := h.readCsr hm
-      have erd : sailIface.rdCsr s csr = Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
+      have erd : sailIface.rdCsr s csr = RV32_Arch_Model.read_CSR a csr := h.sail_rdCsr_chk (w := true) hck
       have ecr := fun v s => csr_id_read_callback_ok hm v s
       have ecw := fun v s => csr_id_write_callback_ok hm v s
       have ew := fun v => h.writeCsr_eq (check_CSR_write_mem hck) v
@@ -274,77 +274,77 @@ theorem sail_sem_CSRRCI (h : Rel a s) (csr : BitVec 12) (imm rd : BitVec 5) :
 
 /-! ## Every access the new rows reach
 
-No new row loads or stores. A CSR row reads and writes its CSR only after `Arch_Model`'s check passes (its term tests the
+No new row loads or stores. A CSR row reads and writes its CSR only after `RV32_Arch_Model`'s check passes (its term tests the
 check first), for the write flag the read needs, and as a write where it writes; so `AccessOK` holds for every
 memory predicate. One lemma per row; `sys_accessOK` tries them (for the proofs over `semOf`). -/
 
-theorem accessOK_ECALL (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine)  :
+theorem accessOK_ECALL (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine)  :
     LIFTRV32Sail.ISem.sem_ECALL.AccessOK archIface ok a .nil a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_EBREAK (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine)  :
+theorem accessOK_EBREAK (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine)  :
     LIFTRV32Sail.ISem.sem_EBREAK.AccessOK archIface ok a .nil a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_SRET (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine)  :
+theorem accessOK_SRET (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine)  :
     LIFTRV32Sail.ISem.sem_SRET.AccessOK archIface ok a .nil a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_WFI (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine)  :
+theorem accessOK_WFI (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine)  :
     LIFTRV32Sail.ISem.sem_WFI.AccessOK archIface ok a .nil a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_FENCEI (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine)  :
+theorem accessOK_FENCEI (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine)  :
     LIFTRV32Sail.ISem.sem_FENCEI.AccessOK archIface ok a .nil a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_FENCE_TSO (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine)  :
+theorem accessOK_FENCE_TSO (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine)  :
     LIFTRV32Sail.ISem.sem_FENCE_TSO.AccessOK archIface ok a .nil a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_MRET (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine)  :
+theorem accessOK_MRET (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine)  :
     LIFTRV32Sail.ISem.sem_MRET.AccessOK archIface ok a .nil a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_FENCEI_RESERVED (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (imm : BitVec 12) (rs rd : BitVec 5) :
+theorem accessOK_FENCEI_RESERVED (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (imm : BitVec 12) (rs rd : BitVec 5) :
     LIFTRV32Sail.ISem.sem_FENCEI_RESERVED.AccessOK archIface ok a (.cons imm (.cons rs (.cons rd .nil))) a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_FENCE_RESERVED (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (fm pred succ : BitVec 4) (rs rd : BitVec 5) :
+theorem accessOK_FENCE_RESERVED (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (fm pred succ : BitVec 4) (rs rd : BitVec 5) :
     LIFTRV32Sail.ISem.sem_FENCE_RESERVED.AccessOK archIface ok a (.cons fm (.cons pred (.cons succ (.cons rs (.cons rd .nil))))) a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_ILLEGAL (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (w : BitVec 32) :
+theorem accessOK_ILLEGAL (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (w : BitVec 32) :
     LIFTRV32Sail.ISem.sem_ILLEGAL.AccessOK archIface ok a (.cons w .nil) a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_CSRRW (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (csr : BitVec 12) (rs1 rd : BitVec 5) :
+theorem accessOK_CSRRW (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (csr : BitVec 12) (rs1 rd : BitVec 5) :
     LIFTRV32Sail.ISem.sem_CSRRW.AccessOK archIface ok a (.cons csr (.cons rs1 (.cons rd .nil))) a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_CSRRS (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (csr : BitVec 12) (rs1 rd : BitVec 5) :
+theorem accessOK_CSRRS (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (csr : BitVec 12) (rs1 rd : BitVec 5) :
     LIFTRV32Sail.ISem.sem_CSRRS.AccessOK archIface ok a (.cons csr (.cons rs1 (.cons rd .nil))) a := by
   isem_unfold
   by_cases hz : rs1 = 0#5
@@ -352,12 +352,12 @@ theorem accessOK_CSRRS (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) 
   · have hz' : (rs1 == 0#5) = false := by simpa using hz
     simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, hz', Bool.not_false,
       ite_true, and_true]
-    by_cases hc : Arch_Model.check_CSR a csr a.priv true = true
+    by_cases hc : RV32_Arch_Model.check_CSR a csr a.priv true = true
     · simp only [hc, Bool.not_true, Bool.false_eq_true, ite_false]
       exact ⟨⟨true, hc⟩, trivial⟩
     · simp [hc]
 
-theorem accessOK_CSRRC (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (csr : BitVec 12) (rs1 rd : BitVec 5) :
+theorem accessOK_CSRRC (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (csr : BitVec 12) (rs1 rd : BitVec 5) :
     LIFTRV32Sail.ISem.sem_CSRRC.AccessOK archIface ok a (.cons csr (.cons rs1 (.cons rd .nil))) a := by
   isem_unfold
   by_cases hz : rs1 = 0#5
@@ -365,18 +365,18 @@ theorem accessOK_CSRRC (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) 
   · have hz' : (rs1 == 0#5) = false := by simpa using hz
     simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, hz', Bool.not_false,
       ite_true, and_true]
-    by_cases hc : Arch_Model.check_CSR a csr a.priv true = true
+    by_cases hc : RV32_Arch_Model.check_CSR a csr a.priv true = true
     · simp only [hc, Bool.not_true, Bool.false_eq_true, ite_false]
       exact ⟨⟨true, hc⟩, trivial⟩
     · simp [hc]
 
-theorem accessOK_CSRRWI (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (csr : BitVec 12) (imm rd : BitVec 5) :
+theorem accessOK_CSRRWI (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (csr : BitVec 12) (imm rd : BitVec 5) :
     LIFTRV32Sail.ISem.sem_CSRRWI.AccessOK archIface ok a (.cons csr (.cons imm (.cons rd .nil))) a := by
   isem_unfold
   simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, ite_self]
   try simp_all
 
-theorem accessOK_CSRRSI (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (csr : BitVec 12) (imm rd : BitVec 5) :
+theorem accessOK_CSRRSI (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (csr : BitVec 12) (imm rd : BitVec 5) :
     LIFTRV32Sail.ISem.sem_CSRRSI.AccessOK archIface ok a (.cons csr (.cons imm (.cons rd .nil))) a := by
   isem_unfold
   by_cases hz : imm = 0#5
@@ -384,12 +384,12 @@ theorem accessOK_CSRRSI (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop)
   · have hz' : (imm == 0#5) = false := by simpa using hz
     simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, hz', Bool.not_false,
       ite_true, and_true]
-    by_cases hc : Arch_Model.check_CSR a csr a.priv true = true
+    by_cases hc : RV32_Arch_Model.check_CSR a csr a.priv true = true
     · simp only [hc, Bool.not_true, Bool.false_eq_true, ite_false]
       exact ⟨⟨true, hc⟩, trivial⟩
     · simp [hc]
 
-theorem accessOK_CSRRCI (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : Arch_Model.Machine) (csr : BitVec 12) (imm rd : BitVec 5) :
+theorem accessOK_CSRRCI (ok : RV32_Arch_Model.Machine → Nat → BitVec 32 → Prop) (a : RV32_Arch_Model.Machine) (csr : BitVec 12) (imm rd : BitVec 5) :
     LIFTRV32Sail.ISem.sem_CSRRCI.AccessOK archIface ok a (.cons csr (.cons imm (.cons rd .nil))) a := by
   isem_unfold
   by_cases hz : imm = 0#5
@@ -397,7 +397,7 @@ theorem accessOK_CSRRCI (ok : Arch_Model.Machine → Nat → BitVec 32 → Prop)
   · have hz' : (imm == 0#5) = false := by simpa using hz
     simp only [Stmt.AccessOK, Expr.eval, Env.get_cons_here, Env.get_cons_there, archIface, hz', Bool.not_false,
       ite_true, and_true]
-    by_cases hc : Arch_Model.check_CSR a csr a.priv true = true
+    by_cases hc : RV32_Arch_Model.check_CSR a csr a.priv true = true
     · simp only [hc, Bool.not_true, Bool.false_eq_true, ite_false]
       exact ⟨⟨true, hc⟩, trivial⟩
     · simp [hc]
@@ -447,10 +447,10 @@ As for G2's theorems, the proofs above are made by a program the kernel checks. 
 it does not prove everything: Sail's WFI against SRET's term (from Machine WFI waits, SRET is illegal), and
 Sail's ECALL against EBREAK's term (a `Trap` against a `Memory_Exception`), leave a case open. -/
 
-#isem_bridge_refuses sailBridgeSys ∀ (a : Arch_Model.Machine) (s : St), Rel a s →
+#isem_bridge_refuses sailBridgeSys ∀ (a : RV32_Arch_Model.Machine) (s : St), Rel a s →
   LeanRV32IMC.Functions.execute (Instr.toSail .WFI) s = sailRun LIFTRV32Sail.ISem.sem_SRET .nil s
 
-#isem_bridge_refuses sailBridgeSys ∀ (a : Arch_Model.Machine) (s : St), Rel a s →
+#isem_bridge_refuses sailBridgeSys ∀ (a : RV32_Arch_Model.Machine) (s : St), Rel a s →
   LeanRV32IMC.Functions.execute (Instr.toSail .ECALL) s = sailRun LIFTRV32Sail.ISem.sem_EBREAK .nil s
 
 end LIFTRV32Sail.Sail_Bridge

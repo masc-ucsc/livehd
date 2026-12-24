@@ -1,8 +1,8 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1 on RV64, `Fast_Engine` refines `Arch_Model`: a step on the fast path
+# LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: a step on the fast path
 
-`fast_retire`: a step on the fast path satisfies `RSpec`, from what its instruction does on `Arch_Model`: under the
+`fast_retire`: a step on the fast path satisfies `RSpec`, from what its instruction does on `RV64_Arch_Model`: under the
 fast path's guards (no interrupt can be taken, the pc 4-aligned, its fetch translation a plain RAM address, the word
 not compressed), the fetch reads the word (`fetch_fast`), it decodes to the instruction, and the instruction, run on
 the machine after `set_next_pc` (`preExec`), retires leaving `afterExec … pc' x' pages'`. So each arm's proof is
@@ -17,7 +17,7 @@ import LIFTRV64Sail.Fast_Arch_Proof.Map
 
 namespace LIFTRV64Sail.Fast_Arch_Proof
 
-open LIFTRV64Sail Fast_Engine LIFTRV Arch_Model LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Fast_Arch_Proof
+open LIFTRV64Sail Fast_Engine LIFTRV RV64_Arch_Model LIFTRV32Sail.Fast_Engine LIFTRV32Sail.Fast_Arch_Proof
 
 theorem pc4_toBitVec (p : UInt64) : (p + 4).toBitVec = p.toBitVec + 4#64 := by
   rw [UInt64.toBitVec_add]; rfl
@@ -28,7 +28,7 @@ abbrev preExec (m : M) : Machine :=
   set_next_pc { (view m).1 with minstret_increment := should_inc_minstret (view m).1 (view m).1.priv }
     ((view m).1.pc + 4#64)
 
-/-- **A step on the fast path**, from what its instruction does on `Arch_Model`: the fetch reads the word at the
+/-- **A step on the fast path**, from what its instruction does on `RV64_Arch_Model`: the fetch reads the word at the
 physical pc, which decodes to `i`, and `i` retires leaving `afterExec … pc' x' pages'`. -/
 theorem fast_retire (m : M) (h : Inv m) (hirq : noIrq m.mip m.k.hot = true) (hal : m.pc &&& 3 = 0)
     (hpc : ramOK m.k.hot (xlF m.k.hot m.pc) 3 = true)

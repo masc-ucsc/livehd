@@ -67,7 +67,7 @@ theorem decList_flatMap {α : Type} (p : List UInt8 → Option (α × List UInt8
     simp only [List.length_cons, List.flatMap_cons, List.append_assoc, decList, hp, decList_flatMap p e hp xs l,
       Option.map_some]
 
-theorem decHtif_encHtif (h : Arch_Model.Htif) (l : List UInt8) : decHtif (encHtif h ++ l) = some (h, l) := by
+theorem decHtif_encHtif (h : RV32_Arch_Model.Htif) (l : List UInt8) : decHtif (encHtif h ++ l) = some (h, l) := by
   obtain ⟨tb, tohost, done, exit_code, cmd_write, payload_writes⟩ := h
   have h64 : ∀ (v : BitVec 64) l, decBV 64 8 (encBV 8 v ++ l) = some (v, l) := fun v l => decBV_encBV 8 v (by decide) l
   have h34 : ∀ (v : BitVec 34) l, decBV 34 8 (encBV 8 v ++ l) = some (v, l) := fun v l => decBV_encBV 8 v (by decide) l

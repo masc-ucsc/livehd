@@ -6,14 +6,14 @@ The loads and stores proved so far succeed: `MemOK` (RAM, `ExecMem.lean`) and `D
 register, `Device.lean`). Every other load or store of the 46 kinds traps, in both models:
 - **misaligned** (`MisOK`): the address is not a multiple of the width (LH, LHU, LW, SH, SW). The load
   traps with `E_Load_Addr_Align`, the store with `E_SAMO_Addr_Align`, the value the address; no access
-  is made (`Arch_Model/Mem.lean`, `vmem_read`/`vmem_write`; Sail's `VmemUtils.lean`, the same test before the
+  is made (`RV32_Arch_Model/Mem.lean`, `vmem_read`/`vmem_write`; Sail's `VmemUtils.lean`, the same test before the
   access);
 - **faulting** (`FaultOK`), aligned but refused: in a device's region (the CLINT, HTIF's window) at a
   width of 1 or 2 bytes or at another offset than the 7 registers `devReg` lists (every device access
   but `DevOK`'s), or where there is no device and no memory. An access fault (`E_Load_Access_Fault`,
   `E_SAMO_Access_Fault`); nothing changes.
 
-`FaultOK.read_err` and `FaultOK.write_err` prove, against `Arch_Model`'s own code, that these accesses fault
+`FaultOK.read_err` and `FaultOK.write_err` prove, against `RV32_Arch_Model`'s own code, that these accesses fault
 and change nothing. Under `Rel`, Sail's code gives the same (`Rel.mem_read_fault`,
 `Rel.mem_write_value_fault`, and the virtual accesses `Rel.vmem_read_fault`, `Rel.vmem_write_fault`,
 `Rel.vmem_read_mis`, `Rel.vmem_write_mis`). The 4-byte accesses in a device's region reuse the device
@@ -36,7 +36,7 @@ namespace LIFTRV32Sail.Sail_Bridge
 
 open PreSail LeanRV32IMC.Functions
 
-variable {a : Arch_Model.Machine} {s : St}
+variable {a : RV32_Arch_Model.Machine} {s : St}
 
 set_option maxHeartbeats 4000000
 
@@ -52,25 +52,25 @@ structure MisOK (v : BitVec 32) (w : Nat) : Prop where
 a device's region (the CLINT or HTIF's window) but not one of the 7 registers a 4-byte access reaches
 (`devReg`), or where there is no device and no memory (not RAM, not the ROM). Such a load or store gets
 an access fault in both models, and changes nothing (`FaultOK.read_err`, `FaultOK.write_err`). -/
-structure FaultOK (a : Arch_Model.Machine) (v : BitVec 32) (w : Nat) : Prop where
+structure FaultOK (a : RV32_Arch_Model.Machine) (v : BitVec 32) (w : Nat) : Prop where
   width : w = 1 ∨ w = 2 ∨ w = 4
   aligned : v.toNat % w = 0
-  fault : (Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = true ∧ ¬ (w = 4 ∧ devReg a (v.zeroExtend 34) = true)) ∨
-    (Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false ∧ Arch_Model.within_phys_mem a.plat (v.zeroExtend 34) w = false)
+  fault : (RV32_Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = true ∧ ¬ (w = 4 ∧ devReg a (v.zeroExtend 34) = true)) ∨
+    (RV32_Arch_Model.within_mmio_readable a (v.zeroExtend 34) w = false ∧ RV32_Arch_Model.within_phys_mem a.plat (v.zeroExtend 34) w = false)
 
 /-- For the widths of a load or store, the readable and writable device regions are the same. -/
 theorem mmio_writable_eq_readable (p : BitVec 34) {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) :
-    Arch_Model.within_mmio_writable a p w = Arch_Model.within_mmio_readable a p w := by
-  unfold Arch_Model.within_mmio_writable Arch_Model.within_mmio_readable Arch_Model.within_htif_readable
+    RV32_Arch_Model.within_mmio_writable a p w = RV32_Arch_Model.within_mmio_readable a p w := by
+  unfold RV32_Arch_Model.within_mmio_writable RV32_Arch_Model.within_mmio_readable RV32_Arch_Model.within_htif_readable
   rcases hw with rfl | rfl | rfl <;> simp
 
-theorem FaultOK.congr {a' : Arch_Model.Machine} {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) (hh : a'.htif = a.htif)
+theorem FaultOK.congr {a' : RV32_Arch_Model.Machine} {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) (hh : a'.htif = a.htif)
     (hp : a'.plat = a.plat := by rfl) : FaultOK a' v w where
   width := hf.width
   aligned := hf.aligned
   fault := by
-    have hr : Arch_Model.within_mmio_readable a' (v.zeroExtend 34) w = Arch_Model.within_mmio_readable a (v.zeroExtend 34) w := by
-      unfold Arch_Model.within_mmio_readable Arch_Model.within_htif_readable Arch_Model.within_htif_writable; rw [hh, hp]
+    have hr : RV32_Arch_Model.within_mmio_readable a' (v.zeroExtend 34) w = RV32_Arch_Model.within_mmio_readable a (v.zeroExtend 34) w := by
+      unfold RV32_Arch_Model.within_mmio_readable RV32_Arch_Model.within_htif_readable RV32_Arch_Model.within_htif_writable; rw [hh, hp]
     have hd : devReg a' (v.zeroExtend 34) = devReg a (v.zeroExtend 34) := by unfold devReg; rw [hh, hp]
     rw [hr, hd, hp]; exact hf.fault
 
@@ -94,25 +94,25 @@ theorem FaultOK.urem_beq {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) : (v % B
   rw [← LIFT.ISem.toNat_mod_beq_zero v w hw, hf.aligned]
   rfl
 
-/-! ## `Arch_Model`'s side: these accesses fault and change nothing -/
+/-! ## `RV32_Arch_Model`'s side: these accesses fault and change nothing -/
 
-/-- In HTIF's window, at a width of 1 or 2, or at width 4 away from `tohost`'s two halves, `Arch_Model`'s
+/-- In HTIF's window, at a width of 1 or 2, or at width 4 away from `tohost`'s two halves, `RV32_Arch_Model`'s
 HTIF load faults. -/
 theorem htif_load_err {p b : BitVec 34} {w : Nat} (hb : a.htif.tohost_base = some b) (hw : w = 1 ∨ w = 2 ∨ w = 4)
-    (hn : ¬ (w = 4 ∧ (p = b ∨ p = b + 4#34))) : Arch_Model.htif_load a .Read p w = .Err .E_Load_Access_Fault := by
-  unfold Arch_Model.htif_load
+    (hn : ¬ (w = 4 ∧ (p = b ∨ p = b + 4#34))) : RV32_Arch_Model.htif_load a .Read p w = .Err .E_Load_Access_Fault := by
+  unfold RV32_Arch_Model.htif_load
   rcases hw with rfl | rfl | rfl
-  · simp [hb, Arch_Model.accessFault]
-  · simp [hb, Arch_Model.accessFault]
+  · simp [hb, RV32_Arch_Model.accessFault]
+  · simp [hb, RV32_Arch_Model.accessFault]
   · have h1 : p ≠ b := fun h => hn ⟨rfl, Or.inl h⟩
     have h2 : p ≠ b + 4#34 := fun h => hn ⟨rfl, Or.inr h⟩
-    simp [hb, h1, h2, Arch_Model.accessFault]
+    simp [hb, h1, h2, RV32_Arch_Model.accessFault]
 
 /-- The same for HTIF's store: a fault, the machine unchanged. -/
 theorem htif_store_err {p b : BitVec 34} {w : Nat} (hb : a.htif.tohost_base = some b) (hw : w = 1 ∨ w = 2 ∨ w = 4)
     (hn : ¬ (w = 4 ∧ (p = b ∨ p = b + 4#34))) (d : BitVec (8 * w)) :
-    Arch_Model.htif_store a p w d = (.Err .E_SAMO_Access_Fault, a) := by
-  unfold Arch_Model.htif_store
+    RV32_Arch_Model.htif_store a p w d = (.Err .E_SAMO_Access_Fault, a) := by
+  unfold RV32_Arch_Model.htif_store
   rcases hw with rfl | rfl | rfl
   · simp [hb]
   · simp [hb]
@@ -121,27 +121,27 @@ theorem htif_store_err {p b : BitVec 34} {w : Nat} (hb : a.htif.tohost_base = so
     simp [hb, h1, h2]
 
 /-- What `devReg` false says in the CLINT, as the five offset tests. -/
-def clintOff (pl : Arch_Model.Platform) (p : BitVec 34) : Prop :=
-  p - pl.clint_base ≠ Arch_Model.MSIP_BASE ∧ p - pl.clint_base ≠ Arch_Model.MTIMECMP_BASE ∧
-    p - pl.clint_base ≠ Arch_Model.MTIMECMP_BASE_HI ∧ p - pl.clint_base ≠ Arch_Model.MTIME_BASE ∧
-    p - pl.clint_base ≠ Arch_Model.MTIME_BASE_HI
+def clintOff (pl : RV32_Arch_Model.Platform) (p : BitVec 34) : Prop :=
+  p - pl.clint_base ≠ RV32_Arch_Model.MSIP_BASE ∧ p - pl.clint_base ≠ RV32_Arch_Model.MTIMECMP_BASE ∧
+    p - pl.clint_base ≠ RV32_Arch_Model.MTIMECMP_BASE_HI ∧ p - pl.clint_base ≠ RV32_Arch_Model.MTIME_BASE ∧
+    p - pl.clint_base ≠ RV32_Arch_Model.MTIME_BASE_HI
 
-/-- In the CLINT, at a width of 1 or 2, or at width 4 away from its registers, `Arch_Model`'s CLINT load
+/-- In the CLINT, at a width of 1 or 2, or at width 4 away from its registers, `RV32_Arch_Model`'s CLINT load
 faults. -/
 theorem clint_load_err {p : BitVec 34} {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hn : ¬ (w = 4 ∧ ¬ clintOff a.plat p)) :
-    Arch_Model.clint_load a .Read p w = .Err .E_Load_Access_Fault := by
-  unfold Arch_Model.clint_load
+    RV32_Arch_Model.clint_load a .Read p w = .Err .E_Load_Access_Fault := by
+  unfold RV32_Arch_Model.clint_load
   rcases hw with rfl | rfl | rfl
-  · simp [Arch_Model.accessFault]
-  · simp [Arch_Model.accessFault]
+  · simp [RV32_Arch_Model.accessFault]
+  · simp [RV32_Arch_Model.accessFault]
   · have ho : clintOff a.plat p := by simpa using hn
     obtain ⟨o1, o2, o3, o4, o5⟩ := ho
-    simp [o1, o2, o3, o4, o5, Arch_Model.accessFault]
+    simp [o1, o2, o3, o4, o5, RV32_Arch_Model.accessFault]
 
 /-- The same for the CLINT's store: a fault, the machine unchanged. -/
 theorem clint_store_err {p : BitVec 34} {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hn : ¬ (w = 4 ∧ ¬ clintOff a.plat p))
-    (d : BitVec (8 * w)) : Arch_Model.clint_store a p w d = (.Err .E_SAMO_Access_Fault, a) := by
-  unfold Arch_Model.clint_store
+    (d : BitVec (8 * w)) : RV32_Arch_Model.clint_store a p w d = (.Err .E_SAMO_Access_Fault, a) := by
+  unfold RV32_Arch_Model.clint_store
   rcases hw with rfl | rfl | rfl
   · simp
   · simp
@@ -150,7 +150,7 @@ theorem clint_store_err {p : BitVec 34} {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 
     simp [o1, o2, o3, o4, o5]
 
 /-- `devReg` false, where the access is in the CLINT: the offset is none of the registers'. -/
-theorem clintOff_of_devReg {p : BitVec 34} (hc : Arch_Model.within_clint a.plat p 4 = true) (hd : devReg a p = false) :
+theorem clintOff_of_devReg {p : BitVec 34} (hc : RV32_Arch_Model.within_clint a.plat p 4 = true) (hd : devReg a p = false) :
     clintOff a.plat p := by
   unfold devReg at hd
   simp only [hc, ↓reduceIte, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hd
@@ -158,7 +158,7 @@ theorem clintOff_of_devReg {p : BitVec 34} (hc : Arch_Model.within_clint a.plat 
   exact ⟨o1, o2, o3, o4, o5⟩
 
 /-- `devReg` false, where the access is in HTIF's window: not `tohost`'s halves. -/
-theorem htifOff_of_devReg {p b : BitVec 34} (hc : Arch_Model.within_clint a.plat p 4 = false) (hb : a.htif.tohost_base = some b)
+theorem htifOff_of_devReg {p b : BitVec 34} (hc : RV32_Arch_Model.within_clint a.plat p 4 = false) (hb : a.htif.tohost_base = some b)
     (hd : devReg a p = false) : ¬ (p = b ∨ p = b + 4#34) := by
   unfold devReg at hd
   simp only [hc, hb, Bool.false_eq_true, ↓reduceIte, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hd
@@ -166,17 +166,17 @@ theorem htifOff_of_devReg {p b : BitVec 34} (hc : Arch_Model.within_clint a.plat
   · exact hd.1 h
   · exact hd.2 h
 
-/-- **A faulting load faults in `Arch_Model`**, with `E_Load_Access_Fault`. -/
+/-- **A faulting load faults in `RV32_Arch_Model`**, with `E_Load_Access_Fault`. -/
 theorem FaultOK.read_err {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) :
-    Arch_Model.mem_read a .Read (v.zeroExtend 34) w = .Err .E_Load_Access_Fault := by
+    RV32_Arch_Model.mem_read a .Read (v.zeroExtend 34) w = .Err .E_Load_Access_Fault := by
   obtain ⟨hw, -, hfault⟩ := hf
-  unfold Arch_Model.mem_read Arch_Model.checked_mem_read
+  unfold RV32_Arch_Model.mem_read RV32_Arch_Model.checked_mem_read
   rcases hfault with ⟨hm, hnd⟩ | ⟨hm, hp⟩
   · simp only [hm, ↓reduceIte]
-    unfold Arch_Model.mmio_read
-    cases hc : Arch_Model.within_clint a.plat (v.zeroExtend 34) w
-    · have hh : Arch_Model.within_htif_readable a (v.zeroExtend 34) w = true := by
-        simp only [Arch_Model.within_mmio_readable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
+    unfold RV32_Arch_Model.mmio_read
+    cases hc : RV32_Arch_Model.within_clint a.plat (v.zeroExtend 34) w
+    · have hh : RV32_Arch_Model.within_htif_readable a (v.zeroExtend 34) w = true := by
+        simp only [RV32_Arch_Model.within_mmio_readable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
       obtain ⟨b, hb⟩ := htif_base_of (a := a) (p := v.zeroExtend 34) (w := w) hh
       simp only [hh, Bool.false_eq_true, ↓reduceIte]
       apply htif_load_err hb hw
@@ -192,20 +192,20 @@ theorem FaultOK.read_err {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) :
       cases hd : devReg a (v.zeroExtend 34)
       · exact absurd (clintOff_of_devReg hc hd) hco
       · rfl
-  · simp only [hm, hp, Bool.false_eq_true, ↓reduceIte, Arch_Model.accessFault]
+  · simp only [hm, hp, Bool.false_eq_true, ↓reduceIte, RV32_Arch_Model.accessFault]
 
-/-- **A faulting store faults in `Arch_Model`**, with `E_SAMO_Access_Fault`, and leaves the machine alone. -/
+/-- **A faulting store faults in `RV32_Arch_Model`**, with `E_SAMO_Access_Fault`, and leaves the machine alone. -/
 theorem FaultOK.write_err {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) (d : BitVec (8 * w)) :
-    Arch_Model.mem_write_value a (v.zeroExtend 34) w d = (.Err .E_SAMO_Access_Fault, a) := by
+    RV32_Arch_Model.mem_write_value a (v.zeroExtend 34) w d = (.Err .E_SAMO_Access_Fault, a) := by
   obtain ⟨hw, -, hfault⟩ := hf
-  unfold Arch_Model.mem_write_value Arch_Model.checked_mem_write
+  unfold RV32_Arch_Model.mem_write_value RV32_Arch_Model.checked_mem_write
   rw [mmio_writable_eq_readable _ hw]
   rcases hfault with ⟨hm, hnd⟩ | ⟨hm, hp⟩
   · simp only [hm, ↓reduceIte]
-    unfold Arch_Model.mmio_write
-    cases hc : Arch_Model.within_clint a.plat (v.zeroExtend 34) w
-    · have hh : Arch_Model.within_htif_writable a (v.zeroExtend 34) w = true := by
-        simp only [Arch_Model.within_mmio_readable, Arch_Model.within_htif_readable, hc, Bool.false_or, Bool.and_eq_true] at hm
+    unfold RV32_Arch_Model.mmio_write
+    cases hc : RV32_Arch_Model.within_clint a.plat (v.zeroExtend 34) w
+    · have hh : RV32_Arch_Model.within_htif_writable a (v.zeroExtend 34) w = true := by
+        simp only [RV32_Arch_Model.within_mmio_readable, RV32_Arch_Model.within_htif_readable, hc, Bool.false_or, Bool.and_eq_true] at hm
         exact hm.1
       obtain ⟨b, hb⟩ := htif_base_of (a := a) (p := v.zeroExtend 34) (w := w) hh
       simp only [hh, Bool.false_eq_true, ↓reduceIte]
@@ -224,38 +224,38 @@ theorem FaultOK.write_err {v : BitVec 32} {w : Nat} (hf : FaultOK a v w) (d : Bi
       · rfl
   · simp only [hm, hp, Bool.false_eq_true, ↓reduceIte]
 
-/-- `Arch_Model`'s misaligned load traps with `E_Load_Addr_Align` at the address. -/
-theorem arch_vmem_read_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : MisOK (Arch_Model.rX_bits a rs + off) w) :
-    Arch_Model.vmem_read a rs off w .Read = .Err (.Memory_Exception (Arch_Model.rX_bits a rs + off) .E_Load_Addr_Align) := by
-  have hb : ((Arch_Model.rX_bits a rs + off).toNat % w == 0) = false := by simpa using hm.misaligned
-  simp only [Arch_Model.vmem_read, Arch_Model.ext_data_get_addr, Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access,
-    Arch_Model.is_aligned_vaddr, hb, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
+/-- `RV32_Arch_Model`'s misaligned load traps with `E_Load_Addr_Align` at the address. -/
+theorem arch_vmem_read_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : MisOK (RV32_Arch_Model.rX_bits a rs + off) w) :
+    RV32_Arch_Model.vmem_read a rs off w .Read = .Err (.Memory_Exception (RV32_Arch_Model.rX_bits a rs + off) .E_Load_Addr_Align) := by
+  have hb : ((RV32_Arch_Model.rX_bits a rs + off).toNat % w == 0) = false := by simpa using hm.misaligned
+  simp only [RV32_Arch_Model.vmem_read, RV32_Arch_Model.ext_data_get_addr, RV32_Arch_Model.check_misaligned, RV32_Arch_Model.plat_enable_misaligned_access,
+    RV32_Arch_Model.is_aligned_vaddr, hb, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
 
-/-- `Arch_Model`'s misaligned store traps with `E_SAMO_Addr_Align` at the address, machine unchanged. -/
-theorem arch_vmem_write_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : MisOK (Arch_Model.rX_bits a rs + off) w)
+/-- `RV32_Arch_Model`'s misaligned store traps with `E_SAMO_Addr_Align` at the address, machine unchanged. -/
+theorem arch_vmem_write_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hm : MisOK (RV32_Arch_Model.rX_bits a rs + off) w)
     (d : BitVec (8 * w)) :
-    Arch_Model.vmem_write a rs off w d .Write =
-      (.Err (.Memory_Exception (Arch_Model.rX_bits a rs + off) .E_SAMO_Addr_Align), a) := by
-  have hb : ((Arch_Model.rX_bits a rs + off).toNat % w == 0) = false := by simpa using hm.misaligned
-  simp only [Arch_Model.vmem_write, Arch_Model.ext_data_get_addr, Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access,
-    Arch_Model.is_aligned_vaddr, hb, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
+    RV32_Arch_Model.vmem_write a rs off w d .Write =
+      (.Err (.Memory_Exception (RV32_Arch_Model.rX_bits a rs + off) .E_SAMO_Addr_Align), a) := by
+  have hb : ((RV32_Arch_Model.rX_bits a rs + off).toNat % w == 0) = false := by simpa using hm.misaligned
+  simp only [RV32_Arch_Model.vmem_write, RV32_Arch_Model.ext_data_get_addr, RV32_Arch_Model.check_misaligned, RV32_Arch_Model.plat_enable_misaligned_access,
+    RV32_Arch_Model.is_aligned_vaddr, hb, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
 
-/-- `Arch_Model`'s faulting load: the access fault at the address. -/
-theorem arch_vmem_read_fault {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hf : FaultOK a (Arch_Model.rX_bits a rs + off) w) :
-    Arch_Model.vmem_read a rs off w .Read = .Err (.Memory_Exception (Arch_Model.rX_bits a rs + off) .E_Load_Access_Fault) := by
+/-- `RV32_Arch_Model`'s faulting load: the access fault at the address. -/
+theorem arch_vmem_read_fault {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hf : FaultOK a (RV32_Arch_Model.rX_bits a rs + off) w) :
+    RV32_Arch_Model.vmem_read a rs off w .Read = .Err (.Memory_Exception (RV32_Arch_Model.rX_bits a rs + off) .E_Load_Access_Fault) := by
   have he := hf.read_err
-  simp only [Arch_Model.vmem_read, Arch_Model.ext_data_get_addr, Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access,
-    Arch_Model.is_aligned_vaddr, hf.aligned, arch_translateAddr, he]
+  simp only [RV32_Arch_Model.vmem_read, RV32_Arch_Model.ext_data_get_addr, RV32_Arch_Model.check_misaligned, RV32_Arch_Model.plat_enable_misaligned_access,
+    RV32_Arch_Model.is_aligned_vaddr, hf.aligned, arch_translateAddr, he]
   rfl
 
-/-- `Arch_Model`'s faulting store: the access fault at the address, machine unchanged. -/
-theorem arch_vmem_write_fault {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hf : FaultOK a (Arch_Model.rX_bits a rs + off) w)
+/-- `RV32_Arch_Model`'s faulting store: the access fault at the address, machine unchanged. -/
+theorem arch_vmem_write_fault {rs : BitVec 5} {off : BitVec 32} {w : Nat} (hf : FaultOK a (RV32_Arch_Model.rX_bits a rs + off) w)
     (d : BitVec (8 * w)) :
-    Arch_Model.vmem_write a rs off w d .Write =
-      (.Err (.Memory_Exception (Arch_Model.rX_bits a rs + off) .E_SAMO_Access_Fault), a) := by
+    RV32_Arch_Model.vmem_write a rs off w d .Write =
+      (.Err (.Memory_Exception (RV32_Arch_Model.rX_bits a rs + off) .E_SAMO_Access_Fault), a) := by
   have he := hf.write_err d
-  simp only [Arch_Model.vmem_write, Arch_Model.ext_data_get_addr, Arch_Model.check_misaligned, Arch_Model.plat_enable_misaligned_access,
-    Arch_Model.is_aligned_vaddr, hf.aligned, Arch_Model.vmem_write_addr, arch_translateAddr, he]
+  simp only [RV32_Arch_Model.vmem_write, RV32_Arch_Model.ext_data_get_addr, RV32_Arch_Model.check_misaligned, RV32_Arch_Model.plat_enable_misaligned_access,
+    RV32_Arch_Model.is_aligned_vaddr, hf.aligned, RV32_Arch_Model.vmem_write_addr, arch_translateAddr, he]
   rfl
 
 /-! ## Sail's side: misaligned accesses trap before any access -/
@@ -267,9 +267,9 @@ theorem MisOK.tmod {v : BitVec 32} {w : Nat} (hm : MisOK v w) : (Int.tmod (v.toN
 /-- **A misaligned load** (`MisOK`): Sail's `vmem_read` traps with `E_Load_Addr_Align` at the address,
 before any access, state unchanged. -/
 theorem Rel.vmem_read_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a s)
-    (hm : MisOK (Arch_Model.rX_bits a rs + off) w) :
+    (hm : MisOK (RV32_Arch_Model.rX_bits a rs + off) w) :
     LeanRV32IMC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
-      .ok (Sail.Result.Err (ExecutionResult.Memory_Exception (.Virtaddr (Arch_Model.rX_bits a rs + off),
+      .ok (Sail.Result.Err (ExecutionResult.Memory_Exception (.Virtaddr (RV32_Arch_Model.rX_bits a rs + off),
         .E_Load_Addr_Align ()))) s := by
   have hmis := hm.tmod
   sail_rw [LeanRV32IMC.Functions.vmem_read, ext_data_get_addr, h.rX_bits, check_misaligned,
@@ -280,9 +280,9 @@ theorem Rel.vmem_read_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a
 /-- **A misaligned store** (`MisOK`): Sail's `vmem_write` traps with `E_SAMO_Addr_Align` at the address,
 before any access, state unchanged. -/
 theorem Rel.vmem_write_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a s)
-    (hm : MisOK (Arch_Model.rX_bits a rs + off) w) (data : BitVec (8 * w)) :
+    (hm : MisOK (RV32_Arch_Model.rX_bits a rs + off) w) (data : BitVec (8 * w)) :
     LeanRV32IMC.Functions.vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
-      .ok (Sail.Result.Err (ExecutionResult.Memory_Exception (.Virtaddr (Arch_Model.rX_bits a rs + off),
+      .ok (Sail.Result.Err (ExecutionResult.Memory_Exception (.Virtaddr (RV32_Arch_Model.rX_bits a rs + off),
         .E_SAMO_Addr_Align ()))) s := by
   have hmis := hm.tmod
   sail_rw [LeanRV32IMC.Functions.vmem_write, ext_data_get_addr, h.rX_bits, check_misaligned,
@@ -294,8 +294,8 @@ theorem Rel.vmem_write_mis {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel 
 
 /-- A data read where there is no device and no memory: Sail's `mem_read` gives an access fault and
 leaves the state alone. -/
-theorem Rel.mem_read_none (h : Rel a s) (p : BitVec 34) (w : Nat) (hm : Arch_Model.within_mmio_readable a p w = false)
-    (hp : Arch_Model.within_phys_mem a.plat p w = false) :
+theorem Rel.mem_read_none (h : Rel a s) (p : BitVec 34) (w : Nat) (hm : RV32_Arch_Model.within_mmio_readable a p w = false)
+    (hp : RV32_Arch_Model.within_phys_mem a.plat p w = false) :
     LeanRV32IMC.Functions.mem_read (AccessType.Read Data) (.Physaddr p) w false false false s =
       .ok (Sail.Result.Err (ExceptionType.E_Load_Access_Fault ())) s := by
   sail_rw [LeanRV32IMC.Functions.mem_read, h.readReg .mstatus _ rfl, h.readReg .cur_privilege _ rfl,
@@ -306,7 +306,7 @@ theorem Rel.mem_read_none (h : Rel a s) (p : BitVec 34) (w : Nat) (hm : Arch_Mod
 /-- A data write where there is no device and no memory: Sail's `mem_write_value` gives an access fault
 and leaves the state alone. -/
 theorem Rel.mem_write_value_none (h : Rel a s) (p : BitVec 34) (w : Nat) (d : BitVec (8 * w))
-    (hm : Arch_Model.within_mmio_writable a p w = false) (hp : Arch_Model.within_phys_mem a.plat p w = false) :
+    (hm : RV32_Arch_Model.within_mmio_writable a p w = false) (hp : RV32_Arch_Model.within_phys_mem a.plat p w = false) :
     LeanRV32IMC.Functions.mem_write_value (.Physaddr p) w d false false false s =
       .ok (Sail.Result.Err (ExceptionType.E_SAMO_Access_Fault ())) s := by
   sail_rw [LeanRV32IMC.Functions.mem_write_value, mem_write_value_meta, h.readReg .mstatus _ rfl,
@@ -335,14 +335,14 @@ theorem Rel.htif_load_narrow (h : Rel a s) (p b : BitVec 34) (hb : a.htif.tohost
 /-- **A 1- or 2-byte data read in a device's region**: Sail's `mem_read` gives an access fault, state
 unchanged. -/
 theorem Rel.mem_read_mmio_narrow (h : Rel a s) (p : BitVec 34) {w : Nat} (hw : w = 1 ∨ w = 2)
-    (hm : Arch_Model.within_mmio_readable a p w = true) :
+    (hm : RV32_Arch_Model.within_mmio_readable a p w = true) :
     LeanRV32IMC.Functions.mem_read (AccessType.Read Data) (.Physaddr p) w false false false s =
       .ok (Sail.Result.Err (ExceptionType.E_Load_Access_Fault ())) s := by
   have hmr : LeanRV32IMC.Functions.mmio_read (AccessType.Read Data) (.Physaddr p) w s =
       .ok (Sail.Result.Err (ExceptionType.E_Load_Access_Fault ())) s := by
-    cases hc : Arch_Model.within_clint a.plat p w
-    · have hh : Arch_Model.within_htif_readable a p w = true := by
-        simp only [Arch_Model.within_mmio_readable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
+    cases hc : RV32_Arch_Model.within_clint a.plat p w
+    · have hh : RV32_Arch_Model.within_htif_readable a p w = true := by
+        simp only [RV32_Arch_Model.within_mmio_readable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
       obtain ⟨b, hb⟩ := htif_base_of (a := a) (p := p) (w := w) hh
       sail_rw [LeanRV32IMC.Functions.mmio_read, h.within_clint, hc, h.within_htif_readable, hh,
         h.htif_load_narrow p b hb hw]
@@ -374,14 +374,14 @@ theorem Rel.htif_store_narrow (h : Rel a s) (p b : BitVec 34) (hb : a.htif.tohos
 /-- **A 1- or 2-byte data write in a device's region**: Sail's `mem_write_value` gives an access fault,
 state unchanged. -/
 theorem Rel.mem_write_value_mmio_narrow (h : Rel a s) (p : BitVec 34) {w : Nat} (hw : w = 1 ∨ w = 2)
-    (d : BitVec (8 * w)) (hm : Arch_Model.within_mmio_writable a p w = true) :
+    (d : BitVec (8 * w)) (hm : RV32_Arch_Model.within_mmio_writable a p w = true) :
     LeanRV32IMC.Functions.mem_write_value (.Physaddr p) w d false false false s =
       .ok (Sail.Result.Err (ExceptionType.E_SAMO_Access_Fault ())) s := by
   have hmw : LeanRV32IMC.Functions.mmio_write (.Physaddr p) w d s =
       .ok (Sail.Result.Err (ExceptionType.E_SAMO_Access_Fault ())) s := by
-    cases hc : Arch_Model.within_clint a.plat p w
-    · have hh : Arch_Model.within_htif_writable a p w = true := by
-        simp only [Arch_Model.within_mmio_writable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
+    cases hc : RV32_Arch_Model.within_clint a.plat p w
+    · have hh : RV32_Arch_Model.within_htif_writable a p w = true := by
+        simp only [RV32_Arch_Model.within_mmio_writable, hc, Bool.false_or, Bool.and_eq_true] at hm; exact hm.1
       obtain ⟨b, hb⟩ := htif_base_of (a := a) (p := p) (w := w) hh
       sail_rw [LeanRV32IMC.Functions.mmio_write, h.within_clint, hc, h.within_htif_writable, hh,
         h.htif_store_narrow p b hb hw d]
@@ -392,7 +392,7 @@ theorem Rel.mem_write_value_mmio_narrow (h : Rel a s) (p : BitVec 34) {w : Nat} 
     Bool.false_and, beq_self_eq_true, Int.reduceBEq, decide_true]
 
 /-- **A faulting load's physical read** (`FaultOK`): Sail's `mem_read` gives an access fault, state
-unchanged. A 4-byte read in a device's region is the device lemma's (`Rel.mem_read_mmio`) with `Arch_Model`'s
+unchanged. A 4-byte read in a device's region is the device lemma's (`Rel.mem_read_mmio`) with `RV32_Arch_Model`'s
 fault (`FaultOK.read_err`). -/
 theorem Rel.mem_read_fault (h : Rel a s) {x : BitVec 32} {n : Nat} (hf : FaultOK a x n) :
     LeanRV32IMC.Functions.mem_read (AccessType.Read Data) (.Physaddr (x.zeroExtend 34)) n false false false s =
@@ -402,14 +402,14 @@ theorem Rel.mem_read_fault (h : Rel a s) {x : BitVec 32} {n : Nat} (hf : FaultOK
   · rcases hf.width with rfl | rfl | rfl
     · exact h.mem_read_mmio_narrow _ (Or.inl rfl) hm
     · exact h.mem_read_mmio_narrow _ (Or.inr rfl) hm
-    · simp only [Arch_Model.mem_read, Arch_Model.checked_mem_read, hm, ↓reduceIte] at he
+    · simp only [RV32_Arch_Model.mem_read, RV32_Arch_Model.checked_mem_read, hm, ↓reduceIte] at he
       rw [h.mem_read_mmio _ hm, he]
       rfl
   · exact h.mem_read_none _ _ hm hp
 
 /-- **A faulting store's physical write** (`FaultOK`): Sail's `mem_write_value` gives an access fault; its
-state (`devWrite`, Sail's own) is related to `Arch_Model`'s unchanged machine, frame kept. A 4-byte write in a
-device's region is the device lemma's (`Rel.mem_write_value_mmio`) with `Arch_Model`'s fault
+state (`devWrite`, Sail's own) is related to `RV32_Arch_Model`'s unchanged machine, frame kept. A 4-byte write in a
+device's region is the device lemma's (`Rel.mem_write_value_mmio`) with `RV32_Arch_Model`'s fault
 (`FaultOK.write_err`); the others leave Sail's state unchanged. -/
 theorem Rel.mem_write_value_fault (h : Rel a s) {x : BitVec 32} {n : Nat} (hf : FaultOK a x n) (d : BitVec (8 * n)) :
     LeanRV32IMC.Functions.mem_write_value (.Physaddr (x.zeroExtend 34)) n d false false false s =
@@ -428,7 +428,7 @@ theorem Rel.mem_write_value_fault (h : Rel a s) {x : BitVec 32} {n : Nat} (hf : 
     · exact ⟨s, h.mem_write_value_mmio_narrow _ (Or.inl rfl) d (hw'.trans hm), h, Frame.refl s⟩
     · exact ⟨s, h.mem_write_value_mmio_narrow _ (Or.inr rfl) d (hw'.trans hm), h, Frame.refl s⟩
     · obtain ⟨s', e, hr, hfr⟩ := h.mem_write_value_mmio _ d (hw'.trans hm)
-      simp only [Arch_Model.mem_write_value, Arch_Model.checked_mem_write, hw'.trans hm, ↓reduceIte] at he
+      simp only [RV32_Arch_Model.mem_write_value, RV32_Arch_Model.checked_mem_write, hw'.trans hm, ↓reduceIte] at he
       rw [he] at e hr
       exact ⟨s', e, hr, hfr⟩
   · exact ⟨s, h.mem_write_value_none _ _ d (hw'.trans hm) hp, h, Frame.refl s⟩
@@ -443,7 +443,7 @@ theorem tmod_two {v : BitVec 32} (hal : v.toNat % 2 = 0) : Int.tmod (v.toNat : I
 
 /-- Sail's `vmem_read` of an aligned access whose one physical read faults: the fault, as a
 `Memory_Exception` at the address, state unchanged. -/
-theorem vmem_read_of_mem_read_err (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : Arch_Model.rX_bits a rs + off = v)
+theorem vmem_read_of_mem_read_err (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32) (hv : RV32_Arch_Model.rX_bits a rs + off = v)
     {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hal : v.toNat % w = 0) (e : ExceptionType)
     (hr : LeanRV32IMC.Functions.mem_read (AccessType.Read Data) (.Physaddr (v.zeroExtend 34)) w false false false s =
       .ok (Sail.Result.Err e) s) :
@@ -467,9 +467,9 @@ theorem vmem_read_of_mem_read_err (h : Rel a s) (rs : BitVec 5) (off v : BitVec 
 /-- **A faulting load** (`FaultOK`): Sail's `vmem_read` gives the access fault at the address, state
 unchanged. -/
 theorem Rel.vmem_read_fault {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a s)
-    (hf : FaultOK a (Arch_Model.rX_bits a rs + off) w) :
+    (hf : FaultOK a (RV32_Arch_Model.rX_bits a rs + off) w) :
     LeanRV32IMC.Functions.vmem_read (regidx.Regidx rs) off w (AccessType.Read Data) false false false s =
-      .ok (Sail.Result.Err (ExecutionResult.Memory_Exception (.Virtaddr (Arch_Model.rX_bits a rs + off),
+      .ok (Sail.Result.Err (ExecutionResult.Memory_Exception (.Virtaddr (RV32_Arch_Model.rX_bits a rs + off),
         .E_Load_Access_Fault ()))) s :=
   vmem_read_of_mem_read_err h rs off _ rfl hf.width hf.aligned _ (h.mem_read_fault hf)
 
@@ -490,7 +490,7 @@ theorem extractLsb_all2 (d : BitVec (8 * 2)) : BitVec.setWidth 16 (Sail.BitVec.e
 /-- Sail's `vmem_write` of an aligned store whose one physical write faults: the fault, as a
 `Memory_Exception` at the address, in Sail's state after that write. -/
 theorem vmem_write_of_mem_write_value_err (h : Rel a s) (rs : BitVec 5) (off v : BitVec 32)
-    (hv : Arch_Model.rX_bits a rs + off = v) {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hal : v.toNat % w = 0)
+    (hv : RV32_Arch_Model.rX_bits a rs + off = v) {w : Nat} (hw : w = 1 ∨ w = 2 ∨ w = 4) (hal : v.toNat % w = 0)
     (d : BitVec (8 * w)) (e : ExceptionType) (s' : St)
     (hwr : LeanRV32IMC.Functions.mem_write_value (.Physaddr (v.zeroExtend 34)) w d false false false s =
       .ok (Sail.Result.Err e) s') :
@@ -512,13 +512,13 @@ theorem vmem_write_of_mem_write_value_err (h : Rel a s) (rs : BitVec 5) (off v :
     Bool.true_and, Sail.SailME.throw, PreSail.PreSailME.throw, MonadExceptOf.throw, throwThe]
 
 /-- **A faulting store** (`FaultOK`): Sail's `vmem_write` gives the access fault at the address, in Sail's
-own state after the faulting write (`devWrite`, related to `Arch_Model`'s unchanged machine:
+own state after the faulting write (`devWrite`, related to `RV32_Arch_Model`'s unchanged machine:
 `Rel.mem_write_value_fault`). -/
 theorem Rel.vmem_write_fault {rs : BitVec 5} {off : BitVec 32} {w : Nat} (h : Rel a s)
-    (hf : FaultOK a (Arch_Model.rX_bits a rs + off) w) (data : BitVec (8 * w)) :
+    (hf : FaultOK a (RV32_Arch_Model.rX_bits a rs + off) w) (data : BitVec (8 * w)) :
     LeanRV32IMC.Functions.vmem_write (regidx.Regidx rs) off w data (AccessType.Write Data) false false false s =
-      .ok (Sail.Result.Err (ExecutionResult.Memory_Exception (.Virtaddr (Arch_Model.rX_bits a rs + off),
-        .E_SAMO_Access_Fault ()))) (devWrite s (Arch_Model.rX_bits a rs + off) w data) :=
+      .ok (Sail.Result.Err (ExecutionResult.Memory_Exception (.Virtaddr (RV32_Arch_Model.rX_bits a rs + off),
+        .E_SAMO_Access_Fault ()))) (devWrite s (RV32_Arch_Model.rX_bits a rs + off) w data) :=
   vmem_write_of_mem_write_value_err h rs off _ rfl hf.width hf.aligned data _ _ (h.mem_write_value_fault hf data).1
 
 end LIFTRV32Sail.Sail_Bridge
