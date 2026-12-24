@@ -185,7 +185,7 @@ theorem genStepFK_next_k {kd : K} {pc : UInt64} {x : Regs} {pages : Pages} {mins
         | exact absurd h slowF_ne_next
         | exact fin_next_k h
         | (unfold retK at h
-           split at h <;> (try simp only [cond_eq_if] at h) <;> (try split at h) <;>
+           split at h <;> (try simp only [Bool.cond_eq_ite] at h) <;> (try split at h) <;>
              first
              | exact fin_next_k h
              | exact absurd h slowF_ne_next)
