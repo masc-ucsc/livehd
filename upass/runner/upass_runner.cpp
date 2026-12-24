@@ -2825,7 +2825,17 @@ void uPass_runner::process_drop_candidate_push(upass::Push_method fn, bool fold_
   // survive as a store instead of folding away with its (absent) readers.
   const bool output_driver = io_output_names_.contains(rn.dst_name) || default_value_names_.contains(rn.dst_name);
   const bool inline_output_driver = !output_driver && vote_drop && is_inline_output_driver(rn.dst_name);
-  if ((!vote_drop || output_driver || inline_output_driver || parameter_expr) && !any_pass_drops()) {
+  // A split mutable record also needs its constant default to drive
+  // the no-write arm of any later conditional store.
+  bool merge_driver = false;
+  if (vote_drop && Lnast_ntype::is_store(lm->get_raw_ntype())) {
+    const std::string_view dst = rn.dst_name;
+    if (const auto dot = dst.find('.'); dot != std::string_view::npos) {
+      const auto it = split_tuple_leaves_.find(std::string(dst.substr(0, dot)));
+      merge_driver = it != split_tuple_leaves_.end() && it->second.contains(dst.substr(dot + 1));
+    }
+  }
+  if ((!vote_drop || output_driver || inline_output_driver || parameter_expr || merge_driver) && !any_pass_drops()) {
     emit_op_with_fold(fold_all);
   }
 }
@@ -9887,8 +9897,39 @@ bool uPass_runner::try_stream_tuple_port_copy_store() {
     lm->restore_cursor(saved);
     return false;
   }
-  const auto source = resolve_stream_port_path(lm->current_text());
+  const std::string rhs(lm->current_text());
+  const auto source = resolve_stream_port_path(rhs);
   lm->restore_cursor(saved);
+  // An imported record has a folded bundle but no local tuple_add. A
+  // mutable copy needs a local initializer for every field, including
+  // on paths that skip all subsequent conditional assignments.
+  if (const auto facts = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), dst);
+      facts && facts->mode == upass::Mode::mut_kind && !pkg_origin_of(rhs).empty()) {
+    const auto bundle = symbol_table_.get_bundle(rhs);
+    if (bundle && bundle->has_named_top()) {
+      std::vector<std::pair<std::string, Lnast_node>> fields;
+      for (const auto& [key, entry] : bundle->non_attr_entries()) {
+        if (!entry.trivial.is_numeric() || entry.trivial.has_unknowns() || key.empty() || key.find('.') != std::string::npos
+            || (key.front() >= '0' && key.front() <= '9')) {
+          return false;
+        }
+        fields.emplace_back(key, Lnast_node::create_const(entry.trivial.to_pyrope()));
+      }
+      if (!fields.empty()) {
+        const auto tmp = std::format("%tuplecopy{}", ++inline_seq_);
+        emit_inline_tuple(tmp, fields);
+        detuple_emit_store(dst, {Lnast_node::create_ref(tmp)});
+        // The synthetic store walks a scratch unit without the original
+        // mut declaration. Seed its merge leaves in the declaring unit.
+        const auto base = dst.substr(0, dst.find("___ssa_"));
+        for (const auto& [key, value] : fields) {
+          split_tuple_leaves_[base].insert(key);
+          emit_inline_binding(base + "." + key, value);
+        }
+        return true;
+      }
+    }
+  }
   if (!source || !stream_port_prefix_.contains(*source) || stream_port_in_leaf_.contains(*source) || stream_port_out_leaf_.contains(*source)) {
     return false;
   }

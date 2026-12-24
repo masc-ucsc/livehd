@@ -1,0 +1,27 @@
+/*
+:name: import_record_inferred
+:type: simulation
+*/
+const shapes = import("lib_record_value")
+
+pub mod import_record_inferred(select:U2, values:[2]shapes.Pair) -> (out:shapes.Pair@[]) {
+  mut chosen = shapes.initialPair
+  for i in 0..<2 {
+    if select#[i] != 0 {
+      chosen = values[i]
+    }
+  }
+  out = chosen
+}
+
+test import_record_inferred.priority {
+  mut d = import_record_inferred
+  tick 4 {
+    d.select = clock
+    d.values[0] = (x=4, y=201)
+    d.values[1] = (x=73, y=18)
+    step
+    assert(d.out.x == (if clock == 0 { 11 } elif clock == 1 { 4 } else { 73 }))
+    assert(d.out.y == (if clock == 0 { 19 } elif clock == 1 { 201 } else { 18 }))
+  }
+}
