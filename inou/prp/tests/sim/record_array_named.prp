@@ -1,0 +1,30 @@
+/*
+:name: record_array_named
+:type: simulation
+*/
+// The scalar lane order of a named port must match the local register.
+type Word = (lo:U4, hi:U8)
+type Row  = (words:[2]Word, ok:U1)
+mod produce(x:U8) -> (row:Row@[0]) {
+  row.words[0] = (lo=x#[0..+4], hi=3)
+  row.words[1] = (lo=7, hi=x)
+  row.ok = x#[7]
+}
+mod sample(clock:Clock, row:Row) -> (result:U13@[]) {
+  reg old:Row = nil
+  result = (old.ok << 12) | (old.words[0].lo << 8) | old.words[1].hi
+  old = row
+}
+pub mod record_array_named(clock:Clock, x:U8) -> (result:U13@[]) {
+  const next = produce(x)
+  result = sample(clock, row=next.row).result
+}
+test record_array_named.roundtrip {
+  mut d = record_array_named
+  d.x = 0xab
+  step
+  assert(d.result == 0x1bab)
+  d.x = 0x43
+  step
+  assert(d.result == 0x343)
+}

@@ -1,0 +1,38 @@
+/*
+:name: record_array_stage
+:type: simulation
+*/
+type Lane<N>   = (a:Unsigned(bits=N), b:U8)
+type Packet<N> = (items:[N]Lane<N>, ok:U1)
+
+mod issue<N>(x:Unsigned(bits=N)) -> (req:Packet<N>@[0]) {
+  for i in 0..<N {
+    req.items[i] = (a=x ^ i, b=(x << 4) | i)
+  }
+  req.ok = x#[0]
+}
+pub mod record_array_stage<N=4>(clock:Clock, enable:U1, x:Unsigned(bits=N), idx:U2) -> (data:U8@[], valid:U1@[], value:Unsigned(bits=N)@[]) {
+  reg old:Packet<N> = nil
+  value = old.items[1].a
+  data  = old.items[idx].b
+  valid = old.ok
+  const r = issue<N>(x)
+  if enable != 0 {
+    old = r.req
+  }
+}
+test record_array_stage.hold {
+  mut d = record_array_stage
+  d.idx    = 3
+  d.x      = 13
+  d.enable = 1
+  step
+  assert(d.value == 12 and d.valid == 1 and d.data == 211)
+  d.x      = 2
+  d.enable = 0
+  step
+  assert(d.value == 12 and d.valid == 1 and d.data == 211)
+  d.enable = 1
+  step
+  assert(d.value == 3 and d.valid == 0 and d.data == 35)
+}

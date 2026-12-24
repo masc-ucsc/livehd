@@ -11219,7 +11219,13 @@ void Prp2lnast::emit_type_spec(const Lnast_node& target, TSNode type_cast_node) 
     {
       auto idx = builder.add_child(Lnast_ntype::create_type_spec());
       lnast->add_child(idx, target);
-      emit_type_expr(idx, ty);
+      // Preserve record elements of an array nested inside a tuple.
+      // The port and local declaration must produce the same leaf paths.
+      if (tt == "array_type" && target.get_name().find('.') != std::string_view::npos) {
+        emit_arg_type(idx, ty);
+      } else {
+        emit_type_expr(idx, ty);
+      }
     }
     // Preserve the typename when the type is an identifier-based (named)
     // type so `target.[typename]` reads can resolve at the attribute pass.

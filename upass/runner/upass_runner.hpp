@@ -842,6 +842,7 @@ protected:
   };
 
   std::optional<Detuple_pending_decl> detuple_pending_decl_;
+  absl::flat_hash_set<std::string> detuple_unbound_arrays_;
   absl::flat_hash_map<std::string, Detuple_tuple_value> detuple_tuple_values_;
   absl::flat_hash_map<std::string, uPass_detuple_registry::Layout> detuple_shape_fields_;
   // Slang emits aggregate field type_specs before the bare aggregate declare
@@ -1074,7 +1075,7 @@ protected:
     // specialization (see maybe_specialize_template_call).
     bool from_default = false;
   };
-  uPass_detuple_registry::Layout record_array_fields(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& entry, bool output,
+  uPass_detuple_registry::Layout record_array_fields(const std::shared_ptr<Lnast>& callee, const Lnast_nid& array,
                                                      const absl::flat_hash_map<std::string, Generic_bind>& binds);
   // One explicit `<…>` argument at a call site. `value` is the bound entity's
   // text (a type ref / tmp, a constant, or a lambda name); `name` is set for a

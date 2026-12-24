@@ -8854,7 +8854,7 @@ bool uPass_runner::try_inline_func_call() {
     // A generic record array has a different number of ABI leaves at
     // each extent. Specialize before lowering the caller's pin bindings.
     const auto has_record_array = [&](const auto& entries, bool output) {
-      return std::ranges::any_of(entries, [&](const auto& e) { return !record_array_fields(callee, e, output, gbinds).empty(); });
+      return std::ranges::any_of(entries, [&](const auto& e) { return !record_array_fields(callee, unsized_array_port(*callee, e, output), gbinds).empty(); });
     };
     const bool array_instance = k == "comb" && (has_record_array(io.outputs, true) || has_record_array(io.inputs, false)) && !all_constant();
     if ((k == "mod" || k == "pipe" || k == "fluid" || array_instance) && !is_method) {
@@ -10514,8 +10514,13 @@ bool uPass_runner::try_lower_dynamic_tuple_index(const std::string& dst, const s
   // A fixed array of named records is a set of lane.field pins. Select
   // each field independently, retaining the declared ordering of lanes.
   const auto port = resolve_stream_port_path(src);
-  if ((port && stream_port_prefix_.contains(*port)) || detuple_splits_.contains(src)) {
-    const auto leaves = tuple_value_fields(src);
+  // A projected subrecord (packet.group) has already been snapshotted
+  // as an inline tuple. Its dotted lane names are the same as a port's.
+  const auto projected = detuple_tuple_values_.find(src);
+  const bool records = projected != detuple_tuple_values_.end() && projected->second.named && !projected->second.fields.empty()
+                       && projected->second.fields.front().first.find('.') != std::string::npos;
+  if (records || (port && stream_port_prefix_.contains(*port)) || detuple_splits_.contains(src)) {
+    const auto leaves = records ? projected->second.fields : tuple_value_fields(src);
     std::map<std::string, std::map<size_t, Lnast_node>> columns;
     size_t count = 0;
     for (const auto& [path, value] : leaves) {
@@ -16959,9 +16964,8 @@ std::shared_ptr<Lnast> uPass_runner::specialize_top_defaults() {
 // Collect the scalar fields for a template before the specialized
 // clone goes through SSA. A parameterized alias expands to an inline
 // tuple; a file-local record keeps its name until the detuple pass.
-uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& entry, bool output,
+uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shared_ptr<Lnast>& callee, const Lnast_nid& array,
                                                                  const absl::flat_hash_map<std::string, Generic_bind>& binds) {
-  const auto array = unsized_array_port(*callee, entry, output);
   if (array.is_invalid() || !detuple_registry_) {
     return {};
   }
@@ -16970,6 +16974,21 @@ uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shar
   if (elem.is_invalid() || dim.is_invalid()) {
     return {};
   }
+  // In a specialized body the dimension and leaf widths may already
+  // have been folded to local constants by the preceding statements.
+  const auto bound = [&](Lnast_nid node) -> std::optional<Dlop> {
+    const auto local = callee == lm->get_lnast();
+    auto name = local ? detuple_text(node) : std::string(callee->get_name(node));
+    if (name.starts_with('[') && name.ends_with(']')) {
+      name = name.substr(1, name.size() - 2);
+    }
+    if (local) {
+      if (auto v = fold_frame_ref(name)) {
+        return v;
+      }
+    }
+    return fold_template_bound(callee, name, binds);
+  };
   uPass_detuple_registry::Layout layout;
   const auto append_named = [&](const Lnast_nid& node, const std::string& prefix) {
     const auto name = callee->get_name(node);
@@ -17023,10 +17042,10 @@ uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shar
           const auto hi = callee->get_first_child(type);
           const auto lo = hi.is_invalid() ? hi : callee->get_sibling_next(hi);
           if (!lo.is_invalid()) {
-            if (auto v = fold_template_bound(callee, callee->get_name(hi), binds)) {
+            if (auto v = bound(hi)) {
               scalar.max = *v;
             }
-            if (auto v = fold_template_bound(callee, callee->get_name(lo), binds)) {
+            if (auto v = bound(lo)) {
               scalar.min = *v;
             }
           }
@@ -17044,11 +17063,7 @@ uPass_detuple_registry::Layout uPass_runner::record_array_fields(const std::shar
   if (layout.empty()) {
     return {};
   }
-  auto text = callee->get_name(dim);
-  if (text.starts_with('[') && text.ends_with(']')) {
-    text = text.substr(1, text.size() - 2);
-  }
-  const auto n = fold_template_bound(callee, text, binds);
+  const auto n = bound(dim);
   uPass_detuple_registry::Layout fields;
   if (n && n->is_just_i64() && n->to_just_i64() > 0 && layout.size() <= (1U << 16) / static_cast<size_t>(n->to_just_i64())) {
     for (int64_t i = 0; i < n->to_just_i64(); ++i) {
@@ -17476,7 +17491,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
     if (const auto binding = gbinds.find(entry.type_name); binding != gbinds.end()) {
       return binding->second.tuple_fields;
     }
-    return record_array_fields(callee, entry, output, gbinds);
+    return record_array_fields(callee, unsized_array_port(*callee, entry, output), gbinds);
   };
 
   // Actuals wired to the clone's ports BY NAME, in io order: fixed params, then
@@ -19448,6 +19463,7 @@ void uPass_runner::run() {
   detuple_named_layout_.clear();
   detuple_field_alias_.clear();
   detuple_predecl_fields_.clear();
+  detuple_unbound_arrays_.clear();
   detuple_splits_.clear();
   detuple_index_aliases_.clear();
   detuple_replay_ = false;
@@ -22116,6 +22132,11 @@ bool uPass_runner::try_detuple_tuple_get() {
     if (split.dimension.is_const() && key_node.is_ref()) {
       return try_lower_dynamic_tuple_index(dst_name, src_name, std::string(key_node.get_name()));
     }
+    // A record array with a generic extent cannot publish lane paths
+    // until specialization. Validate the field against the bound layout.
+    if (ln->is_template() && !lm->in_inline_frame() && detuple_unbound_arrays_.contains(src_name + "." + std::string(key_node.get_name()))) {
+      return false;
+    }
     detuple_error("tuple-field", std::format("`{}` has no tuple field `{}`", src_name, key_node.get_name()));
     return true;
   }
@@ -22292,6 +22313,27 @@ bool uPass_runner::try_detuple_typespec() {
   auto type = ln->get_sibling_next(name);
   if (type.is_invalid()) {
     return false;
+  }
+  // A fixed array of records inside a local tuple has the same layout
+  // as the corresponding port. Preserve the lane between the field name
+  // and each element leaf, including when the array type is an alias.
+  if (!aliased_field && Lnast_ntype::is_comp_type_array(ln->get_type(type))) {
+    const bool pending = detuple_pending_decl_ && detuple_pending_decl_->name == root;
+    const auto layout = record_array_fields(ln, type, {});
+    if (!layout.empty()) {
+      auto& fields = pending ? detuple_pending_decl_->fields : detuple_predecl_fields_[root];
+      const auto prefix = text.substr(dot + 1) + ".";
+      for (const auto& leaf : layout) {
+        fields.push_back({prefix + leaf.name, leaf.type});
+      }
+      return pending;
+    }
+    if (pending && ln->is_template() && !lm->in_inline_frame()) {
+      const auto dim = upass::array_level_dim(*ln, type);
+      if (!dim.is_invalid() && !upass::array_dim_lanes(detuple_text(dim))) {
+        detuple_unbound_arrays_.insert(text);
+      }
+    }
   }
   uPass_detuple_registry::Scalar_type scalar;
   while (Lnast_ntype::is_comp_type_array(ln->get_type(type))) {

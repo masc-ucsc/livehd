@@ -640,6 +640,35 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   };
 
   std::function<void(Lnast_nid, const std::string&, bool, std::vector<Flat_field>&, int32_t, int32_t)> flatten_assign;
+  // Both inline and named port records use the same lane-major layout.
+  const auto replicate_lanes = [&](const std::shared_ptr<Lnast>& unit, Lnast_nid site, const std::string& full, int64_t lanes,
+                                   std::vector<Flat_field>& out, size_t before) {
+    const auto fields = out.size() - before;
+    constexpr size_t kMaxRecordLeaves = 1U << 16;
+    if (fields > kMaxRecordLeaves / lanes) {
+      const auto msg = std::format("array port `{}` exceeds {} scalar fields", full, kMaxRecordLeaves);
+      livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                         .code = "width-too-large",
+                                                         .category = "bitwidth",
+                                                         .pass = "upass.ssa",
+                                                         .message = msg,
+                                                         .span = unit->span_of_nearest(site)});
+      throw std::runtime_error(msg);
+    }
+    for (int64_t i = 1; i < lanes; ++i) {
+      const auto lane_prefix = full + "." + std::to_string(i);
+      for (size_t j = 0; j < fields; ++j) {
+        auto f = out[before + j];
+        const auto source = f.name;
+        f.name = lane_prefix + source.substr(full.size() + 2);
+        if (const auto it = array_type.find(source); it != array_type.end()) {
+          auto origin = it->second;
+          array_type.emplace(f.name, origin);
+        }
+        out.emplace_back(std::move(f));
+      }
+    }
+  };
   // Expand a named TUPLE type into its leaves under `full` (a field typed by
   // another named type recurses in the scope of the unit that declares it).
   // `ti` receives a scalar alias's type instead. False when the name resolves
@@ -704,6 +733,20 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       const auto leaf = full + "." + std::string(ex.get_name(f_nid).substr(field_prefix.size()));
       Type_info field_ti = type_info_from(nt->unit, f_ty);
       if (Lnast_ntype::is_comp_type_array(ex.get_type(f_ty))) {
+        const auto elem = ex.get_first_child(f_ty);
+        const auto dim = upass::array_level_dim(ex, f_ty);
+        if (!elem.is_invalid() && !dim.is_invalid() && Lnast_ntype::is_ref(ex.get_type(elem)) && Lnast_ntype::is_const(ex.get_type(dim))) {
+          if (const auto lanes = upass::array_dim_lanes(ex.get_name(dim)); lanes && *lanes > 0) {
+            const auto before = out.size();
+            Type_info item;
+            if (expand_named_type(nt->unit, std::string(ex.get_name(elem)), leaf + ".0", true, out, smin, smax, item, depth + 1, why)
+                && out.size() > before) {
+              replicate_lanes(nt->unit, f_ty, leaf, *lanes, out, before);
+              continue;
+            }
+            out.resize(before);
+          }
+        }
         array_type.insert_or_assign(leaf, Array_type_source{nt->unit, f_ty});
       }
       if (Lnast_ntype::is_ref(ex.get_type(f_ty))
@@ -933,31 +976,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
             }
           }
           if (out.size() > before) {
-            const auto fields = out.size() - before;
-            constexpr size_t kMaxRecordLeaves = 1U << 16;
-            if (fields > kMaxRecordLeaves / *n) {
-              const auto msg = std::format("array port `{}` exceeds {} scalar fields", full, kMaxRecordLeaves);
-              livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                                 .code = "width-too-large",
-                                                                 .category = "bitwidth",
-                                                                 .pass = "upass.ssa",
-                                                                 .message = msg,
-                                                                 .span = lnast->span_of_nearest(assign_nid)});
-              throw std::runtime_error(msg);
-            }
-            for (int64_t i = 1; i < *n; ++i) {
-              const auto lane_prefix = full + "." + std::to_string(i);
-              for (size_t j = 0; j < fields; ++j) {
-                auto f = out[before + j];
-                const auto source = f.name;
-                f.name = lane_prefix + source.substr(first.size());
-                if (const auto it = array_type.find(source); it != array_type.end()) {
-                  auto origin = it->second;
-                  array_type.emplace(f.name, origin);
-                }
-                out.emplace_back(std::move(f));
-              }
-            }
+            replicate_lanes(lnast, assign_nid, full, *n, out, before);
             inherit_default(full, rhs_nid, out, before);
             return;
           }
