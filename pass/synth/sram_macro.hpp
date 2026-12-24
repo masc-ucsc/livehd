@@ -9,6 +9,10 @@
 
 #include "hhds/graph.hpp"
 
+namespace livehd::physical {
+class Signal_metal_rules;
+}
+
 namespace livehd::synth {
 
 // synth.memory=sram: an inferred memory kept native (see build_memory_modules) becomes a generated SRAM
@@ -42,10 +46,14 @@ struct Sram_tech {
   std::string lr_layer = "M4";
   std::string tb_layer = "M3";
   std::string supply_layer = "M4";
-  bool supply_vertical = false;  // rails along the supply layer's preferred direction (they cross the grid above)
+  bool supply_vertical = false;                                    // rails along the supply layer's preferred direction (they cross the grid above)
   std::vector<std::string> obs_layers = {"M1", "M2", "M3", "M4"};  // blocked over the whole macro body
   double supply_width_um = 0.096;
   double supply_pitch_um = 0.768;
+  double supply_inset_um = 0.216;
+  int64_t dbu = 1000;
+  int64_t grid = 1;  // manufacturing grid in DBU
+  std::shared_ptr<const physical::Signal_metal_rules> metal;
   double clk_to_q_ns = 0.218;  // a clocked read; also an address-to-data delay for an asynchronous one
   double setup_ns = 0.05;
   double hold_ns = 0.05;

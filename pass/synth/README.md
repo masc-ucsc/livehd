@@ -279,7 +279,17 @@ lost-hold counterexample.
    (the register the source puts after it stays a flop), setup/hold against `clk` for everything else. The
    files join the timers' extra libraries and the placement LEFs, so the macro is placed fixed like an
    explicit SRAM macro. The physical model is analytic (area per bit and per port, pins over the four edges,
-   constant delays). Area, access/setup/hold times, pin loads and voltage are multiples of the
+   constant delays). For each generated master, non-clock inputs alternate west/east and the
+   clock and read outputs alternate north/south in declaration order. Each edge targets the
+   center of each pin's equal share of the edge. The planner uses the vertical layer's X pitch
+   and the horizontal layer's Y pitch, with the lower edge of each rectangle on a local pitch
+   multiple. It selects the nearest available position (ties toward the smaller coordinate)
+   that leaves room for later pins. Pin-limited dimensions can grow to fit the interface.
+   When routing layers are supplied, the planner checks the manufacturing grid and local
+   same-layer spacing against neighboring pins and supply rectangles. Without a routing
+   technology it uses analytical dimensions and checks geometric separation. Instance
+   orientation, actual track alignment and via access remain placement and routing concerns.
+   Area, access/setup/hold times, pin loads and voltage are multiples of the
    `synth.liberty` smallest NOT cell (`liberty::tech_proxy`: 11 NOT areas per bit, an 18 FO4 access, ...,
    ratios typical of a generated SRAM macro); `synth.memory.um2_per_bit` and `synth.memory.access_ns`
    override one quantity each;

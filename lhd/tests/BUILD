@@ -4267,6 +4267,14 @@ sh_test(
     ],
 )
 
+py_test(
+    name = "sram_pin_layout_smoke",
+    size = "small",
+    srcs = ["sram_pin_layout_smoke.py"],
+    legacy_create_init = 0,
+    data = ["//lhd", "//tech/lhdfake2n:base"],
+)
+
 sh_test(
     name = "lhd_synth_sram_smoke",
     size = "small",
