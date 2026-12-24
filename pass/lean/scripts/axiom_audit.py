@@ -277,14 +277,16 @@ def main() -> int:
                          f"clock bounds may be inferred from compilation")
 
     if src is not None:
-        printed = re.findall(r"^#print axioms (\S+)", src, re.M)
+        # `#audit_axioms` (Projection/AxiomGate) prints the same report and also fails the
+        # elaboration on a non-standard axiom; the legacy bridge emits it
+        printed = re.findall(r"^#(?:print axioms|audit_axioms) (\S+)", src, re.M)
         thms = set(re.findall(r"^theorem (\S+)", src, re.M))
         for obl in required:
             name = f"{top}{obl}"
             if name not in thms:
                 fails.append(f"artifact declares no `theorem {name}`")
             if name not in printed:
-                fails.append(f"artifact has no `#print axioms {name}`")
+                fails.append(f"artifact has no `#print axioms {name}` (or `#audit_axioms {name}`)")
         for pr in printed:
             if pr not in thms:
                 fails.append(f"artifact audits `{pr}`, which it does not declare "
