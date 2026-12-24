@@ -345,6 +345,21 @@ instead of holding the model, so the run is of the model whose bridge proofs wer
 elaborated (`--build` refuses `--module-prefix`). The exporter's oracles
 (`pass/lean/Exporter/Frontend/scripts/*_oracle.sh`) run their legacy models this way.
 
+**Memories and compaction.** The model keeps a memory as a closure, and compiled code
+redoes a cycle's writes, data included, at every read of that cycle's memory (the
+compiler eta-expands a definition whose value is a function). A write whose data reads
+the memory k times makes a read of cycle n's memory cost about k^n. The driver compacts
+as cert_trace does: the state becomes its checkpoint, a table per memory, every 256
+cycles on a longer run, or every K cycles with `compact:<K>`. It holds the model's
+record with a cycle count, because compiled code represents a record of one field (a
+model whose whole state is one memory) as that field: a compaction returning the bare
+record was redone at every read too, and replaced nothing. Measured on
+`whole_array_mem_oracle`'s `clocked_array_flags` (one memory, k = 3, interpreted):
+without compaction cycle 13 took 16 s and cycle 14 took 54 s, and 18 cycles passed 10
+minutes; with `compact:1` and the bare record it was slower still (cycle 9: 61 s); with
+`compact:1` and the held record STEP 0 to STEP 39 took 0.2 s, equal to iverilog. That
+oracle passes `compact:1`.
+
 The older `--stim` driver, with its own stimulus and edge readers, was retired: the
 generator refuses it and names `--trace`. It had been checked on B11 (`minion_tlb`)
 and B12 (`picorv32`): 20 steps, byte-identical to `cert_trace` on the same

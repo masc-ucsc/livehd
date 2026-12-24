@@ -63,8 +63,12 @@ A name the record lacks, a width that differs, or a state field no certificate f
 names is refused: the checkpoint would not hold the whole state. A restored memory is a table
 of its words below its depth, built once, and its default past them. A model with one clock
 domain has no quiet cycle: a schedule in which its clock does not fire is refused. Its memories
-are closures, one layer per write, so the driver compacts as cert_trace does. Build it with
-build-opt.sh and EXTRA_MODULES=Translation/LegacyFast (--build ROOT does that).
+are closures, one layer per write, so the driver compacts as cert_trace does (every 256 cycles on a
+longer run; compact:<K> sets the period). It holds the model's record with a cycle count: compiled
+code represents a record of one field (a model whose whole state is one memory) as that field, and
+the compiler eta-expands a definition whose value is a function, so a compaction returning the bare
+record would be redone at every read and replace nothing. Build it with build-opt.sh and
+EXTRA_MODULES=Translation/LegacyFast (--build ROOT does that).
 
 With --module-prefix P, the --trace file holds the driver only and imports P.<Top>_Lgraph, the
 model compiled on its own (a lake library, or a `lean -R` root on LEAN_PATH). That runs a model
@@ -421,6 +425,28 @@ def outs (o : {top}_out) : Array BV := #[{out_v}]
 def step (e : ClockEdges) (i : RuntimeInput) (s : {state_ty}) : Except String (Array BV × {state_ty}) :=
 {step_body}
 
+/-- The state as the trace loop holds it: the model's record and the number of cycles stepped.
+Compiled code represents a record of one field (a model whose whole state is one memory) as that
+field, here a function, and the compiler eta-expands a definition whose value is a function: a
+compaction that returned the bare record would be redone at each read of the memory, so it would
+replace nothing, and each step would read the memory of every earlier cycle again. The count
+keeps the held state a record, so a compaction builds its tables once. -/
+structure Held where
+  s : {state_ty}
+  n : Nat
+
+/-- The model as `traceRun` drives it. The model's memories are closures, one layer per write:
+compaction replaces the state by its restored checkpoint (a table per memory), as cert_trace
+does. -/
+def sim (D : DesignCert) : HDLProof.Run.TraceSim Held where
+  init z := ⟨if z then {init_zero} else {init_reset}, 0⟩
+  step e i h := match step e i h.s with
+    | .ok (o, s') => .ok (o, ⟨s', h.n + 1⟩)
+    | .error m => .error m
+  view h := view D h.s
+  restore c := ⟨restore c, c.cycle⟩
+  compact := some fun hash k h => ⟨restore (Ckpt.save D hash k #[] (view D h.s)), h.n⟩
+
 end {top}_LegacyTrace
 
 open {top}_Lgraph in
@@ -435,15 +461,7 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln s!"{{cert}}: not the certificate this model was emitted with: {{D.flops.size}} flops, \
 {{D.memories.size}} memories, {{D.outputs.size}} outputs (the model: {len(flop_map)}, {len(mem_map)}, {len(outs)})"
       return 2
-    HDLProof.Run.traceRun "legacy" D
-      {{ init := fun z => if z then {init_zero} else {init_reset}
-        step := {top}_LegacyTrace.step
-        view := {top}_LegacyTrace.view D
-        restore := {top}_LegacyTrace.restore
-        -- the model's memories are closures, one layer per write: compaction replaces the
-        -- state by its restored checkpoint (a table per memory), as cert_trace does
-        compact := some fun hash k s =>
-          {top}_LegacyTrace.restore (Compiler.Ckpt.save D hash k #[] ({top}_LegacyTrace.view D s)) }} rest
+    HDLProof.Run.traceRun "legacy" D ({top}_LegacyTrace.sim D) rest
   | [] =>
     IO.eprintln "usage: <legacy trace> <cert.dcert> <cycles> <stim> [edges:all|edges:third|edges:file:<path>] \
 [init:reset|init:zero] [ckpt-in:<file>] [ckpt-at:<cycle>:<file>] [ckpt-out:<file>]"
