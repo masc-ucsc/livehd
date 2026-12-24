@@ -1142,9 +1142,10 @@ would map all of them. `bsyn_cache/backsynth/requests` (`Cone_record`) therefore
 - An [aim](#a-clock-out-of-reach) within 5% of its last value stays there.
 - A region or group with the same logic keeps its earlier request while no time at its boundary moved by more than
   `synth.timing.window_percent` of its target. The limits of target and price are half the window and twice the window.
-- A group whose regions all have the same logic stays joined while a slow path runs through it. Only a slow path through a
-  region with new logic joins others. The record of a group goes by its regions and their ports, because the source pins
-  change with every edit.
+- A group whose regions all have the same logic stays joined while a slow path runs through it. When one of them has new
+  logic, the slow paths through any of them join colors again as in a first run. Elsewhere only a slow path through a
+  region with new logic does. The record of a group goes by its regions and their ports, because the source pins change
+  with every edit.
 
 The [cell rounds](cell_choices.md#after-an-edit) work on the finished netlist, whose sizes an edit moves everywhere. A color
 with the same logic takes back the netlist it ended with, and only the open colors go through the rounds.

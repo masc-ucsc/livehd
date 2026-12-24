@@ -166,7 +166,8 @@ public:
   // A plan that maps the regions the slowest paths run through as one, slowest path first, while a group stays within
   // `limit` subject nodes. A group gets the times measured at its ports and `fraction` of the longest period, like
   // clocked(), and every other region keeps its request. Null when no failing path crosses regions that can be joined.
-  // With what the `last` run joined, those groups stay, and only a path through a changed region joins others.
+  // With what the `last` run joined, those groups stay. Only a path through a changed region, or through the group of one,
+  // joins others.
   std::shared_ptr<const synth::Cone_plan> join_critical(const synth::Backsynth_seeds& mapped, double fraction, size_t limit,
                                                         const std::optional<Cone_record::Joined>& last = {});
   float inverter_ps() const { return cells->reference_delay_ps(); }  // the unit of the times in a plan

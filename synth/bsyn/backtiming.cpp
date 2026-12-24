@@ -1230,20 +1230,23 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::join_critical(const synth:
       group_of[name] = a;
     }
   };
-  // What the last run joined stays joined while a slow path runs through it, unless the logic of a region changed. Only a
-  // path through such a region joins others.
-  const auto changed = [&](const std::string& name) { return last->changed.contains(name); };
+  // What the last run joined stays joined while a slow path runs through it. A group is made again from the paths through its
+  // regions when the logic of one of them changed. Elsewhere only a path through a region with new logic joins others.
+  std::set<std::string_view> open;
   if (last) {
+    open.insert(last->changed.begin(), last->changed.end());
     std::set<std::string, std::less<>> slow;
     for (const auto& [slack, regions] : order) {
       slow.insert(regions->begin(), regions->end());
     }
+    const auto same = [&](const std::string& name) {
+      const auto seed = mapped.regions.find(name);
+      return seed != mapped.regions.end() && seed->second && mapped.places.contains(name) && !last->changed.contains(name);
+    };
     for (const auto& members : last->groups) {
-      const auto here = [&](const std::string& name) {
-        const auto seed = mapped.regions.find(name);
-        return seed != mapped.regions.end() && seed->second && mapped.places.contains(name) && !changed(name);
-      };
-      if (std::ranges::all_of(members, here) && std::ranges::any_of(members, [&](const auto& name) { return slow.contains(name); })) {
+      if (!std::ranges::all_of(members, same)) {
+        open.insert(members.begin(), members.end());
+      } else if (std::ranges::any_of(members, [&](const auto& name) { return slow.contains(name); })) {
         for (const auto& name : members) {
           join(members.front(), name);
         }
@@ -1251,7 +1254,10 @@ std::shared_ptr<const synth::Cone_plan> Cover_search::join_critical(const synth:
     }
   }
   for (const auto& [slack, regions] : order) {
-    for (size_t i = 1; i < regions->size() && (!last || std::ranges::any_of(*regions, changed)); ++i) {
+    if (last && std::ranges::none_of(*regions, [&](const auto& name) { return open.contains(name); })) {
+      continue;
+    }
+    for (size_t i = 1; i < regions->size(); ++i) {
       join(regions->at(i - 1), regions->at(i));
     }
   }

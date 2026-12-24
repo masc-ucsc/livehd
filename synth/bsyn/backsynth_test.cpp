@@ -604,7 +604,17 @@ TEST(Backsynth, OnlyAChangedRegionJoinsOthersThanTheLastRunDid) {
                   .changed = {           "first"}
   }),
             (Groups{{1, 2, 3, 4}}));
-  EXPECT_EQ(joined(Cone_record::Joined{.groups = {{"first", "gone"}}, .changed = {}}), Groups{});
+  EXPECT_EQ(joined(Cone_record::Joined{
+                .groups = {{"first", "gone"}},
+                  .changed = {                }
+  }),
+            (Groups{{1, 2, 3, 4}}));
+  // All paths through that group count, not only those through the new region.
+  EXPECT_EQ(joined(Cone_record::Joined{
+                .groups = {{"first", "second", "third", "fourth"}},
+                  .changed = {                               "third"}
+  }),
+            (Groups{{1, 2, 3, 4}}));
 }
 
 TEST(Backsynth, AnotherMappingOfTheDesignWinsByAreaAndDelay) {
