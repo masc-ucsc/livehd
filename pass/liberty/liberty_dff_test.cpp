@@ -1061,6 +1061,9 @@ TEST(LibertyMemory, AddressDataAndClockRolesComeFromMetadata) {
   EXPECT_TRUE(cells[0].pins[2].address_data_input);
   EXPECT_FALSE(cells[0].pins[3].address_data_input);
   EXPECT_FALSE(cells[0].pins[4].address_data_input);
+  EXPECT_EQ(cells[0].pins[2].write_address, "X");
+  EXPECT_EQ(cells[0].pins[2].read_address, "");
+  EXPECT_EQ(cells[0].pins[4].read_address, "X");
 }
 
 TEST(LibertyMemory, UnsupportedMemoryCellsAreSkippedNotFatal) {

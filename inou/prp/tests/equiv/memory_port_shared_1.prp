@@ -1,0 +1,36 @@
+/*
+:name: memory_port_shared_1
+:lec_expect: proven
+*/
+// memory_port_shared without the port spec: the declared ports are a promise, so
+// they do not change what the design does.
+pub mod memory_port_shared(op:U2, w0:Bool, w1:Bool, w2:Bool, a:U3, b:U3, c:U3, d:U8, e:U8, f:U8)
+  -> (qm:U8@[0], qn0:U8@[0], qn1:U8@[0], qo:U8@[0], qp:U8@[0]) {
+  reg m:[8]U8 = nil
+  reg n:[8]U8 = nil
+  reg o:[8]U8 = nil
+  reg p:[8]U8 = nil
+
+  qm = 0
+  match op {
+    == 0 { qm = m[a] }
+    == 1 { qm = m[b] }
+    == 2 { qm = m[c] }
+    else { m[a ^ b] = d }
+  }
+
+  qn0 = 0
+  qn1 = 0
+  if w0 { n[a] = d } else { qn0 = n[b] }
+  if w1 { n[c] = e } else { qn1 = n[a] }
+
+  if w0 { o[a] = d }
+  if w1 { o[b] = e }
+  if w2 and !w0 { o[c] = f }
+  qo = o[c]
+
+  qp = 0
+  if w2 { qp = p[c] }
+  if w1 { p[a] = f }
+  if !w2 { qp = p[b] }
+}

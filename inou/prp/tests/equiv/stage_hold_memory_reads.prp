@@ -1,0 +1,20 @@
+/*
+:name: stage_hold_memory_reads
+:type: equiv
+*/
+// Two reads of one entry with a write between them are two values: the stages
+// their tokens enter keep separate valids.
+pub mod stage_hold_memory_reads(reset:Reset, v:Bool, a:U8, i:U2, w:Bool) -> (x:Bool@[], y:Bool@[], xo:U8@[], yo:U8@[]) {
+  reg bank:[4]Bool = false
+  mut d:U8 = nil
+  if bank[i] { d = a }
+  bank[i] = w
+  mut e:U8 = nil
+  if bank[i] { e = a }
+  stage[2] s:U8:[enable=v] = d
+  stage[2] t:U8:[enable=v] = e
+  x = s.[valid]
+  y = t.[valid]
+  xo = if s.[valid] { s } else { 0 }
+  yo = if t.[valid] { t } else { 0 }
+}

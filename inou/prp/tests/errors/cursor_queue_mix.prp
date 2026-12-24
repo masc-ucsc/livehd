@@ -1,0 +1,15 @@
+/*
+:name: cursor_queue_mix
+:type: error
+:error: argument `b.id` .value 2. in call to `older` does not fit its declared range \[1, 1\]
+:help: `b.id` only holds 1: the argument has another type, or the call another generic argument
+*/
+// An operation cursor is not an entry cursor, even when its index is in range:
+// the two queues have different ids.
+const q = import("prp/cursor")
+comptime const rob = (const depth=160, const id=1)
+comptime const ops = (const depth=1280, const id=2)
+
+pub mod cursor_queue_mix(entry:q.Cursor<rob>, op:q.Cursor<ops>) -> (o:Bool@[]) {
+  o = q.older<rob>(a=entry, b=op)  // locate_error_here
+}

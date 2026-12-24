@@ -1,0 +1,17 @@
+/*
+:name: stage_hold_mixed_guard
+:type: verify
+:top_module: stage_hold_mixed_guard
+:verify_bound: 4
+:verify_proven: 1
+:verify_refuted: 0
+*/
+// The guard of an assert follows its value: `go` is the condition of the token
+// in the plain stage `p`, so it is read one cycle later, beside the valid the
+// stage `t` has now.
+pub mod stage_hold_mixed_guard(go:Bool, a:U8, hold:Bool) -> (o:U8@[1]) {
+  stage[1] t:U8:[enable=not hold] = a
+  stage[1] p:U8 = if go { 1 } else { a }
+  o = p
+  if go { if t.[valid] { assert(p == 1, "the guard moves with the token") } }
+}

@@ -148,6 +148,21 @@ void export_derived_output_ranges(Lnast& ln, const uPass_runner& runner) {
   }
 }
 
+// A caller reads a typed output by its declared range. An output that `wrap`
+// wrote may hold any value of its bits instead (`-> (r:Unsigned(max=4))` drives
+// 0 to 7), so that is the range its port promises from here on.
+void export_wrapped_output_ranges(Lnast& ln, const uPass_runner& runner) {
+  for (auto& e : ln.io_meta().outputs) {
+    if (e.kind != Io_kind::integer || e.array_size != 0 || !e.has_range || !runner.range_retracted(e.name)) {
+      continue;
+    }
+    const auto bits = static_cast<uint32_t>(upass::range_bits(*Dlop::create_integer(e.range_max), *Dlop::create_integer(e.range_min)));
+    const bool sign = e.range_min < 0;
+    e.range_max = upass::max_from_bits(bits, sign).to_just_i64();
+    e.range_min = upass::min_from_bits(bits, sign).to_just_i64();
+  }
+}
+
 // User ruling 2026-09-28 (34): a `mod`/`pipe` input default that did not fold
 // in the front end (a `comptime const`, a comb call, an if-expression, an
 // attribute read of an input, a generic's expression) rode the body prologue
@@ -787,22 +802,35 @@ void Pass_upass::work(Eprp_var& var) {
     if (ln->is_timecheck_off() && coalescer_auto) {
       order.erase(std::remove(order.begin(), order.end(), "coalescer"), order.end());
     }
-    auto runner = uPass_runner(lm, order, up.pass_options);
-    // toln:0 && tolg:0: nothing consumes the rewritten LNAST, so skip building
-    // the staging tree (emit_* no-ops) and the post-walk DCE entirely — the
-    // walk still dispatches every pass, so diagnostics and side-channels
-    // (io_meta/bw_meta) are unchanged. The func_extract pre-loop above keeps
-    // materializing (the main walk consumes its rewrite).
-    runner.set_materialize(up.run_toln && !is_template);  // never rewrite a template body
-    runner.set_preserve_param_provenance(up.preserve_param_provenance);
-    runner.set_is_function_body(is_function_body);
-    runner.set_function_registry(function_registry);  // 1i: comb bodies to inline from (shared, built once)
-    runner.set_detuple_registry(detuple_registry);
-    runner.set_staging_rewrite(&upass::aeg::rewrite_staging);  // the tree aegraph: no switch, gated by the runner
-    if (runner.has_configuration_error()) {
-      fail_upass_runtime("bad-configuration", "io", std::format("pass.upass invalid pass configuration: {}", runner.get_configuration_error()));
-    }
-    runner.run();
+    // A register is read before it is written, so a late `wrap` can break a
+    // declared range the walk already used. The walk then starts over, told so.
+    const auto entry_ranges = ln->bw_meta();
+    std::unique_ptr<uPass_runner> walk;
+    do {
+      auto next = std::make_unique<uPass_runner>(lm, order, up.pass_options);
+      // toln:0 && tolg:0: nothing consumes the rewritten LNAST, so skip building
+      // the staging tree (emit_* no-ops) and the post-walk DCE entirely — the
+      // walk still dispatches every pass, so diagnostics and side-channels
+      // (io_meta/bw_meta) are unchanged. The func_extract pre-loop above keeps
+      // materializing (the main walk consumes its rewrite).
+      next->set_materialize(up.run_toln && !is_template);  // never rewrite a template body
+      next->set_preserve_param_provenance(up.preserve_param_provenance);
+      next->set_is_function_body(is_function_body);
+      next->set_function_registry(function_registry);  // 1i: comb bodies to inline from (shared, built once)
+      next->set_detuple_registry(detuple_registry);
+      next->set_staging_rewrite(&upass::aeg::rewrite_staging);  // the tree aegraph: no switch, gated by the runner
+      if (next->has_configuration_error()) {
+        fail_upass_runtime("bad-configuration", "io", std::format("pass.upass invalid pass configuration: {}", next->get_configuration_error()));
+      }
+      if (walk) {
+        next->learn_retracted_ranges(*walk);
+        ln->bw_meta() = entry_ranges;
+      }
+      next->run();
+      walk = std::move(next);
+      lm = std::make_shared<upass::Lnast_manager>(ln);
+    } while (walk->must_restart());
+    auto& runner = *walk;
     aeg_total += runner.staging_rewrite_stats();
 
     // Swap the rewritten staging tree into the existing Lnast so downstream
@@ -827,6 +855,7 @@ void Pass_upass::work(Eprp_var& var) {
       continue;  // drop a template's standalone staging + spurious specializations
     }
     export_derived_output_ranges(*ln, runner);
+    export_wrapped_output_ranges(*ln, runner);
     export_folded_input_defaults(*ln, runner);
     auto new_lnasts = runner.take_new_lnasts();
     for (const auto& new_ln : new_lnasts) {

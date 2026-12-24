@@ -68,8 +68,13 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::proven).set(uint32_t{3});
   src.attr(la::runtime_check).set(uint32_t{5});
   src.attr(la::mem_address_proven).set(uint32_t{1});
+  src.attr(la::mem_address_declared).set(uint64_t{5});
+  src.attr(la::rem_wraps_once).set(uint32_t{1});
   src.attr(la::pcrs_stage).set(uint32_t{2});
   src.attr(la::memory_async_reset).set(uint32_t{1});
+  src.attr(la::memory_spec).set(std::string{"ports=1rw;"});
+  src.attr(la::memory_port_src).set(std::string{"0\t3\t5\ta.prp\n"});
+  src.attr(la::memory_shape).set(std::string{"bits=8;size=16;"});
   src.attr(la::memory_module).set(uint8_t{1});
   src.attr(la::ware_module).set(std::string{"sum/i0:13:1/o0:21:1"});
   src.attr(la::ware_slot).set(uint64_t{(3ULL << 32) | 5ULL});
@@ -84,9 +89,10 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::legalize_inlined).set(std::string{"callee.split"});
   src.attr(la::comb_reach).set(std::string{"s 0 1\no 2 0\n"});
   src.attr(la::stage_tokens).set(uint8_t{1});
+  src.attr(la::held_outputs).set(std::string{"3:h 4:s "});
   src.attr(la::physical_open_inputs).set(std::vector<std::string>{"A", "B2"});
   gu::set_match(src, 9);  // the NODE overload of the dual-role `match`
-  static_assert(kNodeTagsStamped == 42, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kNodeTagsStamped == 48, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_node_attrs(src, dst);
 
@@ -115,8 +121,13 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::proven).get(), 3u);
   EXPECT_EQ(dst.attr(la::runtime_check).get(), 5u);
   EXPECT_EQ(dst.attr(la::mem_address_proven).get(), 1u);
+  EXPECT_EQ(dst.attr(la::mem_address_declared).get(), 5u);
+  EXPECT_EQ(dst.attr(la::rem_wraps_once).get(), 1u);
   EXPECT_EQ(dst.attr(la::pcrs_stage).get(), 2u);
   EXPECT_EQ(dst.attr(la::memory_async_reset).get(), 1u);
+  EXPECT_EQ(dst.attr(la::memory_spec).get(), "ports=1rw;");
+  EXPECT_EQ(dst.attr(la::memory_port_src).get(), "0\t3\t5\ta.prp\n");
+  EXPECT_EQ(dst.attr(la::memory_shape).get(), "bits=8;size=16;");
   EXPECT_EQ(dst.attr(la::memory_module).get(), 1u);
   EXPECT_EQ(dst.attr(la::ware_module).get(), "sum/i0:13:1/o0:21:1");
   EXPECT_EQ(dst.attr(la::ware_slot).get(), (3ULL << 32) | 5ULL);
@@ -132,6 +143,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::legalize_inlined).get(), "callee.split");
   EXPECT_EQ(dst.attr(la::comb_reach).get(), "s 0 1\no 2 0\n");
   EXPECT_EQ(dst.attr(la::stage_tokens).get(), 1u);
+  EXPECT_EQ(dst.attr(la::held_outputs).get(), "3:h 4:s ");
   EXPECT_EQ(gu::match_of(dst), 9u) << "node-level match (semdiff stamps it, lhd tool reads it) must ride the node";
 }
 
@@ -156,7 +168,8 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   src.attr(la::pin_offset).set(int32_t{6});
   src.attr(la::time_range).set(la::time_range_t::value_type{.min = 0, .max = 3});
   src.attr(la::pending_time).set(la::pending_time_t::value_type{.min = 1, .max = 2});
-  static_assert(kPinTagsStamped == 13, "a pin-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  src.attr(la::declared_port_range).set(la::declared_port_range_t::value_type{.min = 0, .max = 4});
+  static_assert(kPinTagsStamped == 14, "a pin-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_pin_attrs(src, dst);
 
@@ -173,6 +186,7 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::pin_offset).get(), 6);
   EXPECT_EQ(dst.attr(la::time_range).get().max, 3);
   EXPECT_EQ(dst.attr(la::pending_time).get().min, 1);
+  EXPECT_EQ(dst.attr(la::declared_port_range).get().max, 4);
 }
 
 // HHDS aliases the sink and driver attribute slots at a port ID. Rewiring

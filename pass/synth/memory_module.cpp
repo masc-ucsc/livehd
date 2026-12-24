@@ -23,6 +23,7 @@
 #include "fnv1a.hpp"
 #include "fold_body.hpp"
 #include "graph_library_singleton.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 #include "pass.hpp"
 #include "source_path.hpp"
@@ -33,6 +34,10 @@
 namespace gu = livehd::graph_util;
 namespace fs = std::filesystem;
 namespace livehd::synth {
+std::string memory_instance_key(const hhds::Node_class& mem) {
+  return std::format("{:016x}", livehd::hash_util::fnv1a64(std::format("{}/{}", mem.get_graph()->get_name(), gu::default_instance_name(mem))));
+}
+
 namespace {
 
 struct Scratch {
@@ -492,9 +497,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   //     "different memory" by name alone.
   // The hash keys the parent/instance identity and stays where it was, so
   // uniqueness semantics are unchanged.
-  const auto base
-      = std::format("cgen_memory_{}rd_{}wr_{}{}", nr, nw,
-                    std::format("{:016x}", livehd::hash_util::fnv1a64(std::string(parent.get_name()) + "/" + source_name)), lower ? "_blasted" : "");
+  const auto base = std::format("cgen_memory_{}rd_{}wr_{}{}", nr, nw, memory_instance_key(mem), lower ? "_blasted" : "");
   auto name = base;
   for (unsigned i = 1; lib->find_io(name); ++i) {
     name = base + "_" + std::to_string(i);
@@ -507,6 +510,14 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   inner.attr(hhds::attrs::name).set("data");
   if (auto a = mem.attr(attrs::memory_async_reset); a.has()) {
     inner.attr(attrs::memory_async_reset).set(a.get());
+  }
+  // The blocks keep their numbers, so the declared port spec and where each
+  // access was written still describe the memory inside.
+  if (auto a = mem.attr(attrs::memory_spec); a.has()) {
+    inner.attr(attrs::memory_spec).set(a.get());
+  }
+  if (auto a = mem.attr(attrs::memory_port_src); a.has()) {
+    inner.attr(attrs::memory_port_src).set(a.get());
   }
   std::vector<Connection> inputs, outputs;
   std::vector<hhds::Node_class> maybe_dead;  // lane-enable cells the module now rebuilds itself
@@ -918,6 +929,22 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   gu::carry_node_attrs(mem, inst);
   gu::carry_srcid(mem, inst);
   inst.attr(hhds::attrs::name).set(source_name);
+  if (lower) {
+    // The array the registers stand for, with its port blocks in the numbering of the module ports.
+    const auto view = gu::memory_view(mem);
+    inst.attr(attrs::memory_shape).set(gu::Memory_shape(view).text());
+    gu::Memory_port_sources sources;
+    for (const auto& port : view.writes) {
+      sources.merge(port.ordinal, view.sources, port.block);
+    }
+    for (const auto& port : view.reads) {
+      sources.merge(nw + port.ordinal, view.sources, port.block);
+    }
+    sources.merge_whole(view.sources);
+    if (!sources.empty()) {
+      inst.attr(attrs::memory_port_src).set(sources.text());
+    }
+  }
   for (const auto& c : inputs) {
     c.pin.connect_sink(inst.create_sink_pin(child_io->get_input_port_id(c.name)));
   }

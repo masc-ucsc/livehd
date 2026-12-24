@@ -15,6 +15,7 @@
 
 #include "attr_carry.hpp"
 #include "json_util.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 #include "prove.hpp"
 #include "rapidjson/document.h"
@@ -396,7 +397,7 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
     }
     return;
   }
-  const auto original_reads = reads;
+  const auto original_reads = reads, original_writes = writes;
   const size_t old_writes = writes.size();
   std::vector<std::vector<bool>> forward(reads.size(), std::vector<bool>(writes.size())), unknown = forward;
   for (size_t r = 0; r < reads.size(); ++r) {
@@ -465,9 +466,14 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
         globals[init] = gu::create_const(g, *Dlop::concat_op(init_lanes));
       }
       globals[size] = B.konst(depth / 2);
+      absl::flat_hash_map<Pin, Pin> narrowed;  // one address pin may serve a read and a write
       for (auto* ports : {&writes, &reads}) {
         for (auto& port : *ports) {
-          port.a = B.remove_address_bit(port.a, bit);
+          auto [it, fresh] = narrowed.try_emplace(port.a);
+          if (fresh) {
+            it->second = B.remove_address_bit(port.a, bit);
+          }
+          port.a = it->second;
         }
       }
       proof.address_bits = std::max(1, static_cast<int>(std::bit_width(static_cast<unsigned>(depth / 2 - 1))));
@@ -620,10 +626,15 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
       }
     }
   }
+  // pass.memport found the accesses that share the declared ports. Merging any
+  // two of them would take the write of a read-write port away from its read.
+  const auto spec_attr = mem.attr(livehd::attrs::memory_spec);
+  const auto spec = spec_attr.has() ? gu::Memory_spec::parse(spec_attr.get()) : gu::Memory_spec{};
+  const bool assigned = spec.checked && spec.ports;
   // A bounded pair worklist keeps a pathological multi-port memory from
   // monopolizing synthesis. Budget-outs preserve the original behavior.
   size_t pairs = 0;
-  for (size_t a = 0; a < writes.size(); ++a) {
+  for (size_t a = 0; !assigned && a < writes.size(); ++a) {
     for (size_t b = a + 1; b < writes.size() && pairs < 4096;) {
       ++pairs;
       auto& x = writes[a];
@@ -665,7 +676,7 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
     }
   }
   pairs = 0;
-  for (size_t a = 0; a < reads.size(); ++a) {
+  for (size_t a = 0; !assigned && a < reads.size(); ++a) {
     for (size_t b = a + 1; b < reads.size() && pairs < 4096;) {
       ++pairs;
       auto& x = reads[a];
@@ -728,6 +739,23 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
     }
     for (size_t r = 0; r < reads.size(); ++r) {
       connect(reads[r], static_cast<int>(writes.size() + r), true);
+    }
+    // The blocks are renumbered, so where each access was written moves along.
+    if (const auto attr = mem.attr(livehd::attrs::memory_port_src); attr.has()) {
+      const auto old = gu::Memory_port_sources::parse(attr.get());
+      gu::Memory_port_sources sources;
+      sources.merge_whole(old);
+      for (size_t w = 0; w < writes.size(); ++w) {
+        for (const int o : writes[w].original) {
+          sources.merge(static_cast<int>(w), old, original_writes[o].block);
+        }
+      }
+      for (size_t r = 0; r < reads.size(); ++r) {
+        for (const int o : reads[r].original) {
+          sources.merge(static_cast<int>(writes.size() + r), old, original_reads[o].block);
+        }
+      }
+      result.attr(livehd::attrs::memory_port_src).set(sources.text());
     }
     for (int matrix : {fwd, undef}) {
       std::string value(std::max<size_t>(1, reads.size() * writes.size()), '0');

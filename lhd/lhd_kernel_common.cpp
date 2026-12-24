@@ -61,6 +61,7 @@
 #include "pass/liberty/liberty_expression.hpp"
 #include "pass/place/sdc_subset.hpp"
 #include "pass/timing/sdc.hpp"
+#include "prp_library.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -1735,6 +1736,13 @@ void check_known_set_passes(const Options& opts) {
       // Kernel gate seeded into pass.upass as `unroll` (compile_sources).
       if (!str_tools::parse_bool(value).has_value()) {
         throw Lhd_error{"usage", std::format("--set/--config compile.{} expects true|false, got '{}'", flag, value), ""};
+      }
+      continue;
+    }
+    if (pass == "compile" && flag == "memory_ports") {
+      // Kernel gate read by the memory port check (graph_pipeline_and_emits).
+      if (value != "error" && value != "warn") {
+        throw Lhd_error{"usage", std::format("--set/--config compile.memory_ports expects error|warn, got '{}'", value), ""};
       }
       continue;
     }
@@ -3507,6 +3515,8 @@ std::vector<std::string> harvest_source_files(Result& res, const std::vector<std
       }
     }
   }
+  // A library module is part of the binary, not an input file.
+  std::erase_if(closure, [](const std::string& path) { return livehd::prp_library::is_library_path(path); });
   std::sort(closure.begin(), closure.end());
   closure.erase(std::unique(closure.begin(), closure.end()), closure.end());
   res.inputs.insert(res.inputs.end(), closure.begin(), closure.end());

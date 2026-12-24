@@ -161,6 +161,8 @@ public:
   void drop_copy_origin(std::string_view lhs);
   // `name`, or its SSA base, when it carries a declared type of its own.
   [[nodiscard]] std::string own_declared_type_name(std::string_view name) const;
+  // The shape of a declared tuple type with the types of its typed-only fields.
+  [[nodiscard]] std::shared_ptr<Bundle> typed_field_slots(std::string_view type_name, const std::shared_ptr<Bundle>& shape);
 
   static void set_function_registry(const std::vector<std::shared_ptr<Lnast>>& lnasts);
   static void clear_function_registry() noexcept { function_registry.clear(); }

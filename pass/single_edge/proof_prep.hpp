@@ -92,10 +92,12 @@ std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vec
 // `*budget_spent` set and the side partially inlined -- the caller must report
 // TIMEOUT-budget and not query. An instantiated clock gate stays an instance (the encoder models it as a clock cell)
 // unless `keep_clock_gates` is false, for a caller that compares names only (`pass semdiff`).
+// `kept`: by definition name, whether the other side has it, for the definitions whose name does not tell.
 size_t inline_instances_missing_from_other_side(const Cell_models& sub_lib, const std::vector<std::shared_ptr<hhds::Graph>>& side_graphs,
                                                 const std::vector<std::shared_ptr<hhds::Graph>>& other_graphs, hhds::Graph* side_g,
                                                 absl::flat_hash_set<std::string>* absorbed = nullptr, livehd::work_clock::time_point deadline = {},
-                                                bool* budget_spent = nullptr, bool keep_clock_gates = true);
+                                                bool* budget_spent = nullptr, bool keep_clock_gates = true,
+                                                const absl::flat_hash_map<std::string, bool>* kept = nullptr);
 
 // Outcome of prepare_time_base. Nothing here throws: each caller decides what a
 // decline or an error means for it (`lhd lec` refuses; the publication gate

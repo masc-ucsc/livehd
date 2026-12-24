@@ -31,7 +31,6 @@
 #include "file_utils.hpp"
 #include "fold_body.hpp"
 #include "formal_blocks.hpp"
-#include "prp2lnast.hpp"
 #include "formal_cache.hpp"
 #include "formal_salt.hpp"
 #include "graph_library_singleton.hpp"
@@ -42,6 +41,7 @@
 #include "lhd_formal_lean.hpp"
 #include "lhd_formal_signoff.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "lhd_semdiff.hpp"
 #include "lib_cell_prep.hpp"
 #include "lnast.hpp"
 #include "node_util.hpp"
@@ -53,9 +53,11 @@
 #include "pass_single_edge.hpp"
 #include "phase_sched.hpp"
 #include "proof_prep.hpp"
+#include "prp2lnast.hpp"
 #include "semdiff.hpp"
 #include "solve_stats.hpp"
 #include "split_selfref.hpp"  // //graph — repair a self-ref exposed by flattening a comb instance
+#include "state_names.hpp"
 #include "str_tools.hpp"
 #include "taskflow/taskflow.hpp"
 #include "width_validation.hpp"
@@ -1197,14 +1199,14 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
   // under another.
   return std::format(
       "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
-      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}]",
+      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}];sg=[{}];ir={}",
       dref.h0, dref.h1, dimpl.h0, dimpl.h1, o.engine, o.gold_x, o.bound, o.decompose, o.phase, o.reset_cycles, o.reset, sorted_join(match_pairs),
       sorted_join(um_pairs), sorted_join(o.collapse), o.assume_check ? 1 : 0, o.design_assumes ? 1 : 0, o.assumption_key, o.solver,
       sorted_join(o.ignore_memory), sorted_join(o.trust), sorted_join(mem_pairs), o.ignore_assumes ? 1 : 0, o.profile, o.portfolio,
       sorted_join(o.unobserved_outputs),  // a block proven with a port left out must not replay where it is read
       o.valid_qualified ? 1 : 0,
       sorted_join(vo_pairs),  // a payload output compared only under its valid is a weaker claim
-      sorted_join(guard_pairs));
+      sorted_join(guard_pairs), o.hold_input_ranges ? 1 : 0);
 }
 
 // Fluid-flop verification constructs proof shells after inlining cell models and wiring valid qualifiers.
@@ -1392,83 +1394,42 @@ static void lec_store_pair_hint(livehd::formal::Verdict_cache* vcache, const std
 struct Lec_state_report {
   std::vector<Result::Lec_verdict::Unpaired_state> cells;
   std::vector<std::pair<std::string, std::string>> suggested;  // {ref, impl}
+  bool registers = false, memories = false;                    // the kinds among `cells`
 };
-
-static std::vector<std::string> lec_state_name_tokens(std::string_view n) {
-  std::vector<std::string> out;
-  std::string cur;
-  auto flush = [&]() {
-    // Register-naming noise carries no correspondence evidence.
-    if (!cur.empty() && cur != "q" && cur != "d" && cur != "r" && cur != "reg" && cur != "ff") {
-      out.push_back(cur);
-    }
-    cur.clear();
-  };
-  for (char c : n) {
-    if (c == '_' || c == '.' || c == '[' || c == ']') {
-      flush();
-    } else {
-      cur.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    }
-  }
-  flush();
-  return out;
-}
-
-// A state name's token sets (leaf name, full path), built once per cell: the
-// pairing below scores every ref x impl pair.
-struct Lec_state_name_tokens {
-  std::set<std::string> leaf, full;
-  explicit Lec_state_name_tokens(std::string_view n) {
-    const auto d = n.rfind('.');
-    const auto lt = lec_state_name_tokens(d == std::string_view::npos ? n : n.substr(d + 1));
-    const auto ft = lec_state_name_tokens(n);
-    leaf.insert(lt.begin(), lt.end());
-    full.insert(ft.begin(), ft.end());
-  }
-};
-
-static double lec_state_name_score(const Lec_state_name_tokens& a, const Lec_state_name_tokens& b) {
-  auto jaccard = [](const std::set<std::string>& sx, const std::set<std::string>& sy) {
-    if (sx.empty() || sy.empty()) {
-      return 0.0;
-    }
-    size_t inter = 0;
-    for (const auto& t : sx) {
-      inter += sy.count(t);
-    }
-    return static_cast<double>(inter) / static_cast<double>(sx.size() + sy.size() - inter);
-  };
-  // The leaf name decides; the full path only breaks ties.
-  return jaccard(a.leaf, b.leaf) + 0.01 * jaccard(a.full, b.full);
-}
 
 static Lec_state_report lec_unpaired_state_report(const std::string& def, hhds::Graph* ref, hhds::Graph* impl, const std::vector<std::string>& ref_unpaired,
                                                   const std::vector<std::string>& impl_unpaired,
                                                   const std::vector<std::pair<std::string, std::string>>& injected,
                                                   const std::vector<std::pair<std::string, std::string>>& used) {
   Lec_state_report rep;
-  auto widths = [](hhds::Graph* g) {
-    absl::flat_hash_map<std::string, int64_t> w;
+  struct Cell {
+    int64_t bits = 0;
+    bool memory = false;
+  };
+  auto cells_of = [](hhds::Graph* g) {
+    absl::flat_hash_map<std::string, Cell> cells;
     if (g == nullptr) {
-      return w;
+      return cells;
     }
     for (auto node : g->grouped_hierarchy().nodes()) {
       const auto op = livehd::graph_util::type_op_of(node);
       if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch || op == Ntype_op::Memory) {
         // Keyed like the engine keys state: an inlined instance's flop spells
         // its path with escaped dots, semdiff's report without.
-        w.emplace(livehd::lec::canon_flop_name(node.get_hier_name()), static_cast<int64_t>(livehd::graph_util::bits_of(node.get_driver_pin(0))));
+        cells.emplace(livehd::lec::canon_flop_name(node.get_hier_name()),
+                      Cell{static_cast<int64_t>(livehd::graph_util::bits_of(node.get_driver_pin(0))), op == Ntype_op::Memory});
       }
     }
-    return w;
+    return cells;
   };
-  const auto ref_w = widths(ref);
-  const auto impl_w = widths(impl);
+  const auto ref_cells = cells_of(ref);
+  const auto impl_cells = cells_of(impl);
   auto add = [&](const char* side, const std::string& name, const std::string& reason) {
-    const auto& wm = std::string_view{side} == "ref" ? ref_w : impl_w;
-    auto it = wm.find(livehd::lec::canon_flop_name(name));
-    rep.cells.push_back({def, side, name, reason, it == wm.end() ? 0 : it->second});
+    const auto& cells = std::string_view{side} == "ref" ? ref_cells : impl_cells;
+    const auto it = cells.find(livehd::lec::canon_flop_name(name));
+    const Cell cell = it == cells.end() ? Cell{} : it->second;
+    rep.cells.push_back({def, side, name, reason, cell.bits});
+    (cell.memory ? rep.memories : rep.registers) = true;
   };
   // semdiff spells a cell "name (reason)".
   auto split_reason = [](const std::string& s) -> std::pair<std::string, std::string> {
@@ -1507,7 +1468,7 @@ static Lec_state_report lec_unpaired_state_report(const std::string& def, hhds::
   for (const auto& [r, i] : dropped) {
     cands.push_back({2.0, r, i});
   }
-  std::vector<Lec_state_name_tokens> toks;
+  std::vector<State_name_tokens> toks;
   toks.reserve(rep.cells.size());
   for (const auto& c : rep.cells) {
     toks.emplace_back(c.name);
@@ -1522,7 +1483,7 @@ static Lec_state_report lec_unpaired_state_report(const std::string& def, hhds::
       if (ic.side != "impl" || ic.bits != rc.bits || dropped.contains({rc.name, ic.name})) {
         continue;
       }
-      if (const double s = lec_state_name_score(toks[ri], toks[ii]); s > 0) {
+      if (const double s = state_name_score(toks[ri], toks[ii]); s > 0) {
         cands.push_back({s, rc.name, ic.name});
       }
     }
@@ -1549,8 +1510,9 @@ static std::string lec_match_string(const std::vector<std::pair<std::string, std
 }
 
 // One human line per def plus the result-JSON fields.
-static void lec_publish_state_reports(Result& res, const std::map<std::string, Lec_state_report>& reports) {
+static void lec_publish_state_reports(const Options& opts, Result& res, const std::map<std::string, Lec_state_report>& reports) {
   std::vector<std::pair<std::string, std::string>> all;
+  bool registers = false, memories = false;
   for (const auto& [def, rep] : reports) {
     if (rep.cells.empty()) {
       continue;
@@ -1564,8 +1526,13 @@ static void lec_publish_state_reports(Result& res, const std::map<std::string, L
                rep.suggested.empty() ? std::string{} : std::format("; try --set formal.lec.match={}", lec_match_string(rep.suggested)));
     res.lec.unpaired_state.insert(res.lec.unpaired_state.end(), rep.cells.begin(), rep.cells.end());
     all.insert(all.end(), rep.suggested.begin(), rep.suggested.end());
+    registers |= rep.registers;
+    memories |= rep.memories;
   }
   res.lec.suggested_match = lec_match_string(all);
+  if (const auto command = state_diff_command(opts, registers, memories); !command.empty()) {
+    std::print("lec: compare the state of both sides with: {}\n", command);
+  }
 }
 
 // Disclose helper-conditioned lec verdicts. NOTHING in the driver sets these
@@ -1759,8 +1726,8 @@ static Design_assumes design_assume_occurrences(hhds::Graph* top) {
 // `cvc5_hot` (lhd.stats, optional): filled with the top few (def, conflicts)
 // pairs, hardest first — the per-def ranking the run-total report appends. The
 // summed Cvc5_stats itself rides the returned Query_result's `cvc5` member.
-static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var, Eprp_var& impl_var, const std::string& top_name, hhds::Graph* ref_top_g,
-                                                  hhds::Graph* impl_top_g, const livehd::lec::Lec_options& base,
+static livehd::lec::Query_result lec_hierarchical(const Options& opts, Result& res, Eprp_var& ref_var, Eprp_var& impl_var, const std::string& top_name,
+                                                  hhds::Graph* ref_top_g, hhds::Graph* impl_top_g, const livehd::lec::Lec_options& base,
                                                   const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, livehd::formal::Verdict_cache* vcache,
                                                   bool retry_all, bool fail_fast_refute, bool top_down, int edge_slots,
                                                   std::vector<std::pair<std::string, int64_t>>* cvc5_hot = nullptr) {
@@ -2889,6 +2856,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
     }
     livehd::lec::Lec_options o = base;
+    o.hold_input_ranges = name == top_key;
     o.design_assumes = base.design_assumes && assume_cones.contains(name);
     o.unobserved_outputs = unobserved;
     if (name != top_key) {
@@ -4541,7 +4509,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       *cvc5_hot = std::move(cvc5_by_def);
     }
   }
-  lec_publish_state_reports(res, state_reports);
+  lec_publish_state_reports(opts, res, state_reports);
   return top_result;
 }
 
@@ -6140,6 +6108,7 @@ void lec_command(Options& opts, Result& res) {
   // agreement (the strongest encoder check).
   o.collapse = opts.collapse;
   o.trust = opts.trust;
+  o.hold_input_ranges = true;
   livehd::lec::parse_comparison_options(o, label, formal_integer, formal_boolean);
   // pass.formal has already proved every checked obligation it could. What is
   // active is a proven assume or a contract (explicit nocheck, or all
@@ -6778,7 +6747,7 @@ void lec_command(Options& opts, Result& res) {
     if (hier_order == "top_down" && hier_refute == "fail") {
       std::print("lec[hier]: formal.lec.hier_refute=fail forces the legacy bottom_up order\n");
     }
-    r = lec_hierarchical(res, ref_var, impl_var, std::string(ref_g->get_name()), ref_g.get(), impl_g.get(), o, sub_lib_ptr, vcache.get(), retry_all,
+    r = lec_hierarchical(opts, res, ref_var, impl_var, std::string(ref_g->get_name()), ref_g.get(), impl_g.get(), o, sub_lib_ptr, vcache.get(), retry_all,
                          /*fail_fast_refute=*/hier_refute == "fail",
                          /*top_down=*/top_down_hier, lec_single_edge_slots, o.stats ? &cvc5_hot : nullptr);
     if (vcache) {
@@ -7039,7 +7008,7 @@ void lec_command(Options& opts, Result& res) {
       std::map<std::string, Lec_state_report> reports;
       reports[std::string{impl_g->get_name()}] = lec_unpaired_state_report(std::string{impl_g->get_name()}, ref_g.get(), impl_g.get(), flat_unpaired_ref,
                                                                            flat_unpaired_impl, o.uncertain_match, r.uncertain_pairs_used);
-      lec_publish_state_reports(res, reports);
+      lec_publish_state_reports(opts, res, reports);
     }
     lec_store_cones(vcache.get(), r);
     if (vcache != nullptr) {
@@ -7326,6 +7295,15 @@ void lec_command(Options& opts, Result& res) {
     return;
   }
 
+  // lgcheck drives every pattern of an input's bits. When a side declares a
+  // narrower range, its counterexample may lie outside the type the native
+  // engine holds the input to (hold_input_ranges): that decides nothing. Read
+  // here, as materialize_verilog compiles both sides again.
+  const auto declares_input_range = [](hhds::Graph* g) {
+    return std::ranges::any_of(g->get_io()->get_input_pin_decls(),
+                               [&](const auto& d) { return livehd::lec::declared_input_range(g->get_input_pin(d.name)).has_value(); });
+  };
+  const bool input_range_declared = declares_input_range(ref_g.get()) || declares_input_range(impl_g.get());
   auto impl_v = fs::absolute(materialize_verilog(opts, res, opts.impl_kind, opts.impl_path, "impl")).string();
   auto ref_v = fs::absolute(materialize_verilog(opts, res, opts.ref_kind, opts.ref_path, "ref")).string();
   // cross mode re-materializes both sides (and every --lib) through
@@ -7406,7 +7384,8 @@ void lec_command(Options& opts, Result& res) {
   // it could not decide (its complete bounded miter is then lg_bounded); any
   // other status means the tool did not run.
   const bool lg_proven = code == 0;
-  const bool lg_refuted = code == 1;
+  const bool lg_out_of_range = code == 1 && top.kind != livehd::lec::Outcome::Refuted_cex && input_range_declared;
+  const bool lg_refuted = code == 1 && !lg_out_of_range;
   const bool lg_failed = code != 0 && code != 1 && code != 2;
   res.lec.crosscheck_verdict = lg_proven    ? "proven-full"
                                : lg_bounded ? "proven-bounded"
@@ -7484,10 +7463,10 @@ void lec_command(Options& opts, Result& res) {
   }
   if (native_proven && !lg_proven && !lg_bounded) {
     const auto unchecked = make_top_outcome(livehd::lec::Outcome::Refuted_unchecked);
-    const auto why = std::format(
-        "formal.solver=lgyosys requires lgcheck's agreement and lgcheck did not decide (exit status {}; see {}); the "
-        "native engine reported {}",
-        code, log, top.word);
+    const auto why
+        = std::format("formal.solver=lgyosys requires lgcheck's agreement and lgcheck {} (exit status {}; see {}); the native engine reported {}",
+                      lg_out_of_range ? "found a difference that may need an input outside its declared range, which it does not hold" : "did not decide", code,
+                      log, top.word);
     print_headline(unchecked, why);
     record_verdict(unchecked);
     lec_conclude(unchecked, why);
@@ -8387,6 +8366,7 @@ void formal_verify_command(Options& opts, Result& res) {
     conclude_outcome(t, "pass.formal", "formal", std::format("'{}' {}", g->get_name(), why), hint);
   };
 
+  o.hold_input_ranges = true;
   o.jobs = static_cast<int>(livehd::Job_manager::global().ceiling());
   try {
     o.effort = livehd::lec::parse_effort(label("effort", ""));

@@ -320,8 +320,17 @@ inline bool is_1d_scalar_array_port(const Lnast_io_entry* pe) { return pe != nul
 // (`child.o`, `t.f`, which has no type of its own), the field it was read
 // from; a bare single-output Sub instance handle (`const t = nz(a=x)`, or a
 // chained call's result temp) IS its one output and reads that port's facts.
+// The bounds are those a read may use (Symbol_table::bits_only_typed).
 inline std::optional<Facts> lookup_operand(const Symbol_table& st, const Lnast* ln, std::string_view name) {
-  auto f = lookup(st, ln, name);
+  const auto held = [&](std::string_view of, std::optional<Facts> t) {
+    if (t && t->range_max && t->range_min && t->bits != 0 && (t->kind == Num::signed_int || t->kind == Num::unsigned_int)
+        && st.holds_only_bits(of.substr(0, of.find("___ssa_")))) {
+      t->range_max = max_from_bits(t->bits, t->kind == Num::signed_int);
+      t->range_min = min_from_bits(t->bits, t->kind == Num::signed_int);
+    }
+    return t;
+  };
+  auto f = held(name, lookup(st, ln, name));
   // A user variable with a declared type of its own (`mut m:s8 = b`) holds its
   // value converted to that type, declared once on the base name and read
   // through any SSA version; only an untyped name reads through its origin.
@@ -331,13 +340,13 @@ inline std::optional<Facts> lookup_operand(const Symbol_table& st, const Lnast* 
       return f;
     }
     if (const auto base = upass::ssa_base_name(ln, name); base != name) {
-      if (auto bf = lookup(st, ln, base); typed(bf)) {
+      if (auto bf = held(base, lookup(st, ln, base)); typed(bf)) {
         return bf;
       }
     }
   }
   if (const auto origin = st.tget_origin.find(name); origin != st.tget_origin.end()) {
-    if (auto of = lookup(st, ln, origin->second); of && of->kind != Num::none) {
+    if (auto of = held(origin->second, lookup(st, ln, origin->second)); of && of->kind != Num::none) {
       return of;
     }
   }

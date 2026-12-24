@@ -1,0 +1,49 @@
+/*
+:name: stage_hold_write_order
+:type: equiv
+*/
+// Writes beside a stage that may hold. One token takes one arm of an if/elif
+// chain, so the arm of a constant or of `nil` reads its conditions at the cycle
+// of the values written beside it. The valid of the held stage is of now.
+comb inc(p:U8) -> (o:U8) { wrap o = p + 1 }
+
+pub mod stage_hold_write_order(reset:Reset, go:Bool, set:Bool, x:Bool, a:U8, h:Bool)
+  -> (split:U8@[], row:U8@[], two:U8@[], twov:Bool@[], call:U8@[], nv:Bool@[], nval:U8@[], mv:Bool@[], mval:U8@[], first:U8@[]) {
+  stage[1] t:U8:[enable=h] = a
+  stage[1] p = a
+
+  reg r1:U8 = 0      // `set` is of the token that did not take `go`
+  split = r1
+  if go { r1 = p } elif set { r1 = 9 }
+  if t.[valid] and x { r1 = t }
+
+  reg bank:[4]U8 = 0  // a constant at a constant address moves with no token
+  row = bank[1]
+  if go { if t.[valid] { bank[1] = 3 } }
+
+  reg r2:U8 = nil    // two `if` over one condition
+  twov = r2.[valid]
+  two  = if r2.[valid] { r2 } else { 0 }
+  if go { r2 = 105 }
+  if go { } elif t.[valid] { r2 = p }
+
+  reg r3:U8 = 0      // the argument of the call is of an earlier cycle
+  call = r3
+  if t.[valid] { r3 = inc(r3) }
+
+  reg r4:U8 = nil    // the valid of the register lands with its value
+  nv   = r4.[valid]
+  nval = if r4.[valid] { r4 } else { 0 }
+  if t.[valid] { r4 = nil }
+  if go { r4 = p }
+
+  mut m:U8 = nil     // and so does the valid of a variable
+  if t.[valid] { m = p ^ 1 } elif go { m = p }
+  mval = if m.[valid] { m } else { 0 }
+  mv   = m.[valid]
+
+  reg r5:U8 = 0      // a write with no condition before the chain
+  first = r5
+  wrap r5 += 1
+  if go { wrap r5 += 1 } elif t.[valid] { r5 = t }
+}

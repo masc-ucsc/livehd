@@ -78,6 +78,9 @@ Prover::Prover(hhds::Graph* g, const Prove_options& opts) : g_(g), opts_(opts) {
     }
     bool sgn = !gio->is_unsign(d.name);
     Term t = tm_.mkConst(tm_.mkBitVectorSort(w < 1 ? 1 : w), std::string(d.name));
+    if (opts_.hold_input_ranges) {
+      t = livehd::lec::hold_declared_range(tm_, t, w, livehd::lec::declared_input_range(dpin));
+    }
     memo_[{0, dpin.get_class_index()}] = Val{t, w, sgn};
     inputs_.emplace_back(std::string(d.name), t);
     leaf(t, 0, dpin);
@@ -109,11 +112,7 @@ Model Prover::model(cvc5::Solver& solver, const Term& refute) {
     if (!seen.insert(t).second) {
       continue;
     }
-    if (t.getKind() == Kind::CONSTANT) {
-      const auto it = leaves_.find(t);
-      if (it == leaves_.end()) {
-        continue;
-      }
+    if (const auto it = leaves_.find(t); it != leaves_.end()) {
       try {
         const auto bits = solver.getValue(t).getBitVectorValue(2);
         Model_leaf l;

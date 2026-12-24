@@ -1292,6 +1292,42 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     }
   }
 
+  // Bits [lo, lo+w) of a port value, extended by its own sign past its width,
+  // as the port connection of a wrapper does. A narrower-than-entry net must
+  // not be part-selected past its top (and a scalar not at all), and a
+  // constant is spelled as its own lane literal: a part select of a literal
+  // is not Verilog.
+  const auto lane_text = [&](const hhds::Pin_class& pin, int lo, int w) -> std::string {
+    if (pin.is_const()) {
+      const auto& v = const_of(pin);
+      std::string b;
+      for (int i = lo + w - 1; i >= lo; --i) {
+        b += v.unknown_bit_test(i) ? 'x' : (v.bit_test(i) ? '1' : '0');
+      }
+      return absl::StrCat(w, "'b", b);
+    }
+    const auto txt = get_wire_or_const(pin, mem_bits, true);
+    const int nb = bits_of(pin);
+    const int hi = lo + w - 1;
+    const auto top = is_unsign(pin) ? std::string{"1'b0"} : nb == 1 ? txt : absl::StrCat(txt, "[", nb - 1, "]");
+    if (nb > 0 && lo >= nb) {  // entirely above the value
+      return is_unsign(pin) ? absl::StrCat(w, "'b0") : absl::StrCat("{", w, "{", top, "}}");
+    }
+    if (nb == 1) {
+      return w == 1 ? txt : absl::StrCat("{{", w - 1, "{", top, "}},", txt, "}");
+    }
+    if (nb > 0 && hi >= nb) {  // straddles the value's top
+      return absl::StrCat("{{", hi - nb + 1, "{", top, "}},", txt, "[", nb - 1, ":", lo, "]}");
+    }
+    return w == 1 ? absl::StrCat(txt, "[", lo, "]") : absl::StrCat(txt, "[", hi, ":", lo, "]");
+  };
+  // A port value read at `width` bits. Structural emission declares every net
+  // unsigned, so a narrower signed one has its sign spelled.
+  const auto port_text = [&](const hhds::Pin_class& pin, int width) {
+    const bool fill = structural_wiring_ && !pin.is_const() && !is_unsign(pin) && bits_of(pin) > 0 && bits_of(pin) < width;
+    return fill ? lane_text(pin, 0, width) : get_wire_or_const(pin, width, true);
+  };
+
   // ── Inline reg-array memory ────────────────────────────────────────────────
   // Taken when the `update` bus is driven (the entire array is (re)written from
   // one bus instead of N per-entry write ports: registered when a clock is
@@ -1354,39 +1390,12 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       return value.has_unknowns() || value.is_negative() || !value.is_just_i64() || value.to_just_i64() >= mem_size;
     };
     const auto unknown_entry = [&]() { return absl::StrCat(mem_bits, "'b", std::string(static_cast<size_t>(mem_bits), 'x')); };
-    // Bits [lo, lo+w) of a port value read as unsigned (zero past its own
-    // width). A narrower-than-entry net must not be part-selected past its top
-    // (and a scalar not at all), and a constant is spelled as its own lane
-    // literal: a part select of a literal is not Verilog.
-    const auto lane_text = [&](const hhds::Pin_class& pin, int lo, int w) -> std::string {
-      if (pin.is_const()) {
-        const auto& v = const_of(pin);
-        std::string b;
-        for (int i = lo + w - 1; i >= lo; --i) {
-          b += v.unknown_bit_test(i) ? 'x' : (v.bit_test(i) ? '1' : '0');
-        }
-        return absl::StrCat(w, "'b", b);
-      }
-      const auto txt = get_wire_or_const(pin, mem_bits, true);
-      const int nb = bits_of(pin);
-      const int hi = lo + w - 1;
-      if (nb > 0 && lo >= nb) {
-        return absl::StrCat(w, "'b0");  // entirely above the value
-      }
-      if (nb == 1) {
-        return w == 1 ? txt : absl::StrCat("{{", w - 1, "{1'b0}},", txt, "}");
-      }
-      if (nb > 0 && hi >= nb) {  // straddles the value's top
-        return absl::StrCat("{{", hi - nb + 1, "{1'b0}},", txt, "[", nb - 1, ":", lo, "]}");
-      }
-      return w == 1 ? absl::StrCat(txt, "[", lo, "]") : absl::StrCat(txt, "[", hi, ":", lo, "]");
-    };
     fout->append(absl::StrCat("reg [", mem_size - 1, ":0][", mem_bits - 1, ":0] ", aname, ";\n"));
     // Bind the buses to nets so whole-array and per-entry uses share the exact
     // same packed bit order (entry 0 in the low bits).
     const auto updbus = absl::StrCat(aname, "_upd");
     if (has_update) {
-      fout->append(absl::StrCat("wire [", busw - 1, ":0] ", updbus, " = ", get_wire_or_const(mem_update_dpin, busw, true), ";\n"));
+      fout->append(absl::StrCat("wire [", busw - 1, ":0] ", updbus, " = ", port_text(mem_update_dpin, busw), ";\n"));
     }
     // COMPTIME power-on contents: a constant `init` with NO runtime `reset`
     // condition (with one, the same pin is the reset-value BUS instead — see
@@ -1410,7 +1419,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       // power-on contents (the `initial` block below): the declaration's value
       // is both, exactly like a scalar reg's.
       initbus = absl::StrCat(aname, "_rst");
-      fout->append(absl::StrCat("wire [", busw - 1, ":0] ", initbus, " = ", get_wire_or_const(mem_init_dpin, busw, true), ";\n"));
+      fout->append(absl::StrCat("wire [", busw - 1, ":0] ", initbus, " = ", port_text(mem_init_dpin, busw), ";\n"));
     }
     if (registered && !init_entries.empty()) {
       // Without this a memory diverted here by read_all would silently lose its
@@ -1481,29 +1490,23 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
           // The enable pin may arrive NARROWER than `lanes` (upass.tolg
           // replicates a path condition across the lanes with a
           // `Mult(cond, 2^wensize-1)`, and that replication can be folded away).
-          // An under-width value is ZERO-EXTENDED into the port -- the same
-          // reading the wrapper path below gets for free by passing the net to a
-          // WENSIZE-wide port -- so a lane at or above its width has a zero
-          // enable bit and simply does not write. Indexing past the width is
-          // also not legal Verilog on a SCALAR net: slang refuses the whole
-          // module with "scalar type cannot be indexed".
-          const auto en_txt = get_wire_or_const(p.enable, static_cast<int>(lanes), true);
+          // An under-width value is extended by its sign into the port -- the
+          // same reading the wrapper path below gets for free by passing the net
+          // to a WENSIZE-wide port -- so a lane at or above the width of an
+          // unsigned one does not write. Indexing past the width is also not
+          // legal Verilog on a SCALAR net: slang refuses the whole module with
+          // "scalar type cannot be indexed" (lane_text).
           const int en_bits = p.enable.is_const() ? lanes : bits_of(p.enable);
           // A constant enable is resolved here: indexing a literal is not Verilog.
           const auto lane_en = [&](int l) {
             if (p.enable.is_const()) {
               return std::string{"1'b1"};
             }
-            return en_bits == 1 ? en_txt : absl::StrCat(en_txt, "[", l, "]");
+            return lane_text(p.enable, l, 1);
           };
-
-          // The written VALUE has the same hazard: a narrower-than-mem_bits net
-          // is zero-extended into the entry, so a lane ABOVE it writes zeros and
-          // a lane read out of a scalar net must not be part-selected either
-          // (lane_text).
           const auto lane_din = [&](int l) -> std::string { return lane_text(p.din, l * lane_w, lane_w); };
           for (int l = 0; l < lanes; ++l) {
-            if (en_bits > 0 && l >= en_bits) {
+            if (en_bits > 0 && l >= en_bits && is_unsign(p.enable)) {
               continue;  // this lane's enable bit is a zero-extension zero
             }
             if (p.enable.is_const() && !const_of(p.enable).bit_test(l)) {
@@ -1515,7 +1518,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
           }
           continue;
         }
-        auto w = absl::StrCat(aname, "[", addr_txt, "] <= ", get_wire_or_const(p.din, mem_bits, true), ";\n");
+        auto w = absl::StrCat(aname, "[", addr_txt, "] <= ", port_text(p.din, mem_bits), ";\n");
         fout->append(p.enable.is_invalid() ? absl::StrCat(ind, w) : absl::StrCat(ind, "if (", get_wire_or_const(p.enable, 1, true), ") ", w));
       }
       if (!mem_reset_dpin.is_invalid()) {
@@ -1551,7 +1554,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
           }
           continue;
         }
-        auto w = absl::StrCat(aname, "[", address, "] = ", get_wire_or_const(p.din, mem_bits, true), ";\n");
+        auto w = absl::StrCat(aname, "[", address, "] = ", port_text(p.din, mem_bits), ";\n");
         fout->append(p.enable.is_invalid() ? absl::StrCat("  ", w) : absl::StrCat("  if (", get_wire_or_const(p.enable, 1, true), ") ", w));
       }
       fout->append("end\n");
@@ -1657,7 +1660,8 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
             for (int l = 0; l < lanes; ++l) {
               std::string hit = addr_hit;
               if (!it->enable.is_invalid()) {
-                if (it->enable.is_const() ? !const_of(it->enable).bit_test(l) : (bits_of(it->enable) > 0 && l >= bits_of(it->enable))) {
+                if (it->enable.is_const() ? !const_of(it->enable).bit_test(l)
+                                          : (is_unsign(it->enable) && bits_of(it->enable) > 0 && l >= bits_of(it->enable))) {
                   continue;  // this lane's enable bit is (or zero-extends to) zero
                 }
                 if (!it->enable.is_const()) {
@@ -1673,7 +1677,11 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
           if (!it->enable.is_invalid()) {
             hit = absl::StrCat("(", get_wire_or_const(it->enable, 1, true), " && ", hit, ")");
           }
-          rhs = absl::StrCat(hit, " ? ", udf ? unknown_entry() : get_wire_or_const(it->din, mem_bits, true), " : ", rhs);
+          // The other arm is unsigned, and one unsigned arm makes Verilog
+          // zero-extend both: a narrow signed value needs its sign spelled.
+          const bool sign_fill = !it->din.is_const() && !is_unsign(it->din) && bits_of(it->din) > 0 && bits_of(it->din) < mem_bits;
+          const auto din = sign_fill ? lane_text(it->din, 0, mem_bits) : get_wire_or_const(it->din, mem_bits, true);
+          rhs = absl::StrCat(hit, " ? ", udf ? unknown_entry() : din, " : ", rhs);
         }
         if (!lane_rhs.empty()) {
           rhs = "{";
@@ -1837,14 +1845,18 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     parameters = absl::StrCat(parameters, first_entry ? "" : " ,", ".BITS(", mem_bits, ")");
     parameters = absl::StrCat(parameters, first_entry ? "" : " ,", ".SIZE(", mem_size, ")");
     parameters = absl::StrCat(parameters, first_entry ? "" : " ,", ".WENSIZE", "(", mem_wensize, ")");
+    // An unsized decimal is a signed 32-bit number, so a larger matrix goes out
+    // as a sized literal, exactly like INIT.
+    const auto matrix_text = [&](const auto& matrix) {
+      const bool unsized = matrix.is_just_i64() && !matrix.is_negative() && matrix.to_just_i64() <= std::numeric_limits<int32_t>::max();
+      return unsized ? std::to_string(matrix.to_just_i64()) : const_to_verilog(matrix, std::max(1, eff_rd * eff_wr), true);
+    };
     {
-      // The wrapper's FWD parameter is the per-(read,write) matrix. A matrix
-      // wider than an int64 (a whole-array expansion reaches 9rd x 8wr = 72
-      // bits) must go out as a sized literal, exactly like INIT.
+      // The wrapper's FWD parameter is the per-(read,write) matrix.
       std::string fwd_txt = "0";
       if (!mem_fwd_dpin.is_invalid()) {
         const auto& fv = const_of(mem_fwd_dpin);
-        fwd_txt = fv.is_just_i64() ? std::to_string(fv.to_just_i64()) : const_to_verilog(fv);
+        fwd_txt = matrix_text(fv);
       }
       parameters = absl::StrCat(parameters, first_entry ? "" : " ,", ".FWD", "(", fwd_txt, ")");
     }
@@ -1853,7 +1865,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       // Emitted only when non-zero (tolg drives the pin only then), so every
       // netlist that predates the mode is byte-identical.
       const auto& uv = const_of(mem_undef_dpin);
-      std::string undef_txt = uv.is_just_i64() ? std::to_string(uv.to_just_i64()) : const_to_verilog(uv);
+      std::string undef_txt = matrix_text(uv);
       parameters = absl::StrCat(parameters, first_entry ? "" : " ,", ".UNDEF", "(", undef_txt, ")");
     }
     if (!mem_reset_dpin.is_invalid()) {
@@ -1938,11 +1950,11 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
         // enable therefore has to land at WENSIZE (e.g. 2'b11), not at the
         // scalar control width used by read-enable. Narrowing it to 1 silently
         // disabled every lane above lane zero.
-        fout->append("  ,.wr_enable_", std::to_string(n_wr_pos), "(", get_wire_or_const(p.enable, std::max(mem_wensize, 1), true), ")\n");
+        fout->append("  ,.wr_enable_", std::to_string(n_wr_pos), "(", port_text(p.enable, std::max(mem_wensize, 1)), ")\n");
         if (!single_clock) {
           fout->append("  ,.wr_clock_", std::to_string(n_wr_pos), "(", clock_expr(p.clock), ")\n");
         }
-        fout->append("  ,.wr_din_", std::to_string(n_wr_pos), "(", get_wire_or_const(p.din, mem_bits, true), ")\n");
+        fout->append("  ,.wr_din_", std::to_string(n_wr_pos), "(", port_text(p.din, mem_bits), ")\n");
         ++n_wr_pos;
       }
     }
@@ -2000,7 +2012,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       if (p.addr.is_invalid() || p.din.is_invalid()) {
         livehd::diag::err("inou.cgen", "mem-malformed", "internal").msg("memory {} write port is not correctly configured", debug_name(node)).fatal();
       }
-      auto din_name = get_wire_or_const(p.din, mem_bits, true);
+      auto din_name = port_text(p.din, mem_bits);
       auto write_stmt = absl::StrCat(aname, "[", get_wire_or_const(p.addr, mem_addr_bits, true), "] = ", din_name, ";\n");
       if (p.enable.is_invalid()) {
         write_stmts.emplace_back(absl::StrCat("  ", write_stmt));
@@ -2161,6 +2173,7 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
       signed_arithmetic |= operand_reads_signed(drv);
     }
     bool saw_context_constant = false;
+    bool cut_constant = false;  // an unsigned constant lost bits above the result's width
     auto sum_expr = [&](const hhds::Pin_class& operand_pin) {
       if (!operand_pin.is_const() || result_bits <= 0) {
         return get_expression(operand_pin);
@@ -2189,6 +2202,7 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
       if (!spell_unsigned) {
         constant_bits = std::max(constant_bits, static_cast<int>(c.get_signed_bits()));
       }
+      cut_constant |= spell_unsigned && static_cast<int>(c.get_signed_bits()) - 1 > constant_bits;
       return absl::StrCat("(", const_to_verilog(c, constant_bits, spell_unsigned), ")");
     };
     for (const auto& sink : node.inp_sorted_pins()) {
@@ -2215,12 +2229,15 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
     } else {
       final_expr = absl::StrCat(add_seq, " - (", sub_seq, ")");
     }
-    if (result_uns && signed_arithmetic && result_bits > 0) {
+    if (result_uns && (signed_arithmetic || cut_constant) && result_bits > 0) {
       // Range inference proved the result non-negative, but the text still
       // computes in signed arithmetic. Inlined beside an unsigned operand the
       // whole Verilog expression goes unsigned and the inner $signed operands
       // zero-extend: `-(... $signed(1'(i2 >>> 5)) << 3) ^ bit` gave 4089 for 9
       // (random Pyrope round-trip fuzz, 2026-10-08). Seal it at its width.
+      // A constant cut to the result's width also holds at that width only:
+      // `(r + 6) - 6` in two bits spells the second 6 as `2'h2`, and beside a
+      // wider sibling the bare text is r + 4.
       final_expr = absl::StrCat("$unsigned(", result_bits, "'(", final_expr, "))");
     } else if (result_uns && saw_context_constant) {
       // The constant above gives the inner expression result_bits of context,

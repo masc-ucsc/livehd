@@ -384,6 +384,9 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
 uint64_t hash_bytes(std::string_view text) { return lh::woothash64(text.data(), text.size(), 1021); }
 
 std::string slurp(const std::string& path) {
+  if (const auto text = livehd::prp_library::source(path)) {
+    return std::string(*text);
+  }
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs.is_open()) {
     throw Lhd_error{"missing_file", std::format("could not read Pyrope source {}", path), "check the import path and file permissions"};
@@ -513,16 +516,33 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
       root = parent;
     }
   }
-  const auto name_of
-      = [&](const std::string& path) { return fs::path(livehd::prp_import::abspath_of(path)).lexically_relative(root).replace_extension().generic_string(); };
+  const auto name_of = [&](const std::string& path) {
+    if (livehd::prp_library::is_library_path(path)) {
+      return livehd::prp_library::unit_of(path);
+    }
+    return fs::path(livehd::prp_import::abspath_of(path)).lexically_relative(root).replace_extension().generic_string();
+  };
 
   // Seeds in CLI order, then one sorted breadth of local imports at a time.
   std::vector<std::string> pending;
   std::set<std::string> scheduled;
+  // The one source of each unit name. Only a library module and a file of the
+  // design (`./prp/cursor.prp`) can claim the same one.
+  std::map<std::string, std::string> source_of;
+  const auto claim_unit = [&](const std::string& unit, const std::string& path) {
+    const auto abs = livehd::prp_import::abspath_of(path);
+    const auto it = source_of.emplace(unit, abs).first;
+    if (it->second != abs) {
+      const auto& file = livehd::prp_library::is_library_path(abs) ? it->second : abs;
+      throw Lhd_error{"config", std::format("the design uses both the library module `{}` and its own unit of that name, {}", unit, file),
+                      "`prp` names the library inside lhd; rename that directory of the design"};
+    }
+  };
   std::map<std::string, std::set<std::string>> seed_by_stem;
   for (const auto& path : seeds) {
     const auto name = name_of(path);
     seed_by_stem[livehd::prp_import::unit_name_of(path)].insert(name);
+    claim_unit(name, path);
     if (scheduled.insert(name).second) {
       pending.push_back(normalized_user_path(path));
     }
@@ -604,12 +624,17 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
         };
         bool local = false;
         for (const auto& candidate : candidates) {
+          // The parse warns about a local file the library name hides.
+          if (livehd::prp_library::is_reserved(candidate) && !resolver.find_file(livehd::prp_import::dir_of(path), candidate).empty()) {
+            unit.reuse_parse = false;
+          }
           const auto resolved = resolver.find(livehd::prp_import::dir_of(path), candidate);
           if (resolved.empty()) {
             continue;
           }
           const auto target = name_of(resolved);
           bind(candidate, target);
+          claim_unit(target, resolved);
           if (!preloaded.contains(target) && scheduled.insert(target).second) {
             next.emplace(target, normalized_user_path(resolved));
           }
@@ -3734,8 +3759,9 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       }
       for (size_t i = 0; i < bound.size(); ++i) {
         const auto it = owner_nil.find(owner_at[i]);
-        if (it != owner_nil.end() && !it->second.second && bound[i].ln->tolg_valid_summary().value_or(std::string{}).find("\tN") != std::string::npos) {
-          it->second.second = true;
+        if (it != owner_nil.end() && !it->second.second) {
+          const auto facts = bound[i].ln->tolg_valid_summary().value_or(std::string{});
+          it->second.second = facts.find("\tN") != std::string::npos || facts.find("\tS:N") != std::string::npos;  // (a stage's own)
         }
       }
       std::map<std::string, bool> may_nil;

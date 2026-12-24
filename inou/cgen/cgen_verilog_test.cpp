@@ -280,6 +280,40 @@ TEST(CgenVerilog, VariadicEqualityIncludesEveryOperand) {
   EXPECT_TRUE(std::filesystem::exists(name + "/" + name + ".v"));
 }
 
+// `s - 6` in two bits spells the 6 as `2'h2`, which holds at two bits only: the
+// text needs a cast when it is an operand of the 8-bit sum.
+TEST(CgenVerilog, SumWithACutConstantKeepsItsWidth) {
+  const std::string name = "sum_cut_constant";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  io->add_input("s", 1);
+  io->set_bits("s", 4);
+  io->set_unsign("s", true);
+  io->add_input("k", 2);
+  io->set_bits("k", 7);
+  io->set_unsign("k", true);
+  io->add_output("o", 3);
+  io->set_bits("o", 8);
+  io->set_unsign("o", true);
+  auto graph = io->create_graph();
+  gu::set_ubits(graph->get_input_pin("s"), 4);
+  gu::set_ubits(graph->get_input_pin("k"), 7);
+  auto diff = gu::create_typed_node(*graph, Ntype_op::Sum);
+  gu::setup_sink_by_name(diff, "as").connect_driver(graph->get_input_pin("s"));
+  gu::setup_sink_by_name(diff, "bs").connect_driver(gu::create_const(*graph, *Dlop::create_integer(6)));
+  gu::set_ubits(diff.create_driver_pin(0), 2);
+  auto sum = gu::create_typed_node(*graph, Ntype_op::Sum);
+  gu::setup_sink_by_name(sum, "as").connect_driver(diff.create_driver_pin(0));
+  gu::setup_sink_by_name(sum, "as").connect_driver(graph->get_input_pin("k"));
+  gu::set_ubits(sum.create_driver_pin(0), 8);
+  sum.create_driver_pin(0).connect_sink(graph->get_output_pin("o"));
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream file(name + "/" + name + ".v");
+  const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  EXPECT_NE(text.find("$unsigned(2'("), std::string::npos) << text;
+}
+
 // Named nodes and identity masks both bypass ordinary temporary declarations.
 // The cycle must survive as nets rather than recursively expanding expressions.
 TEST(CgenVerilog, CyclicExpressionsRetainNets) {
@@ -640,6 +674,75 @@ TEST(CgenVerilog, InterleavedArrayForwarding) {
   EXPECT_NE(verilog.find("enable_low[0] &&"), std::string::npos) << verilog;
   EXPECT_NE(verilog.find("high[7:4]"), std::string::npos) << verilog;
   EXPECT_NE(verilog.find("low[3:0]"), std::string::npos) << verilog;
+}
+
+// A narrow signed value or lane enable takes its sign in the lanes above it, and
+// a forwarding matrix past an unsized Verilog number is sized.
+TEST(CgenVerilog, MemoryPortValuesKeepSignAndMatrixWidth) {
+  for (const bool lanes : {true, false}) {
+    const std::string name = lanes ? "memory_signed_lanes" : "memory_wide_matrix";
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+    auto io = lib.create_io(name);
+    int port = 0;
+    for (const auto& [input, bits] : {
+             std::tuple{  "clk", 1},
+             std::tuple{"clear", 1},
+             std::tuple{    "a", 2},
+             std::tuple{    "n", 4},
+             std::tuple{   "en", 1}
+    }) {
+      io->add_input(input, port++);
+      io->set_bits(input, bits);
+      const bool is_signed = std::string_view{input} == "n" || (lanes && std::string_view{input} == "en");
+      io->set_unsign(input, !is_signed);
+    }
+    io->add_output("q", port);
+    io->set_bits("q", 8);
+    auto graph = io->create_graph();
+    const auto input = [&](const char* n) {
+      auto p = graph->get_input_pin(n);
+      gu::set_bits(p, static_cast<int>(io->get_bits(n)));
+      io->is_unsign(n) ? gu::set_unsign(p) : gu::set_sign(p);
+      return p;
+    };
+    const auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+    const auto constant = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
+    const auto pin
+        = [&](const char* n, int block) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + block * Ntype::Memory_port_stride); };
+    constant(8).connect_sink(pin("bits", 0));
+    constant(4).connect_sink(pin("size", 0));
+    constant(lanes ? 2 : 1).connect_sink(pin("wensize", 0));
+    constant(Ntype::Memory_type_async).connect_sink(pin("type", 0));
+    constant(lanes ? 1 : int64_t{1} << 32).connect_sink(pin("fwd", 0));
+    if (lanes) {
+      input("clear").connect_sink(pin("reset", 0));  // stored in the module itself
+    }
+    const int reads = lanes ? 1 : 33;
+    for (int block = 0; block <= reads; ++block) {
+      input("a").connect_sink(pin("addr", block));
+      constant(block == 0 ? Ntype::Memory_rdport_write : Ntype::Memory_rdport_async).connect_sink(pin("rdport", block));
+      (block == 0 ? input("en") : constant(1)).connect_sink(pin("enable", block));
+    }
+    input("clk").connect_sink(pin("clock_pin", 0));
+    input("n").connect_sink(pin("din", 0));
+    const auto q = mem.create_driver_pin(static_cast<hhds::Port_id>(reads));
+    gu::set_bits(q, 8);
+    gu::set_sign(q);
+    q.connect_sink(graph->get_output_pin("q"));
+    std::filesystem::create_directories(name);
+    ASSERT_NO_THROW(Cgen_verilog{name}.do_from_graph(graph));
+    std::ifstream file(name + "/" + name + ".v");
+    const std::string verilog{std::istreambuf_iterator<char>(file), {}};
+    if (lanes) {
+      EXPECT_NE(verilog.find("if (en) __lhdmem"), std::string::npos) << verilog;
+      EXPECT_NE(verilog.find("[a][7:4] <= {4{n[3]}};"), std::string::npos) << verilog;
+      EXPECT_NE(verilog.find("? {4{n[3]}} :"), std::string::npos) << verilog;
+      EXPECT_EQ(verilog.find("4'b0"), std::string::npos) << verilog;
+    } else {
+      EXPECT_NE(verilog.find(".FWD(33'h100000000)"), std::string::npos) << verilog;
+      EXPECT_NE(verilog.find("wr_din_0({{4{n[3]}},n[3:0]})"), std::string::npos) << verilog;
+    }
+  }
 }
 
 // A graph-IO pin without a `bits` attr is declared with its GraphIO width also

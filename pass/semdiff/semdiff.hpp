@@ -75,6 +75,7 @@ struct Semdiff_options {
   std::string id_granularity = "pair";  // pair | region
   bool verbose = false;                 // print per-side statistics
   bool dump_state = false;              // per-state-cell listing (algorithm iteration aid)
+  bool list_state = false;              // fill Match_result::a_cells/b_cells (`lhd tool diff --memory|--register`)
   double name_noise = 0.0;              // NL2NL-style experiment: destroy this fraction of
                                         // impl-side state keys before tier-1 (0 = off)
   uint64_t noise_seed = 1;              // selects WHICH keys are destroyed (deterministic)
@@ -185,6 +186,27 @@ struct State_pair {
   uint32_t round = 0;   // fixed-point round that decided it (diagnostics)
 };
 
+// One state cell and what the match decided about it (list_state only). Cells
+// of the two sides that correspond share a non-zero `pair`; a reconstructed
+// aggregate shares one id among all its leaves, so an id can name several cells
+// of one side.
+struct State_decision {
+  enum class Match : uint8_t {
+    name,        // tier 1: the same name
+    structure,   // tier 2: the same full signature under another name
+    seeded,      // a caller-supplied pair (seed_pairs), or a bridged physical name
+    ambiguous,   // unpaired: several candidates share its signature
+    kind,        // unpaired: the same connections, but another width, init or cell kind
+    none,        // unpaired: no counterpart
+    bank_bit,    // unpaired: a storage bit of a memory the other side keeps
+    clock_gate,  // unpaired: a clock-gate latch synthesis inserted
+  };
+  std::string name;  // raw hier name inside its definition
+  bool is_mem = false;
+  uint64_t pair = 0;
+  Match match = Match::none;
+};
+
 struct Match_result {
   uint32_t regions = 0;  // distinct match ids assigned (> 0)
   uint32_t a_matched = 0, a_unmatched = 0;
@@ -223,6 +245,8 @@ struct Match_result {
   // Partial banks (Memory_projection::removed_bits > 0): kept apart, a proof must not consume them as they stand.
   std::vector<livehd::state_match::Memory_projection> memory_partial_projections;
   std::vector<std::string> a_state_unpaired, b_state_unpaired;
+  // list_state only: every state cell of each side, in node order.
+  std::vector<State_decision> a_cells, b_cells;
   // Memories whose correspondence GENUINELY diverges — unpaired with a kind/init
   // mismatch or no counterpart, NOT mere symmetric `ambiguous` (which is
   // occurrence-safe). Raw hier names, for lec's diverged-use collapse guard

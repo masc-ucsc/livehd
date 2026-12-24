@@ -87,6 +87,15 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
   `std.clog2(x)` — Verilog `$clog2` (`std.clog2(1) == 0`, `std.clog2(13) == 4`,
   `std.clog2(16) == 4`, `std.clog2(17) == 5`), comptime only, compile error for
   `x <= 0` or a runtime `x`. `std` is a built-in namespace (no `import`).
+* A bound of a type that cannot be evaluated is an error, never a guessed width.
+  It may read a comptime record of the file (`Unsigned(max=rob.depth - 1)`) or a
+  generic (`max=Q.depth - 1`), not a value through an import.
+* A declared range is a promise its reads use: `mem[i]` with
+  `i:Unsigned(max=159)` is in range for 160 entries, on a port, a `reg` or a
+  record field. `wrap` keeps bits, so it breaks that promise for a maximum that
+  is not one under a power of 2; write `(i + 1)%160` instead. A bit write at a
+  runtime or loop position (`h#[k] = x`) is an overflow error for such a type.
+  LEC and formal drive such an input of the top with its declared values only.
 * `Bool` and integers never mix — not in expressions, not at port boundaries,
   not on instance outputs: `if x != 0 {}`; Bool→bit is `U1(flag)` (true == 1;
   also `U<N>(flag)`/`Unsigned(flag)` — `Signed(true) == -1` is a
@@ -390,7 +399,8 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
 * Register attributes at declaration:
   `reg c:U8:[clock_pin=clk2, reset_pin=rst2, async=true, posclk=false] = 3`.
   A `*_pin` attribute (`clock_pin`, `reset_pin`, …) is written WITHOUT `ref`
-  (`reset_pin=my_wire` is a connection, not a read of the value;
+  (`reset_pin=my_wire` is a connection, not a read of the value; a `mut` or a
+  loop-body `const`, also in `enable=`, is its value at the declaration;
   `clock_pin=ref clk` is a compile error); `reset_pin=false` means no reset.
   `clock_pin` names a `Clock`: a `Clock` input, a gated clock
   `Clock(clock_pin=clk, enable=en)` or a child's `Clock` output, never a
@@ -423,8 +433,7 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   `reset_pin=r2`), every child `Clock` input is bound by name, and relying on
   it is a compile error (`clock-ambiguous`). So a module that gates a clock
   writes `clock_pin=clk` on its ungated registers too; to keep registers
-  implicit, put the gated logic in a child with one `Clock` input (a `stage[N]`
-  cannot be pinned: use a `reg` there). With none, a
+  implicit, put the gated logic in a child with one `Clock` input. With none, a
   `clock:Clock` / `reset:Reset` input is minted (a non-`Clock` input already
   named `clock`, or non-`Reset` named `reset`, is then a compile error; the
   body cannot name the minted `clock`, declare it as an input to read it) and
@@ -511,7 +520,8 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   (`o = if rd { m[i] } else { 0sb? }`). `::[validcheck=false]` on a lambda
   opts out (combine: `::[timecheck=false, validcheck=false]`).
   The valid crosses `comb`/`mod` call ports (a hidden `<entry>__valid` port
-  per port entry, minted only where needed; avoid naming a port `x__valid`):
+  per port entry, minted only where needed and shared by the record fields
+  that always have the same valid; avoid naming a port `x__valid`):
   an output is a commit point only at the top, an instance's output is checked
   by its consumer, so a valid-qualified bundle needs no `0sb?` guard. A
   `pipe` port carries no valid: a value handed to one commits there; a write
@@ -578,6 +588,19 @@ mod mac(in1:U16, in2:U16) -> (out:U32@[4]) {
 * `x@[N]` — pure cycle typecheck (absolute cycle counted from the lambda
   inputs), legal on LHS and RHS, in `mod` and `pipe` bodies. It **never
   inserts flops**; a mismatch is a compile error. `@[]` opts out.
+* `stage[N] t:T:[enable=go, clear_pin=kill] = v` — a stage that can hold and
+  drop its tokens (`mod` only, one fixed `N >= 1`, top level of the body). Reset
+  or clear (every token dropped) > `enable` false (payload and valid kept) >
+  advance. `t.[valid]` follows the token and is a status of the current cycle.
+  An earlier condition that selects `t` needs `t.[valid]` on the same path (`if
+  go { if t.[valid] { x = t } }`, both read now), else `stage-control-condition`;
+  one that selects a plain stage's value still moves with that value.
+  An arm that writes a constant, `nil` or the register's own value follows the
+  plain-stage values written to the same register (one token takes one arm).
+  Without a type write `t::[...]`. Also `reset_pin`, `clock_pin`, `posclk`,
+  `negreset`, `async`; `initial`, `latch` and memory attributes are errors
+  (`stage-attr`). Give the value its
+  condition (`mut v:T = nil; if go { v = x }`), not the stage.
 * A bare/ranged `pipe` call must be consumed by `stage[N]`. There is no
   implicit alignment: to mix values from different cycles, delay explicitly
   with `stage[N] x = v` or `past[n](v)`. An accumulator over a pipelined unit
@@ -766,6 +789,13 @@ formal cnt.bounded {
   types (`pub type`, parameterized aliases too), enums (`pub enum`) and constants
   can be imported: `const lib = import("file")` /
   `import("file.pub_name")` / `import("proj/file")`. No glob patterns.
+  `import("prp/<module>")` is the library inside `lhd` (reserved name).
+* Circular queue: `const queue = import("prp/cursor")` with a comptime record per
+  queue, `comptime const rob = (const depth=160, const id=1)`. Use
+  `queue.Cursor<rob>` for ports and registers, `p.index` to index the memory,
+  and `at`, `advance`, `retreat`, `distance`, `empty`, `full`, `older`,
+  `expand`/`entry`/`slot<Q=rob, O=ops>` (docs `13-stdlib.md`). Do not hand-write
+  a pointer with a wrap bit. The cursors of queues with different `id`s do not mix.
   `pub mut`, `pub reg` and `pub wire` are compile errors; the SYNTHESIZABLE
   cross-hierarchy register attach (`regref` by string path, zero-or-many
   matches) is TBD — design code reaches registers through the ordinary
@@ -948,8 +978,8 @@ Do not generate these unless explicitly asked:
   (The `test`-block `regref` works — see Tests.)
 * `cover`/`covercase`; in-language `lec()`; `.[rand]`/`.[crand]` (rejected in
   test blocks and design bodies; survive only where they constant-fold).
-* `macro=` memory-compiler binding; `import("prp")` stdlib (the built-in
-  `std` namespace with `std.clog2` needs no import); the `retime` register
+* `macro=` memory-compiler binding; every `prp` library module except
+  `prp/cursor`; the `retime` register
   attribute (parses, warns, not lowered).
 * The landing-cycle rule for a BODY `reg` driving a `mod` output is unsettled
   (see Registers and timing).
@@ -978,6 +1008,7 @@ and cycles that distinguish the expected behavior. These fixtures show the
 relevant source shapes:
 
 * [Untyped inputs at two widths](../../../inou/prp/tests/sim/comb_untyped_bits_two_widths.prp)
+* [A queue with library cursors](../../../inou/prp/tests/sim/cursor_rob_queue.prp)
 * [Nested configuration records forwarded to a child](../../../inou/prp/tests/sim/generic_config_record.prp)
 * [Indexed record storage and a whole-record selection](../../../inou/prp/tests/sim/record_memory_extent.prp)
 * [Loop writes and read ordering](../../../inou/prp/tests/sim/loop_reg_array_write.prp)

@@ -1,0 +1,12 @@
+/*
+:name: memory_port_lane_width
+:type: error
+:tolg: 1
+:error: memory 'm' has wensize=3, which does not divide its 16-bit entries into equal lanes
+:help: number of write lanes of one entry
+*/
+pub mod lane_width(we:Bool, a:U4, d:U16) -> (q:U16@[0]) {
+  reg m:[16]U16:[wensize=3] = nil  // locate_error_here
+  if we { m[a] = d }
+  q = m[a]
+}

@@ -1,0 +1,29 @@
+/*
+:name: memory_port_row_lanes_1
+:lec_expect: proven
+*/
+// memory_port_row_lanes without the port spec: the declared ports are a promise, so
+// they do not change what the design does.
+pub mod memory_port_row_lanes(we:Bool, wx:Bool, way:U2, a:U5, d:U6, e:U24, ra:U3)
+  -> (qs:U24@[0], qt:U24@[0], qu:U24@[0], qv:U24@[0]) {
+  reg s:[8]U24:[ordering="old"] = nil
+  reg t:[8]U24:[ordering="old"] = nil
+  reg u:[8]U24:[ordering="old"] = nil
+  reg v:[8]U24:[ordering="old"] = nil
+  if we {
+    s[a%8]#[way*6..+6] = d
+    t[a%8]#[way*6..+6] = d
+    u[(a/2)%8]#[0..=11] = e#[0..=11]
+  }
+  if wx {
+    u[(a/2)%8]#[12..=23] = e#[12..=23]
+    v[a%8] = e
+  }
+  if we {
+    v[a%8]#[6..=11] = d
+  }
+  qs = s[ra]
+  qt = t[ra]
+  qu = u[ra]
+  qv = v[ra]
+}

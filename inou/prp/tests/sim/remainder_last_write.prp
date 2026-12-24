@@ -1,0 +1,51 @@
+/*
+:name: remainder_last_write
+:type: simulation
+*/
+// `x % 160` may drop or shorten the reduction only by a range that holds at
+// every read. The last write to a name says less: a loop body writes `s` twice
+// and narrows it in one iteration, a register is read before its next value.
+mod lanes(v:[3]U9) -> (o:[3]U8@[]) {
+  for k in 0..<3 {
+    mut s:U9 = v[k]
+    if k == 2 {
+      s = v[k] & 15
+    }
+    o[k] = s%160
+  }
+}
+pub mod remainder_last_write(clock:Clock, reset:Reset, v0:U9, v1:U9, v2:U9, i:Unsigned(max=159), n:U8) -> (o0:U8@[], o1:U8@[], o2:U8@[], sum:U8@[], first:U8@[]) {
+  const v:[3]U9 = [v0, v1, v2]
+  const o = lanes(v=v)
+  o0 = o[0]
+  o1 = o[1]
+  o2 = o[2]
+  reg h:U9:[reset_pin=reset] = 400
+  first = h%160
+  h = 5
+  // Under twice the divisor: a compare and a subtract.
+  sum = (i + (n & 127))%160
+}
+test remainder_last_write.values {
+  mut d = remainder_last_write
+  d.reset = true
+  d.v0 = 500
+  d.v1 = 200
+  d.v2 = 511
+  d.i = 159
+  d.n = 127
+  step
+  assert(d.o0 == 20)
+  assert(d.o1 == 40)
+  assert(d.o2 == 15)
+  assert(d.first == 80)
+  assert(d.sum == 126)
+  d.reset = false
+  d.i = 32
+  step
+  assert(d.sum == 159)
+  d.i = 33
+  step
+  assert(d.first == 5)
+  assert(d.sum == 0)
+}

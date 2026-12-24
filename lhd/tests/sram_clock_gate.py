@@ -148,8 +148,9 @@ synth("late_ports", lib=late)
 
 
 # A mask can have independent lanes. Both bits of the second port must reach the OR tree.
+# It has an address of its own: two writes at one address are one masked port.
 source.write_text(rtl.replace("if (we) bank[wa] <= wd;",
-                              "begin if (we) bank[wa][7:0] <= wd[7:0]; if (data[0]) bank[wa][15:8] <= wd[15:8]; end"))
+                              "begin if (we) bank[wa][7:0] <= wd[7:0]; if (data[0]) bank[a][15:8] <= wd[15:8]; end"))
 _, text, memory, _ = synth("mask", gated=1)
 mask = re.search(r"\.wr_enable_1\((\w+)\)", memory)[1]
 for bit in (0, 1):

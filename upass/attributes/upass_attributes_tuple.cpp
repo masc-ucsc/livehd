@@ -153,9 +153,17 @@ void uPass_attributes::process_tuple_get() {
     move_to_parent();
     return;
   }
+  // `h["index"]` names the same field as `h.index`.
+  const auto selector = [&] {
+    auto text = current_text();
+    if (text.size() >= 2 && text.front() == '\'' && text.back() == '\'') {
+      text = text.substr(1, text.size() - 2);
+    }
+    return std::string{text};
+  };
   std::string field_key;
   if (Lnast_ntype::is_const(get_raw_ntype())) {
-    field_key = std::string{current_text()};
+    field_key = selector();
   } else if (Lnast_ntype::is_ref(get_raw_ntype())) {
     // Runtime/symbolic field — we cannot canonicalize without a constant.
     // Drop alias rather than recording a fragile entry.
@@ -167,7 +175,7 @@ void uPass_attributes::process_tuple_get() {
   while (move_to_sibling()) {
     if (Lnast_ntype::is_const(get_raw_ntype())) {
       field_key += '.';
-      field_key += current_text();
+      field_key += selector();
     } else {
       // Symbolic continuation — bail out.
       field_key.clear();

@@ -1,0 +1,13 @@
+/*
+:name: stage_clear_unread_valid
+:type: warning
+:stage: lgraph
+:warning: names .clear_pin=kill., but nothing reads its ..\[valid\].
+:help: read .s..valid.. where the value is used
+*/
+// A clear empties the stage and leaves its payload: without a read of the
+// valid it changes nothing.
+mod f(a:U8, kill:Bool) -> (x:U8@[1]) {
+  stage[1] s:U8:[clear_pin=kill] = a   // locate_warning_here
+  x = s
+}

@@ -3,6 +3,7 @@
 #include "bitwidth.hpp"
 
 #include <algorithm>
+#include <format>
 #include <memory>
 #include <string_view>
 #include <tuple>
@@ -1558,6 +1559,44 @@ TEST(BitwidthMemory, WriteDataDoesNotWidenSharedMaskedExpression) {
   Bitwidth(10).do_trans(g);
   EXPECT_EQ(gu::bits_of(mux.create_driver_pin(0)), 8);
   EXPECT_TRUE(gu::concat_lane_violation(gu::concat_lanes(concat)).empty());
+}
+
+// `x % 5` marked rem_wraps_once becomes a compare and a subtract per wrap the
+// bits of x allow, after the address it feeds was judged: none with 2 bits, one
+// with 3, two with 4 (10 to 15 also reduce). The mark is a hint, so with 5 bits
+// the cell stays. The 5-entry memory is proven in every case.
+TEST(BitwidthMemory, RemainderThatWrapsOnceIsLowered) {
+  namespace gu = livehd::graph_util;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_wrap_once");
+  for (const int bits : {2, 3, 4, 5}) {
+    auto io = lib.create_io(std::format("wrap_once_{}", bits));
+    io->add_input("x", 1);
+    io->set_bits("x", bits);
+    io->set_unsign("x", true);
+    io->add_output("q", 2);
+    io->set_bits("q", 8);
+    auto g = io->create_graph();
+    const auto constant = [&](int value) { return gu::create_const(*g, *Dlop::create_integer(value)); };
+    auto rem = gu::create_typed_node(*g, Ntype_op::Rem);
+    rem.attr(livehd::attrs::rem_wraps_once).set(uint32_t{1});
+    g->get_input_pin("x").connect_sink(gu::setup_sink_by_name(rem, "a"));
+    constant(5).connect_sink(gu::setup_sink_by_name(rem, "b"));
+    gu::set_ubits(rem.create_driver_pin(0), bits);
+    auto memory = gu::create_typed_node(*g, Ntype_op::Memory);
+    auto addr = gu::setup_sink_by_name(memory, "addr");
+    rem.create_driver_pin(0).connect_sink(addr);
+    constant(8).connect_sink(gu::setup_sink_by_name(memory, "bits"));
+    constant(5).connect_sink(gu::setup_sink_by_name(memory, "size"));
+    gu::set_ubits(memory.create_driver_pin(0), 8);
+    memory.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
+    Bitwidth(10).do_trans(g);
+    EXPECT_TRUE(memory.attr(livehd::attrs::mem_address_proven).has()) << bits;
+    EXPECT_FALSE(memory.attr(livehd::attrs::mem_address_declared).has()) << bits;
+    const auto count = [&](Ntype_op op) { return std::ranges::count_if(g->body().nodes(), [&](const auto& n) { return gu::type_op_of(n) == op; }); };
+    EXPECT_EQ(count(Ntype_op::Rem), bits == 5 ? 1 : 0) << bits;
+    EXPECT_EQ(count(Ntype_op::Sum), bits == 4 ? 2 : bits == 3 ? 1 : 0) << bits;
+    EXPECT_EQ(addr.get_driver_pin() == g->get_input_pin("x"), bits == 2);
+  }
 }
 
 // P7: the post-convergence window rewrite pushes Get_mask(And(x, c), [0,2))

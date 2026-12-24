@@ -53,9 +53,11 @@ cc_library(
         "io_decls.hpp",
         "loop_split.hpp",
         "memory_ports.hpp",
+        "memory_view.hpp",
         "width_validation.hpp",
         "node_util.hpp",
         "register_replica.hpp",
+        "same_value.hpp",
         "port_reach.hpp",
         "port_reach_step.hpp",
         "reduce_lower.hpp",
@@ -121,7 +123,8 @@ cc_library(
 # each test opens its own uniquely named Hhds_graph_library): cell_test (Ntype
 # sink/name metadata), node_util_smoke (hotmux/mask/hier-name helpers),
 # const_pool_smoke (create_const pooling), ge_weight_smoke (node_util ge_weight),
-# memory_ports_smoke (memory port numbering and fwd/undef matrix rows).
+# memory_ports_smoke (memory port numbering and fwd/undef matrix rows),
+# memory_view_smoke (one reading of a Memory cell, its declared spec and sites).
 cc_test(
     name = "graph_util_test",
     srcs = [
@@ -129,6 +132,7 @@ cc_test(
         "const_pool_smoke.cpp",
         "ge_weight_smoke.cpp",
         "memory_ports_smoke.cpp",
+        "memory_view_smoke.cpp",
         "node_util_smoke.cpp",
     ],
     copts = COPTS,

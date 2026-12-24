@@ -744,6 +744,43 @@ TEST(CombEquiv, IntBlastDoesNotRetryAnExhaustedSingleEngine) {
   }
 }
 
+// A pass can leave a predicate on a wider pin (it replaced a Mux of 0 and 1):
+// the value is still one bit, zero-extended.
+TEST(CombEquiv, PredicateOnAWiderPinProven) {
+  hhds::GraphLibrary lib;
+  const auto build = [&](Ntype_op op, int pin_bits) {
+    auto io = lib.create_io(std::format("wide_predicate_{}_{}", Ntype::get_name(op), pin_bits));
+    int port = 0;
+    for (const auto* name : {"a", "b", "c"}) {
+      io->add_input(name, port++);
+      io->set_bits(name, 2);
+      io->set_unsign(name, true);
+    }
+    io->add_output("out", port);
+    io->set_bits("out", 2);
+    io->set_unsign("out", true);
+    auto g = io->create_graph();
+    auto test = graph_util::create_typed_node(*g, op);
+    g->get_input_pin("a").connect_sink(graph_util::setup_sink_pid(test, 0));
+    if (op != Ntype_op::Ror) {
+      g->get_input_pin("b").connect_sink(graph_util::setup_sink_by_name(test, op == Ntype_op::EQ ? "as" : "bs"));
+    }
+    auto value = test.create_driver_pin(0);
+    graph_util::set_ubits(value, pin_bits);
+    auto sum = graph_util::create_typed_node(*g, Ntype_op::Xor);
+    value.connect_sink(graph_util::setup_sink_by_name(sum, "as"));
+    g->get_input_pin("c").connect_sink(graph_util::setup_sink_by_name(sum, "as"));
+    graph_util::set_ubits(sum.create_driver_pin(0), 2);
+    sum.create_driver_pin(0).connect_sink(g->get_output_pin("out"));
+    return g;
+  };
+  for (const auto op : {Ntype_op::EQ, Ntype_op::LT, Ntype_op::GT, Ntype_op::Ror}) {
+    const auto wide = build(op, 2), narrow = build(op, 1);
+    const auto result = lec::prove_equal(wide.get(), narrow.get());
+    EXPECT_EQ(result.verdict, Verdict::Proven) << Ntype::get_name(op) << ": " << result.detail;
+  }
+}
+
 TEST(CombEquiv, AndVsOrRefuted) {
   hhds::GraphLibrary lib;
   auto ref = build_binop(lib, "ref", Ntype_op::And, 4);

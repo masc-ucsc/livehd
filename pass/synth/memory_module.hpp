@@ -100,6 +100,9 @@ using Direct_memory = std::function<bool(std::string_view, const hhds::Node_clas
 std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold mode, uint64_t max_bits,
                                                                std::vector<Memory_row>* report = nullptr, const Direct_memory& direct = {});
 
+// The part of a `cgen_memory_*` module name that tells which memory it encloses.
+std::string memory_instance_key(const hhds::Node_class& mem);
+
 // Enclose one Memory node of `parent` in its native instance module (the `cgen_memory_*` shape an
 // inline-array memory gets from build_memory_modules): the node becomes a Sub of a new module in
 // parent's library, marked attrs::memory_module. Returns that module.

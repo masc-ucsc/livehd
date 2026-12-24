@@ -1,0 +1,16 @@
+/*
+:name: cycle_check_generic
+:type: error
+:error: .t. lands at cycle 1, not 3 as .@.3.. asserts
+*/
+// `t@[L]` in the body follows the generic: `t` is one cycle deep, so the check
+// holds for `L=1` and fails for `L=3`.
+mod f<L=1>(a:U8) -> (x:U8@[1]) {
+  stage[1] t:U8 = a
+  x = t@[L]        // locate_error_here
+}
+
+pub mod top(a:U8) -> (x:U8@[1], y:U8@[1]) {
+  x = f<L=1>(a)
+  y = f<L=3>(a)
+}

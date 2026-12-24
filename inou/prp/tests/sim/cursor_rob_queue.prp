@@ -1,0 +1,48 @@
+/*
+:name: cursor_rob_queue
+:type: simulation
+*/
+// The cursor of a queue indexes its storage as it is: no modulo, no mask.
+const q = import("prp/cursor")
+comptime const rob = (const depth=5, const id=1)
+
+pub mod cursor_queue(clock:Clock, reset:Reset, push:Bool, d:U8, pop:Bool) -> (v:Bool@[], o:U8@[], n:q.Count<rob>@[], full:Bool@[]) {
+  reg mem:[rob.depth]U8 = nil
+  reg head:q.Cursor<rob> = q.at<rob>(index=0, phase=0)
+  reg tail:q.Cursor<rob> = q.at<rob>(index=0, phase=0)
+  v    = !q.empty<rob>(head=head, tail=tail)
+  full = q.full<rob>(head=head, tail=tail)
+  n    = q.distance<rob>(head=head, p=tail)
+  o    = mem[head.index]
+  if push and !full {
+    mem[tail.index] = d
+    tail = q.advance<rob>(p=tail, n=1)
+  }
+  if pop and v {
+    head = q.advance<rob>(p=head, n=1)
+  }
+}
+
+test cursor_queue.fifo {
+  mut a = cursor_queue
+  a.reset = true
+  a.push  = false
+  a.pop   = false
+  a.d     = 0
+  step
+  a.reset = false
+  mut pushed:U8 = 0
+  mut popped:U8 = 0
+  tick 200 {
+    const used = pushed - popped
+    assert(a.n == used and a.v == (used != 0) and a.full == (used == 5))
+    assert(used == 0 or a.o == popped)
+    a.push = (clock/7)%3 != 1
+    a.pop  = (clock/11)%2 == 1
+    a.d    = pushed
+    step
+    if a.push and used != 5 { wrap pushed += 1 }
+    if a.pop and used != 0 { wrap popped += 1 }
+  }
+  assert(popped > 40)
+}

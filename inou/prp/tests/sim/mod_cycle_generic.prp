@@ -1,0 +1,32 @@
+/*
+:name: mod_cycle_generic
+:type: simulation
+*/
+// A generic names the landing cycle of a mod output (`o:U8@[L]`), so one
+// parameter sets the depth and the interface.
+mod dly<L=2>(a:U8) -> (o:U8@[L]) {
+  stage[L] t = a
+  o = t@[L]       // the check follows the generic
+}
+
+mod now<L=0>(a:U8) -> (o:U8@[L]) {
+  o = a
+}
+
+pub mod mod_cycle_generic(a:U8) -> (o0:U8@[0], o1:U8@[1], o2:U8@[2], o3:U8@[3]) {
+  o0 = now(a)
+  o1 = dly<L=1>(a)
+  o2 = dly(a)
+  o3 = dly<L=3>(a)
+}
+
+test mod_cycle_generic.depths {
+  mut d = mod_cycle_generic
+  for i in 0..<20 {
+    d.a = i
+    step
+    if i > 6 {
+      assert(d.o0 == i and d.o1 == i and d.o2 == i - 1 and d.o3 == i - 2)
+    }
+  }
+}

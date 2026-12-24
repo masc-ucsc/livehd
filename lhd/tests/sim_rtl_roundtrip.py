@@ -61,7 +61,7 @@ def check(name, rtl, stimulus, checks, cpp):
     for language in ("verilog", "pyrope"):
         if ARGS.part not in ("all", language):
             continue
-        entry = 'lg:top' if language == "verilog" else 'prp/top.top'
+        entry = 'lg:top' if language == "verilog" else './prp/top.top'
         tb = work / f"{language}_tb.prp"
         tb.write_text(f'''const design = import("{entry}")
 test top.compare {{

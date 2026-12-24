@@ -290,6 +290,39 @@ def main():
     send(proc, {'jsonrpc': '2.0', 'method': 'textDocument/didClose',
                 'params': {'textDocument': {'uri': uri2}}})
 
+    # ── the library inside lhd: import("prp/cursor") ────────────────────────
+    # Its source is no file, so a definition has nothing to open: the member has
+    # none and the binding lists its own statement. Hover still knows the member.
+    uri3 = 'file://' + os.path.join(libdir, 'queue.prp')
+    send(proc, {'jsonrpc': '2.0', 'method': 'textDocument/didOpen',
+                'params': {'textDocument': {
+                    'uri': uri3, 'languageId': 'pyrope', 'version': 1,
+                    'text': 'const queue = import("prp/cursor")\n'
+                            'comptime const rob = (const depth=5, const id=1)\n'
+                            'comb same(a:queue.Cursor<rob>, b:queue.Cursor<rob>) -> (r:Bool) {\n'
+                            '  r = queue.empty<rob>(head=a, tail=b)\n'
+                            '}\n'}}})
+    send(proc, {'jsonrpc': '2.0', 'id': 23, 'method': 'textDocument/diagnostic',
+                'params': {'textDocument': {'uri': uri3}}})
+    rep = read_response(proc, 23).get('result', {})
+    if rep.get('items'):
+        fail('import("prp/cursor") should resolve in the server: %r' % rep)
+    for rid, line, ch, want in ((20, 3, 13, 0), (21, 0, 7, 1)):
+        send(proc, {'jsonrpc': '2.0', 'id': rid, 'method': 'textDocument/definition',
+                    'params': {'textDocument': {'uri': uri3},
+                               'position': {'line': line, 'character': ch}}})
+        defs = read_response(proc, rid).get('result') or []
+        if len(defs) != want or any(d.get('uri') != uri3 for d in defs):
+            fail('a library definition should list no file but the importer: %r' % defs)
+    send(proc, {'jsonrpc': '2.0', 'id': 22, 'method': 'textDocument/hover',
+                'params': {'textDocument': {'uri': uri3},
+                           'position': {'line': 3, 'character': 13}}})
+    hov = read_response(proc, 22).get('result')
+    if not hov or 'comb' not in hov.get('contents', {}).get('value', ''):
+        fail('hover on a library member should report its comb kind: %r' % hov)
+    send(proc, {'jsonrpc': '2.0', 'method': 'textDocument/didClose',
+                'params': {'textDocument': {'uri': uri3}}})
+
     # didSave keeps the good text; didClose drops the buffer.
     send(proc, {'jsonrpc': '2.0', 'method': 'textDocument/didSave',
                 'params': {'textDocument': {'uri': uri}, 'text': GOOD}})

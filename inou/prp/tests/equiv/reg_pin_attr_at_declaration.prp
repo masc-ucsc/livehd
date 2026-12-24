@@ -1,0 +1,18 @@
+/*
+:name: reg_pin_attr_at_declaration
+:type: equiv
+*/
+// A pin attribute that names a `mut` reads it where the register is declared:
+// a later write of the variable does not reach the register.
+pub mod reg_pin_attr_at_declaration(reset:Reset, a:U8, h:Bool, k:Bool, e:Bool) -> (x:U8@[], y:U8@[]) {
+  mut c:Bool = h
+  mut n:Bool = e
+  reg s:U8:[clear_pin=c, enable=n] = 0
+  x = s
+  s = a
+  c = k
+  n = not e
+  reg t:U8:[clear_pin=c, enable=n] = 0
+  y = t
+  t = a
+}

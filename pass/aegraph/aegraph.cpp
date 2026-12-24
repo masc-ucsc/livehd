@@ -2731,7 +2731,7 @@ void Engine::build_all(const std::vector<hhds::Node_class>& producers_first) {
       dead_candidates_.push_back(node);  // dead on arrival: the sweep deletes it
       continue;
     }
-    if (gu::type_op_of(node) == Ntype_op::Rem && address_cone.contains(node.get_class_index())) {
+    if (gu::type_op_of(node) == Ntype_op::Rem && (address_cone.contains(node.get_class_index()) || node.attr(livehd::attrs::rem_wraps_once).has())) {
       ++stats_.skeleton;
       continue;
     }

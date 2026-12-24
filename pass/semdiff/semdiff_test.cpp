@@ -9,6 +9,7 @@
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -686,6 +687,46 @@ TEST(Semdiff, StatePairingRenamedPipeline) {
   // The paired seeds let the WHOLE structure match: nothing left unmatched.
   EXPECT_EQ(0U, r.a_unmatched);
   EXPECT_EQ(0U, r.b_unmatched);
+}
+
+// list_state: every state cell with its pair id and why it did or did not pair.
+TEST(Semdiff, ListStateNamesEveryDecision) {
+  using Match = livehd::semdiff::State_decision::Match;
+  auto by_name = [](const std::vector<livehd::semdiff::State_decision>& cells) {
+    std::map<std::string, livehd::semdiff::State_decision> out;
+    for (const auto& c : cells) {
+      out.emplace(c.name, c);
+    }
+    return out;
+  };
+  livehd::semdiff::Semdiff_options o;
+  o.matching_names = true;
+  o.state_pairing = true;
+
+  auto a = build_pipe2("lgdb_semdiff_list_a", "same", "old");
+  auto b = build_pipe2("lgdb_semdiff_list_b", "same", "fresh");
+  EXPECT_TRUE(livehd::semdiff::structural_match(a.get(), b.get(), o).a_cells.empty());  // only on request
+
+  o.list_state = true;
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  auto ref = by_name(r.a_cells);
+  auto impl = by_name(r.b_cells);
+  ASSERT_EQ(2U, ref.size());
+  ASSERT_EQ(2U, impl.size());
+  EXPECT_EQ(Match::name, ref.at("same").match);
+  EXPECT_EQ(ref.at("same").pair, impl.at("same").pair);
+  EXPECT_EQ(Match::structure, ref.at("old").match);
+  EXPECT_NE(0U, ref.at("old").pair);
+  EXPECT_EQ(ref.at("old").pair, impl.at("fresh").pair);
+  EXPECT_NE(ref.at("old").pair, ref.at("same").pair);
+
+  // Without the signature tier the renamed cells have no pair.
+  o.state_pairing = false;
+  r = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  ref = by_name(r.a_cells);
+  EXPECT_EQ(Match::name, ref.at("same").match);
+  EXPECT_EQ(0U, ref.at("old").pair);
+  EXPECT_EQ(Match::none, ref.at("old").match);
 }
 
 TEST(Semdiff, EscapedVerilogStateNameUsesCanonicalIdentity) {

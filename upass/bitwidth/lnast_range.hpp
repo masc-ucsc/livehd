@@ -368,6 +368,24 @@ struct Lnast_range {
     return bounded(lo, hi);
   }
 
+  // Every pattern of the bits that hold this range is one of its values (a U8,
+  // an S5; not `Unsigned(max=4)`, whose 3 bits also hold 5 to 7).
+  bool is_bit_window() const noexcept {
+    const auto window = bit_window();
+    return !unbounded && min == window.min && max == window.max;
+  }
+  // Every value of the bits that hold this range.
+  Lnast_range bit_window() const noexcept {
+    if (unbounded) {
+      return *this;
+    }
+    int bits = 0;
+    while (bits < 62 && ((max >> bits) > 0 || (min >> bits) < -1)) {
+      ++bits;
+    }
+    return min < 0 ? sext_to(bits) : bounded(0, (int64_t{1} << bits) - 1);
+  }
+
   // Logical shift left. The result envelope must cover EVERY shift in
   // [amt.min, amt.max]: a negative endpoint shifted by MORE gets more
   // negative, a positive one larger — evaluate both value endpoints at both

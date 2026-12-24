@@ -1,0 +1,16 @@
+/*
+:name: memory_port_latency
+:type: error
+:tolg: 1
+:error: memory 'm' declares lat=2, but output 'q' uses the data of this read 1 cycle after its address
+:help: register the address before the read or the data after it
+*/
+// One register after the read, and none before it: the data is used one cycle
+// after the address.
+pub mod latency(we:Bool, a:U4, b:U4, d:U8) -> (q:U8@[1]) {
+  reg m:[16]U8:[lat=2] = nil
+  reg data:U8 = nil
+  q = data
+  data = m[a]  // locate_error_here
+  if we { m[b] = d }
+}

@@ -1,0 +1,16 @@
+/*
+:name: memory_port_old_row_and_write
+:type: error
+:tolg: 1
+:error: memory 'm' declares ports=\"1rw\", but 1 read and 1 write can be active in one cycle; it needs ports=\"1r1w\"
+:help: reading the old entry in the cycle of a write takes two ports
+*/
+// The read runs in every cycle, also in the cycle of a write: the old entry
+// and the new one cannot go through one read-write port.
+pub mod old_row(we:Bool, a:U4, d:U8) -> (q:U8@[1]) {
+  reg m:[16]U8:[ports="1rw"] = nil
+  reg old:U8 = nil
+  q = old
+  old = m[a]
+  if we { m[a] = d }  // locate_error_here
+}

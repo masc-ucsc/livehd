@@ -1,0 +1,15 @@
+/*
+:name: stage_hold_scalar
+:type: equiv
+*/
+// Typed and untyped stages with controls. The Pyrope writer keeps the
+// attributes on the declaration (this pair is also in the `prp-p2p` group).
+pub mod stage_hold_scalar(reset:Reset, v:Bool, d:U8, hold:Bool, kill:Bool) -> (o:U8@[], ov:Bool@[]) {
+  mut m:U8 = nil
+  if v { m = d }
+  stage[2] s:U8:[enable=not hold, clear_pin=kill] = m
+  stage[1] u::[enable=not hold] = d
+  ov = s.[valid]
+  o = 0
+  if s.[valid] { o = s } elif u.[valid] { o = u }
+}

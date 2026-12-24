@@ -219,6 +219,10 @@ public:
         pos != std::string_view::npos && pos > 0 && name.find_first_not_of("0123456789", pos + 6) == std::string_view::npos) {
       name = name.substr(0, pos);
     }
+    // `r__carry_next`: `r` inside the body of a rolled loop.
+    if (constexpr std::string_view carry = "__carry_next"; name.ends_with(carry)) {
+      name.remove_suffix(carry.size());
+    }
     for (;;) {
       std::size_t i = 3;
       if (!name.starts_with("inl") || name.size() <= i || name[i] < '0' || name[i] > '9') {

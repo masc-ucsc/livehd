@@ -1,0 +1,12 @@
+/*
+:name: stage_hold_fill
+:type: equiv
+*/
+// `enable=` reads the valid of the stage it belongs to: an empty stage loads.
+pub mod stage_hold_fill(reset:Reset, v:Bool, a:U8, en:Bool) -> (ov:Bool@[], o:U8@[]) {
+  mut d:U8 = nil
+  if v { d = a }
+  stage[2] s:U8:[enable=en or not s.[valid]] = d
+  ov = s.[valid]
+  o  = if s.[valid] { s } else { 0 }
+}

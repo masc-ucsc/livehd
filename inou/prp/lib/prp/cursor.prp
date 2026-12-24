@@ -1,0 +1,61 @@
+// A cursor is a position in a circular queue: an entry index and the parity of
+// its wraps. The queue is a comptime record, `comptime const rob = (const
+// depth=160, const id=1)`. The one-value range of `id` makes the cursors of two
+// queues two types: one is refused where the other is expected.
+pub type Index<Q>  = Unsigned(max=Q.depth - 1)
+pub type Count<Q>  = Unsigned(max=Q.depth)
+pub type Cursor<Q> = (id:Unsigned(max=Q.id, min=Q.id), index:Index<Q>, phase:U1)
+
+pub comb at<Q>(index:Index<Q>, phase:U1) -> (r:Cursor<Q>) {
+  r = (id=Q.id, index=index, phase=phase)
+}
+
+// No divider below: the sum in `advance` is a compare and subtract per wrap that
+// its bits allow, and the other two never form a dividend.
+pub comb advance<Q>(p:Cursor<Q>, n:Count<Q>) -> (r:Cursor<Q>) {
+  const sum = p.index + n
+  r = (id=Q.id, index=sum%Q.depth, phase=p.phase ^ U1(sum >= Q.depth))
+}
+
+pub comb retreat<Q>(p:Cursor<Q>, n:Count<Q>) -> (r:Cursor<Q>) {
+  const at = p.index
+  const index = if at >= n { at - n } else { Q.depth - (n - at) }
+  r = (id=Q.id, index=index, phase=p.phase ^ U1(at < n))
+}
+
+pub comb empty<Q>(head:Cursor<Q>, tail:Cursor<Q>) -> (r:Bool) {
+  r = head.index == tail.index and head.phase == tail.phase
+}
+
+pub comb full<Q>(head:Cursor<Q>, tail:Cursor<Q>) -> (r:Bool) {
+  r = head.index == tail.index and head.phase != tail.phase
+}
+
+// Entries from head up to p, at most one revolution ahead: 0 to depth.
+pub comb distance<Q>(head:Cursor<Q>, p:Cursor<Q>) -> (n:Count<Q>) {
+  const from = head.index
+  const to = p.index
+  const ahead = if to >= from { to - from } else { Q.depth - (from - to) }
+  n = if full<Q>(head=head, tail=p) { Q.depth } else { ahead }
+}
+
+// Age order of two live entries, which are less than one revolution apart.
+pub comb older<Q>(a:Cursor<Q>, b:Cursor<Q>) -> (r:Bool) {
+  r = if a.phase == b.phase { a.index < b.index } else { a.index > b.index }
+}
+
+// The ring O holds O.depth/Q.depth operation slots for each entry of the ring Q.
+pub comb expand<Q, O>(p:Cursor<Q>, slot:Unsigned(max=O.depth/Q.depth - 1)) -> (r:Cursor<O>) {
+  cassert(O.depth%Q.depth == 0)
+  r = (id=O.id, index=p.index*(O.depth/Q.depth) + slot, phase=p.phase)
+}
+
+pub comb entry<Q, O>(p:Cursor<O>) -> (r:Cursor<Q>) {
+  cassert(O.depth%Q.depth == 0)
+  r = (id=Q.id, index=p.index/(O.depth/Q.depth), phase=p.phase)
+}
+
+pub comb slot<Q, O>(p:Cursor<O>) -> (r:Unsigned(max=O.depth/Q.depth - 1)) {
+  cassert(O.depth%Q.depth == 0)
+  r = p.index%(O.depth/Q.depth)
+}

@@ -1,0 +1,13 @@
+/*
+:name: stage_control_call
+:type: error
+:tolg: 1
+:error: stage .t. has register controls, which cannot reach the registers inside the call
+:help: bind the call first
+*/
+pipe[2] dbl(a:U8) -> (y:U9) { y = a + a }
+
+mod f(a:U8, hold:Bool) -> (x:U9@[2]) {
+  stage[2] t:U9:[enable=not hold] = dbl(a)   // locate_error_here
+  x = t
+}

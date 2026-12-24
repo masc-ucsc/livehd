@@ -1,0 +1,20 @@
+// Nine reads before four writes and one after them: only bits 36 to 39 of the
+// forwarding matrix are set, more than an unsized Verilog number holds.
+pub mod memory_wide_forwarding(w0:Bool, w1:Bool, w2:Bool, w3:Bool, a0:U2, a1:U2, a2:U2, a3:U2, d0:U2, d1:U2, d2:U2, d3:U2, r:U2)
+  -> (q:U2@[0], o:[9]U2@[0]) {
+  reg m:[4]U2 = nil
+  o[0] = m[r]
+  o[1] = m[r ^ a0]
+  o[2] = m[r ^ a1]
+  o[3] = m[r ^ a2]
+  o[4] = m[r ^ a3]
+  o[5] = m[a0]
+  o[6] = m[a1]
+  o[7] = m[a2]
+  o[8] = m[a3]
+  if w0 { m[a0] = d0 }
+  if w1 { m[a1] = d1 }
+  if w2 { m[a2] = d2 }
+  if w3 { m[a3] = d3 }
+  q = m[r]
+}

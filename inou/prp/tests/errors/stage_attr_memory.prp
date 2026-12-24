@@ -1,0 +1,10 @@
+/*
+:name: stage_attr_memory
+:type: error
+:error: a .stage. does not take the attribute .wensize.
+:help: it belongs to a .reg. or a memory
+*/
+mod f(a:U8) -> (x:U8@[1]) {
+  stage[1] t:U8:[wensize=1] = a   // locate_error_here
+  x = t
+}

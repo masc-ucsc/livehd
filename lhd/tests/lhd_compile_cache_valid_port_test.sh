@@ -139,6 +139,52 @@ grep -q "r__valid" "$S/src/scold.v" || fail "sibling: the demanded maybe-invalid
 diff -q "$S/src/s2.v" "$S/src/scold.v" >/dev/null \
   || fail "sibling: warm differs from cold: $(diff "$S/src/s2.v" "$S/src/scold.v")"
 
+# The fields of a record whose valids are always equal share one hidden port. A
+# caller edit that gives one field a valid of its own splits the ports of the
+# unchanged callees, and undoing it joins them again.
+R="$W/record"
+mkdir -p "$R/src"
+cat > "$R/src/slot.prp" <<'EOF'
+pub type Entry = (a:U8, b:U8, c:U8)
+pub mod slot(clock:Clock, reset:Reset, fill:Bool, incoming:Entry) -> (moving:Entry@[], live:Bool@[]) {
+  reg e:Entry = nil
+  live = e.[valid]
+  moving = e
+  if fill { e = incoming }
+}
+EOF
+record_top() {  # <a statement between the two slots>
+  cat > "$R/src/top.prp" <<EOF
+const s = import("slot")
+pub mod top(clock:Clock, reset:Reset, go:Bool, x:U8, y:U8, z:U8) -> (o:Bool@[], d:U8@[]) {
+  mut n:s.Entry = nil
+  if go { n = (a=x, b=y, c=z) }
+  const p = s.slot(clock, reset, fill=true, incoming=n)
+  mut m:s.Entry = p.moving
+  $1
+  const q = s.slot(clock, reset, fill=true, incoming=m)
+  o = q.live
+  const c = q.moving.c
+  d = if c.[valid] { c } else { 0 }
+}
+EOF
+}
+rcompile() {  # <emit-name> <workdir>
+  (cd "$R/src" && "$OLDPWD/$LHD" compile slot.prp top.prp --top top --emit "verilog:$1" --workdir "../$2" 2>&1)
+}
+valid_inputs() { grep -c 'input .*incoming.*__valid' "$R/src/$1"; }
+record_top ''
+out=$(rcompile r1.v rwarm) || fail "record: first compile failed: $out"
+[ "$(valid_inputs r1.v)" = 1 ] || fail "record: fields with one valid share its port: $(grep __valid "$R/src/r1.v")"
+record_top 'if x == 3 { m.b = nil }'
+out=$(rcompile r2.v rwarm) || fail "record: warm compile of the split failed: $out"
+out=$(rcompile r2c.v rcold2) || fail "record: cold compile of the split failed: $out"
+[ "$(valid_inputs r2c.v)" = 2 ] || fail "record: a field with its own valid has its own port: $(grep __valid "$R/src/r2c.v")"
+diff -q "$R/src/r2.v" "$R/src/r2c.v" >/dev/null || fail "record split: warm differs from cold: $(diff "$R/src/r2.v" "$R/src/r2c.v")"
+record_top ''
+out=$(rcompile r3.v rwarm) || fail "record: warm compile of the join failed: $out"
+diff -q "$R/src/r3.v" "$R/src/r1.v" >/dev/null || fail "record join: warm differs from cold: $(diff "$R/src/r3.v" "$R/src/r1.v")"
+
 # A design with no nil: an edit that only rewires which input feeds a callee's
 # argument cannot move a hidden port, so the unchanged callee stays restored.
 N="$W/nonil"

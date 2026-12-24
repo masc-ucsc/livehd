@@ -1,0 +1,97 @@
+/*
+:name: stage_hold_kill
+:type: simulation
+*/
+// The response pipeline of a synchronous memory: the read data and its
+// metadata are staged with the same controls, `L` is the one latency knob.
+// Two reads go out back to back; the second is held at the output and killed
+// while it is held, so only the first response emerges, with its own metadata.
+type Meta = (id:U4, way:U3, err:Bool)
+
+mod reader<L=1>(req:Bool, addr:U4, meta:Meta, hold:Bool, kill:Bool, we:Bool, waddr:U4, wdata:U16)
+  -> (rsp:Bool@[L], q:U16@[L], id:U4@[L], way:U3@[L], err:Bool@[L]) {
+  reg bank:[16]U16 = nil
+  mut m:Meta = nil
+  mut d:U16  = nil
+  if req {
+    m = meta
+    d = bank[addr]
+  }
+  stage[L] tag:Meta:[enable=not hold, clear_pin=kill] = m
+  stage[L] data:U16:[enable=not hold, clear_pin=kill] = d
+  if we { bank[waddr] = wdata }
+  assert(data.[valid] == tag.[valid], "the data and its metadata land together")
+  rsp = tag.[valid]
+  q   = if tag.[valid] { data } else { 0 }
+  id  = if tag.[valid] { tag.id } else { 0 }
+  way = if tag.[valid] { tag.way } else { 0 }
+  err = if tag.[valid] { tag.err } else { false }
+}
+
+// Counts the responses taken (valid and not held) and keeps the last one.
+mod bench<L=1>(t:U8) -> (seen:U8@[], q:U16@[], id:U4@[], way:U3@[], err:Bool@[], busy:Bool@[]) {
+  reg count:U8  = 0
+  reg last_q:U16 = 0
+  reg last_m:Meta = (id=0, way=0, err=false)
+  comptime const go = 20
+  const first     = t == go
+  const hold      = t >= go + L + 1 and t < go + L + 4
+  const meta:Meta = if first { (id=7, way=5, err=true) } else { (id=2, way=1, err=false) }
+  const r = reader<L=L>(req=first or t == go + 1, addr=if first { U4(3) } else { U4(9) }, meta, hold, kill=t == go + L + 3, we=t < 16,
+                        waddr=t#[0..<4], wdata=0x100 + t#[0..<4])
+  seen = count
+  q    = last_q
+  id   = last_m.id
+  way  = last_m.way
+  err  = last_m.err
+  busy = r.rsp
+  if r.rsp and not hold {
+    wrap count += 1
+    last_q = r.q
+    last_m = (id=r.id, way=r.way, err=r.err)
+  }
+}
+
+pub mod one(t:U8) -> (seen:U8@[], q:U16@[], id:U4@[], way:U3@[], err:Bool@[], busy:Bool@[]) {
+  const b = bench<L=1>(t)
+  seen = b.seen
+  q    = b.q
+  id   = b.id
+  way  = b.way
+  err  = b.err
+  busy = b.busy
+}
+
+// One extra memory cycle.
+pub mod two(t:U8) -> (seen:U8@[], q:U16@[], id:U4@[], way:U3@[], err:Bool@[], busy:Bool@[]) {
+  const b = bench<L=2>(t)
+  seen = b.seen
+  q    = b.q
+  id   = b.id
+  way  = b.way
+  err  = b.err
+  busy = b.busy
+}
+
+test one.accept {
+  mut d = one
+  for i in 0..<40 {
+    d.t = i
+    step
+    // The second response is presented from cycle 22, held, and gone after the kill of cycle 24.
+    if i == 23 { assert(d.busy, "a held response stays") }
+    if i > 25  { assert(not d.busy, "a killed response never comes back") }
+  }
+  assert(d.seen == 1 and d.q == 0x103 and d.id == 7 and d.way == 5 and d.err, "only the first response emerges")
+}
+
+test two.accept {
+  mut d = two
+  for i in 0..<40 {
+    d.t = i
+    step
+    if i == 24 { assert(d.busy, "a held response stays") }
+    if i > 26  { assert(not d.busy, "a killed response never comes back") }
+  }
+  assert(d.seen == 1 and d.q == 0x103 and d.id == 7 and d.way == 5 and d.err, "only the first response emerges")
+}

@@ -1,0 +1,194 @@
+/*
+:name: tag_lookup
+:type: simulation
+*/
+// The lookup pipe of a cache: requests wait in a circular queue indexed by
+// `prp/cursor`, the head reads a row of a one-port tag bank with one write lane
+// per way, and the row and the request move side by side in controlled stages.
+const queue = import("prp/cursor")
+
+comptime const depth  = 5
+comptime const ways   = 4
+comptime const lookup = (const depth=depth, const id=1)
+
+type Request = (set:U3, tag:U6, id:U4)
+
+mod tag_lookup<L=1>(
+  clock:Clock, reset:Reset,
+  push:Bool, set:U3, tag:U6, id:U4,
+  fill:Bool, fill_set:U3, fill_way:U2, fill_tag:U6,
+  hold:Bool, kill:Bool,
+) -> (full:Bool@[], used:queue.Count<lookup>@[], rsp:Bool@[], hit:U4@[], rsp_id:U4@[]) {
+  reg waiting:[depth]Request = nil
+  reg head:queue.Cursor<lookup> = queue.at<lookup>(index=0, phase=0)
+  reg tail:queue.Cursor<lookup> = queue.at<lookup>(index=0, phase=0)
+  reg tags:[8]U24:[ports="1rw", wensize=ways, lat=L] = nil
+
+  full = queue.full<lookup>(head=head, tail=tail)
+  used = queue.distance<lookup>(head=head, p=tail)
+
+  // A fill has the port. A lookup leaves the queue when the stages advance.
+  const next:Request = waiting[head.index]
+  mut   request:Request = nil
+  mut   row:U24         = nil
+  if fill {
+    tags[fill_set]#[fill_way*6..+6] = fill_tag
+  } elif not hold and not queue.empty<lookup>(head=head, tail=tail) {
+    request = next
+    row     = tags[next.set]
+    head    = queue.advance<lookup>(p=head, n=1)
+  }
+
+  stage[L] meta:Request:[enable=not hold, clear_pin=kill] = request
+  stage[L] data:U24:[enable=not hold, clear_pin=kill]     = row
+  assert(data.[valid] == meta.[valid], "a row lands with its request")
+
+  rsp    = meta.[valid]
+  rsp_id = if meta.[valid] { meta.id } else { 0 }
+  hit    = 0
+  if meta.[valid] {
+    for way in 0..<ways {
+      hit#[way] = data#[way*6..+6] == meta.tag
+    }
+  }
+
+  if push and not queue.full<lookup>(head=head, tail=tail) {
+    waiting[tail.index] = (set=set, tag=tag, id=id)
+    tail = queue.advance<lookup>(p=tail, n=1)
+  }
+}
+
+// The same machine as plain registers: a shift queue, a tag array of registers
+// and a chain of L response slots that are emptied, held or moved together.
+mod plain<L=1>(
+  clock:Clock, reset:Reset,
+  push:Bool, set:U3, tag:U6, id:U4,
+  fill:Bool, fill_set:U3, fill_way:U2, fill_tag:U6,
+  hold:Bool, kill:Bool,
+) -> (full:Bool@[], used:U3@[], rsp:Bool@[], hit:U4@[], rsp_id:U4@[]) {
+  reg count:U3   = 0
+  reg slots:U65  = 0            // 13 bits a request, the oldest in the low bits
+  reg table:U192 = 0
+
+  full = count == 5
+  used = count
+  const oldest = slots#[0..<13]
+
+  const pop = not fill and not hold and count != 0
+  mut left  = count
+  mut held  = slots
+  if pop {
+    left = count - 1
+    held = slots#[13..<65]
+  }
+  if push and left != 5 {
+    for i in 0..<5 {
+      if left == i { held#[i*13..+13] = id#[..] * 512 + tag#[..] * 8 + set#[..] }
+    }
+    left = left + 1
+  }
+
+  mut row:U24 = 0
+  for i in 0..<8 {
+    if oldest#[0..<3] == i { row = table#[i*24..+24] }
+  }
+  mut equal:U4 = 0
+  for way in 0..<ways {
+    equal#[way] = row#[way*6..+6] == oldest#[3..<9]
+  }
+  if fill {
+    for i in 0..<8 {
+      for way in 0..<ways {
+        if fill_set == i and fill_way == way { table#[(i*4+way)*6..+6] = fill_tag }
+      }
+    }
+  }
+
+  mut v = pop
+  mut h = equal
+  mut n = oldest#[9..<13]
+  for k in 0..<L {
+    reg some:Bool = false
+    reg hits:U4   = 0
+    reg name:U4   = 0
+    const old_v = some
+    const old_h = hits
+    const old_n = name
+    if kill { some = false } elif not hold { some = v }
+    if not hold {
+      hits = h
+      name = n
+    }
+    v = old_v
+    h = old_h
+    n = old_n
+  }
+  rsp    = v
+  hit    = if v { h } else { 0 }
+  rsp_id = if v { n } else { 0 }
+  wrap count = left
+  slots  = held
+}
+
+mod pair<L=1>(
+  clock:Clock, reset:Reset,
+  push:Bool, set:U3, tag:U6, id:U4,
+  fill:Bool, fill_set:U3, fill_way:U2, fill_tag:U6,
+  hold:Bool, kill:Bool,
+) -> (same:Bool@[], rsp:Bool@[], hit:U4@[], full:Bool@[]) {
+  const a = tag_lookup<L=L>(clock, reset, push, set, tag, id, fill, fill_set, fill_way, fill_tag, hold, kill)
+  const b = plain<L=L>(clock, reset, push, set, tag, id, fill, fill_set, fill_way, fill_tag, hold, kill)
+  same = a.full == b.full and a.used == b.used and a.rsp == b.rsp and a.hit == b.hit and a.rsp_id == b.rsp_id
+  rsp  = a.rsp
+  hit  = a.hit
+  full = a.full
+}
+
+pub mod bench(clock:Clock, reset:Reset, fast:Bool, r:U40) -> (same:Bool@[], rsp:Bool@[], hit:U4@[], full:Bool@[]) {
+  const push     = r#[0..<2] != 0
+  const set      = r#[2..<4]
+  const tag      = r#[4..<6]
+  const id       = r#[8..<12]
+  const fill     = if fast { r#[12] == 1 } else { true }
+  const fill_set = r#[16..<19]
+  const fill_way = r#[20..<22]
+  const fill_tag = r#[24..<26]
+  const hold     = r#[28..<30] == 0
+  const kill     = r#[32..<36] == 0
+  const p1 = pair<L=1>(clock, reset, push, set, tag, id, fill, fill_set, fill_way, fill_tag, hold, kill)
+  const p2 = pair<L=2>(clock, reset, push, set, tag, id, fill, fill_set, fill_way, fill_tag, hold, kill)
+  same = p1.same and p2.same
+  rsp  = p2.rsp
+  hit  = p1.hit
+  full = p1.full
+}
+
+test bench.model {
+  mut dut = bench
+  mut x:U40 = 0x12_3456_789a
+  mut responses:U16 = 0
+  mut hits:U16  = 0
+  mut fulls:U16 = 0
+  dut.reset = true
+  dut.fast  = false
+  dut.r = 0
+  step 2
+  dut.reset = false
+  for i in 0..<32 {            // every tag is written before the first lookup
+    dut.r = (i/4)*0x1_0000 + (i%4)*0x10_0000 + (i%3)*0x100_0000 + 0x1_1000_0000
+    step
+  }
+  dut.fast = true
+  tick 3000 {
+    x = x ^ (x << 13)#[0..<40]
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)#[0..<40]
+    dut.r = x
+    step
+    assert(dut.same, "the lookup pipe matches plain registers")
+    if dut.rsp      { wrap responses += 1 }
+    if dut.hit != 0 { wrap hits += 1 }
+    if dut.full     { wrap fulls += 1 }
+  }
+  assert(responses > 200 and hits > 100 and fulls > 100, "requests, hits and a full queue occur")
+}

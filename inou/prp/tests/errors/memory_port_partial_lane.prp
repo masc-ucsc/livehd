@@ -1,0 +1,13 @@
+/*
+:name: memory_port_partial_lane
+:type: error
+:tolg: 1
+:error: memory 'm' has 2 lanes of 8 bits \(wensize=2\), and this write covers part of a lane
+:help: starts and ends at multiples of 8
+*/
+// `wensize` promises whole lanes; this write starts in the middle of one.
+pub mod partial(we:Bool, a:U4, d:U8) -> (q:U16@[0]) {
+  reg m:[16]U16:[wensize=2] = nil
+  if we { m[a]#[4..=11] = d }  // locate_error_here
+  q = m[a]
+}

@@ -911,6 +911,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# import("prp/cursor") reaches the library inside lhd from any directory, cold
+# and warm, and never as a file of the design; its hardware against hand-written
+# Verilog.
+sh_test(
+    name = "lhd_prp_library_test",
+    srcs = ["lhd_prp_library_test.sh"],
+    data = ["//lhd"],
+)
+
 # unset-unused-field on detupled wire-bundle leaves: a driven+consumed u64
 # field must not false-positive (its reads/writes ride plain dotted refs and
 # its width defeats the 62-bit bw-range proxy), and a never-touched leaf must
@@ -1496,6 +1505,14 @@ sh_test(
         "//inou/prp:equiv_tests",  # the shipped latch fixtures must keep compiling
         "//lhd",
     ],
+)
+
+# LEC and formal range over the values an input's integer type declares
+# (`Unsigned(max=4)`), refute inside them only, and name the ports.
+sh_test(
+    name = "lec_declared_range_test",
+    srcs = ["lec_declared_range_test.sh"],
+    data = ["//lhd"],
 )
 
 # Regression for the lec leaf<->flat-bus port correspondence: a design whose
@@ -4241,6 +4258,36 @@ sh_test(
     data = [
         "//inou/lefdef:test_data",
         "//lhd",
+    ],
+)
+
+# The declared ports of a memory: emitted ports, reports and the compile cache.
+sh_test(
+    name = "lhd_memory_ports_smoke",
+    size = "small",
+    srcs = ["lhd_memory_ports_smoke.py"],
+    data = ["//lhd"],
+)
+
+# The memory inventory of sources and of mapped netlists.
+sh_test(
+    name = "lhd_tool_memory_smoke",
+    size = "small",
+    srcs = ["lhd_tool_memory_smoke.py"],
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
+)
+
+# The register inventory, and what semdiff could not pair between two designs.
+sh_test(
+    name = "lhd_tool_state_diff_smoke",
+    size = "small",
+    srcs = ["lhd_tool_state_diff_smoke.py"],
+    data = [
+        "//lhd",
+        "//tech/lhdfake2n:base",
     ],
 )
 

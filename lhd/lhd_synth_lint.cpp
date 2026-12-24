@@ -12,12 +12,14 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "clock_gate.hpp"
+#include "control_nets.hpp"
 #include "diag.hpp"
 #include "file_utils.hpp"
 #include "latch_contract.hpp"
 #include "lhd.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "liberty_dff.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 #include "option_text.hpp"
 #include "rapidjson/document.h"
@@ -121,95 +123,12 @@ void begin_issue(Writer& json, std::string_view code, std::string_view message, 
   }
 }
 
-int64_t memory_dimension(const Node& node, std::string_view name) {
-  const auto driver = gu::get_driver_of_sink_name(node, name);
-  if (!driver.is_invalid() && driver.is_const()) {
-    const auto& value = gu::const_of(driver);
-    if (value.is_just_i64() && !value.has_unknowns()) {
-      return value.to_just_i64();
-    }
-  }
-  return 0;
-}
-
-struct Memory_ports {
-  size_t ports = 0;        // read and write ports, without the reset writes
-  size_t writes = 0;
-  size_t fixed_reads = 0;
-  size_t fixed_writes = 0;
-  size_t reset_ports = 0;  // per-entry reset writes
-  bool reset = false;      // the contents have a reset value
-};
-
-// A register-array reset writes every entry through its own write port: a constant
-// value at a constant address, enabled by the reset (`if (rst) for (...) mem[i] <= 0;`,
-// sync or async). Those ports are the reset, not accesses, so they are no port of the
-// array; they, or a driven `reset` pin, mean the contents have a reset value.
-template <typename Is_control>
-Memory_ports memory_ports(const Node& node, Is_control&& is_control) {
-  constexpr auto stride = Ntype::Memory_port_stride;
-  const auto addr = Ntype::get_sink_pid(Ntype_op::Memory, "addr"), din = Ntype::get_sink_pid(Ntype_op::Memory, "din"),
-             enable = Ntype::get_sink_pid(Ntype_op::Memory, "enable"), rdport = Ntype::get_sink_pid(Ntype_op::Memory, "rdport");
-  const auto driver_of = [&](hhds::Port_id pid) {
-    const auto sink = node.try_get_sink_pin(pid);
-    return sink.is_invalid() ? Pin{} : sink.get_driver_pin();
-  };
-  const auto is_const = [](const Pin& pin) { return !pin.is_invalid() && pin.is_const(); };
-  // The reset itself, or a reset folded with another clear (`rst || flush`).
-  const auto resets = [&](const Pin& pin) {
-    if (pin.is_invalid() || pin.is_const()) {
-      return false;
-    }
-    if (is_control(pin)) {
-      return true;
-    }
-    const auto src = pin.get_master_node();
-    if (gu::type_op_of(src) != Ntype_op::Or) {
-      return false;
-    }
-    for (auto sink : src.inp_sorted_pins()) {
-      for (auto driver : sink.get_driver_pins()) {
-        if (!driver.is_const() && is_control(driver)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  };
-  Memory_ports result;
-  result.reset = resets(driver_of(Ntype::get_sink_pid(Ntype_op::Memory, "reset")));
-  for (auto sink : node.inp_sorted_pins()) {
-    const auto pid = sink.get_port_id();
-    if (pid % stride != addr) {
-      continue;
-    }
-    const auto base = pid - addr;
-    const auto kind = driver_of(base + rdport);
-    const bool write = pid < Ntype::Memory_readall_pid && is_const(kind) && gu::const_of(kind).is_just_i64()
-                       && gu::const_of(kind).to_just_i64() == Ntype::Memory_rdport_write;
-    if (write && is_const(sink.get_driver_pin()) && is_const(driver_of(base + din)) && resets(driver_of(base + enable))) {
-      ++result.reset_ports;
-      result.reset = true;
-    } else {
-      ++result.ports;
-      result.writes += write;
-      const auto address = sink.get_driver_pin();
-      if (is_const(address) && !gu::const_of(address).has_unknowns()) {
-        if (write) {
-          ++result.fixed_writes;
-        } else {
-          ++result.fixed_reads;
-        }
-      }
-    }
-  }
-  return result;
-}
-
-template <typename Is_control>
-void check_memory(Writer& json, const Settings& settings, const Node& node, std::string_view module, Is_control&& is_control) {
-  const auto [ports, writes, fixed_reads, fixed_writes, reset_ports, reset] = memory_ports(node, is_control);
-  const auto width = memory_dimension(node, "bits"), entries = memory_dimension(node, "size");
+template <typename Is_active_reset>
+void check_memory(Writer& json, const Settings& settings, const Node& node, std::string_view module, Is_active_reset&& is_active_reset) {
+  const auto view = gu::memory_view(node);
+  const auto [reads, writes, fixed_reads, fixed_writes, reset_ports, reset] = gu::memory_port_counts(view, is_active_reset);
+  const auto ports = reads + writes;
+  const auto width = view.bits, entries = view.size;
   const auto uwidth = static_cast<uint64_t>(std::max<int64_t>(width, 0)), uentries = static_cast<uint64_t>(std::max<int64_t>(entries, 0));
   // A small array is cheap as flops whatever its port count; an unknown size is still checked.
   const bool multiported
@@ -227,7 +146,6 @@ void check_memory(Writer& json, const Settings& settings, const Node& node, std:
   const auto name = gu::has_name(node) ? std::string(gu::node_name_of(node)) : gu::default_instance_name(node);
   if (multiported) {
     const bool heavy = ports > settings.multiport_heavy_ports;
-    const auto reads = ports - writes;
     // A generated register bank can have thousands of constant-index uses. These
     // are graph accesses, not a requirement for as many independent SRAM ports.
     const auto suggestion = fixed_reads + fixed_writes == ports
@@ -310,57 +228,10 @@ void check_fanout(Writer& json, const Settings& settings, const Pin& driver, std
   json.EndObject();
 }
 
-// A synchronous reset leaves no structural mark: the front end folds it into the
-// flops' din/enable logic (`din = d & !rst`, `en = t | rst`) instead of reset_pin.
-// Recognize it like the LEC reset harness does, by the canonical reset-name token
-// test, on a 1-bit module port or register (the last component of a flattened
-// instance path such as `fabric.rg_reset`).
-bool reset_named_port_or_register(const Pin& pin) {
-  if (pin.is_invalid() || gu::bits_of(pin) != 1) {
-    return false;
-  }
-  if (!gu::is_graph_input_pin(pin)) {
-    const auto op = gu::type_op_of(pin.get_master_node());
-    if (op != Ntype_op::Flop && op != Ntype_op::Fflop && op != Ntype_op::Latch) {
-      return false;
-    }
-  }
-  const auto name = gu::pin_name_of(pin);
-  const auto dot = name.rfind('.');
-  return !name.empty() && str_tools::is_reset_like_name(dot == std::string_view::npos ? name : name.substr(dot + 1));
-}
-
-// The 1-bit inversion of a control net (`!rst`, `rst == 0`, `rst ^ 1`) carries the
-// same control: the folded reset logic reads it once per register.
-template <typename Fn>
-void for_each_inversion(const Pin& control, Fn&& fn) {
-  for (const auto& edge : control.out_edges()) {
-    const auto node = edge.sink.get_master_node();
-    const auto op = gu::type_op_of(node);
-    if (op != Ntype_op::Not && op != Ntype_op::EQ && op != Ntype_op::Xor) {
-      continue;
-    }
-    bool only_constants = true;
-    for (auto sink : node.inp_sorted_pins()) {
-      for (auto driver : sink.get_driver_pins()) {
-        only_constants = only_constants && (driver == control || driver.is_const());
-      }
-    }
-    if (!only_constants) {
-      continue;
-    }
-    for (auto out : node.out_sorted_pins()) {
-      if (gu::bits_of(out) == 1) {
-        fn(out);
-      }
-    }
-  }
-}
-
 // One finding per definition. A register on a port clock is covered only if every
 // caller gates that port. Keep the results local to this lint run and graph.
-using Callers = absl::flat_hash_map<const hhds::Graph*, std::vector<Node>>;
-using Pin_key = std::pair<const hhds::Graph*, Pin>;
+using Callers = Control_nets::Callers;
+using Pin_key = Control_nets::Pin_key;
 struct Clock_gating {
   const Options& opts;
   const Callers& callers;
@@ -485,87 +356,13 @@ void check_clock_gate(Writer& json, const Settings& settings, Clock_gating& gati
 }
 
 void check_graphs(Writer& json, const Options& opts, const Settings& settings, std::span<const hhds::Graph* const> roots) {
-  std::vector<const hhds::Graph*> definitions(roots.begin(), roots.end());
-  absl::flat_hash_set<const hhds::Graph*> seen(roots.begin(), roots.end());
-  Callers callers;
-  // Pin equality is local to its graph (it compares only the pin id), so key by graph too: otherwise the
-  // same port of two modules (every module's input `reset` at one port id) is one entry.
-  const auto key_of = [](const Pin& pin) { return Pin_key{pin.get_graph(), pin}; };
-  absl::flat_hash_set<Pin_key> controls;
-  std::vector<Pin> pending;
-  const auto mark = [&](const Pin& pin) {
-    if (!pin.is_invalid() && !pin.is_const() && controls.insert(key_of(pin)).second) {
-      pending.push_back(pin);
-    }
-  };
-  for (size_t i = 0; i < definitions.size(); ++i) {
-    const auto* graph = definitions[i];
-    for (auto pin : graph->get_input_node().out_sorted_pins()) {
-      if (reset_named_port_or_register(pin)) {
-        mark(pin);
-      }
-    }
-    for (const auto node : graph->body().nodes()) {
-      const auto op = gu::type_op_of(node);
-      if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch) {
-        for (auto pin : node.out_sorted_pins()) {
-          if (reset_named_port_or_register(pin)) {
-            mark(pin);
-          }
-        }
-      }
-      if (op == Ntype_op::Sub) {
-        if (const auto callee = node.get_subnode_graph()) {
-          callers[callee.get()].push_back(node);
-          if (seen.insert(callee.get()).second) {
-            definitions.push_back(callee.get());
-          }
-        }
-      } else if (op == Ntype_op::Memory) {
-        gu::for_each_memory_clock_driver(node, mark);
-        mark(gu::get_driver_of_sink_name(node, "reset"));
-      } else if (op == Ntype_op::Clock_cell) {
-        mark(gu::get_driver_of_sink_name(node, "clk_ref"));
-      } else if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch) {
-        mark(gu::get_driver_of_sink_name(node, "clock_pin"));
-        mark(gu::get_driver_of_sink_name(node, "reset_pin"));
-      }
-    }
-  }
-  // Carry clock and reset identity across transparent wiring and instance ports.
-  for (size_t i = 0; i < pending.size(); ++i) {
-    const auto pin = pending[i];
-    const auto root = livehd::latch_contract::control_root(pin).net;
-    if (!root.is_invalid() && !root.is_const() && gu::bits_of(root) == 1) {
-      mark(root);
-    }
-    if (gu::bits_of(pin) == 1) {
-      for_each_inversion(pin, mark);
-    }
-    if (gu::is_graph_input_pin(pin)) {
-      if (const auto it = callers.find(pin.get_graph()); it != callers.end()) {
-        for (const auto& caller : it->second) {
-          const auto sink = caller.try_get_sink_pin(pin.get_port_id());
-          if (!sink.is_invalid()) {
-            mark(sink.get_driver_pin());
-          }
-        }
-      }
-    } else if (const auto node = pin.get_master_node(); gu::type_op_of(node) == Ntype_op::Sub) {
-      if (const auto callee = node.get_subnode_graph()) {
-        const auto sink = callee->get_output_node().try_get_sink_pin(pin.get_port_id());
-        if (!sink.is_invalid()) {
-          mark(sink.get_driver_pin());
-        }
-      }
-    }
-  }
-  Clock_gating gating{opts, callers, {}, {}, {}, {}};
-  for (const auto* graph : definitions) {
+  const Control_nets controls(roots);
+  Clock_gating gating{opts, controls.callers, {}, {}, {}, {}};
+  for (const auto* graph : controls.definitions) {
     const auto module = graph->get_name();
     const auto scan_drivers = [&](const Node& node) {
       for (const auto driver : node.out_sorted_pins()) {
-        if (!controls.contains(key_of(driver)) && !(gu::signal_roles_of(driver) & (livehd::attrs::signal_clock | livehd::attrs::signal_reset))) {
+        if (!controls.contains(driver) && !(gu::signal_roles_of(driver) & (livehd::attrs::signal_clock | livehd::attrs::signal_reset))) {
           check_fanout(json, settings, driver, module);
         }
       }
@@ -576,8 +373,7 @@ void check_graphs(Writer& json, const Options& opts, const Settings& settings, s
       if (settings.clock_gate && (op == Ntype_op::Flop || op == Ntype_op::Fflop)) {
         check_clock_gate(json, settings, gating, node, module);
       } else if (op == Ntype_op::Memory) {
-        check_memory(json, settings, node, module,
-                     [&](const Pin& pin) { return controls.contains(key_of(pin)) || (gu::signal_roles_of(pin) & livehd::attrs::signal_reset); });
+        check_memory(json, settings, node, module, [&](const Pin& pin) { return controls.is_active_reset(pin); });
       }
       scan_drivers(node);
     }

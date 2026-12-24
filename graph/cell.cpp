@@ -233,7 +233,7 @@ constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id 
         case 1: return "bits";       // comptime x 1
         case 2: return "clock_pin";  // runtime  x 1 or n_ports
         case 3: return "din";        // runtime  x n_ports
-        case 4: return "enable";     // runtime  x n_ports
+        case 4: return "enable";     // runtime  x n_ports -- a write: one bit per `wensize` lane; else one condition
         case 5:
           return "fwd";            // comptime x 1 -- per-(READ-port,WRITE-port) forwarding
                                    // MATRIX: bit (r*n_wr + w) set => read port r sees write

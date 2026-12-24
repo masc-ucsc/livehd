@@ -14,6 +14,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//upass/core:singleton_range_hdr",
+        "//upass/core:ssa_demote_hdr",
         "//core",
         "//graph",
         "//lnast",

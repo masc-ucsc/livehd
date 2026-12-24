@@ -1,0 +1,13 @@
+// A signed value narrower than the entry, written to a memory that has write
+// lanes: the lanes above the value take its sign, in the stored entry and in the
+// read that forwards the write.
+pub mod memory_signed_lane(clr:Bool, we:Bool, way:U1, a:U2, b:U2, d:U4, n:S4, z:S1, ra:U2) -> (q:S8@[0], r:S8@[0], w:S8@[0]) {
+  reg m:[4]S8 = 0
+  reg k:[4]S8 = 0
+  q = m[ra]
+  if we { m[a]#[way*4..+4] = d }
+  if clr { m[b] = n }
+  r = m[ra]
+  if clr { k[b] = z }
+  w = k[ra]
+}

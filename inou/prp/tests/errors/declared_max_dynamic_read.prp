@@ -1,0 +1,14 @@
+/*
+:name: declared_max_dynamic_read
+:type: error
+:error: argument .*range \[0, 7\]
+:help: wrap
+*/
+
+// A lane that a run-time index selects has the range of its type, 0 to 7 here.
+type Lane = (i:U3, z:U2)
+mod child(i:Unsigned(max=4)) -> (m:U8@[]) { m = (i + 4)%5 }
+
+pub mod lane_argument(k:U1, f:(b:U1, lanes:[2]Lane)) -> (m:U8@[]) {
+  m = child(i=f.lanes[k].i)  // locate_error_here
+}

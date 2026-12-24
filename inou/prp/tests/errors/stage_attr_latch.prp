@@ -1,0 +1,10 @@
+/*
+:name: stage_attr_latch
+:type: error
+:error: a .stage. does not take the attribute .latch.
+:help: a stage is made of flops
+*/
+mod f(a:U8) -> (x:U8@[1]) {
+  stage[1] t:U8:[latch=true] = a   // locate_error_here
+  x = t
+}

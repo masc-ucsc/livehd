@@ -1,0 +1,23 @@
+/*
+:name: stage_hold_valid_split
+:type: verify
+:top_module: stage_hold_valid_split
+:verify_bound: 4
+:verify_proven: 0
+:verify_refuted: 1
+*/
+// The metadata stage forgets the kill: the data of a killed read is gone while
+// its metadata stays, and the check finds it.
+pub mod stage_hold_valid_split(req:Bool, a:U8, id:U4, hold:Bool, kill:Bool) -> (rsp:Bool@[1], q:U8@[1]) {
+  mut m:U4 = nil
+  mut d:U8 = nil
+  if req {
+    m = id
+    d = a
+  }
+  stage[1] tag:U4:[enable=not hold] = m
+  stage[1] data:U8:[enable=not hold, clear_pin=kill] = d
+  assert(data.[valid] == tag.[valid], "the data and its metadata land together")
+  rsp = tag.[valid]
+  q   = if data.[valid] { data } else { 0 }
+}

@@ -76,6 +76,7 @@ protected:
   std::optional<Loop_index> find_loop_index(hhds::Graph* g);
   bool library_scanned = false;
   void check_mem_address(const hhds::Node_class& node);
+  void lower_wrap_once(hhds::Graph* g, std::vector<std::pair<hhds::Node_class, Bitwidth_range>>& rems);
 
   void set_bw_1bit(hhds::Pin_class dpin);
   void set_bits_sign(const hhds::Pin_class& dpin, const Bitwidth_range& bw);

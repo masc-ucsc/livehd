@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// Unified LNAST/LGraph inspection tools: cat, grep, diff, and tree.
+// Unified LNAST/LGraph inspection tools: cat, grep, diff, tree, and sta (lhd_tool_memory.cpp: memory).
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +22,7 @@
 #include "graph_library_singleton.hpp"
 #include "hhds/graph.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "lhd_tool_inventory.hpp"
 #include "lnast.hpp"
 #include "lnast_ntype.hpp"
 #include "node_util.hpp"
@@ -31,7 +32,7 @@
 namespace lhd {
 
 // ===========================================================================
-// `lhd tool`: unified ln/lg inspector — cat / grep / diff / tree.
+// `lhd tool`: unified ln/lg inspector — cat / grep / diff / tree / sta / memory.
 // Replaces the former ln.cat / ln.diff. Verbs are polymorphic over ln:/lg:.
 // ===========================================================================
 
@@ -53,21 +54,6 @@ Tool_target parse_tool_target(const std::string& s) {
   throw Lhd_error{"usage", std::format("--target expects node|pin|edge|all, got '{}'", s), ""};
 }
 
-// One AND-combined filter term, `field:value` (or a bare token: numeric=>id,
-// text=>name). Numeric fields support comparisons/ranges + `nil`; string
-// fields default to substring, `~`=regex, `=`=exact.
-struct Tool_filter {
-  enum class Kind { sub, re, eq, num_eq, num_gt, num_lt, num_ge, num_le, num_range, is_nil, any_sub };
-  std::string field;
-  Kind kind = Kind::sub;
-  std::string sval;
-  std::regex re;
-  long n1 = 0;
-  long n2 = 0;
-  bool floating = false;
-  double r1 = 0, r2 = 0;
-};
-
 bool tool_is_numeric_field(std::string_view f) {
   return f == "id" || f == "nid" || f == "color" || f == "bits" || f == "delay" || f == "hier_color" || f == "match" || f == "slack" || f == "period";
 }
@@ -81,6 +67,8 @@ bool tool_is_known_field(std::string_view f) {
          || f == "from" || f == "to" || f == "delay" || f == "hier_color" || f == "match" || f == "critical" || f == "clock" || f == "slack" || f == "period"
          || f == "module" || f == "pin" || f == "unit" || f == "definition";
 }
+
+const Tool_fields kTool_node_fields{tool_is_known_field, tool_is_numeric_field};
 
 long tool_parse_long(std::string_view v, std::string_view ctx) {
   size_t consumed = 0;
@@ -110,7 +98,7 @@ double tool_parse_real(std::string_view value) {
   return number;
 }
 
-Tool_filter parse_tool_filter(const std::string& tok) {
+Tool_filter parse_tool_filter(const std::string& tok, const Tool_fields& fields) {
   Tool_filter f;
   // A field filter is `<field><op><value>`, where <op> starts at the first of
   // ':' '=' '>' '<' '~' and <field> (the text before it) is a known column.
@@ -122,7 +110,7 @@ Tool_filter parse_tool_filter(const std::string& tok) {
   // every column and the node/pin identity, so `lhd tool grep get_mask lg:dir`
   // lights up the get_mask cells exactly as `cat` shows them.
   auto sep = tok.find_first_of(":=<>~");
-  if (sep == std::string::npos || !tool_is_known_field(std::string_view{tok}.substr(0, sep))) {
+  if (sep == std::string::npos || !fields.known(std::string_view{tok}.substr(0, sep))) {
     f.kind = Tool_filter::Kind::any_sub;
     f.sval = tok;
     return f;
@@ -163,7 +151,7 @@ Tool_filter parse_tool_filter(const std::string& tok) {
     }
     return f;
   }
-  if (tool_is_numeric_field(field)) {
+  if (fields.numeric(field)) {
     if (val.starts_with(">=")) {
       f.kind = Tool_filter::Kind::num_ge;
       f.n1 = tool_parse_long(val.substr(2), tok);
@@ -200,14 +188,6 @@ Tool_filter parse_tool_filter(const std::string& tok) {
   }
   return f;
 }
-
-// A flattened inspector record. `cols` carries every filterable+displayable
-// field (value "nil" = unset); `ident` is the always-shown identity.
-struct Tool_record {
-  char type = 'n';  // n|p|e
-  std::string ident;
-  std::vector<std::pair<std::string, std::string>> cols;
-};
 
 const std::string* tool_col(const Tool_record& r, std::string_view key) {
   for (const auto& [k, v] : r.cols) {
@@ -1855,11 +1835,30 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
 void tool_command(Options& opts, Result& res) {
   setup_diag(opts, "tool");
   if (opts.files.empty()) {
-    throw Lhd_error{"usage", "tool requires a verb: cat | grep | diff | tree | sta", "e.g. `lhd tool cat lg:dir` or `lhd tool grep color:nil lg:dir`"};
+    throw Lhd_error{"usage", "tool requires a verb: cat | grep | diff | tree | sta | memory | register",
+                    "e.g. `lhd tool cat lg:dir` or `lhd tool grep color:nil lg:dir`"};
   }
   const std::string verb = opts.files[0];
-  if (verb != "cat" && verb != "grep" && verb != "diff" && verb != "tree" && verb != "sta") {
-    throw Lhd_error{"usage", std::format("unknown tool verb '{}'", verb), "use: cat | grep | diff | tree | sta"};
+  if (verb != "cat" && verb != "grep" && verb != "diff" && verb != "tree" && verb != "sta" && verb != "memory" && verb != "register") {
+    throw Lhd_error{"usage", std::format("unknown tool verb '{}'", verb), "use: cat | grep | diff | tree | sta | memory | register"};
+  }
+  const std::vector<std::string> operands{opts.files.begin() + 1, opts.files.end()};
+  const bool state_diff = opts.tool_diff_memory || opts.tool_diff_register;
+  if (state_diff && verb != "diff") {
+    throw Lhd_error{"usage", std::format("tool {} does not take --memory or --register", verb),
+                    "list them with `lhd tool memory` or `lhd tool register`, compare them with `lhd tool diff A B --memory --register`"};
+  }
+  if (verb == "memory") {
+    tool_memory(opts, res, operands);
+    return;
+  }
+  if (verb == "register") {
+    tool_register(opts, res, operands);
+    return;
+  }
+  if (state_diff) {
+    tool_state_diff(opts, res, operands);
+    return;
   }
 
   std::vector<std::string> lg_dirs;

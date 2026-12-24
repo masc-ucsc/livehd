@@ -1,0 +1,8 @@
+// The remainder `(r + 6)%6` of a 2-bit `r` is `(r + 6) - 6` in two bits, whose
+// second 6 was written as `2'h2`. Beside the 3-bit arm and in the 8-bit sum the
+// text took a wider context and gave r + 4.
+pub comb sum_cut_constant(b:U1, r:U2, k:U3) -> (o:U8) {
+  mut h:U3 = k
+  if b != 0 { h = (r + 6)%6 }
+  o = h + 1
+}

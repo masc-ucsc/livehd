@@ -1,0 +1,35 @@
+/*
+:name: bit_write_runtime_declared_max
+:type: error
+:error: \(range \[0, 7\]\) may not fit its declared range \[0, 4\]
+:help: bit-select
+*/
+
+// `Unsigned(max=4)` has 3 bits, and a bit written at a position only known at
+// run time, or at the index of a loop, can leave 5 to 7. The checker cannot say
+// which bit changes, so every pattern of the bits counts.
+pub mod at_runtime(clock:Clock, reset:Reset, x:Bool, k:U2) -> (o:U3@[]) {
+  reg h:Unsigned(max=4) = 0
+  o = h
+  h#[k%3] = x  // locate_error_here
+}
+
+pub comb in_a_loop(x:U3) -> (o:U3) {
+  mut h:Unsigned(max=4) = 0
+  for i in 0..<3 {
+    h#[i] = x#[i]  // locate_error_here
+  }
+  o = h
+}
+
+pub mod of_a_field(clock:Clock, reset:Reset, x:Bool, k:U2) -> (o:U3@[]) {
+  reg p:(h:Unsigned(max=4), z:U1) = (h=0, z=0)
+  o = p.h
+  p.h#[k%3] = x  // locate_error_here
+}
+
+pub comb of_an_element(x:Bool, k:U2) -> (o:U3) {
+  mut a:[2]Unsigned(max=4) = 3
+  a[0]#[k%3] = x  // locate_error_here
+  o = a[0]
+}

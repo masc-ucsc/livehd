@@ -1,0 +1,84 @@
+/*
+:name: memory_port_stage_latency
+:type: simulation
+*/
+// `lat` counts every cycle of a pipeline register: the two of `stage[2]` after
+// the data, the two of `stage[2]` before the address, those of both sides, and
+// the two of a `pipe[2]` output. A write lands while the reads are under way.
+pub mod delays(we:Bool, wa:U3, d:U8, a:U3) -> (x:U8@[2], y:U8@[], z:U8@[]) {
+  reg m:[8]U8:[ports="1r1w", lat=2] = 0
+  reg n:[8]U8:[ports="1r1w", lat=2] = 0
+  reg o:[8]U8:[ports="1r1w", lat=3] = 0
+
+  stage[2] data = m[a]
+  x = data
+
+  stage[2] late = a
+  y = n[late]
+
+  stage[1] next = a
+  stage[2] both = o[next]
+  z = both
+
+  if we {
+    m[wa] = d
+    n[wa] = d
+    o[wa] = d
+  }
+}
+
+pub pipe[2] piped(we:Bool, wa:U3, d:U8, a:U3) -> (x:U8) {
+  reg m:[8]U8:[ports="1r1w", lat=2] = 0
+  x = m[a]
+  if we { m[wa] = d }
+}
+
+test delays.reads {
+  mut dut = delays
+  dut.reset = true
+  dut.we = false
+  dut.wa = 5
+  dut.d  = 77
+  dut.a  = 0
+  step 2
+  dut.reset = false
+  step 4
+  dut.a = 5          // cycle 0: the entry still holds 0
+  step
+  dut.a  = 0
+  dut.we = true      // cycle 1: written
+  step
+  dut.we = false     // cycle 2
+  assert(dut.x == 0, "the data was read in cycle 0")
+  assert(dut.y == 77, "the address arrives in cycle 2, after the write")
+  step
+  assert(dut.x == 0 and dut.y == 0 and dut.z == 0, "read in cycle 1, before the write lands")
+  dut.a = 5
+  step
+  dut.a = 0
+  step
+  assert(dut.x == 77 and dut.y == 77 and dut.z == 0)
+  step
+  assert(dut.x == 0 and dut.y == 0 and dut.z == 77)
+}
+
+test piped.reads {
+  mut dut = piped
+  dut.reset = true
+  dut.we = false
+  dut.wa = 5
+  dut.d  = 77
+  dut.a  = 0
+  step 2
+  dut.reset = false
+  dut.we = true
+  step
+  dut.we = false
+  dut.a  = 5
+  step
+  dut.a = 0
+  step
+  assert(dut.x == 77, "two cycles after the address")
+  step
+  assert(dut.x == 0)
+}

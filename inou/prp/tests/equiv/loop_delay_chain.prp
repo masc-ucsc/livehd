@@ -1,0 +1,24 @@
+/*
+:name: loop_delay_chain
+:type: equiv
+*/
+// A loop whose body delays the value it hands on: a chain of stages with a
+// hold, and the shift chain of a body register. Each iteration lands one cycle
+// after the one before, so the loop is unrolled.
+pub mod loop_delay_chain(hold:Bool, a:U4) -> (held:U4@[3], moved:U4@[]) {
+  mut s:U4 = a
+  for i in 0..<3 {
+    stage[1] r:U4:[enable=not hold] = s
+    s = r
+  }
+  held = s
+
+  mut t:U4 = a
+  for i in 0..<3 {
+    reg c:U4 = nil
+    const q = c
+    c = t
+    t = q
+  }
+  moved = t
+}

@@ -38,7 +38,7 @@ json_ok() {  # $1 = candidate JSON text
 #     are `lhd describe` items (JSON records by design, no pretty page); reaching
 #     them via `lhd help X` is a describe courtesy, not a command help page.
 CMDS=("" compile lec formal scan tool pyrope pass sim synth list describe version \
-      "tool cat" "tool grep" "tool diff" "tool tree" \
+      "tool cat" "tool grep" "tool diff" "tool tree" "tool sta" "tool memory" "tool register" \
       "pass color" "pass partition" "pass single_edge" "pass satopt" "pass abc" "pass opentimer" "pass formal" \
       "pass liberty" "pass semdiff" "pass analyze" \
       "pyrope fmt" "pyrope lsp" "formal verify" "formal lec")
@@ -133,7 +133,7 @@ done
 # 3. Sub-command help is SPECIFIC: `lhd pass abc --help` is the abc page, not
 #    the generic `lhd pass` overview.
 # ---------------------------------------------------------------------------
-for pair in "tool cat" "tool grep" "tool diff" "tool tree" \
+for pair in "tool cat" "tool grep" "tool diff" "tool tree" "tool sta" "tool memory" "tool register" \
             "pass color" "pass partition" "pass single_edge" "pass satopt" "pass abc" "pass opentimer" "pass formal" \
             "pass liberty" "pass semdiff" "pass analyze" \
             "pyrope fmt" "pyrope lsp" "formal verify"; do
@@ -157,7 +157,7 @@ lhdc pass abc --help --diag-fmt pretty 2>&1 | grep -q 'lhd pass abc' \
 OPTION_LEAVES=(compile lec "formal verify" "formal lec" sim \
                "pass color" "pass partition" "pass abc" \
                "pass opentimer" "pass formal" "pass liberty" "pass semdiff" "pass analyze" "pass satopt")
-NO_OPTION_LEAVES=("pass single_edge" scan "tool cat" "tool grep" "tool diff" "tool tree" \
+NO_OPTION_LEAVES=("pass single_edge" scan "tool cat" "tool grep" "tool diff" "tool tree" "tool sta" "tool memory" "tool register" \
                   "pyrope fmt" "pyrope lsp" list describe version)
 for X in "${OPTION_LEAVES[@]}"; do
   page=$(lhdc help $X --diag-fmt pretty 2>&1)
@@ -180,7 +180,7 @@ done
 # record, with no flags leaking from sibling verbs.
 TOOLS=$({ lhdc tool --help --diag-fmt pretty; } 2>&1)
 echo "$TOOLS" | grep -q '^subcommands:' || fail "tool family page must list its subcommands"
-for verb in cat grep diff tree; do
+for verb in cat grep diff tree sta memory; do
   echo "$TOOLS" | grep -qE "^  $verb " || fail "tool family page omits '$verb'"
 done
 CAT=$({ lhdc tool cat --help --diag-fmt pretty; } 2>&1)

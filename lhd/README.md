@@ -11,6 +11,165 @@ is 5% of the target clock period; targets come from SDC or
 `--set pass.opentimer.targets=core:1ns,bus:4ns`. See
 [STA annotations and queries](../pass/opentimer/README.md#critical-path-annotations-and-queries).
 
+## Memory inventory
+
+`lhd tool memory` lists the memories of a design, one record per instance. It
+reads one `lg:` library or compiles `.prp`, `.v` or `.sv` sources in memory with
+the usual `--set` options. For the Yosys readers run `lhd compile --reader ...
+--emit-dir lg:DIR` first. Without `--top` it starts at each module nobody
+instantiates.
+
+```sh
+lhd tool memory cache.prp --top cache
+lhd tool memory rtl.sv --top core 'reads>2' 'bits>=4096' --diag-fmt json
+lhd tool memory lg:net --set synth.liberty=cells.lib realization=bound-macro
+```
+
+The filters use the `lhd tool cat` syntax over the fields of the record
+(`lhd help tool memory` lists them). `--hier N` keeps the memories below at most
+N named instances and `--max N` caps the records (200 by default, 0 = all). `--diag-fmt json` prints one
+object per line with `"t":"memory"` and `"schema_version":1`. Warnings and the
+truncation note go to stderr.
+
+`null` in the JSON and `?` in the table mean that the design does not establish
+the property.
+
+| Field | Meaning |
+|-------|---------|
+| `path`, `physical_path` | instance path. The physical one appears when synthesis wrapped the logic in modules the source does not have |
+| `module`, `name` | module that holds the memory and its name in it. In a mapped netlist it is the mapped module |
+| `array`, `group`, `banks` | declaration behind the memory, and the memories that a loop (also a Verilog generate loop) or a struct makes of it in one parent |
+| `replica_group`, `replicas` | arrays of one instance with the same shape, initial value and writes. Only proven copies count |
+| `src`, `spec` | source of the declaration and its `ports`, `wensize` and `lat` attributes |
+| `realization` | `inferred-ram`, `combinational-array` (no state), `file-preloaded`, `registers`, `bound-macro` or `unknown` (a cell or an empty module with buses, a `(* blackbox *)` stub for example) |
+| `cell` | the macro or the unknown cell |
+| `depth`, `width`, `bits`, `lanes` | shape and write-enable lanes of a row |
+| `clocks`, `reset`, `reset_net`, `initial`, `preload` | clock nets and edge, reset (`none`, `sync`, `async`, `entry-writes`) and power-on contents |
+| `ordering` | what a read returns when a write hits its address: `old`, `fwd`, `program`, `none` (undefined) or `mixed` |
+| `latency` | clock edges inside the memory cell |
+| `reads`, `writes`, `reset_writes` | ports. The writes that only set an entry while the reset is active are counted apart |
+| `read_addresses`, `write_addresses`, `addresses` | distinct address nets |
+| `whole_array_read`, `whole_array_write` | an access takes or replaces every row, with its sources |
+| `write_groups` | the writes at one address: ports, lanes, number of source accesses and whether they are `one_masked_port` |
+| `ports` | per port: address, lanes a write may touch, latency, ordering, clock and sources |
+
+Two ports have the same address `id` when they read the same net, also through
+instance ports, or compute the same value from the same nets. Different ids do
+not prove different addresses. In a mapped netlist a buffered copy of a net has
+its own id. `address.registered` and `data_registered` report flops next to the
+cell. They are not part of `latency`. `rw_capable` marks a read at the address
+net of a write, so one physical port can serve both.
+
+`src_kind` tells where a port location comes from. `access` is the array access
+that asked for the port, and a port that serves several accesses lists them all.
+`derived` is the closest logic behind the port (`near` in the table), used when
+no access was recorded.
+
+Limits:
+
+- A register array that compilation splits into scalar flops is not a memory
+  any more and is not listed.
+- `synth.memory=sram` keeps the native memory in its `lg:` netlist. Pass the
+  `--workdir` of that synthesis to have those memories reported as the macros
+  of `synth/sram.txt`.
+- A netlist needs `synth.liberty` or `synth.macro_liberty` to tell a memory
+  macro from another cell. Its depth is the reach of the address bus.
+- A region reused from the synthesis cache keeps the source lines of the run
+  that mapped it.
+- Synthesis can flatten the instances of a Verilog generate loop into names
+  like `bk_0_u`, which separate instances can have too. Their memories are then
+  not grouped as banks.
+- An instance of a module that is not in the sources is an error. Add
+  `-- --ignore-unknown-modules` to list it as `unknown`.
+- A design that violates its declared ports does not compile. Add
+  `--set compile.memory_ports=warn` to list its memories.
+
+## Register inventory
+
+`lhd tool register` lists the flops, latches and fluid flops of a design, with
+the inputs, filters and flags of `lhd tool memory`. The JSON records have
+`"t":"register"` and `"schema_version":1`.
+
+```sh
+lhd tool register cpu.prp --top cpu reset=none 'width>=32'
+lhd tool register lg:net --lib lg:models clock_gate=nil --diag-fmt json
+```
+
+The registers of a mapped netlist are library cells. `--lib` gives their models,
+from `lhd pass liberty gensim cells.lib --emit-dir lg:models`. The bits `x[0]`,
+`x[1]`, ... of one register are one record.
+
+| Field | Meaning |
+|-------|---------|
+| `path`, `physical_path`, `module`, `name`, `src` | as in the memory inventory |
+| `kind` | `flop`, `latch`, `fflop` or `clock-gate` (a clock gating cell) |
+| `cell`, `cells` | library cell, and how many of them hold the register |
+| `width`, `stages` | bits, and clock edges from data to output |
+| `clock`, `edge` | clock net and its edge. For a latch, the net and level that open it |
+| `clock_gate` | clock gate between the clock net and the register |
+| `reset`, `reset_net`, `reset_active` | `none`, `sync`, `async` or `logic`. `logic` means that there is no reset pin, but the data or enable logic reads a reset, as a folded synchronous reset does |
+| `initial` | reset or power-on value |
+| `enable` | whether the register can hold its value |
+
+A mapped cell hides what the logic around it does, so `reset`, `initial` and
+`enable` are often `null` in a netlist. The storage of a memory lowered to
+registers belongs to the memory inventory and is not listed here.
+
+## State comparison
+
+`lhd tool diff A B --memory` and `--register` compare the state of two designs.
+A is the reference and B the implementation. Each is an `lg:` library or one
+`.prp`, `.v` or `.sv` source, so a Pyrope translation can be compared with its
+SystemVerilog. The two flags combine. They do not combine with `--structural`
+or `--match`.
+
+```sh
+lhd tool diff core.sv core.prp --memory --register --top core
+lhd tool diff lg:rtl lg:net --register --lib lg:models --ref-top core --impl-top core
+```
+
+Modules pair by name. The variants of a parameterized module (`ff`, `ff_p1`,
+`ff__U8`) pair by the instance paths they have in common, not by their number.
+A top that only wraps the other design has no partner.
+
+The pairs are those of `lhd pass semdiff --stats`. The tool explains them and
+what was left unpaired. `pass semdiff` and `lhd lec` print the command to run
+when they leave a register or a memory unpaired (`-q` hides it).
+
+Pairs whose names and fields agree are only counted. The rest is listed:
+
+| `status` | Meaning |
+|----------|---------|
+| `paired` | paired by semdiff, with another name (`how` is `structure`) or with different fields. `storage` is a memory whose bits are registers on the other side |
+| `candidate` | not paired. The tool guesses this one from its path (`path`, `hierarchy`), name (`similar-name`), fields (`shape`) or as the only one left (`only-left`) |
+| `group` | several equally good candidates, with the count of each side |
+| `only_a`, `only_b` | nothing to compare it with |
+| `unlisted` | semdiff and the inventory do not agree that it is state. Not a difference of the designs |
+
+`reason` tells why semdiff did not pair it. `fields` has the fields that differ
+or that one side does not establish (`null`, not a difference). `ports` has the
+memory ports that only one side has, with their sources. Nets, value ids and
+source lines are not compared. A memory paired with a register is one record in
+each requested kind. `kind` and `shape` tell what each side is, and only `bits`
+can differ. When some instances of a module agree, `instances_compared` and
+`instances_different` have the counts, and `paths` has only the instances that
+differ. A module whose instance moved is one record
+(`"record":"instances"`), not one per register below it.
+
+The JSON records have `"t":"memory_diff"` or `"t":"register_diff"` and
+`"schema_version":1`. The last one of each kind has `"record":"summary"`, the
+counts and `identical`. As with the other modes of `lhd tool diff`, the exit
+code is 0 with differences too.
+
+Limits:
+
+- A design of several source files goes through `lhd compile ... --emit-dir
+  lg:DIR` first.
+- The comparison lists correspondence, not equivalence. Two memories that pair
+  can still be written with different data. Use `lhd lec` for that.
+- When a module and its instance have other names on the other side, registers
+  of one common shape have no candidate and are listed one by one.
+
 ## Driver startup
 
 If you set `LHD_SOURCE_ROOT`, point it at a LiveHD checkout containing

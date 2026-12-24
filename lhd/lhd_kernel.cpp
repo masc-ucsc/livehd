@@ -290,6 +290,10 @@ std::vector<Set_option> list_set_options() {
                            "state bits no output can observe are removed, each round followed by cprop+bitwidth until nothing "
                            "changes. Treats a flop with no reset and no initial value as free to start at its constant. Best "
                            "with compile.flatten, since module ports otherwise hide both constants and unobserved bits"});
+  out.push_back(Set_option{"compile.memory_ports", "compile", "error",
+                           "error|warn: what a memory that needs more than its declaration promises gets (the `ports`, `wensize` and "
+                           "`lat` attributes of a Pyrope `reg` array, pass/memport): more accesses active in one cycle than "
+                           "`ports` allows, or a read used before `lat` cycles. warn keeps the netlist with the ports it needs"});
   out.push_back(Set_option{"compile.lnast_fmt", "compile",
 #ifndef NDEBUG
                            "true",

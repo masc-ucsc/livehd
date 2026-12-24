@@ -27,6 +27,7 @@
 #include "file_name.hpp"   // livehd::unit_file_stem — the shared long-name policy
 #include "file_utils.hpp"  // get_exe_path / read_file — the self-check recompile
 #include "lnast_prp_writer.hpp"
+#include "prp_library.hpp"
 #include "worker_pool.hpp"  // livehd::run_workers (big-stack workers)
 
 static Pass_plugin sample("pass_prp_writer", Pass_prp_writer::setup);
@@ -398,10 +399,13 @@ void Pass_prp_writer::work(Eprp_var& var) {
       if (!fully_defaulted && !source_comb) {
         // Genuinely unelaborated (untyped param, `...args`, an unbound `<T>`).
         // Say so: a skipped unit must never be reported as a successful emit.
-        livehd::diag::warn("pass.prp_writer", "template-not-emitted", "io")
-            .msg("unit `{}` is an unelaborated template — not written", ln->get_top_module_name())
-            .hint("its concrete specializations are emitted instead; give every generic a default to emit the template itself")
-            .emit();
+        // (Not for `prp/...`: every reader of the artifact has that library.)
+        if (!livehd::prp_library::is_reserved(ln->get_top_module_name())) {
+          livehd::diag::warn("pass.prp_writer", "template-not-emitted", "io")
+              .msg("unit `{}` is an unelaborated template — not written", ln->get_top_module_name())
+              .hint("its concrete specializations are emitted instead; give every generic a default to emit the template itself")
+              .emit();
+        }
         unemitted_modules.emplace(ln->get_top_module_name());
         continue;
       }
@@ -409,6 +413,12 @@ void Pass_prp_writer::work(Eprp_var& var) {
     std::string full(ln->get_top_module_name());
     by_file[full.substr(0, full.find('.'))].push_back(ln);
   }
+
+  // A library file with none of its lambdas written has nothing left to say.
+  std::erase_if(by_file, [](const auto& file) {
+    return livehd::prp_library::is_reserved(file.first)
+           && std::ranges::all_of(file.second, [&](const auto& ln) { return ln->get_top_module_name() == file.first; });
+  });
 
   struct File_job {
     const std::string* file_name;

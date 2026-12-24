@@ -1,0 +1,14 @@
+/*
+:name: port_bound_imported_record
+:type: error
+:files: inou/prp/tests/imports/port_bound_imported_record.prp inou/prp/tests/imports/lib_cursor_config.prp
+:error: `Unsigned.*` bound `max` reads `cfg.rob.depth - 1` through the import `cfg`
+:help: take the imported value as a generic of the lambda
+*/
+// The port has no width without the bound: this used to be a warning and a
+// 1-bit port.
+const cfg = import("lib_cursor_config")
+
+pub mod port_bound_imported_record(a:Unsigned(max=cfg.rob.depth - 1)) -> (o:U8@[]) {  // locate_error_here
+  o = a
+}

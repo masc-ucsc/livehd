@@ -1,0 +1,18 @@
+/*
+:name: memory_port_latency_edge
+:type: error
+:tolg: 1
+:error: memory 'm' declares lat=2, but a negedge register uses the data of this read 0 cycles after its address
+:help: on the posedge of the memory's clock
+*/
+// A register on the other clock edge takes the data half a cycle after the
+// address, so the next register has it one cycle after the address, not two.
+pub mod latency_edge(we:Bool, a:U2, b:U2, d:U8) -> (q:U8@[]) {
+  reg m:[4]U8:[ports="1r1w", lat=2] = nil
+  reg half:U8:[posclk=false] = nil
+  reg data:U8 = nil
+  q = data
+  data = half
+  half = m[a]  // locate_error_here
+  if we { m[b] = d }
+}

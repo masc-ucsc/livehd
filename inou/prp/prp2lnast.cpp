@@ -68,13 +68,8 @@ static constexpr std::string_view lambda_timecheck_false_marker = "__timecheck_f
 static constexpr std::string_view lambda_validcheck_false_marker = "__validcheck_false";
 
 namespace {
-std::string slurp_file(std::string_view filename) {
-  std::string fname(filename);
-  auto ss = std::ostringstream{};
-  std::ifstream file(fname);
-  ss << file.rdbuf();
-  return ss.str();
-}
+// A missing file reads as an empty one: the caller resolved the path already.
+std::string slurp_file(std::string_view filename) { return livehd::prp_import::read_unit(std::string(filename)).value_or(std::string{}); }
 }  // namespace
 
 // Canonicalize a Pyrope escaped identifier (`` `name` `` → `name` when the inner
@@ -2362,8 +2357,13 @@ void Prp2lnast::rewrite_decls_to_declare() {
       }
       staging->add_child(d, Lnast_node::create_const(mode));
       if (is_stage) {
-        // The (min,max) rides the cluster head as its trailing child.
+        // The (min,max) rides the cluster head as child 3. The `nil` initializer
+        // of a stage with controls (child 4) goes ahead of it, in the slot of
+        // a register's initializer: such a stage is a chain of empty registers.
         auto st = prp_child_nid(*lnast, k, 3);
+        if (const auto iv = prp_child_nid(*lnast, k, 4); !iv.is_invalid()) {
+          lnast->copy_subtree(iv, *staging, d);
+        }
         if (!st.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(st))) {
           lnast->copy_subtree(st, *staging, d);
         }
@@ -3371,6 +3371,9 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
         // A generic count is a ref the specialization folds.
         lnast->add_child(st, stage_count_is_name(min_txt) ? Lnast_node::create_ref(min_txt) : Lnast_node::create_const(min_txt));
         lnast->add_child(st, stage_count_is_name(max_txt) ? Lnast_node::create_ref(max_txt) : Lnast_node::create_const(max_txt));
+        if (stage_has_controls(child_by_field(ti, "type"))) {
+          lnast->add_child(idx, Lnast_node::create_const("nil"));  // empty until a token enters (see stage_has_controls)
+        }
       }
     }
     if (has_comptime) {
@@ -3836,6 +3839,9 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
         // A generic count is a ref the specialization folds.
         lnast->add_child(st, stage_count_is_name(min_txt) ? Lnast_node::create_ref(min_txt) : Lnast_node::create_const(min_txt));
         lnast->add_child(st, stage_count_is_name(max_txt) ? Lnast_node::create_ref(max_txt) : Lnast_node::create_const(max_txt));
+        if (stage_has_controls(tc)) {
+          lnast->add_child(idx, Lnast_node::create_const("nil"));  // empty until a token enters (see stage_has_controls)
+        }
       }
       // A `comb` may not declare a `reg` (06-functions.md: comb
       // logic is all at cycle 0 and holds no state; the `::[debug]` exception
@@ -7213,15 +7219,27 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   // the specialization folds it (copy_subtree_into substitutes the bound
   // constant), so every clone has its own literal depth.
   std::string depth_generic;
-  if (is_pipe && stages_min == kPipeDepthDeferred) {
+  const auto is_own_generic = [&](std::string_view name) {
     const auto& gens = lnast->get_generics();
-    bool is_g = std::find(gens.begin(), gens.end(), pipe_depth_name_) != gens.end();
+    bool is_g = std::find(gens.begin(), gens.end(), name) != gens.end();
     if (!is_g && !gen_idx.is_invalid()) {
       for (auto g = lnast->get_first_child(gen_idx); !g.is_invalid(); g = lnast->get_sibling_next(g)) {
-        is_g = is_g || lnast->get_name(g) == pipe_depth_name_;
+        is_g = is_g || lnast->get_name(g) == name;
       }
     }
-    if (!is_g) {
+    return is_g;
+  };
+  for (const auto& r : std::exchange(mod_cycle_refs_, {})) {
+    if (!is_own_generic(r.name)) {
+      report_error(r.node, "invalid-mod-cycle", "type",
+                   std::format("the landing cycle `{}` of mod output '{}' is neither a literal, a compile-time constant nor a generic of "
+                               "this mod",
+                               r.name, r.output),
+                   std::format("write `@[2]`, or declare the cycle as a generic: `mod f<{}=2>(...) -> ({}:T@[{}])`", r.name, r.output, r.name));
+    }
+  }
+  if (is_pipe && stages_min == kPipeDepthDeferred) {
+    if (!is_own_generic(pipe_depth_name_)) {
       report_error(pipe_depth_node_, "invalid-pipe-depth", "type",
                    std::format("pipe depth `{}` is neither a literal, a compile-time constant nor a generic of this pipe", pipe_depth_name_),
                    std::format("write `pipe[3]`, or declare the depth as a generic: `pipe[{}] f<{}=3>(…)`", pipe_depth_name_, pipe_depth_name_));
@@ -7799,6 +7817,57 @@ std::pair<std::string, std::string> Prp2lnast::parse_stage_slot(TSNode storage_n
                "write `stage[3]`, `stage[2..=5]`, `stage[N]` with `N` a generic, or `stage[]` to let the toolchain pick");
 }
 
+// The attributes written on a declaration (`x:T:[a=1, b]`), as (name node, name).
+std::vector<std::pair<TSNode, std::string_view>> Prp2lnast::declaration_attributes(TSNode type_cast) const {
+  std::vector<std::pair<TSNode, std::string_view>> out;
+  if (ts_node_is_null(type_cast)) {
+    return out;
+  }
+  for (uint32_t i = 0; i < ts_node_child_count(type_cast); ++i) {
+    const TSNode c = ts_node_child(type_cast, i);
+    const std::string_view ct(ts_node_type(c));
+    const char* field = ts_node_field_name_for_child(type_cast, i);
+    if ((ct != "tuple_sq" && ct != "attribute_sq") || field == nullptr || std::string_view(field) != "attribute") {
+      continue;
+    }
+    for (TSNode item : ts_node_named_children(c)) {
+      const TSNode lv = child_by_field(item, "lvalue");
+      const TSNode name = ts_node_is_null(lv) ? item : lv;
+      if (const std::string_view nt(ts_node_type(name)); nt == "identifier" || nt == "ref_identifier") {
+        out.emplace_back(name, trim(get_text(name)));
+      }
+    }
+  }
+  return out;
+}
+
+// Whether a `stage[N]` declaration carries register attributes, which make it a
+// chain of N empty registers (`reg x:T:[…] = nil`) instead of a plain delay.
+// Checks the attributes: one a stage cannot honor is an error.
+bool Prp2lnast::stage_has_controls(TSNode type_cast) const {
+  bool controls = false;
+  for (const auto& [node, name] : declaration_attributes(type_cast)) {
+    if (name == "enable" || name == "clear_pin" || name == "reset_pin" || name == "clock_pin" || name == "posclk" || name == "negreset" || name == "async"
+        || name == "sync") {
+      controls = true;
+      continue;
+    }
+    std::string_view hint;
+    if (name == "initial") {
+      hint = "a stage has no reset value: reset and clear empty it (read `x.[valid]`); use a `reg` for a value that resets";
+    } else if (name == "latch" || name == "enable_high") {
+      hint = "a stage is made of flops; declare a latch with `reg x:T:[latch=true]`";
+    } else if (name == "ordering" || name == "fwd" || name == "wensize" || name == "rdport" || name == "ports" || name == "lat" || name == "num"
+               || name == "addr" || name == "din") {
+      hint = "it belongs to a `reg` or a memory; a stage takes `enable`, `clear_pin`, `reset_pin`, `clock_pin`, `posclk`, `negreset` and `async`";
+    } else {
+      continue;  // a user attribute or a synthesis hint: as on a register
+    }
+    report_error(node, "stage-attr", "type", std::format("a `stage` does not take the attribute `{}`", name), hint);
+  }
+  return controls;
+}
+
 // `stage[E]` with E an expression this front end cannot fold (see hpp).
 void Prp2lnast::prelower_stage_count(TSNode storage_node) {
   if (ts_node_is_null(storage_node)) {
@@ -7890,21 +7959,30 @@ void Prp2lnast::maybe_emit_timecheck(TSNode timing_slot, TSNode id_node) {
       }
     }
   }
+  std::string generic;  // `x@[L]`: the specialization folds the ref, like a `stage[L]` count
   if (cmin < 0) {
     std::optional<int64_t> lit = resolve_cycle_value(index_n);
-    if (!lit || *lit < 0) {
-      report_error(index_n, "invalid-cycle-check", "type",
-                   "a cycle check must resolve to a cycle >= 0 (a literal or compile-time constant, counted from the "
-                   "enclosing lambda's inputs)",
-                   "write `@[N]` / `@[A..=B]` with literals (or a `const` resolvable to one), or opt out with `@[]`");
+    if (!lit && std::string_view(ts_node_type(index_n)) == "identifier") {
+      const auto nm = canonical_escaped_ident(trim(get_text(index_n)));
+      if (const auto hit = lookup_capture(nm); hit && hit->kind == Bind_kind::generic) {
+        generic = nm;
+      }
     }
-    cmin = *lit;
-    cmax = *lit;
+    if (generic.empty()) {
+      if (!lit || *lit < 0) {
+        report_error(index_n, "invalid-cycle-check", "type",
+                     "a cycle check must resolve to a cycle >= 0 (a literal, a compile-time constant or a generic, counted "
+                     "from the enclosing lambda's inputs)",
+                     "write `@[N]` / `@[A..=B]` with literals (or a `const` resolvable to one), or opt out with `@[]`");
+      }
+      cmin = *lit;
+      cmax = *lit;
+    }
   }
   auto tcix = builder.add_child(Lnast_ntype::create_timecheck());
   lnast->add_child(tcix, identifier_to_node(id_node, /*for_lvalue=*/true));
-  lnast->add_child(tcix, Lnast_node::create_const(std::to_string(cmin)));
-  lnast->add_child(tcix, Lnast_node::create_const(std::to_string(cmax)));
+  lnast->add_child(tcix, generic.empty() ? Lnast_node::create_const(std::to_string(cmin)) : Lnast_node::create_ref(generic));
+  lnast->add_child(tcix, generic.empty() ? Lnast_node::create_const(std::to_string(cmax)) : Lnast_node::create_ref(generic));
   attach_loc(tcix, timing_slot);
 }
 
@@ -8751,10 +8829,7 @@ std::optional<Prp2lnast::Template_ref> Prp2lnast::find_type_template(std::string
     const auto& path = resolved->second.path;
     auto& cached = unit_templates_cache_[path];
     if (!cached) {
-      std::ifstream ifs(path, std::ios::binary);
-      std::stringstream ss;
-      ss << ifs.rdbuf();
-      const std::string bytes = ss.str();
+      const auto bytes = slurp_file(path);
       cached = std::make_shared<prp_type_alias::Unit_templates>(prp_type_alias::might_have_templates(bytes) ? prp_type_alias::scan_unit(path, bytes)
                                                                                                             : prp_type_alias::Unit_templates{});
     }
@@ -8832,10 +8907,7 @@ bool Prp2lnast::is_imported_comb(std::string_view name_text) const {
   }
   auto it = unit_combs_cache_.find(path);
   if (it == unit_combs_cache_.end()) {
-    std::ifstream ifs(path, std::ios::binary);
-    std::stringstream ss;
-    ss << ifs.rdbuf();
-    it = unit_combs_cache_.emplace(path, prp_type_alias::scan_unit_combs(path, ss.str())).first;
+    it = unit_combs_cache_.emplace(path, prp_type_alias::scan_unit_combs(path, slurp_file(path))).first;
   }
   return it->second.contains(entry);
 }
@@ -9134,7 +9206,40 @@ std::string Prp2lnast::canonical_import_unit(std::string_view unit) const {
   return str_tools::canonical_escaped_path(unit);
 }
 
+// `prp/...` names the library inside the binary, in every file. A directory
+// `prp` next to the importer is reached as `./prp/...`.
+void Prp2lnast::check_library_import(std::string_view unit, TSNode loc_node) const {
+  if (!livehd::prp_library::is_reserved(unit)) {
+    return;
+  }
+  livehd::prp_import::Resolver resolver;
+  std::string module;
+  std::string file;
+  for (const auto& candidate : livehd::prp_import::candidates(unit)) {
+    if (module.empty()) {
+      module = resolver.find(".", candidate);
+    }
+    if (file.empty()) {
+      file = resolver.find_file(livehd::prp_import::dir_of(src_filename), candidate);
+    }
+  }
+  std::string list;
+  for (const auto name : livehd::prp_library::modules()) {
+    absl::StrAppend(&list, list.empty() ? "" : ", ", "`", name, "`");
+  }
+  if (module.empty()) {
+    report_error(loc_node, "import-prp-unknown", "name", std::format("`{}` is not a module of the `prp` library", unit),
+                 file.empty() ? std::format("the library has {}; import one as `import(\"prp/<module>\")`", list)
+                              : std::format("`prp` names the library inside lhd, which has {}; write `import(\"./{}\")` for {}", list, unit, file));
+  }
+  if (!file.empty()) {
+    report_warning(loc_node, "import-prp-shadow", "name", std::format("`import(\"{}\")` is the library module; {} is not read", unit, file),
+                   "`prp` names the library inside lhd; rename the local directory");
+  }
+}
+
 void Prp2lnast::emit_import_call(const Lnast_node& target, std::string_view unit_src, TSNode loc_node) {
+  check_library_import(unit_src, loc_node);
   const std::string unit = canonical_import_unit(unit_src);
   auto idx = builder.add_child(Lnast_ntype::create_func_call());
   lnast->add_child(idx, target);
@@ -10746,9 +10851,7 @@ bool Prp2lnast::int_type_call_bounds(std::string_view kw, TSNode tup, std::strin
     // Reached by prelower_type_bounds? If not, this site (a port/return type, a
     // tuple field type, a `f<signed(bits=N)>` generic argument) has no
     // statement position to desugar into, so an unfoldable bound cannot be
-    // deferred -- and it must NOT be a hard error either: that shape compiled
-    // before deferral existed. Warn and fall back to the previous unbounded
-    // lowering, so the drop is at least no longer SILENT.
+    // deferred: the type would lose its width.
     const bool prelowered_here = prelower_visited_.contains(ts_node_start_byte(tup));
     auto bound_unresolved = [&](std::string_view which) {
       // A name the bound reads must still be declared: this site does not lower
@@ -10786,14 +10889,22 @@ bool Prp2lnast::int_type_call_bounds(std::string_view kw, TSNode tup, std::strin
                      "size it with a literal, a generic parameter, or a comptime const folded from literals (`comptime "
                      "const W = N + 1`)");
       }
-      if (prelowered_here) {
-        // A site prelowering DID visit: the bound is genuinely not comptime, so
-        // this is a hard error. Return -- without it the warning below fired too
-        // and the same defect was reported twice under one code.
-        report_error(rv, "type-bound-not-comptime", "type", bound_not_comptime(which), bound_hint);
-        return;
+      for (TSNode c : expr_reads(rv, /*enter_attribute_reads=*/false).names) {
+        const std::string nm{canonical_escaped_ident(trim(get_text(c)))};
+        if (!lookup_capture(nm) && !name_in_inflight_scope(nm) && !streamed_scope_names_.contains(nm) && !streamed_function_names_.contains(nm)
+            && nm != prp_builtins::std_namespace) {
+          report_error(c, "undefined-read", "name", prp_undefined_read_message(nm), prp_undefined_read_hint_for(nm));
+        }
+        if (import_raw_of(nm)) {
+          report_error(
+              rv, "type-bound-not-comptime", "type",
+              std::format("`{}(...)` bound `{}` reads `{}` through the import `{}`, which this declaration cannot evaluate", kw, which, trim(get_text(rv)), nm),
+              std::format("take the imported value as a generic of the lambda (`<N={0}.field>`) and size the type with it, or import the "
+                          "type itself (`{0}.Name`)",
+                          nm));
+        }
       }
-      report_warning(rv, "type-bound-not-comptime", "type", bound_not_comptime(which), bound_hint);
+      report_error(rv, "type-bound-not-comptime", "type", bound_not_comptime(which), bound_hint);
     };
     if (key == "max") {
       // `val` defaults to the RAW SOURCE TEXT, so an unfoldable
@@ -10830,6 +10941,69 @@ bool Prp2lnast::int_type_call_bounds(std::string_view kw, TSNode tup, std::strin
   return true;
 }
 
+// The initializer of the field a dotted read (`cfg.w`, `cfg.rob.depth`) names in
+// a file-scope comptime tuple, or nullopt.
+std::optional<TSNode> Prp2lnast::comptime_field_initializer(TSNode n) const {
+  std::vector<TSNode> path;
+  const auto flatten = [&](const auto& self, TSNode e) -> bool {
+    const std::string_view t(ts_node_type(e));
+    if (t == "identifier") {
+      path.push_back(e);
+      return true;
+    }
+    if (t != "dot_expression" && t != "expression_type") {
+      return false;
+    }
+    for (TSNode k : ts_node_named_children(e)) {
+      if (!self(self, k)) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!flatten(flatten, n) || path.size() < 2) {
+    return std::nullopt;
+  }
+  // const_rvalue_nodes_ only holds file-scope declarations (frame 0).
+  const auto tuple_of = [&](TSNode id) -> std::optional<TSNode> {
+    const auto name = canonical_escaped_ident(trim(get_text(id)));
+    check_capture_read(name, id);
+    const auto hit = lookup_capture(name);
+    const auto it = const_rvalue_nodes_.find(name);
+    if (!hit || hit->kind != Bind_kind::comptime || hit->frame != 0 || it == const_rvalue_nodes_.end()) {
+      return std::nullopt;
+    }
+    return it->second;
+  };
+  auto value = tuple_of(path.front());
+  for (size_t i = 1; i < path.size(); ++i) {
+    // A nested record can itself name a file-scope one: `(rob=rob, …)`.
+    for (int hops = 0; value && std::string_view(ts_node_type(*value)) == "identifier" && hops < 32; ++hops) {
+      value = tuple_of(*value);
+    }
+    if (!value || std::string_view(ts_node_type(*value)) != "tuple") {
+      return std::nullopt;
+    }
+    const auto field = canonical_escaped_ident(trim(get_text(path[i])));
+    std::optional<TSNode> next;
+    for (TSNode item : ts_node_named_children(*value)) {
+      if (std::string_view(ts_node_type(item)) != "assignment") {
+        continue;
+      }
+      TSNode lv = child_by_field(item, "lvalue");
+      TSNode rv = child_by_field(item, "rvalue");
+      if (!ts_node_is_null(lv) && std::string_view(ts_node_type(lv)) == "typed_identifier") {
+        lv = child_by_field(lv, "identifier");
+      }
+      if (!ts_node_is_null(lv) && !ts_node_is_null(rv) && canonical_escaped_ident(trim(get_text(lv))) == field) {
+        next = rv;
+      }
+    }
+    value = next;
+  }
+  return value;
+}
+
 std::optional<Dlop> Prp2lnast::resolve_type_int_value(TSNode n) const {
   if (ts_node_is_null(n)) {
     return std::nullopt;
@@ -10856,32 +11030,12 @@ std::optional<Dlop> Prp2lnast::resolve_type_int_value(TSNode n) const {
   if ((t == "tuple" || t == "expression_type" || t == "paren_group" || t == "expression_list") && ts_node_named_child_count(n) == 1) {
     return resolve_type_int_value(ts_node_named_child(n, 0));
   }
-  // A field of a file-scope comptime tuple (`cfg.w`, parsed as a dotted type
-  // name): fold the field's initializer.
-  if (t == "expression_type" && ts_node_named_child_count(n) == 2 && std::string_view(ts_node_type(ts_node_named_child(n, 0))) == "identifier"
-      && std::string_view(ts_node_type(ts_node_named_child(n, 1))) == "identifier") {
-    TSNode base_id = ts_node_named_child(n, 0);
-    const auto base = canonical_escaped_ident(trim(get_text(base_id)));
-    const auto field = trim(get_text(ts_node_named_child(n, 1)));
-    check_capture_read(base, base_id);
-    // const_rvalue_nodes_ only holds file-scope declarations (frame 0).
-    const auto hit = lookup_capture(base);
-    const auto tup = const_rvalue_nodes_.find(base);
-    if (!hit || hit->kind != Bind_kind::comptime || hit->frame != 0 || tup == const_rvalue_nodes_.end()
-        || std::string_view(ts_node_type(tup->second)) != "tuple") {
-      return std::nullopt;
-    }
-    for (TSNode item : ts_node_named_children(tup->second)) {
-      TSNode lv = child_by_field(item, "lvalue");
-      if (std::string_view(ts_node_type(item)) != "assignment" || ts_node_is_null(lv)) {
-        continue;
-      }
-      if (TSNode fid = std::string_view(ts_node_type(lv)) == "typed_identifier" ? child_by_field(lv, "identifier") : lv;
-          !ts_node_is_null(fid) && trim(get_text(fid)) == field) {
-        return resolve_type_int_value(child_by_field(item, "rvalue"));
-      }
-    }
-    return std::nullopt;
+  // A field of a file-scope comptime tuple, read alone (`cfg.w`, parsed as a
+  // dotted type name) or inside an expression (`cfg.w - 1`): fold the field's
+  // initializer.
+  if (t == "dot_expression" || (t == "expression_type" && ts_node_named_child_count(n) > 1)) {
+    const auto field = comptime_field_initializer(n);
+    return field ? resolve_type_int_value(*field) : std::nullopt;
   }
   // An integer attribute read (`Z.[bits]`, `Z.[max]`, `Z.[min]`) of a visible
   // binding declared with an integer type whose bounds fold: the attribute
@@ -12063,10 +12217,19 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
                                    arg_name, *cpt),
                        "use a literal, or a comptime const folded from literals (`comptime const D = N + 1`)");
         }
+        if (!lit && std::string_view(ts_node_type(index_n)) == "identifier") {
+          // Like a pipe depth, one name may be a generic of this mod: it rides
+          // as a ref the specialization folds (checked with the generics).
+          mod_cycle_refs_.push_back({std::string(canonical_escaped_ident(trim(get_text(index_n)))), std::string(arg_name), index_n});
+          auto st = lnast->add_child(aidx, Lnast_ntype::create_stages());
+          lnast->add_child(st, Lnast_node::create_ref(mod_cycle_refs_.back().name));
+          lnast->add_child(st, Lnast_node::create_ref(mod_cycle_refs_.back().name));
+          return;
+        }
         if (!lit) {
           report_error(index_n, "invalid-mod-cycle", "type",
-                       std::format("mod output '{}' must declare its landing cycle (a literal, compile-time constant, or "
-                                   "closed ascending range)",
+                       std::format("mod output '{}' must declare its landing cycle (a literal, a compile-time constant, a generic of "
+                                   "the mod, or a closed ascending range)",
                                    arg_name),
                        "write `@[N]` / `@[A..=B]` with literals (or a `const` resolvable to one), or opt out with `@[]`");
         }
@@ -12330,11 +12493,15 @@ void Prp2lnast::emit_attribute_list(const Lnast_node& target, TSNode attr_list_n
   //   2. (new write-side) `tuple_sq` node holding `[key=value, ...]`. Each
   //      item is a named child — either `assignment` (key=value) or a bare
   //      identifier (flag-only, value defaults to `true`).
+  // A value is lowered before its attr_set: the statements of an expression or
+  // an interpolated string (`ports="{P}rw"`) come before their use, so a
+  // comptime one folds into the attribute.
   for (const auto& [key, value] : synth_attribute_items(attr_list_node)) {
+    const auto value_node = expr_to_node(value);
     auto idx = builder.add_child(Lnast_ntype::create_attr_set());
     lnast->add_child(idx, target);
     lnast->add_child(idx, Lnast_node::create_const("synth." + key));
-    lnast->add_child(idx, expr_to_node(value));
+    lnast->add_child(idx, value_node);
     attach_loc(idx, value);
   }
   std::string_view nt(ts_node_type(attr_list_node));
@@ -12370,14 +12537,11 @@ void Prp2lnast::emit_attribute_list(const Lnast_node& target, TSNode attr_list_n
         }
         reject_common_mistakes_attr_name(lv, key_txt, !ts_node_is_null(rv));
         check_attribute_value(item, key_txt, rv);
+        const auto value_node = ts_node_is_null(rv) ? Lnast_node::create_const("true") : expr_to_node(rv);
         auto idx = builder.add_child(Lnast_ntype::create_attr_set());
         lnast->add_child(idx, target);
         lnast->add_child(idx, Lnast_node::create_const(key_txt));
-        if (!ts_node_is_null(rv)) {
-          lnast->add_child(idx, expr_to_node(rv));
-        } else {
-          lnast->add_child(idx, Lnast_node::create_const("true"));
-        }
+        lnast->add_child(idx, value_node);
         attach_loc(idx, item);  // span → semacheck's read-only-attr-write can point here
       } else if (it == "identifier" || it == "ref_identifier") {
         auto txt = trim(get_text(item));
@@ -12435,14 +12599,11 @@ void Prp2lnast::emit_attribute_list(const Lnast_node& target, TSNode attr_list_n
     }
     reject_common_mistakes_attr_name(name_n, get_text(name_n), have_val);
     check_attribute_value(name_n, get_text(name_n), have_val ? val_n : TSNode{});
+    const auto value_node = have_val ? expr_to_node(val_n) : Lnast_node::create_const("true");
     auto idx = builder.add_child(Lnast_ntype::create_attr_set());
     lnast->add_child(idx, target);
     lnast->add_child(idx, Lnast_node::create_const(get_text(name_n)));
-    if (have_val) {
-      lnast->add_child(idx, expr_to_node(val_n));
-    } else {
-      lnast->add_child(idx, Lnast_node::create_const("true"));
-    }
+    lnast->add_child(idx, value_node);
     attach_loc(idx, name_n);  // span → semacheck's read-only-attr-write can point here
   }
 }

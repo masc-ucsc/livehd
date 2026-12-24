@@ -1,0 +1,19 @@
+/*
+:name: stage_control_called_conditionally
+:type: error
+:tolg: 1
+:error: stage .t. has register controls, but .*held.* is called under a condition
+:help: call the mod unconditionally
+*/
+mod held(a:U8, hold:Bool) -> (x:U8@[1]) {
+  stage[1] t:U8:[enable=not hold] = a   // locate_error_here
+  x = t
+}
+
+mod f(go:Bool, a:U8, hold:Bool) -> (o:U8@[]) {
+  o = 0
+  if go {
+    const r = held(a, hold)
+    o = r
+  }
+}

@@ -1,0 +1,24 @@
+/*
+:name: memory_remainder_index
+:type: equiv
+:verilog_top: memory_remainder_index
+:pyrope_top: memory_remainder_index
+*/
+
+// `x % 5` stays inside five entries whatever the index name goes through: a
+// constant that each iteration of a loop declares, or two writes of one name.
+pub mod memory_remainder_index(clock:Clock, i:U3, w:U3, we:Bool, d:U8, next:Bool) -> (o0:U8@[], o1:U8@[], o3:U8@[], either:U8@[]) {
+  reg mem:[5]U8 = nil
+  mut o:[4]U8   = nil
+  for k in 0..<4 {
+    const slot = (i + k)%5
+    o[k] = mem[slot]
+  }
+  o0 = o[0]
+  o1 = o[1]
+  o3 = o[3]
+  mut slot = i%5
+  if next { slot = (i + 1)%5 }
+  either = mem[slot]
+  if we { mem[w%5] = d }
+}

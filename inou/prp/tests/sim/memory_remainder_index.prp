@@ -1,0 +1,67 @@
+/*
+:name: memory_remainder_index
+:type: simulation
+*/
+// `x % 5` stays inside five entries whatever the index name goes through: a
+// constant that each iteration of a loop declares, or two writes of one name.
+pub mod memory_window(clock:Clock, start:U3, w:U3, we:Bool, d:U8) -> (o0:U8@[], o1:U8@[], o3:U8@[]) {
+  reg mem:[5]U8 = nil
+  mut o:[4]U8   = nil
+  for k in 0..<4 {
+    const slot = (start + k)%5
+    o[k] = mem[slot]
+  }
+  o0 = o[0]
+  o1 = o[1]
+  o3 = o[3]
+  if we { mem[w%5] = d }
+}
+
+pub mod memory_either(clock:Clock, i:U3, w:U3, we:Bool, d:U8, next:Bool) -> (o:U8@[]) {
+  reg mem:[5]U8 = nil
+  mut slot = i%5
+  if next { slot = (i + 1)%5 }
+  o = mem[slot]
+  if we { mem[w%5] = d }
+}
+
+test memory_window.values {
+  mut u = memory_window
+  u.we    = true
+  u.start = 0
+  for k in 0..<5 {
+    u.w = k
+    u.d = 10 + k
+    step
+  }
+  u.we = false
+  for s in 0..<8 {
+    u.start = s
+    step
+    assert(u.o0 == 10 + s%5)
+    assert(u.o1 == 10 + (s + 1)%5)
+    assert(u.o3 == 10 + (s + 3)%5)
+  }
+}
+
+test memory_either.values {
+  mut u = memory_either
+  u.we   = true
+  u.i    = 0
+  u.next = false
+  for k in 0..<5 {
+    u.w = k
+    u.d = 10 + k
+    step
+  }
+  u.we = false
+  for s in 0..<8 {
+    u.i    = s
+    u.next = false
+    step
+    assert(u.o == 10 + s%5)
+    u.next = true
+    step
+    assert(u.o == 10 + (s + 1)%5)
+  }
+}

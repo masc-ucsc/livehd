@@ -1,0 +1,17 @@
+/*
+:name: stage_control_guarded_value
+:type: error
+:tolg: 1
+:error: under a condition computed 1 cycle.s. earlier: the stage may hold its token
+:help: test the stage.s .*valid.* in the condition
+*/
+// `x` was guarded when it was computed, but `go` still belongs to the token
+// that entered the stage in its own cycle, not to the value held now.
+mod f(go:Bool, a:U8, hold:Bool) -> (reg total:U8@[] = 0) {
+  stage[1] t:U8:[enable=not hold] = a
+  mut x:U8 = 0
+  if t.[valid] { x = t }
+  if go {           // locate_error_here
+    wrap total += x
+  }
+}

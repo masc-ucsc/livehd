@@ -17,6 +17,7 @@
 #include "file_utils.hpp"
 #include "lhd.hpp"
 #include "prp_ast_facade.hpp"
+#include "prp_library.hpp"
 #include "prpparse/parser.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -168,7 +169,9 @@ std::vector<Signature> signatures(const Pyrope_source& source, Json* calls = nul
 }
 
 void inspect(Json& w, const std::vector<std::string>& seeds) {
-  const auto closure = discover_pyrope(seeds);
+  auto closure = discover_pyrope(seeds);
+  // The library inside the binary is not a source of the design.
+  std::erase_if(closure.sources, [](const auto& src) { return livehd::prp_library::is_library_path(src.path); });
   w.Key("sources");
   w.StartArray();
   std::vector<Signature> modules;

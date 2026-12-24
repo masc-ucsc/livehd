@@ -201,6 +201,7 @@ protected:
   // such as `signed(bits=W)` or `signed(max=(1 << W)-1)` is canonicalized
   // before uPass consumes its prim_type_int(max,min) node.
   std::optional<Dlop>       resolve_type_int_value(TSNode n) const;
+  std::optional<TSNode> comptime_field_initializer(TSNode n) const;
   // Shared by emit_type_expr (declare side) and does_operand_to_node
   // (operand side): classify an integer type keyword and refine its (max,min)
   // bounds from a `(max=…, min=…, bits=…)` constraint/argument tuple. Returns
@@ -616,6 +617,7 @@ protected:
   // `func_call(target, const "import", const '<unit>')` — what `lhd scan`
   // (collect_imports) matches and the upass resolver folds.
   void                       emit_import_call(const Lnast_node& target, std::string_view unit, TSNode loc_node);
+  void check_library_import(std::string_view unit, TSNode loc_node) const;
   // lower_import_call: validate + lower the expression form `import("unit")`.
   void                       lower_import_call(TSNode call_node, TSNode arg_tuple, const Lnast_node& target);
 
@@ -811,6 +813,10 @@ protected:
   // stage[A..<B] -> ascending literal range; bare `stage` / `stage[]` ->
   // ("nil","nil") (toolchain picks). Anything else is a compile error.
   std::pair<std::string, std::string> parse_stage_slot(TSNode storage_node);
+  // The attributes of a declaration, and whether they make a `stage[N]` a chain
+  // of registers with controls (an attribute a stage cannot honor is an error).
+  [[nodiscard]] std::vector<std::pair<TSNode, std::string_view>> declaration_attributes(TSNode type_cast) const;
+  [[nodiscard]] bool stage_has_controls(TSNode type_cast) const;
   // `stage[latency - 1]`: a stage count written as a compile-time expression
   // this front end cannot fold (over a generic) is lowered to statements AT
   // THE CURRENT STATEMENT POSITION (before the declaration's cluster head, as
@@ -839,6 +845,14 @@ protected:
   static constexpr int64_t    kPipeDepthDeferred = -2;
   std::string                 pipe_depth_name_;
   TSNode                      pipe_depth_node_{};
+  // The mod outputs of the signature being read whose landing cycle is a name
+  // that must turn out to be a generic of the mod (`-> (o:T@[L])`).
+  struct Mod_cycle_ref {
+    std::string name;
+    std::string output;
+    TSNode node;
+  };
+  std::vector<Mod_cycle_ref> mod_cycle_refs_;
   // A stage-count text of parse_stage_slot that names a generic (not a
   // number, not "nil"): its stages child is a ref the specialization folds.
   [[nodiscard]] static bool   stage_count_is_name(std::string_view txt) {

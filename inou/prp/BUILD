@@ -73,6 +73,13 @@ exports_files([
     "tests/sim/icg_secondary_clock_dirty.prp",
 ])
 
+# The library modules `import("prp/<module>")` finds inside the binary.
+filegroup(
+    name = "library",
+    srcs = glob(["lib/prp/*.prp"]),
+    visibility = ["//core:__pkg__"],
+)
+
 # The pyrope/verilog golden pairs (used by the lhd flow-matrix tests).
 filegroup(
     name = "equiv_tests",
@@ -1570,6 +1577,8 @@ _STATEMATCH_BY_DESIGN = [
     # Two field memories vs the golden's two scalar flops plus XORs.
     # The independent prp-equiv-record_array_register still checks all outputs.
     "record_array_register",
+    # The golden holds both slot instances in one flat module.
+    "record_valid_call",
     "state_window_delay",
     "state_window_valid_next",
     "state_window_valid_next_mut",
@@ -2036,6 +2045,7 @@ _P2P_GROUPS = {
         "pipe_state_acc",  # pipe with feedback state
         "mod_delay3",  # @[N] landing-cycle on a mod output
         "reg_out_feedforward",  # feedforward reg output
+        "stage_hold_scalar",  # `stage[N]` with register attributes
     ],
     "misc": [
         "concat_array_lane",  # runtime array `concat` lane -> per-entry shift/or

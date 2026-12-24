@@ -1,0 +1,14 @@
+/*
+:name: memory_port_two_writes
+:type: error
+:tolg: 1
+:error: memory 'm' declares ports=\"1r1w\", but 2 writes can be active in one cycle; it needs ports=\"1r2w\"
+:help: make the writes exclusive
+*/
+// Two writes with independent enables need two write ports.
+pub mod two_writes(we0:Bool, we1:Bool, a:U4, b:U4, d:U8, ra:U4) -> (q:U8@[0]) {
+  reg m:[16]U8:[ports="1r1w"] = nil
+  if we0 { m[a] = d }
+  if we1 { m[b] = d }  // locate_error_here
+  q = m[ra]
+}

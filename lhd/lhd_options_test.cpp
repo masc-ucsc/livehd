@@ -977,6 +977,12 @@ TEST(LhdOptions, FoldOptionsAreValidatedEagerly) {
   for (const auto* bad : {"fast", "none", "Sim", ""}) {
     EXPECT_THROW(check("compile.aegraph.cost", bad), lhd::Lhd_error) << bad;
   }
+  for (const auto* ok : {"error", "warn"}) {
+    EXPECT_NO_THROW(check("compile.memory_ports", ok)) << ok;
+  }
+  for (const auto* bad : {"true", "off", ""}) {
+    EXPECT_THROW(check("compile.memory_ports", bad), lhd::Lhd_error) << bad;
+  }
   // The classic engine and its selectors are gone: a --set of one says so.
   for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
            {       "compile.cprop.engine", "classic"},

@@ -1,0 +1,17 @@
+/*
+:name: stage_payload_nil
+:type: equiv
+:equiv_impl_grep: reg \[3:0\] \\s\.id
+*/
+// A typed tuple stage of a value that may be `nil`: `.[valid]` follows the
+// token, and the payload registers have the declared width (`nil` has none).
+type Meta = (id:U4, way:U3)
+
+pub mod stage_payload_nil(v:Bool, m:Meta) -> (ov:Bool@[1], id:U4@[1], way:U3@[1]) {
+  mut x:Meta = nil
+  if v { x = m }
+  stage[1] s:Meta = x
+  ov  = s.[valid]
+  id  = if s.[valid] { s.id } else { 0 }
+  way = if s.[valid] { s.way } else { 0 }
+}

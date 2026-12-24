@@ -42,6 +42,7 @@
 #include "formal_blocks.hpp"
 #include "hash_util.hpp"
 #include "prp2lnast.hpp"
+#include "prp_import.hpp"
 #include "prpparse/parser.hpp"
 #include "prpparse/prp_diag.hpp"
 #include "prpparse/source_buffer.hpp"
@@ -315,11 +316,7 @@ const File_info& file_info(const std::string& file, std::string_view given) {
   }
   std::string src(given);
   if (src.empty()) {
-    std::ifstream f(file);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    src = ss.str();
-    src = Prp2lnast::contract_walls(file, src);
+    src = Prp2lnast::contract_walls(file, livehd::prp_import::read_unit(file).value_or(std::string{}));
   }
   auto& info = g_files[file];
   const auto name_of = [&](const Ast* n) { return std::string(str_tools::canonical_escaped_ident(bytes(src, n))); };
@@ -444,8 +441,7 @@ static std::string reached_text(const std::string& file, std::string_view source
   const auto take = [&](const auto& self, const std::string& path, std::string_view given) -> void {
     std::string text(given);
     if (given.empty()) {
-      std::ifstream f(path);
-      text.assign(std::istreambuf_iterator<char>(f), {});
+      text = livehd::prp_import::read_unit(path).value_or(std::string{});
     }
     for (const char ch : one_line(text)) {
       if (ch != ' ' && ch != '\t') {
@@ -1823,10 +1819,7 @@ void Contract_goals::expand_protocol(const Ast* clause) {
       throw Open{std::format("`{}` is not found", spec)};
     }
     l.prefix = spec.substr(0, spec.size() - target.size());
-    std::ifstream f(l.file);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    src = ss.str();
+    src = livehd::prp_import::read_unit(l.file).value_or(std::string{});
   }
   l.src = src;
   for (const Ast* a : args->kids) {

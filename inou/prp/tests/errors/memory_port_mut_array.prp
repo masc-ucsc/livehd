@@ -1,0 +1,12 @@
+/*
+:name: memory_port_mut_array
+:type: error
+:tolg: 1
+:error: array 'm' is not a `reg`: `ports` describes a clocked memory
+:help: declare it `reg`
+*/
+pub mod mut_array(a:U2, d:U8) -> (q:U8@[0]) {
+  mut m:[4]U8:[ports="1r1w"] = 0  // locate_error_here
+  m[a] = d
+  q = m[a ^ 1]
+}

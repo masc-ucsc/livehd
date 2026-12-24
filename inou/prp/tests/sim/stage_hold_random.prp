@@ -1,0 +1,82 @@
+/*
+:name: stage_hold_random
+:type: simulation
+*/
+// `stage[N]` with controls against a reference model of plain registers, for
+// N of 1 to 3, under random hold, kill, reset and input tokens.
+type Meta = (id:U8, sub:(tag:U4, neg:S6), flag:Bool)
+
+mod dut<N=1>(reset:Reset, v:Bool, d:Meta, hold:Bool, kill:Bool) -> (ov:Bool@[], o:Meta@[]) {
+  mut m:Meta = nil
+  if v { m = d }
+  stage[N] s:Meta:[enable=not hold, clear_pin=kill] = m
+  ov = s.[valid]
+  o  = if s.[valid] { s } else { (id=0, sub=(tag=0, neg=0), flag=false) }
+}
+
+// `KILL_FIRST=false` is a wrong model, where a held stage ignores the kill: the
+// comparison must tell them apart.
+mod model<N=1, KILL_FIRST=true>(reset:Reset, v:Bool, d:Meta, hold:Bool, kill:Bool) -> (ov:Bool@[], o:Meta@[]) {
+  mut nv = v
+  mut nd = d
+  for k in 0..<N {
+    reg full:Bool = false
+    reg data:Meta = (id=0, sub=(tag=0, neg=0), flag=false)
+    const f = full
+    const q = data
+    if kill and (KILL_FIRST or not hold) { full = false } elif not hold { full = nv }
+    if not hold { data = nd }
+    nv = f
+    nd = q
+  }
+  ov = nv
+  o  = if nv { nd } else { (id=0, sub=(tag=0, neg=0), flag=false) }
+}
+
+mod pair<N=1, KILL_FIRST=true>(reset:Reset, r:U32) -> (ok:Bool@[], ov:Bool@[]) {
+  const hold = r#[0..<2] == 0
+  const kill = r#[2..<6] == 0
+  const v    = Bool(r#[6])
+  const d:Meta = (id=r#[8..<16], sub=(tag=r#[16..<20], neg=r#sext[20..<26]), flag=Bool(r#[26]))
+  const a = dut<N=N>(reset, v, d, hold, kill)
+  const b = model<N=N, KILL_FIRST=KILL_FIRST>(reset, v, d, hold, kill)
+  ov = a.ov
+  ok = a.ov == b.ov and a.o.id == b.o.id and a.o.sub.tag == b.o.sub.tag and a.o.sub.neg == b.o.sub.neg and a.o.flag == b.o.flag
+}
+
+pub mod stage_hold_random(reset:Reset, r:U32) -> (ok1:Bool@[], ok2:Bool@[], ok3:Bool@[], wrong:Bool@[], ov:Bool@[]) {
+  const p1 = pair<N=1>(reset, r)
+  const p2 = pair<N=2>(reset, r)
+  const p3 = pair<N=3>(reset, r)
+  const p4 = pair<N=2, KILL_FIRST=false>(reset, r)
+  ok1 = p1.ok
+  ok2 = p2.ok
+  ok3 = p3.ok
+  wrong = not p4.ok
+  ov  = p3.ov
+}
+
+test stage_hold_random.model {
+  mut dut = stage_hold_random
+  mut x:U32 = 0x1234_5679
+  mut seen:U16 = 0
+  mut wrong:U16 = 0
+  dut.reset = true
+  dut.r = 0
+  step 2
+  for i in 0..<3000 {
+    x = x ^ (x << 13)#[0..<32]
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)#[0..<32]
+    dut.r     = x
+    dut.reset = x#[27..<32] == 0
+    step
+    if i > 4 {
+      assert(dut.ok1 and dut.ok2 and dut.ok3, "the stage matches the register model")
+    }
+    if dut.ov { seen += 1 }
+    if i > 4 and dut.wrong { wrong += 1 }
+  }
+  assert(seen > 40, "tokens reach the output")
+  assert(wrong > 20, "a model that holds through a kill differs")
+}

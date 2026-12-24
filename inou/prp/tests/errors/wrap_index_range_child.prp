@@ -1,0 +1,16 @@
+/*
+:name: wrap_index_range_child
+:type: error
+:error: array `mem` has 5 entries but its index may reach 7
+:help: narrow the index
+*/
+// `wrap` keeps the bits of the type, so a child output may hold 5 to 7: its
+// declared maximum does not prove the address.
+mod narrow(d:U8) -> (r:Unsigned(max=4)@[]) { wrap r = d }
+
+pub mod wrap_index_range_child(clock:Clock, reset:Reset, up:Bool, d:U8) -> (o:U8@[]) {
+  reg mem:[5]U8 = nil
+  const at = narrow(d=d)
+  o = mem[at]  // locate_error_here
+  if up { mem[1] = d }
+}
