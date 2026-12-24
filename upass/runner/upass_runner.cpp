@@ -1307,6 +1307,9 @@ void uPass_runner::emit_io_with_type_slots() {
           }
           if (cidx >= 2 && lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref && emit_scalar_named_type_slot(lm->current_text(), port_name)) {
             // concretized imported alias — nothing else to emit for this child
+          } else if (cidx == 2 && Lnast_ntype::is_comp_type_array(lm->get_raw_ntype()) && emit_concrete_type_slot()) {
+            // Resolve scalar aliases below array dimensions too. Keep the
+            // dimensions and any following stage annotation intact.
           } else {
             emit_subtree_verbatim();
           }

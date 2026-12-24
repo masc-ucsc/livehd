@@ -1,0 +1,27 @@
+/*
+:name: array_port_alias
+:type: simulation
+*/
+// Preserve the element width when an indexed port read feeds a register.
+pub type Key = U13
+pub mod array_port_alias(clock:Clock, keys:[2]Key, enable:U2) -> (payload:U26@[]) {
+  for i in 0..<2 {
+    reg held:Key = nil
+    payload#[13*i..+13] = held
+    if enable#[i] != 0 {
+      held = keys[i]
+    }
+  }
+}
+
+test array_port_alias.lanes {
+  mut d = array_port_alias
+  d.keys = (0x1fff << 13) | 0x1001
+  d.enable = 3
+  step
+  d.keys = (3 << 13) | 2
+  assert(d.payload == (0x1fff << 13) + 0x1001)
+  d.enable = 1
+  step
+  assert(d.payload == (0x1fff << 13) + 2)
+}

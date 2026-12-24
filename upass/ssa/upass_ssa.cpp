@@ -94,12 +94,15 @@ struct Type_info {
   std::string bound_max_text;
   std::string bound_min_text;
 };
-Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid) {
+Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid, const Type_info* element_alias = nullptr) {
   Type_info ti;
   if (type_nid.is_invalid()) {
     return ti;
   }
   const auto tty = lnast->get_type(type_nid);
+  if (element_alias && Lnast_ntype::is_ref(tty)) {
+    return *element_alias;
+  }
   if (Lnast_ntype::is_comp_type_array(tty)) {
     // declare-style `comp_type_array(elem_type, const '[N]')`: the port is the
     // packed, unsigned N*W-bit bus; the element type rides separately so tolg
@@ -111,7 +114,7 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
     }
     // A generic element width (`v:[N]unsigned(bits=N)`): the ELEMENT's deferred
     // bound leaves, which the specializer folds and patches into the element.
-    auto et = type_info_from(lnast, elem_nid);
+    auto et = type_info_from(lnast, elem_nid, element_alias);
     if (et.kind == Io_kind::boolean) {
       et.bits = 1;
       et.is_signed = false;
@@ -922,6 +925,10 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
               Type_info lane;
               if (!expand_named_type(lnast, element, first, true, out, smin, smax, lane, 0, why)) {
                 out.resize(before);
+              } else if (out.size() == before && lane.kind != Io_kind::none) {
+                // A scalar alias contributes no record leaves. Preserve its
+                // signed lane view and the checked packed width in io_meta.
+                ti = type_info_from(lnast, type_nid, &lane);
               }
             }
           }
