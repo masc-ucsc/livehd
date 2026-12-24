@@ -3605,7 +3605,10 @@ std::optional<uint64_t> fold(const Tape& t, View& v, uint32_t id, int depth = 0)
   const auto& o = t.ops[id];
   const auto mask = [](uint32_t w) { return w >= 64 ? ~uint64_t{0} : (uint64_t{1} << w) - 1; };
   std::optional<uint64_t> r;
-  if (o.width >= 1 && o.width <= 64 && depth < 128) {
+  // Clock and edge leaves have no operands and must fold in every view.
+  // A deep fan-in can first encounter one at the recursion limit. Do not
+  // cache that leaf as nonconstant: the scheduler never emits it as an op.
+  if (o.width >= 1 && o.width <= 64 && (depth < 128 || Tape::is_free(o.kind))) {
     const auto get = [&](const Tape::Ref& x) -> std::optional<uint64_t> {
       // an operand is usable when its view is the op it names, unsigned, at that op's own width
       if (x.id == Tape::none || x.width != t.ops[x.id].width || x.width > 64) {
