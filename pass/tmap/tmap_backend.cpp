@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <tuple>
@@ -145,7 +146,7 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
   options.depth_protect = base_.depth_protect;
   options.adaptive_cuts = base_.adaptive_cuts;
   options.wire_cost = base_.wire_cost;
-  options.color_wire = base_.color_wire;
+  options.color_wire = base_.color_wire * std::sqrt(ctx.options.wire_share);
   options.peephole = base_.peephole;
   options.admit = [&] { return !ctx.admission || ctx.admission("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.
@@ -167,7 +168,7 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
       options.target = ctx.budget;
     }
   }
-  if ((!late.empty() || !ctx.options.due_outputs.empty()) && library_->timed() && options.arrival.empty()) {
+  if ((ctx.options.late_target > 0 || !late.empty()) && library_->timed() && options.arrival.empty()) {
     options.arrival.assign(subject.sources.size(), 0.0);
     const double unit = library_->reference_delay_ps();
     for (size_t i = 0; i < late.size(); ++i) {
@@ -175,8 +176,14 @@ Map_result Tmap_backend::map_subject(const synth::Region_ctx& ctx, const synth::
     }
     if (ctx.options.late_target > 0) {
       options.target = ctx.options.late_target;
-      if (!ctx.options.due_outputs.empty()) {
+      const bool registers = subject.latches != 0 && ctx.margin_ps > 0;
+      if (registers || !ctx.options.due_outputs.empty()) {
         options.required.assign(subject.outputs.size(), options.target);
+        // These times count from the clock edge, so the registers of the region take their share of the period.
+        if (registers) {
+          std::fill(options.arrival.end() - subject.latches, options.arrival.end(), ctx.launch_ps);
+          std::fill(options.required.end() - subject.latches, options.required.end(), std::max(unit, options.target - (ctx.margin_ps - ctx.launch_ps)));
+        }
         for (size_t i = 0; i < blast.po_order.size(); ++i) {
           const auto [p, bit] = blast.po_order[i];
           const auto& decl = ctx.rb.outputs.at(p);
@@ -464,7 +471,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   const auto map_start = Clock::now();
   // A critical cone names its late inputs: the time of each output is then the one the design sees, so an output keeps
   // the time it reached instead of relaxing to the latest one of the region.
-  const bool own_miss = seed && (!ctx.options.due_outputs.empty() || std::ranges::any_of(late, [](uint32_t units) { return units != 0; }));
+  const bool own_miss = seed && (ctx.options.late_target > 0 || std::ranges::any_of(late, [](uint32_t units) { return units != 0; }));
   auto result = map_subject(ctx, blast, seed ? seed->subject : ordinary, late, structure, own_miss);
   map_ms = since(map_start);
   if (seed && livehd::diag::stat_enabled("pass.tmap", "backseed-time")) {

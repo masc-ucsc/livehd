@@ -146,6 +146,10 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
       }
     }
   }
+  if (std::ranges::max(req.lower_size) < ph::min_length_with_cut(tech.layers.at(req.lower).rules, dbu, false, array.cut_class)
+      || std::ranges::max(req.upper_size) < ph::min_length_with_cut(tech.layers.at(req.upper).rules, dbu, true, array.cut_class)) {
+    return {};
+  }
   // MINIMUMCUT: a strap wider than the rule width takes at least that many cuts, or no via at this crossing.
   if (!ph::meets_minimum_cuts(tech, req.lower, req.upper, double(std::min(req.lower_size[0], req.lower_size[1])) / double(dbu),
                               double(std::min(req.upper_size[0], req.upper_size[1])) / double(dbu), array)) {

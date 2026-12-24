@@ -158,6 +158,9 @@ struct Constraints {
   bool has_absolute_setup =
       false; // A set_max_delay stays fixed when a clock period changes.
   [[nodiscard]] std::optional<float> single_full_cycle_period() const;
+  // The period of the only clock, whichever of its edges the registers use. Empty
+  // with several clocks.
+  [[nodiscard]] std::optional<float> single_period() const;
 };
 // Interconnect, from the wire trees of step D. Empty vectors are zero.
 struct Wire_model {
@@ -410,6 +413,10 @@ public:
     return contributing_arcs_;
   }
   [[nodiscard]] float setup_budget_ps(uint32_t pin) const;
+  // Per clock, the period at which every path it captures would pass setup,
+  // with the arrivals as they are. 0 when it checks nothing. What set_max_delay
+  // limits is left out.
+  [[nodiscard]] std::vector<float> needed_periods() const;
   [[nodiscard]] std::span<const uint8_t> timed_combinational() const {
     return timed_combinational_;
   }

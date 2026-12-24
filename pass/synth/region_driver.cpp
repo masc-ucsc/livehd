@@ -1467,6 +1467,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   ctx.input_ge = input_ge;
   ctx.budget = budget;
   ctx.margin_ps = reg_margin_ps();
+  ctx.launch_ps = dff_ ? std::min(ctx.margin_ps, dff_->clk_to_q_ps) : ctx.margin_ps;
   ctx.rss_entry = rss_entry;
   ctx.trace_stage = trace_stage;
   ctx.elapsed_ms = since;

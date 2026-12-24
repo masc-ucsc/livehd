@@ -39,6 +39,7 @@ options = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    "pass.bsyn.topology=mixed",  # Keep the hold mux layout that makes the parent trial unique.
     *CLOCK_PLACEMENT,
     "synth.clock.gate_min_bits=4",
     "synth.clock.tree.leaf_pull=1",

@@ -1,0 +1,16 @@
+/*
+:name: aeg_getmask_short_factors
+:set: compile.aegraph.rules_disable=group:arith+group:div+group:mask+group:mux+group:shift
+:type: lec
+*/
+// PYROPE-vs-PYROPE group, the fixture of the aegraph rule `getmask_short_factors` (pass/aegraph/rules/mask.cpp): the low
+// window of a product reads its factors modulo 2^n, so a factor written out with copies of its sign up to that width is the
+// short signed number again. REFERENCE = the e-graph engine with every rule group off; `_1` = e-graph engine.
+pub comb top(s:U1, x:U3, y:U4, z:U10) -> (mac:U10, low:U6) {
+  const sign = s#sext[..]
+  const wide = y#sext[..]
+  const a:U10 = (sign#[0..<7] << 3) | x
+  const b:U10 = wide#[0..<10]
+  mac = ((a * b)#[0..<10] + z)#[0..<10]
+  low = (a * z)#[0..<6]
+}

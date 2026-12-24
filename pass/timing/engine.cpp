@@ -263,6 +263,15 @@ const Ramp_curve &ramp_curve(const Cell_types::Slew_measure &m) {
 
 } // namespace
 
+std::optional<float> Constraints::single_period() const {
+  // The falling edge of a clock is listed as a clock of its own.
+  if (clocks.size() != falling_clocks.size() + 1) {
+    return {};
+  }
+  const auto period = clocks.front().period_ps;
+  return std::isfinite(period) && period > 0 ? std::optional(period) : std::nullopt;
+}
+
 std::optional<float> Constraints::single_full_cycle_period() const {
   if (clocks.size() != 1 || has_absolute_setup || !unsupported.empty()) {
     return {};
@@ -3358,6 +3367,26 @@ float Engine::setup_budget_ps(uint32_t pin) const {
     }
   }
   return std::isfinite(budget) && budget > 0 ? budget : 0;
+}
+
+std::vector<float> Engine::needed_periods() const {
+  std::vector<float> periods(constraints_.clocks.size(), 0.f);
+  for (size_t e = 0; e < endpoints_.size(); ++e) {
+    for (size_t slot = 0; slot < slots_; ++slot) {
+      const auto group = slot / corners_;
+      if (!(options_.setup_corners >> (slot % corners_) & 1u) || std::isfinite(endpoint_override_[e * groups_ + group])) {
+        continue;
+      }
+      // The time between the edges is a fixed share of the period.
+      const auto budget = endpoint_budget(e, group);
+      const auto slack = relation_slack(e, slot);
+      if (std::isfinite(budget) && budget > 0 && std::isfinite(slack)) {
+        const auto clock = endpoints_[e].clock;
+        periods[clock] = std::max(periods[clock], constraints_.clocks[clock].period_ps * (1 - slack / budget));
+      }
+    }
+  }
+  return periods;
 }
 
 struct Engine::Setup_families {

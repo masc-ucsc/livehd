@@ -2112,7 +2112,40 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   result.blast_total = blast_total;
   const size_t sample_step = std::max<size_t>(1, blast_total / 50);
   size_t blasted = 0;
+  // What the region builds of a node. Slices alone may read less of a result than it has.
+  const auto built_bits = [&](const hhds::Node_class& n) {
+    const auto op = gu::type_op_of(n);
+    const auto out_pin = n.create_driver_pin(0);
+    int out_bits = std::max(1, static_cast<int>(gu::bits_of(out_pin)));
+    size_t outputs = 1;
+    if (op == Ntype_op::Sum) {
+      // All Sum outputs are realizations of the same integer expression.
+      // Build one adder at the largest requested width and share its prefixes.
+      const auto pins = n.out_sorted_pins();
+      outputs = pins.size();
+      for (const auto& op_pin : pins) {  // widest driver pin; consumers do not matter
+        out_bits = std::max(out_bits, static_cast<int>(gu::bits_of(op_pin)));
+      }
+    }
+    // A copied slice can be local while its producer is still exported for
+    // the slice's original owner. The declared region output needs every bit;
+    // local consumers alone cannot prove that the exported prefix is enough.
+    if ((op == Ntype_op::SHL || op == Ntype_op::Not || op == Ntype_op::Mult || op == Ntype_op::Sum) && outputs == 1 && !region_output_pins.contains(out_pin)) {
+      const auto demand = gu::masked_output_width(n, [&](const auto& consumer) {
+        // Native cells consume their input through a reconstructed full-width port.
+        // An exported inverter also needs all its input bits.
+        return region.contains(consumer) && !native_wiring.contains(consumer)
+               && (gu::type_op_of(consumer) != Ntype_op::Not || !region_output_pins.contains(consumer.create_driver_pin(0)));
+      });
+      if (demand > 0) {
+        out_bits = std::min(out_bits, static_cast<int>(demand));
+      }
+    }
+    return out_bits;
+  };
   Product_rows<Lid> products;
+  products.width = built_bits;
+  products.observed = [&](const hhds::Pin_class& pin) { return region_output_pins.contains(pin) || native_wiring.contains(pin.get_master_node()); };
   // A local high slice used solely as a zero test observes one predicate.
   // Refuse every other consumer, including exports and native wiring.
   const auto overflow_test = [&](const hhds::Pin_class& product) -> std::optional<int> {
@@ -2173,31 +2206,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
     auto op = gu::type_op_of(n);
     auto out_pin = n.create_driver_pin(0);
-    int out_bits = gu::bits_of(out_pin);
-    if (out_bits == 0) {
-      out_bits = 1;
-    }
-    if (op == Ntype_op::Sum) {
-      // All Sum outputs are realizations of the same integer expression.
-      // Build one adder at the largest requested width and share its prefixes.
-      for (const auto& op_pin : n.out_sorted_pins()) {  // widest driver pin; consumers do not matter
-        out_bits = std::max(out_bits, gu::bits_of(op_pin));
-      }
-    }
-    // A copied slice can be local while its producer is still exported for
-    // the slice's original owner. The declared region output needs every bit;
-    // local consumers alone cannot prove that the exported prefix is enough.
-    if ((op == Ntype_op::SHL || op == Ntype_op::Not) && !region_output_pins.contains(out_pin)) {
-      const auto demand = gu::masked_output_width(n, [&](const auto& consumer) {
-        // Native cells consume their input through a reconstructed full-width port.
-        // An exported inverter also needs all its input bits.
-        return region.contains(consumer) && !native_wiring.contains(consumer)
-               && (gu::type_op_of(consumer) != Ntype_op::Not || !region_output_pins.contains(consumer.create_driver_pin(0)));
-      });
-      if (demand > 0) {
-        out_bits = std::min(out_bits, static_cast<int>(demand));
-      }
-    }
+    const int out_bits = built_bits(n);
     auto& slots = bitnet[out_pin];
     if (op == Ntype_op::Mult && options.auto_product_test && out_bits >= gu::real_width(out_pin) && !n.attr(livehd::attrs::synth_policy).has()) {
       if (const auto cut = overflow_test(out_pin)) {

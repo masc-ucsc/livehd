@@ -2,6 +2,7 @@
 
 #include "graph_library_singleton.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -111,6 +112,29 @@ size_t Hhds_graph_library::registered_instances() {
   return registry().size();
 }
 
+void declare_module(hhds::GraphLibrary& dst, const hhds::GraphIO& io) {
+  auto decl = dst.create_io(io.get_name());
+  for (const auto& d : io.get_input_pin_decls()) {
+    decl->add_input(d.name, d.port_id, d.loop_break);
+    decl->set_bits(d.name, d.bits);
+    decl->set_unsign(d.name, d.unsign);
+  }
+  for (const auto& d : io.get_output_pin_decls()) {
+    decl->add_output(d.name, d.port_id, d.loop_break);
+    decl->set_bits(d.name, d.bits);
+    decl->set_unsign(d.name, d.unsign);
+  }
+}
+
+bool same_ports(const hhds::GraphIO& a, const hhds::GraphIO& b) {
+  const auto same = [](const auto& x, const auto& y) {
+    return std::ranges::equal(x, y, [](const auto& p, const auto& q) {
+      return p.name == q.name && p.port_id == q.port_id && p.loop_break == q.loop_break && p.bits == q.bits && p.unsign == q.unsign;
+    });
+  };
+  return same(a.get_input_pin_decls(), b.get_input_pin_decls()) && same(a.get_output_pin_decls(), b.get_output_pin_decls());
+}
+
 bool copy_with_callees(hhds::GraphLibrary& dst, hhds::GraphLibrary& src, std::string_view name) {
   const auto root = src.find_io(name);
   if (!root) {
@@ -127,17 +151,7 @@ bool copy_with_callees(hhds::GraphLibrary& dst, hhds::GraphLibrary& src, std::st
     }
     if (!io->has_graph()) {
       if (!dst.find_io(module)) {
-        auto decl = dst.create_io(module);
-        for (const auto& d : io->get_input_pin_decls()) {
-          decl->add_input(d.name, d.port_id, d.loop_break);
-          decl->set_bits(d.name, d.bits);
-          decl->set_unsign(d.name, d.unsign);
-        }
-        for (const auto& d : io->get_output_pin_decls()) {
-          decl->add_output(d.name, d.port_id, d.loop_break);
-          decl->set_bits(d.name, d.bits);
-          decl->set_unsign(d.name, d.unsign);
-        }
+        declare_module(dst, *io);
       }
       continue;
     }

@@ -47,11 +47,13 @@ def synth(rtl, mode="auto", *opts, rounds=0, trees="true"):
 
 
 add = design("add", "a+b")
-log, cold, net = synth(add)
+# Sizes depend on the clock. A cover reuses the ones of the other regions while the design works towards the same clock.
+one_clock = "synth.backsynth.aim=requested"
+log, cold, net = synth(add, "auto", one_clock)
 assert re.search(r"critical cones: 1/\d+ regions, 1 prefix, 0 reverse", log), log
 assert re.search(r"cones_due\d* kept", log) and cold["misses"] == 1 and cold["hits"] > 0, (cold, log)
 assert re.search(r"sizing scope: [1-9]\d* reused", log), log
-log, warm, again = synth(add)
+log, warm, again = synth(add, "auto", one_clock)
 assert warm["misses"] == 0 and net == again, (log, warm)
 run("pass", "liberty", "gensim", lib, "--emit-dir", f"lg:{root}/cells", "--workdir", root / "lib")
 run("lec", "--ref", f"verilog:{add}", "--impl", f"lg:{root}/add-auto/synth/net", "--lib", f"lg:{root}/cells",
@@ -106,8 +108,8 @@ for _ in range(2):
 assert warm["misses"] == 0 and covers[0] == covers[1], covers
 sdc.write_text(original)
 
-# A cover that lost is not mapped again while the winner still reaches the recorded result. The record is the design's
-# and the constraints': other ones search again, and so does a winner that got worse.
+# A cover that lost is not mapped again while the winner still reaches the recorded result, nor when it would lose against
+# a winner that got worse. The record is the design's and the constraints': other ones search again.
 tried = lambda log: re.search(r"covers: (\d+) mapped and sized, (\S+) kept", log).groups()
 memo = root / "loser-auto/synth/cover_choice.json"
 loser = design("loser", "a+b")
@@ -119,13 +121,20 @@ assert "native" in lost and "backward cover native " in log, (lost, log)
 log, warm, again = synth(loser, "auto", "synth.ware.direct=auto")
 assert "backward cover native " not in log, log
 assert warm["misses"] == 0 and net == again, log
-assert f"covers: {len(lost)} lost the recorded search, skipped" in log or "ware" in lost, log
+assert f"covers: {len(lost)} lost the recorded search, 0 tried again" in log or "ware" in lost, log
 assert int(tried(log)[0]) < int(first[0]) and tried(log)[1] == first[1], (first, log)
-record = json.loads(memo.read_text())
-record["wns_ps"] *= 0.5
-memo.write_text(json.dumps(record))
-log, _, again = synth(loser, "auto", "synth.ware.direct=auto")
-assert "lost the recorded search, tried again" in log and net == again, log
+# The winner no longer reaches the record: a cover that lost by far stays out, one that would beat it now is mapped, and
+# the record says what that one reached.
+for native_wins in (False, True):
+    record = json.loads(memo.read_text())
+    assert record["lost"] == lost and "native" in lost, record
+    record["wns_ps"] *= 0.5
+    if native_wins:
+        delay, area = lost["native"][0]
+        record["lost"]["native"] = [[0.5 * delay, area]]
+    memo.write_text(json.dumps(record))
+    log, _, again = synth(loser, "auto", "synth.ware.direct=auto")
+    assert ("backward cover native " in log) == native_wins and net == again, log
 assert json.loads(memo.read_text())["lost"] == lost, memo.read_text()
 
 log, _, _ = synth(add, "full")

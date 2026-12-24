@@ -220,7 +220,14 @@ The sizer does not read them yet.
   and finish with one carry-propagating adder. An unsigned one-bit
   third input can feed the carry-in directly.
   `ripple` (`rca`) uses a chain of paired stages. `carryN` gets a prefix
-  carry every N bits. The one-bit prefix schedules are `brent`,
+  carry every N bits. A sum of two variable operands counts these groups
+  from the top. Its carries come from a small tree over the groups, which
+  builds each node from the smallest cell for the phases that exist, and
+  full adders ripple inside a group. Two gates replace a full adder in
+  the lowest bit of a difference, or where nothing reads the carry, if
+  they are smaller. The automatic search tries many group sizes, because a
+  few large groups are often the smallest form that fits a window.
+  The one-bit prefix schedules are `brent`,
   `han_carlson`, `ladner_fischer`, `sklansky` (also `carry1`) and
   `kogge_stone`. `cska` and `cska_variable` skip groups with a common
   propagate. `csla` computes later groups for both carry inputs.
@@ -228,8 +235,8 @@ The sizer does not read them yet.
   With only legal HAs and an OR or NOR, two HAs and the union of their
   carries supply a full stage. An unsigned one-bit increment or decrement
   can use a chain of HAs propagating the carry or borrow.
-  Inverting FAs can alternate carry polarity
-  in a ripple chain. Prefix trees can consume complemented HA lanes directly.
+  FAs alternate the polarity of the operands and the carry
+  in a ripple chain when that saves inverters. Prefix trees can consume complemented HA lanes directly.
   The parallel prefix candidate computes parity separately from carry.
   Inverted operands give it generate and propagate using NOR and NAND.
   It consumes the available carry phase with XOR or XNOR.

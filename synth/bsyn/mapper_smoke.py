@@ -120,7 +120,7 @@ assert "cell_choices" not in search
 # pairs two functions in one cell visits each cell once, outside this budget.
 run(*args, "--set", "synth.backsynth.cell_work=1", "--set", "synth.backsynth.replay=off",
     "--result-json", root / "starved.json")
-starved = json.loads((root / "starved.json").read_text())["qor"]["bsyn"]["cell_choices"]
+[starved] = json.loads((root / "starved.json").read_text())["qor"]["bsyn"]["cell_choices"]
 assert starved["exhausted"] and starved["commits"] == starved["paired"], starved
 # A stage without a model, as a cell with two outputs, ends a path. A piece of one window fits in the one credit.
 assert starved["stop"] == "work" and starved["paths"] <= 1 and starved["interrupted"], starved
@@ -128,15 +128,15 @@ assert json.loads(run("describe", "synth.backsynth.cell_work"))["default"] == "4
 assert json.loads(run("describe", "synth.backsynth.cell_trade"))["default"] == "true"
 run(*args, "--set", "synth.backsynth.replay=off", "--result-json", root / "choices.json")
 extra = json.loads((root / "choices.json").read_text())["qor"]["bsyn"]
-choices = extra["cell_choices"]
+[choices] = extra["cell_choices"]
 assert 0 < choices["work"] <= 4000000 and choices["calls"] + extra["calls"] <= 80, extra
 assert not choices["exhausted"], choices
 # The rounds end when no traced path gains, with credits to spare. Every path was selected as a whole.
 assert choices["stop"] == "converged" and choices["rounds"] >= 1 and choices["paths"] > 0, choices
 assert not choices["interrupted"] and choices["candidates"] > 0, choices
-# The design meets setup, so slack may go for area while it still meets it and area x delay^2 falls.
-cost = [s["cell_area"] * (1000 - s["wns_ps"]) ** 2 for s in (choices["seed"], choices["selected"])]
-assert cost[1] <= cost[0] * (1 + 1e-6) and choices["selected"]["tns_ps"] == 0, choices
+# The design meets setup with time to spare. Slack beyond a tenth of the period is worth nothing, so it goes for area.
+seed, selected = choices["seed"], choices["selected"]
+assert selected["cell_area"] < seed["cell_area"] and seed["wns_ps"] > selected["wns_ps"] >= 100 and selected["tns_ps"] == 0, choices
 run("lec", "--ref", f"verilog:{rtl}", "--impl", f"lg:{work}/synth/net", "--lib", f"lg:{root}/cells",
     "--top", "alu", "--set", "formal.effort=proof", "--workdir", root / "choices-proof", "--result-json", report)
 assert json.loads(report.read_text())["lec"]["verdict"] == "proven-full"
@@ -193,7 +193,8 @@ assert "synth.fanout.realized" in auto_log, auto_log
 
 def covers(calls, replay="off", band=None):
     out = root / "covers.json"
-    log = run(*common, "--set", "synth.backsynth.seed=balanced", "--set", f"synth.backsynth.calls={calls}",
+    # Two calls leave no room to move the aim. Work towards the requested clock in all runs, so that the scores compare.
+    log = run(*common, "--set", "synth.backsynth.seed=balanced", "--set", f"synth.backsynth.calls={calls}", "--set", "synth.backsynth.aim=requested",
               *(["--set", f"synth.backsynth.critical_band_percent={band}"] if band is not None else []),
               "--set", f"synth.backsynth.replay={replay}", "--result-json", out)
     assert "backward cover native " not in log, log

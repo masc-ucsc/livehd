@@ -5843,9 +5843,10 @@ struct Router {
       return ph::Rect{x + lp.xl, y + lp.yl, x + lp.xh, y + lp.yh};
     };
     const auto snap = [&](double v, bool up) { return int((up ? std::ceil(v / grid) : std::floor(v / grid))) * grid; };
-    const bool pin_eol = tech.layers.at(pin_layer).rules.properties.contains("LEF58_ENCLOSUREWITHEOL");
-    const auto fits
-        = [&](int a, int t) { return ph::rect_union_covers(pad(a, t), rs) && (!pin_eol || CL[0].enclosed(tech, fp.dbu, false, rs, h ? a : t, h ? t : a)); };
+    const bool check_landing = tech.layers.at(pin_layer).rules.has_landing_rules();
+    const auto fits = [&](int a, int t) {
+      return ph::rect_union_covers(pad(a, t), rs) && (!check_landing || CL[0].enclosed(tech, fp.dbu, false, rs, h ? a : t, h ? t : a));
+    };
     const bool width_mapped = tech.width_via_rules.contains(CL[0].name);
     const bool pin_horizontal = tech.layers.at(pin_layer).direction == "HORIZONTAL";
     std::vector<Cand> jogged;
@@ -5863,7 +5864,7 @@ struct Router {
         for (const auto& r : rs) {
           if (clo(r) <= *t0 + clo(lp) && chi(r) >= *t0 + chi(lp) && ahi(r) - alo(r) >= ahi(lp) - alo(lp)) {
             const int x = snap((alo(r) + ahi(r)) / 2, false);
-            if ((grid == 1 && !pin_eol) || fits(x, *t0)) {
+            if ((grid == 1 && !check_landing) || fits(x, *t0)) {
               xs.push_back(x);
             }
           }
@@ -11750,7 +11751,7 @@ struct Router {
       }
     }
     for (const auto* key : {"verify_cut_spacing", "verify_cut_duplicate", "verify_cut_layer_spacing", "verify_parallel_enclosure", "verify_enclosure_with_eol",
-                            "verify_max_via_stack"}) {
+                            "verify_min_length_with_cut", "verify_max_via_stack"}) {
       stat[key] = 0;
     }
     for (const auto& f : via_checks.check()) {

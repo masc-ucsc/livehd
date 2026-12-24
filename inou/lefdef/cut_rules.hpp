@@ -22,6 +22,10 @@ std::optional<bool>      mapped_via(const Technology&, const std::string& cut, d
 // Width of a pin through a point, across the preferred direction of its layer (horizontal: the y extent).
 // At a rectangle boundary both one-sided slices count. The width map compares it with its lower-layer range.
 double                   pin_width_through(std::span<const Rect> pin, bool horizontal, double x, double y);
+// Minimum total landing length in DBU. The upper metal sees the cut FROMBELOW.
+int64_t min_length_with_cut(const Metal_rules&, int64_t dbu, bool upper_landing, std::string_view cut_class);
+// A straight strip of the requested length must cover the full cut in the same-owner metal union.
+bool meets_cut_length(const Rect& cut, std::span<const Rect> metal, int64_t length);
 // Ordinary cuts may not touch. The technology specifies the corner distance metric.
 inline bool              violates_cut_spacing(const Rect& a, const Rect& b, double spacing, Clearance_measure measure) {
   return !a.farther_than(b, 0) || spacing_conflict(a, b, spacing, measure);

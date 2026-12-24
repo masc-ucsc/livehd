@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <bit>
+#include <cmath>
+#include <limits>
 #include <numeric>
 
 #include "truth.hpp"
@@ -60,11 +62,29 @@ std::pair<Table, unsigned> reduce(const Table& t, unsigned n) {
 }  // namespace
 
 Deep_forms::Deep_forms(const Cell_choices& c, const tmap::Match_library& l, unsigned count)
-    : choices(c), lib(l), gates(count), memo(std::make_unique<std::array<Shard, 64>>()) {}
+    : choices(c), lib(l), gates(count), memo(std::make_unique<std::array<Shard, 64>>()) {
+  // A cell of p pins makes one signal of p.
+  for (unsigned n = 2; n < least.size(); ++n) {
+    least[n] = std::numeric_limits<double>::infinity();
+    for (uint32_t i = 0; i < lib.size(); ++i) {
+      if (const auto pins = lib.gate(i).pins; pins > 1) {
+        least[n] = std::min(least[n], lib.gate(i).area + (pins < n ? least[n - pins + 1] : 0));
+      }
+    }
+  }
+}
+
+double Deep_forms::limit(Bound bound) const { return bound == unbounded ? std::numeric_limits<double>::infinity() : bound * lib.gate(lib.inverter()).area; }
+Deep_forms::Bound Deep_forms::bounded(double area) const {
+  const auto step = lib.gate(lib.inverter()).area;
+  const auto steps = step > 0 ? std::ceil(area / step - 1e-9) : std::numeric_limits<double>::infinity();
+  return steps < unbounded ? static_cast<Bound>(std::max(0.0, steps)) : unbounded;
+}
+Deep_forms::Bound Deep_forms::without(Bound bound, double area) const { return bound == unbounded ? unbounded : bounded(limit(bound) - area); }
 
 template <typename Solve>
-const Deep_forms::Subs& Deep_forms::known(const Table& f, unsigned n, Kind kind, const Solve& solve) {
-  const Key key{f, static_cast<uint8_t>(n), kind};
+const Deep_forms::Subs& Deep_forms::known(const Table& f, unsigned n, Kind kind, Bound bound, const Solve& solve) {
+  const Key key{f, static_cast<uint8_t>(n), kind, bound};
   auto& shard = (*memo)[absl::HashOf(key) % memo->size()];
   {
     const std::scoped_lock lock(shard.guard);
@@ -292,7 +312,16 @@ void Deep_forms::single(const Table& f, unsigned n, Subs& out) const {
   }
 }
 
-void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
+void Deep_forms::split(const Table& f, unsigned n, Bound bound, Subs& out) {
+  // The least area of a split with so many leaves behind the inner function.
+  const auto needs = [&](unsigned inside) { return least[inside] + least[n - inside + 1]; };
+  double smallest = std::numeric_limits<double>::infinity();
+  for (unsigned inside = 2; inside < n; ++inside) {
+    smallest = std::min(smallest, needs(inside));
+  }
+  if (smallest >= limit(bound)) {
+    return;
+  }
   // Among leaves that can trade places the early ones go behind the inner function.
   std::array<unsigned, tmap::kMaxGatePins> before{};
   for (unsigned b = 1; b < n; ++b) {
@@ -306,7 +335,8 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
   }
   const unsigned all = (1u << n) - 1;
   for (unsigned mask = 1; mask < all; ++mask) {
-    if (std::popcount(mask) < 2 || std::ranges::any_of(members(mask), [&](unsigned v) { return before[v] & ~mask; })) {
+    if (std::popcount(mask) < 2 || needs(static_cast<unsigned>(std::popcount(mask))) >= limit(bound)
+        || std::ranges::any_of(members(mask), [&](unsigned v) { return before[v] & ~mask; })) {
       continue;
     }
     // f reads the leaves of the mask through one signal when their assignments leave just two functions of the rest.
@@ -354,6 +384,10 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
       if (inner_cells[phase]->empty()) {
         continue;
       }
+      const auto rest_bound = without(bound, std::ranges::min_element(*inner_cells[phase], {}, &Sub::area)->area);
+      if (least[m] >= limit(rest_bound)) {
+        continue;
+      }
       Table h{};
       for (unsigned row = 0; row < (1u << m); ++row) {
         unsigned full = (row >> hole & 1) != phase ? other : 0;
@@ -364,9 +398,11 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
           set(h, row);
         }
       }
-      for (const auto& root : solve(h, m, false)) {
+      for (const auto& root : solve(h, m, false, rest_bound)) {
         for (const auto& sub : *inner_cells[phase]) {
-          offer(out, root, outer, hole, sub, inner, n);
+          if (root.area + sub.area < limit(bound)) {
+            offer(out, root, outer, hole, sub, inner, n);
+          }
         }
       }
     }
@@ -374,7 +410,7 @@ void Deep_forms::split(const Table& f, unsigned n, Subs& out) {
 }
 
 const Deep_forms::Subs& Deep_forms::one(const Table& f, unsigned n) {
-  return known(f, n, cell, [&] {
+  return known(f, n, cell, unbounded, [&] {
     Subs front;
     single(f, n, front);
     thin(front, n);
@@ -382,7 +418,7 @@ const Deep_forms::Subs& Deep_forms::one(const Table& f, unsigned n) {
   });
 }
 
-void Deep_forms::late(const Table& f, unsigned n, Subs& out) {
+void Deep_forms::late(const Table& f, unsigned n, Bound bound, Subs& out) {
   const unsigned last = n - 1;
   std::array<Table, 2> part{};
   bool rising = true, falling = true;
@@ -401,6 +437,11 @@ void Deep_forms::late(const Table& f, unsigned n, Subs& out) {
   if (!sub[0].second || !sub[1].second) {
     return;  // a constant side is a split already
   }
+  const auto low_leaves = members(sub[0].second), high_leaves = members(sub[1].second);
+  const auto nl = static_cast<unsigned>(low_leaves.size()), nh = static_cast<unsigned>(high_leaves.size());
+  if (least[3] + least[nl] + least[nh] >= limit(bound)) {
+    return;
+  }
   // Rows of (last, low, high): the select, and for a function that only rises or falls the enable of one side.
   std::vector<Table> tops(1);
   for (unsigned row = 0; row < 8; ++row) {
@@ -418,8 +459,6 @@ void Deep_forms::late(const Table& f, unsigned n, Subs& out) {
     }
     tops.push_back(t);
   }
-  const auto low_leaves = members(sub[0].second), high_leaves = members(sub[1].second);
-  const auto nl = static_cast<unsigned>(low_leaves.size()), nh = static_cast<unsigned>(high_leaves.size());
   for (const auto& top : tops) {
     for (unsigned phase = 0; phase < 4; ++phase) {
       Table h{};
@@ -428,35 +467,40 @@ void Deep_forms::late(const Table& f, unsigned n, Subs& out) {
           set(h, row);
         }
       }
-      const auto& roots = solve(h, 3, false);
-      const auto& lows = solve(phase & 1 ? flip(sub[0].first, nl) : sub[0].first, nl, false);
-      const auto& highs = solve(phase & 2 ? flip(sub[1].first, nh) : sub[1].first, nh, false);
+      const auto& roots = solve(h, 3, false, without(bound, least[nl] + least[nh]));
+      const auto& lows = solve(phase & 1 ? flip(sub[0].first, nl) : sub[0].first, nl, false, without(bound, least[3] + least[nh]));
+      const auto& highs = solve(phase & 2 ? flip(sub[1].first, nh) : sub[1].first, nh, false, without(bound, least[3] + least[nl]));
       // First the low side: leaf n stands for the high side until it is filled in.
       Subs half;
       std::vector<unsigned> names{last, 0, n};
       for (const auto& root : roots) {
         for (const auto& low : lows) {
-          offer(half, root, names, 1, low, low_leaves, n + 1);
+          if (root.area + low.area + least[nh] < limit(bound)) {
+            offer(half, root, names, 1, low, low_leaves, n + 1);
+          }
         }
       }
       std::vector<unsigned> all(n + 1);
       std::iota(all.begin(), all.end(), 0);
       for (const auto& root : half) {
         for (const auto& high : highs) {
-          offer(out, root, all, n, high, high_leaves, n);
+          if (root.area + high.area < limit(bound)) {
+            offer(out, root, all, n, high, high_leaves, n);
+          }
         }
       }
     }
   }
 }
 
-const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool select) {
-  return known(f, n, select ? direct_select : direct, [&] {
+const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool select, Bound bound) {
+  return known(f, n, select ? direct_select : direct, bound, [&] {
     Subs front = one(f, n);
+    std::erase_if(front, [&](const Sub& sub) { return sub.area >= limit(bound); });
     if (n > 2) {
-      split(f, n, front);
+      split(f, n, bound, front);
       if (select) {
-        late(f, n, front);
+        late(f, n, bound, front);
       }
     }
     thin(front, n);
@@ -464,18 +508,22 @@ const Deep_forms::Subs& Deep_forms::rooted(const Table& f, unsigned n, bool sele
   });
 }
 
-const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool select) {
-  return known(f, n, select ? whole_select : whole, [&] {
+const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool select, Bound bound) {
+  return known(f, n, select ? whole_select : whole, bound, [&] {
     Subs front;
+    const auto inverter = lib.gate(lib.inverter()).area;
     if (n == 1) {
       if (at(f, 1)) {
         front.push_back({.steps = {}, .out = 0});
-      } else {
+      } else if (inverter < limit(bound)) {
         offer(front, {.steps = {{lib.inverter(), {0}}}, .out = 1}, 1);
       }
-    } else if (n) {
-      front = rooted(f, n, select);
-      for (auto sub : rooted(flip(f, n), n, select)) {
+    } else if (n && least[n] < limit(bound)) {
+      front = rooted(f, n, select, bound);
+      for (auto sub : rooted(flip(f, n), n, select, without(bound, inverter))) {
+        if (sub.area + inverter >= limit(bound)) {
+          continue;
+        }
         sub.steps.push_back({lib.inverter(), {sub.out}});
         sub.out = n + static_cast<unsigned>(sub.steps.size()) - 1;
         offer(front, std::move(sub), n);
@@ -486,7 +534,7 @@ const Deep_forms::Subs& Deep_forms::solve(const Table& f, unsigned n, bool selec
   });
 }
 
-std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order) {
+std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const uint64_t> high, std::span<const unsigned> order, double below) {
   const auto n = static_cast<unsigned>(order.size());
   if (n < 2 || n > tmap::kMaxGatePins || high.size() != std::max(1u, (1u << n) / 64) - 1) {
     return {};
@@ -505,11 +553,11 @@ std::vector<std::vector<Step>> Deep_forms::forms(uint64_t truth, std::span<const
   const auto kept = members(mask);
   const auto k = static_cast<unsigned>(kept.size());
   std::vector<std::vector<Step>> out;
-  if (k < 2) {
+  if (k < 2 || least[k] >= below) {
     return out;
   }
-  for (const auto& sub : solve(table, k, true)) {
-    if (sub.steps.empty() || sub.out != k + sub.steps.size() - 1) {
+  for (const auto& sub : solve(table, k, true, std::isfinite(below) ? bounded(below) : unbounded)) {
+    if (sub.steps.empty() || sub.out != k + sub.steps.size() - 1 || sub.area >= below) {
       continue;
     }
     auto steps = sub.steps;

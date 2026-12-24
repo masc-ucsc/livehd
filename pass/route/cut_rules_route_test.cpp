@@ -310,6 +310,21 @@ Routed expect_rule_kept(const std::string& name, const std::string& lef, const T
 }
 }  // namespace
 
+TEST(CutRulesRoute, MinimumLengthWithCutExtendsAndVerifiesTheWrittenDef) {
+  auto lef = with(toy_lef(), "END PROPERTYDEFINITIONS", "  LAYER LEF58_MINLENGTHWITHCUT STRING ;\nEND PROPERTYDEFINITIONS");
+  lef = with(lef, "END M2\n", R"(  PROPERTY LEF58_MINLENGTHWITHCUT "MINLENGTHWITHCUT .255 CUTCLASSLIST BAR SQ FROMBELOW ;" ;
+END M2
+)");
+  const auto plain = route("length_plain", toy_lef());
+  expect_connected(plain);
+  auto failures = verified("length_plain", lef, plain.def);
+  EXPECT_GT(failures["min-length-with-cut"], 0) << listed(failures);
+  const auto routed = route("length_extended", lef);
+  expect_connected(routed);
+  EXPECT_EQ(routed.stat("verify_min_length_with_cut"), 0);
+  EXPECT_TRUE(verified("length_extended", lef, routed.def).empty());
+}
+
 TEST(CutRulesRoute, MetalEnclosureWithEolLengthensWiresInTheWrittenDef) {
   auto lef = with(toy_lef(), "END PROPERTYDEFINITIONS", "  LAYER LEF58_ENCLOSUREWITHEOL STRING ;\nEND PROPERTYDEFINITIONS");
   lef = with(lef, "END M2\n", R"(  PROPERTY LEF58_ENCLOSUREWITHEOL "ENCLOSUREWITHEOL .145 CUTCLASS SQ FROMBELOW ENCLOSURESPACING .10 .060 ;" ;

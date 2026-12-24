@@ -113,6 +113,16 @@ TEST(StarEstimate, TheRegionOfANetIsTwiceItsColorOrTheDesignAtAPort) {
   const double length = star.length(nl, port, sinks);
   EXPECT_DOUBLE_EQ(length, color_wire_length(4, 1000 * 3));
 
+  // A region of joined colors counts with a part of its area, but only for the nets inside it. The areas of a baseline have
+  // the share already.
+  const std::vector<float> share{.25F, 1};
+  Star_estimate joined(nl, wire, context, share);
+  EXPECT_DOUBLE_EQ(joined.length(nl, inner, std::vector{reader}), color_wire_length(1, 50 * 3));
+  EXPECT_DOUBLE_EQ(joined.length(nl, port, sinks), length);
+  wire.regions = joined.regions();
+  EXPECT_DOUBLE_EQ(Star_estimate(nl, wire, context, share).length(nl, inner, std::vector{reader}), color_wire_length(1, 50 * 3));
+  wire.regions.reset();
+
   // A macro stretches the net of a port, not the one between cells.
   wire.macros.insert("XOR2");
   Netlist with(types);

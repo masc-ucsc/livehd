@@ -296,6 +296,7 @@ cc_library(
         "//synth/ware:generator",
         "//synth/ware:identity",
         "//pass/tmap:design_pairs",
+        "//pass/tmap:dead_gates",
         "//pass/tmap:design_fanout",  # fanout trees of the nets that cross regions
         "//pass/tmap:design_sizer",  # whole-design sizing on the shared timing selector
         "//synth/bsyn:pass_bsyn",

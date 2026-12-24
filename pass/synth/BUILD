@@ -222,6 +222,21 @@ cc_test(
 )
 
 cc_test(
+    name = "region_blast_test",
+    size = "small",
+    srcs = ["region_blast_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//core",
+        "//graph",
+        "//pass/partition:pass_partition",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:core",
+    ],
+)
+
+cc_test(
     name = "source_state_test",
     srcs = ["source_state_test.cpp"],
     copts = COPTS,

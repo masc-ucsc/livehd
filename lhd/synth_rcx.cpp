@@ -171,7 +171,7 @@ Snapshot synthesis(hhds::Graph& top, std::string_view liberty_text, const physic
       }
     }
     snapshot.nets.push_back({std::move(name), predict(profile.fit, length, source, sinks)});
-  }, bound.cell_context);
+  }, bound.cell_context, bound.context_share);
   return snapshot;
 }
 }  // namespace livehd::rcx

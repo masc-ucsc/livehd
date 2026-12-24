@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <map>
 #include <numeric>
 #include <stdexcept>
@@ -163,7 +164,7 @@ bool beats(const Solution& a, const Solution& b, float time, double area) {
 }  // namespace
 
 Path_selection select_path(std::span<const Path_window> windows, const tmap::Match_library& cells, xag::Budget& work, size_t limit, Path_arcs* shared,
-                           double exchange) {
+                           double exchange, float spare) {
   Path_selection result;
   unsigned stages = 0;
   for (const auto& w : windows) {
@@ -543,6 +544,11 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
       std::vector<std::pair<uint64_t, const std::vector<Step>*>> seen;  // per form: the orders its strengths have asked for
       const auto price = [&](const std::vector<Step>& form, const Gates& gates) {
         const size_t steps = form.size();
+        // A path with time to spare looks for area alone.
+        if (spare > 0
+            && std::transform_reduce(gates.begin(), gates.begin() + steps, 0.0, std::plus{}, [&](auto id) { return cells.gate(id).area; }) > w.retired - 1e-9) {
+          return;
+        }
         std::array<const Path_arcs::Groups*, max_steps> groups{};
         bool choice = false;
         for (size_t i = 0; i < steps; ++i) {
@@ -794,10 +800,11 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
     double area;
     int id;
   };
+  const auto cost = [&](double area, float later) { return area + exchange * (spare > 0 ? std::max(0.F, later - spare) : later); };
   std::vector<Final> finals;
   for (const auto id : front[stages - 1]) {
     const Final f{arena[id].high, arena[id].area, id};
-    const bool pays = exchange > 0 && f.area + exchange * (f.arrival - result.arrival) < -1e-6;
+    const bool pays = exchange > 0 && cost(f.area, f.arrival - result.arrival) < -1e-6;
     if (pays || (f.area <= 1e-9 && f.arrival <= result.arrival + 1e-4f && (f.arrival < result.arrival - 1e-3f || f.area < -1e-9))) {
       finals.push_back(f);
     }
@@ -841,7 +848,7 @@ Path_selection select_path(std::span<const Path_window> windows, const tmap::Mat
     const float now = output_at(arena[present[w.last]], w.last, w.load).arrival;
     const float span = now - (w.first ? output_at(arena[present[w.first - 1]], w.first - 1, w.leaves[w.from].load).arrival : now - 20);
     std::erase_if(list, [&](const Alone& a) {
-      const bool pays = exchange > 0 && a.area + exchange * (a.arrival - now) < 0;
+      const bool pays = exchange > 0 && cost(a.area, a.arrival - now) < 0;
       return !pays && (a.area > 1e-9 || a.arrival > now + 0.1f * std::max(span, 1.f));
     });
     // By arrival, then area: one that is no smaller than an earlier one of its window gains nothing over it.

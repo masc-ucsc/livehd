@@ -641,6 +641,10 @@ void timing_hint(Writer& json, const rapidjson::Value& design) {
   field(json, "endpoint", endpoint);
   json.Key("slack_ps");
   json.Double(slack);
+  if (summary.HasMember("shortest_periods_ps")) {
+    json.Key("shortest_periods_ps");
+    summary["shortest_periods_ps"].Accept(json);
+  }
   if (worst.HasMember("path") && worst["path"].IsArray() && !worst["path"].Empty()) {
     const auto& first = worst["path"][0];
     if (first.IsObject() && first.HasMember("pin") && first["pin"].IsString()) {

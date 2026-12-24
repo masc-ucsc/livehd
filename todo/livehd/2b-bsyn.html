@@ -20,15 +20,6 @@ subtask E can use the same workers.</p>
 <h2 id="work">Subtasks — pending</h2>
 <p>In order of work. Run the <a href="#evaluation">evaluation</a> after each one.</p>
 <ul class="subtasks">
-<li><strong>C — Offer the rewritten logic to the cover.</strong>
-<ul>
-<li>Use it first as the AND-only form of the <code>mixed</code> graph in <code>synth/bsyn/backseed.cpp</code>, which
-already offers two structures for each function. If the old structure hides the saving, map the rewritten logic alone as
-one more cover.</li>
-<li>Choose by area when the clock is met and by area × delay² otherwise.</li>
-<li>Done when area falls at clocks the designs meet and area × delay² is no worse at clocks they miss. The second part
-is still open: the prototype did not settle whether rewriting helps there.</li>
-</ul></li>
 <li><strong>D — Stop at the floor.</strong>
 <ul>
 <li>Aim each round at <code>max(P·(1−X), D·(1−Y))</code>, where P is the requested period and D the slowest path now.
@@ -98,11 +89,26 @@ and maps it with BSYN. A control takes the same route with no rewriting.</li>
 <ul>
 <li><code>rewrite_ands</code> in <code>synth/xag</code> tries up to eight four-input cuts per node against a complete
 table, rebuilds cones of up to ten inputs from a factored sum of products, and also takes moves of equal cost and
-moves that make the logic deeper. No default run uses it yet. That is subtask C.</li>
+moves that make the logic deeper.</li>
 <li>It leaves 2.1% fewer AND nodes than <code>dc2</code>, and all 1,252 colors are proven equivalent. The slowest one
 takes 1.8 s. See the <a href="#landed-rewriter">table</a>.</li>
 <li>Generated ware blocks are modules of their own and stay whole. Operators that are already gates get rewritten like
 other logic, so the cover has to keep their original form as a choice.</li>
+</ul></li>
+<li><strong>C — Offer the rewritten logic to the cover.</strong> <span class="status landed">landed</span>
+<ul>
+<li>On by default as <a href="../../synth/bsyn/README.md#one-graph-with-two-topologies"><code>pass.bsyn.topology=rewritten</code></a>.
+<code>mixed</code> brings the previous default back.</li>
+<li>The combined graph takes its AND-only form from <code>rewrite_ands</code>. Every color also maps the rewritten logic
+alone and keeps the cheaper result: by area when it meets its delay budget, by area × delay² otherwise.</li>
+<li>Colors that are mapped again for the critical paths also try a rewrite that makes no output deeper.</li>
+<li>Measured on <code>lhdfake2n</code> before placement, against the previous default. At clocks the designs meet, area
+falls by 14% on picorv32, 4% on Rocket and about 7% on Minion and BOOM. At clocks they miss, area × delay² falls by 20%
+on picorv32, 4% on Rocket and 21% on Minion, and stays the same on BOOM. The runs take 6% fewer instructions.</li>
+<li>Tried and left out: the logic of the previous optimizer as one more form of the critical colors. It cost
+instructions and gained nothing.</li>
+<li>Six tests still ask for <code>mixed</code>, because their placement or clock results depend on that netlist. Retune
+them before removing it.</li>
 </ul></li>
 </ul>
 
@@ -143,19 +149,18 @@ compared to no rewriting. These start from the logic that BSYN maps, so they are
 <thead><tr><th>Rewriting</th><th>picorv32</th><th>Rocket</th><th>Minion</th><th>BOOM</th><th>Total</th></tr></thead>
 <tbody>
 <tr><td>None</td><td>17,407</td><td>55,369</td><td>475,333</td><td>545,829</td><td>1.000</td></tr>
-<tr><td>Our optimizer before</td><td>14,276</td><td>51,838</td><td>429,832</td><td>534,649</td><td>0.942</td></tr>
+<tr><td>Our previous optimizer</td><td>14,276</td><td>51,838</td><td>429,832</td><td>534,649</td><td>0.942</td></tr>
 <tr><td>Our rewriter</td><td>10,098</td><td>46,718</td><td>349,138</td><td>472,245</td><td>0.803</td></tr>
 <tr><td>ABC <code>dc2</code></td><td>11,030</td><td>47,179</td><td>356,861</td><td>481,597</td><td>0.820</td></tr>
 <tr><td>ABC <code>&amp;dch</code></td><td>11,639</td><td>48,210</td><td>357,753</td><td>485,668</td><td>0.826</td></tr>
 </tbody></table>
 <ul>
-<li><strong>Offer it both ways for area.</strong> Mapped area on <code>lhdfake2n</code>, against the cover BSYN makes
-now: in the <code>mixed</code> graph it falls by 18% on picorv32, 3% on Rocket, 12% on Minion and 5% on BOOM. Taking
+<li><strong>Offer it both ways for area.</strong> Mapped area on <code>lhdfake2n</code>, against the cover of the
+previous default: in the combined graph it falls by 18% on picorv32, 3% on Rocket, 12% on Minion and 5% on BOOM. Taking
 the smaller of that and the rewritten logic alone, color by color, it falls by 21% on picorv32, 5% on Rocket, 13% on
 Minion and 6% on BOOM. This is the area cover only, before the clock and the sizing.</li>
-<li><strong>Offer it only in the <code>mixed</code> graph for speed.</strong> Alone, the deeper logic is much slower.
-In the <code>mixed</code> graph the fastest cover of picorv32 and of Rocket keeps its speed and still gets
-smaller.</li>
+<li><strong>For speed, keep it next to the XOR logic.</strong> Alone, the deeper logic is much slower. In the combined
+graph the fastest cover of picorv32 and of Rocket keeps its speed and still gets smaller.</li>
 <li><strong>Keep the original form of a multiplier.</strong> A 65 × 65 multiplier in BOOM lost 17% of its AND nodes.
 Mapped alone it got 2% larger, because fewer of its full adders can still be recognized.</li>
 </ul>
@@ -167,7 +172,7 @@ every result is proven equivalent.</p>
 <thead><tr><th>Rewriting</th><th>picorv32</th><th>Rocket</th></tr></thead>
 <tbody>
 <tr><td>None</td><td>13,966</td><td>46,782</td></tr>
-<tr><td>Our optimizer today</td><td>12,529</td><td>39,718</td></tr>
+<tr><td>Our previous optimizer</td><td>12,529</td><td>39,718</td></tr>
 <tr><td>Prototype of B</td><td>9,678</td><td>34,719</td></tr>
 <tr><td>ABC <code>dc2</code></td><td>9,633</td><td>33,761</td></tr>
 <tr><td>ABC <code>dc2</code>, then <code>&amp;dch</code></td><td>9,398</td><td>33,366</td></tr>
@@ -200,6 +205,7 @@ whole colors are compared, and 15–33% when the cone is.</li>
 <li>Work in two phases, area first and timing second. The area cover uses one drive strength, and one sizing pass at the
 end works for speed only.</li>
 <li>The rewriter is our own code. ABC is called only to benchmark it or to decide.</li>
+<li>The rewritten logic is BSYN's default.</li>
 <li>Critical cones cross colors. Incremental runs compare the original structure of the cone, not of the color, so
 crossing is allowed everywhere, even for area.</li>
 <li>Stop when the slowest path is still the slowest after its cone was tried. Still work on the paths within X of it,

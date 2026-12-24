@@ -1,7 +1,13 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "backrequest.hpp"
 
+#include <algorithm>
+#include <functional>
+#include <limits>
+#include <numeric>
 #include <random>
+#include <ranges>
+#include <set>
 
 #include "backforms.hpp"
 #include "gtest/gtest.h"
@@ -38,12 +44,13 @@ std::vector<uint64_t> table_of(unsigned leaves, const F& f) {
   }
   return words;
 }
-std::vector<std::vector<Step>> deep(const tmap::Match_library& lib, unsigned leaves, const std::vector<uint64_t>& words, unsigned gates = 9) {
+std::vector<std::vector<Step>> deep(const tmap::Match_library& lib, unsigned leaves, const std::vector<uint64_t>& words, unsigned gates = 9,
+                                    double below = std::numeric_limits<double>::infinity()) {
   const Cell_choices choices(lib);
   Deep_forms search(choices, lib, gates);
   std::vector<unsigned> order(leaves);
   std::iota(order.begin(), order.end(), 0u);
-  const auto forms = search.forms(words[0], std::span(words).subspan(1), order);
+  const auto forms = search.forms(words[0], std::span(words).subspan(1), order, below);
   Request r{
       .variables = leaves, .available = std::vector<Value>(leaves), .truth = words[0], .late = 0, .high = {words.begin() + 1, words.end()}
   };
@@ -141,6 +148,18 @@ TEST(Deep_forms, FormsComputeTheFunctionWithinTheGates) {
     const auto forms = deep(lib, leaves, words, once ? 9 : 2 + trial % 8);
     if (once) {
       EXPECT_FALSE(forms.empty()) << trial;
+      // Under an area bound: the smaller forms alone, down to the smallest one.
+      const auto area = [&](const auto& form) {
+        return std::transform_reduce(form.begin(), form.end(), 0.0, std::plus{}, [&](const Step& step) { return lib.gate(step.gate).area; });
+      };
+      std::set<double> areas;
+      std::ranges::transform(forms, std::inserter(areas, areas.end()), area);
+      for (const auto below : {*areas.begin(), *areas.rbegin(), *areas.rbegin() + 1}) {
+        const auto smaller = deep(lib, leaves, words, 9, below);
+        EXPECT_EQ(smaller.empty(), below == *areas.begin()) << trial;
+        EXPECT_TRUE(std::ranges::all_of(smaller, [&](const auto& form) { return area(form) < below; })) << trial;
+        EXPECT_TRUE(smaller.empty() || std::ranges::min(smaller | std::views::transform(area)) == *areas.begin()) << trial;
+      }
     }
   }
 }
@@ -235,15 +254,32 @@ TEST(Backrequest, JointPhysicalBinding) {
   ASSERT_EQ(pairs.size(), 3u);
   xag::Budget work{1000000};
   auto a = tmap::kVar[0], b = tmap::kVar[1], c = tmap::kVar[2];
-  EXPECT_EQ(bind_pair(pairs[0], {a & b, a ^ b}, 2, work).size(), 2u);
-  EXPECT_EQ(bind_pair(pairs[1], {a ^ b ^ c, (a & b) | (b & c) | (a & c)}, 3, work).size(), 6u);
+  // The bindings with the fewest inverters, and how many those are.
+  const auto fewest = [&](const auto& pair, std::array<uint64_t, 2> functions, unsigned leaves) {
+    auto found = bind_pair(pair, functions, leaves, work);
+    const auto least = found.empty() ? 0 : std::ranges::min_element(found, {}, &Pair_binding::inverters)->inverters();
+    std::erase_if(found, [&](const auto& binding) { return binding.inverters() != least; });
+    return std::pair{found, least};
+  };
+  const auto majority = [](uint64_t x, uint64_t y, uint64_t z) { return (x & y) | (y & z) | (x & z); };
+  EXPECT_EQ(fewest(pairs[0], {a & b, a ^ b}, 2).first.size(), 2u);
+  EXPECT_EQ(fewest(pairs[1], {a ^ b ^ c, majority(a, b, c)}, 3).first.size(), 6u);
   EXPECT_TRUE(bind_pair(pairs[1], {a ^ b ^ c, a & b}, 3, work).empty());
-  EXPECT_EQ(bind_pair(pairs[2], {~(a & b), ~(a | b)}, 2, work).size(), 2u);
+  EXPECT_EQ(fewest(pairs[2], {~(a & b), ~(a | b)}, 2).first.size(), 2u);
   // A complemented lane is a binding too, and says which lane needs the inverter.
-  const auto flipped = bind_pair(pairs[1], {a ^ b ^ c, ~((a & b) | (b & c) | (a & c))}, 3, work);
+  const auto [flipped, one] = fewest(pairs[1], {a ^ b ^ c, ~majority(a, b, c)}, 3);
   ASSERT_EQ(flipped.size(), 6u);
+  EXPECT_EQ(one, 1u);
   for (const auto& binding : flipped) {
     EXPECT_EQ(binding.flipped, 1U << (1 - binding.first));
+  }
+  // So is a complemented leaf, as in a difference. The binding says which pin needs the inverter.
+  const auto [difference, single] = fewest(pairs[1], {~(a ^ b ^ c), majority(a, ~b, c)}, 3);
+  ASSERT_EQ(difference.size(), 6u);
+  EXPECT_EQ(single, 1u);
+  for (const auto& binding : difference) {
+    EXPECT_EQ(binding.flipped, 0u);
+    EXPECT_EQ(binding.inputs[std::countr_zero(binding.negated)], 1u);
   }
 }
 }  // namespace

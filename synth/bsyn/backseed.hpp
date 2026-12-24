@@ -98,15 +98,48 @@ struct Cone_choice {
   std::optional<uint32_t> form;
   bool operator==(const Cone_choice&) const = default;
 };
+// A driver pin of the source that the partition cuts: its node and port. Every mapping of a design starts from the same source.
+using Source_pin = std::pair<uint64_t, uint32_t>;
+// Colors of one definition that the slowest paths run through, mapped as one region.
+struct Cone_group {
+  std::string definition;
+  std::vector<int> colors;      // at least two
+  float target = 0, price = 0;  // as in Cone_choice
+  float wire_share = 1;         // attrs::wire_share of the region they form
+  // The times at the ports, as in Cone_choice. The name of a port depends on the logic around it, so they go by the source pin
+  // that drives the port, and its bit.
+  std::map<std::pair<Source_pin, int>, uint32_t> late;
+  std::map<std::pair<Source_pin, int>, int32_t> due;
+};
 struct Cone_plan {
   std::map<std::string, Cone_choice, std::less<>> regions;
+  // What the regions outside of `regions` were mapped with: they keep it. Null: the budgets of the flow.
+  std::shared_ptr<const Cone_plan> rest;
+  std::vector<Cone_group> groups;  // only read from `rest`, so that every later plan maps them joined too
   std::string cache_directory;
   bool register_file = false;
+  // Map no region in particular again: all keep the requests in `rest` of another plan.
+  static std::shared_ptr<const Cone_plan> with_rest(const Cone_plan& other) {
+    auto plan = std::make_shared<Cone_plan>();
+    plan->rest = other.rest;
+    plan->register_file = other.register_file;
+    return plan;
+  }
+  [[nodiscard]] const Cone_choice* find(std::string_view region) const {
+    const auto at = regions.find(region);
+    return at != regions.end() ? &at->second : rest ? rest->find(region) : nullptr;
+  }
 };
 // One collection per candidate hierarchy. No process-global state or
 // borrowed handles into the private region writer survive the mapping call.
 struct Backsynth_seeds {
   Cone_plan available;
+  struct Place {
+    std::string definition;
+    int color = 0;
+    std::map<std::string, Source_pin, std::less<>> drivers;  // of each port
+  };
+  std::map<std::string, Place> places;  // where the partition found each region
   bool ware_already_fastest = false;
   std::mutex mutex;
   std::string recipe;

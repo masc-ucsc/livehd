@@ -1,0 +1,40 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "clock_aim.hpp"
+
+#include <cmath>
+
+namespace livehd::bsyn {
+
+namespace {
+// Rounded to about 2%, so that a small edit leaves the aim, and with it the cached mapping and sizing of the rest of the
+// design, alone.
+double rounded(double period) {
+  int exponent = 0;
+  const auto digits = std::frexp(period, &exponent);
+  return std::ldexp(std::round(digits * 64), exponent - 6);
+}
+}  // namespace
+
+bool Clock_aim::move(const timing::fast::Clock_reaches& reached, double fraction, bool enlist, const timing::fast::Clock_periods* last) {
+  bool moved = false;
+  for (const auto& [name, clock] : reached) {
+    const auto at = periods_.find(name);
+    if (at == periods_.end() && !(enlist && clock.shortest_ps * fraction > clock.requested_ps)) {
+      continue;
+    }
+    auto next = std::max(clock.requested_ps, static_cast<float>(rounded(clock.shortest_ps * fraction)));
+    if (last && next > clock.requested_ps) {
+      const auto old = last->find(name);
+      if (old != last->end() && old->second > clock.requested_ps && std::abs(next - old->second) <= 0.05F * old->second) {
+        next = old->second;
+      }
+    }
+    if (at == periods_.end() ? next > clock.requested_ps : at->second != next) {
+      periods_[name] = next;
+      moved = true;
+    }
+  }
+  return moved;
+}
+
+}  // namespace livehd::bsyn

@@ -1123,6 +1123,93 @@ TEST(Sdc, ClockExceptionsUseTheSelectedLaunchAndCapturePeriods) {
   EXPECT_FLOAT_EQ(minimum.hold_relation_ps.at(minimum.clocks[0].group * 2 + 1), 120);
 }
 
+TEST(Sdc, SetupPeriodsMoveTheEdgesThatCapture) {
+  Two_clocks d;
+  const std::string text = std::string(two_clock_text)
+                           + "set_multicycle_path 2 -from [get_clocks a] -to [get_clocks b]\nset_max_delay 250 -to [get_ports out]\n"
+                             "set_clock_uncertainty 20 [get_clocks b]\n";
+  const auto asked = d.read(text);
+  auto slower = asked;
+  fast::set_setup_periods(slower, {
+                                      {    "b", 4500},
+                                      {"other",    7}
+  });
+  const auto ga = asked.clocks[0].group, gb = asked.clocks[1].group;
+  EXPECT_FLOAT_EQ(slower.clocks[0].period_ps, 1000);  // nothing captured by it moves
+  EXPECT_FLOAT_EQ(slower.clocks[1].period_ps, 4500);
+  for (const auto from : {ga, gb}) {
+    EXPECT_FLOAT_EQ(slower.setup_relation_ps.at(from * 2 + 0), asked.setup_relation_ps.at(from * 2 + 0));
+    EXPECT_FLOAT_EQ(slower.setup_relation_ps.at(from * 2 + 1), 3 * asked.setup_relation_ps.at(from * 2 + 1));
+  }
+  EXPECT_EQ(slower.hold_relation_ps, asked.hold_relation_ps);
+  ASSERT_EQ(slower.endpoint_relations.size(), 1u);
+  EXPECT_FLOAT_EQ(slower.endpoint_relations[0].setup_ps, 250);
+
+  // On the timed design: a path gains the time its own edges moved apart, and one under set_max_delay nothing.
+  fast::Engine before(*d.netlist, asked), after(*d.netlist, slower);
+  before.evaluate();
+  after.evaluate();
+  const auto db = d.pin("ffb", "D"), dc = d.pin("ffc", "D"), out = d.port("out");
+  EXPECT_NEAR(after.slack(db) - before.slack(db), 2 * asked.setup_relation_ps.at(ga * 2 + 1), 1e-2);
+  EXPECT_FLOAT_EQ(after.slack(dc), before.slack(dc));
+  EXPECT_FLOAT_EQ(after.slack(out), before.slack(out));
+  EXPECT_FLOAT_EQ(after.hold_slack(db), before.hold_slack(db));
+
+  // What each clock needs. The port under set_max_delay has no say, whatever its slack.
+  const auto tight = d.read(std::string(two_clock_text) + "set_max_delay 1 -to [get_ports out]\n");
+  fast::Engine timed(*d.netlist, tight);
+  timed.evaluate();
+  ASSERT_LT(timed.slack(out), 0);
+  const auto need = timed.needed_periods();
+  ASSERT_EQ(need.size(), 2u);
+  EXPECT_NEAR(need[1], 1500 * (1 - timed.slack(db) / 500), 1e-2);  // from a to b the edges are 500 apart
+  EXPECT_LT(need[0], 1000);
+  auto exact = tight;
+  fast::set_setup_periods(exact, {
+                                     {"a", need[0]},
+                                     {"b", need[1]}
+  });
+  fast::Engine passing(*d.netlist, exact);
+  passing.evaluate();
+  EXPECT_NEAR(passing.slack(db), 0, 1e-2);
+  EXPECT_GT(passing.slack(dc), -1e-2);
+}
+
+TEST(Sdc, ShortestPeriodsAskAgainWhileTheAnswerMoves) {
+  int questions = 0;
+  const auto search = [&](std::vector<float> first, const std::function<std::vector<float>(std::span<const float>)>& needed) {
+    questions = 0;
+    return fast::shortest_periods(std::move(first), [&](std::span<const float> asked) {
+      ++questions;
+      return needed(asked);
+    });
+  };
+  // Paths between flip-flops need the same time at any clock. The second question confirms the first answer.
+  const auto fixed = search({1, 1}, [](auto) { return std::vector<float>{300, 0.25F}; });
+  EXPECT_FLOAT_EQ(fixed[0], 300);
+  EXPECT_FLOAT_EQ(fixed[1], 0.25F);
+  EXPECT_LE(questions, 2);
+  // Two stages of 40 and 50 around a latch that is open during the second half. At a clock of T the first stage may
+  // borrow from the second: 90 fits into T once 40 fits before the latch closes.
+  const auto latch = [](std::span<const float> asked) {
+    const float t = asked[0], borrowed = std::max(0.F, 40 - t / 2);
+    return std::vector<float>{t * std::max(40 / t, (borrowed + 50) / (t / 2))};
+  };
+  for (const float first : {1.F, 60.F, 90.F, 400.F}) {
+    EXPECT_NEAR(search({first}, latch)[0], 100, 0.3) << first;  // the second stage alone takes half a clock
+    EXPECT_LE(questions, 12) << first;
+  }
+  const auto chain = [](std::span<const float> asked) {  // 60 and 30: the first stage has to borrow
+    const float t = asked[0], borrowed = std::max(0.F, 60 - t / 2);
+    return std::vector<float>{t * std::max(60 / t, (borrowed + 30) / (t / 2))};
+  };
+  for (const float first : {1.F, 60.F, 90.F, 400.F}) {
+    EXPECT_NEAR(search({first}, chain)[0], 90, 0.3) << first;
+  }
+  // A clock that checks nothing has no answer and does not hold up the others.
+  EXPECT_FLOAT_EQ(search({1, 1}, [](auto) { return std::vector<float>{0, 5}; })[0], 0);
+}
+
 TEST(Sdc, MaxDelayFormsThatAreNotModelledAreListed) {
   Exceptions d;
   const auto c = d.read(std::string(exception_clock) + R"(

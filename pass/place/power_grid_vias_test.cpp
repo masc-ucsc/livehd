@@ -272,6 +272,20 @@ TEST(PowerGridVias, MinimumCutRefusesACrossingWithTooFewCuts) {
   rules.front() = {int(plain) + 1, .034, ""};  // not wider than the rule width
   EXPECT_EQ(cuts(), plain);
 }
+TEST(PowerGridVias, CutLengthChecksTheStrapOfTheMatchingClassAndSide) {
+  auto t = technology();
+  auto& metal = t.layers.at("M5").rules;
+  ASSERT_TRUE(ph::compile_lef58_metal_property(metal, "LEF58_MINLENGTHWITHCUT",
+                                               "MINLENGTHWITHCUT 10 CUTCLASSLIST cut FROMBELOW ; MINLENGTHWITHCUT 11 CUTCLASSLIST cut FROMABOVE ;"));
+  Pg_via_request crossing{
+      "M4", "M5", {58320,    96},
+        {  120, 10000},
+        false, false, true, false
+  };
+  EXPECT_NO_THROW(make_pg_via(t, 1000, crossing));
+  crossing.upper_size[1] -= 1;
+  EXPECT_THROW(make_pg_via(t, 1000, crossing), Pg_via_no_fit);
+}
 TEST(PowerGridVias, Lef58MinimumCutCountsOnlyCloseCutsOfTheCandidateClass) {
   auto t = technology();
   auto& metal = t.layers.at("M5").rules;

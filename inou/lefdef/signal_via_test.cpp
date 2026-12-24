@@ -84,6 +84,19 @@ TEST(SignalVia, Lef58MinimumCutUsesTheActualCutClass) {
   metal.minimum_cut.front().cuts = 2;
   EXPECT_EQ(f.intrinsic().check.reason, "MINIMUMCUT needs a multi-cut via");
 }
+TEST(SignalVia, MinimumLengthWithCutUsesLandingAndStackOrder) {
+  Fixture f;
+  auto& metal = f.tech.layers.at("M3").rules;
+  ASSERT_TRUE(compile_lef58_metal_property(metal, "LEF58_MINLENGHTWITHCUT",
+                                           "MINLENGHTWITHCUT .038 CUTCLASSLIST dot FROMBELOW ; MINLENGTHWITHCUT .050 CUTCLASSLIST bar FROMBELOW ;"));
+  f.tech.cut_layers["V2"].properties["LEF58_CUTCLASS"] = {"CUTCLASS dot WIDTH .018 ; CUTCLASS bar WIDTH .018 LENGTH .024 ;"};
+  EXPECT_TRUE(f.check().legal) << f.check().reason;
+  std::swap(f.landings[0], f.landings[1]);
+  f.landings[0].rect.yh -= 1;
+  EXPECT_EQ(f.intrinsic().check.reason, "MINLENGTHWITHCUT on M3");
+  f.landings[0].rect.yl -= 1;
+  EXPECT_TRUE(f.intrinsic().check.legal);
+}
 TEST(SignalVia, RequiresLegalCompleteLandings) {
   Fixture f;
   ASSERT_TRUE(f.check().legal) << f.check().reason;

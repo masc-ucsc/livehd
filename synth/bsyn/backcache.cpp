@@ -28,6 +28,9 @@ Replay_timing Replay_timing::capture(Timer& timer, const Score& score) {
   }
   result.worst = score.worst;
   result.constraints = fnv1a64(timer.in.sdc_text);
+  for (const auto& [clock, period] : timer.in.setup_periods) {
+    result.constraints = fnv1a64(std::format(" {}={}", clock, period), result.constraints);
+  }
   // The score is ordered by endpoint name. Include the finite launch-group
   // and transition masks so equal counts cannot hide a lost timed check.
   auto coverage = hash_util::kFnv1a64_offset;
@@ -126,6 +129,9 @@ Cache::Cache(const Options& options, std::string_view top, const synth::Backsynt
     identity += std::format(" match={}", options.match_window_percent);
   }
   identity += std::format(" exponent={}", options.delay_exponent);
+  if (options.mode == Mode::cells) {
+    identity += std::format(" cells={}/{}/{}/{} fanout={}", options.cell_inputs, options.cell_gates, options.rounds, options.cell_trade, options.max_fanout);
+  }
   if (options.clock_balance) {
     identity += " clock_balance";
   }
@@ -189,8 +195,8 @@ void Cache::save(const tmap::Match_library& cells, std::span<const Edit> edits, 
     }
     os << ' ' << std::quoted(edit.pair ? edit.pair->name : std::string{});
     if (edit.pair) {
-      os << ' ' << edit.binding.first << ' ' << edit.binding.flipped;
-      if (edit.binding.flipped) {
+      os << ' ' << edit.binding.first << ' ' << edit.binding.flipped << ' ' << edit.binding.negated;
+      if (edit.binding.inverters()) {
         os << ' ' << std::quoted(cells.gate(edit.inverter).name);
       }
       for (auto pin : edit.binding.inputs) {
@@ -320,8 +326,8 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
         continue;
       }
       edit.pair = *it;
-      line >> edit.binding.first >> edit.binding.flipped;
-      if (edit.binding.flipped) {
+      line >> edit.binding.first >> edit.binding.flipped >> edit.binding.negated;
+      if (edit.binding.inverters()) {
         std::string type;
         if (!(line >> std::quoted(type)) || !ids.contains(type)) {
           return {};
@@ -365,6 +371,13 @@ std::vector<Edit> Cache::load(const tmap::Match_library& cells, const std::vecto
   }
   return result;
 }
+
+std::filesystem::path Cache::netlists() const {
+  auto path = file;
+  return file.empty() ? path : path.replace_extension(".netlists");
+}
+std::string Cache::key(const timing::fast::Report_inputs& inputs) const { return std::format("{} sdc={:016x}", identity, fnv1a64(inputs.sdc_text)); }
+
 // The color slacks live beside the journal: every searching run rewrites them,
 // while the journal keeps the edits of the last run that committed any.
 void Cache::save_regions(const std::map<std::string, float, std::less<>>& regions) const {

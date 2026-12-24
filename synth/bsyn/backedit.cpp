@@ -39,6 +39,10 @@ std::optional<Cut> read_cut(const std::vector<Node>& nodes, const std::vector<In
       return {};
     }
     cut.outputs.push_back(out);
+    cut.exported.push_back(std::ranges::any_of(out.out_edges(), [](const auto& edge) {
+      const auto reader = edge.sink.get_master_node();
+      return reader.is_invalid() || gu::type_op_of(reader) != Ntype_op::Sub || reader.get_subnode_io()->get_graph();
+    }));
   }
   std::vector<std::vector<Pin>> inputs;
   for (size_t i = 0; i < nodes.size(); ++i) {
@@ -376,9 +380,8 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
     }
     xag::Budget check{100000};
     const auto legal = bind_pair(pair, {r.truth, edit.companion}, r.variables, check);
-    if (!std::ranges::any_of(
-            legal, [&](const auto& b) { return b.first == edit.binding.first && b.inputs == edit.binding.inputs && b.flipped == edit.binding.flipped; })
-        || (edit.binding.flipped && (edit.inverter >= cells.size() || !cells.cells().is_inverter(edit.inverter)))) {
+    if (!std::ranges::contains(legal, edit.binding)
+        || (edit.binding.inverters() && (edit.inverter >= cells.size() || !cells.cells().is_inverter(edit.inverter)))) {
       return false;
     }
     auto decl = library.find_io(pair.name);
@@ -400,9 +403,20 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
                                [](const auto& d, const auto& lane) { return d.bits == 1 && d.name == lane.output; })) {
       return false;
     }
+    const auto invert = [&](const Pin& from) {
+      auto stage = synth::declare_cell(library, cells.cells().type(edit.inverter));
+      auto inverter = create(stage.io);
+      from.connect_sink(inverter.create_sink_pin(stage.input_names[0]));
+      return inverter.create_driver_pin(stage.output_name);
+    };
     auto n = create(decl);
     for (unsigned k = 0; k < pair.inputs.size(); ++k) {
-      values[edit.binding.inputs[k]].connect_sink(n.create_sink_pin(pair.inputs[k]));
+      auto from = values[edit.binding.inputs[k]];
+      if ((edit.binding.negated >> k) & 1U) {
+        from = invert(from);
+        gu::set_ubits(from, 1);
+      }
+      from.connect_sink(n.create_sink_pin(pair.inputs[k]));
     }
     for (unsigned l = 0; l < 2; ++l) {
       auto output = n.create_driver_pin(pair.lanes[l].output);
@@ -412,11 +426,8 @@ bool install(hhds::GraphLibrary& library, const Edit& edit, const tmap::Match_li
         return false;
       }
       if (flipped) {
-        auto stage = synth::declare_cell(library, cells.cells().type(edit.inverter));
-        auto inverter = create(stage.io);
         gu::set_ubits(output, 1);
-        output.connect_sink(inverter.create_sink_pin(stage.input_names[0]));
-        output = inverter.create_driver_pin(stage.output_name);
+        output = invert(output);
       }
       gu::carry_pin_attrs(from, output, {.names = false});
       gu::set_ubits(output, 1);

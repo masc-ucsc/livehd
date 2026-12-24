@@ -95,8 +95,7 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
                + "; vias left alone are counted, not repaired");
     }
     if (rule.enclosure == decltype(rule.enclosure){} && rule.qualified_enclosures.empty() && rules->enclosures.empty() && rules->eol_enclosures.empty()
-        && rules->enclosure_error.empty() && !tech.layers.at(c.lower).rules.properties.contains("LEF58_ENCLOSUREWITHEOL")
-        && !tech.layers.at(c.upper).rules.properties.contains("LEF58_ENCLOSUREWITHEOL")) {
+        && rules->enclosure_error.empty() && !tech.layers.at(c.lower).rules.has_landing_rules() && !tech.layers.at(c.upper).rules.has_landing_rules()) {
       return std::nullopt;
     }
     struct Side {
@@ -165,6 +164,15 @@ std::optional<std::string> apply_cut_rules(Tech_cut& c, const ph::Technology& te
           return "the " + *s.layer + " wire and pad of " + c.via + " are narrower than the enclosure " + c.name + " requires";
         }
         add_note(c.via + " on a default " + *s.layer + " wire has less metal beside the cut than an EOL enclosure of the layer asks");
+      }
+      // Reserve a centered wire at search time. A delivered landing can also
+      // satisfy the same total length with an asymmetric run through the cut.
+      const auto length = ph::min_length_with_cut(layer.rules, dbu, above, c.cut_class);
+      if (length > 2 * std::max(metal[0], metal[1])) {
+        if (std::llround(layer.width * dbu) < size[across]) {
+          return "MINLENGTHWITHCUT needs a wider wire through " + c.via + " on " + *s.layer;
+        }
+        reach = std::max(*reach, (length + 1) / 2);
       }
       (above ? c.upper_reach : c.lower_reach) = *reach > metal[along] ? int(*reach) : 0;
     }

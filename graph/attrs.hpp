@@ -34,6 +34,14 @@ struct synth_policy_t {
 };
 inline constexpr synth_policy_t synth_policy{};
 
+// On the graph input node of a mapped region that joins several colors: the share of its area that sets the length of its
+// wires before placement. The mapper sees the colors as one region, but their cells stay where they were. Absent: all of it.
+struct wire_share_t {
+  using value_type = float;
+  using storage = hhds::flat_storage;
+};
+inline constexpr wire_share_t wire_share{};
+
 // Where an attribute legitimately lives — used by the graph_util pin setters to
 // assert (and, for `node`, statically reject) the wrong pin role at the call
 // site. The per-pin attr key folds the driver/sink bit (hhds Pin_class::attr
@@ -589,6 +597,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, preroute_net_exclude, driver_pin, always) \
   APPLY(X, sta, node, analysis)                      \
   APPLY(X, synth_policy, node, policy)               \
+  APPLY(X, wire_share, node, always)                 \
   APPLY(X, synth_region, node, analysis)             \
   APPLY(X, synth_region_id, node, analysis)          \
   APPLY(X, synth_color_group_id, node, skip_raw)     \

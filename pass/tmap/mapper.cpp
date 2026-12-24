@@ -1664,8 +1664,12 @@ void Mapper::record_timing(Map_result& result, const Cover_wires& wires) const {
   size_t late = 0;
   double total = 0;
   result.stats.miss = 0;
-  for (size_t i = 0; i < g_.outputs.size() && i < timing.arrival.size(); ++i) {
-    const double miss = driven(g_.outputs[i]) ? timing.arrival[i] - (opt_.required.empty() ? opt_.target : opt_.required[i]) : 0;
+  // Two forms of a region compare by what they miss, and sizing comes after that.
+  const auto sized = opt_.required.empty() ? timing
+                                           : time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wires.load, wires.delay,
+                                                          opt_.post_fanout, {}, nullptr, true);
+  for (size_t i = 0; i < g_.outputs.size() && i < sized.arrival.size(); ++i) {
+    const double miss = driven(g_.outputs[i]) ? sized.arrival[i] - (opt_.required.empty() ? opt_.target : opt_.required[i]) : 0;
     if (miss > 0) {
       ++late;
       total += miss;
@@ -2225,8 +2229,9 @@ Map_result map(const Subject& subject, const Match_library& library, const Map_o
 
 Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library& lib, std::span<const double> arrival, std::span<const double> output_load_ff,
                             std::span<const double> input_slew_ps, std::span<const double> wire_ff, std::span<const double> wire_delay_ps,
-                            uint32_t virtual_fanout, std::span<const uint32_t> input_depth, std::vector<Delay_parts>* parts) {
+                            uint32_t virtual_fanout, std::span<const uint32_t> input_depth, std::vector<Delay_parts>* parts, bool relieved) {
   using Cells = synth::Cell_netlist;
+  const auto buffers = relieved && lib.timed() && lib.buffer() ? lib.sizes(*lib.buffer()) : std::span<const uint32_t>{};
   Netlist_timing timing;
   const auto signals = net.signals.size();
   std::vector<double> load(signals, 0), arr(signals, 0), slew(signals, lib.reference_slew_ps());
@@ -2292,7 +2297,7 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
       costs[i].launch = arr[i];
     }
   }
-  std::vector<float> trees(loads.size());
+  std::vector<float> trees(buffers.empty() ? loads.size() : signals);
   for (size_t s = 0; s < loads.size(); ++s) {
     if (loads[s] <= virtual_fanout) {
       continue;
@@ -2322,6 +2327,29 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
     const auto out = cell.output;
     if (!cell.fanins.empty()) {
       const auto& gate = lib.gate(cell.type);
+      if (!buffers.empty()) {
+        const auto slowest = [&](const Gate& driver, double ff) {
+          float delay = 0;
+          for (unsigned p = 0; p < driver.pins; ++p) {
+            delay = std::max(delay, driver.loaded_delay(p, lib.reference_slew_ps(), static_cast<float>(ff)));
+          }
+          return delay;
+        };
+        auto best = slowest(gate, load[out]);
+        auto root = load[out];
+        float behind = 0;
+        for (const auto id : buffers) {
+          const auto& buffer = lib.gate(id);
+          const auto after = slowest(buffer, load[out]), all = slowest(gate, buffer.cap[0]) + after;
+          if (all < best) {
+            best = all;
+            behind = after;
+            root = buffer.cap[0];
+          }
+        }
+        load[out] = root;
+        trees[out] += behind;
+      }
       double a = 0, s = 0;
       uint32_t d = 0;
       for (uint32_t p = 0; p < cell.fanins.size(); ++p) {

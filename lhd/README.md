@@ -51,7 +51,11 @@ A new compile clears any previous timing findings.
   `timing_target` because the measured delay covers only part of the design.
 * `setup-violation` identifies the worst failing setup endpoint and
   `slack_ps`. A traced fast STA path also provides its startpoint and, when
-  available, `peak_fanout_pin` and `peak_fanout`. This counts mapped sinks
+  available, `peak_fanout_pin` and `peak_fanout`, and an unplaced design
+  gives `shortest_periods_ps`: for each clock, the shortest period this
+  netlist passes setup with. Use it to compare netlists when the requested
+  clock is out of reach. The slack does not tell with latches, since the time
+  they borrow adds up over the cycles. The fanout counts mapped sinks
   on one driver along that path. Graph fanout below counts word-level
   destination edges before mapping. A high count alone does not establish
   the cause of a delay.

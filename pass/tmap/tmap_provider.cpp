@@ -263,18 +263,62 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   }
   seeds->available.cache_directory = cache_directory;
   seeds->available.register_file = register_file;
+  seeds->available.rest = plan ? plan->rest : nullptr;
   // Keep the original cache salt above. Only a changed region gets a
   // different recipe, and this speculative view never replaces the baseline.
+  std::vector<std::pair<std::string, float>> wire_shares;  // of the regions that join colors
   options.configure_region = [&, seeds](const partition::Region_body& rb, synth::Driver_options& o) {
-    if (!plan) {
+    if (!plan || plan->regions.empty()) {
       seeds->available.regions.emplace(rb.module_name, available_choices(rb, o, request.backsynth_seed == "balanced"));
+    }
+    const auto source_pin = [](const hhds::Pin_class& pin) {
+      return synth::Source_pin{static_cast<uint64_t>(pin.get_master_node().get_debug_nid()), static_cast<uint32_t>(pin.get_port_id())};
+    };
+    const auto each_port = [&](const auto& ports, const auto& visit) {
+      for (const auto& port : ports) {
+        if (!port.src_driver.is_invalid() && !port.src_driver.is_const()) {
+          visit(port, source_pin(port.src_driver));
+        }
+      }
+    };
+    synth::Backsynth_seeds::Place place{std::string(rb.src->get_name()), rb.color, {}};
+    for (const auto* ports : {&rb.inputs, &rb.outputs}) {
+      each_port(*ports, [&](const auto& port, const auto& driver) { place.drivers.emplace(port.name, driver); });
+    }
+    const auto* request_of = plan ? plan->find(rb.module_name) : nullptr;
+    synth::Cone_choice joined;
+    if (plan && plan->rest) {
+      const auto& groups = plan->rest->groups;
+      const auto group
+          = std::ranges::find_if(groups, [&](const auto& g) { return g.definition == place.definition && std::ranges::contains(g.colors, rb.color); });
+      if (group != groups.end() && group->wire_share < 1) {
+        o.wire_share = group->wire_share;
+        o.backend_recipe += std::format("|wires={}", group->wire_share);
+        wire_shares.emplace_back(rb.module_name, group->wire_share);
+      }
+      if (group != groups.end() && !request_of) {
+        joined = available_choices(rb, o, request.backsynth_seed == "balanced");
+        joined.target = group->target;
+        joined.price = group->price;
+        const auto take = [&](const auto& ports, const auto& from, auto& into) {
+          each_port(ports, [&](const auto& port, const auto& driver) {
+            for (int bit = 0; bit < std::max(1, port.bits); ++bit) {
+              if (const auto at = from.find({driver, bit}); at != from.end()) {
+                into.insert_or_assign(port.bits <= 1 ? port.name : std::format("{}[{}]", port.name, bit), at->second);
+              }
+            }
+          });
+        };
+        take(rb.inputs, group->late, joined.late);
+        take(rb.outputs, group->due, joined.due);
+        request_of = &joined;
+      }
+    }
+    seeds->places.insert_or_assign(rb.module_name, std::move(place));
+    if (!request_of) {
       return;
     }
-    const auto at = plan->regions.find(rb.module_name);
-    if (at == plan->regions.end()) {
-      return;
-    }
-    const auto& choice = at->second;
+    const auto& choice = *request_of;
     if (choice.price > 0) {
       o.form_price = choice.price;
       o.settled_form = choice.form;
@@ -358,6 +402,28 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   if (request.seed_boundary_bits) {
     prepare_src = [](hhds::Graph* source) { (void)synth::trim_color_boundaries(source); };
   }
+  if (plan && plan->rest && !plan->rest->groups.empty()) {
+    prepare_src = [plan, trim = std::move(prepare_src)](hhds::Graph* source) {
+      // With the original colors: the times of the ports were measured on that source.
+      if (trim) {
+        trim(source);
+      }
+      std::map<int, int> into;
+      for (const auto& group : plan->rest->groups) {
+        if (group.definition == source->get_name()) {
+          const auto first = *std::ranges::find_if(group.colors, [](int color) { return color != 0; });
+          for (const auto color : group.colors) {
+            into.emplace(color, first);
+          }
+        }
+      }
+      for (auto node : source->body().nodes()) {
+        if (const auto at = into.find(graph_util::color_of(node)); at != into.end() && !graph_util::is_builtin_node(node)) {
+          graph_util::set_color(node, at->second);
+        }
+      }
+    };
+  }
   const bool partitioned
       = Pass_partition::build_decomposition(prepared->resolve_graphs, &output->library, top->get_name(), false, build, request.seed_flatten,
                                             mapper.incremental(), threads > 1 ? partition::Body_batch_builder{build_all} : partition::Body_batch_builder{},
@@ -376,6 +442,11 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   output->top = io ? io->get_graph() : nullptr;
   if (!output->top) {
     return {Tmap_status::invalid, {}, "technology mapping produced no top definition"};
+  }
+  for (const auto& [name, share] : wire_shares) {
+    if (const auto region = output->library.find_io(name)) {
+      region->get_graph()->get_input_node().attr(attrs::wire_share).set(share);
+    }
   }
   if (generator) {
     if (auto missing = generator->unbound(output->library); !missing.empty()) {

@@ -53,6 +53,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::synth_region_id).set(uint32_t{11});
   livehd::graph_util::Color_group::set(src, std::string{"color_group_A"});
   src.attr(la::synth_policy).set(std::string{"color=ex0"});
+  src.attr(la::wire_share).set(0.25F);
   src.attr(la::pcrs_clock_buffer).set(la::pcrs_clock_buffer_t::value_type{});
   src.attr(la::resynth).set(la::resynth_t::value_type{});
   src.attr(la::native_comb_boundary).set(la::native_comb_boundary_t::value_type{});
@@ -85,7 +86,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::stage_tokens).set(uint8_t{1});
   src.attr(la::physical_open_inputs).set(std::vector<std::string>{"A", "B2"});
   gu::set_match(src, 9);  // the NODE overload of the dual-role `match`
-  static_assert(kNodeTagsStamped == 41, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kNodeTagsStamped == 42, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_node_attrs(src, dst);
 
@@ -98,6 +99,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::synth_region_id).get(), 11u);
   EXPECT_EQ(livehd::graph_util::Color_group::text(dst), "color_group_A");
   EXPECT_EQ(dst.attr(la::synth_policy).get(), "color=ex0");
+  EXPECT_EQ(dst.attr(la::wire_share).get(), 0.25F);
   EXPECT_TRUE(dst.attr(la::resynth).has());
   EXPECT_TRUE(dst.attr(la::pcrs_clock_buffer).has());
   EXPECT_TRUE(dst.attr(la::native_comb_boundary).has());

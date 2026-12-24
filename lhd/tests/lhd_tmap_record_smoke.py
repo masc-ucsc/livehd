@@ -107,7 +107,11 @@ regions, roots, ports = recorded(data)
 assert regions >= 1 and roots > 100 and ports >= 20, (regions, roots, ports)
 assert any(p['name'] == 'pass.tmap.record' for p in data['phases']), [p['name'] for p in data['phases']]
 first = shard.read_text()
-measured = check(json.loads(first), roots, ports)
+record = json.loads(first)
+measured = check(record, roots, ports)
+generated_modules = {row['module'] for row in data['qor']['abc']['regions'] if row['cache'] == 'generated'}
+assert {name for name, row in record['regions'].items() if row['structure'].startswith('ware/')} == generated_modules
+assert all(record['regions'][name]['ports'] for name in generated_modules)
 assert any(delay > 0 for r in measured for delay in r['wire_delays'])
 assert all(len(r['wire_delays']) == len(r['roots']) for r in measured)
 assert any(row[7] > 0 for r in measured for row in r['roots'])  # the placement gave the nets wire
@@ -124,6 +128,10 @@ assert shard.read_text() == first
 def again(tag, *extra):
     for stale in ('bsyn_cache/tmap', 'bsyn_cache/backsynth', 'physical_cache', 'place_cache', 'sta_cache', 'logs'):
         shutil.rmtree(work / stale, ignore_errors=True)
+    # A winning alternate cover keeps its own mapped regions. Leave its
+    # physical measurements in place for the same cold remap as the base.
+    for stale in (work / 'bsyn_cache').glob('cover_*/tmap'):
+        shutil.rmtree(stale)
     data = place(tag, *extra)
     assert data['qor']['abc']['incremental']['misses'] > 0, data['qor']['abc']['incremental']
     logs = ''.join(p.read_text(errors='replace') for p in sorted((work / 'logs').glob('*pass_bsyn*')))

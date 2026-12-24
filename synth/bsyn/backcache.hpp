@@ -28,6 +28,9 @@ public:
   Cache(const Options& options, std::string_view top, const synth::Backsynth_seeds& seeds, std::string_view liberty, bool predict_clock = false);
   std::vector<Edit> load(const tmap::Match_library& cells, const std::vector<tmap::Paired_cell>& pairs, Replay_timing& previous) const;
   void save(const tmap::Match_library& cells, std::span<const Edit> edits, const Replay_timing& published, Stats& stats) const;
+  // Where the finished netlists of these options go, and what they depend on besides the options.
+  std::filesystem::path netlists() const;
+  std::string key(const timing::fast::Report_inputs& inputs) const;
   void save_regions(const std::map<std::string, float, std::less<>>& regions) const;
   std::map<std::string, float, std::less<>> load_regions() const;
 

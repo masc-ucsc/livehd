@@ -5,6 +5,8 @@ off. The extra rounds run on the selected, sized and fanout-repaired
 netlist, so they can also see logic produced by arithmetic generators. They need
 an active backward search, at least one configured round and at least four
 remaining timer calls. They skip placement, DEF timing and replay-only or recovery runs.
+Under [relaxed setup](README.md#relaxed-setup) the backward search has no rounds. These
+rounds run there too: all of the slack can go into area.
 
 ## How a path is chosen
 
@@ -65,7 +67,7 @@ is the period minus the worst slack, plus the mean miss of the endpoints that
 failed at the start, so a gain on one of many tied paths counts for its share.
 On a design that fails setup, worst and total slack still may not get worse.
 A design that meets setup may give slack back for area and has to keep
-meeting it. The option needs a single clock period.
+meeting it ([below](#cells-off-the-slowest-paths)). The option needs a single clock period.
 
 Pins that the function of a cell cannot tell apart form a group. Examples include
 the two pins of each product of an AO22 and all three of a NAND3. A form says which signals go
@@ -99,13 +101,61 @@ rules is found by bisection and dropped alone, so the other edits of its batch
 can still land. The search preserves distribution
 buffers and uses the wire scale of final STA.
 
-The rounds repeat on the new netlist until no path gains (`stop` is
+The rounds repeat on the new netlist until no path and no sweep gains (`stop` is
 `converged`). The limits are 64 rounds (`rounds`), the timer
 call limit shared with the main search (`calls`) and the work budget, which
 charges one credit per window looked at (`work`). `interrupted` counts paths
 whose selection ended on the budget. Such a path changes nothing.
 
-Counters and before/after timing appear under `qor.bsyn.cell_choices`. They include
+When a clock is [out of reach](README.md#a-clock-out-of-reach), the rounds end where they meet their aim. The aim
+moves and they go on, until it no longer moves or the timer calls run out.
+
+### Cells off the slowest paths
+
+A design mapped for speed holds many cells that are faster than they need to be. So each round also gives a turn to the
+next part of the design, about one cell in thirty. A cell that had no turn yet starts a chain, which follows the latest
+inputs backwards to a register or to a cell that had one. The chain is selected like a traced path, with one difference.
+What its slack leaves above the slack the design keeps, it may lose for nothing. That is the worst slack plus
+`synth.timing.window_percent` of the delay, or that share of the period once the clock is met. One timer call then judges
+the paths and the cells of a round together.
+
+A chain that is not one of the slowest looks for area alone. Only forms smaller than the cells they replace take part, and
+the search drops a form as soon as its area shows that it cannot be one of them. This makes a turn many times cheaper.
+
+Every cell gets two turns. The first one looks at the cell itself and at pairs of cells. The second one adds the forms
+composed of several cells, which cost more to find. When the aim moves, the rounds that follow only look at the slowest
+paths.
+
+A clock that is met needs no more speed. The rounds then leave the slowest paths alone, and in area × delay² a delay
+below the requested period less `synth.timing.window_percent` counts as that period. So the design gives its spare time
+back for area down to there, and further only where the exchange still pays. It never gives up a clock that it meets.
+
+A strength that is too weak for its net would make the timer refuse the whole batch. The trial of each edit therefore
+checks the slew, capacitance and fanout limits of the nets it touches. A net that was over a limit before may stay so, but
+not break it on more pins or by more.
+
+With `synth.wire_spread=color` all nets of a color stretch when it grows. The trial of an edit does not see that, and the
+timing of the whole batch does. An endpoint may lose a thousandth of its setup budget to it, as long as the worst and the
+total slack do not fall.
+
+## After an edit
+
+The rounds start from the cells that sizing and buffering chose for the whole design. Any edit of the design moves those, so
+the swaps of the last run no longer fit. With a named workdir the finished netlist of every color is kept instead, one set
+for each aim (`cells1`, `cells2`, ... in the backward cache). The next run compares what the mapper made of each color. A
+color with the same mapped netlist takes back its finished one as a whole, before the first round. Colors that an edit
+[across two colors](README.md#cross-color-edits) changed count by their netlist after that edit, because it can give a port
+another meaning.
+
+The rounds then look at the open colors only: the ones with new logic, and the ones that are slower than last time and
+slower than the whole design was at the end. With no open color there is no round. A color stays out of this when its ports
+or those of its cells differ, or when a net it shares would drive more pins than the fanout limit allows. If the result is
+worse than the design the run started from, and the exchange of area for time does not pay either, the rounds start again
+from that design with every color open. A run ends with the same aim as the one that left the record.
+
+## Results
+
+Counters and before/after timing appear under `qor.bsyn.cell_choices`, one entry for each aim. They include
 `rounds`, `stop`, `paths`, `windows`, `candidates` (solutions priced),
 `plans`, `commits`, `two_cell` (committed two-gate plans, including
 replacements of existing pairs), `wide` (committed plans of a window with

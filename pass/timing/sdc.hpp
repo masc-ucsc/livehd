@@ -2,7 +2,9 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -202,6 +204,25 @@ private:
 // clock groups to cut pins, excluded endpoints and launch groups (see Constraints). What names nothing in the
 // netlist, and what the engine cannot express, is recorded in `unsupported` of the result.
 Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* names = nullptr);
+
+// Periods in ps, by clock name.
+using Clock_periods = std::map<std::string, float, std::less<>>;
+
+// Check setup as if the clocks had these periods. A clock without an entry keeps its own. Every setup relation follows
+// the clock that captures it, half cycles and multicycle paths included. Times that no period sets stay: IO delays,
+// set_max_delay, latencies and uncertainties. Hold stays too, since it has to hold at the requested clock.
+void set_setup_periods(Constraints& constraints, const Clock_periods& periods);
+
+// The shortest periods that pass setup, one per clock. `needed` times the design at the given periods and returns the
+// ones its paths ask for with those arrivals, 0 for a clock that checks nothing. Without latches the first answer is the
+// last one. The time a latch lets through depends on the clock: ask again until the answer is the question.
+std::vector<float> shortest_periods(std::vector<float> first, const std::function<std::vector<float>(std::span<const float>)>& needed);
+
+// What a clock asks for, and the shortest period a netlist passes setup with.
+struct Clock_reach {
+  float requested_ps = 0, shortest_ps = 0;
+};
+using Clock_reaches = std::map<std::string, Clock_reach, std::less<>>;
 
 // Supply edge groups for programmatic clocks without SDC.
 void complete_clock_phases(Constraints& constraints, const Netlist& netlist);

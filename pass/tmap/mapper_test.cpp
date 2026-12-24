@@ -761,6 +761,36 @@ TEST(Mapper, ALateOutputKeepsItsOwnMiss) {
   EXPECT_LE(time_netlist(own.netlist, lib, {}, {}).arrival.at(0), time_netlist(shared.netlist, lib, {}, {}).arrival.at(0) + 1e-6);
 }
 
+TEST(Mapper, RelievedTimingTellsAWideNetFromALongChain) {
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'), test::timed_cell("BUFx8", 6, 2, {"A"}, {20}, 0.25, "A"));
+  const auto lib = test::timed_library_of(text);
+  Subject g;
+  auto chain = g.add_source();
+  for (int i = 0; i < 6; ++i) {
+    chain = g.add_and(chain, g.add_source());
+  }
+  g.outputs = {chain};
+  const auto wide = g.add_and(g.add_source(), g.add_source());
+  for (int i = 0; i < 24; ++i) {
+    g.outputs.push_back(g.add_and(wide, g.add_source()));
+  }
+  const auto result = map(g, lib, {});
+  expect_equivalent(g, result, lib, 5);
+  const auto timed = [&](bool relieved) { return time_netlist(result.netlist, lib, {}, {}, {}, {}, {}, 0, {}, nullptr, relieved).arrival; };
+  const auto mapped = timed(false), relieved = timed(true);
+  EXPECT_DOUBLE_EQ(relieved.at(0), mapped.at(0));  // no buffer helps a cell with one reader
+  EXPECT_GT(mapped.at(1), 100);                    // one weak cell drives them all
+  EXPECT_LT(relieved.at(1), mapped.at(1) - 40);
+  for (size_t i = 0; i < mapped.size(); ++i) {
+    EXPECT_LE(relieved[i], mapped[i]) << i;
+  }
+  // The mapper reports what a region misses that way.
+  Map_options o;
+  o.required.assign(g.outputs.size(), relieved.at(1));
+  EXPECT_NEAR(map(g, lib, o).stats.miss, std::max(0., mapped.at(0) - relieved.at(1)), 1e-6);
+}
+
 TEST(Mapper, BoundedCoversPreserveEveryOutputAndPhase) {
   const auto lib = test::library_of(test::rich_library());
   for (uint64_t seed = 1; seed <= 30; ++seed) {

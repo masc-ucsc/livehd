@@ -153,6 +153,7 @@ struct Driver_options {
   std::map<std::string, uint32_t, std::less<>> late_inputs;  // Cone_choice::late of the region
   float late_target = 0;  // Cone_choice::target of the region
   std::map<std::string, int32_t, std::less<>> due_outputs;  // Cone_choice::due of the region
+  float wire_share = 1;                                     // Cone_group::wire_share of the region
   float form_price = 0;                                     // Cone_choice::price of the region
   bool clean_form = false;                                  // Only the balanced seed may try full cleanup.
   bool adder_forms = false, barrel_forms = false;            // the arithmetic choices it may try
@@ -204,6 +205,7 @@ struct Region_ctx {
   uint64_t input_ge = 0;
   float budget = -1.0f;    // ps, floored; <= 0: no budget
   double margin_ps = 0.0;  // the register margin folded into the budget
+  double launch_ps = 0.0;  // the part of it before the logic: a register's output changes this long after the clock edge
   uint64_t rss_entry = 0;  // process footprint when the region started
 
   std::function<void(std::string_view)> trace_stage;

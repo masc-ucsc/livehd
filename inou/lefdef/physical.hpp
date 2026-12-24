@@ -332,6 +332,11 @@ struct Minimum_cut {
   std::string                              cut_class{};
   std::optional<double>                    except_other_width{};
 };
+struct Min_length_with_cut {
+  double length;       // microns of continuous metal through the cut
+  bool upper_landing;  // FROMBELOW
+  std::vector<std::string> classes;
+};
 struct Metal_rules {
   bool                                            loaded = false;  // false for synthetic layers without a technology rule model
   double                                          area   = 0;
@@ -342,6 +347,7 @@ struct Metal_rules {
   std::vector<std::array<double, 2>>              min_size;
   std::vector<Min_step>                           min_step;
   std::vector<Minimum_cut>                              minimum_cut{};
+  std::vector<Min_length_with_cut> min_length_with_cut{};
   std::vector<std::pair<double, std::optional<double>>> min_enclosed_area{};
   std::optional<std::array<double, 3>>                  protrusion{};
   std::vector<std::array<double, 3>>                    influence{};  // width, within, spacing
@@ -350,6 +356,7 @@ struct Metal_rules {
   std::map<std::string, std::vector<std::string>> properties;
   std::set<std::string>                           unsupported;
   std::map<std::string, std::vector<std::string>>       modeled_properties{};
+  bool has_landing_rules() const { return !min_length_with_cut.empty() || properties.contains("LEF58_ENCLOSUREWITHEOL"); }
 };
 struct Layer {
   double      width = 0, resistance = 0, capacitance = 0, edge_cap = 0;

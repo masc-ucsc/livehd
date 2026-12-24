@@ -32,6 +32,7 @@ options = [
     "synth.rcx_rules=",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    "pass.bsyn.topology=mixed",  # Keep the gate placement used to qualify the two copy sites.
     # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
     "synth.backsynth.delay_exponent=inf",
     *placement(),

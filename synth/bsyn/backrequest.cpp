@@ -543,19 +543,29 @@ std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<ui
   if (leaves != cell.inputs.size() || leaves > 6) {
     return result;
   }
-  std::vector<unsigned> pins(leaves);
-  std::iota(pins.begin(), pins.end(), 0);
-  do {
-    if (!work.spend(128)) {
-      break;
+  for (unsigned negated = 0; negated < (1U << leaves); ++negated) {
+    auto values = tmap::kVar;
+    for (unsigned leaf = 0; leaf < leaves; ++leaf) {
+      values[leaf] ^= ((negated >> leaf) & 1U) ? ~uint64_t{0} : 0;
     }
-    const auto a = compose(cell.lanes[0].truth, pins, tmap::kVar), b = compose(cell.lanes[1].truth, pins, tmap::kVar);
-    for (unsigned l = 0; l < 2; ++l) {
-      if ((a == functions[l] || a == ~functions[l]) && (b == functions[1 - l] || b == ~functions[1 - l])) {
-        result.push_back({pins, l, unsigned(a != functions[l]) | (unsigned(b != functions[1 - l]) << 1U)});
+    std::vector<unsigned> pins(leaves);
+    std::iota(pins.begin(), pins.end(), 0);
+    do {
+      if (!work.spend(128)) {
+        return result;
       }
-    }
-  } while (std::next_permutation(pins.begin(), pins.end()));
+      const auto a = compose(cell.lanes[0].truth, pins, values), b = compose(cell.lanes[1].truth, pins, values);
+      for (unsigned l = 0; l < 2; ++l) {
+        if ((a == functions[l] || a == ~functions[l]) && (b == functions[1 - l] || b == ~functions[1 - l])) {
+          Pair_binding found{pins, l, unsigned(a != functions[l]) | (unsigned(b != functions[1 - l]) << 1U)};
+          for (unsigned pin = 0; pin < leaves; ++pin) {
+            found.negated |= ((negated >> pins[pin]) & 1U) << pin;
+          }
+          result.push_back(std::move(found));
+        }
+      }
+    } while (std::next_permutation(pins.begin(), pins.end()));
+  }
   return result;
 }
 }  // namespace livehd::bsyn

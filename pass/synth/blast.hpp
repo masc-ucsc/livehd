@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <climits>
 #include <format>
+#include <functional>
 #include <optional>
 #include <print>
 #include <span>
@@ -201,9 +202,28 @@ public:
   }
 };
 
-// Keep an unsigned product in carry-save form up to its only local sum.
+// Products kept as two rows up to the only sum that reads them, which then needs no adder for the product itself.
 template <class Bit>
-using Product_rows = absl::flat_hash_map<hhds::Pin_class, std::array<std::vector<Bit>, 2>>;
+struct Product_rows {
+  absl::flat_hash_map<hhds::Pin_class, std::array<std::vector<Bit>, 2>> rows;  // by the output of the product
+  // The bits the region builds of a node, and whether a pin is seen beyond the readers in the graph.
+  std::function<int(const hhds::Node_class&)> width;
+  std::function<bool(const hhds::Pin_class&)> observed;
+
+  // The product behind `pin`, through slices that start at bit zero. Null when it has its own adder.
+  auto find(hhds::Pin_class pin) {
+    auto at = rows.find(pin);
+    while (at == rows.end() && !rows.empty() && !pin.is_const() && graph_util::type_op_of(pin.get_master_node()) == Ntype_op::Get_mask) {
+      const auto range = graph_util::bit_range(pin.get_master_node());
+      if (!range || range->first != 0) {
+        break;
+      }
+      pin = graph_util::get_driver_of_sink_name(pin.get_master_node(), "a");
+      at = rows.find(pin);
+    }
+    return at;
+  }
+};
 
 template <class Ops, class ReadBit, class Slots, class Refuse, class RefuseShift>
 void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops, const ReadBit& abc_bit, const Blast_options& defaults,
@@ -505,6 +525,9 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
   } else if (op == Ntype_op::Get_mask) {
     // out[j] = a[positions[j]] where positions = mask-selected source bits.
     auto a_drv = gu::get_driver_of_sink_name(n, "a");
+    if (pending_rows && pending_rows->find(a_drv) != pending_rows->rows.end()) {
+      return;  // the sum behind it reads the rows
+    }
     const auto m_drv = livehd::graph_util::bit_range(n);
     if (!m_drv.has_value()) {
       refuse(n, "unsupported-cell", "unsupported", "get_mask requires constant lo/hi endpoints for technology mapping", {},
@@ -546,12 +569,12 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     std::vector<arith::Sum_operand<Bit>> operands;
     for (const auto& in_pin : n.inp_sorted_pins()) {
       const auto in_drv = in_pin.get_driver_pin();
-      if (pending_rows && !pending_rows->empty()) {
-        if (auto product = pending_rows->find(in_drv); product != pending_rows->end()) {
+      if (pending_rows) {
+        if (auto product = pending_rows->find(in_drv); product != pending_rows->rows.end()) {
           for (auto& row : product->second) {
-            operands.push_back({std::move(row)});
+            operands.push_back({std::move(row), false, Ntype::sink_bank(op, in_pin.get_port_id()) == 1});
           }
-          pending_rows->erase(product);
+          pending_rows->rows.erase(product);
           continue;
         }
       }
@@ -941,7 +964,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       const auto in_drv = in_pin.get_driver_pin();
       ds.push_back(in_drv);
     }
-    int out_w = real_width(out_pin);  // result magnitude width (LEC W); product is mod 2^out_w
+    int out_w = std::min(out_bits, real_width(out_pin));  // the bits anyone reads: the product is mod 2^out_w
     int bs = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(out_w);
     auto extend = [&](const hhds::Pin_class& d) {
       std::vector<Bit> v(out_w);
@@ -1009,32 +1032,83 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           }
           return v;
         };
-        acc = native_bits(ds[0]);
-        bool acc_signed = signed_operand(ds[0]);
+        // A row of the matrix costs an adder. A factor written out to the width of the result, a zero or sign extension,
+        // has as many rows as it has bits of its own: the rest are copies of one bit. When the factor reaches the top of
+        // the result it means the same read as signed, since the two values differ by a multiple of 2^out_w.
+        bool same_value = true;
+        const auto factor = [&](const hhds::Pin_class& d, bool& is_signed) {
+          auto v = native_bits(d);
+          is_signed = signed_operand(d);
+          same_value = same_value && eff_width(d) <= out_w;
+          if constexpr (requires(Bit x) { x == x; }) {
+            if (v.back() == ops.zero()) {
+              while (v.size() > 1 && v.back() == ops.zero()) {
+                v.pop_back();
+              }
+              is_signed = false;
+            } else if (is_signed || static_cast<int>(v.size()) >= out_w) {
+              const auto written = v.size();
+              while (v.size() > 1 && v.back() == v[v.size() - 2]) {
+                v.pop_back();
+              }
+              if (v.size() < written && !is_signed) {
+                is_signed = true;
+                same_value = false;
+              }
+            }
+          }
+          return v;
+        };
+        bool acc_signed = false;
+        acc = factor(ds[0], acc_signed);
         // x * x: the squarer places each symmetric partial product once.
         const bool squared = ds.size() == 2 && ds[0] == ds[1];
-        // No carry can escape the native width of an unsigned product.
-        // Truncation or sign extension before a wider sum would break that
-        // identity. Keep those boundaries, exports and shared products intact.
+        // The only sum that reads the product can add its two rows instead. The sum must not see beyond the bits that
+        // reach it unchanged, unless they are the whole product.
         if (pending_rows && opts_.multiplier == arith::Mult_kind::dadda && !preserve_output && ds.size() == 2 && !ds[0].is_const() && !ds[1].is_const()
-            && !acc_signed && !signed_operand(ds[1]) && gu::is_unsign(out_pin) && eff_width(ds[0]) + eff_width(ds[1]) <= out_w && !policy_attribute.has()) {
-          size_t users = 0;
-          for (const auto& e : out_pin.out_edges()) {
-            const auto sink = e.sink.get_master_node();
-            if (!region.contains(sink) || gu::type_op_of(sink) != Ntype_op::Sum || Ntype::sink_bank(Ntype_op::Sum, e.sink.get_port_id()) != 0) {
-              users = 0;
+            && !policy_attribute.has()) {
+          const auto only_reader = [&](const hhds::Pin_class& pin) {
+            hhds::Pin_class reader;
+            for (const auto& e : pin.out_edges()) {
+              if (!reader.is_invalid() || !region.contains(e.sink.get_master_node())) {
+                return hhds::Pin_class{};
+              }
+              reader = e.sink;
+            }
+            return pending_rows->observed(pin) ? hhds::Pin_class{} : reader;
+          };
+          int known = out_w;
+          auto reader = only_reader(out_pin);
+          bool sliced = false;
+          while (!reader.is_invalid() && gu::type_op_of(reader.get_master_node()) == Ntype_op::Get_mask) {
+            const auto slice = reader.get_master_node();
+            const auto range = gu::bit_range(slice);
+            const auto bits = slice.create_driver_pin(0);
+            if (reader.get_port_id() != 0 || !range || range->first != 0) {
+              reader = {};
               break;
             }
-            ++users;
+            sliced = true;
+            known = std::min({known, range->second, real_width(bits)});
+            reader = only_reader(bits);
           }
-          if (users == 1) {
-            pending_rows->emplace(out_pin, arith::matrix_rows(opts_.multiplier, ops, std::move(acc), native_bits(ds[1]), false, false, squared));
-            return;
+          if (!reader.is_invalid() && gu::type_op_of(reader.get_master_node()) == Ntype_op::Sum) {
+            const int need = pending_rows->width(reader.get_master_node());
+            bool rhs_signed = false;
+            auto rhs = factor(ds[1], rhs_signed);
+            const bool signed_product = acc_signed || rhs_signed;
+            const auto exact = static_cast<int>(acc.size() + rhs.size()) + (acc_signed != rhs_signed);
+            const bool whole = same_value && !sliced && exact <= known && signed_product != gu::is_unsign(out_pin);
+            if (need <= known || whole) {
+              pending_rows->rows.emplace(out_pin, arith::matrix_rows(opts_.multiplier, ops, std::move(acc), std::move(rhs), acc_signed, rhs_signed, squared,
+                                                                     static_cast<size_t>(need)));
+              return;
+            }
           }
         }
         for (size_t k = 1; k < ds.size(); ++k) {
-          const bool rhs_signed = signed_operand(ds[k]);
-          const auto rhs = native_bits(ds[k]);
+          bool rhs_signed = false;
+          const auto rhs = factor(ds[k], rhs_signed);
           // A full-width unsigned intermediate keeps a zero sign guard when
           // multiplied by another signed operand; each stage remains modulo W.
           acc = arith::build_mul(opts_.multiplier, multiplier_adder, bs, ops, acc, rhs, out_w, acc_signed, rhs_signed, squared);

@@ -50,6 +50,18 @@ cell, the cut is at the output of that cell: it takes the feedback alone and lea
 
 Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value.
 
+### The shortest clock
+
+`Synth_timing::clock_reach` gives the shortest period of each clock that a netlist passes setup with. The edges a clock
+captures on move with its period (`set_setup_periods`), half cycles and multicycle paths included. Hold, IO delays,
+`set_max_delay`, latencies and uncertainties keep their values. Between flip-flops no arrival depends on the clock, so
+one look at the endpoints gives the answer. An open latch passes on time that does depend on it. Then the design is timed
+again at the period the paths ask for until both agree, 12 times at most.
+
+At a clock far out of reach the borrowed time adds up over the cycles, and the worst slack says little about the clock
+the design can run at. The unplaced report therefore lists `setup_summary.shortest_periods_ps` when setup fails. A
+search can also time a design against other clocks than the requested ones, with `Report_inputs::setup_periods`.
+
 ### Gate control deadlines
 
 `Engine::gate_checks` checks the enabled Liberty arcs for a single common
@@ -229,6 +241,11 @@ its neighbors, and never more than all the cells. Macros do not count: they do n
 net that reaches a port of the design can go anywhere around it and takes the area of the whole design, macros
 included. The constants are means over placed netlists of 100 to 15,000 cells. They leave about a factor of two on a
 single net.
+
+BSYN can map several colors as one region. That changes their logic and moves none of their cells. The region then has a
+wire share (`attrs::wire_share` on its module): the part of its area that gives the nets between its cells the total
+length they had as separate colors. A saved LGraph keeps it. A netlist read back from Verilog has none, so its joined
+regions get longer estimated wires.
 
 `synth.wire_spread=none` packs the cells of the net together: `(2/3) × sqrt(fanout × endpoint_area / utilization)`,
 where each distinct connected cell contributes its LEF footprint once. Placement is several times longer. It is also

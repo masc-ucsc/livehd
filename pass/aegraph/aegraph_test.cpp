@@ -504,6 +504,51 @@ TEST(Aegraph, SignedModularSumChainFlattensOnlyAcrossWideEnoughBoundaries) {
   }
 }
 
+// `{{10{s}}, x} * y` read at 18 bits: the first factor is the 9-bit signed number {s, x}. Bit 18 of the pack is no copy.
+TEST(Aegraph, AFactorOfAWindowedProductDropsTheCopiesOfItsSign) {
+  for (const int read : {18, 19}) {
+    for (const bool shared : {false, true}) {
+      hhds::GraphLibrary lib;
+      auto g = io_graph(lib, "short_factor", 3, 2);
+      const auto window = [&](const hhds::Pin_class& value, int lo, int hi) {
+        auto out = gu::create_get_mask(*g, value, lo, hi).create_driver_pin(0);
+        gu::set_ubits(out, hi - lo);
+        return out;
+      };
+      auto sign = gu::create_typed_node(*g, Ntype_op::Sext);
+      window(g->get_input_pin("i1"), 0, 1).connect_sink(gu::setup_sink_by_name(sign, "a"));
+      konst(g, 1).connect_sink(gu::setup_sink_by_name(sign, "b"));
+      gu::set_sbits(sign.create_driver_pin(0), 1);
+      auto pack = gu::create_typed_node(*g, Ntype_op::Concat);
+      window(sign.create_driver_pin(0), 0, 10).connect_sink(pack.create_sink_pin(0));
+      konst(g, 10).connect_sink(pack.create_sink_pin(1));
+      g->get_input_pin("i0").connect_sink(pack.create_sink_pin(2));
+      konst(g, 8).connect_sink(pack.create_sink_pin(3));
+      gu::set_ubits(pack.create_driver_pin(0), 18);
+      auto product = binop(g, Ntype_op::Mult, pack.create_driver_pin(0), g->get_input_pin("i2"));
+      gu::set_ubits(product, 26);
+      window(product, read - 8, read).connect_sink(g->get_output_pin("o0"));
+      if (shared) {  // the high bits need the factor as it was written
+        window(product, 18, 26).connect_sink(g->get_output_pin("o1"));
+      }
+      livehd::aegraph::optimize(g, {}, checked());
+      size_t products = 0, shorter = 0;
+      for (auto node : g->body().nodes()) {
+        if (gu::type_op_of(node) != Ntype_op::Mult) {
+          continue;
+        }
+        ++products;
+        for (auto sink : node.inp_sorted_pins()) {
+          const auto driver = sink.get_driver_pin();
+          shorter += !gu::is_graph_input_pin(driver) && gu::type_op_of(driver.get_master_node()) == Ntype_op::Sext;
+        }
+      }
+      EXPECT_EQ(products, 1u) << "one product, however many windows read it";
+      EXPECT_EQ(shorter, read == 18 && !shared ? 1u : 0u);
+    }
+  }
+}
+
 // `match op { == 0 {A} == 1 {B} == 2 {A} == 3 {B} else {C} }`: the post steps flatten the Mux chain into one Hotmux whose
 // controls read `op == k` directly (an equality chain needs no priority decode). The hardware profile keeps that Hotmux; the
 // simulation profile keeps the Mux chain, because the flattening costs predicate gates the simulator pays for.

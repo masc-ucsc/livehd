@@ -24,6 +24,24 @@ Shape metal(double xl, double yl, double xh, double yh) {
   };
 }
 }  // namespace
+TEST(RoutingRules, MinimumLengthWithCutRequiresCompleteStatements) {
+  Metal_rules rules;
+  const std::string key = "LEF58_MINLENGTHWITHCUT";
+  const std::string first = "MINLENGTHWITHCUT .04 FROMBELOW CUTCLASSLIST dot bar ; ";
+  for (const char* bad : {"MINLENGTHWITHCUT .05 CUTCLASSLIST FROMABOVE ;", "MINLENGTHWITHCUT .05 CUTCLASSLIST dot ;",
+                          "MINLENGTHWITHCUT .05 CUTCLASSLIST dot FROMABOVE FROMBELOW ;", "MINLENGTHWITHCUT .05 CUTCLASSLIST dot FROMABOVE WIDTH .02 ;",
+                          "MINLENGTHWITHCUT -.05 CUTCLASSLIST dot FROMABOVE ;", "MINLENGTHWITHCUT .05 CUTCLASSLIST dot FROMABOVE"}) {
+    EXPECT_FALSE(compile_lef58_metal_property(rules, key, first + bad)) << bad;
+    EXPECT_TRUE(rules.min_length_with_cut.empty());
+    EXPECT_TRUE(rules.modeled_properties.empty());
+  }
+  const auto text = first + "MINLENGTHWITHCUT .05 CUTCLASSLIST FROMABOVE dot ;";
+  ASSERT_TRUE(compile_lef58_metal_property(rules, key, text));
+  ASSERT_EQ(rules.min_length_with_cut.size(), 2u);
+  EXPECT_TRUE(rules.min_length_with_cut.front().upper_landing);
+  EXPECT_FALSE(rules.min_length_with_cut.back().upper_landing);
+  EXPECT_EQ(rules.modeled_properties.at(key).front(), text);
+}
 TEST(RoutingRules, MalformedEnclosureWithEolKeepsLayerIneligible) {
   auto tech = technology();
   auto& texts = tech.layers.at("M2").rules.properties["LEF58_ENCLOSUREWITHEOL"];
