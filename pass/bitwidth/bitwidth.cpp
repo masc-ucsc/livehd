@@ -2434,6 +2434,15 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
     for (auto node : g->body().nodes()) {
       if (type_op_of(node) == Ntype_op::Memory) {
         check_mem_address(node);
+      } else if (type_op_of(node) == Ntype_op::Rem) {
+        // A remainder keeps its declared precision as an upper bound during
+        // iteration. Materialize the proven range only after convergence.
+        // Otherwise removing an identity mask on (x % depth) can connect
+        // a wider physical driver directly to a packed pointer's index lane.
+        const auto pin = node.create_driver_pin(0);
+        if (const auto it = bwmap.find(pin.get_class_index()); it != bwmap.end()) {
+          set_bits_sign(pin, it->second);
+        }
       }
     }
     remove_mask_identities(g);
