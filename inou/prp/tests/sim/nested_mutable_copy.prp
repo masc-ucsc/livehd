@@ -1,0 +1,43 @@
+type Payload = (x:U32, fault:U1)
+type Op      = (inst:Payload, tag:U3)
+type Issue   = (op:Op, valid:U1)
+pub mod nested_mutable_copy(valid:U1, input:[2]Op) -> (ahead:Issue@[], ordered:Issue@[]) {
+  mut window:[2]Op = nil
+  for i in 0..<2 {
+    window[i] = input[i]
+  }
+  mut permit = true
+  ahead = (op=window[0], valid=0)
+  for i in 0..<2 {
+    const candidate = window[i]
+    const x         = candidate.inst.x
+    const op        = x#[0..+7]
+    if permit and i > 0 and op == 7 and candidate.inst.fault == 0 {
+      ahead = (op=candidate, valid=1)
+    }
+    if candidate.tag == 4 and op != 35 {
+      permit = false
+    }
+  }
+  const first = window[0]
+  mut select = first
+  for i in 0..<2 {
+    const entry = window[i]
+    if valid != 0 and entry.inst.x#[0..+7] == 35 {
+      select = entry
+    }
+  }
+  ordered = (op=select, valid=valid)
+}
+test nested_mutable_copy.choose {
+  mut d = nested_mutable_copy
+  tick 4 {
+    d.input[0] = (inst=(fault=0, x=11), tag=0)
+    d.input[1] = (inst=(fault=0, x=if clock < 2 { 35 } else { 7 }), tag=3)
+    d.valid    = clock#[0]
+    step
+    assert(d.ahead.valid == U1(clock >= 2))
+    assert(d.ordered.op.inst.x == (if clock == 1 { 35 } else { 11 }))
+    assert(d.ordered.op.tag == (if clock == 1 { 3 } else { 0 }))
+  }
+}

@@ -1,0 +1,36 @@
+// Fixed tuple outputs are split before the generic array extent is known.
+// Both passes must generate distinct leaf temporaries.
+type Read  = (covered:U8, age:U16, valid:U1, address:U64, size:U2)
+type Slice = (valid:U1, slot:U11, address:U64, mask:U16, size:U2)
+
+pub mod device<N=3>(value:U8) -> (enable:U1@[], reads:[N]Read@[]) {
+  enable = value#[0]
+  for i in 0..<N {
+    reads[i] = (address=value, age=i, covered=value ^ i, size=0, valid=1)
+  }
+}
+pub mod project<N=3>(mask:U16, value:U8) -> (first:Slice@[], reads:[N]Read@[], second:Slice@[]) {
+  const child   = device<N>(value)
+  const a:Slice = (valid=child.enable, slot=0, address=value, mask=mask, size=1)
+  const b:Slice = (valid=1, slot=mask#[0..+11], address=value, mask=mask, size=0)
+  first  = a
+  second = b
+  reads  = child.reads
+}
+pub mod projection(value:U8, mask:U16) -> (echoed:U16@[], enabled:U1@[], observed:U8@[]) {
+  const d = project<3>(mask, value)
+  observed = d.reads[1].covered
+  enabled  = d.reads[1].valid
+  echoed   = d.second.mask
+}
+test projection.parallel {
+  mut d = projection
+  tick 4 {
+    d.value = 42
+    d.mask  = 60000
+    step
+    assert(d.observed == 43)
+    assert(d.enabled == 1)
+    assert(d.echoed == 60000)
+  }
+}

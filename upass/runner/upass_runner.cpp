@@ -24089,7 +24089,7 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
   // mode-only per-field declare must back-flow even though it bakes no
   // entry on the tmp itself.
   if (kind != upass::Kind::unknown || mode != upass::Mode::unknown || !decl_max.is_invalid() || !decl_min.is_invalid() || comptime) {
-    if (const auto oit = symbol_table_.tget_origin.find(var); oit != symbol_table_.tget_origin.end()) {
+    if (const auto oit = symbol_table_.tget_origin.find(var); Lnast::is_tmp(var) && oit != symbol_table_.tget_origin.end()) {
       const std::string& path = oit->second;
       const auto root = Bundle::get_first_level(path);
       const auto fpath = Bundle::get_all_but_first_level(path);

@@ -1268,7 +1268,26 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   absl::flat_hash_set<std::string> reg_names;
   absl::flat_hash_set<std::string> reg_only_names;  // true `reg` (NOT `wire`) — for set_mask din threading
                                                     // below
+  // A generic module can already contain field projections from an
+  // earlier SSA walk. Specializing an array then adds more projections.
+  // Keep their temporary names disjoint, even when the first store in
+  // source order is the last one whose shape becomes known.
+  absl::flat_hash_set<std::string> prior_projections;
+  const auto next_projection = [&](std::string_view prefix, int& seq) {
+    std::string name;
+    do {
+      name = absl::StrCat(prefix, seq++);
+    } while (prior_projections.contains(name));
+    return name;
+  };
   for (const auto& nid : lnast->depth_preorder(lnast->get_root())) {
+    if (nid.is_valid() && Lnast_ntype::is_ref(lnast->get_type(nid))) {
+      const auto name = lnast->get_name(nid);
+      if (name.starts_with("%ws_") || name.starts_with("%aws_")) {
+        prior_projections.emplace(name);
+      }
+      continue;
+    }
     if (nid.is_invalid() || !Lnast_ntype::is_declare(lnast->get_type(nid))) {
       continue;
     }
@@ -1952,7 +1971,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         // constprop resolves a multi-segment path in a single node (a chained
         // `t1 = src['s'] ; t2 = t1['n']` left the intermediate sub-tuple temp
         // unresolved for a runtime field).
-        std::string tmp = absl::StrCat("%ws_", whole_store_tmp++);
+        std::string tmp = next_projection("%ws_", whole_store_tmp);
         auto tg = staging->add_child(new_stmts, Lnast_ntype::create_tuple_get());
         if (Lnast::srcid_carries(Lnast_ntype::create_tuple_get())) {
           staging->set_srcid(tg, lnast->get_srcid(child));
@@ -2072,7 +2091,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
               if (src_port) {
                 value_ref = *src_port + "." + sub;  // leaf-to-leaf from a tuple input port
               } else {
-                std::string tmp = absl::StrCat("%aws_", arm_split_tmp++);
+                std::string tmp = next_projection("%aws_", arm_split_tmp);
                 auto tg = staging->add_child(dst_parent, Lnast_ntype::create_tuple_get());
                 if (Lnast::srcid_carries(Lnast_ntype::create_tuple_get())) {
                   staging->set_srcid(tg, lnast->get_srcid(src_nid));
@@ -2566,7 +2585,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     I(value.is_valid() && lnast->is_last_child(value));
     const auto root_name = group->first;
     for (const auto& path : group->second) {
-      const auto tmp = absl::StrCat("%ws_", whole_store_tmp++);
+      const auto tmp = next_projection("%ws_", whole_store_tmp);
       auto get = staging->add_child(new_stmts, Lnast_ntype::create_tuple_get());
       staging->add_child(get, Lnast_node::create_ref(tmp));
       copy_with_rename(lnast, value, staging, get, rename_map);
