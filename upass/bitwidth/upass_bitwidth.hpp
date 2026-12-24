@@ -277,9 +277,10 @@ private:
   Lnast_range read_range(std::string_view name) const;
   // Why a value has no derived range: it is too WIDE for an i64 one (a
   // >62-bit literal or declared type, `x << n` -- an overflow risk), it is a
-  // bit-pattern FORCE (its bits are the value), or nothing is known (a tuple,
+  // bit-pattern FORCE (its bits are the value), a nil declaration placeholder,
+  // or nothing is known (a tuple,
   // a concat awaiting its lane widths). Only meaningful for an unbounded range.
-  enum class Unbounded { unknown, wide, force };
+  enum class Unbounded { unknown, wide, force, placeholder };
   Unbounded why_unbounded(const upass::Operand& o) const;
   // The same question for a name: a published unbounded range (only a wide
   // value gets one, see publish_range) or a >62-bit declared integer.

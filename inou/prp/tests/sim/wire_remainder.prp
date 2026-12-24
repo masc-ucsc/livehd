@@ -1,0 +1,24 @@
+/*
+:name: wire_remainder
+:type: simulation
+*/
+mod way(select:U1) -> (y:U1@[]) {
+  y = select
+}
+
+// The consumer sees the declared U2 envelope before the driver.
+// A nil declaration does not make the remainder potentially negative.
+pub mod wire_remainder(x:U2) -> (y:U1@[]) {
+  wire selector:U2 = nil
+  const part = way(select=selector%2)
+  selector = x
+  y = part.y
+}
+test wire_remainder.forward {
+  mut d = wire_remainder
+  tick 4 {
+    d.x = clock
+    step
+    assert(d.y == clock%2)
+  }
+}

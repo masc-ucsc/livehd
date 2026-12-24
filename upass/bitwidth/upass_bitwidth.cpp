@@ -1115,7 +1115,18 @@ upass::Vote uPass_bitwidth::process_store(std::string_view dst_name, Bundle& dst
   if (src.size() == 1) {
     check_array_whole_fit(dst_name, src.front());
     note_inferred_whole(dst_name, src.front());
-    write_bw(dst_name, dst, range_of_operand(src.front()), /*replace=*/true, why_unbounded(src.front()));
+    // A literal nil is a placeholder, including the forward declaration
+    // of a wire. It cannot assign an out-of-range runtime value. Keep the
+    // declared envelope for readers before the driver and check the real
+    // driver normally. An opaque expression remains an unchecked write.
+    const auto& rhs = src.front();
+    if (rhs.name.empty() && rhs.bundle) {
+      if (const auto v = rhs.bundle->scalar(); v && v->is_nil()) {
+        write_bw(dst_name, dst, Lnast_range::make_unbounded(), /*replace=*/true, Unbounded::placeholder);
+        return Vote::keep;
+      }
+    }
+    write_bw(dst_name, dst, range_of_operand(rhs), /*replace=*/true, why_unbounded(rhs));
     return Vote::keep;
   }
   // Field-path store (selectors + value). The VALUE must fit a declared
