@@ -1,0 +1,33 @@
+/*
+:name: ring_index
+:type: simulation
+*/
+// The initial and next values bound the pointer more tightly than U11.
+// Preserve that proof through lowering and the graph address check.
+pub mod ring_index(clock:Clock, reset:Reset, steps:U10, x:U8) -> (y:U8@[], z:U8@[]) {
+  reg mem:[1280]U8 = nil
+  reg start:U11:[reset_pin=reset] = 0
+  y = mem[start%1280]
+  z = mem[(start+1)%1280]
+  mem[(start+3)%1280] = x
+  start = (start+steps)%1280
+}
+test ring_index.wrap_at_depth {
+  mut d = ring_index
+  d.reset = true
+  d.steps = 0
+  d.x = 0
+  step
+  d.reset = false
+  d.steps = 1000
+  step
+  d.steps = 279
+  step
+  d.steps = 2
+  d.x = 42
+  step
+  assert(d.z == 42)
+  d.steps = 1
+  step
+  assert(d.y == 42)
+}

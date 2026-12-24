@@ -16572,7 +16572,12 @@ private:
       } else if (b_range->second <= -1 && b_range->second != std::numeric_limits<int64_t>::min()) {
         b_absmin = -b_range->second;
       }
-      if (b_absmin >= 2 && a_absmax < b_absmin) {
+      // A sized register loses its inferred D range at the graph boundary.
+      // Keep the explicit remainder when Q's declared width alone would
+      // not prove the index safe in the later memory address check.
+      const bool state = !av.pin.is_invalid() && !av.pin.is_const() && livehd::graph_util::is_type_flop(av.pin.get_master_node());
+      const bool width_fits = av.mw > 0 && av.mw < 63 && (int64_t{1} << av.mw) <= b_absmin;
+      if (b_absmin >= 2 && a_absmax < b_absmin && (!state || width_fits)) {
         record(dst_name, av.pin, av.mw);  // `a % b == a` — alias the dividend
         return;
       }

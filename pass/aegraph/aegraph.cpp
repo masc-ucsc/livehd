@@ -2684,6 +2684,38 @@ void Engine::sweep_dead() {
 
 // Build every candidate of `producers_first` in order.
 void Engine::build_all(const std::vector<hhds::Node_class>& producers_first) {
+  // rem_via_div preserves bits, but the multiply/subtract mask loses the
+  // strict bound for non-power-of-two memories. Address muxes and slices
+  // can separate a remainder from its consumer. Preserve the bound in
+  // that cone until bitwidth has proved the memory's addresses.
+  absl::flat_hash_set<hhds::Class_index> address_cone;
+  std::vector<hhds::Node_class> pending;
+  for (const auto& node : nodes_) {
+    if (gu::is_builtin_node(node) || gu::type_op_of(node) != Ntype_op::Memory || node.attr(livehd::attrs::mem_address_proven).has()) {
+      continue;
+    }
+    pending.push_back(node);
+  }
+  while (!pending.empty()) {
+    const auto node = pending.back();
+    pending.pop_back();
+    const bool memory = gu::type_op_of(node) == Ntype_op::Memory;
+    for (const auto& sink : node.inp_sorted_pins()) {
+      if (memory && !Ntype::get_sink_name(Ntype_op::Memory, sink.get_port_id() % Ntype::Memory_port_stride).ends_with("addr")) {
+        continue;
+      }
+      for (const auto& pin : sink.get_driver_pins()) {
+        if (pin.is_const() || gu::is_graph_input_pin(pin)) {
+          continue;
+        }
+        const auto driver = pin.get_master_node();
+        if (!driver.is_invalid() && !gu::is_builtin_node(driver) && !Ntype::is_loop_last(gu::type_op_of(driver))
+            && address_cone.insert(driver.get_class_index()).second) {
+          pending.push_back(driver);
+        }
+      }
+    }
+  }
   for (const auto& node : producers_first) {
     if (node.is_invalid() || gu::is_builtin_node(node)) {
       continue;
@@ -2697,6 +2729,10 @@ void Engine::build_all(const std::vector<hhds::Node_class>& producers_first) {
     }
     if (!node.has_out_edges() || dead_.contains(node.get_class_index())) {
       dead_candidates_.push_back(node);  // dead on arrival: the sweep deletes it
+      continue;
+    }
+    if (gu::type_op_of(node) == Ntype_op::Rem && address_cone.contains(node.get_class_index())) {
+      ++stats_.skeleton;
       continue;
     }
     const auto cls = build(node);
