@@ -360,8 +360,10 @@ def trace_driver(a, src, text, top, ins, outs, stateful) -> int:
             print(f"{src}: --trace refused: the model uses OpBridge (Mathlib), which build-opt.sh does not build",
                   file=sys.stderr)
             return 2
+    # LegacyMem: the driver's memImage names LMem, whether or not the model has a memory
     imports = list(dict.fromkeys(model_imports + ["import HDLProof.Run.Trace",
-                                                  "import LeanSemanticPrimitives.Compiler.CertIOCodec"]))
+                                                  "import LeanSemanticPrimitives.Compiler.CertIOCodec",
+                                                  "import LeanSemanticPrimitives.Translation.LegacyMem"]))
     state_ty = f"{top}_state" if stateful else "Unit"
     init_reset = f"{top}_initState" if stateful else "()"
     init_zero = f"(default : {top}_state)" if stateful else "()"
