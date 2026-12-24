@@ -1,0 +1,39 @@
+/*
+:name: bank_feedback
+:type: simulation
+:verilator: bank_feedback_vtb.cpp
+*/
+// The write mask depends on a comparison of the old data. Rolling
+// the banks into a single opaque instance makes that look cyclic.
+mod Bank(clock:Clock, addr:U4, wr:U1, x:U8) -> (q:U8@[]) {
+  reg mem:[16]U8 = nil
+  q = mem[addr]
+  if wr != 0 { mem[addr] = x }
+}
+pub mod bank_feedback(clock:Clock, addr:U4, x:U8, fill:U1) -> (data:U16@[]) {
+  wire hit:U2 = nil
+  const mask = if fill != 0 { 3 } else { hit }
+  mut old:U16 = 0
+  for i in 0..<2 {
+    const b = Bank(clock, addr, wr=mask#[i], x=(x+i)#[0..+8])
+    old#[i*8..+8] = b.q
+  }
+  mut matches:U2 = 0
+  for j in 0..<2 {
+    if old#[j*8..+8] == 4 { matches#[j] = 1 }
+  }
+  hit = matches
+  data = old
+}
+test bank_feedback.old_data {
+  mut d = bank_feedback
+  d.addr = 2
+  d.fill = 1
+  d.x = 3
+  step
+  assert(d.data == 0x0403)
+  d.fill = 0
+  d.x = 9
+  step
+  assert(d.data == 0x0a03)
+}

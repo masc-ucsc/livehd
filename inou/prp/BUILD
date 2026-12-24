@@ -823,6 +823,7 @@ _SIM_FIXME = [
             "//inou/prp:tests/sim/%s.prp" % twin.split("/")[-1][:-len("_vtb.cpp")],
             "//inou/prp:%s" % twin,
             "//lhd",
+            "//tech:cgen_memory_rtl",
         ],
         tags = ["manual", "external-simulator"],
     )

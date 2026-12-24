@@ -148,7 +148,9 @@ def run_verilator_diff(runner, tmp_dir, test):
     #    shows as a UNOPTFLAT warning in the log, which is exactly the signal a
     #    comb-loop differential wants to be able to read).
     obj = os.path.join(work, 'obj')
+    rtl = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', 'tech', 'rtl'))
     vcmd = [vbin, '--cc', '--exe', '--build', '-Wno-fatal', '-O2',
+            '-I' + rtl,
             '--Mdir', obj, '--top-module', top,
             '-CFLAGS', '-std=c++17 -O1',
             os.path.abspath(vfile), tpath]

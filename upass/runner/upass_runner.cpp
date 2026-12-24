@@ -12985,7 +12985,7 @@ void gather_straight_line_deps(const Lnast& ln, const Lnast_nid& scope, const ab
 // maps cannot see (through a later loop that declines to roll, or through the
 // caller of an inlined comb) still compiles rolled.
 bool loop_output_rings_back(const std::vector<const Def_use*>& deps, const absl::flat_hash_set<std::string>& wires, const std::vector<std::string>& seeds,
-                            const std::vector<std::string>& produced) {
+                            const std::vector<std::string>& produced, bool private_memory) {
   const absl::flat_hash_set<std::string_view> out(produced.begin(), produced.end());
   std::array<absl::flat_hash_set<std::string>, 2> seen;  // [crossed a wire]
   std::vector<std::pair<std::string, bool>> work;
@@ -12996,7 +12996,11 @@ bool loop_output_rings_back(const std::vector<const Def_use*>& deps, const absl:
     auto [name, crossed] = std::move(work.back());
     work.pop_back();
     crossed = crossed || wires.contains(name);
-    if (crossed && out.contains(name)) {
+    // A rolled child memory hides the cut from its write data to
+    // its asynchronous read. A downstream loop or branch can feed
+    // the result back to a wire without a straight-line dependency.
+    // Expose the per-instance ports whenever such a wire is an input.
+    if (crossed && (private_memory || out.contains(name))) {
       return true;
     }
     if (!seen[crossed].insert(name).second) {
@@ -14418,7 +14422,8 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // Compact simulation kernels can only address memories carried by loop
   // inputs. Unroll private memories during simulation elaboration. The
   // ordinary graph flow replicates each child's state with its instance.
-  if (elaborate_test_ticks_ && !must_roll) {
+  bool private_memory = false;
+  if (!must_roll && (elaborate_test_ticks_ || !facts.wires.empty())) {
     for (const auto& node : ln.depth_preorder(body_stmts)) {
       if (!Lnast_ntype::is_func_call(ln.get_type(node))) {
         continue;
@@ -14434,7 +14439,11 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       Loop_scope_facts local;
       gather_loop_decls(*tree, tree->get_root(), local.wires, local.regs, local.arrays, local.comptimes);
       if (std::ranges::any_of(local.regs, [&](const auto& name) { return local.arrays.contains(name); })) {
-        return refuse("module instance has private memory");
+        if (elaborate_test_ticks_) {
+          return refuse("module instance has private memory");
+        }
+        private_memory = true;
+        break;
       }
     }
   }
@@ -14493,7 +14502,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     auto seeds = out.invariants;
     seeds.insert(seeds.end(), out.carries.begin(), out.carries.end());
     seeds.insert(seeds.end(), tuple_bases.begin(), tuple_bases.end());
-    if (loop_output_rings_back(deps, facts.wires, seeds, produced)) {
+    if (loop_output_rings_back(deps, facts.wires, seeds, produced, private_memory)) {
       return refuse("a value the loop produces reaches its own input through a wire");
     }
   }
