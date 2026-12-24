@@ -2,6 +2,8 @@
 /-
 # LIFT route 1 on RV64 (G5c), `RV64_Arch_Model`: one step
 
+`RV64_Arch_Model` is LIFT's model of RISC-V RV64IMAC, read off Sail's model. This module is its top module.
+
 Route 1's RV32 `RV32_Arch_Model/Step.lean` at RV64: Sail's `fetch`, `run_hart_active` and `try_step`, and the driver
 loop of the C emulator (`lift_oracle64` follows it): `try_step`, and `tick_clock` every `plat_insns_per_tick` steps.
 1. `minstret_increment` is set from `mcountinhibit.IR`.

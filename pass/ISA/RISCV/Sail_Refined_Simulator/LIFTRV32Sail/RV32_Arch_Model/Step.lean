@@ -2,6 +2,8 @@
 /-
 # LIFT route 1, `RV32_Arch_Model`: one step
 
+`RV32_Arch_Model` is LIFT's model of RISC-V RV32IMC, read off Sail's model. This module is its top module.
+
 Mirrors Sail's `fetch` (`Fetch.lean`), `run_hart_active` and `try_step` (`Step.lean`), and the
 driver loop of the C emulator, which `lift_oracle` follows: `try_step`, and `tick_clock` every
 `plat_insns_per_tick` steps that did not wait.

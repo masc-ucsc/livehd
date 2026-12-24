@@ -327,7 +327,7 @@ core's profile, for its comparison to name.
 |---|---|
 | `Sail/intake/configs/rv64imac_lift.json`, `Sail/intake/patches/sail-riscv-rv64imac/`, `Sail/intake/patches/model-rv64imac/`, `Sail/intake/RiscvExtrasLIFT64.lean`, `Sail/intake/selected_files_rv64imac.txt`, `Sail/intake/sail_smt_cache_rv64imac.db` | the RV64 profile of the intake |
 | `Sail/model/LeanRV64IMAC{.lean,/}` | the generated model, vendored |
-| `LIFTRV64Sail/RV64_Arch_Model/` | the control layer (`Types`, `Machine`, `Csr`, `Mem`, `Vmem`, `Trap`, `Decode`, `Exec`, `Step`) |
+| `LIFTRV64Sail/RV64_Arch_Model/` | `RV64_Arch_Model`, LIFT's model of RISC-V RV64IMAC, read off Sail's model: the control layer (`Types`, `Machine`, `Csr`, `Mem`, `Vmem`, `Trap`, `Decode`, `Exec`, `Step`) |
 | `LIFTRV64Sail/ISemIface.lean`, `LIFTRV64Sail/ISemTerms.lean` | `RV64_Arch_Model`'s `ISem` interface (translated accesses; the reservation, the TLB fills, SC's check, SRET and SFENCE.VMA at CSR numbers no instruction reaches); the generated terms |
 | `LIFTRV64Sail/Run.lean`, `sim/lift_run64.lean` | the start, the run loop, the commit log; the simulator |
 | `LIFTRV64Sail/Fast_Engine/` | the engine `fast` (`State`, `Mem`, `Tlb`, `Decode`, `Step`, `Log`); its proofs in `Fast_Arch_Proof/`, its contract in `EngineSound.lean` |
