@@ -50,6 +50,7 @@
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#include "sim_events.hpp"
 #include "sim_native_abi.hpp"
 #include "sim_native_rt.hpp"
 #include "sv_initial.hpp"
@@ -59,6 +60,7 @@
 
 namespace {
 
+using livehd::sim::sim_event;
 namespace obs = lhd::sim_observe;
 namespace fs = std::filesystem;
 
@@ -508,11 +510,15 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
   namespace fs = std::filesystem;
   std::error_code ec;
   const std::string tmp = dir + ".tmp-" + std::to_string(::getpid());
+  sim_event("writer", at.cycle);
   fs::create_directories(tmp, ec);
   const auto write_words = [&](const char* file, const void* data, size_t words) {
     std::ofstream f(tmp + file, std::ios::binary);
     f.write(static_cast<const char*>(data), static_cast<std::streamsize>(words * 8));
     f.close();
+    if (f) {
+      sim_event(file + 1, at.cycle, words);
+    }
     return static_cast<bool>(f);
   };
   if (ec || !write_words("/state.bin", state, rt.state_words) || !write_words("/frame.bin", at.frame.data(), rt.frame_slots)) {
@@ -623,16 +629,22 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
       d.close();
       ok = ok && d;
     }
+    if (ok) {
+      sim_event("metadata", at.cycle);
+    }
     if (!ok || !std::ofstream(tmp + "/complete")) {
       fs::remove_all(tmp, ec);
       return false;
     }
   }
+  sim_event("complete", at.cycle);
   // The previous run's snapshot at this cycle may be from different inputs.
   // Only replace it after the entire new snapshot has been written.
   fs::remove_all(dir, ec);
+  sim_event("remove", at.cycle, ec.value());
   fs::rename(tmp, dir, ec);
   const bool ok = !ec;
+  sim_event("publish", at.cycle, ec.value());
   if (!ok) {
     fs::remove_all(tmp, ec);
   }
@@ -811,6 +823,7 @@ void reap_checkpoint(Rt_ctx& rt) {
     if (reaped < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
       std::fprintf(stderr, "lhd sim: checkpoint write failed in %s\n", rt.test_dir.c_str());
     }
+    sim_event("reap", rt.child, reaped == rt.child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     rt.child = -1;
   }
   if (rt.ckpt.enabled && rt.wrote_checkpoint && rt.ckpt.max > 0) {
@@ -818,6 +831,7 @@ void reap_checkpoint(Rt_ctx& rt) {
     std::error_code ec;
     for (size_t i = 0; i + static_cast<size_t>(rt.ckpt.max) < all.size(); ++i) {
       std::filesystem::remove_all(all[i].second, ec);
+      sim_event("prune", all[i].first, rt.ckpt.max, ec.value());
     }
   }
 }
@@ -1268,16 +1282,19 @@ void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stm
   std::error_code ec;
   std::filesystem::create_directories(rt->test_dir, ec);
   rt->wrote_checkpoint = true;
+  sim_event("fork_request", cycle);
   const pid_t pid = ::fork();
   if (pid == 0) {  // the child owns a copy-on-write snapshot: the parent keeps simulating
     ::_exit(write_checkpoint_files(*rt, dir, state, checkpoint_here(*rt, state, cycle, stmt)) ? 0 : 1);
   }
   if (pid < 0) {
+    sim_event("sync", cycle);
     if (!write_checkpoint_files(*rt, dir, state, checkpoint_here(*rt, state, cycle, stmt))) {
       std::fprintf(stderr, "lhd sim: checkpoint write failed in %s\n", dir.c_str());
     }
   } else {
     rt->child = pid;
+    sim_event("forked", cycle, pid);
   }
   const double cost = std::chrono::duration<double>(std::chrono::steady_clock::now() - now).count();
   rt->last_ckpt = std::chrono::steady_clock::now();
@@ -2024,6 +2041,7 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
   const auto replay_interval = [&](size_t index, Replayed& result, obs::Observer* reducer) {
     try {
       const auto& interval = intervals[index];
+      sim_event("start", index, interval.from, interval.to);
       auto rt = original;
       std::vector<uint64_t> resolved(args.size());
       rt.resolved_params = resolved.data();
@@ -2103,6 +2121,7 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
       if (!rt.plusarg_err.empty()) {
         throw std::runtime_error(rt.plusarg_err);
       }
+      sim_event("finish", index, std::max<int64_t>(0, result.start), result.cycles);
     } catch (...) {
       result.error = std::current_exception();
     }
@@ -2112,6 +2131,7 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
   // cycle order so changes and edge predicates see exactly one neighbor across
   // each boundary, and retire segment files as each batch is merged.
   const size_t jobs = std::max<size_t>(1, config.jobs);
+  sim_event("plan", intervals.size(), jobs);
   for (size_t start = 0; start < intervals.size(); start += jobs) {
     const size_t count = std::min(jobs, intervals.size() - start);
     std::vector<Replayed> results(count);
@@ -2139,12 +2159,14 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
         vcd[j]->append(file);
         fs::remove(file);
       }
+      sim_event("merge", start + i, std::max<int64_t>(0, results[i].start), results[i].cycles);
     }
   }
   for (auto& out : vcd) {
     out->finish();
   }
   publish_observation(config, observer);
+  sim_event("observed", intervals.size());
 }
 
 }  // namespace
@@ -2713,11 +2735,13 @@ int main(int argc, char** argv) {
             if (!checkpoints.empty()) {
               const auto& best = checkpoints.back();
               if (restore_checkpoint(rt, best, state, frame)) {
+                sim_event("restore", best.cycle, restart_cycle);
                 std::fprintf(stderr, "lhd sim: restarted from checkpoint cycle %lld (target %ld)\n", static_cast<long long>(best.cycle), restart_cycle);
               } else {
                 err = "could not restore checkpoint " + best.path.string();
               }
             } else if (err.empty()) {
+              sim_event("restore", 0, restart_cycle);
               std::fprintf(stderr, "lhd sim: no compatible checkpoint <= %ld; replaying from cycle 0\n", restart_cycle);
             }
           }

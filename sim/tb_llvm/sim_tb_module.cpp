@@ -14,6 +14,8 @@
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/ModRef.h"
 #include "llvm/Support/SHA256.h"
+#include "llvm/Support/xxhash.h"
+#include "sim_events.hpp"
 #include "sim_llvm_object.hpp"
 #include "sim_llvm_target.hpp"
 
@@ -486,6 +488,13 @@ bool emit_object(llvm::Module& mod, const std::string& path, std::string& err, b
     return std::string(reinterpret_cast<const char*>(sum.data()), sum.size());
   };
   std::string key;
+  // Diagnostic identifiers only. The actual comparison below uses all bytes.
+  const auto record = [&](const char* kind, std::string_view bytes) {
+    if (event_path()) {
+      const auto id = [](std::string_view s) { return llvm::xxh3_64bits(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
+      sim_event(kind, path.ends_with("drv.tb.trace.o"), id(key), id(bytes));
+    }
+  };
   llvm::SmallVector<char, 0> bitcode;
   if (cache_salt || dump_bitcode) {
     bitcode = livehd::sim::serialize_bitcode(mod);
@@ -503,8 +512,12 @@ bool emit_object(llvm::Module& mod, const std::string& path, std::string& err, b
     if (saved.size() == key.size() + 32 && saved.starts_with(key)) {
       const auto bytes = file_utils::read_file(path).value_or(std::string{});
       if (!bytes.empty() && saved == key + digest(bytes)) {
+        record("object_hit", bytes);
         return true;
       }
+      record("object_invalid", bytes);
+    } else {
+      record("object_miss", {});
     }
   }
   llvm::LoopAnalysisManager lam;
@@ -530,6 +543,7 @@ bool emit_object(llvm::Module& mod, const std::string& path, std::string& err, b
     return false;
   }
   if (cache_salt) {
+    record("object_write", {buffer.data(), buffer.size()});
     // The object is usable even if the optional reuse key cannot be saved.
     (void)file_utils::write_file_atomic(path + ".key", key + digest({buffer.data(), buffer.size()}));
   }

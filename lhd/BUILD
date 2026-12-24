@@ -294,6 +294,7 @@ cc_library(
         "//sim/driver:driver",
         "//sim/driver:lhd_tune",
         "//sim/dut",
+        "//sim/runtime:sim_events",
         "//sim/runtime:tb_abi",
         "//sim/tb_llvm:elaborated",
         ":physical_cache",

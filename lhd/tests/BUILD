@@ -474,6 +474,15 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_sim_events_test",
+    srcs = ["lhd_sim_events_test.sh"],
+    data = [
+        "lhd_sim_restart_pre_read_test.sh",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_sim_restore_from_test",
     srcs = ["lhd_sim_restore_from_test.sh"],
     data = ["//lhd"],
