@@ -66,26 +66,9 @@ public:
     if (!Lnast_ntype::is_ref(lnast->get_type(current_nid))) {
       return raw;
     }
-    if (iteration_state_count_ && !Lnast::is_tmp(raw)) {
-      for (auto frame = frames_.rbegin(); frame != frames_.rend() && frame->iteration; ++frame) {
-        for (const auto& local : frame->locals) {
-          // The frontend emits record field type specs as dotted refs.
-          // Their root must have the same iteration identity as the reg
-          // declaration, or the split leaves lose their shape and driver.
-          const bool leaf = raw.size() > local.raw.size() && raw.starts_with(local.raw) && raw[local.raw.size()] == '.';
-          if ((!leaf && local.raw != raw) || is_tuple_field_key(current_nid) || is_call_arg_key(current_nid)) {
-            continue;
-          }
-          // A declaration inside a nested block is visible only to that block.
-          for (auto n = current_nid; !n.is_invalid(); n = lnast->get_parent(n)) {
-            if (n == local.scope) {
-              if (leaf) {
-                return intern(std::format("{}{}", local.name, raw.substr(local.raw.size())));
-              }
-              return local.name;
-            }
-          }
-        }
+    if (iteration_state_count_ && !is_tuple_field_key(current_nid) && !is_call_arg_key(current_nid)) {
+      if (auto local = iteration_variable(raw); !local.empty()) {
+        return local;
       }
     }
     if (active_tag_.empty()) {
@@ -251,9 +234,42 @@ public:
     }
   }
 
-  // A loop body retains source-local bindings when lifted. Resolve only the
-  // caller-side actuals through the current inline frame.
-  std::string frame_variable(std::string_view raw) const { return active_tag_.empty() ? std::string(raw) : make_inlined_name(active_tag_, raw); }
+  // A register declared by an unrolled outer loop belongs to that
+  // iteration even when an inner loop is lifted into a separate body.
+  std::string_view iteration_variable(std::string_view raw) const {
+    if (iteration_state_count_ && !Lnast::is_tmp(raw)) {
+      for (auto frame = frames_.rbegin(); frame != frames_.rend() && frame->iteration; ++frame) {
+        for (const auto& local : frame->locals) {
+          // The frontend emits record field type specs as dotted refs.
+          // Their root must have the same iteration identity as the reg
+          // declaration, or the split leaves lose their shape and driver.
+          const bool leaf = raw.size() > local.raw.size() && raw.starts_with(local.raw) && raw[local.raw.size()] == '.';
+          if (!leaf && local.raw != raw) {
+            continue;
+          }
+          // A declaration inside a nested block is visible only to that block.
+          for (auto n = current_nid; !n.is_invalid(); n = lnast->get_parent(n)) {
+            if (n == local.scope) {
+              if (leaf) {
+                return intern(std::format("{}{}", local.name, raw.substr(local.raw.size())));
+              }
+              return local.name;
+            }
+          }
+        }
+      }
+    }
+    return {};
+  }
+
+  // A lifted body retains source names. Its caller-side ports must bind
+  // to the same iteration and inline frame as ordinary operand reads.
+  std::string frame_variable(std::string_view raw) const {
+    if (auto local = iteration_variable(raw); !local.empty()) {
+      return std::string(local);
+    }
+    return active_tag_.empty() ? std::string(raw) : make_inlined_name(active_tag_, raw);
+  }
 
   // Outlined definitions belong to the receiving module, even when their
   // source is currently borrowed from an inlined generic function.

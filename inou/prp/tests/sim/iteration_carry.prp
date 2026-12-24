@@ -1,0 +1,36 @@
+/*
+:name: iteration_carry
+:type: simulation
+*/
+// The inner loop carries the enclosing iteration's pending register
+// write. Each row must keep its own value when no input selects it.
+pub mod iteration_carry(clock:Clock, reset:Reset, select:U3, enable:U3, data:U12) -> (y:U8@[]) {
+  for row in 0..<2 {
+    reg saved:U4:[reset_pin=reset] = 0
+    y#[row*4..+4] = saved
+    for i in 0..<3 {
+      if enable#[i] != 0 and select#[i] == row {
+        saved = data#[i*4..+4]
+      }
+    }
+  }
+}
+test iteration_carry.same_row {
+  mut d = iteration_carry
+  d.reset = true
+  d.enable = 0
+  d.select = 0
+  d.data = 0
+  step
+  d.reset = false
+  d.enable = 7
+  d.select = 2
+  d.data = 0xabc
+  step
+  assert(d.y == 0xba)
+  d.enable = 4
+  d.select = 4
+  d.data = 0xf00
+  step
+  assert(d.y == 0xfa)
+}
