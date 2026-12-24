@@ -326,6 +326,41 @@ TEST(CgenVerilog, CyclicExpressionsRetainNets) {
   }
 }
 
+TEST(CgenVerilog, WideReductionHasBoundedLines) {
+  const std::string name = "wide_reduction";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  constexpr int n = 1024;
+  for (int i = 0; i < n; ++i) {
+    const auto pin = "candidate_" + std::to_string(i);
+    io->add_input(pin, i + 1);
+    io->set_bits(pin, 1);
+    io->set_unsign(pin, true);
+  }
+  io->add_output("out", n + 1);
+  io->set_bits("out", 1);
+  io->set_unsign("out", true);
+  auto graph = io->create_graph();
+  auto gate = gu::create_typed_node(*graph, Ntype_op::Or);
+  for (int i = 0; i < n; ++i) {
+    auto pin = graph->get_input_pin("candidate_" + std::to_string(i));
+    gu::set_ubits(pin, 1);
+    gu::setup_sink_pid(gate, 0).connect_driver(pin);
+  }
+  gu::set_ubits(gate.create_driver_pin(0), 1);
+  gate.create_driver_pin(0).connect_sink(graph->get_output_pin("out"));
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream input(name + "/" + name + ".v");
+  ASSERT_TRUE(input.good());
+  size_t operators = 0;
+  for (std::string line; std::getline(input, line);) {
+    EXPECT_LT(line.size(), 4200U);
+    operators += std::count(line.begin(), line.end(), '|');
+  }
+  EXPECT_EQ(operators, n - 1);
+}
+
 // A chain of two-reader bitwise cells: or_k = (or_{k-1} & y) | x also drives
 // output o_k, the shape a rolled loop's runtime-position bit writes produce
 // (each write's Or feeds the next write's shift and its low-part And). Every Or

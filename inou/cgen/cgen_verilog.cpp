@@ -2953,6 +2953,19 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
     }
   }
 
+  // A wide variadic gate can have thousands of operands even after the
+  // inline-depth limit. Verilator limits preprocessor tokens per line.
+  // Break only at existing spaces in the generated expression (including
+  // the whitespace terminating escaped identifiers), preserving all tokens.
+  constexpr size_t line_budget = 4096;
+  for (size_t pos = line_budget; pos < final_expr.size(); pos += line_budget) {
+    pos = final_expr.find_first_of(" \n", pos);
+    if (pos == std::string::npos) {
+      break;
+    }
+    final_expr[pos] = '\n';
+  }
+
   if (has_color(node)) {
     absl::StrAppend(&final_expr, " /* color:", std::to_string(color_of(node)), "*/");
   }

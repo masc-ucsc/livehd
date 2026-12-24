@@ -1,0 +1,37 @@
+/*
+:name: generic_field_array_capture
+:type: simulation
+*/
+
+// The field data of the hoisted record type must not change the type of
+// the array input named data when the inner loop captures that input.
+type Item<W> = (data:Unsigned(bits=W), valid:U1)
+
+pub mod capture(clock:Clock, data:[2]U16, enable:U2) -> (result:U16@[]) {
+  reg saved:[2]U16 = nil
+  mut held:[2]U16 = saved
+  mut words:[2]Item<16> = nil
+  for i in 0..<2 {
+    comptime const lane = i
+    for j in 0..<2 {
+      if enable#[j] != 0 {
+        held[lane]#[j*8..+8] = data[lane]#[j*8..+8]
+      }
+    }
+    words[i] = (data=held[i], valid=1)
+  }
+  result = words[0].data ^ words[1].data
+  saved  = held
+}
+
+test capture.bytes {
+  mut d = capture
+  d.data = 0x45671234
+  d.enable  = 3
+  step
+  assert(d.result == 0x5753)
+  d.data = 0xfedcba98
+  d.enable  = 1
+  step
+  assert(d.result == 0x5744)
+}

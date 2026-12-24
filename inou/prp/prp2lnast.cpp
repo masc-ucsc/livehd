@@ -8609,7 +8609,10 @@ void Prp2lnast::process_type_statement(TSNode n) {
     emit_tuple_type_field_specs(get_text(name), rhs);
     // Lower the bundle FIRST (emits the tuple_add statement), then build the
     // store referencing its result — so the producer precedes the consumer.
-    auto rhs_val = expr_to_node(rhs);
+    // The dotted specs above already type the fields. Emitting a second
+    // bare spec would retype an enclosing input with the same name,
+    // including array captures of a retained loop.
+    auto rhs_val = tuple_to_node(rhs, false, /*field_types_on_target=*/true);
     auto sidx = builder.add_child(Lnast_ntype::create_store());
     lnast->add_child(sidx, Lnast_node::create_ref(get_text(name)));
     lnast->add_child(sidx, rhs_val);
