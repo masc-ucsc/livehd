@@ -142,7 +142,7 @@ echo "ok: the generated Pyrope is LEC-equivalent to the Verilog it came from"
 # ---------------------------------------------------------------------------
 # 3. A whole-array memory read whose address folds to unknown must still emit
 #    Verilog that our slang reader accepts. A constant array select such as
-#    `arr_data[3'b???]` denotes an unknown read in Verilog, but slang diagnoses
+#    `arr_data[3'bxxx]` denotes an unknown read in Verilog, but slang diagnoses
 #    that constant selector as an invalid element before lowering. Cgen must
 #    spell the unknown DATA result directly instead.
 # ---------------------------------------------------------------------------
@@ -163,9 +163,9 @@ EOF
 "$LHD" compile "$W/unknown_addr.prp" --top unknown_addr \
   --emit verilog:"$W/unknown_addr.v" --workdir "$W/w_unknown_gen" >"$W/unknown_gen.log" 2>&1 \
   || { tail -5 "$W/unknown_gen.log"; fail "case 3: unknown-address memory emission failed"; }
-grep -Eq "assign arr_dout_[0-9]+ = 10'b\?{10};" "$W/unknown_addr.v" \
+grep -Eq "assign arr_dout_[0-9]+ = 10'bx{10};" "$W/unknown_addr.v" \
   || { cat "$W/unknown_addr.v"; fail "case 3: unknown memory read was not emitted as unknown data"; }
-grep -q "arr_data\[3'b???\]" "$W/unknown_addr.v" \
+grep -Eq "arr_data\[3'b[x?]{3}\]" "$W/unknown_addr.v" \
   && { cat "$W/unknown_addr.v"; fail "case 3: emitted an invalid constant unknown array selector"; }
 grep -Eq '^assign arr(_dout)?_[0-9]+ = arr_data\[' "$W/unknown_addr.v" \
   && { cat "$W/unknown_addr.v"; fail "case 3: emitted an assignment for a dead memory read pin"; }

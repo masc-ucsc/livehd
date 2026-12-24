@@ -7,7 +7,7 @@
 # promises. LEC used to model the undefined read only on the reference, so an
 # ordering="none" implementation of an ordering="old" reference came back
 # PROVEN-full -- while LiveHD's own emitted Verilog of the same "none" design
-# (the collision read is 8'b????????) was REFUTED-cex. Both must refute now;
+# (the collision read is 8'bxxxxxxxx) was REFUTED-cex. Both must refute now;
 # the refinement direction ("none" reference, "old" implementation) proves.
 set -euo pipefail
 LHD="${LHD:-./bazel-bin/lhd/lhd}"
@@ -27,7 +27,7 @@ P
 done
 "$LHD" compile "$WORK/none/top.prp" --top top --workdir "$WORK/emit" --emit verilog:"$WORK/none.v" > "$WORK/emit.log" 2>&1 \
   || { echo "FAIL: cannot emit the ordering=none design"; tail -5 "$WORK/emit.log"; exit 1; }
-grep -q "????" "$WORK/none.v" || { echo "FAIL: the emitted read has no undefined collision value"; exit 1; }
+grep -q "xxxx" "$WORK/none.v" || { echo "FAIL: the emitted read has no undefined collision value"; exit 1; }
 
 check() {
   local tag=$1 ref=$2 impl=$3 expected=$4 code=0

@@ -64,7 +64,7 @@ grep -Eq '^ +((mut )?lane:S72|lane) = 0b\?$' "$W/signed/wide_seed.prp" || fail "
 # A single signed unknown bit widened to the port width would correlate
 # every output bit. Check the independent digits before the round trip.
 for width in 80 89; do
-  grep -Eq "${width}'sb[?]{${width}};" "$W/signed.v" || fail "signed $width-bit fill collapsed to a single sign bit"
+  grep -Eq "${width}'sbx{${width}};" "$W/signed.v" || fail "signed $width-bit fill collapsed to a single sign bit"
 done
 "$LHD" lec --ref "verilog:$W/wide_seed.sv" --impl "pyrope:$W/signed/wide_seed.prp" --top wide_seed \
   --set formal.effort=proof --workdir "$W/signedlec" --result-json "$W/signed.json" || fail "signed packed round trip failed"
