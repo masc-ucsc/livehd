@@ -24,13 +24,12 @@ cd "$ROOT/formal/lean"
 LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-8}" "$LAKE" build \
   LeanSemanticPrimitives.Translation.NaryBridge LeanSemanticPrimitives.Translation.OrBridge \
   LeanSemanticPrimitives.Translation.MulBridge LeanSemanticPrimitives.Translation.SextBridge \
-  LeanSemanticPrimitives.Translation.LegacyCertWF \
+  LeanSemanticPrimitives.Translation.LegacyCertWF LeanSemanticPrimitives.Projection.AxiomGate \
   >"$CASE_DIR/library.log" 2>&1
 for fixture in "${fixtures[@]}"; do
   base="$(basename "$fixture" _Lgraph.lean)"
-  for theorem in graphCert_wf comb_refines_fast; do
-    grep -q "^#print axioms ${base}_${theorem}$" "$fixture"
-  done
+  grep -q "^#print axioms ${base}_graphCert_wf$" "$fixture"
+  grep -q "^#audit_axioms ${base}_comb_refines_fast$" "$fixture"
   if ! /usr/bin/time -v -o "$CASE_DIR/$base.time" "$LAKE" env lean -j 4 "$fixture" \
       >"$CASE_DIR/$base.log" 2>&1; then
     echo "FAIL: $base; see $CASE_DIR/$base.log" >&2
@@ -46,4 +45,4 @@ for fixture in "${fixtures[@]}"; do
   echo "PASS: $base (full WF and all-input bridge)"
 done
 echo "All 22 fold fixtures passed; logs and time/RSS: $CASE_DIR"
-echo "WF/graph checks use native_decide; the general fold lemmas use no additional axioms."
+echo "WF checks use native_decide; the bridge's graph facts are kernel decisions (decide +kernel), and its theorems pass the axiom gate."

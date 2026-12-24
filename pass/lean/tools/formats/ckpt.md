@@ -276,14 +276,14 @@ The TV and legacy routes are compiled per design, so each has its own driver, wi
   compiled on its own: that is how a model with proof bridges (`emit_fast_bridge`, which imports
   Mathlib) runs, interpreted (`--build` refuses it). The model keeps its own record. A checkpoint converts it by the certificate's
   names (`_io.json`): flop `<name>` is field `st_<name>`, memory `<name>` is field `st_<name>`,
-  a function of the address; a memory restored from a checkpoint is a table of its words below
-  its depth, built once, and its default past them. The generator refuses a name the record
-  lacks, a width that differs, and a state field no flop or memory names, because the
-  checkpoint would not hold the whole state. A model with one clock domain has no quiet cycle
-  (`edges:third` is refused). Its memories are closures that grow with every write, so it
-  compacts as `cert_trace` does: the state is replaced by its restored checkpoint every 256
-  cycles of a long run of a design with memories, or every `compact:<K>`. Legacy has no proof against `interpretDesign`: its checkpoints are
-  tested (below).
+  an `LMem` (a word table over a base function, `Translation/LegacyMem.lean`); a memory restored
+  from a checkpoint reads a table of its words below its depth, built once, and its default past
+  them. The generator refuses a name the record lacks, a width that differs, and a state field no
+  flop or memory names, because the checkpoint would not hold the whole state. A model with one
+  clock domain has no quiet cycle (`edges:third` is refused). Its memories are data, so a read
+  costs the same at every cycle and it compacts only when asked: every `compact:<K>` cycles the
+  state is replaced by its restored checkpoint (no automatic compaction, as for vc's tables).
+  Legacy has no proof against `interpretDesign`: its checkpoints are tested (below).
 
 Both are built with `build-opt.sh` and `EXTRA_MODULES` (`Compiler/ReifyGen` for TV,
 `Translation/LegacyFast` for legacy), which adds those modules to that build only.

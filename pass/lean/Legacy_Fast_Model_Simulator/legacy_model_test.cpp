@@ -209,15 +209,25 @@ TEST(LegacyModel, WholeArrayMemoryUsesLoadAndToBus) {
     const auto text = out.str();
     EXPECT_NE(text.find(bridge ? "import LeanSemanticPrimitives.Translation.WholeArrayBridge" : "import LeanSemanticPrimitives.Translation.WholeArray\n"),
               std::string::npos);
-    // The let chain writes each mux as an `lmux` call; the bridge's per-node
-    // functions keep the inline `if` (finding AC).
-    EXPECT_NE(text.find(bridge ? "then mem_load " : ") (mem_load "), std::string::npos);
+    // The memory is an `LMem`, a value (Translation/LegacyMem.lean): its state field, and the node
+    // that loads it makes one.
+    EXPECT_NE(text.find(bridge ? "import LeanSemanticPrimitives.Translation.LegacyMemBridge\n" : "import LeanSemanticPrimitives.Translation.LegacyMem\n"),
+              std::string::npos);
+    EXPECT_NE(text.find(" : (LMem 2 8)\n"), std::string::npos);
+    EXPECT_EQ(text.find("(BitVec 2 -> BitVec 8)"), std::string::npos);
+    // The let chain writes each mux as an `lmux` call and a load as `LMem.loadIf`; the bridge's
+    // per-node functions keep the inline `if` (finding AC).
+    EXPECT_NE(text.find(bridge ? "then LMem.load " : "(LMem.loadIf (bitvec_nonzero "), std::string::npos);
     EXPECT_EQ(text.find("(lmux ") == std::string::npos, bridge);
-    EXPECT_NE(text.find("(mem_to_bus "), std::string::npos);
+    EXPECT_NE(text.find("(mem_to_bus (LMem.read "), std::string::npos);
     if (bridge) {
-      EXPECT_NE(text.find("mem_load_bridge"), std::string::npos);
+      EXPECT_NE(text.find("lmem_load_bridge _ _ _ _ (by decide)"), std::string::npos);
       EXPECT_NE(text.find("mem_to_bus_bridge"), std::string::npos);
+      EXPECT_NE(text.find("LMem.ofFn_read"), std::string::npos);
       EXPECT_EQ(text.find("by sorry"), std::string::npos);
+      // the graph facts are kernel decisions, and the theorems are gated
+      EXPECT_EQ(text.find("native_decide"), std::string::npos);
+      EXPECT_NE(text.find("#audit_axioms wa_next_refines_fast\n"), std::string::npos);
     }
   }
 }

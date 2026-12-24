@@ -49,6 +49,16 @@ void emit_legacy_model(const DesignScan& design, const CertificateIR& cert, cons
     out << (options.emit_fast_bridge ? "import LeanSemanticPrimitives.Translation.WholeArrayBridge\n"
                                      : "import LeanSemanticPrimitives.Translation.WholeArray\n");
   }
+  // A memory (a ROM too) is an `LMem`, a value (Translation/LegacyMem.lean), and with the bridge
+  // the lemmas of the nodes that make one (Translation/LegacyMemBridge.lean).
+  if (names.memory_values) {
+    out << (options.emit_fast_bridge ? "import LeanSemanticPrimitives.Translation.LegacyMemBridge\n"
+                                     : "import LeanSemanticPrimitives.Translation.LegacyMem\n");
+  }
+  // The bridge's theorems end with `#audit_axioms` lines (emit_legacy_fast_bridge).
+  if (options.emit_fast_bridge) {
+    out << "import LeanSemanticPrimitives.Projection.AxiomGate\n";
+  }
   if (wf) {
     out << "import LeanSemanticPrimitives.Translation.LegacyCertWF\n\nopen OpBridge\n\n";
   } else if (names.memory_values || options.emit_fast_bridge) {

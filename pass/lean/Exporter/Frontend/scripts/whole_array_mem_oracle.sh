@@ -20,8 +20,9 @@ set -euo pipefail
 #            low; any other input (including a memory's own reset pin) is
 #            random on every cycle.
 #   legacy   the legacy model, with its proof bridge (`_next_refines_fast`,
-#            elaborated without sorry; Translation/WholeArrayBridge), equals
-#            iverilog at every cycle. The run compacts every cycle (below).
+#            elaborated without sorry under its axiom gate; Translation/WholeArrayBridge,
+#            Translation/LegacyMemBridge), equals iverilog at every cycle, without
+#            compaction (below).
 #   FP       admits the certificate, specializes and executes it and compares
 #            it with the reference itself (RESULT MEMROUTE OK), and its trace
 #            equals IR's under `edges:third` on both (every third cycle quiet;
@@ -248,16 +249,17 @@ for row in $ROWS; do
   grep -q sorry "$L/build.log" && { echo "FAIL: $row sorry in the legacy model"; exit 1; }
   grep -q "theorem ${top}_next_refines_fast" "$L/lroot/$mod/$LF" \
     || { echo "FAIL: $row the bridge theorem for the next state was not emitted"; exit 1; }
-  # compact:1. The model's memory is a closure that redoes its cycle's writes at every read. A
-  # write whose data reads the memory k times (clocked_array_flags' counters, written bit by bit:
-  # k = 3) makes a read of cycle n's memory cost about k^n, so 40 cycles never end. Compaction
-  # every cycle keeps the memory between cycles as a table of the model's own words
-  # (make_legacy_sim.py's driver); every output is still the model's.
+  # No compaction. The model keeps each memory as data (LMem, Translation/LegacyMem): a write
+  # computes its address and data once and a read is one table lookup, so a run is linear in its
+  # cycles. (It used to keep a memory as a closure that the compiler eta-expanded: every read ran
+  # the memory's cycle again, and clocked_array_flags, whose counters read their word 3 times per
+  # write, cost about 3^n at cycle n, so this run passed compact:1.) The driver compacts only when
+  # asked: the run must not have compacted.
   (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean --run "$L/lroot/$mod/${top}_LegacyTrace.lean" \
-     "$D" "$CYCLES" "$R/stim.txt" compact:1 > "$L/legacy.txt" 2> "$L/legacy.err") \
+     "$D" "$CYCLES" "$R/stim.txt" > "$L/legacy.txt" 2> "$L/legacy.err") \
     || { cat "$L/legacy.err"; echo "FAIL: $row legacy run"; exit 1; }
-  grep -qx "compactions $((CYCLES - 1)) (every 1 cycles)" "$L/legacy.err" \
-    || { cat "$L/legacy.err"; echo "FAIL: $row legacy run did not compact every cycle"; exit 1; }
+  grep -q "^compactions" "$L/legacy.err" \
+    && { cat "$L/legacy.err"; echo "FAIL: $row legacy run compacted without being asked"; exit 1; }
   diff "$R/rtl.txt" "$L/legacy.txt" > "$L/diff.txt" \
     || { head -4 "$L/diff.txt"; echo "FAIL: $row legacy differs from the golden"; exit 1; }
   echo "ok: $row legacy (bridge proofs elaborated) equals iverilog at all $CYCLES cycles"

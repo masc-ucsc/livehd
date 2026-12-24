@@ -62,12 +62,10 @@ memory's synchronous read register, flop `<memory>.rd<port>`, is `st_<memory>_rd
 A name the record lacks, a width that differs, or a state field no certificate flop or memory
 names is refused: the checkpoint would not hold the whole state. A restored memory is a table
 of its words below its depth, built once, and its default past them. A model with one clock
-domain has no quiet cycle: a schedule in which its clock does not fire is refused. Its memories
-are closures, one layer per write, so the driver compacts as cert_trace does (every 256 cycles on a
-longer run; compact:<K> sets the period). It holds the model's record with a cycle count: compiled
-code represents a record of one field (a model whose whole state is one memory) as that field, and
-the compiler eta-expands a definition whose value is a function, so a compaction returning the bare
-record would be redone at every read and replace nothing. Build it with build-opt.sh and
+domain has no quiet cycle: a schedule in which its clock does not fire is refused. The model keeps
+each memory as data (`LMem`, Translation/LegacyMem.lean: a word table over a base function), so a
+read costs the same at every cycle and the driver compacts only when asked (compact:<K>: the state
+becomes its restored checkpoint every K cycles). Build it with build-opt.sh and
 EXTRA_MODULES=Translation/LegacyFast (--build ROOT does that).
 
 With --module-prefix P, the --trace file holds the driver only and imports P.<Top>_Lgraph, the
@@ -274,7 +272,7 @@ def sanitize_lean(name: str) -> str:
 
 
 def mem_fields(text: str, struct: str) -> dict:
-    """{field: (aw, dw)} for the memory fields `(BitVec aw -> BitVec dw)` of `<struct>`."""
+    """{field: (aw, dw)} for the memory fields `(LMem aw dw)` of `<struct>`."""
     m = re.search(r"^structure %s where$" % re.escape(struct), text, re.M)
     out = {}
     if not m:
@@ -282,7 +280,7 @@ def mem_fields(text: str, struct: str) -> dict:
     for line in text[m.end():].split("\n")[1:]:
         if line.startswith("deriving") or (line and not line.startswith("  ")):
             break
-        f = re.match(r"\s+(\w+)\s*:\s*\(BitVec\s+(\d+)\s*->\s*BitVec\s+(\d+)\)\s*$", line)
+        f = re.match(r"\s+(\w+)\s*:\s*\(LMem\s+(\d+)\s+(\d+)\)\s*$", line)
         if f:
             out[f.group(1)] = (int(f.group(2)), int(f.group(3)))
     return out
@@ -371,7 +369,8 @@ def trace_driver(a, src, text, top, ins, outs, stateful) -> int:
     mems_v = ", ".join(f"memImage (D.memories[{k}]!) s.{fld}" for k, fld, _, _ in mem_map)
     restore_fields = ",\n    ".join(
         [f"{fld} := BitVec.ofNat {w} (c.flops[{k}]!).2" for k, fld, w in flop_map] +
-        [f"{fld} := tabRead (memTab {dw} c.mems[{k}]!) (BitVec.ofNat {dw} c.mems[{k}]!.dflt)" for k, fld, _, dw in mem_map])
+        [f"{fld} := LMem.ofFn (tabRead (memTab {dw} c.mems[{k}]!) (BitVec.ofNat {dw} c.mems[{k}]!.dflt))"
+         for k, fld, _, dw in mem_map])
     restore_body = (f"{{ ({top}_initState) with\n    {restore_fields} }}" if stateful and restore_fields
                     else init_reset)
     in_v = ",\n    ".join(f"{n} := BitVec.ofNat {w} (bv_uint (i.getD {k} (mk_bv 0 0))).toNat" for k, (n, w) in enumerate(ins))
@@ -396,8 +395,8 @@ set_option linter.unusedVariables false
 namespace {top}_LegacyTrace
 open {top}_Lgraph Compiler
 
-/-- A memory restored from a checkpoint: its words below its depth, a table built once, and the
-default past them. -/
+/-- A memory restored from a checkpoint reads this: its words below its depth, a table built once,
+and the default past them. -/
 @[noinline] def tabRead {{aw dw : Nat}} (t : Array (BitVec dw)) (dflt : BitVec dw) (a : BitVec aw) :
     BitVec dw :=
   if h : a.toNat < t.size then t[a.toNat] else dflt
@@ -406,8 +405,8 @@ def memTab (dw : Nat) (m : Ckpt.MemCk) : Array (BitVec dw) := (Ckpt.memTable m).
 
 /-- A model memory as a reference image: its word at every address the model has, the
 certificate's power-on image at any other (where every route keeps it). -/
-def memImage {{aw dw : Nat}} (md : MemoryDesc) (f : BitVec aw → BitVec dw) : Int → BV :=
-  fun a => if 0 ≤ a ∧ a < 2 ^ aw then mk_bv dw ((f (BitVec.ofNat aw a.toNat)).toNat : Int) else md.powerOnImg a
+def memImage {{aw dw : Nat}} (md : MemoryDesc) (m : LMem aw dw) : Int → BV :=
+  fun a => if 0 ≤ a ∧ a < 2 ^ aw then mk_bv dw ((m.read (BitVec.ofNat aw a.toNat)).toNat : Int) else md.powerOnImg a
 
 /-- The state a checkpoint is taken of, by certificate ordinal. -/
 def view (D : DesignCert) (s : {state_ty}) : RuntimeState :=
@@ -425,27 +424,16 @@ def outs (o : {top}_out) : Array BV := #[{out_v}]
 def step (e : ClockEdges) (i : RuntimeInput) (s : {state_ty}) : Except String (Array BV × {state_ty}) :=
 {step_body}
 
-/-- The state as the trace loop holds it: the model's record and the number of cycles stepped.
-Compiled code represents a record of one field (a model whose whole state is one memory) as that
-field, here a function, and the compiler eta-expands a definition whose value is a function: a
-compaction that returned the bare record would be redone at each read of the memory, so it would
-replace nothing, and each step would read the memory of every earlier cycle again. The count
-keeps the held state a record, so a compaction builds its tables once. -/
-structure Held where
-  s : {state_ty}
-  n : Nat
-
-/-- The model as `traceRun` drives it. The model's memories are closures, one layer per write:
-compaction replaces the state by its restored checkpoint (a table per memory), as cert_trace
-does. -/
-def sim (D : DesignCert) : HDLProof.Run.TraceSim Held where
-  init z := ⟨if z then {init_zero} else {init_reset}, 0⟩
-  step e i h := match step e i h.s with
-    | .ok (o, s') => .ok (o, ⟨s', h.n + 1⟩)
-    | .error m => .error m
-  view h := view D h.s
-  restore c := ⟨restore c, c.cycle⟩
-  compact := some fun hash k h => ⟨restore (Ckpt.save D hash k #[] (view D h.s)), h.n⟩
+/-- The model as `traceRun` drives it. Its memories are data (`LMem`), so a read costs the same
+at every cycle: compaction (the state replaced by its restored checkpoint, a table per memory)
+runs only when asked (`compact:<K>`), as for vc's tables. -/
+def sim (D : DesignCert) : HDLProof.Run.TraceSim {state_ty} where
+  init z := if z then {init_zero} else {init_reset}
+  step := step
+  view := view D
+  restore := restore
+  compact := some fun hash k s => restore (Ckpt.save D hash k #[] (view D s))
+  autoCompact := false
 
 end {top}_LegacyTrace
 

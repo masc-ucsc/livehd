@@ -295,7 +295,7 @@ per-design instantiation the emitter prints.
   recurrence `φ n = evalNode G φ n` equals `evalGraph` on every topo node.  Every
   design's step 5 reduces to this by instantiating `φ` with its encoded
   fast-model node values.  Mathlib-free; a decidable `DepOrderedB` discharges
-  dependency ordering by `native_decide`.
+  dependency ordering by a kernel decision (`decide +kernel`).
 
 - **Piece A — per-operator bridge library** —
   `.../Translation/OpBridge.lean`: relate the certificate evaluator `eval_op`
@@ -309,8 +309,8 @@ per-design instantiation the emitter prints.
   `bv_to_bitvec_bvenc`(`_zext`), `mk_bv_ofInt`, `mk_bv_add`/`mk_bv_sub_emod`.
 
 - **Piece C — emitter (`emit_fast_bridge`)** — per design it prints: `φ`
-  (`<Top>_phi`), per-source `sourceEnv id = bvenc leaf` facts, `native_decide`
-  well-formedness/ordering facts, one **standalone** recurrence theorem per topo
+  (`<Top>_phi`), per-source `sourceEnv id = bvenc leaf` facts, well-formedness/ordering
+  facts decided by the kernel (`decide +kernel`, standard axioms only), one **standalone** recurrence theorem per topo
   node (`<Top>_rec<id>`) discharged by that node's op bridge, a thin combiner
   (`<Top>_bridge_rec`), and finally `<Top>_comb_refines_fast` (+ for sequential
   designs `<Top>_next_refines_fast` and `<Top>_step_refines_fast`) closing with
@@ -536,7 +536,7 @@ The certificate evaluates the graph at **`CertVal` (`bv | mem`)** rather than `B
 via `evalGraphC` — the additive twin of `evalGraph` in `GraphRefine.lean`.  It is
 additive: the `BV` path that non-memory designs elaborate against is unchanged.
 `DepOrdered` / `DepOrderedB` are value-free and shared between the two paths, and
-with them the `native_decide` well-formedness gates.
+with them the kernel-decided well-formedness gates.
 
 A Memory node is multi-output (one read-data value per read port plus the array next
 state) while `NodeCert` carries one width and one value, so the certificate
@@ -544,7 +544,7 @@ builder (`memory_lowering.*`) **decomposes** it:
 
 | piece | becomes |
 |---|---|
-| committed array image | a **source**, like a flop (`CertVal.mem (memenc s.<field>)`) |
+| committed array image | a **source**, like a flop (`CertVal.mem (memenc (LMem.read s.<field>))`) |
 | each write port | one `Op_MemWrite` / `Op_MemWriteBE`, **chained** in `memory_write_fold` order so a later port wins a same-address collision |
 | each read port | one `Op_MemRead` over the image *that port* observes |
 | every port operand | an arity-1 `Op_Or` resize |
@@ -566,8 +566,13 @@ refine congrArg CertVal.bv ?_
 ```
 
 so all ~30 `OpBridge` lemmas keep applying verbatim.  Memory nodes take the same
-shape with `CertVal.mem` / `memenc` and the three memory bridges
-(`mem_read_bridge`, `mem_write_bridge`, `mem_write_be_bridge`).
+shape with `CertVal.mem` / `memenc`. The fast model keeps a memory as an `LMem`
+(`Translation/LegacyMem`: a word table over a base function, taken up to equal
+reads), a value that Lean's compiler never eta-expands; the certificate's image is
+`memenc (LMem.read m)`. A read node reads the function `LMem.read m`, so
+`mem_read_bridge` applies as it is; a write node is closed by `lmem_write_bridge` /
+`lmem_write_be_bridge` (`Translation/LegacyMemBridge`), and the next image by
+`memdec_memenc` and `LMem.ofFn_read`.
 
 Two encoding details matter for soundness: `memenc` guards its domain, so
 out-of-range indices cannot alias onto a written address; and every port operand
@@ -614,12 +619,12 @@ bazel-bin/lhd/lhd compile verilog ram1.sv --reader yosys-slang --top ram1 \
   --workdir <out>/work --emit-dir lean:<out>/lean \
   --set yosys.setundef=zero --set formal.lean.strict=true --set formal.lean.emit_cert=true
 # -> <out>/lean/ram1_Lgraph.lean :
-#      structure ram1_state where st_rdata : (BitVec 4 -> BitVec 8)  deriving Inhabited
-#      ram1_comb ... mem_read s.st_rdata ...
-#      ram1_next ... mem_write s.st_rdata ...
+#      structure ram1_state where st_rdata : (LMem 4 8)  deriving Inhabited
+#      ram1_comb ... mem_read (LMem.read s.st_rdata) ...
+#      ram1_next ... LMem.writeIf ... s.st_rdata ...
 ```
 (`yosys-slang` reader; the `yosys-verilog` reader can trip a yosys `memory -nomap`
-assert on some RAM shapes. A function-typed state field cannot `deriving Repr`, so
+assert on some RAM shapes. A memory field (`LMem`) has no `Repr`, so
 `<Top>_state` derives `Inhabited` only when it holds a memory.)
 
 ## Unbounded proofs (`sym_verify`, `sym_refmap`)

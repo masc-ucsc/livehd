@@ -32,14 +32,17 @@ bazel build -c opt //lhd:lhd
 
 ```bash
 cd formal/lean
-lake build LeanSemanticPrimitives LeanSemanticPrimitives.Translation.OpBridge
+lake build LeanSemanticPrimitives LeanSemanticPrimitives.Translation.OpBridge \
+           LeanSemanticPrimitives.Translation.LegacyMemBridge
 ```
 
 **Name `OpBridge` explicitly.**  The library root deliberately does not import
 it (it pulls all of Mathlib), so a bare `lake build LeanSemanticPrimitives`
 leaves `OpBridge.olean` absent and every generated file then fails in under a
 second with `object file '...OpBridge.olean' ... does not exist`.  That error
-looks like a proof failure and is not one.
+looks like a proof failure and is not one.  A model emitted with the bridge
+(§3) also imports `Projection.AxiomGate` (its `#audit_axioms` lines) and, with a
+memory, `Translation.LegacyMemBridge`; naming `LegacyMemBridge` builds both.
 
 ### Toolchain
 
@@ -63,7 +66,7 @@ representation**, in this order:
 
 | what | declarations | role |
 |---|---|---|
-| records | `<Top>_in`, `<Top>_out`, `<Top>_state` | one state field per flop, plus one per non-ROM memory and one per synchronous read port |
+| records | `<Top>_in`, `<Top>_out`, `<Top>_state` | one state field per flop, plus one per non-ROM memory (an `LMem`, §4 "Memories as data") and one per synchronous read port |
 | **fast model** | `<Top>_comb`, `<Top>_next`, `<Top>_step` | direct `BitVec` computation. This is what *executes*. |
 | **certificate** | `<Top>_nodeCerts`, `<Top>_sourceEnv`, `<Top>_graphCert` | the graph itself as data: nodes, operations, dependencies |
 | projections | `<Top>_outputsFromCert`, `<Top>_nextStateFromCert` | read outputs / next state out of an evaluated environment |
@@ -211,15 +214,21 @@ certificate.  Say which you mean.
 ### Axioms
 
 A clean audit prints `[propext]` and nothing else.  Treat `sorryAx` as a
-failure, and `ofReduceBool` as a declaration that the result rests on compiled
-code (`native_decide`) rather than on the kernel alone.
+failure, and an axiom named `..._native...` (or `ofReduceBool` on older
+toolchains) as a declaration that the result rests on compiled code
+(`native_decide`) rather than on the kernel alone.
 
-The equivalence bridge of §3 (`emit_fast_bridge=true`) is such a result: the
+The equivalence bridge of §3 (`emit_fast_bridge=true`) rests on the kernel and
+the standard axioms only (`propext`, `Classical.choice`, `Quot.sound`). The
 emitter proves its graph facts (`<base>_bridge_nodup`, `<base>_bridge_some`,
-`<base>_bridge_depord`, `<base>_phiTree_keys_sub`) by `native_decide`, so the
-bridge theorems print `Lean.ofReduceBool`. They rest on compiled code, outside
-the three-axiom policy (`propext`, `Classical.choice`, `Quot.sound`) of the rest
-of the library, and no build gates them with `#audit_axioms`.
+`<base>_bridge_depord`, `<base>_phiTree_keys_sub`) by `decide +kernel`: the
+kernel evaluates each decision, with no compiled code. Until 2026-12-24 they were
+`native_decide`, and each bridge theorem rested on four `_native` axioms. The
+emitted file ends with `#audit_axioms` lines for `<Top>_comb_refines_fast` (and
+`_next_refines_fast`, `_step_refines_fast`), so its elaboration fails on any
+other axiom (`Projection/AxiomGate`). The lemmas the bridge uses for memories
+(`Translation/LegacyMemBridge`) are gated in that module, and the memory type's
+own theorems (`Translation/LegacyMem`) in `Translation/LegacyFastAudit`.
 
 ```bash
 # append to a copy of the generated file, then elaborate that file
@@ -323,7 +332,9 @@ Its `@[csimp]` theorems swap core `BitVec`'s operations (`ofNat`, `ofInt`, `toIn
 `<<<`, `sshiftRight`) and the model's helpers (`bv_zext`, `bv_sext`, `bitvec_nonzero`, `sem_sra`,
 `sem_udiv`, `mem_load`, `mem_to_bus`) for forms that compute no `2 ^ w`. `sem_get_mask` on a run of ones
 becomes one shift and one mask, and a byte-enable write computes its mask once, on `Nat`. This applies
-to compiled code only: the model's text and its proofs do not change. `Translation/LegacyFastAudit`
+to compiled code only: the model's text and its proofs do not change. The memory operations
+(`Translation/LegacyMem`, below) are compiled after these theorems, so a load's entries and a
+byte-enable write's word use the fast forms too. `Translation/LegacyFastAudit`
 gates the theorems (`.build-proj.sh`), and `pass/lean/tools/tests/legacy_fast_check.lean` (quick tier)
 checks the compiled forms against the definitions. Measured on legacy_sig's benchmarks (2026-11-28,
 interleaved runs of the native drivers, 10 rounds, CPU time, the same STEP lines as before):
@@ -345,20 +356,45 @@ instead of holding the model, so the run is of the model whose bridge proofs wer
 elaborated (`--build` refuses `--module-prefix`). The exporter's oracles
 (`pass/lean/Exporter/Frontend/scripts/*_oracle.sh`) run their legacy models this way.
 
-**Memories and compaction.** The model keeps a memory as a closure, and compiled code
-redoes a cycle's writes, data included, at every read of that cycle's memory (the
-compiler eta-expands a definition whose value is a function). A write whose data reads
-the memory k times makes a read of cycle n's memory cost about k^n. The driver compacts
-as cert_trace does: the state becomes its checkpoint, a table per memory, every 256
-cycles on a longer run, or every K cycles with `compact:<K>`. It holds the model's
-record with a cycle count, because compiled code represents a record of one field (a
-model whose whole state is one memory) as that field: a compaction returning the bare
-record was redone at every read too, and replaced nothing. Measured on
-`whole_array_mem_oracle`'s `clocked_array_flags` (one memory, k = 3, interpreted):
-without compaction cycle 13 took 16 s and cycle 14 took 54 s, and 18 cycles passed 10
-minutes; with `compact:1` and the bare record it was slower still (cycle 9: 61 s); with
-`compact:1` and the held record STEP 0 to STEP 39 took 0.2 s, equal to iverilog. That
-oracle passes `compact:1`.
+**Memories as data.** The model keeps each memory as an `LMem a d`
+(`formal/lean/LeanSemanticPrimitives/Translation/LegacyMem.lean`): a table of the
+words written (`Std.TreeMap`, address to word) over a base function (the power-on
+words, a ROM's table, a restored checkpoint), taken up to equal reads (a quotient).
+A write node is `LMem.write` (`writeBE`, `load`) under its enable: an `if` in the
+bridge model, an `LMem.writeIf` call (`writeBEIf`, `loadIf`) in the let chain, so
+the table changes only when the enable is on. A read node reads the function
+`LMem.read m`.
+
+A memory used to be a function `BitVec a → BitVec d`, and Lean's compiler
+eta-expands a definition, or an `if`, whose value is a function: the address
+becomes one more parameter and the work moves under it. The bridge model's
+memory-valued `<Top>_fvN` then took the address as a third parameter, the state
+held `<Top>_fvN i s` partly applied, and every read of cycle n's memory ran cycle
+n's write cone again, which read cycle n−1's memory again: with k reads per cycle
+a read of cycle n cost about k^n. An `LMem` is a value, so nothing that computes
+one is eta-expanded: a write computes its address and data once, when it is made,
+and a read is one lookup (the table is a balanced tree) whatever happened before.
+The compiled IR shows it (`set_option trace.compiler.ir.result true`): for `clocked_array_flags`
+(`whole_array_mem_oracle`'s one-memory row), the four memory-valued `_fv`
+functions took three parameters and `_next` returned
+`pap ..._fv1000000043 i s`; now all 46 `_fv` functions take `(i, s)`, no `_fv`
+function is partly applied anywhere, and `_next` calls `_fv1000000043`, which
+calls `LMem.write`. For `wa_twoclk` (`legacy_sig`, the let chain, two clocks), the
+writes and loads were partly applied `mem_write` / `mem_load_fast` closures and
+each memory's clock-edge choice a lambda run at every read; now they are
+`LMem.writeIf` / `LMem.loadIf` calls returning values.
+
+The driver compacts only when asked (`compact:<K>`), and `whole_array_mem_oracle`
+no longer passes `compact:1`.
+
+The bridge keeps its statements. `memenc (LMem.read m)` is the certificate's
+image, so OpBridge's `mem_read_bridge` and WholeArrayBridge's `mem_to_bus_bridge`
+close the read nodes as they are; `lmem_write_bridge`, `lmem_write_be_bridge`
+and `lmem_load_bridge` (`Translation/LegacyMemBridge.lean`) close the write and
+load nodes; and the certificate model's next image, `LMem.ofFn (memdec ..)`,
+equals the fast model's by `memdec_memenc` and `LMem.ofFn_read` (two `LMem`s
+that read the same are equal: `Quot.sound`). The operations the compiled model
+runs are the definitions these lemmas are about; no `@[csimp]` swaps them.
 
 The older `--stim` driver, with its own stimulus and edge readers, was retired: the
 generator refuses it and names `--trace`. It had been checked on B11 (`minion_tlb`)
@@ -676,7 +712,7 @@ name this folder.
 | what | where | why it is not here |
 |---|---|---|
 | the exporter front half | `pass/lean/Exporter/Frontend/` | every route uses it: pass entry, options, `scan_design`, `build_certificate`, memory lowering, the `_io.json` sidecar |
-| the Lean support library | `formal/lean/LeanSemanticPrimitives/` | `evalGraphC`, `OpBridge`, `NaryBridge`, `OrBridge`, `MulBridge`, `SextBridge`, `LegacyCertWF` — shared, not generated per design |
+| the Lean support library | `formal/lean/LeanSemanticPrimitives/` | `evalGraphC`, `OpBridge`, `NaryBridge`, `OrBridge`, `MulBridge`, `SextBridge`, `LegacyCertWF`, `LegacyFast`, `LegacyMem` (a memory as data), `LegacyMemBridge` — shared, not generated per design |
 | shared gates | `pass/lean/scripts/` | `op_census.py`, `const_parity.py` and `axiom_audit.py` with their controls; three routes and the repo-level runners call them |
 | the 12×5 coverage harness | `pass/lean/scripts/` | `fp_cov_run.sh` and the `fp_cov_queue_*.sh` queues both take `legacy` or `verified_compiler` |
 

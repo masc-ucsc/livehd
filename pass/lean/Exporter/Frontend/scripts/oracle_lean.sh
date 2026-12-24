@@ -30,7 +30,8 @@
 ORACLE_LEAN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../../formal/lean" && pwd)"
 ORACLE_LAKE_LEGACY=(LeanSemanticPrimitives.Translation.OpBridge LeanSemanticPrimitives.Translation.NaryBridge
                     LeanSemanticPrimitives.Translation.OrBridge LeanSemanticPrimitives.Translation.MulBridge
-                    LeanSemanticPrimitives.Translation.SextBridge LeanSemanticPrimitives.Translation.WholeArrayBridge)
+                    LeanSemanticPrimitives.Translation.SextBridge LeanSemanticPrimitives.Translation.WholeArrayBridge
+                    LeanSemanticPrimitives.Translation.LegacyMemBridge)
 ORACLE_LAKE_D3=(LeanSemanticPrimitives.Compiler.ReifyGen LeanSemanticPrimitives.Compiler.D3Harness
                 LeanSemanticPrimitives.Compiler.ReifyProof)
 
