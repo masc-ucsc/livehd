@@ -118,12 +118,12 @@ theorem subw_eq (a b : UInt64) :
 
 /-! ## M -/
 
-theorem mulh_eq (a b : UInt64) : (mulh64 a b).toBitVec = LIFT.ISem.mulhss a.toBitVec b.toBitVec := by
-  unfold mulh64; rw [UInt64.toBitVec_ofBitVec]
-theorem mulhsu_eq (a b : UInt64) : (mulhsu64 a b).toBitVec = LIFT.ISem.mulhsu a.toBitVec b.toBitVec := by
-  unfold mulhsu64; rw [UInt64.toBitVec_ofBitVec]
-theorem mulhu_eq (a b : UInt64) : (mulhu64 a b).toBitVec = LIFT.ISem.mulhuu a.toBitVec b.toBitVec := by
-  unfold mulhu64; rw [UInt64.toBitVec_ofBitVec]
+theorem mulh_eq (a b : UInt64) : (mulh64 a b).toBitVec = LIFT.ISem.mulhss a.toBitVec b.toBitVec :=
+  LIFT.ISem.W64.mulhss_eq a b
+theorem mulhsu_eq (a b : UInt64) : (mulhsu64 a b).toBitVec = LIFT.ISem.mulhsu a.toBitVec b.toBitVec :=
+  LIFT.ISem.W64.mulhsu_eq a b
+theorem mulhu_eq (a b : UInt64) : (mulhu64 a b).toBitVec = LIFT.ISem.mulhuu a.toBitVec b.toBitVec :=
+  LIFT.ISem.W64.mulhuu_eq a b
 
 theorem mulw_eq (a b : UInt64) :
     (sx (a.toUInt32 * b.toUInt32)).toBitVec = (a.toBitVec.extractLsb' 0 32 * b.toBitVec.extractLsb' 0 32).signExtend 64 := by

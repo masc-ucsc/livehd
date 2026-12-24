@@ -43,6 +43,7 @@ import LIFTRV64Sail.Fast_Engine.Mem
 import LIFTRV64Sail.Fast_Engine.Decode
 import LIFTRV64Sail.Run
 import LIFT.Engine
+import LIFT.ISemCompile
 
 namespace LIFTRV64Sail.Fast_Engine
 
@@ -68,12 +69,14 @@ inductive R where
 @[inline] def sra64 (a s : UInt64) : UInt64 := (a.toInt64 >>> (s &&& 63).toInt64).toUInt64
 /-- Arithmetic shift right of a word by the low 5 bits of `s`. -/
 @[inline] def sra32 (a s : UInt32) : UInt32 := (a.toInt32 >>> (s &&& 31).toInt32).toUInt32
-/-- The high double word of the signed product (`ISem`'s `mulhss`). -/
-@[inline] def mulh64 (a b : UInt64) : UInt64 := UInt64.ofBitVec (LIFT.ISem.mulhss a.toBitVec b.toBitVec)
-/-- The high double word of the signed × unsigned product (`ISem`'s `mulhsu`). -/
-@[inline] def mulhsu64 (a b : UInt64) : UInt64 := UInt64.ofBitVec (LIFT.ISem.mulhsu a.toBitVec b.toBitVec)
-/-- The high double word of the unsigned product (`ISem`'s `mulhuu`). -/
-@[inline] def mulhu64 (a b : UInt64) : UInt64 := UInt64.ofBitVec (LIFT.ISem.mulhuu a.toBitVec b.toBitVec)
+/-- The high double word of the signed product (`ISem`'s `mulhss`), on machine words: the compiler's `W64.mulhss`
+(the four products of the 32-bit halves; before, the `BitVec` product, a multiplication of naturals of up to 128
+bits). -/
+@[inline] def mulh64 (a b : UInt64) : UInt64 := LIFT.ISem.W64.mulhss a b
+/-- The high double word of the signed × unsigned product (`ISem`'s `mulhsu`), on machine words (`W64.mulhsu`). -/
+@[inline] def mulhsu64 (a b : UInt64) : UInt64 := LIFT.ISem.W64.mulhsu a b
+/-- The high double word of the unsigned product (`ISem`'s `mulhuu`), on machine words (`W64.mulhuu`). -/
+@[inline] def mulhu64 (a b : UInt64) : UInt64 := LIFT.ISem.W64.mulhuu a b
 /-- Signed division: by zero -1; -2^63 / -1 is -2^63. -/
 @[inline] def div64 (a b : UInt64) : UInt64 :=
   if b == 0 then 0xFFFFFFFFFFFFFFFF else (a.toInt64 / b.toInt64).toUInt64
@@ -175,10 +178,13 @@ is `should_inc_minstret`), then the driver's clock: every second step, `tick_clo
     .next pc x pages minstret mcycle mtime mip h.mincB false k
   else .next pc x pages minstret mcycle mtime mip h.mincB true k
 
-/-- One step on the state's fields. -/
-@[inline] def stepF (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcycle mtime mip : UInt64)
+/-- One step on the state's fields, with the guards, the decoder and the arms reading the fields of `K.hot` from
+`kd` and everything else (the end of a step, the slow path) from `k`. `stepF` is it at `kd = k`; the loops folded
+to Bare translation and the profile's `misa` (`Profile_Fold.lean`) call it with `kd` a copy of `k` whose
+translation flags and misa bits are literals, so the compiler drops the tests that read them. -/
+@[inline] def stepFK (kd : K) (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcycle mtime mip : UInt64)
     (minc cnt : Bool) (k : K) : R :=
-  let h := k.hot
+  let h := kd.hot
   if noIrq mip h && pc &&& 3 == 0 then
     let ppc := xlF h pc
     if ramOK h ppc 3 then
@@ -286,6 +292,11 @@ is `should_inc_minstret`), then the driver's clock: every second step, `tick_clo
       | .slow => slowF pc x pages minstret mcycle mtime mip minc cnt k
     else slowF pc x pages minstret mcycle mtime mip minc cnt k
   else slowF pc x pages minstret mcycle mtime mip minc cnt k
+
+/-- One step on the state's fields. -/
+@[inline] def stepF (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcycle mtime mip : UInt64)
+    (minc cnt : Bool) (k : K) : R :=
+  stepFK k pc x pages minstret mcycle mtime mip minc cnt k
 
 /-! ## The step and the run, on the record -/
 

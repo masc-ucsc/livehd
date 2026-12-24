@@ -23,7 +23,7 @@ theorem beq_bv (a b : UInt64) : (a == b) = (a.toBitVec == b.toBitVec) := LIFT.IS
 invariant. -/
 theorem stepF_spec (m : M) (h : Inv m) :
     RSpec m (stepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
-  unfold stepF
+  unfold stepF stepFK
   dsimp only
   split
   next hg =>

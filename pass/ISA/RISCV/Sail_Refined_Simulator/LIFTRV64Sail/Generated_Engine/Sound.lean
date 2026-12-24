@@ -292,7 +292,7 @@ end Arms
 keeps the invariant. -/
 theorem genStepF_spec (m : M) (h : Inv m) :
     RSpec m (genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
-  unfold genStepF
+  unfold genStepF genStepFK
   dsimp only
   split
   next hg =>

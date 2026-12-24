@@ -4,7 +4,8 @@
 #   1. builds lift_run64 natively (build-opt.sh, NO_DEFAULT_ROOTS=1) into NATROOT (default OUT_DIR/natroot);
 #   2. `lift_run64 <test>` on every program of oracle_riscv_tests_rv64.tsv ($RISCV_TESTS/<test>): the verdict,
 #      steps and minstret of Sail's Lean RV64IMAC model (lift_oracle64), which agree with Spike's verdicts and
-#      sail_riscv_sim's steps (the table's header);
+#      sail_riscv_sim's steps (the table's header); once with the commit log (the engine one step at a time,
+#      `IsaEngine.logRun`) and once without it (the engine's own compiled run, the loop a timing run measures);
 #   3. with SAIL_SIM (sail_riscv_sim) set: lift_run64's commit log against sail_riscv_sim's trace (one block per
 #      step) with the configuration Sail/intake/configs/rv64imac_lift.json, on every program (commit_diff64.py: the
 #      same commits, each with its register, CSR and memory items at physical addresses and every PTE its page walks
@@ -50,6 +51,12 @@ for e in $ENGINES; do
       echo "FAIL rv64_riscv_tests: $e: lift_run64 $test: '$got', expected '$verdict $steps $minstret'"
       bad=$((bad + 1))
     fi
+    line=$("$X" "$T/$test" "${eopt[@]}" 2>&1 | tail -1)
+    got=$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4}' <<< "$line")
+    if [[ "$got" != "$verdict $steps $minstret" ]]; then
+      echo "FAIL rv64_riscv_tests: $e: lift_run64 $test without a log: '$got', expected '$verdict $steps $minstret'"
+      bad=$((bad + 1))
+    fi
     [[ "$verdict" == PASS ]] && npass=$((npass + 1))
     if [[ -n "${SAIL_SIM:-}" && -x "${SAIL_SIM:-}" ]]; then
       ndiff=$((ndiff + 1))
@@ -70,7 +77,7 @@ for e in $ENGINES; do
   fi
   if [[ $ndiff -gt 0 ]]; then logtext="commit logs the same as sail_riscv_sim's on $nsame of $ndiff"
   else logtext="commit logs not compared (SAIL_SIM not set)"; fi
-  echo "PASS rv64_riscv_tests: $e: $n programs with the table's verdict, steps and minstret ($npass PASS, $((n - npass)) expected failures); $logtext"
+  echo "PASS rv64_riscv_tests: $e: $n programs with the table's verdict, steps and minstret, with and without a commit log ($npass PASS, $((n - npass)) expected failures); $logtext"
   summary+=("$e")
 done
 [[ $total_bad -eq 0 ]] || exit 1

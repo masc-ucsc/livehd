@@ -56,15 +56,18 @@ set_option hygiene false in
 a local function holding the registers and pages, which would make every register write and store copy them); the
 ends of a retired step (`done`, `doneR`) and the slow path (`slow`) are shared. -/
 local macro "arm " f:term : term =>
-  `($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ ⟨pc + 4, x, pages, false, 0, 0⟩
+  `($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, kd⟩ ⟨pc + 4, x, pages, false, 0, 0⟩
     (retK done doneR slow) slow)
 
 -- `done`, `doneR` and `slow` are used through the `arm` macro, which the unused-variables linter does not see
 set_option linter.unusedVariables false in
-/-- One step of `generated` on the state's fields. -/
-@[inline] def genStepF (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcycle mtime mip : UInt64)
+/-- One step of `generated` on the state's fields, with the guards, the decoder and the generated functions reading
+`K` (the translation flags, the software TLB, the HTIF window, `misa`) from `kd`, and the ends of a step and the slow
+path from `k`. `genStepF` is it at `kd = k`; the loop folded to Bare translation and the profile's `misa`
+(`Profile_Fold.lean`) calls it with `kd` a copy of `k` whose translation flags and misa bits are literals. -/
+@[inline] def genStepFK (kd : K) (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcycle mtime mip : UInt64)
     (minc cnt : Bool) (k : K) : R :=
-  let h := k.hot
+  let h := kd.hot
   if noIrq mip h && pc &&& 3 == 0 then
     let ppc := xlF h pc
     if ramOK h ppc 3 then
@@ -145,6 +148,11 @@ set_option linter.unusedVariables false in
       | .slow => slowF pc x pages minstret mcycle mtime mip minc cnt k
     else slowF pc x pages minstret mcycle mtime mip minc cnt k
   else slowF pc x pages minstret mcycle mtime mip minc cnt k
+
+/-- One step of `generated` on the state's fields. -/
+@[inline] def genStepF (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcycle mtime mip : UInt64)
+    (minc cnt : Bool) (k : K) : R :=
+  genStepFK k pc x pages minstret mcycle mtime mip minc cnt k
 
 /-! ## The step and the run, on the record -/
 

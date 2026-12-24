@@ -100,6 +100,22 @@ theorem hw4 : (4 = 1 ∧ (3 : UInt64) = 0) ∨ (4 = 2 ∧ (3 : UInt64) = 1) ∨ 
 theorem hw8 : (8 = 1 ∧ (7 : UInt64) = 0) ∨ (8 = 2 ∧ (7 : UInt64) = 1) ∨ (8 = 4 ∧ (7 : UInt64) = 3) ∨
     (8 = 8 ∧ (7 : UInt64) = 7) := .inr (.inr (.inr ⟨rfl, rfl⟩))
 
+/-- The TLB fill's test (`wrCsrF`): data accesses not translated, or a hit of the software TLB for a read. Then the
+fill changes nothing: a Bare translation (`bareD_ok`), or a translation that is not a miss (`xlatFill_R`). -/
+theorem xlatFill_R_fill (m : M) (h : Inv m) (a' : RV64_Arch_Model.Machine) (hs : SameXl m.k.a a') (va : UInt64)
+    (hc : (m.k.hot.bareD || look m.k.hot.tags m.k.hot.pas 2 va != 0) = true) :
+    RV64_Arch_Model.xlatFill a' va.toBitVec .Read = a' := by
+  by_cases hb : m.k.hot.bareD = true
+  · have hb' : bareDOf m.k.a = true := by rw [h.hot] at hb; exact hb
+    unfold RV64_Arch_Model.xlatFill
+    rw [bareD_ok m.k.a a' hs hb' _ _ (.inl rfl)]
+  · have hl : (look m.k.hot.tags m.k.hot.pas 2 va != 0) = true := by
+      simpa [hb] using hc
+    apply xlatFill_R m h a' hs va
+    unfold xlR
+    simp only [hb, Bool.false_eq_true, ↓reduceIte]
+    simpa using hl
+
 /-- **The interface lemmas of `fastIface`**: each operation is `archIface`'s on the view, the TLB fill of a load's
 translation included. -/
 theorem fastIface_sound : fastIface.Sound archIface cview COk where
@@ -250,13 +266,14 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
     split at hf
     · rename_i hn; subst hn
       obtain rfl := Option.some.inj hf
-      change (if ramOK m.k.hot (xlR m.k.hot v) 0 then some s else none) = some s' at hv
+      change (if (m.k.hot.bareD || look m.k.hot.tags m.k.hot.pas 2 v != 0) = true then some s else none) = some s'
+        at hv
       split at hv
       · rename_i hr
         obtain rfl := Option.some.inj hv
         refine ⟨h, ?_⟩
         show cview m s = xlatFill (cview m s) ((v : UInt64).toBitVec.setWidth 64) .Read
-        rw [BitVec.setWidth_eq, xlatFill_R m h.1 (cview m s) (cview_sameXl m s) v (ramOK_ne _ _ _ hr)]
+        rw [BitVec.setWidth_eq, xlatFill_R_fill m h.1 (cview m s) (cview_sameXl m s) v hr]
       · simp at hv
     · simp at hf
 

@@ -43,6 +43,7 @@ The code:
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV32Sail/Sail_Bridge/FastSail.lean` | every engine with the contract equals Sail's model on ClassI (lake) |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV64Sail/Engine.lean`, `EngineSound.lean` | RV64's reference `archRef`, the same seven engines (`arch` and the six knob engines), the selector `selectEngine`, their contracts and the selector's |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV64Sail/EngineLockstep.lean` | RV64's instance of the lockstep harness, over any two RV64 engines (`rv64_engine_lockstep`) |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV64Sail/Profile_Fold.lean` | RV64's `fast`, `generated` and cache dispatch compiled as loops folded to Bare translation and misa's M and C (`run_eq_runFP`, `genRun_eq_runGP`, `run_eq_runCP`, `@[csimp]`; each loop is the engine's own from a state where the four flags hold, `loopFP_eq`, `loopGP_eq`, `loopCP_eq`) |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRV64Sail/Sail_Bridge/EngineSail.lean` | every RV64 engine with the contract runs as Sail to the program's end (lake) |
 
 Lean names below are written as they read with `open LIFT LIFTRV32Sail`.

@@ -67,7 +67,7 @@ theorem stepOf_generated (pc : UInt64) (x : Regs) (pages : Pages) (minstret mcyc
     (minc cnt : Bool) (k : K) :
     stepOf .generated pc x pages minstret mcycle mtime mip minc cnt k =
       genStepF pc x pages minstret mcycle mtime mip minc cnt k := by
-  unfold stepOf genStepF
+  unfold stepOf genStepF genStepFK
   dsimp only
   by_cases hg : (noIrq mip k.hot && pc &&& 3 == 0) = true
   · simp only [hg, ↓reduceIte]

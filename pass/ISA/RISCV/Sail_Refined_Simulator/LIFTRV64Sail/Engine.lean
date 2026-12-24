@@ -49,6 +49,7 @@ import LIFTRV64Sail.Generated_Engine.Step
 import LIFTRV64Sail.Cache_Dispatch.Step
 import LIFTRV64Sail.Block_Dispatch.Step
 import LIFTRV64Sail.Engine_Knobs
+import LIFTRV64Sail.Profile_Fold
 
 namespace LIFTRV64Sail
 

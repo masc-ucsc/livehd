@@ -6,13 +6,16 @@ RV32's `Fast_Engine` state (`LIFTRV32Sail/Fast_Engine/State.lean`) at RV64. The 
 RV64 `RV64_Arch_Model`'s (`RV64_Arch_Model.Machine`, plus the driver's count of steps since the last clock tick), in machine
 words:
 
-- `pc`, and the registers in a `Vector UInt32 66` (`Regs`): register `r` (0..32) is the pair of entries `2 r` (its
-  low half) and `2 r + 1` (its high half). Registers 0..31 are x0..x31, with x0 always 0, so a read needs no test for
+- `pc`, and the registers in a `Vector UInt32 66` (`Regs`): register `r` (0..32) is the pair of entries `r` (its
+  low half) and `33 + r` (its high half). Registers 0..31 are x0..x31, with x0 always 0, so a read needs no test for
   x0; register 32 keeps `RV64_Arch_Model`'s stored `x 0`, which `RV64_Arch_Model` never reads, so that the conversion back from
   `RV64_Arch_Model` loses nothing. A `UInt32` is a scalar in an array, so a register write allocates nothing (a
   `Vector UInt64 33` would put each value in a heap cell). A register number is a `Reg`: a `UInt32` with a proof that
-  it is below 32, so a register read or write is two array accesses with no bound check. Only `rget`, `rset`,
-  `rgetN`, `viewX` and `xOfArch` know this layout (their lemmas: `Fast_Arch_Proof/Regs.lean`);
+  it is below 32, so a register read or write is two array accesses with no bound check. The two halves are 33
+  entries apart, not side by side: side by side, GCC loaded both halves of a read with one vector load and joined
+  them with vector shuffles, which lengthened every instruction's wait for the register the one before it wrote
+  (the block engines ran 2% to 27% slower). Only `rget`, `rset`, `rgetN`, `viewX` and `xOfArch` know this layout
+  (their lemmas: `Fast_Arch_Proof/Regs.lean`);
 - memory in RV32's pages (`LIFTRV32Sail/Fast_Engine/Mem.lean`: 2^20 pages of 4 KiB, the 32-bit physical space, which
   holds RV64's RAM, ROM and MMIO windows);
 - the fields the fast path changes: `minstret`, `mcycle`, `mtime`, `mip`, Sail's `minstret_increment` (`minc`) and
@@ -65,38 +68,36 @@ theorem and31_lt (v : UInt32) : (v &&& 31).toNat < 32 := by
 /-- The register numbered by the low 5 bits of `r`. -/
 @[inline] def Reg.ofLow (r : UInt32) : Reg := ⟨r &&& 31, and31_lt r⟩
 
-/-- The index of register `r`'s low half: `2 r`. -/
-theorem Reg.lo_toNat (r : Reg) : (r.val * 2).toUSize.toNat = 2 * r.val.toNat := by
-  rw [UInt32.toNat_toUSize, UInt32.toNat_mul]; have := r.lt
-  rw [show (2 : UInt32).toNat = 2 from rfl]; omega
+/-- The index of register `r`'s low half: `r`. -/
+theorem Reg.lo_toNat (r : Reg) : r.val.toUSize.toNat = r.val.toNat := UInt32.toNat_toUSize _
 
-/-- The index of register `r`'s high half: `2 r + 1`. -/
-theorem Reg.hi_toNat (r : Reg) : (r.val * 2 + 1).toUSize.toNat = 2 * r.val.toNat + 1 := by
-  rw [UInt32.toNat_toUSize, UInt32.toNat_add, UInt32.toNat_mul]; have := r.lt
-  rw [show (2 : UInt32).toNat = 2 from rfl, show (1 : UInt32).toNat = 1 from rfl]; omega
+/-- The index of register `r`'s high half: `33 + r`. -/
+theorem Reg.hi_toNat (r : Reg) : (r.val + 33).toUSize.toNat = r.val.toNat + 33 := by
+  rw [UInt32.toNat_toUSize, UInt32.toNat_add]; have := r.lt
+  rw [show (33 : UInt32).toNat = 33 from rfl]; omega
 
-theorem Reg.lo_lt (r : Reg) : (r.val * 2).toUSize.toNat < 66 := by rw [r.lo_toNat]; have := r.lt; omega
+theorem Reg.lo_lt (r : Reg) : r.val.toUSize.toNat < 66 := by rw [r.lo_toNat]; have := r.lt; omega
 
-theorem Reg.hi_lt (r : Reg) : (r.val * 2 + 1).toUSize.toNat < 66 := by rw [r.hi_toNat]; have := r.lt; omega
+theorem Reg.hi_lt (r : Reg) : (r.val + 33).toUSize.toNat < 66 := by rw [r.hi_toNat]; have := r.lt; omega
 
 /-- The register file: 33 registers (x0..x31, x0 always 0, and register 32: `RV64_Arch_Model`'s stored `x 0`), each as two
-`UInt32` halves, register `r` at entries `2 r` (low) and `2 r + 1` (high), its size in its type. -/
+`UInt32` halves, register `r` at entries `r` (low) and `33 + r` (high), its size in its type. -/
 abbrev Regs := Vector UInt32 66
 
 /-- Register `n` (0..32): its two halves joined. The proofs' form of `rget`. -/
 def rgetN (x : Regs) (n : Nat) (h : n < 33) : UInt64 :=
-  (x[2 * n]'(by omega)).toUInt64 ||| ((x[2 * n + 1]'(by omega)).toUInt64 <<< 32)
+  (x[n]'(by omega)).toUInt64 ||| ((x[n + 33]'(by omega)).toUInt64 <<< 32)
 
 /-- Register `r`; x0 is always 0. Two array accesses, no bound check: `r` is below 32 and the file has 66 entries. -/
 @[inline] def rget (x : Regs) (r : Reg) : UInt64 :=
-  (x.uget (r.val * 2).toUSize r.lo_lt).toUInt64 ||| ((x.uget (r.val * 2 + 1).toUSize r.hi_lt).toUInt64 <<< 32)
+  (x.uget r.val.toUSize r.lo_lt).toUInt64 ||| ((x.uget (r.val + 33).toUSize r.hi_lt).toUInt64 <<< 32)
 
 /-- Write register `r`; a write to x0 changes nothing. Two array writes, no bound check, in place when the file is
 not shared. -/
 @[inline] def rset (x : Regs) (r : Reg) (v : UInt64) : Regs :=
   if r.val == 0 then x else
-  ⟨(x.toArray.uset (r.val * 2).toUSize v.toUInt32 (by rw [x.size_toArray]; exact r.lo_lt)).uset
-      (r.val * 2 + 1).toUSize (v >>> 32).toUInt32 (by rw [Array.size_uset, x.size_toArray]; exact r.hi_lt),
+  ⟨(x.toArray.uset r.val.toUSize v.toUInt32 (by rw [x.size_toArray]; exact r.lo_lt)).uset
+      (r.val + 33).toUSize (v >>> 32).toUInt32 (by rw [Array.size_uset, x.size_toArray]; exact r.hi_lt),
     by simp⟩
 
 /-! ## The HTIF window -/
@@ -199,12 +200,12 @@ def viewX (x : Regs) : Fin 32 → BitVec 64 :=
   fun i => if i.val = 0 then (rgetN x 32 (by decide)).toBitVec else (rgetN x i.val (by omega)).toBitVec
 
 /-- The registers from `RV64_Arch_Model`'s: register 0 is 0, register 32 is `RV64_Arch_Model`'s stored `x 0`; each split into
-its halves. -/
+its halves (entry `i` is a half of register `i % 33`, the low half below 33). -/
 def xOfArch (f : Fin 32 → BitVec 64) : Regs :=
   Vector.ofFn fun i =>
     let w : UInt64 :=
-      if h : i.val / 2 = 32 then ⟨f 0⟩ else if i.val / 2 = 0 then 0 else ⟨f ⟨i.val / 2, by omega⟩⟩
-    if i.val % 2 = 0 then w.toUInt32 else (w >>> 32).toUInt32
+      if h : i.val % 33 = 32 then ⟨f 0⟩ else if i.val % 33 = 0 then 0 else ⟨f ⟨i.val % 33, by omega⟩⟩
+    if i.val < 33 then w.toUInt32 else (w >>> 32).toUInt32
 
 /-! ## The view as `RV64_Arch_Model`'s state -/
 

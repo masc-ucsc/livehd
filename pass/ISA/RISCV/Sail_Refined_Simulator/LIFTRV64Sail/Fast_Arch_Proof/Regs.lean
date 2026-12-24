@@ -3,7 +3,7 @@
 # LIFT route 1 on RV64, `Fast_Engine` refines `RV64_Arch_Model`: registers
 
 RV64's register file keeps each register as two `UInt32` halves (`Fast_Engine/State.lean`: `Regs`, register `r` at
-entries `2 r` and `2 r + 1`), so that a register write allocates nothing. This module proves what the rest of the
+entries `r` and `33 + r`), so that a register write allocates nothing. This module proves what the rest of the
 proofs need of it, so that no other proof sees the layout:
 - `join_split`: a 64-bit value is its two halves joined;
 - `rget_eq`, `rset_eq`: `rget` and `rset` as reads and writes of the vector (`rgetN`, `Vector.set`);
@@ -61,7 +61,7 @@ theorem rget_eq (x : Regs) (r : Reg) : rget x r = rgetN x r.val.toNat (by have :
 /-- `rset` as two writes of the vector (none for x0). -/
 theorem rset_eq (x : Regs) (r : Reg) (v : UInt64) :
     rset x r v = if r.val = 0 then x else
-      (x.set (2 * r.val.toNat) v.toUInt32 (by have := r.lt; omega)).set (2 * r.val.toNat + 1) (v >>> 32).toUInt32
+      (x.set r.val.toNat v.toUInt32 (by have := r.lt; omega)).set (r.val.toNat + 33) (v >>> 32).toUInt32
         (by have := r.lt; omega) := by
   unfold rset
   by_cases h0 : r.val = 0
@@ -72,7 +72,7 @@ theorem rset_eq (x : Regs) (r : Reg) (v : UInt64) :
 
 /-- A register of the file after writing both halves of register `k`. -/
 theorem rgetN_set2 (x : Regs) (k : Nat) (hk : k < 33) (a b : UInt32) (n : Nat) (hn : n < 33) :
-    rgetN ((x.set (2 * k) a (by omega)).set (2 * k + 1) b (by omega)) n hn =
+    rgetN ((x.set k a (by omega)).set (k + 33) b (by omega)) n hn =
       if n = k then a.toUInt64 ||| (b.toUInt64 <<< 32) else rgetN x n hn := by
   unfold rgetN
   by_cases h : n = k
@@ -132,11 +132,11 @@ theorem rgetN_xOfArch (f : Fin 32 → BitVec 64) (n : Nat) (hn : n < 33) :
       if h : n = 32 then ⟨f 0⟩ else if n = 0 then 0 else ⟨f ⟨n, by omega⟩⟩ := by
   unfold rgetN xOfArch
   simp only [Vector.getElem_ofFn]
-  have e1 : 2 * n / 2 = n := by omega
-  have e2 : (2 * n + 1) / 2 = n := by omega
-  have m1 : 2 * n % 2 = 0 := by omega
-  have m2 : (2 * n + 1) % 2 = 1 := by omega
-  simp only [e1, e2, m1, m2, ↓reduceIte, Nat.one_ne_zero]
+  have e1 : n % 33 = n := by omega
+  have e2 : (n + 33) % 33 = n := by omega
+  have m1 : n < 33 := hn
+  have m2 : ¬ n + 33 < 33 := by omega
+  simp only [e1, e2, m1, m2, ↓reduceIte]
   split
   · exact join_split _
   · split

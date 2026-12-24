@@ -192,10 +192,13 @@ theorem execOf_unknown {β : Type} (code : CodeKnob) (pc : UInt64) (x : Regs) (p
     execOf code (unknownOf code) pc x pages k next nextWrite jump jumpWrite store slow miss = miss () := by
   cases code <;> rfl
 
-/-- `stepC`, with the cache entry read where the code's arm matches on it. -/
-@[inline] def stepCF (code : CodeKnob) (pc : UInt64) (x : Regs) (pages : Pages) (c : DC code)
+/-- `stepC`, with the cache entry read where the code's arm matches on it, and with the guards and the code's arm
+reading `K` from `kd` (the end of a step, the miss and the slow path from `k`). `stepCF` is it at `kd = k`; the loop
+folded to Bare translation and the profile's `misa` (`Profile_Fold.lean`) calls it with `kd` a copy of `k` whose
+translation flags and misa bits are literals. -/
+@[inline] def stepCFK (kd : K) (code : CodeKnob) (pc : UInt64) (x : Regs) (pages : Pages) (c : DC code)
     (minstret mcycle mtime mip : UInt64) (minc cnt : Bool) (k : K) : RC code :=
-  let h := k.hot
+  let h := kd.hot
   if noIrq mip h && pc &&& 3 == 0 then
     let ppc := xlF h pc
     if ramOK h ppc 3 then
@@ -205,7 +208,7 @@ theorem execOf_unknown {β : Type} (code : CodeKnob) (pc : UInt64) (x : Regs) (p
         let p := c.uget i (ar_lt hi)
         let j := slotIdx a
         if h2 : j < p.usize then
-          execOf code (p.uget j (ar_lt h2)) pc x pages k
+          execOf code (p.uget j (ar_lt h2)) pc x pages kd
             (finNext code pc x pages c minstret mcycle mtime mip cnt k)
             (fun rd v => finC code (pc + 4) (rset x rd v) pages c minstret mcycle mtime mip cnt k)
             (finJump code x pages c minstret mcycle mtime mip cnt k)
@@ -218,10 +221,15 @@ theorem execOf_unknown {β : Type} (code : CodeKnob) (pc : UInt64) (x : Regs) (p
     else .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k)
   else .slow (slowF pc x pages minstret mcycle mtime mip minc cnt k)
 
+/-- `stepC`, with the cache entry read where the code's arm matches on it. -/
+@[inline] def stepCF (code : CodeKnob) (pc : UInt64) (x : Regs) (pages : Pages) (c : DC code)
+    (minstret mcycle mtime mip : UInt64) (minc cnt : Bool) (k : K) : RC code :=
+  stepCFK k code pc x pages c minstret mcycle mtime mip minc cnt k
+
 /-- **`stepC` is `stepCF`**: the compiled code steps with the cache entry read in place. -/
 @[csimp] theorem stepC_eq_stepCF : @stepC = @stepCF := by
   funext code pc x pages c minstret mcycle mtime mip minc cnt k
-  simp only [stepC, stepCF, cget]
+  simp only [stepC, stepCF, stepCFK, cget]
   by_cases hg : (noIrq mip k.hot && pc &&& 3 == 0) = true
   · simp only [hg, ↓reduceIte]
     by_cases hr : ramOK k.hot (xlF k.hot pc) 3 = true

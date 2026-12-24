@@ -21,6 +21,7 @@ import LIFTRV64Sail.Block_Dispatch.Sound
 import LIFTRV64Sail.Engine_Knobs
 import LIFTRV64Sail.Generated_Engine.Sound
 import LIFTRV64Sail.EngineLockstep
+import LIFTRV64Sail.Profile_Fold
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the control layer's entry points
@@ -811,6 +812,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Generated_Engine.wrMemF_none
 #audit_axioms LIFTRV64Sail.Generated_Engine.rd_cview
 #audit_axioms LIFTRV64Sail.Generated_Engine.wr_cview
+#audit_axioms LIFTRV64Sail.Generated_Engine.xlatFill_R_fill
 #audit_axioms LIFTRV64Sail.Generated_Engine.fastIface_sound
 #audit_axioms LIFTRV64Sail.Generated_Engine.compileRun_arch
 -- the engine `generated`'s step (`Generated_Engine/Sound.lean`): every arm from the compiler's theorem, `semOf.sound` and
@@ -1032,6 +1034,25 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Block_Dispatch.run_eq
 #audit_axioms LIFTRV64Sail.Block_Dispatch.loopBStats_loopB
 #audit_axioms LIFTRV64Sail.Block_Dispatch.runStats_run
+-- the loops folded to Bare translation and the profile's misa (`Profile_Fold.lean`): the fold is the identity under
+-- `foldOK`; a fast step keeps `K` (hand and generated arms); each folded loop is the engine's own loop from a state
+-- with `foldOK`; each engine's run is the run that tests `foldOK` first (`@[csimp]`: the compiled `fast`,
+-- `generated` and cache engines run `runFP`, `runGP`, `runCP`)
+#audit_axioms LIFTRV64Sail.Fast_Engine.stepFK
+#audit_axioms LIFTRV64Sail.Generated_Engine.genStepFK
+#audit_axioms LIFTRV64Sail.Cache_Dispatch.stepCFK
+#audit_axioms LIFTRV64Sail.Profile_Fold.foldK_eq
+#audit_axioms LIFTRV64Sail.Profile_Fold.fin_next_k
+#audit_axioms LIFTRV64Sail.Profile_Fold.slowF_ne_next
+#audit_axioms LIFTRV64Sail.Profile_Fold.stepFK_next_k
+#audit_axioms LIFTRV64Sail.Profile_Fold.loopFP_eq
+#audit_axioms LIFTRV64Sail.Profile_Fold.run_eq_runFP
+#audit_axioms LIFTRV64Sail.Profile_Fold.genStepFK_next_k
+#audit_axioms LIFTRV64Sail.Profile_Fold.loopGP_eq
+#audit_axioms LIFTRV64Sail.Profile_Fold.genRun_eq_runGP
+#audit_axioms LIFTRV64Sail.Profile_Fold.stepCFK_of_eq
+#audit_axioms LIFTRV64Sail.Profile_Fold.loopCP_eq
+#audit_axioms LIFTRV64Sail.Profile_Fold.run_eq_runCP
 -- the engine knobs (`Engine_Knobs.lean`): RV32's words, parser and canonical names
 #audit_axioms LIFTRV64Sail.Knobs.parse
 #audit_axioms LIFTRV64Sail.Knobs.name

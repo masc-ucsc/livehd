@@ -21,9 +21,8 @@ interface, `fastIface`:
   TLB, so the translation leaves the machine unchanged (no TLB fill);
 - the only CSR read is `misa` (0x301), from `K.a`; a term that reads another is not compiled;
 - the only CSR write is the TLB fill of a read's translation (`xlatRCsr`, 0x8C2: the loads write the address
-  there before they read it): it changes nothing when the read's translation is Bare or a hit of the software TLB
-  into RAM (`ramOK` of `xlR`, any alignment), and declines otherwise (a page walk, which may fill Sail's TLB, runs
-  on the slow path). No other CSR write is compiled: the AMOs, LR/SC and the CSR and system instructions run on
+  there before they read it): it changes nothing when data accesses are not translated or the software TLB has a
+  hit for a read, and declines otherwise (a page walk, which may fill Sail's TLB, runs on the slow path). No other CSR write is compiled: the AMOs, LR/SC and the CSR and system instructions run on
   the slow path.
 The proof that each operation is `archIface`'s on the view is to come (`Generated_Engine/IfaceSound.lean`, as
 RV32's).
@@ -93,10 +92,13 @@ def rvForm : Ty → FForm
     if ramOK h pa 7 then some (wr64 pages pa.toUInt32 (v : UInt64)) else none
   | _ => fun _ _ => none
 
-/-- The TLB fill of a read's translation at the virtual address `a` (`xlatRCsr`): no change when the translation is
-Bare or a hit of the software TLB into RAM; else it declines. -/
+/-- The TLB fill of a read's translation at the virtual address `a` (`xlatRCsr`): no change when data accesses are
+not translated or the software TLB has a hit for a read; else (a page walk, which may fill Sail's TLB) it declines.
+The read that follows makes its own test (`rdMemF`: a plain RAM access at the translation). In a loop folded to
+Bare translation (`Profile_Fold.lean`) the test is the literal `true`, so the compiler drops the fill and keeps the
+compiled code's state in machine registers (a test there made it build that state as a heap record at every load). -/
 @[inline] def wrCsrF (h : Hot) (s : CS) (a : UInt64) : Option CS :=
-  if ramOK h (xlR h a) 0 then some s else none
+  if h.bareD || look h.tags h.pas 2 a != 0 then some s else none
 
 /-- `Fast_Engine`'s state as the compiler's target. -/
 @[inline] def fastIface : FIface isemSig64 RV64_Arch_Model.ExceptionType M CS where
