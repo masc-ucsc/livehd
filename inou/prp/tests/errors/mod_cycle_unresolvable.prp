@@ -1,12 +1,12 @@
 /*
 :name: mod_cycle_unresolvable
 :type: error
-:error: literal, compile-time constant
-:help: resolvable to one
+:error: neither a literal, a compile-time constant nor a generic of this mod
+:help: declare the cycle as a generic
 */
 
-// A landing cycle must be a literal or a compile-time constant. The lambda's
-// own input `d` is a runtime value, so `@[d]` cannot resolve to a single
+// A landing cycle must be a literal, a compile-time constant or a generic of
+// the mod. The lambda's own input `d` is a runtime value, so `@[d]` cannot resolve to a single
 // landing cycle. (This test used to read a file-scope `mut` made unresolvable
 // by a conditional write; ruling 2026-09-27 #4 makes ANY enclosing runtime
 // binding unreadable from a lambda -- errors/nested_lambda_signature_const --

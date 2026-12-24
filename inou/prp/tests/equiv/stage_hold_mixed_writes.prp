@@ -1,0 +1,51 @@
+/*
+:name: stage_hold_mixed_writes
+:type: equiv
+*/
+// `go` belongs to the token of the plain stage `p`, so it is read with it one
+// cycle later, also beside the valid of a stage that may hold. The valid is a
+// status of the current cycle. Both the enable and the value of a register
+// take the same conditions.
+pub mod stage_hold_mixed_writes(reset:Reset, go:Bool, a:U8, hold:Bool, clr:Bool, set:Bool)
+  -> (nested:U8@[], order:U8@[], last:U8@[], lv:Bool@[], count:U8@[], m:U8@[], ev:Bool@[], els:U8@[], held:U8@[], fv:Bool@[], fwd:U8@[]) {
+  stage[1] t:U8:[enable=not hold] = a
+  stage[1] p:U8 = a
+
+  reg r1:U8 = 0
+  nested = r1
+  if go { if t.[valid] { r1 = p } }
+
+  reg r2:U8 = 0
+  order = r2
+  if go { r2 = p }
+  if t.[valid] and hold { r2 = 1 }
+
+  reg r3:U8 = nil
+  lv   = r3.[valid]
+  last = if r3.[valid] { r3 } else { 0 }
+  if t.[valid] { r3 = t }
+  if go { r3 = p }
+
+  reg r4:U8 = 0      // a value of the register itself moves with no token
+  count = r4
+  if go { wrap r4 += 1 }
+  if t.[valid] and hold { r4 = t }
+
+  reg bank:[2]U8 = 0
+  m = bank[1]
+  if go { if t.[valid] { bank[1] = p } }
+
+  reg r5:U8 = nil    // the write of a constant is of the same token
+  ev  = r5.[valid]
+  els = if r5.[valid] { r5 } else { 0 }
+  if go { if t.[valid] { r5 = p } elif clr { r5 = nil } elif set { r5 = 9 } }
+
+  reg r6:U8 = 0      // the held value itself: `go` is of the current cycle
+  if go { if t.[valid] { r6 = t } }
+  held = r6
+
+  reg r7:U8 = nil    // its valid is read after the write too
+  if go { if t.[valid] { r7 = p } }
+  fv  = r7.[valid]
+  fwd = if r7.[valid] { r7 } else { 0 }
+}

@@ -1106,11 +1106,13 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         // type and lane count even when its packed width is already known.
         copy_subtree(ait->second.unit, ait->second.node, staging, a);
       } else if (f.bits > 0) {
-        // Re-emit the canonical prim_type_int(max,min) from the
-        // flat field's (bits, signed).
+        // Re-emit the canonical prim_type_int(max,min): the flat field's exact
+        // bounds (`Unsigned(max=4)`), else those of its (bits, signed).
+        const Dlop max = f.has_range ? *Dlop::create_integer(f.range_max) : f.wide_range_max.value_or(upass::max_from_bits(f.bits, f.is_signed));
+        const Dlop min = f.has_range ? *Dlop::create_integer(f.range_min) : f.wide_range_min.value_or(upass::min_from_bits(f.bits, f.is_signed));
         auto ty = staging->add_child(a, Lnast_ntype::create_prim_type_int());
-        staging->add_child(ty, Lnast_node::create_const(std::string(upass::max_from_bits(f.bits, f.is_signed).to_pyrope())));
-        staging->add_child(ty, Lnast_node::create_const(std::string(upass::min_from_bits(f.bits, f.is_signed).to_pyrope())));
+        staging->add_child(ty, Lnast_node::create_const(std::string(max.to_pyrope())));
+        staging->add_child(ty, Lnast_node::create_const(std::string(min.to_pyrope())));
       } else if (f.has_deferred_bound()) {
         // keep the deferred shape through an SSA
         // rebuild so the specializer's in-place patch

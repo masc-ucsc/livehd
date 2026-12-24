@@ -1,0 +1,17 @@
+/*
+:name: memory_port_register_state
+:type: error
+:tolg: 1
+:error: 1 read and 1 write may be active in one cycle
+:help: state what the callers guarantee with
+*/
+// The two bits of `s` are never set together, but that is a fact about the
+// states the design reaches, not about one cycle: an `assume` has to state it.
+pub mod state(go:Bool, a:U4, d:U8) -> (q:U8@[0]) {
+  reg m:[16]U8:[ports="1rw"] = nil
+  reg s:U2 = 1
+  q = 0
+  if s#[0] == 1 { m[a] = d }  // locate_error_here
+  if s#[1] == 1 { q = m[a ^ 1] }
+  if go { s = s ^ 3 }
+}

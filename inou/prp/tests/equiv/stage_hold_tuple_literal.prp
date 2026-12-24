@@ -1,0 +1,16 @@
+/*
+:name: stage_hold_tuple_literal
+:type: equiv
+*/
+// A tuple literal is stored into a typed stage field by field: the token is
+// valid when every field is.
+type Tok = (a:U8, b:U4)
+
+pub mod stage_hold_tuple_literal(reset:Reset, v:Bool, d:U8, hold:Bool) -> (ov:Bool@[], a:U8@[], b:U4@[]) {
+  mut m:U8 = nil
+  if v { m = d }
+  stage[1] s:Tok:[enable=not hold] = (a=m, b=3)
+  ov = s.[valid]
+  a  = if s.[valid] { s.a } else { 0 }
+  b  = if s.[valid] { s.b } else { 0 }
+}

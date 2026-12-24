@@ -1,0 +1,57 @@
+/*
+:name: cursor_sweep_rob
+:type: simulation
+*/
+// A 160-entry ring whose entries expand to 8 operations each (1280): every head
+// and every advance, against positions that never wrap.
+const q = import("prp/cursor")
+comptime const rob = (const depth=160, const id=1)
+comptime const ops = (const depth=1280, const id=2)
+
+// Entry 159 plus three is entry 2 of the next phase.
+const x = q.advance<rob>(p=q.at<rob>(index=159, phase=0), n=3)
+cassert(x.index == 2 and x.phase == 1)
+const y = q.retreat<rob>(p=x, n=3)
+cassert(y.index == 159 and y.phase == 0)
+// A full and an empty ring have equal indices.
+const h = q.at<rob>(index=7, phase=0)
+const t = q.advance<rob>(p=h, n=160)
+cassert(t.index == h.index and q.full<rob>(head=h, tail=t) and !q.empty<rob>(head=h, tail=t))
+cassert(q.empty<rob>(head=h, tail=h) and !q.full<rob>(head=h, tail=h))
+cassert(q.distance<rob>(head=h, p=t) == 160 and q.distance<rob>(head=h, p=h) == 0)
+const o = q.expand<Q=rob, O=ops>(p=x, slot=5)
+cassert(o.index == 21 and o.phase == 1)
+cassert(q.slot<Q=rob, O=ops>(p=o) == 5 and q.entry<Q=rob, O=ops>(p=o).index == 2)
+
+pub mod cursor_rob<Q=rob, O=ops>(pos:U9, n:U8, k:U8) -> (ok:Bool@[]) {
+  const D = Q.depth
+  const a = q.at<Q>(index=pos%D, phase=(pos/D)#[0])
+  const b = q.advance<Q>(p=a, n=n%(D + 1))
+  const c = q.advance<Q>(p=a, n=k%(D + 1))
+  const back = q.retreat<Q>(p=b, n=n%(D + 1))
+  const at = pos + n
+  mut good = b.index == at%D and b.phase == (at/D)#[0]
+  good = good and back.index == a.index and back.phase == a.phase
+  good = good and q.distance<Q>(head=a, p=b) == n
+  good = good and q.empty<Q>(head=a, tail=b) == (n == 0) and q.full<Q>(head=a, tail=b) == (n == D)
+  if n < D and k < D {
+    good = good and q.older<Q>(a=b, b=c) == (n < k)
+  }
+  const s = k#[0..<3]
+  const e = q.expand<Q=Q, O=O>(p=b, slot=s)
+  const r = q.entry<Q=Q, O=O>(p=e)
+  good = good and e.index == b.index*8 + s and r.index == b.index and r.phase == b.phase
+  good = good and q.slot<Q=Q, O=O>(p=e) == s
+  ok = good
+}
+
+test cursor_rob.sweep {
+  mut d = cursor_rob
+  tick 51520 {   // 320 positions x 161 advances
+    d.pos = clock/161
+    d.n   = clock%161
+    d.k   = (clock*37)%161
+    step
+    assert(d.ok)
+  }
+}

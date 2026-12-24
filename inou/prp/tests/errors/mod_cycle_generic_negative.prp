@@ -1,0 +1,12 @@
+/*
+:name: mod_cycle_generic_negative
+:type: error
+:error: invalid landing cycle .*L.* is bound to -1, but cycles count from the inputs and start at 0
+*/
+mod dly<L=1>(a:U8) -> (x:U8@[L]) {
+  x = a
+}
+
+pub mod f(a:U8) -> (x:U8@[]) {
+  x = dly<L=-1>(a)   // locate_error_here
+}

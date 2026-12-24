@@ -1,0 +1,38 @@
+/*
+:name: record_valid_call
+:type: equiv
+*/
+// A record crosses calls with the valid of the empty register it comes from.
+// The fields that always share it use one hidden port; a field with a valid of
+// its own (`tag`, sometimes `nil`) and one that is always valid (`hot`) do not.
+type Entry = (data:U4, src:U4, tag:U4, hot:U1)
+
+mod slot(clock:Clock, reset:Reset, fill:Bool, pop:Bool, drop:Bool, incoming:Entry) -> (moving:Entry@[], live:Bool@[]) {
+  reg e:Entry = nil
+  live = e.[valid]
+  mut next:Entry = e
+  next.hot = U1(pop)
+  if drop { next.tag = nil }
+  moving = next
+  if fill { e = incoming } elif pop { e = nil }
+}
+
+pub mod record_valid_call(clock:Clock, reset:Reset, go:Bool, fill:U2, pop:U2, drop:Bool, a:U4, b:U4)
+  -> (live:U2@[], dv:Bool@[], tv:Bool@[], d:U4@[], s:U4@[], t:U4@[], h:U1@[]) {
+  mut first:Entry = nil
+  if go { first = (data=a, src=b, tag=a ^ b, hot=1) }
+  const s0 = slot(clock, reset, fill=fill#[0] == 1, pop=pop#[0] == 1, drop, incoming=first)
+  const s1 = slot(clock, reset, fill=fill#[1] == 1, pop=pop#[1] == 1, drop, incoming=s0.moving)
+  const data = s1.moving.data
+  const src  = s1.moving.src
+  const tag  = s1.moving.tag
+  live      = 0
+  live#[0]  = U1(s0.live)
+  live#[1]  = U1(s1.live)
+  dv = data.[valid]
+  tv = tag.[valid]
+  d  = if data.[valid] { data } else { 0 }
+  s  = if src.[valid] { src } else { 0 }
+  t  = if tag.[valid] { tag } else { 0 }
+  h  = s1.moving.hot
+}

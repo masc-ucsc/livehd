@@ -1,0 +1,12 @@
+/*
+:name: memory_port_scalar_register
+:type: error
+:tolg: 1
+:error: reg 'r' is a scalar: `ports` describes the accesses of a `reg` array
+:help: declare an array
+*/
+pub mod scalar(d:U8) -> (q:U8@[1]) {
+  reg r:U8:[ports="1r1w"] = nil  // locate_error_here
+  q = r
+  r = d
+}

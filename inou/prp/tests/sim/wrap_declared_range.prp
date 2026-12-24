@@ -1,0 +1,109 @@
+/*
+:name: wrap_declared_range
+:type: simulation
+*/
+// `wrap` keeps the bits of the type, 3 here, so an `Unsigned(max=4)` it wrote
+// may hold 5 to 7. Every read has to allow that, also one before the write, a
+// copy, a field, and an output read by the parent.
+mod wrapped_mod(x:U8) -> (r:Unsigned(max=4)@[]) { wrap r = x }
+comb wrapped_comb(x:U8) -> (r:Unsigned(max=4)) { wrap r = x }
+
+pub mod wrap_declared_range(clock:Clock, reset:Reset, up:Bool, x:U8)
+  -> (at:U3@[], m:U8@[], copied:U8@[], field_at:U3@[], field:U8@[], child_at:U3@[], child:U8@[], inlined_at:U3@[], inlined:U8@[], wire_at:U3@[], wired:U8@[]) {
+  reg h:Unsigned(max=4)               = 0
+  reg p:(at:Unsigned(max=4), z:Bool) = (at=0, z=false)
+  const k = h
+  at     = h
+  m      = (h + 4)%5
+  copied = (k + 4)%5
+
+  field_at = p.at
+  field    = (p.at + 4)%5
+
+  const c = wrapped_mod(x=x)
+  child_at = c
+  child    = (c + 4)%5
+
+  const i = wrapped_comb(x=x)
+  inlined_at = i
+  inlined    = (i + 4)%5
+
+  wire w:Unsigned(max=4)
+  wired   = (w + 4)%5
+  wire_at = w
+  wrap w = x
+
+  if up {
+    wrap h += 1
+    wrap p.at += 1
+  }
+}
+
+// The register is read after its `wrap`, and a loop stands before it.
+pub mod wrap_then_read(clock:Clock, reset:Reset, up:Bool, x:U3) -> (last:U8@[], z:U3@[], m:U8@[], held:U8@[]) {
+  reg h:Unsigned(max=4)                           = 0
+  reg p:(at:Unsigned(max=4), top:Unsigned(max=4)) = (at=0, top=0)
+  mut o:[3]U8 = nil
+  for k in 0..<3 { o[k] = x + k }
+  last = o[2]
+  if up {
+    wrap h += 1
+    wrap p.at += 1
+    sat p.top += 1
+  }
+  z    = h
+  m    = (h + 4)%5
+  held = (p.at + 4)%5*8 + p.top
+}
+
+// Every pattern of a raw register's bits is a possible first value.
+pub mod raw_register(clock:Clock, up:Bool) -> (at:U3@[], m:U8@[]) {
+  reg h:Unsigned(max=4) = 0b?
+  m  = (h + 4)%5
+  at = h
+  if up { h = 0 }
+}
+
+test wrap_declared_range.values {
+  mut u = wrap_declared_range
+  u.reset = true
+  u.up    = false
+  u.x     = 0
+  step
+  u.reset = false
+  u.up    = true
+  for k in 0..<12 {
+    u.x = k
+    step
+    assert(u.at == (k + 1)%8 and u.field_at == (k + 1)%8)
+    assert(u.child_at == k%8 and u.inlined_at == k%8 and u.wire_at == k%8)
+    assert(u.m == (U8(u.at) + 4)%5)
+    assert(u.copied == u.m and u.field == u.m)
+    assert(u.child == (U8(u.child_at) + 4)%5)
+    assert(u.inlined == u.child and u.wired == u.child)
+  }
+}
+
+test wrap_then_read.values {
+  mut u = wrap_then_read
+  u.reset = true
+  u.up    = false
+  u.x     = 5
+  step
+  u.reset = false
+  u.up    = true
+  for k in 0..<12 {
+    step
+    assert(u.last == 7)
+    assert(u.m == (U8(u.z) + 4)%5)
+    assert(u.held#[3..=5] == u.m)
+    assert(u.held#[0..=2] == (if k < 3 { k + 2 } else { 4 }))
+  }
+}
+
+test raw_register.values {
+  mut u = raw_register
+  u.up = false
+  step
+  assert(u.m == (U8(u.at) + 4)%5)
+}

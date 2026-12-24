@@ -116,6 +116,8 @@ struct Options {
   bool                     tool_invert     = false;  // `tool grep -v`: keep records that do NOT match
   bool                     tool_match      = false;  // `tool diff --match`: visualize via the semdiff `match` attribute
   bool                     tool_structural = false;  // `tool diff --structural`: strict compile-cache H5 comparison
+  bool                     tool_diff_memory   = false;  // `tool diff --memory`: compare the memories (lhd_tool_state_diff.cpp)
+  bool                     tool_diff_register = false;  // `tool diff --register`: compare the registers
 
   // `--stats` (canonical `--set lhd.stats=true`): ask whichever pass runs for its
   // aggregate report. Meaning is per consumer: `pass semdiff` prints the

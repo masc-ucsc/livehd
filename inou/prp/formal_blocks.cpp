@@ -342,6 +342,9 @@ bool has_kind(const Ast* n, std::initializer_list<Kind> kinds) {
 }
 
 std::string read_file(const std::string& path) {
+  if (const auto text = prp_library::source(path)) {
+    return std::string(*text);
+  }
   std::ifstream f(path);
   std::stringstream ss;
   ss << f.rdbuf();

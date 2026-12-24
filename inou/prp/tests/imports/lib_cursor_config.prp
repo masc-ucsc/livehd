@@ -1,0 +1,3 @@
+// The geometry of a reorder buffer, shared by the files that use its cursors.
+pub comptime const rob = (const depth=160, const id=1)
+pub comptime const ops = (const depth=1280, const id=2)

@@ -3462,7 +3462,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           for (const auto& v : all) {
             cw += v.width;
           }
-          result = pred_to_bv(tm_.mkTerm(Kind::DISTINCT, {concat, bv_const(tm_, cw, 0)}));
+          result = fit(Val{pred_to_bv(tm_.mkTerm(Kind::DISTINCT, {concat, bv_const(tm_, cw, 0)})), 1, false}, W);
           break;
         }
         case Ntype_op::EQ:
@@ -3472,7 +3472,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           if (pred.isNull()) {
             return fail(op == Ntype_op::EQ ? "EQ has no operand" : "LT/GT missing a/b operand");
           }
-          result = pred_to_bv(pred);
+          // A rewrite can put a predicate on the wider pin of the Mux it replaces.
+          result = fit(Val{pred_to_bv(pred), 1, false}, W);
           break;
         }
         case Ntype_op::SHL: {

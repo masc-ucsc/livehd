@@ -1,0 +1,11 @@
+/*
+:name: stage_control_range
+:type: error
+:tolg: 1
+:error: stage .t. has register controls, so it needs one fixed count
+:help: with one count
+*/
+mod f(a:U8, hold:Bool) -> (x:U8@[]) {
+  stage[1..=2] t:U8:[enable=not hold] = a   // locate_error_here
+  x = t
+}

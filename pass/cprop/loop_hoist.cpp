@@ -11,6 +11,7 @@
 #include "attr_carry.hpp"
 #include "cell.hpp"
 #include "debug_env.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 
 namespace livehd::cprop {
@@ -66,7 +67,8 @@ private:
 
   // Does the invariant cone under `root` hold at least one computing cell?
   bool cone_computes(const hhds::Node_class& root);
-  // `root`'s value reaches, through the body's combinational cells, a memory address sink.
+  // `root`'s value reaches, through the body's combinational cells, a memory
+  // address sink, or an enable of a memory with declared ports.
   bool reaches_memory_address(const hhds::Node_class& root);
   absl::flat_hash_set<hhds::Class_index> addr_cone_;  // reaches_memory_address: built once per body
   bool addr_cone_built_ = false;
@@ -256,9 +258,13 @@ bool Hoister::reaches_memory_address(const hhds::Node_class& root) {
       if (gu::type_op_of(n) != Ntype_op::Memory) {
         continue;
       }
+      // pass.memport proves which accesses of a memory with declared ports are
+      // exclusive from the body alone: their enables stay in it too.
+      const auto spec = n.attr(livehd::attrs::memory_spec);
+      const bool ports = spec.has() && gu::Memory_spec::parse(spec.get()).ports;
       for (const auto& sink : n.inp_sorted_pins()) {
         const auto field = Ntype::get_sink_name(Ntype_op::Memory, static_cast<int>(sink.get_port_id()) % Ntype::Memory_port_stride);
-        if (field.ends_with("addr")) {
+        if (field.ends_with("addr") || (ports && field.ends_with("enable"))) {
           for (const auto& d : sink.get_driver_pins()) {
             enqueue(d);
           }

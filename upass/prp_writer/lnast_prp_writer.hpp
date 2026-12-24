@@ -351,6 +351,9 @@ private:
   };
   absl::flat_hash_map<std::string, Array_write_shape> array_write_shapes_;
   absl::flat_hash_map<std::string, int64_t> array_write_lanes_;
+  // The most operands a store of each name has (index levels, value, chunk).
+  absl::flat_hash_map<std::string, size_t> store_operands_;
+  void count_store_operands(Lnast_nid stmts);
   void note_port_width(std::string_view name, std::string_view type_txt);
   bool is_whole_width_mask(Lnast_nid src, int lo, int hi) const;
   static std::string fmt_bit_range(std::string_view s, int lo, int hi);

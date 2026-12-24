@@ -644,6 +644,16 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     if (native_comb_logic.contains(bb.node)) {
       nn.attr(livehd::attrs::native_comb_boundary).set({});
     }
+    // What an instance of a lowered array, or a native memory, tells about its source.
+    const auto keep = [&](const auto& tag) {
+      if (auto value = bb.node.attr(tag); value.has()) {
+        nn.attr(tag).set(value.get());
+      }
+    };
+    keep(livehd::attrs::memory_shape);
+    keep(livehd::attrs::memory_spec);
+    keep(livehd::attrs::memory_port_src);
+    keep(livehd::attrs::memory_async_reset);
     // A body-less instance copied through mapping (a Liberty cell the design names, a macro, external IP) is the
     // design's, not the mapper's: later remaps of this region must keep it, with its name, as an opaque instance.
     if (bb.op == Ntype_op::Sub && (!bb.node.get_subnode_graph() || bb.node.attr(livehd::attrs::user_cell).has())) {

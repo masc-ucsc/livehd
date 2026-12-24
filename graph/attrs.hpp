@@ -371,7 +371,8 @@ inline constexpr valid_port_inputs_t valid_port_inputs{};
 
 // Newline-separated, sorted names of callee definitions whose bodies
 // pass.legalize dissolved into this graph while repairing a false hierarchy
-// loop.  The compile cache reads the attribute back from the serialized graph
+// loop, or whose bodies pass.memport read to prove its shared memory ports.
+// The compile cache reads the attribute back from the serialized graph
 // instead of trusting its JSON inventory: a body-only edit to one of these
 // callees must invalidate the caller even though the callee's GraphIO did not
 // change.
@@ -404,6 +405,17 @@ struct stage_tokens_t {
   using storage = hhds::flat_storage;
 };
 inline constexpr stage_tokens_t stage_tokens{};
+
+// On a definition's input node: the outputs whose value passed a `stage` with
+// register controls, or is computed from the valid of one, as "<pid>:<h|s> "
+// words (`s`: the valid). Such a stage may hold its token, so a caller's time
+// checker delays no condition to match these outputs. Absent => none. Recorded
+// by lnast.tolg when it finishes the body.
+struct held_outputs_t {
+  using value_type = std::string;
+  using storage = hhds::flat_storage;
+};
+inline constexpr held_outputs_t held_outputs{};
 
 // Per-node / per-pin structural-correspondence id (pass/semdiff).
 // Two corresponding nodes across a ref/impl pair share one id; a
@@ -449,6 +461,30 @@ struct mem_address_proven_t {
   using storage = hhds::flat_storage;
 };
 inline constexpr mem_address_proven_t mem_address_proven{};
+
+// On a Memory node: the port addresses the front end found inside [0, size) from
+// the ranges it derives, a declared port or register bound included
+// (`i:Unsigned(max=159)`). A graph port keeps only its width, so pass.bitwidth
+// cannot repeat that proof, and the driver of a top-level input is outside the
+// design. The access is therefore legal but NOT mem_address_proven: a consumer
+// keeps its out-of-range behavior. Bit p is memory port p; pass.bitwidth sets
+// every bit once it has judged the other ports, since later passes may renumber
+// them.
+struct mem_address_declared_t {
+  using value_type = uint64_t;
+  using storage = hhds::flat_storage;
+};
+inline constexpr mem_address_declared_t mem_address_declared{};
+
+// On a Rem node with a constant divisor b: the front end bounds the dividend by
+// the ranges of the source, declared ones included, to [0, 2b). A hint, not a
+// proof: pass.bitwidth turns the cell into compares and subtracts, as many as the
+// range it derives itself asks for, once it has judged the memory addresses.
+struct rem_wraps_once_t {
+  using value_type = uint32_t;
+  using storage = hhds::flat_storage;
+};
+inline constexpr rem_wraps_once_t rem_wraps_once{};
 
 // A flop minted by pass.pcrs for a pipelined network (reset first). The low 16 bits are
 // the 1-based pipeline level inside its (root, clock domain) tree; bit 16 says the
@@ -505,6 +541,35 @@ struct memory_async_reset_t {
 };
 inline constexpr memory_async_reset_t memory_async_reset{};
 
+// On a Memory node: the port spec its declaration promises (`ports`, `wensize`
+// and `lat` of a Pyrope `reg` array). Text of graph_util::Memory_spec
+// (graph/memory_view.hpp). pass/memport checks it on the specialized graph and
+// `lhd tool memory` reports it. Absent => nothing was declared.
+struct memory_spec_t {
+  using value_type = std::string;
+  using storage = hhds::flat_storage;
+};
+inline constexpr memory_spec_t memory_spec{};
+
+// On a Memory node: the source location of every access, by port block (text of
+// graph_util::Memory_port_sources). The node's own srcid is the declaration.
+// Kept as text because port blocks are renumbered by the passes that merge
+// ports, and only the srcid tag itself is remapped when a graph is copied.
+struct memory_port_src_t {
+  using value_type = std::string;
+  using storage = hhds::flat_storage;
+};
+inline constexpr memory_port_src_t memory_port_src{};
+
+// On the instance of a Memory lowered to registers (attrs::memory_module): the
+// array it stands for (text of graph_util::Memory_shape). The registers of the
+// body do not say it: an entry or bit nobody observes is dropped.
+struct memory_shape_t {
+  using value_type = std::string;
+  using storage = hhds::flat_storage;
+};
+inline constexpr memory_shape_t memory_shape{};
+
 // Reversible scalar-replacement provenance for expanded aggregates.
 struct aggregate_origin_t {
   using value_type = std::string;
@@ -553,6 +618,15 @@ struct time_range_t {
   using storage = hhds::flat_storage;
 };
 inline constexpr time_range_t time_range{};
+
+// On the pin of a graph input: the inclusive value range its integer type
+// declares when that is narrower than the port's bits (`Unsigned(max=4)`). A proof
+// about the design the user names quantifies over these values only.
+struct declared_port_range_t {
+  using value_type = time_range_t::value_type;
+  using storage = hhds::flat_storage;
+};
+inline constexpr declared_port_range_t declared_port_range{};
 
 // PENDING time check: an asserted interval (from an LNAST
 // timecheck the discharge pass could not decide, or a mod output's declared
@@ -614,16 +688,22 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, legalize_inlined, node, always)           \
   APPLY(X, comb_reach, node, analysis)               \
   APPLY(X, stage_tokens, node, always)               \
+  APPLY(X, held_outputs, node, always)               \
   APPLY(X, match, driver_pin, matches)               \
   APPLY(X, proven, node, always)                     \
   APPLY(X, runtime_check, node, always)              \
   APPLY(X, mem_address_proven, node, always)         \
+  APPLY(X, mem_address_declared, node, always)       \
+  APPLY(X, rem_wraps_once, node, always)             \
   APPLY(X, pcrs_stage, node, always)                 \
   APPLY(X, ware_slot, node, always)                  \
   APPLY(X, ware_module, node, always)                \
   APPLY(X, specialization_origin, node, always)      \
   APPLY(X, memory_module, node, always)              \
   APPLY(X, memory_async_reset, node, always)         \
+  APPLY(X, memory_spec, node, always)                \
+  APPLY(X, memory_port_src, node, always)            \
+  APPLY(X, memory_shape, node, always)               \
   APPLY(X, aggregate_origin, node, origin)           \
   APPLY(X, aggregate_source_index, node, always)     \
   APPLY(X, aggregate_lane_ordinal, node, always)     \
@@ -634,6 +714,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, lut, node, always)                        \
   APPLY(X, time_range, any_pin, always)              \
   APPLY(X, pending_time, any_pin, always)            \
+  APPLY(X, declared_port_range, driver_pin, always)  \
   APPLY(X, valid_port_inputs, node, always)
 
 // Keep the tag-only view for registration and for callers enumerating tags.

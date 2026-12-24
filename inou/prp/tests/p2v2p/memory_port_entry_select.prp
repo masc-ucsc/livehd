@@ -1,0 +1,18 @@
+// Writes of entries 0 and 1 share one port, so its address is the condition
+// itself on a wider pin. `m` keeps the read apart, `n` shares it too.
+pub mod memory_port_entry_select(c0:Bool, c2:Bool, d0:U8, d1:U8, oa:U2) -> (o:U8@[0], p:U8@[0]) {
+  reg m:[4]U8:[ports="1r1w"] = nil
+  reg n:[4]U8:[ports="1rw"] = nil
+  o = m[oa]
+  p = 0
+  if !c2 { p = n[oa] }
+  if c2 {
+    if c0 {
+      m[1] = d0
+      n[1] = d0
+    } else {
+      m[0] = d1
+      n[0] = d1
+    }
+  }
+}

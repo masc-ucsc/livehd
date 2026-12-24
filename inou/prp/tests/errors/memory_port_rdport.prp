@@ -1,0 +1,12 @@
+/*
+:name: memory_port_rdport
+:type: error
+:tolg: 1
+:error: `rdport` is not an attribute of a declared memory
+:help: say how many may be active in one cycle with `ports=
+*/
+pub mod rdport(we:Bool, a:U4, d:U8) -> (q:U8@[0]) {
+  reg m:[16]U8:[rdport=1] = nil  // locate_error_here
+  if we { m[a] = d }
+  q = m[a]
+}

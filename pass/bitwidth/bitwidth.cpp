@@ -17,6 +17,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "attr_carry.hpp"
 #include "bench.hpp"
 #include "bitwidth_range.hpp"
 #include "bitwidth_rewrite.hpp"
@@ -2034,6 +2035,8 @@ void Bitwidth::collect_loop_indices(hhds::Graph* g) {
 // overflow its declared width: the programmer (or the reader that translates
 // the source) masks or bounds the index, otherwise it is a compile error. There
 // is no run-time fallback: out-of-range accesses do not exist after this pass.
+// The one exception is an address bounded by a declaration of the source
+// (attrs::mem_address_declared), which the caller or the environment keeps.
 void Bitwidth::check_mem_address(const hhds::Node_class& node) {
   if (allow_unproven_mem_address || node.attr(livehd::attrs::mem_address_proven).has()) {
     return;  // proven on an earlier run: later passes may restructure the cone, not change its meaning
@@ -2047,6 +2050,9 @@ void Bitwidth::check_mem_address(const hhds::Node_class& node) {
     return;
   }
   bool all_ranged = true;  // proven only if EVERY address driver was ranged and fits
+  // Ports in range by a declared bound this graph does not carry: legal, not proven here.
+  const auto declared = node.attr(livehd::attrs::mem_address_declared).has() ? node.attr(livehd::attrs::mem_address_declared).get() : uint64_t{0};
+  bool all_judged = true;
   for (const auto& in_pin : node.inp_sorted_pins()) {
     const auto name = Ntype::get_sink_name(Ntype_op::Memory, static_cast<int>(in_pin.get_port_id()) % Ntype::Memory_port_stride);
     if (!str_tools::ends_with(name, "addr")) {
@@ -2063,11 +2069,17 @@ void Bitwidth::check_mem_address(const hhds::Node_class& node) {
       }
       if (!range) {
         all_ranged = false;  // never ranged: an earlier diagnostic owns it, and it is NOT proven
+        all_judged = false;
         continue;
       }
       const bool max_ok = range->get_max().is_just_i64() && range->get_max().to_just_i64() < size;
       const bool min_ok = range->get_min().is_just_i64() && range->get_min().to_just_i64() >= 0;
       if (max_ok && min_ok) {
+        continue;
+      }
+      const auto port = static_cast<int>(in_pin.get_port_id()) / Ntype::Memory_port_stride;
+      if (!idx.is_const() && (declared == ~uint64_t{0} || (port < 64 && ((declared >> port) & 1) != 0))) {
+        all_ranged = false;
         continue;
       }
       livehd::diag::Span span;
@@ -2100,6 +2112,107 @@ void Bitwidth::check_mem_address(const hhds::Node_class& node) {
   }
   if (all_ranged) {
     node.attr(livehd::attrs::mem_address_proven).set(uint32_t{1});
+  } else if (declared != 0 && all_judged) {
+    node.attr(livehd::attrs::mem_address_declared).set(~uint64_t{0});
+  }
+}
+
+// `a % b` of a dividend that wraps a few times (attrs::rem_wraps_once) becomes
+// compares and subtracts, how a ring position advances: `a < b ? a : a - b` when
+// the bits of `a` hold less than 2b, one more step at 2b when they hold less than
+// 4b, and just `a` when they hold less than b. This waits for the addresses to be
+// judged: the Rem cell alone tells that `mem[(i + 1) % 5]` stays inside five
+// entries.
+//
+// Only the range this graph proves counts. A declared range of the source
+// (`i:Unsigned(max=4)`) is a promise that a register without a reset value or a
+// top-level input need not keep, and the result must be the remainder anyway.
+void Bitwidth::lower_wrap_once(hhds::Graph* g, std::vector<std::pair<hhds::Node_class, Bitwidth_range>>& rems) {
+  using livehd::graph_util::create_const;
+  using livehd::graph_util::create_typed_node;
+  using livehd::graph_util::setup_sink_by_name;
+  using livehd::graph_util::setup_sink_pid;
+  for (auto& [rem, range] : rems) {
+    rem.attr(livehd::attrs::rem_wraps_once).del();  // judged: a Rem that stays is an ordinary one
+    const auto a = get_driver_of_sink_name(rem, "a");
+    const auto b = get_driver_of_sink_name(rem, "b");
+    if (a.is_invalid() || b.is_invalid() || a.is_const() || !b.is_const() || !const_of(b).is_just_i64()) {
+      continue;
+    }
+    const auto divisor = const_of(b).to_just_i64();
+    if (divisor <= 1 || divisor > (int64_t{1} << 60) || range.get_min().is_negative() || !range.get_max().is_just_i64()
+        || range.get_max().to_just_i64() / divisor > 3) {
+      continue;
+    }
+    // Every new cell keeps the source line and the synthesis marks of the Rem.
+    const auto stamp = [&](const hhds::Pin_class& pin, const Bitwidth_range& bw) {
+      const auto node = pin.get_master_node();
+      livehd::graph_util::carry_node_attrs(rem, node, {.names = false});
+      livehd::graph_util::carry_srcid(rem, node);
+      bwmap.insert_or_assign(pin.get_class_index(), bw);
+      set_bits_sign(pin, bw);
+      return pin;
+    };
+    const auto up_to = [](int64_t max) { return Bitwidth_range(*Dlop::create_integer(0), *Dlop::create_integer(max)); };
+    auto drv = a;
+    auto max = range.get_max().to_just_i64();
+    for (const auto limit : {2 * divisor, divisor}) {
+      if (max < limit) {
+        continue;
+      }
+      // `drv < limit ? drv : drv - limit`, in the bits of [0, limit).
+      const auto bound = *Dlop::create_integer(limit);
+      const auto low = [&](const hhds::Pin_class& value) {
+        Bitwidth_range bits;
+        bits.set_ubits_range(up_to(limit - 1).get_ubits());
+        return stamp(livehd::graph_util::create_get_mask(*g, value, 0, static_cast<int>(bits.get_ubits())).create_driver_pin(0), bits);
+      };
+      auto below = create_typed_node(*g, Ntype_op::LT);
+      drv.connect_sink(setup_sink_by_name(below, "as"));
+      create_const(*g, bound).connect_sink(setup_sink_by_name(below, "bs"));
+      Bitwidth_range flag;
+      flag.set_ubits_range(1);
+      stamp(below.create_driver_pin(0), flag);
+      auto diff = create_typed_node(*g, Ntype_op::Sum);
+      drv.connect_sink(setup_sink_by_name(diff, "as"));
+      create_const(*g, bound).connect_sink(setup_sink_by_name(diff, "bs"));
+      stamp(diff.create_driver_pin(0), Bitwidth_range(*Dlop::create_integer(-limit), *Dlop::create_integer(max - limit)));
+      auto mux = create_typed_node(*g, Ntype_op::Mux);
+      below.create_driver_pin(0).connect_sink(setup_sink_pid(mux, 0));
+      low(diff.create_driver_pin(0)).connect_sink(setup_sink_pid(mux, 1));
+      low(drv).connect_sink(setup_sink_pid(mux, 2));
+      max = limit - 1;
+      drv = stamp(mux.create_driver_pin(0), up_to(max));
+    }
+    if (drv != a) {
+      livehd::graph_util::carry_pin_attrs(rem.get_driver_pin(0), drv);
+    }
+    std::vector<hhds::Pin_class> readers;
+    for (const auto& e : rem.get_driver_pin(0).out_edges()) {
+      readers.push_back(e.sink);
+    }
+    for (const auto& reader : readers) {
+      // The guard of an address the front end clamps: `a % 5 < 5` always holds.
+      const auto cell = livehd::graph_util::is_graph_output_pin(reader) ? hhds::Node_class{} : reader.get_master_node();
+      if (!cell.is_invalid() && type_op_of(cell) == Ntype_op::LT && livehd::graph_util::inp_sink_drivers(cell).size() == 2) {
+        const auto bound = get_driver_of_sink_name(cell, "bs");
+        if (!bound.is_invalid() && bound.is_const() && const_of(bound).is_just_i64() && const_of(bound).to_just_i64() >= divisor) {
+          std::vector<hhds::Pin_class> sinks;
+          for (const auto& e : cell.get_driver_pin(0).out_edges()) {
+            sinks.push_back(e.sink);
+          }
+          for (const auto& sink : sinks) {
+            sink.connect_driver(create_const(*g, *Dlop::create_integer(1)));
+          }
+          bwmap.erase(cell.get_driver_pin(0).get_class_index());
+          cell.del_node();
+          continue;
+        }
+      }
+      reader.connect_driver(drv);
+    }
+    bwmap.erase(rem.get_driver_pin(0).get_class_index());
+    rem.del_node();
   }
 }
 
@@ -2431,10 +2544,17 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
     // BEFORE the mask removal and the rewrite below: they re-stamp pins from
     // their declared widths, which forgets the tighter inferred ranges (a loop
     // index, a guarded or `%`-reduced address) this check is built on.
+    std::vector<std::pair<hhds::Node_class, Bitwidth_range>> wrap_once;  // and the range of the dividend
     for (auto node : g->body().nodes()) {
       if (type_op_of(node) == Ntype_op::Memory) {
         check_mem_address(node);
       } else if (type_op_of(node) == Ntype_op::Rem) {
+        if (node.attr(livehd::attrs::rem_wraps_once).has()) {
+          const auto dividend = get_driver_of_sink_name(node, "a");
+          if (const auto it = dividend.is_invalid() ? bwmap.end() : bwmap.find(dividend.get_class_index()); it != bwmap.end()) {
+            wrap_once.emplace_back(node, it->second);
+          }
+        }
         // A remainder keeps its declared precision as an upper bound during
         // iteration. Materialize the proven range only after convergence.
         // Otherwise removing an identity mask on (x % depth) can connect
@@ -2446,6 +2566,7 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
       }
     }
     remove_mask_identities(g);
+    lower_wrap_once(g, wrap_once);
     Bitwidth_rewrite{}.run(
         *g,
         [&](const hhds::Pin_class& pin) {

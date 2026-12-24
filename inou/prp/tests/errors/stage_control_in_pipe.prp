@@ -1,0 +1,11 @@
+/*
+:name: stage_control_in_pipe
+:type: error
+:tolg: 1
+:error: .stage.N.. is only valid inside .mod. bodies
+*/
+// A pipe has a fixed latency, so none of its stages may be held.
+pipe[2] f(a:U8, hold:Bool) -> (x:U8) {
+  stage[1] t:U8:[enable=not hold] = a   // locate_error_here
+  x = t
+}

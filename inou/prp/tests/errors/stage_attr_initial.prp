@@ -1,0 +1,11 @@
+/*
+:name: stage_attr_initial
+:type: error
+:error: a .stage. does not take the attribute .initial.
+:help: a stage has no reset value
+*/
+// A stage is emptied by reset and clear, it does not load a value.
+mod f(a:U8) -> (x:U8@[1]) {
+  stage[1] t:U8:[initial=3] = a   // locate_error_here
+  x = t
+}

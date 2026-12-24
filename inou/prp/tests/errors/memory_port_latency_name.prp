@@ -1,0 +1,12 @@
+/*
+:name: memory_port_latency_name
+:type: error
+:tolg: 1
+:error: `latency` is not an attribute of memory 'm'
+:help: use `lat=N`
+*/
+pub mod latency_name(we:Bool, a:U4, d:U8) -> (q:U8@[0]) {
+  reg m:[16]U8:[latency=1] = nil  // locate_error_here
+  if we { m[a] = d }
+  q = m[a]
+}

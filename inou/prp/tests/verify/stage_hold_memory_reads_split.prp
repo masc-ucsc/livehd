@@ -1,0 +1,22 @@
+/*
+:name: stage_hold_memory_reads_split
+:type: verify
+:top_module: stage_hold_memory_reads_split
+:verify_bound: 5
+:verify_proven: 0
+:verify_refuted: 1
+*/
+// The two tokens come from two reads of one entry, before and after a write,
+// so the stages do not hold the same tokens and the check finds it.
+pub mod stage_hold_memory_reads_split(v:Bool, a:U8, i:U2, w:Bool) -> (x:Bool@[]) {
+  reg bank:[4]Bool = false
+  mut d:U8 = nil
+  if bank[i] { d = a }
+  bank[i] = w
+  mut e:U8 = nil
+  if bank[i] { e = a }
+  stage[2] s:U8:[enable=v] = d
+  stage[2] t:U8:[enable=v] = e
+  assert(s.[valid] == t.[valid], "both reads see one value")
+  x = s.[valid]
+}

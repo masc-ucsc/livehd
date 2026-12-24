@@ -43,12 +43,15 @@
 #include "lnast_ntype.hpp"
 #include "loop_index_ports.hpp"
 #include "mask_eval.hpp"
+#include "memory_view.hpp"
 #include "node_util.hpp"
 #include "pass.hpp"
 #include "port_reach.hpp"
 #include "range_bits.hpp"
+#include "same_value.hpp"
 #include "singleton_range.hpp"
 #include "split_selfref.hpp"
+#include "ssa_demote.hpp"
 #include "synth_policy.hpp"
 
 // uPass_tolg::set_sim_protocol_checks (lhd sim only; see upass_tolg.hpp).
@@ -106,72 +109,8 @@ namespace {
 }  // namespace
 using WriteMap = absl::flat_hash_map<std::string, Pin>;
 
-// The DRIVEN sink pin of `node` at port `pid`, or an invalid pin when that port
-// carries no driver.
-//
-// ONE DRIVER PER SINK PIN, so "the edge into pid" and "the pin at pid" are the
-// same thing and the answer is a pin, not an edge. inp_sorted_pins() is a
-// read-only view over live storage, so every mutating caller below re-drives
-// AFTER the walk has ended (the old shape -- del_edge() then break -- relied on
-// inp_edges() materializing a snapshot).
-[[nodiscard]] inline Pin driven_sink_at(const hhds::Node_class& node, uint64_t pid) {
-  for (auto sink : node.inp_sorted_pins()) {
-    if (static_cast<uint64_t>(sink.get_port_id()) == pid) {
-      return sink;
-    }
-  }
-  return Pin{};
-}
-
-// TRUE when `a` and `b` compute the same value: one driver, equal constants,
-// the same combinational cell over pairwise-equal operands, or two reads of one
-// memory at equal addresses. A re-evaluated expression is two cells, not one
-// pin: prp2lnast lowers the index of `mem[a + 1]#[..] = v` once for the element
-// read and again for the store, with no write in between (which is what makes
-// two reads of one memory equal here).
-[[nodiscard]] bool same_value(const Pin& a, const Pin& b, int depth = 8) {
-  if (a == b) {
-    return true;
-  }
-  if (a.is_invalid() || b.is_invalid() || depth == 0) {
-    return false;
-  }
-  if (a.is_const() || b.is_const()) {
-    return a.is_const() && b.is_const() && livehd::graph_util::const_of(a).same_repr(livehd::graph_util::const_of(b));
-  }
-  const auto na = a.get_master_node();
-  const auto nb = b.get_master_node();
-  const auto op = livehd::graph_util::type_op_of(na);
-  if (op == Ntype_op::Memory && na == nb) {
-    // Read port k drives dout pid k and takes its address at pid k * stride.
-    const auto stride = static_cast<uint64_t>(Ntype::Memory_port_stride);
-    const auto sa = driven_sink_at(na, static_cast<uint64_t>(a.get_port_id()) * stride);
-    const auto sb = driven_sink_at(nb, static_cast<uint64_t>(b.get_port_id()) * stride);
-    return !sa.is_invalid() && !sb.is_invalid() && same_value(sa.get_driver_pin(), sb.get_driver_pin(), depth - 1);
-  }
-  if (!Ntype::is_comb(op) || op != livehd::graph_util::type_op_of(nb) || a.get_port_id() != b.get_port_id()
-      || livehd::graph_util::bits_of(a) != livehd::graph_util::bits_of(b)) {
-    return false;
-  }
-  const auto sa = na.inp_pins_snapshot();
-  const auto sb = nb.inp_pins_snapshot();
-  if (sa.size() != sb.size()) {
-    return false;
-  }
-  for (size_t p = 0; p < sa.size(); ++p) {
-    const auto da = sa[p].get_driver_pins();
-    const auto db = sb[p].get_driver_pins();
-    if (sa[p].get_port_id() != sb[p].get_port_id() || da.size() != db.size()) {
-      return false;
-    }
-    for (size_t i = 0; i < da.size(); ++i) {
-      if (!same_value(da[i], db[i], depth - 1)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
+using livehd::graph_util::driven_sink_at;
+using livehd::graph_util::same_value;
 
 using upass::io_port::comb_port_is_dead;
 using upass::io_port::declares_input_default;
@@ -361,6 +300,14 @@ struct Pending_rec {
 // different cycles (`vld@[1]`, `q@[0]`) is seen at each one.
 using Sub_out_times = absl::flat_hash_map<std::pair<uint64_t, uint64_t>, std::pair<int64_t, int64_t>>;
 
+// The pin_map_ key of a register's next value is this and its name.
+constexpr std::string_view kDinPrefix{
+    "\x01"
+    "din:"};
+
+// What the merge muxes of a variable share (Tolg::glue_var_), whatever its SSA name.
+uint64_t merge_var_id(std::string_view var) { return absl::Hash<std::string_view>{}(var.substr(0, var.find("___ssa_"))) | 1U; }
+
 // The per-stage token valid. The path condition of a call or
 // of an if is the valid of the token it starts; that valid travels with the
 // stage registers. After the time checker has given every value its cycle,
@@ -377,6 +324,10 @@ struct Token_retime {
   int64_t delta = 0;
   hhds::Pin_class clock_hint;    // the clock of the chain (the consumer's, else the late value's producer's)
   hhds::Node_class reset_owner;  // a state register whose reset the chain takes when the unit has no implicit reset
+  // Not empty: `driver` is path glue over conditions that move by different
+  // counts (a `.[valid]` of a controlled stage beside an earlier condition), and
+  // each of these drivers in it takes its own delay (`delta` is 0).
+  std::vector<std::pair<hhds::Pin_class, int64_t>> leaves;
 };
 struct Token_enable {
   hhds::Node_class flop;      // a state register of a multi-stage, activation-capable unit
@@ -406,6 +357,15 @@ struct Token_stage {
   hhds::Pin_class path;
   int64_t delta = 0;
   int64_t depth = 1;
+  std::vector<std::pair<hhds::Pin_class, int64_t>> leaves;  // as in Token_retime: `path` over them lands at the din
+};
+// The registers of the `stage` declarations with register controls, for the
+// time checker. Such a stage may hold, so its landing cycle counts advances:
+// no delay chain can follow a token through it, and its valid is a status of
+// the current cycle.
+struct Ctl_flops {
+  absl::flat_hash_set<uint64_t> payload;
+  absl::flat_hash_map<uint64_t, hhds::Pin_class> valid;  // valid flop -> the q of the payload flop beside it
 };
 struct Stage_tokens {
   std::vector<Token_retime> retimes;
@@ -863,6 +823,9 @@ struct Io_setup {
   // the outputs are the unit's own commit points (Valid_ports::local_commit).
   std::vector<std::string> valid_in_ports;
   std::vector<std::string> valid_out_ports;
+  // An entry that uses the port of another one (Valid_ports::in_shared).
+  std::map<std::string, std::string, std::less<>> valid_in_shared;
+  std::map<std::string, std::string, std::less<>> valid_out_shared;
   bool valid_local_commit = true;
 };
 
@@ -988,10 +951,16 @@ struct Valid_demand {
 // a callee). `force_chk`: close the commit-point demand even with
 // no local `nil`: a valid that arrives on a port may be invalid. `extra_chk`
 //: check-only roots besides the commit points (an argument whose
-// valid a callee checks but does not read).
+// valid a callee checks but does not read). `port_stages`: the stages whose
+// valid crosses a port (valid_port_stages): each carries it in registers, as
+// for a `.[valid]` read of the stage; what its source reads stays check-only.
 [[nodiscard]] inline Valid_demand compute_valid_demand(const Lnast& lnast, bool checks = false, const std::vector<std::string>* extra = nullptr,
-                                                       bool force_chk = false, const std::vector<std::string>* extra_chk = nullptr) {
+                                                       bool force_chk = false, const std::vector<std::string>* extra_chk = nullptr,
+                                                       const std::vector<std::string>* port_stages = nullptr) {
   Valid_demand out;
+  if (port_stages != nullptr) {
+    out.names.insert(port_stages->begin(), port_stages->end());
+  }
   // Cleanup round, item 10: the `fluid mut` names of a mod (or a raw fluid
   // block), from the desugar's `mut ___flb_<name> = true` marker. The valid of
   // such a request is the path condition of its assignments (and its explicit
@@ -1336,6 +1305,129 @@ struct Valid_demand {
   return name;
 }
 
+// The valid of a value as an expression, so that the fields of one record whose
+// valids are the same function are found (Valid_port_facts::exprs). Equal ids
+// are equal functions; anything the walk does not model is a node of its own.
+// The solver decides which endpoints are always valid, so nothing but the plain
+// identities is simplified here.
+class Vp_exprs {
+public:
+  // `L` an endpoint, `&` the AND of its arguments, `?` the merge of the `if` and
+  // the arms named by the text (the value of each, then the one of the others),
+  // `C` the `and` / `or` named by the text over its operands' valids (an early
+  // operand can decide it alone), `S` through the stage named by the text, `G` a
+  // whole value read by a field of a copy (never narrowed), `X` unknown.
+  struct Node {
+    char kind = 'L';
+    std::string text;
+    std::vector<int> args;
+    bool operator==(const Node&) const = default;
+    template <typename H>
+    friend H AbslHashValue(H h, const Node& n) {
+      return H::combine(std::move(h), n.kind, n.text, n.args);
+    }
+  };
+  static constexpr int valid = 0;  // always valid
+
+  Vp_exprs() {
+    nodes_.push_back(Node{'T', {}, {}});
+    depth_.push_back(0);
+  }
+  [[nodiscard]] const Node& at(int id) const { return nodes_[static_cast<size_t>(id)]; }
+  int make(char kind, std::string text, std::vector<int> args = {}) {
+    const auto [it, fresh] = ids_.try_emplace(Node{kind, std::move(text), std::move(args)}, static_cast<int>(nodes_.size()));
+    if (fresh) {
+      const auto& n = it->first;
+      int depth = 0;
+      for (const int a : n.args) {
+        depth = std::max(depth, depth_[static_cast<size_t>(a)] + 1);
+      }
+      // A long chain of operations restarts as an unknown: every walk of an
+      // expression stays shallow and an AND's operands stay few.
+      const bool cut = depth > max_depth || (kind == '&' && n.args.size() > max_terms);
+      nodes_.push_back(cut ? Node{'X', absl::StrCat(nodes_.size()), {}} : n);
+      depth_.push_back(cut ? 0 : depth);
+    }
+    return it->second;
+  }
+  int unknown() { return make('X', absl::StrCat(nodes_.size())); }
+  int both(int a, int b) {
+    if (a == b || b == valid) {
+      return a;
+    }
+    if (a == valid) {
+      return b;
+    }
+    const auto terms = [&](int x) { return at(x).kind == '&' ? at(x).args : std::vector<int>{x}; };
+    std::vector<int> all;
+    std::ranges::set_union(terms(a), terms(b), std::back_inserter(all));
+    return make('&', {}, std::move(all));
+  }
+  int merge(std::string at_if, std::vector<int> arms) {
+    if (std::ranges::all_of(arms, [&](int a) { return a == arms.front(); })) {
+      return arms.front();
+    }
+    return make('?', std::move(at_if), std::move(arms));
+  }
+  int whole(int a) { return a == valid || at(a).kind == 'G' ? a : make('G', {}, {a}); }
+  // The same function of the field `suffix` of every endpoint.
+  int narrow(int id, const std::string& suffix) {
+    const Node n = at(id);  // copy: make() grows nodes_
+    if (n.kind == 'T' || n.kind == 'G') {
+      return id;
+    }
+    if (n.kind == 'X') {
+      return make('X', absl::StrCat(n.text, ".", suffix));
+    }
+    if (n.kind == 'L') {
+      if (n.text.starts_with("I:") || n.text.starts_with("W:")) {
+        return make('L', absl::StrCat(n.text, ".", suffix));
+      }
+      if (n.text.starts_with("R:")) {
+        return make('L',
+                    n.text.ends_with(":*") ? absl::StrCat(std::string_view(n.text).substr(0, n.text.size() - 1), suffix) : absl::StrCat(n.text, ".", suffix));
+      }
+      return id;
+    }
+    const auto [it, fresh] = narrowed_.try_emplace(std::pair{id, suffix}, id);
+    if (!fresh) {
+      return it->second;
+    }
+    std::vector<int> args;
+    for (const int a : n.args) {
+      args.push_back(narrow(a, suffix));
+    }
+    int out = valid;
+    if (n.kind == '&') {
+      for (const int a : args) {
+        out = both(out, a);
+      }
+    } else if (n.kind == '?') {
+      out = merge(n.text, std::move(args));
+    } else {
+      out = make(n.kind, n.text, std::move(args));
+    }
+    return narrowed_[std::pair{id, suffix}] = out;
+  }
+
+private:
+  static constexpr int max_depth = 512;
+  static constexpr size_t max_terms = 64;
+  std::vector<Node> nodes_;
+  std::vector<int> depth_;  // of each node
+  absl::flat_hash_map<Node, int> ids_;
+  absl::flat_hash_map<std::pair<int, std::string>, int> narrowed_;
+};
+
+// The valid of one name in the walk: the endpoints it flows from, sorted, and
+// the function of them it is (no endpoint: always valid).
+struct Vp_value {
+  std::vector<int> ids;
+  int expr = Vp_exprs::valid;
+  [[nodiscard]] bool empty() const { return ids.empty(); }
+  bool operator==(const Vp_value&) const = default;
+};
+
 // ── The valid across a call port ───────────────────────────────
 // The valid of a value crosses a non-inlined call boundary on a hidden 1-bit
 // port, one per data port ENTRY (a scalar port, or one leaf of a tuple port:
@@ -1349,6 +1441,8 @@ struct Valid_demand {
 //    whose port is demanded); and
 //  - MAYBE INVALID: a `nil` can reach it (a `nil` store, an empty register,
 //    an explicit valid write), in this unit or through other valid ports.
+// The entries of one record whose valids are always equal share the port of the
+// first of them (valid_port_classes).
 // Everywhere else the port list is the one the source declares, so a design
 // that never uses a valid keeps its interfaces (and Verilog) unchanged.
 // valid_port_facts() is the LOCAL half, a pure function of one post-upass tree,
@@ -1357,7 +1451,10 @@ struct Valid_demand {
 // unit (an output leaf `O:<leaf>`, a call argument `A:<call>:<key>`, the
 // `.[valid]` reads `V`, the commit points `C`) the ENDPOINTS its valid flows
 // from (an input path `I:<path>`, a call result path `R:<call>:<path>` or
-// `R:<call>:*`, a local nil `N`), and the callee of each call. A unit that
+// `R:<call>:*`, a local nil `N`; `S:<endpoint>` when it passes a `stage`, whose
+// registers carry a valid only for a `.[valid]` read, never for a check), the
+// stages it passes (`T:<stage>`, valid_port_stages), and the callee of each
+// call. A unit that
 // does not model valids (`fluid`, read from Verilog) records only its calls
 // (`X`): its callees present their outputs to it as commit points.
 // solve_valid_ports() solves the registry over these facts; the text form is
@@ -1366,6 +1463,11 @@ struct Valid_port_facts {
   bool external = false;                               // `X`: only the calls (a unit that does not model valids)
   std::vector<std::string> calls;                      // callee spelling, by call index
   std::map<std::string, std::set<std::string>> flows;  // sink -> endpoints
+  // The fields of a record port or argument also carry their valid as an
+  // expression, so the ones that are always equal can share a port: sink -> its
+  // node of `nodes` (Vp_exprs::Node, the arguments first; 0 is always valid).
+  std::vector<Vp_exprs::Node> nodes;
+  std::map<std::string, int> exprs;
 };
 
 [[nodiscard]] inline std::string valid_port_facts_text(const Valid_port_facts& f) {
@@ -1382,6 +1484,13 @@ struct Valid_port_facts {
       out.append("\t").append(e);
     }
     out.push_back('\n');
+  }
+  for (size_t i = 1; i < f.nodes.size(); ++i) {
+    const auto& n = f.nodes[i];
+    absl::StrAppend(&out, "D\t", std::string_view(&n.kind, 1), "\t:", n.text, "\t", absl::StrJoin(n.args, ","), "\n");
+  }
+  for (const auto& [sink, id] : f.exprs) {
+    absl::StrAppend(&out, "E\t", sink, "\t", id, "\n");
   }
   return out;
 }
@@ -1410,6 +1519,21 @@ struct Valid_port_facts {
       for (size_t i = 2; i < cols.size(); ++i) {
         eps.emplace(cols[i]);
       }
+    } else if (cols.size() == 4 && cols[0] == "D" && !cols[1].empty()) {
+      if (f.nodes.empty()) {
+        f.nodes.push_back(Vp_exprs::Node{'T', {}, {}});
+      }
+      Vp_exprs::Node n{cols[1].front(), std::string(cols[2].substr(1)), {}};
+      for (const char *p = cols[3].data(), *end = p + cols[3].size(); p < end;) {
+        int v = 0;
+        p = std::from_chars(p, end, v).ptr + 1;
+        n.args.push_back(v);
+      }
+      f.nodes.push_back(std::move(n));
+    } else if (cols.size() == 3 && cols[0] == "E") {
+      int v = 0;
+      std::from_chars(cols[2].data(), cols[2].data() + cols[2].size(), v);
+      f.exprs.emplace(cols[1], v);
     }
   }
   return f;
@@ -1558,7 +1682,7 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
 // long shared name prefixes (a large unit has millions of them).
 class Vp_env {
 public:
-  using Set = std::vector<int>;  // sorted endpoint ids
+  using Set = Vp_value;
 
   // A name's id, -1 when it was never interned (then no field of it was either).
   [[nodiscard]] int find_id(std::string_view n) const {
@@ -1660,7 +1784,8 @@ public:
     std::ranges::fill(set_, 0);
     std::ranges::fill(live_, 0);
     for (auto& v : val_) {
-      v.clear();
+      v.ids.clear();
+      v.expr = Vp_exprs::valid;
     }
   }
 
@@ -1675,6 +1800,9 @@ private:
   std::vector<int> stack_;
 };
 
+// An endpoint without its `S:` mark (Valid_port_facts).
+[[nodiscard]] inline std::string_view vp_unstaged(std::string_view e) { return e.starts_with("S:") ? e.substr(2) : e; }
+
 [[nodiscard]] inline Valid_port_facts valid_port_facts(const Lnast& ln) {
   Valid_port_facts f;
   const auto kind = valid_port_kind(ln);
@@ -1686,7 +1814,8 @@ private:
     for_each_lowered_call(ln, [&](const Lnast_nid&, const Lnast_nid&, const Lnast_nid& c1) { f.calls.emplace_back(vp_unquote(ln.get_name(c1))); });
     return f;
   }
-  using Set = std::vector<int>;  // sorted endpoint ids
+  using Set = Vp_value;
+  Vp_exprs exprs;
   std::vector<std::string> ep_str;
   absl::flat_hash_map<std::string, int> ep_idx;
   const auto ep = [&](std::string s) -> int {
@@ -1698,14 +1827,26 @@ private:
     ep_str.push_back(std::move(s));
     return id;
   };
-  const auto uni = [](Set& a, const Set& b) {
+  const auto uni_ids = [](std::vector<int>& a, const std::vector<int>& b) {
     if (b.empty()) {
       return;
     }
-    Set out;
+    std::vector<int> out;
     out.reserve(a.size() + b.size());
     std::ranges::set_union(a, b, std::back_inserter(out));
     a = std::move(out);
+  };
+  // Valid when both are.
+  const auto uni = [&](Set& a, const Set& b) {
+    uni_ids(a.ids, b.ids);
+    a.expr = exprs.both(a.expr, b.expr);
+  };
+  const auto flow = [&](int e) { return Set{{e}, exprs.make('L', ep_str[static_cast<size_t>(e)])}; };
+  const auto unknown = [&](Set v) {
+    if (!v.empty()) {
+      v.expr = exprs.unknown();
+    }
+    return v;
   };
   const int n_ep = ep("N");
   const auto canon = [](std::string_view nm) { return std::string(io_canon_name(nm)); };
@@ -1719,6 +1860,7 @@ private:
   absl::flat_hash_set<std::string> arrays;        // an array (a memory) keeps no valid
   absl::flat_hash_set<std::string> reset_arrays;  // a reg array with a reset value: a write is a commit point
   absl::flat_hash_set<std::string> wires;
+  absl::flat_hash_map<std::string, bool> stage_roots;  // a `stage` -> has it register controls (it starts empty)
   absl::flat_hash_map<std::string, int> tmp_uses;    // `.[valid]` read temps -> their uses
   absl::flat_hash_map<std::string, int> tmp_copies;  // ... -> the valid writes that copy them
   {
@@ -1742,17 +1884,27 @@ private:
           if (!mode.is_invalid() && Lnast_ntype::is_const(ln.get_type(mode))) {
             const auto m = ln.get_name(mode);
             const bool is_reg = m == "reg" || m.starts_with("reg ");
-            if (m == "wire") {
+            const bool nil = !init.is_invalid() && Lnast_ntype::is_const(ln.get_type(init)) && ln.get_name(init) == "nil";
+            bool stage = false;
+            for (auto c = init; !c.is_invalid() && !stage; c = ln.get_sibling_next(c)) {
+              stage = Lnast_ntype::is_stages(ln.get_type(c));
+            }
+            if (is_reg && stage) {
+              stage_roots[std::string(root_of(dst))] |= nil;  // a delayed value, not state
+            } else if (m == "wire") {
               wires.insert(dst);
             } else if (is_reg || m == "latch") {
               regs.insert(dst);
             }
-            if (is_reg && !init.is_invalid()) {
-              const bool nil = Lnast_ntype::is_const(ln.get_type(init)) && ln.get_name(init) == "nil";
+            if (is_reg && !stage && !init.is_invalid()) {
               const bool value = Lnast_ntype::is_ref(ln.get_type(init)) || Lnast_ntype::is_tuple_add(ln.get_type(init))
                                  || (Lnast_ntype::is_const(ln.get_type(init)) && !nil && !is_dont_care_init(ln.get_name(init)));
               if (nil) {
                 nil_regs.insert(dst);
+                if (!array) {
+                  regs.emplace(root_of(dst));  // the fields of a tuple register share its valid
+                  nil_regs.emplace(root_of(dst));
+                }
               } else if (value) {
                 (array ? reset_arrays : reset_regs).insert(dst);
               }
@@ -1762,6 +1914,7 @@ private:
           const auto c2 = ln.get_sibling_next(c1);
           if (ln.get_name(c1) == "reset_pin" && !c2.is_invalid() && ln.get_name(c2) == "false") {
             raw.insert(dst);
+            raw.emplace(root_of(dst));
           } else if (ln.get_name(c1) == "valid" && !c2.is_invalid() && Lnast_ntype::is_ref(ln.get_type(c2))) {
             ++tmp_copies[canon(ln.get_name(c2))];
           }
@@ -1794,6 +1947,14 @@ private:
       count(ln.get_root());
     }
   }
+  // A tuple register with an empty field and one of another kind has no single
+  // valid: its fields are told apart.
+  absl::flat_hash_set<std::string> mixed_regs;
+  for (const auto& r : regs) {
+    if (const std::string root{root_of(r)}; root != r && nil_regs.contains(root) && !nil_regs.contains(r)) {
+      mixed_regs.insert(root);
+    }
+  }
   // A `.[valid]` read whose temp only feeds valid copies (`d.[valid] = s.[valid]`)
   // is a flow s -> d, not a demand.
   const auto copy_tmp = [&](const std::string& tmp) {
@@ -1824,6 +1985,7 @@ private:
   absl::flat_hash_map<std::string, Set> wire_acc;                  // every value a wire is driven with
   absl::flat_hash_map<std::string, Set> wire_final;                // the previous round's wire_acc
   absl::flat_hash_set<std::string> wires_read;                     // the wires this round read
+  absl::flat_hash_map<std::string, Set> reg_acc;                   // an empty register -> every valid stored into its own
   absl::flat_hash_map<std::string, Set> tmp_eps;                   // a copy temp -> the endpoints it copies
   // ... -> the endpoints of the copied tuple's FIELDS (each already names a
   // source leaf: never narrowed again by a destination field name).
@@ -1867,19 +2029,22 @@ private:
       sid = static_cast<uint32_t>(suffix_ids.size());
       suffix_ids.emplace(std::string(suffix), sid);
     }
-    Set out;
-    out.reserve(s.size());
-    for (const int id : s) {
+    Set narrow_set;
+    narrow_set.expr = exprs.narrow(s.expr, std::string(suffix));
+    auto& out = narrow_set.ids;
+    out.reserve(s.ids.size());
+    for (const int id : s.ids) {
       const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(id)) << 32) | sid;
       if (const auto it = narrowed.find(key); it != narrowed.end()) {
         out.push_back(it->second);
         continue;
       }
       int nid = id;
-      const std::string& e = ep_str[static_cast<size_t>(id)];
-      if (e.starts_with("I:")) {
+      const std::string e = ep_str[static_cast<size_t>(id)];  // copy: ep() may grow ep_str
+      const auto plain = vp_unstaged(e);
+      if (plain.starts_with("I:")) {
         nid = ep(absl::StrCat(e, ".", suffix));
-      } else if (e.starts_with("R:")) {
+      } else if (plain.starts_with("R:")) {
         nid = e.ends_with(":*") ? ep(absl::StrCat(std::string_view(e).substr(0, e.size() - 1), suffix)) : ep(absl::StrCat(e, ".", suffix));
       }
       narrowed.emplace(key, nid);
@@ -1887,7 +2052,7 @@ private:
     }
     std::ranges::sort(out);
     out.erase(std::unique(out.begin(), out.end()), out.end());
-    return out;
+    return narrow_set;
   };
   // The value of the nearest set name among n and its dotted prefixes, narrowed to n.
   const auto lookup_at = [&](int id, std::string_view n) -> std::optional<Set> {
@@ -1908,37 +2073,43 @@ private:
     }
     return absl::StrCat(root.substr(0, p), n.substr(root.size()));
   };
-  const auto reg_read = [&](const std::string& r) { return nil_regs.contains(r) && !raw.contains(r) ? Set{ep("E:" + r)} : Set{}; };
+  const auto reg_read = [&](const std::string& r) { return nil_regs.contains(r) && !raw.contains(r) ? flow(ep("E:" + r)) : Set{}; };
   absl::flat_hash_set<std::string> specials;  // regs, arrays and wires: one lookup per name
   specials.reserve(regs.size() + arrays.size() + wires.size());
   specials.insert(regs.begin(), regs.end());
   specials.insert(arrays.begin(), arrays.end());
   specials.insert(wires.begin(), wires.end());
   const auto special = [&](std::string_view root) { return specials.contains(root); };
-  const auto read_special = [&](std::string_view root) -> Set {
-    const std::string r(root);
+  const auto read_special = [&](std::string_view n) -> Set {
+    const std::string r(root_of(n));
+    const auto named = [&](Set v) {  // one valid per name read
+      if (!v.empty()) {
+        v.expr = exprs.make('L', absl::StrCat("W:", n));
+      }
+      return v;
+    };
     if (regs.contains(r)) {
-      return reg_read(r);
+      return mixed_regs.contains(r) ? named(reg_read(r)) : reg_read(r);
     }
     if (wires.contains(r)) {
       wires_read.insert(r);
       const auto it = wire_final.find(r);
-      return it == wire_final.end() ? Set{} : it->second;
+      return it == wire_final.end() ? Set{} : named(it->second);
     }
     return {};  // an array
   };
   const auto subs_of = [&](std::string_view n, Set& s) { env.for_each_field(env.find_id(n), [&](int fid) { uni(s, *env.get(fid)); }); };
   const auto read = [&](std::string_view raw_name) -> Set {
     const std::string n = canon(raw_name);
-    if (const auto root = root_of(n); special(root)) {
-      return read_special(root);
+    if (special(root_of(n))) {
+      return read_special(n);
     }
     Set s;
     auto l = lookup(n);
     if (!l && env.get(env.find_id(n)) == nullptr) {
       if (const auto st = strip_ssa(n); st != n) {
         if (special(root_of(st))) {
-          return read_special(root_of(st));
+          return read_special(st);
         }
         l = lookup(st);
         subs_of(st, s);
@@ -1954,15 +2125,15 @@ private:
   // field of a copy reads it) and those of its set fields (`fields`).
   const auto read_parts = [&](std::string_view raw_name, Set& whole, Set& fields) {
     const std::string n = canon(raw_name);
-    if (const auto root = root_of(n); special(root)) {
-      whole = read_special(root);
+    if (special(root_of(n))) {
+      whole = read_special(n);
       return;
     }
     auto l = lookup(n);
     if (!l && env.get(env.find_id(n)) == nullptr) {
       if (const auto st = strip_ssa(n); st != n) {
         if (special(root_of(st))) {
-          whole = read_special(root_of(st));
+          whole = read_special(st);
           return;
         }
         l = lookup(st);
@@ -1979,7 +2150,7 @@ private:
       return {};
     }
     if (Lnast_ntype::is_const(ln.get_type(v))) {
-      return ln.get_name(v) == "nil" ? Set{n_ep} : Set{};
+      return ln.get_name(v) == "nil" ? flow(n_ep) : Set{};
     }
     if (Lnast_ntype::is_ref(ln.get_type(v))) {
       return read(ln.get_name(v));
@@ -2019,6 +2190,37 @@ private:
       put(dst + suffix, std::move(s));
     }
   };
+  // A value stored into a `stage` keeps its endpoints, marked `S:`; one with
+  // register controls starts empty, so it can also be invalid by itself.
+  const auto mark_staged = [&](const std::string& dst) {
+    const auto it = stage_roots.find(root_of(dst));
+    if (it == stage_roots.end()) {
+      return;
+    }
+    std::vector<int> ids;
+    const int id = env.find_id(dst);
+    if (id >= 0 && env.get(id) != nullptr) {
+      ids.push_back(id);
+    }
+    env.for_each_field(id, [&](int fid) { ids.push_back(fid); });
+    for (const int fid : ids) {
+      Set staged;
+      auto& out = staged.ids;
+      const Set in = *env.get(fid);
+      staged.expr = exprs.make('S', it->first, {in.expr});
+      for (const int e : in.ids) {
+        const std::string text = ep_str[static_cast<size_t>(e)];
+        out.push_back(text.starts_with("S:") || text.starts_with("T:") ? e : ep("S:" + text));
+      }
+      if (it->second) {
+        out.push_back(ep("S:N"));
+      }
+      out.push_back(ep(absl::StrCat("T:", it->first)));
+      std::ranges::sort(out);
+      out.erase(std::unique(out.begin(), out.end()), out.end());
+      put_id(fid, std::move(staged));
+    }
+  };
   const auto add_sink = [&](const std::string& sink, const Set& s) {
     if (!s.empty()) {
       uni(sinks[sink], s);
@@ -2033,7 +2235,8 @@ private:
   };
   // Runs each arm on the entry state and merges: a name an arm leaves alone
   // keeps its entry value in that arm; with no else, the entry value is kept.
-  const auto branches = [&](const std::vector<Lnast_nid>& arms, bool has_else) {
+  const auto branches = [&](const Lnast_nid& at, const std::vector<Lnast_nid>& arms, bool has_else, bool loop = false) {
+    const std::string at_if = absl::StrCat(at.get_class_index().value);
     using Log = std::vector<std::pair<int, std::optional<Set>>>;
     auto* outer = log;
     // Per touched name: the arms that touched it and the union of the values
@@ -2041,7 +2244,8 @@ private:
     struct Touched {
       size_t arms = 0;
       size_t last_arm = SIZE_MAX;
-      Set vals;
+      std::vector<int> ids;
+      std::vector<std::pair<size_t, int>> exprs;  // per arm that touched it
     };
     absl::flat_hash_map<int, Touched> touched;  // by name id
     std::vector<int> keys;
@@ -2058,7 +2262,9 @@ private:
         if (it->second.last_arm != ai) {
           it->second.last_arm = ai;
           ++it->second.arms;
-          uni(it->second.vals, lookup_id(k).value_or(Set{}));
+          const Set left = lookup_id(k).value_or(Set{});
+          uni_ids(it->second.ids, left.ids);
+          it->second.exprs.emplace_back(ai, left.expr);
         }
       }
       for (auto it = local.rbegin(); it != local.rend(); ++it) {  // undo the arm
@@ -2071,9 +2277,24 @@ private:
     }
     for (const int k : keys) {
       auto& t = touched.at(k);
-      Set merged = std::move(t.vals);
+      const Set entry = lookup_id(k).value_or(Set{});
+      Set merged{std::move(t.ids), Vp_exprs::valid};
       if (!has_else || t.arms < arms.size()) {
-        uni(merged, lookup_id(k).value_or(Set{}));  // some path keeps the entry value
+        uni_ids(merged.ids, entry.ids);  // some path keeps the entry value
+      }
+      if (!merged.empty()) {
+        // Only the arms that write it: a long `if` with a temp per arm stays linear.
+        const int rest = has_else && t.exprs.size() == arms.size() ? t.exprs.back().second : entry.expr;
+        std::string written = at_if;
+        std::vector<int> vals;
+        for (const auto& [ai, e] : t.exprs) {
+          if (e != rest) {
+            absl::StrAppend(&written, ",", ai);
+            vals.push_back(e);
+          }
+        }
+        vals.push_back(rest);
+        merged.expr = loop ? exprs.unknown() : exprs.merge(std::move(written), std::move(vals));
       }
       put_id(k, std::move(merged));
     }
@@ -2099,7 +2320,7 @@ private:
           arms.push_back(c);
         }
       }
-      branches(arms, count % 2 == 1);
+      branches(nid, arms, count % 2 == 1);
       return;
     }
     if (N::is_rolled_for(t)) {
@@ -2119,7 +2340,7 @@ private:
         }
       }
       for (int it = 0; it < 2; ++it) {  // a carried value reaches the next iteration
-        branches(arms, false);
+        branches(nid, arms, false, /*loop=*/true);
       }
       return;
     }
@@ -2132,13 +2353,14 @@ private:
       for_each_call_arg(ln, c1, [&](const std::string& key, const Lnast_nid& val) {
         auto s = value_eps(val);
         if (!s.empty()) {
-          uni(sinks[std::format("A:{}:{}", k, key)], s);
+          auto& arg = sinks[std::format("A:{}:{}", k, key)];
+          uni(arg, s);
         }
       });
       if (N::is_ref(ln.get_type(c0))) {
         const std::string dst = canon(ln.get_name(c0));
         erase_tree(dst);
-        put(dst, Set{ep(std::format("R:{}:*", k))});
+        put(dst, flow(ep(std::format("R:{}:*", k))));
       }
       return;
     }
@@ -2179,6 +2401,8 @@ private:
       if (regs.contains(root) || arrays.contains(root)) {
         if (reset_regs.contains(root)) {
           add_sink("C", value_eps(c1));
+        } else if (dst == root && nil_regs.contains(root)) {
+          uni(reg_acc[root], value_eps(c1));  // (a field write leaves the shared valid)
         }
         return;
       }
@@ -2188,13 +2412,18 @@ private:
         }
         return;
       }
-      if (N::is_ref(ln.get_type(c1))) {
+      const bool wire = wires.contains(dst);  // a field of a record wire
+      if (N::is_ref(ln.get_type(c1)) && !wire) {
         assign(dst, ln.get_name(c1));
       } else {
         auto s = value_eps(c1);
+        if (wire && !s.empty()) {
+          s.expr = exprs.make('L', absl::StrCat("W:", dst));  // as in read_special
+        }
         erase_tree(dst);
         put(dst, std::move(s));
       }
+      mark_staged(dst);
       return;
     }
     if (N::is_declare(t)) {
@@ -2206,13 +2435,24 @@ private:
     }
     if (N::is_attr_set(t)) {
       const auto c2 = c1.is_invalid() ? c1 : ln.get_sibling_next(c1);
-      if (c2.is_invalid() || ln.get_name(c1) != "valid" || regs.contains(root)) {
-        return;  // an empty register's valid is its `E` endpoint
+      if (c2.is_invalid() || ln.get_name(c1) != "valid") {
+        return;
+      }
+      if (regs.contains(root)) {
+        // An empty register's valid is its `E` endpoint; a whole-tuple write
+        // copies the valid of its source.
+        if (const auto it = tmp_eps.find(canon(ln.get_name(c2))); it != tmp_eps.end() && nil_regs.contains(root)) {
+          uni(reg_acc[root], it->second);
+          uni(reg_acc[root], tmp_field_eps[it->first]);
+        }
+        return;
       }
       if (N::is_ref(ln.get_type(c2))) {
         if (const auto it = tmp_eps.find(canon(ln.get_name(c2))); it != tmp_eps.end()) {
           auto s = it->second;
           const auto fit = tmp_field_eps.find(canon(ln.get_name(c2)));
+          // Every entry of d takes the one valid of s.
+          s.expr = exprs.whole(fit == tmp_field_eps.end() ? s.expr : exprs.both(s.expr, fit->second.expr));
           // A whole-tuple copy (`d.[valid] = s.[valid]` after the field
           // stores): the valid of s is the AND of its own and its fields'
           // valids, so every entry of d takes all of them. The field part
@@ -2225,25 +2465,27 @@ private:
             env.for_each_field(env.find_id(dst), [&](int fid) { fields.push_back(fid); });
             erase_tree(dst);
             if (fields.empty()) {
-              uni(s, fit->second);
+              uni_ids(s.ids, fit->second.ids);
             }
             for (const int fid : fields) {
-              Set v = s.empty() ? Set{} : refine(s, env.name(fid).substr(dst.size() + 1));
-              uni(v, fit->second);
+              Set v = s.ids.empty() ? s : refine(s, env.name(fid).substr(dst.size() + 1));
+              uni_ids(v.ids, fit->second.ids);
               put_id(fid, std::move(v));
             }
             put(dst, std::move(s));
+            mark_staged(dst);
             return;
           }
           erase_tree(dst);
           put(dst, std::move(s));
+          mark_staged(dst);
           return;
         }
       } else if (ln.get_name(c2) == "true" || ln.get_name(c2) == "1") {
         return;
       }
       erase_tree(dst);
-      put(dst, Set{n_ep});
+      put(dst, N::is_ref(ln.get_type(c2)) ? unknown(flow(n_ep)) : flow(n_ep));
       return;
     }
     if (N::is_attr_get(t)) {
@@ -2284,7 +2526,7 @@ private:
       if (all_const && !joined.empty()) {
         assign(dst, absl::StrCat(base, ".", joined));
       } else {
-        auto s = special(root_of(base)) ? Set{} : read(base);  // a memory read is valid (Q8)
+        auto s = special(root_of(base)) ? Set{} : unknown(read(base));  // a memory read is valid (Q8)
         erase_tree(dst);
         put(dst, std::move(s));
       }
@@ -2327,7 +2569,7 @@ private:
       }
       erase_tree(dst);
       if (!whole.empty() || named.empty()) {
-        put(dst, std::move(whole));
+        put(dst, unknown(std::move(whole)));
       }
       for (auto& [k, s] : plain) {
         put(dst + "." + k, std::move(s));
@@ -2347,10 +2589,20 @@ private:
       // value's valid flows (tolg note_op_valid).
       Set s;
       auto first = N::is_set_mask(t) ? (c1.is_invalid() ? c1 : ln.get_sibling_next(c1)) : c1;
+      std::vector<int> terms;
       for (auto c = first; !c.is_invalid(); c = ln.get_sibling_next(c)) {
         if (N::is_ref(ln.get_type(c))) {
-          uni(s, read(ln.get_name(c)));
+          const Set v = read(ln.get_name(c));
+          uni(s, v);
+          terms.push_back(v.expr);
+        } else {
+          terms.push_back(Vp_exprs::valid);
         }
+      }
+      if (N::is_log_and(t) || N::is_log_or(t)) {
+        s.expr = s.empty() ? Vp_exprs::valid : exprs.make('C', absl::StrCat(nid.get_class_index().value), std::move(terms));
+      } else if (!is_valid_flow_op(t)) {
+        s = unknown(std::move(s));
       }
       erase_tree(dst);
       put(dst, std::move(s));
@@ -2371,8 +2623,9 @@ private:
     tmp_field_eps.clear();
     wire_acc.clear();
     wires_read.clear();
+    reg_acc.clear();
     for (const auto& n : in_names) {
-      env.set(env.intern(n), Set{ep("I:" + n)});
+      env.set(env.intern(n), flow(ep("I:" + n)));
     }
     for (auto c = ln.get_first_child(ln.get_root()); !c.is_invalid(); c = ln.get_sibling_next(c)) {
       if (Lnast_ntype::is_stmts(ln.get_type(c))) {
@@ -2391,7 +2644,7 @@ private:
       const auto b = wire_final.find(w);
       const bool ea = a == wire_acc.end() || a->second.empty();
       const bool eb = b == wire_final.end() || b->second.empty();
-      return ea || eb ? ea == eb : a->second == b->second;
+      return ea || eb ? ea == eb : a->second.ids == b->second.ids;
     };
     const bool settled = std::ranges::all_of(wires_read, same_wire);
     wire_final = wire_acc;
@@ -2404,11 +2657,20 @@ private:
   }
   // An empty register is invalid where its own lambda reads its valid (R5):
   // its `E` endpoint is a nil there, and nothing elsewhere.
-  absl::flat_hash_set<int> live_empty;
+  // The valid it reads there is the one its writes stored, so their endpoints
+  // are read too.
+  absl::flat_hash_set<std::string> live_empty;
   if (const auto it = sinks.find("V"); it != sinks.end()) {
-    for (const int id : it->second) {
-      if (ep_str[static_cast<size_t>(id)].starts_with("E:")) {
-        live_empty.insert(id);
+    std::vector<int> todo(it->second.ids.begin(), it->second.ids.end());
+    while (!todo.empty()) {
+      const std::string e{vp_unstaged(ep_str[static_cast<size_t>(todo.back())])};
+      todo.pop_back();
+      if (!e.starts_with("E:") || !live_empty.insert(e).second) {
+        continue;
+      }
+      if (const auto acc = reg_acc.find(std::string_view(e).substr(2)); acc != reg_acc.end()) {
+        uni_ids(it->second.ids, acc->second.ids);
+        todo.insert(todo.end(), acc->second.ids.begin(), acc->second.ids.end());
       }
     }
   }
@@ -2416,15 +2678,16 @@ private:
   for (const auto& [sink, s] : sinks) {
     std::set<std::string> eps;
     bool cross = false;
-    for (const int id : s) {
+    for (const int id : s.ids) {
       const std::string& e = ep_str[static_cast<size_t>(id)];
-      if (e.starts_with("E:")) {
-        if (live_empty.contains(id)) {
-          eps.insert("N");
+      const auto plain = vp_unstaged(e);
+      if (plain.starts_with("E:")) {
+        if (live_empty.contains(plain)) {
+          eps.insert(plain.size() == e.size() ? "N" : "S:N");
         }
         continue;
       }
-      cross = cross || e.starts_with("I:") || e.starts_with("R:");
+      cross = cross || plain.starts_with("I:") || plain.starts_with("R:");
       eps.insert(e);
     }
     // Only a sink that reaches an input or a call can matter across units,
@@ -2434,6 +2697,40 @@ private:
     }
     f.flows.emplace(sink, std::move(eps));
   }
+  // The expressions of the fields of one record (a carry of a rolled loop keeps
+  // a port per field: its two ports are tied together).
+  const auto record_of = [](std::string_view sink) { return sink.substr(0, sink.find('.')); };
+  absl::flat_hash_map<std::string_view, int> fields;
+  for (const auto& [sink, eps] : f.flows) {
+    if (sink.find('.') != std::string::npos && !(sink.starts_with("O:") && valid_port_loop_unit(ln))) {
+      ++fields[record_of(sink)];
+    }
+  }
+  absl::flat_hash_map<int, int> placed{
+      {Vp_exprs::valid, 0}
+  };
+  std::function<int(int)> place = [&](int id) -> int {
+    if (const auto it = placed.find(id); it != placed.end()) {
+      return it->second;
+    }
+    auto n = exprs.at(id);
+    if (n.kind == 'L' && n.text.starts_with("E:") && !live_empty.contains(n.text)) {
+      return placed[id] = 0;  // valid to every reader but its own unit, which does not ask
+    }
+    for (int& a : n.args) {
+      a = place(a);
+    }
+    if (f.nodes.empty()) {
+      f.nodes.push_back(Vp_exprs::Node{'T', {}, {}});
+    }
+    f.nodes.push_back(std::move(n));
+    return placed[id] = static_cast<int>(f.nodes.size()) - 1;
+  };
+  for (const auto& [sink, eps] : f.flows) {
+    if (const auto it = fields.find(record_of(sink)); it != fields.end() && it->second > 1 && sink.find('.') != std::string::npos) {
+      f.exprs.emplace(sink, place(sinks.at(sink).expr));
+    }
+  }
   return f;
 }
 
@@ -2441,6 +2738,10 @@ private:
 struct Valid_ports {
   std::vector<std::string> in;   // input entries with `<entry>__valid`, in port order
   std::vector<std::string> out;  // output entries with `<entry>__valid`, in port order
+  // The entries that have no port of their own: their valid always equals that
+  // of the entry named here, a field of the same record, and uses its port.
+  std::map<std::string, std::string, std::less<>> in_shared;
+  std::map<std::string, std::string, std::less<>> out_shared;
   // Its outputs are its own commit points: its ports carry no valid (a `pipe`,
   // a rolled loop body) or a caller that does not model valids (a `fluid`, a
   // unit read from Verilog) instantiates it. Else an output commits only where
@@ -2451,10 +2752,14 @@ struct Valid_ports {
 };
 
 [[nodiscard]] inline std::string valid_ports_text(const Valid_ports& p) {
-  return absl::StrCat("in:", absl::StrJoin(p.in, ","), "\tout:", absl::StrJoin(p.out, ","), "\tlocal:", p.local_commit ? 1 : 0);
+  return absl::StrCat("in:", absl::StrJoin(p.in, ","), "\tout:", absl::StrJoin(p.out, ","), "\tlocal:", p.local_commit ? 1 : 0,
+                      p.in_shared.empty() ? "" : "\tin=" + absl::StrJoin(p.in_shared, ",", absl::PairFormatter("=")),
+                      p.out_shared.empty() ? "" : "\tout=" + absl::StrJoin(p.out_shared, ",", absl::PairFormatter("=")));
 }
 
 const Valid_ports& valid_ports_of(const Lnast* ln, const uPass_tolg::Registry& registry);
+// The stages of `ln` whose valid crosses one of its call ports (valid_port_stages).
+const std::vector<std::string>& valid_port_stages_of(const Lnast* ln, const uPass_tolg::Registry& registry);
 // The unit a call spelling of `caller` lowers to (resolve_callee_lnast, with
 // an exact-name index first).
 std::shared_ptr<Lnast> valid_port_callee(std::string_view name, const uPass_tolg::Registry& registry, std::string_view caller);
@@ -2556,6 +2861,262 @@ private:
   std::vector<std::pair<std::string, int>> sorted_;
 };
 
+// The stages (by root name) whose valid crosses a call port of `u`, sorted: a
+// value they delay drives a hidden output valid of its own (`own`, may be
+// null), or the hidden valid input of a callee. `callee(k)` gives the ports and
+// the unit call k resolves to (null for a builtin, which passes its arguments).
+template <typename Callee>
+[[nodiscard]] std::vector<std::string> valid_port_stages(const Vp_unit& u, const Valid_ports* own, Callee&& callee) {
+  std::set<std::string> stages;
+  absl::flat_hash_set<std::string> seen;  // builtin calls
+  std::function<void(const std::set<std::string>&)> collect = [&](const std::set<std::string>& eps) {
+    for (const auto& text : eps) {
+      const auto e = vp_unstaged(text);
+      if (e.starts_with("T:")) {
+        stages.emplace(e.substr(2));
+        continue;
+      }
+      if (!e.starts_with("R:")) {
+        continue;
+      }
+      const std::string args = absl::StrCat("A:", e.substr(2, e.find(':', 2) - 2), ":");
+      size_t k = 0;
+      std::from_chars(args.data() + 2, args.data() + args.size() - 1, k);
+      if (k >= u.target.size() || u.target[k] >= 0 || !seen.insert(args).second) {
+        continue;
+      }
+      for (auto it = u.facts.flows.lower_bound(args); it != u.facts.flows.end() && it->first.starts_with(args); ++it) {
+        collect(it->second);
+      }
+    }
+  };
+  const Vp_matcher own_out(own == nullptr ? std::vector<std::string>{} : own->out);
+  for (const auto& [sink, eps] : u.facts.flows) {
+    if (sink.starts_with("O:")) {
+      if (!own_out(std::string_view(sink).substr(2)).empty()) {
+        collect(eps);
+      }
+    } else if (sink.starts_with("A:")) {
+      const auto colon = sink.find(':', 2);
+      size_t k = 0;
+      std::from_chars(sink.data() + 2, sink.data() + colon, k);
+      if (k >= u.target.size() || u.target[k] < 0) {
+        continue;
+      }
+      const auto [ports, ln] = callee(k);
+      if (ports != nullptr && !Vp_matcher(ports->in)(valid_port_arg_input(std::string_view(sink).substr(colon + 1), ln->io_meta().inputs)).empty()) {
+        collect(eps);
+      }
+    }
+  }
+  return {stages.begin(), stages.end()};
+}
+
+// The valid ports of the fields of one record that always carry the same valid
+// share a port: the class of each data input and output id. It starts with one
+// class per record and splits a class while two fields of it are given different
+// expressions (Valid_port_facts::exprs): an input by any call that binds it, an
+// output by its own body. What is left is equal by induction over the ports. A
+// field with no expression, a carry of a rolled loop and a port that a unit
+// with an unknown body (Vp_unit::havoc 2) may bind keep a port of their own.
+struct Vp_classes {
+  std::vector<int> in;
+  std::vector<int> out;
+};
+[[nodiscard]] inline Vp_classes valid_port_classes(const std::vector<Vp_unit>& units, const std::vector<uint8_t>& reach,
+                                                   const std::vector<std::vector<int>>& in_id, const std::vector<std::vector<int>>& out_id,
+                                                   const std::vector<Vp_matcher>& in_m, const std::vector<Vp_matcher>& out_m, const std::vector<uint8_t>& on_in,
+                                                   const std::vector<uint8_t>& on_out) {
+  Vp_classes cls{std::vector<int>(on_in.size(), 0), std::vector<int>(on_out.size(), 0)};
+  int next = 0;
+  std::vector<uint8_t> alone(units.size(), 0);  // its inputs may be bound by an unknown body
+  for (size_t i = 0; i < units.size(); ++i) {
+    if (reach[i] && units[i].havoc == 2) {
+      for (const auto c : units[i].havoc_calls) {
+        if (c >= 0) {
+          alone[static_cast<size_t>(c)] = 1;
+        }
+      }
+    }
+  }
+  bool any = false;  // some class has two ports
+  for (size_t i = 0; i < units.size(); ++i) {
+    const auto start
+        = [&](const std::vector<std::string>& entries, const std::vector<int>& ids, const std::vector<uint8_t>& on, bool split, std::vector<int>& to) {
+            absl::flat_hash_map<std::string_view, int> records;
+            for (size_t k = 0; k < entries.size(); ++k) {
+              const int x = ids[k];
+              if (x < 0 || !on[static_cast<size_t>(x)]) {
+                continue;
+              }
+              const auto dot = entries[k].find('.');
+              if (split || units[i].loop || dot == std::string::npos) {
+                to[static_cast<size_t>(x)] = next++;
+                continue;
+              }
+              const auto [it, fresh] = records.try_emplace(std::string_view(entries[k]).substr(0, dot), next);
+              next += fresh ? 1 : 0;
+              any = any || !fresh;
+              to[static_cast<size_t>(x)] = it->second;
+            }
+          };
+    start(units[i].in_entries, in_id[i], on_in, alone[i] != 0, cls.in);
+    start(units[i].out_entries, out_id[i], on_out, units[i].havoc == 2, cls.out);
+  }
+  // What a value of one round is: 0 is always valid, equal ids equal functions.
+  using Key = std::tuple<char, size_t, std::string, std::vector<int>>;
+  absl::flat_hash_map<Key, int> ids;
+  std::vector<std::vector<int>> atoms;  // an AND's operands, itself for the rest
+  while (any) {
+    ids.clear();
+    atoms.assign(1, {});
+    const auto value = [&](char kind, size_t at, std::string text, std::vector<int> args) {
+      const auto [it, fresh] = ids.try_emplace(Key{kind, at, std::move(text), std::move(args)}, static_cast<int>(atoms.size()));
+      if (fresh) {
+        atoms.push_back(kind == '&' ? std::get<3>(it->first) : std::vector<int>{it->second});
+      }
+      return it->second;
+    };
+    const auto both = [&](const std::vector<int>& vs) {
+      std::set<int> all;
+      for (const int v : vs) {
+        all.insert(atoms[static_cast<size_t>(v)].begin(), atoms[static_cast<size_t>(v)].end());
+      }
+      return all.empty() ? 0 : all.size() == 1 ? *all.begin() : value('&', 0, {}, {all.begin(), all.end()});
+    };
+    std::vector<int> split_in(on_in.size(), 0);  // the expressions bound to an input so far
+    std::vector<int> split_out(on_out.size(), 0);
+    for (size_t i = 0; i < units.size(); ++i) {
+      const auto& u = units[i];
+      if (!reach[i] || u.havoc != 0 || (u.kind != Vp_kind::part && u.kind != Vp_kind::opaque)) {
+        continue;
+      }
+      std::vector<int> done(u.facts.nodes.size(), -1);
+      const auto unknown = [&](std::string_view text) { return value('u', i, std::string(text), {}); };
+      std::function<int(int)> eval = [&](int id) -> int {
+        if (id <= 0 || static_cast<size_t>(id) >= done.size()) {
+          return id == 0 ? 0 : unknown(absl::StrCat("#", id));
+        }
+        if (done[static_cast<size_t>(id)] >= 0) {
+          return done[static_cast<size_t>(id)];
+        }
+        const auto& nd = u.facts.nodes[static_cast<size_t>(id)];
+        std::vector<int> args;
+        for (const int a : nd.args) {
+          args.push_back(eval(a));
+        }
+        const std::string_view text = nd.text;
+        const auto ports = [&](const std::vector<int>& at, const std::vector<int>& to, const std::vector<uint8_t>& on, const std::vector<int>& of, char kind,
+                               std::string_view call) {
+          if (at.empty()) {
+            return unknown(text);
+          }
+          std::vector<int> vs;
+          for (const int k : at) {
+            const auto x = static_cast<size_t>(to[static_cast<size_t>(k)]);
+            vs.push_back(on[x] ? value(kind, i, absl::StrCat(call, ":", of[x]), {}) : 0);
+          }
+          return both(vs);
+        };
+        int out = 0;
+        if (nd.kind == '&') {
+          out = both(args);
+        } else if (nd.kind == 'G') {
+          out = args.front();
+        } else if (nd.kind == '?') {
+          out = std::ranges::all_of(args, [&](int a) { return a == args.front(); }) ? args.front() : value('?', i, nd.text, std::move(args));
+        } else if (nd.kind == 'C') {
+          // Operands with one valid between them give that valid; else the
+          // operands' values count too (note_op_valid).
+          for (auto a = args.size(); a-- > 0 && out >= 0;) {
+            out = out == 0 ? args[a] : out == args[a] ? out : -1;
+          }
+          out = out >= 0 ? out : value('C', i, nd.text, std::move(args));
+        } else if (nd.kind == 'S') {
+          out = value('S', i, nd.text, std::move(args));
+        } else if (nd.kind == 'L' && text.starts_with("I:")) {
+          out = ports(in_m[i](text.substr(2)), in_id[i], on_in, cls.in, 'i', "");
+        } else if (nd.kind == 'L' && text.starts_with("R:")) {
+          const auto c = text.find(':', 2);
+          size_t k = 0;
+          std::from_chars(text.data() + 2, text.data() + c, k);
+          const auto t = k < u.target.size() ? u.target[k] : -1;
+          if (t < 0 || units[static_cast<size_t>(t)].kind != Vp_kind::part) {
+            out = unknown(text);  // a builtin, or a result with no valid port
+          } else {
+            const auto ci = static_cast<size_t>(t);
+            const auto path = text.substr(c + 1);
+            auto at = out_m[ci](path);
+            if (at.empty() && !units[ci].unwrap.empty() && path != "*") {
+              at = out_m[ci](absl::StrCat(units[ci].unwrap, ".", path));
+            }
+            out = ports(at, out_id[ci], on_out, cls.out, 'r', text.substr(2, c - 2));
+          }
+        } else {
+          out = unknown(absl::StrCat(std::string_view(&nd.kind, 1), text));  // a nil, a register, a wire, no model
+        }
+        return done[static_cast<size_t>(id)] = out;
+      };
+      for (const auto& [sk, eps] : u.facts.flows) {
+        const auto expr = [&] {
+          const auto it = u.facts.exprs.find(sk);
+          return it == u.facts.exprs.end() ? unknown(sk) : eval(it->second);
+        };
+        if (sk.starts_with("O:")) {
+          const auto at = out_m[i](std::string_view(sk).substr(2));
+          if (at.size() == 1 && u.out_entries[static_cast<size_t>(at.front())] == std::string_view(sk).substr(2)) {
+            const auto x = static_cast<size_t>(out_id[i][static_cast<size_t>(at.front())]);
+            split_out[x] = on_out[x] ? expr() : 0;
+          }
+          continue;
+        }
+        const auto c = sk.find(':', 2);
+        if (!sk.starts_with("A:") || c == std::string::npos) {
+          continue;
+        }
+        size_t k = 0;
+        std::from_chars(sk.data() + 2, sk.data() + c, k);
+        if (k >= u.target.size() || u.target[k] < 0) {
+          continue;
+        }
+        const auto ci = static_cast<size_t>(u.target[k]);
+        const auto entry = valid_port_arg_input(std::string_view(sk).substr(c + 1), *units[ci].inputs);
+        for (const int a : in_m[ci](entry)) {
+          const auto x = static_cast<size_t>(in_id[ci][static_cast<size_t>(a)]);
+          if (!on_in[x]) {
+            continue;
+          }
+          const int v = units[ci].in_entries[static_cast<size_t>(a)] == entry ? expr() : unknown(absl::StrCat(sk, "#", x));
+          if (v != 0) {
+            split_in[x] = value('b', i, std::to_string(k), {split_in[x], v});
+          }
+        }
+      }
+    }
+    any = false;
+    absl::flat_hash_map<std::pair<int, int>, int> parts;
+    absl::flat_hash_set<int> kept;
+    const auto split = [&](const std::vector<uint8_t>& on, const std::vector<int>& by, std::vector<int>& to) {
+      for (size_t x = 0; x < on.size(); ++x) {
+        if (!on[x]) {
+          continue;
+        }
+        const auto [it, fresh] = parts.try_emplace(std::pair{to[x], by[x]}, next);
+        if (fresh && kept.insert(to[x]).second) {
+          it->second = to[x];  // the first part keeps the class
+        } else if (fresh) {
+          ++next;
+          any = true;
+        }
+        to[x] = it->second;
+      }
+    };
+    split(on_in, split_in, cls.in);
+    split(on_out, split_out, cls.out);
+  }
+  return cls;
+}
+
 // Solves the registry: MAYBE INVALID floods forward from each local nil
 // (through a call result into the caller, through an argument into the callee),
 // DEMANDED floods backward from each `.[valid]` read and commit point (a
@@ -2640,7 +3201,7 @@ private:
       any_nil = u.havoc_nil;
       continue;
     }
-    any_nil = std::ranges::any_of(u.facts.flows, [](const auto& fl) { return fl.second.contains("N"); });
+    any_nil = std::ranges::any_of(u.facts.flows, [](const auto& fl) { return fl.second.contains("N") || fl.second.contains("S:N"); });
   }
   if (!any_nil) {
     std::vector<Valid_ports> out(n);
@@ -2668,6 +3229,9 @@ private:
     std::vector<int> ins;  // input ids of this unit
     std::vector<int> res;  // output ids of callees
     bool nil = false;
+    std::vector<int> staged_ins;  // the same three behind a `stage` (`S:`)
+    std::vector<int> staged_res;
+    bool staged_nil = false;
   };
   std::vector<std::vector<Flow>> flows(n);
   for (size_t i = 0; i < n; ++i) {
@@ -2728,14 +3292,16 @@ private:
     // A passthrough result is expanded once per flow (a worklist, not a
     // recursion): chained builtins would otherwise expand every path of the
     // DAG of their results, exponentially.
-    absl::flat_hash_set<size_t> expanded_k;
-    std::vector<size_t> pending_k;
-    std::function<void(std::string_view, Flow&)> add_ep = [&](std::string_view e, Flow& fl) {
+    absl::flat_hash_set<std::pair<size_t, bool>> expanded_k;  // (call, behind a stage)
+    std::vector<std::pair<size_t, bool>> pending_k;
+    std::function<void(std::string_view, bool, Flow&)> add_ep = [&](std::string_view text, bool behind, Flow& fl) {
+      const auto e = vp_unstaged(text);
+      const bool staged = behind || e.size() != text.size();
       if (e == "N") {
-        fl.nil = true;
+        (staged ? fl.staged_nil : fl.nil) = true;
       } else if (e.starts_with("I:")) {
         for (const int x : in_m[i](e.substr(2))) {
-          fl.ins.push_back(in_id[i][static_cast<size_t>(x)]);
+          (staged ? fl.staged_ins : fl.ins).push_back(in_id[i][static_cast<size_t>(x)]);
         }
       } else if (e.starts_with("R:")) {
         const auto c = e.find(':', 2);
@@ -2749,8 +3315,8 @@ private:
           return;
         }
         if (u.target[k] < 0) {
-          if (passthru.contains(k) && expanded_k.insert(k).second) {
-            pending_k.push_back(k);
+          if (passthru.contains(k) && expanded_k.emplace(k, staged).second) {
+            pending_k.emplace_back(k, staged);
           }
           return;
         }
@@ -2764,7 +3330,7 @@ private:
           m = out_m[ci](absl::StrCat(cu.unwrap, ".", path));
         }
         for (const int x : m) {
-          fl.res.push_back(out_id[ci][static_cast<size_t>(x)]);
+          (staged ? fl.staged_res : fl.res).push_back(out_id[ci][static_cast<size_t>(x)]);
         }
       }
     };
@@ -2815,19 +3381,19 @@ private:
       expanded_k.clear();
       pending_k.clear();
       for (const auto& e : eps) {
-        add_ep(e, fl);
+        add_ep(e, false, fl);
       }
       while (!pending_k.empty()) {
-        const auto pk = pending_k.back();
+        const auto [pk, behind] = pending_k.back();
         pending_k.pop_back();
         for (const auto& pe : passthru.at(pk)) {
-          add_ep(pe, fl);
+          add_ep(pe, behind, fl);
         }
       }
-      std::ranges::sort(fl.ins);
-      fl.ins.erase(std::unique(fl.ins.begin(), fl.ins.end()), fl.ins.end());
-      std::ranges::sort(fl.res);
-      fl.res.erase(std::unique(fl.res.begin(), fl.res.end()), fl.res.end());
+      for (auto* ids : {&fl.ins, &fl.res, &fl.staged_ins, &fl.staged_res}) {
+        std::ranges::sort(*ids);
+        ids->erase(std::unique(ids->begin(), ids->end()), ids->end());
+      }
       if (fl.kind == 'O' && local_commit[i]) {
         // Its own commit point (and still a source for nothing: no port).
         fl.kind = 'C';
@@ -2855,7 +3421,8 @@ private:
     }
   }
 
-  // DEMANDED (backward).
+  // DEMANDED (backward): 1 for a check, 2 for a `.[valid]` read. Only a read
+  // goes back through a stage: a check adds no valid register to one.
   std::vector<uint8_t> d_in(in_unit.size(), 0);
   std::vector<uint8_t> d_out(out_unit.size(), 0);
   std::vector<std::vector<std::pair<int, int>>> by_out_sink(out_unit.size());  // out id -> (unit, flow) whose O sink it is
@@ -2874,50 +3441,56 @@ private:
   }
   std::vector<int> win;   // newly demanded in ids
   std::vector<int> wout;  // newly demanded out ids
-  const auto demand_in = [&](int x) {
-    if (!d_in[static_cast<size_t>(x)]) {
-      d_in[static_cast<size_t>(x)] = 1;
+  const auto demand_in = [&](int x, uint8_t level) {
+    if (d_in[static_cast<size_t>(x)] < level) {
+      d_in[static_cast<size_t>(x)] = level;
       win.push_back(x);
     }
   };
-  const auto demand_out = [&](int x) {
-    if (!d_out[static_cast<size_t>(x)]) {
-      d_out[static_cast<size_t>(x)] = 1;
+  const auto demand_out = [&](int x, uint8_t level) {
+    if (d_out[static_cast<size_t>(x)] < level) {
+      d_out[static_cast<size_t>(x)] = level;
       wout.push_back(x);
     }
   };
-  std::vector<std::vector<uint8_t>> flow_dem(n);
-  const auto demand_flow = [&](size_t i, size_t f, bool ins) {
+  std::vector<std::vector<std::array<uint8_t, 2>>> flow_dem(n);  // per flow: the level its results, and its inputs, were asked at
+  const auto demand_flow = [&](size_t i, size_t f, bool ins, uint8_t level) {
     auto& done = flow_dem[i][f];
-    if (done >= (ins ? 2 : 1)) {
-      return;
-    }
-    done = ins ? 2 : 1;
     const auto& fl = flows[i][f];
-    for (const int x : fl.res) {
-      demand_out(x);
-    }
-    if (ins) {
-      for (const int x : fl.ins) {
-        demand_in(x);
+    const auto ask = [&](uint8_t& had, const std::vector<int>& plain, const std::vector<int>& staged, const auto& demand) {
+      if (had >= level) {
+        return;
       }
+      had = level;
+      for (const int x : plain) {
+        demand(x, level);
+      }
+      if (level == 2) {
+        for (const int x : staged) {
+          demand(x, level);
+        }
+      }
+    };
+    ask(done[0], fl.res, fl.staged_res, demand_out);
+    if (ins) {
+      ask(done[1], fl.ins, fl.staged_ins, demand_in);
     }
   };
   for (size_t i = 0; i < n; ++i) {
-    flow_dem[i].assign(flows[i].size(), 0);
+    flow_dem[i].assign(flows[i].size(), {0, 0});
     for (size_t f = 0; f < flows[i].size(); ++f) {
       const auto& fl = flows[i][f];
       switch (fl.kind) {
         case 'V':
-        case 'H': demand_flow(i, f, true); break;
+        case 'H': demand_flow(i, f, true, 2); break;
         case 'C':
           if (units[i].check_on) {
-            demand_flow(i, f, true);
+            demand_flow(i, f, true, 1);
           }
           break;
         case 'O':
           if (units[i].check_on && may_be_top(i)) {
-            demand_flow(i, f, false);  // a top's output check reads its call results' valids
+            demand_flow(i, f, false, 1);  // a top's output check reads its call results' valids
           }
           break;
         default: break;
@@ -2929,22 +3502,27 @@ private:
       const int x = wout.back();
       wout.pop_back();
       for (const auto& [i, f] : by_out_sink[static_cast<size_t>(x)]) {
-        demand_flow(static_cast<size_t>(i), static_cast<size_t>(f), true);
+        demand_flow(static_cast<size_t>(i), static_cast<size_t>(f), true, d_out[static_cast<size_t>(x)]);
       }
       continue;
     }
     const int x = win.back();
     win.pop_back();
     for (const auto& [i, f] : by_in_sink[static_cast<size_t>(x)]) {
-      demand_flow(static_cast<size_t>(i), static_cast<size_t>(f), true);
+      demand_flow(static_cast<size_t>(i), static_cast<size_t>(f), true, d_in[static_cast<size_t>(x)]);
     }
   }
 
-  // MAYBE INVALID (forward).
+  // MAYBE INVALID (forward): 1 only behind a stage, 2 also without one.
   std::vector<uint8_t> m_in(in_unit.size(), 0);
   std::vector<uint8_t> m_out(out_unit.size(), 0);
-  std::vector<std::vector<std::pair<int, int>>> by_in_src(in_unit.size());    // in id -> flows reading it
-  std::vector<std::vector<std::pair<int, int>>> by_out_src(out_unit.size());  // out id -> flows reading it
+  struct Reader {
+    int unit = 0;
+    int flow = 0;
+    bool staged = false;
+  };
+  std::vector<std::vector<Reader>> by_in_src(in_unit.size());    // in id -> flows reading it
+  std::vector<std::vector<Reader>> by_out_src(out_unit.size());  // out id -> flows reading it
   for (size_t i = 0; i < n; ++i) {
     for (size_t f = 0; f < flows[i].size(); ++f) {
       const auto& fl = flows[i][f];
@@ -2952,27 +3530,33 @@ private:
         continue;
       }
       for (const int x : fl.ins) {
-        by_in_src[static_cast<size_t>(x)].emplace_back(static_cast<int>(i), static_cast<int>(f));
+        by_in_src[static_cast<size_t>(x)].push_back({static_cast<int>(i), static_cast<int>(f), false});
       }
       for (const int x : fl.res) {
-        by_out_src[static_cast<size_t>(x)].emplace_back(static_cast<int>(i), static_cast<int>(f));
+        by_out_src[static_cast<size_t>(x)].push_back({static_cast<int>(i), static_cast<int>(f), false});
+      }
+      for (const int x : fl.staged_ins) {
+        by_in_src[static_cast<size_t>(x)].push_back({static_cast<int>(i), static_cast<int>(f), true});
+      }
+      for (const int x : fl.staged_res) {
+        by_out_src[static_cast<size_t>(x)].push_back({static_cast<int>(i), static_cast<int>(f), true});
       }
     }
   }
   std::vector<int> min_;
   std::vector<int> mout;
   std::vector<std::vector<uint8_t>> fired(n);
-  const auto fire = [&](size_t i, size_t f) {
-    if (fired[i][f]) {
+  const auto fire = [&](size_t i, size_t f, uint8_t level) {
+    if (fired[i][f] >= level) {
       return;
     }
-    fired[i][f] = 1;
+    fired[i][f] = level;
     const auto& fl = flows[i][f];
     if (fl.kind == 'O' || fl.kind == 'H') {
       if (fl.kind == 'O' || units[i].kind == Vp_kind::part) {
         for (const int x : fl.kind == 'O' ? fl.sink : out_id[i]) {
-          if (!m_out[static_cast<size_t>(x)]) {
-            m_out[static_cast<size_t>(x)] = 1;
+          if (m_out[static_cast<size_t>(x)] < level) {
+            m_out[static_cast<size_t>(x)] = level;
             mout.push_back(x);
           }
         }
@@ -2980,8 +3564,8 @@ private:
     }
     if (fl.kind == 'A' || fl.kind == 'H') {
       for (const int x : fl.sink) {
-        if (!m_in[static_cast<size_t>(x)]) {
-          m_in[static_cast<size_t>(x)] = 1;
+        if (m_in[static_cast<size_t>(x)] < level) {
+          m_in[static_cast<size_t>(x)] = level;
           min_.push_back(x);
         }
       }
@@ -2991,7 +3575,9 @@ private:
     fired[i].assign(flows[i].size(), 0);
     for (size_t f = 0; f < flows[i].size(); ++f) {
       if (flows[i][f].nil) {
-        fire(i, f);
+        fire(i, f, 2);
+      } else if (flows[i][f].staged_nil) {
+        fire(i, f, 1);
       }
     }
   }
@@ -2999,18 +3585,29 @@ private:
     if (!mout.empty()) {
       const int x = mout.back();
       mout.pop_back();
-      for (const auto& [i, f] : by_out_src[static_cast<size_t>(x)]) {
-        fire(static_cast<size_t>(i), static_cast<size_t>(f));
+      for (const auto& r : by_out_src[static_cast<size_t>(x)]) {
+        fire(static_cast<size_t>(r.unit), static_cast<size_t>(r.flow), r.staged ? uint8_t{1} : m_out[static_cast<size_t>(x)]);
       }
       continue;
     }
     const int x = min_.back();
     min_.pop_back();
-    for (const auto& [i, f] : by_in_src[static_cast<size_t>(x)]) {
-      fire(static_cast<size_t>(i), static_cast<size_t>(f));
+    for (const auto& r : by_in_src[static_cast<size_t>(x)]) {
+      fire(static_cast<size_t>(r.unit), static_cast<size_t>(r.flow), r.staged ? uint8_t{1} : m_in[static_cast<size_t>(x)]);
     }
   }
 
+  // Where both meet: a check needs a path without a stage on both sides.
+  const auto minted = [](uint8_t demand, uint8_t maybe) { return demand > 0 && maybe > 0 && demand + maybe > 2; };
+  std::vector<uint8_t> on_in(in_unit.size(), 0);
+  std::vector<uint8_t> on_out(out_unit.size(), 0);
+  for (size_t x = 0; x < on_in.size(); ++x) {
+    on_in[x] = minted(d_in[x], m_in[x]) ? 1 : 0;
+  }
+  for (size_t x = 0; x < on_out.size(); ++x) {
+    on_out[x] = minted(d_out[x], m_out[x]) ? 1 : 0;
+  }
+  const auto classes = valid_port_classes(units, reach, in_id, out_id, in_m, out_m, on_in, on_out);
   std::vector<Valid_ports> out(n);
   for (size_t i = 0; i < n; ++i) {
     out[i].local_commit = local_commit[i] != 0;
@@ -3022,11 +3619,11 @@ private:
     std::vector<uint8_t> out_on(u.out_entries.size(), 0);
     for (size_t k = 0; k < in_id[i].size(); ++k) {
       const int x = in_id[i][k];
-      in_on[k] = x >= 0 && m_in[static_cast<size_t>(x)] && d_in[static_cast<size_t>(x)];
+      in_on[k] = x >= 0 && on_in[static_cast<size_t>(x)] != 0;
     }
     for (size_t k = 0; k < out_id[i].size(); ++k) {
       const int x = out_id[i][k];
-      out_on[k] = m_out[static_cast<size_t>(x)] && d_out[static_cast<size_t>(x)];
+      out_on[k] = on_out[static_cast<size_t>(x)];
     }
     if (u.loop) {
       // A carry's two valid ports exist together: the loop descriptor ties them.
@@ -3047,14 +3644,22 @@ private:
       }
     }
     absl::flat_hash_set<std::string_view> in_seen;
+    absl::flat_hash_map<int, std::string_view> in_owner;  // class -> the entry whose port carries it
+    absl::flat_hash_map<int, std::string_view> out_owner;
     for (size_t k = 0; k < u.in_entries.size(); ++k) {
       if (in_on[k] && in_seen.insert(u.in_entries[k]).second) {
         out[i].in.push_back(u.in_entries[k]);
+        if (const auto [it, fresh] = in_owner.try_emplace(classes.in[static_cast<size_t>(in_id[i][k])], u.in_entries[k]); !fresh) {
+          out[i].in_shared.emplace(u.in_entries[k], it->second);
+        }
       }
     }
     for (size_t k = 0; k < u.out_entries.size(); ++k) {
       if (out_on[k]) {
         out[i].out.push_back(u.out_entries[k]);
+        if (const auto [it, fresh] = out_owner.try_emplace(classes.out[static_cast<size_t>(out_id[i][k])], u.out_entries[k]); !fresh) {
+          out[i].out_shared.emplace(u.out_entries[k], it->second);
+        }
       }
     }
   }
@@ -3087,6 +3692,8 @@ public:
       , valid_taps_(io_setup.valid_taps)
       , vld_in_ports_(io_setup.valid_in_ports.begin(), io_setup.valid_in_ports.end())
       , vld_out_ports_(std::move(io_setup.valid_out_ports))
+      , vld_in_shared_(std::move(io_setup.valid_in_shared))
+      , vld_out_shared_(std::move(io_setup.valid_out_shared))
       , vld_local_commit_(io_setup.valid_local_commit) {}
 
 private:
@@ -3099,8 +3706,14 @@ private:
     std::string min_txt;
     std::string max_txt;
     Lnast_nid decl_nid;      // for located diagnostics
+    Lnast_nid type_nid;      // the declared type, invalid when untyped
     int32_t decl_color = 0;  // block region at the declare
+    // The declaration names a register control (`enable=`, `clear_pin=`, ...),
+    // so it is a chain of N empty registers, not a depth-N delay.
+    bool controlled = false;
   };
+
+  struct Reg_info;
 
   // Per call-result name: the callee output's declared stages
   // interval + kind, recorded when the Sub is created and consumed by the
@@ -3248,7 +3861,8 @@ public:
       // A `validcheck=false` unit gets no commit point, but a valid it passes
       // on a port is still computed.
       vld_demand_ = compute_valid_demand(*lnast_, vld_check_on_ || (lib_ != nullptr && (force_chk || !extra_chk.empty())), extra.empty() ? nullptr : &extra,
-                                         force_chk || !extra_chk.empty(), extra_chk.empty() ? nullptr : &extra_chk);
+                                         force_chk || !extra_chk.empty(), extra_chk.empty() ? nullptr : &extra_chk,
+                                         registry_ == nullptr ? nullptr : &valid_port_stages_of(lnast_.get(), *registry_));
     }
     // name the hidden valid inputs, so a simulation whose top this
     // is ties them to 1 (its testbench drives valid values) -- never by
@@ -3256,7 +3870,9 @@ public:
     if (!vld_in_ports_.empty()) {
       std::vector<std::string> names;
       for (const auto& e : vld_in_ports_) {
-        names.push_back(valid_port_name(e));
+        if (!vld_in_shared_.contains(e)) {
+          names.push_back(valid_port_name(e));
+        }
       }
       std::ranges::sort(names);
       g_->get_input_node().attr(livehd::attrs::valid_port_inputs).set(absl::StrJoin(names, "\n"));
@@ -3280,6 +3896,7 @@ public:
     widen_untyped_regs();
     sign_fluid_flops();
     finalize_valid_regs();
+    finalize_ctl_stages();
     cur_color_ = 0;  // the last reg's region must not leak into mem/output glue
     // An output array built entry by entry is its memory's whole read.
     for (const auto& name : output_array_mems_) {
@@ -3413,6 +4030,8 @@ public:
     check_clock_reset_flow();
     check_builtin_memory_clocks();
     check_verilog_clock_idioms();
+
+    drop_shared_ctl_valids();
 
     // Lower the declared per-output intervals as pendings.
     stamp_output_pendings();
@@ -3875,6 +4494,9 @@ private:
       const auto op = livehd::graph_util::type_op_of(n);
       if (op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Mux || op == Ntype_op::Hotmux) {
         glue_nids_.insert(n.get_debug_nid());
+        if (glue_merge_var_ != 0 && (op == Ntype_op::Mux || op == Ntype_op::Hotmux)) {
+          glue_var_.insert_or_assign(n.get_debug_nid(), glue_merge_var_);
+        }
         if (!if_frames_.empty()) {
           glue_frame_.insert_or_assign(n.get_debug_nid(), if_frames_.back());
         }
@@ -4493,19 +5115,35 @@ private:
       return;
     }
     auto it = reg_info_.find(std::string(lnast_->get_name(tgt)));
-    if (it == reg_info_.end()) {
+    const bool on_stage = it == reg_info_.end() && pending_stage_.contains(lnast_->get_name(tgt));
+    if (on_stage) {
+      it = stage_info_.find(std::string(lnast_->get_name(tgt)));  // consumed at the stage's store
+    } else if (it == reg_info_.end()) {
       // Not a flop reg (yet): stash for a later array/memory declare (the
       // importer emits the attr_set before the declare it qualifies).
       auto key_sv = lnast_->get_name(key_n);
       auto val_n0 = lnast_->get_sibling_next(key_n);
       auto val_sv = val_n0.is_invalid() ? std::string_view{"true"} : std::string_view(lnast_->get_name(val_n0));
-      pending_attrs_[std::string(lnast_->get_name(tgt))][std::string(key_sv)] = std::string(val_sv);
+      const std::string target{lnast_->get_name(tgt)};
+      pending_attrs_[target][std::string(key_sv)] = std::string(val_sv);
+      if (const auto pin = attr_signal_here(key_sv, val_n0); !pin.is_invalid()) {
+        pending_attr_pins_[target].insert_or_assign(std::string(key_sv), pin);
+      }
+      pending_attr_sites_[target][std::string(key_sv)] = nid;
+      if (key_sv == "ports") {
+        if (auto mit = mem_map_.find(target); mit != mem_map_.end()) {
+          mit->second.has_port_budget = true;
+        }
+      }
       return;
     }
     auto& info = it->second;
     auto key = lnast_->get_name(key_n);
     auto val_n = lnast_->get_sibling_next(key_n);
     auto val = val_n.is_invalid() ? std::string_view{"true"} : std::string_view(lnast_->get_name(val_n));
+    if (const auto pin = attr_signal_here(key, val_n); !pin.is_invalid()) {
+      info.bound.insert_or_assign(std::string(key), pin);
+    }
     if ((key == "reset_pin")) {
       info.reset_pin_name = std::string(val);
     } else if ((key == "clear_pin")) {
@@ -4519,9 +5157,9 @@ private:
       // updates (a latch: is transparent) only while it holds. It is ANDed onto
       // the OR-of-write-conditions the branch machinery already derives, so an
       // `if`-guarded write inside an `enable=`-qualified reg keeps BOTH guards.
-      // The value is a plain ref (prp2lnast hoists the expression into a temp
-      // ahead of the declare), so it is resolved in finalize_regs, once every
-      // producer has been walked.
+      // The value is a plain ref (prp2lnast hoists the expression into a temp),
+      // bound here when it is already computed (attr_signal_here), else
+      // resolved in finalize_regs, once every producer has been walked.
       info.enable_name = std::string(val);
       // …UNLESS the value is a CONSTANT: the flag-only spelling `:[enable]`
       // (val defaults to "true" above), `enable=true/false`, `enable=1/0`. A
@@ -4555,7 +5193,7 @@ private:
       // it with a "use `initial`" hint.)  Overrides the declare's reset value.
       info.initial_txt = std::string(val);
       info.initial_is_ref = !val_n.is_invalid() && Lnast_ntype::is_ref(lnast_->get_type(val_n));
-    } else if ((key == "name")) {
+    } else if (key == "name" && !on_stage) {
       // Explicit local flop name (`reg x:[name="reg_x"]`) — overrides the
       // declared variable name; finalize_regs combines it with any hier prefix.
       // The value is a Pyrope string literal, so strip the surrounding quotes.
@@ -4579,6 +5217,10 @@ private:
       // Runner-stamped instance-path prefix for a reg inside an inlined comb
       // (`pipeB_ex_mem`); finalize_regs prepends it (dotted) to the local name.
       info.hier_prefix = std::string(val);
+    } else if (key == "ports" || key == "wensize" || key == "lat") {
+      error_hint_at(nid, {"memory-port-attr", "type"},
+                    std::format("reg '{}' is a scalar: `{}` describes the accesses of a `reg` array", lnast_->get_name(tgt), key),
+                    std::format("drop `{}`, or declare an array: `reg {}:[N]T:[{}=...]`", key, lnast_->get_name(tgt), key));
     } else if ((key == "type") || (key == "comptime") || (key == "typename")) {
       // storage-class markers and the declared named type (`reg st:Color`) —
       // already consumed by the declare
@@ -4597,9 +5239,9 @@ private:
                lnast_->get_name(tgt), key);
     } else {
       warn_at(tgt, {"reg-attr-not-lowered", "unsupported"},
-              "reg '{}' attribute '{}' not lowered (attribute not in the "
+              "{} '{}' attribute '{}' not lowered (attribute not in the "
               "lowered set)",
-              lnast_->get_name(tgt), key);
+              on_stage ? "stage" : "reg", lnast_->get_name(tgt), key);
     }
   }
 
@@ -4892,6 +5534,43 @@ private:
   // then a wire's DRIVER rather than its passthrough buffer (cgen drops a
   // buffer whose only consumer is a flop control pin); then any ordinary
   // value/temp. Invalid = the module has no such input/wire/value.
+  using Bound_pins = absl::flat_hash_map<std::string, Pin>;  // attribute -> the value it had at the declaration
+
+  // The signal a pin attribute names AT the declaration, invalid when it must
+  // wait for the end of the walk: a `wire` (one driver, position-independent), a
+  // name no statement computed yet, or a Verilog net (always its final value).
+  // A `mut` or a `const` of an unrolled loop body has a later value by then.
+  [[nodiscard]] Pin attr_signal_here(std::string_view key, const Lnast_nid& val_n) const {
+    if (lnast_->is_verilog_origin() || val_n.is_invalid() || !Lnast_ntype::is_ref(lnast_->get_type(val_n))
+        || (key != "enable" && key != "clear_pin" && key != "reset_pin" && key != "clock_pin" && key != "initial")) {
+      return Pin{};
+    }
+    const std::string nm{lnast_->get_name(val_n)};
+    if (g_->get_io()->has_input(nm) || g_->get_io()->has_input(canon_io_name(nm)) || wire_names_.contains(nm)
+        || wire_names_.contains(nm.substr(0, nm.find("___ssa_")))) {
+      return Pin{};
+    }
+    const auto it = pin_map_.find(nm);
+    if (it == pin_map_.end() || (it->second.is_const() && livehd::graph_util::const_of(it->second).has_unknowns())) {
+      return Pin{};  // (`mut go:Bool = nil`: a forward declaration)
+    }
+    return it->second;
+  }
+  [[nodiscard]] static Pin bound_pin(const Bound_pins& bound, std::string_view key) {
+    const auto it = bound.find(key);
+    return it == bound.end() ? Pin{} : it->second;
+  }
+  // The signal attribute `key` of a register or memory binds.
+  [[nodiscard]] Pin attr_signal(const Bound_pins& bound, std::string_view key, const std::string& nm) {
+    const auto p = bound_pin(bound, key);
+    return p.is_invalid() ? resolve_attr_signal(nm) : p;
+  }
+  [[nodiscard]] const Bound_pins& mem_bound(std::string_view name) const {
+    static const Bound_pins none;
+    const auto it = pending_attr_pins_.find(std::string(name));
+    return it == pending_attr_pins_.end() ? none : it->second;
+  }
+
   [[nodiscard]] Pin resolve_attr_signal(const std::string& nm) {
     if (auto p = resolve_attr_signal_as(nm); !p.is_invalid()) {
       return p;
@@ -5257,6 +5936,60 @@ private:
     }
   }
 
+  // The clock (and edge) of a register or a stage register (`what`), false
+  // after reporting. Explicit clock_pin=NAME beats the implicit/shared clock input.
+  // A named clock is usually a module input (clk_i), but can also be an
+  // internal/derived wire — e.g. a gated clock (a clock-gate cell's
+  // `clk & en_latch` output) feeding a flop. Check has_input FIRST (a clock
+  // input is NOT in pin_map_; an unrelated same-named signal might be,
+  // which is why pin_map_-first is wrong), then fall back to pin_map_ for
+  // the internal-wire case. get_input_pin would assert on a non-input.
+  bool wire_state_clock(hhds::Node_class& flop, const Reg_info& info, std::string_view name, std::string_view what) {
+    if (!info.clock_pin_name.empty()) {
+      // A wire clock signal (a gated/derived clock): use its DRIVER
+      // (din) directly, not the passthrough buffer (cgen drops a buffer whose
+      // only consumer is a flop control pin).
+      auto cp = info.clock_pin_is_const ? Pin{} : attr_signal(info.bound, "clock_pin", info.clock_pin_name);
+      // User ruling 2026-12-04: a register clocked by a constant never ticks,
+      // whatever the front end: `const k = 0` then `clock_pin=k`, a Verilog
+      // `posedge` on a tied-off or unconnected (`0ub?`) wire, or on a gate a
+      // constant holds (a `Clock_cell` whose enable is 0, a buffer instance
+      // fed a constant). Blocks do this to disable logic: warn, and wire the
+      // constant itself as the clock so the fold that follows removes the
+      // register and the logic only it reads (fold_constant_clock_state). A
+      // constant bound to a callee's clock input is reported at the call
+      // (check_const_clock_bind).
+      if (cp.is_invalid() && !info.clock_pin_is_const) {
+        error_here(
+            "upass.tolg: {} '{}' names clock_pin '{}' but '{}' has "
+            "no such input/wire",
+            what, name, info.clock_pin_name, lnast_->get_top_module_name());
+        return false;
+      }
+      const auto stopped = info.clock_pin_is_const ? std::optional<Dlop>(*Dlop::create_integer(0)) : clock_const_of(cp, {}, kClockHops);
+      if (stopped) {
+        const auto top = lnast_->get_top_module_name();
+        warn_hint_at(info.decl_nid, {"clock-const", "time"},
+                     std::format("register `{}` of `{}` is clocked by a constant: it never ticks and is simplified away", name, top.substr(top.rfind('.') + 1)),
+                     lnast_->is_verilog_origin() ? "clock it by a clock signal if it should tick"
+                                                 : "clock it by a clock signal (`clock_pin=clk`), or drop `clock_pin` for the "
+                                                   "implicit clock, if it should tick");
+        cp = create_const(*g_, *stopped);
+      } else {
+        check_clock_pin_class(info.decl_nid, std::format("register `{}`", name), info.clock_pin_name, cp);
+      }
+      setup_sink_by_name(flop, "clock_pin").connect_driver(cp);
+    } else if (!clock_name_.empty()) {
+      setup_sink_by_name(flop, "clock_pin").connect_driver(clock_pin());
+    } else {
+      warn_at(info.decl_nid, {"no-clock", "time"}, "{} '{}' has no clock input to bind", what, name);
+    }
+    if (info.has_posclk && !info.posclk_val) {
+      setup_sink_by_name(flop, "posclk").connect_driver(create_const(*g_, *Dlop::create_integer(0)));
+    }
+    return true;
+  }
+
   void finalize_regs() {
     fold_fluid_shadows();
     if (lnast_->is_fluid()) {
@@ -5350,7 +6083,7 @@ private:
         const bool rp_false_c = info.reset_pin_name == "false";
         const bool resets = (has_init_c || (!info.reset_pin_name.empty() && !rp_false_c)) && !rp_false_c && !(!has_init_c && vld_root_.contains(name));
         if (resets) {
-          reg_clr = state_clear(info.clear_pin_name, info.clear_pin_is_const, std::format("reg '{}'", name), info.decl_nid);
+          reg_clr = state_clear(info.clear_pin_name, info.clear_pin_is_const, std::format("reg '{}'", name), info.decl_nid, info.bound);
         } else if (!info.clear_pin_name.empty() && !info.clear_pin_is_const && !vld_root_.contains(name)
                    && (rp_false_c || info.init_txt.empty() || is_dont_care_init(init_c))) {
           error_hint_at(info.decl_nid, {"clear-pin-no-reset", "time"},
@@ -5360,7 +6093,7 @@ private:
         if (!reg_clr.is_invalid() && !info.is_latch && (info.has_sync ? !info.sync_val : reset_async_default_)) {
           Pin value;
           if (has_init_c && info.initial_is_ref) {
-            value = resolve_attr_signal(init_c);
+            value = attr_signal(info.bound, "initial", init_c);
           } else if (has_init_c) {
             if (auto iv = Dlop::from_pyrope(init_c); iv && !iv->is_invalid()) {
               value = create_const(*g_, iv->is_nil() ? *Dlop::create_integer(0) : *iv);
@@ -5443,57 +6176,8 @@ private:
         // gate IS its enable, so it has no clock identity to bind.
       }
 
-      // clock: explicit clock_pin=NAME beats the implicit/shared clock input.
-      // A named clock is usually a module input (clk_i), but can also be an
-      // internal/derived wire — e.g. a gated clock (a clock-gate cell's
-      // `clk & en_latch` output) feeding a flop. Check has_input FIRST (a clock
-      // input is NOT in pin_map_; an unrelated same-named signal might be,
-      // which is why pin_map_-first is wrong), then fall back to pin_map_ for
-      // the internal-wire case. get_input_pin would assert on a non-input.
-      if (info.is_latch) {
-        // no clock identity: the gate IS the enable
-      } else if (!info.clock_pin_name.empty()) {
-        // A wire clock signal (a gated/derived clock): use its DRIVER
-        // (din) directly, not the passthrough buffer (cgen drops a buffer whose
-        // only consumer is a flop control pin).
-        auto cp = info.clock_pin_is_const ? Pin{} : resolve_attr_signal(info.clock_pin_name);
-        // User ruling 2026-12-04: a register clocked by a constant never ticks,
-        // whatever the front end: `const k = 0` then `clock_pin=k`, a Verilog
-        // `posedge` on a tied-off or unconnected (`0ub?`) wire, or on a gate a
-        // constant holds (a `Clock_cell` whose enable is 0, a buffer instance
-        // fed a constant). Blocks do this to disable logic: warn, and wire the
-        // constant itself as the clock so the fold that follows removes the
-        // register and the logic only it reads (fold_constant_clock_state). A
-        // constant bound to a callee's clock input is reported at the call
-        // (check_const_clock_bind).
-        if (cp.is_invalid() && !info.clock_pin_is_const) {
-          error_here(
-              "upass.tolg: reg '{}' names clock_pin '{}' but '{}' has "
-              "no such input/wire",
-              name, info.clock_pin_name, lnast_->get_top_module_name());
-          continue;
-        }
-        const auto stopped = info.clock_pin_is_const ? std::optional<Dlop>(*Dlop::create_integer(0)) : clock_const_of(cp, {}, kClockHops);
-        if (stopped) {
-          const auto top = lnast_->get_top_module_name();
-          warn_hint_at(
-              info.decl_nid, {"clock-const", "time"},
-              std::format("register `{}` of `{}` is clocked by a constant: it never ticks and is simplified away", name, top.substr(top.rfind('.') + 1)),
-              lnast_->is_verilog_origin() ? "clock it by a clock signal if it should tick"
-                                          : "clock it by a clock signal (`clock_pin=clk`), or drop `clock_pin` for the "
-                                            "implicit clock, if it should tick");
-          cp = create_const(*g_, *stopped);
-        } else {
-          check_clock_pin_class(info.decl_nid, std::format("register `{}`", name), info.clock_pin_name, cp);
-        }
-        setup_sink_by_name(flop, "clock_pin").connect_driver(cp);
-      } else if (!clock_name_.empty()) {
-        setup_sink_by_name(flop, "clock_pin").connect_driver(clock_pin());
-      } else {
-        warn_at(info.decl_nid, {"no-clock", "time"}, "reg '{}' has no clock input to bind", name);
-      }
-      if (!info.is_latch && info.has_posclk && !info.posclk_val) {
-        setup_sink_by_name(flop, "posclk").connect_driver(create_const(*g_, *Dlop::create_integer(0)));
+      if (!info.is_latch && !wire_state_clock(flop, info, name, "reg")) {  // a latch's gate IS its enable
+        continue;
       }
 
       // q width: untyped regs take the final din width (mw+1 unsigned).
@@ -5542,7 +6226,7 @@ private:
             continue;
           }
         } else {
-          attr_en = resolve_attr_signal(info.enable_name);
+          attr_en = attr_signal(info.bound, "enable", info.enable_name);
           if (attr_en.is_invalid()) {
             error_here(
                 "upass.tolg: reg '{}' names enable '{}' but '{}' has "
@@ -5628,6 +6312,9 @@ private:
               note(enable_sink);
             }
           } else if (const Pin fin = is_true ? attr_en : and2(en, attr_en); !fin.is_invalid()) {
+            if (is_true) {
+              attr_enabled_.insert(flop.get_debug_nid());
+            }
             // `enable=` ANDs onto the OR-of-write-conditions shadow, so a reg
             // that carries BOTH an attribute enable and a conditional write
             // keeps both guards. An unconditionally-written reg with no
@@ -5712,7 +6399,7 @@ private:
         return;
       }
       if (has_init && info.initial_is_ref) {
-        auto initial_pin = resolve_attr_signal(init);
+        auto initial_pin = attr_signal(info.bound, "initial", init);
         if (initial_pin.is_invalid()) {
           error_here("upass.tolg: reg '{}' names unknown asynchronous load value '{}'", name, init);
           return;
@@ -5927,6 +6614,10 @@ private:
     // fidelity, but they must not mint hardware.
     if (comptime_array_names_.contains(lhs_text)) {
       return;
+    }
+    if (Lnast::is_tmp(lhs_text) && Lnast_ntype::is_ref(lnast_->get_type(rhs)) && Lnast::is_tmp(lnast_->get_name(rhs)) && lnast_->get_name(rhs) != lhs_text
+        && lnast_->get_sibling_next(rhs).is_invalid()) {
+      tmp_copies_.insert_or_assign(lhs_text, std::string(lnast_->get_name(rhs)));
     }
     if (lhs_text.starts_with("___flx_")) {
       return;  // r8: this lambda's exclusive-output marker, read by its callers (fluid_exclusive_pairs)
@@ -6176,7 +6867,14 @@ private:
     if (auto pit = pending_stage_.find(lhs_name); pit != pending_stage_.end()) {
       auto pending = pit->second;
       pending_stage_.erase(pit);
-      create_stage_flop(lhs_name, pending, rhs);
+      const auto iit = stage_info_.find(std::string(lhs_name));
+      const auto info = std::move(iit->second);
+      stage_info_.erase(iit);
+      if (pending.controlled) {
+        create_ctl_stage(lhs_name, pending, info, rhs);
+      } else {
+        create_stage_flop(lhs_name, pending, info, rhs);
+      }
       return;
     }
     if (reg_map_.contains(lhs_name)) {
@@ -6411,7 +7109,16 @@ private:
     // receives a packed scalar view that indexed operations can scalar-replace.
     const bool is_reg = mode == "reg" || mode.starts_with("reg ");
     const bool is_latch = mode == "latch";  // level-sensitive latch (din+enable, no clock)
-    if (!type_nid.is_invalid() && Lnast_ntype::is_comp_type_array(lnast_->get_type(type_nid))
+    Lnast_nid stages_nid;                   // `stage[N] x`: a delay of its value, whatever its type
+    bool stage_controlled = false;
+    for (auto c = is_reg ? lnast_->get_sibling_next(mode_nid) : Lnast_nid{}; !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
+      if (Lnast_ntype::is_stages(lnast_->get_type(c))) {
+        stages_nid = c;
+        break;
+      }
+      stage_controlled = Lnast_ntype::is_const(lnast_->get_type(c)) && lnast_->get_name(c) == "nil";
+    }
+    if (stages_nid.is_invalid() && !type_nid.is_invalid() && Lnast_ntype::is_comp_type_array(lnast_->get_type(type_nid))
         && (is_reg || mode == "mut" || mode == "const" || mode.starts_with("mut ") || mode.starts_with("const "))) {
       if (mode.find("comptime") != std::string_view::npos) {
         comptime_array_names_.insert(std::string(lnast_->get_name(name_nid)));
@@ -6455,20 +7162,22 @@ private:
     // Safe because every emitted shape stores immediately after the declare
     // (prp2lnast enforces stage-needs-value; the pipe upass always emits the
     // din store) — no read can occur in between.
-    for (auto c = lnast_->get_sibling_next(mode_nid); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
-      if (!Lnast_ntype::is_stages(lnast_->get_type(c))) {
-        continue;
-      }
-      auto mn = lnast_->get_first_child(c);
-      if (mn.is_invalid()) {
-        break;
-      }
+    if (const auto mn = stages_nid.is_invalid() ? stages_nid : lnast_->get_first_child(stages_nid); !mn.is_invalid()) {
       auto mx = lnast_->get_sibling_next(mn);
       Pending_stage p;
       p.min_txt = std::string(lnast_->get_name(mn));
       p.max_txt = mx.is_invalid() ? p.min_txt : std::string(lnast_->get_name(mx));
       p.decl_nid = nid;
+      p.type_nid = type_nid;
       p.decl_color = cur_color_;
+      p.controlled = stage_controlled;
+      Reg_info info;
+      info.decl_nid = nid;
+      info.decl_color = cur_color_;
+      if (!type_nid.is_invalid()) {
+        std::tie(info.decl_mw, info.is_signed) = declared_width(type_nid);
+      }
+      stage_info_.insert_or_assign(std::string(lnast_->get_name(name_nid)), std::move(info));
       pending_stage_[std::string(lnast_->get_name(name_nid))] = std::move(p);
       return;
     }
@@ -6579,6 +7288,7 @@ private:
     bool initial_is_ref = false;
     std::string initial_txt;  // explicit initial=N (overrides init_txt)
     bool is_latch = false;    // mode "latch": Ntype_op::Latch, wire din+enable only
+    absl::flat_hash_map<std::string, Pin> bound;  // the signals its pin attributes named at the declaration (attr_signal_here)
     // Hierarchical naming (call-site `name=` on an inlined comb / `reg
     // x::[name=]`):
     std::string name_override;  // explicit `name=` — replaces the local flop name
@@ -6592,11 +7302,37 @@ private:
     Pin chk_clr_load;
   };
 
+  // One value of a `stage` declaration with register controls: a chain of N
+  // registers, the first fed by the source, every one with the declaration's
+  // clock and enable (finalize_ctl_stages).
+  struct Ctl_stage {
+    std::string name;
+    Reg_info info;
+    std::vector<hhds::Node_class> flops;
+  };
+  // Its valid chain, one per declaration (a tuple is one token) and only when
+  // its `.[valid]` is read. `src` gathers the valids of the values stored.
+  struct Ctl_valid {
+    std::string root;
+    size_t stage = 0;  // index in ctl_stages_ of the first value: its controls drive the chain
+    Pin src;
+    std::vector<hhds::Node_class> flops;
+  };
+  absl::flat_hash_map<std::string, Reg_info> stage_info_;  // the attributes of each pending_stage_ entry
+  std::vector<Ctl_stage> ctl_stages_;
+  std::vector<Ctl_valid> ctl_valids_;
+  absl::flat_hash_map<std::string, size_t> ctl_valid_ix_;             // declaration root -> ctl_valids_ index
+  absl::flat_hash_map<std::string, hhds::Node_class> ctl_own_valid_;  // ... -> its last valid flop, read before the store (own_ctl_valid)
+  std::vector<size_t> shared_ctl_valids_;                             // ctl_valids_ whose readers moved to an equal chain
+  absl::flat_hash_map<std::string, Pin> stage_roots_;                 // a plain stage stored field by field -> its first field
+  absl::flat_hash_set<std::string> ctl_unread_;                       // roots warned `clear-pin-unread-valid`
+  Ctl_flops ctl_flops_;                                               // for the time checker
+  // Registers whose enable is only their `enable=` attribute: a control of the
+  // current cycle, not the path condition of a write.
+  absl::flat_hash_set<uint64_t> attr_enabled_;
+
   // Shadow pin_map_ keys for a reg's next-state value and write-enable. The
   // \x01 prefix cannot collide with user identifiers or `___N` temps.
-  static constexpr std::string_view kDinPrefix{
-      "\x01"
-      "din:"};
   [[nodiscard]] static std::string din_key(std::string_view n) { return std::string(kDinPrefix).append(n); }
   [[nodiscard]] static std::string en_key(std::string_view n) {
     return std::string(
@@ -6618,7 +7354,10 @@ private:
     Pin rpin;
     bool neg = false;
     if (!info.reset_pin_name.empty() && info.reset_pin_name != "false") {
-      rpin = resolve_reset_signal(info.reset_pin_name);
+      rpin = bound_pin(info.bound, "reset_pin");
+      if (rpin.is_invalid()) {
+        rpin = resolve_reset_signal(info.reset_pin_name);
+      }
       neg = reset_active_low(info.negreset, info.reset_pin_name);
     } else if (!reset_name_.empty()) {
       rpin = reset_pin();
@@ -6767,7 +7506,10 @@ private:
       return it->second.flop.create_driver_pin(0);
     }
     if (auto it = pin_map_.find(vld_key(name)); it != pin_map_.end()) {
-      return it->second;
+      return valid_at_value(name, it->second);
+    }
+    if (const Pin own = own_ctl_valid(name); !own.is_invalid()) {
+      return own;
     }
     if (auto it = vld_fields_.find(name); it != vld_fields_.end()) {
       Pin all;
@@ -6798,6 +7540,27 @@ private:
       return all;
     }
     return Pin{};
+  }
+
+  // The valid of a controlled stage read by its own declaration
+  // (`stage[1] s:[enable=ready or not s.[valid]] = v`): the last flop of the
+  // valid chain create_ctl_stage builds at the store.
+  [[nodiscard]] Pin own_ctl_valid(std::string_view name) {
+    if (pending_stage_.empty()) {
+      return {};
+    }
+    const std::string root{Valid_demand::root_of(name)};
+    const bool declaring
+        = std::ranges::any_of(pending_stage_, [&](const auto& kv) { return kv.second.controlled && Valid_demand::root_of(canon_io_name(kv.first)) == root; });
+    if (!declaring) {
+      return {};
+    }
+    const auto [it, fresh] = ctl_own_valid_.try_emplace(root);
+    if (fresh) {
+      it->second = make_node(Ntype_op::Flop);
+      set_ubits(it->second.create_driver_pin(0), 1);
+    }
+    return it->second.create_driver_pin(0);
   }
 
   [[nodiscard]] Pin valid_of_leaf(const Lnast_nid& nid) {
@@ -6838,18 +7601,21 @@ private:
 
   // A store into a demanded non-register name: its valid is the value's.
   void note_store_valid(std::string_view lhs, const Lnast_nid& rhs) {
-    if (!lnast_->get_sibling_next(rhs).is_invalid() || reg_map_.contains(lhs) || pending_stage_.contains(lhs) || wire_names_.contains(std::string(lhs))
-        || array_scalar_views_.contains(std::string(lhs)) || mem_map_.contains(std::string(lhs))) {
+    const std::string name{canon_io_name(lhs)};
+    const bool is_array = array_scalar_views_.contains(std::string(lhs)) || mem_map_.contains(std::string(lhs));
+    const bool indexed = !lnast_->get_sibling_next(rhs).is_invalid();
+    if ((is_array ? !pin_map_.contains(vld_key(name)) : indexed) || reg_map_.contains(lhs) || pending_stage_.contains(lhs)
+        || wire_names_.contains(std::string(lhs))) {
       // A wire's `= nil` is a forward declaration, not a value (reads are
       // position-independent); an array (`= nil`, built lane by lane) keeps
-      // no valid.
+      // no valid of its own, except as a field of a tuple whose valid was
+      // written (`mut t:T = nil`): any write of the field then makes it valid.
       return;
     }
-    const std::string name{canon_io_name(lhs)};
     if (!vld_demand_.tracked(name)) {
       return;
     }
-    auto v = valid_of_leaf(rhs);
+    auto v = indexed ? Pin{} : valid_of_leaf(rhs);
     if (is_fluid_mut(name)) {
       // Cleanup round, item 10: the valid of a `fluid mut` request is the path
       // condition of its assignments (docs 06d), not its payload's: a value
@@ -7004,6 +7770,22 @@ private:
   void lower_valid_write(const Lnast_nid& nid, const Lnast_nid& tgt, const Lnast_nid& val_n) {
     const std::string name{canon_io_name(lnast_->get_name(tgt))};
     const auto value = [&]() -> Pin { return bool_value_of(val_n); };
+    // A whole-tuple store into a stage is one store per field and then this
+    // copy of the source's valid (`%tuplevalid…`): what enters the stage.
+    if (const auto ix = ctl_valid_ix_.find(name); ix != ctl_valid_ix_.end() && lnast_->get_name(val_n).starts_with("%tuplevalid")) {
+      ctl_valids_[ix->second].src = value();
+      return;
+    }
+    if (const auto sit = stage_roots_.find(name); sit != stage_roots_.end() && lnast_->get_name(val_n).starts_with("%tuplevalid")) {
+      record_stage_valid(name, value, sit->second);
+      return;
+    }
+    if (ctl_valid_ix_.contains(Valid_demand::root_of(name))) {
+      error_hint_at(
+          nid, {"valid-write-target", "type"},
+          std::format("`{}.[valid]` cannot be written: `{}` is a `stage`, whose valid is that of the value it delays", name, Valid_demand::root_of(name)),
+          "write the valid of the `mut` the stage takes");
+    }
     std::string root;
     if (vld_regs_.contains(name)) {
       root = name;
@@ -7134,6 +7916,9 @@ private:
   // crosses the boundary: the entry's own valid (the one its commit point reads).
   void drive_valid_out_ports() {
     for (const auto& e : vld_out_ports_) {
+      if (vld_out_shared_.contains(e)) {
+        continue;  // the entry it shares the port with drives it
+      }
       auto sink = g_->get_output_pin(valid_port_name(e));
       if (sink.is_invalid()) {
         continue;
@@ -7148,12 +7933,16 @@ private:
   // tuple root the AND of its entries' (an entry with no port is valid).
   // nullopt: no hidden port covers the name.
   [[nodiscard]] std::optional<Pin> input_port_valid(const std::string& name) {
+    const auto port_pin = [&](const std::string& entry) {
+      const auto it = vld_in_shared_.find(entry);
+      return g_->get_input_pin(valid_port_name(it == vld_in_shared_.end() ? entry : it->second));
+    };
     if (vld_in_ports_.contains(name)) {
-      return g_->get_input_pin(valid_port_name(name));
+      return port_pin(name);
     }
     for (auto dot = name.rfind('.'); dot != std::string::npos && dot > 0; dot = name.rfind('.', dot - 1)) {
       if (const auto prefix = name.substr(0, dot); vld_in_ports_.contains(prefix)) {
-        return g_->get_input_pin(valid_port_name(prefix));
+        return port_pin(prefix);
       }
     }
     if (vld_in_sorted_.empty()) {
@@ -7161,11 +7950,17 @@ private:
       std::ranges::sort(vld_in_sorted_);  // once: the ports under a name are one sorted range
     }
     std::vector<std::string> under;  // sorted: a deterministic AND order
+    bool found = false;
     const std::string under_prefix = name + ".";
     for (auto it = std::ranges::lower_bound(vld_in_sorted_, under_prefix); it != vld_in_sorted_.end() && it->starts_with(under_prefix); ++it) {
-      under.push_back(*it);
+      found = true;
+      const auto shared = vld_in_shared_.find(*it);
+      const auto& port = shared == vld_in_shared_.end() ? *it : shared->second;
+      if (!std::ranges::contains(under, port)) {
+        under.push_back(port);
+      }
     }
-    if (under.empty()) {
+    if (!found) {
       return std::nullopt;
     }
     Pin all;
@@ -7548,10 +8343,11 @@ private:
         din = mux.create_driver_pin(0);
         set_ubits(din, 1);
       }
+      const Pin written = din;
       // A clear empties the register like reset does (its
       // payload keeps no reset). On an `async=true` register the clear stays
       // synchronous: `din = clear ? 0 : din`, `enable |= clear`.
-      const Pin vclr = state_clear(info.clear_pin_name, info.clear_pin_is_const, std::format("empty register '{}'", root), info.decl_nid);
+      const Pin vclr = state_clear(info.clear_pin_name, info.clear_pin_is_const, std::format("empty register '{}'", root), info.decl_nid, info.bound);
       Pin vclr_ld;  // the async register's synchronous clear select
       if (!vclr.is_invalid() && (info.has_sync ? !info.sync_val : reset_async_default_)) {
         vclr_ld = clear_sync_select(vclr);
@@ -7569,14 +8365,24 @@ private:
           setup_sink_by_name(flop, pin_name).connect_driver(drv);
         }
       }
+      // Written on every path: filled when the payload loads, which the token
+      // chain of its conditions may delay.
+      Pin load;
+      if (const auto eit = pin_map_.find(en_key(vr.field));
+          eit != pin_map_.end() && !eit->second.is_const() && prove_valid({}, written) == Valid_proof::always) {
+        load = eit->second;
+      }
       // The payload's `enable=` gates every update of the register, its valid
       // included: a write the enable blocks neither stores the data nor fills
       // the register. (A constant enable is the Flop default or an error
       // finalize_regs already reported.)
       if (!info.enable_name.empty() && !info.enable_is_const) {
-        if (const auto en = resolve_attr_signal(info.enable_name); !en.is_invalid()) {
-          setup_sink_by_name(flop, "enable").connect_driver(vclr_ld.is_invalid() ? nonzero1(en) : or2(nonzero1(en), vclr_ld));
+        if (const auto en = attr_signal(info.bound, "enable", info.enable_name); !en.is_invalid()) {
+          load = and2(nonzero1(en), load);
         }
+      }
+      if (!load.is_invalid()) {
+        setup_sink_by_name(flop, "enable").connect_driver(vclr_ld.is_invalid() ? load : or2(load, vclr_ld));
       }
       const auto neg = wire_flop_reset_pin(flop, info, std::format("empty register '{}' needs a reset", root), vclr_ld.is_invalid() ? vclr : Pin{});
       if (!neg) {
@@ -7698,6 +8504,14 @@ private:
     return pin;
   }
 
+  // A runtime bit window `[pos, pos + width)` taking the low `width` bits of
+  // `value`: what the mask of a dynamic range write is made of.
+  struct Mask_window {
+    Pin pos;
+    Pin value;
+    int64_t width = 0;
+  };
+
   // ── array-typed reg → Ntype_op::Memory
   // ────────────────────────────── One Memory cell per declared `reg
   // name:[N]T`; one write port per store site and one read port per tuple_get
@@ -7714,6 +8528,7 @@ private:
     bool elem_signed = false;
     bool is_array = false;  // type=2: mut/const array (no clock, no persistence)
     bool is_pub = false;    // pub reg: a remote regref may attach accesses — no diagnostics
+    bool has_port_budget = false;  // the declaration carries `ports=`
     bool init_wired = false;
     int n_user_wr = 0;  // pre-scanned program write sites
     int wr_next = 0;
@@ -7754,6 +8569,14 @@ private:
     // forward_mem_read replays those writes in logic (wr_sites, bulk_sites).
     std::vector<bool> rd_is_rmw;
     std::vector<Pin> rd_addr;  // per read port: its flat address
+    // Where every access is written, for the `memory_port_src` attribute: the
+    // writes by port, the reads by read ordinal (their block follows the last
+    // write), the whole-array accesses under their own numbers.
+    livehd::graph_util::Memory_port_sources wr_src;
+    livehd::graph_util::Memory_port_sources rd_src;
+    livehd::graph_util::Memory_port_sources whole_src;
+    std::vector<Pin> declared_addrs;  // in range by a declared bound (attrs::mem_address_declared)
+    bool addr_open = false;           // an address is left for pass.bitwidth to prove
     // Declared reset value (`reg m:[N]T = <const|tuple>`), packed entry 0 in
     // the low elem_mw bits — the SAME value the `initial` pin carries. Non-null
     // => finalize_mems wires the cell's whole-array `reset` (pin 14): the reset
@@ -7790,6 +8613,7 @@ private:
       // => not one. finalize_mems turns it into the port's lane enable.
       Pin bitmask;
       std::optional<Dlop> cmask;
+      std::optional<Mask_window> window;  // a runtime `bitmask` of constant width
     };
     std::vector<Wr_site> wr_sites;
     bool has_masked_wr = false;  // some write port is a write-masked partial write
@@ -7870,6 +8694,7 @@ private:
     Masked_pw_base base;
     Pin mask;
     std::optional<Dlop> cmask;
+    std::optional<Mask_window> window;
   };
 
   // Packed scalar SSA version of a combinational typed positional array.
@@ -7958,6 +8783,13 @@ private:
 
   static constexpr int kMemPortStride = static_cast<int>(Ntype::Memory_port_stride);
 
+  // The statement being lowered is an access of memory port `block`.
+  void note_mem_site(livehd::graph_util::Memory_port_sources& sources, int block) const {
+    if (cur_srcid_ != hhds::SourceId_invalid) {
+      sources.add(block, g_->source_locator().resolve_spans(cur_srcid_).primary);
+    }
+  }
+
   // Get-or-create the cell's async `read_all` driver pin (the whole-array read,
   // size*elem_mw bits wide, entry 0 in the low elem_mw). Cached on the Mem_info
   // so repeated whole reads share one output. Sits at the reserved driver pid
@@ -7976,6 +8808,7 @@ private:
   // a passthrough Or over the shared read_all pin that forward_read_all later
   // replaces by the committed contents with the cycle's visible writes applied.
   [[nodiscard]] Pin make_read_all_site(Mem_info& mi, const Pin& read_all) {
+    note_mem_site(mi.whole_src, livehd::graph_util::Memory_port_sources::whole_read_block);
     auto buf = make_node(Ntype_op::Or);  // single-input Or = pure passthrough
     setup_sink_by_name(buf, "as").connect_driver(read_all);
     auto out = buf.create_driver_pin(0);
@@ -8224,11 +9057,11 @@ private:
     if (addr.is_invalid() || addr.is_const() || size <= 0) {
       return addr;
     }
+    if (width_bounds_addr(addr, size)) {
+      return addr;
+    }
     const bool can_neg = pin_can_be_negative(addr);
     const auto bits = pin_mw_of(addr);
-    if (!can_neg && bits > 0 && bits < 62 && (int64_t{1} << bits) <= size) {
-      return addr;  // the width alone proves it
-    }
     const auto lt_of = [&](const Pin& x, int64_t limit) {
       auto lt = make_node(Ntype_op::LT);
       setup_sink_by_name(lt, "as").connect_driver(x);
@@ -8271,8 +9104,92 @@ private:
     return out;
   }
 
-  [[nodiscard]] Pin flatten_mem_addr(const Mem_info& mi, const std::vector<Lnast_nid>& idxs, std::string_view name, Pin* in_range = nullptr) {
-    return bound_mem_addr(mi, flatten_mem_addr_raw(mi, idxs, name), in_range);
+  [[nodiscard]] Pin flatten_mem_addr(Mem_info& mi, const std::vector<Lnast_nid>& idxs, std::string_view name, Pin* in_range = nullptr) {
+    const auto raw = flatten_mem_addr_raw(mi, idxs, name);
+    if (raw.is_invalid() || raw.is_const() || width_bounds_addr(raw, mi.size)) {
+      return raw;
+    }
+    // Every index is inside its own dimension by the range the upass checks
+    // each write and each call argument against.
+    if (!lnast_->is_verilog_origin()) {
+      bool in_bounds = true;
+      for (size_t k = 0; k < idxs.size() && in_bounds; ++k) {
+        const auto r = range_of_every_read(idxs[k]);
+        in_bounds = r && r->first >= 0 && r->second < mi.dims[k];
+      }
+      if (in_bounds) {
+        mi.declared_addrs.emplace_back(raw);
+        return raw;
+      }
+    }
+    const auto addr = bound_mem_addr(mi, raw, in_range);
+    mi.addr_open |= addr == raw;
+    return addr;
+  }
+
+  // The range a name holds whenever it is read. The published range describes
+  // the last value assigned: not the one a register reads before its next value
+  // lands, nor the earlier ones of a name assigned more than once (a loop body's
+  // variable, one per iteration). Only a declared type bounds those.
+  [[nodiscard]] std::optional<std::pair<int64_t, int64_t>> range_of_every_read(const Lnast_nid& nid) const {
+    if (!Lnast_ntype::is_ref(lnast_->get_type(nid))) {
+      return range_of_operand(nid);
+    }
+    const auto key = logical_key(lnast_->get_name(nid));
+    if (pending_stage_.contains(key)) {
+      return std::nullopt;
+    }
+    auto declared = upass::declared_range(*lnast_, key);
+    if (!declared) {  // published under the source name, quotes included: `` `head.index` ``
+      declared = upass::declared_range(*lnast_, upass::ssa_base_name(lnast_.get(), lnast_->get_name(nid)));
+    }
+    const auto reg = reg_info_.find(key);
+    if (reg == reg_info_.end()) {
+      const auto written_once = [&](std::string_view name) {
+        const auto slot = span_slot(lnast_->intern_name(canon_io_name(name)));
+        return slot < 0 || ref_spans_[static_cast<size_t>(slot)].writes <= 1;
+      };
+      auto name = lnast_->get_name(nid);
+      auto derived = written_once(name) ? range_of_operand(nid) : std::nullopt;
+      // A temporary that only copies another one (`const e = lq[r]`, then
+      // `e.index`, once the row is split into its fields).
+      for (auto it = tmp_copies_.find(name); !derived && !declared && it != tmp_copies_.end() && written_once(name); it = tmp_copies_.find(name)) {
+        name = it->second;
+        derived = written_once(name) ? range_of_name(name) : std::nullopt;
+      }
+      return derived ? derived : declared;
+    }
+    if (declared) {
+      return declared;
+    }
+    const auto mw = reg->second.decl_mw;
+    if (mw <= 0 || mw > 62) {
+      return std::nullopt;
+    }
+    return reg->second.is_signed ? std::pair{-(int64_t{1} << (mw - 1)), (int64_t{1} << (mw - 1)) - 1} : std::pair{int64_t{0}, (int64_t{1} << mw) - 1};
+  }
+
+  // Bit p: every address of memory port p is one of `declared_addrs`.
+  [[nodiscard]] static uint64_t declared_addr_ports(const Mem_info& mi) {
+    uint64_t ports = 0;
+    for (const auto& sink : mi.node.inp_sorted_pins()) {
+      const auto pid = static_cast<int>(sink.get_port_id());
+      const auto port = pid / Ntype::Memory_port_stride;
+      if (port >= 64 || !Ntype::get_sink_name(Ntype_op::Memory, pid % Ntype::Memory_port_stride).ends_with("addr")) {
+        continue;
+      }
+      const auto drivers = sink.get_driver_pins();
+      if (std::ranges::all_of(drivers, [&](const Pin& d) { return std::ranges::contains(mi.declared_addrs, d); })) {
+        ports |= uint64_t{1} << port;
+      }
+    }
+    return ports;
+  }
+
+  // The width of `addr` alone proves it inside [0, size).
+  [[nodiscard]] static bool width_bounds_addr(const Pin& addr, int64_t size) {
+    const auto bits = pin_mw_of(addr);
+    return !pin_can_be_negative(addr) && bits > 0 && bits < 62 && (int64_t{1} << bits) <= size;
   }
 
   [[nodiscard]] Pin flatten_mem_addr_raw(const Mem_info& mi, const std::vector<Lnast_nid>& idxs, std::string_view name) {
@@ -8373,6 +9290,7 @@ private:
   void index_mem_write_sites() {
     mem_write_site_counts_.clear();
     mem_write_sites_by_name_.clear();
+    mem_store_args_.clear();
     masked_pw_gets_.clear();
     masked_pw_bases_.clear();
     masked_pw_vals_.clear();
@@ -8416,7 +9334,14 @@ private:
             // lowering (which ignores it) — skip type-tailed stores.
             if (!c2.is_invalid() && !Lnast_ntype::is_type(lnast_->get_type(c2))) {
               ++mem_write_site_counts_[lnast_->get_name_id(c0)];
-              ++mem_write_sites_by_name_[std::string(canon_io_name(lnast_->get_name(c0)))];
+              const std::string mem_name{canon_io_name(lnast_->get_name(c0))};
+              ++mem_write_sites_by_name_[mem_name];
+              size_t args = 0;
+              for (auto c = c1; !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
+                ++args;
+              }
+              auto& most = mem_store_args_[mem_name];
+              most = std::max(most, args);
             }
           }
         }
@@ -8463,8 +9388,8 @@ private:
     // keeps in place.
     auto pure_temp_op = [&](const Lnast_nid& n) {
       const auto t = lnast_->get_type(n);
-      if (!(N::is_plus(t) || N::is_minus(t) || N::is_mult(t) || N::is_shl(t) || N::is_sra(t) || N::is_range(t) || N::is_bit_and(t) || N::is_bit_or(t)
-            || N::is_bit_xor(t) || N::is_bit_not(t) || N::is_get_mask(t) || N::is_sext(t) || N::is_type_spec(t))) {
+      if (!(N::is_plus(t) || N::is_minus(t) || N::is_mult(t) || N::is_div(t) || N::is_mod(t) || N::is_shl(t) || N::is_sra(t) || N::is_range(t)
+            || N::is_bit_and(t) || N::is_bit_or(t) || N::is_bit_xor(t) || N::is_bit_not(t) || N::is_get_mask(t) || N::is_sext(t) || N::is_type_spec(t))) {
         return false;
       }
       const auto d = lnast_->get_first_child(n);
@@ -8844,6 +9769,9 @@ private:
     // suppress access diagnostics. Dormant today (prp2lnast restricts `pub`
     // to file scope), but the gate is mode-keyed so it activates with regref.
     info.is_pub = std::string_view(lnast_->get_name(mode_nid)).find("pub") != std::string_view::npos;
+    if (auto pit = pending_attrs_.find(std::string(name)); pit != pending_attrs_.end()) {
+      info.has_port_budget = pit->second.contains("ports");
+    }
     info.n_user_wr = user_sites;
     info.legacy_fwd_mask = legacy_fwd_mask;
     info.has_legacy_fwd = has_legacy_fwd;
@@ -9076,6 +10004,7 @@ private:
     }
     auto en = current_path_cond();  // invalid => unconditional
     mi.bulk_sites.push_back({.val = v, .en = en, .wr_before = mi.wr_next});
+    note_mem_site(mi.whole_src, livehd::graph_util::Memory_port_sources::whole_store_block);
     if (!mi.has_update) {
       setup_sink_by_name(mi.node, "update").connect_driver(v);
       if (!en.is_invalid()) {
@@ -9686,6 +10615,9 @@ private:
         livehd::graph_util::setup_sink_pid(mem, static_cast<hhds::Port_id>(base + 2)).connect_driver(leaf(clocks[static_cast<size_t>(i)]).pin);
       }
       Pin en = i < static_cast<int>(ens.size()) ? leaf(ens[i]).pin : en_const(true);
+      if (is_rd || wensize == 1) {
+        en = nonzero1(en);  // one condition, not a lane vector: any bit enables the port
+      }
       if (!in_range.is_invalid()) {
         // Keeps the enable's width (a wensize > 1 lane vector): in range -> the
         // enable, out of range -> no lane.
@@ -9912,13 +10844,14 @@ private:
         mi.rd_is_rmw[static_cast<size_t>(rit->second.rd_port)] = true;
       }
     }
+    note_mem_site(mi.wr_src, mi.wr_next);
     ++mi.wr_next;
     const auto din = rmw_din.is_invalid() ? leaf(val).pin : rmw_din;
     auto path_en = current_path_cond();
     if (!write_in_range.is_invalid()) {
       path_en = path_en.is_invalid() ? write_in_range : and2(path_en, write_in_range);
     }
-    mi.wr_sites.push_back({.addr = addr, .din = din, .en = path_en, .chunk = chunk, .bitmask = {}, .cmask = std::nullopt});
+    mi.wr_sites.push_back({.addr = addr, .din = din, .en = path_en, .chunk = chunk, .bitmask = {}, .cmask = std::nullopt, .window = std::nullopt});
     if (masked != nullptr) {
       // The written bits of the entry: a constant mask stays a constant (it
       // sizes the lanes), a runtime one is cut to the entry width.
@@ -9927,6 +10860,7 @@ private:
       if (masked->cmask) {
         site.cmask = *masked->cmask->and_op(*Dlop::get_mask_value(mi.elem_mw));
       }
+      site.window = masked->window;
       mi.has_masked_wr = true;
     }
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 0)).connect_driver(addr);  // addr
@@ -10508,7 +11442,7 @@ private:
     // address not be this one, mints this read after all: lower_mem_store). A
     // `mut` array, a legacy `fwd=` matrix, or a memory the Verilog reader
     // already splits into its own chunk lanes keeps the read-modify-write.
-    if (masked_pw_gets_.contains(nid) && !mi.is_array && !mi.has_legacy_fwd && mem_wensize_attr(src_name) <= 1) {
+    if (masked_pw_gets_.contains(nid) && !mi.is_array && !mi.has_legacy_fwd && !mem_takes_chunks(mi, src_name)) {
       const std::string dst_name{lnast_->get_name(dst)};
       masked_pw_bases_.insert_or_assign(
           dst_name, Masked_pw_base{.mem = src_name, .addr = addr, .wr_before = mi.wr_next, .bulk_before = static_cast<int>(mi.bulk_sites.size())});
@@ -10535,8 +11469,13 @@ private:
     mi.rd_bulk_before.emplace_back(bulk_before);
     mi.rd_is_rmw.emplace_back(false);
     mi.rd_addr.emplace_back(addr);
+    note_mem_site(mi.rd_src, mi.rd_next);
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 0)).connect_driver(addr);  // addr
-    livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 4)).connect_driver(en_const(true));
+    // The value of a read under an `if` reaches nothing when the condition is
+    // false. A memory with a declared port budget says so on the port, so that
+    // the read can share it with an access of the other branch (pass/memport).
+    auto en = mi.has_port_budget ? current_path_cond() : Pin{};
+    livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 4)).connect_driver(en.is_invalid() ? en_const(true) : en);
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 10))
         .connect_driver(create_const(*g_, *Dlop::create_integer(1)));  // rdport = 1 (read)
     auto dout = mi.node.create_driver_pin(static_cast<hhds::Port_id>(mi.n_user_wr + mi.rd_next));
@@ -10561,6 +11500,112 @@ private:
       }
     }
     return 1;
+  }
+
+  // Does a store of memory `name` carry the Verilog reader's trailing chunk
+  // operand (store(mem, idx…, value, chunk))? Its `wensize` then numbers the
+  // chunks, and its partial writes are already split.
+  [[nodiscard]] bool mem_takes_chunks(const Mem_info& mi, std::string_view name) const {
+    const auto it = mem_store_args_.find(std::string(canon_io_name(name)));
+    return it != mem_store_args_.end() && it->second > mi.dims.size() + 1;
+  }
+
+  // The port spec of a declaration (04b-attributes "Memories attribute list"):
+  // `ports`, `wensize` and `lat` are checked for a legal value, the lanes of
+  // the masked writes are sized (lane_mask_mem_writes), and what was declared
+  // goes to the cell as the `memory_spec` attribute, which pass/memport checks
+  // on the specialized graph. Any other attribute the cell does not take is
+  // reported instead of dropped.
+  void declare_mem_spec(Mem_info& mi, const std::string& name) {
+    const absl::flat_hash_map<std::string, std::string> none;
+    const auto pit = pending_attrs_.find(name);
+    const auto& attrs = pit == pending_attrs_.end() ? none : pit->second;
+    const auto site_of = [&](std::string_view key) {
+      if (const auto sit = pending_attr_sites_.find(name); sit != pending_attr_sites_.end()) {
+        if (const auto kit = sit->second.find(std::string(key)); kit != sit->second.end()) {
+          return kit->second;
+        }
+      }
+      return mi.decl_nid;
+    };
+    const auto refuse = [&](std::string_view key, std::string msg, std::string hint) {
+      error_hint_at(site_of(key), {"memory-port-attr", "type"}, std::move(msg), std::move(hint));
+    };
+    const bool chunked = mem_takes_chunks(mi, name);
+    livehd::graph_util::Memory_spec spec;
+    std::vector<std::string> keys;  // in name order: the first record does not depend on the hash
+    for (const auto& [key, value] : attrs) {
+      keys.push_back(key);
+    }
+    std::ranges::sort(keys);
+    for (const auto& key : keys) {
+      const auto& value = attrs.at(key);
+      const bool wensize = key == "wensize";
+      if (key == "ports" || key == "lat" || (wensize && !chunked)) {
+        if (mi.is_array) {
+          refuse(key, std::format("array '{}' is not a `reg`: `{}` describes a clocked memory", name, key),
+                 std::format("declare it `reg`, or drop `{}`: a `mut` or `const` array lives one cycle and has no ports", key));
+        }
+      }
+      if (key == "ports") {
+        std::string_view text{value};
+        while (text.size() >= 2 && (text.front() == '"' || text.front() == '\'') && text.back() == text.front()) {
+          text = text.substr(1, text.size() - 2);
+        }
+        spec.ports = livehd::graph_util::Memory_port_budget::parse(text);
+        if (!spec.ports) {
+          refuse(key,
+                 text.starts_with('%') ? std::format("the `ports` text of memory '{}' is not a compile-time constant", name)
+                                       : std::format("memory '{}' has ports=\"{}\", which is not a port list", name, text),
+                 "write a comptime string with a count per kind, each kind once: \"1rw\", \"1r1w\", \"2r1w\"");
+        }
+      } else if (key == "lat" || (wensize && !chunked)) {
+        const auto number = value.starts_with('%') ? spool_ptr<Dlop>{} : Dlop::from_pyrope(value);  // `%name`: a value that did not fold
+        if (!number || !number->is_just_i64() || number->to_just_i64() < (wensize ? 1 : 0)) {
+          refuse(key,
+                 std::format("memory '{}' needs a {} comptime integer for `{}`{}", name, wensize ? "positive" : "non-negative", key,
+                             value.starts_with('%') ? std::string{} : std::format(", got {}", value)),
+                 wensize ? "`wensize=N` splits an entry into N equal write lanes"
+                         : "`lat=N` promises that every read is used at least N cycles after its address");
+        }
+        (wensize ? spec.wensize : spec.lat) = number->to_just_i64();
+        if (wensize && mi.elem_mw % *spec.wensize != 0) {
+          refuse(key, std::format("memory '{}' has wensize={}, which does not divide its {}-bit entries into equal lanes", name, value, mi.elem_mw),
+                 "`wensize` is the number of write lanes of one entry, not their width");
+        }
+      } else if (key == "rdport" || key == "port" || key == "nports" || key == "rports" || key == "wports") {
+        refuse(key, std::format("`{}` is not an attribute of a declared memory: the accesses of '{}' are its ports", key, name),
+               "say how many may be active in one cycle with `ports=\"<n>r<n>w<n>rw\"`; per-port lists belong to a `__memory` cell");
+      } else if (key == "addr" || key == "din") {
+        refuse(key, std::format("`{}` is not an attribute of a declared memory", key),
+               std::format("index the array to access it (`{}[address] = value`); per-port lists belong to a `__memory` cell", name));
+      } else if (key == "latency") {
+        refuse(key, std::format("`latency` is not an attribute of memory '{}'", name), "use `lat=N`: every read is used at least N cycles after its address");
+      } else if (key.starts_with("__") || key == "type" || key == "comptime" || key == "typename" || wensize) {
+        // Markers of the front ends and the storage class.
+      } else if (key != "ordering" && key != "fwd" && key != "clock_pin" && key != "posclk" && key != "initial" && key != "reset_pin" && key != "negreset"
+                 && key != "async" && key != "sync" && key != "clear_pin" && key != "enable") {
+        warn_at(site_of(key), {"reg-attr-not-lowered", "unsupported"}, "memory '{}' attribute '{}' not lowered (attribute not in the lowered set)", name, key);
+      }
+    }
+
+    for (const int port : lane_mask_mem_writes(mi, spec.wensize)) {
+      std::ranges::copy(mi.wr_src.of(port), std::back_inserter(spec.split_lanes));
+    }
+    if (!spec.empty()) {
+      mi.node.attr(livehd::attrs::memory_spec).set(spec.text());
+    }
+    livehd::graph_util::Memory_port_sources sources;
+    sources.merge_whole(mi.whole_src);
+    for (int w = 0; w < mi.wr_next; ++w) {
+      sources.merge(w, mi.wr_src, w);
+    }
+    for (int r = 0; r < mi.rd_next; ++r) {
+      sources.merge(mi.n_user_wr + r, mi.rd_src, r);
+    }
+    if (!sources.empty()) {
+      mi.node.attr(livehd::attrs::memory_port_src).set(sources.text());
+    }
   }
 
   // One read's same-cycle replay (forward_mem_read, forward_read_all). Every
@@ -10855,34 +11900,230 @@ private:
     return out;
   }
 
+  // A constant every value of `p` is a multiple of (0 when `p` is always 0),
+  // read off its structure: `way * 22`, `(way * 22) + 44`, `x << 3`.
+  [[nodiscard]] static int64_t multiple_of(const Pin& p, int depth = 8) {
+    constexpr int64_t limit = int64_t{1} << 31;
+    if (p.is_invalid() || depth == 0) {
+      return 1;
+    }
+    if (p.is_const()) {
+      const auto& v = livehd::graph_util::const_of(p);
+      return v.is_just_i64() && std::abs(v.to_just_i64()) < limit ? std::abs(v.to_just_i64()) : 1;
+    }
+    if (livehd::graph_util::is_graph_input_pin(p)) {
+      return 1;
+    }
+    const auto node = p.get_master_node();
+    const auto op = livehd::graph_util::type_op_of(node);
+    if (op == Ntype_op::Mult) {
+      int64_t product = 1;
+      for (const auto& d : livehd::graph_util::inp_drivers_of(node, "as")) {
+        const auto m = multiple_of(d, depth - 1);
+        if (m == 0) {
+          return 0;
+        }
+        product = product * m < limit ? product * m : product;
+      }
+      return product;
+    }
+    if (op == Ntype_op::Sum) {
+      int64_t common = 0;
+      for (const auto* bank : {"as", "bs"}) {
+        for (const auto& d : livehd::graph_util::inp_drivers_of(node, bank)) {
+          common = std::gcd(common, multiple_of(d, depth - 1));
+        }
+      }
+      return common;
+    }
+    if (op == Ntype_op::SHL) {
+      const auto amount = driven_sink_at(node, 1);
+      const auto base = driven_sink_at(node, 0);
+      if (amount.is_invalid() || base.is_invalid() || !amount.get_driver_pin().is_const()) {
+        return 1;
+      }
+      const auto& v = livehd::graph_util::const_of(amount.get_driver_pin());
+      const auto m = multiple_of(base.get_driver_pin(), depth - 1);
+      return v.is_just_i64() && v.to_just_i64() >= 0 && v.to_just_i64() < 24 && m < (int64_t{1} << 24) ? m << v.to_just_i64() : m;
+    }
+    return 1;
+  }
+
+  // `p / unit` for a `p` that is always a multiple of `unit` (multiple_of),
+  // without a divider: the constant factor of the products it is made of goes.
+  // Invalid when the structure does not give it.
+  [[nodiscard]] Pin exact_quotient(const Pin& p, int64_t unit, int depth = 8) {
+    if (unit == 1) {
+      return p;
+    }
+    if (p.is_invalid() || depth == 0) {
+      return {};
+    }
+    if (p.is_const()) {
+      const auto& v = livehd::graph_util::const_of(p);
+      return v.is_just_i64() && v.to_just_i64() >= 0 && v.to_just_i64() % unit == 0 ? create_const(*g_, *Dlop::create_integer(v.to_just_i64() / unit)) : Pin{};
+    }
+    if (pin_can_be_negative(p) || multiple_of(p, depth) % unit != 0) {
+      return {};
+    }
+    if ((unit & (unit - 1)) == 0) {  // a power of two: the bits above it
+      const int low = std::countr_zero(static_cast<uint64_t>(unit));
+      const int width = pin_mw_of(p);
+      if (width <= low) {
+        return create_const(*g_, *Dlop::create_integer(0));
+      }
+      auto gm = make_node(Ntype_op::Get_mask);
+      livehd::graph_util::connect_mask_operands(gm, p, low, width);
+      auto out = gm.create_driver_pin(0);
+      set_ubits(out, width - low);
+      return out;
+    }
+    if (livehd::graph_util::is_graph_input_pin(p)) {
+      return {};
+    }
+    const auto node = p.get_master_node();
+    const auto op = livehd::graph_util::type_op_of(node);
+    if (op == Ntype_op::Mult) {
+      std::vector<Pin> factors;
+      bool divided = false;
+      for (const auto& d : livehd::graph_util::inp_drivers_of(node, "as")) {
+        if (!divided && multiple_of(d, depth - 1) % unit == 0) {
+          const auto q = exact_quotient(d, unit, depth - 1);
+          if (!q.is_invalid()) {
+            divided = true;
+            if (!q.is_const() || !livehd::graph_util::const_of(q).is_known_eq(*Dlop::create_integer(1))) {
+              factors.push_back(q);
+            }
+            continue;
+          }
+        }
+        factors.push_back(d);
+      }
+      if (!divided) {
+        return {};
+      }
+      if (factors.size() == 1) {
+        return factors.front();
+      }
+      auto mult = make_node(Ntype_op::Mult);
+      int32_t mw = 0;
+      for (const auto& f : factors) {
+        setup_sink_by_name(mult, "as").connect_driver(f);
+        mw += pin_mw_of(f);
+      }
+      auto out = mult.create_driver_pin(0);
+      set_ubits(out, std::max(1, mw));
+      return out;
+    }
+    if (op == Ntype_op::Sum) {
+      std::vector<Pin> terms;
+      if (!livehd::graph_util::inp_drivers_of(node, "bs").empty()) {
+        return {};
+      }
+      int32_t mw = 0;
+      for (const auto& d : livehd::graph_util::inp_drivers_of(node, "as")) {
+        const auto q = exact_quotient(d, unit, depth - 1);
+        if (q.is_invalid()) {
+          return {};
+        }
+        terms.push_back(q);
+        mw = std::max(mw, pin_mw_of(q));
+      }
+      auto sum = make_node(Ntype_op::Sum);
+      for (const auto& t : terms) {
+        setup_sink_by_name(sum, "as").connect_driver(t);
+      }
+      auto out = sum.create_driver_pin(0);
+      set_ubits(out, mw + static_cast<int32_t>(std::bit_width(terms.size())));
+      return out;
+    }
+    return {};
+  }
+
+  // The largest lane a masked write can use: the greatest common divisor of
+  // the entry width and every edge of a constant mask, or of the width and the
+  // position of a runtime window. A mask with neither shape needs single bits.
+  [[nodiscard]] static int32_t mask_lane_width(const Mem_info::Wr_site& s, int32_t bits) {
+    int64_t lane = bits;
+    if (s.cmask) {
+      for (int32_t i = 1; i < bits && lane > 1; ++i) {
+        if (s.cmask->bit_test(i) != s.cmask->bit_test(i - 1)) {
+          lane = std::gcd(lane, static_cast<int64_t>(i));
+        }
+      }
+    } else if (s.window) {
+      lane = std::gcd(std::gcd(lane, s.window->width), multiple_of(s.window->pos));
+    } else {
+      lane = 1;
+    }
+    return static_cast<int32_t>(std::max<int64_t>(1, lane));
+  }
+
+  // The lane enables of a runtime window over `lane_w`-bit lanes. Its position
+  // is a multiple of the lane (mask_lane_width), so the first lane is an exact
+  // quotient; without one, any bit of a lane tells whether the mask covers it.
+  [[nodiscard]] Pin window_lanes(const Mem_info::Wr_site& s, int32_t lane_w, int32_t wensize) {
+    if (lane_w == 1) {
+      return s.bitmask;  // the mask IS the lane vector
+    }
+    if (const auto first = exact_quotient(s.window->pos, lane_w); !first.is_invalid()) {
+      auto sh = make_node(Ntype_op::SHL);
+      setup_sink_by_name(sh, "a").connect_driver(create_const(*g_, *Dlop::get_mask_value(static_cast<int>(s.window->width / lane_w))));
+      setup_sink_by_name(sh, "b").connect_driver(first);
+      auto wide = sh.create_driver_pin(0);
+      set_ubits(wide, wensize);
+      auto gm = make_node(Ntype_op::Get_mask);  // a window past the last lane writes nothing
+      livehd::graph_util::connect_mask_operands(gm, wide, 0, wensize);
+      auto out = gm.create_driver_pin(0);
+      set_ubits(out, wensize);
+      return out;
+    }
+    auto cat = make_node(Ntype_op::Concat);
+    for (int32_t i = 0; i < wensize; ++i) {
+      const int32_t bit = (wensize - 1 - i) * lane_w;
+      auto gm = make_node(Ntype_op::Get_mask);
+      livehd::graph_util::connect_mask_operands(gm, s.bitmask, bit, bit + 1);
+      auto one = gm.create_driver_pin(0);
+      set_ubits(one, 1);
+      cat.create_sink_pin(static_cast<hhds::Port_id>(2 * i)).connect_driver(one);
+      cat.create_sink_pin(static_cast<hhds::Port_id>(2 * i + 1)).connect_driver(create_const(*g_, *Dlop::create_integer(1)));
+    }
+    auto out = cat.create_driver_pin(0);
+    set_ubits(out, wensize);
+    return out;
+  }
+
   // Write-MASKED partial writes (Wr_site::bitmask): the memory's lane width is
-  // the largest one every constant mask is made of (a runtime mask needs
-  // single-bit lanes), `wensize` is the lane count, and every write port's
+  // the declared one (`wensize=N`), else the largest one every mask is made of
+  // (mask_lane_width), `wensize` is the lane count, and every write port's
   // enable becomes a lane vector: a masked write enables its mask's lanes, a
   // whole-entry write all of them, each gated by its path condition. The ports
   // keep program order, so the cell's last-port-wins lanes merge several
   // partial writes of one entry exactly like the read-modify-write they
   // replace (docs: a partial write updates the entry as the earlier writes of
   // the cycle left it), with no old-value read port.
-  void lane_mask_mem_writes(Mem_info& mi) {
+  // Returns the write ports that cover part of a declared lane: the declared
+  // lanes then do not hold and the writes size them.
+  std::vector<int> lane_mask_mem_writes(Mem_info& mi, std::optional<int64_t> declared) {
+    std::vector<int> split;
     if (!mi.has_masked_wr || mi.elem_mw <= 0) {
-      return;
+      return split;
     }
     const int32_t bits = mi.elem_mw;
     int32_t lane_w = bits;
-    for (const auto& s : mi.wr_sites) {
+    for (size_t w = 0; w < mi.wr_sites.size(); ++w) {
+      const auto& s = mi.wr_sites[w];
       if (s.bitmask.is_invalid()) {
         continue;
       }
-      if (!s.cmask) {
-        lane_w = 1;
-        break;
+      const auto own = mask_lane_width(s, bits);
+      if (declared && own % static_cast<int32_t>(bits / *declared) != 0) {
+        split.push_back(static_cast<int>(w));
       }
-      for (int32_t i = 1; i < bits && lane_w > 1; ++i) {
-        if (s.cmask->bit_test(i) != s.cmask->bit_test(i - 1)) {
-          lane_w = std::gcd(lane_w, i);
-        }
-      }
+      lane_w = std::gcd(lane_w, own);
+    }
+    if (declared && split.empty()) {
+      lane_w = static_cast<int32_t>(bits / *declared);
     }
     const int32_t wensize = bits / lane_w;
     mi.wensize = wensize;
@@ -10892,12 +12133,28 @@ private:
     setup_sink_by_name(mi.node, "wensize").connect_driver(create_const(*g_, *Dlop::create_integer(wensize)));
     const auto all_lanes = create_const(*g_, *Dlop::get_mask_value(wensize));
     for (int w = 0; w < mi.n_user_wr && w < static_cast<int>(mi.wr_sites.size()); ++w) {
-      const auto& s = mi.wr_sites[static_cast<size_t>(w)];
+      auto& s = mi.wr_sites[static_cast<size_t>(w)];
       Pin lanes;
       if (s.bitmask.is_invalid()) {
         lanes = all_lanes;
       } else if (!s.cmask) {
-        lanes = s.bitmask;  // single-bit lanes: the mask IS the lane vector
+        lanes = window_lanes(s, lane_w, wensize);
+        if (lane_w > 1 && s.window->width == lane_w) {
+          // One lane at a runtime position: every lane gets the value and the
+          // enable picks the one that takes it, so the data needs no shifter.
+          auto cut = make_node(Ntype_op::Get_mask);
+          livehd::graph_util::connect_mask_operands(cut, s.window->value, 0, lane_w);
+          auto lane = cut.create_driver_pin(0);
+          set_ubits(lane, lane_w);
+          auto cat = make_node(Ntype_op::Concat);
+          for (int32_t i = 0; i < wensize; ++i) {
+            cat.create_sink_pin(static_cast<hhds::Port_id>(2 * i)).connect_driver(lane);
+            cat.create_sink_pin(static_cast<hhds::Port_id>(2 * i + 1)).connect_driver(create_const(*g_, *Dlop::create_integer(lane_w)));
+          }
+          s.din = cat.create_driver_pin(0);
+          set_ubits(s.din, bits);
+          redrive_mem_sink(mi, w * kMemPortStride + 3, s.din);
+        }
       } else {
         std::string lane_bits(static_cast<size_t>(wensize), '0');  // MSB first
         for (int32_t l = 0; l < wensize; ++l) {
@@ -10908,11 +12165,16 @@ private:
         lanes = lane_bits.find('1') == std::string::npos ? create_const(*g_, *Dlop::create_integer(0)) : create_const(*g_, *Dlop::from_binary(lane_bits, true));
       }
       const auto pid = static_cast<uint64_t>(w * kMemPortStride + 4);
+      Pin cond = s.en;
       if (auto en_sink = driven_sink_at(mi.node, pid); !en_sink.is_invalid()) {
+        if (mi.fluid_gated) {
+          cond = en_sink.get_driver_pin();  // the path condition and the stage commit
+        }
         en_sink.del_sink();
       }
-      mi.node.create_sink_pin(static_cast<hhds::Port_id>(pid)).connect_driver(gate_lanes(s.en, lanes, wensize));
+      mi.node.create_sink_pin(static_cast<hhds::Port_id>(pid)).connect_driver(gate_lanes(cond, lanes, wensize));
     }
+    return split;
   }
 
   // Ruling 45: a whole-array store and a per-entry write of one cycle resolve
@@ -10982,6 +12244,9 @@ private:
             "but the pre-scan counted {}",
             name, mi.wr_next, mi.n_user_wr);
       }
+      if (!mi.declared_addrs.empty()) {
+        mi.node.attr(livehd::attrs::mem_address_declared).set(mi.addr_open ? declared_addr_ports(mi) : ~uint64_t{0});
+      }
       // Same-cycle ordering: build the per-(read,write) `fwd` matrix now that
       // every port is minted. Bit (r*n_wr + w) => read port r forwards write
       // port w. A write suppressed by reset (finalize_mems gates every user
@@ -11039,7 +12304,7 @@ private:
       // br_tracker_linked_list_ctrl. With no rows the packed matrix is exactly
       // zero, which is also what the inline reg-array emission implements.
       const int n_rd = static_cast<int>(mi.rd_wr_before.size());
-      lane_mask_mem_writes(mi);
+      declare_mem_spec(mi, name);
       if (!mi.bulk_sites.empty() && mi.n_user_wr > 0) {
         gate_mem_writes_by_later_bulk(mi);
       }
@@ -11157,7 +12422,8 @@ private:
       // wensize is the single config pin at port_id 8 (see graph/cell.cpp
       // Memory pin names).
       if (auto pit = pending_attrs_.find(std::string(name)); pit != pending_attrs_.end()) {
-        if (auto wit = pit->second.find("wensize"); wit != pit->second.end()) {
+        // (lane_mask_mem_writes already sized a memory with masked writes.)
+        if (auto wit = pit->second.find("wensize"); wit != pit->second.end() && !mi.has_masked_wr) {
           if (auto wv = Dlop::from_pyrope(wit->second); wv && wv->is_just_i64() && wv->to_just_i64() > 1) {
             const int64_t wensize = wv->to_just_i64();
             if (auto ws_sink = driven_sink_at(mi.node, 8); !ws_sink.is_invalid()) {
@@ -11310,7 +12576,7 @@ private:
           // clocking a reg array; use its DRIVER, not the passthrough buffer),
           // then any plain named pin. A folded constant (`clock_pin=true`,
           // `const k = true`) names no signal: check_mem_const_clock reports it.
-          if (const auto cp = resolve_attr_signal(clock_pin_name); !cp.is_invalid()) {
+          if (const auto cp = attr_signal(mem_bound(name), "clock_pin", clock_pin_name); !cp.is_invalid()) {
             if (check_clock_pin_class(mi.decl_nid, std::format("memory `{}`", name), clock_pin_name, cp)) {
               setup_sink_by_name(mi.node, "clock_pin").connect_driver(cp);
             }
@@ -11432,7 +12698,10 @@ private:
           // reset, and only reset_pin() rejects a module with two or more
           // `Reset` inputs -- resolving mem_reset_source's fallback name here
           // silently bound the first one.
-          Pin rst = decl_reset_pin_.contains(std::string(name)) ? resolve_reset_signal(rst_name) : reset_pin();
+          Pin rst = bound_pin(mem_bound(name), "reset_pin");
+          if (rst.is_invalid()) {
+            rst = decl_reset_pin_.contains(std::string(name)) ? resolve_reset_signal(rst_name) : reset_pin();
+          }
           if (rst.is_invalid()) {
             error_here("upass.tolg: memory '{}' names unknown reset signal '{}'", name, rst_name);
             continue;
@@ -11460,7 +12729,7 @@ private:
           {
             const auto cpn = attr_of("clear_pin");
             const bool cpn_const = is_const_pin_text(cpn);
-            if (const Pin mclr = state_clear(cpn, cpn_const, std::format("memory '{}'", name), mi.decl_nid); !mclr.is_invalid()) {
+            if (const Pin mclr = state_clear(cpn, cpn_const, std::format("memory '{}'", name), mi.decl_nid, mem_bound(name)); !mclr.is_invalid()) {
               if (mem_async) {
                 error_hint_at(mi.decl_nid, {"clear-async-memory", "unsupported"},
                               std::format("memory '{}' has an asynchronous reset, which can not also take the synchronous clear", name),
@@ -11747,6 +13016,13 @@ private:
     }
   }
 
+  // The named fields in name order: what is built from them does not follow the hash.
+  [[nodiscard]] static std::vector<std::pair<std::string, Lnast_nid>> named_in_order(const Tuple_rec& rec) {
+    std::vector<std::pair<std::string, Lnast_nid>> fields(rec.named.begin(), rec.named.end());
+    std::ranges::sort(fields, {}, &std::pair<std::string, Lnast_nid>::first);
+    return fields;
+  }
+
   // `stage[N] t = (q1=a, q2=b)`: a tuple value -- the result of an inlined
   // comb with several outputs -- gets one stage flop set per field, read back
   // through staged_fields_ (`t.q1`). Positional fields are keyed by index.
@@ -11766,7 +13042,7 @@ private:
     for (size_t i = 0; i < rec.elems.size(); ++i) {
       stage_field(std::to_string(i), rec.elems[i]);
     }
-    for (const auto& [key, value] : rec.named) {
+    for (const auto& [key, value] : named_in_order(rec)) {
       stage_field(std::string(canon_io_name(key)), value);
     }
     // A staged tuple is one token; its one valid (shared by
@@ -11785,7 +13061,7 @@ private:
             for (const auto& e : rec.elems) {
               all = and2(all, valid_of_leaf(e));
             }
-            for (const auto& [key, value] : rec.named) {
+            for (const auto& [key, value] : named_in_order(rec)) {
               all = and2(all, valid_of_leaf(value));
             }
             return all;
@@ -11829,7 +13105,7 @@ private:
   // declared min, so deficit = stage_N − callee_min; for a mod callee the
   // output cycle is fixed and stage_N must match it exactly → deficit 0).
   // Depth (0,0) is a plain wire — no Flop is created at all.
-  void create_stage_flop(std::string_view name, const Pending_stage& p, const Lnast_nid& rhs) {
+  void create_stage_flop(std::string_view name, const Pending_stage& p, const Reg_info& info, const Lnast_nid& rhs) {
     // Runs from finalize (no statement walk active): anchor the flop at the
     // stage declaration.
     cur_srcid_ = hhds::SourceId_invalid;
@@ -11861,7 +13137,7 @@ private:
       stage_multi_output_call(name, min_nil || max_nil || smin != smax ? -1 : smin, rhs_name, p.decl_nid);
       return;
     }
-    if (auto trt = tuple_recs_.find(rhs_name); trt != tuple_recs_.end()) {
+    if (auto trt = tuple_recs_.find(rhs_name); trt != tuple_recs_.end() && !packed_view_of(p.type_nid)) {
       const auto rec = trt->second;  // copy: leaf() may grow the maps
       stage_tuple_value(name, min_nil || max_nil || smin != smax ? -1 : smin, rec, p.decl_nid);
       return;
@@ -11929,15 +13205,492 @@ private:
       return;
     }
 
-    auto v = leaf(rhs);
+    const auto sv = stage_value(name, p, info, rhs);
+    if (sv.view) {
+      array_scalar_views_[std::string(name)] = *sv.view;
+    }
     if (emin == 0 && emax == 0) {
-      record(name, v.pin, v.mw);  // zero-depth stage = wire
-      note_stage_valid(name, rhs, v.pin);
+      record(name, sv.v.pin, sv.v.mw);  // zero-depth stage = wire
+      note_stage_valid(name, rhs, sv.v.pin);
       return;
     }
-    const auto q = make_stage_flop(name, v, emin, emax);
+    const auto q = make_stage_flop(name, sv.v, emin, emax, sv.is_signed);
     record(name, q.pin, q.mw);
+    if (const auto root = Valid_demand::root_of(name); root.size() != name.size()) {
+      stage_roots_.try_emplace(std::string(root), q.pin);
+    }
     note_stage_valid(name, rhs, q.pin);
+  }
+
+  // The packed shape of a declared array type, nullopt for any other type (or
+  // an array with an unsized dimension or element).
+  [[nodiscard]] std::optional<Array_scalar_view> packed_view_of(Lnast_nid type_nid) {
+    if (type_nid.is_invalid() || !Lnast_ntype::is_comp_type_array(lnast_->get_type(type_nid))) {
+      return std::nullopt;
+    }
+    Array_scalar_view view;
+    view.size = 1;
+    while (Lnast_ntype::is_comp_type_array(lnast_->get_type(type_nid))) {
+      const auto elem = lnast_->get_first_child(type_nid);
+      const auto len = elem.is_invalid() ? elem : lnast_->get_sibling_next(elem);
+      const auto d = len.is_invalid() ? 0 : upass::array_dim_lanes(std::string(lnast_->get_name(len))).value_or(0);
+      if (d <= 0) {
+        return std::nullopt;
+      }
+      view.dims.push_back(d);
+      view.size *= d;
+      type_nid = elem;
+    }
+    std::tie(view.elem_mw, view.elem_signed) = declared_width(type_nid);
+    return view.elem_mw > 0 ? std::optional{std::move(view)} : std::nullopt;
+  }
+
+  // The value a stage delays, in the width of its declared type: an array is
+  // its packed bus, and a value that is wider only because it may be `nil`
+  // keeps the declared width.
+  struct Stage_value {
+    Val v;
+    std::optional<Array_scalar_view> view;
+    bool is_signed = false;
+  };
+  [[nodiscard]] Stage_value stage_value(std::string_view name, const Pending_stage& p, const Reg_info& info, const Lnast_nid& rhs) {
+    Stage_value r;
+    r.view = packed_view_of(p.type_nid);
+    if (r.view) {
+      r.v = whole_array_value(rhs, *r.view, name);
+      r.v.mw = static_cast<int32_t>(r.view->size * r.view->elem_mw);
+      return r;
+    }
+    r.v = leaf(rhs);
+    r.is_signed = pin_can_be_negative(r.v.pin);
+    if (info.decl_mw > 0 && (p.controlled || r.v.mw > info.decl_mw)) {
+      r.v.mw = info.decl_mw;
+      r.is_signed = info.is_signed;
+    }
+    return r;
+  }
+
+  // `stage[N] x:T:[enable=go, clear_pin=kill] = v`: N registers in a row, each
+  // with the declaration's controls, so a held stage keeps every token and a
+  // clear empties every one (docs 06c "Holding and killing a stage"). The
+  // registers are named as the split of a plain `stage[N]`: `___pipe<i>_x`,
+  // then `x`.
+  void create_ctl_stage(std::string_view name, const Pending_stage& p, const Reg_info& info, const Lnast_nid& rhs) {
+    cur_srcid_ = hhds::SourceId_invalid;
+    if (const auto id = lnast_->get_srcid(p.decl_nid); id != hhds::SourceId_invalid) {
+      cur_srcid_ = g_->source_locator().import_from(lnast_->source_locator(), id);
+    }
+    cur_color_ = p.decl_color;
+    const auto count = Dlop::from_pyrope(p.min_txt);
+    if (p.min_txt != p.max_txt || p.min_txt == "nil" || !count || !count->is_just_i64()) {
+      error_hint_at(p.decl_nid, {"stage-control-range", "time"},
+                    std::format("stage '{}' has register controls, so it needs one fixed count: a range or `stage[]` leaves the "
+                                "number of registers to the tool",
+                                name),
+                    std::format("write `stage[N] {}:[...] = ...` with one count", name));
+    }
+    if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck()) {
+      error_hint_at(p.decl_nid, {"stage-control-fluid", "time"},
+                    std::format("stage '{}' has register controls inside a `fluid`: the handshake already holds and drops its tokens", name),
+                    std::format("use `fluid stage[N] {} = ...`, or write the stage in a `mod`", name));
+    }
+    if (const Pin path = effect_path_cond(); !path.is_invalid() && !path.is_const()) {
+      if (branch_writes_.empty()) {
+        error_hint_at(p.decl_nid, {"stage-control-conditional", "time"},
+                      std::format("stage '{}' has register controls, but '{}' is called under a condition: the call would hold its "
+                                  "registers a second way",
+                                  name, lnast_->get_top_module_name()),
+                      "call the mod unconditionally and pass it a value that is `nil` when there is no token");
+      }
+      error_hint_at(p.decl_nid, {"stage-control-conditional", "time"},
+                    std::format("stage '{}' has register controls, so it cannot be declared under a condition", name),
+                    std::format("give it a value that may be empty: `mut v:T = nil`, `if cond {{ v = ... }}`, then "
+                                "`stage[N] {}:T:[...] = v`; `{}.[valid]` follows the condition",
+                                name, name));
+    }
+    std::string rhs_name;
+    if (Lnast_ntype::is_ref(lnast_->get_type(rhs))) {
+      rhs_name = std::string(lnast_->get_name(rhs));
+    }
+    const auto srt = sub_results_.find(rhs_name);
+    const bool several = srt != sub_results_.end() && srt->second.outputs.size() > 1;
+    if (rhs_name.starts_with('%') && (several || sub_out_stages_.contains(rhs_name))) {
+      error_hint_at(p.decl_nid, {"stage-control-call", "time"},
+                    std::format("stage '{}' has register controls, which cannot reach the registers inside the call it is bound to", name),
+                    std::format("bind the call first (`stage[K] r = f(...)`), then `stage[N] {}:[...] = r`", name));
+    }
+    const auto n = std::max<int64_t>(1, count->to_just_i64());
+    std::vector<Lnast_nid> values;  // whose valid the token takes
+    if (several) {
+      const auto res = srt->second;  // copy: the inserts below may rehash
+      absl::flat_hash_map<std::string, Val> fields;
+      for (const auto& oe : res.outputs) {
+        const std::string oname{canon_io_name(oe.name)};
+        const auto v = sub_output_val(res.sub, oe);
+        fields[oname] = make_ctl_flops(absl::StrCat(name, "_", oname), {v, std::nullopt, pin_can_be_negative(v.pin)}, info, n);
+      }
+      values.push_back(rhs);
+      note_sub_view_write(name);
+      staged_fields_[std::string(name)] = std::move(fields);
+    } else if (const auto trt = tuple_recs_.find(rhs_name); trt != tuple_recs_.end() && !packed_view_of(p.type_nid)) {
+      const auto rec = trt->second;  // copy: leaf() may grow the maps
+      absl::flat_hash_map<std::string, Val> fields;
+      const auto add = [&](const std::string& key, const Lnast_nid& value) {
+        const auto v = leaf(value);
+        fields[key] = make_ctl_flops(absl::StrCat(name, "_", key), {v, std::nullopt, pin_can_be_negative(v.pin)}, info, n);
+        values.push_back(value);
+      };
+      for (size_t i = 0; i < rec.elems.size(); ++i) {
+        add(std::to_string(i), rec.elems[i]);
+      }
+      for (const auto& [key, value] : named_in_order(rec)) {
+        add(std::string(canon_io_name(key)), value);
+      }
+      note_sub_view_write(name);
+      staged_fields_[std::string(name)] = std::move(fields);
+    } else {
+      const auto v = stage_value(name, p, info, rhs);
+      const auto q = make_ctl_flops(name, v, info, n);
+      record(name, q.pin, q.mw);
+      if (v.view) {
+        array_scalar_views_[std::string(name)] = *v.view;
+      }
+      values.push_back(rhs);
+    }
+    // The valid. A tuple is one token: its fields share the chain of the root.
+    const std::string vname{canon_io_name(name)};
+    if (!vld_demand_.demanded(vname)) {
+      if (!info.clear_pin_name.empty() && !info.clear_pin_is_const && !vld_demand_.demanded(Valid_demand::root_of(vname))
+          && ctl_unread_.emplace(Valid_demand::root_of(vname)).second) {
+        warn_hint_at(p.decl_nid, {"clear-pin-unread-valid", "time"},
+                     std::format("stage '{}' names `clear_pin={}`, but nothing reads its `.[valid]`: a clear empties the stage and "
+                                 "leaves its payload, so it has no effect",
+                                 Valid_demand::root_of(vname), info.clear_pin_name),
+                     std::format("read `{}.[valid]` where the value is used", Valid_demand::root_of(vname)));
+      }
+      return;
+    }
+    const std::string root{Valid_demand::root_of(vname)};
+    const auto [ix, fresh] = ctl_valid_ix_.try_emplace(root, ctl_valids_.size());
+    if (fresh) {
+      Ctl_valid cv;
+      cv.root = root;
+      cv.stage = ctl_stages_.size() - 1;
+      const auto own = ctl_own_valid_.find(root);
+      for (const auto& pf : ctl_stages_.back().flops) {
+        const bool last = pf == ctl_stages_.back().flops.back();
+        auto f = last && own != ctl_own_valid_.end() ? own->second : make_node(Ntype_op::Flop);
+        auto q = f.create_driver_pin(0);
+        set_ubits(q, 1);
+        flop_depth_[f.get_debug_nid()] = {1, 1};
+        ctl_flops_.valid.emplace(f.get_debug_nid(), pf.get_driver_pin(0));
+        cv.flops.push_back(f);
+      }
+      ctl_valids_.push_back(std::move(cv));
+      record(vld_key(root), ctl_valids_.back().flops.back().get_driver_pin(0), 1);
+    }
+    auto& cv = ctl_valids_[ix->second];
+    for (const auto& value : values) {
+      cv.src = and2(cv.src, valid_of_leaf(value));
+    }
+    if (vname != root) {
+      record(vld_key(vname), cv.flops.back().get_driver_pin(0), 1);
+    }
+  }
+
+  // `mut d = nil`, `if req { d = bank[a] }`: the payload without a token is
+  // any value, so the registers take the one written arm directly. Read data
+  // then meets its first register with nothing in between.
+  Pin past_nil_arm(Pin value) {
+    while (!value.is_invalid() && !value.is_const() && !livehd::graph_util::is_graph_input_pin(value)
+           && livehd::graph_util::type_op_of(value.get_master_node()) == Ntype_op::Mux) {
+      Pin written;
+      int count = 0;
+      for (const auto& sink : value.get_master_node().inp_sorted_pins()) {
+        if (sink.get_port_id() == 0) {
+          continue;
+        }
+        const auto arm = sink.get_driver_pin();
+        if (arm.is_invalid()) {
+          return value;
+        }
+        if (!arm.is_const() || !is_dont_care_init(livehd::graph_util::const_of(arm).to_pyrope())) {
+          written = arm;
+          ++count;
+        }
+      }
+      if (count != 1) {
+        break;
+      }
+      value = written;
+    }
+    return value;
+  }
+
+  // The N payload registers of one value; returns the last q.
+  Val make_ctl_flops(std::string_view name, const Stage_value& sv, const Reg_info& info, int64_t n) {
+    Ctl_stage cs{.name = std::string(name), .info = info, .flops = {}};
+    std::string base{name};
+    if (const auto ssa = base.find("___ssa_"); ssa != std::string::npos) {
+      base.resize(ssa);
+    }
+    Pin prev = past_nil_arm(sv.v.pin);
+    for (int64_t i = 0; i < n; ++i) {
+      auto flop = make_node(Ntype_op::Flop);
+      setup_sink_by_name(flop, "din").connect_driver(prev);
+      prev = flop.create_driver_pin(0);
+      if (sv.is_signed) {
+        set_sbits(prev, sv.v.mw);
+      } else {
+        set_ubits(prev, sv.v.mw);
+      }
+      const auto nm = i + 1 == n ? base : absl::StrCat("___pipe", i, "_", base);
+      livehd::graph_util::set_pin_name(prev, nm);
+      flop.set_name(nm);
+      flop_depth_[flop.get_debug_nid()] = {1, 1};
+      ctl_flops_.payload.insert(flop.get_debug_nid());
+      cs.flops.push_back(flop);
+    }
+    reg_map_.emplace(std::string(name), cs.flops.back());
+    ctl_stages_.push_back(std::move(cs));
+    return {prev, sv.v.mw};
+  }
+
+  // Wire the controls of every controlled stage once each producer has been
+  // lowered. Priority, as on a register: reset or clear, then hold, then
+  // advance. Reset and clear empty the valids; the payload keeps no reset.
+  void finalize_ctl_stages() {
+    const auto anchor = [&](const Reg_info& info) {
+      cur_srcid_ = hhds::SourceId_invalid;
+      if (const auto id = lnast_->get_srcid(info.decl_nid); id != hhds::SourceId_invalid) {
+        cur_srcid_ = g_->source_locator().import_from(lnast_->source_locator(), id);
+      }
+      cur_color_ = info.decl_color;
+    };
+    const auto enable_of = [&](const Ctl_stage& cs) -> Pin {
+      const auto& info = cs.info;
+      if (info.enable_name.empty()) {
+        return {};
+      }
+      if (info.enable_is_const) {
+        const auto cv = Dlop::from_pyrope(info.enable_name);
+        if (cv && !cv->is_invalid() && cv->is_known_false()) {
+          error_hint_at(info.decl_nid, {"stage-attr", "type"}, std::format("stage '{}' has a constant false `enable`: it never advances", cs.name),
+                        "name a signal that is true when the stage may advance, or drop `enable`");
+        }
+        return {};
+      }
+      const auto en = attr_signal(info.bound, "enable", info.enable_name);
+      if (en.is_invalid()) {
+        error_here("upass.tolg: stage '{}' names enable '{}' but '{}' has no such input/wire", cs.name, info.enable_name, lnast_->get_top_module_name());
+      }
+      return nonzero1(en);
+    };
+    for (auto& cs : ctl_stages_) {
+      anchor(cs.info);
+      const Pin en = enable_of(cs);
+      for (auto& flop : cs.flops) {
+        if (!wire_state_clock(flop, cs.info, cs.name, "stage")) {
+          return;
+        }
+        if (!en.is_invalid()) {
+          setup_sink_by_name(flop, "enable").connect_driver(en);
+        }
+      }
+    }
+    for (auto& cv : ctl_valids_) {
+      const auto& cs = ctl_stages_[cv.stage];
+      const auto& info = cs.info;
+      anchor(info);
+      const auto what = std::format("stage '{}'", cv.root);
+      // `reset_pin=false`: no reset and no implicit clear, as on a register.
+      const bool no_reset = info.reset_pin_name == "false";
+      const Pin clr
+          = no_reset && info.clear_pin_name.empty() ? Pin{} : state_clear(info.clear_pin_name, info.clear_pin_is_const, what, info.decl_nid, info.bound);
+      // Without a synchronous reset pin to join, the clear is a load of 0.
+      const bool load_clear = !clr.is_invalid() && (no_reset || (info.has_sync ? !info.sync_val : reset_async_default_));
+      const Pin en = enable_of(cs);
+      const auto base = valid_reg_name(std::string_view(cv.root).substr(0, cv.root.find("___ssa_")));
+      vld_names_used_.insert(base);
+      Pin prev = cv.src.is_invalid() || prove_valid({}, cv.src) == Valid_proof::always ? en_const(true) : cv.src;
+      for (size_t i = 0; i < cv.flops.size(); ++i) {
+        auto flop = cv.flops[i];
+        auto q = flop.create_driver_pin(0);
+        const auto nm = i + 1 == cv.flops.size() ? base : absl::StrCat("___pipe", i, "_", base);
+        livehd::graph_util::set_pin_name(q, nm);
+        flop.set_name(nm);
+        Pin din = prev;
+        Pin fen = en;
+        if (load_clear) {
+          const auto sel = clear_sync_select(clr);
+          auto mux = make_node(Ntype_op::Mux);
+          livehd::graph_util::setup_sink_pid(mux, 0).connect_driver(sel);
+          livehd::graph_util::setup_sink_pid(mux, 1).connect_driver(din);
+          livehd::graph_util::setup_sink_pid(mux, 2).connect_driver(en_const(false));
+          din = mux.create_driver_pin(0);
+          set_ubits(din, 1);
+          fen = en.is_invalid() ? Pin{} : or2(en, sel);
+        }
+        setup_sink_by_name(flop, "din").connect_driver(din);
+        if (!fen.is_invalid()) {
+          setup_sink_by_name(flop, "enable").connect_driver(fen);
+        }
+        for (const auto* pin_name : {"clock_pin", "posclk"}) {
+          if (const auto drv = livehd::graph_util::get_driver_of_sink_name(cs.flops[i], pin_name); !drv.is_invalid()) {
+            setup_sink_by_name(flop, pin_name).connect_driver(drv);
+          }
+        }
+        setup_sink_by_name(flop, "initial").connect_driver(create_const(*g_, *Dlop::create_integer(0)));
+        if (!no_reset) {
+          const auto neg = wire_flop_reset_pin(flop, info, what, load_clear ? Pin{} : clr);
+          if (!neg) {
+            return;
+          }
+          wire_flop_reset_mode(flop, info, *neg);
+        }
+        prev = q;
+      }
+    }
+    share_ctl_valids();
+  }
+
+  // Two stages that take the same token under the same controls hold one valid
+  // chain: `assert(data.[valid] == tag.[valid])` is then true by construction,
+  // at any depth. The later chain hands its readers to the first.
+  void share_ctl_valids() {
+    // Two reads of one memory address may have a write between them (the ports
+    // replay it later): only one and the same read is one value.
+    // The conditions of two variables may be the same and their values of
+    // different cycles (valid_at_value).
+    const auto cycles = [&](const Pin& p) {
+      std::vector<std::pair<int64_t, Pin>> found;
+      std::vector<Pin> work{p};
+      absl::flat_hash_set<uint64_t> seen;
+      while (!work.empty()) {
+        const auto d = work.back();
+        work.pop_back();
+        if (d.is_invalid() || d.is_const() || livehd::graph_util::is_graph_input_pin(d) || livehd::graph_util::is_type_register(d.get_master_node())
+            || livehd::graph_util::is_type_sub(d.get_master_node()) || !seen.insert(key_nid(d)).second) {
+          continue;
+        }
+        if (value_valids_.contains(key_nid(d))) {
+          const auto& value = vread_targets_.at(key_nid(d));
+          const auto c = value_cycle(value);
+          if (const std::pair<int64_t, Pin> at{c.value_or(-1), c ? Pin{} : value}; at.first != 0 && std::ranges::find(found, at) == found.end()) {
+            found.push_back(at);
+          }
+        }
+        for (const auto& sink : d.get_master_node().inp_sorted_pins()) {
+          const auto ds = sink.get_driver_pins();
+          work.insert(work.end(), ds.begin(), ds.end());
+        }
+      }
+      return found;
+    };
+    const auto same = [&](const Pin& a, const Pin& b) {
+      if (!same_value(a, b, 8, /*reads_agree=*/false)) {
+        return false;
+      }
+      if (a == b || value_valids_.empty()) {
+        return true;
+      }
+      const auto ca = cycles(a);
+      const auto cb = cycles(b);
+      return ca.size() == cb.size() && std::ranges::all_of(ca, [&](const auto& x) { return std::ranges::find(cb, x) != cb.end(); });
+    };
+    // The valid of a tuple is the AND of its fields': one token in every field
+    // is that token.
+    const auto terms = [&same](const Pin& p) {
+      std::vector<Pin> found;
+      std::vector<Pin> work{p};
+      while (!work.empty()) {
+        const auto t = work.back();
+        work.pop_back();
+        if (!t.is_invalid() && !t.is_const() && !livehd::graph_util::is_graph_input_pin(t)
+            && livehd::graph_util::type_op_of(t.get_master_node()) == Ntype_op::And) {
+          for (const auto& sink : t.get_master_node().inp_sorted_pins()) {
+            for (const auto& d : sink.get_driver_pins()) {
+              work.push_back(d);
+            }
+          }
+        } else if (std::ranges::none_of(found, [&](const Pin& f) { return same(f, t); })) {
+          found.push_back(t);
+        }
+      }
+      return found;
+    };
+    const auto same_token = [&](const Pin& a, const Pin& b) {
+      if (same(a, b)) {
+        return true;
+      }
+      const auto ta = terms(a);
+      const auto tb = terms(b);
+      return ta.size() == tb.size() && std::ranges::all_of(ta, [&](const Pin& x) { return std::ranges::any_of(tb, [&](const Pin& y) { return same(x, y); }); });
+    };
+    const auto same_flop = [&](const Ctl_valid& a, const Ctl_valid& b, size_t i) {
+      const auto din = static_cast<uint64_t>(Ntype::get_sink_pid(Ntype_op::Flop, "din"));
+      const auto sa = a.flops[i].inp_pins_snapshot();
+      const auto sb = b.flops[i].inp_pins_snapshot();
+      if (sa.size() != sb.size()) {
+        return false;
+      }
+      for (size_t p = 0; p < sa.size(); ++p) {
+        const auto da = sa[p].get_driver_pin();
+        const auto db = sb[p].get_driver_pin();
+        if (sa[p].get_port_id() != sb[p].get_port_id()) {
+          return false;
+        }
+        if (i > 0 && static_cast<uint64_t>(sa[p].get_port_id()) == din && da == a.flops[i - 1].get_driver_pin(0) && db == b.flops[i - 1].get_driver_pin(0)) {
+          continue;
+        }
+        if (static_cast<uint64_t>(sa[p].get_port_id()) == din ? !same_token(da, db) : !same(da, db)) {
+          return false;
+        }
+      }
+      return true;
+    };
+    for (size_t late = 1; late < ctl_valids_.size(); ++late) {
+      auto& cv = ctl_valids_[late];
+      for (size_t first = 0; first < late; ++first) {
+        const auto& kept = ctl_valids_[first];
+        bool equal = kept.flops.size() == cv.flops.size();
+        for (size_t i = 0; equal && i < cv.flops.size(); ++i) {
+          equal = same_flop(kept, cv, i);
+        }
+        if (!equal) {
+          continue;
+        }
+        const auto from = cv.flops.back().get_driver_pin(0);
+        const auto to = kept.flops.back().get_driver_pin(0);
+        for (const auto& e : livehd::graph_util::Edge_vec(from.out_edges().begin(), from.out_edges().end())) {
+          e.sink.del_sink(from);
+          to.connect_sink(e.sink);
+        }
+        for (auto& [name, pin] : pin_map_) {
+          if (pin == from) {
+            pin = to;
+          }
+        }
+        shared_ctl_valids_.push_back(late);
+        break;
+      }
+    }
+  }
+
+  // Every reader is wired: remove the chains share_ctl_valids left without one.
+  void drop_shared_ctl_valids() {
+    for (const auto ix : shared_ctl_valids_) {
+      auto& flops = ctl_valids_[ix].flops;
+      while (!flops.empty()) {
+        const auto q = flops.back().get_driver_pin(0);
+        if (q.out_edges().begin() != q.out_edges().end()) {
+          break;
+        }
+        ctl_flops_.valid.erase(flops.back().get_debug_nid());
+        flops.back().del_node();
+        flops.pop_back();
+      }
+    }
   }
 
   // A stage value carries the token that wrote it: valid
@@ -11962,15 +13715,21 @@ private:
       Glue_scope glue(*this);
       def = and2(effect_path_cond(), src_valid());
     }
-    if (def.is_invalid()) {
+    if (def.is_invalid() || prove_valid({}, def) == Valid_proof::always) {
       return;  // always valid: no shadow
     }
     record(vld_key(vname), token_valid(def, value), 1);
+    note_valid_field(vname);  // a typed tuple is stored leaf by leaf
   }
 
   // The stage flop of depth (emin, emax) over `v`, named after the stage
   // variable `name`; returns its q.
   Val make_stage_flop(std::string_view name, const Val& v, int64_t emin, int64_t emax) {
+    // A stage delays its value: a value that can be negative stays signed
+    // (semantic cleanup F; it read back zero-extended before).
+    return make_stage_flop(name, v, emin, emax, pin_can_be_negative(v.pin));
+  }
+  Val make_stage_flop(std::string_view name, const Val& v, int64_t emin, int64_t emax, bool is_signed) {
     auto flop = make_node(Ntype_op::Flop);
     flop_depth_[flop.get_debug_nid()] = {emin, emax};
     // The token valid of the value this stage carries (the store's
@@ -11995,9 +13754,7 @@ private:
     }
     setup_sink_by_name(flop, "din").connect_driver(v.pin);
     auto q = flop.create_driver_pin(0);
-    // A stage delays its value: a value that can be negative stays signed
-    // (semantic cleanup F; it read back zero-extended before).
-    if (pin_can_be_negative(v.pin)) {
+    if (is_signed) {
       set_sbits(q, v.mw);
     } else {
       set_ubits(q, v.mw);
@@ -13931,7 +15688,7 @@ private:
           {cio.outputs.begin(), cio.outputs.end()},
           std::move(out_stages),
           comb_unwrap_prefix(kind, cio.outputs),
-          sub_output_valids(sub, gio, cio, kind),
+          sub_output_valids(sub, gio, cio, kind, callee ? &valid_ports_of(callee.get(), *registry_) : nullptr),
           std::move(tok_valid),
       };
       note_fluid_names(dst_name);
@@ -13977,7 +15734,7 @@ private:
     // The result of a pipe/mod call is one token, valid where
     // the call ran, at the cycle the result lands (`r.[valid]`).
     // and the callee's own valid of the output, when it crosses.
-    auto out_valids = sub_output_valids(sub, gio, cio, kind);
+    auto out_valids = sub_output_valids(sub, gio, cio, kind, callee ? &valid_ports_of(callee.get(), *registry_) : nullptr);
     if (!vld_demand_.empty()) {
       const std::string vname{canon_io_name(dst_name)};
       Pin v;
@@ -14402,7 +16159,7 @@ private:
   // The clear of one state element (a register, an empty register's valid
   // flop): its own `clear_pin=` (`false` opts out, a name binds another
   // Clear/Bool), else the unit's clear. Invalid = never cleared.
-  [[nodiscard]] Pin state_clear(std::string_view clear_pin_name, bool is_const, std::string_view what, const Lnast_nid& at) {
+  [[nodiscard]] Pin state_clear(std::string_view clear_pin_name, bool is_const, std::string_view what, const Lnast_nid& at, const Bound_pins& bound) {
     if (clear_pin_name.empty()) {
       return clear_sig();
     }
@@ -14417,7 +16174,8 @@ private:
                     "name a `Clear` or `Bool` signal, or write `clear_pin=false` to opt out of the clear");
       return Pin{};
     }
-    const auto p = resolve_reset_signal(clear_pin_name);
+    const auto b = bound_pin(bound, "clear_pin");
+    const auto p = b.is_invalid() ? resolve_reset_signal(clear_pin_name) : b;
     if (p.is_invalid()) {
       error_here("upass.tolg: {} names clear_pin '{}' but '{}' has no such input/wire", what, clear_pin_name, lnast_->get_top_module_name());
       return Pin{};
@@ -15563,6 +17321,9 @@ private:
     const int32_t mw = std::max<int32_t>(base.mw, 1);
 
     const auto fixed = const_window_offset(m.pin, n.pin);
+    if (fixed && *fixed > 0) {
+      last_rmw_window_ = Mask_window{.pos = n.pin, .value = iv.pin, .width = *fixed};
+    }
     // A constant-width window at a loop-affine position: the spelling that
     // folds to a constant-position slice once the loop is expanded.
     if (fixed && *fixed > 0 && *fixed < 4096) {
@@ -15673,11 +17434,13 @@ private:
       }
     }
     last_rmw_mask_ = Pin{};
+    last_rmw_window_.reset();
     auto note_pw_write = [&](const Pin& written, std::optional<Dlop> cmask) {
       if (!pw_base || (written.is_invalid() && !cmask)) {
         return;
       }
-      masked_pw_vals_.insert_or_assign(std::string(lnast_->get_name(dst)), Masked_pw_val{.base = *pw_base, .mask = written, .cmask = std::move(cmask)});
+      masked_pw_vals_.insert_or_assign(std::string(lnast_->get_name(dst)),
+                                       Masked_pw_val{.base = *pw_base, .mask = written, .cmask = std::move(cmask), .window = last_rmw_window_});
     };
     if (!hi.is_invalid() && lnast_->get_name(hi) == "nil") {
       error_at(nid, {"open-range-write", "unsupported"}, "open-ended bit-range write is not supported — give the upper bound explicitly");
@@ -16514,20 +18277,28 @@ private:
   // ───────────────────── Pyrope has no general hardware modulo: the signed
   // semantics differ across languages and a full divider is expensive (docs
   // pyrope/02-basics). LiveHD uses TRUNCATED semantics (the remainder's sign
-  // follows the dividend, matching Dlop::rem_op and Verilog `%`). We lower the
-  // cases that collapse to shift/mask and HARD-error the rest:
-  //   (2) |a| < |b| over their whole ranges          → a            (no
-  //   remainder) (1) b a comptime power-of-two, a non-negative   → a & (|b|-1)
-  //   (low bits) (3) |b| == 3 (comptime),       a non-negative   → base-4
-  //   digit-sum reduce
+  // follows the dividend, matching Dlop::rem_op and Verilog `%`). The cases that
+  // need no divider are lowered here; any other one is a Rem cell:
+  //   |a| < |b| for every pattern of a's bits      → a
+  //   (1) b a comptime power-of-two, a nonnegative → a & (|b|-1)
+  //   (3) b comptime, a in [0, 2|b|)               → a Rem marked rem_wraps_once
+  //   (4) |b| == 3 (comptime), a nonnegative       → base-4 digit-sum reduce
   // Build the general `a % b` cell. |a % b| <= |a| under truncated semantics, so
   // the dividend's width is always a sound result width. The result sign follows
   // the dividend, which is also why there is exactly ONE remainder op.
-  void emit_rem(const std::string& dst_name, const Val& av, const Lnast_nid& b) {
+  // `wraps_once`: the source's ranges put the dividend in [0, 2b) (attrs::rem_wraps_once).
+  void emit_rem(const std::string& dst_name, const Val& av, const Lnast_nid& b, bool wraps_once = false) {
     auto remn = make_node(Ntype_op::Rem);
     setup_sink_by_name(remn, "a").connect_driver(av.pin);
     setup_sink_by_name(remn, "b").connect_driver(leaf(b).pin);
-    const int32_t bits = av.mw > 0 ? av.mw : 1;
+    if (wraps_once) {
+      remn.attr(livehd::attrs::rem_wraps_once).set(uint32_t{1});
+    }
+    int32_t bits = av.mw > 0 ? av.mw : 1;
+    if (Lnast_ntype::is_const(lnast_->get_type(b)) && const_val(b) != 0) {
+      const int sign = pin_can_be_negative(av.pin) ? 1 : 0;
+      bits = std::min(bits, sign + mw_of_val(std::max<int64_t>(1, iabs64(const_val(b)) - 1)));
+    }
     auto out = remn.create_driver_pin(0);
     bind_result(dst_name, out, bits);
     if (pin_can_be_negative(av.pin)) {
@@ -16552,32 +18323,21 @@ private:
 
     const std::string dst_name{lnast_->get_name(dst)};
     auto av = leaf(a);
-    const auto a_range = range_of_operand(a);
-    const auto b_range = range_of_operand(b);
+    const auto a_range = range_of_every_read(a);
 
     // `a` is non-negative when its pin is unsigned (the common case — every
     // typed unsigned port and every computed result reads unsigned) or its
     // published range proves min >= 0.
     const bool a_nonneg = is_unsign(av.pin) || (a_range && a_range->first >= 0);
 
-    // (2) Range fit. If |a| < |b| for every (a,b) pair then `a % b == a` under
-    // truncated semantics (the quotient truncates to 0), regardless of sign.
-    if (a_range && b_range && a_range->first != std::numeric_limits<int64_t>::min() && a_range->second != std::numeric_limits<int64_t>::min()) {
-      const int64_t a_absmax = std::max(iabs64(a_range->first), iabs64(a_range->second));
-      // Smallest |b| over b's range. 0 when the range straddles 0 (a possible
-      // divisor of 0/±1 is not a guaranteed no-op), which fails the test below.
-      int64_t b_absmin = 0;
-      if (b_range->first >= 1) {
-        b_absmin = b_range->first;
-      } else if (b_range->second <= -1 && b_range->second != std::numeric_limits<int64_t>::min()) {
-        b_absmin = -b_range->second;
-      }
-      // A sized register loses its inferred D range at the graph boundary.
-      // Keep the explicit remainder when Q's declared width alone would
-      // not prove the index safe in the later memory address check.
-      const bool state = !av.pin.is_invalid() && !av.pin.is_const() && livehd::graph_util::is_type_flop(av.pin.get_master_node());
-      const bool width_fits = av.mw > 0 && av.mw < 63 && (int64_t{1} << av.mw) <= b_absmin;
-      if (b_absmin >= 2 && a_absmax < b_absmin && (!state || width_fits)) {
+    // (2) Width fit. If |a| < |b| for every pattern of a's bits then `a % b == a`
+    // under truncated semantics (the quotient truncates to 0), regardless of
+    // sign. The bits only: a range of the source may rest on a declared type
+    // (`h:Unsigned(max=4)`), which a register holds only once it was written.
+    const bool constant_divisor = Lnast_ntype::is_const(lnast_->get_type(b));
+    if (constant_divisor && av.mw > 0 && av.mw < 63 && !av.pin.is_invalid()) {
+      const int64_t a_absmax = pin_can_be_negative(av.pin) ? int64_t{1} << (av.mw - 1) : (int64_t{1} << av.mw) - 1;
+      if (a_absmax < iabs64(const_val(b))) {
         record(dst_name, av.pin, av.mw);  // `a % b == a` — alias the dividend
         return;
       }
@@ -16588,7 +18348,7 @@ private:
     // wrong pass: bitwidth, constprop, LEC and sim can all reason about `%`
     // perfectly well, and only the netlist mapper cannot. pass.abc raises the
     // diagnostic now, so the rest of LiveHD handles remainder normally.
-    if (!Lnast_ntype::is_const(lnast_->get_type(b))) {
+    if (!constant_divisor) {
       emit_rem(dst_name, av, b);
       return;
     }
@@ -16628,23 +18388,19 @@ private:
       return;
     }
 
-    // (3) Modulo 3 → base-4 digit-sum reduction. Needs a SOUND int64 upper
+    // (3) A dividend below twice the divisor wraps at most once: pass.bitwidth
+    // turns the cell into compares and subtracts (attrs::rem_wraps_once).
+    if (a_range && a_range->first >= 0 && a_range->second / 2 < babs && av.mw > 0) {
+      emit_rem(dst_name, av, b, /*wraps_once=*/true);
+      return;
+    }
+
+    // (4) Modulo 3 → base-4 digit-sum reduction. Needs a SOUND int64 upper
     // bound on `a` (the digit-sum loop's termination + width bound is int64
-    // math): a non-negative published range, else the stored width when it fits
-    // in 62 bits. A wider untyped dividend has no reliable int64 bound — hard
-    // error.
-    if (babs == 3) {
-      int64_t init_max = 0;
-      if (a_range && a_range->first >= 0) {
-        init_max = a_range->second;  // exact, sound
-      } else if (av.mw > 0 && av.mw <= 62) {
-        init_max = (int64_t{1} << av.mw) - 1;  // sound for ≤ 62 bits
-      } else {
-        // No sound int64 bound for the digit-sum loop -- fall back to the cell.
-        emit_rem(dst_name, av, b);
-        return;
-      }
-      bind_result(dst_name, lower_mod3(av, init_max), 2);  // result in [0, 2]
+    // math): the stored width when it fits in 62 bits (see (2) for why not the
+    // range). A wider dividend keeps the cell.
+    if (babs == 3 && av.mw > 0 && av.mw <= 62) {
+      bind_result(dst_name, lower_mod3(av, (int64_t{1} << av.mw) - 1), 2);  // result in [0, 2]
       return;
     }
 
@@ -16819,9 +18575,11 @@ private:
   struct Ref_span {
     int32_t first = 0;
     int32_t last = -1;    // -1: never referenced
+    int32_t writes = 0;   // statements that assign it
     bool pinned = false;  // also read by name after the walk (attribute, io port): never arm-local
   };
   std::vector<Ref_span> ref_spans_;                                     // by span slot
+  absl::flat_hash_map<std::string, std::string> tmp_copies_;            // temporary -> the temporary its store copies
   absl::flat_hash_map<int64_t, std::pair<int32_t, int32_t>> if_spans_;  // if class index -> preorder [first, last]
   uint32_t span_epoch_ = 0;
   int32_t span_pos_ = 0;
@@ -16895,6 +18653,19 @@ private:
     }
   }
 
+  // `stmt`'s destination, its first child, once its names are numbered.
+  void count_write(const Lnast_nid& stmt) {
+    const auto t = lnast_->get_type(stmt);
+    const auto dst = lnast_->get_first_child(stmt);
+    if (dst.is_invalid() || !Lnast_ntype::is_ref(lnast_->get_type(dst)) || Lnast_ntype::is_declare(t) || Lnast_ntype::is_attr_set(t)
+        || Lnast_ntype::is_type_spec(t)) {
+      return;
+    }
+    if (const auto slot = span_slot(lnast_->intern_name(canon_io_name(lnast_->get_name(dst)))); slot >= 0) {
+      ++ref_spans_[static_cast<size_t>(slot)].writes;
+    }
+  }
+
   void scan_arm_node(const Lnast_nid& nid, bool in_attr) {
     const auto t = lnast_->get_type(nid);
     const auto pos = span_pos_;
@@ -16922,6 +18693,9 @@ private:
         continue;  // what lower_stmts skips
       }
       scan_arm_node(c, attr);
+      if (stmts) {
+        count_write(c);
+      }
     }
     if (Lnast_ntype::is_if_like(t)) {
       if_spans_.insert_or_assign(nid.get_class_index().value, std::pair{pos, span_pos_ - 1});
@@ -17211,6 +18985,7 @@ private:
       // result temp of an if-expression is not (its select keeps today's
       // timing) unless an arm starts a token (H).
       Glue_scope glue(*this, arm_token || is_path_glue_var(var));
+      Merge_scope merge(*this, var);
       // `pre` is the var's value ENTERING this if (it already encodes every
       // prior statement's writes — e.g. an earlier separate `if(inr) ov<=0`).
       // A branch that does not write `var` must fall back to `pre`, NOT to the
@@ -17625,6 +19400,7 @@ private:
       }
       const auto& var = vi < all_vars.size() ? all_vars[vi] : carriers[vi - all_vars.size()];
       Glue_scope glue(*this, arm_token || is_path_glue_var(var));
+      Merge_scope merge(*this, var);
       auto base = pin_map_.find(var);
       bool has_pre = base != pin_map_.end();
       // A reg's din shadow with no recorded pre-value still HOLDS on an
@@ -17883,6 +19659,7 @@ private:
   absl::flat_hash_map<std::string, Masked_pw_base> masked_pw_bases_;
   absl::flat_hash_map<std::string, Masked_pw_val> masked_pw_vals_;
   Pin last_rmw_mask_;  // the mask of the last lower_dynamic_mask_rmw
+  std::optional<Mask_window> last_rmw_window_;  // and its window, when its width is a constant
   // Window writes by result pin (Window_write; merge_window_writes).
   absl::flat_hash_map<Pin, Window_write> window_writes_;
   // Input pins of a lifted loop body that hold one value per loop occurrence
@@ -17906,6 +19683,7 @@ private:
   absl::flat_hash_set<std::string> comptime_scalar_names_;
   absl::flat_hash_map<int32_t, int> mem_write_site_counts_;
   absl::flat_hash_map<std::string, int> mem_write_sites_by_name_;  // same count, by canonical name
+  absl::flat_hash_map<std::string, size_t> mem_store_args_;        // the most operands (indices, value, chunk) of its stores
   std::vector<std::string> mem_order_;
   // Path-condition stack: one entry per enclosing branch arm, UNMATERIALIZED
   // (see current_path_cond). `path_folded_[i]` caches the fold of terms[0..i]
@@ -17921,6 +19699,8 @@ private:
   absl::flat_hash_map<std::string, Mem_result> mem_results_;
   // attr_set seen before its target's declare (memory fwd overrides etc).
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, std::string>> pending_attrs_;
+  absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, Pin>> pending_attr_pins_;         // ... the signals named (attr_signal_here)
+  absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, Lnast_nid>> pending_attr_sites_;  // the attr_set of each
   // The inverted clocks finalize_mems() put on the falling ports of a
   // mixed-edge memory: each is exactly `negedge clk`, so the derived-clock
   // check accepts them there.
@@ -18701,6 +20481,11 @@ private:
   // valid chains already built (driver nid, driver port, delay, clock, reset
   // owner) -> q.
   absl::flat_hash_set<uint64_t> glue_nids_;
+  // The variable an if-merge mux of a mod merges (a hash of its name): a mux
+  // whose arm is a mux of the same variable is one write under two conditions,
+  // not a value read under one (Time_checker::settle_conditions).
+  uint64_t glue_merge_var_ = 0;
+  absl::flat_hash_map<uint64_t, uint64_t> glue_var_;
   int glue_depth_ = 0;
   // conditional pipe/mod calls lowered so far (lower_if: an
   // if/match expression whose arm starts a token merges as path glue).
@@ -18710,6 +20495,8 @@ private:
   absl::flat_hash_set<uint64_t> reset_gate_nids_;
   absl::flat_hash_map<uint64_t, uint64_t> valid_flop_payload_;
   absl::flat_hash_map<uint64_t, Pin> vread_targets_;
+  absl::flat_hash_set<uint64_t> value_valids_;                      // the placeholders valid_at_value built
+  absl::flat_hash_map<std::pair<Pin, Pin>, Pin> value_valid_memo_;  // (valid, value) -> its placeholder
   // Each stage flop -> the token valid of the value it carries.
   absl::flat_hash_map<uint64_t, Pin> stage_flop_path_;
   absl::flat_hash_map<std::tuple<uint64_t, uint64_t, int64_t, uint64_t, uint64_t, uint64_t>, Pin> token_delay_memo_;
@@ -18727,6 +20514,8 @@ private:
   absl::flat_hash_set<std::string> vld_in_ports_;
   std::vector<std::string> vld_in_sorted_;  // vld_in_ports_ sorted (input_port_valid)
   std::vector<std::string> vld_out_ports_;
+  std::map<std::string, std::string, std::less<>> vld_in_shared_;  // Io_setup::valid_in_shared
+  std::map<std::string, std::string, std::less<>> vld_out_shared_;
   bool vld_local_commit_ = true;
   std::vector<Mem_store_check> mem_store_checks_;  // collect_mem_store_checks
   std::vector<std::pair<hhds::Node_class, std::string>> tap_subs_;
@@ -18858,7 +20647,8 @@ private:
     absl::flat_hash_map<std::string, Pin> tok_valid;
   };
   // The hidden output valids an instance presents (timed like their outputs).
-  [[nodiscard]] absl::flat_hash_map<std::string, Pin> sub_output_valids(const hhds::Node_class& sub, const auto& gio, const auto& cio, std::string_view kind) {
+  [[nodiscard]] absl::flat_hash_map<std::string, Pin> sub_output_valids(const hhds::Node_class& sub, const auto& gio, const auto& cio, std::string_view kind,
+                                                                        const Valid_ports* ports) {
     absl::flat_hash_map<std::string, Pin> out;
     for (const auto& oe : cio.outputs) {
       if (!valid_port_data_entry(oe)) {
@@ -18891,6 +20681,14 @@ private:
         }
       }
       out.emplace(entry, p);
+    }
+    if (ports != nullptr) {
+      for (const auto& [entry, owner] : ports->out_shared) {
+        if (const auto it = out.find(owner); it != out.end()) {
+          const Pin p = it->second;  // copy: emplace may rehash
+          out.emplace(entry, p);
+        }
+      }
     }
     return out;
   }
@@ -19244,12 +21042,17 @@ public:
   [[nodiscard]] bool has_local_stage() const { return local_stage_; }
   // Applying the checker's stage tokens can still create path glue.
   [[nodiscard]] absl::flat_hash_set<uint64_t> take_glue_nids() { return std::exchange(glue_nids_, {}); }
+  [[nodiscard]] absl::flat_hash_map<uint64_t, uint64_t>&& take_glue_vars() { return std::move(glue_var_); }
   [[nodiscard]] absl::flat_hash_map<uint64_t, Pin>&& take_vread_targets() { return std::move(vread_targets_); }
+  [[nodiscard]] absl::flat_hash_set<uint64_t>&& take_value_valids() { return std::move(value_valids_); }
+  [[nodiscard]] absl::flat_hash_map<uint64_t, uint32_t>&& take_glue_frames() { return std::move(glue_frame_); }
   [[nodiscard]] bool is_valid_active() const { return valid_active_; }
   [[nodiscard]] bool has_single_implicit_clock() { return implicit_clock_ok(); }
   [[nodiscard]] absl::flat_hash_set<uint64_t>&& take_reset_gates() { return std::move(reset_gate_nids_); }
   [[nodiscard]] absl::flat_hash_map<uint64_t, uint64_t>&& take_valid_flop_payloads() { return std::move(valid_flop_payload_); }
   [[nodiscard]] absl::flat_hash_map<uint64_t, Pin>&& take_stage_flop_paths() { return std::move(stage_flop_path_); }
+  [[nodiscard]] Ctl_flops&& take_ctl_flops() { return std::move(ctl_flops_); }
+  [[nodiscard]] absl::flat_hash_set<uint64_t>&& take_attr_enabled() { return std::move(attr_enabled_); }
 
   // build what the time checker asked for (Stage_tokens).
   // Every early read is fed through the valid chain of its driver; a state
@@ -19267,7 +21070,8 @@ public:
       if (const auto it = vread_clear_.find(r.sink.get_master_node().get_debug_nid()); it != vread_clear_.end()) {
         extra = it->second;
       }
-      const Pin q = token_delay(r.driver, r.delta, token_clock(r.clock_hint), r.reset_owner, extra);
+      const Pin q = r.leaves.empty() ? token_delay(r.driver, r.delta, token_clock(r.clock_hint), r.reset_owner, extra)
+                                     : token_delay_leaves(r.driver, r.leaves, token_clock(r.clock_hint), r.reset_owner, extra);
       if (q == r.driver) {
         continue;
       }
@@ -19535,12 +21339,13 @@ public:
     bool any = false;
     {
       Glue_scope glue(*this);
+      const Pin path = s.leaves.empty() ? s.path : token_delay_leaves(s.path, s.leaves, clk, {}, {});
       for (int64_t i = 0; i < s.depth; ++i) {
         if (s.delta + i < 0) {
           en.emplace_back();  // loads before its path is computed: every cycle
           continue;
         }
-        Pin e = nonzero1(token_delay(s.path, s.delta + i, clk, {}));
+        Pin e = nonzero1(token_delay(path, s.delta + i, clk, {}));
         if (e.is_const() && !gu::const_of(e).is_known_zero()) {
           e = Pin{};  // always loads
         }
@@ -19644,6 +21449,39 @@ private:
     Glue_scope& operator=(const Glue_scope&) = delete;
   };
 
+  // `var`, or the next value of register `r` for the variable that serves the
+  // reads of `r` after its writes (`r__next`, `t__next.f` or `t_f__next` in
+  // upass/ssa/program_order.cpp): the two merge the same values.
+  [[nodiscard]] std::string merged_var(std::string_view var) const {
+    constexpr std::string_view suffix = "__next";
+    var = var.substr(0, var.find("___ssa_"));
+    const auto at = var.rfind(suffix);
+    if (at == std::string_view::npos || at == 0) {
+      return std::string(var);
+    }
+    const auto end = std::min(var.find_first_not_of("0123456789", at + suffix.size()), var.size());
+    const auto reg = absl::StrCat(var.substr(0, at), var.substr(end));
+    if (reg_info_.contains(reg)) {
+      return din_key(reg);
+    }
+    const auto field = [](char v, char r) { return v == r || (v == '_' && r == '.'); };
+    const auto it = std::ranges::find_if(reg_order_, [&](const auto& r) { return std::ranges::equal(reg, r, field); });
+    return it == reg_order_.end() ? std::string(var) : din_key(*it);
+  }
+
+  // The merge of one variable: names it for glue_var_ while open.
+  struct Merge_scope {
+    Tolg& t;
+    Merge_scope(Tolg& tolg, std::string_view var) : t(tolg) {
+      if (t.lnast_->get_lambda_kind() == "mod" && !t.lnast_->is_verilog_origin()) {
+        t.glue_merge_var_ = merge_var_id(t.merged_var(var));
+      }
+    }
+    ~Merge_scope() { t.glue_merge_var_ = 0; }
+    Merge_scope(const Merge_scope&) = delete;
+    Merge_scope& operator=(const Merge_scope&) = delete;
+  };
+
   // The merge of a statement-level write (a variable, or the din/en/valid
   // shadow of one) is path glue; the result temp of an if/match EXPRESSION is
   // not (its select keeps today's timing).
@@ -19654,6 +21492,81 @@ private:
       }
     }
     return !Lnast::is_tmp(var);
+  }
+
+  // The valid `v` of variable `name`, at the cycle of its value: the conditions
+  // that chose the value are read when the value lands (token_valid). Only in a
+  // unit whose values may land later than cycle 0.
+  [[nodiscard]] Pin valid_at_value(const std::string& name, const Pin& v) {
+    namespace gu = livehd::graph_util;
+    if ((flop_depth_.empty() && sub_time_.empty()) || lnast_->get_lambda_kind() != "mod" || lnast_->is_verilog_origin() || lnast_->is_fluid()
+        || !vld_demand_.demanded(name)) {
+      return v;
+    }
+    const auto it = pin_map_.find(name);
+    if (it == pin_map_.end() || v.is_invalid() || v.is_const() || gu::is_graph_input_pin(v) || gu::is_type_flop(v.get_master_node())
+        || vread_targets_.contains(key_nid(v)) || value_cycle(it->second) == 0) {
+      return v;  // (a register, stage or call result has its own)
+    }
+    if (prove_valid({}, v) == Valid_proof::always) {
+      return en_const(true);
+    }
+    const auto [mit, fresh] = value_valid_memo_.try_emplace({v, it->second});
+    if (fresh) {
+      const Pin at = token_valid(v, it->second);
+      value_valid_memo_[{v, it->second}] = at;
+      value_valids_.insert(key_nid(at));
+      return at;
+    }
+    return mit->second;
+  }
+
+  // The cycle of a value by the stages between the inputs and it; nullopt when
+  // a register, a call or a memory has a say, or stages of several counts.
+  [[nodiscard]] std::optional<int64_t> value_cycle(const Pin& value, int fuel = 256) {
+    namespace gu = livehd::graph_util;
+    std::vector<std::pair<Pin, int64_t>> work{
+        {value, 0}
+    };
+    absl::flat_hash_map<Pin, int64_t> seen;
+    std::optional<int64_t> cycle;
+    while (!work.empty()) {
+      const auto [p, after] = work.back();
+      work.pop_back();
+      if (p.is_invalid() || p.is_const()) {
+        continue;
+      }
+      if (gu::is_graph_input_pin(p)) {
+        if (cycle && *cycle != after) {
+          return std::nullopt;
+        }
+        cycle = after;
+        continue;
+      }
+      const auto [it, fresh] = seen.try_emplace(p, after);
+      if (!fresh) {
+        if (it->second != after) {
+          return std::nullopt;
+        }
+        continue;
+      }
+      const auto n = p.get_master_node();
+      const auto depth = flop_depth_.find(n.get_debug_nid());
+      if (--fuel < 0 || gu::is_type_sub(n) || gu::type_op_of(n) == Ntype_op::Memory
+          || (gu::is_type_register(n) && (depth == flop_depth_.end() || depth->second.first != depth->second.second))) {
+        return std::nullopt;
+      }
+      if (gu::is_type_register(n)) {
+        work.emplace_back(gu::get_driver_of_sink_name(n, "din"), after + depth->second.first);
+        continue;
+      }
+      for (const auto& sink : n.inp_sorted_pins()) {
+        for (const auto& d : sink.get_driver_pins()) {
+          work.emplace_back(d, after);
+        }
+      }
+    }
+    return cycle.value_or(0);
   }
 
   // The valid of a stage value or call result: `def_valid` (the path condition
@@ -19880,6 +21793,28 @@ private:
     return q;
   }
 
+  // Path glue `drv` rebuilt with each of `leaves` at its own delay.
+  [[nodiscard]] Pin token_delay_leaves(const Pin& drv, const std::vector<std::pair<Pin, int64_t>>& leaves, const Pin& clk, const hhds::Node_class& owner,
+                                       const Pin& extra_clear) {
+    namespace gu = livehd::graph_util;
+    if (const auto it = std::ranges::find(leaves, drv, &std::pair<Pin, int64_t>::first); it != leaves.end()) {
+      return token_delay(drv, it->second, clk, owner, extra_clear);
+    }
+    if (drv.is_invalid() || drv.is_const() || gu::is_graph_input_pin(drv)) {
+      return drv;
+    }
+    const auto src = drv.get_master_node();
+    auto copy = make_node(gu::type_op_of(src));
+    for (const auto& sink : src.inp_pins_snapshot()) {
+      for (const auto& d : sink.get_driver_pins()) {
+        gu::setup_sink_pid(copy, sink.get_port_id()).connect_driver(token_delay_leaves(d, leaves, clk, owner, extra_clear));
+      }
+    }
+    auto q = copy.create_driver_pin(0);
+    set_ubits(q, std::max<int32_t>(1, pin_mw_of(drv)));
+    return q;
+  }
+
 public:
 };
 
@@ -19922,7 +21857,43 @@ public:
     int64_t min = 0;
     int64_t max = 0;
     bool any = false;  // constants — unify with any cycle
+    // A `stage` with register controls (Ctl_flops) may hold its token.
+    int64_t ctl = -1;    // the last cycle such a stage put this value at
+    bool soft = false;   // computed from the valid of one: a status of the current cycle, usable at any cycle
+    bool guard = false;  // selected by a soft value
+    // What this value itself went through, not a register it reads: the last
+    // cycle a controlled stage, and a plain stage or call, put it at (-1: none).
+    int64_t held = -1;
+    int64_t moved = -1;
+    int64_t latest = -1;  // the last cycle of any operand of a soft value
     bool operator==(const TR&) const = default;
+
+    // The cycle-independent part of an operand joins the result.
+    void join(const TR& t) {
+      ctl = std::max(ctl, t.ctl);
+      soft = soft || t.soft;
+      guard = guard || t.guard;
+      held = std::max(held, t.held);
+      moved = std::max(moved, t.moved);
+      latest = std::max({latest, t.latest, any ? int64_t{-1} : max, t.any ? int64_t{-1} : t.max});
+    }
+
+    // The value of a register: its stages are behind it.
+    [[nodiscard]] TR stored() const {
+      TR t = *this;
+      t.held = -1;
+      t.moved = -1;
+      t.latest = t.soft ? t.latest : -1;
+      return t;
+    }
+
+    // Whether a declared landing cycle fits a value computed from the valid of
+    // a controlled stage: now, the cycle of the stage, or that of a value
+    // combined with it.
+    [[nodiscard]] bool soft_lands_at(int64_t lo, int64_t hi) const {
+      const auto in = [&](int64_t c) { return lo <= c && c <= hi; };
+      return (lo == 0 && hi == 0) || in(min) || in(max) || in(latest);
+    }
   };
 
   Time_checker(hhds::Graph* g, const std::shared_ptr<Lnast>& ln, std::vector<Pending_rec>&& pendings,
@@ -20035,6 +22006,8 @@ public:
     using livehd::graph_util::is_type_sub;
     using livehd::graph_util::type_op_of;
 
+    read_held_outputs();
+
     // 1. Collect nodes + node-level digraph (consts/graph-inputs excluded).
     // A Sub is ONE vertex here: every input feeds every output (a crossbar).
     // That is the grain that classifies this body's flops (a ring through a
@@ -20104,6 +22077,9 @@ public:
         return;
       }
       const bool keeps_own_bits = partial_keep_.contains(nodes[i].get_debug_nid());
+      // The controls of a stage are signals of the current cycle: `go = ready
+      // or not s.[valid]` is no feedback of the value the stage delays.
+      const bool data_only = ctl_.payload.contains(nodes[i].get_debug_nid());
       // A `.[valid]` placeholder takes the cycle of its value, so
       // the value is evaluated first.
       if (const auto vit = vread_.find(nodes[i].get_debug_nid()); vit != vread_.end() && !vit->second.is_invalid()) {
@@ -20112,6 +22088,9 @@ public:
       for (auto sink : nodes[i].inp_sorted_pins()) {  // read-only walk
         if (keeps_own_bits && sink.get_port_id() == 0) {
           continue;  // a partial write's untouched bits (see partial_keep_)
+        }
+        if (data_only && sink.get_port_id() != static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))) {
+          continue;
         }
         // get_driver_pinS, PLURAL. A compact loop's carry-in sink is the one
         // sanctioned multi-driver pin (pass/legalize/legalize.cpp:301 -- the
@@ -20187,6 +22166,11 @@ public:
       if (state_.contains(pnid)) {
         state_.insert(vnid);
       }
+    }
+    // The valid of a controlled stage is a status bit: `req = if s.[valid] {
+    // nil } else { x }` before `stage s = req` closes a ring through it.
+    for (const auto& [vnid, payload] : ctl_.valid) {
+      state_.insert(vnid);
     }
     // Memory nodes are sequential state as well: a read dout reflects STORED
     // state (decoupled from this cycle's write din for the acyclicity check),
@@ -20411,7 +22395,8 @@ public:
     // gains cycles on each trip (a child's @[N>=1] output or a stage flop fed
     // back into its own input). Such a ring has no consistent cycle: the last
     // pass names a pin still moving, and that is a cycle-mix error.
-    const size_t pinned_count = state_.size() + split_subs.size();
+    // (The last pass more than that settles what the values were read under.)
+    const size_t pinned_count = state_.size() + split_subs.size() + 1;
     bool converged = false;
     hhds::Node_class drift_flop;  // a state flop still moving on the last pass
     hhds::Node_class drift_sub;   // a split instance still moving on the last pass
@@ -20425,9 +22410,21 @@ public:
         if (!state_.contains(nid)) {
           continue;
         }
-        const TR pinned = pin_tr(din_driver(nodes[i]));  // σ(q) = σ(din)
+        const auto cv = ctl_.valid.find(nid);
+        TR pinned = cv != ctl_.valid.end() ? ctl_valid_tr(cv->second) : pin_tr(din_driver(nodes[i])).stored();  // σ(q) = σ(din)
+        // The valid flop of an empty register homes with its payload.
+        if (const auto pit = valid_payload_.find(nid); pit != valid_payload_.end()) {
+          if (const auto pix = idx.find(pit->second); pix != idx.end()) {
+            TR home = pin_tr(din_driver(nodes[pix->second])).stored();
+            if (!home.any && home.min == home.max && (pinned.any || pinned.max <= home.max)) {
+              home.soft = pinned.soft || home.ctl >= 0;
+              home.guard = home.guard || pinned.guard;
+              pinned = home;
+            }
+          }
+        }
         auto it = tr_.find(nid);
-        if (it == tr_.end() || it->second.any != pinned.any || it->second.min != pinned.min || it->second.max != pinned.max) {
+        if (it == tr_.end() || it->second != pinned) {
           tr_[nid] = pinned;
           changed = true;
           if (drift_flop.is_invalid()) {
@@ -20441,7 +22438,7 @@ public:
           const auto key = std::pair{nid, static_cast<uint64_t>(dp.get_port_id())};
           const TR pinned = instance_out_tr(key);  // σ(instance inputs) + declared
           auto it = out_tr_.find(key);
-          if (it == out_tr_.end() || it->second.any != pinned.any || it->second.min != pinned.min || it->second.max != pinned.max) {
+          if (it == out_tr_.end() || it->second != pinned) {
             out_tr_[key] = pinned;
             changed = true;
             if (drift_sub.is_invalid()) {
@@ -20540,7 +22537,8 @@ public:
             }
             const TR home = tr_.contains(fnid) ? tr_.at(fnid) : TR{0, 0, true};
             const int64_t required_home = rec.min;
-            if (!home.any && home.min != required_home && newest_input(rec.pin.get_driver_pin()) != required_home) {
+            if (!home.any && !(home.soft && home.soft_lands_at(required_home, required_home)) && home.min != required_home
+                && newest_input(rec.pin.get_driver_pin()) != required_home) {
               error_at_node(pending_anchor(rec), {"reg-output-cycle", "time"},
                             "state register '{}' of '{}' homes at stage {} but "
                             "its declared landing cycle {} "
@@ -20565,7 +22563,7 @@ public:
         cur = pin_tr(rec.pin);
         anchor_node = rec.pin.get_master_node();
       }
-      if (cur.any || (cur.min == rec.min && cur.max == rec.max)) {
+      if (cur.any || (cur.soft && cur.soft_lands_at(rec.min, rec.max)) || (cur.min == rec.min && cur.max == rec.max)) {
         rec.pin.attr(livehd::attrs::pending_time).del();  // removed once checked
         continue;
       }
@@ -20757,6 +22755,39 @@ public:
     return name;
   }
 
+  // After run(), the text of attrs::held_outputs for this unit.
+  [[nodiscard]] std::string held_outputs() {
+    std::string out;
+    if (ctl_.payload.empty() && held_.empty()) {
+      return out;
+    }
+    const auto gio = g_->get_io();
+    for (const auto& d : gio->get_output_pin_decls()) {
+      const auto sink = g_->get_output_pin(d.name);
+      const TR t = sink.is_invalid() ? TR{} : pin_tr(sink.get_driver_pin());
+      if (!t.any && (t.ctl >= 0 || t.soft)) {
+        out += std::format("{}:{} ", static_cast<uint64_t>(d.port_id), t.soft ? 's' : 'h');
+      }
+    }
+    return out;
+  }
+
+  // The registers of the controlled stages, and the registers whose enable is
+  // only an `enable=` attribute. Set before run().
+  // `glue_var`: the variable each if-merge mux belongs to.
+  void set_ctl_flops(Ctl_flops&& ctl, absl::flat_hash_set<uint64_t>&& attr_enabled, absl::flat_hash_map<uint64_t, uint64_t>&& glue_var) {
+    ctl_ = std::move(ctl);
+    attr_enabled_ = std::move(attr_enabled);
+    glue_var_ = std::move(glue_var);
+  }
+
+  // The placeholders of the valid of a variable (in `vread_`), and the `if`
+  // each path-glue cell belongs to. Set before run().
+  void set_value_valids(absl::flat_hash_set<uint64_t>&& valids, absl::flat_hash_map<uint64_t, uint32_t>&& frames) {
+    value_valids_ = std::move(valids);
+    glue_frame_ = std::move(frames);
+  }
+
   // The instance outputs a `stage[N]` declaration claims. Set
   // before run().
   void set_stage_sub_outs(absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& outs, absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& token_pins,
@@ -20863,7 +22894,7 @@ public:
     }
     for (auto node : g_->body().nodes()) {
       const auto nid = node.get_debug_nid();
-      if (!glue_.contains(nid)) {
+      if (!glue_.contains(nid) && !value_valids_.contains(nid)) {
         continue;
       }
       const auto it = tr_.find(nid);
@@ -20885,14 +22916,23 @@ public:
     // Retime one sink edge whose driver lands before `target`. The chain runs
     // on `clk` (the consumer's clock), else on the clock of the register that
     // put the late value at its cycle (`late_from`), else on the implicit one.
-    auto late = [&](const hhds::Node_class& at, const hhds::Pin_class& sink, const hhds::Pin_class& drv, int64_t target, hhds::Pin_class clk,
+    // `to` is the timing of the value read at `target`: past a controlled stage
+    // no chain follows its token. A condition that tests that stage's valid is
+    // one of the current cycle and stays as it is; any other is an error.
+    auto late = [&](const hhds::Node_class& at, const hhds::Pin_class& sink, const hhds::Pin_class& drv, int64_t target, const TR& to, hhds::Pin_class clk,
                     const std::vector<hhds::Pin_class>& late_from, const hhds::Node_class& owner = {}) {
       const TR t = token_tr(drv);
-      if (!fixed(t) || t.min >= target) {
+      if (!fixed(t) || t.min >= target || (t.soft && !lenient_)) {
         return;
       }
       if (lenient_ && (!token_path(drv) || (glue_.contains(at.get_debug_nid()) && !token_glue_.contains(at.get_debug_nid())))) {
         return;  // timecheck=false retimes a token's own path condition, in the glue of its own `if`, only
+      }
+      if (to.ctl > t.min) {
+        if (to.soft || t.soft || t.guard || (lenient_ && to.guard)) {
+          return;
+        }
+        error_ctl_condition(at, target - t.min);
       }
       if (clk.is_invalid()) {
         clk = producer_clock(late_from);
@@ -20922,6 +22962,45 @@ public:
       return v;
     };
     auto any_sink = [](const hhds::Pin_class&) { return true; };
+    // Path glue that joins the `.[valid]` of a controlled stage with a
+    // condition of another cycle: each condition moves by its own count to the
+    // value `to` it guards, which is read at `target`. Empty for any other glue.
+    const bool held_values = !lenient_ && (!ctl_.payload.empty() || !held_.empty());
+    auto leaf_delays = [&](const hhds::Node_class& at, const hhds::Pin_class& drv, int64_t target, const TR& to) {
+      std::vector<std::pair<hhds::Pin_class, int64_t>> leaves;
+      if (!held_values || !mixed_glue(drv)) {
+        return leaves;
+      }
+      glue_leaves(drv, leaves);
+      for (auto& [pin, delta] : leaves) {
+        const TR t = token_tr(pin);
+        delta = fixed(t) ? wait_for(t, target, to) : 0;
+      }
+      if (std::ranges::all_of(leaves, [](const auto& l) { return l.second == 0; })) {
+        leaves.clear();
+      }
+      (void)at;
+      return leaves;
+    };
+    auto place = [&](const hhds::Node_class& at, const hhds::Pin_class& sink, const hhds::Pin_class& drv, int64_t target, const TR& to,
+                     const hhds::Pin_class& clk, const std::vector<hhds::Pin_class>& late_from) {
+      if (held_values && mixed_glue(drv)) {
+        if (auto leaves = leaf_delays(at, drv, target, to); !leaves.empty()) {
+          out.retimes.push_back(Token_retime{sink, drv, 0, clk.is_invalid() ? producer_clock(late_from) : clk, {}, std::move(leaves)});
+        }
+        return;
+      }
+      late(at, sink, drv, target, to, clk, late_from);
+    };
+    if (held_values && !valid_active) {
+      settle_registers(out);
+    }
+    if (!lenient_) {
+      settle_valid_flops(out);
+    }
+    if (held_values) {
+      settle_values(out);
+    }
     for (auto node : g_->body().nodes()) {
       const auto nid = node.get_debug_nid();
       const auto op = type_op_of(node);
@@ -20976,39 +23055,102 @@ public:
                           ln_->get_top_module_name(), late_arms.front(), late_arms.back());
           }
         }
-        if (!one || arms.any) {
+        if (!one || arms.any || settled_.contains(nid)) {
           continue;
         }
         const auto from = inputs_at(node, arms.min, [&](const hhds::Pin_class& s) { return !is_sel(s); });
+        const TR to = pin_tr(node.get_driver_pin(0));
         for (auto sink : node.inp_sorted_pins()) {
           if (is_sel(sink)) {
             for (const auto& drv : sink.get_driver_pins()) {
-              late(node, sink, drv, arms.min, {}, from);
+              late(node, sink, drv, arms.min, to, {}, from);
             }
           }
         }
         continue;
       }
-      if (glue_.contains(nid) && (op == Ntype_op::And || op == Ntype_op::Or)) {
+      if (glue_.contains(nid) && !vread_.contains(nid) && (op == Ntype_op::And || op == Ntype_op::Or)) {
         const TR self = tr_.contains(nid) ? tr_.at(nid) : TR{0, 0, true};
-        if (!fixed(self)) {
+        if (!fixed(self) || settled_.contains(nid)) {
+          continue;
+        }
+        if (held_values && mixed_glue(node.get_driver_pin(0))) {
+          // Its conditions move where its value is read (`place`): here for the
+          // `!guard or cond` of an assert.
+          if (op == Ntype_op::Or) {
+            std::vector<hhds::Pin_class> terms;
+            for (auto sink : node.inp_sorted_pins()) {
+              const auto ds = sink.get_driver_pins();
+              terms.insert(terms.end(), ds.begin(), ds.end());
+            }
+            for (const auto& neg : terms) {
+              if (neg.is_invalid() || neg.is_const() || livehd::graph_util::is_graph_input_pin(neg) || type_op_of(neg.get_master_node()) != Ntype_op::EQ) {
+                continue;  // (not1: `guard == 0`)
+              }
+              TR to{0, 0, true};
+              for (const auto& d : terms) {
+                if (d != neg) {
+                  const TR t = pin_tr(d);
+                  to.join(t);
+                  if (!t.any) {
+                    to.min = to.any ? t.min : std::min(to.min, t.min);
+                    to.max = to.any ? t.max : std::max(to.max, t.max);
+                    to.any = false;
+                  }
+                }
+              }
+              for (auto guard : neg.get_master_node().inp_sorted_pins()) {
+                const auto ds = guard.get_driver_pins();
+                for (const auto& d : std::vector<hhds::Pin_class>(ds.begin(), ds.end())) {
+                  if (mixed_glue(d)) {
+                    place(neg.get_master_node(), guard, d, fixed(to) ? to.min : 0, to, {}, {});
+                  }
+                }
+              }
+            }
+          }
           continue;
         }
         const auto from = inputs_at(node, self.min, any_sink);
         for (auto sink : node.inp_sorted_pins()) {
           for (const auto& drv : sink.get_driver_pins()) {
-            late(node, sink, drv, self.min, {}, from);
+            late(node, sink, drv, self.min, self, {}, from);
           }
         }
         continue;
       }
       if (const auto vit = vread_.find(nid); vit != vread_.end()) {
         const TR self = tr_.contains(nid) ? tr_.at(nid) : TR{0, 0, true};
-        if (fixed(self)) {
-          for (auto sink : node.inp_sorted_pins()) {
-            for (const auto& drv : sink.get_driver_pins()) {
-              late(node, sink, drv, self.min, {}, {vit->second});
+        const auto from = vit->second.get_master_node();
+        const auto tree = tree_of_.find(from.get_debug_nid());
+        // The valid of a controlled stage was read when the stage or call took
+        // its value.
+        int64_t crossed = 0;
+        if (const auto dit = flop_depth_.find(from.get_debug_nid()); dit != flop_depth_.end()) {
+          crossed = dit->second.first;
+        } else if (const auto oit = sub_time_.find({from.get_debug_nid(), static_cast<uint64_t>(vit->second.get_port_id())}); oit != sub_time_.end()) {
+          crossed = oit->second.first;
+        }
+        for (auto sink : node.inp_sorted_pins()) {
+          for (const auto& drv : sink.get_driver_pins()) {
+            if (value_valids_.contains(nid) && tree != tree_of_.end() && is_glue_mux(drv)) {
+              continue;  // (settle_values)
             }
+            const TR t = token_tr(drv);
+            if (!fixed(self) || !held_values || !(t.soft || mixed_glue(drv))) {
+              if (fixed(self)) {
+                late(node, sink, drv, self.min, self, {}, {vit->second});
+              }
+              continue;
+            }
+            std::vector<std::pair<hhds::Pin_class, int64_t>> leaves;
+            glue_leaves(drv, leaves);
+            for (auto& [pin, delta] : leaves) {
+              const TR c = token_tr(pin);
+              const bool own = pin.get_master_node() == from;  // the valid the call itself gives
+              delta = c.any || own ? 0 : c.soft ? crossed : fixed(c) ? wait_for(c, self.min, self) : 0;
+            }
+            place_once(out, node, Token_retime{sink, drv, 0, producer_clock({vit->second}), {}, std::move(leaves)});
           }
         }
         continue;
@@ -21024,8 +23166,9 @@ public:
           const auto din = livehd::graph_util::get_driver_of_sink_name(node, "din");
           TR s = din.is_invalid() ? TR{0, 0, true} : token_tr(din, 0, /*through_comb=*/true);
           const TR tp = token_tr(sit->second);
+          const bool now = held_values && tp.soft;  // the valid of a controlled stage, read with the din
           if (s.any && fixed(tp)) {
-            s = tp;
+            s = now ? TR{0, 0, false} : tp;
           }
           int64_t d = 1;
           if (const auto pm = livehd::graph_util::get_driver_of_sink_name(node, "pipe_min"); !pm.is_invalid()) {
@@ -21035,6 +23178,19 @@ public:
               d = 0;  // a ranged depth: the tool picks it later
             } else {
               d = livehd::graph_util::const_of(pm).to_just_i64();
+            }
+          }
+          if (fixed(s) && fixed(tp) && s.ctl > tp.min && !s.soft && !tp.soft && !tp.guard && !(lenient_ && s.guard)) {
+            error_ctl_condition(node, s.min - tp.min);
+          }
+          if (d >= 1 && d <= 1024 && fixed(s) && now) {
+            out.stages.push_back(Token_stage{node, sit->second, 0, d, leaf_delays(node, sit->second, s.min, s)});
+            continue;
+          }
+          if (d >= 1 && d <= 1024 && fixed(s) && fixed(tp) && s.min >= tp.min) {
+            if (auto leaves = leaf_delays(node, sit->second, s.min, s); !leaves.empty()) {
+              out.stages.push_back(Token_stage{node, sit->second, 0, d, std::move(leaves)});
+              continue;
             }
           }
           if (d >= 1 && d <= 1024 && fixed(s) && fixed(tp) && s.min + d - 1 >= tp.min) {
@@ -21063,8 +23219,11 @@ public:
           const TR t = path.is_invalid() ? TR{0, 0, true} : pin_tr(path);
           const bool may = !lenient_ || token_path(path);
           out.enables.push_back(Token_enable{node, drv, path, clear, may && fixed(t) && t.min < h ? h - t.min : 0, h});
-        } else if (!path.is_invalid()) {
-          late(node, path_sink.is_invalid() ? sink : path_sink, path, h, clk, {}, node);
+        } else if (!path.is_invalid() && !settled_.contains(nid)) {
+          TR to = home;
+          to.join(pin_tr(din));
+          to.guard = to.guard || attr_enabled_.contains(nid);
+          late(node, path_sink.is_invalid() ? sink : path_sink, path, h, to, clk, {}, node);
         }
         continue;
       }
@@ -21099,7 +23258,7 @@ public:
             continue;
           }
           if (auto s = driven_sink_at(node, static_cast<uint64_t>(d.port_id)); !s.is_invalid()) {
-            late(node, s, s.get_driver_pin(), self.min, clk, from);
+            place(node, s, s.get_driver_pin(), self.min, self, clk, from);
           }
         }
         continue;
@@ -21113,6 +23272,7 @@ public:
         constexpr int kStride = static_cast<int>(Ntype::Memory_port_stride);
         hhds::Pin_class clk;
         absl::flat_hash_map<int, int64_t> port_cycle;
+        absl::flat_hash_map<int, TR> port_tr;
         absl::flat_hash_set<int> write_ports;
         bool array = false;  // a clockless array: combinational, not state
         for (auto sink : node.inp_sorted_pins()) {
@@ -21132,6 +23292,7 @@ public:
           } else if (sname == "addr" || sname == "din") {
             for (const auto& drv : sink.get_driver_pins()) {
               if (const TR t = pin_tr(drv); fixed(t)) {
+                port_tr[raw_pid / kStride].join(t);
                 auto [pit, fresh] = port_cycle.try_emplace(raw_pid / kStride, t.min);
                 if (!fresh) {
                   pit->second = std::max(pit->second, t.min);
@@ -21151,16 +23312,19 @@ public:
           if (const auto it = port_cycle.find(port); it != port_cycle.end()) {
             pc = it->second;
           } else if (const TR t = drv.is_invalid() ? TR{0, 0, true} : pin_tr(drv); fixed(t)) {
-            pc = t.min;  // constant address and data: the write runs at its enable's cycle
+            // Constant address and data: the write runs at its enable's cycle,
+            // and now when that reads the valid of a controlled stage.
+            pc = t.soft && !lenient_ ? 0 : t.min;
           }
           if (!drv.is_invalid() && !gate_pin(drv)) {
             const auto dn = drv.is_const() || livehd::graph_util::is_graph_input_pin(drv) ? hhds::Node_class{} : drv.get_master_node();
             const auto dop = dn.is_invalid() ? Ntype_op::Invalid : type_op_of(dn);
-            if (dop == Ntype_op::And && pin_tr(drv).min < pc) {
+            // (Mixed glue moves each condition by itself, also under the gate.)
+            if (dop == Ntype_op::And && (held_values ? !mixed_glue(drv) : pin_tr(drv).min < pc)) {
               for (auto s : dn.inp_sorted_pins()) {
                 for (const auto& d : s.get_driver_pins()) {
                   if (!gate_pin(d)) {
-                    late(node, s, d, pc, clk, {});
+                    place(node, s, d, pc, port_tr[port], clk, {});
                   }
                 }
               }
@@ -21169,11 +23333,11 @@ public:
               // A lane-vector enable gated by the reset gate (gate_lanes).
               for (auto s : dn.inp_sorted_pins()) {
                 if (s.get_port_id() == 2) {
-                  late(node, s, s.get_driver_pin(), pc, clk, {});
+                  late(node, s, s.get_driver_pin(), pc, port_tr[port], clk, {});
                 }
               }
             } else {
-              late(node, sink, drv, pc, clk, {});
+              place(node, sink, drv, pc, port_tr[port], clk, {});
             }
           }
           if (valid_active && !array) {
@@ -21186,6 +23350,763 @@ public:
   }
 
 private:
+  // One value under a merge mux: its timing, and whether a condition on a
+  // controlled stage's valid already selects it there.
+  struct Under {
+    int64_t held = -1;   // the last cycle a controlled stage put it at
+    int64_t moved = -1;  // the last cycle a plain stage or call put it at
+    int64_t at = 0;      // its cycle
+    bool tested = false;
+    auto operator<=>(const Under&) const = default;
+  };
+
+  // A condition that reads the valid of a controlled stage, or was selected by one.
+  [[nodiscard]] static bool tests_valid(const TR& t) { return t.soft || t.guard; }
+
+  [[nodiscard]] static bool is_mux(const hhds::Pin_class& p) {
+    if (p.is_invalid() || p.is_const() || livehd::graph_util::is_graph_input_pin(p)) {
+      return false;
+    }
+    const auto op = livehd::graph_util::type_op_of(p.get_master_node());
+    return op == Ntype_op::Mux || op == Ntype_op::Hotmux;
+  }
+  [[nodiscard]] bool is_glue_mux(const hhds::Pin_class& p) const { return is_mux(p) && glue_.contains(p.get_master_node().get_debug_nid()); }
+
+  // A merge mux: its select sinks, and its arms as (port, value). The first arm
+  // of a Mux and the default of a Hotmux (`other`) is what the earlier writes left.
+  struct Mux_view {
+    struct Arm {
+      uint64_t port = 0;
+      hhds::Pin_class value;
+      bool other = false;
+    };
+    std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> sels;  // (sink, driver)
+    std::vector<Arm> arms;
+  };
+  [[nodiscard]] static Mux_view view_of(const hhds::Pin_class& p) {
+    Mux_view v;
+    const auto n = p.get_master_node();
+    const bool plain = livehd::graph_util::type_op_of(n) == Ntype_op::Mux;
+    const auto end = plain ? size_t{1} : livehd::graph_util::hotmux_control_end(n);
+    for (auto sink : n.inp_sorted_pins()) {
+      const auto pid = sink.get_port_id();
+      const bool sel = plain ? pid == 0 : livehd::graph_util::is_hotmux_control(pid, end);
+      if (sel) {
+        v.sels.emplace_back(sink, sink.get_driver_pin());
+      } else {
+        v.arms.push_back({static_cast<uint64_t>(pid), sink.get_driver_pin(), plain ? pid == 1 : static_cast<size_t>(pid) >= end});
+      }
+    }
+    return v;
+  }
+  [[nodiscard]] static bool same_selects(const Mux_view& a, const Mux_view& b) {
+    return std::ranges::equal(a.sels, b.sels, [](const auto& x, const auto& y) { return x.second == y.second; })
+           && std::ranges::equal(a.arms, b.arms, [](const auto& x, const auto& y) { return x.port == y.port; });
+  }
+
+  // Path glue whose conditions read the valid of a controlled stage and also
+  // something else: glue_leaves lists them.
+  [[nodiscard]] bool glue_inner(const hhds::Pin_class& p) {
+    using livehd::graph_util::type_op_of;
+    if (p.is_invalid() || p.is_const() || livehd::graph_util::is_graph_input_pin(p)) {
+      return false;
+    }
+    const auto n = p.get_master_node();
+    const auto op = type_op_of(n);
+    if ((op != Ntype_op::And && op != Ntype_op::Or) || !glue_.contains(n.get_debug_nid()) || vread_.contains(n.get_debug_nid())
+        || reset_gates_.contains(n.get_debug_nid())) {
+      return false;
+    }
+    return tests_valid(pin_tr(p));
+  }
+  void glue_leaves(const hhds::Pin_class& p, std::vector<std::pair<hhds::Pin_class, int64_t>>& leaves) {
+    if (!glue_inner(p)) {
+      if (!p.is_invalid() && !p.is_const() && std::ranges::find(leaves, p, &std::pair<hhds::Pin_class, int64_t>::first) == leaves.end()) {
+        leaves.emplace_back(p, 0);
+      }
+      return;
+    }
+    for (auto sink : p.get_master_node().inp_sorted_pins()) {
+      for (const auto& d : sink.get_driver_pins()) {
+        glue_leaves(d, leaves);
+      }
+    }
+  }
+  [[nodiscard]] bool mixed_glue(const hhds::Pin_class& p) {
+    if (!glue_inner(p)) {
+      return false;
+    }
+    std::vector<std::pair<hhds::Pin_class, int64_t>> leaves;
+    glue_leaves(p, leaves);
+    return std::ranges::any_of(leaves, [&](const auto& l) {
+      const TR t = pin_tr(l.first);
+      return !t.any && (!tests_valid(t) || t.min != pin_tr(leaves.front().first).min);
+    });
+  }
+
+  static uint64_t pin_id(const hhds::Pin_class& p) {
+    if (p.is_invalid() || p.is_const()) {
+      return 0;
+    }
+    return (static_cast<uint64_t>(p.get_master_node().get_debug_nid()) << 8U) ^ static_cast<uint64_t>(p.get_port_id());
+  }
+
+  // Whether `en` says that nothing is written.
+  [[nodiscard]] static bool writes_nothing(const hhds::Pin_class& en) {
+    return !en.is_invalid() && en.is_const() && livehd::graph_util::const_of(en).is_known_zero();
+  }
+
+  // Walks the arms of merge mux `val` (a register's next value, beside the arms
+  // of its enable `en` where both select alike; `en` invalid for a variable):
+  // `fn(enable, value, other)` for each arm. False where `val` is a value.
+  template <typename Fn>
+  bool for_each_arm(const hhds::Pin_class& en, const hhds::Pin_class& val, Fn&& fn) const {
+    if (en.is_invalid()) {
+      if (!is_glue_mux(val)) {
+        return false;
+      }
+      const auto var = var_of(val);
+      const auto v = view_of(val);
+      for (const auto& a : v.arms) {
+        fn(hhds::Pin_class{}, a.value, a.other, var != 0 && is_glue_mux(a.value) && var_of(a.value) == var);
+      }
+      return true;
+    }
+    if (!is_mux(en)) {
+      return false;
+    }
+    const auto e = view_of(en);
+    if (is_glue_mux(val)) {
+      if (const auto v = view_of(val); same_selects(e, v)) {
+        for (size_t i = 0; i < e.arms.size(); ++i) {
+          fn(e.arms[i].value, v.arms[i].value, e.arms[i].other, true);
+        }
+        return true;
+      }
+    }
+    for (const auto& a : e.arms) {
+      fn(a.value, val, a.other, true);
+    }
+    return true;
+  }
+  [[nodiscard]] uint64_t var_of(const hhds::Pin_class& p) const {
+    const auto it = glue_var_.find(p.get_master_node().get_debug_nid());
+    return it == glue_var_.end() ? 0 : it->second;
+  }
+
+  // Whether a value reads register `reg` with no register between, and the last
+  // cycle a controlled stage put another register it reads at.
+  [[nodiscard]] std::pair<bool, int64_t> reads_own(const hhds::Pin_class& value, uint64_t reg) {
+    std::pair<bool, int64_t> own{false, -1};
+    std::vector<hhds::Pin_class> work{value};
+    absl::flat_hash_set<uint64_t> seen;
+    while (!work.empty()) {
+      const auto p = work.back();
+      work.pop_back();
+      if (p.is_invalid() || p.is_const() || livehd::graph_util::is_graph_input_pin(p)) {
+        continue;
+      }
+      const auto n = p.get_master_node();
+      if (n.get_debug_nid() == reg) {
+        own.first = true;
+        continue;
+      }
+      if (livehd::graph_util::is_type_register(n) || livehd::graph_util::is_type_sub(n)) {
+        const TR t = pin_tr(p);
+        own.second = t.soft ? own.second : std::max({own.second, t.held, t.ctl});
+        continue;
+      }
+      if (!seen.insert(n.get_debug_nid()).second) {
+        continue;
+      }
+      for (auto sink : n.inp_sorted_pins()) {
+        for (const auto& d : sink.get_driver_pins()) {
+          work.push_back(d);
+        }
+      }
+    }
+    return own;
+  }
+
+  // Value `v` of register `reg` (0: a variable). It is held when it is read from
+  // a register that took a held value; the own value of `reg` is of any cycle.
+  [[nodiscard]] Under under_of(const hhds::Pin_class& v, const TR& t, uint64_t reg) {
+    const auto [own, held] = reg != 0 ? reads_own(v, reg) : std::pair<bool, int64_t>{false, -1};
+    return Under{own ? std::max(t.held, held) : std::max(t.held, t.ctl), t.moved, own && t.moved < 0 && held < 0 ? -1 : t.min, t.soft};
+  }
+
+  // The values under one mux (or the value itself), of register `reg` (0: a
+  // variable). A constant and the register's own value follow any condition.
+  const std::vector<Under>& values_under(const hhds::Pin_class& en, const hhds::Pin_class& val, uint64_t reg) {
+    const auto key = std::tuple{pin_id(en), pin_id(val), reg};
+    if (const auto it = under_memo_.find(key); it != under_memo_.end()) {
+      return it->second;
+    }
+    std::vector<Under> all;
+    const auto add_value = [&](const hhds::Pin_class& v) {
+      const TR t = pin_tr(v);
+      if (t.any || t.min != t.max) {
+        return;
+      }
+      all.push_back(under_of(v, t, reg));
+    };
+    bool tested = false;
+    const auto add = [&](const std::vector<Under>& more) { all.insert(all.end(), more.begin(), more.end()); };
+    const bool mux = !writes_nothing(en) && for_each_arm(en, val, [&](const hhds::Pin_class& e, const hhds::Pin_class& v, bool, bool same) {
+      if (!same) {
+        add_value(v);
+      } else {
+        add(values_under(e, v, reg));
+      }
+    });
+    if (mux) {
+      for (const auto& [sink, sel] : view_of(en.is_invalid() ? val : en).sels) {
+        tested = tested || tests_valid(pin_tr(sel));
+      }
+    } else if (!writes_nothing(en)) {
+      add_value(val);
+      // The enable of one write is its condition itself.
+      tested = !en.is_invalid() && !en.is_const() && tests_valid(pin_tr(en));
+    }
+    for (auto& u : all) {
+      u.tested = u.tested || tested;
+    }
+    std::ranges::sort(all);
+    all.erase(std::unique(all.begin(), all.end()), all.end());
+    return under_memo_[key] = std::move(all);
+  }
+
+  // What the conditions of one register or variable follow, and the delay each
+  // took: by the `if` it is of, as another `if` may read it at another time.
+  struct Tree_delays {
+    std::vector<Under> all;  // every value written
+    uint64_t reg = 0;        // 0: a variable
+    int64_t home = 0;
+    bool held = false;  // some value a controlled stage may hold
+    hhds::Pin_class clock;
+    absl::flat_hash_map<std::pair<uint32_t, uint64_t>, int64_t> at;  // (`if`, condition) -> its delay
+  };
+  size_t new_tree(std::vector<Under> all, uint64_t reg, int64_t home, const hhds::Pin_class& clk) {
+    const bool held = std::ranges::any_of(all, [](const Under& u) { return u.held >= 0; });
+    trees_.push_back(Tree_delays{std::move(all), reg, home, held, clk, {}});
+    return trees_.size() - 1;
+  }
+  [[nodiscard]] uint32_t frame_of(const hhds::Pin_class& p) const {
+    const auto it = glue_frame_.find(p.get_master_node().get_debug_nid());
+    return it == glue_frame_.end() ? 0 : it->second;
+  }
+
+  // The delay of a condition to a value `to` read at `target`: none for the
+  // valid of a controlled stage, a status of the current cycle, and none past
+  // the stage that holds the value.
+  [[nodiscard]] static int64_t wait_for(const TR& c, int64_t target, const TR& to) {
+    return c.soft ? 0 : std::max<int64_t>(0, target - std::max(c.min, to.held));
+  }
+
+  // The delay of a condition of cycle `m` to the values a plain stage moved past
+  // it, or a register of a later cycle; nullopt without one. A value that is
+  // never held decides first. 0 when they are of several cycles.
+  [[nodiscard]] static std::optional<int64_t> moved_delay(const std::vector<Under>& values, int64_t m) {
+    for (const bool held : {false, true}) {
+      std::optional<int64_t> cycle;
+      bool one = true;
+      for (const auto& u : values) {
+        const int64_t from = std::max(m, u.held);
+        if ((u.held > m) == held && (u.moved > from || (!held && u.at > m))) {
+          one = one && (!cycle || *cycle == u.at - from);
+          cycle = u.at - from;
+        }
+      }
+      if (cycle) {
+        return one ? *cycle : 0;
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The delay of a condition that chooses only constants, `nil` or the
+  // register's own value: the one of the values written beside it, as one token
+  // takes one arm of an if/elif chain.
+  [[nodiscard]] static int64_t rest_delay(const Tree_delays& tree, const TR& c) {
+    if (c.soft) {
+      return 0;
+    }
+    if (const auto d = moved_delay(tree.all, c.min)) {
+      return *d;
+    }
+    return tree.reg == 0 || tree.held ? 0 : std::max<int64_t>(0, tree.home - c.min);
+  }
+
+  // One select sink is reached by more than one path of a tree (and by the
+  // trees of a register and of a read after its writes): retimed once.
+  template <typename Out>
+  void place_once(Out& out, const hhds::Node_class& site, Token_retime r) {
+    const auto [it, fresh] = placed_.try_emplace(r.sink, r.delta, r.leaves);
+    if (!fresh) {
+      if (it->second.first != r.delta || it->second.second != r.leaves) {
+        error_ctl_condition(site, 1);
+      }
+      return;
+    }
+    if (r.delta > 0 || std::ranges::any_of(r.leaves, [](const auto& l) { return l.second > 0; })) {
+      out.retimes.push_back(std::move(r));
+    }
+  }
+
+  // The retime of select (sink, sel) of merge mux `mux`, `delay_of` its conditions.
+  template <typename Fn>
+  [[nodiscard]] Token_retime retime_of(Tree_delays& tree, const hhds::Pin_class& mux, const hhds::Pin_class& sink, const hhds::Pin_class& sel,
+                                       const Fn& delay_of) {
+    Token_retime r{sink, sel, 0, tree.clock, {}, {}};
+    const auto one = [&](const hhds::Pin_class& p, bool with_valid) -> int64_t {
+      TR c = token_tr(p);
+      if (c.any || c.min != c.max) {
+        return 0;
+      }
+      c.guard = c.guard || with_valid;
+      const auto [it, fresh] = tree.at.try_emplace({frame_of(mux), pin_id(p)}, 0);
+      if (fresh) {
+        const auto d = delay_of(c);
+        tree.at[{frame_of(mux), pin_id(p)}] = d;
+        return d;
+      }
+      return it->second;
+    };
+    if (mixed_glue(sel)) {
+      glue_leaves(sel, r.leaves);
+      for (auto& [pin, delta] : r.leaves) {
+        delta = one(pin, true);
+      }
+    } else {
+      r.delta = one(sel, false);
+    }
+    return r;
+  }
+
+  // Whether only merges of the same variable read merge mux `p`.
+  [[nodiscard]] bool read_by_own_merges(const hhds::Pin_class& p) const {
+    for (const auto& e : p.out_edges()) {
+      const auto n = e.sink.get_master_node();
+      if (n.is_invalid() || !glue_.contains(n.get_debug_nid())) {
+        return false;
+      }
+      const auto it = glue_var_.find(n.get_debug_nid());
+      if (it == glue_var_.end() || it->second != var_of(p)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The delay of each select of the merge mux at (en, val), and of the ones
+  // under it.
+  template <typename Out>
+  void settle(Out& out, const hhds::Node_class& owner, const hhds::Pin_class& en, const hhds::Pin_class& val, bool tested, Tree_delays& tree,
+              absl::flat_hash_set<std::tuple<uint64_t, uint64_t, bool>>& seen) {
+    if (writes_nothing(en) || !(en.is_invalid() ? is_glue_mux(val) : is_mux(en)) || !seen.emplace(pin_id(en), pin_id(val), tested).second) {
+      return;
+    }
+    const auto root = en.is_invalid() ? val : en;
+    const auto rv = view_of(root);
+    const bool twin = !en.is_invalid() && is_glue_mux(val) && same_selects(rv, view_of(val));
+    const auto site = (en.is_invalid() || twin ? val : root).get_master_node();
+    std::vector<Under> under;       // every arm
+    std::vector<Under> under_then;  // the arms a select chooses
+    for_each_arm(en, val, [&](const hhds::Pin_class& e, const hhds::Pin_class& v, bool other, bool same) {
+      std::vector<Under> one;
+      if (same) {
+        one = values_under(e, v, tree.reg);
+      } else if (const TR t = pin_tr(v); !t.any && t.min == t.max) {
+        one.push_back(under_of(v, t, tree.reg));
+      }
+      under.insert(under.end(), one.begin(), one.end());
+      if (!other) {
+        under_then.insert(under_then.end(), one.begin(), one.end());
+      }
+    });
+    bool below = tested;
+    std::vector<hhds::Pin_class> from;
+    for (const auto& a : view_of(val.is_invalid() || !is_mux(val) ? root : val).arms) {
+      from.push_back(a.value);
+    }
+    for (const auto& p : {root, val}) {
+      if (p == root || twin) {
+        settled_.insert(p.get_master_node().get_debug_nid());
+        tree_of_.insert_or_assign(p.get_master_node().get_debug_nid(),
+                                  static_cast<size_t>(std::ranges::find_if(trees_, [&](const auto& t) { return &t == &tree; }) - trees_.begin()));
+      }
+    }
+    const auto delay_of = [&](const TR& c) -> int64_t {
+      if (c.soft) {
+        return 0;
+      }
+      const bool ok = tested || tests_valid(c);
+      // One condition cannot both follow its token and wait beside a held one.
+      const auto waits = [&](const Under& u) { return u.held > c.min; };
+      const auto moves = [&](const Under& u) { return u.moved > c.min && u.held <= c.min; };
+      if (!tests_valid(c) && std::ranges::any_of(under_then, waits) && std::ranges::any_of(under_then, moves)) {
+        error_ctl_condition(site, std::max<int64_t>(1, tree.home - c.min));
+      }
+      for (const auto& u : under) {
+        if (waits(u) && !ok && !u.tested) {
+          error_ctl_condition(site, std::max(u.at, u.held) - c.min);
+        }
+      }
+      if (const auto d = moved_delay(under_then, c.min)) {
+        return *d;
+      }
+      // It chooses a held value, or keeps one by not choosing.
+      if (std::ranges::any_of(under_then, waits) || std::ranges::any_of(under, [&](const Under& u) { return waits(u) && !u.tested; })) {
+        return 0;
+      }
+      if (tree.reg == 0 && under.empty() && !read_by_own_merges(root)) {
+        return 0;  // a constant so far, read on its own
+      }
+      return rest_delay(tree, c);
+    };
+    const auto twins = twin ? view_of(val) : Mux_view{};
+    for (size_t i = 0; i < rv.sels.size(); ++i) {
+      const auto& [sink, sel] = rv.sels[i];
+      below = below || tests_valid(token_tr(sel));
+      auto r = retime_of(tree, root, sink, sel, delay_of);
+      r.reset_owner = owner;
+      if (r.clock_hint.is_invalid()) {
+        r.clock_hint = producer_clock(from);
+      }
+      place_once(out, site, r);
+      if (twin) {
+        r.sink = twins.sels[i].first;
+        place_once(out, site, std::move(r));
+      }
+    }
+    for_each_arm(en, val, [&](const hhds::Pin_class& e, const hhds::Pin_class& v, bool, bool same) {
+      if (same) {
+        settle(out, owner, e, v, below, tree, seen);
+      }
+    });
+  }
+
+  // The selects of a valid: of a register (the valid flop of a `= nil` one) or
+  // of a variable. Each takes the delay the same condition took beside the value.
+  // One only the valid has (a `nil` write) is as one that writes a constant.
+  template <typename Out>
+  void settle_valid(Out& out, const hhds::Node_class& flop, const hhds::Pin_class& val, const hhds::Pin_class& clk, Tree_delays& tree) {
+    std::vector<hhds::Pin_class> work{val};
+    absl::flat_hash_set<uint64_t> seen;
+    while (!work.empty()) {
+      const auto p = work.back();
+      work.pop_back();
+      if (!is_glue_mux(p) || !seen.insert(p.get_master_node().get_debug_nid()).second) {
+        continue;
+      }
+      settled_.insert(p.get_master_node().get_debug_nid());
+      const auto v = view_of(p);
+      for (const auto& [sink, sel] : v.sels) {
+        auto r = retime_of(tree, p, sink, sel, [&](const TR& c) { return rest_delay(tree, c); });
+        r.clock_hint = clk;
+        r.reset_owner = flop;
+        place_once(out, p.get_master_node(), std::move(r));
+      }
+      for (const auto& a : v.arms) {
+        work.push_back(a.value);
+      }
+    }
+  }
+
+  // The next value of a register, under a synchronous clear of an async one.
+  [[nodiscard]] static hhds::Pin_class next_of(const hhds::Node_class& n) {
+    auto din = livehd::graph_util::get_driver_of_sink_name(n, "din");
+    if (is_mux(din)) {
+      if (const auto s = driven_sink_at(din.get_master_node(), 0);
+          !s.is_invalid() && !s.get_driver_pin().is_const() && livehd::graph_util::pin_name_of(s.get_driver_pin()).starts_with("__clear_sync")) {
+        din = driven_sink_at(din.get_master_node(), 1).get_driver_pin();
+      }
+    }
+    return din;
+  }
+
+  // The enable and the next value of a state register are two trees over the
+  // same conditions: each condition takes one delay in both, the one of the
+  // value it writes, in a unit with values a controlled stage may hold.
+  template <typename Out>
+  void settle_registers(Out& out) {
+    namespace gu = livehd::graph_util;
+    absl::flat_hash_map<uint64_t, std::vector<uint64_t>> valids_of;  // payload -> its valid flops
+    for (const auto& [v, p] : valid_payload_) {
+      valids_of[p].push_back(v);
+    }
+    absl::flat_hash_map<uint64_t, hhds::Node_class> valid_flops;
+    std::vector<hhds::Node_class> regs;
+    for (auto node : g_->body().nodes()) {
+      const auto nid = node.get_debug_nid();
+      if (!gu::is_type_flop(node) || !state_.contains(nid) || !plain_regs_.contains(nid)) {
+        continue;
+      }
+      if (valid_payload_.contains(nid)) {
+        valid_flops.emplace(nid, node);
+      } else {
+        regs.push_back(node);
+      }
+    }
+    const auto en_pid = static_cast<uint64_t>(Ntype::get_sink_pid(Ntype_op::Flop, "enable"));
+    for (const auto& node : regs) {
+      const auto nid = node.get_debug_nid();
+      const TR home = tr_.contains(nid) ? tr_.at(nid) : TR{0, 0, true};
+      // Writes of several cycles (`home` is a range): the token of the latest.
+      if (home.any) {
+        continue;
+      }
+      const auto sink = driven_sink_at(node, en_pid);
+      const auto [path, path_sink, clear] = split_clear(node, sink.is_invalid() ? hhds::Pin_class{} : sink.get_driver_pin());
+      const auto din = next_of(node);
+      const auto vit = valids_of.find(nid);
+      const auto controlled = [&](const hhds::Pin_class& p) { return pin_tr(p).ctl >= 0 || tests_valid(pin_tr(p)); };
+      if (!controlled(path) && !controlled(din) && (vit == valids_of.end() || std::ranges::none_of(vit->second, [&](uint64_t v) {
+                                                      const auto vf = valid_flops.find(v);  // (a `nil` write is only there)
+                                                      return vf != valid_flops.end() && controlled(next_of(vf->second));
+                                                    }))) {
+        continue;  // nothing a stage may hold: loads as any other register
+      }
+      const auto clk = gu::get_driver_of_sink_name(node, "clock_pin");
+      // The writes, with an `enable=` attribute beside them.
+      auto writes = path;
+      std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> attrs;  // (sink, driver)
+      if (path.is_invalid() || path.is_const()) {
+        writes = {};  // (written in every cycle: the next value has the conditions)
+      } else if (!is_mux(path)) {
+        const auto pn = gu::is_graph_input_pin(path) ? hhds::Node_class{} : path.get_master_node();
+        hhds::Pin_class tree;
+        if (!pn.is_invalid() && gu::type_op_of(pn) == Ntype_op::And) {
+          for (auto s : pn.inp_sorted_pins()) {
+            for (const auto& d : s.get_driver_pins()) {
+              if (tree.is_invalid() && is_glue_mux(d)) {
+                tree = d;
+              } else {
+                attrs.emplace_back(s, d);
+              }
+            }
+          }
+        }
+        if (tree.is_invalid()) {
+          attrs.assign(1, {path_sink.is_invalid() ? sink : path_sink, path});
+          writes = {};
+        } else {
+          writes = tree;
+          settled_.insert(pn.get_debug_nid());
+        }
+      }
+      const auto ix = new_tree(values_under(writes, din, nid), nid, home.max, clk);
+      auto& tree = trees_[ix];
+      tree.held = tree.held || reads_own(din, nid).second >= 0;  // (also in a value of several cycles)
+      const auto wait_attr = [&](const hhds::Node_class& flop, const hhds::Pin_class& s, const hhds::Pin_class& d) {
+        const TR t = token_tr(d);
+        if (!t.any && t.min == t.max && t.min < home.max && !tree.held && !t.soft) {
+          place_once(out, flop, Token_retime{s, d, home.max - t.min, clk, flop, {}});
+        }
+      };
+      for (const auto& [s, d] : attrs) {
+        wait_attr(node, s, d);
+      }
+      absl::flat_hash_set<std::tuple<uint64_t, uint64_t, bool>> seen;
+      settle(out, node, writes, din, false, tree, seen);
+      settled_.insert(nid);
+      written_regs_.insert_or_assign(merge_var_id(absl::StrCat(kDinPrefix, plain_regs_.at(nid))), Written_reg{nid, home.max, tree.held, clk, ix});
+      if (vit != valids_of.end()) {
+        for (const auto v : vit->second) {
+          if (const auto vf = valid_flops.find(v); vf != valid_flops.end()) {
+            settle_valid(out, vf->second, next_of(vf->second), clk, tree);
+            const auto vs = driven_sink_at(vf->second, en_pid);
+            const auto [vpath, vpath_sink, vclear] = split_clear(vf->second, vs.is_invalid() ? hhds::Pin_class{} : vs.get_driver_pin());
+            const auto wait_load = [&](const hhds::Pin_class& s, const hhds::Pin_class& d) {
+              if (is_glue_mux(d)) {
+                settle_valid(out, vf->second, d, clk, tree);  // (the writes of the payload)
+              } else if (!d.is_const()) {
+                wait_attr(vf->second, s, d);
+              }
+            };
+            if (!vpath.is_invalid() && !vpath.is_const() && !gu::is_graph_input_pin(vpath) && gu::type_op_of(vpath.get_master_node()) == Ntype_op::And) {
+              settled_.insert(vpath.get_master_node().get_debug_nid());
+              for (auto s : vpath.get_master_node().inp_sorted_pins()) {
+                for (const auto& d : s.get_driver_pins()) {
+                  wait_load(s, d);
+                }
+              }
+            } else if (!vpath.is_invalid()) {
+              wait_load(vpath_sink.is_invalid() ? vs : vpath_sink, vpath);
+            }
+            settled_.insert(v);
+          }
+        }
+      }
+    }
+  }
+
+  // The valid flop of any other empty register: the write that fills it loads
+  // the payload at its home cycle, so each condition is read then.
+  template <typename Out>
+  void settle_valid_flops(Out& out) {
+    if (valid_payload_.empty()) {
+      return;
+    }
+    for (auto node : g_->body().nodes()) {
+      const auto nid = node.get_debug_nid();
+      if (!valid_payload_.contains(nid) || settled_.contains(nid) || !state_.contains(nid)) {
+        continue;
+      }
+      const auto it = tr_.find(nid);
+      if (it == tr_.end() || it->second.any || it->second.min != it->second.max || it->second.min == 0) {
+        continue;
+      }
+      const auto clk = livehd::graph_util::get_driver_of_sink_name(node, "clock_pin");
+      settle_valid(out, node, next_of(node), clk, trees_[new_tree({}, nid, it->second.min, clk)]);
+    }
+  }
+
+  // The same for the merges of a variable: the muxes no merge of the same
+  // variable reads are the roots.
+  template <typename Out>
+  void settle_values(Out& out) {
+    namespace gu = livehd::graph_util;
+    std::vector<hhds::Pin_class> muxes;
+    absl::flat_hash_set<uint64_t> inner;
+    // The merges of a variable's valid follow the ones of its value (settle_valid).
+    absl::flat_hash_set<uint64_t> of_valid;
+    std::vector<hhds::Pin_class> work;
+    for (auto node : g_->body().nodes()) {
+      if (value_valids_.contains(node.get_debug_nid())) {
+        for (auto sink : node.inp_sorted_pins()) {
+          work.push_back(sink.get_driver_pin());
+        }
+      }
+    }
+    while (!work.empty()) {
+      const auto p = work.back();
+      work.pop_back();
+      if (is_glue_mux(p) && of_valid.insert(p.get_master_node().get_debug_nid()).second) {
+        for (const auto& a : view_of(p).arms) {
+          work.push_back(a.value);
+        }
+      }
+    }
+    for (auto node : g_->body().nodes()) {
+      const auto nid = node.get_debug_nid();
+      const auto op = gu::type_op_of(node);
+      if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || !glue_.contains(nid) || settled_.contains(nid) || of_valid.contains(nid)) {
+        continue;
+      }
+      const auto p = node.get_driver_pin(0);
+      if (!pin_tr(p).any && pin_tr(p).ctl < 0 && !tests_valid(pin_tr(p))) {
+        bool held = false;
+        for (const auto& [s, sel] : view_of(p).sels) {
+          held = held || tests_valid(pin_tr(sel));
+        }
+        if (!held) {
+          continue;  // no held value and no valid: retimed as any other
+        }
+      }
+      muxes.push_back(p);
+      for (const auto& a : view_of(p).arms) {
+        if (is_glue_mux(a.value) && var_of(p) != 0 && var_of(a.value) == var_of(p)) {
+          inner.insert(a.value.get_master_node().get_debug_nid());
+        }
+      }
+    }
+    absl::flat_hash_set<std::tuple<uint64_t, uint64_t, bool>> seen;
+    for (const auto& p : muxes) {
+      if (!inner.contains(p.get_master_node().get_debug_nid())) {
+        // A register read after its writes: the conditions of the register itself.
+        const auto it = written_regs_.find(var_of(p));
+        const auto reg = it == written_regs_.end() ? Written_reg{.home = pin_tr(p).min} : it->second;
+        auto all = values_under({}, p, reg.nid);
+        const auto ix = it == written_regs_.end() ? new_tree(std::move(all), 0, reg.home, reg.clock) : reg.tree;
+        settle(out, hhds::Node_class{}, {}, p, false, trees_[ix], seen);
+      }
+    }
+    // Before any other merge is retimed: the select of a valid goes with its value.
+    for (auto node : g_->body().nodes()) {
+      const auto vit = vread_.find(node.get_debug_nid());
+      if (vit == vread_.end() || !value_valids_.contains(node.get_debug_nid())) {
+        continue;
+      }
+      if (const auto tree = tree_of_.find(vit->second.get_master_node().get_debug_nid()); tree != tree_of_.end()) {
+        for (auto sink : node.inp_sorted_pins()) {
+          for (const auto& drv : sink.get_driver_pins()) {
+            if (is_glue_mux(drv)) {
+              settle_valid(out, hhds::Node_class{}, drv, producer_clock({vit->second}), trees_[tree->second]);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // The timing of a controlled stage's valid: the cycle of the payload beside it.
+  [[nodiscard]] TR ctl_valid_tr(const hhds::Pin_class& payload) {
+    TR t = pin_tr(payload);
+    t.soft = !t.any;
+    t.guard = false;
+    t.moved = -1;
+    return t;
+  }
+
+  // The instance outputs that passed a controlled stage inside their callee
+  // (attrs::held_outputs) -> whether the output is computed from its valid.
+  void read_held_outputs() {
+    for (auto n : g_->body().nodes()) {
+      if (!livehd::graph_util::is_type_sub(n)) {
+        continue;
+      }
+      const auto cg = n.get_subnode_graph();
+      if (!cg || lowering_pass().pending.contains(cg->get_name())) {
+        continue;
+      }
+      const auto attr = cg->get_input_node().attr(livehd::attrs::held_outputs);
+      if (!attr.has()) {
+        continue;
+      }
+      const auto text = attr.get();
+      for (const std::string_view w : absl::StrSplit(text, ' ', absl::SkipEmpty())) {
+        uint64_t pid = 0;
+        std::from_chars(w.data(), w.data() + w.size(), pid);
+        held_.emplace(std::pair{n.get_debug_nid(), pid}, w.back() == 's');
+      }
+    }
+  }
+
+  [[noreturn]] void error_ctl_condition(const hhds::Node_class& at, int64_t cycles) {
+    const auto msg = std::format(
+        "upass.tolg: '{}' uses a value that passed a `stage` with register controls under a condition computed {} cycle(s) "
+        "earlier: the stage may hold its token, so the condition cannot be delayed to match",
+        ln_->get_top_module_name(), cycles);
+    livehd::diag::Span span;
+    std::vector<livehd::diag::Note> notes;
+    // A register points at its declaration: its written value is the site.
+    auto site = at;
+    if (livehd::graph_util::is_type_flop(at)) {
+      const auto din = livehd::graph_util::get_driver_of_sink_name(at, "din");
+      if (!din.is_invalid() && !din.is_const() && !livehd::graph_util::is_graph_input_pin(din) && din.get_master_node().attr(hhds::attrs::srcid).has()) {
+        site = din.get_master_node();
+      }
+    }
+    if (auto ref = site.attr(hhds::attrs::srcid); ref.has()) {
+      const auto rs = g_->source_locator().resolve_spans(ref.get());
+      span = rs.primary;
+      notes = livehd::diag::notes_from(rs, "reached via this site");
+    }
+    livehd::diag::sink().stage(livehd::diag::Diagnostic{
+        .severity = livehd::diag::Severity::error,
+        .code = "stage-control-condition",
+        .category = "time",
+        .pass = "upass.tolg",
+        .message = msg,
+        .span = std::move(span),
+        .hint = "test the stage's `.[valid]` in the condition (`if s.[valid] and cond { ... }` reads both now), or carry the condition "
+                "through a stage with the same controls",
+        .notes = std::move(notes),
+    });
+    throw Eprp::parser_error(Pass::eprp, msg);
+  }
+
   // The cycle of a path condition. A read of a clockless array
   // (a type-2 Memory, e.g. `c[i]` of an input array in a loop) is state to the
   // time checker, so it carries no cycle there; for the token pass it is
@@ -21541,6 +24462,15 @@ private:
     if (const auto dit = sub_time_.find(key); dit != sub_time_.end() && (!lenient_ || stage_sub_outs_.contains(key))) {
       out.min += dit->second.first;
       out.max += dit->second.second;
+      out.soft = out.soft && dit->second.second == 0;
+      if (dit->second.second > 0) {
+        out.moved = out.max;
+      }
+    }
+    if (const auto hit = held_.find(key); hit != held_.end()) {
+      out.soft = hit->second;
+      out.ctl = std::max(out.ctl, out.max);
+      out.held = std::max(out.held, out.max);
     }
     return out;
   }
@@ -21595,7 +24525,9 @@ private:
     // A state flop's q is pinned (sigma(q)=sigma(din)) outside this
     // function; pass 1 leaves it unconstrained.
     if (state_.contains(nid)) {
-      if (lenient_) {
+      if (const auto cv = ctl_.valid.find(nid); lenient_ && cv != ctl_.valid.end()) {
+        tr_[nid] = ctl_valid_tr(cv->second);
+      } else if (lenient_) {
         tr_[nid] = {0, 0, false};  // cycle-0 state under timecheck=false
       } else if (!tr_.contains(nid)) {
         tr_[nid] = {0, 0, true};
@@ -21605,7 +24537,14 @@ private:
     // A `.[valid]` placeholder lands with its value (the token
     // pass retimes its input to that cycle).
     if (const auto vit = vread_.find(nid); vit != vread_.end()) {
-      if (const TR t = pin_tr(vit->second); !t.any) {
+      TR t = pin_tr(vit->second);
+      if (value_valids_.contains(nid)) {
+        for (auto sink : node.inp_sorted_pins()) {
+          t.soft = t.soft || pin_tr(sink.get_driver_pin()).soft;
+        }
+        t.any = t.any || t.min != t.max;  // values of several cycles: the cycle of its conditions
+      }
+      if (!t.any) {
         tr_[nid] = t;
         return;
       }
@@ -21637,7 +24576,10 @@ private:
           skip_pids.insert(sink.get_port_id());
           const auto t = pin_tr(sink.get_driver_pin());
           if (!t.any) {
-            mux_sel = mux_sel.any ? t : TR{std::min(mux_sel.min, t.min), std::max(mux_sel.max, t.max), false};
+            const TR prev = mux_sel;
+            mux_sel = prev.any ? t : TR{std::min(prev.min, t.min), std::max(prev.max, t.max), false};
+            mux_sel.join(prev);
+            mux_sel.join(t);
           }
         }
       }
@@ -21747,18 +24689,32 @@ private:
         }
         if (meet.any) {
           meet = t;
+          meet.latest = std::max(t.latest, t.max);
           continue;
         }
+        const TR prev = meet;
+        meet.join(t);
         if (meet.min != t.min || meet.max != t.max) {
+          if (meet.soft && !glue_logic) {
+            // The valid of a controlled stage read beside a value of another
+            // cycle (`go = ready or not s.[valid]`): a status of the current cycle.
+            if (t.soft && (!prev.soft || t.max > prev.max)) {
+              meet.min = t.min;
+              meet.max = t.max;
+            }
+            continue;
+          }
           if (is_mux) {
-            meet = {std::min(meet.min, t.min), std::max(meet.max, t.max), false};
+            meet.min = std::min(meet.min, t.min);
+            meet.max = std::max(meet.max, t.max);
             continue;
           }
           if ((glue_logic && meet.min == meet.max && t.min == t.max) || lenient_) {
             // path glue over conditions of different cycles runs at
             // the latest one; the token pass delays the earlier operands. Under
             // timecheck=false (FM) any mix lands at the latest cycle, unchecked.
-            meet = {std::max(meet.min, t.min), std::max(meet.max, t.max), false};
+            meet.min = std::max(meet.min, t.min);
+            meet.max = std::max(meet.max, t.max);
             continue;
           }
           error_at_node(node,
@@ -21775,8 +24731,8 @@ private:
     // call with no timed data input runs at its activation's cycle.
     for (const auto& [spid, drv] : token_drvs) {
       const TR t = pin_tr(drv);
-      if (t.any) {
-        continue;
+      if (t.any || (t.soft && !lenient_)) {
+        continue;  // (the valid of a controlled stage is read now, whatever cycle the arguments are of)
       }
       if (meet.any) {
         meet = t;
@@ -21795,6 +24751,7 @@ private:
     if (is_mux && meet.any) {
       meet = mux_sel;  // const-armed mux: the select times the value
     }
+    meet.guard = meet.guard || mux_sel.soft || mux_sel.guard;
 
     TR out = meet.any ? TR{0, 0, true} : meet;
     if (is_mem) {
@@ -21803,6 +24760,7 @@ private:
           out = {0, 0, false};
         }
         out = {out.min + 1, out.max + 1, false};
+        out.moved = out.max;
       }
     } else if (is_type_flop(node)) {
       auto it = flop_depth_.find(nid);
@@ -21815,7 +24773,9 @@ private:
       if (out.any) {
         out = {0, 0, false};
       }
-      out = {out.min + dmin, out.max + dmax, false};
+      const bool ctl = ctl_.payload.contains(nid);
+      out = {out.min + dmin, out.max + dmax, false, ctl ? out.max + dmax : out.ctl, false, false, out.held, out.moved};
+      (ctl ? out.held : out.moved) = out.max;
     }
     // A Sub keeps the meet of its data inputs (the instance's input cycle);
     // each output adds its own declared interval when read (pin_tr).
@@ -21836,6 +24796,28 @@ private:
   absl::flat_hash_set<uint64_t> decl_cycle_regs_;  // regs with an explicit @[N]/interface cycle
                                                    // (feedforward)
   absl::flat_hash_set<uint64_t> state_;
+  Ctl_flops ctl_;                                     // the registers of the stages with register controls
+  absl::flat_hash_set<uint64_t> attr_enabled_;        // registers whose enable is only their `enable=` attribute
+  absl::flat_hash_map<uint64_t, uint64_t> glue_var_;  // if-merge mux -> the variable it merges
+  // The registers settle_registers placed, by the variable their reads merge.
+  struct Written_reg {
+    uint64_t nid = 0;
+    int64_t home = 0;
+    bool held = false;
+    hhds::Pin_class clock;
+    size_t tree = 0;
+  };
+  absl::flat_hash_map<uint64_t, Written_reg> written_regs_;
+  // settle_conditions: the (register enable, value) pairs already summarized,
+  // the delay each select took, and the glue cells it settled.
+  absl::flat_hash_map<std::tuple<uint64_t, uint64_t, uint64_t>, std::vector<Under>> under_memo_;
+  absl::flat_hash_set<uint64_t> settled_;
+  std::deque<Tree_delays> trees_;                                                                                      // of settle
+  absl::flat_hash_map<uint64_t, size_t> tree_of_;                                                                      // a merge mux of a variable -> its tree
+  absl::flat_hash_map<hhds::Pin_class, std::pair<int64_t, std::vector<std::pair<hhds::Pin_class, int64_t>>>> placed_;  // select sink -> its delay
+  absl::flat_hash_set<uint64_t> value_valids_;
+  absl::flat_hash_map<uint64_t, uint32_t> glue_frame_;
+  absl::flat_hash_map<std::pair<uint64_t, uint64_t>, bool> held_;  // instance outputs behind a controlled stage (read_held_outputs)
   absl::flat_hash_set<uint64_t> partial_keep_;  // Set_masks whose base is their own reg's q
   absl::flat_hash_map<uint64_t, TR> tr_;
   absl::flat_hash_set<uint64_t> split_;                            // Subs split per output (on a ring)
@@ -22094,6 +25076,7 @@ struct Registry_abi_cache {
   absl::flat_hash_map<const Lnast*, bool> activation_capable;
   absl::flat_hash_map<const Lnast*, bool> needs_clear;               // A `clear` input is minted
   absl::flat_hash_map<const Lnast*, Valid_ports> valid_ports;        // The hidden valid ports (solve_valid_ports)
+  absl::flat_hash_map<const Lnast*, std::vector<std::string>> port_stages;  // the stages whose valid crosses one (valid_port_stages)
   std::string vp_top;                                                // ... solved for this top (valid_port_top_name)
   absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> by_name;  // concrete units by exact name (valid_port_callee)
 };
@@ -22163,6 +25146,17 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   return needs_transitive(lnast, registry, memo, visiting, &tree_declares_reg);
 }
 
+// Whether the declare whose mode node is `mode` is a `stage[N]` one: its value
+// is delayed as one packed word, so an array type makes no memory.
+[[nodiscard]] bool declares_stages(const Lnast& lnast, const Lnast_nid& mode) {
+  for (auto c = lnast.get_sibling_next(mode); !c.is_invalid(); c = lnast.get_sibling_next(c)) {
+    if (Lnast_ntype::is_stages(lnast.get_type(c))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // True when any plain-reg declare carries a non-nil initializer (the
 // declare's trailing const [value] child) without an explicit per-reg
 // `reset_pin` attr override (those bind their own reset input). A ref init is
@@ -22204,7 +25198,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
           // wires the cell's whole-array `reset` pin, which reloads every entry
           // in one cycle). `0sb?` is the array spelling of "no reset
           // value" (lower_mem_declare stops on it exactly like `nil`).
-          const bool is_array = !c1.is_invalid() && Lnast_ntype::is_comp_type_array(lnast->get_type(c1));
+          const bool is_array = !c1.is_invalid() && Lnast_ntype::is_comp_type_array(lnast->get_type(c1)) && !declares_stages(*lnast, c2);
           // "latch" counts too: a latch with a reset value needs
           // the module's reset input created just as a flop does. Keying this
           // on "reg" alone is why `reg l:u8:[latch=true] = 3` used to die with
@@ -22320,7 +25314,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
       const auto c2 = c1.is_invalid() ? c1 : lnast->get_sibling_next(c1);
       if (!c2.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c2))) {
         const auto mode = lnast->get_name(c2);
-        const bool is_array = Lnast_ntype::is_comp_type_array(lnast->get_type(c1));
+        const bool is_array = Lnast_ntype::is_comp_type_array(lnast->get_type(c1)) && !declares_stages(*lnast, c2);
         const auto name = std::string(lnast->get_name(c0));
         if ((mode == "reg" || mode.starts_with("reg ") || (!is_array && mode == "latch")) && !own_clear.contains(name) && !rp_false.contains(name)) {
           for (auto c = lnast->get_sibling_next(c2); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
@@ -22463,6 +25457,42 @@ template <typename Resolve>
   return out;
 }
 
+// Whether a stage with register controls whose valid crosses a call port
+// (Registry_abi_cache::port_stages) takes the implicit reset (or Clear): its
+// valid register empties on it, unless the stage names a `pin` of its own.
+[[nodiscard]] bool port_stage_needs(const std::shared_ptr<Lnast>& lnast, const absl::flat_hash_map<const Lnast*, std::vector<std::string>>& port_stages,
+                                    std::string_view pin) {
+  const auto it = port_stages.find(lnast.get());
+  if (it == port_stages.end() || lnast->is_verilog_origin()) {
+    return false;
+  }
+  absl::flat_hash_set<std::string> open;  // the controlled ones among them
+  absl::flat_hash_set<std::string> own;   // ... with a pin of their own
+  std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
+    const auto t = lnast->get_type(nid);
+    const auto c0 = lnast->get_first_child(nid);
+    const auto c1 = c0.is_invalid() ? c0 : lnast->get_sibling_next(c0);
+    const auto c2 = c1.is_invalid() ? c1 : lnast->get_sibling_next(c1);
+    if (!c2.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0))) {
+      const std::string root{Valid_demand::root_of(io_canon_name(lnast->get_name(c0)))};
+      if (Lnast_ntype::is_declare(t)) {
+        const auto init = lnast->get_sibling_next(c2);
+        if (!init.is_invalid() && Lnast_ntype::is_const(lnast->get_type(init)) && declares_stages(*lnast, c2) && std::ranges::contains(it->second, root)) {
+          open.insert(root);
+        }
+      } else if (Lnast_ntype::is_attr_set(t) && Lnast_ntype::is_const(lnast->get_type(c1))
+                 && (lnast->get_name(c1) == pin || (lnast->get_name(c1) == "reset_pin" && lnast->get_name(c2) == "false"))) {
+        own.insert(root);
+      }
+    }
+    for (auto c = c0; !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+      walk(c);
+    }
+  };
+  walk(lnast->get_root());
+  return std::ranges::any_of(open, [&](const auto& n) { return !own.contains(n); });
+}
+
 void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   auto& cache = registry_abi_cache();
   if (cache.registry == &registry && cache.vp_top == valid_port_top_name()) {
@@ -22475,6 +25505,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   cache.activation_capable.clear();
   cache.needs_clear.clear();
   cache.valid_ports.clear();
+  cache.port_stages.clear();
 
   std::vector<std::shared_ptr<Lnast>> units;
   units.reserve(registry.size());
@@ -22506,8 +25537,8 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     return it == by_ptr.end() ? std::nullopt : std::optional<size_t>{it->second};
   };
 
-  // The hidden valid ports, where a demand meets a maybe-invalid
-  // value (they add no state, so nothing below depends on them).
+  // The hidden valid ports, where a demand meets a maybe-invalid value. They
+  // add no state but the valid of a stage behind one (port_stages below).
   {
     // The concrete unit a call lowers to (valid_port_callee), never a template.
     const auto vp_resolve = [&](std::string_view name, std::string_view caller_unit) -> std::optional<size_t> {
@@ -22547,6 +25578,24 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     if (!stale.empty()) {
       throw uPass_tolg::Stale_restore("hidden valid ports changed for " + absl::StrJoin(stale, ", "));
     }
+    if (!cache.valid_ports.empty()) {
+      const auto ports_at = [&](size_t i) -> const Valid_ports* {
+        const auto it = cache.valid_ports.find(units[i].get());
+        return it == cache.valid_ports.end() ? nullptr : &it->second;
+      };
+      for (size_t i = 0; i < units.size(); ++i) {
+        if (units[i]->is_graph_restored()) {
+          continue;  // not lowered: its reset and clear needs were persisted
+        }
+        const auto callee = [&](size_t k) -> std::pair<const Valid_ports*, const Lnast*> {
+          const auto t = vp[i].target[k];
+          return t < 0 ? std::pair<const Valid_ports*, const Lnast*>{} : std::pair{ports_at(static_cast<size_t>(t)), units[static_cast<size_t>(t)].get()};
+        };
+        if (auto stages = valid_port_stages(vp[i], ports_at(i), callee); !stages.empty()) {
+          cache.port_stages.emplace(units[i].get(), std::move(stages));
+        }
+      }
+    }
   }
 
   std::vector<std::vector<size_t>> edges(units.size());
@@ -22563,7 +25612,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   std::vector<uint8_t> control_root(units.size(), 0);
   for (size_t i = 0; i < units.size(); ++i) {
     clock[i] = units[i]->tolg_needs_clock().value_or(tree_declares_reg(units[i]));
-    reset[i] = units[i]->tolg_needs_reset().value_or(tree_declares_reset_reg(units[i]));
+    reset[i] = units[i]->tolg_needs_reset().value_or(tree_declares_reset_reg(units[i])) || port_stage_needs(units[i], cache.port_stages, "reset_pin");
     control_root[i]
         = std::any_of(units[i]->io_meta().outputs.begin(), units[i]->io_meta().outputs.end(), [](const auto& e) { return e.name == "__next_active"; });
     // Only a NON-template unit is a caller the activation flood may start
@@ -22671,7 +25720,8 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     // a removed binder's minted `clear` sticky. (The compile cache re-lowers
     // every unit a caller-side clear edit can reach: clear_flood_shape.)
     const bool restored = units[i]->is_graph_restored();
-    clear_down[i] = (restored && units[i]->tolg_clear_down().value_or(false)) || tree_declares_clearable(units[i]);
+    clear_down[i] = (restored && units[i]->tolg_clear_down().value_or(false)) || tree_declares_clearable(units[i])
+                    || port_stage_needs(units[i], cache.port_stages, "clear_pin");
     clear_reach[i] = (restored && units[i]->tolg_needs_clear().value_or(false)) || clear_decl[i];
   }
   for (size_t i = 0; i < units.size(); ++i) {
@@ -22800,6 +25850,14 @@ const Valid_ports& valid_ports_of(const Lnast* ln, const uPass_tolg::Registry& r
   return it == ports.end() ? none : it->second;
 }
 
+const std::vector<std::string>& valid_port_stages_of(const Lnast* ln, const uPass_tolg::Registry& registry) {
+  static const std::vector<std::string> none;
+  prepare_registry_abi(registry);
+  const auto& stages = registry_abi_cache().port_stages;
+  const auto it = stages.find(ln);
+  return it == stages.end() ? none : it->second;
+}
+
 void reset_registry_abi(const uPass_tolg::Registry& registry) {
   auto& cache = registry_abi_cache();
   cache.registry = nullptr;
@@ -22808,6 +25866,7 @@ void reset_registry_abi(const uPass_tolg::Registry& registry) {
   cache.activation_capable.clear();
   cache.needs_clear.clear();
   cache.valid_ports.clear();
+  cache.port_stages.clear();
   prepare_registry_abi(registry);
 }
 
@@ -22867,6 +25926,19 @@ void reset_registry_abi(const uPass_tolg::Registry& registry) {
     }
   }
   return false;
+}
+
+// Canonical external port name: unquote a slang-read escaped id's backtick
+// form (`` `ar.x` `` -> `ar.x`) so the GraphIO port the LEC matches on is
+// identical to the yosys / Pyrope readers' name. (Mirrors canon_io_name in the
+// lowering class.) Keep a whitespace content quoted — it cannot be a bare lg name.
+[[nodiscard]] std::string_view graph_port_name(std::string_view nm) {
+  if (nm.size() >= 2 && nm.front() == '`' && nm.back() == '`') {
+    if (const auto inner = nm.substr(1, nm.size() - 2); inner.find_first_of(" \t\n\r\f\v") == std::string_view::npos) {
+      return inner;
+    }
+  }
+  return nm;
 }
 
 // The declarations one module wants, collected before any GraphIO mutation.
@@ -23216,18 +26288,7 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
   Io_plan plan;
   hhds::Port_id pid = 1;
   auto declare = [&](const Lnast_io_entry& e, bool is_input) {
-    // Canonical external port name: unquote a slang-read escaped id's backtick
-    // form (`` `ar.x` `` -> `ar.x`) so the GraphIO port the LEC matches on is
-    // identical to the yosys / Pyrope readers' name. (Mirrors canon_io_name in
-    // the lowering class; this declare lambda is a free function so it
-    // inlines.) Keep a whitespace content quoted — it cannot be a bare lg name.
-    std::string_view nm = e.name;
-    if (nm.size() >= 2 && nm.front() == '`' && nm.back() == '`') {
-      auto inner = nm.substr(1, nm.size() - 2);
-      if (inner.find_first_of(" \t\n\r\f\v") == std::string_view::npos) {
-        nm = inner;
-      }
-    }
+    const std::string_view nm = graph_port_name(e.name);
     uint32_t bits = e.kind == Io_kind::boolean ? 1u : (e.bits > 0 ? static_cast<uint32_t>(e.bits) : 1u);
     (void)plan.want(nm, is_input, pid);
     plan.stamp(nm, bits, e.kind == Io_kind::boolean || !e.is_signed);
@@ -23555,11 +26616,15 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
       plan.stamp(nm, 1, true);
     };
     for (const auto& e : vp.in) {
-      mint(e, true);
+      if (!vp.in_shared.contains(e)) {
+        mint(e, true);
+      }
       valid_in_ports.push_back(e);
     }
     for (const auto& e : vp.out) {
-      mint(e, false);
+      if (!vp.out_shared.contains(e)) {
+        mint(e, false);
+      }
       valid_out_ports.push_back(e);
     }
   }
@@ -23581,6 +26646,8 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
           valid_taps,
           std::move(valid_in_ports),
           std::move(valid_out_ports),
+          vp.in_shared,
+          vp.out_shared,
           vp.local_commit};
 }
 
@@ -24192,6 +27259,20 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
   }
   auto g_shared = gio->create_graph();
 
+  for (const auto& e : lnast->io_meta().inputs) {
+    if (e.kind != Io_kind::integer || !e.has_range || e.array_size != 0 || e.bits <= 0 || e.bits > 62) {
+      continue;
+    }
+    const int64_t lo = e.is_signed ? -(int64_t{1} << (e.bits - 1)) : 0;
+    const int64_t hi = (int64_t{1} << (e.is_signed ? e.bits - 1 : e.bits)) - 1;
+    if (e.range_min <= lo && e.range_max >= hi) {
+      continue;  // every pattern of the port is a declared value
+    }
+    if (auto pin = g_shared->get_input_pin(graph_port_name(e.name)); !pin.is_invalid()) {
+      pin.attr(livehd::attrs::declared_port_range).set(livehd::attrs::declared_port_range_t::value_type{.min = e.range_min, .max = e.range_max});
+    }
+  }
+
   {
     // A comb lowers its private body (the tree-aegraph'd copy, see
     // Lnast::set_lowering_body) for its own graph; every cross-unit scan
@@ -24211,12 +27292,17 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
                              builder.take_plain_reg_flops(), builder.take_inserted_flops(), builder.take_wire_cuts(), builder.take_glue_nids(),
                              builder.take_vread_targets());
         checker.set_token_info(builder.take_reset_gates(), builder.take_valid_flop_payloads(), builder.take_stage_flop_paths());
+        checker.set_ctl_flops(builder.take_ctl_flops(), builder.take_attr_enabled(), builder.take_glue_vars());
         checker.set_stage_sub_outs(builder.take_stage_sub_outs(), builder.take_token_path_pins(), builder.take_token_glue(), builder.has_local_stage());
+        checker.set_value_valids(builder.take_value_valids(), builder.take_glue_frames());
         checker.run();
         // The per-stage token valids, and the marker that
         // tells a conditional caller this body follows its tokens (no
         // whole-callee clock gate, graph/latch_contract.cpp).
         const auto tokens = checker.collect_tokens(builder.is_valid_active(), builder.has_single_implicit_clock());
+        if (auto held = checker.held_outputs(); !held.empty()) {
+          g_shared->get_input_node().attr(livehd::attrs::held_outputs).set(std::move(held));
+        }
         builder.apply_stage_tokens(tokens);
         tap_uniform = tokens.uniform;
         if (tokens.multi_stage) {

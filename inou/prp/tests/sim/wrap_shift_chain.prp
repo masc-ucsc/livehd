@@ -1,0 +1,36 @@
+/*
+:name: wrap_shift_chain
+:type: simulation
+*/
+// Each stage keeps the bits of the one before, so what a1 may hold reaches a4
+// one register at a time. The names that `wrap` really writes learn it; `q`,
+// which stays in 0 to 4, keeps its declared range and `q + 1` fits.
+pub mod wrap_shift_chain(clock:Clock, reset:Reset, x:U3) -> (o:U3@[], m:U3@[], g:Unsigned(max=5)@[]) {
+  reg a1:Unsigned(max=4) = 0
+  reg a2:Unsigned(max=4) = 0
+  reg a3:Unsigned(max=4) = 0
+  reg a4:Unsigned(max=4) = 0
+  reg q:Unsigned(max=4)  = 0
+  o = a4
+  m = (a4 + 4)%5
+  g = q + 1
+  wrap a4 = a3
+  wrap a3 = a2
+  wrap a2 = a1
+  wrap a1 = x
+  q = (q + 1)%5
+}
+test wrap_shift_chain.values {
+  mut u = wrap_shift_chain
+  u.reset = true
+  u.x     = 0
+  step
+  u.reset = false
+  for k in 0..<16 {
+    u.x = k%8
+    step
+    assert(u.o == (if k < 3 { 0 } else { (k - 3)%8 }))
+    assert(u.m == (U8(u.o) + 4)%5)
+    assert(u.g == (k + 1)%5 + 1)
+  }
+}

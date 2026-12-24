@@ -237,6 +237,41 @@ live on the binding's Entry (`bw_max`/`bw_min`) with a write-through to
 never stored. Wrap/sat narrowing math lives here (attributes keeps only the
 policy bit).
 
+The range in `bw_meta` belongs to the LAST write of a name, so `lnast_to_lgraph`
+may not use it for a name with several writes, nor for a register, whose reads
+come before its next value. What holds at every read is the declared range:
+`publish_type` puts it under its own key (`upass::declared_range`, only when it
+is narrower than the bits of the type). Two kinds of write break it when the type
+is not a whole bit window (`Unsigned(max=4)`), and the name then joins a set of
+`Symbol_table`: `unchecked_typed` for a value nothing could judge, and
+`bits_only_typed` for `wrap`, whose result is any pattern of the bits, and for a
+register that powers on with unknown bits (`0b?`). A read of such a name is
+bounded by its bits (`held_range`, `lookup_operand`). A bit write at a position
+known only at run time, or at the index of a loop, may also leave any pattern of
+the bits, and the overflow check judges it as that range.
+
+A read may come before the write that breaks the range: a register, a copy of
+it, a wire. So the first write that adds a name sets `declared_range_retracted`,
+and pass.upass walks the unit again with the names known (`must_restart`,
+`learn_retracted_ranges`). A chain of registers would learn one name per walk, so
+from the third walk on every name a `wrap` writes (`Symbol_table::wrap_targets`)
+counts as bits only, and after six walks every name of the unit does: the number
+of walks is bounded. A warning about an unnecessary `wrap` or `sat` waits for the
+walk that is kept. The range of an output port that `wrap` drives is widened to
+its bits in `io_meta`, which is what a parent reads.
+
+`lnast_to_lgraph` uses both ranges through `range_of_every_read`, for a memory
+address and for `x % c`. An address that only the declared range bounds sets its
+port's bit in the `mem_address_declared` attribute: pass.bitwidth accepts it, but
+it is not `mem_address_proven`, so the simulator keeps its range check and the
+Lean and Isabelle exporters refuse it. An `x % c` with `x` in `[0, 2c)` stays a
+Rem cell with the `rem_wraps_once` attribute until pass.bitwidth has judged the
+addresses, because the Rem alone proves `mem[(i + 1) % 5]`; then
+`Bitwidth::lower_wrap_once` makes it a compare and a subtract. The attribute is a
+hint and the declared range proves nothing there: a register without a reset value
+may hold any pattern, so pass.bitwidth covers every value the bits of `x` allow. A
+second compare and subtract does that below `4c`, and beyond it the Rem stays.
+
 **Range soundness contract** (root-caused 2026-06-10): a derived range is a
 conservative bound on the binding's **current** value — distinct from (and
 usually narrower than) the typesystem's declared envelope. Every stamp
@@ -475,6 +510,23 @@ the pending dotted-decl stash + io_meta ports + the explicit `[bits=N]` attr);
 `uPass_attributes::lookup_type_info` and the runner/constprop type queries all
 delegate to it. `derive_max`/`derive_min`/`derive_bits` are pure functions of
 that answer plus explicit attr values.
+
+### Memory port spec (`upass/tolg`)
+
+`ports`, `wensize` and `lat` on a `reg` array are promises about the memory.
+`declare_mem_spec` checks the values (code `memory-port-attr`), sizes the write
+lanes, and stores two attributes of the `Memory` cell (`graph/memory_view.hpp`):
+`memory_spec`, the declared spec, and `memory_port_src`, the source positions of
+every port block. Every clocked memory gets the second one, also without a spec.
+`pass/memport` checks the spec on the finished graph.
+
+A partial write `mem[a]#[..] = v` is a masked write port. Its lanes come from
+the declared `wensize`, or else from the widest lane that divides every mask of
+the memory: `mem[a]#[i*W..+W]` gives lanes of `W` bits, also when `i` is a
+runtime value or the start has a constant `/` or `%`. A write that covers part of
+a declared lane goes into `Memory_spec::split_lanes` for the report of
+`pass/memport`. In a memory with `ports`, the path condition of a read is the
+enable of its read port.
 
 ### verifier / assert (read-only finishers)
 

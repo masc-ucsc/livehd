@@ -63,7 +63,9 @@ after bitwidth; and the cone must compute something -- a lone slice,
 widening, pack or shift of an invariant mints no gate and would only add a
 bound input per instance. A body also instantiated as an ordinary Sub is
 left alone (that call's inputs may all vary); a cone reading an input some
-instance leaves unconnected stays. Sweeps repeat while a hoisted cone lands
+instance leaves unconnected stays. A value that reaches a memory address stays,
+and so does one that reaches an enable of a memory with declared `ports`:
+`pass.memport` proves which accesses are exclusive from the body alone. Sweeps repeat while a hoisted cone lands
 in a parent that is itself a body. `LHD_LOOP_HOIST_DEBUG=1` prints each
 move. On the lhdtrack
 `for`-loop designs the bodies are ordinal-indexed slices with little

@@ -3060,6 +3060,9 @@ struct Top_in {
   bool narrow_unsign = true;  // how the narrowest declaration extends up to the carrier
   bool sgn = false;           // carrier read as signed (either side signed)
   bool seen = false;          // at least one decl merged in
+  // The declared value range of a port whose width is the free symbol's (attrs::
+  // declared_port_range); both sides' ranges apply when both declare one.
+  std::optional<std::pair<int64_t, int64_t>> range = {};
 
   [[nodiscard]] int core_w() const { return min_w; }
   [[nodiscard]] bool core_unsign() const { return narrow_unsign; }
@@ -3072,9 +3075,9 @@ struct Top_in {
 // Fold one design's declaration into the shared view. Equal widths are one bus
 // (core_w() == w, no extension), so only a strictly narrower declaration
 // replaces the free symbol's width and sign.
-inline void merge_top_in(Top_in& slot, int w, bool sgn) {
+inline void merge_top_in(Top_in& slot, int w, bool sgn, std::optional<std::pair<int64_t, int64_t>> range) {
   if (!slot.seen) {
-    slot = Top_in{w, w, !sgn, sgn, true};
+    slot = Top_in{w, w, !sgn, sgn, true, range};
     return;
   }
   slot.w = std::max(slot.w, w);
@@ -3082,14 +3085,41 @@ inline void merge_top_in(Top_in& slot, int w, bool sgn) {
   if (w < slot.min_w) {
     slot.min_w = w;
     slot.narrow_unsign = !sgn;
+    slot.range = range;
+  } else if (w == slot.min_w && range) {
+    // A same-width port of the other sign reads a negative value's pattern differently.
+    const bool same_values = !sgn == slot.narrow_unsign || (range->first >= 0 && (!slot.range || slot.range->first >= 0));
+    if (!same_values) {
+      return;
+    }
+    if (!slot.range) {
+      slot.range = range;
+    } else if (const auto lo = std::max(slot.range->first, range->first), hi = std::min(slot.range->second, range->second); lo <= hi) {
+      slot.range = std::pair{lo, hi};
+    }
   }
+}
+
+// The verdict names the ports whose declared range it relies on.
+[[nodiscard]] inline std::string declared_range_disclosure(absl::flat_hash_map<std::string, std::pair<int64_t, int64_t>> ports) {
+  std::vector<std::string> names;
+  names.reserve(ports.size());
+  for (const auto& [name, range] : ports) {
+    names.push_back(std::format("{} in [{},{}]", name, range.first, range.second));
+  }
+  std::sort(names.begin(), names.end());
+  std::string text = "; input(s) hold their declared range: ";
+  for (size_t i = 0; i < names.size(); ++i) {
+    text += (i != 0 ? ", " : "") + names[i];
+  }
+  return text;
 }
 
 // The shared symbol: a free core, enlarged to the carrier. Equal-width
 // declarations give core_w() == w and this is an ordinary symbol.
 [[nodiscard]] inline cvc5::Term mint_top_in(cvc5::TermManager& tm, const Top_in& in, const std::string& name) {
   const int core = std::max(1, in.core_w());
-  cvc5::Term t = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(core)), name);
+  cvc5::Term t = hold_declared_range(tm, tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(core)), name), core, in.range);
   if (core >= in.w) {
     return t;
   }
@@ -3656,6 +3686,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // cover the values only the wider port admits. Disclosure is unconditional;
   // it qualifies the proof without changing its verdict.
   absl::flat_hash_set<std::string> reconciled_ports;
+  absl::flat_hash_map<std::string, std::pair<int64_t, int64_t>> ranged_ports;  // inputs held to their declared range
   // Idempotent by INSPECTING res.detail rather than by a latch: THREE engine
   // arms ASSIGN res.detail rather than appending to it -- bmc, phase-step
   // induction, and phase-inductive -- and an assignment would silently drop a
@@ -3663,6 +3694,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // also cannot rescue itself: the assignment wipes the substring it looks
   // for, which is exactly why each arm needs its own call.)
   auto disclose_reconciled = [&]() {
+    if (!ranged_ports.empty() && res.detail.find("hold their declared range") == std::string::npos) {
+      res.detail += declared_range_disclosure(ranged_ports);
+    }
     if (reconciled_ports.empty() || res.detail.find("width/sign reconciled") != std::string::npos) {
       return;
     }
@@ -5580,7 +5614,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           w = 1;
         }
         const bool sgn = pin.is_invalid() ? !gio->is_unsign(d.name) : !graph_util::is_unsign(pin);
-        merge_top_in(ins[d.name], w, sgn);
+        merge_top_in(ins[d.name], w, sgn, opts.hold_input_ranges ? declared_input_range(pin) : std::nullopt);
       }
     };
     collect_ins(ref);
@@ -5588,6 +5622,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     for (const auto& [name, info] : ins) {
       if (info.reconciled()) {
         reconciled_ports.insert(std::string(name));
+      }
+      if (info.range) {
+        ranged_ports.emplace(std::string(name), *info.range);
       }
     }
     disclose_reconciled();
@@ -7783,7 +7820,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         w = 1;
       }
       const bool sgn = pin.is_invalid() ? !gio->is_unsign(d.name) : !graph_util::is_unsign(pin);
-      merge_top_in(top_ins[d.name], w, sgn);
+      merge_top_in(top_ins[d.name], w, sgn, opts.hold_input_ranges ? declared_input_range(pin) : std::nullopt);
     }
   };
   scan_inputs(ref);
@@ -7794,6 +7831,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     if (info.reconciled()) {
       reconciled_ports.insert(std::string(name));
+    }
+    if (info.range) {
+      ranged_ports.emplace(std::string(name), *info.range);
     }
     shared[name] = Val{mint_top_in(tm, info, std::string(name)), info.w, info.sgn};
   }
@@ -14453,7 +14493,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   struct In {
     int w;
     bool sgn;
+    std::optional<std::pair<int64_t, int64_t>> range = {};
   };
+  absl::flat_hash_map<std::string, std::pair<int64_t, int64_t>> ranged_ports;  // inputs held to their declared range
   Io_name_map<In> ins;
   {
     auto gio = design->get_io();
@@ -14464,7 +14506,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         w = 1;
       }
       bool sgn = pin.is_invalid() ? !gio->is_unsign(d.name) : !graph_util::is_unsign(pin);
-      ins[d.name] = In{w, sgn};
+      ins[d.name] = In{w, sgn, opts.hold_input_ranges ? declared_input_range(pin) : std::nullopt};
+      if (const auto& range = ins[d.name].range; range) {
+        ranged_ports.emplace(std::string(d.name), *range);
+      }
     }
   }
 
@@ -14637,7 +14682,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     if (want_probe) {
       Io_name_map<Val> psh;
       for (const auto& [name, info] : ins) {
-        psh[name] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "pin_" + name), info.w, info.sgn};
+        psh[name]
+            = Val{hold_declared_range(tm, tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "pin_" + name), info.w, info.range), info.w, info.sgn};
       }
       Io_name_map<Val> pstate;
       for (const auto& [key, v] : state) {
@@ -14890,7 +14936,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
 
     Io_name_map<Val> sh;
     for (const auto& [name, info] : ins) {
-      cvc5::Term t = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "c" + std::to_string(cyc) + "_" + name);
+      cvc5::Term t
+          = hold_declared_range(tm, tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "c" + std::to_string(cyc) + "_" + name), info.w, info.range);
       if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
         const bool assert_reset = phase_reset || (phase_run && cyc < reset_hold);
         const bool negreset = rit->second;
@@ -15519,7 +15566,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       bool ok = true;
       Io_name_map<Val> ash, acur;
       for (const auto& [name, info] : ins) {
-        ash[name] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "ab_i_" + name), info.w, info.sgn};
+        ash[name]
+            = Val{hold_declared_range(tm, tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "ab_i_" + name), info.w, info.range), info.w, info.sgn};
         if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
           const cvc5::Term z = tm.mkBitVector(static_cast<uint32_t>(info.w), 0);
           const cvc5::Term o = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {z});
@@ -16269,7 +16317,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       auto frame_inputs = [&](int f) {
         Io_name_map<Val> s;
         for (const auto& [name, info] : ins) {
-          cvc5::Term t = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "k" + std::to_string(f) + "_" + name);
+          cvc5::Term t = hold_declared_range(tm, tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "k" + std::to_string(f) + "_" + name), info.w,
+                                             info.range);
           if (phase_run) {
             if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
               const bool drive_zero = !rit->second;  // deasserted: active-low -> all-1, active-high -> 0
@@ -16875,6 +16924,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     res.cex_free_box = true;
     res.detail       += "; counterexample may use free blackbox output(s) (the boxed model is the contract; a "
                         "source-level replay cannot drive them)";
+  }
+  if (!ranged_ports.empty()) {
+    res.detail += declared_range_disclosure(ranged_ports);
   }
   res.detail += "; " + std::to_string(N) + " checked steps" + (reset_hold ? " after " + std::to_string(reset_hold) + " reset-hold" : "")
                 + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "");

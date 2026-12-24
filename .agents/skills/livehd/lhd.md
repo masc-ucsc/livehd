@@ -38,6 +38,15 @@ performance-related; `dbg` is several times slower.
 - `lhd tool cat|grep|tree|diff` inspect `ln:`/`lg:` content with field filters
   (`kind=`, `color=`, `src=`, `bits>8`); `--top` restricts to a module and its
   children, `--max N` caps rows (0 = all).
+- `lhd tool memory SRCS|lg:DIR [--top T] [--diag-fmt json]` lists every memory
+  instance: realization, shape, ports by address net, write lanes, latency and
+  the source of each access. `null` means unknown. `lhd tool register` lists the
+  registers (clock, reset, enable; `--lib lg:models` for a netlist).
+  `lhd tool sta lg:DIR` lists annotated critical paths.
+- `lhd tool diff A B --memory --register [--top T]` tells which state of two
+  designs (`lg:`, `.prp` or `.v`, in any mix) `pass semdiff` pairs, what differs
+  and candidates for the rest. `pass semdiff` and `lhd lec` print the command
+  when they leave state unpaired.
 
 ## Commands
 

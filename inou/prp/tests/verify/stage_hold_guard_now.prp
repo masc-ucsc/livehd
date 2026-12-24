@@ -1,0 +1,20 @@
+/*
+:name: stage_hold_guard_now
+:type: verify
+:top_module: stage_hold_guard_now
+:verify_bound: 4
+:verify_proven: 2
+:verify_refuted: 1
+*/
+// The guard of an assert over values of the current cycle is of that cycle too,
+// also beside the valid of a stage that may hold, however the guard is spelled.
+pub mod stage_hold_guard_now(reset:Reset, go:Bool, a:U8, h:Bool) -> (z:Bool@[]) {
+  stage[1] t:U8:[enable=h] = a
+  z = t.[valid]
+  reg last:Bool = false
+  const prev_go = last
+  last = go
+  if go { if t.[valid] { assert(go, "the go of this cycle") } }
+  if go and t.[valid] { assert(go, "the same guard") }
+  if go { if t.[valid] { assert(prev_go, "not the one of the cycle before") } }
+}

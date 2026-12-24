@@ -460,8 +460,11 @@ void discover_sibling_imports(Eprp_var& var, std::string_view importer_path, abs
         unit_dir[name] = prp_import::dir_of(path);
         // Span.file of everything minted from this sibling is
         // workspace_relative(path) — remember how to get back to the disk file
-        // so definition Locations can carry a real file:// URI.
-        rel2abs[livehd::srcloc::workspace_relative(path)] = prp_import::abspath_of(path);
+        // so definition Locations can carry a real file:// URI. A library module
+        // has no file: its definitions have hover and no location.
+        if (!prp_library::is_library_path(path)) {
+          rel2abs[livehd::srcloc::workspace_relative(path)] = prp_import::abspath_of(path);
+        }
       } catch (...) {
         // sibling did not parse — skip it (import stays unresolved for this file)
       }

@@ -1,0 +1,16 @@
+/*
+:name: cursor_compare_mix
+:type: error
+:error: `a` and `b` are never equal: field `id` only holds 1 in one and 2 in the other
+:help: compare two values of the same one
+*/
+// The cursors of two queues are two types. The operators refuse the pair as a
+// call does.
+const queue = import("prp/cursor")
+
+comptime const rob = (const depth=160, const id=1)
+comptime const ops = (const depth=1280, const id=2)
+
+pub mod cursor_compare_mix(a:queue.Cursor<rob>, b:queue.Cursor<ops>) -> (same:Bool@[]) {
+  same = a == b  // locate_error_here
+}

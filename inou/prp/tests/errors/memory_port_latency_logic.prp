@@ -1,0 +1,15 @@
+/*
+:name: memory_port_latency_logic
+:type: error
+:tolg: 1
+:error: memory 'm' declares lat=1, but a xor cell uses the data of this read 0 cycles after its address
+*/
+// Logic between the memory and the register: the data is used in the cycle of
+// the address.
+pub mod latency_logic(we:Bool, a:U4, b:U4, d:U8) -> (q:U8@[1]) {
+  reg m:[16]U8:[lat=1] = nil
+  reg data:U8 = nil
+  q = data
+  data = m[a] ^ d  // locate_error_here
+  if we { m[b] = d }
+}

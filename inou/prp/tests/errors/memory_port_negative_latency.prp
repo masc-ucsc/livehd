@@ -1,0 +1,11 @@
+/*
+:name: memory_port_negative_latency
+:type: error
+:tolg: 1
+:error: memory 'm' needs a non-negative comptime integer for `lat`, got -1
+*/
+pub mod negative(we:Bool, a:U4, d:U8) -> (q:U8@[0]) {
+  reg m:[16]U8:[lat=-1] = nil  // locate_error_here
+  if we { m[a] = d }
+  q = m[a]
+}

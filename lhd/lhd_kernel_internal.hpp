@@ -788,6 +788,8 @@ std::string       effective_memory_mode(const Options& opts);
 std::string       resolve_liberty(const Options& opts);
 std::string              resolve_liberty_hold(const Options& opts);
 std::string              resolve_macro_liberty(const Options& opts);
+// The Liberty files that name the cells of a mapped design, space separated: synth.liberty and synth.macro_liberty.
+std::string frontend_liberties(const Options& opts);
 std::vector<std::string> liberty_option_files(const Options& opts);
 // The file every reader of the Liberty `path` is handed. A library of gigabytes is nearly all tables of the signoff
 // models (CCS, LVF, noise) that no reader here takes anything from: it is read once, in a stream, into a slim copy

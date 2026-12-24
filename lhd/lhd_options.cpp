@@ -564,6 +564,10 @@ Options parse_args(int argc, char** argv) {
       opts.tool_match = true;
     } else if (a == "--structural") {  // `tool diff --structural`: strict compile-cache H5 comparison
       opts.tool_structural = true;
+    } else if (a == "--memory") {  // `tool diff --memory`: compare the memories of two designs
+      opts.tool_diff_memory = true;
+    } else if (a == "--register") {  // `tool diff --register`: compare their registers
+      opts.tool_diff_register = true;
     } else if (a == "--max" || a == "-C" || a == "--context") {  // row cap / diff context
       auto v = std::string{need_value(a, i, argc, argv, inl)};
       size_t consumed = 0;
@@ -996,6 +1000,9 @@ Options parse_args(int argc, char** argv) {
   if (opts.command != "synth" && opts.command != "help" && (opts.step_list || opts.step_strict_binary || !opts.step_from.empty() || !opts.step_until.empty())) {
     throw Lhd_error{"usage", "--from/--until/--only/--list-steps/--strict-binary belong to lhd synth",
                     "e.g. `lhd synth --workdir W --only signoff.timing` (or `lhd step signoff.timing --workdir W`)"};
+  }
+  if (opts.command != "tool" && opts.command != "help" && (opts.tool_diff_memory || opts.tool_diff_register)) {
+    throw Lhd_error{"usage", "--memory and --register belong to lhd tool diff", "e.g. `lhd tool diff lg:gold lg:net --memory --register`"};
   }
   if (opts.command != "route" && opts.command != "help") {
     for (const auto& in : opts.ins) {

@@ -1,0 +1,13 @@
+/*
+:name: tuple_param_overflow
+:type: error
+:error: `r` \(range \[160, 415\]\) may not fit its declared range \[0, 255\]
+:help: widen the declared type
+*/
+// The field of a tuple parameter is judged by its type, as a scalar one is.
+comb offset<D>(p:(i:U8, j:U1)) -> (r:U8) {
+  r = p.i + D  // locate_error_here
+}
+pub mod tuple_param_overflow(i:U8, j:U1) -> (o:U8@[]) {
+  o = offset<160>(p=(i=i, j=j))
+}

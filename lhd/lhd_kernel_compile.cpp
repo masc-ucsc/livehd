@@ -32,6 +32,7 @@
 #include "liberty_dff.hpp"
 #include "lnast.hpp"
 #include "lnast_ntype.hpp"
+#include "memport.hpp"
 #include "node_util.hpp"
 #include "option_text.hpp"
 #include "pass.hpp"
@@ -502,7 +503,7 @@ bool force_diag_graphs(const Options& opts);  // fwd (defined below)
 // upass, emit-gated tolg). The yosys-* readers above elaborate to LGraphs.
 // The frontend needs the standard-cell and macro interfaces when reading a
 // mapped design. Keep their separate paths for dependency tracking.
-static std::string frontend_liberties(const Options& opts) {
+std::string frontend_liberties(const Options& opts) {
   auto files = synth_set(opts, "liberty", "");
   if (files.find(',') != std::string::npos) {
     files = resolve_liberty(opts);  // a list: the one library merged from it
@@ -2214,6 +2215,27 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
     for (const auto& gref : active->graphs) {
       if (!livehd::latch_contract::check(gref.get())) {
         throw classify_engine_failure("latch contract violation");
+      }
+    }
+
+    // pass.memport: the writes of one memory row become one masked port, and a
+    // declared port spec is proven and given to the netlist. A graph
+    // transformation, so it too comes before pass.formal, which checks the
+    // `assume` statements it takes as hypotheses.
+    if (!active->graphs.empty()) {
+      Phase_timer phase(res, "pass.memport");
+      livehd::memport::Options port_opts;
+      for (const auto& [key, value] : opts.sets) {
+        if (key == "compile.memory_ports") {
+          port_opts.warn = value == "warn";
+        }
+      }
+      bool failed = false;
+      for (const auto& gref : active->graphs) {
+        failed |= livehd::memport::run(gref.get(), port_opts).broken != 0 && !port_opts.warn;
+      }
+      if (failed) {
+        throw classify_engine_failure("a memory does not fit its declared ports");
       }
     }
 

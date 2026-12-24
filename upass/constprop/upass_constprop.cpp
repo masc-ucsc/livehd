@@ -873,6 +873,37 @@ std::string uPass_constprop::own_declared_type_name(std::string_view name) const
   return {};
 }
 
+// The bundle of `type T = (a:String, b:Signed)` holds its typed-only fields as
+// positional slots, while their declared types are stated on `T.a` and `T.b`.
+// Put the types on the slots: a value of the type binds its unnamed entries by
+// them, also in a unit that only imports T.
+std::shared_ptr<Bundle> uPass_constprop::typed_field_slots(std::string_view type_name, const std::shared_ptr<Bundle>& shape) {
+  const auto names = st().tuple_slot_src.find(std::string(type_name));
+  if (names == st().tuple_slot_src.end()) {
+    return shape;
+  }
+  std::shared_ptr<Bundle> typed;
+  for (const auto& [slot, field] : names->second) {
+    const auto facts = st().pending_decl_facts.find(std::format("{}.{}", type_name, field));
+    const auto path = bundle_path::of_string(slot);
+    if (facts == st().pending_decl_facts.end() || !shape->has_trivial(path)) {
+      continue;
+    }
+    auto entry = shape->get_entry(path);
+    if (entry.kind != upass::Kind::unknown) {
+      continue;
+    }
+    entry.kind = facts->second.kind;
+    entry.decl_max = facts->second.decl_max;
+    entry.decl_min = facts->second.decl_min;
+    if (!typed) {
+      typed = std::make_shared<Bundle>(*shape);
+    }
+    typed->set(path, std::move(entry));
+  }
+  return typed ? typed : shape;
+}
+
 void uPass_constprop::process_assign() {
   move_to_child();
 
@@ -916,6 +947,9 @@ void uPass_constprop::process_assign() {
     }
     auto rhs_bundle = current_bundle();
     note_copy_origin(lhs_text, current_text(), rhs_bundle != nullptr);
+    if (lhs_mode == upass::Mode::type_kind && rhs_bundle) {
+      rhs_bundle = typed_field_slots(lhs_text, rhs_bundle);
+    }
     if (rhs_bundle) {
       // A set_mask over an array's packed bit view produces a scalar SSA temp,
       // followed by `store(array, temp)`. Preserve the destination's typed
@@ -1041,7 +1075,9 @@ void uPass_constprop::process_assign() {
               // A record-valued conditional may still be just the type's
               // positional shape when its parameter has no binding. Leave
               // the value unknown until the concrete walk can bind it.
-              if (in_template_body() && !lm->in_inline_frame() && current_text().starts_with("%") && base->non_attr_entries().size() < slot_names.size()) {
+              const bool only_shape
+                  = !slot_names.empty() && std::all_of(positional.begin(), positional.end(), [](const auto& p) { return p.second.trivial.is_invalid(); });
+              if (only_shape && in_template_body() && !lm->in_inline_frame() && current_text().starts_with("%")) {
                 move_to_parent();
                 return;
               }

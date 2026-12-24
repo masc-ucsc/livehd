@@ -1,0 +1,13 @@
+/*
+:name: memory_port_whole_read
+:type: error
+:tolg: 1
+:error: declares ports=\"1r1w\", and this reads the whole array in one cycle
+:help: one entry per cycle
+*/
+// A whole-array read takes every entry at once: no port does that.
+pub mod whole(we:Bool, a:U2, d:U8) -> (q:U32@[0]) {
+  reg m:[4]U8:[ports="1r1w"] = 0
+  if we { m[a] = d }
+  q = m  // locate_error_here
+}

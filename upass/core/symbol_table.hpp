@@ -219,6 +219,23 @@ public:
   // declared type (bitwidth, the runner's wrap/sat, cast and argument checks)
   // skip these. Base names. Transient; cleared with the stash.
   absl::flat_hash_set<std::string> unchecked_typed;
+  // Typed names that may hold any pattern of their type's bits: `wrap` wrote
+  // them, or a register powers on with unknown bits. For a type that is not a
+  // whole bit window (`Unsigned(max=4)`: 0 to 7) a read is bounded by the bits
+  // only. Base names. `bits_only_all` puts every name in the set. Transient.
+  absl::flat_hash_set<std::string> bits_only_typed;
+  bool bits_only_all = false;
+  absl::flat_hash_set<std::string> wrap_targets;  // every name a `wrap` of this walk writes
+  [[nodiscard]] bool holds_only_bits(std::string_view base) const {
+    return bits_only_all || bits_only_typed.contains(base) || bits_only_typed.contains(Bundle::get_first_level(base));
+  }
+  // A write joined a name to one of the two sets above after reads may have
+  // used its declared range (a register is read before it is written): what the
+  // walk derived so far is wrong. The runner restarts it with the name known.
+  bool declared_range_retracted = false;
+  // Tuple-parameter fields of the inlined calls (`inl1_p.index`): bound once,
+  // so all upass.bitwidth knows of one is its declared type.
+  absl::flat_hash_set<std::string> param_fields;
   // Values (upass.bitwidth) whose range is unbounded because they are integers
   // too WIDE for an i64 range (`x << n`, a u40 product, a u64): unlike a value
   // nothing derived a range for, these may not fit any narrower typed

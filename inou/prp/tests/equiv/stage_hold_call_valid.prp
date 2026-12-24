@@ -1,0 +1,39 @@
+/*
+:name: stage_hold_call_valid
+:type: equiv
+*/
+// The valid of a call result enters a stage with controls, a `= nil` register
+// keeps it, and the valid of a stage leaves its module on the output it drives.
+mod pick(v:Bool, a:U8) -> (o:U8@[0]) {
+  mut d:U8 = nil
+  if v { d = a }
+  o = d
+}
+
+mod hold1(v:Bool, a:U8, hold:Bool) -> (o:U8@[1]) {
+  mut d:U8 = nil
+  if v { d = a }
+  stage[1] s:U8:[enable=not hold] = d
+  o = s
+}
+
+pub mod stage_hold_call_valid(reset:Reset, v:Bool, w:Bool, a:U8, b:U8, hold:Bool)
+  -> (x:Bool@[], y:Bool@[], xo:U8@[], yo:U8@[], rv:Bool@[], ro:U8@[], hv:Bool@[], ho:U8@[]) {
+  const p = pick(v, a)
+  const q = pick(v=w, a=b)
+  stage[2] s:U8:[enable=not hold] = p
+  stage[2] t:U8:[enable=not hold] = q
+  x  = s.[valid]
+  y  = t.[valid]
+  xo = if s.[valid] { s } else { 0 }
+  yo = if t.[valid] { t } else { 0 }
+
+  reg r:U8 = nil
+  rv = r.[valid]
+  ro = if r.[valid] { r } else { 0 }
+  r  = p
+
+  const h = hold1(v, a, hold)
+  hv = h.[valid]
+  ho = if h.[valid] { h } else { 0 }
+}

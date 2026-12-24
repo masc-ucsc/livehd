@@ -30,6 +30,7 @@ struct Memory_pin {
   bool clocked = false;  // output arcs are exclusively clock-edge triggered
   bool clock_input = false;
   bool address_data_input = false;  // memory_{read,write} interface metadata
+  std::string read_address, write_address;  // the address pin a data pin's memory_read/memory_write group names
   bool operator==(const Memory_pin&) const = default;
 };
 struct Memory_cell {

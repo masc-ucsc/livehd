@@ -8,7 +8,10 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
+#include <map>
 #include <sstream>
+#include <tuple>
 
 #include "color_common.hpp"
 #include "core/hash_util.hpp"
@@ -20,6 +23,7 @@
 #include "graph_library_singleton.hpp"
 #include "hhds/graph.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "lhd_semdiff.hpp"
 #include "lnast_llvm.hpp"
 #include "lnast_sim.hpp"
 #include "nest_regions.hpp"
@@ -35,6 +39,469 @@
 namespace lhd {
 
 // ---- semdiff (structural diff/match: stamp the `match` attribute) -----------
+
+int collapse_side_fluid_flops(const Options& opts, Eprp_var& ref_var, Eprp_var& impl_var) {
+  int collapsed = 0;
+  // A mapped implementation may expose only the individual q/shadow
+  // registers of a fluid stage. Collapsing just the RTL side then loses
+  // every one of their bit names. As in LEC, intersect the verified
+  // instances before rewriting either library in a cell-model comparison.
+  const bool mapped = !opts.libs.empty();
+  absl::flat_hash_set<std::string> verified[2];
+  if (mapped) {
+    size_t side_index = 0;
+    for (auto* side : {&ref_var, &impl_var}) {
+      for (const auto& g : side->graphs) {
+        if (g) {
+          (void)livehd::lec::collapse_verified_fluid_flops(
+              *g,
+              [&](const std::string& key) {
+                verified[side_index].insert(key);
+                return false;
+              },
+              true);
+        }
+      }
+      ++side_index;
+    }
+  }
+  for (auto* side : {&ref_var, &impl_var}) {
+    for (const auto& g : side->graphs) {
+      if (g) {
+        if (!mapped) {
+          collapsed += livehd::lec::collapse_verified_fluid_flops(*g);
+        } else if (!verified[0].empty() && !verified[1].empty()) {
+          collapsed += livehd::lec::collapse_verified_fluid_flops(
+              *g, [&](const std::string& key) { return verified[0].contains(key) && verified[1].contains(key); }, false);
+        }
+      }
+    }
+  }
+  return collapsed;
+}
+
+namespace {
+// The module behind a parameter variant: `ff` of `ff_p1` (numbered by the
+// Verilog reader) and of `file.ff__U8` or `ff__k<hash>` (named by its parameters).
+struct Variant_name {
+  std::string base;
+  bool numbered = false;
+};
+Variant_name variant_name(std::string_view name) {
+  const auto dot = name.rfind('.');
+  auto entity = dot == std::string_view::npos ? name : name.substr(dot + 1);
+  if (const auto at = entity.find("__"); at != std::string_view::npos && at != 0) {
+    return {std::string{entity.substr(0, at)}, false};
+  }
+  const auto digits = entity.find_last_not_of("0123456789");
+  if (digits != std::string_view::npos && digits + 1 < entity.size() && digits >= 2 && entity.substr(digits - 1, 2) == "_p") {
+    return {std::string{entity.substr(0, digits - 1)}, true};
+  }
+  return {std::string{entity}, false};
+}
+
+// The graph `want` names, null when there is none.
+hhds::Graph* graph_of_top(const Eprp_var& var, std::string_view want) {
+  std::vector<std::string> names;
+  for (const auto& g : var.graphs) {
+    if (g) {
+      names.emplace_back(g->get_name());
+    }
+  }
+  const auto name = want.empty() ? std::string{} : resolve_top_name(names, want, "");
+  for (const auto& g : var.graphs) {
+    if (g && !name.empty() && g->get_name() == name) {
+      return g.get();
+    }
+  }
+  return nullptr;
+}
+
+bool instantiates(const hhds::Graph* graph, const hhds::Graph* child) {
+  absl::flat_hash_set<const hhds::Graph*> seen{graph};
+  std::vector<const hhds::Graph*> pending{graph};
+  while (!pending.empty()) {
+    const auto* at = pending.back();
+    pending.pop_back();
+    for (const auto node : at->body().nodes()) {
+      const auto def = node.get_subnode_graph();
+      if (def.get() == child) {
+        return true;
+      }
+      if (def && seen.insert(def.get()).second) {
+        pending.push_back(def.get());
+      }
+    }
+  }
+  return false;
+}
+
+std::vector<std::pair<std::string, int64_t>> port_shape(const hhds::Graph& g) {
+  std::vector<std::pair<std::string, int64_t>> ports;
+  if (const auto io = g.get_io()) {
+    for (const auto* decls : {&io->get_input_pin_decls(), &io->get_output_pin_decls()}) {
+      for (const auto& decl : *decls) {
+        ports.emplace_back(decl.name, decl.bits);
+      }
+    }
+  }
+  std::ranges::sort(ports);
+  return ports;
+}
+}  // namespace
+
+Variant_pairing pair_variants(const Options& opts, const Eprp_var& ref_var, const Eprp_var& impl_var) {
+  namespace gu = livehd::graph_util;
+  struct Family {
+    std::vector<hhds::Graph*> side[2];
+    bool numbered = false;
+  };
+  std::map<std::string, Family> families;
+  absl::flat_hash_map<const hhds::Graph*, Family*> family_of;
+  for (const int side : {0, 1}) {
+    for (const auto& g : side == 0 ? ref_var.graphs : impl_var.graphs) {
+      if (g) {
+        const auto name = variant_name(g->get_name());
+        auto& family = families[name.base];
+        family.side[side].push_back(g.get());
+        family.numbered |= name.numbered;
+        family_of[g.get()] = &family;
+      }
+    }
+  }
+  Variant_pairing out;
+  std::vector<std::pair<hhds::Graph*, hhds::Graph*>> pending;
+  absl::flat_hash_set<std::pair<const hhds::Graph*, const hhds::Graph*>> seen;
+  const auto visit = [&](hhds::Graph* a, hhds::Graph* b) {
+    if (a != nullptr && b != nullptr && seen.emplace(a, b).second) {
+      pending.emplace_back(a, b);
+    }
+  };
+  std::vector<Family*> open;
+  for (auto& [base, family] : families) {
+    auto& [a, b] = family.side;
+    if (a.empty() || b.empty()) {
+      continue;
+    }
+    for (auto* list : {&a, &b}) {
+      std::ranges::sort(*list, {}, [](const auto* g) { return std::string{g->get_name()}; });
+    }
+    if (a.size() == 1 && b.size() == 1) {
+      visit(a.front(), b.front());
+      if (str_tools::canonical_entity_name(a.front()->get_name()) == str_tools::canonical_entity_name(b.front()->get_name())) {
+        continue;  // the name tells
+      }
+    }
+    open.push_back(&family);
+  }
+  if (open.empty()) {
+    return out;
+  }
+  auto* const ref_top = graph_of_top(ref_var, !opts.ref_top.empty() ? opts.ref_top : opts.top);
+  auto* const impl_top = graph_of_top(impl_var, !opts.impl_top.empty() ? opts.impl_top : opts.top);
+  visit(ref_top, impl_top);
+
+  // The instances the two sides have at one path.
+  absl::flat_hash_map<std::pair<const hhds::Graph*, const hhds::Graph*>, size_t> votes;
+  if (ref_top != nullptr && impl_top != nullptr) {
+    votes[{ref_top, impl_top}] = std::numeric_limits<size_t>::max() / 2;  // asked for
+  }
+  while (!pending.empty()) {
+    const auto [a, b] = pending.back();
+    pending.pop_back();
+    absl::flat_hash_map<std::string, hhds::Graph*> children;
+    const auto each_child = [&](hhds::Graph* g, auto&& fn) {
+      for (const auto node : g->body().nodes()) {
+        if (gu::type_op_of(node) == Ntype_op::Sub) {
+          if (const auto def = node.get_subnode_graph(); def && family_of.contains(def.get())) {
+            fn(gu::logical_hier_name(gu::default_instance_name(node)), def.get());
+          }
+        }
+      }
+    };
+    each_child(a, [&](std::string name, hhds::Graph* def) { children.emplace(std::move(name), def); });
+    each_child(b, [&](const std::string& name, hhds::Graph* def) {
+      if (const auto it = children.find(name); it != children.end() && family_of.at(it->second) == family_of.at(def)) {
+        ++votes[{it->second, def}];
+        visit(it->second, def);
+      }
+    });
+  }
+
+  for (const auto* family : open) {
+    struct Choice {
+      size_t votes = 0;
+      bool ports = false, name = false;
+      hhds::Graph *a = nullptr, *b = nullptr;
+    };
+    std::vector<Choice> choices;
+    absl::flat_hash_set<const hhds::Graph*> placed;  // some instance of it is on the other side
+    for (auto* a : family->side[0]) {
+      const auto shape = port_shape(*a);
+      for (auto* b : family->side[1]) {
+        const auto it = votes.find({a, b});
+        if (it != votes.end()) {
+          placed.insert({a, b});
+        }
+        choices.push_back({it == votes.end() ? 0 : it->second, shape == port_shape(*b),
+                           str_tools::canonical_entity_name(a->get_name()) == str_tools::canonical_entity_name(b->get_name()), a, b});
+      }
+    }
+    const bool one = family->side[0].size() == 1 && family->side[1].size() == 1;
+    std::erase_if(choices, [&](const Choice& c) {
+      if (c.votes != 0) {
+        return false;
+      }
+      // Without a common path: a name made of the parameters tells, a number only with the same ports.
+      const bool moved = !placed.contains(c.a) && !placed.contains(c.b);
+      return family->numbered ? !moved || !(c.ports || (c.name && one)) : !c.name;
+    });
+    std::ranges::stable_sort(choices, [&](const Choice& x, const Choice& y) {
+      if (!family->numbered && x.name != y.name) {
+        return x.name;
+      }
+      return std::tuple{x.votes, x.ports, x.name} > std::tuple{y.votes, y.ports, y.name};
+    });
+    absl::flat_hash_set<const hhds::Graph*> taken;
+    for (const auto& c : choices) {
+      if (!taken.contains(c.a) && !taken.contains(c.b)) {
+        taken.insert({c.a, c.b});
+        out.impl_of.emplace(c.a, c.b);
+      }
+    }
+    for (const int side : {0, 1}) {
+      for (auto* g : family->side[side]) {
+        if (side == 0) {
+          out.impl_of.try_emplace(g, nullptr);
+        }
+        out.paired[side].emplace(g->get_name(), taken.contains(g));
+      }
+    }
+  }
+  return out;
+}
+
+absl::flat_hash_set<std::string> dissolve_missing_instances(const Options& opts, Eprp_var& ref_var, Eprp_var& impl_var, const Variant_pairing& variants) {
+  absl::flat_hash_set<std::string> absorbed;
+  // A top the sweep below would refuse is refused here too, BEFORE any
+  // splice: `side` names it in the sweep's own message. A plain --top the
+  // impl side lacks is no error there (the sweep resolves only the ref top),
+  // so it is none here either.
+  auto top_of = [](const Eprp_var& var, std::string_view want, std::string_view side) -> hhds::Graph* {
+    if (want.empty()) {
+      return nullptr;
+    }
+    std::vector<std::string> names;
+    for (const auto& g : var.graphs) {
+      if (g) {
+        names.emplace_back(g->get_name());
+      }
+    }
+    const auto name = resolve_top_name(names, want, "");  // quiet: the sweep below announces its own pick
+    for (const auto& g : var.graphs) {
+      if (g && !name.empty() && g->get_name() == name) {
+        return g.get();
+      }
+    }
+    if (!side.empty()) {
+      throw Lhd_error{"config", std::format("pass semdiff: {} top '{}' not found", side, want), ""};
+    }
+    return nullptr;
+  };
+  auto* const ref_top = top_of(ref_var, !opts.ref_top.empty() ? opts.ref_top : opts.top, "ref");
+  auto* const impl_top = !opts.impl_top.empty() ? top_of(impl_var, opts.impl_top, "impl") : top_of(impl_var, opts.top, "");
+  // --lib lg:DIR cell-model libraries, exactly as in lec: a mapped netlist keeps its registers inside body-less
+  // Liberty cell instances, and without the models (`lhd pass liberty gensim`) the splice below has no body to
+  // dissolve -- the report then reads `registers impl 0/0` for a netlist full of flops. With them every mapped
+  // flop is a state cell named by its instance (`x[i].flop_16`, regrouped to `x` by its bus name).
+  absl::flat_hash_map<hhds::Gid, hhds::Graph*> sub_lib;
+  std::vector<std::shared_ptr<hhds::Graph>> sub_lib_keep;
+  for (const auto& lp : opts.libs) {
+    if (lp.kind != "lg") {
+      throw Lhd_error{"usage", std::format("pass semdiff --lib expects lg:DIR, got '{}:'", lp.kind),
+                      "the cell-model library, e.g. --lib lg:models (`lhd pass liberty gensim cells.lib --emit-dir lg:models`)"};
+    }
+    if (!fs::is_directory(lp.path)) {
+      throw Lhd_error{"missing_file", std::format("pass semdiff --lib not found: {}", lp.path), ""};
+    }
+    auto& lib = livehd::Hhds_graph_library::instance(lp.path);
+    for (const hhds::Gid id : lib.all_gids()) {
+      if (auto g = lib.get_graph(id)) {
+        sub_lib_keep.push_back(g);
+        sub_lib[id] = g.get();  // later --lib wins on a gid clash
+      }
+    }
+  }
+  // Compare the explicit gate latches that synthesis maps, including
+  // gates shared by memories, registers and child clock ports. Expand
+  // before inlining so the latch keeps its owning instance's path.
+  if (!sub_lib.empty()) {
+    for (const auto* side : {&ref_var, &impl_var}) {
+      for (const auto& g : side->graphs) {
+        if (g && !sub_lib.contains(g->get_gid())) {
+          livehd::synth::expose_clock_gate_latches(*g);
+        }
+      }
+    }
+  }
+  const auto ref_flat = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib, ref_var.graphs, impl_var.graphs, ref_top, &absorbed, {}, nullptr,
+                                                                                      /*keep_clock_gates=*/false, &variants.paired[0]);
+  const auto impl_flat
+      = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib, impl_var.graphs, ref_var.graphs, impl_top, &absorbed, {}, nullptr,
+                                                                      /*keep_clock_gates=*/false, &variants.paired[1]);
+  if (ref_flat + impl_flat > 0 && !opts.quiet) {
+    std::print("semdiff: inlined {} ref and {} impl instance(s) absent from the other hierarchy\n", ref_flat, impl_flat);
+  }
+  // The stateful cell models are spliced where their instances now stand (the regions above are dissolved), so
+  // each mapped flop or latch is real body state named after its instance -- what lec does before it cuts state.
+  // The combinational cells stay instances: the name correspondence does not need their function.
+  if (!sub_lib.empty()) {
+    for (const auto* side : {&ref_var, &impl_var}) {
+      for (const auto& g : side->graphs) {
+        if (!g || sub_lib.contains(g->get_gid())) {
+          continue;
+        }
+        if (auto why = livehd::single_edge::inline_stateful_lib_cells(sub_lib, g.get()); !why.empty()) {
+          throw Lhd_error{"unsupported", std::format("pass semdiff: a --lib cell model does not bind to its instance in '{}': {}", g->get_name(), why),
+                          "regenerate the models from the Liberty the netlist was mapped with"};
+        }
+      }
+    }
+  }
+  return absorbed;
+}
+
+Semdiff_pairing pair_semdiff_definitions(const Options& opts, const Eprp_var& ref_var, const Eprp_var& impl_var,
+                                         const absl::flat_hash_set<std::string>& absorbed, const Variant_pairing& variants) {
+  // Mirrors lec_hierarchical's correspondence: defs pair by CANONICAL entity
+  // (post-'.' tail with primitive `__uN/sN/bool` specialization suffixes
+  // stripped — str_tools::canonical_entity_name; before the consolidation
+  // semdiff used the bare tail and did NOT actually mirror lec) when the
+  // entity is side-unique, else full name; scoped to --top's transitive
+  // ref-side subtree when a top is given, else every shared def.
+  namespace gu = livehd::graph_util;
+  Semdiff_pairing out;
+  auto& want_top = out.top;
+  hhds::Graph* top_impl = nullptr;  // the partner --impl-top asks for
+  Entity_canonicalizer canon_ref(ref_var);
+  Entity_canonicalizer canon_impl(impl_var);
+  absl::flat_hash_map<std::string, hhds::Graph*> ref_by_name, impl_by_name;
+  for (auto& g : ref_var.graphs) {
+    if (g) {
+      ref_by_name[canon_ref(g->get_name())] = g.get();
+    }
+  }
+  for (auto& g : impl_var.graphs) {
+    if (g) {
+      impl_by_name[canon_impl(g->get_name())] = g.get();
+    }
+  }
+  // Scope: --top's ref-side transitive subtree (over ALL ref defs, so
+  // one-sided children are still visited and reported), else every ref def.
+  std::vector<std::string> scope;  // ref canon keys, leaves-first
+  absl::flat_hash_map<std::string, std::vector<std::string>> children;
+  for (auto& [name, g] : ref_by_name) {
+    absl::flat_hash_set<std::string> seen;
+    for (auto node : g->body().nodes(hhds::Node_order::forward)) {
+      if (gu::type_op_of(node) != Ntype_op::Sub) {
+        continue;
+      }
+      auto sio = node.get_subnode_io();
+      if (!sio) {
+        continue;
+      }
+      std::string cn = canon_ref(sio->get_name());
+      if (ref_by_name.contains(cn) && seen.insert(cn).second) {
+        children[name].push_back(cn);
+      }
+    }
+    std::ranges::sort(children[name]);
+  }
+  want_top = !opts.ref_top.empty() ? opts.ref_top : opts.top;
+  if (want_top.empty() && !opts.impl_top.empty()) {
+    // --impl-top names the ref top's renamed counterpart; anchor the pair on
+    // the sole ref def when no --ref-top/--top disambiguates.
+    if (ref_by_name.size() == 1) {
+      want_top = ref_by_name.begin()->first;
+    } else {
+      throw Lhd_error{"usage", "pass semdiff: --impl-top needs --ref-top (or --top) when the ref library holds several defs", ""};
+    }
+  }
+  if (!want_top.empty()) {
+    // Accept the top as full name or unambiguous entity (lec's rule, via
+    // the shared resolver — it warns when the fallback substitutes).
+    std::vector<std::string> ref_names;
+    ref_names.reserve(ref_var.graphs.size());
+    for (const auto& g : ref_var.graphs) {
+      if (g) {
+        ref_names.emplace_back(g->get_name());
+      }
+    }
+    const std::string resolved = resolve_top_name(ref_names, want_top, "pass.semdiff");
+    if (resolved.empty()) {
+      throw Lhd_error{"config", std::format("pass semdiff: ref top '{}' not found", want_top), ""};
+    }
+    const std::string top_key = canon_ref(resolved);
+    if (!opts.impl_top.empty()) {
+      // Renamed-top compare: the sweep pairs defs by canonical name, which
+      // can never find a differently-named counterpart — seed the explicit
+      // top pair under the ref key (children still pair by name).
+      std::vector<std::string> impl_names;
+      impl_names.reserve(impl_var.graphs.size());
+      for (const auto& g : impl_var.graphs) {
+        if (g) {
+          impl_names.emplace_back(g->get_name());
+        }
+      }
+      const std::string iresolved = resolve_top_name(impl_names, opts.impl_top, "pass.semdiff");
+      if (iresolved.empty()) {
+        throw Lhd_error{"config", std::format("pass semdiff: impl top '{}' not found", opts.impl_top), ""};
+      }
+      top_impl = impl_by_name.at(canon_impl(iresolved));
+      // Where one top only wraps the module that is the other one, that module pairs by its name and the wrapper has no partner.
+      const auto own = canon_impl(iresolved);
+      const auto wrapped = impl_by_name.find(top_key);
+      const bool wraps = own != top_key
+                         && (std::ranges::contains(postorder_sub_hierarchy(children, top_key), own)
+                             || (wrapped != impl_by_name.end() && instantiates(top_impl, wrapped->second)));
+      if (wraps) {
+        top_impl = nullptr;
+      } else {
+        impl_by_name[top_key] = top_impl;
+      }
+    }
+    scope = postorder_sub_hierarchy(children, top_key);
+  } else {
+    for (auto& [name, g] : ref_by_name) {
+      if (!absorbed.contains(std::string{g->get_name()})) {  // dissolved into the defs that call it
+        scope.push_back(name);
+      }
+    }
+    std::sort(scope.begin(), scope.end());
+  }
+  for (const auto& name : scope) {
+    auto rit = ref_by_name.find(name);
+    auto iit = impl_by_name.find(name);
+    if (rit == ref_by_name.end()) {
+      // Defensive: every use of `ref` assumes the scope DFS could only ever
+      // push names that are ref keys. When that assumption broke the symptom
+      // was an absl end()-deref ABORT with no message.
+      throw Lhd_error{"internal", std::format("pass semdiff: scoped def '{}' has no ref graph", name),
+                      "the --top/--ref-top name resolved to a def the sweep cannot address"};
+    }
+    auto* impl = iit == impl_by_name.end() ? nullptr : iit->second;
+    if (impl == nullptr || impl != top_impl) {
+      if (const auto variant = variants.impl_of.find(rit->second); variant != variants.impl_of.end()) {
+        impl = variant->second;
+      }
+      if (impl != nullptr && impl == top_impl) {
+        impl = nullptr;
+      }
+    }
+    out.definitions.push_back({name, rit->second, impl});
+  }
+  return out;
+}
 
 // `lhd pass semdiff --ref lg:A --impl lg:B [--top m]`: structural LEC. Mirrors
 // lec_command (two sides, per-side top pick) but instead of an SMT proof it
@@ -99,42 +566,7 @@ void semdiff_command(Options& opts, Result& res) {
       throw Lhd_error{"usage", "pass semdiff: fflop=true collapses fluid flops in the loaded libraries, which a saving run would write back",
                       "pass --set pass.semdiff.save=0 (the --stats default), or use `lhd pass fflop` to write a collapsed copy"};
     }
-    int collapsed = 0;
-    // A mapped implementation may expose only the individual q/shadow
-    // registers of a fluid stage. Collapsing just the RTL side then loses
-    // every one of their bit names. As in LEC, intersect the verified
-    // instances before rewriting either library in a cell-model comparison.
-    const bool mapped = !opts.libs.empty();
-    absl::flat_hash_set<std::string> verified[2];
-    if (mapped) {
-      size_t side_index = 0;
-      for (auto* side : {&ref_var, &impl_var}) {
-        for (const auto& g : side->graphs) {
-          if (g) {
-            (void)livehd::lec::collapse_verified_fluid_flops(
-                *g,
-                [&](const std::string& key) {
-                  verified[side_index].insert(key);
-                  return false;
-                },
-                true);
-          }
-        }
-        ++side_index;
-      }
-    }
-    for (auto* side : {&ref_var, &impl_var}) {
-      for (const auto& g : side->graphs) {
-        if (g) {
-          if (!mapped) {
-            collapsed += livehd::lec::collapse_verified_fluid_flops(*g);
-          } else if (!verified[0].empty() && !verified[1].empty()) {
-            collapsed += livehd::lec::collapse_verified_fluid_flops(
-                *g, [&](const std::string& key) { return verified[0].contains(key) && verified[1].contains(key); }, false);
-          }
-        }
-      }
-    }
+    const int collapsed = collapse_side_fluid_flops(opts, ref_var, impl_var);
     if (!opts.quiet) {
       std::print("semdiff: collapsed {} fluid flop instance(s) into Fflop cells (each proven equivalent to fflop.v)\n", collapsed);
     }
@@ -206,93 +638,9 @@ void semdiff_command(Options& opts, Result& res) {
                     "pass --set pass.semdiff.save=0 (the --stats default), or --set pass.semdiff.inline_absent=0"};
   }
   absl::flat_hash_set<std::string> absorbed;  // definitions dissolved into their callers
+  const auto variants = hier ? pair_variants(opts, ref_var, impl_var) : Variant_pairing{};
   if (inline_absent) {
-    // A top the sweep below would refuse is refused here too, BEFORE any
-    // splice: `side` names it in the sweep's own message. A plain --top the
-    // impl side lacks is no error there (the sweep resolves only the ref top),
-    // so it is none here either.
-    auto top_of = [](const Eprp_var& var, std::string_view want, std::string_view side) -> hhds::Graph* {
-      if (want.empty()) {
-        return nullptr;
-      }
-      std::vector<std::string> names;
-      for (const auto& g : var.graphs) {
-        if (g) {
-          names.emplace_back(g->get_name());
-        }
-      }
-      const auto name = resolve_top_name(names, want, "");  // quiet: the sweep below announces its own pick
-      for (const auto& g : var.graphs) {
-        if (g && !name.empty() && g->get_name() == name) {
-          return g.get();
-        }
-      }
-      if (!side.empty()) {
-        throw Lhd_error{"config", std::format("pass semdiff: {} top '{}' not found", side, want), ""};
-      }
-      return nullptr;
-    };
-    auto* const ref_top = top_of(ref_var, !opts.ref_top.empty() ? opts.ref_top : opts.top, "ref");
-    auto* const impl_top = !opts.impl_top.empty() ? top_of(impl_var, opts.impl_top, "impl") : top_of(impl_var, opts.top, "");
-    // --lib lg:DIR cell-model libraries, exactly as in lec: a mapped netlist keeps its registers inside body-less
-    // Liberty cell instances, and without the models (`lhd pass liberty gensim`) the splice below has no body to
-    // dissolve -- the report then reads `registers impl 0/0` for a netlist full of flops. With them every mapped
-    // flop is a state cell named by its instance (`x[i].flop_16`, regrouped to `x` by its bus name).
-    absl::flat_hash_map<hhds::Gid, hhds::Graph*> sub_lib;
-    std::vector<std::shared_ptr<hhds::Graph>> sub_lib_keep;
-    for (const auto& lp : opts.libs) {
-      if (lp.kind != "lg") {
-        throw Lhd_error{"usage", std::format("pass semdiff --lib expects lg:DIR, got '{}:'", lp.kind),
-                        "the cell-model library, e.g. --lib lg:models (`lhd pass liberty gensim cells.lib --emit-dir lg:models`)"};
-      }
-      if (!fs::is_directory(lp.path)) {
-        throw Lhd_error{"missing_file", std::format("pass semdiff --lib not found: {}", lp.path), ""};
-      }
-      auto& lib = livehd::Hhds_graph_library::instance(lp.path);
-      for (const hhds::Gid id : lib.all_gids()) {
-        if (auto g = lib.get_graph(id)) {
-          sub_lib_keep.push_back(g);
-          sub_lib[id] = g.get();  // later --lib wins on a gid clash
-        }
-      }
-    }
-    // Compare the explicit gate latches that synthesis maps, including
-    // gates shared by memories, registers and child clock ports. Expand
-    // before inlining so the latch keeps its owning instance's path.
-    if (!sub_lib.empty()) {
-      for (const auto* side : {&ref_var, &impl_var}) {
-        for (const auto& g : side->graphs) {
-          if (g && !sub_lib.contains(g->get_gid())) {
-            livehd::synth::expose_clock_gate_latches(*g);
-          }
-        }
-      }
-    }
-    const auto ref_flat
-        = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib, ref_var.graphs, impl_var.graphs, ref_top, &absorbed, {}, nullptr,
-                                                                        /*keep_clock_gates=*/false);
-    const auto impl_flat
-        = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib, impl_var.graphs, ref_var.graphs, impl_top, &absorbed, {}, nullptr,
-                                                                        /*keep_clock_gates=*/false);
-    if (ref_flat + impl_flat > 0 && !opts.quiet) {
-      std::print("semdiff: inlined {} ref and {} impl instance(s) absent from the other hierarchy\n", ref_flat, impl_flat);
-    }
-    // The stateful cell models are spliced where their instances now stand (the regions above are dissolved), so
-    // each mapped flop or latch is real body state named after its instance -- what lec does before it cuts state.
-    // The combinational cells stay instances: the name correspondence does not need their function.
-    if (!sub_lib.empty()) {
-      for (const auto* side : {&ref_var, &impl_var}) {
-        for (const auto& g : side->graphs) {
-          if (!g || sub_lib.contains(g->get_gid())) {
-            continue;
-          }
-          if (auto why = livehd::single_edge::inline_stateful_lib_cells(sub_lib, g.get()); !why.empty()) {
-            throw Lhd_error{"unsupported", std::format("pass semdiff: a --lib cell model does not bind to its instance in '{}': {}", g->get_name(), why),
-                            "regenerate the models from the Liberty the netlist was mapped with"};
-          }
-        }
-      }
-    }
+    absorbed = dissolve_missing_instances(opts, ref_var, impl_var, variants);
   }
 
   res.recipe_steps.emplace_back(std::format("pass.semdiff matching_names:{} state_pairing:{} hier:{} id_granularity:{}{}", o.matching_names, o.state_pairing,
@@ -367,106 +715,31 @@ void semdiff_command(Options& opts, Result& res) {
                clean ? "designs fully correspond" : "DIFFERENCES present (grep the `match=0` nodes: `lhd tool grep match=0 lg:<impl>`)");
   };
 
+  // State the match left unpaired on either side, beyond the storage of a
+  // lowered memory and the clock gates synthesis inserts.
+  o.list_state = o.state_pairing;
+  bool open_registers = false, open_memories = false;
+  auto note_open = [&](const livehd::semdiff::Match_result& r) {
+    using Match = livehd::semdiff::State_decision::Match;
+    for (const auto* cells : {&r.a_cells, &r.b_cells}) {
+      for (const auto& cell : *cells) {
+        if (cell.pair == 0 && cell.match != Match::bank_bit && cell.match != Match::clock_gate) {
+          (cell.is_mem ? open_memories : open_registers) = true;
+        }
+      }
+    }
+  };
+  auto print_hint = [&] {
+    if (const auto command = state_diff_command(opts, open_registers, open_memories); !command.empty()) {
+      std::print("semdiff: unpaired state, compare it with: {}\n", command);
+    }
+  };
+
   if (hier) {
     // ---- hierarchical stats sweep: every def pair, entity-canonicalized ------
-    // Mirrors lec_hierarchical's correspondence: defs pair by CANONICAL entity
-    // (post-'.' tail with primitive `__uN/sN/bool` specialization suffixes
-    // stripped — str_tools::canonical_entity_name; before the consolidation
-    // semdiff used the bare tail and did NOT actually mirror lec) when the
-    // entity is side-unique, else full name; scoped to --top's transitive
-    // ref-side subtree when a top is given, else every shared def.
     namespace gu = livehd::graph_util;
-    Entity_canonicalizer canon_ref(ref_var);
-    Entity_canonicalizer canon_impl(impl_var);
-    absl::flat_hash_map<std::string, hhds::Graph*> ref_by_name, impl_by_name;
-    for (auto& g : ref_var.graphs) {
-      if (g) {
-        ref_by_name[canon_ref(g->get_name())] = g.get();
-      }
-    }
-    for (auto& g : impl_var.graphs) {
-      if (g) {
-        impl_by_name[canon_impl(g->get_name())] = g.get();
-      }
-    }
-
-    // Scope: --top's ref-side transitive subtree (over ALL ref defs, so
-    // one-sided children are still visited and reported), else every ref def.
-    std::vector<std::string> scope;  // ref canon keys, leaves-first
-    absl::flat_hash_map<std::string, std::vector<std::string>> children;
-    for (auto& [name, g] : ref_by_name) {
-      absl::flat_hash_set<std::string> seen;
-      for (auto node : g->body().nodes(hhds::Node_order::forward)) {
-        if (gu::type_op_of(node) != Ntype_op::Sub) {
-          continue;
-        }
-        auto sio = node.get_subnode_io();
-        if (!sio) {
-          continue;
-        }
-        std::string cn = canon_ref(sio->get_name());
-        if (ref_by_name.contains(cn) && seen.insert(cn).second) {
-          children[name].push_back(cn);
-        }
-      }
-      std::ranges::sort(children[name]);
-    }
-    std::string want_top = !opts.ref_top.empty() ? opts.ref_top : opts.top;
-    if (want_top.empty() && !opts.impl_top.empty()) {
-      // --impl-top names the ref top's renamed counterpart; anchor the pair on
-      // the sole ref def when no --ref-top/--top disambiguates.
-      if (ref_by_name.size() == 1) {
-        want_top = ref_by_name.begin()->first;
-      } else {
-        throw Lhd_error{"usage", "pass semdiff: --impl-top needs --ref-top (or --top) when the ref library holds several defs", ""};
-      }
-    }
-    if (!want_top.empty()) {
-      // Accept the top as full name or unambiguous entity (lec's rule, via
-      // the shared resolver — it warns when the fallback substitutes).
-      std::vector<std::string> ref_names;
-      ref_names.reserve(ref_var.graphs.size());
-      for (const auto& g : ref_var.graphs) {
-        if (g) {
-          ref_names.emplace_back(g->get_name());
-        }
-      }
-      const std::string resolved = resolve_top_name(ref_names, want_top, "pass.semdiff");
-      if (resolved.empty()) {
-        throw Lhd_error{"config", std::format("pass semdiff: ref top '{}' not found", want_top), ""};
-      }
-      const std::string top_key = canon_ref(resolved);
-      if (!opts.impl_top.empty()) {
-        // Renamed-top compare: the sweep pairs defs by canonical name, which
-        // can never find a differently-named counterpart — seed the explicit
-        // top pair under the ref key (children still pair by name).
-        std::vector<std::string> impl_names;
-        impl_names.reserve(impl_var.graphs.size());
-        for (const auto& g : impl_var.graphs) {
-          if (g) {
-            impl_names.emplace_back(g->get_name());
-          }
-        }
-        const std::string iresolved = resolve_top_name(impl_names, opts.impl_top, "pass.semdiff");
-        if (iresolved.empty()) {
-          throw Lhd_error{"config", std::format("pass semdiff: impl top '{}' not found", opts.impl_top), ""};
-        }
-        for (const auto& g : impl_var.graphs) {
-          if (g && g->get_name() == iresolved) {
-            impl_by_name[top_key] = g.get();
-            break;
-          }
-        }
-      }
-      scope = postorder_sub_hierarchy(children, top_key);
-    } else {
-      for (auto& [name, g] : ref_by_name) {
-        if (!absorbed.contains(std::string{g->get_name()})) {  // dissolved into the defs that call it
-          scope.push_back(name);
-        }
-      }
-      std::sort(scope.begin(), scope.end());
-    }
+    const auto pairing = pair_semdiff_definitions(opts, ref_var, impl_var, absorbed, variants);
+    const auto& want_top = pairing.top;
 
     livehd::semdiff::State_stats agg;
     uint32_t def_pairs = 0, ref_only = 0;
@@ -484,30 +757,22 @@ void semdiff_command(Options& opts, Result& res) {
         }
       }
     };
-    for (const auto& name : scope) {
-      auto rit = ref_by_name.find(name);
-      auto iit = impl_by_name.find(name);
-      if (rit == ref_by_name.end()) {
-        // Defensive: every `->second` below used to assume the scope DFS could
-        // only ever push names that are ref keys. When that assumption broke
-        // (see the dfs `mark` note above) the symptom was an absl end()-deref
-        // ABORT with no message, which is far harder to chase than a diagnostic.
-        throw Lhd_error{"internal", std::format("pass semdiff: scoped def '{}' has no ref graph", name),
-                        "the --top/--ref-top name resolved to a def the sweep cannot address"};
-      }
-      if (iit == impl_by_name.end()) {
+    for (const auto& [name, ref_g, impl_g] : pairing.definitions) {
+      if (impl_g == nullptr) {
         // One-sided def: its state is unpairable by construction — count it so
         // the aggregate totals stay honest.
         ++ref_only;
         uint32_t t = 0, m = 0;
-        count_state(rit->second, t, m);
-        for (auto node : rit->second->body().nodes(hhds::Node_order::forward)) {
+        count_state(ref_g, t, m);
+        for (auto node : ref_g->body().nodes(hhds::Node_order::forward)) {
           (void)node;
           ++agg_a_total;  // one-sided def: every node is unmatched by construction
         }
         agg.a_total += t;
         agg.a_mems += m;
         agg.a_unpaired += t;
+        open_registers |= o.state_pairing && t > m;
+        open_memories |= o.state_pairing && m != 0;
         if (!opts.quiet && t != 0) {
           std::print("semdiff[hier]: '{}' REF-ONLY, {} state cell(s) unpairable\n", name, t);
         }
@@ -516,8 +781,9 @@ void semdiff_command(Options& opts, Result& res) {
       ++def_pairs;
       auto o2 = o;
       o2.explain_noise = explain_left;
-      auto r = livehd::semdiff::structural_match(rit->second, iit->second, o2);
+      auto r = livehd::semdiff::structural_match(ref_g, impl_g, o2);
       explain_left -= std::min(explain_left, r.state.explained);
+      note_open(r);
       agg += r.state;
       agg_a_matched += r.a_matched;
       agg_a_total += r.a_matched + r.a_unmatched;
@@ -543,6 +809,7 @@ void semdiff_command(Options& opts, Result& res) {
       if (stats) {
         print_stats(def_pairs, ref_only, agg_a_matched, agg_a_total, agg_b_matched, agg_b_total, agg_regions, agg);
       }
+      print_hint();
     }
     res.recipe_steps.emplace_back(
         std::format("pass.semdiff hier defs:{} state:{}/{} name:{} full:{} unpaired:{}/{}{}", def_pairs, agg.a_total, agg.b_total, agg.name_pairs,
@@ -578,6 +845,8 @@ void semdiff_command(Options& opts, Result& res) {
       // (0 ref-only: a single pair has no one-sided defs by construction).
       print_stats(1, 0, r.a_matched, r.a_matched + r.a_unmatched, r.b_matched, r.b_matched + r.b_unmatched, r.regions, r.state);
     }
+    note_open(r);
+    print_hint();
     std::print("  inspect: `lhd tool diff lg:{} lg:{} --match`  |  `lhd tool grep match=0 lg:{}`\n", opts.ref_path, opts.impl_path, opts.impl_path);
   }
 

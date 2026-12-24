@@ -1,0 +1,14 @@
+/*
+:name: stage_control_valid_cycle
+:type: error
+:tolg: 1
+:error: .x. in .*f.* lands at cycle.s. .1,1. but .7,7. is declared at the interface
+*/
+// The valid of a held stage is a status of the current cycle: an output takes
+// it at the cycle of its stage (or `@[]`), not at any declared cycle.
+mod f(v:Bool, a:U8, h:Bool) -> (x:Bool@[7]) {
+  mut d:U8 = nil
+  if v { d = a }
+  stage[1] s:U8:[enable=h] = d  // locate_error_here
+  x = s.[valid]
+}

@@ -1,0 +1,12 @@
+/*
+:name: memory_port_text
+:type: error
+:tolg: 1
+:error: memory 'm' has ports=\"rw1\", which is not a port list
+:help: write a comptime string with a count per kind
+*/
+pub mod text(we:Bool, a:U4, d:U8) -> (q:U8@[0]) {
+  reg m:[16]U8:[ports="rw1"] = nil  // locate_error_here
+  if we { m[a] = d }
+  q = m[a]
+}

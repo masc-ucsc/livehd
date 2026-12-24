@@ -1,0 +1,20 @@
+/*
+:name: cursor_lane_read
+:type: equiv
+*/
+// A run-time lane of an array port of cursors is an index inside the memory.
+const queue = import("prp/cursor")
+comptime const rob = (const depth=5, const id=1)
+
+mod lanes(c:[2]queue.Cursor<rob>, k:U1, we:Bool, d:U8) -> (r:U8@[]) {
+  reg m:[5]U8 = 0
+  r = m[c[k].index]
+  if we { m[0] = d }
+}
+
+pub mod cursor_lane_read(reset:Reset, i:U3, j:U3, k:U1, we:Bool, d:U8) -> (r:U8@[]) {
+  mut c:[2]queue.Cursor<rob> = nil
+  c[0] = queue.at<rob>(index=i%rob.depth, phase=0)
+  c[1] = queue.at<rob>(index=j%rob.depth, phase=0)
+  r = lanes(c=c, k=k, we=we, d=d)
+}

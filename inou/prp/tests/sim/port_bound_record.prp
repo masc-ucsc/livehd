@@ -1,0 +1,28 @@
+/*
+:name: port_bound_record
+:type: simulation
+*/
+// The bound of a port reads a field of a comptime record, also nested. It used
+// to leave the port 1 bit wide.
+comptime const rob = (const depth=160, const id=1)
+comptime const cfg = (const ring=rob, const bank=(const ways=5))
+type Slot<Q> = (index:Unsigned(max=Q.depth - 1), phase:U1)
+
+pub mod port_bound_record(a:Unsigned(max=rob.depth - 1), b:Unsigned(max=cfg.ring.depth), c:Unsigned(bits=cfg.bank.ways + 1), s:Slot<rob>) -> (o:U10@[], ways:Unsigned(max=cfg.bank.ways)@[], t:Slot<rob>@[]) {
+  o = a + b + c + s.index
+  ways = cfg.bank.ways
+  t = s
+}
+test port_bound_record.widths {
+  mut d = port_bound_record
+  d.a = 159
+  d.b = 160
+  d.c = 63
+  d.s.index = 158
+  d.s.phase = 1
+  step
+  assert(d.o == 540)
+  assert(d.ways == 5)
+  assert(d.t.index == 158)
+  assert(d.t.phase == 1)
+}

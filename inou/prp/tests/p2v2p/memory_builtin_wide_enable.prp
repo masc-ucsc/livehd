@@ -1,0 +1,8 @@
+// The enable of a whole-entry write is one condition: any of its bits enables
+// the port, also for two writes at one address.
+pub mod memory_builtin_wide_enable(a:U2, b:U2, d:U8, e:U8, w0:U2, w1:U2) -> (p:U8@[0], q:U8@[0]) {
+  mut one = __memory(addr=(b, a), bits=8, size=4, din=(0, d), enable=(1, w0), fwd=0, `type`=0, wensize=1, rdport=(1, 0))
+  p = one[0]
+  mut two = __memory(addr=(b, a, a), bits=8, size=4, din=(0, d, e), enable=(1, w0, w1), fwd=0, `type`=0, wensize=1, rdport=(1, 0, 0))
+  q = two[0]
+}

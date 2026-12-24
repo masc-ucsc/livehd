@@ -1,0 +1,15 @@
+/*
+:name: stage_control_condition
+:type: error
+:tolg: 1
+:error: under a condition computed 1 cycle.s. earlier: the stage may hold its token
+:help: test the stage.s .*valid.* in the condition
+*/
+// `go` belongs to the token that entered the stage in its own cycle. A held
+// stage keeps the token for an unknown time, so `go` cannot follow it.
+mod f(go:Bool, a:U8, hold:Bool) -> (reg total:U8@[] = 0) {
+  stage[1] t:U8:[enable=not hold] = a
+  if go {           // locate_error_here
+    wrap total += t
+  }
+}

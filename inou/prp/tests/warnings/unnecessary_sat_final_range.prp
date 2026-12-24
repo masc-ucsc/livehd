@@ -1,0 +1,19 @@
+/*
+:name: unnecessary_sat_final_range
+:type: warning
+:warning: unnecessary
+:count: 1
+*/
+// `h` holds 0 to 7 because of its later `wrap`, so `sat g = h` is needed. The
+// compiler learns that after a first walk that still trusts the declared 4: only
+// the walk it keeps may warn.
+pub mod unnecessary_sat_final_range(clock:Clock, reset:Reset, up:Bool, x:U3, y:U2) -> (a:U3@[], b:U3@[]) {
+  reg h:Unsigned(max=4) = 0
+  mut g:Unsigned(max=5) = 0
+  sat g = h
+  a = g
+  mut f:U3 = 0
+  wrap f = y  // locate_warning_here
+  b = f
+  if up { wrap h = x }
+}

@@ -1,0 +1,19 @@
+/*
+:name: reg_loop_enable_expr
+:type: equiv
+*/
+// `enable=` with an expression on a tuple register declared inside an unrolled
+// loop: each iteration has its own register and its own enable.
+type Meta = (id:U4, way:U3)
+
+pub mod reg_loop_enable_expr(reset:Reset, hold:U2, m:Meta) -> (id:U4@[], way:U3@[]) {
+  mut s:Meta = m
+  for i in 0..<2 {
+    reg r:Meta:[enable=hold#[i] == 0] = (id=0, way=0)
+    const q = r
+    r = s
+    s = q
+  }
+  id  = s.id
+  way = s.way
+}

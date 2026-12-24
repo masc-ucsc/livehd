@@ -584,6 +584,7 @@ void Pass_formal::work(Eprp_var& var) {
       }
       budget.charge(static_cast<uint64_t>(assumes));  // one batch engine call carrying `assumes` obligations
       livehd::lec::Lec_options ho;
+      ho.hold_input_ranges = true;
       ho.engine = "bmc";
       ho.solver = "cvc5";
       ho.bound = bmc_bound;
@@ -715,7 +716,9 @@ void Pass_formal::work(Eprp_var& var) {
     std::string_view gmod = (dot == std::string_view::npos) ? gname : gname.substr(dot + 1);
     const bool matches_top = !designated_top.empty() && (gname == designated_top || gmod == designated_top);
     const bool is_top = matches_top || !instantiated_gids.contains(g->get_gid());
-    formal::Prover prover(g, opts);
+    auto root_opts = opts;
+    root_opts.hold_input_ranges = is_top;
+    formal::Prover prover(g, root_opts);
 
     // Every solver question of this graph goes through `ask`: it re-arms the
     // prover with what is LEFT of the pass budget, and once that is gone it stops
@@ -1072,6 +1075,7 @@ void Pass_formal::work(Eprp_var& var) {
       budget.charge(props.size());  // one batch engine call carrying every obligation of g
       livehd::lec::Lec_options po;
       po.engine = "bmc";  // single strategy, in-process (never fork in compile)
+      po.hold_input_ranges = is_top;
       po.solver = "cvc5";
       po.bound = bmc_bound;  // tiny BMC depth + the 1-induction step
       po.reset_cycles = 1;

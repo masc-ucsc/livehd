@@ -1,0 +1,17 @@
+/*
+:name: wrap_index_range_field
+:type: error
+:error: array `mem` has 5 entries but its index may reach 7
+:help: narrow the index
+*/
+// `wrap` keeps the bits of the type, so a record field may hold 5 to 7: its
+// declared maximum does not prove the address.
+pub mod wrap_index_range_field(clock:Clock, reset:Reset, up:Bool, d:U8) -> (o:U8@[]) {
+  reg mem:[5]U8 = nil
+  reg p:(at:Unsigned(max=4), z:Bool) = (at=0, z=false)
+  o = mem[p.at]  // locate_error_here
+  if up {
+    wrap p.at += 1
+    mem[1] = d
+  }
+}

@@ -344,7 +344,9 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
   if (!node.attr(livehd::attrs::mem_address_proven).has()) {
     fatal(ctx, "Memory node n_" + std::to_string(mi.nid) + " (size " + std::to_string(mi.size)
                    + "): pass.bitwidth did not prove every port address inside [0, size), so no certificate is written"
-                   + " (was the design compiled with --set sim.debug=true?)");
+                   + (node.attr(livehd::attrs::mem_address_declared).has()
+                          ? " (one is bounded only by a declared range: declare that index by its bits, `i:U8`, and use `mem[i % size]`)"
+                          : " (was the design compiled with --set sim.debug=true?)"));
   }
   check_width(ctx, node, mi.bits, "memory data");
   mi.addr_width = ceil_log2_u64(mi.size);

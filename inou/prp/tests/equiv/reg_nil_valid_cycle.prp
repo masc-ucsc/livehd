@@ -1,0 +1,19 @@
+/*
+:name: reg_nil_valid_cycle
+:type: equiv
+*/
+// The valid of a `= nil` register written with a value of a later cycle is set
+// and dropped in the cycle of the write, so a read of it goes with the value.
+pub mod reg_nil_valid_cycle(reset:Reset, c:Bool, a:U8) -> (v:Bool@[], o:U8@[], v2:Bool@[], o2:U8@[]) {
+  stage[2] s = a
+
+  reg r:U8 = nil
+  v = r.[valid]
+  o = if r.[valid] { r } else { 0 }
+  if c { r = s }
+
+  reg q:U8 = nil
+  v2 = q.[valid]
+  o2 = if q.[valid] { q } else { 0 }
+  if c { q = s } else { q = nil }
+}

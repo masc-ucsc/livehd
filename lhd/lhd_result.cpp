@@ -222,7 +222,7 @@ std::vector<Prp_import_row> prp_import_closure(const std::vector<std::pair<std::
           continue;
         }
         if (visited.insert(livehd::prp_import::abspath_of(path)).second) {
-          auto content = livehd::file_utils::read_file(path);
+          auto content = livehd::prp_import::read_unit(path);
           auto& row = found.emplace_back(Prp_import_row{name, path, content ? std::move(*content) : std::string{}});
           pending.emplace_back(row.path, &row.bytes);
         }

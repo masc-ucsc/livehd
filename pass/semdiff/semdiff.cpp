@@ -1789,8 +1789,20 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
   }
 
   auto finish = [&](hhds::Graph* g, State_side& ss, uint32_t& unpaired, uint32_t& ambiguous, std::vector<std::string>& names,
-                    std::vector<std::string>& mem_diverged, std::string_view side) {
+                    std::vector<std::string>& mem_diverged, std::vector<State_decision>& listed, std::string_view side) {
     for (auto& c : ss.cells) {
+      if (opts.list_state) {
+        using Match = State_decision::Match;
+        const auto match = c.t1_pair      ? Match::name
+                           : c.t2_pair    ? Match::structure
+                           : c.token != 0 ? Match::seeded
+                           : c.bank_bit   ? Match::bank_bit
+                           : c.clock_gate ? Match::clock_gate
+                           : c.ambiguous  ? Match::ambiguous
+                           : c.kind_clash ? Match::kind
+                                          : Match::none;
+        listed.push_back(State_decision{std::string{c.node.get_hier_name()}, c.is_mem, c.token, match});
+      }
       if (c.token == 0 && c.clock_gate) {
         ++(side == "ref" ? st.a_clock_gates : st.b_clock_gates);
       }
@@ -1821,8 +1833,8 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
       }
     }
   };
-  finish(ga, sa, st.a_unpaired, st.a_ambiguous, res.a_state_unpaired, res.a_mem_diverged, "ref");
-  finish(gb, sb, st.b_unpaired, st.b_ambiguous, res.b_state_unpaired, res.b_mem_diverged, "impl");
+  finish(ga, sa, st.a_unpaired, st.a_ambiguous, res.a_state_unpaired, res.a_mem_diverged, res.a_cells, "ref");
+  finish(gb, sb, st.b_unpaired, st.b_ambiguous, res.b_state_unpaired, res.b_mem_diverged, res.b_cells, "impl");
 
   // Count coverage in each side's own representation. Reusing the ref's
   // Memory pair count for impl can report 107/104 memories paired when three
@@ -3927,6 +3939,11 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
     uint64_t t = hcombine(hstr("\x01idecl"), matching_io_names ? hstr(dio.name) : static_cast<uint64_t>(dio.port_id));
     t = hcombine(t, static_cast<uint64_t>(static_cast<uint32_t>(gu::bits_of(g->get_input_pin(dio.name), *gio, dio.name))));
     t = hcombine(t, static_cast<uint64_t>(dio.port_id) | (static_cast<uint64_t>(dio.unsign) << 32U));
+    // A declared range limits the inputs a proof covers: part of its claim.
+    if (auto ipin = g->get_input_pin(dio.name); !ipin.is_invalid() && ipin.attr(livehd::attrs::declared_port_range).has()) {
+      const auto range = ipin.attr(livehd::attrs::declared_port_range).get();
+      t = hcombine(hcombine(hcombine(t, hstr("\x01range")), static_cast<uint64_t>(range.min)), static_cast<uint64_t>(range.max));
+    }
     toks.push_back(t);
   }
   for (const auto& dio : gio->get_output_pin_decls()) {

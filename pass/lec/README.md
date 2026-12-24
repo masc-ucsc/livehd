@@ -681,6 +681,20 @@ permutation retry.
 A box key present on **one side only** yields one-sided obligations, which the
 miters gate to an incomplete correspondence — never a Proven or a Refuted.
 
+A graph input whose integer type is narrower than its bits (`Unsigned(max=4)`)
+carries `attrs::declared_port_range`. Both sides read
+`in range ? symbol : lowest value` for it (`hold_declared_range`, encode.hpp;
+also `prove_properties` and pass.formal). The range is part of the term, of the
+graph digest and of the pair cache key, so no cache replays a verdict of another
+range, and the detail names the ports. It applies to the design the user names
+only (`Lec_options::hold_input_ranges`). A child is compared over every pattern of
+its port bits: its parent may drive it from a register or memory that powers on
+outside the type, so a child proven within the range alone says nothing about the
+parent. Nothing assumes the declared range of a register either, and no lowering
+relies on one. lgcheck knows no range: when it refutes a pair with such a port
+and the native engine does not, `formal.solver=lgyosys` reports the pair as not
+confirmed, not as a disagreement.
+
 A paired flop need not correspond on EVERY bit. A bit that reaches no compared
 obligation (output, box input, property, memory port), directly or through
 other observable flop bits, is dropped from the induction hypothesis and from

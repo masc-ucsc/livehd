@@ -1,0 +1,25 @@
+/*
+:name: reg_loop_named_controls
+:type: equiv
+*/
+// A pin attribute of a register or stage declared in a loop names a const of
+// the body: each iteration takes its own value, as the inline expression does.
+pub mod reg_loop_named_controls(reset:Reset, v:Bool, a:U8, hold:U3, kill:U3) -> (o:U8@[], sv:U3@[], so:U8@[]) {
+  mut s:U8 = a
+  mut d:U8 = nil
+  if v { d = a }
+  sv = 0
+  for i in 0..<3 {
+    const e = hold#[i] == 0
+    const k = Bool(kill#[i])
+    reg r:U8:[enable=e, clear_pin=k] = 0
+    const q = r
+    r = s
+    s = q
+    stage[1] t:U8:[enable=e, clear_pin=k] = d
+    sv#[i] = U1(t.[valid])
+    d = t
+  }
+  o  = s
+  so = if d.[valid] { d } else { 0 }
+}

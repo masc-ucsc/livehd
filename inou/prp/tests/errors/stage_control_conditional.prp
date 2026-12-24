@@ -1,0 +1,16 @@
+/*
+:name: stage_control_conditional
+:type: error
+:tolg: 1
+:error: stage .t. has register controls, so it cannot be declared under a condition
+:help: give it a value that may be empty
+*/
+// A held stage keeps its registers when the condition is false, so the
+// condition belongs to the value (`mut v = nil`), not around the stage.
+mod f(go:Bool, a:U8, hold:Bool) -> (x:U8@[1]) {
+  x = 0
+  if go {
+    stage[1] t:U8:[enable=not hold] = a   // locate_error_here
+    x = t
+  }
+}

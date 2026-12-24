@@ -1559,6 +1559,7 @@ public:
               const auto address = scalar_attr(top_level_only(pin_body.substr(m + 1, memory_end - m - 1)), "address");
               if (!address.empty()) {
                 address_names.push_back(address);
+                (std::string_view(operation) == "memory_read" ? port.read_address : port.write_address) = address;
               }
               port.address_data_input |= port.direction == "input" && std::string_view(operation) == "memory_write";
             }

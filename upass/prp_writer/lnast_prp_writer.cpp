@@ -1244,6 +1244,7 @@ void Lnast_prp_writer::write_module() {
 
   auto stmts_nid = lnast->get_sibling_next(io_nid);
   collect_folded_attrs(stmts_nid);  // gather reg/mem attrs to fold into declares
+  count_store_operands(stmts_nid);
   mark_flop_reads(stmts_nid);
   for (const auto& [reg, tok] : implicit_pin_inject_) {
     auto& slot = folded_attrs_[reg];
@@ -4176,6 +4177,8 @@ void Lnast_prp_writer::collect_folded_attrs(Lnast_nid stmts_nid) {
         if (!key.ends_with("_pin")) {
           val = "ref " + val;
         }
+      } else if (is_foldable(std::string(lnast->get_name(val_nid)))) {
+        val = render_value(val_nid, /*operand_ctx=*/true);  // `enable=not hold`: the one use of the expression
       }
     }
 
@@ -4203,6 +4206,27 @@ void Lnast_prp_writer::collect_folded_attrs(Lnast_nid stmts_nid) {
       folded_attrs_[var] = tok;
     } else {
       it->second += ", " + tok;
+    }
+  }
+}
+
+void Lnast_prp_writer::count_store_operands(Lnast_nid stmts) {
+  std::vector<Lnast_nid> work{stmts};
+  while (!work.empty()) {
+    const auto n = work.back();
+    work.pop_back();
+    if (n.is_invalid()) {
+      continue;
+    }
+    const auto first = lnast->get_child(n);
+    size_t operands = 0;
+    for (auto c = first; !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+      ++operands;
+      work.push_back(c);
+    }
+    if (lnast->get_type(n) == Lnast_ntype::Lnast_ntype_store && operands > 1) {
+      auto& most = store_operands_[std::string(strip_prefix(lnast->get_name(first)))];
+      most = std::max(most, operands - 1);
     }
   }
 }
@@ -5030,15 +5054,27 @@ void Lnast_prp_writer::write_declare() {
   // the suffix is `:[…]` (single colon after the type); without one it is the
   // `::[…]` prefix form.
   if (it != folded_attrs_.end() || !extra_attr.empty()) {
-    print(type_suffix.empty() ? "::[" : ":[");
-    if (it != folded_attrs_.end()) {
-      print(it->second);
-      if (!extra_attr.empty()) {
-        print(", ");
+    std::string attrs = it == folded_attrs_.end() ? std::string{} : it->second;
+    // The `wensize` of the reader's chunk stores numbers their chunks. In the
+    // source it is a promise about every partial write, and the bit ranges those
+    // stores print as (write_store) already give the lanes.
+    if (const auto shape = array_write_shapes_.find(std::string(lhs)); shape != array_write_shapes_.end()) {
+      const auto most = store_operands_.find(std::string(lhs));
+      const auto at = attrs.find("wensize=");
+      if (at != std::string::npos && (at == 0 || attrs[at - 1] == ' ') && most != store_operands_.end() && most->second == shape->second.rank + 2) {
+        const auto end = attrs.find(", ", at);
+        attrs = end == std::string::npos ? attrs.substr(0, at >= 2 ? at - 2 : 0) : attrs.substr(0, at) + attrs.substr(end + 2);
       }
     }
-    print(extra_attr);
-    print("]");
+    if (!attrs.empty() && !extra_attr.empty()) {
+      attrs += ", ";
+    }
+    attrs += extra_attr;
+    if (!attrs.empty()) {
+      print(type_suffix.empty() ? "::[" : ":[");
+      print(attrs);
+      print("]");
+    }
   }
   if (wire_as_const || (kw == "wire" && !has_value)) {
     print(" = nil");  // a forward declaration: the body store is its one bind
@@ -6055,6 +6091,11 @@ void Lnast_prp_writer::write_store() {
     print(std::format("stage[{}] ", sit->second));
     stage_decls_.erase(sit);
     print(lhs);
+    // The register controls belong to the declaration (`stage[N] x:T:[enable=go]`).
+    if (const auto ait = folded_attrs_.find(std::string(lhs)); ait != folded_attrs_.end()) {
+      const auto tit = declare_types_.find(std::string(lhs));
+      print(tit == declare_types_.end() || tit->second.empty() ? std::format("::[{}]", ait->second) : std::format(":{}:[{}]", tit->second, ait->second));
+    }
     while (move_to_sibling() && !is_last_child()) {
       print("[");
       print(render_value(cur, /*operand_ctx=*/false));

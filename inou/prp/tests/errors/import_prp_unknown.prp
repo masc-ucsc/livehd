@@ -1,0 +1,11 @@
+/*
+:name: import_prp_unknown
+:type: error
+:error: `prp/nope` is not a module of the `prp` library
+:help: prp/cursor
+*/
+const q = import("prp/nope")  // locate_error_here
+
+pub mod import_prp_unknown(a:U8) -> (o:U8@[]) {
+  o = q.f(a=a)
+}

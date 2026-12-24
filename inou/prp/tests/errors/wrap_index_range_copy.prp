@@ -1,0 +1,18 @@
+/*
+:name: wrap_index_range_copy
+:type: error
+:error: array `mem` has 5 entries but its index may reach 7
+:help: narrow the index
+*/
+// `wrap` keeps the bits of the type, so a copy taken before the `wrap` may hold 5 to 7: its
+// declared maximum does not prove the address.
+pub mod wrap_index_range_copy(clock:Clock, reset:Reset, up:Bool, d:U8) -> (o:U8@[]) {
+  reg mem:[5]U8 = nil
+  reg h:Unsigned(max=4) = 0
+  const k = h
+  o = mem[k]  // locate_error_here
+  if up {
+    wrap h += 1
+    mem[1] = d
+  }
+}

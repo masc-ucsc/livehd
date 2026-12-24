@@ -1,0 +1,41 @@
+/*
+:name: memory_port_tag_bank
+:type: equiv
+:verilog_top: memory_port_tag_bank
+:pyrope_top: memory_port_tag_bank
+:lec_top: memory_port_tag_bank
+:state_match_flatten: true
+*/
+// A bank of tags: one row holds the tags of W ways, stored in `slices`
+// memories. A write updates the ways of a mask, one lane per way, and a read
+// takes the whole row in a cycle without a write, so every memory is one
+// read-write port. The slices are a rolled loop whose body owns the memory, so
+// the exclusion has to be provable in that body.
+mod bank<D, W, width, slices>(
+  address:Unsigned(bits=std.clog2(D)),
+  value:Unsigned(bits=width),
+  write:Unsigned(bits=W),
+) -> (data:Unsigned(bits=W*width)@[]) {
+  comptime const part = width/slices
+  data = 0
+  for lane in 0..<slices {
+    reg tags:[D]Unsigned(bits=W*part):[ports="1rw", wensize=W] = nil
+    if write != 0 {
+      for way in 0..<W {
+        if write#[way] != 0 {
+          tags[address%D]#[way*part..+part] = value#[lane*part..+part]
+        }
+      }
+    } else {
+      const row = tags[address%D]
+      for way in 0..<W {
+        data#[(way*width + lane*part)..+part] = row#[way*part..+part]
+      }
+    }
+  }
+}
+
+pub mod memory_port_tag_bank(address:U4, value:U12, write:U4) -> (data:U48@[0]) {
+  const ways = bank<D=16, W=4, width=12, slices=2>(address=address, value=value, write=write)
+  data = ways
+}

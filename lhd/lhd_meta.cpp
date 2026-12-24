@@ -414,9 +414,11 @@ const Help_doc* tool_help_doc(std::string_view name) {
       {},
       {{"cat", "structured dump of one ln:/lg:/source input"},
         {"grep", "filtered search over one or more lg: libraries"},
-        {"diff", "unified or semdiff-aware comparison of two inputs"},
+        {"diff", "unified or semdiff-aware comparison of two inputs, or of their memories and registers"},
         {"tree", "lg: instance hierarchy or LNAST structural skeleton"},
-        {"sta", "query saved module-local timing annotations"}},
+        {"sta", "query saved module-local timing annotations"},
+        {"memory", "inventory of the memories of a design, one record per instance"},
+        {"register", "inventory of the registers of a design, one record per instance"}},
       {"lhd tool cat lg:dir --top m", "lhd tool grep color=nil lg:dir", "lhd tool diff lg:before lg:after", "lhd tool tree ln:dir"},
       {},
       {},
@@ -461,16 +463,28 @@ const Help_doc* tool_help_doc(std::string_view name) {
       "compare two ln:/lg:/source inputs",
       "tool diff [filters…] <input-a> <input-b> [flags]",
       {"Inputs must be exactly two lg: libraries or two ln:/source inputs. lg: accepts optional AND-combined filters; "
-       "ln:/source compares whole LNAST units."},
+       "ln:/source compares whole LNAST units", "--memory and --register compare the state of two designs instead: a is the reference, b the implementation, each "
+       "an lg: library or one .prp/.v/.sv source, in any mix. The correspondence is that of `lhd pass semdiff --stats`. "
+       "State that agrees is only counted. The rest is listed: paired by structure under another name, paired with "
+       "different fields (a -> b), candidates by name, hierarchy or shape for what semdiff left unpaired (guesses, not "
+       "pairs), and what only one side has. Filters are those of `lhd tool memory` and `lhd tool register`"},
       {help_positional("inputs", "two lg:DIR values or two ln:DIR/source values", "artifacts to compare"),
         help_positional("filters", "field=value|term", "AND-combined lg: filters", false, true), help_flag("top", "--top M", "string", "select one module/unit"),
         help_flag("target", "--target node|pin|edge|all", "enum", "lg: records to compare (default all)"),
         help_flag("attr", "--attr CSV", "csv", "lg: display columns"), help_flag("context", "-C N, --context N", "int", "unified-diff context lines", {"-C"}),
         help_flag("match", "--match", "flag", "visualize pass.semdiff match attributes"),
-        help_flag("structural", "--structural", "flag", "strict H5: semdiff identity plus IO/semantic-attribute equality")},
+        help_flag("structural", "--structural", "flag", "strict H5: semdiff identity plus IO/semantic-attribute equality"),
+        help_flag("memory", "--memory", "flag", "compare the memories of the two designs"),
+        help_flag("register", "--register", "flag", "compare the registers of the two designs (combines with --memory)"),
+        help_flag("ref-top", "--ref-top M", "string", "--memory/--register: the top of input a"),
+        help_flag("impl-top", "--impl-top M", "string", "--memory/--register: the top of input b"),
+        help_repeatable_flag("lib", "--lib lg:DIR", "lg:DIR", "--memory/--register: cell models of a mapped netlist (lhd pass liberty gensim)"),
+        help_flag("max", "--max N", "int", "--memory/--register: row cap (default 200, 0 = unlimited)"),
+        help_flag("diag-fmt", "--diag-fmt auto|json|pretty", "enum", "--memory/--register: human or machine records")},
       {},
       {"lhd tool diff lg:before lg:after --attr color", "lhd tool diff lg:cold lg:warm --structural", "lhd tool diff lg:gold lg:opt --match",
-        "lhd tool diff old.prp new.prp"},
+        "lhd tool diff old.prp new.prp", "lhd tool diff core.sv core.prp --memory --register --top core",
+        "lhd tool diff lg:rtl lg:net --register --lib lg:models"},
       {"ln", "lg", "pyrope", "verilog"},
       {"stdout"}
   };
@@ -510,6 +524,61 @@ const Help_doc* tool_help_doc(std::string_view name) {
       {"lg"},
       {"stdout"}
   };
+  static const Help_doc memory{
+      "tool memory",
+      "inventory of the memories of a design, one record per instance",
+      "tool memory [filters…] <lg:DIR|sources…> [flags]",
+      {"Lists every memory instance below --top, or below each module nobody instantiates: hierarchical path, "
+       "declaration, realization (inferred-ram, combinational-array, file-preloaded, registers, bound-macro, unknown), "
+       "depth, width, write lanes, clocks, reset, ordering and each port with its address net, lanes, latency and the "
+       "source of the access. Ports on one net share an address id. write_groups tells which writes share an address "
+       "and whether they are one masked port. Banks of one declaration and proven replicas are counted", "What the design does not establish is null (? in the table). A mapped netlist needs synth.liberty or "
+       "synth.macro_liberty to tell a bound memory macro from another cell without a body; --workdir of the synthesis "
+       "adds the shape of its generated macros", "Filters are AND-combined over the record fields: path, name, module, array, group, realization (kind), depth "
+       "(size), width, bits, lanes, reads, writes, reset_writes, addresses, read_addresses, write_addresses, banks, "
+       "replicas, latency, cell, src, spec, clock, reset, initial, ordering"},
+      {help_positional("input", "lg:DIR|.prp|.v|.sv", "one library, or the sources to compile in memory", true, true),
+        help_positional("filters", "field=value|term", "AND-combined record filters", false, true),
+        help_flag("top", "--top M", "string", "select the root module"), help_flag("hier", "--hier N", "int", "list at most N instance levels"),
+        help_flag("max", "--max N", "int", "record cap (default 200, 0 = unlimited)"),
+        help_repeatable_flag("set", "--set F=V", "option", "compile options, synth.liberty and synth.macro_liberty"),
+        help_flag("workdir", "--workdir W", "path", "compile cache, or the workdir of the synthesis"),
+        help_flag("diag-fmt", "--diag-fmt auto|json|pretty", "enum", "human or machine records")},
+      {},
+      {"lhd tool memory cpu.prp --top cpu", "lhd tool memory lg:dir 'writes>1' 'bits>=4096' --diag-fmt json",
+        "lhd tool memory lg:net --set synth.liberty=cells.lib kind=bound-macro"},
+      {"lg", "pyrope", "verilog"},
+      {"stdout"}
+  };
+  static const Help_doc reg{
+      "tool register",
+      "inventory of the registers of a design, one record per instance",
+      "tool register [filters…] <lg:DIR|sources…> [flags]",
+      {"Lists every flop, latch and fluid flop below --top, or below each module nobody instantiates: hierarchical path, "
+       "declaration, kind, width, clock net and edge (of a latch, the level that opens it), clock gate, reset net, "
+       "polarity and synchrony, reset or initial value, and whether it can hold its value. The bits x[0], x[1], ... of a "
+       "mapped register are one record, with the number of its cells", "What the design does not establish is null (? in the table). The registers of a mapped netlist are library cells: "
+       "--lib gives their models. reset=logic: no reset pin, but its data or enable logic reads a reset, as a folded synchronous reset does", "Filters are AND-combined over the record fields: path, name, module, src, kind, cell, cells, width, stages, clock, "
+       "edge, clock_gate, reset, reset_net, reset_active, initial, enable"},
+      {help_positional("input", "lg:DIR|.prp|.v|.sv", "one library, or the sources to compile in memory", true, true),
+        help_positional("filters", "field=value|term", "AND-combined record filters", false, true),
+        help_flag("top", "--top M", "string", "select the root module"), help_flag("hier", "--hier N", "int", "list at most N instance levels"),
+        help_flag("max", "--max N", "int", "record cap (default 200, 0 = unlimited)"),
+        help_repeatable_flag("lib", "--lib lg:DIR", "lg:DIR", "cell models of a mapped netlist (lhd pass liberty gensim)"),
+        help_repeatable_flag("set", "--set F=V", "option", "compile options"), help_flag("workdir", "--workdir W", "path", "compile cache"),
+        help_flag("diag-fmt", "--diag-fmt auto|json|pretty", "enum", "human or machine records")},
+      {},
+      {"lhd tool register cpu.prp --top cpu", "lhd tool register lg:dir reset=async 'width>=32' --diag-fmt json",
+        "lhd tool register lg:net --lib lg:models clock_gate=nil"},
+      {"lg", "pyrope", "verilog"},
+      {"stdout"}
+  };
+  if (name == "tool memory") {
+    return &memory;
+  }
+  if (name == "tool register") {
+    return &reg;
+  }
   if (name == "tool sta") {
     return &sta;
   }
@@ -825,7 +894,7 @@ void print_general_help() {
       "               lhd formal verify foo.prp --top foo --set formal.bound=12\n"
       "  scan       report each .prp file's import strings (the result's \"scan\" member)\n"
       "               lhd scan x.prp y.prp\n"
-      "  tool       inspect ln:/lg: artifacts: cat | grep | diff | tree | sta (stdout; --diag-fmt json)\n"
+      "  tool       inspect ln:/lg: artifacts: cat | grep | diff | tree | sta | memory | register (stdout; --diag-fmt json)\n"
       "               lhd tool cat lg:dir --top m       # structured dump + attributes\n"
       "               lhd tool grep get_mask lg:dir     # filtered search (bare term -> any field)\n"
       "               lhd tool diff lg:before lg:after --attr color\n"
@@ -983,7 +1052,7 @@ int help_tool(const std::string& sub) {
   const std::string name = sub.empty() ? "tool" : "tool " + sub;
   const auto* doc = tool_help_doc(name);
   if (doc == nullptr) {
-    std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta)\n", sub);
+    std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta | memory | register)\n", sub);
     return 1;
   }
   render_help_pretty(*doc);
@@ -1384,8 +1453,8 @@ int help_pass(const std::string& sub) {
 
 std::string json_general() {
   return std::format(
-      R"json({{"schema_version":1,"name":"lhd","version":"{}","description":"LiveHD stateless CLI kernel: one hermetic invocation per flow (declared inputs + config -> declared outputs + exit code); drives the registered pass/inou (EPRP) methods via argv","commands":[{{"name":"compile","summary":"sources and/or ln:/lg: IR -> ln:/lg:/verilog/pyrope (front-end + elaborate + synth)"}},{{"name":"synth","summary":"one-shot synthesis: compile -> color synth -> tech-map -> STA; QoR + timing report"}},{{"name":"sim","summary":"build + run a C++ simulation of a Pyrope design's test blocks (dynamic verify)"}},{{"name":"lec","summary":"logic equivalence check: prove_equal(ref, impl); --set formal.solver = cvc5|bitwuzla|lgyosys"}},{{"name":"formal","summary":"formal verification family: verify (assert/assume BMC) | lec (= lhd lec)"}},{{"name":"scan","summary":"report each .prp file's import strings"}},{{"name":"tool","summary":"inspect ln:/lg: artifacts: cat | grep | diff | tree | sta"}},{{"name":"pyrope","summary":"Pyrope developer tools: fmt | lsp"}},{{"name":"pass","summary":"run one graph pass over lg: inputs: {}"}},{{"name":"list","summary":"enumerate the CLI vocabulary: steps|emit-kinds|error-classes|options|log-channels"}},{{"name":"describe","summary":"one item's full record as JSON"}},{{"name":"version","summary":"print the tool version"}},{{"name":"help","summary":"per-command help: lhd help <command> (== lhd <command> --help)"}}],"examples":["lhd compile x.prp --emit verilog:net.v","lhd lec --impl impl.prp --ref ref.v","lhd help compile"]}})json",
-      kVersion, kPassSubcommands);
+      R"json({{"schema_version":1,"name":"lhd","version":"{}","description":"LiveHD stateless CLI kernel: one hermetic invocation per flow (declared inputs + config -> declared outputs + exit code); drives the registered pass/inou (EPRP) methods via argv","commands":[{{"name":"compile","summary":"sources and/or ln:/lg: IR -> ln:/lg:/verilog/pyrope (front-end + elaborate + synth)"}},{{"name":"synth","summary":"one-shot synthesis: compile -> color synth -> tech-map -> STA; QoR + timing report"}},{{"name":"sim","summary":"build + run a C++ simulation of a Pyrope design's test blocks (dynamic verify)"}},{{"name":"lec","summary":"logic equivalence check: prove_equal(ref, impl); --set formal.solver = cvc5|bitwuzla|lgyosys"}},{{"name":"formal","summary":"formal verification family: verify (assert/assume BMC) | lec (= lhd lec)"}},{{"name":"scan","summary":"report each .prp file's import strings"}},{{"name":"tool","summary":"inspect ln:/lg: artifacts: cat | grep | diff | tree | sta | memory | register"}},{{"name":"pyrope","summary":"Pyrope developer tools: fmt | lsp"}},{{"name":"pass","summary":"run one graph pass over lg: inputs: {}"}},{{"name":"list","summary":"enumerate the CLI vocabulary: steps|emit-kinds|error-classes|options|log-channels"}},{{"name":"describe","summary":"one item's full record as JSON"}},{{"name":"version","summary":"print the tool version"}},{{"name":"help","summary":"per-command help: lhd help <command> (== lhd <command> --help)"}}],"examples":["lhd compile x.prp --emit verilog:net.v","lhd lec --impl impl.prp --ref ref.v","lhd help compile"]}})json", kVersion,
+      kPassSubcommands);
 }
 
 std::string json_version() {
@@ -1492,10 +1561,10 @@ int help_json_dispatch(const std::string& topic, const std::string& sub, const O
     if (sub.empty()) {
       return describe_as("tool");
     }
-    if (sub == "cat" || sub == "grep" || sub == "diff" || sub == "tree" || sub == "sta") {
+    if (sub == "cat" || sub == "grep" || sub == "diff" || sub == "tree" || sub == "sta" || sub == "memory" || sub == "register") {
       return describe_as("tool " + sub);
     }
-    std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta)\n", sub);
+    std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta | memory | register)\n", sub);
     return 1;
   }
   if (topic == "pass") {

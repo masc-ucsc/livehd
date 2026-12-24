@@ -1428,6 +1428,7 @@ void Slang_context::note_out_of_range(const Unpacked_address& addr, std::string_
   if (addr.in_range.empty()) {
     return;  // no selector can leave its dimension
   }
+  const auto statement = builder_.lnast->pending_srcid();  // the access that follows keeps its location
   set_pending_loc(addr.range);
   auto idx = builder_.add_child(Lnast_ntype::create_cassert());
   if (addr.in_range == "false") {
@@ -1437,7 +1438,7 @@ void Slang_context::note_out_of_range(const Unpacked_address& addr, std::string_
   }
   builder_.add_child(idx, Lnast_node::create_const("__fkind__undefined"));
   builder_.add_child(idx, Lnast_node::create_const(absl::StrCat("'", what, "'")));
-  clear_pending_loc();
+  builder_.lnast->set_pending_srcid(statement);
 }
 
 // Emit `emit` (the stores of a write) under the address check: nothing for a

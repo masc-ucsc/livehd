@@ -1,0 +1,70 @@
+/*
+:name: memory_port_sim
+:type: simulation
+*/
+// Declared ports change the structure of a memory, not its values: lane
+// writes, a shared read-write port and a write that wins over an earlier one
+// of another port, checked cycle by cycle.
+pub mod lanes(we:Bool, way:U2, a:U3, d:U8) -> (q:U32@[0]) {
+  reg m:[8]U32:[ports="1rw", wensize=4] = 0
+  q = 0
+  if we {
+    m[a]#[way*8..+8] = d
+  } else {
+    q = m[a]
+  }
+}
+
+test lanes.rows {
+  mut t = lanes
+  t.a = 5
+  for way in 0..<4 {
+    t.we = true
+    t.way = way
+    t.d = 0x11 * (way + 1)
+    step
+    assert(t.q == 0)
+  }
+  t.we = false
+  step
+  assert(t.q == 0x44332211)
+  t.we = true
+  t.way = 2
+  t.d = 0xaa
+  step
+  t.we = false
+  step
+  assert(t.q == 0x44aa2211)
+  t.a = 4
+  step
+  assert(t.q == 0)
+}
+
+pub mod shared(w0:Bool, w1:Bool, w2:Bool, a:U3, b:U3, c:U3, r:U3) -> (q:U8@[0]) {
+  reg m:[8]U8:[ports="1r2w", ordering="old"] = 0
+  if w0 { m[a] = 1 }
+  if w1 { m[b] = 2 }
+  if w2 and !w0 { m[c] = 3 }
+  q = m[r]
+}
+
+test shared.priority {
+  mut t = shared
+  t.a = 1
+  t.b = 1
+  t.c = 1
+  t.r = 1
+  t.w0 = true
+  t.w1 = true
+  t.w2 = false
+  step
+  assert(t.q == 2, "write 1 wins over write 0")
+  t.w0 = false
+  t.w2 = true
+  step
+  assert(t.q == 3, "write 2 wins over write 1")
+  t.w1 = false
+  t.w2 = false
+  step
+  assert(t.q == 3)
+}

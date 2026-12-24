@@ -1,0 +1,20 @@
+/*
+:name: stage_hold_always_valid
+:type: verify
+:top_module: stage_hold_always_valid
+:verify_bound: 5
+:verify_proven: 1
+:verify_refuted: 0
+*/
+// A plain stage of a value with no condition is a token of every cycle, however
+// the value is computed: two stages with the same controls agree after a reset.
+pub mod stage_hold_always_valid(reset:Reset, a:U8, b:U8, c:Bool, h:Bool) -> (x:Bool@[]) {
+  mut m:U8 = 0
+  if c { m = b }
+  stage[1] p = m
+  stage[1] q = a
+  stage[1] s:U8:[enable=h] = p
+  stage[1] t:U8:[enable=h] = q
+  x = s.[valid]
+  assert(s.[valid] == t.[valid], "both hold a token")
+}

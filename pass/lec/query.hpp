@@ -259,6 +259,13 @@ struct Lec_options {
   // assume_check=false explicitly trusts them).
   bool design_assumes = false;
 
+  // Inputs take only the values their integer type declares (attrs::
+  // declared_port_range). On for the design the user names, where that is a
+  // promise of its environment, disclosed in the detail. Off for a definition
+  // proven alone to stand for its instances: nothing proves that a parent keeps
+  // the promise (a register without a reset value does not).
+  bool hold_input_ranges = false;
+
   // Reference-side X semantics — the cvc5 analogue of yosys `miter
   // -ignore_gold_x`. "ignore" (default): a ref constant's '?' bits source an
   // undef bit-plane; the miters exclude ref-unknown output/next-state bits from

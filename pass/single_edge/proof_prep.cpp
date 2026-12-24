@@ -953,7 +953,7 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
                                                 const std::vector<std::shared_ptr<hhds::Graph>>& side_graphs,
                                                 const std::vector<std::shared_ptr<hhds::Graph>>& other_graphs, hhds::Graph* side_g,
                                                 absl::flat_hash_set<std::string>* absorbed, livehd::work_clock::time_point deadline, bool* budget_spent,
-                                                bool keep_clock_gates) {
+                                                bool keep_clock_gates, const absl::flat_hash_map<std::string, bool>* kept) {
   if (budget_spent != nullptr) {
     *budget_spent = false;
   }
@@ -984,6 +984,11 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
   }
   auto other_has_def = [&](std::string_view def_name) {
     const std::string full{def_name};
+    if (kept != nullptr) {
+      if (const auto it = kept->find(full); it != kept->end()) {
+        return it->second;
+      }
+    }
     return other_defs.contains(full) || other_defs.contains(str_tools::canonical_entity_name(full));
   };
   // Every definition the other side still has gets the treatment, the top

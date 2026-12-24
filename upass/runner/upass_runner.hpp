@@ -160,6 +160,16 @@ public:
     return it == unit_body_values_.end() ? std::nullopt : it->second.value;
   }
 
+  // run() stopped after its walk because a write broke the declared range that
+  // an earlier read had used (Symbol_table::declared_range_retracted). Its
+  // results are void: run a new runner told of those names.
+  [[nodiscard]] bool must_restart() const { return must_restart_; }
+  void learn_retracted_ranges(const uPass_runner& stopped);
+  // A write into typed `name` left a value its declared range does not cover.
+  [[nodiscard]] bool range_retracted(std::string_view name) const {
+    return symbol_table_.holds_only_bits(name) || symbol_table_.unchecked_typed.contains(name);
+  }
+
   // toln:0 && tolg:0 (diagnostics-only runs, e.g. the LSP): skip building the
   // staging tree entirely. The walk still dispatches every pass (all
   // diagnostics, symbol-table state, io/bw side-channels are unchanged) but
@@ -229,6 +239,11 @@ protected:
   // dispatched). Fresh per runner == fresh per tree (pass_upass constructs a
   // runner per tree).
   Symbol_table symbol_table_;
+  bool must_restart_ = false;
+  // `unnecessary wrap/sat` warnings of this walk: they rest on the range of the
+  // value, which a restart may still take back.
+  std::vector<livehd::diag::Diagnostic> unneeded_narrowing_;
+  int restarts_ = 0;
   bool next_block_uncertain_{false};
   bool elaborate_test_ticks_{false};
   std::string tick_cycle_name_;
@@ -835,6 +850,7 @@ protected:
     // valid, so a whole-tuple write also writes `t.[valid]`.
     livehd::diag::Span declaration{};
     bool init_nil{false};
+    bool staged{false};  // a `stage`: its valid is that of the values stored in its fields
   };
   struct Detuple_index_alias {
     std::string memory;

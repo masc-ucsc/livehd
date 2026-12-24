@@ -1,0 +1,44 @@
+/*
+:name: cursor_register_array
+:type: simulation
+*/
+// An array keeps the cursor of each entry, and the row read back indexes the
+// storage as it is.
+const q = import("prp/cursor")
+comptime const rob = (const depth=5, const id=1)
+
+pub mod cursor_register_array(clock:Clock, w:U2, r:U2, c:q.Cursor<rob>, d:U8, we:Bool, h:q.Cursor<rob>) -> (o:U8@[], old:Bool@[]) {
+  reg lq:[4]q.Cursor<rob> = nil
+  reg mem:[rob.depth]U8   = nil
+  const e = lq[r]
+  o   = mem[e.index]
+  old = q.older<rob>(a=e, b=h)
+  if we {
+    lq[w]        = c
+    mem[c.index] = d
+  }
+}
+
+test cursor_register_array.values {
+  mut u = cursor_register_array
+  u.h.id    = 1
+  u.h.index = 2
+  u.h.phase = 0
+  u.c.id    = 1
+  u.c.phase = 0
+  u.we      = true
+  u.r       = 0
+  for k in 0..<4 {
+    u.w       = k
+    u.c.index = k + 1
+    u.d       = 20 + k
+    step
+  }
+  u.we = false
+  for k in 0..<4 {
+    u.r = k
+    step
+    assert(u.o == 20 + k)
+    assert(u.old == (k + 1 < 2))
+  }
+}

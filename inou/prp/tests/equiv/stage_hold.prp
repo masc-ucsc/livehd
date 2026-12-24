@@ -1,0 +1,27 @@
+/*
+:name: stage_hold
+:type: equiv
+:equiv_impl_grep: ___pipe0_s_valid <=
+:equiv_impl_grep: \\___pipe0_s\.id  <=
+*/
+// `stage[2]` with register controls: a held stage keeps payload and valid, a
+// kill or a reset empties both registers and wins over the hold. The tuple is
+// one token, so its fields share one valid chain.
+type Meta = (id:U4, sub:(tag:U3, neg:S5), ways:[2]U2)
+
+pub mod stage_hold(reset:Reset, v:Bool, d:Meta, hold:Bool, kill:Bool) -> (ov:Bool@[], id:U4@[], tag:U3@[], neg:S5@[], way:U2@[]) {
+  mut m:Meta = nil
+  if v { m = d }
+  stage[2] s:Meta:[enable=not hold, clear_pin=kill] = m
+  ov = s.[valid]
+  id  = 0
+  tag = 0
+  neg = 0
+  way = 0
+  if s.[valid] {
+    id  = s.id
+    tag = s.sub.tag
+    neg = s.sub.neg
+    way = s.ways[1]
+  }
+}

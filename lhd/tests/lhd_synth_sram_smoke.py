@@ -25,7 +25,8 @@ lib = Path('inou/lefdef/tests/data/sky130hd.lib')
 def synth(name, *sets, src=source, refusal=None):
     result = root / (name + '.json')
     cmd = ['lhd/lhd', 'synth', str(src), '--top', 'top', '--workdir', str(root / name), '--result-json', str(result),
-           '--emit-dir', f'verilog:{root}/{name}_net', '--set', f'synth.liberty={lib}', '--set', 'synth.timing=false']
+           '--emit-dir', f'verilog:{root}/{name}_net', '--emit-dir', f'lg:{root}/{name}_lg',
+           '--set', f'synth.liberty={lib}', '--set', 'synth.timing=false']
     for s in sets:
         cmd += ['--set', s]
     run = subprocess.run(cmd + ['--', '--compat=vcs'], capture_output=True, text=True, timeout=300)
@@ -56,6 +57,14 @@ for pin in ('rd_addr_0[10]', 'wr_din_0[31]', 'rd_dout_0[31]', 'clk'):
 net = '\n'.join(p.read_text() for p in (root / 'sram_net').glob('*.v'))
 assert re.search(rf'^{name} \w+\(', net, re.M), net[:600]
 assert f'module {name}' not in net, 'the macro has no body'
+# The lg: netlist keeps the native memory, and the workdir tells which macro replaced it.
+def inventory(*args):
+    run = subprocess.run(['lhd/lhd', 'tool', 'memory', f'lg:{root}/sram_lg', '--top', 'top', *args, '--diag-fmt', 'json'],
+                         check=True, capture_output=True, text=True)
+    return {r['path']: (r['realization'], r['cell'], r['depth'], r['width']) for r in map(json.loads, run.stdout.splitlines())}
+assert inventory()['top.mem'] == ('inferred-ram', None, 2048, 32)
+assert inventory('--workdir', str(root / 'sram')) == {'top.mem': ('bound-macro', name, 2048, 32), 'top.rf': ('registers', None, 16, 8)}
+
 # the register file went to flops
 assert len(re.findall(r'^cgen_memory_\w+ ', net, re.M)) == 1 or '_blasted' in net
 

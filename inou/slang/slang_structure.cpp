@@ -4915,7 +4915,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           if (!options_.blackbox_unknown || ud.isChecker()) {
             emit_unsupported(member.location, "unknown-module",
                              std::string("instance '") + std::string(member.name) + "' refers to an unknown module (no definition in this compile)",
-                             "provide the module source, or pass --ignore-unknown-modules to keep it as a blackbox "
+                             "provide the module source, or pass `-- --ignore-unknown-modules` to keep it as a blackbox "
                              "instance (pyrope emission imports it)");
             break;
           }

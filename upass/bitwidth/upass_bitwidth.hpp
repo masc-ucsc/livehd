@@ -10,6 +10,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "decl_facts.hpp"
 #include "diag.hpp"
 #include "hlop/dlop.hpp"
 #include "lnast_range.hpp"
@@ -125,8 +126,12 @@ private:
   // emitted immediately before the store to its `type` argument; consume the
   // exemption at that store so later ordinary writes are checked normally.
   // (Deliberately transient walk state, like the coalescer's pending set: a
-  // one-shot per-write policy handshake, not a per-name fact.)
-  absl::flat_hash_set<std::string> wrap_sat_exempt_;
+  // one-shot per-write policy handshake, not a per-name fact.) The value is
+  // true for `wrap`.
+  absl::flat_hash_map<std::string, bool> wrap_sat_exempt_;
+  std::pair<std::string, bool> narrowed_reg_;  // the last checked write, when it was one of those
+  std::string overflowed_;                     // the name the last overflow was reported for
+  static bool is_written_value_of(std::string_view name, std::string_view reg);
   absl::flat_hash_set<std::string> index_range_reported_;  // check_index_in_size: one error per (array, location)
 
   // Names declared WITH a type in this walk (a typed declare, or a named
@@ -137,10 +142,18 @@ private:
   // The declared envelope of each typed tuple FIELD declared in this walk
   // (`p.x` of `mut p:(x:u4, …)`): see process_declare.
   absl::flat_hash_map<std::string, Lnast_range> declared_field_envs_;
+  absl::flat_hash_map<std::string, Lnast_range> published_types_;  // publish_type
+  // Names whose range in the unit's bw_meta comes from a scratch emit. The
+  // walk does not judge a later statement by one: the emit is the runner's
+  // rewrite of a field read, whose range is not tracked.
+  absl::flat_hash_set<std::string> emitted_ranges_;
 
   // Names holding a bit-pattern FORCE (`const K = 0ub10100`, and its copies):
   // their comptime value is not their range (see why_unbounded).
   absl::flat_hash_set<std::string> force_names_;
+  // Results of a bit-range update that hold any pattern of the bits of the
+  // variable they go back to (see why_unbounded).
+  absl::flat_hash_set<std::string> bit_updates_;
 
   // A bit write at a RUNTIME position still has a constant lane width when its
   // mask is one-hot (`1 << i`, a single bit) or a range whose ends differ by a
@@ -203,6 +216,11 @@ private:
   absl::flat_hash_map<std::string, std::vector<Pre_cap>> pre_caps_;
   uint32_t frame_serial_ = 0;
   [[nodiscard]] const Pre_cap* pre_cap(std::string_view name, const If_merge_frame& f) const;
+  // Names declared inside an open uncertain arm, by the serial of its `if`:
+  // nothing reads one after that `if`, so the merge leaves its range alone.
+  absl::flat_hash_map<std::string, uint32_t> arm_declared_;
+  absl::flat_hash_set<std::string> declared_names_;
+  [[nodiscard]] bool is_arm_local(std::string_view name, const If_merge_frame& f) const;
   // Names whose state changed inside an uncertain arm (writes, merge commits,
   // clears), in order; each frame restores the tail past its trail_mark at
   // its next arm and truncates it. Was: re-publish every pre-if value at
@@ -278,9 +296,11 @@ private:
   // Why a value has no derived range: it is too WIDE for an i64 one (a
   // >62-bit literal or declared type, `x << n` -- an overflow risk), it is a
   // bit-pattern FORCE (its bits are the value), a nil declaration placeholder,
-  // or nothing is known (a tuple,
-  // a concat awaiting its lane widths). Only meaningful for an unbounded range.
-  enum class Unbounded { unknown, wide, force, placeholder };
+  // it had some of its bits replaced at a position this pass cannot place
+  // (`h#[k] = x`), so it is any pattern of the variable's bits, or nothing is
+  // known (a tuple, a concat awaiting its lane widths). Only meaningful for an
+  // unbounded range.
+  enum class Unbounded { unknown, wide, force, placeholder, bits };
   Unbounded why_unbounded(const upass::Operand& o) const;
   // The same question for a name: a published unbounded range (only a wide
   // value gets one, see publish_range) or a >62-bit declared integer.
@@ -322,7 +342,7 @@ private:
   // destination is left holding; nullopt when the write fits (or is unchecked).
   // An unbounded `r` is an error only when too wide; an unknown one makes the
   // name join Symbol_table::unchecked_typed (its type no longer bounds reads).
-  std::optional<Lnast_range> check_declared_fit(std::string_view name, const Lnast_range& r, Unbounded why);
+  std::optional<Lnast_range> check_declared_fit(std::string_view name, Lnast_range r, Unbounded why);
   // A ONE-SIDED declared lower bound (`Unsigned`, `Signed(min=-5)`): the value
   // range must not reach below it. nullopt when `name` has no such floor.
   std::optional<int64_t> declared_floor_of(std::string_view base) const;
@@ -339,11 +359,12 @@ private:
   // Check a whole-array store of known entries against the element type.
   void check_array_whole_fit(std::string_view name, const upass::Operand& value);
   // Check a `reg`'s declared initial value (every entry of a `reg` array's)
-  // against its declared type; the cursor is on the declare.
-  void check_reg_init_fit(std::string_view var);
+  // against its declared type; the cursor is on the declare. True when some bit
+  // of that value is unknown (`0b?`).
+  bool check_reg_init_fit(std::string_view var);
   // Check an element store against the array's ELEMENT envelope. No-op for
   // non-array bindings.
-  void check_array_elem_fit(std::string_view name, const Lnast_range& r, Unbounded why);
+  void check_array_elem_fit(std::string_view name, Lnast_range r, Unbounded why);
 
   // Emit the common diagnostic at the current node's span (`element`: a
   // store into an entry of array `name`).
@@ -356,6 +377,34 @@ private:
   // literals/temps): the shift-amount / divisor sign fallback when no value
   // range was derived.
   Lnast_range envelope_of_operand(const upass::Operand& o) const;
+  std::string_view type_source_of(const upass::Operand& o) const;
+  std::optional<upass::decl_facts::Facts> declared_facts_of(std::string_view name) const;
+  bool is_opaque_field(std::string_view name) const;
+  // Publish to (or erase from) the bw_meta of the tree being walked and, inside
+  // an inlined call, of the unit its statements land in: tolg reads that one.
+  // For a scratch emit's write of `name` only tolg reads the unit's copy (see
+  // emitted_ranges_).
+  template <class F>
+  void update_bw_meta(std::string_view name, F&& update) {
+    update(*lm->get_lnast());
+    const auto& unit = lm->unit_lnast();
+    if (unit == lm->get_lnast()) {
+      emitted_ranges_.erase(name);
+    } else if (unit) {
+      if (!name.empty() && !lm->in_inline_frame() && !unit->bw_meta().ranges.contains(std::string(name))) {
+        emitted_ranges_.emplace(name);
+      }
+      update(*unit);
+    }
+  }
+  // Publish, or withdraw, the range a typed name holds at every read.
+  void publish_declared_range(std::string_view name);
+  void publish_copied_range(std::string_view name, const upass::Operand& source);
+  void publish_type(std::string_view name, const Lnast_range& r);
+  // `keeps_bits`: the write still left a value of the type's bits (`wrap`).
+  void withdraw_declared_range(std::string_view base, const std::optional<Lnast_range>& env, bool keeps_bits);
+  std::optional<Lnast_range> held_range(std::string_view base, const Lnast_range& env) const;
+  static Lnast_range range_of_facts(const std::optional<upass::decl_facts::Facts>& f);
   Lnast_range count_pattern(const Lnast_range& amt, const upass::Operand& o) const;
 
   // Shift-amount sanity for shl/sra (negative-shift): a hardware shift count

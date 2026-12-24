@@ -1,0 +1,40 @@
+/*
+:name: stage_hold_valid_agree
+:type: verify
+:top_module: stage_hold_valid_agree
+:verify_bound: 6
+:verify_proven: 2
+:verify_refuted: 0
+*/
+// The read data of a memory and its metadata, staged with the same controls,
+// are valid in the same cycles: at one memory cycle and at two.
+type Meta = (id:U4, way:U3, err:Bool)
+
+mod reader<L=1>(req:Bool, addr:U4, meta:Meta, hold:Bool, kill:Bool, we:Bool, waddr:U4, wdata:U16) -> (rsp:Bool@[L], q:U16@[L], id:U4@[L]) {
+  reg bank:[16]U16 = nil
+  mut m:Meta = nil
+  mut d:U16  = nil
+  if req {
+    m = meta
+    d = bank[addr]
+  }
+  stage[L] tag:Meta:[enable=not hold, clear_pin=kill] = m
+  stage[L] data:U16:[enable=not hold, clear_pin=kill] = d
+  if we { bank[waddr] = wdata }
+  assert(data.[valid] == tag.[valid], "the data and its metadata land together")
+  rsp = tag.[valid]
+  q   = if tag.[valid] { data } else { 0 }
+  id  = if tag.[valid] { tag.id } else { 0 }
+}
+
+pub mod stage_hold_valid_agree(req:Bool, addr:U4, meta:Meta, hold:Bool, kill:Bool, we:Bool, waddr:U4, wdata:U16)
+  -> (rsp1:Bool@[], q1:U16@[], id1:U4@[], rsp2:Bool@[], q2:U16@[], id2:U4@[]) {
+  const a = reader<L=1>(req, addr, meta, hold, kill, we, waddr, wdata)
+  const b = reader<L=2>(req, addr, meta, hold, kill, we, waddr, wdata)
+  rsp1 = a.rsp
+  q1   = a.q
+  id1  = a.id
+  rsp2 = b.rsp
+  q2   = b.q
+  id2  = b.id
+}

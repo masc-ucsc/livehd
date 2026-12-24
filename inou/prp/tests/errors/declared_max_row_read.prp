@@ -1,0 +1,18 @@
+/*
+:name: declared_max_row_read
+:type: error
+:error: \(range \[0, 7\]\) may not fit its declared range \[0, 4\]
+:help: wrap
+*/
+
+// The field of a memory of records has the range of its own type, 0 to 7 here.
+type Item = (i:U3, z:U2)
+
+pub mod row_store(clock:Clock, reset:Reset, x:U3) -> (o:U3@[]) {
+  reg rows:[2]Item = nil
+  reg h:Unsigned(max=4) = 0
+  o = h
+  h = rows[1].i  // locate_error_here
+  rows[0] = (i=1, z=0)
+  rows[1] = (i=x, z=0)
+}

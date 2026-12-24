@@ -15,6 +15,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "attrs.hpp"
 #include "cell.hpp"
 #include "hhds/graph.hpp"
 #include "phase_sched.hpp"
@@ -60,6 +61,31 @@ struct Val {
   // the cvc5 analogue of yosys `miter -ignore_gold_x`.
   cvc5::Term x_mask{};  // ('undef' avoided: C-preprocessor collision risk)
 };
+
+// The value range the source declares for input `name`, narrower than its bits.
+[[nodiscard]] inline std::optional<std::pair<int64_t, int64_t>> declared_input_range(const hhds::Pin_class& pin) {
+  if (pin.is_invalid() || !pin.attr(livehd::attrs::declared_port_range).has()) {
+    return std::nullopt;
+  }
+  const auto range = pin.attr(livehd::attrs::declared_port_range).get();
+  return std::pair{range.min, range.max};
+}
+
+// `t`, or the range's lower bound where `t` is not a declared value: the term
+// takes every declared value and no other.
+[[nodiscard]] inline cvc5::Term hold_declared_range(cvc5::TermManager& tm, const cvc5::Term& t, int w,
+                                                    const std::optional<std::pair<int64_t, int64_t>>& range) {
+  if (!range || w <= 0 || w > 63) {
+    return t;
+  }
+  const auto width = static_cast<uint32_t>(w);
+  const auto mask = (uint64_t{1} << width) - 1;
+  const auto lo = tm.mkBitVector(width, static_cast<uint64_t>(range->first) & mask);
+  const auto hi = tm.mkBitVector(width, static_cast<uint64_t>(range->second) & mask);
+  const auto le = range->first < 0 ? cvc5::Kind::BITVECTOR_SLE : cvc5::Kind::BITVECTOR_ULE;
+  const auto in = tm.mkTerm(cvc5::Kind::AND, {tm.mkTerm(le, {lo, t}), tm.mkTerm(le, {t, hi})});
+  return tm.mkTerm(cvc5::Kind::ITE, {in, t, lo});
+}
 
 // Reference-side memory knowledge threaded by BMC; see mem_x_fresh below.
 inline constexpr uint32_t kMem_x_epoch_bits = 32;

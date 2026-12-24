@@ -1,0 +1,54 @@
+/*
+:name: declared_index_range
+:type: simulation
+*/
+// A declared maximum that is not one under a power of 2 bounds a memory
+// address, an array lane and a remainder wherever the name is read: a port, a
+// register, a register field, and a port beside an address proven by its value.
+pub mod declared_index_range(clock:Clock, reset:Reset, i:Unsigned(max=4), p:(j:Unsigned(max=4), up:Bool), n:U8, x:U8) -> (a:U8@[], b:U8@[], c:U8@[], e:U8@[]) {
+  reg mem:[5]U8 = nil
+  reg head:Unsigned(max=4):[reset_pin=reset] = 4
+  reg tail:(at:Unsigned(max=4), wraps:U1):[reset_pin=reset] = (at=0, wraps=0)
+  a = mem[i]
+  b = mem[head]
+  c = mem[tail.at]
+  e = if p.up { mem[p.j] } else { mem[n%5] }
+  mem[tail.at] = x
+  const next = tail.at + p.j
+  tail.wraps ^= U1(next >= 5)
+  tail.at = next%5
+  head = (head + 1)%5
+}
+test declared_index_range.reads {
+  mut d = declared_index_range
+  d.reset = true
+  d.i = 0
+  d.p.j = 1
+  d.p.up = false
+  d.n = 0
+  d.x = 0
+  step
+  d.reset = false
+  for k in 0..<5 {
+    d.x = 10 + k
+    step
+  }
+  // The entries hold 10 to 14, head is 4 and tail is 0. The outputs read the
+  // pointers of the next cycle.
+  d.p.j = 4
+  d.p.up = true
+  d.i = 2
+  d.x = 10
+  step
+  assert(d.a == 12)
+  assert(d.e == 14)
+  assert(d.b == 10)
+  assert(d.c == 14)
+  d.p.up = false
+  d.n = 253
+  d.x = 14
+  step
+  assert(d.e == 13)
+  assert(d.b == 11)
+  assert(d.c == 13)
+}

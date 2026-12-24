@@ -1,0 +1,7 @@
+// A module that is only a memory and its ports: every net is written as plain
+// unsigned Verilog, so the sign of the narrow value must be spelled at the port.
+pub mod memory_signed_narrow_write(we:Bool, a:U2, n:S4, ra:U2) -> (q:S8@[0]) {
+  reg m:[4]S8:[ordering="old"] = nil
+  if we { m[a] = n }
+  q = m[ra]
+}

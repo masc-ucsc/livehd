@@ -1,0 +1,43 @@
+/*
+:name: cursor_sweep_small
+:type: simulation
+*/
+// Every state of a 6-entry ring, not a power of two: each pair of revolutions,
+// each head and each two advances, against positions that never wrap.
+const q = import("prp/cursor")
+comptime const tiny  = (const depth=6, const id=3)
+comptime const slots = (const depth=18, const id=4)
+
+pub mod cursor_model<Q=tiny, O=slots>(pos:U5, n:U3, k:U3, s:U2) -> (ok:Bool@[]) {
+  const D = Q.depth
+  const a = q.at<Q>(index=pos%D, phase=(pos/D)#[0])
+  const b = q.advance<Q>(p=a, n=n%(D + 1))
+  const c = q.advance<Q>(p=a, n=k%(D + 1))
+  const back = q.retreat<Q>(p=b, n=n%(D + 1))
+  const at = pos + n
+  mut good = b.index == at%D and b.phase == (at/D)#[0]
+  good = good and back.index == a.index and back.phase == a.phase
+  good = good and q.distance<Q>(head=a, p=b) == n
+  good = good and q.empty<Q>(head=a, tail=b) == (n == 0) and q.full<Q>(head=a, tail=b) == (n == D)
+  if n < D and k < D {
+    good = good and q.older<Q>(a=b, b=c) == (n < k)
+  }
+  const lane = s%3
+  const e = q.expand<Q=Q, O=O>(p=b, slot=lane)
+  const r = q.entry<Q=Q, O=O>(p=e)
+  good = good and e.index == b.index*3 + lane and r.index == b.index and r.phase == b.phase
+  good = good and q.slot<Q=Q, O=O>(p=e) == lane
+  ok = good
+}
+
+test cursor_model.sweep {
+  mut d = cursor_model
+  tick 1764 {   // 12 positions x 7 advances x 7 x 3 slots
+    d.pos = clock/147
+    d.n   = (clock/21)%7
+    d.k   = (clock/3)%7
+    d.s   = clock%3
+    step
+    assert(d.ok)
+  }
+}

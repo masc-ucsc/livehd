@@ -63,6 +63,10 @@ struct Prove_options {
   // so the same config yields the same verdict on every machine, build mode and
   // load (the cvc5 `tlimit-per` cap fed by pass.formal.timeout was retired
   // 2026-12-02; pass.formal bounds its total with a question count instead).
+  // Inputs take only the values their integer type declares: the promise of a
+  // design's environment, for a root whose proofs rewrite nothing (see
+  // lec::Lec_options::hold_input_ranges).
+  bool hold_input_ranges = false;
   // Synthesis queries cut each memory dout to an independent free word.
   bool memory_as_symbols = false;
   bool reject_unknown_constants = false;

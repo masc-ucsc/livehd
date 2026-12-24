@@ -1,0 +1,33 @@
+/*
+:name: memory_port_tag_bank_1
+*/
+// memory_port_tag_bank without the port spec: the declared ports are a promise, so
+// they do not change what the design does.
+mod bank<D, W, width, slices>(
+  address:Unsigned(bits=std.clog2(D)),
+  value:Unsigned(bits=width),
+  write:Unsigned(bits=W),
+) -> (data:Unsigned(bits=W*width)@[]) {
+  comptime const part = width/slices
+  data = 0
+  for lane in 0..<slices {
+    reg tags:[D]Unsigned(bits=W*part) = nil
+    if write != 0 {
+      for way in 0..<W {
+        if write#[way] != 0 {
+          tags[address%D]#[way*part..+part] = value#[lane*part..+part]
+        }
+      }
+    } else {
+      const row = tags[address%D]
+      for way in 0..<W {
+        data#[(way*width + lane*part)..+part] = row#[way*part..+part]
+      }
+    }
+  }
+}
+
+pub mod memory_port_tag_bank(address:U4, value:U12, write:U4) -> (data:U48@[0]) {
+  const ways = bank<D=16, W=4, width=12, slices=2>(address=address, value=value, write=write)
+  data = ways
+}
