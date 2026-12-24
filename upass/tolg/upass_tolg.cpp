@@ -6040,8 +6040,8 @@ private:
         const auto out_view = view;
         array_scalar_views_.erase(ait);
         auto& mi = make_output_array_mem(okey, out_view);
-        lower_mem_store(lhs, okey, mi);
         note_output_lane_write(okey, mi, rhs, next);
+        lower_mem_store(lhs, okey, mi);
         return;
       }
 
@@ -6117,10 +6117,12 @@ private:
         }
         lower_mem_init_store(rhs, lnast_->get_name(lhs), mit->second);
       } else {
-        lower_mem_store(lhs, lnast_->get_name(lhs), mit->second);
-        if (output_array_mems_.contains(mit->first)) {
-          note_output_lane_write(mit->first, mit->second, rhs, lnast_->get_sibling_next(rhs));
+        // Coverage uses only the declared shape. Record it before the store
+        // can version the array, erasing the entry and invalidating mit.
+        if (output_array_mems_.contains(lhs_text)) {
+          note_output_lane_write(lhs_text, mit->second, rhs, lnast_->get_sibling_next(rhs));
         }
+        lower_mem_store(lhs, lhs_text, mit->second);
       }
       return;
     }
