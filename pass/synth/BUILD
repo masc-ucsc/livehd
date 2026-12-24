@@ -126,6 +126,7 @@ cc_library(
         ":lnet",
         "//core",
         "//graph",
+        "//inou/lefdef:inou_lefdef",
         "//pass/timing:fast_timing",  # Elmore delays of measured root nets
         "//pass/timing:window",  # the timing-criticality window rule, for the scores of the physical record
         "//pass/aegraph:fold_engine",
@@ -161,6 +162,18 @@ cc_library(
 )
 
 exports_files(["arith.hpp"])
+
+cc_test(
+    name = "sram_layout_test",
+    size = "small",
+    srcs = ["sram_layout_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":synth",
+        "//inou/lefdef:inou_lefdef",
+        "@googletest//:gtest_main",
+    ],
+)
 
 cc_test(
     name = "physical_record_test",

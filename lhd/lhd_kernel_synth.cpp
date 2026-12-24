@@ -91,6 +91,7 @@
 #include "host_mem.hpp"
 #include "inou/lefdef/mapped_graph.hpp"
 #include "inou/lefdef/route_store.hpp"
+#include "inou/lefdef/routing_rules.hpp"
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_synth_lint.hpp"
@@ -6883,7 +6884,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       size_t top_index = 0;
       for (size_t i = 2; i < lef.routing_layers.size() && (horizontal.empty() || vertical.empty()); ++i) {
         const auto layer = lef.layers.find(lef.routing_layers[i]);
-        if (layer == lef.layers.end()) {
+        if (layer == lef.layers.end() || (layer->second.direction != "HORIZONTAL" && layer->second.direction != "VERTICAL")) {
           continue;
         }
         auto& pick = layer->second.direction == "HORIZONTAL" ? horizontal : vertical;
@@ -6892,20 +6893,41 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           top_index = i;
         }
       }
-      if (!horizontal.empty() && !vertical.empty() && (horizontal != tech.lr_layer || vertical != tech.tb_layer)) {
-        const auto grid = lef.manufacturing_grid > 0 ? lef.manufacturing_grid : 0.001;
+      if (!horizontal.empty() && !vertical.empty()) {
+        tech.dbu = lef.dbu;
+        tech.grid = livehd::physical::manufacturing_grid_dbu(lef, lef.dbu).value_or(0);
+        if (!tech.grid) {
+          throw Lhd_error{"config", "SRAM manufacturing grid is not representable in LEF database units", ""};
+        }
+        // Die-boundary blockages only apply to the placed chip. Compile a private
+        // view of the two signal layers for master-local rectangle spacing.
+        livehd::physical::Technology local;
+        local.clearance_measure = lef.clearance_measure;
+        local.manufacturing_grid = lef.manufacturing_grid;
+        for (const auto& name : {horizontal, vertical}) {
+          auto& rules = local.layers.emplace(name, lef.layers.at(name)).first->second.rules;
+          for (const std::string key : {"LEF58_BOUNDARYBLOCKAGE", "LEF58_BOUNDARYEOLBLOCKAGE", "LEF58_BOUNDARYOLDBLOCKAGE"}) {
+            rules.properties.erase(key);
+            rules.unsupported.erase("PROPERTY " + key);
+          }
+        }
+        livehd::physical::Floorplan units;
+        units.dbu = lef.dbu;
+        tech.metal = std::make_shared<livehd::physical::Signal_metal_rules>(local, units);
+        const auto grid = static_cast<double>(tech.grid) / lef.dbu;
         const auto on_grid = [grid](double v) { return std::ceil(v / grid - 1e-9) * grid; };
         const auto& h = lef.layers.at(horizontal);
         const auto& v = lef.layers.at(vertical);
         tech.lr_layer = tech.supply_layer = horizontal;
         tech.tb_layer = vertical;
-        tech.lr_pitch_um = on_grid(std::max({tech.lr_pitch_um, h.pitch_x, h.pitch_y}));
-        tech.tb_pitch_um = on_grid(std::max({tech.tb_pitch_um, v.pitch_x, v.pitch_y}));
-        tech.lr_width_um = on_grid(std::max(tech.lr_width_um, h.width));
-        tech.tb_width_um = on_grid(std::max(tech.tb_width_um, v.width));
-        tech.lr_len_um = on_grid(std::max(tech.lr_len_um, 3 * tech.lr_pitch_um));
-        tech.tb_len_um = on_grid(std::max(tech.tb_len_um, 3 * tech.tb_pitch_um));
-        tech.supply_pitch_um = on_grid(std::max(tech.supply_pitch_um, 8 * tech.lr_pitch_um));
+        tech.lr_pitch_um = h.pitch_y;
+        tech.tb_pitch_um = v.pitch_x;
+        tech.lr_width_um = h.width;
+        tech.tb_width_um = v.width;
+        tech.lr_len_um = on_grid(std::max(tech.lr_len_um, h.width));
+        tech.tb_len_um = on_grid(std::max(tech.tb_len_um, v.width));
+        tech.supply_inset_um = on_grid(tech.supply_inset_um);
+        tech.supply_pitch_um = 2 * on_grid(std::max(tech.supply_pitch_um / 2, 4 * tech.lr_pitch_um));
         // the rails on the layer the power grid lands on macro PG pins (the profile's macro grid), else beside the pins
         double supply_width = 2 * h.width;  // a rail: twice the layer's minimum width, at least the via pad below
         if (const auto* profile = livehd::physical::detect_tech_profile(lef, livehd::physical::Tech_policy::power_grid);
@@ -6962,6 +6984,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                    proxy->not_area, proxy->not_fo4_ps, tech.um2_per_bit, tech.clk_to_q_ns);
     }
     return tech;
+  };
+  const auto generate_srams = [&](const auto& graphs, bool publish) {
+    try {
+      return livehd::synth::macro_memories(graphs, sram_tech(publish));
+    } catch (const std::invalid_argument& error) {
+      throw Lhd_error{"config", error.what(), "check synth.lef routing layers, manufacturing grid and terminal spacing"};
+    }
   };
   var.synthesis_feedback = io_store;
   std::map<std::string, std::string> io_mapper_options;
@@ -7476,7 +7505,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             graphs.push_back(std::move(graph));
           }
         }
-        const auto macros = livehd::synth::macro_memories(graphs, sram_tech(false));
+        const auto macros = generate_srams(graphs, false);
         for (const auto& [name, text] : macros.liberties) {
           in.liberty_text += text + "\n";
           if (!in.hold_liberty_text.empty()) {
@@ -8662,7 +8691,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               graphs.push_back(std::move(graph));
             }
           }
-          static_cast<void>(livehd::synth::macro_memories(graphs, sram_tech(false)));
+          static_cast<void>(generate_srams(graphs, false));
         };
       }
       if (user_workdir && opts.incremental) {
@@ -9206,8 +9235,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   }
   Sram_gate_result sram_gates;
   if (const auto memory_mode = effective_memory_mode(opts); memory_mode == "sram" || memory_mode == "sram_fit") {
-    const auto tech = sram_tech(true);
-    const auto sram = livehd::synth::macro_memories(net.graphs, tech);
+    const auto sram = generate_srams(net.graphs, true);
     for (const auto& [module, why] : sram.kept) {
       std::fprintf(stderr, "lhd synth: synth.memory=sram: '%s' stays a native memory instance: %s\n", module.c_str(), why.c_str());
     }

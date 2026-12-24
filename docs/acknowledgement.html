@@ -175,6 +175,10 @@ studied for ideas, without using their code, are under <a href="#tools-inspirati
 
 <h3 id="tools-external">External tools in our flows</h3>
 <ul class="tools">
+<li>Public macro views from <a href="https://github.com/VLSIDA/OpenRAM">OpenRAM</a> and
+<a href="https://github.com/AUCOHL/DFFRAM">DFFRAM</a> informed the study of pin distributions
+for the analytical SRAM generator in <code>pass/synth</code>. OpenROAD checked the routed
+geometry and supplied parasitics for the fixed-placement comparison.</li>
 <li><a href="https://github.com/steveicarus/iverilog">Icarus Verilog</a> and <a href="https://github.com/verilator/verilator">Verilator</a> — reference simulators for checks, fuzzing and speed baselines.</li>
 <li><a href="https://github.com/riscv-software-src/riscv-isa-sim">Spike</a>, Sail RISC-V's C emulator and <a href="https://github.com/riscv-software-src/riscv-tests">riscv-tests</a> — references and test programs for LIFT's ISA simulators (<code>pass/ISA</code>): the riscv-tests programs run on every LIFT engine against the verdicts, steps and instruction counts of Sail's model, LIFT's commit log follows Spike's <code>--log-commits</code> format (<code>pass/ISA/RISCV/Sail_Refined_Simulator/formats/commit_log.md</code>) and is compared with Spike's and the C emulator's, and Spike is LIFT's speed target (<code>census/LIFT_speed.tsv</code>); <a href="https://github.com/Z3Prover/z3">Z3</a> for Sail's constraint solving when the model is regenerated.</li>
 <li><a href="https://github.com/YosysHQ/yosys">yosys-smtbmc</a> with <a href="https://github.com/Z3Prover/z3">Z3</a> — bounded equivalence of generated Verilog.</li>
