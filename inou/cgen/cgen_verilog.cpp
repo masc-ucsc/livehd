@@ -119,7 +119,14 @@ std::string const_to_verilog(const C& c) {
     }
     return absl::StrCat(nbits, "'sh", absl::Hex(tc));
   }
-  return c.to_verilog();
+  // Dlop prints an unknown bit as '?'. In an ordinary Verilog
+  // number that means high impedance (Z), introducing a resolved
+  // driver even on a local mux temporary. Emit a four-state X.
+  auto text = c.to_verilog();
+  if (c.is_numeric() && c.has_unknowns()) {
+    std::replace(text.begin(), text.end(), '?', 'x');
+  }
+  return text;
 }
 
 // Emit an integer constant in the receiving sink's literal width and sign.
@@ -179,7 +186,7 @@ std::string const_to_verilog(const C& c, int width, bool unsign) {
   const bool negative = c.is_negative();
   for (int i = width - 1; i >= 0; --i) {
     if (c.unknown_bit_test(i)) {
-      bits.push_back('?');
+      bits.push_back('x');
     } else if (i >= source_bits) {
       bits.push_back(negative ? '1' : '0');
     } else {
@@ -1346,7 +1353,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       const auto& value = const_of(addr);
       return value.has_unknowns() || value.is_negative() || !value.is_just_i64() || value.to_just_i64() >= mem_size;
     };
-    const auto unknown_entry = [&]() { return absl::StrCat(mem_bits, "'b", std::string(static_cast<size_t>(mem_bits), '?')); };
+    const auto unknown_entry = [&]() { return absl::StrCat(mem_bits, "'b", std::string(static_cast<size_t>(mem_bits), 'x')); };
     // Bits [lo, lo+w) of a port value read as unsigned (zero past its own
     // width). A narrower-than-entry net must not be part-selected past its top
     // (and a scalar not at all), and a constant is spelled as its own lane
@@ -1642,7 +1649,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
             if (lane_rhs.empty()) {
               for (int l = 0; l < lanes; ++l) {
                 lane_rhs.push_back(invalid_const_addr(p.addr)
-                                       ? absl::StrCat(lane_w, "'b", std::string(static_cast<size_t>(lane_w), '?'))
+                                       ? absl::StrCat(lane_w, "'b", std::string(static_cast<size_t>(lane_w), 'x'))
                                        : absl::StrCat(comb_partial ? basename : aname, "[", raddr, "][", (l + 1) * lane_w - 1, ":", l * lane_w, "]"));
               }
             }
@@ -1657,7 +1664,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
                   hit = absl::StrCat("(", lane_text(it->enable, l, 1), " && ", addr_hit, ")");
                 }
               }
-              const auto val = udf ? absl::StrCat(lane_w, "'b", std::string(static_cast<size_t>(lane_w), '?')) : lane_text(it->din, l * lane_w, lane_w);
+              const auto val = udf ? absl::StrCat(lane_w, "'b", std::string(static_cast<size_t>(lane_w), 'x')) : lane_text(it->din, l * lane_w, lane_w);
               lane_rhs[static_cast<size_t>(l)] = absl::StrCat(hit, " ? ", val, " : ", lane_rhs[static_cast<size_t>(l)]);
             }
             continue;
@@ -2774,11 +2781,12 @@ std::string Cgen_verilog::build_simple_expr(std::shared_ptr<File_output> fout, c
         // part-select and an unsized one self-determines at its own width, so
         // neither of the adjust forms below is available for a constant.
         // to_binary() is MSB-first over get_signed_bits() and spells an unknown bit
-        // '?' (the same spelling const_to_verilog already emits), so the low w
+        // '?' instead of Verilog X. The low w
         // characters ARE the window, and a shorter value replicates its msb --
         // which is exactly `value mod 2^w` for a negative lane (-1 at w=3 is
         // 0b111).
         auto bin = const_of(v).to_binary();
+        std::replace(bin.begin(), bin.end(), '?', 'x');
         if (bin.empty()) {
           bin = "0";
         }

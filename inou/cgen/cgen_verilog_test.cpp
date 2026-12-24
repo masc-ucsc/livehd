@@ -45,6 +45,30 @@ TEST(CgenVerilog, CollidingOutputFilesFailBeforeEmission) {
   EXPECT_TRUE(std::filesystem::is_empty(directory));
 }
 
+TEST(CgenVerilog, UnknownMuxArmIsNotHighImpedance) {
+  const std::string name = "unknown_mux";
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  io->add_input("sel", 1);
+  io->set_bits("sel", 1);
+  io->add_output("y", 2);
+  io->set_bits("y", 4);
+  auto graph = io->create_graph();
+  auto mux = gu::create_typed_node(*graph, Ntype_op::Mux);
+  gu::set_ubits(graph->get_input_pin("sel"), 1);
+  gu::setup_sink_pid(mux, 0).connect_driver(graph->get_input_pin("sel"));
+  gu::setup_sink_pid(mux, 1).connect_driver(gu::create_const(*graph, *Dlop::from_pyrope("0sb?")));
+  gu::setup_sink_pid(mux, 2).connect_driver(gu::create_const(*graph, *Dlop::create_integer(3)));
+  gu::set_sbits(mux.create_driver_pin(0), 4);
+  mux.create_driver_pin(0).connect_sink(graph->get_output_pin("y"));
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream input(name + "/" + name + ".v");
+  const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+  EXPECT_EQ(verilog.find("b?"), std::string::npos) << verilog;
+  EXPECT_NE(verilog.find("bx"), std::string::npos) << verilog;
+}
+
 TEST(CgenVerilog, StructuralWiringUsesPlainVerilogAndExplicitWidths) {
   const std::string name = "structural_wiring";
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
