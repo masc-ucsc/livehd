@@ -39,7 +39,7 @@ struct Ware_environment {
   std::map<std::string, std::pair<double, double>, std::less<>> masters;  // width and height in microns
 };
 
-inline constexpr std::string_view kDefaultBsynTopology = "mixed";
+inline constexpr std::string_view kDefaultBsynTopology = "rewritten";
 
 struct Tmap_options {
   Ware_environment ware_env;
@@ -94,7 +94,7 @@ struct Tmap_options {
   bool seed_unroll = false, seed_specialize = true;
   bool seed_boundary_bits = true;  // synth.boundary_bits: trim_color_boundaries before the colored source is cut
   std::string backsynth_seed = "balanced";               // balanced, clean or native (bsyn::build_backseed)
-  std::string backsynth_topology{kDefaultBsynTopology};  // xag, or mixed: an AND-only implementation in the same graph
+  std::string backsynth_topology{kDefaultBsynTopology};  // rewritten, mixed or xag (pass.bsyn.topology)
   std::shared_ptr<const Cone_plan> cone_plan;
   // Direct seeds: a chain of one operation that is read at every stage gets a prefix network of the adder
   // architecture. False keeps such chains as written.

@@ -17,8 +17,8 @@ genrule(
 # The graph, its cuts and truth tables, and the associative/mux balances. No solver.
 cc_library(
     name = "xag",
-    srcs = ["budget.cpp", "decomposition.cpp", "truth_table.cpp", "xag.cpp", "xag_balance.cpp"],
-    hdrs = ["budget.hpp", "decomposition.hpp", "truth_table.hpp", "xag.hpp", "xag_balance.hpp"],
+    srcs = ["and_table.cpp", "budget.cpp", "decomposition.cpp", "sop_factor.cpp", "truth_table.cpp", "xag.cpp", "xag_balance.cpp"],
+    hdrs = ["and_table.hpp", "budget.hpp", "decomposition.hpp", "sop_factor.hpp", "truth_table.hpp", "xag.hpp", "xag_balance.hpp"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -27,8 +27,26 @@ cc_library(
 # Import of a blasted region with its registers, and the optimizations that keep its boundary.
 cc_library(
     name = "region",
-    srcs = ["region_import.cpp", "residual.cpp", "xag_cleanup.cpp", "xag_lnet.cpp", "xag_satsweep.cpp", "xag_sweep.cpp"],
-    hdrs = ["region_import.hpp", "residual.hpp", "xag_cleanup.hpp", "xag_lnet.hpp", "xag_satsweep.hpp", "xag_sweep.hpp"],
+    srcs = [
+        "and_rewrite.cpp",
+        "live_logic.cpp",
+        "region_import.cpp",
+        "residual.cpp",
+        "xag_cleanup.cpp",
+        "xag_lnet.cpp",
+        "xag_satsweep.cpp",
+        "xag_sweep.cpp",
+    ],
+    hdrs = [
+        "and_rewrite.hpp",
+        "live_logic.hpp",
+        "region_import.hpp",
+        "residual.hpp",
+        "xag_cleanup.hpp",
+        "xag_lnet.hpp",
+        "xag_satsweep.hpp",
+        "xag_sweep.hpp",
+    ],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -43,8 +61,10 @@ cc_library(
 cc_test(
     name = "xag_test",
     srcs = [
+        "and_table_test.cpp",
         "budget_test.cpp",
         "decomposition_test.cpp",
+        "sop_factor_test.cpp",
         "xag_balance_test.cpp",
         "xag_test.cpp",
     ],
@@ -55,6 +75,8 @@ cc_test(
 cc_test(
     name = "region_test",
     srcs = [
+        "and_rewrite_test.cpp",
+        "live_logic_test.cpp",
         "region_import_test.cpp",
         "residual_test.cpp",
         "xag_cleanup_test.cpp",

@@ -7,7 +7,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "budget.hpp"
@@ -46,25 +45,31 @@ public:
   Xsignal lxor(Xsignal a, Xsignal b);
   Xsignal lor(Xsignal a, Xsignal b) { return ~land(~a, ~b); }
   Xsignal mux(Xsignal select, Xsignal when_true, Xsignal when_false);
+  // What land() would return, when that needs no new gate.
+  std::optional<Xsignal> find_and(Xsignal a, Xsignal b) const;
   const Node& node(Id id) const { return nodes.at(id); }
   size_t size() const { return nodes.size(); }
   const std::vector<std::string>& input_names() const { return names; }
 
 private:
-  struct Key {
-    Kind kind;
-    Xsignal a, b;
-    bool operator==(const Key&) const = default;
-  };
-  struct Hash {
-    size_t operator()(const Key& k) const;
-  };
   std::vector<Node> nodes;
   std::vector<std::string> names;
-  std::unordered_map<Key, Id, Hash> index;
+  // Open addressing. A slot holds the id of a gate, whose kind and inputs are the key, or 0.
+  std::vector<Id> slots;
+  size_t gates = 0;
   void check(Xsignal signal) const;
+  std::optional<Xsignal> fold_and(Xsignal a, Xsignal b) const;
+  size_t slot(Kind kind, Xsignal a, Xsignal b) const;
   Xsignal intern(Kind kind, Xsignal a, Xsignal b);
 };
+
+// The same functions with every XOR as three ANDs. Sources keep their order, names and levels. Nothing when the work
+// or the nodes run out.
+struct And_form {
+  Xag graph;
+  std::vector<Xsignal> outputs;
+};
+std::optional<And_form> expand_xors(const Xag& graph, std::span<const Xsignal> outputs, uint32_t max_nodes, Budget& work);
 
 struct Window_limits {
   uint32_t inputs = 16;

@@ -206,6 +206,13 @@ py_test(
 )
 
 py_test(
+    name = "rewritten_smoke",
+    srcs = ["rewritten_smoke.py"],
+    data = ["//lhd", "//tech/lhdfake2n:base"],
+    legacy_create_init = 0,
+)
+
+py_test(
     name = "virtual_buffer_smoke",
     srcs = ["virtual_buffer_smoke.py"],
     data = ["//inou/lefdef:test_data", "//lhd"],

@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -21,5 +23,15 @@ struct Truth_table {
 };
 
 bool valid_truth_table(const Truth_table& table);
+
+// Word `word` of the table whose value is the input `input`.
+constexpr uint64_t input_word(uint32_t input, size_t word) {
+  constexpr std::array<uint64_t, 6> low{0xAAAAAAAAAAAAAAAAULL, 0xCCCCCCCCCCCCCCCCULL, 0xF0F0F0F0F0F0F0F0ULL,
+                                        0xFF00FF00FF00FF00ULL, 0xFFFF0000FFFF0000ULL, 0xFFFFFFFF00000000ULL};
+  if (input < low.size()) {
+    return low[input];
+  }
+  return ((word >> (input - low.size())) & 1U) != 0 ? ~uint64_t{0} : 0;
+}
 
 }  // namespace livehd::xag

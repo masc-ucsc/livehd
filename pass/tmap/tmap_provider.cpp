@@ -184,6 +184,7 @@ synth::Tmap_result map_prepared(const std::shared_ptr<hhds::Graph>& top, const s
   options.color_wire = request.color_wire;
   options.backsynth_seed = request.backsynth_seed;
   options.backsynth_topology = request.backsynth_topology;
+  options.rewritten_forms = request.backsynth_topology == "rewritten";
   options.backsynth_prefix = request.seed_prefix;
   options.prove_seed = request.prove_seed;
   const auto* plan = request.cone_plan.get();

@@ -574,45 +574,7 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
   return translate(std::move(seed), native_xor, work, reason);
 }
 
-std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& work, std::string& reason) {
-  using Kind = xag::Xag::Kind;
-  const auto& source = original.region.logic;
-  const auto& graph = source.graph;
-  constexpr uint32_t limit = 2000000;
-  if (graph.size() > limit || !work.spend(graph.size())) {
-    reason = "AIG expansion budget";
-    return {};
-  }
-  xag::Xag aig;
-  std::vector<xag::Xsignal> signals(graph.size());
-  const auto value = [&](xag::Xsignal x) { return x.inverted ? ~signals[x.id] : signals[x.id]; };
-  for (uint32_t i = 1; i < graph.size(); ++i) {
-    const auto& n = graph.node(i);
-    if (n.kind == Kind::source) {
-      signals[i] = aig.input(graph.input_names()[n.source_index], n.level);
-    } else {
-      const auto a = value(n.inputs[0]), b = value(n.inputs[1]);
-      if (n.kind == Kind::xor_gate) {
-        const auto left = aig.land(a, ~b);
-        const auto right = aig.land(~a, b);
-        signals[i] = aig.lor(left, right);
-      } else {
-        signals[i] = aig.land(a, b);
-      }
-    }
-    if (aig.size() > limit) {
-      reason = "AIG expansion node limit";
-      return {};
-    }
-  }
-  std::vector<xag::Xsignal> outputs;
-  for (const auto& o : source.outputs) {
-    outputs.push_back(value(o.signal));
-  }
-  for (const auto& s : source.state) {
-    outputs.push_back(value(s.d));
-  }
-
+xag::Residual_result optimize_ands(const xag::Xag& graph, std::span<const xag::Xsignal> outputs, xag::Budget& work) {
   // Sweep, balance, rewrite four-input cuts and resubstitute with at most
   // two inserted ANDs. Keep the divisor set small at this stage because
   // the two-node search is cubic in its size.
@@ -621,8 +583,40 @@ std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& 
   options.sweep = options.balance = options.mux_balance = options.mux_balance_per_chain = true;
   options.sweep_inputs = options.resub_inputs = 6;
   options.divisors = 8;
-  auto optimized = xag::optimize_residual(aig, outputs, options, work);
-  if (work.resource_exhausted || !optimized.network || optimized.network->outputs.size() != outputs.size()) {
+  return xag::optimize_residual(graph, outputs, options, work);
+}
+
+namespace {
+
+// The AND-only implementation of a region: its POs, then its D pins.
+struct And_logic {
+  xag::Xag graph;
+  std::vector<xag::Xsignal> roots;
+  xag::Residual_report report;
+};
+
+std::vector<xag::Xsignal> roots_of(const Backseed& seed) {
+  std::vector<xag::Xsignal> roots;
+  for (const auto& o : seed.region.logic.outputs) {
+    roots.push_back(o.signal);
+  }
+  for (const auto& s : seed.region.logic.state) {
+    roots.push_back(s.d);
+  }
+  return roots;
+}
+
+std::optional<And_logic> and_logic(const Backseed& original, xag::Budget& work, std::string& reason, const And_optimizer& optimize) {
+  const auto& graph = original.region.logic.graph;
+  constexpr uint32_t limit = 2000000;
+  const auto original_roots = roots_of(original);
+  const auto aig = xag::expand_xors(graph, original_roots, limit, work);
+  if (!aig) {
+    reason = "AIG expansion budget or node limit";
+    return {};
+  }
+  auto optimized = optimize(aig->graph, aig->outputs, work);
+  if (work.resource_exhausted || !optimized.network || optimized.network->outputs.size() != original_roots.size()) {
     reason = "incomplete AIG optimization";
     return {};
   }
@@ -632,48 +626,63 @@ std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& 
     reason = "incomplete AIG balance or changed boundary";
     return {};
   }
+  return And_logic{std::move(balanced.graph), std::move(balanced.outputs), std::move(optimized.report)};
+}
+
+// A seed of the same region over other logic, whose sources keep their order.
+std::unique_ptr<Backseed> with_logic(const Backseed& original, And_logic other, xag::Budget& work, std::string& reason,
+                                     std::span<const std::pair<xag::Xsignal, xag::Xsignal>> choices = {}) {
   auto seed = std::make_unique<Backseed>();
-  seed->aig_swept = optimized.report.sweep_wins;
-  seed->aig_rewrites = optimized.report.rewrite_wins;
-  seed->aig_resubs = optimized.report.resub_wins;
+  seed->aig_swept = other.report.sweep_wins;
+  seed->aig_rewrites = other.report.rewrite_wins;
+  seed->aig_resubs = other.report.resub_wins;
   seed->region.source = original.region.source;
   seed->region.state_bits = original.region.state_bits;
+  const auto& source = original.region.logic;
   auto& logic = seed->region.logic;
   logic.status = source.status;
+  logic.graph = std::move(other.graph);
   logic.inputs.resize(source.inputs.size());
   logic.outputs = source.outputs;
   logic.state = source.state;
-  std::vector<std::pair<xag::Xsignal, xag::Xsignal>> choices;
-  std::vector<xag::Xsignal> original_roots;
-  for (const auto& o : source.outputs) {
-    original_roots.push_back(o.signal);
-  }
-  for (const auto& s : source.state) {
-    original_roots.push_back(s.d);
-  }
-  auto both = choice_graph(graph, original_roots, balanced.graph, balanced.outputs, work);
-  if (!both) {
-    reason = "incomplete mixed graph";
-    return {};
-  }
-  seed->aig_merged = both->merged;
-  seed->aig_alike = both->candidates;
-  logic.graph = std::move(both->graph);
-  balanced.outputs = std::move(both->roots);
-  choices = std::move(both->choices);
   uint32_t next = 1;
   for (auto& input : logic.inputs) {
     input = {next++, false};
   }
   size_t index = 0;
   for (auto& o : logic.outputs) {
-    o.signal = balanced.outputs[index++];
+    o.signal = other.roots[index++];
   }
   for (auto& s : logic.state) {
     s.q = {next++, false};
-    s.d = balanced.outputs[index++];
+    s.d = other.roots[index++];
   }
   return translate(std::move(seed), original.subject.xor_nodes, work, reason, choices);
+}
+
+}  // namespace
+
+std::unique_ptr<Backseed> and_topology(const Backseed& original, xag::Budget& work, std::string& reason, const And_optimizer& optimize) {
+  auto ands = and_logic(original, work, reason, optimize);
+  return ands ? with_logic(original, std::move(*ands), work, reason) : nullptr;
+}
+
+std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& work, std::string& reason, const And_optimizer& optimize) {
+  auto ands = and_logic(original, work, reason, optimize);
+  if (!ands) {
+    return {};
+  }
+  auto both = choice_graph(original.region.logic.graph, roots_of(original), ands->graph, ands->roots, work);
+  if (!both) {
+    reason = "incomplete mixed graph";
+    return {};
+  }
+  auto seed = with_logic(original, {std::move(both->graph), std::move(both->roots), std::move(ands->report)}, work, reason, both->choices);
+  if (seed) {
+    seed->aig_merged = both->merged;
+    seed->aig_alike = both->candidates;
+  }
+  return seed;
 }
 
 std::string Backseed::bindings() const {

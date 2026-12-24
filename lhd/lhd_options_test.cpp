@@ -170,7 +170,7 @@ TEST(LhdOptions, RemovedMapperNamespacesNameTheReplacement) {
   EXPECT_NE(refused("pass.usyn.sharing_fanout", "0").find("pass.bsyn.sharing_fanout=0"), std::string::npos);
   EXPECT_NE(refused("pass.usyn.tmap_sharing_fanout", "0").find("pass.bsyn.sharing_fanout=0"), std::string::npos);
   EXPECT_NE(refused("pass.usyn.tmap_wire_cost", "5").find("synth.tmap_wire_cost=5"), std::string::npos);
-  EXPECT_NE(refused("pass.backsynth.topology", "best").find("mixed or xag"), std::string::npos);
+  EXPECT_NE(refused("pass.backsynth.topology", "best").find("rewritten, mixed or xag"), std::string::npos);
   EXPECT_NE(refused("pass.backsynth.seed", "raw").find("balanced, clean or native"), std::string::npos);
   EXPECT_NE(refused("pass.backsynth.seed", "clean").find("synth.backsynth.seed=clean"), std::string::npos);
   EXPECT_EQ(refused("pass.usyn.tmap", "none").find("pass.bsyn.tmap"), std::string::npos);
@@ -182,6 +182,7 @@ TEST(LhdOptions, RemovedMapperNamespacesNameTheReplacement) {
       {      "synth.mapper", "abc"}
   };
   EXPECT_NO_THROW(lhd::check_known_set_passes(opts));
+  EXPECT_NE(refused("pass.backsynth.topology", "rewritten").find("pass.bsyn.topology=rewritten"), std::string::npos);
 }
 
 TEST(LhdOptions, SynthCommandAndPassKeepSeparateNamespaces) {

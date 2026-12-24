@@ -27,6 +27,7 @@ trials -- is backend-neutral and lives in [`pass/synth`](../synth/README.md).
 | `abc_lnet.{hpp,cpp}` | Lnet → ABC: `lnet_to_abc` (object-for-object replay) and `lnet_into_logic` (a hook's cover network as SOP nodes) |
 | `abc_cells.{hpp,cpp}` | ABC mapped network → backend-neutral `Cell_netlist`; the Mio gate library as a `Cell_library` |
 | `abc_satopt.{hpp,cpp}` | `prove_const0`: the satopt mux-fact proof network swept by `&fraig`, registered as satopt's bit prover |
+| `rewrite_bench.cpp` | a developer benchmark, no part of `lhd`: LiveHD's optimizers of the AND form against ABC's ([below](#comparing-the-and-optimizers)) |
 
 `lhd pass abc --top <mod> lg:dir --emit-dir lg:netlist` technology-maps a
 design to a standard-cell netlist. `--emit-dir verilog:DIR` or
@@ -816,6 +817,37 @@ technology-mapping step (`&nf {D}`) for the read-back to find cells, e.g.
 `--set pass.abc.flow="strash; resyn2; &get -n; &dch -f; &nf {D}; &put"`. Run
 `lhd describe pass.abc.flow` for the in-tool cheat-sheet + the upstream `abc.rc`
 link. Keep `kAbcAliases` and that help text in sync.
+
+## Comparing the AND optimizers
+
+`rewrite_bench` runs the optimizers of LiveHD and of ABC on the same logic. It
+proves every result equal to the start and maps all of them with the native
+mapper. Save the logic of every region first:
+
+```bash
+bazel build -c opt //lhd:lhd //pass/abc:rewrite_bench
+mkdir logic
+LHD_SYNTH_LOGIC_DIR=logic bazel-bin/lhd/lhd synth design.v --top top \
+  --workdir work --set synth.liberty=cells.lib --set lhd.incremental=false
+bazel-bin/pass/abc/rewrite_bench --jobs 8 --csv rows.csv cells.lib logic/*.blif
+```
+
+The rows are totals over all regions, and the CSV has one line per region and
+method:
+
+| Method | Meaning |
+|---|---|
+| `none` | the control: the same route with no optimization |
+| `sweep` | the optimizer of `pass.bsyn.topology=mixed`: sweep, balance, rewrite and resubstitute |
+| `own` | `rewrite_ands` of [`synth/xag`](../../synth/xag/and_rewrite.hpp), which BSYN uses by default |
+| `shallow` | the same, with no output deeper than at the start |
+| `dc2`, `dch` | ABC's `dc2` and `&dch` |
+
+`alone` maps the result by itself. `mixed` offers it to the cover next to the
+AND/XOR form, as BSYN does. Both columns come once for `area`, a cover that
+ignores the clock, and once for the `fastest` one. `--period` takes a clock
+instead. The exit code is 1 when a result is wrong, or when its proof needs more
+than a fixed effort per node. The message says which.
 
 ## QoR read-back
 

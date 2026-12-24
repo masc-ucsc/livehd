@@ -2,6 +2,7 @@
 #include "xag.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <stdexcept>
 #include <vector>
@@ -22,6 +23,62 @@ TEST(Xag, StructuralHashingKeepsXorAndCanonicalComplements) {
   EXPECT_EQ(g.node(g.lxor(a, b).id).kind, Xag::Kind::xor_gate);
   EXPECT_EQ(g.node(a.id).fanouts, 2U);  // one AND, one XOR; no duplicate edges
   EXPECT_THROW(g.land({1000}, a), std::invalid_argument);
+}
+
+TEST(Xag, FindAndAnswersWithoutCreatingAGate) {
+  Xag g;
+  std::vector<Xsignal> in;
+  for (uint32_t i = 0; i < 40; ++i) {
+    in.push_back(g.input("i" + std::to_string(i)));
+  }
+  EXPECT_FALSE(g.find_and(in[0], in[1]));
+  EXPECT_EQ(g.find_and(in[0], g.constant(true)), in[0]);
+  EXPECT_EQ(g.find_and(in[0], ~in[0]), g.constant(false));
+  EXPECT_EQ(g.size(), 41U);
+  // Enough gates to make the index grow several times.
+  std::vector<Xsignal> gates;
+  for (uint32_t i = 0; i < 40; ++i) {
+    for (uint32_t j = 0; j < i; ++j) {
+      gates.push_back(g.land(in[i], ~in[j]));
+      g.lxor(in[i], in[j]);
+    }
+  }
+  const auto size = g.size();
+  for (uint32_t i = 0, k = 0; i < 40; ++i) {
+    for (uint32_t j = 0; j < i; ++j, ++k) {
+      EXPECT_EQ(g.find_and(~in[j], in[i]), gates[k]);
+      EXPECT_FALSE(g.find_and(in[i], in[j]));  // only the XOR of these two is there
+    }
+  }
+  EXPECT_EQ(g.size(), size);
+  EXPECT_THROW((void)g.find_and({100000}, in[0]), std::invalid_argument);
+}
+
+TEST(Xag, ExpandedXorsBecomeThreeAndsOfTheSameFunction) {
+  Xag g;
+  const auto a = g.input("a", 2), b = g.input("b"), c = g.input("c");
+  const auto sum = g.lxor(g.lxor(a, b), c);
+  const std::vector<Xsignal> outputs{~sum, g.land(a, c)};
+  Budget work{10000};
+  const auto form = expand_xors(g, outputs, 100, work);
+  ASSERT_TRUE(form);
+  EXPECT_EQ(form->graph.input_names(), g.input_names());
+  EXPECT_EQ(form->graph.node(1).level, 2U);
+  EXPECT_EQ(form->graph.size(), 1U + 3 + 6 + 1);
+  for (Id id = 1; id < form->graph.size(); ++id) {
+    EXPECT_NE(form->graph.node(id).kind, Xag::Kind::xor_gate);
+  }
+  const std::vector<Id> basis{1, 2, 3};
+  for (size_t i = 0; i < outputs.size(); ++i) {
+    EXPECT_EQ(basis_function(form->graph, form->outputs[i], basis, {}, work).table, basis_function(g, outputs[i], basis, {}, work).table);
+  }
+  EXPECT_FALSE(expand_xors(g, outputs, 8, work));
+  const std::array invalid{Xsignal{static_cast<Id>(g.size())}};
+  EXPECT_FALSE(expand_xors(g, invalid, 100, work));
+  Budget only_nodes{g.size()};
+  EXPECT_FALSE(expand_xors(g, outputs, 100, only_nodes));
+  Budget none{0};
+  EXPECT_FALSE(expand_xors(g, outputs, 100, none));
 }
 
 TEST(Xag, LateSourcesRaiseEveryLevelBehindThem) {

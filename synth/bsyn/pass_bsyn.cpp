@@ -155,7 +155,8 @@ void read_cover(Reader& in, const Eprp_var& var, Options& options) {
   auto& mapping = options.mapping;
   mapping.backsynth_seed = in.text("seed", "balanced", "balanced|clean|native", [](auto& v) { return one_of(v, {"balanced", "clean", "native"}); });
   mapping.backsynth_topology
-      = in.text("topology", livehd::synth::kDefaultBsynTopology.data(), "mixed|xag", [](auto& v) { return one_of(v, {"mixed", "xag"}); });
+      = in.text("topology", livehd::synth::kDefaultBsynTopology.data(), "rewritten|mixed|xag",
+                [](auto& v) { return one_of(v, {"rewritten", "mixed", "xag"}); });
   in.flag("prefix", "true", mapping.seed_prefix);
   in.flag("prove", "false", mapping.prove_seed);
   bool area = false;
@@ -422,7 +423,9 @@ void Pass_bsyn::setup() {
                        "how a region is restructured before the cover: balanced (associative balance and prefix chains), clean (also SAT sweep, rewriting "
                        "and resubstitution) or native (the graph as blasted)",
                        "balanced");
-  m.add_label_optional("topology", "mixed: every cone also offers its optimized AND-only form to the cover. xag: the AND/XOR graph alone",
+  m.add_label_optional("topology",
+                       "rewritten: every cone also offers its rewritten AND-only form to the cover, and a region may use that form alone. mixed: a weaker "
+                       "optimizer builds that form, and it is never used alone. xag: the AND/XOR graph alone",
                        livehd::synth::kDefaultBsynTopology);
   m.add_label_optional("prefix",
                        "a chain of one operation read at every stage (a fixed-priority grant) gets one prefix network of the adder "

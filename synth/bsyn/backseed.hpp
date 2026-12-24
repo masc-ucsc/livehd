@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -9,6 +10,7 @@
 
 #include "mapper.hpp"
 #include "region_import.hpp"
+#include "residual.hpp"
 #include "xag_balance.hpp"
 
 namespace livehd::bsyn {
@@ -61,10 +63,16 @@ std::unique_ptr<Backseed> build_backseed(const synth::Lnet& net, const synth::So
                                          xag::Budget& work, std::string& reason, xag::Chain_prefix chains = xag::Chain_prefix::ripple,
                                          std::span<const uint32_t> late = {}, bool factor = false, bool split_late = false, bool word = false);
 
+// How the AND-only implementation of a region is optimized before the cover sees it. The outputs keep their order.
+using And_optimizer = std::function<xag::Residual_result(const xag::Xag&, std::span<const xag::Xsignal>, xag::Budget&)>;
+xag::Residual_result optimize_ands(const xag::Xag& graph, std::span<const xag::Xsignal> outputs, xag::Budget& work);
+
 // Optimize an AND-only implementation of the same region and return one graph with both: every PO and D cone of
 // the original names its AND-only cone as a mapping choice, so a single cover picks between them cut by cut. A null
 // result with work left means keep the original seed.
-std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& work, std::string& reason);
+std::unique_ptr<Backseed> mix_topologies(const Backseed& original, xag::Budget& work, std::string& reason, const And_optimizer& optimize = optimize_ands);
+// The AND-only implementation without the original.
+std::unique_ptr<Backseed> and_topology(const Backseed& original, xag::Budget& work, std::string& reason, const And_optimizer& optimize);
 
 }  // namespace livehd::bsyn
 

@@ -13,7 +13,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <numeric>
 #include <print>
@@ -38,6 +40,7 @@
 #include "hhds/attrs/name.hpp"
 #include "hhds/attrs/srcid.hpp"
 #include "host_mem.hpp"
+#include "lnet_blif.hpp"
 #include "node_util.hpp"
 #include "predict_abc_size.hpp"
 #include "rapidjson/document.h"
@@ -51,6 +54,15 @@ namespace livehd::synth {
 namespace gu = livehd::graph_util;
 
 namespace {
+// The logic of a region as its first mapping gets it, for a benchmark of the optimizers that run in front of a mapper.
+void save_logic(const std::filesystem::path& dir, std::string name, const Lnet& net) {
+  std::ranges::replace(name, '/', '_');
+  if (const auto path = dir / (name + ".blif"); !std::filesystem::exists(path)) {
+    std::ofstream out(path);
+    write_blif(net, name, out);
+  }
+}
+
 // Distribution hint only. Follow hierarchy wrappers around the latch/AND
 // spelling emitted by expand_plain_clock_cells. Mapping eligibility is still
 // decided by analyze_clock_gates in the producing region.
@@ -1819,6 +1831,9 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (blast.status != Region_blast::Status::blasted) {
     return;  // refused (diagnosed) or over budget: work() raises refusal_ after stop()
   }
+  if (const auto* dir = livehd::debug::env<"LHD_SYNTH_LOGIC_DIR">(); dir != nullptr) {
+    save_logic(dir, rb.module_name, blast.lnet);  // the graph lock is held: one lane at a time
+  }
 
   // Only the backend's private objects are touched while the graph lock is
   // paused. HHDS graph reads, mutation, cache operations and result
@@ -1878,7 +1893,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   }
   // The other forms of a region on a failing path, one knob after the other from the best so far. All of them see the same
   // arrivals and required times, so they compare here and only the best one costs a timing of the design.
-  if (const bool try_word = q.word_saved > 0; !opts_.settled_form && (try_word || opts_.form_price > 0)) {
+  if (const bool try_word = q.word_saved > 0; !opts_.settled_form && (try_word || opts_.rewritten_forms || opts_.form_price > 0)) {
     const auto cost = [&](const Region_qor& r) {
       if (opts_.form_price > 0) {
         return r.area + double{opts_.form_price} * (r.miss + r.mean_miss);
@@ -1940,6 +1955,12 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       opts_.word_seed = true;
       attempt("word", Region_form::word, best_blast, best_clean, best_split);
       opts_.word_seed = form == "word";
+    }
+    if (opts_.rewritten_forms) {
+      attempt("ands", Region_form::ands, best_blast, best_clean, best_split);
+      if (opts_.form_price > 0) {
+        attempt("shallow", Region_form::shallow, best_blast, best_clean, best_split);
+      }
     }
     if (opts_.clean_form) {
       attempt("clean", Region_form::clean, best_blast, true, best_split);

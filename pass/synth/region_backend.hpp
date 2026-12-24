@@ -34,6 +34,8 @@ struct Region_ctx;   // below
 // The knobs of a region form, as bits. The backend records them with the seed it publishes.
 struct Region_form {
   static constexpr uint32_t word = 1, clean = 2, split_late = 4, reverse_barrel = 8, prefix = 16, sklansky = 32;
+  // Of rewritten logic: only its ANDs, without the original structure as a choice, and ANDs that make no output deeper.
+  static constexpr uint32_t ands = 64, shallow = 128;
 };
 
 // The options the region pipeline itself reads. A backend adds its own.
@@ -146,6 +148,8 @@ struct Driver_options {
   bool split_late = false;
   // Map the region with the logic its word bits have in common factored out.
   bool word_seed = false;
+  // The backend rewrites the logic. Every region then also tries Region_form::ands, and one with a price tries shallow.
+  bool rewritten_forms = false;
   std::map<std::string, uint32_t, std::less<>> late_inputs;  // Cone_choice::late of the region
   float late_target = 0;  // Cone_choice::target of the region
   std::map<std::string, int32_t, std::less<>> due_outputs;  // Cone_choice::due of the region

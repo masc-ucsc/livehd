@@ -52,6 +52,8 @@ struct Residual_report {
   uint64_t rewrite_wins = 0;
   uint64_t resub_windows = 0;
   uint64_t resub_wins = 0;
+  uint64_t factor_windows = 0;  // rewrite_ands only
+  uint64_t factor_wins = 0;
   uint64_t candidates = 0;
   uint64_t depth_rejections = 0;
   uint64_t cost_rejections = 0;

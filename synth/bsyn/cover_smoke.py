@@ -57,7 +57,10 @@ def synth(rtl, jobs, calls=80, warm=False, target=None):
         assert phases.count("pass.tmap.covers") == sum(k > 1 for _, k in groups), (phases, groups)
         if target:
             assert all(k == 1 for _, k in groups), groups
-        assert "0 replay only" in log, log
+        # Only a measured round that ends in the cover of the round before it reuses all sizes.
+        rounds = re.findall(r"backward cover cones_due\d* (WNS \S+ ps TNS \S+ ps area \S+)", log)
+        repeats = sum(before == after for before, after in zip(rounds, rounds[1:]))
+        assert f" {repeats} replay only" in log, log
     return choice, b["seed"], b["selected"], b["cover_calls"], (root / "m.v").read_bytes()
 
 

@@ -1958,8 +1958,8 @@ void check_known_set_passes(const Options& opts) {
           // Some old labels moved to synth.*, others disappeared with the mapper.
           const auto replacement = canonical_set_key(f2, ns2);
           const auto message = std::format("--set/--config '{}' was removed", key);
-          if (f2 == "topology" && value != "mixed" && value != "xag") {
-            throw Lhd_error{"usage", message, "pass.bsyn.topology supports mixed or xag"};
+          if (f2 == "topology" && value != "rewritten" && value != "mixed" && value != "xag") {
+            throw Lhd_error{"usage", message, "pass.bsyn.topology supports rewritten, mixed or xag"};
           }
           if (f2 == "seed" && value != "balanced" && value != "clean" && value != "native") {
             throw Lhd_error{"usage", message, "synth.backsynth.seed supports balanced, clean or native"};

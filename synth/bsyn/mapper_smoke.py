@@ -84,7 +84,7 @@ assert standalone["outputs"] == [str(root / "standalone")] and neighbor.read_tex
 
 # An unconstrained default invocation still builds the balanced seed.
 assert json.loads(run("describe", "synth.mapper"))["default"] == "bsyn"
-assert json.loads(run("describe", "pass.bsyn.topology"))["default"] == "mixed"
+assert json.loads(run("describe", "pass.bsyn.topology"))["default"] == "rewritten"
 assert json.loads(run("describe", "synth.backsynth.delay_exponent"))["default"] == "2"
 run("synth", rtl, "--top", "alu", "--workdir", root / "unconstrained",
     "--set", f"synth.liberty={lib}", "--result-json", root / "seed.json")
@@ -102,7 +102,7 @@ assert search["selected"]["wns_ps"] >= search["seed"]["wns_ps"] - 0.0001, search
 assert "synth.backsynth.balanced.upstream" in cold, cold
 commits = int(re.search(r" commits=(\d+)", cold)[1])
 assert f" stored={commits} " in cold, cold
-warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "pass.bsyn.topology=mixed",
+warm = run(*args, "--set", "synth.mapper=bsyn", "--set", "pass.bsyn.topology=rewritten",
            "--set", "synth.backsynth.replay=only", "--result-json", root / "warm.json")
 replay = json.loads((root / "warm.json").read_text())["qor"]["bsyn"]
 assert replay["selected"] == search["selected"], (search, replay)
@@ -175,7 +175,7 @@ def topologies(*extra):
 
 
 for mapped in topologies().values():
-    assert set(mapped) == {"mixed"}, mapped
+    assert set(mapped) == {"rewritten"}, mapped
 check_register_names()
 assert direct("rca") == ripple
 

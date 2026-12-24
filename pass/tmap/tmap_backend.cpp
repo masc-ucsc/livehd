@@ -10,6 +10,7 @@
 #include "diag.hpp"
 #include "region_blast.hpp"
 #include "synth/bsyn/backseed.hpp"
+#include "synth/xag/and_rewrite.hpp"
 
 namespace livehd::tmap {
 
@@ -425,12 +426,18 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   // Replacing the imported graph discards its preparation counters.
   const double seed_ms = seed ? seed->import_ms + seed->balance_ms + seed->cleanup_ms : 0;
   double aig_ms = 0, map_ms = 0;
-  if (seed && base_.backsynth_topology == "mixed" && seed->subject.nodes.size() > seed->subject.sources.size() + 1) {
+  if (seed && base_.backsynth_topology != "xag" && seed->subject.nodes.size() > seed->subject.sources.size() + 1) {
     xag::Budget work{xag::unlimited_work};
     work.admission = [&] { return admitted("backseed-aig"); };
     std::string reason;
     const auto start = Clock::now();
-    auto mixed = bsyn::mix_topologies(*seed, work, reason);
+    const auto chosen = [&](uint32_t knob) { return (ctx.options.form & knob) != 0; };
+    const auto rewrite = [&](const xag::Xag& graph, std::span<const xag::Xsignal> outputs, xag::Budget& budget) {
+      return xag::rewrite_ands(graph, outputs, {.keep_depth = chosen(synth::Region_form::shallow)}, budget);
+    };
+    auto mixed = base_.backsynth_topology == "mixed"     ? bsyn::mix_topologies(*seed, work, reason)
+                 : chosen(synth::Region_form::ands) ? bsyn::and_topology(*seed, work, reason, rewrite)
+                                                    : bsyn::mix_topologies(*seed, work, reason, rewrite);
     aig_ms = since(start);
     if (!mixed && work.resource_exhausted) {
       resume();
@@ -465,10 +472,10 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
         .msg("region {} nodes {} seed {:.3f} ms aig {:.3f} ms map {:.3f} ms", ctx.rb.module_name, seed->subject.nodes.size(), seed_ms, aig_ms, map_ms)
         .emit();
   }
-  if (seed && result.ok && base_.backsynth_topology == "mixed" && livehd::diag::stat_enabled("pass.tmap", "backseed-topology")) {
+  if (seed && result.ok && base_.backsynth_topology != "xag" && livehd::diag::stat_enabled("pass.tmap", "backseed-topology")) {
     livehd::diag::stat("pass.tmap", "backseed-topology", "progress")
-        .msg("region {} mixed delay {:.4f} area {:.6f} cells {} budget {:.4f}", ctx.rb.module_name, result.stats.delay, result.stats.area, result.stats.gates,
-             ctx.budget)
+        .msg("region {} {} delay {:.4f} area {:.6f} cells {} budget {:.4f}", ctx.rb.module_name, base_.backsynth_topology, result.stats.delay,
+             result.stats.area, result.stats.gates, ctx.budget)
         .emit();
   }
   if (seed && result.ok && base_.prove_seed) {

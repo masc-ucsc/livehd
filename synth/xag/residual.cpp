@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "live_logic.hpp"
 #include "xag_balance.hpp"
 #include "xag_sweep.hpp"
 
@@ -58,7 +59,7 @@ constexpr std::array patterns{
     Pattern{4, 3,                                                       {{{0, 1, true}, {4, 2}, {5, 3, true}}}},
 };
 
-uint64_t weight(Xag::Kind kind, const Residual_options& o) { return kind == Xag::Kind::and_gate ? o.and_cost : kind == Xag::Kind::xor_gate ? o.xor_cost : 0; }
+Gate_price price(const Residual_options& o) { return {o.and_cost, o.xor_cost}; }
 
 void limited(Residual_report& r, std::string reason) {
   r.exhausted = true;
@@ -69,148 +70,6 @@ void limited(Residual_report& r, std::string reason) {
 
 using Slice = Work_slice;
 
-struct Schedule {
-  std::vector<uint64_t> references;
-  std::vector<Id> order;
-  uint64_t cost = 0;
-};
-
-std::optional<Schedule> schedule(const Xag& g, std::span<const Xsignal> outputs, const Residual_options& o, Budget& work) {
-  if (!work.spend(g.size() + outputs.size())) {
-    return std::nullopt;
-  }
-  Schedule s;
-  s.references.resize(g.size());
-  std::vector<uint8_t> seen(g.size(), 0);
-  for (const auto& output : outputs) {
-    ++s.references[output.id];
-  }
-  for (const auto& output : outputs) {
-    std::vector<Id> stack{output.id};
-    while (!stack.empty()) {
-      if (!work.spend()) {
-        return std::nullopt;
-      }
-      const auto id = stack.back();
-      const auto& n = g.node(id);
-      if (seen[id] == 2 || weight(n.kind, o) == 0) {
-        stack.pop_back();
-        continue;
-      }
-      if (seen[id] == 0) {
-        seen[id] = 1;
-        for (auto in : n.inputs) {
-          ++s.references[in.id];
-          if (seen[in.id] == 0) {
-            stack.push_back(in.id);
-          }
-        }
-      } else {
-        seen[id] = 2;
-        s.order.push_back(id);
-        s.cost += weight(n.kind, o);
-        stack.pop_back();
-      }
-    }
-  }
-  return s;
-}
-
-// References include active graph edges and temporary anchors for consumers
-// not rebuilt yet. Those anchors protect outside readers during a sweep.
-// Transactions update only touched nodes and roll back without more admission.
-class Ledger {
-public:
-  Ledger(const Xag& graph, const Residual_options& options, Residual_report& report) : g(graph), o(options), r(report) {}
-  void begin() {
-    undo.clear();
-    saved_cost = cost;
-  }
-  bool change(Id root, int64_t amount, Budget& work) {
-    refs.resize(g.size(), 0);
-    std::vector<std::pair<Id, int64_t>> todo{
-        {root, amount}
-    };
-    while (!todo.empty()) {
-      if (!work.spend()) {
-        return false;
-      }
-      const auto [id, delta] = todo.back();
-      todo.pop_back();
-      ++r.reference_visits;
-      const auto before = refs[id];
-      if (delta < 0 && static_cast<uint64_t>(-delta) > before) {
-        return false;
-      }
-      undo.emplace_back(id, before);
-      refs[id] = delta < 0 ? before - static_cast<uint64_t>(-delta) : before + static_cast<uint64_t>(delta);
-      if ((before == 0) == (refs[id] == 0)) {
-        continue;
-      }
-      const auto& n = g.node(id);
-      const auto node_cost = weight(n.kind, o);
-      if (node_cost == 0) {
-        continue;
-      }
-      const int64_t step = refs[id] == 0 ? -1 : 1;
-      cost = step < 0 ? cost - node_cost : cost + node_cost;
-      for (auto in : n.inputs) {
-        todo.emplace_back(in.id, step);
-      }
-    }
-    return true;
-  }
-  void rollback() {
-    for (auto it = undo.rbegin(); it != undo.rend(); ++it) {
-      refs[it->first] = it->second;
-    }
-    cost = saved_cost;
-    undo.clear();
-  }
-  uint64_t count(Id id) const { return id < refs.size() ? refs[id] : 0; }
-  uint64_t cost = 0;
-
-private:
-  const Xag& g;
-  const Residual_options& o;
-  Residual_report& r;
-  std::vector<uint64_t> refs;
-  std::vector<std::pair<Id, uint64_t>> undo;
-  uint64_t saved_cost = 0;
-};
-
-std::optional<Residual_network> compact(const Xag& g, std::span<const Xsignal> outputs, const Residual_options& o, Budget& work) {
-  auto live = schedule(g, outputs, o, work);
-  if (!live || !work.spend(g.size())) {
-    return std::nullopt;
-  }
-  Residual_network out;
-  std::vector<Xsignal> map(g.size());
-  for (Id id = 1; id < g.size(); ++id) {
-    const auto& n = g.node(id);
-    if (n.kind == Xag::Kind::source) {
-      map[id] = out.graph.input(g.input_names()[n.source_index], n.level);
-    }
-  }
-  const auto translated = [&](Xsignal s) { return s.inverted ? ~map[s.id] : map[s.id]; };
-  for (auto id : live->order) {
-    if (!work.spend()) {
-      return std::nullopt;
-    }
-    const auto& n = g.node(id);
-    const auto a = translated(n.inputs[0]), b = translated(n.inputs[1]);
-    const auto size_before = out.graph.size();
-    map[id] = n.kind == Xag::Kind::and_gate ? out.graph.land(a, b) : out.graph.lxor(a, b);
-    if (out.graph.size() != size_before) {
-      out.estimated_cost += weight(n.kind, o);
-    }
-  }
-  for (const auto& output : outputs) {
-    out.outputs.push_back(translated(output));
-  }
-  return out;
-}
-
 using Bits = std::array<uint64_t, 4>;
 struct Divisor {
   Xsignal signal;
@@ -220,10 +79,10 @@ struct Divisor {
 class Sweep {
 public:
   Sweep(const Xag& graph, std::span<const Xsignal> roots, const Residual_options& options, Residual_report& report, Budget& work, bool rewriting)
-      : source(graph), outputs(roots), o(options), r(report), total(work), rewrite(rewriting), ledger(g, o, r) {}
+      : source(graph), outputs(roots), o(options), r(report), total(work), rewrite(rewriting), ledger(g, price(o), r.reference_visits) {}
 
   std::optional<Residual_network> run() {
-    auto plan = schedule(source, outputs, o, total);
+    auto plan = live_logic(source, outputs, price(o), total);
     if (!plan || !total.spend(source.size())) {
       return std::nullopt;
     }
@@ -293,7 +152,7 @@ public:
     for (const auto output : outputs) {
       result_outputs.push_back(translated(output));
     }
-    return compact(g, result_outputs, o, total);
+    return compact(g, result_outputs, price(o), total);
   }
 
 private:
@@ -661,12 +520,12 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Xsignal> out
     result.reason = "invalid residual output";
     return result;
   }
-  const auto before = schedule(graph, outputs, options, work);
+  const auto before = live_logic(graph, outputs, price(options), work);
   if (!before) {
     return refuse();
   }
   result.report.cost_before = before->cost;
-  current = compact(graph, outputs, options, work);
+  current = compact(graph, outputs, price(options), work);
   if (!current) {
     return refuse();
   }
@@ -680,7 +539,7 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Xsignal> out
       limited(result.report, "exact sweep support/table-word limit");
     }
     if (trial.status == Status::feasible) {
-      auto next = compact(trial.graph, trial.outputs, options, work);
+      auto next = compact(trial.graph, trial.outputs, price(options), work);
       if (!next) {
         return refuse();
       }
@@ -712,7 +571,7 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Xsignal> out
     work.absorb(trial_work);
     result.report.balance_groups = trial.groups;
     if (trial.status == Status::feasible) {
-      auto next = compact(trial.graph, trial.outputs, options, work);
+      auto next = compact(trial.graph, trial.outputs, price(options), work);
       if (!next) {
         return refuse();
       }
@@ -742,7 +601,7 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Xsignal> out
     result.report.mux_chains = trial.chains;
     result.report.mux_arms = trial.arms;
     if (trial.status == Status::feasible && trial.chains) {
-      auto next = compact(trial.graph, trial.outputs, options, work);
+      auto next = compact(trial.graph, trial.outputs, price(options), work);
       if (!next) {
         return refuse();
       }

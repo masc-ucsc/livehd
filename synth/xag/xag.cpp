@@ -6,22 +6,13 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 
 namespace livehd::xag {
 
-Xag::Xag() : nodes(1) {}
-
-size_t Xag::Hash::operator()(const Key& k) const {
-  size_t h = static_cast<size_t>(k.kind);
-  const auto mix = [&](size_t v) { h ^= v + 0x9e3779b9U + (h << 6) + (h >> 2); };
-  mix(k.a.id);
-  mix(k.a.inverted);
-  mix(k.b.id);
-  mix(k.b.inverted);
-  return h;
-}
+Xag::Xag() : nodes(1), slots(64) {}
 
 void Xag::check(Xsignal s) const {
   if (s.id >= nodes.size()) {
@@ -56,13 +47,25 @@ void Xag::arrive(std::span<const uint32_t> source_levels) {
   }
 }
 
+size_t Xag::slot(Kind kind, Xsignal a, Xsignal b) const {
+  const auto literal = [](Xsignal x) { return (uint64_t{x.id} << 1U) | uint64_t{x.inverted}; };
+  const auto second = literal(b) + (kind == Kind::xor_gate ? uint64_t{1} << 34U : 0);
+  const auto mixed = (literal(a) * 0x9E3779B97F4A7C15ULL) ^ (second * 0xC2B2AE3D27D4EB4FULL);
+  const auto mask = slots.size() - 1;
+  for (auto at = static_cast<size_t>(mixed ^ (mixed >> 32U)) & mask;; at = (at + 1) & mask) {
+    const auto id = slots[at];
+    if (id == 0 || (nodes[id].kind == kind && nodes[id].inputs[0] == a && nodes[id].inputs[1] == b)) {
+      return at;
+    }
+  }
+}
+
 Xsignal Xag::intern(Kind kind, Xsignal a, Xsignal b) {
   if (b < a) {
     std::swap(a, b);
   }
-  Key key{kind, a, b};
-  if (auto it = index.find(key); it != index.end()) {
-    return {it->second};
+  if (const auto id = slots[slot(kind, a, b)]; id != 0) {
+    return {id};
   }
   if (nodes.size() >= std::numeric_limits<Id>::max()) {
     throw std::length_error("XAG node limit");
@@ -75,11 +78,20 @@ Xsignal Xag::intern(Kind kind, Xsignal a, Xsignal b) {
   nodes.push_back(n);
   ++nodes[a.id].fanouts;
   ++nodes[b.id].fanouts;
-  index.emplace(key, id);
+  if (2 * ++gates > slots.size()) {
+    slots.assign(2 * slots.size(), 0);
+    for (Id i = 1; i < nodes.size(); ++i) {
+      if (nodes[i].kind == Kind::and_gate || nodes[i].kind == Kind::xor_gate) {
+        slots[slot(nodes[i].kind, nodes[i].inputs[0], nodes[i].inputs[1])] = i;
+      }
+    }
+  } else {
+    slots[slot(kind, a, b)] = id;
+  }
   return {id};
 }
 
-Xsignal Xag::land(Xsignal a, Xsignal b) {
+std::optional<Xsignal> Xag::fold_and(Xsignal a, Xsignal b) const {
   check(a);
   check(b);
   if (a.id == 0) {
@@ -91,7 +103,23 @@ Xsignal Xag::land(Xsignal a, Xsignal b) {
   if (a.id == b.id) {
     return a.inverted == b.inverted ? a : constant(false);
   }
-  return intern(Kind::and_gate, a, b);
+  return std::nullopt;
+}
+
+Xsignal Xag::land(Xsignal a, Xsignal b) {
+  const auto folded = fold_and(a, b);
+  return folded ? *folded : intern(Kind::and_gate, a, b);
+}
+
+std::optional<Xsignal> Xag::find_and(Xsignal a, Xsignal b) const {
+  if (const auto folded = fold_and(a, b)) {
+    return folded;
+  }
+  if (b < a) {
+    std::swap(a, b);
+  }
+  const auto id = slots[slot(Kind::and_gate, a, b)];
+  return id != 0 ? std::optional<Xsignal>({id}) : std::nullopt;
 }
 
 Xsignal Xag::lxor(Xsignal a, Xsignal b) {
@@ -131,6 +159,40 @@ Xsignal Xag::mux(Xsignal s, Xsignal t, Xsignal f) {
   }
   // XOR form retains the datapath's XOR structure and the equality shortcut.
   return lxor(f, land(s, lxor(t, f)));
+}
+
+std::optional<And_form> expand_xors(const Xag& graph, std::span<const Xsignal> outputs, uint32_t max_nodes, Budget& work) {
+  if (graph.size() > max_nodes || !work.spend(graph.size() + outputs.size())) {
+    return std::nullopt;
+  }
+  And_form out;
+  std::vector<Xsignal> signals(graph.size());
+  const auto value = [&](Xsignal x) { return x.inverted ? ~signals[x.id] : signals[x.id]; };
+  for (Id i = 1; i < graph.size(); ++i) {
+    const auto& n = graph.node(i);
+    if (n.kind == Xag::Kind::source) {
+      signals[i] = out.graph.input(graph.input_names()[n.source_index], n.level);
+    } else {
+      const auto a = value(n.inputs[0]), b = value(n.inputs[1]);
+      if (n.kind == Xag::Kind::xor_gate) {
+        const auto left = out.graph.land(a, ~b);
+        const auto right = out.graph.land(~a, b);
+        signals[i] = out.graph.lor(left, right);
+      } else {
+        signals[i] = out.graph.land(a, b);
+      }
+    }
+    if (out.graph.size() > max_nodes) {
+      return std::nullopt;
+    }
+  }
+  for (const auto& o : outputs) {
+    if (o.id >= signals.size()) {
+      return std::nullopt;
+    }
+    out.outputs.push_back(value(o));
+  }
+  return out;
 }
 
 namespace {
@@ -402,15 +464,13 @@ Window_function window_function(const Xag& g, const Xag_window& w, Budget& work)
   }
   const auto root = local(w.root);
   std::vector<uint64_t> values(position.size());
-  constexpr std::array<uint64_t, 6> variable{0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL,
-                                             0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
   for (size_t word = 0; word < out.table.words.size(); ++word) {
     if (!work.spend(values.size())) {
       out.status = Status::search_exhausted;
       return out;
     }
     for (uint32_t j = 0; j < w.leaves.size(); ++j) {
-      values[j + 1] = j < 6 ? variable[j] : ((word >> (j - 6)) & 1) ? ~uint64_t{0} : 0;
+      values[j + 1] = input_word(j, word);
     }
     const auto read = [&](Xsignal s) {
       const auto value = values[s.id];

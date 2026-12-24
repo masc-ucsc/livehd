@@ -349,6 +349,12 @@ boundary tables; a LUT may carry its SOP as side data.
   gates with complemented edges folded into their tables, dead logic dropped.
   The unate cover's source network.
 
+`LHD_SYNTH_LOGIC_DIR=<existing directory>` saves the Lnet of every mapped
+region as `<region>.blif` for experiments outside the flow (`lnet_blif.hpp`).
+Registers become ports there. A region that comes from the cache is not
+blasted, so use `lhd.incremental=false`. `//pass/abc:rewrite_bench` reads these
+files.
+
 ## The backend seam (`region_backend.hpp`)
 
 A `Region_backend` gives each parallel lane its own session (`lane()`,

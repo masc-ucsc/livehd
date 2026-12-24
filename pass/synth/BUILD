@@ -82,9 +82,13 @@ genrule(
 
 cc_library(
     name = "lnet",
-    srcs = ["lnet.cpp"],
+    srcs = [
+        "lnet.cpp",
+        "lnet_blif.cpp",
+    ],
     hdrs = [
         "lnet.hpp",
+        "lnet_blif.hpp",
         "lnet_ops.hpp",
     ],
     copts = COPTS,
@@ -113,6 +117,7 @@ cc_library(
             "*_test.cpp",
             "*_smoke.cpp",
             "lnet.cpp",
+            "lnet_blif.cpp",
         ],
     ),
     hdrs = glob(
@@ -356,7 +361,10 @@ cc_test(
 
 cc_test(
     name = "lnet_test",
-    srcs = ["lnet_test.cpp"],
+    srcs = [
+        "lnet_blif_test.cpp",
+        "lnet_test.cpp",
+    ],
     copts = COPTS,
     deps = [
         ":lnet",

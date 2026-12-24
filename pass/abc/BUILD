@@ -1,7 +1,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-load("//tools:regression.bzl", "cc_test")
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("//tools:regression.bzl", "cc_test", "py_test")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
 # Mapper-engine identity for the persistent synthesis cache: this package, the
@@ -24,6 +24,7 @@ filegroup(
         exclude = [
             "abc_salt.hpp",
             "*test*.cpp",
+            "*_bench.cpp",
             "*_smoke.cpp",
         ],
     ),
@@ -56,6 +57,7 @@ cc_library(
         ["*.cpp"],
         exclude = [
             "*test*.cpp",
+            "*_bench.cpp",
             "*_smoke.cpp",
         ],
     ),
@@ -160,6 +162,32 @@ cc_test(
         "@abc",
         "@googletest//:gtest_main",
     ],
+)
+
+# The optimizers of the AND form of a region against those of ABC, under the BSYN mapper.
+cc_binary(
+    name = "rewrite_bench",
+    srcs = ["rewrite_bench.cpp"],
+    copts = COPTS,
+    deps = [
+        "//pass/synth:lnet",
+        "//pass/tmap:mapper",
+        "//synth/bsyn:backseed",
+        "//synth/xag:region",
+        "//synth/xag:xag",
+        "@abc",
+    ],
+)
+
+py_test(
+    name = "rewrite_bench_smoke",
+    srcs = ["rewrite_bench_smoke.py"],
+    data = [
+        ":rewrite_bench",
+        "//lhd",
+        "//tech/lhdfake2n:base",
+    ],
+    legacy_create_init = 0,
 )
 
 cc_test(

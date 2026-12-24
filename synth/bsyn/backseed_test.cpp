@@ -5,6 +5,7 @@
 #include <format>
 #include <random>
 
+#include "and_rewrite.hpp"
 #include "backchoice.hpp"
 #include "gtest/gtest.h"
 #include "pass/tmap/test_library.hpp"
@@ -13,6 +14,10 @@
 namespace livehd::bsyn {
 namespace {
 using synth::Lnet;
+
+xag::Residual_result rewrite(const xag::Xag& graph, std::span<const xag::Xsignal> outputs, xag::Budget& work) {
+  return xag::rewrite_ands(graph, outputs, {}, work);
+}
 
 TEST(Backseed, LateSelectSharesBothCofactorsAcrossInvertedOutputs) {
   Lnet net;
@@ -419,6 +424,34 @@ TEST(Backseed, MixedKeepsTheParityCell) {
   EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
 }
 
+// The same product of two sums, written as four products: the original structure stays a choice only in the mixed graph.
+TEST(Backseed, RewrittenAndsReplaceTheOriginal) {
+  Lnet net;
+  const auto a = net.add_input("a"), b = net.add_input("b"), c = net.add_input("c"), d = net.add_input("d");
+  const auto both = [&](uint32_t x, uint32_t y) { return net.add_lut({x, y}, Lnet::kAnd2); };
+  const auto either = [&](uint32_t x, uint32_t y) { return net.add_lut({x, y}, Lnet::kOr2); };
+  net.add_output(either(either(both(a, c), both(a, d)), either(both(b, c), both(b, d))), "z");
+  xag::Budget work{xag::unlimited_work}, none{0};
+  std::string why;
+  const auto seed = build_backseed(net, {}, true, "native", work, why);
+  ASSERT_TRUE(seed) << why;
+  const auto gates = [](const Backseed& s) { return count_of(s.region.logic.graph, xag::Xag::Kind::and_gate); };
+  EXPECT_EQ(gates(*seed), 7u);
+  const auto alone = and_topology(*seed, work, why, rewrite), mixed = mix_topologies(*seed, work, why, rewrite);
+  ASSERT_TRUE(alone && mixed) << why;
+  EXPECT_EQ(gates(*alone), 3u);
+  EXPECT_TRUE(alone->subject.choices.empty());
+  EXPECT_EQ(gates(*mixed), 10u);
+  EXPECT_EQ(mixed->aig_roots, 1u);
+  EXPECT_FALSE(and_topology(*seed, none, why, rewrite));
+  const auto lib = tmap::test::library_of(tmap::test::rich_library());
+  for (const auto* candidate : {alone.get(), mixed.get()}) {
+    const auto mapped = map(candidate->subject, lib, {});
+    ASSERT_TRUE(mapped.ok) << mapped.reason;
+    EXPECT_EQ(prove_backseed(net, mapped.netlist, lib.cells()), Seed_proof::proven);
+  }
+}
+
 TEST(Backseed, CompleteBoundary) {
   Lnet net;
   auto a = net.add_input("a");
@@ -476,14 +509,15 @@ TEST(Backseed, CompleteBoundary) {
       const std::vector<uint64_t> expected{u, ~u, 0, v, ~u, v};
       EXPECT_EQ(tmap::test::simulate(seed->subject, inputs), expected);
       if (std::string_view(mode) == "balanced" || std::string_view(mode) == "clean") {
-        auto aig = mix_topologies(*seed, work, why);
-        ASSERT_TRUE(aig) << why;
-        EXPECT_EQ(tmap::test::simulate(aig->subject, inputs), expected);
-        auto trial = map(aig->subject, lib, {});
-        ASSERT_TRUE(trial.ok) << trial.reason;
-        EXPECT_EQ(prove_backseed(net, trial.netlist, lib.cells()), Seed_proof::proven);
-        aig->cover = trial.roots;
-        EXPECT_TRUE(aig->bind_cover(trial.netlist, lib));
+        for (auto& aig : {mix_topologies(*seed, work, why), mix_topologies(*seed, work, why, rewrite), and_topology(*seed, work, why, rewrite)}) {
+          ASSERT_TRUE(aig) << why;
+          EXPECT_EQ(tmap::test::simulate(aig->subject, inputs), expected);
+          auto trial = map(aig->subject, lib, {});
+          ASSERT_TRUE(trial.ok) << trial.reason;
+          EXPECT_EQ(prove_backseed(net, trial.netlist, lib.cells()), Seed_proof::proven);
+          aig->cover = trial.roots;
+          EXPECT_TRUE(aig->bind_cover(trial.netlist, lib));
+        }
       }
       auto mapped = map(seed->subject, lib, {});
       ASSERT_TRUE(mapped.ok) << mapped.reason;

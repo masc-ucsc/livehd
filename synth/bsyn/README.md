@@ -26,7 +26,7 @@ boundaries once the mapped timing is known.
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `pass.bsyn.topology` | `mixed` | `mixed`: every cone also offers its optimized AND-only form to the cover. `xag`: the AND/XOR graph alone. |
+| `pass.bsyn.topology` | `rewritten` | `rewritten`: every cone also offers its rewritten AND-only form to the cover, and a region may use that form alone. `mixed`: a weaker optimizer builds that form, and it is never used alone. `xag`: the AND/XOR graph alone. |
 | `pass.bsyn.area` | `false` | Allow native peephole cleanup on area covers. |
 | `pass.bsyn.prefix` | `true` | Build a shared prefix network for eligible chains. |
 | `pass.bsyn.sharing_fanout` | `16` | Readers from which a shared cone maps as its own boundary. `0` disables. |
@@ -36,17 +36,26 @@ boundaries once the mapped timing is known.
 
 ## One graph with two topologies
 
-With `pass.bsyn.topology=mixed` (the default) BSYN maps each region once, on a
-graph that holds both an AND/XOR structure and an AND-only one.
-`--set pass.bsyn.topology=xag` keeps the original seed alone.
+BSYN maps each region on a graph that holds both an AND/XOR structure and an
+AND-only one. `--set pass.bsyn.topology=xag` keeps the original seed alone.
 
 The AIG starts from the optimized seed. Each XOR becomes two products
-and their OR, represented by ANDs and complemented edges. The native
-optimizer sweeps equivalent functions, balances logic and mux chains,
-rewrites four-input cuts and tries resubstitution with up to two new
-ANDs. A final balance exposes the result to cut enumeration. Rewrites
-and resubstitution cannot introduce XOR nodes in this branch. The cover
+and their OR, represented by ANDs and complemented edges.
+[`rewrite_ands`](../xag/and_rewrite.hpp) then removes gates: it replaces
+four-input cuts with the best structure of a complete table and factors
+larger cones again. A final balance exposes the result to cut enumeration.
+Rewriting cannot introduce XOR nodes in this branch. The cover
 still has access to the full cell library, including XOR gates.
+
+The original structure can hide a saving, so every region is also mapped from
+the rewritten ANDs alone. It keeps the smaller result when both meet the budget
+of the region, and the one with the smaller area × delay² otherwise. The rewriter
+only counts gates, so an output can end deeper. A region that is remapped for
+the critical paths therefore also tries a rewrite that makes no output deeper.
+
+`--set pass.bsyn.topology=mixed` maps each region once, with a weaker optimizer
+for the AND-only structure: it sweeps equivalent functions, balances logic and
+mux chains, rewrites cuts and tries resubstitution with up to two new ANDs.
 
 The optimized AIG is rebuilt on
 top of the XAG one node at a time. An operand already proven equal to
@@ -64,8 +73,8 @@ structure. The cover can then change structure at any internal
 function, not once per region. A choice that would read its own
 function is dropped. The three ANDs of an XOR are no choice next to
 the XOR node. An alternative outside the cover keeps its area-flow
-price in the exact area rounds, so the single mapping costs little more
-than mapping one structure.
+price in the exact area rounds, so mapping both costs little more than
+mapping one structure.
 
 A node with alternatives keeps the cut limit once per structure. Its
 own cuts and the imported ones would otherwise compete for one limit,
@@ -669,10 +678,10 @@ The colors fix what one mapper run sees, so the regions of a path have to agree 
 - a price: the area one ps is worth to the design under area × delay².
 
 The region then maps its forms one knob at a time from the best so far (`Region_driver::map_region`): cleanup, prefix and
-Sklansky carries, reversed shifter stages, a late input split to the last select, and shared word logic (below). They all
-see the same times, so they compare inside the region, by area plus the price of the miss, and only the best one costs a
-timing of the design. A form that ends in a subject already mapped is not mapped again. Source, region and command-line
-pins still apply. `-d region-forms` lists every trial.
+Sklansky carries, reversed shifter stages, a late input split to the last select, shared word logic (below) and the two
+forms of the rewritten logic. They all see the same times, so they compare inside the region, by area plus the price of
+the miss, and only the best one costs a timing of the design. A form that ends in a subject already mapped is not mapped
+again. Source, region and command-line pins still apply. `-d region-forms` lists every trial.
 
 After a win the design is timed again and `cones_due2`, `cones_due3`, ... follow. A round changes only the regions that fail
 now. The others keep the request they were mapped for, and so their cells. A region mapped before keeps its form. When a
