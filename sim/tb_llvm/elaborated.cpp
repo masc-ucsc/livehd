@@ -1942,8 +1942,15 @@ private:
       case N::Lnast_ntype_get_mask: {
         const auto hi = third.is_invalid() ? third : ln_.get_sibling_next(third);
         const auto window = upass::selection_window(ln_, third, hi, true);
-        if (!window || window->hi > livehd::kMaxIntTypeWidth) {
-          fail(stmt, "test bit selection needs a bounded constant window");
+        if (!window) {
+          if (const auto bits = upass::indexed_test_width(ln_, stmt, third, hi)) {
+            assign(name, {shift(read(second), read(third), *bits, false), {*bits, false}});
+            return;
+          }
+          fail(stmt, "test bit selection needs a bounded constant width");
+        }
+        if (window->hi > livehd::kMaxIntTypeWidth) {
+          fail(stmt, "test bit selection exceeds the maximum width");
         }
         const auto source = read(second);
         const auto width = std::max(window->hi, source.type.bits);
@@ -2090,32 +2097,35 @@ private:
       }
       case N::Lnast_ntype_shl:
       case N::Lnast_ntype_sra: {
-        const auto width = N::is_shl(op) ? type->bits : std::max(type->bits, left.type.bits);
-        const auto x = resize(left, width);
-        const auto amount_bits = std::max<unsigned>(right.type.bits, std::bit_width(width));
-        const auto amount = resize(right, amount_bits);
-        const auto overflow = b_.CreateICmpUGE(amount, llvm::ConstantInt::get(module_.ity(amount_bits), width));
-        if (width > kMaxBarrelShift && !llvm::isa<llvm::ConstantInt>(amount) && module_.mod().getDataLayout().isLittleEndian()) {
-          const auto shifted = shift_words(x, N::is_shl(op), !N::is_shl(op) && left.type.sign, amount, overflow, width);
-          result = N::is_shl(op) ? shifted : b_.CreateIntCast(shifted, module_.ity(type->bits), left.type.sign);
-          break;
-        }
-        const auto bound = llvm::ConstantInt::get(module_.ity(width), width - 1);
-        const auto safe = b_.CreateSelect(overflow, bound, b_.CreateIntCast(amount, module_.ity(width), false));
-        if (N::is_shl(op)) {
-          const auto zero = llvm::ConstantInt::get(module_.ity(width), 0);
-          result = b_.CreateSelect(overflow, zero, b_.CreateShl(x, safe));
-        } else {
-          const auto shifted = left.type.sign ? b_.CreateAShr(x, safe) : b_.CreateLShr(x, safe);
-          const auto zero = llvm::ConstantInt::get(module_.ity(width), 0);
-          const auto extension = left.type.sign ? b_.CreateAShr(x, bound) : zero;
-          result = b_.CreateIntCast(b_.CreateSelect(overflow, extension, shifted), module_.ity(type->bits), left.type.sign);
-        }
+        result = shift(left, right, type->bits, N::is_shl(op));
         break;
       }
       default: fail(stmt, "unsupported elaborated binary operator");
     }
     assign(name, {result, *type});
+  }
+
+  Value* shift(Scalar left, Scalar right, unsigned bits, bool shl) {
+    const auto width = shl ? bits : std::max(bits, left.type.bits);
+    const auto x = resize(left, width);
+    const auto amount_bits = std::max<unsigned>(right.type.bits, std::bit_width(width));
+    const auto amount = resize(right, amount_bits);
+    const auto overflow = b_.CreateICmpUGE(amount, llvm::ConstantInt::get(module_.ity(amount_bits), width));
+    if (width > kMaxBarrelShift && !llvm::isa<llvm::ConstantInt>(amount) && module_.mod().getDataLayout().isLittleEndian()) {
+      const auto shifted = shift_words(x, shl, !shl && left.type.sign, amount, overflow, width);
+      return shl ? shifted : b_.CreateIntCast(shifted, module_.ity(bits), left.type.sign);
+    }
+    const auto bound = llvm::ConstantInt::get(module_.ity(width), width - 1);
+    const auto safe = b_.CreateSelect(overflow, bound, b_.CreateIntCast(amount, module_.ity(width), false));
+    if (shl) {
+      const auto zero = llvm::ConstantInt::get(module_.ity(width), 0);
+      return b_.CreateSelect(overflow, zero, b_.CreateShl(x, safe));
+    } else {
+      const auto shifted = left.type.sign ? b_.CreateAShr(x, safe) : b_.CreateLShr(x, safe);
+      const auto zero = llvm::ConstantInt::get(module_.ity(width), 0);
+      const auto extension = left.type.sign ? b_.CreateAShr(x, bound) : zero;
+      return b_.CreateIntCast(b_.CreateSelect(overflow, extension, shifted), module_.ity(bits), left.type.sign);
+    }
   }
 
   // Legalizing a variable shift of iN creates a barrel of dependent half-width shifts that grows faster than N.

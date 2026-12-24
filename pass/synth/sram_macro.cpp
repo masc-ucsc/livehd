@@ -6,6 +6,7 @@
 #include <format>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 
 #include "diag.hpp"
@@ -13,6 +14,7 @@
 #include "graph/cell.hpp"
 #include "memory_module.hpp"
 #include "node_util.hpp"
+#include "sram_layout.hpp"
 #include "synth_policy.hpp"
 
 namespace gu = livehd::graph_util;
@@ -112,28 +114,22 @@ std::pair<std::string, int> role_of(const std::string& name) {
   return {name.substr(0, cut), std::atoi(name.c_str() + cut + 1)};
 }
 
-double snap_up(double v, double grid) { return grid > 0 ? std::ceil(v / grid - 1e-9) * grid : v; }
-
 struct Geometry {
-  double w = 0, h = 0;
+  double w, h;
 };
 
-Geometry geometry_of(const Sram_tech& t, uint64_t bits, uint64_t size, int ports, size_t in_pins, size_t out_pins, size_t clocks) {
-  const double stored = static_cast<double>(bits) * static_cast<double>(size);
-  const double area = stored * t.um2_per_bit * (1.0 + t.port_growth * std::max(0, ports - 2));
-  double h = std::sqrt(area * t.aspect);
-  double w = area / h;
-  const double off_lr = 6 * t.lr_pitch_um, off_tb = 6 * t.tb_pitch_um;
-  // pins: inputs split over the left and right edges, outputs and clocks over the top and bottom
-  h = std::max(h, 2 * off_lr + std::ceil(static_cast<double>(in_pins) / 2) * t.lr_pitch_um);
-  w = std::max(w, 2 * off_tb + std::ceil(static_cast<double>(out_pins + clocks) / 2) * t.tb_pitch_um);
-  return {snap_up(std::max(w, t.min_dim_um), t.snap_w_um), snap_up(std::max(h, t.min_dim_um), t.snap_h_um)};
-}
-
-std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const Geometry& g, const Sram_tech& t) {
-  std::string out = std::format("MACRO {}\n  FOREIGN {} 0 0 ;\n  SYMMETRY X Y R90 ;\n  SIZE {:.3f} BY {:.3f} ;\n  CLASS BLOCK ;\n", name, name, g.w, g.h);
-  const double off_lr = 6 * t.lr_pitch_um, off_tb = 6 * t.tb_pitch_um;
-  size_t left = 0, right = 0, top = 0, bottom = 0;
+std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const Sram_layout& plan, const Sram_tech& t) {
+  int decimals = 3;
+  for (int64_t scale = 1000; scale % t.dbu; scale *= 10) {
+    if (++decimals > 9) {
+      throw std::invalid_argument("SRAM database units have no exact decimal representation");
+    }
+  }
+  const auto um = [&](double v) { return std::format("{:.{}f}", v / t.dbu, decimals); };
+  const auto rect_text = [&](const physical::Rect& r) { return std::format("{} {} {} {}", um(r.xl), um(r.yl), um(r.xh), um(r.yh)); };
+  std::string out
+      = std::format("MACRO {}\n  FOREIGN {} 0 0 ;\n  SYMMETRY X Y R90 ;\n  SIZE {} BY {} ;\n  CLASS BLOCK ;\n", name, name, um(plan.width), um(plan.height));
+  size_t lr = 0, tb = 0;
   const auto emit = [&](const std::string& pin, bool input, const std::string& layer, const std::string& rect) {
     out += std::format(
         "  PIN {}\n    DIRECTION {} ;\n    USE SIGNAL ;\n    SHAPE ABUTMENT ;\n    PORT\n      LAYER {} ;\n      RECT {} ;\n    "
@@ -145,34 +141,23 @@ std::string lef_of(const std::string& name, const std::vector<Pin>& pins, const 
     for (uint32_t b = 0; b < p.bits; ++b) {
       const auto pname = p.bits > 1 ? std::format("{}[{}]", p.name, b) : p.name;
       if (p.input && !clock) {
-        const bool on_left = (left + right) % 2 == 0;
-        const double y = off_lr + static_cast<double>(on_left ? left++ : right++) * t.lr_pitch_um;
-        const double x0 = on_left ? 0.0 : g.w - t.lr_len_um, x1 = on_left ? t.lr_len_um : g.w;
-        emit(pname, true, t.lr_layer, std::format("{:.3f} {:.3f} {:.3f} {:.3f}", x0, y, x1, y + t.lr_width_um));
+        emit(pname, true, t.lr_layer, rect_text(plan.lr.at(lr++)));
       } else {
-        const bool on_top = (top + bottom) % 2 == 0;
-        const double x = off_tb + static_cast<double>(on_top ? top++ : bottom++) * t.tb_pitch_um;
-        const double y0 = on_top ? g.h - t.tb_len_um : 0.0, y1 = on_top ? g.h : t.tb_len_um;
-        emit(pname, p.input, t.tb_layer, std::format("{:.3f} {:.3f} {:.3f} {:.3f}", x, y0, x + t.tb_width_um, y1));
+        emit(pname, p.input, t.tb_layer, rect_text(plan.tb.at(tb++)));
       }
     }
   }
   for (const char* rail : {"VSS", "VDD"}) {
     const bool vdd = std::string(rail) == "VDD";
     out += std::format("  PIN {}\n    DIRECTION INOUT ;\n    USE {} ;\n    PORT\n      LAYER {} ;\n", rail, vdd ? "POWER" : "GROUND", t.supply_layer);
-    const double span = t.supply_vertical ? g.w : g.h;
-    for (double p = t.supply_pitch_um * (vdd ? 1.5 : 0.5); p + t.supply_width_um < span; p += 2 * t.supply_pitch_um) {
-      if (t.supply_vertical) {
-        out += std::format("      RECT {:.3f} 0.216 {:.3f} {:.3f} ;\n", p, p + t.supply_width_um, g.h - 0.216);
-      } else {
-        out += std::format("      RECT 0.216 {:.3f} {:.3f} {:.3f} ;\n", p, g.w - 0.216, p + t.supply_width_um);
-      }
+    for (const auto& rect : plan.supplies[vdd]) {
+      out += std::format("      RECT {} ;\n", rect_text(rect));
     }
     out += std::format("    END\n  END {}\n", rail);
   }
   out += "  OBS\n";
   for (const auto& layer : t.obs_layers) {
-    out += std::format("    LAYER {} ;\n    RECT 0 0 {:.3f} {:.3f} ;\n", layer, g.w, g.h);
+    out += std::format("    LAYER {} ;\n    RECT 0 0 {} {} ;\n", layer, um(plan.width), um(plan.height));
   }
   out += std::format("  END\nEND {}\n\n", name);
   return out;
@@ -438,7 +423,7 @@ Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& inpu
     for (const auto& p : pins) {
       if (p.input) {
         if (p.name.starts_with("clk")) {
-          ++clocks;
+          clocks += p.bits;
         } else {
           in_bits += p.bits;
         }
@@ -457,9 +442,17 @@ Sram_result macro_memories(const std::vector<std::shared_ptr<hhds::Graph>>& inpu
       continue;
     }
     const int rd = static_cast<int>(shape.read_sync.size());
-    const auto g = geometry_of(tech, shape.bits, shape.size, rd + shape.writes, in_bits, out_bits, clocks);
+    const auto stored = static_cast<double>(shape.bits) * shape.size;
+    const auto area = stored * tech.um2_per_bit * (1.0 + tech.port_growth * std::max(0, rd + shape.writes - 2));
+    Sram_layout plan;
+    try {
+      plan = plan_sram(tech, area, in_bits, out_bits + clocks);
+    } catch (const std::invalid_argument& ex) {
+      throw std::invalid_argument(std::format("SRAM {}: {}", name, ex.what()));
+    }
+    const Geometry g{static_cast<double>(plan.width) / tech.dbu, static_cast<double>(plan.height) / tech.dbu};
     result.liberties.emplace_back(name, liberty_of(name, pins, shape, g, tech, sync_out));
-    result.lef += lef_of(name, pins, g, tech);
+    result.lef += lef_of(name, pins, plan, tech);
     auto& macro = result.macros.emplace_back(Sram_macro{name, shape.bits, shape.size, rd, shape.writes, g.w, g.h, {}});
     // Capture port timing before deleting the body. Async reads remain live with the clock stopped.
     if (shape.gateable_clock) {

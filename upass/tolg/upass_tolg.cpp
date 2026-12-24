@@ -566,6 +566,10 @@ absl::node_hash_map<std::string, Const_clock_reach>& const_clock_memo() {
 struct Clock_given {
   hhds::Pin_class driver;
   const Dlop* value = nullptr;
+  // A wide instance can reconverge on the same upstream pin through many
+  // inputs. Cache failures too, but only for this graph, assumption and
+  // remaining depth. An instance body starts a fresh walk with no assumption.
+  mutable absl::flat_hash_map<std::pair<hhds::Pin_class, int>, std::optional<Dlop>> memo{};
 };
 
 constexpr int kClockHops = 8;  // bounds a backward clock-path fold
@@ -587,8 +591,16 @@ constexpr int kClockHops = 8;  // bounds a backward clock-path fold
   if (livehd::graph_util::is_graph_input_pin(d)) {
     return std::nullopt;
   }
+  const auto key = std::pair{d, hops};
+  if (const auto it = given.memo.find(key); it != given.memo.end()) {
+    return it->second;
+  }
   auto v = fold_clock_cell(d, given, hops);
-  return v && v->is_numeric() ? v : std::nullopt;
+  if (v && !v->is_numeric()) {
+    v.reset();
+  }
+  given.memo.emplace(key, v);
+  return v;
 }
 
 // Bit 0 of a clock-path value: all a clock pin samples.
@@ -765,6 +777,7 @@ const Const_clock_reach& const_clock_reach(const std::shared_ptr<hhds::Graph>& g
     if (!seen.insert(d).second) {
       continue;
     }
+    const Clock_given given{d, &v};
     for (const auto& e : d.out_edges()) {
       if (gu::is_graph_output_pin(e.sink)) {
         out.outputs.emplace_back(std::string(e.sink.get_pin_name()), v);
@@ -813,7 +826,7 @@ const Const_clock_reach& const_clock_reach(const std::shared_ptr<hhds::Graph>& g
         continue;
       }
       for (auto dp : n.out_sorted_pins()) {
-        if (auto folded = fold_clock_cell(dp, Clock_given{d, &v}, kClockHops)) {
+        if (auto folded = fold_clock_cell(dp, given, kClockHops)) {
           work.emplace_back(dp, std::move(*folded));
         }
       }
@@ -6027,8 +6040,8 @@ private:
         const auto out_view = view;
         array_scalar_views_.erase(ait);
         auto& mi = make_output_array_mem(okey, out_view);
-        lower_mem_store(lhs, okey, mi);
         note_output_lane_write(okey, mi, rhs, next);
+        lower_mem_store(lhs, okey, mi);
         return;
       }
 
@@ -6104,10 +6117,12 @@ private:
         }
         lower_mem_init_store(rhs, lnast_->get_name(lhs), mit->second);
       } else {
-        lower_mem_store(lhs, lnast_->get_name(lhs), mit->second);
-        if (output_array_mems_.contains(mit->first)) {
-          note_output_lane_write(mit->first, mit->second, rhs, lnast_->get_sibling_next(rhs));
+        // Coverage uses only the declared shape. Record it before the store
+        // can version the array, erasing the entry and invalidating mit.
+        if (output_array_mems_.contains(lhs_text)) {
+          note_output_lane_write(lhs_text, mit->second, rhs, lnast_->get_sibling_next(rhs));
         }
+        lower_mem_store(lhs, lhs_text, mit->second);
       }
       return;
     }

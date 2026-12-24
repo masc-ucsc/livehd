@@ -8,6 +8,44 @@
 #include "integer_transfer.hpp"
 
 namespace upass {
+
+std::optional<unsigned> indexed_test_width(const Lnast& ln, Lnast_nid stmt, Lnast_nid lo, Lnast_nid hi) {
+  using N = Lnast_ntype;
+  if (lo.is_invalid() || !N::is_ref(ln.get_type(lo))) {
+    return std::nullopt;
+  }
+  if (hi.is_invalid()) {
+    return 1;
+  }
+  // Both #[i] and #[i..+n] compute the exclusive end immediately
+  // before the selection. Require the same index and no intervening write.
+  const auto prev = ln.get_sibling_prev(stmt);
+  if (!N::is_ref(ln.get_type(hi)) || prev.is_invalid() || !N::is_plus(ln.get_type(prev))) {
+    return std::nullopt;
+  }
+  const auto dst = ln.get_first_child(prev);
+  if (dst.is_invalid() || ln.get_name(dst) != ln.get_name(hi) || ln.get_name(dst) == ln.get_name(lo)) {
+    return std::nullopt;
+  }
+  const auto base = ln.get_sibling_next(dst);
+  if (base.is_invalid() || !N::is_ref(ln.get_type(base)) || ln.get_name(base) != ln.get_name(lo)) {
+    return std::nullopt;
+  }
+  const auto size = ln.get_sibling_next(base);
+  if (size.is_invalid() || ln.get_sibling_next(size).is_valid()) {
+    return std::nullopt;
+  }
+  const auto width = integer_bound(ln, size);
+  if (width.kind != Integer_bound::Kind::constant || !width.value.is_just_i64()) {
+    return std::nullopt;
+  }
+  const auto bits = width.value.to_just_i64();
+  if (bits <= 0 || bits > kMaxIntTypeWidth) {
+    return std::nullopt;
+  }
+  return static_cast<unsigned>(bits);
+}
+
 namespace {
 
 using N = Lnast_ntype;
@@ -381,6 +419,8 @@ private:
       auto end = second.is_invalid() ? second : ln_.get_sibling_next(second);
       if (const auto window = selection_window(ln_, second, end, true)) {
         assign(values, name, integer_envelope(window->hi - window->lo, false));
+      } else if (const auto width = indexed_test_width(ln_, stmt, second, end)) {
+        assign(values, name, integer_envelope(*width, false));
       }
     } else if (N::is_func_has(op)) {
       assign(values, name, external_(stmt).value_or(integer_envelope(1, false)));

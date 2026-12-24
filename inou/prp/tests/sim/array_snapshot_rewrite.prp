@@ -1,0 +1,31 @@
+/*
+:name: array_snapshot_rewrite
+:type: simulation
+:set: compile.unroll=true
+*/
+// Keep a whole read before each dynamic lane write. Eight versions force
+// the lowering pass to grow its memory table while processing the store.
+mod array_snapshot_rewrite(a:U16, idx:U1, data:U8) -> (history:U128@[], updated:U16@[]) {
+  mut lanes:[2]U8 = nil
+  lanes[0] = a#[0..+8]
+  lanes[1] = a#[8..+8]
+  mut log:U128 = 0
+  for i in 0..<8 {
+    log#[16*i..+16] = lanes#[..]
+    lanes[idx]      = (data + i)#[0..+8]
+  }
+  history = log
+  updated = lanes#[..]
+}
+
+test array_snapshot_rewrite.lanes {
+  mut dut = array_snapshot_rewrite
+  dut.a    = 0x1234
+  dut.data = 0xa0
+  dut.idx  = 0
+  step
+  assert(dut.history == 0x12a6_12a5_12a4_12a3_12a2_12a1_12a0_1234 and dut.updated == 0x12a7)
+  dut.idx = 1
+  step
+  assert(dut.history == 0xa634_a534_a434_a334_a234_a134_a034_1234 and dut.updated == 0xa734)
+}
