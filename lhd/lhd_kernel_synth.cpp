@@ -9376,7 +9376,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         const auto path = root + "/fanout.json";
         std::ofstream out(path);
         policy.timing = run_sta;
-        audit = livehd::tmap::audit_design_fanout(out, *io->get_graph(), in, *cells, design_fanout, policy);
+        auto asked = in;
+        asked.setup_periods.clear();  // its slacks are for the requested clocks, not for the ones the flow works towards
+        audit = livehd::tmap::audit_design_fanout(out, *io->get_graph(), asked, *cells, design_fanout, policy);
         out.close();
         if (!out) {
           throw Lhd_error{"io", "cannot write " + path, "check workdir permissions"};
