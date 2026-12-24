@@ -4,7 +4,9 @@
 #include <limits>
 #include <map>
 
+#include "absl/container/flat_hash_map.h"
 #include "backsynth.hpp"
+#include "cone_record.hpp"
 #include "pass/timing/bind_graph.hpp"
 
 namespace livehd::bsyn {
@@ -75,6 +77,8 @@ public:
   // The capacitance and delay factors of the wires in the bound graph.
   std::pair<double, double> spacing() const { return {scale, scale * (1 + options.quadratic * (scale - 1))}; }
   double spaced() const { return scale; }
+  // How fast each clock of the bound graph can be, on its wires as they are.
+  fast::Clock_reaches clock_reach();
   // Time the bound graph with its wires spaced for exactly this factor.
   Score respace(double factor, Loads loads = Loads::defer);
   void each_endpoint(const std::function<void(uint32_t, const std::string&)>& visit) const;
@@ -82,6 +86,13 @@ public:
   // The readers the export check allows each net: a reset net has its own cap. `clocks` gets the clock nets, which take
   // no load here.
   std::vector<uint32_t> net_limits(std::vector<uint8_t>* clocks = nullptr) const;
+  // Nets that readers in other colors share under the crossing rule of the export check (Fanout_audit::broken): `remote`
+  // of them may stay as they are. Without `always` the rule only starts with a buffer or an inverter among the readers.
+  struct Crossing {
+    size_t remote;
+    bool always;
+  };
+  absl::flat_hash_map<uint32_t, Crossing> crossings() const;
   void record_loads(Score& score);
   const fast::Report_inputs& in;
   const tmap::Match_library& cells;
@@ -116,7 +127,10 @@ class Cover_search {
   std::shared_ptr<synth::Cone_plan> failing_cones(Library& library, float worst, const synth::Cone_plan& available, bool cleanup,
                                                   const synth::Cone_plan& applied, double window_percent);
   std::shared_ptr<synth::Cone_plan> critical_cones(const synth::Cone_plan& available, bool cleanup);
-  void add_arrivals(Library& library, synth::Cone_plan& plan);
+  // `together`: regions with the same value will be mapped as one, so their outputs only wait for readers elsewhere.
+  void add_arrivals(Library& library, synth::Cone_plan& plan, const std::map<std::string, const void*, std::less<>>& together = {});
+  float longest_period();                             // of the clocks setup is checked against
+  float price_of_a_ps(float period, int bits) const;  // in area under area x delay^2, rounded to `bits` binary digits
 
 public:
   Cover_search(std::unique_ptr<Library> base, std::string name, fast::Report_inputs in, std::shared_ptr<const tmap::Match_library> lib, Options options);
@@ -136,6 +150,34 @@ public:
   // The same regions with a delay target of `fraction` of the longest clock period, the required time of each output and
   // the price of a ps, so that each picks its own form among the ones `available` allows. Null without a clock.
   std::shared_ptr<const synth::Cone_plan> clocked(const synth::Cone_plan& plan, const synth::Cone_plan& available, double fraction);
+  const Score& leading() const { return winner ? *winner : timer.initial; }
+  // Whether a design with this area and delay, the shortest period less the worst slack, would beat the leading cover.
+  bool would_lead(double delay, double area);
+  // How fast each clock of the leading cover can be.
+  fast::Clock_reaches clock_reach();
+  // Go on with setup checked against these periods (Report_inputs::setup_periods): time the baseline and the leading
+  // cover again. Neither this nor clock_reach() spends the budget of the trials.
+  void work_towards(fast::Clock_periods periods);
+  float shortest_period();  // of the clocks setup is checked against
+  // A plan with every region of the baseline in `rest`: the times measured there and the form it has. Mapped so, a region
+  // spends the delay the design has to spare around it, and the ones on the critical paths stay fast. `mapped` has the
+  // seeds of the baseline.
+  std::shared_ptr<const synth::Cone_plan> whole_design(const synth::Backsynth_seeds& mapped);
+  // A plan that maps the regions the slowest paths run through as one, slowest path first, while a group stays within
+  // `limit` subject nodes. A group gets the times measured at its ports and `fraction` of the longest period, like
+  // clocked(), and every other region keeps its request. Null when no failing path crosses regions that can be joined.
+  // With what the `last` run joined, those groups stay, and only a path through a changed region joins others.
+  std::shared_ptr<const synth::Cone_plan> join_critical(const synth::Backsynth_seeds& mapped, double fraction, size_t limit,
+                                                        const std::optional<Cone_record::Joined>& last = {});
+  float inverter_ps() const { return cells->reference_delay_ps(); }  // the unit of the times in a plan
+  // Compare another mapping of the whole design with the baseline, before any trial: area x delay^exponent, with the
+  // shortest clocks both pass as the delay. The baseline stays. When the other one wins, open a new search on it.
+  struct Rival {
+    bool wins = false;
+    double area = 0;    // over the one of the baseline
+    double period = 0;  // the same for the clock that loses the most, or gains the least among the ones the baseline misses
+  };
+  Rival compare(std::unique_ptr<Library> other);
   // After a win: the regions that fail now, with the times measured now, beside the ones already `applied`. `mapped` has
   // the seeds of the leading cover. `worst_only` takes the regions of the worst paths alone.
   std::shared_ptr<const synth::Cone_plan> refresh(const synth::Cone_plan& available, const synth::Cone_plan& applied, const synth::Backsynth_seeds& mapped,

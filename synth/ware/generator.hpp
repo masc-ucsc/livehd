@@ -43,7 +43,8 @@ std::string direct_pin(const hhds::Node_class& node);
 // carries the entry never hands such a file to the mapper. Recipes of an operator, smallest first:
 //   smallest  the smallest generated circuit (an operator: ripple; the default)
 //   ripple    paired cells with a ripple carry
-//   carryN    paired cells in groups of N bits (1 to 16), each group's carry from a lookahead tree
+//   carryN    paired cells in groups of N bits (1 to 64), each group's carry from a lookahead tree. A sum of two operands counts
+//             its groups from the top, so the lowest one can be shorter
 //   cska, cska_variable, csla   carry skip and carry select
 //   brent, han_carlson, ladner_fischer, sklansky, kogge_stone   prefix schedules
 //   auto      minimize area within the delay budget

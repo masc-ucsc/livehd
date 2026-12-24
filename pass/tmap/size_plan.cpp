@@ -25,6 +25,9 @@ uint64_t timing_key(const Report_inputs& in, const Design_size_options& options)
   const auto& w = in.wire;
   auto key = fnv1a64(in.liberty_text, kTmapSrcSalt);
   key = combine64(key, fnv1a64(in.sdc_text));
+  for (const auto& [clock, period] : in.setup_periods) {
+    key = fnv1a64(std::format(" {}={}", clock, period), key);
+  }
   key = combine64(key, fnv1a64(in.hold_liberty_text));
   key = combine64(key, in.physical_clock_tree);
   key = combine64(key, t.size_explicit_cells);

@@ -550,8 +550,8 @@ bool has_dff_ports(const hhds::GraphIO& io, const liberty::Dff_cell& cell) {
          && (cell.reset0_pin.empty() || input(cell.reset0_pin, 4)) && (cell.reset1_pin.empty() || input(cell.reset1_pin, 5));
 }
 
-bool needs_tree_isolation(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells, const std::vector<uint32_t>& gate_of,
-                          uint32_t driver, uint32_t load_net, std::span<const std::vector<liberty::Dff_cell>> register_ladders) {
+bool fixed_driver(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const std::vector<uint32_t>& gate_of, uint32_t driver,
+                  std::span<const std::vector<liberty::Dff_cell>> register_ladders) {
   const auto& nl = *bound.netlist;
   const auto cell = nl.cell_of(driver);
   const auto type = nl.type_of(cell);
@@ -581,13 +581,19 @@ bool needs_tree_isolation(const fast::Bound_graph& bound, const fast::Fanout_bin
       }
     }
   }
+  return true;
+}
+
+bool needs_tree_isolation(const fast::Bound_graph& bound, const fast::Fanout_binding& binding, const Match_library& cells, const std::vector<uint32_t>& gate_of,
+                          uint32_t driver, uint32_t load_net, std::span<const std::vector<liberty::Dff_cell>> register_ladders) {
+  const auto& nl = *bound.netlist;
   // An unsizable driver cannot grow with its branches. Tree cells
   // can grow during electrical repair, including before the final entry
   // pass sees a shared receiver port for the first time.
-  return std::ranges::any_of(nl.sinks_of(load_net), [&](auto sink) {
-    const auto gate = gate_of[nl.type_of(nl.cell_of(sink))];
-    return gate != kNone && (cells.cells().is_identity(gate) || cells.cells().is_inverter(gate));
-  });
+  return fixed_driver(bound, binding, gate_of, driver, register_ladders) && std::ranges::any_of(nl.sinks_of(load_net), [&](auto sink) {
+           const auto gate = gate_of[nl.type_of(nl.cell_of(sink))];
+           return gate != kNone && (cells.cells().is_identity(gate) || cells.cells().is_inverter(gate));
+         });
 }
 
 // A preserved reset may land on either side of a polarity change during read-back.

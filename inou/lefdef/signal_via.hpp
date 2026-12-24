@@ -31,8 +31,11 @@ std::vector<Cut_layer_pair> cut_layer_pairs(const Technology&, const std::string
 // is not a site certificate: grid/position, DEF overrides, tracks, metal rules,
 // die bounds and occupancy still require check_signal_via(). This permits a
 // caller to cache impossible landing variants without constructing a floorplan.
-Signal_via_intrinsic_check check_signal_via_intrinsics(const Technology&, int64_t dbu, std::span<const Shape> via_shapes,
-                                                       const std::array<Shape, 2>& landings);
+// Pin access can supply required_pin_length when the lower pad is inside a
+// larger fixed pin. In that case the caller must check the returned length
+// against the placed pin union at each site with meets_cut_length().
+Signal_via_intrinsic_check check_signal_via_intrinsics(const Technology&, int64_t dbu, std::span<const Shape> via_shapes, const std::array<Shape, 2>& landings,
+                                                       int64_t* required_pin_length = nullptr);
 // Validate a single-cut LEF via between adjacent routing layers, enclosed in
 // two complete rectangular route landings (global DEF DBU). Landings include
 // the wire extensions needed for area/minsize rules. Checks existing metal

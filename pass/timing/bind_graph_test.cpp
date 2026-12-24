@@ -317,6 +317,16 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
     }
   }
 
+  // The occurrences of a module have its wire share.
+  EXPECT_TRUE(hier.context_share.empty());
+  sg->get_input_node().attr(livehd::attrs::wire_share).set(.25F);
+  const auto joined = fast::bind_hier(*tg, cells.types);
+  ASSERT_EQ(joined.context_share.size(), joined.context_paths.size());
+  for (const std::string name : {"s0.u", "s1.u", "t", "nw.w", "sn.w"}) {
+    EXPECT_EQ(joined.context_share[joined.cell_context[cell_named(joined, name)]], name.ends_with(".u") ? .25F : 1.F) << name;
+  }
+  sg->get_input_node().attr(livehd::attrs::wire_share).del();
+
   // A flattened copy binds to the same design.
   auto flat = livehd::partition::flatten_hierarchy(tg.get(), &library, "top__flat");
   ASSERT_NE(flat, nullptr);

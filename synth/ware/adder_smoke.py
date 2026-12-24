@@ -1,6 +1,8 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 """Check adder shapes, prefix schedules and local deadlines independently."""
 
+import re
+
 from compare import measure, source
 from generator_fixture import base, check, full, half, lib, pair, root, single, tables
 
@@ -80,6 +82,17 @@ rtl = "module m(input clk, input [7:0] a,b, output [8:0] y,z); assign y=a+17; as
 result = measure("lhd/lhd", root, lib, "bsyn", "add", 8, True, verify=True, text=rtl)
 assert result[0].count("paired-add") == 2, result[:5]
 assert (root / "bsyn_add8_1.mapped.v").read_text().count("module __ware_sum_") == 2
+
+# Groups of full adders behind a small lookahead. The lowest group has the columns that are left. The carry comes in either
+# phase, the top sum has no carry to compute, and a difference starts with a carry of one.
+for width, group, expr, library in ((11, 3, "a+a1", lib), (12, 4, "a-a1", lib), (13, 5, "a+a1", negative), (10, 2, "a-a1", negative)):
+    for out in (width, width + 1):
+        net = check_sum(f"input [{width-1}:0] a,a1", expr, out, f"carry{group}", library)
+        lowest = (width - 1) % group + 1
+        assert min(map(int, re.findall(r"_g_cla_r\d+_c(\d+)_", net))) < lowest and "three _g_cpa_" in net, net[-600:]
+# Where a full adder costs more than two gates, neither the lowest bit of a difference nor the top one of a sum has one.
+net = check_sum("input [7:0] a,a1", "a-a1", 8, library="tech/lhdfake2n/base/cells.lib")
+assert "1'b1" not in net and net.count("FA _g_cpa_") <= 7, net
 
 # Only the overlapping columns need full adders. A third live row needs one
 # carry-save stage, and four unequal rows exercise multiple reduction levels.

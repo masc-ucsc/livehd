@@ -56,7 +56,7 @@ unsigned Plan::group(std::string_view recipe) {
   recipe.remove_prefix(kCarry.size());
   unsigned bits = 0;
   const auto [end, error] = std::from_chars(recipe.data(), recipe.data() + recipe.size(), bits);
-  return error == std::errc{} && end == recipe.data() + recipe.size() && bits <= 16 ? bits : 0;
+  return error == std::errc{} && end == recipe.data() + recipe.size() && bits <= 64 ? bits : 0;
 }
 
 Plan::Plan(std::string_view text) {
@@ -501,7 +501,10 @@ struct Builder {
   }
   // Wait until the final topology is known. Single consumers (including
   // paired cells) need no isolation. The clock never goes through bit().
+  // `estimate`: these buffers only stand for what the load costs in front of the block. The gate there drives a few readers
+  // itself, for the delay of a buffer and none of its area.
   unsigned isolate(bool estimate = false) {
+    constexpr size_t direct = 4;
     role = "input";
     unsigned peak = 0;
     for (auto& [key, input] : ingress) {
@@ -517,7 +520,7 @@ struct Builder {
         if (auto id = tech.buffer()) {
           const auto& type = tech.cells().type(drive(*id, sinks.size()));
           const auto desc = synth::declare_cell(library, type);
-          auto n = cell(desc.io, estimate ? tech.buffer_area_bound() : type.area);
+          auto n = cell(desc.io, !estimate ? type.area : sinks.size() > direct ? tech.buffer_area_bound() : 0);
           signal.connect_sink(n.create_sink_pin(desc.input_names.front()));
           root = pin(n, desc.output_name);
         } else {
@@ -689,6 +692,119 @@ struct Builder {
     }
     return wanted;
   }
+  struct Smallest {
+    const tmap::Match* match = nullptr;
+    bool complement = false;  // of the output
+    double area = std::numeric_limits<double>::infinity();
+  };
+  // The smallest cell for a function of these signals, with the inverters for the phases that are missing. The fastest one of
+  // equal cells. `positive`: only cells that give the function itself.
+  Smallest smallest(uint64_t truth, std::initializer_list<Phased*> from, bool positive = false) const {
+    Smallest best;
+    float latest = std::numeric_limits<float>::infinity();
+    const double inverter = tech.gate(tech.inverter()).area;
+    for (const bool complement : {false, true}) {
+      if (complement && positive) {
+        break;
+      }
+      for (const auto& match : tech.matches(complement ? ~truth : truth, unsigned(from.size()))) {
+        const auto& cell = tech.gate(match.gate);
+        double area = cell.area;
+        float delay = 0;
+        unsigned i = 0;
+        for (const auto* signal : from) {
+          const bool missing = (((match.neg >> i) & 1U) ? signal->neg : signal->pos).is_invalid();
+          area += missing ? inverter : 0;
+          delay = std::max(delay, cell.delay[match.leaf_pin[i++]] + (missing ? tech.gate(tech.inverter()).delay[0] : 0));
+        }
+        if (area < best.area - 1e-9 || (area < best.area + 1e-9 && delay < latest)) {
+          best = {&match, complement, area};
+          latest = delay;
+        }
+      }
+    }
+    return best;
+  }
+  Phased build(const Smallest& choice, std::initializer_list<Phased*> from) {
+    std::array<Pin, tmap::kMaxGatePins> inputs;
+    unsigned n = 0;
+    for (auto* signal : from) {
+      inputs[n] = read(*signal, (choice.match->neg >> n) & 1U);
+      ++n;
+    }
+    auto match = *choice.match;
+    match.neg = 0;
+    Phased out;
+    (choice.complement ? out.neg : out.pos) = gate_range({&match}, std::span(inputs).first(n));
+    return out;
+  }
+
+  // The carries into a few columns of a ripple adder. The columns between two of them form a group. A node is the smallest
+  // cell that computes it from the phases there are: the ripple stages already read every other column inverted.
+  struct Group_carries {
+    static constexpr uint64_t kAnd = kVar[0] & kVar[1], kOr = kVar[0] | kVar[1], kMajority = kAnd | (kVar[2] & kOr), kMerge = kVar[0] | (kVar[1] & kVar[2]),
+                              kBothPropagate = kOr & (kVar[2] | kVar[3]);
+    Builder& build;
+    int low_group, group;  // columns of the lowest group and of every other one
+    std::vector<Phased> x{}, y{};
+    std::map<std::pair<int, int>, Phased> generated{}, propagated{};
+
+    Phased make(uint64_t truth, std::initializer_list<Phased*> from, int high, int level) {
+      build.role = "cla";
+      build.column = static_cast<unsigned>(high - 1);
+      build.row = static_cast<unsigned>(level);
+      return build.build(build.smallest(truth, from), from);
+    }
+    static int level(int low, int high) { return 1 + static_cast<int>(std::bit_width(static_cast<unsigned>(high - low - 1))); }
+    // Whole groups split at a group. They merge as in a Brent-Kung tree, so few groups form a chain of carries.
+    int split(int low, int high) const {
+      const auto index = [&](int at) { return at ? (at - low_group) / group : -1; };
+      const auto count = static_cast<unsigned>(high > low_group ? index(high) - index(low) : 1);
+      if (count < 2) {
+        return low + static_cast<int>(std::bit_floor(static_cast<unsigned>(high - low - 1)));
+      }
+      const auto part = low || std::has_single_bit(count) ? std::bit_floor(count - 1) : count - (count & -count);
+      return low_group + (index(low) + static_cast<int>(part)) * group;
+    }
+    Phased& propagate(int low, int high) {
+      auto [at, fresh] = propagated.try_emplace({low, high});
+      if (!fresh) {
+        return at->second;
+      }
+      Phased made;
+      if (high == low + 1) {
+        made = make(kOr, {&x[low], &y[low]}, high, 1);
+      } else if (high == low + 2 && build.smallest(kBothPropagate, {&x[low], &y[low], &x[low + 1], &y[low + 1]}).match) {
+        made = make(kBothPropagate, {&x[low], &y[low], &x[low + 1], &y[low + 1]}, high, 1);
+      } else {
+        const auto middle = split(low, high);
+        auto &upper = propagate(middle, high), &lower = propagate(low, middle);
+        made = make(kAnd, {&upper, &lower}, high, level(low, high));
+      }
+      return propagated[{low, high}] = made;
+    }
+    Phased& generate(int low, int high) {
+      auto [at, fresh] = generated.try_emplace({low, high});
+      if (!fresh) {
+        return at->second;
+      }
+      Phased made;
+      if (high == low + 1) {
+        made = make(kAnd, {&x[low], &y[low]}, high, 1);
+      } else {
+        const auto middle = split(low, high);
+        auto& lower = generate(low, middle);
+        if (middle + 1 == high && build.smallest(kMajority, {&x[middle], &y[middle], &lower}).match) {
+          made = make(kMajority, {&x[middle], &y[middle], &lower}, high, level(low, high));
+        } else {
+          auto &upper = generate(middle, high), &through = propagate(middle, high);
+          made = make(kMerge, {&upper, &through, &lower}, high, level(low, high));
+        }
+      }
+      return generated[{low, high}] = made;
+    }
+  };
+
   // The carries of a row of column pairs. Generate and propagate alternate phase at every level, so each level is one
   // inverting gate, and a subtree serves every carry that needs it.
   struct Lookahead {
@@ -1078,6 +1194,68 @@ struct Builder {
     return {std::move(columns), carry, borrow};
   }
 
+  // Two variable bits in every column: full adders in groups of `group` columns that ripple, each behind the carry of a small
+  // lookahead. The groups are counted from the top, and the lowest one takes the columns that are left. One group is a ripple
+  // adder. Returns the carry out of the last column when `export_carry` asks for it.
+  Pin ripple_groups(const Columns& columns, Pin carry, int count, int group, bool export_carry, const auto& raw_pair, const Stage& half, const Stage& full,
+                    std::vector<Pin>& bits) {
+    Group_carries carries{*this, count - ((count - 1) / group) * group, group};
+    for (const auto& terms : columns | std::views::take(count)) {
+      for (auto* to : {&carries.x, &carries.y}) {
+        const auto& term = to == &carries.x ? terms.front() : terms.back();
+        to->push_back(term.negative ? Phased{{}, term.pin} : Phased{term.pin, {}});
+      }
+    }
+    const double inverter = tech.gate(tech.inverter()).area;
+    constexpr auto parity = kVar[0] ^ kVar[1];
+    Phased c{carry, {}};
+    for (int i = 0; i < count; ++i) {
+      const bool first = i >= carries.low_group && (i - carries.low_group) % group == 0;
+      if (first) {
+        c = carries.generate(0, i);
+      }
+      role = "cpa";
+      row = 0;
+      column = i;
+      auto &x = carries.x[i], &y = carries.y[i];
+      if (!i && carry.is_valid() && carry.is_const()) {  // x + y + 1
+        const auto sum = smallest(~parity, {&x, &y}), out = smallest(kVar[0] | kVar[1], {&x, &y});
+        if (sum.match && out.match && sum.area + out.area < full.cell->area) {
+          auto bit = build(sum, {&x, &y});
+          bits.push_back(read(bit, false));
+          carries.generated[{0, 1}] = c = build(out, {&x, &y});
+          continue;
+        }
+      }
+      const bool last = i + 1 == count ? !export_carry : i + 1 >= carries.low_group && (i + 1 - carries.low_group) % group == 0;
+      if (last && !c.none()) {
+        // Nothing reads the carry out of this column: two XOR cells can be smaller than an adder.
+        const auto front = smallest(parity, {&x, &y});
+        if (front.match) {
+          const auto any = x.pos.is_invalid() ? x.neg : x.pos;
+          Phased either = front.complement ? Phased{{}, any} : Phased{any, {}};  // a value in the phase `front` gives
+          const auto back = smallest(parity, {&either, &c}, true);
+          if (back.match && front.area + back.area < full.cell->area + inverter) {
+            auto half_sum = build(front, {&x, &y});
+            bits.push_back(build(smallest(parity, {&half_sum, &c}, true), {&half_sum, &c}).pos);
+            c = {};
+            continue;
+          }
+        }
+      }
+      // Sum and carry complement when all their inputs do. A stage takes the phase its carry comes in.
+      const bool negative = !c.none() && c.pos.is_invalid();
+      const auto& pair = c.none() ? half : full;
+      const auto [s, out] = raw_pair(read(x, negative), read(y, negative), negative ? c.neg : c.pos);
+      bits.push_back(pair.invert_sum != negative ? inv(s) : s);
+      c = pair.invert_carry != negative ? Phased{{}, out} : Phased{out, {}};
+      if (!i) {
+        carries.generated[{0, 1}] = c;
+      }
+    }
+    return export_carry ? read(c, false) : Pin{};
+  }
+
   bool arithmetic(const partition::Region_body& rb, Stage half, Stage full, bool products, std::string_view recipe) {
     if (recipe == Plan::kLogic || !eligible(rb, half, full, products, tech)) {
       return false;
@@ -1375,6 +1553,18 @@ struct Builder {
         publish(out.name, bits, out.sign);
         return true;
       }
+      const bool plain = std::ranges::all_of(columns | std::views::take(count),
+                                             [](const auto& c) { return c.size() == 2 && !c.front().pin.is_const() && !c.back().pin.is_const(); });
+      const bool grouped = group > 1 && count > int(group) + 1;
+      if (plain && count && group != 1 && !borrow && !skip && !dual && full.cell && half.cell
+          && (!grouped || bind_gate(tech, kVar[0] | (kVar[1] & kVar[2]), 3).match)) {
+        finish(ripple_groups(columns, carry, count, grouped ? int(group) : count, export_carry, raw_pair, half, full, bits));
+        if (grouped) {
+          qor.ware_selected += std::format("-carry{}", group);
+        }
+        publish(out.name, bits, out.sign);
+        return true;
+      }
       const auto nand = bind_gate(tech, ~and2, 2);
       const auto select = [&](Pin low, Pin high, Phased& control) {
         if (control.pos.is_const()) {
@@ -1388,10 +1578,6 @@ struct Builder {
         return gate(nand, {x, y});
       };
       const bool phased_prefix = group == 1 && half.cell && xor2.match && xnor2.match && (half.invert_sum || half.invert_carry);
-      const bool phased_ripple = !group && !skip && !dual && half.invert_carry && full.cell && full.invert_sum && full.invert_carry
-                                 && std::ranges::all_of(columns | std::views::take(count),
-                                                        [](const auto& c) { return c.size() == 2 && !c.front().pin.is_const() && !c.back().pin.is_const(); });
-      bool negative_carry = false;
       Pin speculative, skip_all;
       Phased incoming;
       int begin = 0, end = std::min(4, count);
@@ -1438,17 +1624,6 @@ struct Builder {
           auto p = fixed ? (one ? inv(x) : x) : xor2.match ? gate(xor2, {x, y}) : compress(x, y, {}, false).first;
           skip_all = i == begin ? p : gate(bind_gate(tech, and2, 2), {skip_all, p});
           row = 0;
-        }
-        // Both parity and majority complement when all three inputs complement. On
-        // inverting full adders alternate the phase on the carry wire and invert
-        // the two parallel operands instead of inserting an inverter at every stage.
-        if (phased_ripple) {
-          const auto& pair = carry.is_invalid() ? half : full;
-          auto [s, c] = raw_pair(negative_carry ? inv(x) : x, negative_carry ? inv(y) : y, carry);
-          bits.push_back(pair.invert_sum != negative_carry ? inv(s) : s);
-          negative_carry ^= pair.invert_carry;
-          carry = c;
-          continue;
         }
         look.columns.emplace_back(x, y);
         if (one) {
@@ -1507,9 +1682,6 @@ struct Builder {
       }
       if (skip || dual) {
         qor.ware_selected += "-" + std::string(recipe);
-      }
-      if (export_carry && negative_carry) {
-        carry = inv(carry);
       }
       finish(carry);
     } else {
@@ -2013,11 +2185,12 @@ struct Builder {
   }
 };
 
-std::vector<std::string> arithmetic_recipes(const tmap::Match_library& tech, bool sum, int width) {
+// `two`: a sum of two variable operands.
+std::vector<std::string> arithmetic_recipes(const tmap::Match_library& tech, bool sum, bool two, int width) {
   std::vector<std::string> kinds;
   kinds.push_back("ripple");
-  for (auto group : {8, 4, 2}) {
-    if (width > group + 1) {
+  for (auto group : {48, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2}) {
+    if (width > group + 2 && (two || group == 8 || group == 4 || group == 2)) {
       kinds.push_back(std::format("carry{}", group));
     }
   }
@@ -2052,7 +2225,7 @@ bool Generator::competitive_sum(const Node& node, const synth::Ware_environment&
   rb.outputs.push_back({"y", y, width, !gu::is_unsign(y)});
   // The mapper tries minimum-area ripple first. Stop as soon as any
   // implementation could save area within the native setup window.
-  for (const auto& kind : arithmetic_recipes(*tech, true, width)) {
+  for (const auto& kind : arithmetic_recipes(*tech, true, false, width)) {
     hhds::GraphLibrary scratch;
     auto io = scratch.create_io("sum");
     auto body = io->create_graph();
@@ -2305,7 +2478,7 @@ bool Generator::build(const partition::Region_body& rb, std::vector<synth::Regio
         }
       }
     }
-    for (auto& kind : arithmetic_recipes(*tech, sum, rb.outputs.front().bits)) {
+    for (auto& kind : arithmetic_recipes(*tech, sum, sum && pins.size() == 2 && rb.inputs.size() == 2, rb.outputs.front().bits)) {
       choices.push_back({std::move(kind)});
     }
   } else {

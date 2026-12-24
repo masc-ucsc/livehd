@@ -838,6 +838,8 @@ inline constexpr std::string_view kDefaultWareDirect = "auto";
 inline constexpr std::string_view kDefaultTimingWindowPercent = "10";
 inline constexpr std::string_view kDefaultBsynVirtualBuffers = "auto";
 inline constexpr std::string_view kDefaultBsynConeTarget = "0.8";
+inline constexpr std::string_view kDefaultBsynAim = "reachable";
+inline constexpr std::string_view kDefaultBsynJoin = "25000";
 inline constexpr std::string_view kDefaultBsynCriticalBandPercent = "5";
 inline constexpr std::string_view kDefaultBsynDelayExponent = "2";
 inline constexpr Mapper kMappers[] = {
@@ -2328,6 +2330,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"backsynth.cone_target", kDefaultBsynConeTarget, Synth_set_option::Kind::file,
      "remap the critical regions against their measured times with this fraction of the clock period as the target, and repeat while it "
      "pays (0 = one remap against the ordinary budgets)"},
+    {"backsynth.aim", kDefaultBsynAim, Synth_set_option::Kind::file,
+     "reachable|requested: the clock an unplaced search works towards while the requested one is out of reach. reachable: "
+     "synth.timing.window_percent below the shortest period the design passes, moving on as it gets faster. requested: always the one of the SDC"},
+    {"backsynth.join", kDefaultBsynJoin, Synth_set_option::Kind::integer,
+     "map the colors along the slowest paths as one region, up to this many subject nodes, when that makes a better design (0 = every "
+     "color by itself)"},
     {"backsynth.search", "off", Synth_set_option::Kind::file, "native backward search after fanout and sizing: off|check|upstream"},
     {"backsynth.def", "", Synth_set_option::Kind::file, "optional prior placement DEF for backward timing, requires synth.lef"},
     {"backsynth.calls", "110", Synth_set_option::Kind::integer, "whole-design timer call budget including initial, spacing controls and verification"},

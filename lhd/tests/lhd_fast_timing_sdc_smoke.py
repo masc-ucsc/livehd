@@ -197,6 +197,7 @@ setup = design['setup_summary']
 assert report['time_unit'] == 'ns' and setup['clock_periods_ps'] == {'core': 10000}, report
 assert setup['frequency_status'] == 'available', setup
 assert abs(1000 / setup['frequency_mhz'] - (10 - design['wns'])) < 1e-6, setup
+assert 'shortest_periods_ps' not in setup, setup
 assert json.loads(proc.stdout)['qor']['timing_target']['met']
 # A tight budget produces a measured violation. Restore hints on replay even
 # if a user has removed them, then reuse the workdir with a clean budget.
@@ -211,7 +212,11 @@ issues = synth_unplaced()
 violation = issues[0]
 assert violation['code'] == 'setup-violation' and violation['slack_ps'] < 0, issues
 assert violation['endpoint'] and violation['startpoint'], issues
-path = json.loads((unplaced / 'synth' / 'timing.json').read_text())['designs'][0]['setup_summary']['worst_setup']['path']
+setup = json.loads((unplaced / 'synth' / 'timing.json').read_text())['designs'][0]['setup_summary']
+path = setup['worst_setup']['path']
+# Between flip-flops the shortest clock is the requested one plus what is missing.
+assert abs(setup['shortest_periods_ps']['core'] - (1 - violation['slack_ps'])) < 0.01, setup
+assert violation['shortest_periods_ps'] == setup['shortest_periods_ps'], violation
 peak = max((p for p in path if 'fanout' in p), key=lambda p: p['fanout'])
 assert violation['peak_fanout_pin'] == peak['pin'] and violation['peak_fanout'] == peak['fanout'] > 0
 hints.unlink()

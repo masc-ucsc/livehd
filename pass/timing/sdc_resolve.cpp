@@ -1123,6 +1123,64 @@ Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* 
   return resolve_phases(sdc, netlist, names);
 }
 
+void set_setup_periods(Constraints& constraints, const Clock_periods& periods) {
+  const auto n = constraints.clocks.size();
+  std::vector<float> factor(n, 1);
+  for (size_t c = 0; c < n; ++c) {
+    const auto& clock = constraints.clocks[c];
+    if (const auto it = periods.find(clock.name); it != periods.end() && clock.period_ps > 0) {
+      factor[c] = it->second / clock.period_ps;
+    }
+  }
+  for (size_t c = 0; c < constraints.falling_clocks.size(); ++c) {
+    factor[constraints.falling_clocks[c]] = factor[c];  // both edges of a clock move together
+  }
+  for (size_t c = 0; c < n; ++c) {
+    constraints.clocks[c].period_ps *= factor[c];
+    if (auto& high = constraints.clocks[c].high_ps) {
+      *high *= factor[c];
+    }
+  }
+  for (auto* edges : {&constraints.setup_relation_ps, &constraints.nominal_edges_ps}) {
+    for (size_t i = 0; i < edges->size(); ++i) {
+      (*edges)[i] *= factor[i % n];  // [group * clocks + capture clock], an unchecked relation is infinite and stays so
+    }
+  }
+}
+
+std::vector<float> shortest_periods(std::vector<float> first, const std::function<std::vector<float>(std::span<const float>)>& needed) {
+  constexpr int kQuestions = 12;
+  constexpr float kClose = 0.002F;  // of the period
+  const auto n = first.size();
+  // Per clock, the longest period that failed and the shortest that passed.
+  std::vector<float> failed(n, 0), passed(n, std::numeric_limits<float>::infinity()), asked = std::move(first), last(n, 0);
+  for (int question = 0; question < kQuestions; ++question) {
+    last = needed(asked);
+    bool settled = true;
+    for (size_t c = 0; c < n; ++c) {
+      if (!(last[c] > 0)) {
+        continue;
+      }
+      const float now = asked[c], next = last[c];
+      next > now ? failed[c] = std::max(failed[c], now) : passed[c] = std::min(passed[c], now);
+      const bool bracketed = std::isfinite(passed[c]);
+      if (std::abs(next - now) <= kClose * now || (bracketed && passed[c] - failed[c] <= kClose * passed[c])) {
+        continue;
+      }
+      settled = false;
+      const bool closer = next > failed[c] && next < passed[c];
+      asked[c] = closer ? next : bracketed ? (failed[c] + passed[c]) / 2 : 2 * now;
+    }
+    if (settled) {
+      break;
+    }
+  }
+  for (size_t c = 0; c < n; ++c) {
+    last[c] = last[c] > 0 && std::isfinite(passed[c]) ? std::min(passed[c], std::max(last[c], failed[c])) : last[c];
+  }
+  return last;
+}
+
 void complete_clock_phases(Constraints& constraints, const Netlist& netlist) {
   // Use the same phases as the file reader, including a programmatic
   // waveform when supplied. The default high time is half a period.

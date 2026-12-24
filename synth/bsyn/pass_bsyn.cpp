@@ -37,7 +37,7 @@ using livehd::synth::Tmap_options;
 struct Options {
   Tmap_options mapping;
   std::string cache_dir;
-  // The workdir physical record. It is always kept up to date; a mapping reads it only with record_wires.
+  // This mapping's own cover and any boundary times for its generated blocks.
   std::shared_ptr<const livehd::synth::Physical_record> record;
   bool record_wires = false;
 };
@@ -584,7 +584,12 @@ void Pass_bsyn::map(Eprp_var& var) {
     }
   }
   if (options.record_wires || mapping.timing_window_percent) {
-    mapping.physical = options.record;
+    // The baseline overwrites its cover below. Keep the previous placement
+    // for the other trials, whose private caches only describe their mappings.
+    if (!var.cover_refusal) {
+      var.cover_feedback = options.record;
+    }
+    mapping.physical = var.cover_feedback;
   }
   if (mapping.ware_direct) {
     mapping.ware_env.placement = options.record;

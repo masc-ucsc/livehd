@@ -92,7 +92,110 @@ struct Slice {
   return found;
 }
 
+// The bits a two's complement value needs, or -1 when its range is not known.
+[[nodiscard]] int64_t signed_bits(const Facts& f) {
+  if (!f.bounded()) {
+    return -1;
+  }
+  int64_t bits = 1;
+  while (bits < 99 && (f.lo < -(Wide{1} << (bits - 1)) || f.hi >= Wide{1} << (bits - 1))) {
+    ++bits;
+  }
+  return bits;
+}
+
+// The lowest p such that bits [p, hi) of the class are copies of one bit: a sign extension written out. `hi` when unknown.
+[[nodiscard]] int64_t copied_top_bit(Ctx& ctx, Class_id value, int64_t hi) {
+  const auto layout = layout_of(ctx.eg(), value);
+  Class_id bit_of = kNoClass;  // the copied bit: this one of that class
+  int64_t bit = -1, start = hi;
+  for (auto lane = layout->rbegin(); lane != layout->rend(); ++lane) {
+    if (lane->lo >= hi) {
+      continue;
+    }
+    if (lane->zero || lane->src == kNoClass) {
+      break;
+    }
+    Class_id src = lane->src;
+    int64_t off = lane->off;
+    const int64_t width = std::min(lane->hi, hi) - lane->lo;
+    for (int depth = 0; depth < 8; ++depth) {
+      const auto slice = slice_of(ctx, src);
+      if (!slice || slice->lo + off + width > slice->hi) {
+        break;
+      }
+      src = slice->source;
+      off += slice->lo;
+    }
+    const int64_t last = off + width - 1;  // the highest bit read of the source
+    const auto needs = signed_bits(facts_of(ctx.eg(), src));
+    const int64_t copied = needs > 0 && needs - 1 < last ? needs - 1 : last;  // the bit that bits [copied, last] repeat
+    if (bit_of != kNoClass && (src != bit_of || copied != bit)) {
+      break;
+    }
+    bit_of = src;
+    bit = copied;
+    start = lane->lo + std::max<int64_t>(0, copied - off);
+    if (start > lane->lo) {
+      break;  // the lane has bits of its own below the copies
+    }
+  }
+  return start;
+}
+
 }  // namespace
+
+// A low window of a product reads its factors modulo 2^hi. SystemVerilog extends the operands of an expression to the width
+// of its context, so a short signed factor arrives with copies of its sign up to that width. Its value as a signed number of
+// its own bits is the same modulo 2^hi, and a multiplier has a row for every bit of a factor:
+//   Get_mask(Mult(Concat(Get_mask(Sext(s, 1), 0, 34), 34, x, 8), y), 0, 42) = Get_mask(Mult(Sext(.., 9), y), 0, 42)
+AEG_NATIVE_BIT_RULE(getmask_short_factors, simplify, 39, Ntype_op::Get_mask) {
+  Class_id x = kNoClass;
+  int64_t lo = 0, hi = 0;
+  if (!get_mask_window(ctx, root.ops, x, lo, hi) || hi > kMaxLaneBit) {
+    return;
+  }
+  const Enode* product = nullptr;
+  ctx.each_member(x, [&](Class_id member) {
+    const Enode* n = ctx.node_of(member);
+    if (n != nullptr && n->op == Ntype_op::Mult) {
+      product = n;
+      return true;
+    }
+    return false;
+  });
+  if (product == nullptr) {
+    return;
+  }
+  const auto operands = ctx.operands_of(*product);
+  std::vector<Operand> factors(operands.begin(), operands.end());  // make() below invalidates the span
+  if (factors.size() < 2 || factors.size() > 16) {
+    return;
+  }
+  ctx.grant_fuel(factors.size() * 8);
+  bool shorter = false;
+  for (auto& factor : factors) {
+    const auto start = copied_top_bit(ctx, factor.cls, hi);
+    const auto bits = signed_bits(facts_of(ctx.eg(), factor.cls));
+    if (start + 1 >= hi || (bits > 0 && bits <= start + 1)) {
+      continue;  // no copies, or the short value already
+    }
+    factor.cls = ctx.make(Ntype_op::Sext, {
+                                              Operand{0,           factor.cls},
+                                              Operand{1, ctx.konst(start + 1)}
+    });
+    shorter = true;
+  }
+  if (!shorter) {
+    return;
+  }
+  const Class_id window = make_get_mask(ctx, ctx.make_bank(Ntype_op::Mult, std::move(factors)), lo, hi);
+  if (ctx.single_use(x)) {
+    out.subsume(window);
+  } else {
+    out.add(window);  // the high part of the product keeps the long factors
+  }
+}
 
 // Get_mask(x, lo, hi) where x's lane layout (a Concat, a Set_mask chain, a SHL, a packed Or/Sum of disjoint
 // shifted fields) holds the whole window in one lane: read the lane's source instead, or zero for an empty

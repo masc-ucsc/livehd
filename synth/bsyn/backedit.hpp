@@ -37,7 +37,7 @@ struct Edit {
   std::vector<Reader> move;
   std::optional<tmap::Paired_cell> pair;
   Pair_binding binding{};
-  uint32_t inverter = ~0u;  // the gate behind each flipped lane of the pair
+  uint32_t inverter = ~0u;  // the gate behind each flipped lane of the pair and in front of each negated input
   uint64_t companion = 0;
   float priority = 0;
   bool upstream = false;
@@ -53,6 +53,7 @@ struct Edit {
 inline constexpr size_t kMaxCone = 18;
 struct Cut {
   std::vector<Pin> leaves, outputs;
+  std::vector<uint8_t> exported;  // [output] a port or an instance with a body reads it as well, though maybe nothing behind that
   std::vector<std::vector<unsigned>> inputs;
   std::vector<uint64_t> values, high;
 };

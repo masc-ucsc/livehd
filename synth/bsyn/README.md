@@ -225,7 +225,7 @@ still apply when generating the individual operations.
 ## Options
 
 All names below use the `synth.backsynth.` prefix. `synth.mapper=bsyn` selects
-`seed=balanced`, `virtual_buffers=auto` and `cone_target=0.8` by default.
+`seed=balanced`, `virtual_buffers=auto`, `cone_target=0.8` and `aim=reachable` by default.
 In a full flow with an SDC and fast timing it also selects `search=upstream`.
 Otherwise search defaults to `off`.
 
@@ -234,10 +234,11 @@ Otherwise search defaults to `off`.
 | `seed` | `balanced`: associative balance and shared prefix chains. `clean`: also the SAT sweep, four-input rewriting, per-chain mux balance and resubstitution. `native`: the logic as elaborated, with the configured peephole pass. |
 | `virtual_buffers` | `auto` keeps data trees virtual when the run places, and builds them before sizing in a synthesis-only run. Such a run then adds the stages that shield loaded registers, puts a buffer behind each gate over its transition or capacitance limit, leaves a crossing between regions direct while it is within its limits, and sizes the netlist once more (a stronger gate replaces the buffer where it costs less). Covers are ranked with the area of those repairs, and a passing design with some also tries two mappings that share more logic. `true` keeps the trees virtual until placement or the end of synthesis. `false` is the ordinary fanout flow without that last step. |
 | `cone_target` | Defaults to `0.8`: remap the critical regions against the times the design gives them, with this fraction of the longest clock period as the target, and repeat while it pays. `0` maps them once against their ordinary budgets instead. |
+| `aim` | `reachable` by default: while a requested clock is out of reach, an unplaced design works towards one it can reach, see [below](#a-clock-out-of-reach). `requested` always works towards the clock of the SDC. |
 | `search` | `off` emits just the seed. `check` proves the seed and checks no-edit timing. `upstream` runs the backward search. |
 | `prove` | `true` also requires a SAT proof for each mapped seed against the corresponding blast. A timeout fails this check. All installed edits always require exact cut truth. |
 | `calls`, `rounds`, `work` | 110 timer calls, 4 rounds and 4,000,000 Boolean search credits by default. Calls include cover comparisons, timing controls, journal trials and reserved publication checks. |
-| `cell_work` | Defaults to 4000000. Zero turns it off. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, on windows that take in the cells beside the path, and the rounds repeat until no path gains. A buffer is a stage as any other: a stronger gate in front of it can take over its readers. The first round looks at the cells with [two outputs](#cells-with-two-outputs) instead. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and testing](cell_choices.md). |
+| `cell_work` | Defaults to 4000000. Zero turns it off. A positive budget enables extra rounds on the final unplaced netlist. Each traced path selects the form, pin order and drive strength of all its stages together, on windows that take in the cells beside the path, and the rounds repeat until no path gains. Beside the slowest paths, every cell of the design gets a turn to give back speed it does not need. A buffer is a stage as any other: a stronger gate in front of it can take over its readers. The first round looks at the cells with [two outputs](#cells-with-two-outputs) instead. The budget is a ceiling on the paths looked at, with one credit per window; no candidate is dropped by rank. See [cell selection and testing](cell_choices.md). |
 | `cell_inputs` | Defaults to 9, from 6. Inputs of the largest window of the cell rounds. |
 | `cell_gates` | Defaults to 9, from 2. Gates that a window of the cell rounds may replace, and that its new form may use. |
 | `cell_trade` | Defaults to true. Lets the cell rounds exchange area and delay where area × delay^`delay_exponent` falls. The other endpoints then keep the slack of `critical_band_percent`. With `false` none of the late ones may lose any. |
@@ -610,6 +611,14 @@ AND/OR gates back to the held bit, including under an output mask.
 Both rewrites use the compact cover's existing work budget. The original
 cover remains available and the smaller cover still has to meet setup.
 
+A multiplier has one row for each bit of a factor, so every mapper drops the bits
+that only repeat the sign or are zero, and builds the columns that someone reads.
+SystemVerilog writes such factors when it extends the operands of an expression to
+its width. `getmask_short_factors` ([rewriter](../../pass/aegraph/README.md)) shortens
+them in the graph, where generated multipliers read their widths. The lowering does it
+again for the bits of one region. A sum that is the only reader of a product adds the
+two rows of the Dadda tree itself, and the product needs no carry chain.
+
 Automatic direct mapping also recognizes the zero test of an unsigned
 product's complete upper slice. An upper partial product or a carry
 across the slice boundary suffices to prove overflow. The circuit keeps
@@ -666,21 +675,64 @@ of a shared definition vote for the same change. A trace through any one
 occurrence can select it. The unit of remapping is a region, so other logic
 in that region can also change. There is no claim of optimality inside a color.
 
+### A clock out of reach
+
+A clock that no netlist of the design can meet, such as the 1 ps period that asks for the best frequency, makes nearly
+every path fail. Every region is then mapped and sized for speed, although only the slowest paths decide the clock. With
+`aim=reachable`, the default, an unplaced search works towards a period that the design can reach:
+
+1. The first mapping is made for the requested clock. `Synth_timing::clock_reach` finds the shortest period it passes.
+   The clock is out of reach when the request is below `cone_target` of that period, which becomes the first aim.
+2. The whole design is mapped again for the aim. Each region keeps the form it chose, and gets the arrivals and required
+   times measured on the first mapping (`Cover_search::whole_design`). Regions off the slow paths come out small. The
+   second mapping stays when it has the lower area × delay², with the shortest period it passes as the delay.
+3. The covers, the backward search and the sizing work against the aim. After each one the aim moves to
+   `synth.timing.window_percent` below the shortest period the design passes by then, and never below the request.
+   Covers compete by area × delay². The final cell rounds end where they meet their aim, and go on while it moves.
+
+Each clock has its own aim, and a clock within reach keeps the requested one. Rounds that map the critical regions keep
+the requests of the other regions (`Cone_plan::rest`). The aim is rounded to about 2%, so a small edit finds the cached
+regions of an incremental run. `--stats` prints every move, `works_towards_ps` in `qor.bsyn` names the clocks behind its slacks,
+and the final timing always uses the SDC. A placed run, `cone_target=0` and `aim=requested` keep the requested clock.
+
+### One region for the colors of a slow path
+
+A path that crosses several colors is mapped in pieces, and no piece can move logic into the next one. When the leading
+mapping misses its clocks, `Cover_search::join_critical` follows the worst path of every endpoint within
+`synth.timing.window_percent`, slowest first. It merges the colors on each path while a group stays within
+`synth.backsynth.join` subject nodes (0 turns it off). The next mapping cuts the source with these colors merged
+(`Cone_plan::groups`):
+
+- Every node still belongs to one region, so no logic is copied, and a group is mapped like any other region.
+- The regions outside the groups keep their requests, and so their cells.
+- The name of a port depends on the logic around it, so the times measured at the ports go by the source pin that drives
+  them. An output waits only for its readers outside the group.
+- The target is `synth.backsynth.cone_target` of the period, as for the regions below.
+- None of its cells moves, so the nets inside a group keep the total length they had as separate colors. The region and
+  its module get a wire share for that (`Cone_group::wire_share`, see [the timing README](../../pass/timing/README.md)).
+  Estimated as one color of that size, a large group would look slower than the pieces it replaces.
+
+The new mapping stays when it has the lower area × delay². Colors remain the unit of parallel work and of memory.
+`--stats` prints the colors and the wire share of every group. [After an edit](#after-an-rtl-edit) a group is one unit too.
+
 ### Remapping the critical regions
 
 The colors fix what one mapper run sees, so the regions of a path have to agree on who is fast and who is small.
 `cones_due` does it with times measured on the whole design (`Cover_search::clocked`). Each failing region gets:
 
-- the arrival of every late input and the required time of every timed output, both from the clock edge. Each launch
+- the arrival of every late input and the required time of every timed output, both from the clock edge. The registers of
+  the region take the clock-to-output delay and the setup time of the library's register out of the period. Each launch
   group and transition contributes a deadline based on its own arrival. An output gets half the time it has to spare,
   because another region on its path may ask for the same time. The tightest deadline wins.
-- a target of `synth.backsynth.cone_target` of the longest period;
+- a target of `synth.backsynth.cone_target` of the longest period the design works towards;
 - a price: the area one ps is worth to the design under area × delay².
 
 The region then maps its forms one knob at a time from the best so far (`Region_driver::map_region`): cleanup, prefix and
 Sklansky carries, reversed shifter stages, a late input split to the last select, shared word logic (below) and the two
 forms of the rewritten logic. They all see the same times, so they compare inside the region, by area plus the price of
-the miss, and only the best one costs a timing of the design. A form that ends in a subject already mapped is not mapped
+the miss, and only the best one costs a timing of the design. The miss counts every net with the best buffer behind its
+driver. Sizing relieves a net with many readers later on, but it cannot shorten a long chain of cells, and at the loads of
+the mapping the one would hide the other. A form that ends in a subject already mapped is not mapped
 again. Source, region and command-line pins still apply. `-d region-forms` lists every trial.
 
 After a win the design is timed again and `cones_due2`, `cones_due3`, ... follow. A round changes only the regions that fail
@@ -722,9 +774,9 @@ no usable region binding. The [region regression](cone_selection_smoke.py)
 changes the late inputs without changing the RTL to test a warm decision.
 
 An incremental run maps the base and the last winner only. `synth/cover_choice.json`
-in the workdir records the covers that lost, with the WNS and TNS of the
-winner. All covers are tried again when the best one is more than 1% worse
-than that record, when more than 10% of the regions changed since the search, or when
+in the workdir records the covers that lost and what each of them reached, with the WNS of the
+winner. When the best one misses that WNS by more than 1%, the covers whose recorded result would beat it
+now are tried again. All of them are when the logic of more than 10% of the regions changed since the search, or when
 an option, library or constraint changes. Remove the file to force a search.
 
 ### Cells with two outputs
@@ -732,7 +784,9 @@ an option, library or constraint changes. Remove the file to force a search.
 A half or full adder gives two functions of the same nets. In a mapped netlist neither has to be a single gate: a carry is
 often a few gates beside its sum, or its complement. The search grows small cones back from a gate, through inverters
 and reconvergent gates, down to as many nets as the master has inputs, and pairs two cones that end on the same nets. An
-output the design needs inverted gets an inverter behind the master. Among bindings with the fewest inverters, the
+output the design needs inverted gets an inverter behind the master, and so does an input that both functions read
+inverted. A difference needs that: its borrow is the majority of one operand, the complement of the other one and the
+borrow before. Among bindings with the fewest inverters, the
 timer compares pin orders and inverter strengths. Logically interchangeable pins can have different delays.
 The window search also checks neighboring gates that share only some of their inputs when a master supports that
 wiring. The first cell round looks across the whole design for pairs that save area, including those away from late paths.
@@ -742,6 +796,14 @@ together, also when they share no more than their inputs. One that holds registe
 
 A batch of picks that breaks a fanout rule loses only the picks that built a cell on the nets the check names. When no
 cell there is new, the search looks for the pick by halves.
+
+### Dead gates
+
+The mapper sees one region at a time. The function it finds for a region can do without a signal that another region
+computes, and a generated operator computes all bits of its result. [`dead_gates.cpp`](../../pass/tmap/dead_gates.cpp)
+removes the gates that no output, register or memory of the design depends on: after every mapping, so that all of them
+compare without such gates, and at the end. A port that loses its driver this way reads as zero, and nobody looks at it.
+Registers stay. A design with an instance the timer has no model for keeps all its gates.
 
 ### Whole-design control
 
@@ -1054,7 +1116,9 @@ named workdir saves the worst setup slack of each color beside the journal
 * colors mapped again (their seed did not come from the mapping cache);
 * colors that held a journaled edit that did not replay;
 * unchanged colors whose worst slack, after replay, is more than 1 ps worse
-  than the saved value. An edit propagates to a neighbor only through timing.
+  than the saved value and below what the whole design ended with. An edit
+  propagates to a neighbor only through timing, and a color that is still
+  faster than the design was has nothing to win back.
 
 The path walk keeps the worst endpoints whose traced path has a driver in an
 open color. A cross-color window needs one open side, so an edit reaches
@@ -1064,6 +1128,29 @@ that only changes comments therefore costs the replay. A missing sidecar,
 a non-adaptive replay mode or `synth.backsynth.scope=false` searches every
 color. The journal itself is unchanged: it keeps the edits of the last run
 that committed any, so an edit that is reverted later still replays them.
+
+### After an RTL edit
+
+With a named workdir a color goes through a step again only when its logic changed, or when the edit made it limit the
+design. An edit of one color therefore maps that color, and the group it is joined in along a slow path. The colors and
+groups that only read it stay.
+
+The mapping cache compares the original logic of a region with the recorded one, not its name, and the request it was
+mapped for. An edit moves the times of the whole design, so a run that asked every region for exactly what it measures
+would map all of them. `bsyn_cache/backsynth/requests` (`Cone_record`) therefore keeps what the last run asked for:
+
+- An [aim](#a-clock-out-of-reach) within 5% of its last value stays there.
+- A region or group with the same logic keeps its earlier request while no time at its boundary moved by more than
+  `synth.timing.window_percent` of its target. The limits of target and price are half the window and twice the window.
+- A group whose regions all have the same logic stays joined while a slow path runs through it. Only a slow path through a
+  region with new logic joins others. The record of a group goes by its regions and their ports, because the source pins
+  change with every edit.
+
+The [cell rounds](cell_choices.md#after-an-edit) work on the finished netlist, whose sizes an edit moves everywhere. A color
+with the same logic takes back the netlist it ended with, and only the open colors go through the rounds.
+
+`--stats` counts the requests that stayed (`requests as in the last run`) and the colors that are open. Reusing a color or a
+group never changes its function, and [a test](edit_smoke.py) proves the netlists after both kinds of edit.
 
 `--stats` and `qor.bsyn` report `call_limit` and `budget_reason` for adaptive
 search. A scoped run adds `scope=open/colors` and `reopened`, the open colors

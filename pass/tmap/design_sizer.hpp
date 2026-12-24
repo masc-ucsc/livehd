@@ -76,6 +76,7 @@ struct Design_size_options {
   std::span<const std::vector<liberty::Dff_cell>> register_ladders{};
   bool area_priority = false;  // recover area inside the critical window too, subject to the same slack guard
   bool size_passing_path = false;  // direct BSYN delay objective after tree realization
+  bool measure_clocks = false;     // report how fast each clock can be when the sized design still misses one
   Timing_budget work{};
   unsigned delay_budget = 0;       // after a joint tree gain, reserve the rest of the admissions for area recovery
 };
@@ -101,6 +102,7 @@ struct Design_size_stats {
   uint64_t occurrences = 0;
   float wns_before_ps = 0, tns_before_ps = 0, wns_after_ps = 0, tns_after_ps = 0;
   double area_before = 0, area_after = 0;
+  timing::fast::Clock_reaches clocks;  // measure_clocks: of the sized design. Empty when it meets its clocks or was reverted
   bool stopped = false;   // the admission refused
   bool reverted = false;  // the final evaluation was worse than the first: every cell is back to its start
 };

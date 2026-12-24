@@ -46,16 +46,25 @@ public:
   Result result();
   // No endpoint falls below what accept() lets it trade.
   bool protects(const Result& next);
+  // The nets of the cells added since the last mark stay within their slew, capacitance and fanout limits, or no further
+  // beyond them than the bound graph is there. No net gets readers in other colors that the export check would refuse.
+  bool within_limits();
 
 private:
   struct Added {
     uint32_t cell, context;
+    uint32_t root;  // the cell of the bound graph whose color it joins
     unsigned owner;
     std::string name;
   };
   struct Floor {
     size_t place;  // of the endpoint in the engine
     const Endpoint *seed, *current;
+  };
+  // How far a net is beyond its electrical limits: how often its pins break one, and the worst of them.
+  struct Excess {
+    unsigned count = 0;
+    float worst = 0;
   };
   struct Saved {
     size_t mark, added, gone;
@@ -69,6 +78,8 @@ private:
   // The window over these cells, null when read_cut refuses it. The graph does not change while a session lives.
   const Cut* window(const Edit& edit, const std::vector<uint32_t>& members);
   bool removed(uint32_t cell) const { return gone_set_.contains(cell); }
+  // More readers in other colors than the crossing rule allows.
+  bool crowded(uint32_t net) const;
   void begin();
   // What the graph says, read once for all the sessions on it.
   using Names = absl::flat_hash_map<std::string_view, std::vector<uint32_t>>;
@@ -91,6 +102,8 @@ private:
   std::shared_ptr<Read> read_;
   std::vector<Floor> floors_;
   std::shared_ptr<const std::vector<uint32_t>> limits_;  // readers per net of the graph. Null: nets over them are trees.
+  std::shared_ptr<const absl::flat_hash_map<uint32_t, Excess>> over_;                // for each pin of such a net of the graph
+  std::shared_ptr<const absl::flat_hash_map<uint32_t, Timer::Crossing>> crossings_;  // null outside the cell rounds
   std::vector<Added> added_;
   std::vector<uint32_t> gone_;
   absl::flat_hash_set<uint32_t> gone_set_;

@@ -41,6 +41,7 @@ struct Bound_graph {
   hhds::Gid root = hhds::Gid_invalid;
   std::vector<uint32_t> cell_context;
   std::vector<std::vector<hhds::Hier_attr_step>> context_paths;
+  std::vector<float> context_share;  // attrs::wire_share of each occurrence, empty when none has one
   std::vector<uint32_t> cell_prefix;
   std::vector<std::string> prefixes;
   std::vector<std::string> cell_name;

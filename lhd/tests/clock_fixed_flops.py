@@ -40,6 +40,8 @@ options = [
     f"synth.lef={tech},{lef}",
     f"synth.sdc={sdc}",
     "synth.covers=false",
+    # The placement case measures the two private copies on a fixed data path.
+    *(["pass.bsyn.topology=mixed"] if sys.argv[1:] in ([], ["placement"]) else []),
     # The trials below depend on the cells a timing-first search leaves: no slack is traded for area once setup is met.
     "synth.backsynth.delay_exponent=inf",
     *placement(24 if sys.argv[1:] == ["arrival"] else 16),

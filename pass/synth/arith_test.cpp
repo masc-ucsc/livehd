@@ -650,6 +650,34 @@ TEST(abc_arith, sn_multiplier_signed_rectangular_and_output_widths) {
   EXPECT_EQ(from_bits(build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, std::vector<B>{}, to_bits(1, 1), 8)), 0u);
 }
 
+TEST(abc_arith, matrix_rows_add_up_modulo_any_width) {
+  ByteOps ops;
+  for (const auto kind : {Mult_kind::tdm, Mult_kind::dadda}) {
+    for (int aw = 1; aw <= 3; ++aw) {
+      for (int bw = 1; bw <= 4; ++bw) {
+        for (int signs = 0; signs < 4; ++signs) {
+          const bool as = signs & 1, bs = signs & 2;
+          // Narrower than the product, the product itself, and a sum that is wider than it.
+          for (int width = 1; width <= aw + bw + 4; ++width) {
+            const uint64_t mask = (uint64_t{1} << width) - 1;
+            for (int a = 0; a < 1 << aw; ++a) {
+              for (int b = 0; b < 1 << bw; ++b) {
+                const int64_t x = as && (a >> (aw - 1)) ? a - (1 << aw) : a, y = bs && (b >> (bw - 1)) ? b - (1 << bw) : b;
+                const auto rows = matrix_rows(kind, ops, to_bits(a, aw), to_bits(b, bw), as, bs, false, width);
+                EXPECT_EQ((from_bits(rows[0]) + from_bits(rows[1])) & mask, static_cast<uint64_t>(x * y) & mask) << x << " * " << y << " modulo 2^" << width;
+                if (aw == bw && a == b && as == bs) {
+                  const auto square = matrix_rows(kind, ops, to_bits(a, aw), to_bits(a, aw), as, as, true, width);
+                  EXPECT_EQ((from_bits(square[0]) + from_bits(square[1])) & mask, static_cast<uint64_t>(x * x) & mask) << x << " squared modulo 2^" << width;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 TEST(abc_arith, sn_multiplier_random_wide_and_square) {
   ByteOps ops;
   uint64_t rng = 0xba091123ULL;

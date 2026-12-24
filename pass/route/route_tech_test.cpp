@@ -523,6 +523,28 @@ TEST(RouteTech, CutEnclosureLengthensTheWireUnderTheViaOrRulesTheViaOut) {
   EXPECT_TRUE(cut.notes.empty());
 }
 
+TEST(RouteTech, CutLengthExtendsWireButMustFitFixedPin) {
+  auto tech = staggered_like();
+  tech.cut_layers.at("V1").properties["LEF58_CUTCLASS"] = {"CUTCLASS dot WIDTH .018 ;"};
+  auto& wire = tech.layers.at("M2").rules;
+  ASSERT_TRUE(livehd::physical::compile_lef58_metal_property(wire, "LEF58_MINLENGTHWITHCUT", "MINLENGTHWITHCUT .051 CUTCLASSLIST dot FROMBELOW ;"));
+  const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
+  ASSERT_FALSE(stack.cuts.empty()) << stack.blocked;
+  EXPECT_EQ(stack.cuts.front().upper_reach, 26);
+  livehd::physical::Macro master;
+  master.klass = "CORE";
+  master.width = master.height = 1;
+  master.pins["A"].shapes = {
+      {"M1", {.091, .089, .100, .111}},
+      {"M1", {.100, .089, .109, .111}}
+  };
+  auto& pin = tech.layers.at("M1").rules;
+  ASSERT_TRUE(livehd::physical::compile_lef58_metal_property(pin, "LEF58_MINLENGTHWITHCUT", "MINLENGTHWITHCUT .022 CUTCLASSLIST dot FROMABOVE ;"));
+  EXPECT_TRUE(livehd::routing::Row_pin_access(tech, {}).allows(master, {"A"}));
+  pin.min_length_with_cut.front().length = .023;
+  EXPECT_FALSE(livehd::routing::Row_pin_access(tech, {}).allows(master, {"A"}));
+}
+
 TEST(RouteTech, MetalEolEnclosureExtendsOnlyTheMatchingViaEnd) {
   auto tech = staggered_like();
   auto& texts = tech.layers.at("M5").rules.properties["LEF58_ENCLOSUREWITHEOL"];

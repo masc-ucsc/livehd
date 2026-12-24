@@ -110,7 +110,7 @@ exports_files([
             "generator_fixture.py",
             name + ".py",
         ],
-        data = ["//lhd"] + (["//tech/lhdfake2n:base"] if name == "architecture_smoke" else []),
+        data = ["//lhd"] + (["//tech/lhdfake2n:base"] if name in ("adder_smoke", "architecture_smoke") else []),
         deps = ["//tech/lhdfake2n:catalog"],
         imports = ["."],
         legacy_create_init = 0,

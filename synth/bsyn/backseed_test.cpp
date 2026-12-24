@@ -146,6 +146,27 @@ TEST(Backseed, BindingsKeepTheFormOfTheRegion) {
   EXPECT_FALSE(Backseed::restore("binding1 0123456789abcdef 3 0"));
 }
 
+TEST(Cone_plan, OtherRegionsKeepTheirRequests) {
+  auto measured = std::make_shared<synth::Cone_plan>();
+  measured->regions["a"].target = 10;
+  measured->regions["b"].target = 20;
+  synth::Cone_plan available;
+  available.rest = measured;
+  available.register_file = true;
+  synth::Cone_plan round;
+  round.rest = measured;
+  round.regions["b"].target = 5;
+  ASSERT_NE(round.find("a"), nullptr);
+  EXPECT_FLOAT_EQ(round.find("a")->target, 10);
+  EXPECT_FLOAT_EQ(round.find("b")->target, 5);
+  EXPECT_EQ(round.find("c"), nullptr);
+  // A new cover of the whole design starts from the same requests.
+  const auto recipe = synth::Cone_plan::with_rest(available);
+  EXPECT_TRUE(recipe->regions.empty());
+  EXPECT_TRUE(recipe->register_file);
+  EXPECT_FLOAT_EQ(recipe->find("b")->target, 20);
+}
+
 TEST(Backseed, SharedMaskedSelect) {
   Lnet net;
   const auto enable = net.add_input("enable");

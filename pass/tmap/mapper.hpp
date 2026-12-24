@@ -179,10 +179,12 @@ struct Netlist_timing {
 };
 // Arrival times of a mapped netlist with every cell's load taken from the pins it drives. `arrival` is per source
 // then per latch output (empty: 0), `output_load_ff` per output then per latch input (empty: the reference load),
-// `wire_ff` per cell the wire its output drives besides (empty: none).
+// `wire_ff` per cell the wire its output drives besides (empty: none). `relieved`: each net with the buffer behind its driver
+// that helps most, when one does. Design sizing does as much for a net with many readers and nothing for a long chain, so two
+// structures compare this way and not at the loads of the mapping.
 Netlist_timing time_netlist(const synth::Cell_netlist& netlist, const Match_library& library, std::span<const double> arrival,
                             std::span<const double> output_load_ff, std::span<const double> input_slew_ps = {}, std::span<const double> wire_ff = {},
                             std::span<const double> wire_delay_ps = {}, uint32_t virtual_fanout = 0, std::span<const uint32_t> input_depth = {},
-                            std::vector<Delay_parts>* parts = nullptr);
+                            std::vector<Delay_parts>* parts = nullptr, bool relieved = false);
 
 }  // namespace livehd::tmap

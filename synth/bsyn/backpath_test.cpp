@@ -50,6 +50,29 @@ TEST(Backpath, StrengthMovesAlongThePathAtEqualArea) {
   static_cast<void>(x2);
 }
 
+// Behind INVx4, INVx2 returns 2 area units for 10 ps and INVx1 3 units for 30 ps. At one unit per ps that pays only for a path
+// with time to spare.
+TEST(Backpath, TimeToSpareIsLostForNothing) {
+  const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
+  const auto x1 = named(lib, "INVx1"), x4 = named(lib, "INVx4");
+  const auto areas = [&](uint32_t kept, double exchange, float spare) {
+    const std::vector<Path_window> windows{
+        {.first = 0, .last = 0, .from = -1, .leaves = {{.slew = 5, .load = 4, .own = 4}}, .kept = {{kept, {0}}}, .retired = lib.gate(kept).area, .load = 10}
+    };
+    xag::Budget work{1000};
+    std::vector<double> found;
+    for (const auto& plan : select_path(windows, lib, work, 4, nullptr, exchange, spare).plans) {
+      found.push_back(plan.area);
+    }
+    return found;
+  };
+  EXPECT_TRUE(areas(x4, 1, 0).empty());
+  EXPECT_EQ(areas(x4, 1, 20), std::vector<double>{-2});
+  EXPECT_EQ(areas(x4, 1, 29), (std::vector<double>{-2, -3}));
+  EXPECT_FALSE(areas(x1, 1, 0).empty());  // faster for its area
+  EXPECT_TRUE(areas(x1, 1, 1).empty());   // which gains nothing here
+}
+
 TEST(Backpath, ReportsAnInterruptedSelectionWithoutAPartialPlan) {
   const auto lib = tmap::test::timed_library_of(tmap::test::sized_library());
   const auto x1 = named(lib, "INVx1"), x4 = named(lib, "INVx4");

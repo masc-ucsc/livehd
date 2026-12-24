@@ -237,7 +237,8 @@ The register file has one recipe.
 | ASAP7 | 32 | 177 / 168.2 | 180 / 197.5 |
 
 Groups of two (`carry2`) fell between `carry4` and `carry1` and groups of eight
-were rarely better than either, so the automatic search uses neither.
+were rarely better than either. The adders have changed since: the groups of a sum
+now count from its top bit, and the automatic search tries all sizes.
 
 ## Whole-design selection
 

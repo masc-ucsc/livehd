@@ -242,6 +242,34 @@ TEST(HandoffPins, EnclosureWithEolDoesNotBlockAnIsolatedIoPin) {
   texts.push_back("ENCLOSUREWITHEOL .025 ENCLOSURESPACING .04 ;");
   EXPECT_THROW(handoff_pins(tech, fp, "M4", "M5"), std::invalid_argument);
 }
+TEST(HandoffPins, MinimumLengthWithCutDoesNotConstrainBarePins) {
+  const auto path = std::filesystem::path(testing::TempDir()) / "length_with_cut.lef";
+  std::ofstream(path) << R"(VERSION 5.8 ;
+PROPERTYDEFINITIONS
+  LAYER LEF58_MINLENGTHWITHCUT STRING ;
+END PROPERTYDEFINITIONS
+MANUFACTURINGGRID 0.001 ;
+LAYER M4 TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.002 ; SPACING 0.02 ;
+  PROPERTY LEF58_MINLENGTHWITHCUT "
+    MINLENGTHWITHCUT .200 CUTCLASSLIST dot bar FROMBELOW ;
+    MINLENGTHWITHCUT .300 CUTCLASSLIST dot FROMABOVE ;" ;
+END M4
+LAYER M5 TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.1 ; WIDTH 0.02 ; AREA 0.002 ; SPACING 0.02 ; END M5
+END LIBRARY
+)";
+  const auto tech = ph::read_lef({path.string()});
+  auto fp = floorplan();
+  fp.design = "length_with_cut";
+  for (auto& terminal : fp.terminals) {
+    terminal.direction = "INPUT";
+  }
+  const auto control = handoff_pins(technology(), fp, "M4", "M5");
+  fp.terminals = handoff_pins(tech, fp, "M4", "M5");
+  EXPECT_EQ(fp.terminals, control);
+  const auto def = (path.parent_path() / "length_with_cut.def").string();
+  ph::write_def(fp, def);
+  EXPECT_EQ(ph::read_def(def).terminals, control);
+}
 TEST(HandoffPins, Lef58MinimumCutConstrainsViasWithoutChangingPinClearance) {
   const auto path = std::filesystem::path(testing::TempDir()) / "minimum_cut.lef";
   std::ofstream(path) << R"(VERSION 5.8 ;

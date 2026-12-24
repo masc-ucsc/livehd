@@ -692,6 +692,20 @@ TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
   // then takes 8 ps to Q and 12 ps of setup at the rising-edge register.
   EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(end, "D")), 55 - 3 - 8 - 12);
   EXPECT_FLOAT_EQ(engine.early_arrival(b.pin(low, "Q"), 0), 5);
+  // The clock this chain needs, found with both edges moving together.
+  const auto needed = [&](std::span<const float> asked) {
+    auto scaled = c;
+    fast::set_setup_periods(scaled, {
+                                        {"clk", asked[0]}
+    });
+    fast::Engine timed(*b.netlist, scaled);
+    timed.evaluate();
+    return std::vector<float>{std::ranges::max(timed.needed_periods()), 0};
+  };
+  const auto shortest = fast::shortest_periods({100, 0}, needed)[0];
+  EXPECT_NEAR(needed(std::array{shortest, 0.F})[0], shortest, 1);
+  EXPECT_LT(shortest, 100);
+  EXPECT_NEAR(shortest, 42 / 0.45, 0.5);  // HIGH.D needs its 42 before the fall, 45% into the clock
   const auto path = engine.worst_path(b.pin(end, "D"));
   ASSERT_GE(path.size(), 6u);
   EXPECT_FLOAT_EQ(path.back().arrival_ps - path.front().arrival_ps, 56);

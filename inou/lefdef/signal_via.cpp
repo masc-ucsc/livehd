@@ -27,7 +27,7 @@ Rule_check check_landing_layers(const Technology& tech, const std::array<Shape, 
 // All containment and enclosure arithmetic uses one common coordinate frame.
 template <typename Check_position>
 Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu, std::span<const Shape> shapes, const std::array<Shape, 2>& landings,
-                                            const Check_position& check_position) {
+                                            const Check_position& check_position, int64_t* required_pin_length = nullptr) {
   const auto fail = [](const std::string& message) {
     return Signal_via_intrinsic_check{
         {false, message}
@@ -123,6 +123,12 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
       const auto layer = std::find(tech.routing_layers.begin(), tech.routing_layers.end(), landing.layer);
       const bool above = layer == std::max(a, b);
       const std::array<int64_t, 2> extent{std::llround(landing.rect.xh - landing.rect.xl), std::llround(landing.rect.yh - landing.rect.yl)};
+      const auto length = min_length_with_cut(tech.layers.at(landing.layer).rules, dbu, above, cls);
+      if (!above && required_pin_length) {
+        *required_pin_length = length;
+      } else if (std::max(extent[0], extent[1]) < length) {
+        return fail("MINLENGTHWITHCUT on " + landing.layer);
+      }
       // The other landing proves the exemptions of a PARALLEL enclosure that depend on its overhang.
       const auto enclosures = cut_enclosures(rule, dbu, cut_size, above, tech.layers.at(landing.layer), extent, {.other_overhang = overhang(landings[1 - i])});
       if (std::none_of(enclosures.begin(), enclosures.end(), [&](const auto& e) {
@@ -166,8 +172,8 @@ Cut_cross_spacing::Box box_of(const Rect& r) { return {std::llround(r.xl), std::
 }  // namespace
 
 Signal_via_intrinsic_check check_signal_via_intrinsics(const Technology& tech, int64_t dbu, std::span<const Shape> via_shapes,
-                                                       const std::array<Shape, 2>& landings) {
-  return check_intrinsics(tech, dbu, via_shapes, landings, [](const Shape&) { return Rule_check{true, {}}; });
+                                                       const std::array<Shape, 2>& landings, int64_t* required_pin_length) {
+  return check_intrinsics(tech, dbu, via_shapes, landings, [](const Shape&) { return Rule_check{true, {}}; }, required_pin_length);
 }
 
 Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const Signal_metal_rules& rules, const Routing_occupancy& occupancy,

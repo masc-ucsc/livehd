@@ -20,6 +20,7 @@
 #include "hhds/attrs/name.hpp"
 #include "node_util.hpp"
 #include "synth/bsyn/backseed.hpp"
+#include "test_library.hpp"
 #include "tmap_backend.hpp"
 namespace livehd::tmap {
 namespace {
@@ -86,6 +87,31 @@ protected:
     gu::set_pin_name(q, "state");
     q.connect_sink(top->get_output_pin("q"));
   }
+  // Another top, with one-bit ports.
+  void open(const std::string& name, const std::vector<std::string>& inputs, const std::vector<std::string>& outputs) {
+    auto io = library.create_io(name);
+    int port = 0;
+    for (const auto* names : {&inputs, &outputs}) {
+      for (const auto& pin : *names) {
+        names == &inputs ? io->add_input(pin, ++port) : io->add_output(pin, ++port);
+        io->set_bits(pin, 1);
+        io->set_unsign(pin, true);
+      }
+    }
+    top = io->create_graph();
+  }
+  hhds::Pin_class gate(Ntype_op op, const std::vector<hhds::Pin_class>& inputs, int color = 0) {
+    auto node = gu::create_typed_node(*top, op);
+    if (color) {
+      gu::set_color(node, color);
+    }
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      inputs[i].connect_sink(node.create_sink_pin(i));
+    }
+    auto out = node.create_driver_pin(0);
+    gu::set_ubits(out, 1);
+    return out;
+  }
   void TearDown() override {
     if (HasFailure()) {
       for (const auto& d : diag::sink().records()) {
@@ -121,6 +147,118 @@ TEST_F(NativeTmap, ReloadsPreBackwardColorAndPinBindings) {
   for (const auto& [name, seed] : initial) {
     EXPECT_EQ(restored.at(name)->bindings(), seed->bindings());
   }
+}
+
+TEST_F(NativeTmap, TimesFromTheClockEdgeLeaveTheRegistersTheirShareOfThePeriod) {
+  // The output of the register changes 50 ps after the edge, and its input has to be ready 20 ps before the next one.
+  // The AO22 is small and slow. The NAND2s that can replace it are large and fast.
+  auto text = test::sized_library();
+  text.insert(text.rfind('}'), test::timed_cell("AO22x1", 3, 1, {"A", "B", "C", "D"}, {400, 400, 400, 400}, 0, "(A&B)|(C&D)") + R"(  cell(DFFx1) {
+    area : 5;
+    ff(IQ, IQN) { clocked_on : "CLK"; next_state : "D"; }
+    pin(CLK) { direction : input; capacitance : 1; clock : true; }
+    pin(D) { direction : input; capacitance : 1;
+      timing() { related_pin : "CLK"; timing_type : setup_rising;
+        rise_constraint(t) { values("20, 20", "20, 20"); }
+        fall_constraint(t) { values("20, 20", "20, 20"); } } }
+    pin(Q) { direction : output; function : "IQ";
+      timing() { related_pin : "CLK"; timing_type : rising_edge;
+        cell_rise(t) { values("50, 50", "50, 50"); }
+        cell_fall(t) { values("50, 50", "50, 50"); }
+        rise_transition(t) { values("5, 5", "5, 5"); }
+        fall_transition(t) { values("5, 5", "5, 5"); } } }
+  }
+)");
+  synth::Tmap_options options;
+  options.library = directory + "/registers.lib";
+  std::ofstream(options.library) << text;
+  options.backsynth_seed = "balanced";
+  open("registers", {"a", "b", "c", "clk"}, {"q"});
+  flop = gu::create_typed_node(*top, Ntype_op::Flop);
+  flop.attr(hhds::attrs::name).set("state");
+  top->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
+  const auto state = flop.create_driver_pin(0);
+  gu::set_ubits(state, 1);
+  state.connect_sink(top->get_output_pin("q"));
+  gate(Ntype_op::Or, {gate(Ntype_op::And, {top->get_input_pin("a"), state}), gate(Ntype_op::And, {top->get_input_pin("b"), top->get_input_pin("c")})})
+      .connect_sink(gu::setup_sink_by_name(flop, "din"));
+  const auto apart = map_design(top, options);
+  ASSERT_TRUE(apart.design) << apart.reason;
+  ASSERT_EQ(apart.design->backsynth_seeds->places.size(), 1U);
+  const auto area = [&](float target) {
+    auto plan = std::make_shared<synth::Cone_plan>();
+    auto& choice = plan->regions[apart.design->backsynth_seeds->places.begin()->first];
+    choice.target = target;
+    choice.price = 0.01f;
+    options.cone_plan = plan;
+    const auto mapped = map_design(top, options);
+    EXPECT_TRUE(mapped.design) << mapped.reason;
+    double sum = 0;
+    for (const auto& row : mapped.design->regions) {
+      sum += row.area;
+    }
+    return sum;
+  };
+  const auto slow = area(1000);
+  EXPECT_EQ(area(480), slow);
+  EXPECT_GT(area(460), slow) << "50 + 400 ps is later than 460 - 20 ps";
+}
+
+TEST_F(NativeTmap, AGroupOfColorsIsOneRegionWithTheTimesOfItsSourcePins) {
+  open("colors", {"a", "b", "c"}, {"y", "z"});
+  const auto c = top->get_input_pin("c");
+  const auto x = gate(Ntype_op::Xor, {top->get_input_pin("a"), top->get_input_pin("b")}, 1);
+  const auto y = gate(Ntype_op::Xor, {x, c}, 2), z = gate(Ntype_op::Xor, {x, c}, 3);
+  y.connect_sink(top->get_output_pin("y"));
+  z.connect_sink(top->get_output_pin("z"));
+  const auto pin = [](const hhds::Pin_class& p) {
+    return synth::Source_pin{static_cast<uint64_t>(p.get_master_node().get_debug_nid()), static_cast<uint32_t>(p.get_port_id())};
+  };
+
+  synth::Tmap_options options;
+  options.library = "inou/prp/tests/abc/test.lib";
+  options.cache_directory = directory + "/mapping";
+  options.backsynth_seed = "balanced";
+  const auto apart = map_design(top, options);
+  ASSERT_TRUE(apart.design) << apart.reason;
+  EXPECT_EQ(apart.design->regions.size(), 3U);
+  // Where each region comes from, and the source pins behind its ports.
+  std::map<int, std::set<synth::Source_pin>> behind;
+  for (const auto& [name, place] : apart.design->backsynth_seeds->places) {
+    EXPECT_EQ(place.definition, "colors");
+    for (const auto& [port, driver] : place.drivers) {
+      behind[place.color].insert(driver);
+    }
+  }
+  EXPECT_EQ(behind[1], (std::set{pin(top->get_input_pin("a")), pin(top->get_input_pin("b")), pin(x)}));
+  EXPECT_EQ(behind[2], (std::set{pin(x), pin(c), pin(y)}));
+  EXPECT_EQ(behind[3], (std::set{pin(x), pin(c), pin(z)}));
+
+  const auto grouped = [&](int due) {
+    auto rest = std::make_shared<synth::Cone_plan>();
+    rest->groups.push_back({
+        .definition = "colors", .colors = {1, 2},
+             .target = 100, .price = 0.01f, .late = {{{pin(c), 0}, 2}},
+             .due = {{{pin(y), 0}, due}}
+    });
+    auto plan = std::make_shared<synth::Cone_plan>();
+    plan->rest = rest;
+    auto asked = options;
+    asked.cone_plan = plan;
+    return map_design(top, asked);
+  };
+  const auto hits = [](const synth::Tmap_result& mapped) {
+    return std::ranges::count_if(mapped.design->regions, [](const auto& row) { return std::string_view(row.cache) == "hit"; });
+  };
+  const auto joined = grouped(5);
+  ASSERT_TRUE(joined.design) << joined.reason;
+  EXPECT_EQ(joined.design->regions.size(), 2U);
+  EXPECT_EQ(hits(joined), 1) << "color 3 keeps its cells";
+  EXPECT_EQ(joined.design->backsynth_seeds->available.rest->groups.size(), 1U);
+  EXPECT_EQ(hits(grouped(5)), 2);
+  EXPECT_EQ(hits(grouped(6)), 1) << "the time asked for `y` is part of the request";
+  EXPECT_EQ(gu::color_of(x.get_master_node()), 1) << "the design keeps its colors";
+  EXPECT_EQ(gu::color_of(y.get_master_node()), 2);
 }
 
 TEST_F(NativeTmap, MapsTheDesignAndPreservesItsStateFunction) {

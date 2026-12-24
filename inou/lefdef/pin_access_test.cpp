@@ -67,6 +67,22 @@ TEST(PinAccess, FitsLowerPinAndBuildsMinimumAreaOnTrackEscape) {
     EXPECT_TRUE(Signal_metal_rules(tech, fp).rectangle(p.escape).legal);
   }
 }
+TEST(PinAccess, CutLengthUsesFixedPinUnionAndExtendsEscape) {
+  auto tech = technology();
+  const auto fp = frame();
+  tech.cut_layers.at("V1").properties["LEF58_CUTCLASS"] = {"CUTCLASS dot WIDTH .018 ;"};
+  auto& pin = tech.layers.at("M1").rules;
+  ASSERT_TRUE(compile_lef58_metal_property(pin, "LEF58_MINLENGTHWITHCUT", "MINLENGTHWITHCUT .216 CUTCLASSLIST dot FROMABOVE ;"));
+  ASSERT_TRUE(compile_lef58_metal_property(tech.layers.at("M2").rules, "LEF58_MINLENGTHWITHCUT", "MINLENGTHWITHCUT .051 CUTCLASSLIST dot FROMBELOW ;"));
+  const auto run = [&] { return enumerate_pin_access(tech, fp, fp.components[0], "A", {}, Signal_metal_rules(tech, fp), 1000, staggered_access()); };
+  const auto access = run();
+  ASSERT_EQ(access.points.size(), 6u);
+  for (const auto& p : access.points) {
+    EXPECT_EQ(p.escape.rect.xh - p.escape.rect.xl, 52);
+  }
+  pin.min_length_with_cut.front().length = .217;
+  EXPECT_TRUE(run().points.empty());
+}
 TEST(PinAccess, WidthMapSelectsNondefaultViaAcrossAdjacentPinShapes) {
   auto tech = technology();
   const auto fp = frame();

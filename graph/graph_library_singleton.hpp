@@ -61,6 +61,10 @@ public:
 // reader of the saved library. False when `src` has no module `name` or a
 // copy fails.
 [[nodiscard]] bool copy_with_callees(hhds::GraphLibrary& dst, hhds::GraphLibrary& src, std::string_view name);
+// Declares a module of another library with the same pins, without a body.
+void declare_module(hhds::GraphLibrary& dst, const hhds::GraphIO& io);
+// The same pins in the same order: names, port ids, widths and signs.
+[[nodiscard]] bool same_ports(const hhds::GraphIO& a, const hhds::GraphIO& b);
 // Return the copied body in a separate library for a private edit or trial.
 [[nodiscard]] std::shared_ptr<hhds::Graph> copy_with_callees(hhds::GraphLibrary& dst, const hhds::Graph& src);
 

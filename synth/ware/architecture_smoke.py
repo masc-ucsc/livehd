@@ -70,16 +70,20 @@ def registered_sum(period_ps, mode="auto", value=4096):
       reg [31:0] ar;
       always @(posedge clk) begin ar <= a; y <= ar + 32'd{value}; end
     endmodule"""
+    # Keep the same native prefix for the decision to try a generated adder.
     result = measure("lhd/lhd", work, lib, "bsyn", "add", 32, mode != "false", verify=True, ports="a*",
-                     extra=[f"synth.ware.direct={mode}", f"synth.delay={period_ps}", "synth.backsynth.virtual_buffers=true"],
+                     extra=["pass.bsyn.topology=mixed", f"synth.ware.direct={mode}", f"synth.delay={period_ps}", "synth.backsynth.virtual_buffers=true"],
                      text=rtl, period=period_ps / 1000, search=True)
     return result[2:4], result[-1].count('"code":"ware-direct"')
 
 
-# A passing BSYN prefix can rule out the generated cover. An explicit
+# Where only the top bits change, no generated form can save area, so none is tried.
+top_bits = registered_sum(125, "false", 1 << 30)[0]
+assert registered_sum(125, value=1 << 30) == (top_bits, 0)
+# A generated cover that loses leaves the netlist as it was. An explicit
 # choice still runs, and at a loose clock ripple saves area.
 native, _ = registered_sum(125, "false")
-assert registered_sum(125) == (native, 0)
+assert registered_sum(125)[0] == native
 assert registered_sum(125, "fastest")[1] == 1
 (area, delay), trials = registered_sum(275)
 assert trials == 1 and area < native[0] and delay < 275

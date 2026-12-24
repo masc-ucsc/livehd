@@ -198,8 +198,15 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     if (upper->rect.yl != -upper->rect.yh) {
       continue;
     }
-    auto length = std::max(upper->rect.xh - upper->rect.xl, std::ceil(tech.layers.at(layers.escape).rules.area * fp.dbu * fp.dbu / width));
-    for (const auto& size : tech.layers.at(layers.escape).rules.min_size) {
+    const auto& escape_rules = tech.layers.at(layers.escape).rules;
+    auto length = std::max(upper->rect.xh - upper->rect.xl, std::ceil(escape_rules.area * fp.dbu * fp.dbu / width));
+    if (!escape_rules.min_length_with_cut.empty()) {
+      const auto classes = compiled_cut_rules(cut_rule, fp.dbu);
+      const int cls = classes->class_of({std::llround(cut->rect.xh - cut->rect.xl), std::llround(cut->rect.yh - cut->rect.yl)});
+      const std::string_view cut_class = cls < 0 ? std::string_view{} : classes->classes[cls].name;
+      length = std::max(length, double(min_length_with_cut(escape_rules, fp.dbu, true, cut_class)));
+    }
+    for (const auto& size : escape_rules.min_size) {
       // Requiring every minimum-size alternative is conservative.
       length = std::max(length, std::max(size[0], size[1]) * fp.dbu);
     }
@@ -210,7 +217,8 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     const Shape escape_landing{
         layers.escape, {-double(half), upper->rect.yl, double(half), upper->rect.yh}
     };
-    const auto via_check = check_signal_via_intrinsics(tech, fp.dbu, shapes, {*lower, escape_landing});
+    int64_t pin_length = 0;
+    const auto via_check = check_signal_via_intrinsics(tech, fp.dbu, shapes, {*lower, escape_landing}, &pin_length);
     if (!via_check.check.legal) {
       ++out.rejected[via_check.check.reason];
       continue;
@@ -229,6 +237,10 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
         ++out.examined;
         if (!rect_union_covers(lower->rect.translated(x, y), pin)) {
           ++out.rejected["lower landing outside pin union"];
+          continue;
+        }
+        if (pin_length && !meets_cut_length(cut->rect.translated(x, y), pin, pin_length)) {
+          ++out.rejected["MINLENGTHWITHCUT on " + layers.pin];
           continue;
         }
         if (has_width_map && !mapped_via(tech, layers.cut, pin_width(x, y) / fp.dbu, width / fp.dbu, false, name).value_or(true)) {

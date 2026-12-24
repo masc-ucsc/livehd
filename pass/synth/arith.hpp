@@ -618,9 +618,10 @@ inline std::vector<Bit> build_affine_shr_prefix(Ops& ops, const std::vector<Bit>
 // including its seven-AND full adder and sum/carry scheduling levels. Inputs
 // retain their native widths; signed extension happens only after multiplication.
 // Mixed signedness is handled by adding a zero sign bit to the unsigned input.
+// The two rows add up to the product modulo 2^out_w. Without `out_w` they have the width of the exact product.
 template <class Bit, class Ops>
-inline std::array<std::vector<Bit>, 2> matrix_rows(Mult_kind kind, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, bool a_signed, bool b_signed,
-                                                   bool squared) {
+inline std::array<std::vector<Bit>, 2> matrix_rows(Mult_kind kind, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, bool a_signed, bool b_signed, bool squared,
+                                                   size_t out_w = 0) {
   const bool signed_matrix = a_signed || b_signed;
   if (signed_matrix && !a_signed) {
     a.push_back(ops.zero());
@@ -628,7 +629,7 @@ inline std::array<std::vector<Bit>, 2> matrix_rows(Mult_kind kind, Ops& ops, std
   if (signed_matrix && !b_signed) {
     b.push_back(ops.zero());
   }
-  const size_t aw = a.size(), bw = b.size(), width = aw + bw;
+  const size_t aw = a.size(), bw = b.size(), exact = aw + bw, width = out_w ? out_w : exact;
   struct Term {
     Bit bit;
     uint32_t level;
@@ -647,17 +648,27 @@ inline std::array<std::vector<Bit>, 2> matrix_rows(Mult_kind kind, Ops& ops, std
   // are unchanged and the matrix shrinks from aw*aw to aw*(aw+1)/2 terms.
   for (size_t i = 0; i < aw; ++i) {
     for (size_t j = squared ? i : 0; j < bw; ++j) {
+      const auto column = squared && j > i ? i + j + 1 : i + j;
+      if (column >= width) {
+        break;
+      }
       auto pp = ops.and_(a[i], b[j]);
       if (signed_matrix && ((i + 1 == aw) != (j + 1 == bw))) {
         pp = ops.inv(pp);
       }
-      push(columns[squared && j > i ? i + j + 1 : i + j], pp, 0);
+      push(columns[column], pp, 0);
     }
   }
   if (signed_matrix) {
-    push(columns[aw - 1], ops.one(), 0);
-    push(columns[bw - 1], ops.one(), 0);
-    push(columns[width - 1], ops.one(), 0);
+    // The inverted terms are off by 2^(aw-1) + 2^(bw-1) - 2^(exact-1): the last one is a run of ones up to the top.
+    for (const auto column : {aw - 1, bw - 1}) {
+      if (column < width) {
+        push(columns[column], ops.one(), 0);
+      }
+    }
+    for (size_t column = exact - 1; column < width; ++column) {
+      push(columns[column], ops.one(), 0);
+    }
   }
   if (kind == Mult_kind::dadda) {
     // Plan backwards from two rows. In a stage, count the incoming carries
@@ -815,7 +826,9 @@ inline std::vector<Bit> build_mul(Mult_kind kind, Adder_kind adder, int block_si
     if (a.empty() || b.empty()) {
       return std::vector<Bit>(out_w, ops.zero());
     }
-    auto rows = matrix_rows(kind, ops, a, b, a_signed, b_signed, squared && a.size() == b.size() && a_signed == b_signed);
+    // Mixed signs: the matrix gives the unsigned factor a sign bit.
+    const auto exact = a.size() + b.size() + (a_signed != b_signed);
+    auto rows = matrix_rows(kind, ops, a, b, a_signed, b_signed, squared && a.size() == b.size() && a_signed == b_signed, std::min<size_t>(out_w, exact));
     auto result = build_add(adder, block_size, ops, rows[0], rows[1], ops.zero()).sum;
     const auto fill = (a_signed || b_signed) ? result.back() : ops.zero();
     result.resize(out_w, fill);

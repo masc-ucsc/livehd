@@ -8,6 +8,7 @@
 #include "backedit.hpp"
 #include "backtrial.hpp"
 #include "cell.hpp"
+#include "finished.hpp"
 #include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
 #include "hhds/attrs/name.hpp"
@@ -108,6 +109,37 @@ TEST(Backsynth, CellRoundsTradeAreaAndDelay) {
   EXPECT_FALSE(trade_pays(20, 0, 100, -1, -1, 10, opts));
   opts.trade_failing = 10;  // one of ten tied endpoints improves
   EXPECT_TRUE(trade_pays(-10, -100, 100, -10, -95, 100.1, opts));
+  // A clock met with a tenth of the period to spare: only area counts, down to that tenth.
+  opts.trade_floor = 90;
+  EXPECT_TRUE(trade_pays(20, 0, 100, 12, 0, 99.9, opts));
+  EXPECT_FALSE(trade_pays(20, 0, 100, 5, 0, 99.9, opts));
+  EXPECT_TRUE(trade_pays(20, 0, 100, 9, 0, 97, opts));  // 1% later than that is worth 2% of the area
+  EXPECT_FALSE(trade_pays(12, 0, 100, 40, 0, 100.1, opts));
+}
+
+TEST(Backsynth, ADesignThatMeetsSetupGivesSlackBackForArea) {
+  Score seed{};
+  seed.area = 100;
+  seed.worst = 30;
+  seed.endpoints["q"] = {.setup = 30, .hold = 5, .arrivals = {70}, .required = {100}, .budget_ps = 100};
+  auto next = seed;
+  next.area = 90;
+  next.worst = 12;
+  next.endpoints["q"].setup = 12;
+  Options opts{.mode = Mode::cells};
+  opts.trade_period = 100;
+  opts.trade_floor = 90;
+  EXPECT_TRUE(accept(seed, seed, next, seed, seed, opts));
+  auto last = next;
+  last.area = 70;
+  last.worst = last.endpoints["q"].setup = 1;
+  EXPECT_TRUE(accept(seed, next, last, seed, next, opts));  // now against the last design
+  last.worst = last.total = last.endpoints["q"].setup = -1;
+  EXPECT_FALSE(accept(seed, next, last, seed, next, opts));
+  opts.cell_trade = false;
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, opts));
+  // The backward search never does.
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {}));
 }
 
 TEST(Backsynth, GrowthPastTheConstraintPaysInAreaTimesDelay) {
@@ -180,6 +212,26 @@ TEST(Backsynth, SpacingAndHold) {
   EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
   next.endpoints.erase("sibling");
   EXPECT_FALSE(accept(seed, seed, next, control, control, {}));
+}
+
+// A color that grows stretches all its nets. An endpoint that loses next to nothing to that does not refuse a batch.
+TEST(Backsynth, WiresThatFollowTheColorsMayMoveAnEndpointALittle) {
+  Score seed{};
+  seed.area = 100;
+  seed.worst = -16;
+  seed.total = -26;
+  seed.endpoints["worst"] = {-16, 1, {}, {}, 400};
+  seed.endpoints["near"] = {-10, 1, {}, {}, 400};
+  auto next = seed;
+  next.area = 99;
+  next.worst = next.endpoints["worst"].setup = -15;
+  next.endpoints["near"].setup = -10.3f;
+  next.total = -25.3f;
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {}));
+  EXPECT_TRUE(accept(seed, seed, next, seed, seed, {.wire_drift = 0.001}));
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {.wire_drift = 0.0005}));
+  next.total = -26.1f;  // the sum still decides
+  EXPECT_FALSE(accept(seed, seed, next, seed, seed, {.wire_drift = 0.001}));
 }
 
 TEST(Backsynth, CriticalBandRequiresBothGainsAndProtectsBothReferences) {
@@ -396,12 +448,330 @@ TEST(Backsynth, ConeMatchingUsesAchievedDelayForAnImpossibleTarget) {
   }
 }
 
+TEST(Backsynth, ADesignWorksTowardsAClockItCanReach) {
+  const std::vector<double> delays{500, 300};
+  auto text = tmap::test::sized_library();
+  for (const auto delay : delays) {
+    text.insert(text.rfind('}'), tmap::test::timed_cell(std::format("AND{}", delay), 1, 1, {"A", "B"}, {delay, delay}, 0, "A&B"));
+  }
+  Fixture f(delays.size(), text);
+  f.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+  for (size_t i = 0; i < delays.size(); ++i) {
+    f.color(std::format("region{}", i), std::format("AND{}", delays[i]), f.top->get_input_pin("a"), f.top->get_input_pin("b"), false)
+        .connect_sink(f.top->get_output_pin(std::format("y{}", i)));
+  }
+  auto lib = std::make_unique<hhds::GraphLibrary>();
+  ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
+  const auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  Cover_search search(std::move(lib), "top", f.inputs, cells, {});
+  const auto worst = search.initial().worst;
+  auto reach = search.clock_reach();
+  ASSERT_TRUE(reach.contains("v"));
+  EXPECT_FLOAT_EQ(reach.at("v").requested_ps, 1);
+  EXPECT_NEAR(reach.at("v").shortest_ps, 1 - worst, 0.01);
+
+  search.work_towards({
+      {"v", 450.F}
+  });
+  EXPECT_NEAR(search.initial().worst, worst + 449, 0.01);
+  EXPECT_FLOAT_EQ(search.shortest_period(), 450);
+  // The next aim is still a share of what the design reaches, never of the last aim.
+  reach = search.clock_reach();
+  EXPECT_FLOAT_EQ(reach.at("v").requested_ps, 1);
+  EXPECT_NEAR(reach.at("v").shortest_ps, 1 - worst, 0.01);
+
+  // Mapping again uses the measured times of every region. The one that meets the aim may use half the time it has to spare.
+  const auto plan = search.whole_design(f.seeds);
+  ASSERT_TRUE(plan);
+  EXPECT_TRUE(plan->regions.empty());
+  for (size_t i = 0; i < delays.size(); ++i) {
+    const auto name = std::format("region{}", i);
+    const auto* choice = plan->find(name);
+    ASSERT_NE(choice, nullptr);
+    EXPECT_FLOAT_EQ(choice->target, 450);
+    EXPECT_GT(choice->price, 0);
+    EXPECT_EQ(choice->form, f.seeds.regions.at(name)->form);
+    EXPECT_EQ(choice->due.at("z"), static_cast<int32_t>((i == 0 ? 450 : 375) / cells->reference_delay_ps()));
+  }
+}
+
+TEST(Backsynth, TheRegionsOfASlowPathAreMappedAsOne) {
+  auto text = tmap::test::sized_library();
+  for (const auto delay : {100, 300}) {
+    text.insert(text.rfind('}'), tmap::test::timed_cell(std::format("AND{}", delay), 1, 1, {"A", "B"}, {double(delay), double(delay)}, 0, "A&B"));
+  }
+  Fixture f(3, text);
+  f.inputs.sdc_text = "create_clock -name v -period 400\nset_output_delay -clock v 0 [all_outputs]\n";
+  f.inputs.io_load_ff = 0;
+  const auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  // first -> second is slow, and `first` drives a fast region too.
+  const auto first = f.color("first", "AND300", a, b, false);
+  f.color("second", "AND300", first, b, false).connect_sink(f.top->get_output_pin("y0"));
+  f.color("third", "AND100", first, b, false).connect_sink(f.top->get_output_pin("y1"));
+  f.color("alone", "AND300", a, b, false).connect_sink(f.top->get_output_pin("y2"));
+  const synth::Source_pin pin_a{1, 0}, pin_b{2, 0}, pin_first{3, 0}, pin_second{4, 0}, pin_third{5, 0}, pin_alone{6, 0};
+  const auto place = [&](const std::string& name, int color, const std::string& x_driver, synth::Source_pin x, synth::Source_pin z) {
+    f.seeds.places[name] = {
+        "top", color, {{x_driver, x}, {"y", pin_b}, {"z", z}}
+    };
+  };
+  place("first", 1, "x", pin_a, pin_first);
+  place("second", 2, "x", pin_first, pin_second);
+  place("third", 3, "x", pin_first, pin_third);
+  place("alone", 4, "x", pin_a, pin_alone);
+  auto lib = std::make_unique<hhds::GraphLibrary>();
+  ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
+  const auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  Cover_search search(std::move(lib), "top", f.inputs, cells, {});
+  EXPECT_FALSE(search.join_critical(f.seeds, 0.5, 1)) << "over the size limit";
+
+  const auto plan = search.join_critical(f.seeds, 0.5, 1000);
+  ASSERT_TRUE(plan);
+  EXPECT_TRUE(plan->regions.empty());
+  EXPECT_TRUE(plan->rest->regions.empty()) << "the other regions keep their requests";
+  ASSERT_EQ(plan->rest->groups.size(), 1U);
+  const auto& group = plan->rest->groups.front();
+  EXPECT_EQ(group.definition, "top");
+  EXPECT_EQ(group.colors, (std::vector{1, 2}));
+  EXPECT_FLOAT_EQ(group.target, 200);
+  EXPECT_GT(group.price, 0);
+  const auto units = [&](double ps) { return static_cast<int32_t>(static_cast<int32_t>(ps / cells->reference_delay_ps()) * 0.5); };
+  EXPECT_EQ(group.due.at({pin_second, 0}), units(400));
+  // The path through `second` no longer counts for the output that `third` reads: that one has nothing to spare for others.
+  EXPECT_EQ(group.due.at({pin_first, 0}), units(300));
+
+  // Another color on the slowest path joins the group.
+  f.seeds.available.rest = plan->rest;
+  f.seeds.places.at("second").color = 4;
+  const auto next = search.join_critical(f.seeds, 0.5, 1000);
+  ASSERT_TRUE(next);
+  ASSERT_EQ(next->rest->groups.size(), 1U);
+  EXPECT_EQ(next->rest->groups.front().colors, (std::vector{1, 2, 4}));
+}
+
+// first -> second -> third is the slowest path, and `third` alone drives another slow output.
+TEST(Backsynth, OnlyAChangedRegionJoinsOthersThanTheLastRunDid) {
+  auto text = tmap::test::sized_library();
+  text.insert(text.rfind('}'), tmap::test::timed_cell("AND300", 1, 1, {"A", "B"}, {300, 300}, 0, "A&B"));
+  Fixture f(2, text);
+  f.inputs.sdc_text = "create_clock -name v -period 400\nset_output_delay -clock v 0 [all_outputs]\n";
+  f.inputs.io_load_ff = 0;
+  const auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+  const auto first = f.color("first", "AND300", a, b, false);
+  const auto second = f.color("second", "AND300", first, b, false);
+  f.color("third", "AND300", second, b, false).connect_sink(f.top->get_output_pin("y0"));
+  f.color("fourth", "AND300", second, b, false).connect_sink(f.top->get_output_pin("y1"));
+  const std::vector<std::string> names{"first", "second", "third", "fourth"};
+  for (uint64_t i = 0; i < names.size(); ++i) {
+    const auto color = static_cast<int>(i) + 1;
+    const synth::Source_pin x{i == 0 ? 10 : i == 1 ? 1 : 2, 0};
+    f.seeds.places[names[i]] = {
+        "top", color, {{"x", x}, {"y", {11, 0}}, {"z", {i + 1, 0}}}
+    };
+  }
+  auto lib = std::make_unique<hhds::GraphLibrary>();
+  ASSERT_TRUE(copy_with_callees(*lib, f.library, "top"));
+  Cover_search search(std::move(lib), "top", f.inputs, std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text)), {});
+  using Groups = std::vector<std::vector<int>>;
+  const auto joined = [&](const std::optional<Cone_record::Joined>& last) {
+    Groups groups;
+    if (const auto plan = search.join_critical(f.seeds, 0.5, 1000, last)) {
+      for (const auto& group : plan->rest->groups) {
+        groups.push_back(group.colors);
+      }
+    }
+    return groups;
+  };
+  EXPECT_EQ(joined({
+  }),
+            (Groups{{1, 2, 3, 4}}));
+  // Without a new region the groups are those of the last run, also when it had none.
+  EXPECT_EQ(joined(Cone_record::Joined{
+                .groups = {{"first", "second"}},
+                  .changed = {                  }
+  }),
+            (Groups{{1, 2}}));
+  EXPECT_EQ(joined(Cone_record::Joined{}), Groups{});
+  // The path through a new region joins its own.
+  EXPECT_EQ(joined(Cone_record::Joined{
+                .groups = {{"first", "second"}},
+                  .changed = {            "third"}
+  }),
+            (Groups{{1, 2, 3}}));
+  // A group with a new or a missing region is made again from the paths.
+  EXPECT_EQ(joined(Cone_record::Joined{
+                .groups = {{"first", "third"}},
+                  .changed = {           "first"}
+  }),
+            (Groups{{1, 2, 3, 4}}));
+  EXPECT_EQ(joined(Cone_record::Joined{.groups = {{"first", "gone"}}, .changed = {}}), Groups{});
+}
+
+TEST(Backsynth, AnotherMappingOfTheDesignWinsByAreaAndDelay) {
+  // Name, area and delay. Against the first one the area x delay^2 is 0.91 for the second and 1.13 for the third.
+  const std::vector<std::tuple<std::string, double, double>> gates{
+      { "ANDbase", 4, 400},
+      {"ANDsmall", 3, 440},
+      { "ANDfast", 8, 300}
+  };
+  auto text = tmap::test::sized_library();
+  for (const auto& [name, area, delay] : gates) {
+    text.insert(text.rfind('}'), tmap::test::timed_cell(name, area, 1, {"A", "B"}, {delay, delay}, 0, "A&B"));
+  }
+  const auto cells = std::make_shared<tmap::Match_library>(tmap::test::timed_library_of(text));
+  const auto design = [&](const std::string& gate, Fixture& f) {
+    f.inputs.sdc_text = "create_clock -name v -period 1\nset_output_delay -clock v 0 [all_outputs]\n";
+    f.inputs.io_load_ff = 0;
+    f.color("region", gate, f.top->get_input_pin("a"), f.top->get_input_pin("b"), false).connect_sink(f.top->get_output_pin("y0"));
+    auto lib = std::make_unique<hhds::GraphLibrary>();
+    EXPECT_TRUE(copy_with_callees(*lib, f.library, "top"));
+    return lib;
+  };
+  for (const auto& [exponent, small, fast] : {
+           std::tuple{                                     2.,  true, false},
+           {std::numeric_limits<double>::infinity(), false,  true}
+  }) {
+    Fixture f(1, text);
+    Cover_search search(design("ANDbase", f), "top", f.inputs, cells, {.delay_exponent = exponent});
+    Fixture g(1, text), h(1, text), same(1, text);
+    const auto smaller = search.compare(design("ANDsmall", g));
+    EXPECT_NEAR(smaller.area, 0.75, 0.01);
+    EXPECT_NEAR(smaller.period, 1.1, 0.01);
+    EXPECT_EQ(smaller.wins, small);
+    const auto faster = search.compare(design("ANDfast", h));
+    EXPECT_NEAR(faster.period, 0.75, 0.01);
+    EXPECT_EQ(faster.wins, fast);
+    EXPECT_FALSE(search.compare(design("ANDbase", same)).wins);
+    // The same gates as numbers. The area is that of the whole design, and the delay does not depend on the clock.
+    const auto unit = search.initial().area / 4;
+    for (const auto& [name, gate_area, delay] : gates) {
+      EXPECT_EQ(search.would_lead(delay, gate_area * unit), name == "ANDsmall" ? small : name == "ANDfast" && fast) << name;
+    }
+    // The baseline is still the design of the search.
+    search.work_towards({
+        {"v", 360.F}
+    });
+    EXPECT_NEAR(search.initial().worst, -40, 1);
+  }
+}
+
 std::string fold_library() {
   using tmap::test::timed_cell;
   auto text = tmap::test::sized_library();
   text.insert(text.rfind('}'), timed_cell("AND2", 1, 1, {"A", "B"}, {25, 25}, 1, "A&B") + timed_cell("OR2", 1, 1, {"A", "B"}, {25, 25}, 1, "A|B")
                                    + timed_cell("AO21", 2, 1, {"A", "B", "C"}, {5, 5, 5}, 1, "(A&B)|C"));
   return text;
+}
+
+// Two colors that each get smaller and faster with one cell in place of two.
+class Finished_cells : public testing::Test {
+protected:
+  const std::string text_ = fold_library();
+  const std::filesystem::path directory_ = std::filesystem::path(testing::TempDir()) / testing::UnitTest::GetInstance()->current_test_info()->name();
+  void SetUp() override { std::filesystem::remove_all(directory_); }
+
+  struct Design {
+    Fixture f;
+    Finished::Digests mapped;
+    explicit Design(const std::string& text) : f(2, text, 6) {}
+  };
+  // `longer`: the logic of color `two` has one more gate. `folded`: this run found the better cell of both by itself.
+  std::unique_ptr<Design> design(bool longer, bool folded = false) const {
+    auto made = std::make_unique<Design>(text_);
+    auto& f = made->f;
+    const auto build = [&](Fixture& to, bool fold) {
+      for (const unsigned i : {0U, 1U}) {
+        const std::string name = i ? "two" : "one";
+        auto io = to.library.create_io(name);
+        for (unsigned p = 0; p < 3; ++p) {
+          io->add_input(std::string(1, static_cast<char>('a' + p)), p + 1);
+        }
+        io->add_output("y", 4);
+        for (const auto* port : {"a", "b", "c", "y"}) {
+          io->set_bits(port, 1);
+        }
+        auto top = to.top;
+        to.top = io->create_graph();
+        const auto a = to.top->get_input_pin("a"), b = to.top->get_input_pin("b"), c = to.top->get_input_pin("c");
+        auto out = fold ? to.make("g0", "AO21", {a, b, c}) : to.make("g1", "OR2", {to.make("g0", "AND2", {a, b}), c});
+        if (i && longer) {
+          out = to.make("g2", "AND2", {out, a});
+        }
+        out.connect_sink(to.top->get_output_pin("y"));
+        to.top = top;
+        auto site = gu::create_typed_node(*top, Ntype_op::Sub);
+        site.set_subnode(io);
+        site.attr(hhds::attrs::name).set("u" + name);
+        for (const char port : std::string("abc")) {
+          top->get_input_pin(std::string(1, static_cast<char>(port + 3 * i))).connect_sink(site.create_sink_pin(std::string(1, port)));
+        }
+        auto wire = site.create_driver_pin("y");
+        gu::set_ubits(wire, 1);
+        wire.connect_sink(top->get_output_pin("y" + std::to_string(i)));
+      }
+    };
+    Fixture mapper(2, text_, 6);
+    build(mapper, false);
+    made->mapped = Finished::digests(mapper.library);
+    build(f, folded);
+    return made;
+  }
+  Stats rounds(Design& d, unsigned count) const {
+    Options options{.rounds = count};
+    options.cache_directory = directory_.string();
+    options.replay = Replay::adaptive;
+    options.mapped = d.mapped;
+    return optimize_cells(d.f.library, "top", d.f.inputs, d.f.cells, options);
+  }
+  static std::vector<std::string> cells(Design& d, const std::string& module) {
+    std::vector<std::string> result;
+    for (const auto node : d.f.library.find_io(module)->get_graph()->body().nodes()) {
+      if (gu::type_op_of(node) == Ntype_op::Sub) {
+        result.emplace_back(node.get_subnode_io()->get_name());
+      }
+    }
+    std::ranges::sort(result);
+    return result;
+  }
+};
+using Cells = std::vector<std::string>;
+
+TEST_F(Finished_cells, OnlyTheColorsThatChangedGoThroughTheRounds) {
+  auto first = design(false);
+  const auto cold = rounds(*first, 4);
+  EXPECT_EQ(cold.edited, (std::set<std::string, std::less<>>{"one", "two"})) << cold.report_json;
+  EXPECT_EQ(cold.replayed, 0U);
+  EXPECT_FALSE(cold.recorded);
+  ASSERT_EQ(cells(*first, "one"), Cells{"AO21"});
+
+  auto same = design(false);
+  const auto again = rounds(*same, 4);
+  EXPECT_EQ(again.commits, 0U);
+  EXPECT_EQ(again.cell_rounds, 0U);
+  EXPECT_EQ(again.replayed, 3U) << "both colors and the top";
+  EXPECT_TRUE(again.recorded);
+  EXPECT_EQ(again.open_colors, 0U);
+  EXPECT_EQ(again.after, cold.after);
+  EXPECT_EQ(cells(*same, "two"), Cells{"AO21"});
+
+  auto changed = design(true);
+  const auto edit = rounds(*changed, 4);
+  EXPECT_EQ(edit.replayed, 2U);
+  EXPECT_EQ(edit.open_colors, 1U);
+  EXPECT_EQ(edit.edited, (std::set<std::string, std::less<>>{"two"})) << edit.report_json;
+  EXPECT_EQ(cells(*changed, "one"), Cells{"AO21"});
+  EXPECT_EQ(cells(*changed, "two").size(), 2U);
+}
+
+TEST_F(Finished_cells, ARunThatFoundSomethingBetterKeepsIt) {
+  auto first = design(false);
+  rounds(*first, 0);  // records the slow cells of both colors
+  auto better = design(false, true);
+  better->mapped.erase("two");
+  const auto result = rounds(*better, 0);
+  EXPECT_EQ(cells(*better, "one"), Cells{"AO21"});
+  EXPECT_EQ(result.replayed, 0U);
+  EXPECT_EQ(result.after, result.before);
 }
 
 TEST(Backsynth, FinalCellChoicesUsePublishedWireScaleEvenWhenAreaShrinks) {
@@ -529,7 +899,7 @@ TEST(Backsynth, UnnamedStateKeepsItsEndpointAcrossCovers) {
 }
 
 // A flop may drive several loads of another color directly while none of them is a buffer or an inverter. The best
-// edit here makes one an inverter. It is dropped alone, and the edits behind it still land.
+// edit here makes one an inverter. Its trial refuses it, so the batch it would have been in lands whole.
 TEST(Backsynth, OneIllegalCellEditDoesNotHoldBackTheOthers) {
   constexpr unsigned others = 48;
   auto text = tmap::test::sized_library();
@@ -537,44 +907,140 @@ TEST(Backsynth, OneIllegalCellEditDoesNotHoldBackTheOthers) {
   text.insert(text.rfind('}'), tmap::test::timed_cell("INVslow", 1, 1, {"A"}, {25}, 4, "!A")
                                    + tmap::test::timed_cell("ANDN", 4, 1, {"A", "B"}, {100, 100}, 4, "!A&B")
                                    + tmap::test::timed_cell("AND2", 1, 1, {"A", "B"}, {5, 5}, 4, "A&B"));
-  Fixture f(others + 2, text);
-  f.inputs.sdc_text = "create_clock -name a -period 5 [get_ports a]\nset_output_delay -clock a 0 [all_outputs]\n";
-  const auto b = f.top->get_input_pin("b");
-  auto flop = gu::create_typed_node(*f.top, Ntype_op::Sub);
-  flop.set_subnode(flop_master(f.library));
-  flop.attr(hhds::attrs::name).set("state");
-  gu::set_color(flop, 1);
-  f.top->get_input_pin("a").connect_sink(flop.create_sink_pin("CLK"));
-  b.connect_sink(flop.create_sink_pin("D"));
-  auto q = flop.create_driver_pin("Q");
-  gu::set_ubits(q, 1);
-  const auto gate = [&](std::string name, std::string type, std::vector<hhds::Pin_class> from, unsigned output) {
-    auto out = f.make(std::move(name), std::move(type), std::move(from));
-    gu::set_color(out.get_master_node(), 2);
-    out.connect_sink(f.top->get_output_pin("y" + std::to_string(output)));
+  for (const bool ruled : {true, false}) {
+    SCOPED_TRACE(ruled);
+    Fixture f(others + 2, text);
+    f.inputs.sdc_text = "create_clock -name a -period 5 [get_ports a]\nset_output_delay -clock a 0 [all_outputs]\n";
+    const auto b = f.top->get_input_pin("b");
+    auto flop = gu::create_typed_node(*f.top, Ntype_op::Sub);
+    flop.set_subnode(flop_master(f.library));
+    flop.attr(hhds::attrs::name).set("state");
+    gu::set_color(flop, 1);
+    f.top->get_input_pin("a").connect_sink(flop.create_sink_pin("CLK"));
+    b.connect_sink(flop.create_sink_pin("D"));
+    auto q = flop.create_driver_pin("Q");
+    gu::set_ubits(q, 1);
+    const auto gate = [&](std::string name, std::string type, std::vector<hhds::Pin_class> from, unsigned output) {
+      auto out = f.make(std::move(name), std::move(type), std::move(from));
+      gu::set_color(out.get_master_node(), 2);
+      out.connect_sink(f.top->get_output_pin("y" + std::to_string(output)));
+    };
+    gate("late", "ANDN", {q, b}, 0);  // faster and smaller as an inverter and AND2
+    gate("both", "NAND2x1", {q, b}, 1);
+    for (unsigned i = 0; i < others; ++i) {
+      gate("slow" + std::to_string(i), "INVslow", {b}, i + 2);
+    }
+    Options options{.mode = Mode::cells};
+    options.rounds = 8;
+    options.max_fanout = 64;
+    options.fanout = {.color_edges = ruled, .direct_data = true};
+    const auto count = [&](std::string_view type) {
+      unsigned n = 0;
+      for (auto node : f.library.find_io("top")->get_graph()->body().nodes()) {
+        n += gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_io()->get_name() == type;
+      }
+      return n;
+    };
+    ASSERT_TRUE(tmap::check_design_fanout(*f.top, f.inputs, f.cells, options.max_fanout, options.fanout).error.empty());
+    const auto stats = optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
+    EXPECT_EQ(count("ANDN"), ruled ? 1u : 0u) << stats.report_json;
+    EXPECT_EQ(stats.rejected, 0u) << stats.report_json;
+    EXPECT_EQ(count("INVslow"), 0u) << stats.report_json;
+    const auto after = f.library.find_io("top")->get_graph();
+    EXPECT_TRUE(tmap::check_design_fanout(*after, f.inputs, f.cells, options.max_fanout, options.fanout).error.empty());
+  }
+}
+
+// A chain of three gates sets the speed. Next to it are strong inverters that nothing needs to be strong.
+TEST(Backsynth, EveryCellGetsATurnToShrink) {
+  constexpr unsigned others = 40;
+  const auto shrink = [&](unsigned period, bool sweeps = true) {
+    SCOPED_TRACE(period);
+    Fixture f(others + 1);
+    f.inputs.sdc_text = std::format("create_clock -name v -period {}\nset_output_delay -clock v 0 [all_outputs]\n", period);
+    const auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+    auto late = a;
+    for (unsigned i = 0; i < 3; ++i) {
+      late = f.make("late" + std::to_string(i), "NAND2x2", {b, late});
+    }
+    late.connect_sink(f.top->get_output_pin("y0"));
+    for (unsigned i = 0; i < others; ++i) {
+      f.make("early" + std::to_string(i), "INVx4", {b}).connect_sink(f.top->get_output_pin("y" + std::to_string(i + 1)));
+    }
+    Options options{.mode = Mode::cells};
+    options.rounds = 16;
+    options.match_window_percent = 10;
+    options.cell_sweeps = sweeps;
+    const auto stats = optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
+    std::map<std::string, unsigned, std::less<>> count;
+    for (auto node : f.library.find_io("top")->get_graph()->body().nodes()) {
+      if (gu::type_op_of(node) == Ntype_op::Sub) {
+        ++count[std::string(node.get_subnode_io()->get_name())];
+      }
+    }
+    const unsigned turns = sweeps ? others : 31;  // without the sweeps, the inverters on the 32 slowest paths
+    EXPECT_EQ(count["INVx1"], turns) << stats.report_json;
+    EXPECT_EQ(count["INVx4"], others - turns);
+    return std::pair{stats, count["NAND2x2"]};
   };
-  gate("late", "ANDN", {q, b}, 0);  // faster and smaller as an inverter and AND2
-  gate("both", "NAND2x1", {q, b}, 1);
+  // Out of reach: the slowest path keeps its strength and its speed.
+  const auto [missed, strong] = shrink(20);
+  EXPECT_LT(missed.after, 0);
+  EXPECT_GE(missed.after, missed.before);
+  EXPECT_GT(strong, 0u);
+  // Met with room: the chain shrinks as well, and leaves a tenth of the period.
+  const auto [met, left] = shrink(400);
+  EXPECT_EQ(left, 0u);
+  EXPECT_GE(met.after, 40);
+  shrink(20, false);
+}
+
+// The weakest inverter may not drive the output load. The others may, so each of the strong ones stops above it. One batch
+// holds them all, and it would land for none of them if a trial did not look at the limits.
+TEST(Backsynth, AnEditBeyondAnElectricalLimitDoesNotHoldBackTheOthers) {
+  constexpr unsigned others = 40;
+  auto text = tmap::test::sized_library();
+  const auto output = text.find("direction : output;", text.find("cell(INVx1)"));
+  text.insert(output, "max_capacitance : 5; ");
+  Fixture f(others, text);
+  f.inputs.sdc_text = "create_clock -name v -period 400\nset_output_delay -clock v 0 [all_outputs]\n";
+  f.inputs.io_load_ff = 12;
   for (unsigned i = 0; i < others; ++i) {
-    gate("slow" + std::to_string(i), "INVslow", {b}, i + 2);
+    f.make("early" + std::to_string(i), "INVx4", {f.top->get_input_pin("b")}).connect_sink(f.top->get_output_pin("y" + std::to_string(i)));
   }
   Options options{.mode = Mode::cells};
-  options.rounds = 8;
-  options.max_fanout = 64;
-  options.fanout = {.color_edges = true, .direct_data = true};
-  const auto count = [&](std::string_view type) {
-    unsigned n = 0;
-    for (auto node : f.library.find_io("top")->get_graph()->body().nodes()) {
-      n += gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_io()->get_name() == type;
-    }
-    return n;
-  };
-  ASSERT_TRUE(tmap::check_design_fanout(*f.top, f.inputs, f.cells, options.max_fanout, options.fanout).error.empty());
+  options.rounds = 16;
+  options.match_window_percent = 10;
   const auto stats = optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
-  EXPECT_GT(stats.rejected, 0u) << stats.report_json;
-  EXPECT_EQ(count("INVslow"), 0u) << stats.report_json;
-  const auto after = f.library.find_io("top")->get_graph();
-  EXPECT_TRUE(tmap::check_design_fanout(*after, f.inputs, f.cells, options.max_fanout, options.fanout).error.empty());
+  unsigned shrunk = 0;
+  for (auto node : f.library.find_io("top")->get_graph()->body().nodes()) {
+    shrunk += gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_io()->get_name() == "INVx2";
+  }
+  EXPECT_EQ(shrunk, others) << stats.report_json;
+}
+
+// Every strength drives the output load beyond its limit, a weaker one by more. The area it saves does not pay for that.
+TEST(Backsynth, AnEditDoesNotTakeANetFurtherBeyondItsLimit) {
+  constexpr unsigned outputs = 8;
+  auto text = tmap::test::sized_library();
+  for (const auto& [cell, limit] : {
+           std::pair{"cell(INVx1)",  5},
+           std::pair{"cell(INVx2)",  8},
+           std::pair{"cell(INVx4)", 10}
+  }) {
+    text.insert(text.find("direction : output;", text.find(cell)), std::format("max_capacitance : {}; ", limit));
+  }
+  Fixture f(outputs, text);
+  f.inputs.sdc_text = "create_clock -name v -period 400\nset_output_delay -clock v 0 [all_outputs]\n";
+  f.inputs.io_load_ff = 12;
+  for (unsigned i = 0; i < outputs; ++i) {
+    f.make("early" + std::to_string(i), "INVx4", {f.top->get_input_pin("b")}).connect_sink(f.top->get_output_pin("y" + std::to_string(i)));
+  }
+  Options options{.mode = Mode::cells};
+  options.rounds = 16;
+  options.match_window_percent = 10;
+  const auto stats = optimize(f.library, "top", f.inputs, f.cells, f.seeds, options);
+  EXPECT_EQ(stats.commits, 0u) << stats.report_json;
 }
 
 TEST(Backsynth, SharedParentVsSeparateDefinitions) {
@@ -1394,58 +1860,72 @@ TEST(Backsynth, ACellNamesTheEditThatBuiltIt) {
   }
 }
 
-// The complement of a lane comes from an inverter behind it, and a run that replays the journal builds the same cells.
-TEST(Backsynth, PhysicalHalfAdderBehindAnInverterReplays) {
+// The complement of a lane comes from an inverter behind it, the one of an input from an inverter in front of it. A run that
+// replays the journal builds the same cells.
+TEST(Backsynth, PhysicalHalfAdderWithInvertersReplays) {
   using tmap::test::timed_cell;
   const std::vector<std::string> pins{"A", "B"};
-  auto text = tmap::test::sized_library();
-  auto pair = timed_cell("HA", 2, 1, pins, {3, 4}, 1, "A^B");
-  auto carry = timed_cell("C", 1, 1, pins, {4, 5}, 1, "A&B");
-  carry.replace(carry.find("pin(Y)"), 6, "pin(CO)");
-  pair.replace(pair.find("pin(Y)"), 6, "pin(S)");
-  pair.insert(pair.rfind('}'), carry.substr(carry.find("pin(CO)"), carry.rfind('}') - carry.find("pin(CO)")));
-  text.insert(text.rfind('}'), timed_cell("XOR", 4, 1, pins, {60, 60}, 4, "A^B") + timed_cell("SLOW", 4, 1, pins, {60, 60}, 4, "!(A&B)") + pair);
-  Options opts;
-  opts.rounds = 1;
-  opts.cache_directory = (std::filesystem::path(testing::TempDir()) / "bsyn-pair-replay").string();
-  std::filesystem::remove_all(opts.cache_directory);
-  Stats cold;
-  for (const auto replay : {Replay::off, Replay::only}) {
-    Fixture f(2, text);
-    auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
-    f.make("g0_XOR", "XOR", {a, b}).connect_sink(f.top->get_output_pin("y0"));
-    f.make("g1_SLOW", "SLOW", {b, a}).connect_sink(f.top->get_output_pin("y1"));
-    auto seed = std::make_unique<Backseed>();
-    seed->structure = "half adder";
-    seed->reverse.resize(5);
-    seed->inputs = {
-        {2, 4},
-        {4, 2}
-    };
-    seed->cover = {6, 8};
-    for (const auto name : {"XOR", "SLOW"}) {
-      for (unsigned i = 0; i < f.cells.size(); ++i) {
-        if (f.cells.gate(i).name == name) {
-          seed->types.push_back(i);
+  for (const bool negated : {false, true}) {
+    auto text = tmap::test::sized_library();
+    auto pair = timed_cell("HA", 2, 1, pins, {3, 4}, 1, "A^B");
+    auto carry = timed_cell("C", 1, 1, pins, {4, 5}, 1, "A&B");
+    carry.replace(carry.find("pin(Y)"), 6, "pin(CO)");
+    pair.replace(pair.find("pin(Y)"), 6, "pin(S)");
+    pair.insert(pair.rfind('}'), carry.substr(carry.find("pin(CO)"), carry.rfind('}') - carry.find("pin(CO)")));
+    text.insert(text.rfind('}'),
+                timed_cell("XOR", 4, 1, pins, {60, 60}, 4, "A^B") + timed_cell("SLOW", 4, 1, pins, {60, 60}, 4, negated ? "!A&B" : "!(A&B)") + pair);
+    Options opts;
+    opts.rounds = 1;
+    opts.cache_directory = (std::filesystem::path(testing::TempDir()) / std::format("bsyn-pair-replay-{:d}", negated)).string();
+    std::filesystem::remove_all(opts.cache_directory);
+    Stats cold;
+    for (const auto replay : {Replay::off, Replay::only}) {
+      Fixture f(2, text);
+      auto a = f.top->get_input_pin("a"), b = f.top->get_input_pin("b");
+      f.make("g0_XOR", "XOR", {a, b}).connect_sink(f.top->get_output_pin("y0"));
+      f.make("g1_SLOW", "SLOW", {b, a}).connect_sink(f.top->get_output_pin("y1"));
+      auto seed = std::make_unique<Backseed>();
+      seed->structure = "half adder";
+      seed->reverse.resize(5);
+      seed->inputs = {
+          {2, 4},
+          {4, 2}
+      };
+      seed->cover = {6, 8};
+      for (const auto name : {"XOR", "SLOW"}) {
+        for (unsigned i = 0; i < f.cells.size(); ++i) {
+          if (f.cells.gate(i).name == name) {
+            seed->types.push_back(i);
+          }
         }
       }
-    }
-    f.seeds.regions.emplace("top", std::move(seed));
-    opts.replay = replay;
-    const auto run = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
-    auto body = f.library.find_io("top")->get_graph();
-    auto sum = body->get_output_pin("y0").get_driver_pin().get_master_node();
-    auto stage = body->get_output_pin("y1").get_driver_pin().get_master_node();
-    EXPECT_EQ(stage.get_sink_pin("A").get_driver_pin().get_master_node(), sum);
-    if (replay == Replay::off) {
-      EXPECT_EQ(run.paired, 1u);
-      EXPECT_EQ(run.stored, run.commits);
-      cold = run;
-    } else {
-      EXPECT_EQ(run.trials, 0u);
-      EXPECT_EQ(run.replayed, cold.stored);
-      EXPECT_EQ(run.after, cold.after);
-      EXPECT_EQ(run.area_after, cold.area_after);
+      f.seeds.regions.emplace("top", std::move(seed));
+      opts.replay = replay;
+      const auto run = optimize(f.library, "top", f.inputs, f.cells, f.seeds, opts);
+      auto body = f.library.find_io("top")->get_graph();
+      const auto front = [](const auto& node, const char* pin) { return node.get_sink_pin(pin).get_driver_pin(); };
+      auto sum = body->get_output_pin("y0").get_driver_pin(), product = body->get_output_pin("y1").get_driver_pin();
+      if (negated) {  // !b & a and a ^ b = !(!b ^ a)
+        auto adder = product.get_master_node();
+        EXPECT_EQ(product, adder.get_driver_pin("CO"));
+        EXPECT_EQ(front(sum.get_master_node(), "A"), adder.get_driver_pin("S"));
+        const auto inverted = front(adder, "A") == a ? "B" : "A";
+        EXPECT_EQ(front(adder, inverted == std::string("A") ? "B" : "A"), a);
+        EXPECT_EQ(front(front(adder, inverted).get_master_node(), "A"), b);
+      } else {
+        EXPECT_EQ(sum, sum.get_master_node().get_driver_pin("S"));
+        EXPECT_EQ(front(product.get_master_node(), "A"), sum.get_master_node().get_driver_pin("CO"));
+      }
+      if (replay == Replay::off) {
+        EXPECT_EQ(run.paired, 1u);
+        EXPECT_EQ(run.stored, run.commits);
+        cold = run;
+      } else {
+        EXPECT_EQ(run.trials, 0u);
+        EXPECT_EQ(run.replayed, cold.stored);
+        EXPECT_EQ(run.after, cold.after);
+        EXPECT_EQ(run.area_after, cold.area_after);
+      }
     }
   }
 }

@@ -64,9 +64,13 @@ double spacing(const ph::Technology& tech, const std::string& name, int64_t dbu)
 }  // namespace
 
 bool Tech_cut::enclosed(const ph::Technology& tech, int64_t dbu, bool above, std::span<const Rect> metal, int x, int y) const {
+  const auto& layer = tech.layers.at(above ? upper : lower);
+  const auto length = ph::min_length_with_cut(layer.rules, dbu, above, cut_class);
+  if (length && !ph::meets_cut_length({-double(hx) + x, -double(hy) + y, double(hx) + x, double(hy) + y}, metal, length)) {
+    return false;
+  }
   const std::array<int64_t, 2> extent{std::llround(ph::pin_width_through(metal, false, x, y)), std::llround(ph::pin_width_through(metal, true, x, y))};
-  const auto options
-      = ph::cut_enclosures(tech.cut_layers.at(name), dbu, {2 * int64_t(hx), 2 * int64_t(hy)}, above, tech.layers.at(above ? upper : lower), extent, {});
+  const auto options = ph::cut_enclosures(tech.cut_layers.at(name), dbu, {2 * int64_t(hx), 2 * int64_t(hy)}, above, layer, extent, {});
   return std::ranges::any_of(options, [&](const auto& e) {
     const double dx = hx + e[0], dy = hy + e[1];
     return ph::rect_union_covers({x - dx, y - dy, x + dx, y + dy}, metal);
@@ -182,14 +186,13 @@ bool Row_pin_port::visit(const std::string& pin_layer, const std::string& wire_l
   const bool enclosure = via
                          && (cut_rule->enclosure != decltype(cut_rule->enclosure){} || !cut_rule->qualified_enclosures.empty()
                              || cut_rule->properties.contains("LEF58_ENCLOSURE") || cut_rule->properties.contains("LEF58_EOLENCLOSURE")
-                             || tech.layers.at(pin_layer).rules.properties.contains("LEF58_ENCLOSUREWITHEOL")
-                             || tech.layers.at(wire_layer).rules.properties.contains("LEF58_ENCLOSUREWITHEOL"));
+                             || tech.layers.at(pin_layer).rules.has_landing_rules() || layer.rules.has_landing_rules());
   if (enclosure) {
     const auto& pad = lower ? via->upper_pad : via->lower_pad;
     std::vector<Rect> wire_metal{pad};
     // The stack can meet a line-end enclosure by running the wire past the pad.
     const double reach = lower ? via->upper_reach : via->lower_reach;
-    if (reach > 0 && layer.rules.properties.contains("LEF58_ENCLOSUREWITHEOL")) {
+    if (reach > 0 && layer.rules.has_landing_rules()) {
       const double end = std::ceil(reach / grid) * grid;
       wire_metal.push_back(h ? Rect{-end, -half, end, half} : Rect{-half, -end, half, end});
       keep_clear(wire_layer, wire_metal.back(), spacing(tech, wire_layer, dbu));

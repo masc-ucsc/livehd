@@ -135,6 +135,7 @@ bool beside(const Cut_enclosure_rule& rule, const Rect& cut, bool horizontal, st
 Via_checks::Via_checks(const Technology& t, int64_t units, int64_t bucket, std::map<std::string, int64_t> defaults)
     : tech(t), dbu(units), cuts(bucket), metal(bucket), spacing(std::move(defaults)) {
   for (const auto& [name, layer] : tech.layers) {
+    watches_metal |= !layer.rules.min_length_with_cut.empty();
     if (auto rules = compiled_enclosure_with_eol(layer.rules, dbu)) {
       eol_rules.emplace(name, std::move(rules));
       watches_metal = true;
@@ -282,14 +283,28 @@ std::vector<Via_checks::Finding> Via_checks::check() const {
       if (watches_metal && landings[i].lower < order.size() && !rules->enclosures.empty()) {
         check_parallel(i, *rules);
       }
-      if (!eol_rules.empty() && landings[i].lower < order.size()) {
+      if (watches_metal && landings[i].lower < order.size()) {
         const int cls = rules->class_of(extent(a));
+        const std::string_view cut_class = cls < 0 ? std::string_view{} : rules->classes[cls].name;
+        bool short_eol = false;
         for (bool above : {false, true}) {
           const auto& landing = order[above ? landings[i].upper : landings[i].lower];
+          const auto length = min_length_with_cut(tech.layers.at(landing).rules, dbu, above, cut_class);
+          if (length) {
+            std::vector<Rect> own;
+            for (size_t j : metal.query(landing, a, length)) {
+              if (metal.net_at(j) == cuts.net_at(i)) {
+                own.push_back(metal.rect_at(j));
+              }
+            }
+            if (!meets_cut_length(a, own, length)) {
+              found.push_back({"min-length-with-cut", landing, cuts.net_at(i), a});
+            }
+          }
           const auto it = eol_rules.find(landing);
-          if (it != eol_rules.end() && short_enclosure(*it->second, above, *rules, cls, metal, landing, cuts.net_at(i), a)) {
+          if (!short_eol && it != eol_rules.end() && short_enclosure(*it->second, above, *rules, cls, metal, landing, cuts.net_at(i), a)) {
             report("enclosure-with-eol", i, i);
-            break;
+            short_eol = true;
           }
         }
       }

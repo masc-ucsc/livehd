@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <bit>
 #include <functional>
 #include <limits>
 #include <map>
@@ -96,6 +97,10 @@ struct Pair_binding {
   std::vector<unsigned> inputs;
   unsigned first;
   unsigned flipped = 0;  // per lane, a bit: the function is the complement of the lane, behind an inverter
+  unsigned negated = 0;  // per input of the cell, a bit: it reads the complement of its leaf, from an inverter
+  [[nodiscard]] unsigned inverters() const { return static_cast<unsigned>(std::popcount(flipped) + std::popcount(negated)); }
+  bool operator==(const Pair_binding&) const = default;
 };
+// Every binding of the two functions, with inverters where they are needed.
 std::vector<Pair_binding> bind_pair(const tmap::Paired_cell& cell, std::array<uint64_t, 2> functions, unsigned leaves, xag::Budget& work);
 }  // namespace livehd::bsyn

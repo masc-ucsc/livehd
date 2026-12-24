@@ -136,7 +136,11 @@ std::vector<uint32_t> fanout_limits(const timing::fast::Bound_graph& bound, uint
 // A strength change must preserve the port numbering of create_dff_io.
 bool has_dff_ports(const hhds::GraphIO& io, const liberty::Dff_cell& cell);
 
-// Test the proposed load net before a bypass, or the actual load net at publication.
+// A driver no edit of the logic can make stronger: a register of a single strength, a macro or an input.
+bool fixed_driver(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const std::vector<uint32_t>& gate_of, uint32_t driver,
+                  std::span<const std::vector<liberty::Dff_cell>> register_ladders);
+
+// Such a driver with a buffer or an inverter among its readers. Test the proposed load net before a bypass, or the actual load net at publication.
 bool needs_tree_isolation(const timing::fast::Bound_graph& bound, const timing::fast::Fanout_binding& binding, const Match_library& cells,
                           const std::vector<uint32_t>& gate_of, uint32_t driver, uint32_t load_net,
                           std::span<const std::vector<liberty::Dff_cell>> register_ladders);

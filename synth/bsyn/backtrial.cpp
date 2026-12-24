@@ -19,7 +19,7 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
     , b_(timer.timing.bound())
     , nl_(*b_.netlist)
     , engine_(timer.timing.engine())
-    , star_(nl_, timer.in.wire, b_.cell_context)
+    , star_(nl_, timer.in.wire, b_.cell_context, b_.context_share)
     , seed_(seed)
     , current_(current)
     , read_(std::make_shared<Read>())
@@ -27,6 +27,25 @@ Trial_session::Trial_session(Timer& timer, const Score& seed, const Score& curre
     , area_(current.area - current.buffer_area) {
   for (uint32_t g = 0; g < timer.cells.size(); ++g) {
     type_.push_back(nl_.types().find(timer.cells.gate(g).name));
+  }
+  absl::flat_hash_map<uint32_t, Excess> nets;
+  for (const auto& pin : engine_.electrical_pins()) {
+    if (const auto net = nl_.net_of(pin.pin); net != none) {
+      auto& at = nets[net];
+      at.count += pin.count;
+      at.worst = std::max(at.worst, pin.excess);
+    }
+  }
+  auto over = std::make_shared<absl::flat_hash_map<uint32_t, Excess>>();
+  for (const auto& [net, excess] : nets) {
+    over->emplace(nl_.driver_of(net), excess);
+    for (const auto sink : nl_.sinks_of(net)) {
+      over->emplace(sink, excess);
+    }
+  }
+  over_ = std::move(over);
+  if (timer.options.mode == Mode::cells) {
+    crossings_ = std::make_shared<absl::flat_hash_map<uint32_t, Timer::Crossing>>(timer.crossings());
   }
   const void* last = nullptr;
   std::vector<uint32_t>* list = nullptr;
@@ -52,7 +71,7 @@ Trial_session::Trial_session(const Trial_session& from, const fast::Netlist& net
     , b_(from.b_)
     , nl_(netlist)
     , engine_(engine)
-    , star_(nl_, timer_.in.wire, b_.cell_context)
+    , star_(nl_, timer_.in.wire, b_.cell_context, b_.context_share)
     , seed_(from.seed_)
     , current_(from.current_)
     , type_(from.type_)
@@ -60,6 +79,8 @@ Trial_session::Trial_session(const Trial_session& from, const fast::Netlist& net
     , read_(from.read_)
     , floors_(from.floors_)
     , limits_(from.limits_)
+    , over_(from.over_)
+    , crossings_(from.crossings_)
     , area_(from.area_)
     , graph_(&graph) {
   begin();
@@ -133,6 +154,65 @@ bool Trial_session::protects(const Result& next) {
     }
   }
   return true;
+}
+
+bool Trial_session::crowded(uint32_t net) const {
+  const auto at = crossings_ ? crossings_->find(net) : absl::flat_hash_map<uint32_t, Timer::Crossing>::const_iterator{};
+  if (!crossings_ || at == crossings_->end()) {
+    return false;
+  }
+  const auto place = [&](uint32_t cell) {
+    if (cell >= b_.cell_node.size()) {
+      cell = std::ranges::lower_bound(added_, cell, {}, &Added::cell)->root;
+    }
+    return std::pair{b_.cell_context[cell], b_.cell_color[cell]};
+  };
+  const auto source = place(nl_.cell_of(nl_.driver_of(net)));
+  const auto& cells = timer_.cells.cells();
+  size_t remote = 0;
+  bool held = at->second.always;
+  for (const auto sink : nl_.sinks_of(net)) {
+    const auto cell = nl_.cell_of(sink);
+    const auto type = nl_.type_of(cell);
+    const auto gate = timer_.gate[type];
+    held |= gate != none && (cells.is_identity(gate) || cells.is_inverter(gate));
+    // A design output is a load, never another reading partition.
+    const bool port = cell < b_.cell_node.size() && b_.cell_node[cell].is_invalid() && !nl_.types().type(type).memory;
+    remote += !port && place(cell) != source;
+  }
+  return held && remote > at->second.remote;
+}
+
+bool Trial_session::within_limits() {
+  engine_.settle_slack();
+  absl::flat_hash_set<uint32_t> nets;
+  for (size_t i = saved_.back().added; i < added_.size(); ++i) {
+    const auto c = added_[i].cell;
+    for (auto pin = nl_.first_pin(c); pin < nl_.first_pin(c + 1); ++pin) {
+      if (const auto net = nl_.net_of(pin); net != none && nl_.driver_of(net) != none) {
+        nets.insert(net);
+      }
+    }
+  }
+  return std::ranges::all_of(nets, [&](uint32_t net) {
+    if (crowded(net)) {
+      return false;
+    }
+    // An edit gives the net another number and may replace its driver. The pins it keeps tell how the net was.
+    Excess before, now;
+    const auto add = [&](uint32_t pin) {
+      if (const auto at = over_->find(pin); at != over_->end()) {
+        before.count = std::max(before.count, at->second.count);
+        before.worst = std::max(before.worst, at->second.worst);
+      }
+      const auto excess = engine_.pin_electrical(pin);
+      now.count += excess.count;
+      now.worst = std::max(now.worst, excess.excess);
+    };
+    add(nl_.driver_of(net));
+    std::ranges::for_each(nl_.sinks_of(net), add);
+    return now.count <= before.count && now.worst <= before.worst + 0.0001f;
+  });
 }
 
 const std::vector<uint32_t>* Trial_session::named(const std::string& module, std::string_view name) {
@@ -353,7 +433,7 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     const auto c = engine_.add_cell(type);
     star_.inherit_color(c, root);
     area_ += nl_.types().type(type).area;
-    added_.push_back({c, context, revision, std::format("bs{}_{}", revision, id)});
+    added_.push_back({c, context, root, revision, std::format("bs{}_{}", revision, id)});
     return c;
   };
   const auto readers = [&](uint32_t output) {
@@ -376,17 +456,24 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
     if (type == none || cone.size() < 2) {
       return false;
     }
-    if (edit.binding.flipped && (edit.inverter >= type_.size() || type_[edit.inverter] == none)) {
+    if (edit.binding.inverters() && (edit.inverter >= type_.size() || type_[edit.inverter] == none)) {
       return false;
     }
     unsigned id = 0;
+    const auto invert = [&](uint32_t from) {
+      const auto& stage = cells.cells().type(edit.inverter);
+      const auto inverter = add(type_[edit.inverter], id++);
+      join(from).sinks.push_back(nl_.pin(inverter, stage.inputs[0]));
+      return nl_.pin(inverter, stage.output);
+    };
     const auto c = add(type, id++);
     for (size_t k = 0; k < pair.inputs.size(); ++k) {
       const auto p = nl_.pin(c, pair.inputs[k]);
       if (p == none) {
         return false;
       }
-      join(values[edit.binding.inputs[k]]).sinks.push_back(p);
+      const auto from = values[edit.binding.inputs[k]];
+      join((edit.binding.negated >> k) & 1U ? invert(from) : from).sinks.push_back(p);
     }
     for (unsigned l = 0; l < 2; ++l) {
       const auto from = outputs[cone.size() - 1 - (l ^ edit.binding.first)];
@@ -395,10 +482,7 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
         return false;
       }
       if ((edit.binding.flipped >> l) & 1U) {
-        const auto& stage = cells.cells().type(edit.inverter);
-        const auto inverter = add(type_[edit.inverter], id++);
-        join(p).sinks.push_back(nl_.pin(inverter, stage.inputs[0]));
-        p = nl_.pin(inverter, stage.output);
+        p = invert(p);
       }
       auto& to = join(p);
       to.sinks = readers(from);
@@ -477,9 +561,12 @@ bool Trial_session::place(const Edit& edit, const Cut& cut, uint32_t root, unsig
       engine_.inherit_tree(nl_.net_of(j.driver), j.tree_of != none ? j.tree_of : nl_.net_of(outputs.back()));
     }
   }
-  // Release the cone cells that lost their last reader.
+  // Release the cone cells that lost their last reader. The edit moves every reader of the gates it replaces, or the
+  // listed ones. Another gate that drives a port stays in the graph even if nothing reads that port.
+  const size_t replaced = !edit.move.empty() ? 0 : edit.pair ? 2 : 1;
   for (size_t i = cone.size(); i--;) {
-    if ((edit.cross && i == 0 && !edit.cross->writes_source) || !readers(outputs[i]).empty()) {
+    const bool port = !edit.cross && i + replaced < cone.size() && cut.exported[i];
+    if ((edit.cross && i == 0 && !edit.cross->writes_source) || port || !readers(outputs[i]).empty()) {
       continue;
     }
     const auto c = cone[i];

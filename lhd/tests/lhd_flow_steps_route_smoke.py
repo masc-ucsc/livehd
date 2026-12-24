@@ -51,6 +51,10 @@ def names(r):
     return [p['name'] for p in r['phases']]
 
 
+def measurements(r):
+    return [s for s in r['recipe'] if s.startswith('pass.tmap.record.')]
+
+
 synth = w / 'synth'
 FILES = ['route/routed.def', 'route/stats.json', 'route/post_hold.json', 'route/worst_path.txt', 'route/worst_path_timing.tsv',
          'place/qor.json', 'place/pcrs_clock.json', 'place/tree_shapes_routed.tsv']
@@ -72,6 +76,7 @@ def files():
 
 ref = run(full, 'full')
 ref_files = files()
+assert len(measurements(ref)) == 1 and re.search(r'\.ports=[1-9]', measurements(ref)[0]), measurements(ref)
 assert 'route/routed.def' in ref_files and 'route/post_hold.json' in ref_files, sorted(ref_files)
 for e in ['200-detail_router.route', '210-detail_router.timing', '220-detail_router.post_size', '230-detail_router.hold_repair',
           '260-physical_cache.store']:
@@ -87,6 +92,7 @@ for step in ['physical_cache.store', 'detail_router.hold_repair', 'detail_router
         assert got.get(f) == ref_files[f], (step, f)
     assert qor(again) == qor(ref), step
     assert names(again) == names(ref), (step, names(ref)[-6:], names(again)[-6:])
+    assert measurements(again) == measurements(ref), (step, measurements(ref), measurements(again))
     assert any(f'restarted at {step}' in r for r in again['recipe']), again['recipe']
 
 # --only through `lhd step`: the hold repair alone (the retired LHD_HOLD_PRE_DEF: its entry holds the routed DEF before it)

@@ -14410,10 +14410,10 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // read or a ring -- a ring stays an ordinary external edge of the instance,
   // see graph_util::closes_loop_self_edge -- and a memory write is an error.
   const bool must_roll = out.has_loop_control && subtree_has_runtime_loop_control(ln, body_stmts, ivar);
-  // A register array in a module instance is private storage, not a view
-  // of a loop input. Compact kernels can only address the latter. Give
-  // each static instance its own memory even for a parameterized callee.
-  if (!must_roll) {
+  // Compact simulation kernels can only address memories carried by loop
+  // inputs. Unroll private memories during simulation elaboration. The
+  // ordinary graph flow replicates each child's state with its instance.
+  if (elaborate_test_ticks_ && !must_roll) {
     for (const auto& node : ln.depth_preorder(body_stmts)) {
       if (!Lnast_ntype::is_func_call(ln.get_type(node))) {
         continue;

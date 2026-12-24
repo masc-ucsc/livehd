@@ -122,8 +122,12 @@ public:
     walk(0);
     const auto past_cell = netlist.cells();
     out_.context_paths.reserve(contexts_.size());
-    for (const auto& context : contexts_) {
-      out_.context_paths.push_back(context.steps);
+    for (size_t ctx = 0; ctx < contexts_.size(); ++ctx) {
+      out_.context_paths.push_back(contexts_[ctx].steps);
+      if (const auto share = contexts_[ctx].graph->get_input_node().attr(attrs::wire_share); share.has()) {
+        out_.context_share.resize(contexts_.size(), 1);
+        out_.context_share[ctx] = share.get();
+      }
     }
     if (out_.unmapped_nodes != 0) {
       out_.unsupported.push_back(std::format("{} logic nodes are not mapped to cells: the pins behind them are undriven", out_.unmapped_nodes));

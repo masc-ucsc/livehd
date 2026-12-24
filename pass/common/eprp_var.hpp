@@ -25,6 +25,7 @@ struct Unplaced_wire;
 }
 namespace livehd::synth {
 struct Depth_feedback;
+struct Physical_record;
 struct Backsynth_seeds;
 struct Cone_plan;
 class Preparation_memo;
@@ -67,6 +68,8 @@ public:
   std::set<std::string> physical_timing_cuts;
   std::shared_ptr<livehd::synth::Io_store> synthesis_feedback;
   std::shared_ptr<const livehd::synth::Depth_feedback> depth_feedback;
+  // Placement feedback from before the baseline mapping, shared by all cover trials.
+  std::shared_ptr<const livehd::synth::Physical_record> cover_feedback;
 
   // Share the resolved unplaced Liberty wire model across BSYN ware trials.
   std::shared_ptr<const livehd::physical::Unplaced_wire> ware_wire;
@@ -115,6 +118,7 @@ public:
   [[nodiscard]] std::string_view get(std::string_view name, std::string_view default_value = "") const;
 
   void clear() {
+    cover_feedback.reset();
     cone_plan.reset();
     preparation.reset();
     cover_refusal.reset();

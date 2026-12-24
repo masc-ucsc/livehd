@@ -110,6 +110,22 @@ cc_library(
     ],
 )
 
+# Deletes the gates of a mapped design that nothing depends on.
+cc_library(
+    name = "dead_gates",
+    srcs = ["dead_gates.cpp"],
+    hdrs = ["dead_gates.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//graph",
+        "//pass/timing:bind_graph",
+        "//pass/timing:timing_report",
+        "@hhds//hhds:graph",
+    ],
+)
+
 # Fanout trees of the nets that cross regions of the mapped hierarchy (synth.fanout.trees=post, synthesis only).
 cc_library(
     name = "design_fanout",
@@ -277,6 +293,25 @@ cc_test(
 )
 
 cc_test(
+    name = "dead_gates_test",
+    size = "small",
+    srcs = [
+        "dead_gates_test.cpp",
+        "test_library.hpp",
+    ],
+    copts = COPTS,
+    deps = [
+        ":dead_gates",
+        ":mapper",
+        "//core",
+        "//graph",
+        "//pass/synth",
+        "@googletest//:gtest_main",
+        "@hhds//hhds:graph",
+    ],
+)
+
+cc_test(
     name = "design_fanout_test",
     size = "small",
     srcs = [
@@ -299,7 +334,10 @@ cc_test(
 cc_test(
     name = "tmap_provider_test",
     size = "small",
-    srcs = ["tmap_provider_test.cpp"],
+    srcs = [
+        "test_library.hpp",
+        "tmap_provider_test.cpp",
+    ],
     copts = COPTS,
     data = ["//inou/prp:abc_tests"],
     deps = [

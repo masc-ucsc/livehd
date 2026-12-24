@@ -2,6 +2,7 @@
 #include "via_checks.hpp"
 
 #include "gtest/gtest.h"
+#include "routing_rules.hpp"
 
 namespace livehd::physical {
 namespace {
@@ -26,6 +27,46 @@ std::vector<Shape> contact(std::string low, std::string high, double width = 24,
   };
 }
 
+TEST(ViaChecks, CutLengthUsesContinuousMetalThroughTheWholeCut) {
+  auto t = stack();
+  auto& rules = t.layers.at("B").rules;
+  ASSERT_TRUE(compile_lef58_metal_property(rules, "LEF58_MINLENGTHWITHCUT",
+                                           "MINLENGTHWITHCUT .0395 CUTCLASSLIST R P FROMBELOW ; MINLENGTHWITHCUT .032 CUTCLASSLIST P FROMABOVE ;"));
+  const auto run = [&](double start, double end, const std::string& owner, double split) {
+    Via_checks v(t, 1000, 32, {});
+    EXPECT_TRUE(v.needs_metal());
+    v.via(contact("A", "B"), {0, 0}, "x");
+    v.add(
+        {
+            "B", {start, 0, end, 12}
+    },
+        owner);
+    v.add(
+        {
+            "B", {start, split, end, 24}
+    },
+        owner);
+    return v.check();
+  };
+  EXPECT_TRUE(run(28, 36, "x", 12).empty());  // [-4,36] through both halves
+  const auto short_run = run(28, 35, "x", 12);
+  ASSERT_EQ(short_run.size(), 1u);
+  EXPECT_EQ(short_run.front().kind, "min-length-with-cut");
+  EXPECT_EQ(short_run.front().layer, "B");
+  EXPECT_EQ(run(28, 36, "y", 12).size(), 1u);
+  EXPECT_EQ(run(29, 80, "x", 12).size(), 1u);
+  EXPECT_EQ(run(28, 80, "x", 13).size(), 1u);
+  Via_checks v(t, 1000, 32, {});
+  v.via(contact("B", "C"), {0, 0}, "x");           // FROMABOVE, exactly 32
+  v.via(contact("A", "B", 36, 0), {100, 0}, "x");  // other class
+  v.via(contact("A", "B"), {200, 0}, "x");
+  v.add(
+      {
+          "B", {200, 28, 224, 36}
+  },
+      "x");  // vertical run
+  EXPECT_TRUE(v.check().empty());
+}
 TEST(ViaChecks, EnclosureWithEolUsesExposedEndsAndActualGap) {
   auto t = stack();
   auto& property = t.layers.at("B").rules.properties["LEF58_ENCLOSUREWITHEOL"];

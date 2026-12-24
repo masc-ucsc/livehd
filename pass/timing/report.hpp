@@ -20,14 +20,16 @@ namespace livehd::timing::fast {
 
 class Engine;
 // The same footprint and load estimate is used by full and journaled trials.
-// `context` is Bound_graph::cell_context: the color occurrence of each cell. Without it the design is one color.
-Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {});
+// `context` is Bound_graph::cell_context: the color occurrence of each cell. Without it the design is one color. `share` is
+// Bound_graph::context_share.
+Wire_model star_wire(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {},
+                     std::span<const float> share = {});
 
 // The same estimate one net at a time, for a net an edit session changes. The areas of the colors are the ones of the
 // netlist given to the constructor. `sinks` in pin order gives the value star_wire computes.
 class Star_estimate {
 public:
-  Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {});
+  Star_estimate(const Netlist& netlist, const physical::Unplaced_wire& estimate, std::span<const uint32_t> context = {}, std::span<const float> share = {});
   // Assign each appended trial cell to the color it replaces. The baseline color areas stay fixed during a trial.
   void inherit_color(uint32_t cell, uint32_t original);
   // Unplaced_wire::regions for a later estimate that must not see the area of an edit. Empty without the color model.
@@ -46,9 +48,10 @@ private:
 };
 // The same lengths as star_wire, without evaluating timing or reading placed attributes.
 void visit_wire_lengths(const Netlist& netlist, const physical::Unplaced_wire& estimate, const std::function<void(uint32_t, double)>& visit,
-                        std::span<const uint32_t> context = {});
+                        std::span<const uint32_t> context = {}, std::span<const float> share = {});
 struct Bound_graph;
 struct Fanout_binding;
+struct Report_inputs;
 // Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.
 std::string setup_summary_json(const Engine&, const Bound_graph&, bool include_corner = false);
 // The propagated post-route binding after repair and the corresponding pin feedback.
@@ -58,7 +61,7 @@ std::string clock_audit_json(const Physical_ranker&, const Feedback&);
 // trials and signoff may share immutable cells, never graph bindings or
 // constraints. A macro substitution can change either corner mid-flow.
 class Synth_library_cache {
-  friend class Synth_timing;
+  friend std::shared_ptr<const Cell_types> cell_types(const Report_inputs&, Sdc_units*);
   std::mutex mutex;
   std::string setup, hold, setup_name, hold_name;
   Sdc_units units;
@@ -111,6 +114,7 @@ struct Report_inputs {
   std::string liberty_text;  // the setup corner: synth.liberty plus the macro libraries, concatenated
   std::string corner_name;
   std::string sdc_text;  // empty: no constraint file
+  Clock_periods setup_periods;  // set_setup_periods: a search works towards these clocks instead of the requested ones
   std::optional<Critical_target_policy> critical_targets;
   bool physical_clock_tree = false;
   bool clock_audit = false;
@@ -178,6 +182,11 @@ public:
   void evaluate(const Wire_adjust& adjust = {});
   [[nodiscard]] Engine& engine();
   [[nodiscard]] const Bound_graph& bound() const;
+  // How fast each clock can be before this netlist misses setup. The session goes on with its own clocks, but with
+  // latches in the netlist it times the design several times: what engine() returned before is gone.
+  [[nodiscard]] Clock_reaches clock_reach(const Wire_adjust& adjust = {});
+  // Setup is checked against another period than the requested one (Report_inputs::setup_periods).
+  [[nodiscard]] bool aimed() const;
   // Region areas used by the last evaluation, for trials that keep the same hierarchy.
   [[nodiscard]] std::shared_ptr<const physical::Region_areas> wire_regions() const;
   // What the constraint reader and the binding could not honor.
@@ -187,6 +196,9 @@ private:
   struct State;
   std::unique_ptr<State> state_;
 };
+
+// The cells of both Liberty corners, for a step that only needs to know what is connected. A library_cache parses them once.
+std::shared_ptr<const Cell_types> cell_types(const Report_inputs& inputs, Sdc_units* units = nullptr);
 
 Depth_score score_depth(Synth_timing& session, uint32_t limit, bool timed);
 

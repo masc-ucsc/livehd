@@ -2107,6 +2107,9 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
   stats.timing_work = work();
   stats.wns_after_ps = session.engine().wns();
   stats.tns_after_ps = session.engine().tns();
+  if (options.measure_clocks && (stats.wns_after_ps < 0 || !inputs.setup_periods.empty())) {
+    stats.clocks = session.clock_reach();
+  }
   // Share the final full evaluation with the regular sweeps. It rebuilds
   // the wire loads and checks hold once for all the accepted local edits.
   bool safe_realization = true;
@@ -2138,6 +2141,7 @@ try_sizing(hhds::GraphLibrary &library, std::string_view top,
       return std::nullopt;
     }
     stats.reverted = true;
+    stats.clocks.clear();
     stats.wns_after_ps = stats.wns_before_ps;
     stats.tns_after_ps = stats.tns_before_ps;
     return stats;

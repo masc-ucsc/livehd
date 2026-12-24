@@ -127,8 +127,8 @@ cc_test(
 
 cc_library(
     name = "bsyn",
-    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp",  "geometry.cpp"],
-    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp",  "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
+    srcs = ["backcache.cpp", "backcontrol.cpp", "backcross.cpp", "backedit.cpp", "backsynth.cpp", "backtiming.cpp", "backtrial.cpp", "clock_aim.cpp", "cone_record.cpp", "finished.cpp", "geometry.cpp"],
+    hdrs = ["backcache.hpp", "backcontrol.hpp", "backcross.hpp", "backedit.hpp", "backsynth.hpp", "backtiming.hpp", "backtrial.hpp", "clock_aim.hpp", "cone_record.hpp", "finished.hpp", "geometry.hpp", ":bsyn_salt", "//pass/tmap:tmap_salt", "//synth/xag:xag_salt"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
@@ -142,6 +142,7 @@ cc_library(
         "//pass/tmap:mapper",
         "//pass/tmap:paired_cells",
         "//graph",
+        "//pass/semdiff",
         "//pass/synth",
         "//pass/timing:bind_graph",
         "//pass/timing:timing_report",
@@ -151,6 +152,27 @@ cc_library(
         "@abseil-cpp//absl/container:flat_hash_set",
         "@hhds//hhds:graph",
     ],
+)
+
+cc_test(
+    name = "clock_aim_test",
+    srcs = ["clock_aim_test.cpp"],
+    copts = COPTS,
+    deps = [":bsyn", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "cone_record_test",
+    srcs = ["cone_record_test.cpp"],
+    copts = COPTS,
+    deps = [":bsyn", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "finished_test",
+    srcs = ["finished_test.cpp"],
+    copts = COPTS,
+    deps = [":bsyn", "//graph", "@googletest//:gtest_main"],
 )
 
 cc_test(
@@ -188,6 +210,27 @@ py_test(
     name = "architecture_smoke",
     srcs = ["architecture_smoke.py"],
     data = ["//inou/lefdef:test_data", "//lhd"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "clock_aim_smoke",
+    srcs = ["clock_aim_smoke.py"],
+    data = ["//lhd", "//tech/lhdfake2n:base"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "join_smoke",
+    srcs = ["join_smoke.py"],
+    data = ["//lhd", "//tech/lhdfake2n:base"],
+    legacy_create_init = 0,
+)
+
+py_test(
+    name = "edit_smoke",
+    srcs = ["edit_smoke.py"],
+    data = ["//lhd", "//tech/lhdfake2n:base"],
     legacy_create_init = 0,
 )
 

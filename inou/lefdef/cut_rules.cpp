@@ -118,6 +118,74 @@ std::optional<bool> mapped_via(const Technology& tech, const std::string& cut, d
   }
   return match;
 }
+int64_t min_length_with_cut(const Metal_rules& rules, int64_t dbu, bool upper_landing, std::string_view cut_class) {
+  double length = 0;
+  for (const auto& rule : rules.min_length_with_cut) {
+    // Without a class assignment we cannot prove an exemption.
+    if (rule.upper_landing == upper_landing && (cut_class.empty() || std::ranges::contains(rule.classes, cut_class))) {
+      length = std::max(length, rule.length);
+    }
+  }
+  if (!length) {
+    return 0;
+  }
+  const auto required = rounded_dbu(rule_dbu(length, dbu), 0);
+  if (!required) {
+    throw std::invalid_argument("MINLENGTHWITHCUT distance out of range");
+  }
+  return *required;
+}
+
+bool meets_cut_length(const Rect& cut, std::span<const Rect> metal, int64_t length) {
+  if (!length) {
+    return true;
+  }
+  // Slice across the cut at each metal edge. Intersect the continuous runs
+  // containing the cut in every slice, allowing unequal extension at the ends.
+  for (bool vertical : {false, true}) {
+    const auto orient = [vertical](const Rect& r) { return vertical ? Rect{r.yl, r.xl, r.yh, r.xh} : r; };
+    const auto c = orient(cut);
+    std::vector<double> edges{c.yl, c.yh};
+    for (const auto& shape : metal) {
+      const auto r = orient(shape);
+      if (r.contains(c) && r.xh - r.xl >= length) {
+        return true;
+      }
+      for (double y : {r.yl, r.yh}) {
+        if (c.yl < y && y < c.yh) {
+          edges.push_back(y);
+        }
+      }
+    }
+    std::ranges::sort(edges);
+    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+    double left = -std::numeric_limits<double>::infinity(), right = -left;
+    for (size_t i = 1; i < edges.size(); ++i) {
+      std::vector<std::pair<double, double>> spans;
+      for (const auto& shape : metal) {
+        const auto r = orient(shape);
+        if (r.yl <= edges[i - 1] && r.yh >= edges[i]) {
+          spans.emplace_back(r.xl, r.xh);
+        }
+      }
+      const auto runs = merge_intervals(std::move(spans));
+      const auto run = std::ranges::find_if(runs, [&](const auto& span) { return span.first <= c.xl && span.second >= c.xh; });
+      if (run == runs.end()) {
+        return false;
+      }
+      left = std::max(left, run->first);
+      right = std::min(right, run->second);
+      if (right - left < length) {
+        break;
+      }
+    }
+    if (right - left >= length) {
+      return true;
+    }
+  }
+  return false;
+}
+
 double pin_width_through(std::span<const Rect> pin, bool horizontal, double x, double y) {
   const double pos = horizontal ? x : y, across = horizontal ? y : x;
   double width = 0;
