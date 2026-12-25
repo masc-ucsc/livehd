@@ -78,6 +78,10 @@ ROOTS=(
   # read it from .olean-dev) and the axiom gate of their @[csimp] theorems
   LeanSemanticPrimitives.Translation.LegacyFast
   LeanSemanticPrimitives.Translation.LegacyFastAudit
+  # the checks a legacy model's proofs decide in the kernel (graph facts through dense slots and
+  # an index tree), their axiom-gate lines and their self-tests (each refusing a broken fixture);
+  # the bridges that use them import Mathlib (lake), so this is where the quick tier builds them
+  LeanSemanticPrimitives.Translation.DenseSlots
   # the axiom gate of every other @[csimp] theorem (FastBV, the residual and vc steps, the direct
   # step, the checkpoint restore, ...): no library module or driver imports it. The quick tier's
   # csimp_gate check fails when a @[csimp] theorem has no #audit_axioms line in a built module.

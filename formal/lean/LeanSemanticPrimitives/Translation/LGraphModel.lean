@@ -373,7 +373,7 @@ def eval_op : LGraphOp → Nat → List BV → BV
 --
 -- `CertVal` deliberately derives NEITHER `DecidableEq` NOR `Repr` -- it carries a
 -- function.  That is safe because values never appear in the data the
--- `native_decide` well-formedness facts run over: `NodeCert` is nid/op/width/deps
+-- decided well-formedness facts run over: `NodeCert` is nid/op/width/deps
 -- only, and values live solely in the environment `Nat → CertVal`, which is never
 -- `decide`d.  `bridge_nodup` / `bridge_some` / `bridge_depord` / `keys_sub` are
 -- therefore unaffected.
@@ -721,7 +721,7 @@ theorem evalGraphCorrectForCert (G : GraphCert) (sourceEnv : Nat → BV) :
 -- takes this path instead.  Only two things differ: the value type, and
 -- `eval_op_cert` in place of `eval_op`.  The graph plumbing is otherwise the same,
 -- and `DepOrdered` / `DepOrderedB` / `Nodup` / `isSome` are value-FREE (`NodeCert`
--- is nid/op/width/deps only), so those facts -- and the `native_decide` gates that
+-- is nid/op/width/deps only), so those facts -- and the kernel decisions that
 -- discharge them -- are shared verbatim between the two paths.
 --------------------------------------------------------------------------------
 

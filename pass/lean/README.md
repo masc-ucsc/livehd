@@ -206,7 +206,9 @@ performance examples.
 - Scalable certificate well-formedness checking (`--set formal.lean.cert_wf=chunked`)
   is emitted by `emit_legacy_cert_wf` against `LegacyCertWF.lean`: symbolic
   constant chunks, simple mixed shapes, concrete dependency subsets, and
-  dense-slot uniqueness.
+  dense-slot uniqueness. Every check is a kernel decision (`decide +kernel`)
+  through `Translation/DenseSlots.lean` (one or two tree lookups per node or
+  dependency), and `<Top>_graphCert_wf` ends with an `#audit_axioms` line.
 
 Verified:
 

@@ -44,6 +44,27 @@ static std::string tree_lines(std::string literal) {
 
 bool legacy_cert_large(const CertificateIR& c) { return c.sources.size() > kLegacyTreeAbove || c.nodes.size() > kLegacyTreeAbove; }
 
+std::string legacy_tree_literal(const CertificateIR& c, std::vector<std::pair<uint32_t, std::string>> pairs) {
+  auto literal = bst_literal(std::move(pairs));
+  return legacy_cert_large(c) ? tree_lines(std::move(literal)) : literal;
+}
+
+std::string legacy_slot_tree(const CertificateIR& c, const std::vector<uint32_t>& ids) {
+  std::vector<std::pair<uint32_t, std::string>> pairs;
+  for (size_t i = 0; i < ids.size(); ++i) {
+    pairs.emplace_back(ids[i], std::to_string(i));
+  }
+  return legacy_tree_literal(c, std::move(pairs));
+}
+
+std::string legacy_index_tree(const CertificateIR& c, const std::vector<uint32_t>& ids) {
+  std::vector<std::pair<uint32_t, std::string>> pairs;
+  for (size_t i = 0; i < ids.size(); ++i) {
+    pairs.emplace_back(static_cast<uint32_t>(i), std::to_string(ids[i]));
+  }
+  return legacy_tree_literal(c, std::move(pairs));
+}
+
 void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const LegacyNames& n, bool bridge, std::ostream& os) {
   const auto& b = n.base;
   const auto val = n.memory_values ? "CertVal" : "BV";

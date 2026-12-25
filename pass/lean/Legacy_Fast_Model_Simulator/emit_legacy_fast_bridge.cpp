@@ -115,11 +115,24 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
   ofs << "\n";
 
   // The graph facts are decided by the kernel (`decide +kernel`): no compiled code, so every bridge
-  // theorem rests on the standard axioms alone (the `#audit_axioms` lines at the end).
-  ofs << "theorem " << base_name << "_bridge_nodup : " << G << ".topo.Nodup := by decide +kernel\n";
-  ofs << "theorem " << base_name << "_bridge_some : ∀ n ∈ " << G << ".topo, (" << G << ".nodes n).isSome := by decide +kernel\n";
+  // theorem rests on the standard axioms alone (the `#audit_axioms` line at the end). Each decision
+  // goes through Translation/DenseSlots: a slot tree (node id -> position in topo) and an index tree
+  // (position -> node id) make it one or two tree lookups per node or dependency, O(n log n). Decided
+  // on the lists (`List.Nodup`, `DepOrderedB`, `⊆`) the kernel's time was quadratic: 6 s for a
+  // 200-node graph, 175 s for 1,000 nodes, against 0.9 s and 3.7 s here.
+  const std::string slot = "(DenseSlots.slotK " + base_name + "_bridge_slots " + std::to_string(topo_ids.size()) + ")";
+  const std::string T = base_name + "_nodesTree";
+  // The trees are proof data only: `noncomputable`, so the code generator does not compile them.
+  ofs << "noncomputable def " << base_name << "_bridge_slots : BT Nat :=\n  " << legacy_slot_tree(c, topo_ids) << "\n\n";
+  ofs << "noncomputable def " << base_name << "_bridge_idx : BT Nat :=\n  " << legacy_index_tree(c, topo_ids) << "\n\n";
+  ofs << "theorem " << base_name << "_bridge_dense : " << G << ".topo.map " << slot << " = List.range " << G << ".topo.length :=\n";
+  ofs << "  DenseSlots.dense_of_denseB _ _ (by decide +kernel)\n";
+  ofs << "theorem " << base_name << "_bridge_nodup : " << G << ".topo.Nodup := DenseSlots.nodup_of_dense _ _ " << base_name << "_bridge_dense\n";
+  ofs << "theorem " << base_name << "_bridge_some : ∀ n ∈ " << G << ".topo, (" << G << ".nodes n).isSome :=\n";
+  ofs << "  DenseSlots.some_of_someB " << G << " " << T << " (fun _ => rfl) _ (by decide +kernel)\n";
   ofs << "theorem " << base_name << "_bridge_depord : GraphRefine.DepOrdered " << G << " " << G << ".topo :=\n";
-  ofs << "  GraphRefine.depOrdered_of_bool " << G << " " << G << ".topo (by decide +kernel)\n\n";
+  ofs << "  DenseSlots.depOrdered_of_slots " << G << " " << T << " (fun _ => rfl) _ _ " << base_name << "_bridge_dense (by decide +kernel)\n";
+  ofs << "theorem " << base_name << "_bridge_aligned : DenseSlots.alignedB " << base_name << "_bridge_idx " << G << ".topo = true := by decide +kernel\n\n";
 
   for (const auto& info : c.nodes) {
     std::string deplist;
@@ -372,7 +385,8 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
     ofs << "  " << term << "\n\n";
   }
 
-  ofs << "theorem " << base_name << "_phiTree_keys_sub : BT.keys " << base_name << "_phiTree ⊆ " << G << ".topo := by decide +kernel\n";
+  ofs << "theorem " << base_name << "_phiTree_keys_sub : BT.keys " << base_name << "_phiTree ⊆ " << G << ".topo :=\n";
+  ofs << "  DenseSlots.keys_sub_of_memSlotB _ " << slot << " " << base_name << "_bridge_aligned (by decide +kernel)\n";
   ofs << "theorem " << base_name << "_bridge_src " << P << " : ∀ n ∈ " << G << ".topo, ∀ d ∈ depopts_of " << G << " n, d ∉ " << G << ".topo → " << base_name
       << "_sourceEnv " << A << " d = " << base_name << "_phi " << A << " d := by\n";
   ofs << "  intro n _ d _ hd\n";
@@ -481,12 +495,18 @@ void emit_legacy_fast_bridge(const DesignScan& design, const CertificateIR& c, c
   }
 
   // The axiom gate (Projection/AxiomGate): elaboration fails on any axiom outside propext,
-  // Classical.choice and Quot.sound (a sorry, a native_decide, a declared axiom).
+  // Classical.choice and Quot.sound (a sorry, a native_decide, a declared axiom). The gate walks every
+  // constant a theorem reaches, in the interpreter (about 0.5 s on a small model), so a sequential
+  // model gates `_step_refines_fast` alone: its proof rewrites with `_next_refines_fast` and
+  // `_comb_refines_fast`, so its walk covers theirs, and those two are reported by `#print axioms`.
   ofs << "\n-- Axiom gate: anything but the standard axioms fails the file.\n";
-  ofs << "#audit_axioms " << base_name << "_comb_refines_fast\n";
   if (sequential) {
-    ofs << "#audit_axioms " << base_name << "_next_refines_fast\n";
+    ofs << "#print axioms " << base_name << "_comb_refines_fast\n";
+    ofs << "#print axioms " << base_name << "_next_refines_fast\n";
+    ofs << "-- `_step_refines_fast` rests on both theorems above, so this one gate covers all three.\n";
     ofs << "#audit_axioms " << base_name << "_step_refines_fast\n";
+  } else {
+    ofs << "#audit_axioms " << base_name << "_comb_refines_fast\n";
   }
 }
 }  // namespace lean_export

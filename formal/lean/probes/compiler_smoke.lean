@@ -137,7 +137,7 @@ def dBadArity : DesignCert :=
 
 def dAdd_step : RuntimeInput → RuntimeState → RuntimeResult := compileAndRun dAdd (allEdges dAdd)
 
-theorem dAdd_compiles : compilesOk dAdd = true := by native_decide
+theorem dAdd_compiles : compilesOk dAdd = true := by decide +kernel
 
 theorem dAdd_step_correct : ∀ inp st,
     dAdd_step inp st = interpretDesign dAdd (allEdges dAdd) inp st :=

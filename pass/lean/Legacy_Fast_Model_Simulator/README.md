@@ -224,11 +224,36 @@ emitter proves its graph facts (`<base>_bridge_nodup`, `<base>_bridge_some`,
 `<base>_bridge_depord`, `<base>_phiTree_keys_sub`) by `decide +kernel`: the
 kernel evaluates each decision, with no compiled code. Until 2026-12-24 they were
 `native_decide`, and each bridge theorem rested on four `_native` axioms. The
-emitted file ends with `#audit_axioms` lines for `<Top>_comb_refines_fast` (and
-`_next_refines_fast`, `_step_refines_fast`), so its elaboration fails on any
-other axiom (`Projection/AxiomGate`). The lemmas the bridge uses for memories
+emitted file ends with an `#audit_axioms` line, so its elaboration fails on any
+other axiom (`Projection/AxiomGate`): for `<Top>_comb_refines_fast`, or in a
+model with state for `<Top>_step_refines_fast` alone, whose proof rewrites with
+`_next_refines_fast` and `_comb_refines_fast` (the gate walks every constant the
+theorem reaches, so it covers both); those two are reported by `#print axioms`.
+Each gate is a walk run by the interpreter, about 0.5 s on a small model, and
+until 2026-12-24 there were three. The lemmas the bridge uses for memories
 (`Translation/LegacyMemBridge`) are gated in that module, and the memory type's
 own theorems (`Translation/LegacyMem`) in `Translation/LegacyFastAudit`.
+
+Each decision goes through `Translation/DenseSlots.lean`, so the kernel's time
+grows as n log n in the graph's n nodes. The emitter writes `<base>_bridge_slots`
+(each node id to its position in the topological list) and `<base>_bridge_idx`
+(each position to its id). `<base>_bridge_dense` (the slots map the list onto
+0 .. n-1) gives no duplicate, one slot check per dependency gives the dependency
+order, and an id whose slot looks up to itself in the index tree is in the list
+(the phi tree's keys). The lookups use `DenseSlots.findK`, `BT.find` written with
+the tree's recursor (`findK_eq` says they agree; the kernel takes about six times
+fewer steps). Decided on the lists, the four facts cost the kernel 6 s on a
+200-node graph and 175 s on a 1,000-node one; through the slots 0.9 s and 3.7 s,
+and 31 s at 5,000 nodes (synthetic graphs, one run each, user CPU).
+
+The certificate well-formedness proof (`cert_wf=chunked`, `<base>_graphCert_wf`)
+is kernel-only the same way (since 2026-12-24; before, every chunk rested on two
+`_native` axioms): `<base>_wf_slots` and `<base>_wf_idx` hold `sources ++ topo`,
+`<base>_wf_aligned` and `<base>_wf_dense` are decided once, and each chunk decides
+its lookups in the node table (`DenseSlots.lookupB`), its shapes, and its
+dependencies (`LegacyCertWF.deps_of_memSlotB`). The file ends with
+`#audit_axioms <base>_graphCert_wf` (`#print axioms` when a chunk is `sorry` by
+request, `cert_wf_fallback=sorry`).
 
 ```bash
 # append to a copy of the generated file, then elaborate that file

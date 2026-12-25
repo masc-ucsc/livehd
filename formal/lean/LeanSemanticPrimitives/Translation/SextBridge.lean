@@ -52,7 +52,10 @@ theorem sext_bridge_any {wa wam w : Nat} (a : BitVec wa) (amt : BitVec wam) :
 /-- An interior sign position is a real third case: the low 3 bits of `0x0C` are
 `100`, so sign-extending them gives `0xFC`, while extending from the operand's
 own width keeps `0x0C`. -/
-example : (bv_sext (BitVec.ofNat (3#4).toNat (0x0C#8).toNat) : BitVec 8) = 0xFC#8
-        ∧ (bv_sext (0x0C#8) : BitVec 8) = 0x0C#8 := by native_decide
+theorem sext_interior_example : (bv_sext (BitVec.ofNat (3#4).toNat (0x0C#8).toNat) : BitVec 8) = 0xFC#8
+        ∧ (bv_sext (0x0C#8) : BitVec 8) = 0x0C#8 := by decide +kernel
 
 end OpBridge
+
+-- Axiom gate: the kernel decision above rests on the standard axioms only.
+#audit_axioms OpBridge.sext_interior_example
