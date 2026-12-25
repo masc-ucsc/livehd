@@ -51,12 +51,12 @@ lec() {  # NAME PRP V [args]
 
 # ── LEC ──────────────────────────────────────────────────────────────────────
 for effort in default proof; do
-  args=()
+  args=()  # expanded as ${args[@]+...}: an empty array is unbound for the bash of macOS
   [ $effort = proof ] && args=(--set formal.effort=proof)
   for t in add pick; do
-    lec "$t.$effort" "$W/$t.prp" "$W/$t.v" "${args[@]}" || fail "$t, effort $effort: $(tail -3 "$W/$t.$effort.log")"
+    lec "$t.$effort" "$W/$t.prp" "$W/$t.v" ${args[@]+"${args[@]}"} || fail "$t, effort $effort: $(tail -3 "$W/$t.$effort.log")"
   done
-  lec "bad.$effort" "$W/add.prp" "$W/add_bad.v" "${args[@]}" && fail "effort $effort missed a difference at i == 4"
+  lec "bad.$effort" "$W/add.prp" "$W/add_bad.v" ${args[@]+"${args[@]}"} && fail "effort $effort missed a difference at i == 4"
   grep -q '"verdict":"refuted' "$W/bad.$effort.log" || fail "effort $effort: no refutation: $(tail -3 "$W/bad.$effort.log")"
 done
 grep -q 'input(s) hold their declared range: i in \[0,4\]' "$W/add.proof.log" || fail "the verdict does not name the port it assumes a range of: $(tail -3 "$W/add.proof.log")"
@@ -71,7 +71,7 @@ module add(input [2:0] i, input [2:0] up, output [2:0] m);
 endmodule
 EOF
 lec edit.w "$W/edit/add.prp" "$W/edit/add.v" --set formal.effort=proof || fail "a value outside the type refuted: $(tail -3 "$W/edit.w.log")"
-sed -i 's/Unsigned(max=4)/U3/' "$W/edit/add.prp"
+sed -i.bak 's/Unsigned(max=4)/U3/' "$W/edit/add.prp"
 lec edit.w "$W/edit/add.prp" "$W/edit/add.v" --set formal.effort=proof && fail "the verdict for i in [0,4] was reused for i:U3"
 
 # lgcheck drives every pattern of the bits, so what it finds may be such a value:

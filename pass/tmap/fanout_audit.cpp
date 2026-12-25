@@ -160,6 +160,10 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
         // Buffer outputs are already stages of the realized distribution.
         // Their physical fanout is checked above, even at a single-color leaf.
         std::vector<uint32_t> entries;
+        // A flat color lives in the module of its driver. Its loads read the driver bit itself, one more input beside the
+        // ports of that module. The bit can also leave the module and come back through a port.
+        const bool flat = edge.source.context == edge.destination.context;
+        size_t beside = 0;
         for (const auto sink : sinks) {
           const auto s = nl.cell_of(sink);
           if (bound.cell_context[s] != edge.destination.context || bound.cell_color[s] != edge.destination.color) {
@@ -167,12 +171,12 @@ static Fanout_audit inspect_fanout(std::ostream* report, const fast::Bound_graph
           }
           if (auto i = binding.entry_of.find(sink); i != binding.entry_of.end()) {
             entries.push_back(i->second);
+          } else {
+            beside += flat;
           }
         }
         std::sort(entries.begin(), entries.end());
-        // Flat colors have no input port in the binding. The driver bit
-        // itself is the single input to the receiving color.
-        if (edge.source.context == edge.destination.context || std::adjacent_find(entries.begin(), entries.end()) != entries.end()) {
+        if (beside > 1 || std::adjacent_find(entries.begin(), entries.end()) != entries.end()) {
           broke([&] {
             return std::format("driver '{}' presents multiple loads on one input bit of color {} (context {})", name(driver), edge.destination.color,
                                edge.destination.context);

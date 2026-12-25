@@ -596,6 +596,9 @@ sizing line after sizing, area the design area after sizing.
   region entry of a crossing net one buffer and a balanced tree under it: for
   a net over `max_fanout`, and for a net under it whose real driver is too
   weak for what it carries (the region of the loads cannot see that driver).
+  A color without a module of its own has no input port, so all its loads of
+  one driver bit share an entry, even when each reads it through an extract.
+  A bit that leaves the module and comes back through a port is another input.
   If the region entries alone exceed the cap, a tree at the driver
   distributes those entries. Primary inputs have one budget per bit across
   all occurrences. Wiring nodes can split a bus without buffering cold lanes.

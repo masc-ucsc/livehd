@@ -11,7 +11,8 @@
 <main>
 <h1><strong class="item-id">2b-bsyn</strong> Two-phase BSYN: area first, then timing</h1>
 <p>Shrink the logic of each color before mapping it. When the clock is missed, map the colors along the slowest paths
-again as one region. An incremental run redoes only the colors whose original logic changed, and their group.</p>
+again as one region. When it is met, map colors with time to spare together. An incremental run redoes only the colors
+whose original logic changed, and their group.</p>
 
 <h2>Depends on</h2>
 <p>None. Subtask C of <a class="xref" href="3p-parallel.html">3p</a> schedules the colors, and the cone groups of
@@ -20,17 +21,20 @@ subtask E can use the same workers.</p>
 <h2 id="work">Subtasks — pending</h2>
 <p>In order of work. Run the <a href="#evaluation">evaluation</a> after each one.</p>
 <ul class="subtasks">
-<li><strong>H — Give ware a short menu.</strong>
+<li><strong>H — Give ware a short menu.</strong> The first part <a href="#landed-h">landed</a>.
 <ul>
 <li>Off the critical paths take the smallest form of an operator. In between try one intermediate, and a faster one if
 that is worse. On critical paths try the two fastest. Aim for one or two trials per operator on average.</li>
-<li><strong>Proposed after G, to be confirmed by the owner:</strong> choose the form of each adder and comparator inside
-the mapper, from the times measured around it. The forms are ripple, ripple in the low bits with a prefix tree above
-them, and a whole prefix tree. Take the smallest one that is fast enough. A generated adder no longer beats a ripple
-adder that the mapper builds, so only a few operators need the generator.</li>
-<li>Map the whole design again against measured times at clocks that are met, too. A prototype with ripple adders
-wherever they fit saved between 0.4% and 1.3% of the area on all four cores.</li>
-<li>Then drop the covers with generated operators that no longer win. Keep the generated memories.</li>
+<li><strong>Next: let the mapper use full-adder and half-adder cells.</strong> It covers a sum and its carry one by one. The
+rounds on the finished netlist join the two again in a ripple adder. In a multiplier most full adders stay two XORs and a
+majority gate, and on a library whose adder cell is much smaller than those gates it comes out far larger than a generated
+one. On <code>lhdfake2n</code> the cell costs as much as the gates, so a test needs a library with a cheaper one.</li>
+<li>Choose the form of each adder and comparator inside the mapper, from the times measured around it. Today all of them
+in a region share one form, ripple or a prefix tree. Add one with ripple in the low bits and a prefix tree above them, and
+take the smallest form that is fast enough for each operator.</li>
+<li>A registered 32-bit sum shows the gap: at a clock between the two forms, a generated adder is 17% smaller.</li>
+<li><strong>To be decided by the owner</strong>, once the mapper uses adder cells: stop trying generated adders and
+multipliers on every run. Keep the generated memories.</li>
 </ul></li>
 <li><strong>I — Use placed wires.</strong>
 <ul>
@@ -87,7 +91,7 @@ tell how fast a design is.</li>
 </ul></li>
 <li><strong>E — Map critical cones across colors.</strong> <span class="status landed">landed</span>
 <ul>
-<li>The colors along the slowest paths become <a href="../../synth/bsyn/README.md#one-region-for-the-colors-of-a-slow-path">one
+<li>The colors along the slowest paths become <a href="../../synth/bsyn/README.md#one-region-for-several-colors">one
 region</a> for one more mapping, up to <code>synth.backsynth.join</code> subject nodes. It stays when area × delay²
 falls.</li>
 <li><em>Other than planned:</em> a group takes whole colors. So no logic is copied and no overlay is needed. Joining more
@@ -127,6 +131,22 @@ of the slowest path. A buffer there can gain more than that, and the paths behin
 <li>Measured on 130 small designs at 1 ps. On the 56 whose trees met their aim, area × delay² falls by 12%. The other 74
 and the four cores do not change, and the runs take as long as before.</li>
 </ul></li>
+<li id="landed-h"><strong>H, first part — Map again when the clock is met.</strong> <span class="status landed">landed</span>
+<ul>
+<li>A design that meets its clocks is <a href="../../synth/bsyn/README.md#time-to-spare">mapped once more against its own
+times</a>. Regions with time to spare try ripple adders, a more compact form and a cleanup.</li>
+<li><a href="../../synth/bsyn/README.md#one-region-for-several-colors">Colors with time to spare are mapped together.</a>
+Logic that two of them need is then built once, which saves more than all the other steps. An edit maps its whole group
+again.</li>
+<li>The sizer goes back to saving area as soon as every clock is met with X to spare.</li>
+<li>The lowering shares more logic. <code>a-b</code>, <code>b-a</code> and <code>a&lt;b</code> use one carry tree, an
+overflow test waits for a single carry, and a word selected by a decoded number uses wide AND-OR cells.</li>
+<li>A net may drive 48 loads instead of 32 (<code>synth.fanout.max</code>).</li>
+<li>Area on <code>lhdfake2n</code> against the state that G left: picorv32 0.86 at 1,000 ps and 0.88 at 400 ps, Rocket 0.92
+at 1,000 ps and 0.95 at 500 ps, BOOM 0.94 and Minion 0.96 at 2,000 ps.</li>
+<li>The two small cores take twice the instructions. Without the trials of generated adders and multipliers it would be
+1.2 times, and neither core keeps one of them.</li>
+</ul></li>
 </ul>
 
 <p id="landed-results"><strong>D to G together</strong>, on <code>lhdfake2n</code> before placement, as ratios to the default that C left:</p>
@@ -159,8 +179,9 @@ Judge several periods together, because one run can move by a few percent. Keep 
 <ol>
 <li>Rewrite each color for area, cover it within its share of the period and size the design (B, C).</li>
 <li>When the clock is out of reach, aim for one the design can reach and map all colors again for it, against measured
-times (D). H adds this step at every clock.</li>
-<li>When that is missed too, map the colors along the slowest paths as one region (E).</li>
+times (D). When the clock is met, map them again with the time that each output can spare (H).</li>
+<li>When that is missed too, map the colors along the slowest paths as one region (E). Join colors with time to spare in
+the same way, for area (H).</li>
 <li>Try the covers that map the critical regions again, and the ones with generated operators (H).</li>
 <li>Search backwards from the slowest paths, build the buffer trees and size.</li>
 <li>Take back for area the time that each cell can spare, down to X from the clock or the aim (G).</li>
@@ -231,8 +252,8 @@ rewrite at equal cost, balance. Leaving out one part shows what it is worth:</p>
 <li><strong>Refuse a cut whose function the table does not have.</strong> The prototype gave such cuts a high price
 instead. A cone of more than 1,000 nodes still looked like a saving, and one Rocket color came out wrong until the
 equivalence check caught it.</li>
-<li><strong>Crossing colors matters for timing much more than for area.</strong> Rewriting across colors saved only a
-little more area than rewriting inside them.</li>
+<li><strong>Map across colors, but rewrite inside them.</strong> Rewriting across colors saved only a little more area than
+rewriting inside them. Mapping colors together saves several percent.</li>
 <li><strong>Checking cones pays off.</strong> A random one-gate edit would redo the critical cone 50–88% of the time when
 whole colors are compared, and 15–33% when the cone is.</li>
 </ul>

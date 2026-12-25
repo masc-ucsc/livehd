@@ -235,6 +235,10 @@ loads. The pin loads are not part of the estimate: they follow the size of the c
 distance `length / sqrt(fanout)` (`length / fanout` for `none`) and its own pin. A placed net uses its pin-based
 Steiner tree and directional routing-layer RC.
 
+An edit session keeps the estimates of the nets it does not change. A resized load changes the delay of its own branch: the
+metal of the branch stays, and its resistance drives the new pin (`Wire_model::branch_exponent`). Whoever gives a net other
+loads estimates it again with `Star_estimate`, as the next full evaluation will.
+
 `synth.wire_spread=color` (the default) gives the net a share of the side of a region that is half cells: `0.158 ×
 sqrt(area / 0.5) × fanout^0.75`. The area is twice the cells of the colors the net connects, because a color mixes with
 its neighbors, and never more than all the cells. Macros do not count: they do not come between the cells of a color. A

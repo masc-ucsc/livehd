@@ -576,7 +576,7 @@ struct Cell {
     gu::carry_node_attrs(mem, result);
     gu::carry_srcid(mem, result);
     const auto pid_of = [](std::string_view name) { return Ntype::get_sink_pid(Ntype_op::Memory, name); };
-    for (const auto& sink : mem.inp_sorted_pins()) {  // the pins of the cell, not of a port
+    for (const auto& sink : mem.inp_pins_snapshot()) {  // the pins of the cell, not of a port
       const auto pid = sink.get_port_id();
       const auto off = pid % Ntype::Memory_port_stride;
       if (off == pid_of("addr") || off == pid_of("clock_pin") || off == pid_of("din") || off == pid_of("enable") || off == pid_of("rdport")
