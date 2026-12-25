@@ -533,17 +533,17 @@ std::vector<std::pair<std::string, std::string>> parse_match_pairs(std::string_v
   return out;
 }
 
-std::string match_names_error(hhds::Graph* ref, hhds::Graph* impl, const std::vector<std::pair<std::string, std::string>>& pairs) {
-  if (pairs.empty()) {
-    return {};
+absl::flat_hash_set<std::string> match_state_names(hhds::Graph* root) {
+  absl::flat_hash_set<std::string> names;
+  if (!root) {
+    return names;
   }
-  // Both full occurrence names (the top miter) and definition-local names
-  // (bottom-up per-module proofs) are legitimate correspondence targets.
-  auto collect = [](hhds::Graph* g) {
-    absl::flat_hash_set<std::string> names;
-    if (g == nullptr) {
-      return names;
-    }
+  // A top occurrence top.u.inner.q can be named inner.q in the proof
+  // of u. Walk actual definition boundaries, not arbitrary dotted suffixes:
+  // a field separator in a tuple register does not introduce a definition.
+  absl::flat_hash_set<hhds::Graph*> visited;
+  std::vector<std::shared_ptr<hhds::Graph>> children;
+  auto collect = [&](hhds::Graph* g) {
     for (auto n : g->occurrences().nodes()) {
       const auto op = graph_util::type_op_of(n);
       if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch) {
@@ -551,10 +551,28 @@ std::string match_names_error(hhds::Graph* ref, hhds::Graph* impl, const std::ve
         names.insert(canon_flop_name(n.get_name()));
       }
     }
-    return names;
+    for (auto n : g->body().nodes()) {
+      if (graph_util::type_op_of(n) == Ntype_op::Sub) {
+        if (auto child = n.get_subnode_graph(); child && visited.insert(child.get()).second) {
+          children.push_back(std::move(child));
+        }
+      }
+    }
   };
-  const auto rn = collect(ref);
-  const auto in = collect(impl);
+  visited.insert(root);
+  collect(root);
+  for (size_t i = 0; i < children.size(); ++i) {
+    collect(children[i].get());
+  }
+  return names;
+}
+
+std::string match_names_error(hhds::Graph* ref, hhds::Graph* impl, const std::vector<std::pair<std::string, std::string>>& pairs) {
+  if (pairs.empty()) {
+    return {};
+  }
+  const auto rn = match_state_names(ref);
+  const auto in = match_state_names(impl);
   std::string error;
   for (const auto& [r, i] : pairs) {
     if (!rn.contains(canon_flop_name(r))) {

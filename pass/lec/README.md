@@ -281,6 +281,17 @@ establishes equivalence for all cycles. Check the actual production mapping
 separately, since it can eliminate or merge state. Keep the same work
 directory when repeating each comparison to reuse its proof cache.
 
+For explicit register correspondence use `--set formal.lec.match=@pairs`
+with one `reference=implementation` pair per line. Use paths relative to
+the module being compared. For instance, if a parent contains instance
+`u` on both sides and its child proof compares register `saved` against
+`translated.payload.tag`, the child pair is `saved=translated.payload.tag`.
+A flat proof from the parent would instead use
+`u.saved=u.translated.payload.tag`. A dotted field inside a register
+name creates no additional module boundary. A pair declares corresponding
+state for the induction hypothesis. LEC still compares transitions and
+observable outputs.
+
 Mapped registers keep the source hierarchy in their bit names (`lane.state[3]`,
 or `lane.state[3].flop_16` after cell-model inlining). When mapping removes some
 bits, LEC relates only the retained bits to the corresponding slices of the

@@ -1542,6 +1542,22 @@ TEST(LecBoxes, CollapsedProducerFeedingAnUnusedChildPort) {
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
 }
 
+TEST(LecNames, ExplicitMatchRelativeToNestedDefinition) {
+  Transparent_design d;
+  auto ref = d.wrap(d.state("saved"), "front");
+  auto nested = d.wrap(d.state("payload.tag"), "translated");
+  auto impl = d.wrap(nested, "front");
+  auto resolves = [&](const std::string& a, const std::string& b) {
+    const std::vector<std::pair<std::string, std::string>> pairs = {std::make_pair(a, b)};
+    return lec::match_names_error(ref.get(), impl.get(), pairs).empty();
+  };
+  EXPECT_TRUE(resolves("saved", "translated.payload.tag"));
+  EXPECT_TRUE(resolves("front.saved", "front.translated.payload.tag"));
+  EXPECT_FALSE(resolves("saved", "translated.payload.typo"));
+  EXPECT_FALSE(resolves("saved", "tag"));
+  EXPECT_FALSE(resolves("saved", "front.payload.tag"));
+}
+
 TEST(LecNames, TransparentVirtualPhysicalAndInlineNamesAgree) {
   Transparent_design d;
   auto flat = d.state("foo.bar.q");

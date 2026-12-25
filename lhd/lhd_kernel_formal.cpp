@@ -6164,19 +6164,17 @@ void lec_command(Options& opts, Result& res) {
     // a.shadowValid=b.shadowValid and a.priv_qValidla2=b.priv_qValidla2.
     // Each role takes the first spelling that resolves on that side: fflop.v's
     // and the cell's (q, priv_qValidla2) or the Pyrope `___fflop_*` mod's (qr, qValid).
-    const auto resolves = [](hhds::Graph* g, const std::string& n) {
-      return livehd::lec::match_names_error(g, g,
-                                            {
-                                                {n, n}
-      })
-          .empty();
-    };
+    // Build each index once. A bank of explicit register matches used
+    // to walk the entire design for each field of each pair.
+    const auto ref_names = livehd::lec::match_state_names(ref_g.get());
+    const auto impl_names = livehd::lec::match_state_names(impl_g.get());
+    const auto resolves = [](const auto& names, const std::string& n) { return names.contains(livehd::lec::canon_flop_name(n)); };
     static const std::array<std::vector<std::string>, 4> kRoles{
         {{".q", ".qr"}, {".shadowq"}, {".shadowValid"}, {".priv_qValidla2", ".qValid"}}
     };
     std::vector<std::pair<std::string, std::string>> pairs;
     for (const auto& [a, b] : o.match) {
-      if (resolves(ref_g.get(), a) || resolves(impl_g.get(), b)) {
+      if (resolves(ref_names, a) || resolves(impl_names, b)) {
         pairs.emplace_back(a, b);
         continue;
       }
@@ -6184,10 +6182,10 @@ void lec_command(Options& opts, Result& res) {
       for (const auto& spellings : kRoles) {
         std::string ra, rb;
         for (const auto& s : spellings) {
-          if (ra.empty() && resolves(ref_g.get(), a + s)) {
+          if (ra.empty() && resolves(ref_names, a + s)) {
             ra = a + s;
           }
-          if (rb.empty() && resolves(impl_g.get(), b + s)) {
+          if (rb.empty() && resolves(impl_names, b + s)) {
             rb = b + s;
           }
         }

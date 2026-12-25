@@ -934,6 +934,10 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
 // or whitespace; blank lines and "#" comments are skipped.
 std::vector<std::pair<std::string, std::string>> parse_match_pairs(std::string_view text);
 
+// State spellings visible to the top miter and to each definition-local
+// miter, including paths into nested instances. Index once for bulk matches.
+absl::flat_hash_set<std::string> match_state_names(hhds::Graph* root);
+
 // Validate explicit names once over the user's complete design pair, before
 // hierarchy decomposition gives individual queries only a subset of the state.
 std::string match_names_error(hhds::Graph* ref, hhds::Graph* impl, const std::vector<std::pair<std::string, std::string>>& pairs);
