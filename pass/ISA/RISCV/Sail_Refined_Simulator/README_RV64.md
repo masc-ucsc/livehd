@@ -48,7 +48,8 @@ sequence, `lift_eq_sail_to_end_from_image64_run`) hold for runs whose every step
 conditions are predicates on `RV64_Arch_Model`'s machine alone. `lift_run64 check:class` checks the class on a
 program's run, step by step (`Class_Check.classLoop`), and reports the first step outside it; when it reports none
 and the run ends, Sail's start sequence and its own loop end with the run's exit code (`check_class_eq_sail_to_end`,
-kernel-checked). Which riscv-tests and loops are inside: "The simulator", `check:class`.
+kernel-checked). Which riscv-tests and loops are inside: "The simulator", `check:class` (191 of the 192 riscv-tests and
+the four benchmark loops).
 
 **What the class leaves out**, exactly. A run with a step below is outside every theorem about the whole machine;
 the loads, stores, LRs, SCs and AMOs below are outside `ExecSide` too, so the per-instruction theorem leaves them out
@@ -336,10 +337,13 @@ proved"). `tests/rv64_riscv_tests.sh` checks it on every program against `tests/
 | and every device access and access fault (`DevOK`, `FetchFault`) | **191** | rv64ua-v-lrsc alone: its AMOs on pages the kernel has not mapped yet fault in their `ReadWrite` translation (3 steps) |
 
 Inside at the first class: every `-p-` program of rv64ui, rv64um, rv64ua and rv64uc, 15 of rv64mi's 16 and 6 of
-rv64si's 7. A program that reaches the CLINT at every width, HTIF at 1, 2 and 8 bytes, and loads, stores and a fetch at
-addresses with no memory (each fault taken and skipped by its handler; written for this check, not in the
-repository) was outside at 23 steps and is now inside; its commit log is sail_riscv_sim's on `arch`, `fast`,
-`generated` and `fast+block`.
+rv64si's 7. The four loops of about 10^8 instructions (count, memcpy, crc, sort; Machine mode, Bare translation, RAM,
+two 4-byte stores to `tohost`) are inside at the first class and at the last, every one of their 1.01 to 1.02 * 10^8
+steps (the check ran at 0.028 to 0.044 MIPS on a loaded development machine, the model's own speed), so `lift_run64` on
+any engine gives Sail's exit code on them, by the theorem. A program that reaches the CLINT at every width, HTIF at 1,
+2 and 8 bytes, and loads, stores and a fetch at addresses with no memory (each fault taken and skipped by its handler;
+written for this check, not in the repository) was outside at 23 steps and is now inside; its commit log is
+sail_riscv_sim's on `arch`, `fast`, `generated` and `fast+block`.
 
 **The engine lockstep** (`tests/rv64_engine_lockstep_test.sh`, quick tier `lift_rv64_engine_lockstep`): every engine
 against `arch` after every step, through the one interface (`LIFTRV64Sail/EngineLockstep.lean`, RV32's harness at
