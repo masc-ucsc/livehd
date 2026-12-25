@@ -13,7 +13,7 @@ the description's, one for one, and their Lean meanings are known terms:
   `Op_Sext`, `Op_GetMask` (a contiguous bit field). Every operand of a node is an earlier slot.
 - `Circ.commit_outputs(...)`: the commit spec's eight observed words (fetch: pc, order, mode, ixl, intr;
   mem: the access and the registers read; wb: the retirement and halt) as outputs `o1`..`o8`, each the
-  word of the current phase.
+  word of the current phase, and the wb phase's CSR reports (four words per CSR) as outputs `o9`..
 - `Circ.literal(...)`: the certificate as a Lean literal (`DesignCert`), in lhd's literal form (the
   certificate half of `<top>_Lgraph.lean`, as `cert_module.py` cuts it). Its `.dcert` text is
   `Compiler.CertIO.renderCert` of the literal (`write_dcert.lean` writes it), so the text and the
@@ -191,12 +191,15 @@ class Circ:
             self.name(acc, name)
         return acc
 
-    def commit_outputs(self, isF, isM, isX, fetch, mem, wb, w):
+    def commit_outputs(self, isF, isM, isX, fetch, mem, wb, w, csrs=()):
         """The commit spec's observed words o1..o8 (`LIFT/Commit.lean`, `Obs.ints`), as outputs `o1`..`o8` of
         width `w`: per word, the fetch phase's at fetch (`isF`), the mem phase's at mem (`isM`), the wb
         phase's at wb (`isX`), else 0. `fetch`: [pc, order, mode, ixl, intr] (words 1, 5, 6, 7, 8); `mem`:
         [addr, rmask, wmask, wdata, rs1, rs1 value, rs2, rs2 value] (words 1..8); `wb`: [rd, value, trap,
-        pc_next, halt] (words 1..5); each a signal (zero-extended to `w`) or None for 0."""
+        pc_next, halt] (words 1..5); each a signal (zero-extended to `w`) or None for 0.
+        `csrs`: the CSR reports of the wb phase, one [rmask, wmask, rdata, wdata] per CSR the profile
+        reports, in its order (`Sem.csr`); they become outputs `o9`.. of 64 bits, four per CSR, each the wb
+        phase's word at wb and 0 in every other phase (`Obs.ints` pads the other events with 0)."""
         z = self.const(w, 0)
 
         def fit(x):
@@ -209,6 +212,14 @@ class Circ:
         x = (wb + [None] * 8)[:8]
         for k in range(8):
             self.output(f'o{k + 1}', self.mux(isF, self.mux(isM, self.mux(isX, z, fit(x[k])), fit(m[k])), fit(f[k])))
+        z64 = self.const(64, 0)
+        k = 9
+        for rep in csrs:
+            assert len(rep) == 4, rep
+            for x in rep:
+                x = z64 if x is None else (x if x.w == 64 else self.zext(x, 64))
+                self.output(f'o{k}', self.mux(isX, z64, x))
+                k += 1
 
     def output(self, name, s):
         self.outputs.append((name, s))

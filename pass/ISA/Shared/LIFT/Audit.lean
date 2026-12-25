@@ -149,7 +149,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- the commit level (`Commit.lean`, milestone M3c, instance B): one instruction's three events from a
 -- fetch state, a reference's run refines a profile's commit spec and its stream is the reference's
 -- commit records, the certificate's words read back, the memory hypothesis (records answered by a
--- memory obey its environment, on the spec's events and on the certificate's words)
+-- memory obey its environment, on the spec's events and on the certificate's words; the CSR reports'
+-- words read back, four per CSR)
 #audit_axioms LIFT.Commit.setWidth_setWidth_le
 #audit_axioms LIFT.Commit.insn_step
 #audit_axioms LIFT.Commit.View.cref_runN
@@ -161,6 +162,9 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.Commit.View.refines
 #audit_axioms LIFT.Commit.View.annot
 #audit_axioms LIFT.Commit.View.stream
+#audit_axioms LIFT.Commit.Csr.ofInts_ints
+#audit_axioms LIFT.Commit.flatMap_ints_drop
+#audit_axioms LIFT.Commit.csrs_ofInts
 #audit_axioms LIFT.Commit.ofInts_ints
 #audit_axioms LIFT.Commit.envMemH_push
 #audit_axioms LIFT.Commit.MemIf.after_append
