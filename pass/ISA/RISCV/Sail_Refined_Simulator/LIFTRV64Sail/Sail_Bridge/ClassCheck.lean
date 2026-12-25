@@ -64,7 +64,13 @@ theorem walkFail_sound (vpn : BitVec 27) :
   | l + 1, base, h => by
     simp only [Class_Check.walkFail] at h
     split at h
-    · rename_i hm; exact ⟨memOK_sound hm, walkFail_sound vpn l _ h⟩
+    · rename_i hm
+      refine ⟨memOK_sound hm, fun hi hl => ?_⟩
+      split at h
+      · exact walkFail_sound vpn l _ h
+      · rename_i hc
+        simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hc
+        exact absurd ⟨hi, hl⟩ hc
     · cases h
 
 theorem xlatFail_sound {v : BitVec 64} {ac : RV64_Arch_Model.AccessType} (h : Class_Check.xlatFail a v ac = none) :

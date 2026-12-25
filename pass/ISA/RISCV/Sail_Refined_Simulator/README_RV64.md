@@ -54,16 +54,17 @@ kernel-checked). Which riscv-tests and loops are inside: "The simulator", `check
 the loads, stores, LRs, SCs and AMOs below are outside `ExecSide` too, so the per-instruction theorem leaves them out
 (the riscv-tests comparison tests what those programs reach):
 - **A translation outside `XlatW`** (`XlatIdem.lean`). `XlatW a v ac` holds when the access's translation mode is
-  Bare, or when it is Sv39 and each of the walk's three PTE addresses holds 8 bytes in RAM outside the CLINT and the
-  HTIF window (`WalkOK`, `Xlat.lean`): the level-2 PTE's address (from `satp`'s PPN), the level-1 PTE's (from the
-  level-2 PTE's PPN) and the level-0 PTE's (from the level-1 PTE's PPN). `WalkOK` asks this at all three levels, also
-  where the walk stops earlier, at a leaf or at an invalid PTE. So these are outside: a fault at an invalid level-2 or
-  level-1 PTE whose PPN field does not point into RAM (a zero PTE is one), and a 1 GiB page, unless the 8 bytes at
-  the level-1 index of the mapped page, read as a PTE, give a PPN whose level-0 address is in RAM. Inside, when those
-  addresses are in RAM outside the windows: a walk to a 4 KiB page or to a fault at its level-0 PTE, and a 2 MiB
-  page (its level-0 address falls in the page's first 4 KiB). The class asks `XlatW` of each load, store, LR, SC and
-  AMO (`LoadOK`, `StoreOK`, `AmoAccOK`, `Exec.lean`) and of each fetched parcel (`FetchOK`, `Step.lean`), also of a
-  misaligned access, which traps before it translates.
+  Bare, or when it is Sv39 and every PTE the walk reads is 8 bytes in RAM outside the CLINT and the HTIF window
+  (`WalkOK`, `Xlat.lean`): the level-2 PTE (its address from `satp`'s PPN); below a valid level-2 PTE that is not a
+  leaf, the level-1 PTE (from its PPN); below a valid level-1 PTE that is not a leaf, the level-0 PTE. Nothing is asked
+  below an invalid PTE or a leaf, where Sail's walk stops (until 2026-12-24 `WalkOK` asked for all three levels, also
+  there; rv64si-p-dirty was outside for it). So these are inside: a walk to a 4 KiB, 2 MiB or 1 GiB page, a fault at an
+  invalid PTE of any level, a misaligned superpage. Outside: a walk that reads a PTE outside RAM or in a window (Sail
+  and `RV64_Arch_Model` both take the access fault there; the bridge does not follow Sail's PTE read there). `XlatW`
+  asks for the walk also when Sail's TLB holds the page (the walk is then not taken): a page table rewritten after the
+  fill so that its walk leaves RAM is outside. The class asks `XlatW` of each load, store, LR, SC and AMO (`LoadOK`,
+  `StoreOK`, `AmoAccOK`, `Exec.lean`) and of each fetched parcel (`FetchOK`, `Step.lean`), also of a misaligned access,
+  which traps before it translates.
 - **MMIO beyond HTIF.** A load, store, LR or SC is covered at a physical address in RAM outside the CLINT and the
   HTIF window, or with 4 bytes in HTIF's window (`HtifOK`, `Device.lean`); an AMO in RAM outside both. Outside: every
   access to the CLINT (`msip`, `mtimecmp`, `mtime`), an HTIF access of 1, 2 or 8 bytes, an AMO in HTIF's window, and
@@ -326,6 +327,7 @@ but one; the kernel's `do_tohost` reads and writes `tohost` with 8-byte accesses
 a fetch outside RAM (rv64mi-p-access: a jump to an address with no memory, its fetch access fault), a page walk read
 below a leaf (rv64si-p-dirty: `WalkOK` asked for the PTE under a leaf, whose bits do not point into RAM), and an AMO
 whose `ReadWrite` translation faults (rv64ua-v-lrsc: an AMO on a page not yet mapped, the kernel's demand paging).
+With `WalkOK` asking only for the PTEs the walk reads (2026-12-24): 107 inside, rv64si-p-dirty now among them.
 
 **The engine lockstep** (`tests/rv64_engine_lockstep_test.sh`, quick tier `lift_rv64_engine_lockstep`): every engine
 against `arch` after every step, through the one interface (`LIFTRV64Sail/EngineLockstep.lean`, RV32's harness at

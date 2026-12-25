@@ -71,15 +71,17 @@ def amoArch (a : Machine) (x : BitVec 64) (w : Nat) : Bool :=
 def pteAddr (vpn : BitVec 27) (base : BitVec 44) (level : Nat) : BitVec 64 :=
   ((base ++ vpn.extractLsb' (level * 9) 9) ++ 0#3).zeroExtend 64
 
-/-- `WalkOK`: the first PTE address of the walk from `base` at `level` that is not 8 bytes of RAM outside the windows,
-or `none`. -/
+/-- `WalkOK`: the first PTE address the walk from `base` at `level` reads that is not 8 bytes of RAM outside the
+windows, or `none`. The walk reads the next level's PTE only below a valid PTE that is not a leaf. -/
 def walkFail (a : Machine) (vpn : BitVec 27) : BitVec 44 → Nat → Option (BitVec 64)
   | base, 0 => if memOK a (pteAddr vpn base 0) 8 then none else some (pteAddr vpn base 0)
   | base, l + 1 =>
     if memOK a (pteAddr vpn base (l + 1)) 8 then
       let pte := readBytes a.mem 8 (pteAddr vpn base (l + 1)).toNat
       let pte : BitVec 64 := pte.cast (by decide)
-      walkFail a vpn (PPN_of_PTE pte) l
+      if !pte_is_invalid a (pte.extractLsb 7 0) (ext_bits_of_PTE pte) && pte_is_non_leaf (pte.extractLsb 7 0) then
+        walkFail a vpn (PPN_of_PTE pte) l
+      else none
     else some (pteAddr vpn base (l + 1))
 
 /-- `XlatW`: where the access's translation mode is Sv39, the walk's first PTE address outside the class, or `none`. -/

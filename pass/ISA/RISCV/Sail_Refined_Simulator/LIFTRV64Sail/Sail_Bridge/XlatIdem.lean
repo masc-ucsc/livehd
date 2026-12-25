@@ -63,8 +63,10 @@ theorem WalkOK.congr {m m' : RV64_Arch_Model.Machine} (h : SameMHC m m') (vpn : 
     intro base hw
     refine ⟨MemOK.congr_mhc h hw.1, ?_⟩
     have := hw.2
-    rw [h.mem]
-    exact ih _ this
+    dsimp only at this ⊢
+    rw [h.mem, pte_is_invalid_congr h]
+    intro hi hl
+    exact ih _ (this hi hl)
 
 variable {a : RV64_Arch_Model.Machine} {s : St}
 
