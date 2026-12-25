@@ -384,8 +384,23 @@ writes and loads were partly applied `mem_write` / `mem_load_fast` closures and
 each memory's clock-edge choice a lambda run at every read; now they are
 `LMem.writeIf` / `LMem.loadIf` calls returning values.
 
-The driver compacts only when asked (`compact:<K>`), and `whole_array_mem_oracle`
-no longer passes `compact:1`.
+Measured (2026-12-24; CPU seconds, the median of 7 interleaved rounds on one CPU
+of an idle core pair; no run was dropped for a shared CPU). `clocked_array_flags`
+run as its oracle runs it, interpreted, about 8.5 s of loading its imports
+included: before, 10 cycles 8.74 s, 12 cycles 10.32 s, 14 cycles 31.30 s (about
+3.6 times per cycle past the loading; single runs: 16 cycles 237 s of wall time,
+18 cycles not done in 900 s); now 40 cycles 8.61 s, 400 cycles 9.13 s, 4000
+cycles 9.10 s. On every row of `whole_array_mem_oracle` the 40-cycle run without
+compaction takes what the parent's run with `compact:1` took and what this one
+takes with `compact:1` (8.4 to 9.0 s, within the rounds' spread): compaction no
+longer buys anything, so the driver compacts only when asked (`compact:<K>`), and
+the oracle no longer passes `compact:1`. The native drivers of `legacy_sig_test`'s
+benchmarks print the same STEP lines and are not slower, before / after: VX_core
+300 cycles 0.69 / 0.68 s, allops 4096 cycles 0.71 / 0.68 s, wa_twoclk 4096 cycles
+0.15 / 0.14 s, and `clocked_array_flags` 40,000 cycles 0.18 / 0.18 s. Relinked in
+three object orders each, after stays at or below before. With `compact:256`
+(what automatic compaction did on a long run) after is unchanged (0.67, 0.68 and
+0.14 s).
 
 The bridge keeps its statements. `memenc (LMem.read m)` is the certificate's
 image, so OpBridge's `mem_read_bridge` and WholeArrayBridge's `mem_to_bus_bridge`
