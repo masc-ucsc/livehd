@@ -12,8 +12,9 @@ Kernel-only, gated in `LIFTRV32Sail/Audit.lean`.
   its counting run `Fast_Engine.runStats` runs as `Fast_Engine.run` (`runStats_run`).
 - `archEngine_sound`: `arch` has the contract, with no invariant: its load is `archStart` on the view (the empty
   page table's memory is the image's, `Arch_Engine.overlay_empty`), and its step is `RV32_Arch_Model`'s driver step
-  on the view (`archStep_view`: the fold keeps the memory for every table and every step,
-  `Arch_Engine.fold_mem`, and `compactX a = a`).
+  on the view (`archStep_view`: its step `Arch_Engine.driverStepFP` is the driver step with the bytes of the store
+  of the instruction it decoded, `Arch_Engine.driverStepFP_fst`; the fold of those bytes keeps the memory for every
+  table and every step, `Arch_Engine.fold_mem`; and `compactX a = a`).
 - `generatedEngine_sound` (milestone G3): `generated` has the contract, with `Fast_Engine`'s invariant: its step is
   `RV32_Arch_Model`'s driver step on the view (`Generated_Engine.genStep_view`, from the compiler's theorem, `semOf.sound` and
   the slow path's lemma, `Generated_Engine/Sound.lean`), its loop is `runByStep` on that step (`Generated_Engine.genLoop_eq`),
@@ -162,22 +163,21 @@ theorem archView_load (img : HDLProof.Run.Image) (tohost : Option Nat) :
     archView (archLoad img tohost) = archStart img tohost := by
   simp only [archView, archLoad, Arch_Engine.overlay_empty]
 
-/-- **`archStep` is `RV32_Arch_Model`'s driver step on the view**, from every state: the fold keeps the memory
-(`Arch_Engine.fold_mem`) and compacting the registers changes nothing (`compactX_eq`). -/
+/-- **`archStep` is `RV32_Arch_Model`'s driver step on the view**, from every state: its step `driverStepFP` is the
+driver step (`Arch_Engine.driverStepFP_fst`), the fold of the step's bytes keeps the memory (`Arch_Engine.fold_mem`)
+and compacting the registers changes nothing (`compactX_eq`). -/
 theorem archStep_view (s : ArchState) :
     (archStep s).map archView = RV32_Arch_Model.driverStep (archView s).1 (archView s).2 := by
   have hc : (archView s).2 = s.cnt := rfl
   have ha : (archView s).1.mem = Arch_Engine.overlay s.pages s.m.mem := rfl
-  rw [hc]
+  rw [hc, ← Arch_Engine.driverStepFP_fst]
   unfold archStep
   dsimp only
   generalize (archView s).1 = a at ha ⊢
-  cases hD : RV32_Arch_Model.driverStep a s.cnt with
-  | none => rfl
-  | some p =>
-    obtain ⟨a', n'⟩ := p
-    have hm := Arch_Engine.fold_mem s.pages s.m.mem a a' s.cnt n' ha hD
-    show some (archView ⟨Arch_Engine.fold s.pages s.m.mem a a', { compactX a' with mem := s.m.mem }, n'⟩) =
+  rcases hD : Arch_Engine.driverStepFP a s.cnt with ⟨_ | ⟨a', n'⟩, fp⟩
+  · rfl
+  · have hm := Arch_Engine.fold_mem s.pages s.m.mem a a' s.cnt n' fp ha hD
+    show some (archView ⟨Arch_Engine.fold s.pages s.m.mem fp a', { compactX a' with mem := s.m.mem }, n'⟩) =
       some (a', n')
     simp only [archView, hm, compactX_eq]
 

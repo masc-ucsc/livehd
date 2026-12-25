@@ -20,9 +20,11 @@ Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_
     pages in a hash map), a machine whose memory is the program image (`archStart`'s, built once when the engine
     loads), and the tick count. The machine it steps reads the table first and the image below it
     (`Arch_Engine.overlay`, the view `archView`); after each step, the bytes of the step's store go into the table
-    (`Arch_Engine.fold`), so a read never walks back through more than one step's writes. The view is the
-    reference state with no invariant: the fold keeps the memory for every table and every step
-    (`Arch_Engine.fold_mem`, from the frame of a step).
+    (`Arch_Engine.fold`), so a read never walks back through more than one step's writes. The step is
+    `Arch_Engine.driverStepFP`, the driver step that also gives the bytes of the store of the instruction it
+    decoded, so the instruction is fetched and decoded once a step. The view is the reference state with no
+    invariant: `driverStepFP`'s step is the driver step (`Arch_Engine.driverStepFP_fst`), and the fold keeps the
+    memory for every table and every step (`Arch_Engine.fold_mem`, from the step's frame).
   Its one counter, `arch`, counts the steps.
 - `generatedEngine` (milestone G3) runs `Fast_Engine`'s state with a step made of `Fast_Engine`'s guards and decoder, then
   the functions `isem_gen` generated from the `ISem` terms (`Generated_Engine/Step.lean`), else `Fast_Engine`'s slow path;
@@ -141,13 +143,14 @@ def archLoad (img : HDLProof.Run.Image) (tohost : Option Nat) : ArchState :=
   let s := archStart img tohost
   ⟨{}, s.1, s.2⟩
 
-/-- One step of `arch`: `RV32_Arch_Model`'s driver step on the view, the bytes of the step's store into the page table
-(`Arch_Engine.fold`), and the registers compacted. The machine kept keeps the image as its memory. -/
+/-- One step of `arch`: `RV32_Arch_Model`'s driver step on the view (`Arch_Engine.driverStepFP`, which also gives the
+bytes of the store of the instruction it decoded), those bytes into the page table (`Arch_Engine.fold`), and the
+registers compacted. The machine kept keeps the image as its memory. -/
 def archStep (s : ArchState) : Option ArchState :=
   let a := (archView s).1
-  match RV32_Arch_Model.driverStep a s.cnt with
-  | none => none
-  | some (a', n') => some ⟨Arch_Engine.fold s.pages s.m.mem a a', { compactX a' with mem := s.m.mem }, n'⟩
+  match Arch_Engine.driverStepFP a s.cnt with
+  | (none, _) => none
+  | (some (a', n'), fp) => some ⟨Arch_Engine.fold s.pages s.m.mem fp a', { compactX a' with mem := s.m.mem }, n'⟩
 
 /-- The commit line of a step of `RV32_Arch_Model`: `Fast_Engine.commitLineOf` on the view before it, with the
 registers after it. -/

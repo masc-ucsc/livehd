@@ -6,24 +6,24 @@
 `if` (`LIFT.Mem.write`), so a read walks back through every earlier store and a long run takes time quadratic in
 its length. The engine `arch` (`Engine.lean`) keeps the bytes written so far in a page table instead: 4 KiB pages
 in a hash map, keyed by the page number (`Pages`). The machine it steps reads the table first and the program
-image below it (`overlay`). After each step, the bytes the step can write, those of its store
-(`Fast_Engine.footprint`), go into the table as the step left them (`fold`), so the machine of the next step again
-reads through no more than one step's writes.
+image below it (`overlay`). After each step, the bytes the step can write, those of its store (the second part of
+`driverStepFP`, `Arch_Engine/Step.lean`: from the instruction the step decoded), go into the table as the step left
+them (`fold`), so the machine of the next step again reads through no more than one step's writes.
 
 - `pageByte pg j`: byte `j` of the page `pg`, 0 past its end;
 - `overlay t base`: the memory that reads a byte from the table's page where the table has one, else from `base`;
 - `pageOf t base p`: page `p` as `overlay t base` reads it, as a page of 4096 bytes: the table's page when it holds
   4096 bytes, else a new page read byte by byte (from a table's page of another size, or from `base`);
 - `setByte`, `setBytes`: bytes into the table, each into its page as `pageOf` gives it;
-- `fold t base a a'`: after a step from the machine `a` to `a'`, the bytes of `a`'s store (`footprint a`), as `a'`
-  holds them, into the table.
+- `fold t base fp a'`: after a step to the machine `a'`, the bytes `fp` the step can write, as `a'` holds them, into
+  the table.
 
 The proofs (`Arch_Engine/Fold.lean`, kernel-only): after `setBytes` the table's memory is the written bytes, and the
 old memory elsewhere, for every table and every base (a page of the wrong size is read again, so no invariant is
-needed); with the frame of a step (`Fast_Arch_Proof.driverStep_frame`), the folded memory is the step's memory at
-every address (`fold_mem`).
+needed); with the frame of a step (`driverStepFP_frame`: it changes memory only at its bytes), the folded memory is
+the step's memory at every address (`fold_mem`).
 -/
-import LIFTRV32Sail.Fast_Engine.Step
+import LIFTRV32Sail.Arch_Engine.Step
 import Std.Data.HashMap
 
 namespace LIFTRV32Sail.Arch_Engine
@@ -65,9 +65,9 @@ def setBytes (t : Pages) (base : LIFT.Mem) : List (Nat × UInt8) → Pages
   | [] => t
   | (a, b) :: ws => setBytes (setByte t base a b) base ws
 
-/-- **The fold of a step**: after a step from the machine `a` to `a'`, the bytes of `a`'s store (`footprint a`, none
-when the instruction is not a store), as `a'` holds them, into the table. -/
-def fold (t : Pages) (base : LIFT.Mem) (a a' : RV32_Arch_Model.Machine) : Pages :=
-  setBytes t base ((Fast_Engine.footprint a).map fun y => (y, UInt8.ofBitVec (a'.mem y)))
+/-- **The fold of a step**: after a step to the machine `a'`, the bytes `fp` it can write (`driverStepFP`'s, the bytes
+of the step's store; none when the step ran no store), as `a'` holds them, into the table. -/
+def fold (t : Pages) (base : LIFT.Mem) (fp : List Nat) (a' : RV32_Arch_Model.Machine) : Pages :=
+  setBytes t base (fp.map fun y => (y, UInt8.ofBitVec (a'.mem y)))
 
 end LIFTRV32Sail.Arch_Engine

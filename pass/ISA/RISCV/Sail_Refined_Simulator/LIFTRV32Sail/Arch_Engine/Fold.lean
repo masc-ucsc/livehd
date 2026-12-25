@@ -4,7 +4,13 @@
 
 Kernel-only and Sail-free (`.build-proj.sh` builds it through `LIFTRV32Sail.Audit`, which gates every theorem).
 On `RV32_Arch_Model`'s side alone:
-- **The frame of a step**, for every machine and every step: a driver step changes memory only at the bytes of its
+- **The step with its bytes** (`Step.lean`): `try_step` and `driverStep` are written as three parts by definition
+  (`try_step_eq`, `driverStep_eq`); the first part with its bytes, `runHartFP`, is `run_hart_active`
+  (`runHartFP_fst`), so `driverStepFP`'s step is `driverStep` (`driverStepFP_fst`); and the step changes memory
+  only at its bytes, those of the store of the instruction it decoded, and below 2^32 (`runHartFP_frame`,
+  `driverStepFP_frame`), from the frame of each instruction (`Fast_Arch_Proof.execute_mem`, through
+  `notStored_storeBytes`), of the handlers and of the clock.
+- **The frame of a step from the machine before it**, for every machine and every step: a driver step changes memory only at the bytes of its
   instruction's store (`Fast_Engine.footprint`; nothing for any other instruction, a trap, an interrupt, the clock),
   `Fast_Arch_Proof.driverStep_frame`. Its parts: the handlers, the clock and the CSR file write no memory
   (`handle_exception_mem`, `handle_interrupt_mem`, `exception_handler_mem`, `tick_clock_mem`, `write_CSR_mem`,
@@ -18,9 +24,10 @@ On `RV32_Arch_Model`'s side alone:
   addresses with their bytes, those bytes at those addresses (`overlay_setBytes_map`); the empty table's memory is
   `base` (`overlay_empty`).
 - **The fold** (`fold_mem`): from a machine whose memory is the table's over `base`, the table after the fold of a
-  driver step holds the step's memory at every address.
+  driver step's bytes (`driverStepFP`) holds the step's memory at every address.
 -/
 import LIFTRV32Sail.Arch_Engine.Pages
+import LIFTRV32Sail.Arch_Engine.Step
 import LIFTRV32Sail.Fast_Arch_Proof.Frame
 import LIFTRV32Sail.Fast_Arch_Proof.Mem
 
@@ -136,16 +143,106 @@ theorem overlay_empty (base : LIFT.Mem) : overlay {} base = base := by
     | none => base a) = base a
   rw [show ({} : Pages)[a / 4096]? = none from Std.HashMap.getElem?_empty]
 
+/-! ## The step with its bytes -/
+
+open RV32_Arch_Model
+
+/-- `try_step` is `run_hart_active`, then the rest (`tryStepAfter`), by definition. -/
+theorem try_step_eq (m : Machine) :
+    try_step m = tryStepAfter (run_hart_active { m with minstret_increment := should_inc_minstret m m.priv }) := rfl
+
+/-- `driverStep` is `try_step`, then the rest (`driverStepAfter`), by definition. -/
+theorem driverStep_eq (m : Machine) (n : Nat) : driverStep m n = driverStepAfter (try_step m) n := rfl
+
+/-- **`runHartFP`'s step is `run_hart_active`.** -/
+theorem runHartFP_fst (m : Machine) : (runHartFP m).1 = run_hart_active m := by
+  unfold runHartFP run_hart_active
+  rcases dispatchInterrupt m m.priv with _ | ⟨intr, priv⟩
+  · dsimp only
+    rcases fetch m with w | h | ⟨e, addr⟩
+    · rfl
+    · by_cases hc : currentlyEnabled m .Ext_Zca = true
+      · simp only [hc, ↓reduceIte]
+        generalize ext_decode_compressed h = i
+        cases i <;> rfl
+      · simp only [hc, Bool.false_eq_true, ↓reduceIte]
+    · rfl
+  · rfl
+
+/-- **`driverStepFP`'s step is `driverStep`.** -/
+theorem driverStepFP_fst (m : Machine) (n : Nat) : (driverStepFP m n).1 = driverStep m n := by
+  rw [driverStep_eq, try_step_eq, ← runHartFP_fst]
+  rfl
+
+/-- A byte outside `storeBytes m i` (or at or above 2^32) is not one `i` can write on `m`. -/
+theorem notStored_storeBytes (m : Machine) (i : Instr) (x : Nat) (hx : x ∉ storeBytes m i ∨ 2 ^ 32 ≤ x) :
+    Fast_Arch_Proof.NotStored m i x := by
+  intro imm rs2 rs1 width hi
+  unfold storeBytes at hx
+  rw [hi] at hx
+  rcases hx with hx | hx
+  · rw [Fast_Arch_Proof.notMem_range] at hx
+    rcases hx with hx | hx
+    · exact .inl hx
+    · exact .inr (.inl hx)
+  · exact .inr (.inr hx)
+
+/-- The machine of `r` differs from `m` only at the bytes of `r` (and at or above 2^32). -/
+def FrameOK (m : Machine) (r : (Step × Machine) × List Nat) : Prop :=
+  ∀ x, x ∉ r.2 ∨ 2 ^ 32 ≤ x → r.1.2.mem x = m.mem x
+
+/-- **The frame of `runHartFP`**: its machine changes memory only at its bytes, those of the store of the
+instruction it executed (and below 2^32). -/
+theorem runHartFP_frame (m : Machine) : FrameOK m (runHartFP m) := by
+  unfold runHartFP
+  split
+  · intro x _; rfl
+  · split
+    · intro x _; rfl
+    · dsimp only
+      split
+      · split
+        · intro x _; rfl
+        · intro x hx
+          exact Fast_Arch_Proof.execute_mem _ _ x (notStored_storeBytes _ _ x hx)
+      · intro x _; rfl
+    · dsimp only
+      intro x hx
+      exact Fast_Arch_Proof.execute_mem _ _ x (notStored_storeBytes _ _ x hx)
+
+/-- **The frame of `driverStepFP`**: a driver step changes memory only at `driverStepFP`'s bytes (the bytes of the
+store of the instruction the step executed; none for any other step) and at or above 2^32. For every machine and
+step. -/
+theorem driverStepFP_frame (a a' : Machine) (n n' : Nat) (fp : List Nat)
+    (h : driverStepFP a n = (some (a', n'), fp)) : ∀ x, x ∉ fp ∨ 2 ^ 32 ≤ x → a'.mem x = a.mem x := by
+  have h1 : driverStep a n = some (a', n') := by rw [← driverStepFP_fst, h]
+  have h2 : (runHartFP { a with minstret_increment := should_inc_minstret a a.priv }).2 = fp :=
+    congrArg Prod.snd h
+  intro x hx
+  unfold driverStep at h1
+  split at h1
+  · simp at h1
+  · rename_i w m hts
+    obtain ⟨hw, -, hmem⟩ := Fast_Arch_Proof.try_step_stepped a m w hts
+    have hm : m.mem x = a.mem x := by
+      rw [hmem, ← runHartFP_fst]
+      exact runHartFP_frame _ x (h2 ▸ hx)
+    subst hw
+    simp only [Bool.false_eq_true, ↓reduceIte] at h1
+    split at h1 <;> simp only [Option.some.injEq, Prod.mk.injEq] at h1 <;> obtain ⟨rfl, rfl⟩ := h1
+    · rw [Fast_Arch_Proof.tick_clock_mem]; exact hm
+    · exact hm
+
 /-! ## The fold -/
 
 /-- **The fold keeps the memory**: from a machine `a` whose memory is the table's over `base`, after a driver step
-from `a` to `a'`, the table after the fold holds `a'`'s memory at every address. For every machine and step: the
-step changes memory only at the bytes of its store (`Fast_Arch_Proof.driverStep_frame`), and the fold writes those
-bytes as the step left them. -/
-theorem fold_mem (t : Pages) (base : LIFT.Mem) (a a' : RV32_Arch_Model.Machine) (n n' : Nat)
-    (hm : a.mem = overlay t base) (h : RV32_Arch_Model.driverStep a n = some (a', n')) :
-    overlay (fold t base a a') base = a'.mem := by
-  obtain ⟨hframe, -, -⟩ := Fast_Arch_Proof.driverStep_frame a a' n n' h
+from `a` to `a'` with its bytes `fp` (`driverStepFP`), the table after the fold of `fp` holds `a'`'s memory at every
+address. For every machine and step: the step changes memory only at those bytes (`driverStepFP_frame`), and the
+fold writes them as the step left them. -/
+theorem fold_mem (t : Pages) (base : LIFT.Mem) (a a' : RV32_Arch_Model.Machine) (n n' : Nat) (fp : List Nat)
+    (hm : a.mem = overlay t base) (h : driverStepFP a n = (some (a', n'), fp)) :
+    overlay (fold t base fp a') base = a'.mem := by
+  have hframe := driverStepFP_frame a a' n n' fp h
   funext y
   unfold fold
   rw [overlay_setBytes_map]

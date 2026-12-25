@@ -101,6 +101,22 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV32Sail.Arch_Engine.overlay_setBytes_map
 #audit_axioms LIFTRV32Sail.Arch_Engine.overlay_empty
 #audit_axioms LIFTRV32Sail.Arch_Engine.fold_mem
+-- the engine `arch`'s step with its bytes (`Arch_Engine/Step.lean`, `Arch_Engine/Fold.lean`): the driver step in three
+-- parts, the first with the bytes of the store of the instruction it decoded; its step is the driver step, and it
+-- changes memory only at those bytes
+#audit_axioms LIFTRV32Sail.Arch_Engine.storeBytes
+#audit_axioms LIFTRV32Sail.Arch_Engine.runHartFP
+#audit_axioms LIFTRV32Sail.Arch_Engine.tryStepAfter
+#audit_axioms LIFTRV32Sail.Arch_Engine.driverStepAfter
+#audit_axioms LIFTRV32Sail.Arch_Engine.driverStepFP
+#audit_axioms LIFTRV32Sail.Arch_Engine.try_step_eq
+#audit_axioms LIFTRV32Sail.Arch_Engine.driverStep_eq
+#audit_axioms LIFTRV32Sail.Arch_Engine.runHartFP_fst
+#audit_axioms LIFTRV32Sail.Arch_Engine.driverStepFP_fst
+#audit_axioms LIFTRV32Sail.Arch_Engine.notStored_storeBytes
+#audit_axioms LIFTRV32Sail.Arch_Engine.FrameOK
+#audit_axioms LIFTRV32Sail.Arch_Engine.runHartFP_frame
+#audit_axioms LIFTRV32Sail.Arch_Engine.driverStepFP_frame
 -- the frame of a step's parts (`Fast_Arch_Proof/Frame.lean`, the frame `driverStep_frame` rests on): the handlers,
 -- the clock and the CSR file write no memory; a store writes only its bytes
 #audit_axioms LIFTRV32Sail.Fast_Arch_Proof.trap_handler_mem
