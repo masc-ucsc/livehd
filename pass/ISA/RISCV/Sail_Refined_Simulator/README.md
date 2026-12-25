@@ -1245,7 +1245,20 @@ more): one, crc's second (sibling 60% busy). The run-to-run spread is wide (coun
 The time of a step is now `RV32_Arch_Model`'s own: gdb samples of `count` land in its `BitVec` arithmetic (each
 `BitVec.ofNat` computes `2^w` with GMP) and, for about a third of them, in the fold's second fetch and decode of
 the step's instruction (`Fast_Engine.footprint`, which finds the bytes a store writes). Since 2026-12-24 the step
-gives those bytes itself (`Arch_Engine.driverStepFP`), so the fold fetches and decodes nothing.
+gives those bytes itself (`Arch_Engine.driverStepFP`), so the fold fetches and decodes nothing. Measured on the
+server (2026-12-25, `lift_run engine:arch max:1000000`, before = LiveHD 3c27016d14 and after = LiveHD d5ebd2db83,
+built alike, 7 interleaved rounds, the CI machine lock held, no run dropped; median; census rows `lift_run_arch`
+of d5ebd2db83):
+
+| MIPS, `max:1000000` | count | memcpy | crc | sort |
+|---|---|---|---|---|
+| before (the fold's second fetch and decode) | 0.112 | 0.103 | 0.128 | 0.100 |
+| after (the step's own bytes) | 0.160 | 0.134 | 0.181 | 0.132 |
+| after / before | 1.43 | 1.30 | 1.41 | 1.31 |
+
+1.36 times as the geometric mean. gdb samples of `count` after the change (40 samples) land in the step's own
+fetch (12), its decode (6), the instruction's `ISem` term (8), reading the registers into an array (3) and the rest
+of the step (11: `minstret`, the clock); 15 of the 40 are in `BitVec.ofNat`'s `2^w` with GMP; none is in the fold.
 
 RV64 has the same seven engines; their speed on M0's four loops built for RV64, measured with RV32's six knob
 engines in the same rounds (2026-12-24, the CI's machine, 7 interleaved rounds, census `LIFT_speed.tsv`), is in
