@@ -77,8 +77,8 @@ $srcs
 def probe_step : RuntimeInput → RuntimeState → RuntimeResult :=
   compileAndRun probe_designCert
 
-theorem probe_compiles : compilesOk probe_designCert = true := by
-  native_decide
+theorem probe_compiles : compilesOk probe_designCert = true :=
+  compilesOk_of_compileCheck probe_designCert (by decide +kernel)
 
 theorem probe_step_correct : ∀ inp st,
     probe_step inp st = interpretDesign probe_designCert inp st :=

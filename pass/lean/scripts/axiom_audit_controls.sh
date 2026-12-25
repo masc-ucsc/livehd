@@ -97,6 +97,17 @@ else
   echo "skip: c11/c12 need a legacy fixture (pass log, Top, artifact as \$4-\$6)"
 fi
 
+# --- 13: a KERNEL-proved clock-bound witness that the legacy theorem does not use ---
+# An artifact proving `_clock_bounds` in the kernel (`clock_bounds_of_check`) leaves no native
+# fact in the report, so the R13.1 guard reads the source: a `_step_legacy_correct` whose proof
+# does not name `<Top>_clock_bounds` must be refused.
+if grep -q "clock_bounds_of_check" "$ART"; then
+  sed "/^theorem ${TOP}_step_legacy_correct/,/^\$/ s/${TOP}_clock_bounds/${TOP}_bounds_from_compile/g" "$ART" > "$T/c13_unused.lean"
+  reject c13_kernel_bounds_unused "$GOOD" "$TOP" --mode verified --artifact "$T/c13_unused.lean"
+else
+  echo "skip: c13 needs an artifact whose clock bounds are kernel-proved (clock_bounds_of_check)"
+fi
+
 accept genuine_verified "$GOOD" "$TOP" --mode verified --artifact "$ART"
 [[ $rc -eq 0 ]] && echo "PASS: every control rejected, every genuine artifact accepted"
 exit $rc

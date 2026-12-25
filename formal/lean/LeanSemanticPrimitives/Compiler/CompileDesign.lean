@@ -331,4 +331,101 @@ theorem compileAndRun_correct (D : DesignCert) (h : compilesOk D = true) :
   | error err => rw [hc] at h; exact absurd h (by simp)
   | ok R      => simpa using compileDesign_correct D R hc e inp st
 
+--------------------------------------------------------------------------------
+-- The per-design checks, in a form the KERNEL decides in linear time.
+--
+-- A generated file proves `compilesOk D = true` and its clock bounds. Evaluating
+-- `compilesOk` itself costs the kernel a quadratic time: `compileFrom` reads node
+-- `i` as `D.nodes[i]?`, and the kernel reads an array literal as a list, from its
+-- head. `compileCheck` walks `D.nodes.toList` once, with the node's index beside
+-- it, and asks of each node what `compileDesign` asks (`compileOp` accepts it, every
+-- dependency is strictly earlier); `compilesOk_of_compileCheck` says that is enough.
+-- `clockBoundsB` is the clock-bound statement as one pass over each list.
+-- Each is decided by `decide +kernel` (no compiled code), and nothing here
+-- evaluates `compileDesign` in the kernel.
+--------------------------------------------------------------------------------
+
+/-- From index `i` on: `compileOp` accepts each node at its slot, and each dependency
+names a strictly earlier slot. -/
+def compileCheckFrom (D : DesignCert) : List DenseNodeCert → Nat → Bool
+  | [], _ => true
+  | c :: cs, i =>
+    (match compileOp (D.slotOfNode i) c with | .ok _ => true | .error _ => false) &&
+      c.deps.toList.all (fun d => decide (d < D.sources.size + i)) &&
+      compileCheckFrom D cs (i + 1)
+
+/-- The compiler's acceptance, checked in one pass over the node list. -/
+def compileCheck (D : DesignCert) : Bool := compileCheckFrom D D.nodes.toList 0
+
+theorem compileCheckFrom_get (D : DesignCert) : ∀ (l : List DenseNodeCert) (i : Nat),
+    compileCheckFrom D l i = true → ∀ (j : Nat) (hj : j < l.length),
+      (∃ e, compileOp (D.slotOfNode (i + j)) l[j] = .ok e) ∧
+        ∀ d ∈ l[j].deps.toList, d < D.sources.size + (i + j)
+  | [], _, _, j, hj => absurd hj (Nat.not_lt_zero j)
+  | c :: cs, i, h, j, hj => by
+    simp only [compileCheckFrom, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+    cases j with
+    | zero =>
+      refine ⟨?_, fun d hd => by simpa using h.1.2 d hd⟩
+      revert h; cases hc : compileOp (D.slotOfNode i) c with
+      | error e => intro h; simp at h
+      | ok e => intro _; exact ⟨e, by simp [hc]⟩
+    | succ j =>
+      simp only [List.length_cons] at hj
+      have := compileCheckFrom_get D cs (i + 1) h.2 j (by omega)
+      simp only [List.getElem_cons_succ]
+      rw [show i + (j + 1) = i + 1 + j by omega]
+      exact this
+
+theorem compileFrom_ok_of (D : DesignCert) : ∀ (n start : Nat) (acc : Array ResidualBinding),
+    (∀ j, j < n → ∃ c, D.nodes[start + j]? = some c ∧
+      ∃ e, compileOp (D.slotOfNode (start + j)) c = .ok e) →
+    ∃ bs, compileFrom D start n acc = .ok bs
+  | 0, _, acc, _ => ⟨acc, rfl⟩
+  | n + 1, start, acc, h => by
+    obtain ⟨c, hc, e, he⟩ := h 0 (by omega)
+    simp only [Nat.add_zero] at hc he
+    simp only [compileFrom, hc, he]
+    exact compileFrom_ok_of D n (start + 1) _ (fun j hj => by
+      obtain ⟨c', hc', e', he'⟩ := h (j + 1) (by omega)
+      exact ⟨c', by rw [show start + 1 + j = start + (j + 1) by omega]; exact hc',
+        e', by rw [show start + 1 + j = start + (j + 1) by omega]; exact he'⟩)
+
+theorem compilesOk_of_compileCheck (D : DesignCert) (h : compileCheck D = true) :
+    compilesOk D = true := by
+  have hg := compileCheckFrom_get D D.nodes.toList 0 h
+  have hnode : ∀ j (hj : j < D.nodes.size), D.nodes[j]? = some D.nodes.toList[j] := by
+    intro j hj
+    rw [Array.getElem?_eq_getElem hj, Array.getElem_toList]
+  have hbad : firstBadDep D = none := by
+    unfold firstBadDep
+    rw [List.findSome?_eq_none_iff]
+    intro i hi
+    have hi' : i < D.nodes.size := by
+      have := (mem_slotsFrom (s := i) D.nodes.size 0).mp hi; omega
+    rw [hnode i hi']
+    simp only [Option.map_eq_none_iff, List.find?_eq_none, decide_eq_true_eq, Decidable.not_not]
+    intro d hd
+    have := (hg i (by simpa using hi')).2 d hd
+    simpa using this
+  obtain ⟨bs, hbs⟩ := compileFrom_ok_of D D.nodes.size 0 #[] (fun j hj =>
+    ⟨D.nodes.toList[j]'(by simpa using hj), by rw [Nat.zero_add]; exact hnode j hj,
+      (hg j (by simpa using hj)).1⟩)
+  unfold compilesOk compileDesign compileGraph
+  rw [hbad, hbs]
+
+/-- The clock-bound statement of a generated file, as one pass over each list. -/
+def clockBoundsB (D : DesignCert) : Bool :=
+  D.flops.toList.all (fun f => decide (f.clock < D.clocks.size)) &&
+    D.memories.toList.all (fun m => decide (m.clock < D.clocks.size) &&
+      m.commits.toList.all (fun c => decide (c.mask < 2 ^ D.clocks.size)))
+
+theorem clock_bounds_of_check (D : DesignCert) (h : clockBoundsB D = true) :
+    (∀ f ∈ D.flops, f.clock < D.clocks.size) ∧
+    (∀ m ∈ D.memories, m.clock < D.clocks.size) ∧
+    (∀ m ∈ D.memories, ∀ c ∈ m.commits, c.mask < 2 ^ D.clocks.size) := by
+  simp only [clockBoundsB, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq,
+    Array.mem_toList_iff] at h
+  exact ⟨h.1, fun m hm => (h.2 m hm).1, fun m hm c hc => (h.2 m hm).2 c hc⟩
+
 end Compiler

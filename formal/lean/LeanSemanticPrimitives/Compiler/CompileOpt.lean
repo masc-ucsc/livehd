@@ -127,6 +127,8 @@ end Compiler
 #audit_axioms Compiler.compileGraph_correct
 #audit_axioms Compiler.compileDesign_correct
 #audit_axioms Compiler.compileAndRun_correct
+#audit_axioms Compiler.compilesOk_of_compileCheck
+#audit_axioms Compiler.clock_bounds_of_check
 #audit_axioms Compiler.compileOpt_correct
 #audit_axioms Compiler.runIncOpt_correct
 #audit_axioms Compiler.runEvOpt_correct

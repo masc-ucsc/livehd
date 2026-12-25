@@ -18,7 +18,7 @@ last line printed rather than an exit code:
 
 `compileDesign` acceptance is NOT reported here: `reify_design` runs the
 compiler at elaboration time and fails loudly if it refuses, and the kernel
-checked form (`compilesOk = true` by `native_decide`) lives in the emitted
+checked form (`compilesOk = true`, a kernel decision of `compileCheck`) lives in the emitted
 certificate.  Those are two different claims and the driver records them
 separately.
 

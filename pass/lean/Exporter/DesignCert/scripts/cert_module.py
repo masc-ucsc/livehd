@@ -5,9 +5,10 @@
 
 A theorem file that names a design by its Lean literal (`sym_refmap ... emit:f1:<file> lit`)
 imports the module that defines `<Top>_designCert`. lhd's file is that module, but it imports
-`Compiler.CompileDesign` (Mathlib) and holds the compiler's theorems, whose `native_decide` runs
-the verified compiler on the design while the file builds (a 54k-node core's file was still
-building after 71 min). The theorem file needs only the definition. This writes it:
+`Compiler.CompileDesign` (Mathlib) and holds the compiler's theorems, whose checks run over the
+whole design while the file builds (with `native_decide`, a 54k-node core's file was still
+building after 71 min; they are kernel decisions now). The theorem file needs only the
+definition. This writes it:
 
   * the text before the residual half, cut where `cert_cut.residual_cut` cuts (the boundary
     `make_sim_launcher.py` and `direct_sweep.py` use), so the definition is lhd's, byte for byte;

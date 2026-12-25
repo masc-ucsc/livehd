@@ -329,9 +329,9 @@ it describes (`renderCert`); either failure exits 2. `lit` with `emit:f2:` or wi
 The literal module must be on the build's search path under the module name, and compiled (a
 `#guard` evaluates the constant). lhd's file is such a module, but it imports
 `Compiler.CompileDesign` (Mathlib, `lake env`) and holds the compiler's theorems, whose
-`native_decide` runs the verified compiler on the design while the file builds: a 1,397-node
-spec's file builds in 34 s (most of it the Mathlib import); a 54k-node core's was still building
-after 71 min.
+checks run over the whole design while the file builds (measured with `native_decide`, before
+they became kernel decisions: a 1,397-node spec's file built in 34 s, most of it the Mathlib
+import; a 54k-node core's was still building after 71 min).
 `pass/lean/Exporter/DesignCert/scripts/cert_module.py <Top>_Lgraph.lean <out.lean>` writes its
 certificate half: lhd's definition byte for byte (cut where `cert_cut.py` cuts), the import
 redirected to `Compiler.CertIOCodec` (it builds against `formal/lean/.olean-dev`), and

@@ -38,7 +38,8 @@ GATES, in the order they are reached:
   cert       the emitted DesignCert file exists and names `<m>_designCert`
   compile    `compileDesign` returned `.ok` -- observed at ELABORATION time,
              inside `reify_design`.  This is NOT the kernel-checked claim; see
-             `--native` for `compilesOk = true by native_decide`.
+             `--native` for the certificate's own `compilesOk = true` (a kernel
+             decision of `compileCheck`, `decide +kernel`).
   reify      the reifier folded the whole residual into a Lean `def`
   typecheck  that file elaborated with no error
   sim        the reified def executed on one stimulus
@@ -1721,7 +1722,7 @@ def make_probe(cert: pathlib.Path, m: str, samples: int, reifier: str = "legacy"
     """Certificate body + reify + gate report.
 
     The certificate's own `theorem` block is DROPPED: `<m>_compiles` is a
-    `native_decide` over the whole literal, and paying it here would put the
+    kernel decision over the whole literal, and paying it here would put the
     most expensive gate in front of the cheapest ones.  It is a separate claim
     and `--native` measures it separately.  Cutting at the first `theorem` also
     drops `<m>_step_correct` and the trailing `<m>_residual`/`#print axioms`,
@@ -3109,7 +3110,7 @@ def main() -> int:
                          "~1.5 GB), and `proof` must stay `na` wherever it was "
                          "not attempted")
     ap.add_argument("--native", action="store_true",
-                    help="run the UNMODIFIED certificate: compilesOk by native_decide + axioms")
+                    help="run the UNMODIFIED certificate: its theorems (compilesOk by a kernel decision) + axioms")
     a = ap.parse_args()
 
     # ARGUMENT VALIDATION FIRST: cheap, and the same answer on every host.
