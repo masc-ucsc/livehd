@@ -131,7 +131,7 @@ private:
   std::vector<hhds::Pin_class> wr_cones;
   hhds::Pin_class update;
   bool has_clock = false;
-  bool fwd_nonzero = false;
+  std::vector<hhds::Pin_class> collision_matrices;
   int mtype = 2;
   int n_wr = 0;
 };

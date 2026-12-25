@@ -71,6 +71,41 @@ TEST(PortReach, FlopCutsTheCone) {
   EXPECT_TRUE(r.input_independent(3)) << "a flop read depends on no input";
 }
 
+TEST(PortReach, MemoryCollisionOnlyReachesItsSelectedReadWritePair) {
+  hhds::GraphLibrary lib;
+  auto io = lib.create_io("collision_rows");
+  io->add_input("a", 1);
+  io->add_input("b", 2);
+  io->add_output("old", 3);
+  io->add_output("forwarded", 4);
+  io->add_output("undefined", 5);
+  auto graph = io->create_graph();
+  auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+  const auto sink
+      = [&](const char* name, int port) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name) + port * Ntype::Memory_port_stride); };
+  const auto number = [&](int value) { return gu::create_const(*graph, *Dlop::create_integer(value)); };
+  number(1).connect_sink(sink("clock_pin", 0));
+  number(1 << 2).connect_sink(sink("fwd", 0));
+  number(1 << 5).connect_sink(sink("undef", 0));
+  for (int i = 0; i < 5; ++i) {
+    number(0).connect_sink(sink("addr", i));
+    if (i < 2) {
+      graph->get_input_pin(i == 0 ? "a" : "b").connect_sink(sink("enable", i));
+      number(1).connect_sink(sink("din", i));
+    } else {
+      number(Ntype::Memory_rdport_async).connect_sink(sink("rdport", i));
+      mem.create_driver_pin(i).connect_sink(graph->get_output_pin(i == 2 ? "old" : i == 3 ? "forwarded" : "undefined"));
+    }
+  }
+  for (bool slices : {false, true}) {
+    pr::Cache cache({}, slices);
+    const auto& rows = cache.of(graph).out2ins;
+    EXPECT_TRUE(rows.at(3).empty());
+    EXPECT_EQ(rows.at(4), (Pids{1}));
+    EXPECT_EQ(rows.at(5), (Pids{2}));
+  }
+}
+
 TEST(PortReach, MixedMemoryCutsOnlyTheRegisteredRead) {
   hhds::GraphLibrary lib;
   auto io = lib.create_io("mixed_reads");

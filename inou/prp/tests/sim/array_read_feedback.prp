@@ -1,0 +1,39 @@
+// The first read precedes every write. Only the final internal
+// read can see write 0. Its forwarding bit must not reach the output.
+type Payload = (key:U8, bits:U16)
+mod Stages(clock:Clock, reset:Reset, advance:U1, data:Payload) -> (out:Payload@[], present:U1@[]) {
+  reg slots:[3]Payload = nil
+  reg valid:U3:[reset_pin=reset] = 0
+  out = slots[2]
+  present = valid#[2]
+  if advance != 0 {
+    slots[2] = slots[1]
+    slots[1] = slots[0]
+    slots[0] = data
+    valid = ((valid << 1) | 1)#[0..+3]
+  }
+}
+
+pub mod array_read_feedback(clock:Clock, reset:Reset, key:U8, bits:U16, ready:U1)
+    -> (present:U1@[], value:U16@[]) {
+  wire advance:U1 = nil
+  const pipeOut = Stages(clock, reset, advance, data=(key=key, bits=bits))
+  advance = (pipeOut.present ^ 1) | (ready & pipeOut.out.key#[0])
+  present = pipeOut.present
+  value = pipeOut.out.bits
+}
+
+test array_read_feedback.hold {
+  mut d = array_read_feedback
+  tick 8 {
+    d.reset = clock == 0
+    d.ready = U1(clock != 4 and clock != 5)
+    d.key = 1
+    d.bits = clock
+    step
+    assert(d.present == U1(clock >= 3))
+    if clock >= 3 {
+      assert(d.value == (if clock <= 5 { 1 } else { clock - 4 }))
+    }
+  }
+}

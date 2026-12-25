@@ -11,6 +11,7 @@
 
 #include "attrs.hpp"
 #include "cell.hpp"
+#include "memory_ports.hpp"
 #include "node_util.hpp"
 #include "port_reach_step.hpp"
 
@@ -26,14 +27,7 @@ Memory_deps::Memory_deps(const hhds::Node_class& m) {
       const auto pn = Ntype::get_sink_name(Ntype_op::Memory, raw);
       const auto idx = static_cast<size_t>(raw) / Ntype::Memory_port_stride;
       if (pn == "fwd" || pn == "undef") {
-        if (e_drv.is_const()) {
-          const auto& c = gu::const_of(e_drv);
-          if (!(c.is_just_i64() && c.to_just_i64() == 0)) {
-            fwd_nonzero = true;
-          }
-        } else {
-          fwd_nonzero = true;
-        }
+        collision_matrices.push_back(e_drv);
       } else if (pn == "type") {
         if (e_drv.is_const()) {
           mtype = static_cast<int>(gu::const_of(e_drv).to_just_i64());
@@ -105,10 +99,29 @@ bool Memory_deps::deps(hhds::Port_id want_pid, const std::function<void(const hh
           // applies the !has_clock rule; dropping it here silently
           // zeroed a split callee's whole-array data input —
           // tests/sim/whole_array_in_split_callee.prp).
-          if (writes && (fwd_nonzero || !has_clock)) {
+          if (writes && !has_clock) {
             enqueue(update);
             for (const auto& w : wr_cones) {
               enqueue(w);
+            }
+          } else if (writes) {
+            // Each read has its own row. A later read forwarding an
+            // earlier write cannot make a read before that write depend
+            // on the write enable (e.g. the ready path of a pipeline).
+            for (int w = 0; w < n_wr; ++w) {
+              for (const auto& matrix : collision_matrices) {
+                if (matrix.is_const()) {
+                  const gu::Memory_forwarding_row row(gu::const_of(matrix), n_wr, rd);
+                  if (!row.selects(w) && !row.unknown(w)) {
+                    continue;
+                  }
+                }
+                const auto first = 3 * w;
+                enqueue(wr_cones[first]);
+                enqueue(wr_cones[first + 1]);
+                enqueue(wr_cones[first + 2]);
+                break;
+              }
             }
           }
         }
