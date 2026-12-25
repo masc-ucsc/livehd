@@ -329,7 +329,7 @@ if [[ "$LEAN_MODE" == "verified_compiler" ]]; then
   #     CertificateBuilder::dep deliberately sets a constant source to the
   #     CONSUMER's width, so a narrow constant can be correct modular
   #     arithmetic.  The gate still has to run, because if one of them IS a real
-  #     truncation then native_decide proves it faithfully against a model that
+  #     truncation then the kernel decision proves it faithfully against a model that
   #     is not the RTL -- the one failure nothing downstream can detect.
   # One implementation, called from both drivers.
   python3 -I "$LIVEHD_ROOT/pass/lean/Exporter/DesignCert/scripts/vc_gates.py" "$generated" "$TOP" \

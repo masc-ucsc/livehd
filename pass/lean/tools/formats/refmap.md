@@ -289,7 +289,11 @@ paths relative to the file) through `Check.certOf`, so two files that include th
 text name the same spec certificate.
 
 - `emit:f2:<file>` embeds the proofs and proves the statement by `native_decide`: the axioms
-  are the standard ones plus one `native_decide` axiom.
+  are the standard ones plus one `native_decide` axiom. The kernel cannot decide the verdict
+  (`decide +kernel`): the checker bit-blasts each obligation through Std's AIG, whose cache is a
+  `Std.HashMap` keyed by `Decl` with a derived `Hashable`, and the kernel cannot reduce
+  `mixHash` (an `opaque`), so a cache lookup gets stuck (Lean's `bv_decide` is native for the
+  same reason). The proofs of a real design are also gigabytes.
 - `emit:f1:<file>` states it as one named axiom `checked`. The axiom's docstring records the
   routes and the SHA-256 of the certificates and of the proofs. Use this for proofs too large
   to embed.
