@@ -1,0 +1,36 @@
+/*
+:name: mem_wide_enable
+:type: simulation
+*/
+// Independently write the top lane and a range that straddles bit 64.
+// Read through the forwarding path and through the committed RAM.
+pub mod mem_wide_enable(clock:Clock, high:Bool, mid:Bool, data:U88) -> (q:U88@[0]) {
+  reg rows:[4]U88:[wensize=88] = nil
+  if high {
+    rows[1]#[87] = data#[87]
+  }
+  if mid {
+    rows[1]#[60..+8] = data#[60..+8]
+  }
+  q = rows[1]
+}
+
+test mem_wide_enable.lanes {
+  mut dut = mem_wide_enable
+  dut.high = true
+  dut.mid  = true
+  dut.data = (1 << 87) | (0xab << 60)
+  step
+  assert(dut.q#[87] == 1 and dut.q#[60..+8] == 0xab)
+  dut.high = false
+  dut.data = 0x51 << 60
+  step
+  assert(dut.q#[87] == 1 and dut.q#[60..+8] == 0x51)
+  dut.high = true
+  dut.mid  = false
+  dut.data = 0
+  step
+  dut.high = false
+  step
+  assert(dut.q#[87] == 0 and dut.q#[60..+8] == 0x51)
+}

@@ -900,7 +900,9 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     }
   }
   const auto wensize = const_i64("wensize").value_or(1);
-  if (wensize < 1 || wensize > 64) {
+  // Lane indices select bits of the enable operand, not a host integer.
+  // The positive entry width and divisibility check below bound the count.
+  if (wensize < 1) {
     why = "memory with an unsupported write-enable lane count";
     return false;
   }
