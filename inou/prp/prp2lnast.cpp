@@ -2795,6 +2795,14 @@ void Prp2lnast::process_statement(TSNode n) {
       // contract is worse than no contract. They are now ordinary undefined
       // calls — write `assume` for a precondition, `assert` for a
       // postcondition.
+      if (fname == fluid_commit_marker) {
+        const auto go = expr_to_node(ts_node_named_child(child_by_field(n, "argument"), 0));
+        const auto idx = builder.add_child(Lnast_ntype::create_cassert());
+        attach_loc(idx, n);
+        lnast->add_child(idx, go);
+        lnast->add_child(idx, Lnast_node::create_const("__fkind__commit"));
+        return;
+      }
       if (fname == "cassert" || fname == "assert" || fname == "assume" || fname == "assume_nocheck" || fname == "assert_always") {
         TSNode arg_tuple = child_by_field(n, "argument");
         if (!ts_node_is_null(arg_tuple)) {
@@ -2811,7 +2819,8 @@ void Prp2lnast::process_statement(TSNode n) {
           TSNode cond_node = nnc >= 1 ? ts_node_named_child(arg_tuple, 0) : TSNode{};
           const bool saved_in_assert = in_assert_lowering_;
           in_assert_lowering_ = true;  // `.[bw_max]`/`.[bw_min]` legal here
-          const bool runtime_assert = simulation_test_depth_ > 0 && fname == "assert";
+          // A `test` has no solver and no reset window: every kind that is checked is checked here.
+          const bool runtime_assert = simulation_test_depth_ > 0 && (fname == "assert" || fname == "assert_always" || fname == "assume");
           const auto before_condition = lnast->get_last_child(builder.idx_stmts);
           Lnast_node cond_ref = ts_node_is_null(cond_node) ? Lnast_node::create_const("true") : expr_to_node(cond_node);
           const auto condition_value = lnast->get_last_child(builder.idx_stmts);

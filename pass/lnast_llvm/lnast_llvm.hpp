@@ -86,13 +86,16 @@ struct Result {
     std::string what;   // e.g. "division by zero"
     std::string where;  // "file:line", else module.value
     size_t word = 0;
-    // An invalid-read check ("invalid read (…)", a
-    // commit point tolg could not prove valid) is a simulation ERROR.
+    // The site is a check of the design (an invalid read, a memory collision, an `assert`): a
+    // simulation ERROR.
     bool fatal = false;
   };
   std::vector<Undefined> undefined;
   // Summary flag word set non-zero whenever any undefined site triggers; -1 when `undefined` is empty.
   int64_t undefined_any_word = -1;
+  // Set non-zero at the first edge outside reset, when some check is not made during reset; -1: no such
+  // check, or no reset.
+  int64_t checks_on_word = -1;
 };
 
 // Writes `<dir>/kernel*.llvm.o`. `lib` holds every lowered module (instances are inlined). `lhd pass

@@ -608,6 +608,9 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
                        }))) {
             continue;
           }
+          if (port.name == gu::check_commit_port) {
+            continue;  // it reaches no output, and a clone for the constant false has only dead assertions
+          }
           const auto input = body->get_input_pin(port.name);
           if (input.out_edges().begin() == input.out_edges().end()) {
             continue;

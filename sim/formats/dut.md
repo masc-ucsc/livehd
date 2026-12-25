@@ -73,6 +73,7 @@ In the order `write_dut` writes them.
 | `objects` | strings | File names of the native objects, in the simulator directory. |
 | `fields` | objects | Every input, output, register and memory (below). |
 | `undefined_any_word` | number | A state word set non-zero whenever any `undefined` site fires. Written only when there are sites. |
+| `checks_on_word` | number | A state word set non-zero at the first clock edge outside reset, from which the checks that are off during reset count. Written only when there are such checks. |
 | `undefined` | objects | The sites that can compute an undefined value (below). |
 
 ### The kernel schedule
@@ -122,7 +123,7 @@ Each entry of `fields`, keys in the order `emit_field` writes them.
 | `stride_bits` | number | Memories only: the bits from one entry's first bit to the next one's: `bits` when `packed`, else `storage_bits`. |
 | `state_words` | number | Memories only: the state words the memory takes from `word`. |
 | `fill` | number | Power-on value of state without an initializer: 0 zero; 1 unknown, or zero with `sim.init_zero`; 2 unknown. |
-| `init` | strings or null | The initial value, as `"0x<hex>"` 64-bit words, low word first. A register has `ceil(bits / 64)` words, sign-extended when `sign`. A memory has that many words per entry, entry 0 first. `null` when there is no initializer. |
+| `init` | strings or null | The initial value, as `"0x<hex>"` 64-bit words, low word first. A register has `ceil(bits / 64)` words, sign-extended when `sign`, and so has an input that a test may leave alone but that is not zero then (a hidden activation input). A memory has that many words per entry, entry 0 first. `null` when there is no initializer. |
 | `image` | object or null | A memory preloaded from a file (`std.readmemh`, `std.readmemb`): `path`, and `radix` 16 or 2. The runtime reads the file at power-on, so a change to its contents needs no new setup. `null` otherwise. |
 | `marks` | numbers | Inputs only, with activity gating: the dirty bits to set when the input changes. Empty otherwise. |
 
@@ -170,7 +171,7 @@ empty and have no `\` or backquote. `lhd_ckpt import-lhd` matches by it.
 `power_on` in [`sim/runtime/lhd_sim_llvm_rt.cpp`](../runtime/lhd_sim_llvm_rt.cpp) sets every word to
 zero, then:
 
-- a register with `init` takes it;
+- a register or an input with `init` takes it;
 - a memory with `image` is read from the file; a memory with `init` takes it;
 - any other register or memory with `fill` 0, or `fill` 1 under `sim.init_zero`, stays zero;
 - under `sim.unknown_zero`, a register whose name starts with `__unknown` stays zero;
@@ -180,14 +181,15 @@ zero, then:
 
 Each statement that can compute a value the source leaves undefined (a division or remainder by
 zero, a memory access outside its array, a read of an `ordering="none"` memory at an address written
-in the same cycle) owns one state word. The edge kernels set it non-zero when
-that happens. The words are consecutive, in the order of the array. `emit_sim` always asks for
+in the same cycle), and each assertion of the design, owns one state word. The edge kernels set it
+non-zero when that happens, or when the assertion is false. The words are consecutive, in the order of the array. `emit_sim` always asks for
 these sites; `sim.warn_undefined` is a run-time switch. After a step, `undefined_cb` clears each
-word that is set, and reports its site once, unless `sim.warn_undefined` is off.
+word that is set, and reports its site once. `sim.warn_undefined` turns the reports off, except those
+of the assertions.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `what` | string | What happened, for example `division by zero`. |
+| `what` | string | What happened, for example `division by zero`. For an assertion its kind (`assert`, `assert_always` or `assume`), with `: ` and its message when it has one. |
 | `where` | string | `file:line`, else `module.value`. |
 | `word` | number | The site's state word. |
 | `fatal` | bool | `true`: an invalid read or a memory collision, which fails the test. Written only when `true`. |
@@ -215,7 +217,7 @@ An error names the file and the key: `<path>: invalid or missing '<key>' field`.
 - The gate bits fit inside `words`.
 - `edge_guards` has four numbers per `edge` kernel. A guard's `word` is -1, or a state word with
   `shift < 64` and `width <= 64 - shift`.
-- `undefined_any_word` is -1 or a state word. Each `undefined` site's `word` is a state word.
+- `undefined_any_word` and `checks_on_word` are -1 or a state word. Each `undefined` site's `word` is a state word.
 - Each field: `bits` is between 1 and 2^32 - 64; `kind` is at most 3; `fill` is at most 2;
   `entries` is not 0 exactly when the field is a memory; `word` is a state word and the field fits
   inside `words`; `image` is on a memory only, with a non-empty path; `init` holds `0x` hex words,

@@ -138,10 +138,10 @@ void put(uint64_t* st, const Field& f, uint64_t e, const uint64_t* in) {
 void power_on(uint64_t* st, const Dut& d, bool zero_uninitialized, bool unknown_zero, uint64_t seed) {
   std::memset(st, 0, (d.words + 1) * sizeof(uint64_t));
   for (const auto& f : d.fields) {
-    if (f.kind < 2) {
+    if (f.kind < 2 && !f.has_init) {
       continue;
     }
-    if (f.kind == 2 && f.has_init) {
+    if (f.kind != 3 && f.has_init) {
       for (size_t w = 0; w < (f.bits + 63) / 64 && w < f.init.size(); ++w) {
         st[f.word + w] = f.init[w];
       }
@@ -388,6 +388,17 @@ struct Rt_ctx : prp_tb::Rt {
   // `reported`; restore_checkpoint replaces `reported` and clears it.
   std::vector<std::vector<uint8_t>> inst_seen;
   size_t undefined_errors = 0;  // fatal sites hit: each fails the test
+  std::vector<uint8_t> inst_checked;  // per instance: 1 once its Dut::checks_on_word was found set
+
+  // `state` ends a part of the run.
+  void note_checked(std::span<const uint64_t> state) {
+    for (size_t i = 0; i < inst_duts.size(); ++i) {
+      const auto word = inst_duts[i]->checks_on_word;
+      if (word >= 0 && inst_bases[i] + word < state.size() && state[inst_bases[i] + word] != 0) {
+        inst_checked[i] = 1;
+      }
+    }
+  }
 
   int64_t failed_period = -1;  // the DUT steps taken by the first failure; -1: none yet
 
@@ -1089,6 +1100,7 @@ void take_results(Rt_ctx& rt, const Segment& s) {
     rt.plusarg_err = s.plusarg_err;
   }
   rt.consumed->insert(s.consumed.begin(), s.consumed.end());
+  rt.note_checked(s.end.state);
   rt.pool.restore(s.pool);
   rt.cycle = s.cycle;
   rt.period = s.period;
@@ -1143,7 +1155,10 @@ int64_t run_from_checkpoints(Rt_ctx& rt, const std::string& dir, Checkpoint powe
     if (report.checkpoints == 0) {
       std::fprintf(stderr, "lhd sim: no checkpoint in %s can start this run%s; running from cycle 0\n", dir.c_str(),
                    refused.empty() ? "" : std::format(" ({})", refused).c_str());
-      return run(&rt, line.front().start.at.state.data(), args.data());
+      auto& state = line.front().start.at.state;
+      const auto failures = run(&rt, state.data(), args.data());
+      rt.note_checked(state);
+      return failures;
     }
     if (line.size() <= jobs) {
       auto& last = line.back();
@@ -1642,6 +1657,9 @@ void integer_plusarg_cb(prp_tb::Rt* base, int64_t key_handle, uint32_t bits, uin
 // The memory-collision checks among the fatal sites (graph/node_util.hpp lgundef_memory_collision).
 bool is_collision(std::string_view what) { return what.starts_with("memory collision"); }
 
+// The assertions of the design among them (is_lgundef_assert): "<kind>", or "<kind>: <message>".
+bool is_design_assert(std::string_view what) { return what.starts_with("assert") || what.starts_with("assume"); }
+
 // An edge kernel flagged an undefined access in instance `inst`: report each site ONCE (what and where), then clear its
 // word. The power-on settle runs no edge kernel, so the evaluation before the testbench drives anything never warns.
 void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
@@ -1658,10 +1676,12 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
       continue;
     }
     st[u.word] = 0;
-    if (u.fatal && rt->warn_undefined) {
+    const bool assertion = is_design_assert(u.what);
+    const bool on = assertion || rt->warn_undefined;  // no option turns an `assert` off
+    if (u.fatal && on) {
       rt->failed_after(rt->period + 1);  // the step being taken is not counted yet
     }
-    if (rt->replaying || !rt->warn_undefined || (seen != nullptr && seen[k] != 0)) {
+    if (rt->replaying || !on || (seen != nullptr && seen[k] != 0)) {
       continue;
     }
     if (seen != nullptr) {
@@ -1674,7 +1694,12 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
     if (rt->cycle >= 0) {
       std::snprintf(when, sizeof when, " (cycle %lld)", static_cast<long long>(rt->cycle));
     }
-    if (u.fatal) {
+    const auto message = u.what.find(": ");
+    if (assertion) {
+      report_site(*rt, u,
+                  std::format("lhd sim: error: {} failed at {}{}{}; later failures at this site are not reported\n", u.what.substr(0, message), u.where, when,
+                              message == std::string::npos ? std::string{} : u.what.substr(message)));
+    } else if (u.fatal) {
       // A value that may be invalid (`nil`) reached a commit point the compiler could not prove valid,
       // and it was invalid; or an `ordering="none"` memory was read at an address it was writing.
       report_site(*rt, u,
@@ -1682,11 +1707,14 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
                               "silences)\n",
                               u.what, u.where, when,
                               is_collision(u.what) ? "its ordering=\"none\" promises that this never happens" : "the committed value is invalid (nil)"));
+    }
+    if (u.fatal) {
       ++rt->undefined_errors;
       if (!rt->first->has) {
         rt->first->has = true;
         rt->first->cycle = rt->cycle;
-        rt->first->cond = u.what;
+        rt->first->cond = assertion ? u.what.substr(0, message) : u.what;
+        rt->first->msg = assertion && message != std::string::npos ? u.what.substr(message + 2) : std::string{};
         rt->first->loc = u.where;
         // `where` is "file:line" (else module.value): the result JSON's
         // prp_file/line point at the site like an assert's.
@@ -2678,6 +2706,7 @@ int main(int argc, char** argv) {
             rt.inst_bases.push_back(in["base"].GetUint64());
             rt.inst_names.emplace_back(in["var"].GetString());
             rt.inst_seen.emplace_back(rt.inst_duts.back()->undefined.size(), uint8_t{0});
+            rt.inst_checked.push_back(0);
           }
           if (restart_cycle >= 0) {
             const auto checkpoints = compatible_checkpoints(rt, restart_cycle, legacy, true, err);
@@ -2730,6 +2759,7 @@ int main(int argc, char** argv) {
             rt.resolved_params = resolved.data();
             if (restart_from.empty()) {
               fails = run(&rt, state.data(), args.data());
+              rt.note_checked(state);
             } else {
               Checkpoint power_on{.tick_index = 0};
               power_on.iteration = 0;
@@ -2753,8 +2783,16 @@ int main(int argc, char** argv) {
             }
             if (fails >= 0 && rt.undefined_errors > 0) {
               collisions = std::ranges::count_if(rt.reported, [](const auto& site) { return is_collision(site.first); });
-              invalid_reads = static_cast<long>(rt.undefined_errors) - collisions;
-              fails += invalid_reads + collisions;  // each fails the test
+              const auto asserts = std::ranges::count_if(rt.reported, [](const auto& site) { return is_design_assert(site.first); });
+              invalid_reads = static_cast<long>(rt.undefined_errors) - collisions - asserts;
+              fails += static_cast<long>(rt.undefined_errors);  // each fails the test
+            }
+            for (size_t i = 0; i < rt.inst_duts.size() && rt.period > 0; ++i) {
+              const auto& dut = *rt.inst_duts[i];
+              if (dut.checks_on_word >= 0 && rt.inst_checked[i] == 0) {
+                std::fprintf(stderr, "lhd sim: warning: %s: `%s` was in reset in every cycle, so its asserts were not checked\n", name.c_str(),
+                             dut.module.c_str());
+              }
             }
             if (rt.stop_period == prp_tb::kStopped) {
               std::fprintf(stderr,
@@ -2850,7 +2888,7 @@ int main(int argc, char** argv) {
       std::printf("FAIL %s (%s)\n", name.c_str(), err.c_str());
       ++fail_tests;
     } else if (fails > 0) {
-      // The checks of the design are counted apart from the failed asserts of the test.
+      // An `assert` of the design counts as one of the test does; its other checks are counted apart.
       const auto asserts = fails - invalid_reads - collisions;
       std::string what = asserts > 0 ? std::format("{} assert(s) failed", asserts) : std::string{};
       for (const auto& [count, kind] : {

@@ -1,0 +1,31 @@
+// The checked kinds in a test block, and a comb the test calls.
+comb vd(a:U8) -> () {
+  assert(a != 5, "void comb")
+}
+mod g(a:U8) -> (q:U8@[0]) { q = a }
+test tst.void {
+  mut u = g
+  u.a = 5
+  step
+  vd(a=u.q)
+}
+test tst.assume {
+  mut u = g
+  u.a = 5
+  step
+  assume(u.q == 4)
+}
+test tst.always {
+  mut u = g
+  u.a = 5
+  step
+  assert_always(u.q == 4, "msg")
+}
+test tst.ok {
+  mut u = g
+  u.a = 4
+  step
+  vd(a=u.q)
+  assume(u.q == 4)
+  assert_always(u.q == 4)
+}

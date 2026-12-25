@@ -1426,6 +1426,22 @@ private:
     check_assertion(std::move(site), ok, std::array{a, b});
   }
 
+  // An assertion of a comb the test calls: the condition, a kind unless it is an `assert`, a message.
+  void inlined_assertion(Lnast_nid stmt, Lnast_nid condition) {
+    std::string kind = "assert";
+    auto msg = ln_.get_sibling_next(condition);
+    constexpr std::string_view sentinel = "__fkind__";
+    if (!msg.is_invalid() && ln_.get_name(msg).starts_with(sentinel)) {
+      kind = ln_.get_name(msg).substr(sentinel.size());
+      msg = ln_.get_sibling_next(msg);
+    }
+    if (kind == "cassert" || kind == "assume_nocheck" || kind == "commit") {
+      return;  // checked by uPass; never checked
+    }
+    auto message = msg.is_invalid() ? std::nullopt : string_literal(ln_, msg);
+    check_assertion({ln_.span_of_nearest(stmt), std::move(kind), message ? std::move(*message) : std::string{}}, b_.CreateIsNotNull(read(condition).ir));
+  }
+
   void check_assertion(Assert_site site, Value* condition, std::optional<std::array<Scalar, 2>> operands = std::nullopt) {
     const auto id = asserts_.size();
     asserts_.push_back(std::move(site));
@@ -1881,7 +1897,7 @@ private:
       case N::Lnast_ntype_if        :
       case N::Lnast_ntype_unique_if : branch(first); return;
       case N::Lnast_ntype_sim_assert: assertion(stmt, first); return;
-      case N::Lnast_ntype_cassert   : return;  // Checked by uPass.
+      case N::Lnast_ntype_cassert   : inlined_assertion(stmt, first); return;
       case N::Lnast_ntype_sim_print : print(stmt, name, second); return;
       case N::Lnast_ntype_func_call : function_call(stmt, name, second, third); return;
       case N::Lnast_ntype_func_has  : {

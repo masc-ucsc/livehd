@@ -8436,7 +8436,8 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
 
   // A design assert has continuous semantics in Pyrope. Sample the
   // guarded SV failure on its actual edge, before nonblocking writes
-  // commit. A zero power-on value means no check has fired yet.
+  // commit. A zero power-on value means no check has fired yet. `lhd sim`
+  // knows the register by its name (assert_sample_stem in graph/node_util.hpp).
   std::vector<std::pair<std::string, std::string>> sampled_asserts;
   for (const auto* assertion : assertions) {
     const auto failure = fresh_local("assert_failed");

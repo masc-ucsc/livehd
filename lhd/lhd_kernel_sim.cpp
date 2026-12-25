@@ -262,8 +262,8 @@ std::vector<livehd::sim::Dut> setup_dut_kernels(Options& opts, Result& res, cons
   if (!emitted.ok) {
     throw Lhd_error{"unsupported", std::format("`lhd sim` does not cover this run: {}", emitted.why), ""};
   }
-  res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{} collision_checks:{}", emitted.words,
-                                            emitted.instructions, emitted.invalid_checks, emitted.collision_checks));
+  res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{} collision_checks:{} assert_checks:{}", emitted.words,
+                                            emitted.instructions, emitted.invalid_checks, emitted.collision_checks, emitted.assert_checks));
   std::vector<Eprp_var::Emitted_file> manifest;
   std::vector<std::string> emitted_files;
   for (const auto& dut : emitted.duts) {

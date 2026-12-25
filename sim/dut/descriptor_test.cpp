@@ -81,6 +81,7 @@ TEST_F(Descriptor_test, OlderOptionalFieldsAndInvalidLayout) {
   ASSERT_TRUE(good.has_value()) << good.error();
   EXPECT_EQ(good->gate_bits, 0);
   EXPECT_EQ(good->undefined_any_word, -1);
+  EXPECT_EQ(good->checks_on_word, -1);
   ASSERT_EQ(good->fields.size(), 1);
   EXPECT_FALSE(good->fields.front().has_init);
 
@@ -88,6 +89,14 @@ TEST_F(Descriptor_test, OlderOptionalFieldsAndInvalidLayout) {
   const auto bad = read_dut(directory, "saved");
   ASSERT_FALSE(bad.has_value());
   EXPECT_NE(bad.error().find("saved.dut.json: invalid or missing 'fields scalar footprint'"), std::string::npos);
+
+  std::ofstream(path) << base << R"("checks_on_word":1,"fields":[]})";
+  EXPECT_FALSE(read_dut(directory, "saved").has_value()) << "a word past the state";
+  std::ofstream(path) << base << R"("checks_on_word":0,"fields":[]})";
+  auto checked = read_dut(directory, "saved");
+  ASSERT_TRUE(checked.has_value()) << checked.error();
+  ASSERT_TRUE(write_dut(directory, *checked));
+  EXPECT_EQ(read_dut(directory, "saved")->checks_on_word, 0);
 }
 
 std::string slurp(const std::filesystem::path& path) {

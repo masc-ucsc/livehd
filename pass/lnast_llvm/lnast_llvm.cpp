@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <tuple>
 
 #include "absl/container/flat_hash_map.h"
@@ -28,6 +29,7 @@
 #include "node_util.hpp"
 #include "pyrope_literal.hpp"
 #include "sim_compile_workers.hpp"
+#include "str_tools.hpp"
 
 namespace livehd::lnast_llvm {
 
@@ -1525,7 +1527,6 @@ private:
     size_t idx;
     V active;  // 1 bit: this register is being reset
     Literal init;
-    V asserted;  // its reset condition alone: a sync reset is `active` only when the clock gate is open
   };
   std::vector<Reset_item> reset_items_;
   absl::flat_hash_map<std::string, V> reset_active_;  // reset pin name (+ polarity) -> its active condition
@@ -1584,15 +1585,32 @@ private:
   };
   bool warn_undefined_ = false;
   std::vector<Undefined_site> undefined_sites_;
-  // The memory-collision checks: made at the clock edge of the memory, and not during reset (both known
-  // only after the walk).
-  struct Collision_site {
+  // The checks that are not made during reset, which is known only after the walk: the assertions of the
+  // design, and the memory collisions (made at the clock edge of the memory).
+  struct Reset_gated_site {
     std::string what, where;
     V hit;
-    size_t memory = 0;
+    size_t memory = Tape::none;
+    size_t sample = Tape::none;  // the register that samples this assertion: see sampler_of
   };
-  std::vector<Collision_site> collision_sites_;
-  void finish_collisions();
+  std::vector<Reset_gated_site> gated_sites_;
+  absl::flat_hash_map<size_t, V> samples_;  // sampler -> true at a clock edge at which its assertion is false
+  size_t sampler_of(V hit) const;
+  std::vector<V> reset_conditions_;  // of every register, latch and memory: true while its reset is asserted
+  std::vector<V> loaded_;            // what each register takes at its edge: a reset may hide there (in_reset)
+  std::vector<V> cleared_;           // the enable of each memory write of a constant: likewise
+  size_t checks_on_ = Tape::none;    // the array whose one word is set at an edge outside reset
+  V in_reset();
+  bool is_constant(uint32_t id) const {
+    while (k_->ops[id].kind == Tape::K::resize) {
+      id = k_->ops[id].a.id;
+    }
+    return k_->ops[id].kind == Tape::K::constant;
+  }
+  void finish_gated_sites();
+  void check(const std::string& marker, V hit, const Env& env, const std::vector<Lnast_nid>& args);
+  void collect_checks(const Lnast_nid& stmts, std::vector<std::string>& out) const;
+  bool in_checked_loop_ = false;  // inside a `for` whose checks are carried out of it
   void undefined_if(V condition, std::string_view what, const Lnast_nid& stmt, bool path = true);
   void undefined_at(V condition, std::string_view what, std::string where, bool path);
   // Out-of-range condition of a memory address (none when the address cannot leave the array).
@@ -1727,22 +1745,20 @@ void Gen::undefined_at(V condition, std::string_view what, std::string where, bo
   (void)k_->array_write(array, hit, k_->constant(1, 0, true), k_->constant(64, 1, true));
 }
 
-// A collision counts when the memory takes the edge, outside reset: like an `assert`, the check is off
-// while a reset input of the design holds registers in reset (their state, hence the addresses, is
-// arbitrary until then).
-void Gen::finish_collisions() {
-  if (collision_sites_.empty()) {
-    return;
-  }
-  absl::flat_hash_set<uint64_t> inputs;
+// True while a reset input of the design is asserted (width 0: it has none).
+V Gen::in_reset() {
+  absl::flat_hash_map<uint64_t, const Field*> inputs;
   for (const auto& f : top_->in) {
-    inputs.insert(f.word);
+    if (!top_->clocks.contains(f.name)) {
+      inputs.emplace(f.word, &f);
+    }
   }
-  // `id` depends on inputs of the design and on nothing else.
+  using Support = absl::flat_hash_set<uint64_t>;
+  // The inputs `id` depends on, when it depends on nothing else; else none.
   const auto from_inputs = [&](uint32_t id) {
     std::vector<uint32_t> work{id};
     absl::flat_hash_set<uint32_t> visited{id};
-    bool input = false;
+    Support found;
     while (!work.empty()) {
       const auto& o = k_->ops[work.back()];
       work.pop_back();
@@ -1750,9 +1766,9 @@ void Gen::finish_collisions() {
         case Tape::K::constant: break;
         case Tape::K::input:
           if (!inputs.contains(o.imm)) {
-            return false;
+            return Support{};
           }
-          input = true;
+          found.insert(o.imm);
           break;
         case Tape::K::resize:
         case Tape::K::unary_not:
@@ -1761,7 +1777,7 @@ void Gen::finish_collisions() {
         case Tape::K::mux:
         case Tape::K::wire:
           if (o.a.id == Tape::none) {
-            return false;
+            return Support{};
           }
           for (const auto operand : {o.a.id, o.b.id, o.c.id}) {
             if (operand != Tape::none && visited.insert(operand).second) {
@@ -1769,49 +1785,246 @@ void Gen::finish_collisions() {
             }
           }
           break;
-        default: return false;
+        default: return Support{};
       }
     }
-    return input;
+    return found;
   };
+  // A name with `rst` or `reset` in it, but for `first`, `burst` and `worst`: enough for an input that resets
+  // state, whose polarity its use tells.
+  const auto named_as_reset = [](std::string_view name) {
+    const auto lc = str_tools::ascii_fold(name);
+    for (auto at = lc.find("rst"); at != std::string::npos; at = lc.find("rst", at + 1)) {
+      const std::string_view word{lc.data(), at + 3};
+      if (std::ranges::none_of(std::array<std::string_view, 3>{"first", "burst", "worst"}, [&](auto w) { return word.ends_with(w); })) {
+        return true;
+      }
+    }
+    return lc.contains("reset") || str_tools::is_reset_like_name(name);
+  };
+  const auto named_resets
+      = [&](const Support& support) { return std::ranges::count_if(support, [&](uint64_t word) { return named_as_reset(inputs.at(word)->name); }); };
+  // Where the name is all there is, `reset_done` and the like are no resets.
+  const auto only_named_as_reset = [](const Field& input) {
+    if (input.bits != 1 || !str_tools::is_reset_like_name(input.name)) {
+      return false;
+    }
+    constexpr std::array<std::string_view, 9> status{"done", "ready", "valid", "ack", "req", "busy", "pending", "en", "enable"};
+    const auto lc = str_tools::ascii_fold(input.name);
+    return std::ranges::none_of(std::string_view{lc} | std::views::split('_'),
+                                [&](const auto& word) { return std::ranges::contains(status, std::string_view{word.begin(), word.end()}); });
+  };
+  struct Term {
+    V on;
+    Support inputs;
+    std::pair<uint32_t, bool> level;  // the value, but for its width, and whether it is on at zero
+    size_t uses;                      // the registers it resets
+  };
+  std::vector<std::vector<Term>> conditions;  // each one: its alternatives that depend on inputs alone
+  struct Part {
+    Tape::Ref value;
+    bool holds_at_zero;
+  };
+  std::vector<Part> causes;
+  std::vector<size_t> uses;
+  absl::flat_hash_map<std::tuple<uint32_t, bool, bool>, size_t> seen;
+  const auto cause = [&](const Tape::Ref& value, bool holds_at_zero, bool data) {
+    const auto [it, fresh] = seen.try_emplace({value.id, holds_at_zero, data}, causes.size());
+    if (fresh) {
+      causes.push_back({value, holds_at_zero});
+      uses.push_back(0);
+    }
+    ++uses[it->second];
+  };
+  for (const V& condition : reset_conditions_) {
+    cause(Tape::ref(condition), false, false);
+  }
+  // A Verilog `if (rst | flush) q <= 0` lowers as plain data, a select of a constant. There only the name
+  // tells the reset from the other inputs.
+  const size_t data_causes = causes.size();
+  if (std::ranges::any_of(inputs, [&](const auto& input) { return only_named_as_reset(*input.second); })) {
+    absl::flat_hash_set<uint32_t> visited;
+    std::vector<uint32_t> selected;  // the value of each register, and those that its selects choose from
+    for (const V& loaded : loaded_) {
+      selected.push_back(loaded.id);
+      while (!selected.empty()) {
+        const auto id = selected.back();
+        selected.pop_back();
+        const auto& o = k_->ops[id];
+        if ((o.kind != Tape::K::resize && o.kind != Tape::K::mux) || !visited.insert(id).second) {
+          continue;
+        }
+        if (o.kind == Tape::K::resize) {
+          selected.push_back(o.a.id);
+          continue;
+        }
+        for (const auto& [arm, at_zero] : {
+                 std::pair{o.b,  true},
+                 std::pair{o.c, false}
+        }) {
+          if (is_constant(arm.id)) {
+            cause(o.a, at_zero, true);
+          } else {
+            selected.push_back(arm.id);
+          }
+        }
+      }
+    }
+    for (const V& enable : cleared_) {
+      cause(Tape::ref(enable), false, true);
+    }
+  }
+  for (size_t i = 0; i < causes.size(); ++i) {
+    // `!(a & b)` is `!a | !b`, and a mux with an arm that is always true joins its select and the other arm. Of a
+    // reset joined with an enable (`en & !rst_n`, or a mux with an arm that is never true) the reset alone counts.
+    auto& alternatives = conditions.emplace_back();
+    std::vector<Part> parts{causes[i]};
+    absl::flat_hash_set<std::pair<uint32_t, bool>> split;
+    const auto reset_of = [&](const Part& a, const Part& b) -> std::optional<Part> {
+      const auto in_a = named_resets(from_inputs(a.value.id));
+      const auto in_b = named_resets(from_inputs(b.value.id));
+      return in_a == 1 && in_b == 0 ? std::optional{a} : in_a == 0 && in_b == 1 ? std::optional{b} : std::nullopt;
+    };
+    while (!parts.empty()) {
+      const auto [value, at_zero] = parts.back();
+      parts.pop_back();
+      if (!split.emplace(value.id, at_zero).second) {
+        continue;
+      }
+      const auto o = k_->ops[value.id];
+      const auto literal = [&](const Tape::Ref& ref) -> std::optional<bool> {
+        if (ref.id == Tape::none || k_->ops[ref.id].kind != Tape::K::constant || ref.width > 64) {
+          return std::nullopt;
+        }
+        return k_->ops[ref.id].imm != 0;
+      };
+      const auto op = o.kind == Tape::K::binary ? std::optional{static_cast<Op>(o.bop)} : std::nullopt;
+      const bool one_bit = o.a.id != Tape::none && o.a.width == 1 && (o.b.id == Tape::none || o.b.width == 1);
+      if (op == (at_zero ? Op::bit_and : Op::bit_or) && (!at_zero || one_bit)) {
+        parts.push_back({o.a, at_zero});
+        parts.push_back({o.b, at_zero});
+      } else if (o.kind == Tape::K::reduce_or || (o.kind == Tape::K::resize && o.width >= o.a.width) || (op == Op::ne && literal(o.b) == false)) {
+        parts.push_back({o.a, at_zero});
+      } else if ((op == Op::eq && literal(o.b) == false) || (o.kind == Tape::K::unary_not && one_bit && o.width == 1)) {
+        parts.push_back({o.a, !at_zero});
+      } else if (const auto low = o.kind == Tape::K::mux ? literal(o.b) : std::nullopt; low && *low != at_zero) {
+        parts.push_back({o.a, true});
+        parts.push_back({o.c, at_zero});
+      } else if (const auto high = o.kind == Tape::K::mux ? literal(o.c) : std::nullopt; high && *high != at_zero) {
+        parts.push_back({o.a, false});
+        parts.push_back({o.b, at_zero});
+      } else if (const auto gated = op == (at_zero ? Op::bit_or : Op::bit_and) && (at_zero || one_bit) ? reset_of({o.a, at_zero}, {o.b, at_zero})
+                                    : low                                                              ? reset_of({o.a, false}, {o.c, at_zero})
+                                    : high                                                             ? reset_of({o.a, true}, {o.b, at_zero})
+                                                                                                       : std::nullopt) {
+        parts.push_back(*gated);
+      } else if (auto support = from_inputs(value.id); !support.empty()) {
+        const V term{value.id, value.width, value.unsign};
+        uint32_t whole = value.id;
+        while (k_->ops[whole].kind == Tape::K::resize && k_->ops[whole].width >= k_->ops[whole].a.width) {
+          whole = k_->ops[whole].a.id;
+        }
+        alternatives.push_back({
+            k_->binary(at_zero ? Op::eq : Op::ne, term, k_->constant(term.width, 0, true), 1, true), std::move(support), {whole, at_zero},
+                        uses[i]
+        });
+      }
+    }
+  }
+  // The inputs that reset state: the ones named so when there is any (a `not enable` that holds one block
+  // in reset is not a reset of the design), else each one that is a whole condition, else all of them.
+  Support resets, whole, joined;
+  for (const auto& alternatives : conditions | std::views::take(data_causes)) {
+    for (const auto& term : alternatives) {
+      (alternatives.size() == 1 ? whole : joined).insert(term.inputs.begin(), term.inputs.end());
+      for (const auto word : term.inputs) {
+        if (named_as_reset(inputs.at(word)->name)) {
+          resets.insert(word);
+        }
+      }
+    }
+  }
+  if (resets.empty()) {
+    resets = whole.empty() ? std::move(joined) : std::move(whole);
+  }
+  for (auto& alternatives : conditions | std::views::drop(data_causes)) {
+    std::erase_if(alternatives, [&](const Term& term) {
+      const auto* input = term.inputs.size() == 1 ? inputs.at(*term.inputs.begin()) : nullptr;
+      return input == nullptr || !only_named_as_reset(*input);
+    });
+    for (const auto& term : alternatives) {
+      resets.insert(*term.inputs.begin());
+    }
+  }
+  // `if (!rst) started <= 1; else ...` looks like a reset too. With both levels in use the design would never
+  // leave its reset: the level that resets more registers is the reset, and the name tells when they are equal.
+  absl::flat_hash_map<std::pair<uint32_t, bool>, size_t> level_uses;
+  for (const auto& alternatives : conditions) {
+    for (const auto& term : alternatives) {
+      level_uses[term.level] += term.uses;
+    }
+  }
+  const auto is_reset_level = [&](const Term& term) {
+    const auto opposite = level_uses.find({term.level.first, !term.level.second});
+    return opposite == level_uses.end() || level_uses.at(term.level) > opposite->second;
+  };
+  if (resets.empty()) {  // it resets nothing in a way seen here: the name is all there is
+    for (const auto& [word, field] : inputs) {
+      if (only_named_as_reset(*field)) {
+        resets.insert(word);
+      }
+    }
+  }
   V reset;
-  absl::flat_hash_set<uint32_t> seen;
-  std::vector<V> terms;  // the alternatives of a reset condition (`reset or flush`)
-  for (const auto& item : reset_items_) {
-    terms.push_back(item.asserted);
-    while (!terms.empty()) {
-      const V term = terms.back();
-      terms.pop_back();
-      const auto id = static_cast<uint32_t>(term.id);
-      if (!seen.insert(id).second) {
-        continue;
-      }
-      if (from_inputs(id)) {
-        const V on = k_->binary(Op::ne, term, k_->constant(term.width, 0, true), 1, true);
-        reset = reset.width == 0 ? on : k_->binary(Op::bit_or, reset, on, 1, true);
-        continue;
-      }
-      const auto o = k_->ops[id];
-      const auto value = [](const Tape::Ref& ref) { return V{ref.id, ref.width, ref.unsign}; };
-      const auto zero = [&](const Tape::Ref& ref) { return ref.id != Tape::none && k_->ops[ref.id].kind == Tape::K::constant && k_->ops[ref.id].imm == 0; };
-      if (o.kind == Tape::K::binary && static_cast<Op>(o.bop) == Op::bit_or) {
-        terms.push_back(value(o.a));
-        terms.push_back(value(o.b));
-      } else if (o.kind == Tape::K::reduce_or || (o.kind == Tape::K::resize && o.width >= o.a.width)
-                 || (o.kind == Tape::K::binary && static_cast<Op>(o.bop) == Op::ne && zero(o.b))) {
-        terms.push_back(value(o.a));
+  absl::flat_hash_set<uint32_t> used;
+  const auto also = [&](const V& on) {
+    if (used.insert(static_cast<uint32_t>(on.id)).second) {
+      reset = reset.width == 0 ? on : k_->binary(Op::bit_or, reset, on, 1, true);
+    }
+  };
+  for (const auto& f : top_->in) {
+    if (!resets.contains(f.word) || !inputs.contains(f.word)) {
+      continue;
+    }
+    std::vector<V> alone, with_others;
+    for (const auto& alternatives : conditions) {
+      for (const auto& term : alternatives) {
+        if (term.inputs.contains(f.word) && is_reset_level(term)) {
+          (term.inputs.size() == 1 ? alone : with_others).push_back(term.on);
+        }
       }
     }
+    if (bool negreset = false;  // its use does not tell the polarity: the name does
+        alone.empty() && with_others.empty() && f.bits == 1 && str_tools::reset_name_polarity(f.name, negreset)) {
+      alone.push_back(k_->binary(negreset ? Op::eq : Op::ne, k_->input(f.word, f.bits, !f.sign), k_->constant(f.bits, 0, true), 1, true));
+    }
+    std::ranges::for_each(alone.empty() ? with_others : alone, also);
   }
-  for (auto& site : collision_sites_) {
-    const V hit = reset.width == 0 ? site.hit : k_->binary(Op::bit_and, site.hit, k_->binary(Op::eq, reset, k_->constant(1, 0, true), 1, true), 1, true);
+  return reset;
+}
+
+void Gen::finish_gated_sites() {
+  if (gated_sites_.empty()) {
+    return;
+  }
+  const V reset = in_reset();
+  const V on = reset.width == 0 ? V{} : k_->binary(Op::eq, reset, k_->constant(1, 0, true), 1, true);
+  for (auto& site : gated_sites_) {
     const size_t before = undefined_sites_.size();
-    undefined_at(hit, site.what, std::move(site.where), false);
+    if (site.sample != Tape::none) {
+      site.hit = samples_.at(site.sample);
+    }
+    undefined_at(on.width == 0 ? site.hit : k_->binary(Op::bit_and, site.hit, on, 1, true), site.what, std::move(site.where), false);
     if (undefined_sites_.size() != before) {
-      k_->arrays.back().negedge = k_->arrays[site.memory].negedge;
+      k_->arrays.back().negedge = site.memory != Tape::none ? k_->arrays[site.memory].negedge : site.sample != Tape::none && regs_[site.sample].negedge;
     }
   }
-  collision_sites_.clear();
+  if (on.width != 0) {
+    k_->arrays.push_back(Tape::Array{64, 1, Tape::none});
+    checks_on_ = k_->arrays.size() - 1;
+    (void)k_->array_write(checks_on_, on, k_->constant(1, 0, true), k_->constant(64, 1, true));
+  }
+  gated_sites_.clear();
 }
 
 V Gen::outside(V address, uint64_t size) {
@@ -2236,6 +2449,28 @@ void Gen::exec_for(const std::vector<Lnast_nid>& c, Env& env) {
   if (hi < lo) {
     return;  // empty
   }
+  if (!in_checked_loop_) {
+    // A rolled loop has no effects, so a check that fails the test is one more carry of the outermost
+    // loop, named as its marker: "some trip so far failed".
+    std::vector<std::string> checks;
+    if (warn_undefined_) {
+      collect_checks(c[2], checks);
+    }
+    if (!checks.empty()) {
+      for (const auto& marker : checks) {
+        env[marker] = k_->constant(1, 0, true);
+      }
+      in_checked_loop_ = true;
+      exec_for(c, env);
+      in_checked_loop_ = false;
+      for (const auto& marker : checks) {
+        const V failed = env.at(marker);
+        env.erase(marker);
+        check(marker, failed, env, {});
+      }
+      return;
+    }
+  }
   if (lo < 0) {
     bail("for with a negative index");
   }
@@ -2317,6 +2552,126 @@ void Gen::exec_for(const std::vector<Lnast_nid>& c, Env& env) {
     put(env, carried[i], fin[i]);
   }
   leave_body();
+}
+
+// Registers a marker (see the fcall it comes from in exec_stmt: `args` are its operands) as a site that
+// `hit` flags.
+// The Verilog reader samples an assertion of a clocked process into a register of the clock of that
+// process, and asserts that the register is zero. Reporting what the register is about to take gives the
+// cycle of the edge itself, and the reset, the clock gate and the edge polarity of that cycle.
+size_t Gen::sampler_of(V hit) const {
+  auto id = static_cast<uint32_t>(hit.id);
+  bool zero = false;  // the assertion is false while the value is zero
+  while (true) {
+    const auto& o = k_->ops[id];
+    const auto literal
+        = [&](const Tape::Ref& ref, uint64_t n) { return ref.id != Tape::none && k_->ops[ref.id].kind == Tape::K::constant && k_->ops[ref.id].imm == n; };
+    if (o.kind == Tape::K::input) {
+      break;
+    } else if (o.kind == Tape::K::resize || o.kind == Tape::K::reduce_or) {
+    } else if (o.kind == Tape::K::unary_not && o.width == 1 && o.a.width == 1) {
+      zero = !zero;
+    } else if (o.kind == Tape::K::binary && literal(o.b, 0) && (static_cast<Op>(o.bop) == Op::eq || static_cast<Op>(o.bop) == Op::ne)) {
+      zero ^= static_cast<Op>(o.bop) == Op::eq;
+    } else if (o.kind == Tape::K::mux && ((literal(o.b, 0) && literal(o.c, 1)) || (literal(o.b, 1) && literal(o.c, 0)))) {
+      zero ^= literal(o.b, 1);
+    } else {
+      return Tape::none;
+    }
+    id = o.a.id;
+    if (id == Tape::none) {
+      return Tape::none;
+    }
+  }
+  for (const auto idx : fr_->owned) {
+    const auto& r = regs_[idx];
+    if (!zero && cur_[idx].id == id && r.mem_size == 0 && !r.latch && !r.reset_pin && r.local.contains(livehd::graph_util::assert_sample_stem)) {
+      return idx;
+    }
+  }
+  return Tape::none;
+}
+
+void Gen::check(const std::string& marker, V hit, const Env& env, const std::vector<Lnast_nid>& args) {
+  constexpr std::string_view prefix = livehd::graph_util::lgundef_name_prefix;
+  std::string text = marker;
+  if (text.starts_with(prefix)) {
+    text.erase(0, prefix.size());
+  }
+  const auto sep = text.find('\x1f');
+  std::string what = sep == std::string::npos ? std::string{"undefined value"} : text.substr(0, sep);
+  std::string where = sep == std::string::npos ? text : text.substr(sep + 1);
+  if (what.starts_with(livehd::graph_util::lgundef_top_only)) {
+    // An output commit point checks only at the top; inside an
+    // instance the consumer checks the valid that crossed the port. The
+    // marker names its module ("@top <module> invalid read (…)"): an
+    // instance body spliced into its parent keeps its own name (a
+    // specialization of the top is `<top>__…`).
+    what.erase(0, livehd::graph_util::lgundef_top_only.size());
+    const auto sp = what.find(' ');
+    const auto module = what.substr(0, sp);
+    const auto top = top_ln_->get_top_module_name();
+    if (ln_ != top_ln_ || sp == std::string::npos
+        || !(top == module || (top.size() > module.size() + 2 && top.starts_with(module) && top.substr(module.size(), 2) == "__"))) {
+      return;
+    }
+    what.erase(0, sp + 1);
+  }
+  const bool collision = args.size() >= 4;
+  if (!collision && (!livehd::graph_util::is_lgundef_assert(what) || what.starts_with("assert_always"))) {
+    undefined_at(hit, what, std::move(where), true);
+    return;
+  }
+  if (!warn_undefined_) {
+    return;
+  }
+  if (!collision) {
+    if (const auto sample = under_condition() ? Tape::none : sampler_of(hit); sample != Tape::none) {
+      samples_.try_emplace(sample);
+      gated_sites_.push_back({std::move(what), std::move(where), hit, Tape::none, sample});
+      return;
+    }
+    if (under_condition()) {
+      hit = k_->binary(Op::bit_and, hit, path_enable(), 1, true);
+    }
+    gated_sites_.push_back({std::move(what), std::move(where), hit});
+    return;
+  }
+  const auto name = nm(kids(args[3])[1]);
+  const size_t memory = mem_array(name, env);
+  if (args.size() == 5) {
+    if (const V gate = all_of(clock_enables(operand(kids(args[4])[1], env), "a read of memory '" + name + "'")); gate.width != 0) {
+      hit = k_->binary(Op::bit_and, hit, gate, 1, true);
+    }
+  }
+  gated_sites_.push_back({std::move(what), std::move(where), k_->binary(Op::bit_and, hit, write_enable(regs_[memory], env), 1, true), memory});
+}
+
+// The markers of a loop body, inner loops included, that fail the test.
+void Gen::collect_checks(const Lnast_nid& stmts, std::vector<std::string>& out) const {
+  constexpr std::string_view prefix = livehd::graph_util::lgundef_name_prefix;
+  for (const auto& s : kids(stmts)) {
+    const auto c = kids(s);
+    if (ty(s) != Lnast_ntype::Lnast_ntype_func_call) {
+      if (ty(s) == Lnast_ntype::Lnast_ntype_stmts) {
+        collect_checks(s, out);
+      }
+      for (const auto& k : c) {
+        if (ty(k) == Lnast_ntype::Lnast_ntype_stmts) {
+          collect_checks(k, out);
+        }
+      }
+      continue;
+    }
+    if (c.size() < 2 || nm(c[1]) != livehd::graph_util::lgundef_module_name) {
+      continue;
+    }
+    const auto marker = nm(c[0]);
+    const auto what = std::string_view{marker}.substr(marker.starts_with(prefix) ? prefix.size() : 0);
+    if ((what.starts_with(livehd::graph_util::lgundef_top_only) || livehd::graph_util::is_lgundef_error(what)) && std::ranges::find(out, marker) == out.end()) {
+      out.push_back(marker);
+    }
+  }
 }
 
 void Gen::exec_block(const std::vector<Lnast_nid>& stmts, Env& env) {
@@ -2408,6 +2763,9 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
         if (!k_->array_write(mem_array(nm(c[0]), env), enable, address, data)) {
           bail("memory write");
         }
+        if (warn_undefined_ && !k_->in_loop() && is_constant(data.id)) {
+          cleared_.push_back(enable);
+        }
         break;
       }
       if (c.size() != 2) {
@@ -2425,8 +2783,7 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       if (c.size() < 2 || ty(c[0]) != NT::Lnast_ntype_ref || ty(c[1]) != NT::Lnast_ntype_ref) {
         bail("fcall shape");
       }
-      if (constexpr std::string_view prefix = livehd::graph_util::lgundef_name_prefix;
-          nm(c[1]) == livehd::graph_util::lgundef_module_name && !lib_.contains(livehd::graph_util::lgundef_module_name)) {
+      if (nm(c[1]) == livehd::graph_util::lgundef_module_name && !lib_.contains(livehd::graph_util::lgundef_module_name)) {
         // A sim.warn_undefined marker (pass.lg2lnast, `lhd sim` only): `cond` is true while the access it
         // guards stays defined, the path condition already folded in; the name is "<prefix><what>\x1f<loc>".
         // A memory-collision marker names its memory in a second argument, and in a third one the clock of
@@ -2435,45 +2792,13 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
             || !std::all_of(c.begin() + 2, c.end(), [&](const Lnast_nid& a) { return ty(a) == NT::Lnast_ntype_store && kids(a).size() == 2; })) {
           bail("lgundef marker shape");
         }
-        std::string text = nm(c[0]);
-        if (text.starts_with(prefix)) {
-          text.erase(0, prefix.size());
-        }
-        const auto sep = text.find('\x1f');
-        std::string what = sep == std::string::npos ? std::string{"undefined value"} : text.substr(0, sep);
-        std::string where = sep == std::string::npos ? text : text.substr(sep + 1);
-        if (what.starts_with(livehd::graph_util::lgundef_top_only)) {
-          // An output commit point checks only at the top; inside an
-          // instance the consumer checks the valid that crossed the port. The
-          // marker names its module ("@top <module> invalid read (…)"): an
-          // instance body spliced into its parent keeps its own name (a
-          // specialization of the top is `<top>__…`).
-          what.erase(0, livehd::graph_util::lgundef_top_only.size());
-          const auto sp = what.find(' ');
-          const auto module = what.substr(0, sp);
-          const auto top = top_ln_->get_top_module_name();
-          if (ln_ != top_ln_ || sp == std::string::npos
-              || !(top == module || (top.size() > module.size() + 2 && top.starts_with(module) && top.substr(module.size(), 2) == "__"))) {
-            break;
-          }
-          what.erase(0, sp + 1);
-        }
         const V cond = operand(kids(c[2])[1], env);
-        if (c.size() >= 4) {
-          if (warn_undefined_) {
-            const auto name = nm(kids(c[3])[1]);
-            const size_t memory = mem_array(name, env);
-            V met = k_->binary(Op::eq, cond, k_->constant(1, 0, true), 1, true);
-            if (c.size() == 5) {
-              if (const V gate = all_of(clock_enables(operand(kids(c[4])[1], env), "a read of memory '" + name + "'")); gate.width != 0) {
-                met = k_->binary(Op::bit_and, met, gate, 1, true);
-              }
-            }
-            collision_sites_.push_back({what, where, k_->binary(Op::bit_and, met, write_enable(regs_[memory], env), 1, true), memory});
-          }
+        const V hit = k_->binary(Op::eq, cond, k_->constant(cond.width, 0, true), 1, true);
+        if (const auto carried = in_checked_loop_ ? env.find(nm(c[0])) : env.end(); carried != env.end()) {
+          put(env, nm(c[0]), k_->binary(Op::bit_or, carried->second, hit, 1, true));
           break;
         }
-        undefined_at(k_->binary(Op::eq, cond, k_->constant(1, 0, true), 1, true), what, std::move(where), true);
+        check(nm(c[0]), hit, env, c);
         break;
       }
       if (under_condition()) {
@@ -3243,6 +3568,7 @@ void Gen::finish_latch(Frame& f, size_t idx, const Env& pre, const Env& end) {
       bail("reset signal '" + *r.reset_pin + "' is not a known signal");
     }
     const V active = r.negreset ? k_->binary(Op::eq, *rv, k_->constant(1, 0, true), 1, true) : k_->binary(Op::ne, *rv, k_->constant(1, 0, true), 1, true);
+    reset_conditions_.push_back(active);
     const V init = k_->resize(literal(r.initial ? *r.initial : Literal{false, {0}}), r.field.bits, !r.field.sign);
     const V inner = k_->latch(held, idx);
     k_->set_latch(inner.id, enable, data);
@@ -3504,6 +3830,7 @@ void Gen::finish_frame(Frame& f, const Env& pre, const Env& end) {
           bail("memory reset signal '" + *r.reset_pin + "' is not a known signal");
         }
         V active = r.negreset ? k_->binary(Op::eq, *rv, k_->constant(1, 0, true), 1, true) : k_->binary(Op::ne, *rv, k_->constant(1, 0, true), 1, true);
+        reset_conditions_.push_back(active);
         // A SYNC reset behind a closed clock gate waits for an edge the gate lets through, exactly as a
         // register's (and as the memory's writes, see write_enable). An async reset lands regardless.
         if (r.sync && !r.clock_name.empty()) {
@@ -3535,6 +3862,10 @@ void Gen::finish_frame(Frame& f, const Env& pre, const Env& end) {
     V n = nx != end.end() ? nx->second : end.at(r.local);
     // A gated clock: the register takes the edge only while every gate on the way to the root clock
     // is on. Spelled as the hold mux, so it is published under that condition like any enable.
+    const V loaded = n;
+    if (warn_undefined_) {
+      loaded_.push_back(loaded);
+    }
     V gate_all{};  // the gates on this register's clock, all of them on (none: width 0)
     if (!r.clock_name.empty()) {
       const V* clock = signal(r.clock_name, pre, end);
@@ -3545,6 +3876,10 @@ void Gen::finish_frame(Frame& f, const Env& pre, const Env& end) {
         n = k_->mux(gate, cur_[idx], k_->resize(n, r.field.bits, !r.field.sign), r.field.bits, !r.field.sign);
         gate_all = gate;
       }
+    }
+    if (const auto sample = samples_.find(idx); sample != samples_.end()) {
+      const V failed = k_->binary(Op::ne, loaded, k_->constant(loaded.width, 0, true), 1, true);
+      sample->second = gate_all.width == 0 ? failed : k_->binary(Op::bit_and, failed, k_->resize(gate_all, 1, true), 1, true);
     }
     if (r.reset_pin) {
       const V* rv = signal(*r.reset_pin, pre, end);  // an input or any signal settled this cycle
@@ -3566,9 +3901,9 @@ void Gen::finish_frame(Frame& f, const Env& pre, const Env& end) {
         act = k_->binary(Op::bit_and, act, k_->resize(gate_all, 1, true), 1, true);
       }
       reset_items_.push_back({
-          idx, act, r.initial ? *r.initial : Literal{false, {0}},
-                ai->second
+          idx, act, r.initial ? *r.initial : Literal{false, {0}}
       });
+      reset_conditions_.push_back(ai->second);
     }
     next_[idx] = k_->resize(n, r.field.bits, !r.field.sign);
   }
@@ -6357,7 +6692,7 @@ Result Gen::run(const Sim_objects& out) {
         }
       }
     }
-    finish_collisions();
+    finish_gated_sites();
     {
       std::string clocks;
       size_t count = 0;
@@ -6378,6 +6713,9 @@ Result Gen::run(const Sim_objects& out) {
     }
     for (const auto& site : undefined_sites_) {  // consecutive locations: the class polls one run of words
       tape.arrays[site.array].loc = tape.new_loc(64);
+    }
+    if (checks_on_ != Tape::none) {
+      tape.arrays[checks_on_].loc = tape.new_loc(64);
     }
     for (const auto id : latch_ops_) {
       if (tape.ops[id].a.id == Tape::none) {
@@ -6503,6 +6841,9 @@ Result Gen::run(const Sim_objects& out) {
       for (const auto& site : undefined_sites_) {
         live_array(site.array);
       }
+      if (checks_on_ != Tape::none) {
+        live_array(checks_on_);
+      }
       for (size_t i = 0; i < regs_.size() && i < array_live.size(); ++i) {
         if (regs_[i].mem_size != 0 && observed.contains(regs_[i].field.name)) {
           live_array(i);
@@ -6603,7 +6944,8 @@ Result Gen::run(const Sim_objects& out) {
     fall.tag = "f";
     fall.level = 1;
     fall.neg_mem = true;
-    fall.effects = std::ranges::any_of(regs_, [](const Reg_info& r) { return r.mem_size != 0 && r.negedge; });
+    fall.effects = std::ranges::any_of(regs_, [](const Reg_info& r) { return r.mem_size != 0 && r.negedge; })
+                   || std::ranges::any_of(tape.arrays | std::views::drop(regs_.size()), &Tape::Array::negedge);
     settle.tag = "s";
     settle.level = 0;
     const bool no_guards = livehd::debug::env<"LHD_SIM_LNAST_NO_GUARD">() != nullptr;  // debug A/B: plain stores only
@@ -7914,6 +8256,10 @@ Result Gen::run(const Sim_objects& out) {
     for (const auto& f : top_->in) {
       if (!top_->clocks.contains(f.name)) {
         state_inputs.push_back(f);
+        if (livehd::graph_util::is_activation_port(f.name)) {
+          state_inputs.back().has_init = true;
+          state_inputs.back().init_words = {1};
+        }
       } else {
         res.clocks.push_back(f.name);
       }
@@ -7964,6 +8310,7 @@ Result Gen::run(const Sim_objects& out) {
       reg_fields.push_back(f);
     }
     res.undefined_any_word = gate.undefined_any_word;
+    res.checks_on_word = checks_on_ == Tape::none ? -1 : static_cast<int64_t>(tape.locs[tape.arrays[checks_on_].loc]);
     for (const auto& site : undefined_sites_) {
       res.undefined.push_back({site.what, site.where, tape.locs[tape.arrays[site.array].loc], livehd::graph_util::is_lgundef_error(site.what)});
     }

@@ -267,6 +267,10 @@ std::vector<Set_option> list_set_options() {
                            "register written in the body, a carry without a declared type, a nested loop whose domain reads the index, …) "
                            "unrolls either way, with the reason in the pass.upass log. Backends that cannot consume the compact form expand it "
                            "themselves, so results are identical; only representation and speed differ"});
+  out.push_back(Set_option{"compile.keep_checks", "compile", "false",
+                           "true|false: keep an instance that nothing reads when it, or something below it, has an `assert`, "
+                           "`assert_always` or `assume`. `lhd sim` does so for the sources it compiles; use it for an `lg:`/`ln:` library "
+                           "that a simulation loads"});
   out.push_back(Set_option{"compile.specialize_modules", "compile", "true",
                            "specialize constants and bounded feedback before cycle checking (64 contexts per definition, even with state). "
                            "Retain the original roots and only their reachable specialized definitions. Useful for configurable "

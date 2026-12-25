@@ -1,0 +1,172 @@
+// An assert of a fluid body holds in the cycles its stage commits.
+fluid f(a:U8) -> (r:U8) {
+  assert(a != 5, "payload")
+  r = a
+}
+fluid g(a:U8) -> (r:U8) {
+  fluid stage[1] t = a
+  assert(t != 5, "late payload")
+  r = t
+}
+test f.idle {
+  mut u = f
+  tick 6 {
+    u.a_valid = clock >= 3
+    u.a = if clock < 3 { 5 } else { 4 }
+    u.r_retry = false
+    step
+  }
+}
+test f.bad {
+  mut u = f
+  tick 6 {
+    u.a_valid = clock >= 3
+    u.a = 5
+    u.r_retry = false
+    step
+  }
+}
+test g.stall {
+  mut u = g
+  tick 10 {
+    u.a_valid = clock == 3
+    u.a = 5
+    u.r_retry = clock < 6
+    step
+  }
+}
+test g.idle {
+  mut u = g
+  tick 6 {
+    u.a_valid = false
+    u.a = 5
+    u.r_retry = false
+    step
+  }
+}
+// A comb called by the stage asserts then too, and an `if` of the comb still counts.
+comb val(a:U8, c:Bool) -> (r:U8) {
+  if c { assert(a != 5, "comb value") }
+  r = a
+}
+comb vd(a:U8) -> () {
+  assert(a != 6, "comb void")
+}
+fluid h(a:U8) -> (r:U8) {
+  const x = val(a=a, c=true)
+  if a != 4 { vd(a=x) }
+  r = if a#[7] == 1 { val(a=x, c=false) } else { val(a=x, c=true) }
+}
+test h.idle {
+  mut u = h
+  tick 6 {
+    u.a_valid = clock >= 3
+    u.a = if clock < 3 { clock#[0..=1] + 5 } else { 4 }
+    u.r_retry = false
+    step
+  }
+}
+test h.value {
+  mut u = h
+  tick 6 {
+    u.a_valid = clock >= 3
+    u.a = if clock < 5 { 5 } else { 4 }
+    u.r_retry = clock < 4
+    step
+  }
+}
+test h.void {
+  mut u = h
+  tick 6 {
+    u.a_valid = clock >= 3
+    u.a = 6
+    u.r_retry = false
+    step
+  }
+}
+// The commit is that of the stage that makes the call: in the value of a `fluid stage`, in an override, in a loop
+// that steers the token.
+fluid sv(a:U8) -> (r:U8) {
+  const x = a
+  fluid stage[1] t = x
+  fluid stage[1] u = val(a=t, c=true)
+  r = u
+}
+fluid so(a:U8) -> (r:U8) {
+  r = a
+  r.[valid] = val(a=a, c=true) != 9
+}
+comb steps(a:U8, n:U4) -> (r:U8) {
+  mut s:U8 = 0
+  for k in 0..<8 {
+    if k >= n { break }
+    assert(a != 6, "step")
+    s = s ^ (a >> k)
+  }
+  r = s
+}
+fluid sl(a:U8, n:U4) -> (r:U8, t:U8) {
+  const x = steps(a=a, n=n)
+  if x#[0] == 1 { r = x } else { t = x }
+}
+test sv.idle {
+  mut u = sv
+  tick 6 {
+    u.a_valid = false
+    u.a = 5
+    u.r_retry = false
+    step
+  }
+}
+test sv.token {
+  mut u = sv
+  tick 8 {
+    u.a_valid = clock == 2
+    u.a = 5
+    u.r_retry = false
+    step
+  }
+}
+test so.idle {
+  mut u = so
+  tick 6 {
+    u.a_valid = clock >= 3
+    u.a = if clock < 3 { 5 } else { 4 }
+    u.r_retry = false
+    step
+  }
+}
+test sl.idle {
+  mut u = sl
+  tick 6 {
+    u.a_valid = true
+    u.n_valid = false
+    u.a = 6
+    u.n = 2
+    u.r_retry = false
+    u.t_retry = false
+    step
+  }
+}
+test sl.token {
+  mut u = sl
+  tick 6 {
+    u.a_valid = true
+    u.n_valid = clock >= 3
+    u.a = 6
+    u.n = 2
+    u.r_retry = false
+    u.t_retry = false
+    step
+  }
+}
+// The comb tested on its own has no caller: it always runs.
+test steps.alone {
+  mut u = steps
+  tick 4 {
+    u.a = if clock < 2 { 9 } else { 6 }
+    u.n = 1
+    step
+    if clock < 2 { assert(u.r == 9) }
+  }
+}

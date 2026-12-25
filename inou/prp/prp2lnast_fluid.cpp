@@ -804,6 +804,7 @@ private:
   std::vector<absl::flat_hash_set<std::string>> try_mem_writes_;                     // memories/arrays written inside each open try
   absl::flat_hash_set<std::string> closed_try_mem_;                                  // ... inside a try that has closed (no later read)
   std::vector<int> else_stack_;                                                      // the tries whose else arm is being walked
+  int loop_commit_ = -1;  // the stage of the loop being walked, whose commit was marked before it (stmt)
   std::vector<int> else_cond_;                                                       // per open else arm: if/match/loop bodies entered inside it
   absl::flat_hash_set<std::string> cond_flags_;                                      // flags set under control flow inside an else arm
   absl::flat_hash_map<int, int> else_parent_;                                        // try scope -> the else context its statement sits in
@@ -1433,6 +1434,22 @@ private:
   }
 
   void stmt(Ast* s, int k, int depth, std::vector<Ast*>& out) {
+    // An assertion, also one of a comb called here, is made when the stage
+    // completes: until then the values it reads may belong to no token. A loop
+    // is told once, before it: its body may become a unit of its own.
+    if (!is_block(s) && loop_commit_ != k && calls_function(s)) {
+      need_go(k);
+      out.push_back(synth(std::format("{}(___fl{}_go)", Prp2lnast::fluid_commit_marker, k), s));
+    }
+    const int outer_loop = loop_commit_;
+    if (is_loop(s)) {
+      loop_commit_ = k;
+    }
+    walk_stmt(s, k, depth, out);
+    loop_commit_ = outer_loop;
+  }
+
+  void walk_stmt(Ast* s, int k, int depth, std::vector<Ast*>& out) {
     Ast* decl = (s->kind == K::assignment || s->kind == K::declaration_statement) ? kid(s, F::f_decl) : nullptr;
     if (decl != nullptr && kid(decl, F::f_fluid) != nullptr) {
       fluid_decl(s, decl, k, depth, out);
@@ -1684,6 +1701,17 @@ private:
         }
       }
     }
+  }
+
+  [[nodiscard]] static bool is_loop(const Ast* s) { return s->kind == K::for_statement || s->kind == K::while_statement || s->kind == K::loop_statement; }
+
+  // A call in `s` (every assertion is one), but for the blocks whose statements are walked on their own.
+  [[nodiscard]] static bool calls_function(const Ast* s) {
+    const auto calls = [](const auto& self, const Ast* a) -> bool {
+      return a->kind == K::function_call_expression || std::ranges::any_of(a->kids, [&](const Ast* c) { return self(self, c); });
+    };
+    const bool arms = s->kind == K::if_expression || s->kind == K::match_expression;
+    return s->kind == K::function_call_expression || std::ranges::any_of(s->kids, [&](const Ast* c) { return !(arms && is_block(c)) && calls(calls, c); });
   }
 
   void need_go(int k) {

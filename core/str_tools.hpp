@@ -138,19 +138,24 @@ namespace str_tools {
 }
 
 // Canonical reset-name test, token-aware so "first"/"burst" don't match.
-// negreset (active-low) is inferred from an _n / _ni / n-suffix spelling.
+// negreset (active-low) is inferred from an _n / _ni spelling, or from the token
+// itself (`rstn`, `nreset`, the AMBA `aresetn`) wherever it is in the name.
 // Shared by the LEC reset harness and the slang reset demotion so the token
 // set cannot drift between them.
 [[nodiscard]] inline bool reset_name_polarity(std::string_view name, bool& negreset) {
   const auto lc = ascii_fold(name);
   bool tok_match = false;
+  bool tok_low = false;
   size_t start = 0;
   for (size_t i = 0; i <= lc.size(); ++i) {
     if (i == lc.size() || lc[i] == '_') {
       std::string_view tok = std::string_view(lc).substr(start, i - start);
-      if (tok == "rst" || tok == "reset" || tok == "rstn" || tok == "resetn" || tok == "arst" || tok == "areset" || tok == "nrst" || tok == "nreset"
-          || tok == "por") {
+      if (tok == "rst" || tok == "reset" || tok == "arst" || tok == "areset" || tok == "por") {
         tok_match = true;
+      } else if (tok == "rstn" || tok == "resetn" || tok == "arstn" || tok == "aresetn" || tok == "presetn" || tok == "hresetn" || tok == "nrst"
+                 || tok == "nreset") {
+        tok_match = true;
+        tok_low = true;
       }
       start = i + 1;
     }
@@ -159,7 +164,7 @@ namespace str_tools {
     return false;
   }
   const auto ends = [&lc](std::string_view s) { return ends_with(lc, s); };
-  negreset = ends("_n") || ends("_ni") || ends("_n_i") || ends("_ni_i") || lc == "rstn" || lc == "resetn" || ends("nrst") || ends("nreset");
+  negreset = tok_low || ends("_n") || ends("_ni") || ends("_n_i") || ends("_ni_i") || ends("nrst") || ends("nreset");
   return true;
 }
 

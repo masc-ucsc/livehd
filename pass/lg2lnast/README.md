@@ -76,10 +76,11 @@ lower to a read-modify-write of the entry with one conditional `set_mask` per la
 that form is verified by simulation (`lnast_llvm_diff_test`, `mem_bytes`) but LEC refutes its
 round trip on an uninitialized memory, so it is not in the LEC list. A Sub instance cycle (the
 `fcall` form needs every argument before any output) is broken with a settled net, not by splicing
-(item 11 below); `fproperty` and `lgassert`
-markers are skipped, and so is `lgundef` except for `lhd sim` (`lower(..., sim_markers)`), which keeps it
-as `fcall(<marker name>, lgundef, store(cond, c))` for `lnast_llvm` to report (sim.warn_undefined; tolg
-has no such module). For the same warnings, the LNAST nodes lowered from a Div/Rem or a memory carry the
+(item 11 below); `lgassert` markers are skipped, and so are `lgundef` and `fproperty` except for `lhd sim`
+(`lower(..., sim_markers)`), which keeps each as `fcall(<marker name>, lgundef, store(cond, c))` for
+`lnast_llvm` to report (sim.warn_undefined; tolg has no such module). The marker of an assertion holds in its
+false cycles and is named after its kind (`assert`, `assert_always` or `assume`) and message; `assume_nocheck`
+has none. In a rolled loop it covers the active trips. For the same warnings, the LNAST nodes lowered from a Div/Rem or a memory carry the
 cell's source line (`srcid`). `Latch` cells are registers
 with `latch`/`enable`/`enable_high` attributes (the front end's `reg l:[latch=true, enable=g]`) and a
 `Clock_cell` is `Clock(clock_pin=clk, enable=en)`. Cells are ordered before any statement is built.

@@ -266,6 +266,9 @@ inline constexpr std::string_view lgundef_module_name = "lgundef";
 // consumers recognize the marker by this payload (no fproperty kind or lgassert
 // location starts with \x1f).
 inline constexpr std::string_view lgundef_name_prefix = "\x1flgundef\x1f";
+// In the name of the register that samples an assertion of a clocked Verilog process (`fresh_local` in
+// inou/slang/slang_structure.cpp).
+inline constexpr std::string_view assert_sample_stem = "_assert_sample_";
 // The <what> of an invalid-read check (an `lgundef` minted by tolg at
 // a commit point; "invalid read (<detail>)"). Unlike the other sites, a hit is a
 // simulation ERROR: the simulator fails the test. Recognized by
@@ -277,8 +280,13 @@ inline constexpr std::string_view lgundef_invalid_read = "invalid read";
 // simulation ERROR like an invalid read. The marker carries a second argument, the memory,
 // whose clock (edge and gates) says when the check is made; it is not made during reset.
 inline constexpr std::string_view lgundef_memory_collision = "memory collision";
+// The <what> of an `assert` / `assert_always` / `assume` of a design body (an `fproperty`
+// marker, which pass/lg2lnast turns into this one for `lhd sim`): "<kind>", or
+// "<kind>: <message>". A hit fails the test like an `assert` of the test itself. It is made at every
+// clock edge, except that only `assert_always` is made during reset.
+[[nodiscard]] inline bool is_lgundef_assert(std::string_view what) { return what.starts_with("assert") || what.starts_with("assume"); }
 [[nodiscard]] inline bool is_lgundef_error(std::string_view what) {
-  return what.starts_with(lgundef_invalid_read) || what.starts_with(lgundef_memory_collision);
+  return what.starts_with(lgundef_invalid_read) || what.starts_with(lgundef_memory_collision) || is_lgundef_assert(what);
 }
 // A <what> prefix for a check that applies only while its module
 // is the TOP of the simulation (an output commit point: inside an instance the
@@ -296,6 +304,19 @@ inline constexpr std::string_view lgundef_top_only = "@top ";
 // lgassert it is a recognized PRIMITIVE, not a real sub-graph, so LEC (which
 // compares data outputs) is unaffected.
 inline constexpr std::string_view fproperty_module_name = "fproperty";
+// The hidden input of a `comb` that asserts: its assertions are made when it is true (the fluid stage that calls it
+// commits). No output depends on it. Minted where a fluid stage calls the comb, and for a simulation on each one.
+inline constexpr std::string_view check_commit_port = "__check_commit";
+
+// A hidden input that says that the caller runs the body in this cycle (`__valid`, `__valid_v<k>` and
+// check_commit_port, minted by upass/tolg). A body that is simulated on its own, with no caller, always runs.
+[[nodiscard]] inline bool is_activation_port(std::string_view name) {
+  if (name == "__valid" || name == check_commit_port) {
+    return true;
+  }
+  constexpr std::string_view path = "__valid_v";
+  return name.size() > path.size() && name.starts_with(path) && name.find_first_not_of("0123456789", path.size()) == std::string_view::npos;
+}
 
 // The reserved marker primitives (fproperty, lgassert, lgundef): body-less,
 // stateless, no hardware. One predicate so a new marker reaches every walk.

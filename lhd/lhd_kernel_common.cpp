@@ -1732,8 +1732,8 @@ void check_known_set_passes(const Options& opts) {
                       "use --set compile.unroll=false (the default) to preserve loops, or compile.unroll=true for benchmarking; "
                       "there are no per-array or trip-count controls"};
     }
-    if (pass == "compile" && flag == "unroll") {
-      // Kernel gate seeded into pass.upass as `unroll` (compile_sources).
+    if (pass == "compile" && (flag == "unroll" || flag == "keep_checks")) {
+      // Kernel gates seeded into pass.upass (compile_sources).
       if (!str_tools::parse_bool(value).has_value()) {
         throw Lhd_error{"usage", std::format("--set/--config compile.{} expects true|false, got '{}'", flag, value), ""};
       }
@@ -2143,15 +2143,21 @@ bool satopt_during_compile(const Options& opts) {
   return satopt_setting(opts).value_or(false);
 }
 
-bool compile_unroll_requested(const Options& opts) {
-  bool unroll = false;
+namespace {
+bool compile_gate(const Options& opts, std::string_view name) {
+  bool on = false;
   for (const auto& [key, value] : opts.sets) {
-    if (key == "compile.unroll") {
-      unroll = str_tools::parse_bool(value).value_or(false);
+    if (key == name) {
+      on = str_tools::parse_bool(value).value_or(false);
     }
   }
-  return unroll;
+  return on;
 }
+}  // namespace
+
+bool compile_unroll_requested(const Options& opts) { return compile_gate(opts, "compile.unroll"); }
+
+bool compile_keeps_checks(const Options& opts) { return compile_gate(opts, "compile.keep_checks"); }
 
 namespace {
 // A `compile.<flag>` boolean gate that defaults ON in debug builds and OFF in

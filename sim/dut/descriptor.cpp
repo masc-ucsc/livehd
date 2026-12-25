@@ -253,13 +253,18 @@ Dut decode(const Json& j, std::string_view stem) {
     }
   }
 
-  const auto& any = member(j, "undefined_any_word", false);
-  if (!any.IsNull()) {
-    if (!any.IsInt64() || any.GetInt64() < -1 || (any.GetInt64() >= 0 && any.GetUint64() >= u.words)) {
-      invalid("undefined_any_word");
+  const auto state_word = [&](const char* key) -> int64_t {
+    const auto& word = member(j, key, false);
+    if (word.IsNull()) {
+      return -1;
     }
-    u.undefined_any_word = any.GetInt64();
-  }
+    if (!word.IsInt64() || word.GetInt64() < -1 || (word.GetInt64() >= 0 && word.GetUint64() >= u.words)) {
+      invalid(key);
+    }
+    return word.GetInt64();
+  };
+  u.undefined_any_word = state_word("undefined_any_word");
+  u.checks_on_word = state_word("checks_on_word");
   each(j, "undefined", [&](const auto& x) {
     if (!x.IsObject() || number(x, "word", true) >= u.words) {
       invalid("undefined");
@@ -471,6 +476,10 @@ bool write_dut(const std::filesystem::path& dir, const Dut& u) {
   if (u.undefined_any_word >= 0) {
     w.Key("undefined_any_word");
     w.Int64(u.undefined_any_word);
+  }
+  if (u.checks_on_word >= 0) {
+    w.Key("checks_on_word");
+    w.Int64(u.checks_on_word);
   }
   w.Key("undefined");
   w.StartArray();

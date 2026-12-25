@@ -1,0 +1,22 @@
+const dut_m = import("lg:design_assert_reset_data")
+
+test data.held {
+  mut u = dut_m
+  tick 10 {
+    u.por_n = clock >= 1
+    u.rst = clock < 5
+    u.flush = false
+    u.d = if clock < 5 { 9 } else { 1 }
+    step
+  }
+}
+test data.flush {
+  mut u = dut_m
+  tick 10 {
+    u.por_n = clock >= 1
+    u.rst = clock < 5
+    u.flush = clock == 7
+    u.d = if clock == 7 { 9 } else { 1 }
+    step
+  }
+}

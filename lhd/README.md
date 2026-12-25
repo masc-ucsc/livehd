@@ -939,8 +939,9 @@ snapshot. `--restart-cycle N` loads the nearest compatible snapshot at or
 before N. The testbench's `clock` variable still starts at zero in each
 `tick`, while replay uses an absolute cycle number across the test.
 
-A test with a failure (an assert, an invalid read, or a read of an
-`ordering="none"` memory at an address written in the same cycle) runs
+A test with a failure (an assert of the test or of the design, an invalid read,
+or a read of an `ordering="none"` memory at an address written in the same
+cycle) runs
 `sim.stop_after_fail` more cycles and stops. The default is 4; `none` runs it
 to the end.
 

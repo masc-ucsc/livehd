@@ -810,6 +810,7 @@ struct Io_setup {
   std::string valid_name;
   bool valid_minted = false;
   bool valid_active = false;
+  bool holds_checks = false;  // it has the hidden input graph_util::check_commit_port
   // The unit's Clear (its declared `Clear` input, or the minted
   // `clear`); empty = no clear reaches it (the constant false).
   std::string clear_name;
@@ -1121,8 +1122,9 @@ struct Valid_demand {
         // A runtime assert (not the elaboration-only `cassert`, not a
         // sim.warn_undefined marker) reads its condition as a side effect.
         const auto k = lnast.get_sibling_next(d0);
-        if (k.is_invalid() || !Lnast_ntype::is_const(lnast.get_type(k))
-            || (lnast.get_name(k) != "__fkind__cassert" && lnast.get_name(k) != "__fkind__undefined")) {
+        if (!lnast.is_commit_marker(nid)
+            && (k.is_invalid() || !Lnast_ntype::is_const(lnast.get_type(k))
+                || (lnast.get_name(k) != "__fkind__cassert" && lnast.get_name(k) != "__fkind__undefined"))) {
           chk_roots.emplace_back(lnast.get_name(d0));
         }
       }
@@ -2365,7 +2367,7 @@ private:
       return;
     }
     if (N::is_cassert(t)) {
-      if (!c0.is_invalid() && N::is_ref(ln.get_type(c0))
+      if (!c0.is_invalid() && N::is_ref(ln.get_type(c0)) && !ln.is_commit_marker(nid)
           && (c1.is_invalid() || !N::is_const(ln.get_type(c1)) || (ln.get_name(c1) != "__fkind__cassert" && ln.get_name(c1) != "__fkind__undefined"))) {
         add_sink("C", read(ln.get_name(c0)));
       }
@@ -3687,6 +3689,7 @@ public:
       , valid_name_(std::move(io_setup.valid_name))
       , valid_minted_(io_setup.valid_minted)
       , valid_active_(io_setup.valid_active)
+      , holds_checks_(io_setup.holds_checks)
       , clear_name_(std::move(io_setup.clear_name))
       , clear_minted_(io_setup.clear_minted)
       , valid_taps_(io_setup.valid_taps)
@@ -4031,6 +4034,7 @@ public:
     check_builtin_memory_clocks();
     check_verilog_clock_idioms();
 
+    connect_check_commits();
     drop_shared_ctl_valids();
 
     // Lower the declared per-output intervals as pendings.
@@ -4302,6 +4306,7 @@ private:
     // override and restore, if/match arms inherit the enclosing color).
     const auto saved_color = cur_color_;
     const auto saved_synth = cur_synth_;
+    const auto saved_commit = check_commit_;
     auto saved_used = std::move(used_synth_);
     used_synth_.clear();
     for (auto c = lnast_->get_first_child(stmts); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
@@ -4333,6 +4338,7 @@ private:
     used_synth_.insert(saved_used.begin(), saved_used.end());
     cur_color_ = saved_color;
     cur_synth_ = saved_synth;
+    check_commit_ = saved_commit;
   }
 
   // The current statement's SourceId, re-minted into the graph's
@@ -8644,7 +8650,7 @@ private:
     std::vector<std::pair<int, int>> rd_replay;
     int64_t wensize = 1;  // the chunk count forward_mem_read splits a chunked write by
     // A write port's cell enable carries its fluid stage commit
-    // (lower_if, fluid_mem_gate_) that its forwarding must not: the cell
+    // (lower_if, fluid_go_gate_) that its forwarding must not: the cell
     // forwards nothing and same-cycle reads replay the writes in logic.
     bool fluid_gated = false;
     // Per WHOLE-array read (`x = mem`, and every rolled-loop body that reads the
@@ -8877,6 +8883,93 @@ private:
     const auto local = current_path_cond();
     Glue_scope glue(*this);
     return !valid_active_ ? local : and2(valid_pin(), local);
+  }
+
+  // The commit that the assertions here wait for (invalid: none): of the fluid
+  // stage, or of the one that calls this comb.
+  [[nodiscard]] Pin check_commit() {
+    if (!check_commit_.is_invalid()) {
+      Glue_scope glue(*this);
+      return nonzero1(check_commit_);
+    }
+    if (!holds_checks_) {
+      return {};
+    }
+    auto p = g_->get_input_pin(livehd::graph_util::check_commit_port);
+    set_ubits(p, 1);
+    return p;
+  }
+
+  // When an assertion is made: the execution context, at the commit.
+  [[nodiscard]] Pin check_path_cond() {
+    Glue_scope glue(*this);
+    return and2(effect_path_cond(), check_commit());
+  }
+
+  // The commit input of each comb whose assertions wait for it. A stage may
+  // steer its token by a result of that comb: its commit then depends on the
+  // instance it would drive. A copy whose results nobody reads makes the
+  // assertions of such an instance.
+  void connect_check_commits() {
+    for (const auto& [sub, commit] : check_commits_) {
+      constexpr auto port = livehd::graph_util::check_commit_port;
+      if (!depends_on(commit, sub)) {
+        sub.create_sink_pin(port).connect_driver(commit);
+        continue;
+      }
+      auto copy = make_node(Ntype_op::Sub);
+      if (const auto loop = sub.subnode_loop()) {
+        copy.set_subnode(sub.get_subnode_io(), *loop);
+      } else {
+        copy.set_subnode(sub.get_subnode_io());
+      }
+      if (const auto id = sub.attr(hhds::attrs::srcid); id.has()) {
+        copy.attr(hhds::attrs::srcid).set(id.get());
+      }
+      std::string name = absl::StrCat(sub.get_name(), "__checks");
+      for (uint32_t k = 1; !call_instance_names_.insert(name).second; ++k) {
+        name = absl::StrCat(sub.get_name(), "__checks", k);
+      }
+      copy.set_name(name);
+      for (const auto& sink : sub.inp_sorted_pins()) {
+        for (const auto& drv : sink.get_driver_pins()) {
+          auto from = drv;
+          if (!drv.is_const() && !livehd::graph_util::is_graph_input_pin(drv) && drv.get_master_node() == sub) {
+            from = copy.create_driver_pin(drv.get_port_id());  // carried from one trip of a loop to the next
+            livehd::graph_util::set_bits(from, livehd::graph_util::bits_of(drv));
+            livehd::graph_util::is_unsign(drv) ? livehd::graph_util::set_unsign(from) : livehd::graph_util::set_sign(from);
+          }
+          from.connect_sink(copy.create_sink_pin(sink.get_port_id()));
+        }
+      }
+      copy.create_sink_pin(port).connect_driver(commit);
+      sub.create_sink_pin(port).connect_driver(create_const(*g_, *Dlop::create_integer(0)));
+    }
+    check_commits_.clear();
+  }
+
+  // Whether `pin` depends on an output of `node` in the same cycle.
+  [[nodiscard]] static bool depends_on(const Pin& pin, const hhds::Node_class& node) {
+    absl::flat_hash_set<uint64_t> seen;
+    std::vector<Pin> work{pin};
+    while (!work.empty()) {
+      const auto p = work.back();
+      work.pop_back();
+      if (p.is_const() || livehd::graph_util::is_graph_input_pin(p)) {
+        continue;
+      }
+      const auto n = p.get_master_node();
+      if (n == node) {
+        return true;
+      }
+      if (!seen.insert(n.get_debug_nid()).second || livehd::graph_util::is_type_flop(n)) {
+        continue;
+      }
+      for (const auto& sink : n.inp_sorted_pins()) {
+        std::ranges::copy(sink.get_driver_pins(), std::back_inserter(work));
+      }
+    }
+    return false;
   }
 
   // Push one term (a branch condition, or its negation for a later arm/else).
@@ -10885,10 +10978,10 @@ private:
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 0)).connect_driver(addr);  // addr
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 3)).connect_driver(din);   // din
     auto en = path_en.is_invalid() ? en_const(true) : path_en;
-    if (!fluid_mem_gate_.empty() && !mi.is_array) {
+    if (!fluid_go_gate_.empty() && !mi.is_array) {
       // The stage commit gates the cell's enable; the forwarding
       // (Wr_site::en, replayed in logic by forward_mem_read) keeps path_en.
-      for (const auto& g : fluid_mem_gate_) {
+      for (const auto& g : fluid_go_gate_) {
         en = and2(en, g);
       }
       mi.fluid_gated = true;
@@ -15210,6 +15303,18 @@ private:
       sub.create_sink_pin("__valid").connect_driver(active);
       bound_ports.insert("__valid");
     }
+    if (constexpr auto port = livehd::graph_util::check_commit_port; gio->has_input(port) && bound_ports.insert(std::string(port)).second) {
+      auto commit = check_commit();
+      if (!gio->has_input("__valid") && !call_guard.is_invalid()) {  // from a library: this port alone tells it when it runs
+        Glue_scope glue(*this);
+        commit = and2(call_guard, commit);
+      }
+      if (commit.is_invalid()) {
+        sub.create_sink_pin(port).connect_driver(create_const(*g_, *Dlop::create_integer(1)));
+      } else {
+        check_commits_.emplace_back(sub, commit);  // connected once the body is complete
+      }
+    }
     // An input entry whose valid crosses the port takes its bound
     // actual's valid (an omitted input, bound to its default, is valid). A
     // callee whose data inputs carry no valid (a `pipe`, a rolled loop body, a
@@ -16604,6 +16709,9 @@ private:
       } else if (s == "__fkind__undefined") {
         kind = "undefined";
         nxt = lnast_->get_sibling_next(nxt);
+      } else if (s == "__fkind__commit") {  // no obligation: it gates the assertions of the rest of the block
+        check_commit_ = cond.pin;
+        return;
       }
     }
     if (!nxt.is_invalid() && Lnast_ntype::is_const(lnast_->get_type(nxt))) {
@@ -16692,7 +16800,7 @@ private:
     // operands go through it: `cond` because the user may assert any integer,
     // and `guard` because it is only 1-bit by convention (prp2lnast gives an
     // if-condition a synthetic `:bool`), not by construction.
-    const auto guard = effect_path_cond();
+    const auto guard = check_path_cond();
     const auto eff_cond = guard_implies(guard, cond.pin);
     auto sub = make_node(Ntype_op::Sub);
     sub.set_subnode(gio);
@@ -18849,9 +18957,9 @@ private:
     if (!unique && lnast_->is_fluid() && Lnast_ntype::is_ref(lnast_->get_type(child)) && is_fluid_go_name(lnast_->get_name(child))) {
       const auto body = lnast_->get_sibling_next(child);
       if (!body.is_invalid() && Lnast_ntype::is_stmts(lnast_->get_type(body)) && lnast_->is_last_child(body)) {
-        fluid_mem_gate_.push_back(nonzero1(leaf(child).pin));
+        fluid_go_gate_.push_back(nonzero1(leaf(child).pin));
         lower_stmts(body);
-        fluid_mem_gate_.pop_back();
+        fluid_go_gate_.pop_back();
         return;
       }
     }
@@ -19746,6 +19854,7 @@ private:
   std::string valid_name_;
   bool valid_minted_ = false;
   bool valid_active_ = false;
+  bool holds_checks_ = false;
   Pin valid_pin_;
   bool valid_pin_valid_ = false;
   std::string clear_name_;  // empty = no clear
@@ -19932,7 +20041,9 @@ private:
                     "of the stage N later");
     }
   }
-  std::vector<Pin> fluid_mem_gate_;  // open `if ___fl<k>_go` gates (lower_if)
+  std::vector<Pin> fluid_go_gate_;                               // open `if ___fl<k>_go` gates (lower_if)
+  Pin check_commit_;                                             // the last `__fkind__commit` marker of the open blocks: a fluid stage's commit
+  std::vector<std::pair<hhds::Node_class, Pin>> check_commits_;  // comb instance -> the commit its assertions wait for
 
   // `___fl<k>_go` (any SSA version): the commit wire of a fluid stage scope.
   [[nodiscard]] static bool is_fluid_go_name(std::string_view nm) {
@@ -25409,19 +25520,32 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   return lnast->tolg_needs_clear().value_or(false);
 }
 
+[[nodiscard]] bool tree_asserts(const Lnast& ln) {
+  if (ln.asserts().has_value()) {
+    return *ln.asserts();
+  }
+  for (const auto& nid : ln.depth_preorder(ln.get_root())) {
+    if (!nid.is_invalid() && ln.is_assertion(nid)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Activation is an ABI property of the CALLEE, but it is discovered at call
 // sites: a definition reached below a runtime if/match arm must be able to hold
 // every kind of state and suppress every property/side effect while that arm is
 // inactive. Include transitive descendants because an activated A may call B
 // unconditionally; B still runs in A's activation context.
-[[nodiscard]] std::vector<std::string> collect_guarded_callee_names(const std::shared_ptr<Lnast>& lnast) {
+// `at_commit` (optional) gets the callees that a fluid stage calls: their assertions wait for its commit.
+[[nodiscard]] std::vector<std::string> collect_guarded_callee_names(const std::shared_ptr<Lnast>& lnast, std::vector<std::string>* at_commit = nullptr) {
   std::vector<std::string> out;
-  std::function<void(const Lnast_nid&, bool)> walk = [&](const Lnast_nid& nid, bool guarded) {
+  std::function<void(const Lnast_nid&, bool, bool)> walk = [&](const Lnast_nid& nid, bool guarded, bool commit) {
     if (lnast->is_dce_dead(nid)) {
       return;
     }
     const auto type = lnast->get_type(nid);
-    if (guarded && Lnast_ntype::is_func_call(type)) {
+    if ((guarded || commit) && Lnast_ntype::is_func_call(type)) {
       auto dst = lnast->get_first_child(nid);
       auto cal = dst.is_invalid() ? dst : lnast->get_sibling_next(dst);
       if (!cal.is_invalid() && (Lnast_ntype::is_ref(lnast->get_type(cal)) || Lnast_ntype::is_const(lnast->get_type(cal)))) {
@@ -25429,7 +25553,12 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
         if (name.size() >= 2 && name.front() == '\'' && name.back() == '\'') {
           name = name.substr(1, name.size() - 2);
         }
-        out.emplace_back(std::move(name));
+        if (commit && at_commit != nullptr) {
+          at_commit->push_back(name);
+        }
+        if (guarded) {
+          out.emplace_back(std::move(name));
+        }
       }
     }
     const bool branches = Lnast_ntype::is_if(type) || Lnast_ntype::is_unique_if(type);
@@ -25438,10 +25567,11 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
       // child 0 is the first condition, evaluated in the surrounding context.
       // Every later child is an arm or a later condition, hence conditionally
       // reached. The runner has already removed compile-time-dead arms.
-      walk(c, guarded || (branches && ordinal != 0));
+      walk(c, guarded || (branches && ordinal != 0), commit);
+      commit = commit || lnast->is_commit_marker(c);
     }
   };
-  walk(lnast->get_root(), false);
+  walk(lnast->get_root(), false, false);
   return out;
 }
 
@@ -25630,6 +25760,8 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   // (lower_func_call), so it is a clock/reset root (some_call_omits).
   std::vector<std::tuple<size_t, std::string, size_t>> public_clock_reset_calls;  // (caller, callee name, child)
 
+  std::vector<size_t> commit_combs;                    // called by a fluid stage, whose commit says when assertions are made
+  std::vector<uint8_t> holds_checks(units.size(), 0);  // the ones that assert, and the combs that these call
   std::vector<uint8_t> control_root(units.size(), 0);
   for (size_t i = 0; i < units.size(); ++i) {
     clock[i] = units[i]->tolg_needs_clock().value_or(tree_declares_reg(units[i]));
@@ -25648,6 +25780,11 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     if (!units[i]->is_template()) {
       activation[i] |= control_root[i];
     }
+    // For a simulation each comb that asserts has the port, whoever calls it: a library serves a later fluid, and
+    // a caller that is gone changes no interface.
+    holds_checks[i] |= units[i]->is_graph_restored() ? units[i]->tolg_holds_checks()
+                                                     : units[i]->get_lambda_kind() == "comb" && !units[i]->is_verilog_origin() && !units[i]->is_template()
+                                                           && units[i]->asserts().value_or(false);
 
     for (const auto& name : collect_callee_names(units[i])) {
       const auto child = resolve_index(name, units[i]->get_top_module_name());
@@ -25676,9 +25813,15 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     if (units[i]->is_template()) {
       continue;
     }
-    for (const auto& name : collect_guarded_callee_names(units[i])) {
+    std::vector<std::string> at_commit;
+    for (const auto& name : collect_guarded_callee_names(units[i], &at_commit)) {
       if (const auto child = resolve_index(name, units[i]->get_top_module_name()); child.has_value()) {
         activation[*child] = 1;
+      }
+    }
+    for (const auto& name : at_commit) {
+      if (const auto child = resolve_index(name, units[i]->get_top_module_name()); child.has_value() && units[*child]->get_lambda_kind() == "comb") {
+        commit_combs.push_back(*child);
       }
     }
   }
@@ -25715,6 +25858,25 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
       clock[caller] |= some_call_omits(calls->second, *units[child], &is_clock_candidate);
       reset[caller] |= some_call_omits(calls->second, *units[child], &is_reset_candidate);
     }
+  }
+  if (!commit_combs.empty()) {
+    std::vector<uint8_t> asserting(units.size(), 0);
+    std::vector<std::vector<size_t>> callers(units.size());
+    for (size_t i = 0; i < units.size(); ++i) {
+      asserting[i] = tree_asserts(*units[i]);
+      for (const auto child : edges[i]) {
+        callers[child].push_back(i);
+      }
+    }
+    flood(asserting, callers);
+    std::vector<std::vector<size_t>> asserting_edges(units.size());
+    for (size_t i = 0; i < units.size(); ++i) {
+      std::ranges::copy_if(edges[i], std::back_inserter(asserting_edges[i]), [&](size_t child) { return asserting[child] != 0; });
+    }
+    for (const auto child : commit_combs) {
+      holds_checks[child] |= asserting[child];
+    }
+    flood(holds_checks, asserting_edges);
   }
   flood(activation, edges);
   flood(clock, clock_reverse);
@@ -25845,6 +26007,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     units[i]->set_tolg_needs_clock(clock[i] != 0);
     units[i]->set_tolg_needs_reset(reset[i] != 0);
     units[i]->set_tolg_activation_capable(activation[i] != 0);
+    units[i]->set_tolg_holds_checks(holds_checks[i] != 0);
     const bool mint_clear = !clear_decl[i] && clear_reach[i] && clear_down[i] && !units[i]->is_verilog_origin()
                             && (units[i]->get_lambda_kind() == "mod" || units[i]->get_lambda_kind() == "pipe");
     cache.needs_clear.emplace(units[i].get(), mint_clear);
@@ -26650,6 +26813,12 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
     }
   }
 
+  const bool holds_checks = lnast->tolg_holds_checks();
+  if (holds_checks) {
+    (void)plan.want(livehd::graph_util::check_commit_port, /*is_input=*/true, pid++);
+    plan.stamp(livehd::graph_util::check_commit_port, 1, true);
+  }
+
   if (const auto before = apply_io_plan(lib, *gio, plan)) {
     check_foreign_instances(lib, *gio, *before, registry);
   }
@@ -26662,6 +26831,7 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
           valid_name,
           valid_minted,
           valid_active,
+          holds_checks,
           clear_name,
           clear_minted,
           valid_taps,

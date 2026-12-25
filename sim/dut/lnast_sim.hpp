@@ -41,6 +41,7 @@ struct Sim_emitted {
   size_t instructions = 0;
   size_t invalid_checks = 0;    // residual invalid-read checks the kernels evaluate
   size_t collision_checks = 0;  // reads of `ordering="none"` memories checked against its writes
+  size_t assert_checks = 0;     // assertions of the design
 };
 
 Sim_emitted emit_sim(const Sim_request& request);

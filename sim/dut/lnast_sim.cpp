@@ -149,6 +149,7 @@ sim::Dut describe_kernels(const Result& gen, std::string_view stem, std::string_
     add_field(f, f.entries != 0 ? sim::Dut_field::memory : sim::Dut_field::reg);
   }
   dut.undefined_any_word = gen.undefined_any_word;
+  dut.checks_on_word = gen.checks_on_word;
   for (const auto& site : gen.undefined) {
     dut.undefined.push_back({site.what, site.where, site.word, site.fatal});
   }
@@ -529,8 +530,10 @@ Sim_emitted emit_sim(const Sim_request& request) {
     }
     for (const auto& site : dut.undefined) {
       const bool collision = site.what.starts_with(graph_util::lgundef_memory_collision);
+      const bool assertion = graph_util::is_lgundef_assert(site.what);
       result.collision_checks += collision;
-      result.invalid_checks += site.fatal && !collision;
+      result.assert_checks += assertion;
+      result.invalid_checks += site.fatal && !collision && !assertion;
     }
     if (!sim::write_dut(request.odir, dut)) {
       return fail("could not write " + base + ".dut.json");

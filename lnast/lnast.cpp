@@ -593,3 +593,22 @@ absl::flat_hash_map<std::string, std::string> Lnast::top_level_import_bindings()
   }
   return out;
 }
+
+namespace {
+// The kind of a `cassert` node, a constant behind its operand (none: an `assert`).
+std::string_view cassert_kind(const Lnast& ln, const Lnast_nid& nid) {
+  const auto cond = ln.get_first_child(nid);
+  const auto kind = cond.is_invalid() ? cond : ln.get_sibling_next(cond);
+  return kind.is_invalid() || !Lnast_ntype::is_const(ln.get_type(kind)) ? std::string_view{} : ln.get_name(kind);
+}
+}  // namespace
+
+bool Lnast::is_assertion(const Lnast_nid& nid) const {
+  if (!Lnast_ntype::is_cassert(get_type(nid))) {
+    return false;
+  }
+  const auto kind = cassert_kind(*this, nid);
+  return kind != "__fkind__cassert" && kind != "__fkind__assume_nocheck" && kind != "__fkind__undefined" && kind != "__fkind__commit";
+}
+
+bool Lnast::is_commit_marker(const Lnast_nid& nid) const { return Lnast_ntype::is_cassert(get_type(nid)) && cassert_kind(*this, nid) == "__fkind__commit"; }

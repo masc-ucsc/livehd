@@ -3371,6 +3371,27 @@ void uPass_runner::process_verbatim(Pass_method fn) {
 
 // ── comb-call inliner ──────────────────────────────────────────────────────
 
+// A call that is kept though nothing reads its result: its callee asserts something. A recursive body has no
+// hardware of its own, so a call to it is not.
+bool uPass_runner::calls_check(const Lnast& ln, const Lnast_nid& call) const {
+  if (!reg().keep_checks || !Lnast_ntype::is_func_call(ln.get_type(call))) {
+    return false;
+  }
+  const auto callee = ln.get_sibling_next(ln.get_first_child(call));
+  if (!callee.is_valid()) {
+    return false;
+  }
+  auto name = ln.get_name(callee);  // a constant once an alias is folded
+  if (name.size() >= 2 && name.front() == '\'' && name.back() == '\'') {
+    name = name.substr(1, name.size() - 2);
+  }
+  if (checking_clones_.contains(name)) {
+    return true;
+  }
+  const auto body = lookup_callee(name);
+  return body && reg().checking_callees.contains(body->get_top_module_name()) && !reg().recursive_callees.contains(body->get_top_module_name());
+}
+
 const uPass_function_registry& uPass_runner::reg() const {
   // A runner that never had a registry pointed at it (e.g. the bitwidth-only
   // runner) sees an immortal empty registry — no inlining, no crashes.
@@ -3385,6 +3406,58 @@ std::shared_ptr<Lnast> uPass_function_registry::lookup_callee(std::string_view n
   };
   return upass::resolve_lexical_callee(
       name, caller, [&](std::string_view key) { return find(function_registry, key); }, [&](std::string_view suffix) { return find(suffixes, suffix); });
+}
+
+void uPass_function_registry::scan_checks(const Lnast& ln, Lnast_facts& f) const {
+  f.checks = keep_checks && ln.asserts().value_or(false);
+  for (const auto& nid : ln.depth_preorder(ln.get_root())) {
+    if (nid.is_invalid()) {
+      continue;
+    }
+    f.checks = f.checks || (keep_checks && ln.is_assertion(nid));
+    if (ln.get_type(nid) != Lnast_ntype::Lnast_ntype_func_call) {
+      continue;
+    }
+    auto c0 = ln.get_first_child(nid);
+    if (!c0.is_valid()) {
+      continue;
+    }
+    auto c1 = ln.get_sibling_next(c0);  // callee-name child
+    if (!c1.is_valid() || ln.get_type(c1) != Lnast_ntype::Lnast_ntype_ref) {
+      continue;
+    }
+    f.callee_names.emplace_back(ln.get_name(c1));
+  }
+  if (!keep_checks || ln.is_verilog_origin()) {
+    return;
+  }
+  absl::flat_hash_set<std::string_view> roots;
+  for (const std::string_view name : f.callee_names) {
+    roots.insert(name.substr(0, name.find('.')));
+  }
+  const bool file = !ln.get_top_module_name().contains('.');  // what it defines, its functions may call
+  for (const auto& e : ln.io_meta().inputs) {
+    if (roots.contains(e.name)) {
+      f.values.insert(e.name);
+    }
+  }
+  for (const auto& nid : ln.depth_preorder(ln.get_root())) {
+    if (nid.is_invalid() || Lnast_ntype::is_func_call(ln.get_type(nid)) || !Lnast_ntype::defines_first_child(ln.get_type(nid))) {
+      continue;
+    }
+    const auto dst = ln.get_first_child(nid);
+    if (dst.is_valid() && Lnast_ntype::is_ref(ln.get_type(dst)) && (file || roots.contains(ln.get_name(dst)))) {
+      f.values.emplace(ln.get_name(dst));
+    }
+  }
+}
+
+bool uPass_function_registry::calls_through_value(std::string_view caller, std::string_view callee) const {
+  const auto root = callee.substr(0, callee.find('.'));
+  return std::ranges::any_of(std::array{caller, caller.substr(0, caller.find('.'))}, [&](std::string_view unit) {
+    const auto it = facts.find(unit);
+    return it != facts.end() && it->second.values.contains(root);
+  });
 }
 
 void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& lnasts) {
@@ -3420,7 +3493,12 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
     // graph is irrelevant to this compile. Skip the full body walk — it is the
     // dominant per-import cost on a large design (the loaded bodies are big).
     if (ln->is_pre_elaborated()) {
-      facts.emplace(std::move(name), Lnast_facts{});
+      Lnast_facts f;
+      if (keep_checks) {
+        scan_checks(*ln, f);
+        f.body_elsewhere = true;
+      }
+      facts.emplace(std::move(name), std::move(f));
       continue;
     }
 
@@ -3430,20 +3508,7 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
     // Resolution to a registered module is deferred to phase 2 so a forward
     // reference (callee folded in by a later ensure) still resolves, matching
     // the old full-registry rebuild.
-    for (const auto& nid : ln->depth_preorder(ln->get_root())) {
-      if (nid.is_invalid() || ln->get_type(nid) != Lnast_ntype::Lnast_ntype_func_call) {
-        continue;
-      }
-      auto c0 = ln->get_first_child(nid);
-      if (!c0.is_valid()) {
-        continue;
-      }
-      auto c1 = ln->get_sibling_next(c0);  // callee-name child
-      if (!c1.is_valid() || ln->get_type(c1) != Lnast_ntype::Lnast_ntype_ref) {
-        continue;
-      }
-      f.callee_names.emplace_back(ln->get_name(c1));
-    }
+    scan_checks(*ln, f);
 
     // (b) Inlinability classification. Phase C supports: a real signature, every
     // declared output written by name, and no positional-placeholder params /
@@ -3493,10 +3558,11 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
           }
         }
       }
-      if (!has_side_effect) {
+      if (!has_side_effect && f.callee_names.empty()) {
         facts.emplace(std::move(name), std::move(f));
         continue;  // pure / implicit-return zero-output comb — leave as a call
       }
+      f.effect_in_callee = !has_side_effect;
     }
     // Scan the body STMTS only (skip the io node — its `-> (a,b)` output decl is
     // itself a tuple node). We need just `defined` (written dsts) + whether a
@@ -3584,7 +3650,7 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
   absl::flat_hash_map<std::string, std::vector<std::string>> edges;
   for (const auto& [name, f] : facts) {
     for (const auto& cn : f.callee_names) {
-      if (auto tgt = lookup_callee(cn)) {
+      if (auto tgt = f.body_elsewhere ? nullptr : lookup_callee(cn)) {
         edges[name].emplace_back(tgt->get_top_module_name());
       }
     }
@@ -3611,10 +3677,38 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
     }
   }
 
+  absl::flat_hash_map<std::string, std::vector<std::string>> callers;
+  std::vector<std::string> checking;
+  checking_callees.clear();
+  if (keep_checks) {
+    for (const auto& [name, f] : facts) {
+      bool checks = f.checks;
+      for (const auto& cn : f.callee_names) {
+        if (const auto body = lookup_callee(cn, name)) {
+          callers[std::string(body->get_top_module_name())].push_back(name);
+        } else {
+          checks = checks || calls_through_value(name, cn);
+        }
+      }
+      if (checks) {
+        checking.push_back(name);
+      }
+    }
+  }
+  while (!checking.empty()) {
+    const auto name = std::move(checking.back());
+    checking.pop_back();
+    if (checking_callees.insert(name).second) {
+      if (const auto it = callers.find(name); it != callers.end()) {
+        checking.insert(checking.end(), it->second.begin(), it->second.end());
+      }
+    }
+  }
+
   inlinable_callees.clear();
   sub_convertible_combs.clear();
   for (const auto& [name, f] : facts) {
-    if (f.inlinable) {
+    if (f.inlinable && (!f.effect_in_callee || checking_callees.contains(name))) {
       inlinable_callees.insert(name);
     }
     if (f.sub_candidate && !recursive_callees.contains(name)) {
@@ -8684,6 +8778,9 @@ bool uPass_runner::try_inline_func_call() {
   if (!callee) {
     lm->restore_cursor(saved);
     return false;  // not a known comb body → typecast / cell-op / marker path
+  }
+  if (const auto& name = callee->get_top_module_name(); reg().checking_callees.contains(name) && !reg().recursive_callees.contains(name)) {
+    checking_clones_.insert(callee_var);  // an alias (`const f = import("file.fun")`) may be all that the call names
   }
   // An imported record (or one of its fields) may still be empty in this
   // walk. Specializing now would bind its temporary as a type name. The
@@ -16175,6 +16272,21 @@ void uPass_runner::lift_or_share_loop(const Lnast_nid& body_stmts, Loop_roll_pla
   }
   plan.mangled = std::format("{}.__loop{}", lm->outlining_owner(), roll_seq_);
   ++roll_seq_;
+  if (reg().keep_checks) {
+    const auto& ln = *lm->get_lnast();
+    for (const auto& nid : ln.depth_preorder(body_stmts)) {
+      if (nid.is_invalid()) {
+        continue;
+      }
+      const auto callee = Lnast_ntype::is_func_call(ln.get_type(nid)) ? ln.get_sibling_next(ln.get_first_child(nid)) : Lnast_nid{};
+      const bool by_value
+          = callee.is_valid() && !lookup_callee(ln.get_name(callee)) && reg().calls_through_value(lm->unit_lnast()->get_top_module_name(), ln.get_name(callee));
+      if (by_value || ln.is_assertion(nid) || calls_check(ln, nid)) {
+        checking_clones_.insert(plan.mangled);
+        break;
+      }
+    }
+  }
   if (specialized_emitted_.insert(plan.mangled).second) {
     auto body = lift_loop_body(body_stmts, plan);
     new_lnasts.push_back(body);
@@ -17913,6 +18025,9 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
     }
   }
 
+  if (const auto& name = callee->get_top_module_name(); reg().checking_callees.contains(name) && !reg().recursive_callees.contains(name)) {
+    checking_clones_.insert(mangled);
+  }
   if (!specialized_emitted_.contains(mangled)) {
     specialized_emitted_.insert(mangled);
     new_lnasts.push_back(clone_template_specialized(callee, mangled, inject, vports, vname, out_inject, gbinds));
@@ -20356,7 +20471,7 @@ void uPass_runner::dead_code_eliminate_staging() {
                 }
               }
             }
-          } else if (on_spine && N::is_dce_def_producing(ct) && !dce_is_keepalive_attr_set(*staging, c, out_roots)) {
+          } else if (on_spine && N::is_dce_def_producing(ct) && !dce_is_keepalive_attr_set(*staging, c, out_roots) && !calls_check(*staging, c)) {
             if (auto fc = staging->get_first_child(c); fc.is_valid() && staging->get_type(fc) == N::Lnast_ntype_ref) {
               const auto id = c.get_class_index().value;
               defs_of[staging->get_name(fc)].push_back(id);

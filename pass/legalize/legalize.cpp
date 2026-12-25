@@ -521,6 +521,13 @@ static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, c
   for (const auto& n : a.nodes) {
     shared = shared || b.nodes.contains(n);
   }
+  // An assertion drives no carry, so it would be in neither half.
+  for (const auto& n : body->body().nodes()) {
+    if (const auto io = gu::type_op_of(n) == Ntype_op::Sub ? n.get_subnode_io() : nullptr; io && gu::is_marker_module_name(io->get_name())) {
+      refuse(host, "loop-split-check", "its body has an assertion");
+      return false;
+    }
+  }
   if (shared) {
     refuse(host, "loop-split-shared", "its two halves' cones share logic");
     return false;

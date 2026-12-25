@@ -50,6 +50,6 @@ check that a register reordering preserves the observed cycle.
   regression that exercises it. Ask before changing language semantics.
 
 Use `lhd compile` to check lowering and `lhd sim` to exercise Pyrope test
-blocks. Design assertions belong in a formal check. An `unsupported` diagnostic
+blocks and the design assertions they reach. An `unsupported` diagnostic
 can identify valid Pyrope awaiting lowering. Reduce an unexplained internal
 error to a small reproducer and check its cycle, clock and reset declarations.

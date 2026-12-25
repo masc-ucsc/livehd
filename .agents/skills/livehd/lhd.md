@@ -72,8 +72,8 @@ lowering and reports spurious errors.
 
 Builds and runs a C++ simulation of the `test` blocks. Useful: `--list-tests`,
 `--seed N`, `--set sim.vcd=true`, `--probe SIG`, `--break-when 'SIG OP VALUE'`,
-`--vcd-on-fail`. Only asserts inside `test` blocks are checked at run time;
-design-body asserts belong to formal. Default backend is LLVM
+`--vcd-on-fail`. The asserts of the `test` blocks and of the design are checked at
+run time. Default backend is LLVM
 (`sim.tune.backend=llvm`); `slop` is the reference C++ backend, useful to
 cross-check a suspected simulator bug. Some runs (VCD, probes, queries) fall
 back to the older generator automatically.

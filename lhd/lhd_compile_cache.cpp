@@ -810,8 +810,9 @@ bool interface_identical(const Lnast& a, const Lnast& b) { return semantic_ident
 // downward the same way from a call under a runtime `if`/`match` arm
 // (upass_tolg collect_guarded_callee_names), so each call also records whether
 // it sits in such an arm: an unconditional call made conditional re-lowers
-// the callee too.
-void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<std::string>& out, bool guarded) {
+// the callee too. So does a call that a fluid stage starts to make: its commit
+// says when the callee asserts.
+void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<std::string>& out, bool guarded, bool at_commit) {
   const auto type = ln.get_type(nid);
   if (Lnast_ntype::is_prim_type_clear(type)) {
     out.emplace_back("Clear");
@@ -828,7 +829,7 @@ void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<s
           }
         }
       }
-      out.emplace_back(std::format("call:{}:{}:{}", ln.get_name(c1), binds ? 1 : 0, guarded ? 1 : 0));
+      out.emplace_back(std::format("call:{}:{}:{}", ln.get_name(c1), binds ? 1 : 0, (guarded ? 1 : 0) + (at_commit ? 2 : 0)));
     }
   }
   // Child 0 of an if is the first condition (the surrounding context); every
@@ -836,17 +837,18 @@ void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<s
   const bool branches = Lnast_ntype::is_if(type) || Lnast_ntype::is_unique_if(type);
   size_t ordinal = 0;
   for (const auto& c : ln.children(nid)) {
-    clear_flood_shape_walk(ln, c, out, guarded || (branches && ordinal != 0));
+    clear_flood_shape_walk(ln, c, out, guarded || (branches && ordinal != 0), at_commit);
+    at_commit = at_commit || ln.is_commit_marker(c);
     ++ordinal;
   }
 }
 
 std::vector<std::string> clear_flood_shape(const Lnast& ln) {
   std::vector<std::string> out;
-  clear_flood_shape_walk(ln, ln.get_root(), out, false);
+  clear_flood_shape_walk(ln, ln.get_root(), out, false, false);
   for (const auto& streamed : ln.streamed_lambdas()) {
     if (streamed) {
-      clear_flood_shape_walk(*streamed, streamed->get_root(), out, false);
+      clear_flood_shape_walk(*streamed, streamed->get_root(), out, false, false);
     }
   }
   std::sort(out.begin(), out.end());
@@ -1056,6 +1058,9 @@ std::string context_descriptor(const Options& opts) {
   }
   if (opts.sim_elaborate_tests) {
     text += "|sim_elaborate_tests=1";
+  }
+  if (compile_keeps_checks(opts)) {
+    text += "|keep_checks=1";
   }
   text += Prp2lnast::contract_goals_key();
   // Seed identity: scope_name alone is a stem/--top, so two different designs
@@ -2051,7 +2056,7 @@ std::string lnast_unit_dir(std::string_view snapshot_file) {
 
 std::string lowered_lnast_dir(size_t index) { return std::format("unit_{:08}", index); }
 
-constexpr std::string_view kCompactLnastMagic{"lhd.cln13"};  // test identity in the unit metadata
+constexpr std::string_view kCompactLnastMagic{"lhd.cln14"};  // whether a unit asserts
 
 // The header pairs the magic with the stored body's semantic hash. The defer
 // hit path compares it against the inventory row, so a snapshot that was
@@ -2167,7 +2172,11 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   if (ln->is_blackbox()) {
     tolg_abi_flags |= 64;
   }
+  if (ln->asserts().value_or(false)) {
+    tolg_abi_flags |= 128;
+  }
   write_pod<uint8_t>(os, tolg_abi_flags);
+  write_pod<uint8_t>(os, ln->tolg_holds_checks() ? 1 : 0);
   // The registry-derived Clear facts (a restored stub cannot
   // rediscover the clearable state of its descendants, nor its minted clear).
   uint8_t tolg_clear_flags = 0;
@@ -2376,8 +2385,8 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
     ln->set_tolg_declares_clearable((tolg_flags & 32) != 0);
   }
   const auto tolg_abi_flags = read_pod<uint8_t>(is);
-  if ((tolg_abi_flags & ~uint8_t{127}) != 0 || ((tolg_abi_flags & 2) != 0 && (tolg_abi_flags & 1) == 0)
-      || ((tolg_abi_flags & 8) != 0 && (tolg_abi_flags & 4) == 0) || ((tolg_abi_flags & 32) != 0 && (tolg_abi_flags & 16) == 0)) {
+  if (((tolg_abi_flags & 2) != 0 && (tolg_abi_flags & 1) == 0) || ((tolg_abi_flags & 8) != 0 && (tolg_abi_flags & 4) == 0)
+      || ((tolg_abi_flags & 32) != 0 && (tolg_abi_flags & 16) == 0)) {
     throw Lhd_error{"config", "compact compile-cache LNAST has invalid transitive tolg flags", "the unit will be rebuilt cold"};
   }
   if ((tolg_abi_flags & 1) != 0) {
@@ -2390,6 +2399,10 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
     ln->set_tolg_activation_capable((tolg_abi_flags & 32) != 0);
   }
   ln->set_blackbox((tolg_abi_flags & 64) != 0);
+  if ((tolg_abi_flags & 128) != 0) {
+    ln->set_asserts(true);
+  }
+  ln->set_tolg_holds_checks(read_pod<uint8_t>(is) != 0);
   const auto tolg_clear_flags = read_pod<uint8_t>(is);
   if ((tolg_clear_flags & ~uint8_t{15}) != 0 || ((tolg_clear_flags & 2) != 0 && (tolg_clear_flags & 1) == 0)
       || ((tolg_clear_flags & 8) != 0 && (tolg_clear_flags & 4) == 0)) {

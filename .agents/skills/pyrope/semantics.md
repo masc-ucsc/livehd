@@ -672,10 +672,11 @@ Three statements, distinguished by **who discharges the obligation**
 into callee properties as well. `cassert` stays an unconditional elaboration
 check (compile-time only).
 
-**TRAP — `lhd sim` does not execute design-body asserts**: only assertions
-written inside a `test` block are checked at simulation time. Design-body
-asserts are checked by `pass.formal` at compile time (and emitted into the
-Verilog netlist); a violated design assert still reports sim PASS.
+`lhd sim` checks design-body `assert`, `assume` and `assert_always` in every
+cycle, on the settled values before the clock edge, whether the body is Pyrope
+or Verilog. A false one fails the test like an assert of the `test` block.
+`assert` and `assume` are off while a reset input is asserted. In a `fluid` body
+they hold in the cycles their stage commits.
 
 `requires`/`ensures` were **removed** (they parse only to warn "no obligation
 generated") — write `assume` for a precondition, `assert` for a postcondition.
@@ -932,11 +933,11 @@ mod two_clk(clk_a:Clock, clk_b:Clock, rst:Reset, a:U8, b:U8) -> (qa:U8@[0], qb:U
     initializer; `async=true` for async reset (never `sync=`); `negreset=true`
     for active-low (a `_n` name means nothing).
 14. Enum comparisons use names (`State.Idle`), never the underlying integer.
-15. `if c { assert(x) }` checks `assert(x)` UNCONDITIONALLY — write
-    `assert(c implies x)`.
+15. `if c { cassert(x) }` checks `x` UNCONDITIONALLY. An `assert` takes the
+    condition of its `if`.
 16. Test names are dotted identifiers (`test add.basic`), never strings.
-    Design-body asserts are not executed by `lhd sim` — put checked asserts in
-    the `test` block.
+    Drive the reset: a design whose reset is never released checks no `assert`
+    (`lhd sim` warns).
 17. Clocks/resets are TYPES: a register's clock is the single `Clock` input
     (`clk:Clock`), never an input merely NAMED `clk` (a `clk:U1` port is data
     and the module then mints `clock:Clock`). Never bind a constant to a

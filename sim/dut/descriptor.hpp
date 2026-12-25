@@ -57,6 +57,7 @@ struct Dut {
   std::vector<Guard> edge_guards;
   std::string commit, fall_commit, sim_init;
   int64_t undefined_any_word = -1;
+  int64_t checks_on_word = -1;
   std::vector<Undefined> undefined;
   std::vector<Dut_field> fields;
 

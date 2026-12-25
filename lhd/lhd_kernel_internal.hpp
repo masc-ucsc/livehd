@@ -821,6 +821,7 @@ bool                     lnastfmt_enabled(const Options& opts);
 // default only in debug builds (same policy as lnast_fmt).
 bool                     verify_frozen_enabled(const Options& opts);
 bool                     compile_unroll_requested(const Options& opts);  // compile.unroll (default false)
+bool compile_keeps_checks(const Options& opts);                          // compile.keep_checks (default false)
 std::optional<bool>      satopt_setting(const Options& opts);            // the explicit pass.satopt, if any
 // Options for materializing a --lib model library (lg: -> cgen Verilog): no
 // --lib recursion, no top selection (a cell library holds many unrelated

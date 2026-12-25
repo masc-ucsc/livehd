@@ -685,7 +685,7 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      "a 0 read). Usually a design bug, hence on by default", Sim_set_option::Stage::run},
     {"stop_after_fail",
      "4", Sim_set_option::Kind::num_or_none,
-     "none|N — the clock cycles a test still runs after its first failure: a failed assert, an invalid (`nil`) value "
+     "none|N — the clock cycles a test still runs after its first failure: a failed assert of the test or of the design, an invalid (`nil`) value "
      "that commits, or a read of an ordering=\"none\" memory at an address it writes. A log or a waveform then shows "
      "what the failure led to. none runs every test to its end, as needed to count every failure",
      Sim_set_option::Stage::run},

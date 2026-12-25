@@ -338,6 +338,8 @@ private:
     std::optional<bool> needs_clock;
     std::optional<bool> needs_reset;
     std::optional<bool> activation_capable;
+    std::optional<bool> asserts;
+    bool holds_checks = false;
     // Clear: the leaf scan (state a clear restores), the
     // transitive need (this unit or a mod/pipe it reaches holds such state),
     // and the registry result (a `clear` input is minted here).
@@ -819,6 +821,19 @@ public:
   void set_tolg_needs_clock(bool value) const noexcept { tolg_scan_cache_.needs_clock = value; }
   void set_tolg_needs_reset(bool value) const noexcept { tolg_scan_cache_.needs_reset = value; }
   void set_tolg_activation_capable(bool value) const noexcept { tolg_scan_cache_.activation_capable = value; }
+  // A comb that a fluid stage calls, directly or not, and that asserts: a hidden input tells it when the stage commits.
+  bool tolg_holds_checks() const noexcept { return tolg_scan_cache_.holds_checks; }
+  void set_tolg_holds_checks(bool value) const noexcept { tolg_scan_cache_.holds_checks = value; }
+  // Whether a `cassert` node is an `assert`, `assert_always` or `assume`: an obligation of the design, and not an
+  // elaboration check, an unchecked constraint, or one of the markers that share the node type.
+  [[nodiscard]] bool is_assertion(const Lnast_nid& nid) const;
+  // Whether a `cassert` node is a marker: from it to the end of its block, assertions are made only when its operand
+  // (the commit of a fluid stage) is true.
+  [[nodiscard]] bool is_commit_marker(const Lnast_nid& nid) const;
+  // Whether the body, or one it calls, asserts something of the design (for a simulation:
+  // uPass_function_registry::keep_checks).
+  std::optional<bool> asserts() const noexcept { return tolg_scan_cache_.asserts; }
+  void set_asserts(bool value) const noexcept { tolg_scan_cache_.asserts = value; }
   std::optional<bool> tolg_declares_clearable() const noexcept { return tolg_scan_cache_.declares_clearable; }
   std::optional<bool> tolg_clear_down() const noexcept { return tolg_scan_cache_.clear_down; }
   std::optional<bool> tolg_needs_clear() const noexcept { return tolg_scan_cache_.needs_clear; }

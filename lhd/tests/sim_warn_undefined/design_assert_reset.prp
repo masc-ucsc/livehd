@@ -1,0 +1,163 @@
+// `assert` and `assume` hold outside reset, `assert_always` in every cycle.
+mod r1(d:U8, reset:Reset) -> (q:U8@[]) {
+  reg c:U8 = 3
+  assert(d != 9, "during reset is ok")
+  assert_always(d != 10, "always")
+  q = c
+  c = d
+}
+mod r2(d:U8, reset:Reset, flush:Bool) -> (q:U8@[]) {
+  reg c:U8 = 3
+  reg e:U8 = 3
+  assert(d != 9, "flush is no reset")
+  q = c ^ e
+  c = d
+  e = if flush { 3 } else { d }
+}
+mod nr(d:U8, rst_n:Bool) -> (q:U8@[]) {
+  assert(d != 9, "never out of reset")
+  q = if rst_n { d } else { 0 }
+}
+test r1.gated {
+  mut u = r1
+  u.reset = true
+  u.d = 9
+  step 3
+  u.reset = false
+  u.d = 1
+  step 3
+}
+test r1.always {
+  mut u = r1
+  u.reset = true
+  u.d = 10
+  step 3
+}
+test r1.after {
+  mut u = r1
+  u.reset = true
+  u.d = 9
+  step 3
+  u.reset = false
+  step 3
+}
+test r2.flush {
+  mut u = r2
+  u.reset = false
+  u.flush = true
+  u.d = 9
+  step 3
+}
+test nr.held {
+  mut u = nr
+  u.d = 9
+  step 3
+}
+mod kid2(d:U8, rst:Reset) -> (q:U8@[]) {
+  reg c:U8:[reset_pin=rst] = 3
+  assert(d != 9, "kid2")
+  q = c
+  c = d
+}
+mod g2(d:U8, reset:Reset, en0:Bool, en1:Bool) -> (q:U8@[], p:U8@[]) {
+  const a = kid2(d=d, rst=reset or not en0)
+  const b = kid2(d=1, rst=if en1 { reset } else { true })
+  q = a
+  p = b
+}
+test g2.gated {
+  mut u = g2
+  u.reset = true
+  u.en0 = true
+  u.en1 = false
+  u.d = 1
+  step 2
+  u.reset = false
+  u.d = 9
+  step 3
+}
+test g2.off {
+  mut u = g2
+  u.reset = true
+  u.en0 = false
+  u.en1 = true
+  u.d = 9
+  step 2
+  u.reset = false
+  step 3
+}
+
+mod g3(d:U8, reset:Reset, en0:Bool, en1:Bool) -> (q:U8@[], p:U8@[]) {
+  mut r0 = reset
+  if not en0 { r0 = true }
+  mut r1 = true
+  if en1 { r1 = reset }
+  const a = kid2(d=d, rst=r0)
+  const b = kid2(d=1, rst=r1)
+  q = a
+  p = b
+}
+test g3.gated {
+  mut u = g3
+  u.reset = true
+  u.en0 = true
+  u.en1 = false
+  u.d = 1
+  step 2
+  u.reset = false
+  u.d = 9
+  step 3
+}
+mod g4(d:U8, reset:Reset, en0:Bool, en1:Bool) -> (q:U8@[], p:U8@[]) {
+  const a = kid2(d=d, rst=not (en0 and not reset))
+  const b = kid2(d=1, rst=not (en1 and not reset))
+  q = a
+  p = b
+}
+test g4.gated {
+  mut u = g4
+  u.reset = true
+  u.en0 = true
+  u.en1 = false
+  u.d = 1
+  step 2
+  u.reset = false
+  u.d = 9
+  step 3
+}
+mod scan(d:U8, rst_n:Bool, scan_mode:Bool, scan_rst_n:Bool) -> (q:U8@[]) {
+  q = kid2(d=d, rst=not (if scan_mode { scan_rst_n } else { rst_n }))
+}
+test scan.mux {
+  mut u = scan
+  tick 10 {
+    u.rst_n = clock >= 3
+    u.scan_mode = false
+    u.scan_rst_n = false
+    u.d = if clock < 3 or clock == 7 { 9 } else { 1 }
+    step
+  }
+}
+mod gate(d:U8, reset:Reset, en:Bool) -> (q:U8@[]) {
+  q = kid2(d=d, rst=reset and en)
+}
+test gate.held {
+  mut u = gate
+  tick 10 {
+    u.reset = clock < 3
+    u.en = clock == 1
+    u.d = if clock < 3 { 9 } else { 1 }
+    step
+  }
+}
+mod suffix(d:U8, rstn_i:Bool) -> (q:U8@[]) {
+  q = kid2(d=d, rst=not rstn_i)
+}
+test suffix.low {
+  mut u = suffix
+  tick 10 {
+    u.rstn_i = clock >= 3
+    u.d = if clock < 3 or clock == 8 { 9 } else { 1 }
+    step
+  }
+}

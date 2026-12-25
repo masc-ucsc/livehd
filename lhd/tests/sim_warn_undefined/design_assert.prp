@@ -1,0 +1,67 @@
+// Asserts of a design body, directly tested, through the hierarchy, and in a lambda nothing reads.
+mod ctr(en:Bool) -> (q:U8@[0]) {
+  reg c:U8 = 0
+  assert(c != 5, "c reached five")
+  assert_always(c != 9)
+  if en {
+    assume(c < 7)
+  }
+  q = c
+  if en { wrap c += 1 }
+}
+mod wrapper(en:Bool) -> (q:U8@[0]) {
+  q = ctr(en=en)
+}
+test ctr.top {
+  mut u = ctr
+  u.en = true
+  tick 20 { step }
+}
+test wrapper.hier {
+  mut u = wrapper
+  u.en = true
+  tick 20 { step }
+}
+test ctr.quiet {
+  mut u = ctr
+  u.en = false
+  tick 20 { step }
+}
+mod checker(a:U8) -> () {
+  reg seen:U8 = 0
+  assert(seen != 5, "checker state")
+  seen = a
+}
+mod top(a:U8) -> (q:U8@[0]) {
+  checker(a=a)
+  q = a
+}
+mod leaf(a:U8) -> (q:U8@[0]) {
+  assert(a != 5, "leaf")
+  q = a
+}
+mod unread(a:U8) -> (q:U8@[0]) {
+  const z = leaf(a=a)
+  q = a
+}
+test top.chk {
+  mut u = top
+  u.a = 5
+  step 3
+}
+test unread.leaf {
+  mut u = unread
+  u.a = 5
+  step 3
+}
+comb inner(a:U8) -> () { assert(a != 5, "inner") }
+comb outer(a:U8) -> () { inner(a=a) }
+mod vt(a:U8) -> (q:U8@[0]) {
+  outer(a=a)
+  q = a
+}
+test vt.nested {
+  mut u = vt
+  u.a = 5
+  step 2
+}

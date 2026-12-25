@@ -1,0 +1,6 @@
+comb same(a:U8) -> () { assert(a != 5, "same name") }
+pub mod mon(a:U8) -> () { same(a=a) }
+pub comb mon_value(a:U8) -> (r:U8) {
+  assert(a != 5, "helper value")
+  r = a
+}

@@ -6242,10 +6242,11 @@ void Lnast_prp_writer::write_cassert() {
       kw = "assume_nocheck";
     } else if (t == "__fkind__cassert") {
       kw = "cassert";
-    } else if (t == "__fkind__undefined") {
+    } else if (t == "__fkind__undefined" || t == "__fkind__commit") {
       // A sim.warn_undefined marker (the slang reader's out-of-range memory
       // access), not a Pyrope obligation: written as an `assert` it would turn
-      // SystemVerilog's X read / ignored write into a runtime failure.
+      // SystemVerilog's X read / ignored write into a runtime failure. The
+      // commit of a fluid stage only says when its assertions are made.
       move_to_parent();
       return;
     } else {

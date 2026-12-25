@@ -1,0 +1,83 @@
+// A loop reports the assert of any active trip, whatever shape it is lowered to.
+comb chk(a:U8, i:U4) -> (r:U8) {
+  assert(a != 77, "callee")
+  r = a ^ i
+}
+mod lp(a:U64, en:Bool) -> (q:U8@[0]) {
+  mut s:U8 = 0
+  for i in 0..<8 {
+    const b:U8 = a#[(i*8)..=((i*8)+7)]
+    if en {
+      assert(b != 200, "lane")
+    }
+    s = s ^ chk(a=b, i=i)
+  }
+  q = s
+}
+mod only(a:U64) -> (q:U1@[0]) {
+  for i in 0..<8 {
+    for j in 0..<8 {
+      assert(not (a#[(i*8)+j] == 1 and i == 7 and j == 7), "nested")
+    }
+  }
+  q = 0
+}
+test lp.lane {
+  mut u = lp
+  u.en = false
+  u.a = 200 << 24
+  step 2
+  u.en = true
+  step
+}
+test lp.callee {
+  mut u = lp
+  u.en = true
+  u.a = 77 << 56
+  step
+}
+test lp.ok {
+  mut u = lp
+  u.en = true
+  u.a = 1 << 56
+  step 3
+}
+test only.bad {
+  mut u = only
+  u.a = 1 << 62
+  step
+  u.a = 1 << 63
+  step
+}
+mod br(a:U8, n:U4) -> (q:U8@[0]) {
+  mut s:U8 = 0
+  for i in 0..<8 {
+    if i >= n { break }
+    assert(a#[i] == 0, "before break")
+    s = s ^ i
+  }
+  q = s
+}
+mod small(a:U8) -> (q:U1@[0]) {
+  for i in 0..<3 {
+    assert(a#[i] == 0, "three")
+  }
+  q = 0
+}
+test br.inactive {
+  mut u = br
+  u.a = 0x80
+  u.n = 7
+  step 2
+}
+test br.active {
+  mut u = br
+  u.a = 0x40
+  u.n = 7
+  step 2
+}
+test small.bad {
+  mut u = small
+  u.a = 4
+  step
+}

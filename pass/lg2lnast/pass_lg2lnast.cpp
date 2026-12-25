@@ -46,7 +46,8 @@ public:
   std::string why;
   // `lhd sim` only (Pass_lg2lnast::lower sim_markers): an `lgundef` marker (the slang reader's
   // out-of-range memory access, a sim.warn_undefined site) is kept as `fcall(<marker name>, lgundef,
-  // store(cond, c))`, which pass/lnast_llvm reports. Otherwise it is dropped: tolg has no such module.
+  // store(cond, c))`, which pass/lnast_llvm reports. An assertion of the design (`fproperty`)
+  // becomes the same marker. An `lgassert` is always dropped, the others otherwise: tolg has no such module.
   bool sim_markers = false;
   // `lhd sim` only: a cell whose every use is one data arm of one Mux (directly, or through other
   // cells of that arm) is emitted inside that arm's `if` block instead of before the `if`, so a mux
@@ -317,6 +318,10 @@ private:
   bool lower_node(const hhds::Node_class& node);
   bool lower_flop_next(const Flop_rec& f);
   bool lower_sub(const hhds::Node_class& node);
+  std::optional<std::string> check_of(const hhds::Node_class& node, std::string_view modname) const;
+  static bool holds_check(const hhds::Graph& body);
+  void emit_check(const std::string& marker, std::string cond);
+  std::string trip_active_;  // loop body whose trips may be inactive: the variable that says this one is
   bool lower_cells();
   int inst_cnt_ = 0;
 
@@ -2149,6 +2154,41 @@ const std::vector<Lowering::Loop_group>& Lowering::loop_groups(const hhds::Node_
   }
   if (cache.size() < 2) {
     cache.clear();
+  } else if (root_->sim_markers) {
+    // No output needs the checks of the body: they are one more group.
+    Loop_group checks;
+    const auto need = [&](const hhds::Node_class& n) {
+      checks.cone.insert(n.get_class_index());
+      for (const auto& sink : n.inp_sorted_pins()) {
+        for (const auto& d : sink.get_driver_pins()) {
+          if (!(d.get_master_node() == n)) {
+            walk(d, checks.ins, checks.cone);
+          }
+        }
+      }
+    };
+    for (const auto& n : body->body().nodes(hhds::Node_order::forward)) {
+      if (type_op_of(n) != Ntype_op::Sub) {
+        continue;
+      }
+      const auto io = n.get_subnode_io();
+      if (io && livehd::graph_util::is_marker_module_name(io->get_name()) ? check_of(n, io->get_name()).has_value()
+                                                                          : n.get_subnode_graph() && holds_check(*n.get_subnode_graph())) {
+        need(n);
+      }
+    }
+    if (!checks.cone.empty()) {
+      for (bool grew = true; grew;) {
+        grew = false;
+        for (const auto& c : carries) {
+          if (checks.ins.contains(c.in) && checks.carry_outs.insert(c.out).second) {
+            walk(out_driver(c.out_name), checks.ins, checks.cone);
+            grew = true;
+          }
+        }
+      }
+      cache.push_back(std::move(checks));
+    }
   }
   return cache;
 }
@@ -2388,6 +2428,7 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
     type_bits(c.var, out_decl_bits(c.out_name), uns);
   }
   if (use_act) {
+    sub.trip_active_ = act_var;
     store_raw(act_var, act_init);
     type_bits(act_var, 1, true);
   }
@@ -2556,6 +2597,71 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
   return true;
 }
 
+// The `lgundef` marker `lhd sim` checks a property marker as, when it checks it: an `assume_nocheck`
+// constrains without a check, and an `lgassert` (a range that is reversed, an index out of its array) is no
+// assertion of the design: the value it checks may be one that nothing uses. The `proven` stamp of an `lg:` input does not count: it holds under the
+// assumptions of that compile, which a test may break.
+std::optional<std::string> Lowering::check_of(const hhds::Node_class& node, std::string_view modname) const {
+  const std::string name{livehd::graph_util::node_name_of(node)};
+  std::string what, where;
+  if (modname == livehd::graph_util::fproperty_module_name) {  // "<kind>\x1f<loc>\x1f<msg>"
+    const auto p1 = name.find('\x1f');
+    const auto p2 = p1 == std::string::npos ? p1 : name.find('\x1f', p1 + 1);
+    what = name.substr(0, p1);
+    if (!livehd::graph_util::is_lgundef_assert(what) || what == "assume_nocheck") {
+      return std::nullopt;
+    }
+    if (p1 != std::string::npos) {
+      where = name.substr(p1 + 1, p2 == std::string::npos ? p2 : p2 - p1 - 1);
+    }
+    if (p2 != std::string::npos && p2 + 1 < name.size()) {
+      std::string_view message = std::string_view{name}.substr(p2 + 1);
+      if (message.size() >= 2 && message.front() == '\'' && message.back() == '\'') {
+        message = message.substr(1, message.size() - 2);  // a string literal of the source
+      }
+      absl::StrAppend(&what, ": ", message);
+    }
+  } else {
+    return std::nullopt;
+  }
+  if (where.empty()) {
+    where = std::string(graph_.get_name());
+  }
+  return std::format("{}{}\x1f{}", livehd::graph_util::lgundef_name_prefix, what, where);
+}
+
+// A loop body (or a module it calls) with a check in it.
+bool Lowering::holds_check(const hhds::Graph& body) {
+  for (const auto& n : body.body().nodes()) {
+    if (type_op_of(n) != Ntype_op::Sub) {
+      continue;
+    }
+    const auto io = n.get_subnode_io();
+    if (io && livehd::graph_util::is_marker_module_name(io->get_name())) {
+      return true;
+    }
+    if (const auto callee = n.get_subnode_graph(); callee && holds_check(*callee)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void Lowering::emit_check(const std::string& marker, std::string cond) {
+  for (const auto* body = this; body != nullptr; body = body->parent_) {
+    if (!body->trip_active_.empty()) {  // an inactive trip checks nothing
+      const auto held = typed_tmp(Lnast_ntype::create_ne(), {cond, "0"}, 1);
+      cond = typed_tmp(Lnast_ntype::create_bit_or(), {held, typed_tmp(Lnast_ntype::create_eq(), {body->trip_active_, "0"}, 1)}, 1);
+    }
+  }
+  auto call = b_.add_child(Lnast_ntype::create_func_call());
+  b_.lnast->add_child(call, Lnast_node::create_ref(marker));
+  b_.lnast->add_child(call, Lnast_node::create_ref(std::string(livehd::graph_util::lgundef_module_name)));
+  auto st = b_.lnast->add_child(call, Lnast_ntype::create_store());
+  b_.lnast->add_child(st, Lnast_node::create_ref("cond"));
+  leaf(st, cond);
+}
+
 // A module instance: fcall(inst, module, store(port, arg)...), then one tuple_get
 // per output that something reads -- the shape the slang front end emits.
 bool Lowering::lower_sub(const hhds::Node_class& node) {
@@ -2568,32 +2674,39 @@ bool Lowering::lower_sub(const hhds::Node_class& node) {
     return false;
   }
   const auto modname = std::string(sub_io->get_name());
-  if (modname == livehd::graph_util::lgundef_module_name && root_->sim_markers) {
-    const auto marker = std::string(livehd::graph_util::node_name_of(node));
-    if (!marker.starts_with(livehd::graph_util::lgundef_name_prefix)) {
-      return true;  // no site name: nothing to report it as
+  if (livehd::graph_util::is_marker_module_name(modname)) {
+    // fproperty / lgassert / lgundef: body-less, stateless, no hardware and no readable output
+    // (a later read of one fails by name below), so they only matter to the checkers.
+    if (!root_->sim_markers) {
+      return true;
     }
-    // Its one input is `cond` (a loaded `lg:` marker keeps no binding to the body-less primitive, so
-    // the sink is found by position, not by name).
+    std::string marker;
+    if (modname == livehd::graph_util::lgundef_module_name) {
+      marker = std::string(livehd::graph_util::node_name_of(node));
+      if (!marker.starts_with(livehd::graph_util::lgundef_name_prefix)) {
+        return true;  // no site name: nothing to report it as
+      }
+    } else if (auto check = check_of(node, modname)) {
+      marker = std::move(*check);
+    } else {
+      return true;
+    }
+    // `cond` is the first input (a loaded `lg:` marker keeps no binding to the body-less primitive, so
+    // the sink is found by position, not by name); an fproperty's `guard`, already part of `cond`, is
+    // the second.
     hhds::Pin_class cond_pin;
     for (const auto& sink : node.inp_sorted_pins()) {
       cond_pin = sink.get_driver_pin();
+      break;
+    }
+    if (!cond_pin.is_invalid() && cond_pin.is_const() && const_of(cond_pin).is_known_true()) {
+      return true;
     }
     auto cond = operand(cond_pin);
     if (!cond) {
       return false;
     }
-    auto call = b_.add_child(Lnast_ntype::create_func_call());
-    b_.lnast->add_child(call, Lnast_node::create_ref(marker));
-    b_.lnast->add_child(call, Lnast_node::create_ref(std::string(livehd::graph_util::lgundef_module_name)));
-    auto st = b_.lnast->add_child(call, Lnast_ntype::create_store());
-    b_.lnast->add_child(st, Lnast_node::create_ref("cond"));
-    leaf(st, *cond);
-    return true;
-  }
-  if (livehd::graph_util::is_marker_module_name(modname)) {
-    // fproperty / lgassert / lgundef: body-less, stateless, no hardware and no readable output
-    // (a later read of one fails by name below), so they only matter to the checkers.
+    emit_check(marker, *cond);
     return true;
   }
   if (parent_ != nullptr) {

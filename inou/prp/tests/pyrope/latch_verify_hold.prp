@@ -21,9 +21,8 @@
 //
 // CONVENTIONS this fixture bakes (mirror them in any new dual fixture):
 //   * the property is stated TWICE across the twin files — body asserts here,
-//     test-block asserts in the sim twin — because today test-block asserts
-//     are invisible to formal verify AND body asserts are not executed by
-//     `lhd sim` (cgen_sim.cpp skips lgassert subs; the formal runtime fallback);
+//     test-block asserts in the sim twin — because test-block asserts are
+//     invisible to formal verify (`lhd sim` checks both);
 //   * `implies` form, NOT `if guard { assert(...) }`: an assert inside an if
 //     block LOSES its guard when hoisted into a formal obligation and refutes
 //     spuriously at cycle 0 (verified 2026-07-20);

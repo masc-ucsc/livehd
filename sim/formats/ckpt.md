@@ -79,7 +79,7 @@ temporary directory, and the runtime prints `lhd sim: checkpoint write failed in
 | `args` | string | The run's arguments and parameter values (below). |
 | `strings` | strings | The string pool: a string value in the testbench is its position here, counted from 1. |
 | `first_failure` | object | The first failed assert so far: `cycle`, `line`, `cond`, `file`, `msg`, `loc`. Written only when there is one. |
-| `undefined_errors` | number | The fatal undefined-value checks (invalid reads and memory collisions) hit so far. Each fails the test. |
+| `undefined_errors` | number | The fatal undefined-value checks (invalid reads, memory collisions and false design assertions) hit so far. Each fails the test. |
 | `undefined_reported` | array | The undefined-value sites already reported, as `[what, where]` pairs, so a resumed run does not report them again. |
 
 `layout_version` is the only version key. Otherwise a checkpoint is matched to a run by its

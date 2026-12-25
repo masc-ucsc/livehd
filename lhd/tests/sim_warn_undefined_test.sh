@@ -13,7 +13,7 @@
 # counts the residual checks (`pass.lnast_sim ... invalid_checks:N`).
 #
 # Usage: sim_warn_undefined_test.sh [<case>]
-#   case: div | mem | vmem | invalid | pipe | fluidreq | collision | stop    (default: all)
+#   case: div | mem | vmem | invalid | pipe | fluidreq | collision | assert | stop    (default: all)
 #
 # A pipe token that its fluid stage may leave unread is
 # checked the same way where the compiler cannot prove it (`pipe`).
@@ -23,22 +23,23 @@
 # validity left to right (`fluidreq`).
 #
 # A read of an `ordering="none"` memory at an address written in the same cycle
-# is an ERROR too (`collision`). Any failure, a test's assert included, stops
-# the test sim.stop_after_fail cycles later (`stop`).
+# is an ERROR too (`collision`), and so is a false assert of the design
+# (`assert`). Any failure, a test's assert included, stops the test
+# sim.stop_after_fail cycles later (`stop`).
 # Each bazel target (sim_warn_undefined_<case>, grouped by the sim_warn_undefined_test suite) runs one case.
 set -euo pipefail
 
 LHD="${LHD:-lhd/lhd}"
 [ -x "$LHD" ] || LHD="./bazel-bin/lhd/lhd"
 D=lhd/tests/sim_warn_undefined
-cases="${1:-div mem vmem invalid pipe fluidreq collision stop}"
+cases="${1:-div mem vmem invalid pipe fluidreq collision assert stop}"
 W=$(mktemp -d "${TEST_TMPDIR:-/tmp}/simwarn.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has_case() { [[ " $cases " == *" $1 "* ]]; }
 
 for c in $cases; do
-  case "$c" in div | mem | vmem | invalid | pipe | fluidreq | collision | stop) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid|pipe|fluidreq|collision|stop)" ;; esac
+  case "$c" in div | mem | vmem | invalid | pipe | fluidreq | collision | assert | stop) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid|pipe|fluidreq|collision|assert|stop)" ;; esac
 done
 
 if has_case div; then
@@ -256,6 +257,259 @@ be=sim
     ! "$LHD" sim "$W/steps.prp" --workdir "$W/cs" --vcd-on-fail >"$W/cs.out" 2>"$W/cs.err" || fail "steps.prp must fail"
     grep -q '"sim_cycles":6,' "$W/cs/sim/sim_tests.json" || { cat "$W/cs/sim/sim_tests.json"; fail "cycles 0 to 5 ran"; }
     [ "$(grep -h '^#' "$W"/cs/*.vcd | tail -1)" = "#545" ] || fail "the waveform must hold the failing cycle"
+  fi
+  if has_case assert; then
+    # <name> <sources...>: runs the tests, which must report the lines of stdin and nothing else.
+    # A line is `<test> pass` or `<test> <failed asserts> <line of the first> <its cycle>`.
+    run_asserts() {
+      local w="$1"; shift
+      if "$LHD" sim "$@" --diag-fmt pretty --workdir "$W/$w" >"$W/$w.out" 2>"$W/$w.err"; then
+        cat "$W/$w.out"; fail "$w must fail (an assert of its design is false)"
+      fi
+      sed -nE -e 's/^ *PASS ([^ ]+)$/\1 pass/p' \
+        -e 's/^ *FAIL ([^ ]+) \(([0-9]+) assert\(s\) failed; first at .*:([0-9]+) clock=([0-9]+)\)$/\1 \2 \3 \4/p' "$W/$w.out" >"$W/$w.got"
+      diff "$W/$w.got" - || { cat "$W/$w.err" "$W/$w.out"; fail "asserts of $w"; }
+    }
+    run_asserts as "$D/design_assert.prp" <<'EOF'
+ctr.top 3 4 5
+wrapper.hier 3 4 5
+ctr.quiet pass
+top.chk 1 32 1
+unread.leaf 1 40 0
+vt.nested 1 57 0
+EOF
+    for want in 'assert failed at .*design_assert.prp:4 (cycle 5): c reached five;' 'assume failed at .*design_assert.prp:7 (cycle 7);' \
+      'assert_always failed at .*design_assert.prp:5 (cycle 9);'; do
+      [ "$(grep -c "lhd sim: error: $want" "$W/as.err")" -eq 2 ] || { cat "$W/as.err"; fail "one report for each test and site: $want"; }
+    done
+    grep -q '"test":"ctr.top","status":"fail",.*"cycle":5,"failing_assert":"assert","prp_file":"[^"]*design_assert.prp","line":4,"msg":"c reached five","sim_cycles":10,' \
+      "$W/as/sim/sim_tests.json" || { cat "$W/as/sim/sim_tests.json"; fail "the result JSON must name the assert, and the run must stop 4 cycles later"; }
+    run_asserts al "$D/design_assert_loop.prp" <<'EOF'
+lp.lane 1 11 2
+lp.callee 1 3 0
+lp.ok pass
+only.bad 1 20 1
+br.inactive pass
+br.active 1 56 0
+small.bad 1 63 0
+EOF
+    run_asserts af "$D/design_assert_fluid.prp" <<'EOF'
+f.idle pass
+f.bad 1 3 3
+g.stall 1 8 6
+g.idle pass
+h.idle pass
+h.value 1 49 4
+h.void 1 53 3
+sv.idle pass
+sv.token 1 49 3
+so.idle pass
+sl.idle pass
+sl.token 1 103 3
+steps.alone 1 103 2
+EOF
+    run_asserts ar "$D/design_assert_reset.prp" <<'EOF'
+r1.gated pass
+r1.always 1 5 0
+r1.after 1 4 3
+r2.flush 1 12 0
+nr.held pass
+g2.gated 1 58 2
+g2.off 1 58 2
+g3.gated 1 58 2
+g4.gated 1 58 2
+scan.mux 1 58 7
+gate.held pass
+suffix.low 1 58 8
+EOF
+    grep -q 'lhd sim: warning: nr.held: .*nr. was in reset in every cycle, so its asserts were not checked' "$W/ar.err" ||
+      { cat "$W/ar.err"; fail "a run that never leaves reset must say that it checked nothing"; }
+    run_asserts at "$D/design_assert_test.prp" <<'EOF'
+tst.void 1 3 0
+tst.assume 1 16 0
+tst.always 1 22 0
+tst.ok pass
+EOF
+    "$LHD" compile "$D/design_assert.sv" --top design_assert_sv --emit-dir "lg:$W/alg/" --workdir "$W/ac" >"$W/ac.log" 2>&1 ||
+      { cat "$W/ac.log"; fail "verilog assert compile"; }
+    run_asserts av "lg:$W/alg/" "$D/design_assert_sv_tb.prp" <<'EOF'
+sv.procedural 1 8 6
+sv.property 1 10 5
+EOF
+    run_asserts ag "$D/design_assert_unread.prp" <<'EOF'
+unread.generic 1 4 0
+unread.untyped 1 8 0
+unread.same_name 1 1 0
+unread.alias 1 11 0
+unread.overload 1 11 0
+unread.member 1 15 0
+unread.parameter 1 11 0
+unread.recursion pass
+unread.range pass
+unread.alias_value 1 103 0
+unread.alias_import 1 4 0
+EOF
+    "$LHD" compile "$D/design_assert_clocked.sv" --top design_assert_clocked --set compile.keep_checks=true --emit-dir "lg:$W/klg/" \
+      --workdir "$W/kc" >"$W/kc.log" 2>&1 || { cat "$W/kc.log"; fail "clocked assert compile"; }
+    run_asserts ak "lg:$W/klg/" "$D/design_assert_clocked_tb.prp" <<'EOF'
+clocked.edge 1 10 7
+clocked.last 1 10 13
+clocked.gate_closed pass
+clocked.gate_open 1 11 7
+clocked.negedge 1 12 7
+clocked.checker 1 3 7
+EOF
+    for q in data:5 memory:15 second:22; do
+      top="design_assert_reset_${q%:*}"
+      "$LHD" compile "$D/design_assert_reset_data.sv" --top "$top" --set compile.keep_checks=true --emit-dir "lg:$W/d$q/" \
+        --workdir "$W/dc$q" >"$W/dc.log" 2>&1 || { cat "$W/dc.log"; fail "compile of $top"; }
+      sed "s/design_assert_reset_data/$top/" "$D/design_assert_reset_data_tb.prp" >"$W/$top.prp"
+      run_asserts "ad${q%:*}" "lg:$W/d$q/" "$W/$top.prp" <<EOF
+data.held pass
+data.flush 1 ${q#*:} 7
+EOF
+    done
+    # A name that only looks like that of a reset does not turn the asserts off.
+    cat >"$W/names.prp" <<'EOF'
+mod worst(d:U8, worst:Bool, reset:Reset) -> (q:U8@[]) {
+  reg c:U8 = 0
+  reg e:U8:[reset_pin=worst] = 0
+  assert(d != 9, "w")
+  q = c ^ e
+  c = d
+  e = d
+}
+comb done(d:U8, reset_done:Bool) -> (q:U8) {
+  assert(d != 9, "d")
+  q = if reset_done { d } else { 0 }
+}
+test names.worst {
+  mut u = worst
+  tick 8 {
+    u.reset = clock < 2
+    u.worst = clock == 5
+    u.d = if clock == 5 { 9 } else { 1 }
+    step
+  }
+}
+test names.done {
+  mut u = done
+  tick 4 {
+    u.reset_done = clock >= 2
+    u.d = if clock == 2 { 9 } else { 1 }
+    step
+  }
+}
+EOF
+    run_asserts an "$W/names.prp" <<'EOF'
+names.worst 1 4 5
+names.done 1 10 2
+EOF
+    # A fluid gates the asserts of a comb that it takes from a library, and a caller that goes away takes nothing with it.
+    mkdir -p "$W/lib"
+    printf 'pub comb leaf(a:U8) -> (r:U8) {\n  assert(a != 5, "leaf")\n  r = a ^ 1\n}\n' >"$W/lib/leaf.prp"
+    cat >"$W/lib/use.prp" <<'EOF'
+const leaf_c = import("leaf.leaf")
+fluid use(a:U8) -> (r:U8) {
+  const x = a
+  fluid stage[1] t = leaf_c(a=x)
+  r = t
+}
+test use.idle {
+  mut u = use
+  tick 6 {
+    u.a_valid = false
+    u.a = 5
+    u.r_retry = false
+    step
+  }
+}
+test use.token {
+  mut u = use
+  tick 6 {
+    u.a_valid = clock == 2
+    u.a = 5
+    u.r_retry = false
+    step
+  }
+}
+EOF
+    cat >"$W/lib/guard.prp" <<'EOF'
+const leaf_c = import("leaf.leaf")
+mod guard(a:U8, en:Bool) -> (r:U8@[]) {
+  r = 0
+  if en { r = leaf_c(a=a) }
+}
+test guard.enabled {
+  mut u = guard
+  tick 6 {
+    u.en = clock == 4
+    u.a = 5
+    step
+  }
+}
+EOF
+    printf 'const leaf_c = import("leaf.leaf")\nmod other(a:U8) -> (r:U8@[]) { r = leaf_c(a=a) }\ntest other.ok {\n  mut u = other\n  u.a = 4\n  step 2\n}\n' >"$W/lib/other.prp"
+    printf 'use.idle pass\nuse.token 1 2 2\n' >"$W/use.want"
+    run_asserts au "$W/lib/leaf.prp" "$W/lib/use.prp" <"$W/use.want"
+    "$LHD" sim "$W/lib/leaf.prp" "$W/lib/other.prp" --workdir "$W/au" >"$W/other.log" 2>&1 ||
+      { cat "$W/other.log"; fail "a workdir without the caller that commits"; }
+    "$LHD" compile "$W/lib/leaf.prp" --top leaf --set compile.keep_checks=true --set compile.formal.mode=none --emit-dir "lg:$W/llg/" \
+      --workdir "$W/lc" >"$W/lc.log" 2>&1 || { cat "$W/lc.log"; fail "compile of a library with asserts"; }
+    for q in use guard; do sed 's/import("leaf.leaf")/import("lg:leaf.leaf")/' "$W/lib/$q.prp" >"$W/$q.prp"; done
+    run_asserts lu "lg:$W/llg/" "$W/use.prp" <"$W/use.want"
+    echo 'guard.enabled 1 2 4' >"$W/guard.want"
+    run_asserts lg "lg:$W/llg/" "$W/guard.prp" <"$W/guard.want"
+    run_asserts ag2 "$W/lib/leaf.prp" "$W/lib/guard.prp" <"$W/guard.want"
+    # A callee restored from the compile cache still asserts when only its importer changed.
+    mkdir -p "$W/edit"
+    printf 'mod leaf(a:U8) -> (q:U8@[0]) {\n  assert(a != 6, "leaf")\n  q = a\n}\npub mod mid(a:U8) -> (q:U8@[0]) {\n  const z = leaf(a=a)\n  q = a\n}\n' \
+      >"$W/edit/callee.prp"
+    for q in a 'a ^ 1'; do
+      printf 'const c = import("callee")\nmod top(a:U8) -> (q:U8@[0]) {\n  const z = c.mid(a=a)\n  q = %s\n}\ntest edit.top {\n  mut u = top\n  u.a = 6\n  step 2\n}\n' "$q" \
+        >"$W/edit/importer.prp"
+      run_asserts ae "$W/edit/importer.prp" <<'EOF'
+edit.top 1 2 0
+EOF
+    done
+    # The switch of the undefined values does not silence an assert.
+    ! "$LHD" sim "$D/design_assert.prp" --set sim.warn_undefined=false --workdir "$W/as" >"$W/as.off" 2>&1 ||
+      fail "sim.warn_undefined=false must keep the asserts"
+    grep -q 'assert_checks:9' "$W/as.off" || { cat "$W/as.off"; fail "expected assert_checks:9 in the recipe"; }
+    # Only a simulation keeps an instance for its asserts alone.
+    cat >"$W/unread.prp" <<'EOF'
+mod leaf(a:U8) -> (q:U8@[]) {
+  reg seen:U8 = 0
+  assert(seen != 5)
+  q = seen
+  seen = a
+}
+pub mod unread(a:U8) -> (q:U8@[0]) {
+  const z = leaf(a=a)
+  q = a
+}
+EOF
+    "$LHD" compile "$W/unread.prp" --top unread --emit "verilog:$W/unread.v" --workdir "$W/au" >"$W/au.log" 2>&1 ||
+      { cat "$W/au.log"; fail "compile of an unread instance"; }
+    [ "$(grep -c 'leaf' "$W/unread.v")" -eq 1 ] || { cat "$W/unread.v"; fail "a compile kept an instance that only asserts"; }
+    # A fluid gets the commit of its checks only where a callee asserts.
+    printf 'comb inc(a:U8) -> (r:U8) { r = a ^ 1 }\npub fluid plain(a:U8) -> (r:U8) {\n  const x = inc(a=a)\n  fluid stage[1] y = inc(a=x)\n  r = y\n}\n' >"$W/plain.prp"
+    sed -e 's/{ r = a ^ 1 }/{ assert(a != 5)\n r = a ^ 1 }/' "$W/plain.prp" >"$W/checked.prp"
+    for q in plain checked; do
+      "$LHD" compile "$W/$q.prp" --top plain --emit "verilog:$W/$q.v" --workdir "$W/p$q" >"$W/p$q.log" 2>&1 || { cat "$W/p$q.log"; fail "compile of $q.prp"; }
+    done
+    # A token steered by the result of a comb that asserts: a copy of the comb makes the asserts, none of which is dead.
+    printf 'comb one(a:U8) -> (r:U8) {\n  if a > 3 { assert(a != 6, "one") }\n  r = a ^ 3\n}\nfluid steer(a:U8) -> (r:U8, t:U8) {\n  const x = one(a=a)\n  if x#[0] == 1 { r = x } else { t = x }\n}\n' >"$W/steer.prp"
+    "$LHD" compile "$W/steer.prp" --top steer --emit "verilog:$W/steer.v" --workdir "$W/psteer" >"$W/psteer.log" 2>&1 ||
+      { cat "$W/psteer.log"; fail "compile of steer.prp"; }
+    grep -q '__checks' "$W/steer.v" && ! grep -q 'VACUOUS' "$W/psteer.log" || { cat "$W/psteer.log"; fail "the asserts of a comb that steers"; }
+    ! grep -q '__check_commit' "$W/plain.v" || { cat "$W/plain.v"; fail "a fluid without asserts has a check port"; }
+    grep -q '__check_commit' "$W/checked.v" || { cat "$W/checked.v"; fail "the asserts of a fluid's callee need its commit"; }
+    # The counterexample of a fluid drives its handshake, so that its replay fails too.
+    ! "$LHD" formal verify "$W/checked.prp" --top plain --workdir "$W/fv" >"$W/fv.log" 2>&1 || { cat "$W/fv.log"; fail "the assert of the fluid can fail"; }
+    grep -q '_dut.a_valid = ' "$W"/fv/simfail_*.prp || { cat "$W/fv.log"; fail "the replay must drive the handshake"; }
+    ! "$LHD" sim "$W/checked.prp" "$W"/fv/simfail_*.prp --workdir "$W/fr" >"$W/fr.log" 2>&1 && grep -q 'assert failed at .*checked.prp:1 ' "$W/fr.log" ||
+      { cat "$W/fr.log"; fail "the replay must fail at the assert"; }
   fi
   if has_case stop; then
     # <workdir> <options...>: the failing asserts of each test, the cycles it ran and its `puts`.

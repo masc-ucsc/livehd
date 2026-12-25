@@ -1,0 +1,119 @@
+// Instances and calls that nothing reads, however the callee is named.
+const lib = import("design_assert_helper")
+mod gen<T>(a:T) -> (q:T@[0]) {
+  assert(a != 5, "generic")
+  q = a
+}
+mod untyped(a) -> () {
+  assert(a != 5, "untyped")
+}
+comb same(a:U8) -> () { assert(a != 200, "other") }
+comb chk(a:U8) -> () { assert(a != 5, "check") }
+comb chkb(a:Bool) -> () { assert(a, "check bool") }
+const list = [chk, chkb]
+const Lib = (
+  comb plain(a:U8) -> () { assert(a != 5, "member") },
+  comb other(a:U8) -> () { assert(a != 200, "other member") }
+)
+mod alias(a:U8) -> () {
+  const f = chk
+  f(a=a)
+}
+mod overload(a:U8) -> () { list(a=a) }
+mod member(a:U8) -> () { Lib.plain(a=a) }
+comb apply(f, a:U8) -> () { f(a=a) }
+
+mod t0(a:U8) -> (q:U8@[0]) {
+  const y = gen<U8>(a=a)
+  q = a
+}
+mod t1(a:U8) -> (q:U8@[0]) {
+  untyped(a=a)
+  q = a
+}
+mod t2(a:U8) -> (q:U8@[0]) {
+  lib.mon(a=a)
+  same(a=a)
+  q = a
+}
+mod t3(a:U8) -> (q:U8@[0]) {
+  alias(a=a)
+  q = a
+}
+mod t4(a:U8) -> (q:U8@[0]) {
+  overload(a=a)
+  q = a
+}
+mod t5(a:U8) -> (q:U8@[0]) {
+  member(a=a)
+  q = a
+}
+mod t6(a:U8) -> (q:U8@[0]) {
+  apply(f=chk, a=a)
+  q = a
+}
+test unread.generic { mut u = t0
+  u.a = 5
+  step 2 }
+test unread.untyped { mut u = t1
+  u.a = 5
+  step 2 }
+test unread.same_name { mut u = t2
+  u.a = 5
+  step 2 }
+test unread.alias { mut u = t3
+  u.a = 5
+  step 2 }
+test unread.overload { mut u = t4
+  u.a = 5
+  step 2 }
+test unread.member { mut u = t5
+  u.a = 5
+  step 2 }
+test unread.parameter { mut u = t6
+  u.a = 5
+  step 2 }
+
+// A recursion ends at compile time: it is no instance to keep.
+comb down(n:U4) -> () {
+  assert(n != 9, "no nine")
+  if n != 0 { down(n=(n-1)#[0..<4]) }
+}
+mod t7(a:U8) -> (q:U8@[0]) {
+  down(n=3)
+  q = a
+}
+test unread.recursion { mut u = t7
+  u.a = 5
+  step 2 }
+
+// The range check of a select is no assertion: nothing uses the value here.
+mod t8(a:U8, lo:U3, hi:U3) -> (q:U8@[0]) {
+  q = if hi >= lo { a#[lo..=hi] } else { 0 }
+}
+test unread.range { mut u = t8
+  u.a = 12
+  u.lo = 3
+  u.hi = 1
+  step 2 }
+// An alias, of a function of the file or of an import, whose result nothing reads.
+const chkv_f = same_value
+const lib_f = import("design_assert_helper.mon_value")
+comb same_value(a:U8) -> (r:U8) {
+  assert(a != 5, "value")
+  r = a
+}
+mod t9(a:U8) -> (q:U8@[0]) {
+  const z = chkv_f(a=a)
+  q = a
+}
+mod t10(a:U8) -> (q:U8@[0]) {
+  const z = lib_f(a=a)
+  q = a
+}
+test unread.alias_value { mut u = t9
+  u.a = 5
+  step 2 }
+test unread.alias_import { mut u = t10
+  u.a = 5
+  step 2 }

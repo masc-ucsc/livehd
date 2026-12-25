@@ -1139,6 +1139,9 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
   if (opts.sim_elaborate_tests) {
     up["elaborate_test_ticks"] = "true";
   }
+  if (opts.sim_elaborate_tests || compile_keeps_checks(opts)) {
+    up["keep_checks"] = "true";
+  }
 
   // A user `--set upass.toln=0` keeps each tree's original (post-lnastfmt,
   // pre-upass-rewrite) body in var.lnasts instead of the rewritten one, so

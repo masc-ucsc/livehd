@@ -318,6 +318,7 @@ Pass_upass::Pass_upass(const Eprp_var& var) : Pass("pass.upass", var) {
   capture_opt("verifier_pass");
   capture_opt("verifier_fail");
   capture_opt("elaborate_test_ticks");
+  capture_opt("keep_checks");  // keep an instance that nothing reads but that asserts (a simulation)
   capture_opt("coalescer");
   capture_opt("import_defer");
   capture_opt("inline");  // compile.upass.inline=false -> runner emits comb instances instead of inlining
@@ -661,6 +662,9 @@ void Pass_upass::work(Eprp_var& var) {
   // (The old code rebuilt this from scratch inside every runner, re-walking
   // every lnast's whole tree per unit — O(units^2 * tree), the XSCore "hang".)
   uPass_function_registry function_registry;
+  if (const auto it = up.pass_options.find("keep_checks"); it != up.pass_options.end()) {
+    function_registry.keep_checks = str_tools::option_is_true(it->second);
+  }
   // Semantic tuple layouts are learned by the file-level runner and reused by
   // the extracted function runners that follow it. This is deliberately a
   // compact symbol-table side registry, never another LNAST/tree pass.
@@ -915,6 +919,13 @@ void Pass_upass::work(Eprp_var& var) {
                    // flop is already in the post-pipe body (re-running doubles it)
       }
       uPass_pipe::run(ln);
+    }
+  }
+
+  if (function_registry.keep_checks) {
+    function_registry.ensure(var.lnasts);
+    for (const auto& ln : var.lnasts) {
+      ln->set_asserts(function_registry.checking_callees.contains(ln->get_top_module_name()));
     }
   }
 

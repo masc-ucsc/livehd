@@ -1452,6 +1452,9 @@ public:
     uint64_t seed    = 0;  // lhd.seed: one seed per run, each mod salts it with its own name
   };
   static void                    set_sim_fluid_jitter(Sim_fluid_jitter j);
+  // The call the fluid desugar writes ahead of a statement that calls a comb: the stage commit the
+  // assertions that come with the comb's body are made at (a `cassert` node of kind `__fkind__commit`).
+  static constexpr std::string_view fluid_commit_marker = "___fl_commit";
   [[nodiscard]] static Sim_fluid_jitter sim_fluid_jitter();
 
   std::shared_ptr<Lnast> get_lnast() { return std::move(lnast); }

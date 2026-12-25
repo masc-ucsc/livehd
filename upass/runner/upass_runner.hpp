@@ -43,6 +43,10 @@ struct uPass_function_registry {
   absl::flat_hash_set<std::string> recursive_callees;
   // Keys the runner can fully splice (single output written by name, etc.).
   absl::flat_hash_set<std::string> inlinable_callees;
+  // For a simulation (`keep_checks`): keys whose bodies, or a body they call, assert
+  // something of the design. A call to one is kept even when nothing reads its result.
+  bool keep_checks = false;
+  absl::flat_hash_set<std::string> checking_callees;
   // Inlinable pure-dataflow combs convertible to a Sub module instance.
   absl::flat_hash_set<std::string> sub_convertible_combs;
 
@@ -52,6 +56,10 @@ struct uPass_function_registry {
     std::vector<std::string> callee_names;  // raw func_call callee refs
     bool inlinable = false;                 // all declared outputs written
     bool sub_candidate = false;             // sub-convertible modulo recursion
+    bool checks = false;                    // has an assert/assert_always/assume
+    bool effect_in_callee = false;          // no output and no effect of its own: worth a splice only if a callee checks
+    bool body_elsewhere = false;            // a pre-elaborated import: out of the recursion closure
+    absl::flat_hash_set<std::string> values;  // the names it defines that a call may go through (calls_through_value)
   };
   absl::flat_hash_map<std::string, Lnast_facts> facts;  // keyed by registry name
   std::size_t built_count = 0;                          // #lnasts already folded in
@@ -60,6 +68,13 @@ struct uPass_function_registry {
   // walk each), then recomputes the global recursion closure + derived sets.
   // No-op when lnasts.size() == built_count.
   void ensure(const std::vector<std::shared_ptr<Lnast>>& lnasts);
+
+  // `f.checks` and `f.callee_names` of one body.
+  void scan_checks(const Lnast& ln, Lnast_facts& f) const;
+  // A callee that names a value (`const f = chk`, a list of overloads, a method of a tuple, a function
+  // parameter) of unit `caller` or of its file rather than a body: what it runs is only known once the
+  // caller is walked.
+  [[nodiscard]] bool calls_through_value(std::string_view caller, std::string_view callee) const;
 
   std::shared_ptr<Lnast> lookup_callee(std::string_view name, std::string_view caller = {}) const;
 };
@@ -1365,6 +1380,10 @@ protected:
   // re-cloning the same signature within one tree; cross-tree dedup is by name
   // in pass_upass's queue drain).
   absl::flat_hash_set<std::string> specialized_emitted_;
+  // The ones that assert something (uPass_function_registry::checking_callees), which the registry folds in
+  // only after this runner, and the aliases of a callee that does.
+  absl::flat_hash_set<std::string> checking_clones_;
+  [[nodiscard]] bool calls_check(const Lnast& ln, const Lnast_nid& call) const;
   // Per generic template: its `stages(ref G, ...)` refs (generic name, in an io depth), found by one walk
   // (maybe_specialize_template_call). The weak_ptr rejects a freed tree whose address was reused.
   absl::flat_hash_map<const Lnast*, std::pair<std::weak_ptr<Lnast>, std::vector<std::pair<std::string, bool>>>> generic_stage_refs_;

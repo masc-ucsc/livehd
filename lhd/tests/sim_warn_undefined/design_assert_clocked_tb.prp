@@ -1,0 +1,56 @@
+const m = import("lg:design_assert_clocked")
+
+test clocked.edge {
+  mut u = m
+  tick 14 {
+    u.aresetn = clock >= 3 and clock != 8
+    u.en = false
+    u.d = if clock < 3 or clock == 7 { 9 } else { 0 }
+    step
+  }
+}
+test clocked.last {
+  mut u = m
+  tick 14 {
+    u.aresetn = clock >= 3
+    u.en = false
+    u.d = if clock == 13 { 9 } else { 0 }
+    step
+  }
+}
+test clocked.gate_closed {
+  mut u = m
+  tick 14 {
+    u.aresetn = clock >= 3
+    u.en = clock != 7
+    u.d = if clock == 7 { 10 } else { 0 }
+    step
+  }
+}
+test clocked.gate_open {
+  mut u = m
+  tick 14 {
+    u.aresetn = clock >= 3
+    u.en = clock == 7
+    u.d = if clock == 7 { 10 } else { 0 }
+    step
+  }
+}
+test clocked.negedge {
+  mut u = m
+  tick 14 {
+    u.aresetn = clock >= 3
+    u.en = false
+    u.d = if clock < 3 or clock == 7 { 11 } else { 0 }
+    step
+  }
+}
+test clocked.checker {
+  mut u = m
+  tick 14 {
+    u.aresetn = clock >= 3
+    u.en = false
+    u.d = if clock == 7 { 8 } else { 0 }
+    step
+  }
+}
