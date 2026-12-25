@@ -9395,6 +9395,17 @@ private:
     // keeps in place.
     auto pure_temp_op = [&](const Lnast_nid& n) {
       const auto t = lnast_->get_type(n);
+      // Detupling a field in the lane or repeated address can insert
+      // store(%tmp, req.field). Only a scalar copy into a temporary is
+      // transparent here. Never skip an indexed store or a user assignment.
+      if (N::is_store(t)) {
+        const auto dst = lnast_->get_first_child(n);
+        if (dst.is_invalid() || !N::is_ref(lnast_->get_type(dst)) || !Lnast::is_tmp(lnast_->get_name(dst))) {
+          return false;
+        }
+        const auto src = lnast_->get_sibling_next(dst);
+        return !src.is_invalid() && N::is_ref(lnast_->get_type(src)) && lnast_->get_sibling_next(src).is_invalid();
+      }
       if (!(N::is_plus(t) || N::is_minus(t) || N::is_mult(t) || N::is_div(t) || N::is_mod(t) || N::is_shl(t) || N::is_sra(t) || N::is_range(t)
             || N::is_bit_and(t) || N::is_bit_or(t) || N::is_bit_xor(t) || N::is_bit_not(t) || N::is_get_mask(t) || N::is_sext(t) || N::is_type_spec(t))) {
         return false;

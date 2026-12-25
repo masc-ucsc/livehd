@@ -102,6 +102,21 @@ module mw(input clock, input reset, input we0, input we1, input [1:0] a, input [
 endmodule
 EOF
 
+# Reading fields of the request creates temporary copies before both
+# set_mask and the repeated store address. Neither needs a second RAM read.
+cat > "$W/field.prp" <<'EOF'
+pub mod field(clock:Clock, req:(row:U8, way:U2), rd:U6, go:U1, data:U56) -> (q:U112@[]) {
+  reg bank:[64]U112:[wensize=2] = nil
+  q = bank[rd]
+  if go != 0 {
+    bank[req.row/4]#[(req.way%2)*56..+56] = data
+  }
+}
+EOF
+"$LHD" tool memory "$W/field.prp" --diag-fmt json >"$W/field.json" || fail "tuple address failed"
+grep -q '"reads":1,' "$W/field.json" && grep -q '"lanes":2,' "$W/field.json" \
+  || fail "a tuple field added a read or lost the lane mask"
+
 # 1. Structure: masked ports, lane widths, no old-value read ports.
 "$LHD" compile "$W/mw.prp" --emit-dir "verilog:$W/v" --workdir "$W/wc" >"$W/c.log" 2>&1 \
   || { tail -5 "$W/c.log"; fail "the design did not compile (an inline reg array with lanes must forward per lane)"; }
