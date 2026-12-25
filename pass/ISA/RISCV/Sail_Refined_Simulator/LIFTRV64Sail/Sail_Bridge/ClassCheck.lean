@@ -4,7 +4,7 @@
 
 `Class_Check.lean` computes the class `StepOK64` (`Step.lean`) on `RV64_Arch_Model`'s machine (`stepFail`), and a run's
 (`classOKP`, `classLoop`: what `lift_run64 check:class` runs). Here, kernel-only:
-- **each check gives its predicate**: `memOK_sound` (`MemOK`), `htifOK_sound` (`HtifOK`), `walkFail_sound` (`WalkOK`),
+- **each check gives its predicate**: `memOK_sound` (`MemOK`), `devOK_sound` (`DevOK`), `fetchFault_sound` (`FetchFault`), `walkFail_sound` (`WalkOK`),
   `xlatFail_sound` (`XlatW`), `dataFail_sound` (`LoadOK`, `StoreOK`), `amoFail_sound` (`AmoAccOK`),
   `memSideFail_sound` (`MemSide`), `fetchFail_sound` (`FetchOK`), `intrOK_sound` (`IntrOK`), and
   **`stepFail_sound : stepFail a = none → StepOK64 a`**;
@@ -44,10 +44,20 @@ theorem memOK_sound {x : BitVec 64} {n : Nat} (h : Class_Check.memOK a x n = tru
   obtain ⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩ := h
   exact ⟨h0, fun k hk => ⟨by omega, by omega⟩, h3, h4⟩
 
-theorem htifOK_sound {x : BitVec 64} {n : Nat} (h : Class_Check.htifOK a x n = true) : HtifOK a x n := by
-  simp only [Class_Check.htifOK, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not, Bool.not_true] at h
-  obtain ⟨⟨h0, h1⟩, h2⟩ := h
-  exact ⟨h0, h1, h2⟩
+theorem devOK_sound {x : BitVec 64} {n : Nat} (h : Class_Check.devOK a x n = true) : DevOK a x n := by
+  simp only [Class_Check.devOK, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_eq_eq_not,
+    Bool.not_true] at h
+  obtain ⟨hw, hd⟩ := h
+  refine ⟨by rcases hw with ((h1 | h1) | h1) | h1 <;> simp [Width, h1], ?_⟩
+  rcases hd with hd | hd
+  · exact Or.inl hd
+  · cases hr : RV64_Arch_Model.within_mmio_readable a x n
+    · exact Or.inr ⟨rfl, hd⟩
+    · exact Or.inl rfl
+
+theorem fetchFault_sound {pa : BitVec 64} (h : Class_Check.fetchFault a pa = true) : FetchFault a pa := by
+  simp only [Class_Check.fetchFault, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at h
+  exact h
 
 theorem amoArch_sound {x : BitVec 64} {w : Nat} (h : Class_Check.amoArch a x w = true) : AmoArch a x w := by
   simp only [Class_Check.amoArch, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -95,7 +105,7 @@ theorem dataFail_sound {k : Class_Check.Acc} {x : BitVec 64} {w : Nat} {ac : RV6
       simp only [Bool.or_eq_true] at hc
       rcases hc with hc | hc
       · exact Or.inl (memOK_sound hc)
-      · exact Or.inr (htifOK_sound hc)
+      · exact Or.inr (devOK_sound hc)
     · cases h
 
 theorem amoFail_sound {x : BitVec 64} {w : Nat} (h : Class_Check.amoFail a x w = none) : AmoAccOK a x w := by
@@ -134,6 +144,10 @@ theorem fetchFail_sound (h : Class_Check.fetchFail a = none) : FetchOK a := by
       refine ⟨xlatFail_sound hx, fun pa hpa => ?_⟩
       rw [hpa] at h
       simp only at h
+      by_cases hf : Class_Check.fetchFault a pa = true
+      · exact Or.inl (fetchFault_sound hf)
+      right
+      rw [ite_eq_right (by simp [hf])] at h
       by_cases h1 : Class_Check.memOK a pa 2 = true
       · rw [ite_eq_right (by simp [h1])] at h
         refine ⟨memOK_sound h1, fun hrvc => ?_⟩
@@ -146,7 +160,11 @@ theorem fetchFail_sound (h : Class_Check.fetchFail a = none) : FetchOK a := by
           rw [hpa2] at h
           simp only at h
           split at h
-          · rename_i hc; exact memOK_sound hc
+          · rename_i hc
+            simp only [Bool.or_eq_true] at hc
+            rcases hc with hc | hc
+            · exact Or.inl (memOK_sound hc)
+            · exact Or.inr (fetchFault_sound hc)
           · cases h
       · rw [ite_eq_left (by simpa using h1)] at h
         cases h

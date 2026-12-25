@@ -8,10 +8,10 @@ class `StepOK64` (`Sail_Bridge/Step.lean`), a predicate on `RV64_Arch_Model`'s m
 - `stepFail m`: `none` when the step from `m` is in the class, else the first condition that fails, in the class's
   order (`Fail`): Sail's interrupt assertion (`IntrOK`); when no interrupt is pending, the fetch (`FetchOK`: each
   parcel's Sv39 walk reads only RAM outside the CLINT and the HTIF window, and the parcel, at its physical address, is
-  in RAM outside them); the executed instruction's data access (`MemSide`: a load's, LR's, store's or SC's walk, and
-  its bytes in RAM outside the windows or 4 bytes in HTIF's window; an AMO's `ReadWrite` translation successful, into
-  aligned RAM outside the windows). Each piece mirrors one predicate of the bridge (`memOK` is `MemOK`, `walkFail`
-  is `WalkOK`, `xlatFail` is `XlatW`, ...). The bridge proves `stepFail m = none → StepOK64 m`
+  in RAM outside them or outside every memory and window); the executed instruction's data access (`MemSide`: a
+  load's, LR's, store's or SC's walk, and its bytes in RAM outside the windows or a device access, `devOK`; an AMO's
+  `ReadWrite` translation successful, into aligned RAM outside the windows). Each piece mirrors one predicate of the bridge (`memOK` is `MemOK`, `devOK`
+  is `DevOK`, `walkFail` is `WalkOK`, `xlatFail` is `XlatW`, ...). The bridge proves `stepFail m = none → StepOK64 m`
   (`Sail_Bridge.stepFail_sound`, `Sail_Bridge/ClassCheck.lean`), kernel-only.
 - `classOKP n pages m cnt`: every step of the runner's loop (`Run.run`) before HTIF's end passes `stepFail`, the shape
   of the bridge's `RunOKP`; the bridge proves `classOKP … = true → RunOKP …` and `RunOK …`, and from them Sail's end for
@@ -41,12 +41,14 @@ inductive Fail where
   | intr
   /-- The Sv39 walk of the fetch at `va` reads the PTE at `pte`, which is not 8 bytes of RAM outside the windows. -/
   | fetchWalk (va pte : BitVec 64)
-  /-- The parcel fetched at `va` is at the physical address `pa`, not in RAM outside the windows. -/
+  /-- The parcel fetched at `va` is at the physical address `pa`, neither in RAM outside the windows nor outside RAM,
+  ROM and the windows (in ROM or in a window). -/
   | fetchMem (va pa : BitVec 64)
   /-- The Sv39 walk of the data access at `va` reads the PTE at `pte`, not 8 bytes of RAM outside the windows. -/
   | dataWalk (k : Acc) (va pte : BitVec 64)
-  /-- The data access of `w` bytes at `va` is at the physical address `pa`, not in RAM outside the windows (and, for a
-  load or a store, not 4 bytes in HTIF's window; for an AMO, not aligned). -/
+  /-- The data access of `w` bytes at `va` is at the physical address `pa`: for a load or a store, neither in RAM
+  outside the windows nor a device access (1, 2, 4 or 8 bytes in the CLINT or HTIF's window, or outside every memory
+  and window); for an AMO, not aligned in RAM outside the windows. -/
   | dataMem (k : Acc) (va pa : BitVec 64) (w : Nat)
   /-- The AMO's `ReadWrite` translation of `va` faults. -/
   | amoFault (va : BitVec 64)
@@ -59,9 +61,13 @@ def memOK (a : Machine) (x : BitVec 64) (n : Nat) : Bool :=
   decide (0 < n) && decide (plat_ram_base ≤ x.toNat) && decide (x.toNat + n ≤ plat_ram_base + plat_ram_size) &&
     !within_mmio_readable a x n && !within_mmio_writable a x n
 
-/-- `HtifOK`: 4 bytes in HTIF's window, outside the CLINT. -/
-def htifOK (a : Machine) (x : BitVec 64) (n : Nat) : Bool :=
-  n == 4 && !within_clint x 4 && within_htif_writable a x 4
+/-- `DevOK`: 1, 2, 4 or 8 bytes in the CLINT or HTIF's window, or outside RAM, ROM and both windows. -/
+def devOK (a : Machine) (x : BitVec 64) (n : Nat) : Bool :=
+  (n == 1 || n == 2 || n == 4 || n == 8) && (within_mmio_readable a x n || !within_phys_mem x n)
+
+/-- `FetchFault`: a parcel outside RAM, ROM and the windows (the fetch's access fault). -/
+def fetchFault (a : Machine) (pa : BitVec 64) : Bool :=
+  !within_mmio_readable a pa 2 && !within_phys_mem pa 2
 
 /-- `AmoArch`: an AMO's bytes aligned, in RAM, outside the windows. -/
 def amoArch (a : Machine) (x : BitVec 64) (w : Nat) : Bool :=
@@ -91,13 +97,13 @@ def xlatFail (a : Machine) (v : BitVec 64) (ac : AccessType) : Option (BitVec 64
   else none
 
 /-- `LoadOK` (`ac = .Read`) and `StoreOK` (`ac = .Write`): the translation in the class, and the bytes at its physical
-address in RAM outside the windows or 4 bytes in HTIF's window. -/
+address in RAM outside the windows or a device access (`devOK`). -/
 def dataFail (k : Acc) (a : Machine) (x : BitVec 64) (w : Nat) (ac : AccessType) : Option Fail :=
   match xlatFail a x ac with
   | some p => some (.dataWalk k x p)
   | none =>
     match xlatPA a x ac with
-    | .Ok pa => if memOK a pa w || htifOK a pa w then none else some (.dataMem k x pa w)
+    | .Ok pa => if memOK a pa w || devOK a pa w then none else some (.dataMem k x pa w)
     | .Err _ => none
 
 /-- `AmoAccOK`: the `ReadWrite` translation in the class and successful, at an aligned address in RAM outside the
@@ -136,7 +142,8 @@ def misaligned (a : Machine) : Bool :=
   access a.pc 1 != 0#1 && !currentlyEnabled a .Ext_Zca
 
 /-- `FetchOK`: a misaligned pc, or each parcel's translation in the class and the parcel, at its physical address,
-in RAM outside the windows (the second parcel translated on the machine after the first one's TLB fill). -/
+outside every memory and window (the access fault) or in RAM outside the windows (the second parcel translated on the
+machine after the first one's TLB fill). -/
 def fetchFail (a : Machine) : Option Fail :=
   if misaligned a then none
   else
@@ -146,7 +153,8 @@ def fetchFail (a : Machine) : Option Fail :=
       match xlatPA a a.pc .InstructionFetch with
       | .Err _ => none
       | .Ok pa =>
-        if !memOK a pa 2 then some (.fetchMem a.pc pa)
+        if fetchFault a pa then none
+        else if !memOK a pa 2 then some (.fetchMem a.pc pa)
         else if isRVC (readBytes a.mem 2 pa.toNat) then none
         else
           match xlatFail a (a.pc + 2#64) .InstructionFetch with
@@ -154,7 +162,7 @@ def fetchFail (a : Machine) : Option Fail :=
           | none =>
             match xlatPA (xlatFill a a.pc .InstructionFetch) (a.pc + 2#64) .InstructionFetch with
             | .Err _ => none
-            | .Ok pa2 => if memOK a pa2 2 then none else some (.fetchMem (a.pc + 2#64) pa2)
+            | .Ok pa2 => if memOK a pa2 2 || fetchFault a pa2 then none else some (.fetchMem (a.pc + 2#64) pa2)
 
 /-- The instruction a step from `a` executes, if it executes one (the bridge's `instrOf`). -/
 def stepInstr (a : Machine) : Option Instr :=

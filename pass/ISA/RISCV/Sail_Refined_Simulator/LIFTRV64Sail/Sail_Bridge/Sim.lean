@@ -13,8 +13,9 @@ simulation between `RV64_Arch_Model`'s `ISem` interface `archIface` (`ISemIface.
   where the bridge covers the translation (`wok64`, `XlatW`);
 - memory where the bridge covers the translation (`XlatW`: Bare, or Sv39 with every PTE the walk may read in RAM
   outside the windows) and, at the physical address it gives, the access is accepted (`MemOK`: its bytes in RAM,
-  outside the CLINT and the HTIF window; or `HtifOK`: 4 bytes in HTIF's window, the device's read and write,
-  `Device.lean`; a write of 0 bytes, SC's check that its address translates, needs nothing more);
+  outside the CLINT and the HTIF window; or `DevOK`: 1, 2, 4 or 8 bytes in the CLINT or HTIF's window, the
+  device's read and write, or outside RAM, ROM and both windows, the access fault, `Mmio.lean`; a write of 0 bytes,
+  SC's check that its address translates, needs nothing more);
 - MRET's trap return (`Rel.exception_handler_mret`).
 
 **The class.** Translation is Sail's `translateAddr` on Sail's side and `RV64_Arch_Model`'s `translateAddr` (`Vmem.lean`: the
@@ -36,6 +37,7 @@ Built by lake only: it imports the Sail model.
 -/
 import LIFT.ISemSim
 import LIFTRV64Sail.Sail_Bridge.XlatIdem
+import LIFTRV64Sail.Sail_Bridge.Mmio
 import LIFTRV64Sail.Arch_Facts.Access
 
 set_option linter.unusedSimpArgs false
@@ -269,17 +271,17 @@ theorem Rel.sailFill_bare (h : Rel a s) (hb : XlatBare a) (t : AccessType Unit) 
 
 /-! ## The accesses the simulation covers -/
 
-/-- An access in RAM outside the windows (`MemOK`) or a 4-byte access in HTIF's window (`HtifOK`), in `ISem`'s
-argument order. -/
-def memOK64 (a : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop := MemOK a x n ∨ HtifOK a x n
+/-- An access in RAM outside the windows (`MemOK`), or of 1, 2, 4 or 8 bytes in the CLINT or HTIF's window or outside
+every memory and window (`DevOK`), in `ISem`'s argument order. -/
+def memOK64 (a : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop := MemOK a x n ∨ DevOK a x n
 
 /-- The reads the simulation covers: a translation the bridge covers (`XlatW`: Bare, or Sv39 with the walk in RAM),
-and at the physical address it gives, the bytes `MemOK` or a 4-byte access in HTIF's window. -/
+and at the physical address it gives, the bytes `MemOK` or a device access `DevOK`. -/
 def memOKR64 (a : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop :=
   XlatW a x .Read ∧ ∀ pa, RV64_Arch_Model.xlatPA a x .Read = .Ok pa → memOK64 a n pa
 
 /-- The writes the simulation covers: a translation the bridge covers, and at the physical address it gives, the
-bytes `MemOK` or a 4-byte access in HTIF's window (or no byte: SC's check that its address translates). -/
+bytes `MemOK` or a device access `DevOK` (or no byte: SC's check that its address translates). -/
 def memOKW64 (a : RV64_Arch_Model.Machine) (n : Nat) (x : BitVec 64) : Prop :=
   XlatW a x .Write ∧ (n = 0 ∨ ∀ pa, RV64_Arch_Model.xlatPA a x .Write = .Ok pa → memOK64 a n pa)
 
@@ -401,9 +403,8 @@ theorem Rel.sail_rdMem_gen (h : Rel a s) {n : Nat} {x : BitVec 64} (hm : memOKR6
   | Ok pa =>
     rcases hm.2 pa hp with hmo | hmo
     · simp only [h.mem_read (AccessType.Read Data) pa n hmo.mmio_r hmo.phys hmo.ram, arch_mem_read_ram hmo]
-    · obtain rfl := hmo.w4
-      simp only [h.mem_read_htif hmo, arch_mem_read_htif hmo]
-      cases RV64_Arch_Model.mmio_read a .Read pa 4 <;> simp [resultToSail, excOfSail_excToSail]
+    · simp only [h.mem_read_dev hmo]
+      cases RV64_Arch_Model.mem_read a .Read pa n <;> simp [resultToSail, excOfSail_excToSail]
 
 theorem HtifOK.congr_mhc {m m' : RV64_Arch_Model.Machine} (h : SameMHC m m') {x : BitVec 64} {n : Nat} (hm : HtifOK m x n) :
     HtifOK m' x n := by
@@ -449,10 +450,9 @@ theorem Rel.sail_wrMem_gen (h : Rel a s) {n : Nat} {x : BitVec 64} (hm : memOKW6
           ite_true]
         exact ⟨trivial, hrel.writeBytes pa.toNat n v⟩
       · have hmo' := hmo.congr_mhc hsame
-        obtain rfl := hmo'.w4
-        obtain ⟨s', e, hr⟩ := hrel.mem_write_value_htif hmo' v
-        simp only [e, arch_mem_write_htif hmo']
-        rcases hw : RV64_Arch_Model.mmio_write m1 pa 4 v with ⟨r, m'⟩
+        obtain ⟨s', e, hr⟩ := hrel.mem_write_value_dev hmo' v
+        simp only [e]
+        rcases hw : RV64_Arch_Model.mem_write_value m1 pa n v with ⟨r, m'⟩
         rw [hw] at hr
         cases r <;> simp [resultToSail, excOfSail_excToSail, hr]
 

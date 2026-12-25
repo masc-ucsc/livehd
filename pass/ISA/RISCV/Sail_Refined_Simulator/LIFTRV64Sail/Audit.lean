@@ -23,6 +23,7 @@ import LIFTRV64Sail.Generated_Engine.Sound
 import LIFTRV64Sail.EngineLockstep
 import LIFTRV64Sail.Profile_Fold
 import LIFTRV64Sail.Class_Check
+import LIFTRV64Sail.Arch_Facts.Mmio
 import LIFTRV64Sail.EngineLog
 import LeanSemanticPrimitives.Projection.AxiomGate
 
@@ -1114,3 +1115,13 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.selectEngine_logRun
 #audit_axioms LIFTRV64Sail.selectEngine_logRun_driver
 #audit_axioms LIFTRV64Sail.selectEngine_logRun_run
+-- a physical data access's results at every address and width (`Arch_Facts/Mmio.lean`)
+#audit_axioms LIFTRV64Sail.Sail_Bridge.clint_load_err
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_load_err
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_read_err
+#audit_axioms LIFTRV64Sail.Sail_Bridge.clint_store_res
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_store_res
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_write_res
+#audit_axioms LIFTRV64Sail.Sail_Bridge.clint_store_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htif_store_npc
+#audit_axioms LIFTRV64Sail.Sail_Bridge.arch_write_npc

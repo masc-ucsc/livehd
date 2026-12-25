@@ -19,10 +19,12 @@ things in the same order:
 **The class of steps** (`StepOK64`, a predicate on `RV64_Arch_Model`'s machine alone), in every privilege: Sail's
 interrupt assertion holds (`IntrOK`: S enabled or no interrupt delegated); when no interrupt is pending, a fetch that is
 misaligned or whose translations the bridge covers (`XlatW`: Bare, or Sv39 with the walk in RAM) and whose parcels, at
-the physical addresses they give, are in RAM outside the CLINT and the HTIF window, the second parcel's translation on
-the machine after the first one's TLB fill (`FetchOK`); the instruction runs on the machine after the fetch's fills; and for the instruction the step executes, its loads, LRs
+the physical addresses they give, are in RAM outside the CLINT and the HTIF window, or outside RAM, ROM and the windows
+(the fetch's access fault, `FetchFault`), the second parcel's translation on the machine after the first one's TLB fill
+(`FetchOK`); the instruction runs on the machine after the fetch's fills; and for the instruction the step executes, its loads, LRs
 and stores at a physical address a covered translation gives (Bare, or Sv39 with the walk in RAM: `LoadOK`, `StoreOK`),
-in RAM outside those windows or 4 bytes in HTIF's window (an SC's too), its AMO's `ReadWrite` translation covered and
+in RAM outside those windows or a device access (`DevOK`: 1, 2, 4 or 8 bytes in the CLINT or HTIF's window, or
+outside every memory and window) (an SC's too), its AMO's `ReadWrite` translation covered and
 successful into RAM (`AmoAccOK`) (`MemSide`). Every result is covered: a retired instruction, a trap of any cause (a
 misaligned access, an illegal instruction, ECALL, EBREAK, a misaligned jump), delegated to Supervisor or not, MRET,
 SRET, SFENCE.VMA, a CSR access, WFI, an interrupt to Machine or to Supervisor, a misaligned fetch.
@@ -63,18 +65,31 @@ def Misaligned (a : RV64_Arch_Model.Machine) : Prop :=
 /-- **The fetch's translation is Bare**: Machine mode or `satp`'s mode Bare (`MPRV` does not apply to a fetch). -/
 def FetchBare (a : RV64_Arch_Model.Machine) : Prop := RV64_Arch_Model.translationMode a a.priv = .Bare
 
+/-- A parcel's physical address outside RAM, ROM and the MMIO windows: the fetch's access fault, in Sail and in
+`RV64_Arch_Model` (`Rel.mem_fetch_fault`). -/
+def FetchFault (a : RV64_Arch_Model.Machine) (pa : BitVec 64) : Prop :=
+  RV64_Arch_Model.within_mmio_readable a pa 2 = false ∧ RV64_Arch_Model.within_phys_mem pa 2 = false
+
 /-- **A fetch the bridge covers**: a misaligned pc (Sail and `RV64_Arch_Model` both trap before they read), or the pc's
-translation covered (`XlatW`: Bare, or Sv39 with the walk in RAM) and, at the physical address it gives, the parcel in
-RAM outside the CLINT and the HTIF window; when that parcel is not compressed, the same for the second parcel, on the
-machine after the first translation's TLB fill. -/
+translation covered (`XlatW`: Bare, or Sv39 with the walk in RAM) and, at the physical address it gives, the parcel
+outside RAM, ROM and the windows (`FetchFault`: the access fault) or in RAM outside the CLINT and the HTIF window;
+then, when that parcel is not compressed, the same for the second parcel, on the machine after the first
+translation's TLB fill. -/
 def FetchOK (a : RV64_Arch_Model.Machine) : Prop :=
   Misaligned a ∨
     (XlatW a a.pc .InstructionFetch ∧
-      ∀ pa, RV64_Arch_Model.xlatPA a a.pc .InstructionFetch = .Ok pa → MemOK a pa 2 ∧
+      ∀ pa, RV64_Arch_Model.xlatPA a a.pc .InstructionFetch = .Ok pa → FetchFault a pa ∨ (MemOK a pa 2 ∧
         (RV64_Arch_Model.isRVC (RV64_Arch_Model.readBytes a.mem 2 pa.toNat) = false →
           XlatW a (a.pc + 2#64) .InstructionFetch ∧
           ∀ pa2, RV64_Arch_Model.xlatPA (RV64_Arch_Model.xlatFill a a.pc .InstructionFetch) (a.pc + 2#64) .InstructionFetch =
-            .Ok pa2 → MemOK a pa2 2))
+            .Ok pa2 → MemOK a pa2 2 ∨ FetchFault a pa2)))
+
+/-- `RV64_Arch_Model`'s fetch read at a `FetchFault` address: the access fault. -/
+theorem arch_fetch_fault {m : RV64_Arch_Model.Machine} {p : BitVec 64}
+    (h1 : RV64_Arch_Model.within_mmio_readable m p 2 = false) (h2 : RV64_Arch_Model.within_phys_mem p 2 = false) :
+    RV64_Arch_Model.mem_read m .InstructionFetch p 2 = .Err .E_Fetch_Access_Fault := by
+  simp only [RV64_Arch_Model.mem_read, RV64_Arch_Model.checked_mem_read, h1, h2, Bool.false_eq_true, ite_false]
+  rfl
 
 /-- `RV64_Arch_Model`'s fetch translation where it is Bare: the address, the machine unchanged. -/
 theorem arch_xlat_fetch (hb : FetchBare a) (v : BitVec 64) :
@@ -119,11 +134,11 @@ theorem Rel.fetch_mis (h : Rel a s) (hal : Misaligned a) :
     sail_access_eq, fetchToSail, excToSail, hb1, h2]
 
 theorem Rel.fetch_al (h : Rel a s) (hal : ¬ Misaligned a) (hw : XlatW a a.pc .InstructionFetch)
-    (hw2 : ∀ pa, RV64_Arch_Model.xlatPA a a.pc .InstructionFetch = .Ok pa → MemOK a pa 2 ∧
+    (hw2 : ∀ pa, RV64_Arch_Model.xlatPA a a.pc .InstructionFetch = .Ok pa → FetchFault a pa ∨ (MemOK a pa 2 ∧
         (RV64_Arch_Model.isRVC (RV64_Arch_Model.readBytes a.mem 2 pa.toNat) = false →
           XlatW a (a.pc + 2#64) .InstructionFetch ∧
           ∀ pa2, RV64_Arch_Model.xlatPA (RV64_Arch_Model.xlatFill a a.pc .InstructionFetch) (a.pc + 2#64) .InstructionFetch =
-            .Ok pa2 → MemOK a pa2 2)) :
+            .Ok pa2 → MemOK a pa2 2 ∨ FetchFault a pa2))) :
     ∃ s', LeanRV64IMAC.Functions.fetch () s = .ok (fetchToSail (RV64_Arch_Model.fetch a).1) s' ∧
       Rel (RV64_Arch_Model.fetch a).2 s' := by
   have hal : (RV64_Arch_Model.access a.pc 1 != 0#1 && !RV64_Arch_Model.currentlyEnabled a .Ext_Zca) = false := by
@@ -182,7 +197,13 @@ theorem Rel.fetch_al (h : Rel a s) (hal : ¬ Misaligned a) (hw : XlatW a a.pc .I
     sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
       sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1]
   | Ok pa =>
-    obtain ⟨hm, hrest⟩ := hw2 pa rfl
+    rcases hw2 pa rfl with hf | ⟨hm, hrest⟩
+    · have hf1 : RV64_Arch_Model.within_mmio_readable m1 pa 2 = false := by rw [mmio_r_congr hs1]; exact hf.1
+      have hr0 := hrel1.mem_fetch_fault pa 2 hf1 hf.2
+      simp only [arch_fetch_fault hf1 hf.2, hpc]
+      refine ⟨_, ?_, hrel1⟩
+      sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
+        sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1, hr0, excToSail]
     have hm1 := hm.congr_mhc hs1
     have hr0 := hrel1.mem_read (AccessType.InstructionFetch ()) pa 2 hm1.mmio_r hm1.phys hm1.ram
     rw [hs1.mem] at hr0
@@ -198,7 +219,7 @@ theorem Rel.fetch_al (h : Rel a s) (hal : ¬ Misaligned a) (hw : XlatW a a.pc .I
       have hrvc' : LeanRV64IMAC.Functions.isRVC (RV64_Arch_Model.readBytes a.mem 2 pa.toNat) = false := hrvc
       simp only [Bool.false_eq_true, ite_false]
       have hm2t : ∀ pa2, (RV64_Arch_Model.translateAddr m1 (a.pc + 2#64) .InstructionFetch).1 = .Ok pa2 →
-          MemOK a pa2 2 := hm2
+          MemOK a pa2 2 ∨ FetchFault a pa2 := hm2
       generalize RV64_Arch_Model.translateAddr m1 (a.pc + 2#64) .InstructionFetch = X2 at E2 hrel2 hs2 hm2t
       obtain ⟨r2, m2⟩ := X2
       simp only at hrel2 hs2 E2 hm2t
@@ -208,13 +229,22 @@ theorem Rel.fetch_al (h : Rel a s) (hal : ¬ Misaligned a) (hw : XlatW a a.pc .I
         sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
           sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1, hr0, hrvc', Sail.BitVec.addInt, E2]
       | Ok pa2 =>
-        have hm2' := ((hm2t pa2 rfl).congr_mhc hs1).congr_mhc hs2
-        have hr2 := hrel2.mem_read (AccessType.InstructionFetch ()) pa2 2 hm2'.mmio_r hm2'.phys hm2'.ram
-        rw [hs2.mem, hs1.mem] at hr2
-        simp only [arch_mem_read_ifetch hm2', hs2.mem, hs1.mem]
-        refine ⟨_, ?_, hrel2⟩
-        sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
-          sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1, hr0, hrvc', Sail.BitVec.addInt, E2, hr2]
+        rcases hm2t pa2 rfl with hm2a | hf2
+        · have hm2' := (hm2a.congr_mhc hs1).congr_mhc hs2
+          have hr2 := hrel2.mem_read (AccessType.InstructionFetch ()) pa2 2 hm2'.mmio_r hm2'.phys hm2'.ram
+          rw [hs2.mem, hs1.mem] at hr2
+          simp only [arch_mem_read_ifetch hm2', hs2.mem, hs1.mem]
+          refine ⟨_, ?_, hrel2⟩
+          sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
+            sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1, hr0, hrvc', Sail.BitVec.addInt, E2, hr2]
+        · have hf2' : RV64_Arch_Model.within_mmio_readable m2 pa2 2 = false := by
+            rw [mmio_r_congr hs2, mmio_r_congr hs1]; exact hf2.1
+          have hr2 := hrel2.mem_fetch_fault pa2 2 hf2' hf2.2
+          simp only [arch_fetch_fault hf2' hf2.2]
+          refine ⟨_, ?_, hrel2⟩
+          sail_simp64 [LeanRV64IMAC.Functions.fetch, get_config_rvfi, ext_fetch_check_pc, h.readReg .PC _ rfl, hz,
+            sail_access_eq, fetchToSail, h0, hal', E1, xaToSail, hpc1, hr0, hrvc', Sail.BitVec.addInt, E2, hr2,
+            excToSail]
     · have hrvc' : LeanRV64IMAC.Functions.isRVC (RV64_Arch_Model.readBytes a.mem 2 pa.toNat) = true := hrvc
       simp only [ite_true]
       refine ⟨_, ?_, hrel1⟩
@@ -259,7 +289,7 @@ def instrOf (a : RV64_Arch_Model.Machine) : Option RV64_Arch_Model.Instr :=
 
 /-- The memory part of the side condition (`ExecSide` without the jump targets, which hold of every decoded
 instruction from an even pc): loads and stores at the physical address a covered translation gives, in RAM outside the
-windows or 4 bytes in HTIF's window; an AMO's `ReadWrite` translation covered and successful, into RAM. -/
+windows or a device access (`DevOK`); an AMO's `ReadWrite` translation covered and successful, into RAM. -/
 def MemSide (a : RV64_Arch_Model.Machine) : RV64_Arch_Model.Instr → Prop
   | .LOAD imm rs1 _ _ w => LoadOK a (RV64_Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
   | .STORE imm _ rs1 w => StoreOK a (RV64_Arch_Model.rX_bits a rs1 + imm.signExtend 64) w
