@@ -49,6 +49,15 @@ void mark_failed(lhd::Result& res, const lhd::Lhd_error& e) {
   res.error_hint = e.hint;
 }
 
+// Declared first in the engine's try block, so its destructor runs when the work is over and BEFORE any handler: the
+// handlers and the report below allocate, which the memory backstop that stopped the run would deny again.
+struct Report_reserve {
+  Report_reserve() = default;
+  Report_reserve(const Report_reserve&) = delete;
+  Report_reserve& operator=(const Report_reserve&) = delete;
+  ~Report_reserve() { livehd::cost::grant_report_reserve(); }
+};
+
 // `lhd --bench` (core/bench.hpp): the recorder's lifetime, an RAII guard covering every main() exit path. The
 // process the user started owns the trace; it names a directory in LHD_BENCH_CHILDREN, and every lhd process below
 // it (route, placement and chunk workers) records into that directory for the owner to merge.
@@ -505,6 +514,7 @@ int main(int argc, char** argv) {
   }
 
   try {
+    const Report_reserve report_reserve;
     lhd::load_metadata(opts);
     // The run_id content hash is size-dependent WORK, not a constant preamble:
     // it reads every input's bytes, and for `lhd lec` with two lg: sides that is

@@ -6,6 +6,7 @@
 
 #include "host_mem.hpp"
 
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -220,6 +221,41 @@ TEST(HostMem, InstallBackstopArmsFromRamMaxInChild) {
   ASSERT_EQ(pid, ::waitpid(pid, &status, 0));
   ASSERT_TRUE(WIFEXITED(status));
   EXPECT_EQ(42, WEXITSTATUS(status)) << "install_memory_backstop did not arm under an explicit env budget";
+}
+
+// A run stopped by the cap still has to say so: the report gets a bounded
+// reserve on top of whatever the process already maps, even when the cap was
+// armed below that (a small lhd.ram_max_gb), and the cap stays enforced.
+TEST(HostMem, ReportReserveIsUsableAndBounded) {
+  const pid_t pid = ::fork();
+  ASSERT_GE(pid, 0) << "fork failed";
+  if (pid == 0) {
+    if (livehd::cost::arm_address_space_limit(64 * kMiB) == 0) {
+      _exit(10);
+    }
+    const auto map = [](uint64_t bytes) { return ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) != MAP_FAILED; };
+    for (int i = 0; map(kMiB); ++i) {
+      if (i > 1024) {
+        _exit(11);  // the cap did not enforce
+      }
+    }
+    const uint64_t before = livehd::cost::address_space_limit_bytes();
+    const uint64_t after = livehd::cost::grant_report_reserve();
+    if (after <= before || after != livehd::cost::address_space_limit_bytes()) {
+      _exit(12);
+    }
+    if (!map(16 * kMiB)) {
+      _exit(13);  // no room to report
+    }
+    if (map(512 * kMiB)) {
+      _exit(14);  // the reserve removed the cap
+    }
+    _exit(42);
+  }
+  int status = 0;
+  ASSERT_EQ(pid, ::waitpid(pid, &status, 0));
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(42, WEXITSTATUS(status)) << "(10=arm failed, 11=not enforced, 12=not raised, 13=reserve unusable, 14=unbounded)";
 }
 
 TEST(HostMem, ConfiguredRamMaxIsClampedToPhysical) {

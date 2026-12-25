@@ -463,6 +463,27 @@ uint64_t install_memory_backstop(bool replace) {
   return limit;
 }
 
+uint64_t grant_report_reserve() noexcept {
+  const uint64_t cap = address_space_limit_bytes();
+  if (cap == 0) {
+    return 0;
+  }
+  const bool watched = g_watchdog.load();
+  if (watched && g_watchdog_pid.load(std::memory_order_relaxed) != ::getpid()) {
+    return cap;  // a forked child: its parent reports, and the inherited mutex may be held
+  }
+  std::unique_lock<std::mutex> lock;
+  if (watched) {
+    lock = std::unique_lock<std::mutex>(apply_mutex());  // a sample in flight must not lower the limit again
+  }
+  g_ceiling.store(0, std::memory_order_relaxed);  // apply_host_usage() re-arms nothing from here on
+  const uint64_t vsz = process_virtual_bytes();
+  if (vsz != 0) {
+    install_soft_limit(std::max(cap, sat_add(vsz, kMinHeadroom)));
+  }
+  return address_space_limit_bytes();
+}
+
 uint64_t arm_child_share(int nsiblings) {
   const uint64_t share = child_share_bytes(configured_budget_bytes(), nsiblings);
   return share == 0 ? 0 : arm_address_space_limit(share);

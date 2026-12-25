@@ -1,7 +1,8 @@
-mod loop_mem(clk:Clock, we:U1, wa:U6, wd:U8) -> (s:U16@[0]) {
+mod loop_mem(clk:Clock, we:U1, wa:U6, wd:U8, n:U7) -> (s:U16@[0]) {
   reg mem:[64]U8 = 0
   mut acc:U16 = 0
   for i in 0..<64 {
+    if i >= n { break }  // a loop that reads a memory stays rolled only with a `break`
     acc = acc + mem[i]
   }
   s = acc

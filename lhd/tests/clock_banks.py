@@ -56,12 +56,12 @@ def search(bits, optional, late=1, fraction=0.20):
         "synth.backsynth.calls=10",  # a short search: the winners below depend on single cells
         "synth.clock.gate_min_bits=4",
         "synth.clock.tree.leaf_pull=1",
-        "synth.place.iterations=100" if optional else "synth.place.iterations=102",
-        "synth.place.grid.density=7",
+        "synth.place.iterations=90",
+        "synth.place.grid.density=9",
         "synth.place.pcrs.reset_pipeline=false",
         "synth.dr.hold_max_area_frac=0.80",
         f"synth.clock.tree.skew_period_fraction={fraction}",
-        "synth.clock.tree.after_gr=" + str(not optional).lower(),
+        "synth.clock.tree.after_gr=true",
     ]
     proc = subprocess.run(
         [
@@ -195,7 +195,7 @@ assert not local["physical_hit"] and "synth.clock.bypass_regs=payload0" in read(
 assert local["sha256"]["route/routed.def"] != cold["local"]["sha256"]["route/routed.def"]
 
 # Only bank 1 needs D checks for its restored term, including after a split.
-folder, selected, trials = search(16, False)
+folder, selected, trials = search(10, False)
 assert selected == "short" and list(trials) == ["keep", "short", "parent", "ungated"]
 control = trials["keep"]["control"]
 late_bits = trials["keep"]["gate_members"][control]

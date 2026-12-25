@@ -1,7 +1,7 @@
 /*
 :name: loop_reg_array_write
 :type: simulation
-:expect_instances: u_loop*=1
+:expect_instances: u_loop*=0
 */
 
 // lhdtrack suggestions 2.3: a `reg` ARRAY (a memory) WRITTEN inside a `for`
@@ -14,12 +14,9 @@
 //   ... lowered 1 write sites but the pre-scan counted 2   (lrw_shift)
 //
 // User ruling 2026-09-27: a loop whose body WRITES a memory / reg array is
-// UNROLLED, not rolled. `:expect_instances: u_loop*=1` pins that: a rolled
-// loop is one `u_loop_<n>` Sub per module, and the ONLY loop allowed to stay
-// rolled is lrw_sum's, which merely READS its reg array (the control: a fix
-// that unrolls every loop touching a memory reports 0; a loop planner that
-// still rolls a writing loop reports 2+). `*` is not pinned: today a rolled
-// read of `r[i]` also adds an `array index out of range at ...` check Sub.
+// UNROLLED, not rolled. Since 2026-12-25 so is one that only READS it
+// (lrw_sum): each indexed read stays a read port. `:expect_instances:
+// u_loop*=0` pins both: a rolled loop is one `u_loop_<n>` Sub per module.
 //
 // Same values as `--set compile.unroll=true` (which passes today).
 
@@ -70,8 +67,7 @@ mod lrw_bytes(we:Bool, be:U4, wa:U2, d:U32, ra:U2) -> (q:U32@[0]) {
   q = mem[ra]
 }
 
-// Control: a loop that only READS a reg array is not covered by the ruling and
-// compiles rolled today (one `u_loop_0`).
+// A loop that only READS a reg array.
 mod lrw_sum(en:Bool, a:U2, d:U4) -> (q:U6@[0]) {
   reg r:[4]U4 = 0
   if en {
@@ -210,5 +206,5 @@ test lrw_sum.sums {
     if dut.q != m0 + m1 + m2 + m3 { wrap bad = bad + 1 }
   }
   assert(seen == 10, "the comparisons ran")
-  assert(bad == 0, "the rolled read loop sums the committed entries")
+  assert(bad == 0, "the read loop sums the committed entries")
 }

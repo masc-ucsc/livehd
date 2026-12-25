@@ -1,7 +1,7 @@
 /*
 :name: invalid_check_two_loop_const
 :type: compile
-:expect_instances: u_loop_0=1 *=1
+:expect_instances: *=0
 */
 // boom4 ITLB: no `nil` in the source, but each inlined `entry`
 // call seeds its outputs with `nil`, so the unit runs the invalid-read
@@ -10,7 +10,7 @@
 // valid (the second loop's `const e` keeps them), more opaque leaves than the
 // prover's truth table takes, so a residual check was left on the output.
 // Equal-arm merges now fold and the prover skips an irrelevant mux select: no
-// marker (the one instance is the first loop, rolled).
+// marker (and no loop instance: both loops read a memory, so they unroll).
 comb entry(data:U42) -> (ppn:U20, u:U1, ae_ptw:U1, ae_final:U1, pf:U1, gf:U1, sx:U1, px:U1) {
   ppn = data#[22..+20]
   u = data#[21]

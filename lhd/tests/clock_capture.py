@@ -44,36 +44,50 @@ settings = [
 ]
 
 
-def search(delay, limit, expected, warm=False, reserve=10, preview=False):
-    # Stagger data arrivals so bank 1 limits setup while bank 0 needs hold repair.
-    data = (f"set_input_delay -clock clk {2.60 if preview else 2.649} [get_ports d0]\n"
-            "set_input_delay -clock clk 2.65 [get_ports d1]\n")
+def launch(work, early, limit, reserve, preview=False, data=False):
+    """Route the bank with one early arrival: the controls or, with data, the first edge of d0."""
+    # Bank 1 always limits setup. Its data arrives last, and so little later than
+    # d0 that a delay cell on one pin of bank 0 would cost the clock its slack.
+    control, d0 = (0.6, f"set_input_delay -min -clock clk {early} [get_ports d0]\nset_input_delay -max -clock clk 2.64 [get_ports d0]") \
+        if data else (early, "set_input_delay -clock clk 2.649 [get_ports d0]")
     sdc.write_text(
         "create_clock -name clk -period 3 [get_ports clk]\n"
-        f"set_input_delay -clock clk {delay} [get_ports {{advance rst permit0 permit1}}]\n"
-        f"{data}"
+        f"set_input_delay -clock clk {control} [get_ports {{advance rst permit0 permit1}}]\n"
+        f"{d0}\n"
+        "set_input_delay -clock clk 2.65 [get_ports d1]\n"
         "set_output_delay -clock clk 0.1 [all_outputs]\n"
     )
-    work = root / str(delay)
-    link = work / "clock_fallback/selected"
-    prior = link.resolve()
     cmd = [compiler, "synth", "clock-fallback", source, "--top", "top", "--workdir", work, "--set", f"synth.clock.fallback.pass_limit={limit}"]
-    cmd.extend(["--set", f"synth.place.iterations={91 if preview else 90}"])
-    # Keep the same grid across every arm of a comparison. The tight
-    # reserve case needs a layout where only full bypass clears 40 ps.
-    grid = 8 if preview else 13 if reserve == 40 else 14
-    cmd.extend(["--set", "synth.clock.tree.leaf_pull=1",
-                "--set", f"synth.place.grid.density={grid}"])
+    # Keep the same grid across every arm of a comparison.
+    cmd.extend(["--set", "synth.place.iterations=96", "--set", "synth.place.grid.density=9", "--set", "synth.clock.tree.leaf_pull=1"])
     # Repair to a small positive target, then apply the independent
-    # 10 or 40 ps reserve when choosing between the routed alternatives.
-    cmd.extend(["--set", "synth.dr.hold_target_ps=2"])
+    # reserve when choosing between the routed alternatives.
+    cmd.extend(["--set", "synth.dr.hold_target_ps=2", "--set", f"synth.clock.fallback.hold_ps={reserve}"])
     if preview:
         cmd.extend(["--set", "synth.clock.fallback.plan_first=true"])
-    if reserve != 10:
-        cmd.extend(["--set", f"synth.clock.fallback.hold_ps={reserve}"])
-    proc = subprocess.run(
+    return subprocess.run(
         cmd + [arg for flag in settings for arg in ("--set", flag)], cwd=root, text=True, capture_output=True, check=False
     )
+
+
+def early_arrival(hold, data=False):
+    """The arrival at which the routed reference ends with this hold slack (ps)."""
+    # The slack follows the arrival one to one on a fixed route. Measure it
+    # once without a violation, so that the few ps between two arms do not
+    # depend on where the placer of this machine put the bank.
+    relaxed = 0.6 if data else 0.45
+    proc = launch(root / f"relaxed_{data}", relaxed, 1, 0, data=data)
+    assert proc.returncode == 0, proc.stderr
+    (keep,) = json.loads(Path(proc.stdout.strip()).read_text())["trials"]
+    assert keep["mode"] == "keep" and keep["hold_ps"] > hold and keep["limiting_hold"][1].startswith("payload0[")
+    return round(relaxed - (keep["hold_ps"] - hold) / 1000, 4)
+
+
+def search(early, limit, expected, warm=False, reserve=10, preview=False, data=False):
+    work = root / str(early)
+    link = work / "clock_fallback/selected"
+    prior = link.resolve()
+    proc = launch(work, early, limit, reserve, preview, data)
     assert proc.stdout.strip(), proc.stderr
     path = Path(proc.stdout.strip())
     report = json.loads(path.read_text())
@@ -116,23 +130,27 @@ def search(delay, limit, expected, warm=False, reserve=10, preview=False):
 if sys.argv[1:] == ["preview"]:
     # There is budget for only one alternative after the two forecasts
     # and the routed reference. Neither forecast identified bank 0 alone.
-    cold = search(0.374, 4, "routed_local", preview=True)
+    early = early_arrival(5)
+    cold = search(early, 4, "routed_local", preview=True)
     assert cold["routed_local"]["hold_ps"] >= 10
-    warm = search(0.374, 4, "routed_local", preview=True, warm=True)
+    warm = search(early, 4, "routed_local", preview=True, warm=True)
     for mode in cold:
         assert cold[mode]["sha256"]["route/routed.def"] == warm[mode]["sha256"]["route/routed.def"]
     raise SystemExit(0)
 
-cold = search(0.390, 3, "local")
-assert cold["local"]["hold_ps"] >= 10 and cold["bypass"]["reject"] == ["hold"]
-warm = search(0.390, 2, "local", warm=True)
+# Bank 0 also sees an early data edge, so it fails hold whichever bank PCRS delays.
+early = early_arrival(-4, data=True)
+cold = search(early, 3, "local", reserve=5, data=True)
+assert cold["local"]["hold_ps"] >= 5 and cold["bypass"]["reject"] == ["hold"]
+warm = search(early, 2, "local", warm=True, reserve=5, data=True)
 for mode, trial in warm.items():
     assert trial["sha256"]["route/routed.def"] == cold[mode]["sha256"]["route/routed.def"]
-search(0.390, 1, None, warm=True)
-# At the earlier arrival the shared bypass gets routed hold repair.
+search(early, 1, None, warm=True, reserve=5, data=True)
+# With early controls the shared bypass gets routed hold repair. One endpoint
+# of the reference fails, and synth.dr.hold_min_share=2 leaves its start net alone.
 # Local hold is positive but only the shared bypass clears the reserve.
-tight = search(0.383, 3, "bypass", reserve=40)
-assert 0 < tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"]
+tight = search(early_arrival(-2.5), 3, "bypass", reserve=40)
+assert 0 < tight["local"]["hold_ps"] < 40 <= tight["bypass"]["hold_ps"] and tight["local"]["reject"] == ["hold"]
 
 # A PCRS copy and its data pins must lead to the original BSYN donor.
 for check, pin in (("setup", "a:D"), ("hold", "copy:GATE"), ("endpoint_hold_margin", "a:D")):

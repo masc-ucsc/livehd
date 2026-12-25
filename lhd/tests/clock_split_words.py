@@ -20,8 +20,8 @@ driver = runpy.run_path("lhd/clock_fallback.py")
 source = root / "banks.prp"
 sdc = root / "bank.sdc"
 constraints = """create_clock -name clk -period 3 [get_ports clk]
-set_input_delay -clock clk 0.55 [get_ports {advance d1 rst}]
-set_input_delay -clock clk D0_DELAY [get_ports d0]
+set_input_delay -clock clk 0.55 [get_ports {advance rst}]
+DATA_DELAY
 set_input_delay -clock clk 2.45 [get_ports valid_in]
 set_output_delay -clock clk 0.1 [all_outputs]
 """
@@ -45,18 +45,23 @@ def read(path):
 
 
 def run(label, after, *args, limit=8, rtl=source):
-    # The two 16-bit banks need distinct data arrivals. With identical
-    # arrivals, a 2 ps routing variation can move both alternatives across
-    # the hold threshold. Use the same stricter reserve for every arm.
+    # Hold repair ends every arm just above its 10 ps target, so a reserve
+    # near the target tells nothing apart. In the wide case the early data
+    # arrival violates hold in every arm. The late one leaves the data pins
+    # more setup slack than the guarded gate, so keep and word are repaired.
+    # In the full bypass these pins limit setup and the repair may not delay
+    # them: only that arm misses the reserve.
     wide = label in ("flat", "both")
     # On the plan grid the bypass misses the preview hold reserve but
-    # passes it after routed repair. The wide case needs keep and word
-    # above the reserve while the full bypass stays below it.
-    density, iterations = (12, 60) if label == "plan" else (8, 95)
+    # passes it after routed repair.
+    density, iterations = (12, 60) if label == "plan" else (9, 90) if wide else (8, 95)
     args = (*args, "--set", f"synth.place.grid.density={density}", "--set", f"synth.place.iterations={iterations}")
-    sdc.write_text(constraints.replace("D0_DELAY", "0.56" if wide else "0.55"))
+    # The Verilog sources check the reported arms, not a winner.
+    arrivals = ("-min 0.45", "-max 1.6") if wide and rtl is source else ("0.55",)
+    data = "\n".join(f"set_input_delay {arrival} -clock clk [get_ports {{d0 d1}}]" for arrival in arrivals)
+    sdc.write_text(constraints.replace("DATA_DELAY", data))
     if wide:
-        args = (*args, "--set", "synth.clock.fallback.hold_ps=12")
+        args = (*args, "--set", "synth.clock.fallback.hold_ps=5")
     cmd = [
         compiler,
         "synth",

@@ -136,6 +136,16 @@ void set_host_share(bool on);
 // parsed) loosen the startup cap as well as tighten it, within the hard limit.
 [[nodiscard]] uint64_t install_memory_backstop(bool replace = false);
 
+// End the enforcement and keep a fixed reserve for the report: raise the soft
+// RLIMIT_AS to this process's current address space plus 64 MiB (never lower
+// it, never above the hard limit) and stop the watchdog from re-arming it.
+// Building the diagnostic and the result envelope allocates too, so at a cap
+// that just denied an allocation it would throw a second bad_alloc outside
+// every handler and abort. The cap stays finite: a runaway report still fails.
+// Call it once, when the work is over. No effect in a forked child (its parent
+// reports) and without a cap. Returns the limit in force (0 = none).
+uint64_t grant_report_reserve() noexcept;
+
 // Re-arm THIS process (a just-forked child) at its 1/nsiblings share of the
 // CURRENT allowance (configured_budget_bytes(), already net of the other lhd
 // processes on the host). Returns the installed limit, or 0 if nothing was armed.
