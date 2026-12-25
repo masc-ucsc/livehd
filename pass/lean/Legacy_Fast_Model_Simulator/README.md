@@ -269,7 +269,9 @@ is kernel-only the same way (since 2026-12-24; before, every chunk rested on two
 its lookups in the node table (`DenseSlots.lookupB`), its shapes, and its
 dependencies (`LegacyCertWF.deps_of_memSlotB`). The file ends with
 `#audit_axioms <base>_graphCert_wf` (`#print axioms` when a chunk is `sorry` by
-request, `cert_wf_fallback=sorry`).
+request, `cert_wf_fallback=sorry`). On synthetic graphs in the emitter's form
+(chunks of 25, one run each) the WF proof adds 11.5 s of user CPU to the file at
+1,000 nodes and 51 s at 5,000 nodes (7.7 GB peak).
 
 ```bash
 # append to a copy of the generated file, then elaborate that file
