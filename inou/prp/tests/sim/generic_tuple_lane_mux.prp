@@ -1,0 +1,26 @@
+/*
+:name: generic_tuple_lane_mux
+:type: simulation
+*/
+// A conditional whole-record copy must preserve the previous value
+// on the untaken path, including in a specialized module.
+pub type Pair<C> = (a:Unsigned(bits=C), b:U8)
+pub mod Pick<C=4>(enable:U2, words:[2]Pair<C>) -> (picked:Pair<C>@[]) {
+  mut acc:Pair<C> = (a=0, b=0)
+  for i in 0..<2 {
+    if enable#[i] != 0 {
+      acc = words[i]
+    }
+  }
+  picked = acc
+}
+test Pick.mux {
+  mut dut = Pick
+  tick 4 {
+    dut.words = [(a=1,b=2),(a=7,b=9)]
+    dut.enable = clock
+    step
+    assert(dut.picked.a == (if clock == 0 { 0 } elif clock == 1 { 1 } else { 7 }))
+    assert(dut.picked.b == (if clock == 0 { 0 } elif clock == 1 { 2 } else { 9 }))
+  }
+}

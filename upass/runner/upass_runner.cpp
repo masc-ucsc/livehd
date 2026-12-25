@@ -10235,7 +10235,11 @@ void uPass_runner::split_runtime_tuple_store(const std::optional<std::vector<std
     if (!missing.empty()) {
       // A template's call arm may have no return layout before binding.
       // Only the concrete walk knows which leaves participate in the mux.
-      if ((lm->get_lnast()->is_template() && !lm->in_inline_frame()) || symbol_table_.import_pending) {
+      // A whole port copy re-enters this check from a synthetic store.
+      // Its scratch LNAST has no template flag, even while the enclosing
+      // definition is still waiting for specialization.
+      const bool unbound = lm->get_lnast()->is_template() || (detuple_synthetic_ && root_lnast_->is_template());
+      if ((unbound && !lm->in_inline_frame()) || symbol_table_.import_pending) {
         return;
       }
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
