@@ -18064,9 +18064,12 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       continue;
     }
     const std::string source{param_val[i].get_name()};
+    // Specialization may re-SSA a typed tuple (p -> p__w1). Keep
+    // versioned values for lookup, but its split storage lives under p.
+    const auto storage = detuple_split_name(source);
     // Check the declared types before specialization turns the array
     // into individual pins. All lanes share the same record layout.
-    const auto actual_split = detuple_splits_.find(source);
+    const auto actual_split = detuple_splits_.find(storage);
     if (fields.front().name.starts_with("0.") && actual_split != detuple_splits_.end() && !lm->get_lnast()->is_verilog_origin()) {
       const auto& layout = actual_split->second;
       const auto array = unsized_array_port(*callee, io.inputs[i], false);
@@ -18135,10 +18138,9 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
         actuals.emplace_back(io.inputs[i].name + "." + field.name, Lnast_node::create_ref(source + "." + field.name));
       } else if (auto constant = try_fold_ref(source + "." + field.name); constant && !constant->is_invalid()) {
         actuals.emplace_back(io.inputs[i].name + "." + field.name, Lnast_node::create_const(constant->to_pyrope()));
-      } else if (const auto split = detuple_splits_.find(source);
-                 split != detuple_splits_.end()
-                 && std::any_of(split->second.fields.begin(), split->second.fields.end(), [&](const auto& leaf) { return leaf.name == field.name; })) {
-        actuals.emplace_back(io.inputs[i].name + "." + field.name, Lnast_node::create_ref(source + "." + field.name));
+      } else if (actual_split != detuple_splits_.end()
+                 && std::ranges::any_of(actual_split->second.fields, [&](const auto& leaf) { return leaf.name == field.name; })) {
+        actuals.emplace_back(io.inputs[i].name + "." + field.name, Lnast_node::create_ref(storage + "." + field.name));
       } else {
         fcall_arg_fail(call_span, "fcall-tuple-field", std::format("tuple argument `{}` has no field `{}`", source, field.name),
                        "provide every field of the bound tuple type");

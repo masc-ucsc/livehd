@@ -1,0 +1,26 @@
+/*
+:name: generic_split_actual
+:type: simulation
+*/
+// A specialized caller passes a locally declared tuple to a generic module.
+type Pointer<W> = (flag:U1, value:Unsigned(bits=W))
+
+mod read<T, W>(p:T) -> (bits:Unsigned(bits=W)@[]) {
+  bits = (p.flag << (W - 1)) | p.value
+}
+
+pub mod generic_split_actual<Bits=7>(data:Unsigned(bits=Bits)) -> (bits:Unsigned(bits=Bits)@[]) {
+  comptime const width = Bits - 1
+  const payload:Pointer<width> = (flag=data#[width], value=data#[0..+width])
+  const r = read<T=Pointer<width>, W=Bits>(p=payload)
+  bits = r.bits
+}
+
+test generic_split_actual.fields {
+  mut d = generic_split_actual
+  tick 8 {
+    d.data = clock*17
+    step
+    assert(d.bits == clock*17)
+  }
+}
