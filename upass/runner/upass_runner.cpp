@@ -4304,6 +4304,22 @@ void uPass_runner::inherit_alias_type(const std::string& dst, const std::string&
     return;  // a port: its signature types it (an untyped output's range is derived, ruling 28)
   }
   const auto df = upass::decl_facts::lookup(symbol_table_, ln, dst);
+  // Copying an input array creates a value with the same lane layout.
+  // A later element update must not turn it into a scalar at a call
+  // boundary. This is independent of scalar const alias inheritance.
+  if (df && (df->mode == upass::Mode::mut_kind || df->mode == upass::Mode::const_kind)) {
+    const auto* port = array_actual_port(src);
+    if (port && port->inner_dims.empty() && port->elem_bits > 0) {
+      if (auto b = symbol_table_.get_bundle_for_write(dst); b && b->get_attr("__array_size").is_invalid()) {
+        const auto kind = port->elem_bool ? upass::Kind::boolean : upass::Kind::integer;
+        b->set_attr("__array_size", *Dlop::create_integer(port->array_size));
+        b->set_attr("__elem_kind", *Dlop::create_integer(static_cast<int64_t>(kind)));
+        b->set_attr("__elem_max", upass::max_from_bits(port->elem_bits, port->elem_signed));
+        b->set_attr("__elem_min", upass::min_from_bits(port->elem_bits, port->elem_signed));
+      }
+      return;
+    }
+  }
   if (!df || df->mode != upass::Mode::const_kind) {
     return;
   }
@@ -10912,11 +10928,17 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
     if (type_subst != nullptr && !is_key_ref()) {
       if (auto it = type_subst->find(std::string(src->get_name(src_nid))); it != type_subst->end()) {
         const auto& gb = it->second;
-        // A CONSTANT-valued generic (`m<3>`): a body reference is a VALUE
-        // (`r = a + N`) — substitute the literal. D already rejected a constant
-        // in a type slot, so a body `ref N` is always a value here.
+        // A constant generic replaces value reads only. A qualified
+        // import such as line.banks can lower to a callee ref named
+        // banks even when a caller also has a numeric generic banks.
         if (!gb.const_text.empty()) {
-          dst->add_child(dst_parent, Lnast_node::create_const(gb.const_text));
+          const auto parent = src->get_parent(src_nid);
+          if (Lnast_ntype::is_func_call(src->get_type(parent))
+              && src->get_sibling_next(src->get_first_child(parent)) == src_nid) {
+            src->copy_node(src_nid, *dst, dst_parent);
+          } else {
+            dst->add_child(dst_parent, Lnast_node::create_const(gb.const_text));
+          }
           return;
         }
         // A LAMBDA-valued generic (`m<inc>`): a body reference is a CALLEE

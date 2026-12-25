@@ -326,3 +326,46 @@ if "$LHD" compile "$W/rows_bad.prp" --top rows --workdir "$W/rows_bad" --diag-fm
   echo "accepted a write to an unknown field of a run-time row"
   exit 1
 fi
+
+# Qualified callees and caller-side constant generics use different scopes.
+cat > "$W/line.prp" <<'PRP'
+pub comb banks<N>(x:U8) -> (y:U8) {
+  y = x ^ N
+}
+PRP
+cat > "$W/caller.prp" <<'PRP'
+const line = import("line")
+pub mod caller<banks=32>(x:U8) -> (y:U8@[]) {
+  y = line.banks<N=banks>(x)
+}
+PRP
+"$LHD" compile "$W/caller.prp" --top caller --workdir "$W/caller" --emit "verilog:$W/caller.v" -q > /dev/null
+cat > "$W/caller_ref.v" <<'V'
+module caller(input [7:0] x, output [7:0] y);
+ assign y = x ^ 8'd32;
+endmodule
+V
+"$LHD" formal lec --impl "verilog:$W/caller.v" --ref "verilog:$W/caller_ref.v" --top caller --workdir "$W/caller_lec" \
+  --set formal.effort=proof --diag-fmt pretty > "$W/log" 2>&1
+grep -F 'PROVEN-full' "$W/log"
+
+# Inferred array copies keep their three lanes across an indexed update.
+cat > "$W/copy_lanes.prp" <<'PRP'
+comb combine<P>(lanes:[P]U8) -> (y:U24) {
+  y = (lanes[2] << 16) | (lanes[1] << 8) | lanes[0]
+}
+pub mod copy_lanes<P=3>(lanes:[P]U8, t:U8) -> (y:U24@[]) {
+  mut data = lanes
+  data[1] = t
+  y = combine<P>(lanes=data)
+}
+PRP
+cat > "$W/copy_lanes_ref.v" <<'V'
+module copy_lanes(input [23:0] lanes, input [7:0] t, output [23:0] y);
+ assign y = {lanes[23:16],t,lanes[7:0]};
+endmodule
+V
+"$LHD" compile "$W/copy_lanes.prp" --top copy_lanes --workdir "$W/copy_lanes" --emit "verilog:$W/copy_lanes.v" -q > /dev/null
+"$LHD" formal lec --impl "verilog:$W/copy_lanes.v" --ref "verilog:$W/copy_lanes_ref.v" --top copy_lanes --workdir "$W/copy_lec" \
+  --set formal.effort=proof --diag-fmt pretty > "$W/log" 2>&1
+grep -F 'PROVEN-full' "$W/log"
