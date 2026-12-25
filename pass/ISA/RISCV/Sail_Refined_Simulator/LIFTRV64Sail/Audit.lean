@@ -22,6 +22,8 @@ import LIFTRV64Sail.Engine_Knobs
 import LIFTRV64Sail.Generated_Engine.Sound
 import LIFTRV64Sail.EngineLockstep
 import LIFTRV64Sail.Profile_Fold
+import LIFTRV64Sail.Class_Check
+import LIFTRV64Sail.EngineLog
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the control layer's entry points
@@ -1097,3 +1099,18 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.selectEngine_run
 #audit_axioms LIFTRV64Sail.selectEngine_run_driver
 #audit_axioms LIFTRV64Sail.selectEngine_core_sound
+-- the class check (`Class_Check.lean`, `lift_run64 check:class`): the check of a step, of a run, the loop the driver
+-- runs (`Run.run` with the registers compacted) and, when it reports no step outside the class, the run's check
+#audit_axioms LIFTRV64Sail.Class_Check.stepFail
+#audit_axioms LIFTRV64Sail.Class_Check.classOKP
+#audit_axioms LIFTRV64Sail.Class_Check.classLoop
+#audit_axioms LIFTRV64Sail.Class_Check.classStart_eq
+#audit_axioms LIFTRV64Sail.Class_Check.compactX_id
+#audit_axioms LIFTRV64Sail.Class_Check.classLoop_run
+#audit_axioms LIFTRV64Sail.Class_Check.classLoop_first
+#audit_axioms LIFTRV64Sail.Class_Check.classLoop_image
+-- the logging run (`EngineLog.lean`, `lift_run64 log:commits:`): whatever engine the selector returns, whenever its
+-- logging run returns, it ends as its run, the driver loop and `Run.run` do
+#audit_axioms LIFTRV64Sail.selectEngine_logRun
+#audit_axioms LIFTRV64Sail.selectEngine_logRun_driver
+#audit_axioms LIFTRV64Sail.selectEngine_logRun_run

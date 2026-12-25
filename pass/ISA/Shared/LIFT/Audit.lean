@@ -8,6 +8,7 @@ imports it.
 -/
 import LIFT.Mem
 import LIFT.Engine
+import LIFT.EngineLog
 import LIFT.Engine_Core_Instance
 import LIFT.ISem
 import LIFT.ISemOps
@@ -30,6 +31,14 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.IsaEngine.SoundWith.run_load
 #audit_axioms LIFT.IsaEngine.SoundWith.agree
 #audit_axioms LIFT.select_mem
+-- the logging run ends where the run ends (`EngineLog.lean`): for an engine with the contract, whenever
+-- `logRun` returns, its view, stop and steps left are the reference's loop's
+#audit_axioms LIFT.io_bind_ok
+#audit_axioms LIFT.io_pure_ok
+#audit_axioms LIFT.runN_succ
+#audit_axioms LIFT.IsaEngine.SoundWith.logLoop_eq
+#audit_axioms LIFT.IsaEngine.SoundWith.logRun_eq
+#audit_axioms LIFT.IsaEngine.SoundWith.logRun_load
 -- the engine as a core engine (`Sim.Engine_Core`): the contract gives the core's, with exact stops
 #audit_axioms LIFT.IsaRef.runN_one_stop
 #audit_axioms LIFT.IsaEngine.SoundWith.toEngineCore

@@ -38,6 +38,7 @@ import LIFTRV64Sail.Sail_Bridge.XlatIdem
 import LIFTRV64Sail.Sail_Bridge.Reset
 import LIFTRV64Sail.Sail_Bridge.OracleStart
 import LIFTRV64Sail.Sail_Bridge.EndToEnd
+import LIFTRV64Sail.Sail_Bridge.ClassCheck
 import LIFTRV64Sail.Sail_Bridge.EngineSail
 import LeanSemanticPrimitives.Projection.AxiomGate
 
@@ -1199,3 +1200,27 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRV64Sail.Sail_Bridge.knob_eq_sail_to_end_from_image64
 -- whatever engine `lift_run64 engine:<name>` selects runs as Sail to the program's end (EngineSail.lean)
 #audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_eq_sail_to_end_from_image64
+-- the class check is sound (ClassCheck.lean): each check gives its predicate, a step's gives `StepOK64`, a run's
+-- `RunOKP` and `RunOK`, and Sail's end follows when it passes, for the runner's loop, every engine with the contract,
+-- the selected engine, `lift_run64 check:class`'s own loop and the logging run
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memOK_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.htifOK_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.amoArch_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.walkFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.xlatFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.dataFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.amoFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.memSideFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.fetchFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.intrOK_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.stepInstr_eq
+#audit_axioms LIFTRV64Sail.Sail_Bridge.stepFail_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.classOKP_sound
+#audit_axioms LIFTRV64Sail.Sail_Bridge.classOKP_runOK
+#audit_axioms LIFTRV64Sail.Sail_Bridge.classOKP_image_runOK
+#audit_axioms LIFTRV64Sail.Sail_Bridge.lift_eq_sail_to_end_from_image64_class
+#audit_axioms LIFTRV64Sail.Sail_Bridge.engine_eq_sail_to_end_from_image64_class
+#audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_eq_sail_to_end_from_image64_class
+#audit_axioms LIFTRV64Sail.Sail_Bridge.check_class_eq_sail_to_end
+#audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_logRun_eq_sail_to_end_from_image64
+#audit_axioms LIFTRV64Sail.Sail_Bridge.selectEngine_logRun_eq_sail_to_end_from_image64_class
