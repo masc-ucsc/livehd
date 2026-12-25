@@ -506,7 +506,7 @@ std::optional<Cone_record::Run> Cone_record::parse(const std::string& text) {
         in >> periods[clock];
       }
     } else if (kind == "lead") {
-      auto& lead = run.lead.emplace();
+      auto& lead = run.lead.emplace(Cone_record::Lead{});
       in >> std::quoted(lead.setting) >> std::quoted(lead.rest) >> std::quoted(lead.cover) >> std::quoted(lead.delay) >> lead.edited;
       // The driver uses these names as directory components and reads the measured cover's round suffix.
       const auto numbered = [](std::string_view value, std::string_view prefix) {
