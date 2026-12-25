@@ -243,7 +243,7 @@ view as `RV64_Arch_Model`'s machine, `RV64_Arch_Model.driverStep`, and back, wit
 write (`footprint`, the text of the bridge's `foldFoot`). On the riscv-tests 87% of the steps of the `-p-` programs
 take the fast path and 98 to 99% of the `-v-` ones (their kernel runs in a 2 MiB page: the superpage; 15% before it,
 and each slow step of those programs, a page walk and the software TLB rebuilt, takes about 90 us, so a `-v-` program
-ran 0.5 to 1.6 s and now runs 3 to 16 ms); on four loops of about 10^8 instructions (count, memcpy, crc, sort) all but the two HTIF stores do, at 60
+ran 0.43 to 1.21 s and now runs 3.1 to 13.8 ms, "Speed" below); on four loops of about 10^8 instructions (count, memcpy, crc, sort) all but the two HTIF stores do, at 60
 to 73 MIPS on a development machine (indicative; 45 to 57 with the registers in a `Vector UInt64 33`, whose every
 write allocated a heap cell; RV32's `fast` ran its four loops at 86 to 109 at the same time; `arch` runs them at
 under 0.1 MIPS). Its contract is proved (`fastEngine_sound`, "What is proved", above).
@@ -320,6 +320,46 @@ has no array of unboxed 64-bit words; one-word registers, measured with wrong va
 to 1.9 times faster): `fast+block` is the fastest RV64 engine on memcpy and sort and `generated+block` on count and crc;
 the default stays `fast`, as on RV32. RV32's `arch` is timed on its own in `README.md` ("Speed steps"); RV64's `arch`
 (0.08 to 0.10 MIPS on 2026-12-22, `LIFT_speed.tsv`) and sail_riscv_sim were not in these rounds (unchanged).
+
+**Speed of the superpage and the loads without the fill's test** (measured 2026-12-25 as above: the machine lock
+held, one CPU of the idlest core pair, 7 interleaved rounds, `measure0.py`'s drop rule, 6 of 1890 runs dropped; 30
+simulators in the rotation, the six knob engines of five builds; census `LIFT_speed.tsv`, rows `lift_run64_<engine>`
+of LiveHD de898782fa, and of 3c27016d14 on the `-v-` programs). "Before" is LiveHD 3c27016d14 in the same rounds. The
+four loops run with Bare translation (MIPS, the median); the five `-v-` programs run with Sv39, the kernel in a 2 MiB
+page (6,903 to 14,884 instructions; the run's time in ms, its instructions over the median MIPS):
+
+| MIPS | count | memcpy | crc | sort | before: count | memcpy | crc | sort |
+|---|---|---|---|---|---|---|---|---|
+| `fast` (the default) | 78.0 | 74.2 | 77.1 | 68.3 | 78.1 | 74.3 | 77.0 | 67.9 |
+| `generated` | 82.8 | 72.9 | 78.3 | 68.0 | 83.3 | 73.0 | 79.8 | 68.0 |
+| `fast+cache` | 104.1 | 79.8 | 90.7 | 74.4 | 99.3 | 78.8 | 87.9 | 73.3 |
+| `generated+cache` | 98.1 | 79.4 | 86.7 | 76.6 | 96.6 | 79.7 | 84.8 | 74.5 |
+| `fast+block` | 232.2 | 175.2 | 211.2 | 148.3 | 224.2 | 174.5 | 209.8 | 148.5 |
+| `generated+block` | 247.5 | 166.6 | 221.0 | 143.8 | 233.3 | 114.3 | 201.6 | 74.2 |
+
+| ms | rv64ui-v-add | rv64ui-v-ld | rv64um-v-mul | rv64ua-v-amoadd_d | rv64uc-v-rvc | before: add | ld | mul | amoadd_d | rvc |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `fast` (the default) | 3.1 | 5.4 | 3.1 | 6.1 | 13.2 | 428 | 876 | 429 | 756 | 1205 |
+| `generated` | 3.1 | 5.4 | 3.1 | 6.1 | 13.5 | 434 | 877 | 427 | 755 | 1208 |
+| `fast+cache` | 3.2 | 5.6 | 3.2 | 6.3 | 13.6 | 429 | 877 | 428 | 754 | 1207 |
+| `generated+cache` | 3.2 | 5.6 | 3.2 | 6.3 | 13.5 | 430 | 875 | 429 | 756 | 1210 |
+| `fast+block` | 3.3 | 5.8 | 3.3 | 6.4 | 13.7 | 430 | 877 | 429 | 753 | 1213 |
+| `generated+block` | 3.3 | 5.8 | 3.3 | 6.5 | 13.8 | 430 | 875 | 429 | 753 | 1208 |
+
+Each change's share, from a build with the superpage alone in the same rounds: the superpage made the `-v-` programs
+87 to 164 times faster on every engine (before, each access to the kernel's 2 MiB page walked the page table on the
+slow path). It left the loops at 0.96 to 1.05 times, except `generated+block` on memcpy (1.25 times) and sort (1.59):
+the loops never reach the superpage's check, so that gain comes from the compiled code of the block dispatch, not from
+the check. The loads without the fill's test gave `generated+block` 1.05 to 1.22 times on the loops (its loads no
+longer build a record) and the other engines 0.97 to 1.04 (`generated` and `generated+cache` run the loops folded to
+Bare translation, where the compiler had already dropped the test). On the `-v-` programs they changed nothing (0.98
+to 1.03): what is left of those runs is their slow steps (56 to 215 per program, 55 to 65 us each: traps, page faults,
+the walks of the user's 4 KiB pages, and in rv64uc-v-rvc the compressed instructions, which have no fast path).
+Tried and not kept: RV32's form of the block dispatch's fuel (the budget kept in the target block's slot, `limAt`)
+ran `generated+block` at 0.80 to 0.91 times and `fast+block` at 0.96 to 1.01; the block loop folded to Bare
+translation on top of it ran 0.99 to 1.03 times that. Both were proved with the contracts' statements unchanged, and
+with both the riscv-tests passed on all seven engines, but neither is faster, so the block dispatch keeps its fuel
+form.
 
 **riscv-tests** (`tests/rv64_riscv_tests.sh`, `tests/oracle_riscv_tests_rv64.tsv`): on the 192 RV64 programs in scope
 (rv64ui 52, rv64um 13, rv64ua 19, rv64uc 1 in `-p-` (physical) and `-v-` (virtual memory: the kernel in Supervisor
