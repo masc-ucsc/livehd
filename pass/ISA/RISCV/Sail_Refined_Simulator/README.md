@@ -1233,10 +1233,14 @@ second are `minstret` over the timer; `census/LIFT_speed.tsv`, rows `lift_run_ar
 | MIPS | count | memcpy | crc | sort |
 |---|---|---|---|---|
 | `arch`, `max:1000000` | 0.114 | 0.114 | 0.132 | 0.108 |
-| `arch`, whole runs (about 10^8 steps each; one round) | 0.129 | 0.128 | 0.142 | 0.115 |
+| `arch`, whole runs (about 10^8 steps each; 7 rounds, 2026-12-24) | 0.126 | 0.118 | 0.145 | 0.114 |
 
-The whole runs (793 to 886 s each, peak RSS 85 MB, each loop's exit code) step as fast as their first 10^6
-steps: the time is linear in the run's length. One round only: seven would hold the machine lock about six hours.
+The whole runs (697 to 1206 s each, peak RSS 85 MB, each loop's exit code) step as fast as their first 10^6
+steps: the time is linear in the run's length. They ran in 7 interleaved rounds, the same binary (LiveHD
+a4a6b8320e), on a loaded host (load average 50 to 98); a run was dropped when its pinned CPU was shared, by the
+drop rule of the timing tool (the CPU busy 5 points or more beyond the run's own share, or its sibling 50% busy or
+more): one, crc's second (sibling 60% busy). The run-to-run spread is wide (count 0.108 to 0.128, sort 0.084 to
+0.114), so the median is the number to read. A single round on 2026-12-22 gave 0.129, 0.128, 0.142 and 0.115.
 
 The time of a step is now `RV32_Arch_Model`'s own: gdb samples of `count` land in its `BitVec` arithmetic (each
 `BitVec.ofNat` computes `2^w` with GMP) and, for about a third of them, in the fold's second fetch and decode of
