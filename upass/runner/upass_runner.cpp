@@ -18168,6 +18168,17 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       pd.decl_max = field.type.max;
       pd.decl_min = field.type.min;
       const auto port = output.name + "." + field.name;
+      // The template has no scalar IO entry for a type parameter's
+      // fields. Publish the specialized leaf bounds for tuple_get, as
+      // stash_sub_instance_port_facts does for ordinary integer ports.
+      if (field.type.kind == upass::Kind::integer && field.type.min.is_integer() && field.type.max.is_integer()) {
+        auto& ranges = symbol_table_.sub_output_ranges[dst_name];
+        const Symbol_table::Port_range range{field.type.min, field.type.max};
+        ranges.insert_or_assign(port, range);
+        if (io.outputs.size() == 1) {
+          ranges.insert_or_assign(field.name, range);
+        }
+      }
       symbol_table_.sub_output_names[dst_name].push_back(port);
       // The one output bound to a tuple type IS the call's value (owner ruling
       // 2026-12-02): `h.field` reads `out.field`, as for a non-generic tuple output.

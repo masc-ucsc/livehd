@@ -1,0 +1,34 @@
+/*
+:name: generic_output_range
+:type: simulation
+*/
+type Pointer = (flag:U1, value:U3)
+
+mod hold<T>(p:T, clock:Clock) -> (saved:T@[], prior:U1@[]) {
+  reg slot:T = nil
+  saved = slot
+  prior = slot.flag
+  slot = p
+}
+
+// Using a typed tuple field in a remainder preserves unsigned bounds.
+pub mod generic_output_range(clock:Clock, reset:Reset, data:U4) -> (index:U4@[]) {
+  const p:Pointer = (flag=data#[3], value=data#[0..+3])
+  const r = hold<T=Pointer>(p, clock)
+  reg head:U4:[reset_pin=reset] = 0
+  index = head
+  head = (r.saved.value + r.saved.flag*5 + 1)%10
+}
+
+test generic_output_range.check {
+  mut d = generic_output_range
+  tick 16 {
+    d.reset = clock == 0
+    d.data = clock
+    step
+    if clock >= 1 {
+      const src = clock - 1
+      assert(d.index == ((src % 8) + (src >> 3)*5 + 1)%10)
+    }
+  }
+}
